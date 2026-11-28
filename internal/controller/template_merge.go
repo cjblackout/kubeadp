@@ -291,7 +291,7 @@ func mergeSystemContainers(a, b *kubeopenv1alpha1.SystemContainerOverrides) *kub
 		OpenCodeInit: mergeInitContainerOverrides(a.OpenCodeInit, b.OpenCodeInit),
 		ContextInit:  mergeInitContainerOverrides(a.ContextInit, b.ContextInit),
 		GitInit:      mergeInitContainerOverrides(a.GitInit, b.GitInit),
-		GitSync:      mergeInitContainerOverrides(a.GitSync, b.GitSync),
+		RepoSync:     mergeInitContainerOverrides(a.RepoSync, b.RepoSync),
 		PluginInit:   mergeInitContainerOverrides(a.PluginInit, b.PluginInit),
 	}
 }
@@ -308,5 +308,22 @@ func mergeInitContainerOverrides(a, b *kubeopenv1alpha1.InitContainerOverrides) 
 	return &kubeopenv1alpha1.InitContainerOverrides{
 		ExtraEnv:          mergeEnvVars(a.ExtraEnv, b.ExtraEnv),
 		ExtraVolumeMounts: mergeVolumeMounts(a.ExtraVolumeMounts, b.ExtraVolumeMounts),
+	}
+}
+
+// MergeOrchestrator merges orchestrator settings block by block; the Agent wins.
+func MergeOrchestrator(a, t *kubeopenv1alpha1.OrchestratorConfig) *kubeopenv1alpha1.OrchestratorConfig {
+	if a == nil {
+		return t
+	}
+	if t == nil {
+		return a
+	}
+	return &kubeopenv1alpha1.OrchestratorConfig{
+		A2A:          firstNonNilPtr(a.A2A, t.A2A),
+		WebTerminal:  firstNonNilPtr(a.WebTerminal, t.WebTerminal),
+		Preview:      firstNonNilPtr(a.Preview, t.Preview),
+		Instructions: firstNonNilPtr(a.Instructions, t.Instructions),
+		Supervisor:   firstNonNilPtr(a.Supervisor, t.Supervisor),
 	}
 }

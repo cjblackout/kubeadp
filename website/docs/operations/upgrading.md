@@ -50,7 +50,7 @@ helm upgrade kubeopencode oci://ghcr.io/kubeopencode/helm-charts/kubeopencode \
 
 ```bash
 git checkout NEW_VERSION
-kubectl apply -f charts/kubeopencode/crds/
+kubectl apply -f charts/kubeadp/crds/
 ```
 
 **Option B**: Apply from the OCI chart (pull and extract):

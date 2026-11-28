@@ -108,16 +108,19 @@ type GitContext struct {
 type GitSyncPolicy string
 
 const (
-	// GitSyncPolicyHotReload updates files in-place without restarting the Pod.
-	// A git-sync sidecar periodically pulls changes into the shared volume.
+	// GitSyncPolicyHotReload keeps the content current through the repo-sync sidecar.
 	GitSyncPolicyHotReload GitSyncPolicy = "HotReload"
 
-	// GitSyncPolicyRollout triggers a Deployment rolling update when changes are detected.
-	// The Agent controller periodically checks the remote ref and triggers rollout on change.
+	// GitSyncPolicyRollout is accepted for compatibility; like HotReload it uses the
+	// repo-sync sidecar (a change of the repo-sync configuration rolls the Deployment).
 	GitSyncPolicyRollout GitSyncPolicy = "Rollout"
 )
 
 // GitSync configures automatic synchronization of a Git repository.
+//
+// Deprecated: every Git context of an Agent is synced by the repo-sync sidecar;
+// only interval is used (default 5m, minimum 30s). The other fields are accepted
+// so existing manifests still apply.
 type GitSync struct {
 	// Enabled enables periodic sync of the Git repository.
 	// When true, a sidecar container (HotReload) or controller polling (Rollout)

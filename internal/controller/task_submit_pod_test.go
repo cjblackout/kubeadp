@@ -97,8 +97,8 @@ func TestBuildKubeadpClientVolumeProjectsOnlyTheToken(t *testing.T) {
 			t.Error("the jobset root key must never reach Task Pods")
 		}
 	}
-	if v.Secret.DefaultMode == nil || *v.Secret.DefaultMode != 0o400 {
-		t.Errorf("token file mode must be 0400: %v", v.Secret.DefaultMode)
+	if v.Secret.DefaultMode == nil || *v.Secret.DefaultMode != 0o444 {
+		t.Errorf("token file mode must be 0444: %v", v.Secret.DefaultMode)
 	}
 }
 

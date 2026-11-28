@@ -211,6 +211,10 @@ func (h *CronTaskHandler) Create(w http.ResponseWriter, r *http.Request) {
 		}
 		taskSpec.Contexts = append(taskSpec.Contexts, item)
 	}
+	if err := applyJobOptions(&taskSpec, req.TaskJobOptions); err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid job options", err.Error())
+		return
+	}
 	cronTask.Spec.TaskTemplate = kubeopenv1alpha1.TaskTemplateSpec{
 		Spec: taskSpec,
 	}

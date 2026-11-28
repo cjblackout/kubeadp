@@ -85,3 +85,105 @@
 .status-failed {
   @apply bg-red-50 text-red-700;
 }
+
+/* Dark theme: follows prefers-color-scheme. The stone scale is inverted through
+   CSS variables (see tailwind.config.js); tinted status colours are remapped below. */
+:root {
+  --stone-50: 250 250 249;
+  --stone-100: 245 245 244;
+  --stone-200: 231 229 228;
+  --stone-300: 214 211 209;
+  --stone-400: 168 162 158;
+  --stone-500: 120 113 108;
+  --stone-600: 87 83 78;
+  --stone-700: 68 64 60;
+  --stone-800: 41 37 36;
+  --stone-900: 28 25 23;
+  --stone-950: 12 10 9;
+}
+@media (prefers-color-scheme: dark) {
+  :root { color-scheme: dark;
+    --stone-50: 12 10 9;
+    --stone-100: 28 25 23;
+    --stone-200: 41 37 36;
+    --stone-300: 68 64 60;
+    --stone-400: 120 113 108;
+    --stone-500: 168 162 158;
+    --stone-600: 214 211 209;
+    --stone-700: 231 229 228;
+    --stone-800: 245 245 244;
+    --stone-900: 250 250 249;
+    --stone-950: 255 255 255;
+  }
+  .bg-white, .bg-sidebar { background-color: rgb(28 25 23); }
+  .bg-surface-50, .bg-sidebar-light { background-color: rgb(12 10 9); }
+  .bg-surface-100 { background-color: rgb(28 25 23); }
+  .bg-sidebar-hover { background-color: rgb(69 15 14 / 0.45); }
+  .text-sidebar-text { color: rgb(231 229 228); }
+  .text-sidebar-muted { color: rgb(168 162 158); }
+  .border-sidebar-border, .border-surface-200 { border-color: rgb(41 37 36); }
+  .bg-red-50 { background-color: rgb(254 242 242 / 0.14); }
+  .bg-red-100 { background-color: rgb(254 226 226 / 0.2); }
+  .bg-red-200 { background-color: rgb(254 202 202 / 0.28); }
+  .border-red-200 { border-color: rgb(254 202 202 / 0.4); }
+  .border-red-300 { border-color: rgb(252 165 165 / 0.4); }
+  .text-red-600 { color: rgb(248 113 113); }
+  .text-red-700 { color: rgb(252 165 165); }
+  .text-red-800 { color: rgb(254 202 202); }
+  .bg-amber-50 { background-color: rgb(255 251 235 / 0.14); }
+  .bg-amber-100 { background-color: rgb(254 243 199 / 0.2); }
+  .bg-amber-200 { background-color: rgb(253 230 138 / 0.28); }
+  .border-amber-200 { border-color: rgb(253 230 138 / 0.4); }
+  .border-amber-300 { border-color: rgb(252 211 77 / 0.4); }
+  .text-amber-600 { color: rgb(251 191 36); }
+  .text-amber-700 { color: rgb(252 211 77); }
+  .text-amber-800 { color: rgb(253 230 138); }
+  .bg-emerald-50 { background-color: rgb(236 253 245 / 0.14); }
+  .bg-emerald-100 { background-color: rgb(209 250 229 / 0.2); }
+  .bg-emerald-200 { background-color: rgb(167 243 208 / 0.28); }
+  .border-emerald-200 { border-color: rgb(167 243 208 / 0.4); }
+  .border-emerald-300 { border-color: rgb(110 231 183 / 0.4); }
+  .text-emerald-600 { color: rgb(52 211 153); }
+  .text-emerald-700 { color: rgb(110 231 183); }
+  .text-emerald-800 { color: rgb(167 243 208); }
+  .bg-rose-50 { background-color: rgb(255 241 242 / 0.14); }
+  .bg-rose-100 { background-color: rgb(255 228 230 / 0.2); }
+  .bg-rose-200 { background-color: rgb(254 205 211 / 0.28); }
+  .border-rose-200 { border-color: rgb(254 205 211 / 0.4); }
+  .border-rose-300 { border-color: rgb(253 164 175 / 0.4); }
+  .text-rose-600 { color: rgb(251 113 133); }
+  .text-rose-700 { color: rgb(253 164 175); }
+  .text-rose-800 { color: rgb(254 205 211); }
+  .bg-blue-50 { background-color: rgb(239 246 255 / 0.14); }
+  .bg-blue-100 { background-color: rgb(219 234 254 / 0.2); }
+  .bg-blue-200 { background-color: rgb(191 219 254 / 0.28); }
+  .border-blue-200 { border-color: rgb(191 219 254 / 0.4); }
+  .border-blue-300 { border-color: rgb(147 197 253 / 0.4); }
+  .text-blue-600 { color: rgb(96 165 250); }
+  .text-blue-700 { color: rgb(147 197 253); }
+  .text-blue-800 { color: rgb(191 219 254); }
+  .bg-violet-50 { background-color: rgb(245 243 255 / 0.14); }
+  .bg-violet-100 { background-color: rgb(237 233 254 / 0.2); }
+  .bg-violet-200 { background-color: rgb(221 214 254 / 0.28); }
+  .border-violet-200 { border-color: rgb(221 214 254 / 0.4); }
+  .border-violet-300 { border-color: rgb(196 181 253 / 0.4); }
+  .text-violet-600 { color: rgb(167 139 250); }
+  .text-violet-700 { color: rgb(196 181 253); }
+  .text-violet-800 { color: rgb(221 214 254); }
+  .bg-teal-50 { background-color: rgb(240 253 250 / 0.14); }
+  .bg-teal-100 { background-color: rgb(204 251 241 / 0.2); }
+  .bg-teal-200 { background-color: rgb(153 246 228 / 0.28); }
+  .border-teal-200 { border-color: rgb(153 246 228 / 0.4); }
+  .border-teal-300 { border-color: rgb(94 234 212 / 0.4); }
+  .text-teal-600 { color: rgb(45 212 191); }
+  .text-teal-700 { color: rgb(94 234 212); }
+  .text-teal-800 { color: rgb(153 246 228); }
+  .bg-primary-50 { background-color: rgb(255 241 240 / 0.14); }
+  .bg-primary-100 { background-color: rgb(255 224 222 / 0.2); }
+  .bg-primary-200 { background-color: rgb(255 198 194 / 0.28); }
+  .border-primary-200 { border-color: rgb(255 198 194 / 0.4); }
+  .border-primary-300 { border-color: rgb(255 154 148 / 0.4); }
+  .text-primary-600 { color: rgb(246 87 79); }
+  .text-primary-700 { color: rgb(255 154 148); }
+  .text-primary-800 { color: rgb(255 198 194); }
+}

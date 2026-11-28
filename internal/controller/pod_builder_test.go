@@ -3938,23 +3938,6 @@ func TestBuildGitInitContainer_HomeEnv(t *testing.T) {
 	}
 }
 
-func TestBuildGitSyncSidecar_HomeEnv(t *testing.T) {
-	gm := gitMount{
-		repository: "https://gitlab.example.com/repo.git",
-		ref:        "main",
-		mountPath:  "/workspace",
-	}
-	sysCfg := defaultSystemConfig()
-	c := buildGitSyncSidecar(gm, "git-context-0", 0, sysCfg)
-
-	if !hasEnvVar(c.Env, "HOME", DefaultHomeDir) {
-		t.Errorf("git-sync sidecar missing HOME=%s env var for SCC compatibility", DefaultHomeDir)
-	}
-	if !hasEnvVar(c.Env, "SHELL", DefaultShell) {
-		t.Errorf("git-sync sidecar missing SHELL=%s env var for SCC compatibility", DefaultShell)
-	}
-}
-
 func TestBuildContextInitContainer_HomeEnv(t *testing.T) {
 	sysCfg := defaultSystemConfig()
 	c := buildContextInitContainer("/workspace", nil, nil, sysCfg)

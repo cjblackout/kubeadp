@@ -202,11 +202,17 @@ function AgentTemplateDetailPage() {
                     </dd>
                   </div>
                 )}
-                {tmpl.agentImage && (
+                {tmpl.engine && (
                   <div>
-                    <dt className="text-xs text-stone-400">Agent Image</dt>
+                    <dt className="text-xs text-stone-400">Engine</dt>
+                    <dd className="mt-1 text-sm text-stone-700 font-mono">{tmpl.engine}</dd>
+                  </div>
+                )}
+                {(tmpl.kubeadpImage || tmpl.agentImage) && (
+                  <div>
+                    <dt className="text-xs text-stone-400">KubeADP / Worker Image</dt>
                     <dd className="mt-1 text-xs text-stone-700 font-mono bg-stone-50 px-3 py-2 rounded-lg border border-stone-100 break-all">
-                      {tmpl.agentImage}
+                      {tmpl.kubeadpImage || tmpl.agentImage}
                     </dd>
                   </div>
                 )}
@@ -220,6 +226,14 @@ function AgentTemplateDetailPage() {
                   <div>
                     <dt className="text-xs text-stone-400">Service Account</dt>
                     <dd className="mt-1 text-sm text-stone-700 font-mono">{tmpl.serviceAccountName}</dd>
+                  </div>
+                )}
+                {tmpl.worker && Object.keys(tmpl.worker).length > 0 && (
+                  <div className="col-span-2">
+                    <dt className="text-xs text-stone-400">Worker Settings</dt>
+                    <dd className="mt-1 text-xs text-stone-700 font-mono bg-stone-50 px-3 py-2 rounded-lg border border-stone-100 whitespace-pre-wrap">
+                      {JSON.stringify(tmpl.worker, null, 2)}
+                    </dd>
                   </div>
                 )}
               </div>

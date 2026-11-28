@@ -127,6 +127,7 @@ func (h *AgentSessionHandler) Get(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if r.URL.Query().Get("output") == "yaml" {
+		session.SetManagedFields(nil)
 		yamlBytes, err := yaml.Marshal(session)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "Failed to marshal YAML", err.Error())
@@ -173,9 +174,8 @@ func (h *AgentSessionHandler) Create(w http.ResponseWriter, r *http.Request) {
 			AgentRef: kubeopenv1alpha1.LocalAgentReference{
 				Name: req.AgentName,
 			},
-			Engine:           engine,
-			InstructionsFile: req.InstructionsFile,
-			Sandbox:          req.Sandbox,
+			Engine:  engine,
+			Sandbox: req.Sandbox,
 		},
 	}
 

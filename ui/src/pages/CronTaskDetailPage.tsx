@@ -477,6 +477,7 @@ function CronTaskDetailPage() {
                 No executions yet.
               </div>
             ) : (
+              <div className="overflow-x-auto">
               <table className="min-w-full divide-y divide-stone-100">
                 <thead className="bg-stone-50/60">
                   <tr>
@@ -552,6 +553,7 @@ function CronTaskDetailPage() {
                   ))}
                 </tbody>
               </table>
+              </div>
             )}
 
             {historyData?.pagination && historyData.pagination.totalCount > 20 && (

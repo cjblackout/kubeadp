@@ -9,7 +9,7 @@ A kubeadp release produces the following artifacts:
 | Artifact | Registry | Example |
 |----------|----------|---------|
 | Controller image | `ghcr.io/kubeopencode/kubeopencode` | `:v0.1.0` |
-| kubeadp-agent server image | `ghcr.io/cjblackout/kubeopencode/kubeadp-agent` | `:2026.11.64` |
+| kubeadp-agent server image | `ghcr.io/cjblackout/kubeadp-agent` | `:2026.11.64` |
 | Agent Devbox image | `ghcr.io/kubeopencode/kubeopencode-agent-devbox` | `:v0.1.0` |
 | Helm chart | `oci://ghcr.io/kubeopencode/helm-charts/kubeopencode` | `0.1.0` |
 | GitHub Release | github.com/kubeopencode/kubeopencode/releases | `v0.1.0` |
@@ -62,7 +62,7 @@ VERSION ?= NEW_VERSION
 
 Same as above — includes the `v` prefix.
 
-#### 2.3 `charts/kubeopencode/Chart.yaml`
+#### 2.3 `charts/kubeadp/Chart.yaml`
 
 ```yaml
 version: NEW_VERSION_BARE    # e.g., 0.2.0 (no v prefix, Helm convention)
@@ -101,7 +101,7 @@ go run -ldflags "-X main.Version=NEW_VERSION" ./cmd/kubeopencode version
 # Expected output: kubeopencode version NEW_VERSION (e.g., v0.2.0)
 
 # Verify Helm chart renders correct image tags
-helm template kubeopencode charts/kubeopencode | grep 'image:'
+helm template kubeopencode charts/kubeadp | grep 'image:'
 # Expected: ghcr.io/kubeopencode/kubeopencode:NEW_VERSION (e.g., v0.2.0)
 ```
 
@@ -110,7 +110,7 @@ helm template kubeopencode charts/kubeopencode | grep 'image:'
 ### Step 4: Commit, Create PR, and Merge
 
 ```bash
-git add Makefile agents/Makefile charts/kubeopencode/Chart.yaml AGENTS.md
+git add Makefile agents/Makefile charts/kubeadp/Chart.yaml AGENTS.md
 git commit -s -m "chore: prepare NEW_VERSION release
 
 - Update VERSION to NEW_VERSION in Makefile and agents/Makefile
@@ -290,7 +290,7 @@ echo "$GITHUB_TOKEN" | helm registry login ghcr.io -u $GITHUB_ACTOR --password-s
 |------|---------|
 | `Makefile` | `VERSION ?=` default, build targets with ldflags |
 | `agents/Makefile` | Agent image `VERSION ?=` default |
-| `charts/kubeopencode/Chart.yaml` | Helm chart `version` and `appVersion` |
+| `charts/kubeadp/Chart.yaml` | Helm chart `version` and `appVersion` |
 | `cmd/kubeopencode/main.go` | `Version`, `GitCommit`, `BuildDate` variables (set via ldflags) |
 | `Dockerfile` | `ARG VERSION` passed to Go ldflags at build time |
 | `.github/workflows/release.yaml` | Release workflow triggered by `v*` tags |

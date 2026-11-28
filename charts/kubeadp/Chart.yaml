@@ -1,5 +1,5 @@
 apiVersion: v2
-name: kubeopencode
+name: kubeadp
 description: A Kubernetes-native system for executing AI agent tasks across multiple repositories
 type: application
 version: 0.2.0

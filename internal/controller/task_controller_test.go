@@ -2948,7 +2948,7 @@ var _ = Describe("TaskController", func() {
 					Namespace: taskNamespace,
 				},
 				Spec: kubeopenv1alpha1.AgentSpec{
-					ExecutorImage:      "ghcr.io/cjblackout/kubeopencode-agent-devbox:latest",
+					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "test-agent",
 					Port:               4096,

@@ -232,10 +232,10 @@ func TestCRDYAMLsContainCELRulesAndEnums(t *testing.T) {
 		"deploy/crds/kubeopencode.io_agents.yaml",
 		"deploy/crds/kubeopencode.io_agenttemplates.yaml",
 		"deploy/crds/kubeopencode.io_kubeopencodeconfigs.yaml",
-		"charts/kubeopencode/crds/kubeopencode.io_tasks.yaml",
-		"charts/kubeopencode/crds/kubeopencode.io_agents.yaml",
-		"charts/kubeopencode/crds/kubeopencode.io_agenttemplates.yaml",
-		"charts/kubeopencode/crds/kubeopencode.io_kubeopencodeconfigs.yaml",
+		"charts/kubeadp/crds/kubeopencode.io_tasks.yaml",
+		"charts/kubeadp/crds/kubeopencode.io_agents.yaml",
+		"charts/kubeadp/crds/kubeopencode.io_agenttemplates.yaml",
+		"charts/kubeadp/crds/kubeopencode.io_kubeopencodeconfigs.yaml",
 	}
 
 	for _, rel := range crdFiles {

@@ -370,9 +370,6 @@ func TestResolveContextContentFromReader_Git(t *testing.T) {
 		if !gm.syncEnabled {
 			t.Error("expected syncEnabled = true")
 		}
-		if gm.syncPolicy != kubeopenv1alpha1.GitSyncPolicyHotReload {
-			t.Errorf("syncPolicy = %q, want HotReload", gm.syncPolicy)
-		}
 		if gm.syncInterval != 10*time.Minute {
 			t.Errorf("syncInterval = %v, want 10m", gm.syncInterval)
 		}
@@ -391,9 +388,6 @@ func TestResolveContextContentFromReader_Git(t *testing.T) {
 		_, _, gm, err := resolveContextContentFromReader(reader, ctx, "default", "context", "/workspace", item, "/workspace/repo")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
-		}
-		if gm.syncPolicy != kubeopenv1alpha1.GitSyncPolicyHotReload {
-			t.Errorf("default syncPolicy = %q, want HotReload", gm.syncPolicy)
 		}
 		if gm.syncInterval != 5*time.Minute {
 			t.Errorf("default syncInterval = %v, want 5m", gm.syncInterval)
