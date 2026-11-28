@@ -160,7 +160,7 @@ func (h *TaskActionHandler) Retry(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := adpClient.Retry(r.Context(), jobID, req.Prompt); err != nil {
-		writeError(w, http.StatusBadGateway, "WorkerError", err.Error())
+		writeWorkerError(w, err)
 		return
 	}
 
@@ -180,7 +180,7 @@ func (h *TaskActionHandler) Kill(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := adpClient.Kill(r.Context(), jobID); err != nil {
-		writeError(w, http.StatusBadGateway, "WorkerError", err.Error())
+		writeWorkerError(w, err)
 		return
 	}
 
@@ -207,7 +207,7 @@ func (h *TaskActionHandler) Commit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := adpClient.Commit(r.Context(), jobID, req.Message, req.Only, req.Exclude); err != nil {
-		writeError(w, http.StatusBadGateway, "WorkerError", err.Error())
+		writeWorkerError(w, err)
 		return
 	}
 
@@ -232,7 +232,7 @@ func (h *TaskActionHandler) Discard(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := adpClient.Discard(r.Context(), jobID, req.Files); err != nil {
-		writeError(w, http.StatusBadGateway, "WorkerError", err.Error())
+		writeWorkerError(w, err)
 		return
 	}
 
@@ -258,7 +258,7 @@ func (h *TaskActionHandler) Clean(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := adpClient.Clean(r.Context(), jobID, req.Force, req.PurgeLog); err != nil {
-		writeError(w, http.StatusBadGateway, "WorkerError", err.Error())
+		writeWorkerError(w, err)
 		return
 	}
 
@@ -283,7 +283,7 @@ func (h *TaskActionHandler) Review(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := adpClient.Review(r.Context(), jobID, req.ReviewerModel); err != nil {
-		writeError(w, http.StatusBadGateway, "WorkerError", err.Error())
+		writeWorkerError(w, err)
 		return
 	}
 
@@ -308,7 +308,7 @@ func (h *TaskActionHandler) Message(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := adpClient.Message(r.Context(), jobID, req.Text); err != nil {
-		writeError(w, http.StatusBadGateway, "WorkerError", err.Error())
+		writeWorkerError(w, err)
 		return
 	}
 
@@ -328,7 +328,7 @@ func (h *TaskActionHandler) Interrupt(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := adpClient.Interrupt(r.Context(), jobID); err != nil {
-		writeError(w, http.StatusBadGateway, "WorkerError", err.Error())
+		writeWorkerError(w, err)
 		return
 	}
 
@@ -353,7 +353,7 @@ func (h *TaskActionHandler) Pause(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := adpClient.Pause(r.Context(), jobID, req.Paused); err != nil {
-		writeError(w, http.StatusBadGateway, "WorkerError", err.Error())
+		writeWorkerError(w, err)
 		return
 	}
 
@@ -377,7 +377,7 @@ func (h *TaskActionHandler) Compact(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := adpClient.Compact(r.Context(), jobID); err != nil {
-		writeError(w, http.StatusBadGateway, "WorkerError", err.Error())
+		writeWorkerError(w, err)
 		return
 	}
 
@@ -398,7 +398,7 @@ func (h *TaskActionHandler) Fork(w http.ResponseWriter, r *http.Request) {
 
 	newID, err := adpClient.Fork(r.Context(), jobID)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "WorkerError", err.Error())
+		writeWorkerError(w, err)
 		return
 	}
 
@@ -423,7 +423,7 @@ func (h *TaskActionHandler) Revert(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := adpClient.Revert(r.Context(), jobID, req.Commit); err != nil {
-		writeError(w, http.StatusBadGateway, "WorkerError", err.Error())
+		writeWorkerError(w, err)
 		return
 	}
 
@@ -444,7 +444,7 @@ func (h *TaskActionHandler) Export(w http.ResponseWriter, r *http.Request) {
 
 	reader, err := adpClient.Export(r.Context(), jobID)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "WorkerError", err.Error())
+		writeWorkerError(w, err)
 		return
 	}
 	defer reader.Close()
@@ -469,7 +469,7 @@ func (h *TaskActionHandler) Diff(w http.ResponseWriter, r *http.Request) {
 
 	diffStr, err := adpClient.Diff(r.Context(), jobID, stat)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "WorkerError", err.Error())
+		writeWorkerError(w, err)
 		return
 	}
 
@@ -500,10 +500,13 @@ func (h *TaskActionHandler) Files(w http.ResponseWriter, r *http.Request) {
 
 	fileList, err := adpClient.Files(r.Context(), jobID, pathFilter, depth)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "WorkerError", err.Error())
+		writeWorkerError(w, err)
 		return
 	}
 
+	if fileList == nil {
+		fileList = []string{}
+	}
 	writeJSON(w, http.StatusOK, fileList)
 }
 
@@ -529,7 +532,7 @@ func (h *TaskActionHandler) Cat(w http.ResponseWriter, r *http.Request) {
 
 	content, err := adpClient.Cat(r.Context(), jobID, filePath, lines, maxBytes)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "WorkerError", err.Error())
+		writeWorkerError(w, err)
 		return
 	}
 
@@ -558,7 +561,7 @@ func (h *TaskActionHandler) Log(w http.ResponseWriter, r *http.Request) {
 
 	content, nextOffset, err := adpClient.Log(r.Context(), jobID, offset)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "WorkerError", err.Error())
+		writeWorkerError(w, err)
 		return
 	}
 
@@ -581,7 +584,7 @@ func (h *TaskActionHandler) Events(w http.ResponseWriter, r *http.Request) {
 
 	eventChan, err := adpClient.Events(r.Context(), jobID)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "WorkerError", err.Error())
+		writeWorkerError(w, err)
 		return
 	}
 
@@ -623,7 +626,7 @@ func (h *TaskActionHandler) Todo(w http.ResponseWriter, r *http.Request) {
 
 	items, err := adpClient.Todo(r.Context(), jobID)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "WorkerError", err.Error())
+		writeWorkerError(w, err)
 		return
 	}
 
@@ -643,7 +646,7 @@ func (h *TaskActionHandler) Permissions(w http.ResponseWriter, r *http.Request) 
 
 	perms, err := adpClient.Permissions(r.Context(), jobID)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "WorkerError", err.Error())
+		writeWorkerError(w, err)
 		return
 	}
 

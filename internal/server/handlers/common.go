@@ -6,6 +6,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -17,6 +18,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	"github.com/kubeopencode/kubeopencode/internal/kubeadp"
 	"github.com/kubeopencode/kubeopencode/internal/server/types"
 )
 
@@ -34,6 +36,18 @@ func writeError(w http.ResponseWriter, status int, err string, message string) {
 		Message: message,
 		Code:    status,
 	})
+}
+
+// writeWorkerError reports a kubeadp-agent worker failure. A 4xx answer from
+// the worker is the caller's problem (nothing to export, unknown job, bad
+// input) and is passed through; anything else is a bad gateway.
+func writeWorkerError(w http.ResponseWriter, err error) {
+	var apiErr *kubeadp.APIError
+	if errors.As(err, &apiErr) && apiErr.Status >= 400 && apiErr.Status < 500 {
+		writeError(w, apiErr.Status, "WorkerError", err.Error())
+		return
+	}
+	writeError(w, http.StatusBadGateway, "WorkerError", err.Error())
 }
 
 // clientFromContext returns the impersonated client from context or falls back to the default.

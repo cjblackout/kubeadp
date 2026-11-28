@@ -80,7 +80,7 @@ func (h *AgentWorkerHandler) Info(w http.ResponseWriter, r *http.Request) {
 
 	info, err := client.Info(r.Context())
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "WorkerError", err.Error())
+		writeWorkerError(w, err)
 		return
 	}
 
@@ -100,7 +100,7 @@ func (h *AgentWorkerHandler) Capabilities(w http.ResponseWriter, r *http.Request
 
 	caps, err := client.Capabilities(r.Context())
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "WorkerError", err.Error())
+		writeWorkerError(w, err)
 		return
 	}
 
@@ -120,7 +120,7 @@ func (h *AgentWorkerHandler) Models(w http.ResponseWriter, r *http.Request) {
 
 	models, err := client.Models(r.Context())
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "WorkerError", err.Error())
+		writeWorkerError(w, err)
 		return
 	}
 
@@ -142,7 +142,7 @@ func (h *AgentWorkerHandler) Quota(w http.ResponseWriter, r *http.Request) {
 
 	quota, err := client.Quota(r.Context(), fresh)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "WorkerError", err.Error())
+		writeWorkerError(w, err)
 		return
 	}
 
@@ -162,7 +162,7 @@ func (h *AgentWorkerHandler) Projects(w http.ResponseWriter, r *http.Request) {
 
 	projects, err := client.Projects(r.Context())
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "WorkerError", err.Error())
+		writeWorkerError(w, err)
 		return
 	}
 
@@ -190,7 +190,7 @@ func (h *AgentWorkerHandler) Jobs(w http.ResponseWriter, r *http.Request) {
 
 	jobs, err := client.List(r.Context(), filter)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "WorkerError", err.Error())
+		writeWorkerError(w, err)
 		return
 	}
 
@@ -210,7 +210,7 @@ func (h *AgentWorkerHandler) AuthStatus(w http.ResponseWriter, r *http.Request) 
 
 	st, err := client.AuthStatus(r.Context())
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "WorkerError", err.Error())
+		writeWorkerError(w, err)
 		return
 	}
 
@@ -230,7 +230,7 @@ func (h *AgentWorkerHandler) AuthStart(w http.ResponseWriter, r *http.Request) {
 
 	startRes, err := client.AuthStart(r.Context())
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "WorkerError", err.Error())
+		writeWorkerError(w, err)
 		return
 	}
 
@@ -254,7 +254,7 @@ func (h *AgentWorkerHandler) AuthCode(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := client.AuthCode(r.Context(), req.Code); err != nil {
-		writeError(w, http.StatusBadGateway, "WorkerError", err.Error())
+		writeWorkerError(w, err)
 		return
 	}
 
@@ -273,7 +273,7 @@ func (h *AgentWorkerHandler) AuthCancel(w http.ResponseWriter, r *http.Request) 
 	}
 
 	if err := client.AuthCancel(r.Context()); err != nil {
-		writeError(w, http.StatusBadGateway, "WorkerError", err.Error())
+		writeWorkerError(w, err)
 		return
 	}
 
@@ -293,7 +293,7 @@ func (h *AgentWorkerHandler) RemoteControlStatus(w http.ResponseWriter, r *http.
 
 	st, err := client.RemoteControlStatus(r.Context())
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "WorkerError", err.Error())
+		writeWorkerError(w, err)
 		return
 	}
 
@@ -312,7 +312,7 @@ func (h *AgentWorkerHandler) RemoteControlEnable(w http.ResponseWriter, r *http.
 	}
 
 	if err := client.RemoteControlEnable(r.Context()); err != nil {
-		writeError(w, http.StatusBadGateway, "WorkerError", err.Error())
+		writeWorkerError(w, err)
 		return
 	}
 
@@ -331,7 +331,7 @@ func (h *AgentWorkerHandler) RemoteControlDisable(w http.ResponseWriter, r *http
 	}
 
 	if err := client.RemoteControlDisable(r.Context()); err != nil {
-		writeError(w, http.StatusBadGateway, "WorkerError", err.Error())
+		writeWorkerError(w, err)
 		return
 	}
 
@@ -354,7 +354,7 @@ func (h *AgentWorkerHandler) GC(w http.ResponseWriter, r *http.Request) {
 
 	res, err := client.GC(r.Context(), req)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "WorkerError", err.Error())
+		writeWorkerError(w, err)
 		return
 	}
 
@@ -376,7 +376,7 @@ func (h *AgentWorkerHandler) Init(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := client.Init(r.Context(), req); err != nil {
-		writeError(w, http.StatusBadGateway, "WorkerError", err.Error())
+		writeWorkerError(w, err)
 		return
 	}
 
@@ -395,7 +395,7 @@ func (h *AgentWorkerHandler) RepairJobs(w http.ResponseWriter, r *http.Request) 
 	}
 
 	if err := client.RepairAll(r.Context()); err != nil {
-		writeError(w, http.StatusBadGateway, "WorkerError", err.Error())
+		writeWorkerError(w, err)
 		return
 	}
 
@@ -416,7 +416,7 @@ func (h *AgentWorkerHandler) JobsetEnd(w http.ResponseWriter, r *http.Request) {
 
 	res, err := client.JobsetEnd(r.Context(), jobsetID, nil)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "WorkerError", err.Error())
+		writeWorkerError(w, err)
 		return
 	}
 
