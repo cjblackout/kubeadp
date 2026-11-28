@@ -289,3 +289,11 @@ The following fields can only be set on Agent (not on AgentTemplate):
 | `templateRef` | Reference to AgentTemplate |
 
 See [Agent Templates](agent-templates.md) for merge behavior when using `templateRef`.
+
+## Agent Roles (`worker` vs `orchestrator`) and `repo-sync`
+
+Agents support `spec.role`:
+- `worker` (default): runs `kubeadp-agent worker` to execute Tasks.
+- `orchestrator`: runs `kubeadp-agent orchestrator` with `AGENT_ORCHESTRATE_CONFIG=/etc/agent-orchestrate/config.json`, managing `AgentSession`s, optional A2A (`spec.orchestrator.a2a`), web terminal (`spec.orchestrator.webTerminal`), persistence (`spec.orchestrator.persistence`), and `repoSync` (`spec.orchestrator.repoSync`).
+
+Git contexts on all Agents are synced by `kubeadp-agent repo-sync` (configured via `/etc/kubeadp-agent/repo-sync.toml` from `<agent>-repo-sync` ConfigMap): an init container (`--once`) prepares the repositories and a `repo-sync` sidecar keeps them updated.

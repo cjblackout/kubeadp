@@ -2362,3 +2362,105 @@ func TestBuildServerDeployment_OTelEnableLLMTraces(t *testing.T) {
 		t.Error("expected OPENCODE_CONFIG_CONTENT to be set when enableLLMTraces is true")
 	}
 }
+
+func TestBuildServerDeployment_Orchestrator(t *testing.T) {
+	agent := &kubeopenv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "orch-agent",
+			Namespace: "default",
+		},
+		Spec: kubeopenv1alpha1.AgentSpec{
+			Role:         kubeopenv1alpha1.AgentRoleOrchestrator,
+			WorkspaceDir: "/workspace",
+			Contexts: []kubeopenv1alpha1.ContextItem{
+				{
+					Type:      kubeopenv1alpha1.ContextTypeGit,
+					MountPath: "repo",
+					Git: &kubeopenv1alpha1.GitContext{
+						Repository: "https://github.com/example/repo.git",
+					},
+				},
+			},
+		},
+	}
+
+	gm := []gitMount{{contextName: "repo", repository: "https://github.com/example/repo.git", mountPath: "/workspace/repo"}}
+	dep := BuildServerDeployment(agent, agentConfig{}, systemConfig{}, nil, nil, nil, gm, nil)
+	if len(dep.Spec.Template.Spec.Containers) == 0 {
+		t.Fatal("expected at least one container")
+	}
+	main := dep.Spec.Template.Spec.Containers[0]
+	if !strings.Contains(strings.Join(main.Command, " "), "kubeadp-agent orchestrator") {
+		t.Fatalf("expected main container command to run kubeadp-agent orchestrator, got %v", main.Command)
+	}
+
+	var foundRoleEnv bool
+	for _, e := range main.Env {
+		if e.Name == "KUBEADP_ROLE" && e.Value == "orchestrator" {
+			foundRoleEnv = true
+			break
+		}
+	}
+	if !foundRoleEnv {
+		t.Fatalf("expected KUBEADP_ROLE=orchestrator in env, got %+v", main.Env)
+	}
+
+	volNames := map[string]bool{}
+	for _, v := range dep.Spec.Template.Spec.Volumes {
+		volNames[v.Name] = true
+	}
+	if !volNames[RepoSyncConfigVolumeName] {
+		t.Fatalf("expected volume %q", RepoSyncConfigVolumeName)
+	}
+
+	var foundRepoSyncSidecar bool
+	for _, c := range dep.Spec.Template.Spec.Containers {
+		if c.Name == RepoSyncContainerName {
+			foundRepoSyncSidecar = true
+			var hasMount bool
+			for _, m := range c.VolumeMounts {
+				if m.MountPath == RepoSyncConfigPath {
+					hasMount = true
+					break
+				}
+			}
+			if !hasMount {
+				t.Fatalf("expected repo-sync sidecar to mount %q", RepoSyncConfigPath)
+			}
+		}
+	}
+	if !foundRepoSyncSidecar {
+		t.Fatal("expected repo-sync sidecar container")
+	}
+}
+
+func TestBuildServerDeployment_NoGitSyncOrGitInit(t *testing.T) {
+	for _, role := range []kubeopenv1alpha1.AgentRole{kubeopenv1alpha1.AgentRoleWorker, kubeopenv1alpha1.AgentRoleOrchestrator} {
+		agent := &kubeopenv1alpha1.Agent{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "agent-" + string(role),
+				Namespace: "default",
+			},
+			Spec: kubeopenv1alpha1.AgentSpec{
+				Role:         role,
+				WorkspaceDir: "/workspace",
+				Contexts: []kubeopenv1alpha1.ContextItem{
+					{
+						Type:      kubeopenv1alpha1.ContextTypeGit,
+						MountPath: "repo",
+						Git: &kubeopenv1alpha1.GitContext{
+							Repository: "https://github.com/example/repo.git",
+						},
+					},
+				},
+			},
+		}
+		gm := []gitMount{{contextName: "repo", repository: "https://github.com/example/repo.git", mountPath: "/workspace/repo"}}
+		dep := BuildServerDeployment(agent, agentConfig{}, systemConfig{}, nil, nil, nil, gm, nil)
+		for _, c := range append(dep.Spec.Template.Spec.InitContainers, dep.Spec.Template.Spec.Containers...) {
+			if c.Name == "git-sync" || c.Name == "git-init" {
+				t.Fatalf("role %s: unexpected legacy container %q", role, c.Name)
+			}
+		}
+	}
+}

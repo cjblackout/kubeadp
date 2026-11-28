@@ -13,7 +13,7 @@ import TerminalPanel from '../components/TerminalPanel';
 import { AgentWorkerTabs } from '../components/AgentWorkerTabs';
 import { DetailSkeleton } from '../components/Skeleton';
 
-type TabId = 'overview' | 'models' | 'quota' | 'projects' | 'jobs' | 'auth' | 'capabilities' | 'maintenance' | 'terminal' | 'share' | 'yaml';
+type TabId = 'overview' | 'sessions' | 'models' | 'quota' | 'projects' | 'jobs' | 'auth' | 'capabilities' | 'maintenance' | 'terminal' | 'share' | 'yaml';
 
 function SuspendResumeButton({ namespace, name, suspended, onSuccess }: { namespace: string; name: string; suspended: boolean; onSuccess: () => void }) {
   const [loading, setLoading] = useState(false);
@@ -413,6 +413,17 @@ const TABS: { id: TabId; label: string; icon: React.ReactNode }[] = [
     ),
   },
   {
+    id: 'sessions',
+    label: 'Orchestrator Sessions',
+    icon: (
+      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <rect x="2" y="3" width="20" height="14" rx="2" ry="2" />
+        <line x1="8" y1="21" x2="16" y2="21" />
+        <line x1="12" y1="17" x2="12" y2="21" />
+      </svg>
+    ),
+  },
+  {
     id: 'jobs',
     label: 'Worker Jobs',
     icon: (
@@ -495,7 +506,7 @@ function AgentDetailPage() {
 
   // Determine initial tab from URL hash
   const hashTab = location.hash.replace('#', '') as TabId;
-  const validTabs: TabId[] = ['overview', 'models', 'quota', 'projects', 'jobs', 'auth', 'capabilities', 'maintenance', 'terminal', 'share', 'yaml'];
+  const validTabs: TabId[] = ['overview', 'sessions', 'models', 'quota', 'projects', 'jobs', 'auth', 'capabilities', 'maintenance', 'terminal', 'share', 'yaml'];
   const initialTab: TabId = validTabs.includes(hashTab) ? hashTab : 'overview';
   const [activeTab, setActiveTab] = useState<TabId>(initialTab);
 
@@ -613,7 +624,12 @@ function AgentDetailPage() {
         {/* Tab Bar */}
         <div className="px-2 sm:px-6 border-b border-stone-100 bg-stone-50/50 overflow-x-auto">
           <nav className="flex space-x-1 -mb-px min-w-max" aria-label="Tabs">
-            {TABS.map((tab) => {
+            {TABS.filter((tab) => {
+            const isOrchestrator = agent.role === 'orchestrator';
+            if (tab.id === 'jobs' && isOrchestrator) return false;
+            if (tab.id === 'sessions' && !isOrchestrator) return false;
+            return true;
+          }).map((tab) => {
               const isActive = activeTab === tab.id;
               // Hide terminal tab if server not ready
               if (tab.id === 'terminal' && !terminalReady) return null;
@@ -1074,6 +1090,47 @@ function AgentDetailPage() {
                 </div>
               </div>
             )}
+          </div>
+        )}
+
+        {agent.role === 'orchestrator' && activeTab === 'overview' && (
+          <div className="px-6 py-4 border-t border-stone-800 space-y-4">
+            <h3 className="text-sm font-medium text-stone-200">Orchestrator Configuration &amp; Status</h3>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs text-stone-300">
+              <div className="rounded-lg bg-stone-900 border border-stone-800 p-3 space-y-1">
+                <div className="font-medium text-stone-200">Settings</div>
+                <div>Role: <span className="text-stone-100">{agent.role}</span></div>
+                <div>A2A: {agent.orchestrator?.a2a?.enabled !== false ? 'enabled' : 'disabled'} (port {agent.orchestrator?.a2a?.port ?? 8002})</div>
+                <div>Web Terminal: {agent.orchestrator?.webTerminal?.enabled ? `enabled (port ${agent.orchestrator?.webTerminal?.port ?? 8443})` : 'disabled'}</div>
+                <div>Repo Sync Period: {agent.orchestrator?.repoSync?.periodSeconds ?? 60}s</div>
+                <div>Persistence: {agent.orchestrator?.persistence?.enabled ? `enabled (${agent.orchestrator?.persistence?.size ?? 'default'})` : 'disabled'}</div>
+              </div>
+              <div className="rounded-lg bg-stone-900 border border-stone-800 p-3 space-y-1">
+                <div className="font-medium text-stone-200">Live Component Status</div>
+                <div>Deployment Ready: {agent.orchestratorStatus?.deploymentReady ? 'Yes' : 'No'}</div>
+                <div>Repo-Sync Sidecar Ready: {agent.orchestratorStatus?.repoSyncReady ? 'Yes' : 'No'}</div>
+                <div>Services: {agent.orchestratorStatus?.services?.join(', ') || 'None'}</div>
+                <div>PVCs: {agent.orchestratorStatus?.pvcs?.join(', ') || 'None'}</div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'sessions' && agent.role === 'orchestrator' && (
+          <div className="px-6 py-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-medium text-stone-200">Orchestrator Sessions</h3>
+              <Link
+                to="/agentsessions"
+                className="px-3 py-1.5 text-xs font-medium rounded bg-stone-800 hover:bg-stone-700 text-stone-100 border border-stone-700"
+              >
+                Manage Sessions
+              </Link>
+            </div>
+            <p className="text-xs text-stone-400">
+              View, create, and delete AgentSessions targeting <span className="text-stone-200 font-mono">{agent.name}</span> on the{' '}
+              <Link to="/agentsessions" className="text-stone-200 underline hover:text-white">AgentSessions</Link> page.
+            </p>
           </div>
         )}
 

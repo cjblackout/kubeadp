@@ -270,3 +270,7 @@ kubeopencodeConfig:
       # The controller also automatically injects: kubeopencode.task.name,
       # kubeopencode.task.namespace, kubeopencode.agent.name, k8s.namespace.name, k8s.pod.name.
       resourceAttributes: {}
+
+rbac:
+  examples:
+    enabled: false

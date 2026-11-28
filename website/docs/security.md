@@ -404,3 +404,63 @@ The controller creates one Secret per Agent, `<agent>-kubeadp`, owned by the Age
 - The controller and the KubeOpenCode server read the token from the Secret to query job results and to proxy requests to the worker. The server adds the bearer header itself; the token is never forwarded to the browser, written to logs, events or status.
 - Agents get no Kubernetes API rights, as before.
 - The sandbox of a worker job only passes through environment variables on its allow-list. The controller sets `KUBEADP_SANDBOX_ENV_ALLOW` to `OPENCODE_*` plus the environment variable names of the Agent's env-type credentials (names only, never values).
+
+## REST API Authorization Matrix
+
+When authentication is enabled, every `/api/v1` endpoint enforces a Kubernetes `SubjectAccessReview` (SAR) in the `kubeopencode.io` API group. Example ClusterRoles (`viewer`, `operator`, `admin`) are available in the Helm chart when `rbac.examples.enabled=true`.
+
+| Method & Path | Resource | Verb | Subresource |
+| :--- | :--- | :--- | :--- |
+| `GET /api/v1/info` | `kubeopencodeconfigs` | `get` | — |
+| `GET /api/v1/namespaces` | `tasks` | `list` | — |
+| `GET /api/v1/tasks` | `tasks` | `list` | — |
+| `GET /api/v1/namespaces/{ns}/tasks/` | `tasks` | `list` | — |
+| `POST /api/v1/namespaces/{ns}/tasks/` | `tasks` | `create` | — |
+| `GET /api/v1/namespaces/{ns}/tasks/{name}` | `tasks` | `get` | — |
+| `DELETE /api/v1/namespaces/{ns}/tasks/{name}` | `tasks` | `delete` | — |
+| `POST /api/v1/namespaces/{ns}/tasks/{name}/stop` | `tasks` | `update` | `stop` |
+| `GET /api/v1/namespaces/{ns}/tasks/{name}/logs` | `tasks` | `get` | `logs` |
+| `GET /api/v1/namespaces/{ns}/tasks/{name}/job-log` | `tasks` | `get` | `logs` |
+| `GET /api/v1/namespaces/{ns}/tasks/{name}/session` | `tasks` | `get` | `session` |
+| `GET /api/v1/namespaces/{ns}/tasks/{name}/session/messages` | `tasks` | `get` | `session` |
+| `POST /api/v1/namespaces/{ns}/tasks/{name}/{retry,kill,commit,discard,clean,review,message,interrupt,pause,compact,fork,revert}` | `tasks` | `update` | `<action>` |
+| `GET /api/v1/namespaces/{ns}/tasks/{name}/{export,diff,files,events,todo,permissions}` | `tasks` | `get` | `<inspection>` |
+| `GET /api/v1/namespaces/{ns}/tasks/{name}/cat` | `tasks` | `get` | `files` |
+| `GET /api/v1/crontasks`, `GET .../crontasks/` | `crontasks` | `list` | — |
+| `POST .../crontasks/` | `crontasks` | `create` | — |
+| `GET .../crontasks/{name}`, `GET .../history` | `crontasks` | `get` | — |
+| `PUT .../crontasks/{name}`, `POST .../suspend`, `POST .../resume` | `crontasks` | `update` | — |
+| `DELETE .../crontasks/{name}` | `crontasks` | `delete` | — |
+| `POST .../crontasks/{name}/trigger` | `crontasks` | `create` | `trigger` |
+| `GET /api/v1/agenttemplates`, `GET .../agenttemplates/` | `agenttemplates` | `list` | — |
+| `POST .../agenttemplates/` | `agenttemplates` | `create` | — |
+| `GET .../agenttemplates/{name}` | `agenttemplates` | `get` | — |
+| `PUT .../agenttemplates/{name}` | `agenttemplates` | `update` | — |
+| `DELETE .../agenttemplates/{name}` | `agenttemplates` | `delete` | — |
+| `GET /api/v1/agentsessions`, `GET .../agentsessions/` | `agentsessions` | `list` | — |
+| `POST .../agentsessions/` | `agentsessions` | `create` | — |
+| `GET .../agentsessions/{name}` | `agentsessions` | `get` | — |
+| `DELETE .../agentsessions/{name}` | `agentsessions` | `delete` | — |
+| `POST .../agentsessions/{name}/{start,stop,restart}` | `agentsessions` | `update` | — |
+| `GET .../agentsessions/{name}/log` | `agentsessions` | `get` | `logs` |
+| `POST .../agentsessions/{name}/message` | `agentsessions` | `update` | `input` |
+| `GET /api/v1/config` | `kubeopencodeconfigs` | `get` | — |
+| `PUT /api/v1/config` | `kubeopencodeconfigs` | `update` | — |
+| `GET /api/v1/registries`, `GET .../registries/` | `registries` | `list` | — |
+| `POST .../registries/` | `registries` | `create` | — |
+| `GET .../registries/{name}` | `registries` | `get` | — |
+| `PUT .../registries/{name}` | `registries` | `update` | — |
+| `DELETE .../registries/{name}` | `registries` | `delete` | — |
+| `GET /api/v1/agents`, `GET .../agents/` | `agents` | `list` | — |
+| `POST .../agents/` | `agents` | `create` | — |
+| `GET .../agents/{name}` | `agents` | `get` | — |
+| `PUT .../agents/{name}`, `POST .../suspend`, `POST .../resume` | `agents` | `update` | — |
+| `DELETE .../agents/{name}` | `agents` | `delete` | — |
+| `GET .../agents/{name}/share` | `agents` | `get` | `share` |
+| `POST .../agents/{name}/share`, `DELETE .../agents/{name}/share` | `agents` | `update` | `share` |
+| `GET .../agents/{name}/terminal` | `agents` | `create` | `terminal` |
+| `GET .../agents/{name}/worker/{info,capabilities,models,quota,projects,jobs}` | `agents` | `get` | `worker/<name>` |
+| `GET .../agents/{name}/worker/{auth/status,remote-control/status}` | `agents` | `get` | `worker/auth` |
+| `POST .../agents/{name}/worker/{auth/*,remote-control/*}` | `agents` | `update` | `worker/auth` |
+| `POST .../agents/{name}/worker/{gc,init}` | `agents` | `update` | `worker/maintenance` |
+| `POST .../agents/{name}/worker/{jobs/repair,jobsets/{id}/end}` | `agents` | `update` | `worker/jobs` |

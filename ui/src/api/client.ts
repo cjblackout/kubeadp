@@ -437,12 +437,51 @@ export interface GCResult {
   freed_bytes?: number;
 }
 
+export type AgentRole = 'worker' | 'orchestrator';
+
+export interface OrchestratorA2AConfig {
+  enabled?: boolean;
+  port?: number;
+}
+
+export interface OrchestratorWebTerminalConfig {
+  enabled?: boolean;
+  port?: number;
+}
+
+export interface OrchestratorRepoSyncConfig {
+  periodSeconds?: number;
+}
+
+export interface OrchestratorPersistenceConfig {
+  enabled?: boolean;
+  size?: string;
+  storageClassName?: string;
+}
+
+export interface OrchestratorConfig {
+  a2a?: OrchestratorA2AConfig;
+  webTerminal?: OrchestratorWebTerminalConfig;
+  repoSync?: OrchestratorRepoSyncConfig;
+  persistence?: OrchestratorPersistenceConfig;
+}
+
+export interface OrchestratorStatus {
+  deploymentReady?: boolean;
+  repoSyncReady?: boolean;
+  services?: string[];
+  pvcs?: string[];
+}
+
 export interface Agent {
   name: string;
   namespace: string;
+  role?: AgentRole;
   profile?: string;
   engine?: 'opencode' | 'agy' | 'claude';
   worker?: WorkerConfigInput;
+  orchestrator?: OrchestratorConfig;
+  orchestratorStatus?: OrchestratorStatus;
   templateRef?: AgentReference;
   executorImage?: string;
   kubeadpImage?: string;
@@ -472,8 +511,10 @@ export interface Agent {
 export interface AgentTemplate {
   name: string;
   namespace: string;
+  role?: AgentRole;
   engine?: 'opencode' | 'agy' | 'claude';
   worker?: WorkerConfigInput;
+  orchestrator?: OrchestratorConfig;
   agentImage?: string;
   kubeadpImage?: string;
   executorImage?: string;
