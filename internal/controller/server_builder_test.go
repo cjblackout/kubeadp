@@ -1310,8 +1310,11 @@ func TestBuildServerDeployment_WithoutSessionPersistence(t *testing.T) {
 
 	// Verify no session PVC volume
 	for _, vol := range deployment.Spec.Template.Spec.Volumes {
-		if vol.Name == ServerSessionVolumeName {
+		if vol.Name == ServerSessionVolumeName && vol.PersistentVolumeClaim != nil {
 			t.Error("session PVC volume should not be present without persistence config")
+		}
+		if vol.Name == ServerSessionVolumeName && vol.EmptyDir == nil {
+			t.Error("expected an emptyDir state volume without persistence config")
 		}
 	}
 
