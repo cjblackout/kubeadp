@@ -162,6 +162,7 @@ export interface AssemblyPluginInput {
 }
 
 export interface CreateAgentTemplateRequest {
+  role?: AgentRole;
   name: string;
   engine?: 'opencode' | 'agy' | 'claude';
   worker?: WorkerConfigInput;
@@ -255,6 +256,7 @@ export interface WorkerConfigInput {
 
 export interface CreateAgentRequest {
   name: string;
+  role?: AgentRole;
   profile?: string;
   engine?: 'opencode' | 'agy' | 'claude';
   worker?: WorkerConfigInput;

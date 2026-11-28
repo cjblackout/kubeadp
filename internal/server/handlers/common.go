@@ -217,3 +217,11 @@ func setUpstreamAuth(h http.Header, token string) {
 		h.Set("Authorization", "Bearer "+t)
 	}
 }
+
+// roleOrNil returns a pointer to the role, or nil when it is unset.
+func roleOrNil(r kubeopenv1alpha1.AgentRole) *kubeopenv1alpha1.AgentRole {
+	if r == "" {
+		return nil
+	}
+	return &r
+}

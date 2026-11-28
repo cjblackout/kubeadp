@@ -229,6 +229,9 @@ func (h *AgentTemplateHandler) Create(w http.ResponseWriter, r *http.Request) {
 	if req.Engine != nil {
 		tmpl.Spec.Engine = req.Engine
 	}
+	if req.Role != nil {
+		tmpl.Spec.Role = *req.Role
+	}
 	if req.Worker != nil {
 		tmpl.Spec.Worker = req.Worker
 	}
@@ -332,6 +335,7 @@ func templateToResponse(tmpl *kubeopenv1alpha1.AgentTemplate) types.AgentTemplat
 		Contexts:           contextsToItems(tmpl.Spec.Contexts),
 		Skills:             skillsToInfo(tmpl.Spec.Skills),
 		Engine:             tmpl.Spec.Engine,
+		Role:               roleOrNil(tmpl.Spec.Role),
 		Worker:             tmpl.Spec.Worker,
 	}
 }

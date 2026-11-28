@@ -269,6 +269,7 @@ func agentToResponse(agent *kubeopenv1alpha1.Agent) types.AgentResponse {
 	resp.Plugins = pluginsToInfo(agent.Spec.Plugins)
 	resp.Config = rawExtensionToMap(agent.Spec.Config)
 	resp.Engine = agent.Spec.Engine
+	resp.Role = roleOrNil(agent.Spec.Role)
 	resp.Worker = agent.Spec.Worker
 	resp.WorkerStatus = agent.Status.Worker
 
@@ -411,6 +412,9 @@ func (h *AgentHandler) Create(w http.ResponseWriter, r *http.Request) {
 
 	if req.Engine != nil {
 		agent.Spec.Engine = req.Engine
+	}
+	if req.Role != nil {
+		agent.Spec.Role = *req.Role
 	}
 	if req.Worker != nil {
 		agent.Spec.Worker = req.Worker

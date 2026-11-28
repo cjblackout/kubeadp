@@ -145,6 +145,7 @@ type CreateAgentRequest struct {
 
 	// Engine & Worker configuration
 	Engine *kubeopenv1alpha1.AgentEngine  `json:"engine,omitempty"`
+	Role   *kubeopenv1alpha1.AgentRole    `json:"role,omitempty"`
 	Worker *kubeopenv1alpha1.WorkerConfig `json:"worker,omitempty"`
 }
 
@@ -291,6 +292,7 @@ type AgentResponse struct {
 	Conditions         []Condition                    `json:"conditions,omitempty"`
 	ServerStatus       *ServerStatusInfo              `json:"serverStatus,omitempty"`
 	Engine             *kubeopenv1alpha1.AgentEngine  `json:"engine,omitempty"`
+	Role               *kubeopenv1alpha1.AgentRole    `json:"role,omitempty"`
 	Worker             *kubeopenv1alpha1.WorkerConfig `json:"worker,omitempty"`
 	WorkerStatus       *kubeopenv1alpha1.WorkerStatus `json:"workerStatus,omitempty"`
 }
@@ -318,6 +320,7 @@ type AgentTemplateResponse struct {
 	Conditions         []Condition                    `json:"conditions,omitempty"`
 	AgentCount         int                            `json:"agentCount"`
 	Engine             *kubeopenv1alpha1.AgentEngine  `json:"engine,omitempty"`
+	Role               *kubeopenv1alpha1.AgentRole    `json:"role,omitempty"`
 	Worker             *kubeopenv1alpha1.WorkerConfig `json:"worker,omitempty"`
 }
 
@@ -481,6 +484,7 @@ type CreateAgentTemplateRequest struct {
 
 	// Engine & Worker configuration
 	Engine *kubeopenv1alpha1.AgentEngine  `json:"engine,omitempty"`
+	Role   *kubeopenv1alpha1.AgentRole    `json:"role,omitempty"`
 	Worker *kubeopenv1alpha1.WorkerConfig `json:"worker,omitempty"`
 }
 
