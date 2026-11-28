@@ -1,6 +1,6 @@
 # Roadmap
 
-This file tracks changes planned for this fork (`cjblackout/kubeopencode`), which
+This file tracks changes planned for this fork (`cjblackout/kubeadp`), which
 is built by `.github/workflows/build.yaml`.
 
 ## 1. Per-task worktrees and per-task memory banks
@@ -89,7 +89,7 @@ status:
 spec:
   worktrees:
     enabled: true
-    helperImage: ghcr.io/cjblackout/kubeopencode-worktree-helper:<tag>
+    helperImage: ghcr.io/cjblackout/kubeadp-worktree-helper:<tag>
     allowedRepositories: ["https://github.com/cjblackout/*"]
     defaultBankId: default        # bank used by Tasks that set no bankId (see 1.7)
     maxWorktrees: 20

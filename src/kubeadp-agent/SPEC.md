@@ -1882,7 +1882,7 @@ on the A2A routes).
 ## 11. Deployment Constraints
 
 ### 11.1 One image, two roles
-A single image `ghcr.io/cjblackout/kubeopencode/kubeadp-agent` serves both roles,
+A single image `ghcr.io/cjblackout/kubeadp-agent` serves both roles,
 built with features `a2a` (plus `cli,server`), containing `kubeadp-agent` and `agent-run` and
 the engine harnesses (`claude`, `agy` at `/usr/local/libexec/agy`, `ttyd`,
 `tini`). `KUBEADP_ROLE` invalid exits 2. Every on-main image build bumps the

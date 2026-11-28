@@ -33,8 +33,8 @@ When configuring an Agent, the controller resolves the server container as follo
 
 ### Default Images
 
-- Server: `ghcr.io/cjblackout/kubeopencode/kubeadp-agent:2026.11.64`
-- Devbox executor: `ghcr.io/cjblackout/kubeopencode-agent-devbox:latest`
+- Server: `ghcr.io/cjblackout/kubeadp-agent:2026.11.64`
+- Devbox executor: `ghcr.io/cjblackout/kubeadp-devbox:latest`
 
 ## Building Agent Images
 

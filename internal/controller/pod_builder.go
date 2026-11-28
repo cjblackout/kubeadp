@@ -268,15 +268,15 @@ const (
 	// server container image of Agent Deployments, and the image of the
 	// kubeadp-init container that provisions /tools when an explicit
 	// executorImage is used or a Task Pod runs opencode from /tools.
-	DefaultKubeadpImage = "ghcr.io/cjblackout/kubeopencode/kubeadp-agent:2026.11.64"
+	DefaultKubeadpImage = "ghcr.io/cjblackout/kubeadp-agent:2026.11.64"
 
 	// DefaultExecutorImage is the default worker container image for task execution.
 	// This is the development environment where tasks actually run.
-	DefaultExecutorImage = "ghcr.io/cjblackout/kubeopencode-agent-devbox:latest"
+	DefaultExecutorImage = "ghcr.io/cjblackout/kubeadp-devbox:latest"
 
 	// DefaultKubeOpenCodeImage is the default kubeopencode container image.
 	// This unified image provides: controller, git-init (Git clone), etc.
-	DefaultKubeOpenCodeImage = "ghcr.io/cjblackout/kubeopencode:latest"
+	DefaultKubeOpenCodeImage = "ghcr.io/cjblackout/kubeadp:latest"
 
 	// ToolsVolumeName is the volume name for sharing OpenCode binary between containers
 	ToolsVolumeName = "tools"

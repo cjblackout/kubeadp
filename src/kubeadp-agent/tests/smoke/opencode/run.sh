@@ -20,12 +20,12 @@ if [ -z "$SMOKE_IMAGE" ]; then
   fi
 
   if [ -n "$RESOLVED_TAG" ]; then
-    SMOKE_IMAGE="ghcr.io/cjblackout/kubeopencode/kubeadp-agent:${RESOLVED_TAG}"
+    SMOKE_IMAGE="ghcr.io/cjblackout/kubeadp-agent:${RESOLVED_TAG}"
     echo "Resolved SMOKE_IMAGE from release tag: ${SMOKE_IMAGE}"
   else
     echo "ERROR: SMOKE_IMAGE is not set and no release tag could be discovered via git or gh." >&2
     echo "       Please provide SMOKE_IMAGE explicitly, e.g.:" >&2
-    echo "       SMOKE_IMAGE=ghcr.io/cjblackout/kubeopencode/kubeadp-agent:2026.11.61 $0" >&2
+    echo "       SMOKE_IMAGE=ghcr.io/cjblackout/kubeadp-agent:2026.11.61 $0" >&2
     exit 1
   fi
 fi

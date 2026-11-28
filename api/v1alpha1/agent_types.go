@@ -221,7 +221,7 @@ type AgentSpec struct {
 	// bundled opencode CLI; it runs the worker as the server container by
 	// default, and carries the kubeadp-init container that copies the binaries
 	// to /tools when an explicit executorImage is used.
-	// If not specified, defaults to "ghcr.io/cjblackout/kubeopencode/kubeadp-agent:2026.11.64".
+	// If not specified, defaults to "ghcr.io/cjblackout/kubeadp-agent:2026.11.64".
 	// +optional
 	KubeadpImage string `json:"kubeadpImage,omitempty"`
 

@@ -2,7 +2,7 @@ name: build-kubeadp-agent
 
 # Builds the kubeadp-agent image (docker/kubeadp-agent/Dockerfile) when the
 # one agent package (src/kubeadp-agent) or its docker dir changes, versions
-# it, pushes it to GHCR (ghcr.io/cjblackout/kubeopencode/kubeadp-agent) and, on
+# it, pushes it to GHCR (ghcr.io/cjblackout/kubeadp-agent) and, on
 # main, tags the release (kubeadp-agent-<version>). Nothing is committed to any
 # deployment repository: consumers (such as a cluster deployment) PIN a released version
 # explicitly, so a rollout is a deliberate change on their side.
@@ -10,7 +10,7 @@ name: build-kubeadp-agent
 # Runs on push to main and on pull_request (and workflow_dispatch) so PR CI
 # exercises the same image build/checks. Tag differences:
 #   push/dispatch (main) -> YYYY.MM.<X> stable version, image tag
-#                           ghcr.io/cjblackout/kubeopencode/kubeadp-agent:YYYY.MM.<X>,
+#                           ghcr.io/cjblackout/kubeadp-agent:YYYY.MM.<X>,
 #                           release git-tagged kubeadp-agent-YYYY.MM.<X>.
 #   pull_request         -> PR version YYYY.MM.<Major>-rc<N> (the existing rc
 #                           scheme), image tagged :YYYY.MM.<Major>-rc<N> pushed
@@ -221,7 +221,7 @@ jobs:
           # Cached layers make retries cheap (only the failed network step
           # repeats). A final failure still fails the step (set -e).
           retry() { local n=0; until "$@"; do n=$((n+1)); if [ "$n" -ge 3 ]; then return 1; fi; echo "::warning::command failed (attempt $n), retrying in 20s: $*" >&2; sleep 20; done; }
-          IMAGE="ghcr.io/cjblackout/kubeopencode/kubeadp-agent:${VERSION}"
+          IMAGE="ghcr.io/cjblackout/kubeadp-agent:${VERSION}"
           # --network=host: dockerd runs --bridge=none (no netfilter under gVisor),
           # so build RUN steps must use the sandbox netns for egress.
           # --progress=plain: explicit plain log stream for build diagnostics.

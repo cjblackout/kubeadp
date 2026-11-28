@@ -32,7 +32,7 @@ helm install kubeopencode ./charts/kubeopencode \
 cat > my-values.yaml <<EOF
 controller:
   image:
-    repository: ghcr.io/cjblackout/kubeopencode
+    repository: ghcr.io/cjblackout/kubeadp
     tag: v0.0.26
 
   resources:
@@ -91,7 +91,7 @@ The following table lists the configurable parameters of the kubeadp chart and t
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `controller.image.repository` | Controller image repository | `ghcr.io/cjblackout/kubeopencode` |
+| `controller.image.repository` | Controller image repository | `ghcr.io/cjblackout/kubeadp` |
 | `controller.image.tag` | Controller image tag | `""` (uses chart appVersion) |
 | `controller.image.pullPolicy` | Image pull policy | `IfNotPresent` |
 | `controller.replicas` | Number of controller replicas | `1` |
@@ -161,7 +161,7 @@ metadata:
   name: default
   namespace: kubeopencode-system
 spec:
-  executorImage: ghcr.io/cjblackout/kubeopencode-agent-devbox:latest
+  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
   workspaceDir: /workspace
   serviceAccountName: kubeopencode-agent
   credentials:
