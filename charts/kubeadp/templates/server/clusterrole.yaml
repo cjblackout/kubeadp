@@ -67,6 +67,9 @@ rules:
 - apiGroups: [""]
   resources: ["users", "groups", "serviceaccounts"]
   verbs: ["impersonate"]
+- apiGroups: ["authentication.k8s.io"]
+  resources: ["uids"]
+  verbs: ["impersonate"]
 # TokenReview for Bearer token authentication
 - apiGroups: ["authentication.k8s.io"]
   resources: ["tokenreviews"]
