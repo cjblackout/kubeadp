@@ -38,10 +38,6 @@ const (
 	// AgentConditionSuspended indicates whether the Agent is intentionally suspended.
 	AgentConditionSuspended = "Suspended"
 
-	// AgentConditionGitSyncPending indicates a Git sync rollout is waiting
-	// for active Tasks to complete before triggering a Deployment update.
-	AgentConditionGitSyncPending = "GitSyncPending"
-
 	// AgentConditionStandbyConfigWarning indicates a warning about standby configuration.
 	AgentConditionStandbyConfigWarning = "StandbyConfigWarning"
 
@@ -61,9 +57,6 @@ const (
 	DefaultServerReconcileInterval = 30 * time.Second
 )
 
-// GitLsRemoteFunc is the function signature for checking remote Git refs.
-type GitLsRemoteFunc func(ctx context.Context, repo, ref, secretName string) (string, error)
-
 // CountActiveTasksFunc is the function signature for counting active tasks.
 type CountActiveTasksFunc func(ctx context.Context, agentName, namespace string) (int, error)
 
@@ -74,8 +67,6 @@ type AgentReconciler struct {
 	Scheme   *runtime.Scheme
 	Recorder events.EventRecorder
 
-	// GitLsRemoteFn checks remote Git refs. Defaults to gitLsRemote.
-	GitLsRemoteFn GitLsRemoteFunc
 	// CountActiveTasksFn counts active tasks. Defaults to r.countActiveTasks.
 	CountActiveTasksFn CountActiveTasksFunc
 }
@@ -199,6 +190,11 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		return ctrl.Result{}, nil
 	}
 
+	// Orchestrator settings of the template are defaults for the Agent's own blocks.
+	if tmpl != nil && IsOrchestrator(&agent) {
+		agent.Spec.Orchestrator = MergeOrchestrator(agent.Spec.Orchestrator, tmpl.Spec.Orchestrator)
+	}
+
 	// Reconcile persistence PVCs if configured
 	if err := r.reconcilePVC(ctx, &agent, BuildServerSessionPVC, "session"); err != nil {
 		logger.Error(err, "Failed to reconcile session PVC")
@@ -209,29 +205,40 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		return ctrl.Result{}, err
 	}
 
-	// Reconcile Git sync (detect remote changes, handle rollout with Task protection)
-	gitHashAnnotations, syncRequeueAfter, err := r.reconcileGitSync(ctx, &agent, gitMounts)
+	annotations := map[string]string{}
+	workerConfigHash := sha256.Sum256(renderedWorker.ConfigTOML)
+	annotations[WorkerConfigHashAnnotationKey] = fmt.Sprintf("%x", workerConfigHash)
+
+	// repo-sync configuration (all Git contexts); a change rolls the Deployment
+	// because the sidecar reads its configuration at start.
+	repoSyncHash, err := r.reconcileRepoSync(ctx, &agent, agentCfg, gitMounts)
 	if err != nil {
-		logger.Error(err, "Failed to reconcile git sync")
+		logger.Error(err, "Failed to reconcile repo-sync")
 		return ctrl.Result{}, err
 	}
-
-	if gitHashAnnotations == nil {
-		gitHashAnnotations = make(map[string]string)
+	if repoSyncHash != "" {
+		annotations[RepoSyncHashAnnotationKey] = repoSyncHash
 	}
-	workerConfigHash := sha256.Sum256(renderedWorker.ConfigTOML)
-	gitHashAnnotations[WorkerConfigHashAnnotationKey] = fmt.Sprintf("%x", workerConfigHash)
+
+	// Orchestrator components (supervisor config, instructions, preview Service)
+	var mutate func(*appsv1.Deployment)
+	if IsOrchestrator(&agent) {
+		if mutate, err = r.reconcileOrchestrator(ctx, &agent, agentCfg); err != nil {
+			logger.Error(err, "Failed to reconcile orchestrator")
+			return ctrl.Result{}, err
+		}
+	}
 
 	// Add context ConfigMap content hash to pod template annotations.
 	// This triggers a Deployment rolling update when ConfigMap content changes
 	// (e.g., skills.paths, config JSON, text context content) — changes that
 	// don't affect the Deployment spec but require a Pod restart to take effect.
 	if contextConfigMap != nil && len(contextConfigMap.Data) > 0 {
-		gitHashAnnotations[ContextHashAnnotationKey] = hashConfigMapData(contextConfigMap.Data)
+		annotations[ContextHashAnnotationKey] = hashConfigMapData(contextConfigMap.Data)
 	}
 
 	// Reconcile the Deployment (with context support)
-	if err := r.reconcileDeployment(ctx, &agent, agentCfg, sysCfg, contextConfigMap, fileMounts, dirMounts, gitMounts, gitHashAnnotations); err != nil {
+	if err := r.reconcileDeployment(ctx, &agent, agentCfg, sysCfg, contextConfigMap, fileMounts, dirMounts, gitMounts, annotations, mutate); err != nil {
 		logger.Error(err, "Failed to reconcile Deployment")
 		return ctrl.Result{}, err
 	}
@@ -239,6 +246,11 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	// Reconcile the Service
 	if err := r.reconcileService(ctx, &agent); err != nil {
 		logger.Error(err, "Failed to reconcile Service")
+		return ctrl.Result{}, err
+	}
+
+	if err := r.reconcilePreviewService(ctx, &agent); err != nil {
+		logger.Error(err, "Failed to reconcile preview Service")
 		return ctrl.Result{}, err
 	}
 
@@ -282,7 +294,7 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	}
 
 	// Calculate optimal requeue interval.
-	// Use the shortest of: default interval, standby idle timeout, git sync interval, share expiry, worker sync interval.
+	// Use the shortest of: default interval, standby idle timeout, share expiry, worker sync interval.
 	requeueAfter := DefaultServerReconcileInterval
 	if workerSyncInterval > 0 && workerSyncInterval < requeueAfter {
 		requeueAfter = workerSyncInterval
@@ -293,9 +305,6 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 			requeueAfter = remaining
 		}
 	}
-	if syncRequeueAfter > 0 && syncRequeueAfter < requeueAfter {
-		requeueAfter = syncRequeueAfter
-	}
 	if shareRequeueAfter > 0 && shareRequeueAfter < requeueAfter {
 		requeueAfter = shareRequeueAfter
 	}
@@ -303,10 +312,13 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 }
 
 // reconcileDeployment ensures the Deployment exists and is up-to-date.
-func (r *AgentReconciler) reconcileDeployment(ctx context.Context, agent *kubeopenv1alpha1.Agent, agentCfg agentConfig, sysCfg systemConfig, contextConfigMap *corev1.ConfigMap, fileMounts []fileMount, dirMounts []dirMount, gitMounts []gitMount, gitHashAnnotations map[string]string) error {
+func (r *AgentReconciler) reconcileDeployment(ctx context.Context, agent *kubeopenv1alpha1.Agent, agentCfg agentConfig, sysCfg systemConfig, contextConfigMap *corev1.ConfigMap, fileMounts []fileMount, dirMounts []dirMount, gitMounts []gitMount, annotations map[string]string, mutate func(*appsv1.Deployment)) error {
 	logger := log.FromContext(ctx)
 
-	desired := BuildServerDeployment(agent, agentCfg, sysCfg, contextConfigMap, fileMounts, dirMounts, gitMounts, gitHashAnnotations)
+	desired := BuildServerDeployment(agent, agentCfg, sysCfg, contextConfigMap, fileMounts, dirMounts, gitMounts, annotations)
+	if mutate != nil {
+		mutate(desired)
+	}
 
 	// Scale to 0 replicas when suspended
 	if agent.Spec.Suspend {
@@ -395,6 +407,7 @@ func (r *AgentReconciler) updateAgentStatus(ctx context.Context, agent *kubeopen
 	agent.Status.DeploymentName = deploymentName
 	agent.Status.ServiceName = ServerServiceName(agent.Name)
 	agent.Status.URL = ServerURL(agent.Name, agent.Namespace, GetServerPort(agent), sysCfg.clusterDomain)
+	agent.Status.Role = agentRole(agent)
 
 	// Capture previous state for event emission
 	wasSuspended := agent.Status.Suspended
@@ -536,6 +549,9 @@ func (r *AgentReconciler) processAgentContexts(ctx context.Context, agent *kubeo
 
 	// Validate mount path conflicts
 	if err := validateMountPathConflicts(fileMounts, dirMounts, gitMounts); err != nil {
+		return nil, nil, nil, nil, err
+	}
+	if err := validateRepoSync(cfg.workspaceDir, gitMounts); err != nil {
 		return nil, nil, nil, nil, err
 	}
 
@@ -980,5 +996,9 @@ func (r *AgentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(&corev1.Secret{}).
 		Watches(&kubeopenv1alpha1.AgentTemplate{}, handler.EnqueueRequestsFromMapFunc(r.findAgentsForTemplate)).
 		Watches(&kubeopenv1alpha1.Task{}, handler.EnqueueRequestsFromMapFunc(r.findAgentForTask)).
+		Watches(&kubeopenv1alpha1.AgentSession{}, handler.EnqueueRequestsFromMapFunc(func(_ context.Context, obj client.Object) []reconcile.Request {
+			return []reconcile.Request{{NamespacedName: types.NamespacedName{Namespace: obj.GetNamespace(), Name: obj.(*kubeopenv1alpha1.AgentSession).Spec.AgentRef.Name}}}
+		})).
+		Watches(&corev1.ConfigMap{}, handler.EnqueueRequestsFromMapFunc(r.findOrchestratorsForConfigMap)).
 		Complete(r)
 }

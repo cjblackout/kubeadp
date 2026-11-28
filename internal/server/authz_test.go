@@ -1,0 +1,169 @@
+// Copyright Contributors to the KubeOpenCode project
+
+package server
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	authzv1 "k8s.io/api/authorization/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/rest"
+	k8stesting "k8s.io/client-go/testing"
+	ctrlfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	authmiddleware "github.com/kubeopencode/kubeopencode/internal/server/middleware"
+)
+
+func newTestServerWithSAR(allowedFn func(ra *authzv1.ResourceAttributes) bool) *Server {
+	clientset := fake.NewSimpleClientset()
+	clientset.PrependReactor("create", "subjectaccessreviews", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		createAction := action.(k8stesting.CreateAction)
+		sar := createAction.GetObject().(*authzv1.SubjectAccessReview)
+		allowed := allowedFn(sar.Spec.ResourceAttributes)
+		sar.Status.Allowed = allowed
+		return true, sar, nil
+	})
+
+	s := runtime.NewScheme()
+	_ = kubeopenv1alpha1.AddToScheme(s)
+	k8sClient := ctrlfake.NewClientBuilder().WithScheme(s).Build()
+
+	return &Server{
+		clientset:     clientset,
+		k8sClient:     k8sClient,
+		restConfig:    &rest.Config{Host: "http://localhost"},
+		clusterDomain: "cluster.local",
+	}
+}
+
+func TestRouteAuthzTable(t *testing.T) {
+	if len(RouteAuthzTable) == 0 {
+		t.Fatal("RouteAuthzTable must not be empty")
+	}
+
+	for _, rule := range RouteAuthzTable {
+		t.Run(rule.Method+" "+rule.Pattern, func(t *testing.T) {
+			got, ok := LookupAuthzRule(rule.Method, rule.Pattern)
+			if !ok {
+				t.Fatalf("LookupAuthzRule(%q, %q) returned false", rule.Method, rule.Pattern)
+			}
+			if got != rule {
+				t.Fatalf("LookupAuthzRule(%q, %q) = %+v, want %+v", rule.Method, rule.Pattern, got, rule)
+			}
+		})
+	}
+}
+
+func TestRequireSubjectAccess_AnonymousAllowed(t *testing.T) {
+	clientset := fake.NewSimpleClientset()
+	clientset.PrependReactor("create", "subjectaccessreviews", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		t.Fatal("SAR should not be called when userInfo is nil (anonymous/auth-disabled)")
+		return false, nil, nil
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/tasks", nil)
+	rec := httptest.NewRecorder()
+	if !RequireSubjectAccess(rec, req, clientset, "default", "tasks", "list", "") {
+		t.Fatal("expected anonymous request to be allowed")
+	}
+}
+
+func TestRequireSubjectAccess_AllowedAndDenied(t *testing.T) {
+	for _, rule := range RouteAuthzTable {
+		t.Run("allowed/"+rule.Method+"_"+rule.Pattern, func(t *testing.T) {
+			clientset := fake.NewSimpleClientset()
+			clientset.PrependReactor("create", "subjectaccessreviews", func(action k8stesting.Action) (bool, runtime.Object, error) {
+				sar := action.(k8stesting.CreateAction).GetObject().(*authzv1.SubjectAccessReview)
+				ra := sar.Spec.ResourceAttributes
+				sar.Status.Allowed = ra.Group == "kubeopencode.io" &&
+					ra.Resource == rule.Resource &&
+					ra.Verb == rule.Verb &&
+					ra.Subresource == rule.Subresource
+				return true, sar, nil
+			})
+
+			ctx := context.WithValue(context.Background(), authmiddleware.UserInfoKey, &authmiddleware.UserInfo{
+				Username: "alice",
+			})
+			req := httptest.NewRequest(rule.Method, "/test", nil).WithContext(ctx)
+			rec := httptest.NewRecorder()
+			if !RequireSubjectAccess(rec, req, clientset, "default", rule.Resource, rule.Verb, rule.Subresource) {
+				t.Fatalf("expected allowed for %+v", rule)
+			}
+		})
+
+		t.Run("denied/"+rule.Method+"_"+rule.Pattern, func(t *testing.T) {
+			clientset := fake.NewSimpleClientset()
+			clientset.PrependReactor("create", "subjectaccessreviews", func(action k8stesting.Action) (bool, runtime.Object, error) {
+				sar := action.(k8stesting.CreateAction).GetObject().(*authzv1.SubjectAccessReview)
+				sar.Status.Allowed = false
+				return true, sar, nil
+			})
+
+			ctx := context.WithValue(context.Background(), authmiddleware.UserInfoKey, &authmiddleware.UserInfo{
+				Username: "alice",
+			})
+			req := httptest.NewRequest(rule.Method, "/test", nil).WithContext(ctx)
+			rec := httptest.NewRecorder()
+			if RequireSubjectAccess(rec, req, clientset, "default", rule.Resource, rule.Verb, rule.Subresource) {
+				t.Fatalf("expected denied for %+v", rule)
+			}
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("status = %d, want 403", rec.Code)
+			}
+			body := rec.Body.String()
+			if !strings.Contains(body, rule.Resource) || !strings.Contains(body, rule.Verb) {
+				t.Fatalf("403 body %q should name missing permission (%s %s)", body, rule.Verb, rule.Resource)
+			}
+			if rule.Subresource != "" && !strings.Contains(body, rule.Subresource) {
+				t.Fatalf("403 body %q should name missing subresource %q", body, rule.Subresource)
+			}
+		})
+	}
+}
+
+func TestHandlerAuthz_DeniedReturns403(t *testing.T) {
+	srv := newTestServerWithSAR(func(ra *authzv1.ResourceAttributes) bool {
+		return false
+	})
+	router := srv.setupRoutes()
+
+	paths := []struct {
+		method string
+		path   string
+		want   string
+	}{
+		{http.MethodGet, "/api/v1/tasks", "tasks"},
+		{http.MethodPost, "/api/v1/namespaces/default/tasks/my-task/kill", "tasks/kill"},
+		{http.MethodPost, "/api/v1/namespaces/default/crontasks/my-cron/trigger", "crontasks/trigger"},
+		{http.MethodGet, "/api/v1/namespaces/default/agents/my-agent/worker/jobs", "agents/worker/jobs"},
+		{http.MethodPost, "/api/v1/namespaces/default/agents/my-agent/worker/gc", "agents/worker/maintenance"},
+		{http.MethodGet, "/api/v1/namespaces/default/agents/my-agent/terminal", "agents/terminal"},
+		{http.MethodPost, "/api/v1/namespaces/default/agents/my-agent/share", "agents/share"},
+		{http.MethodPost, "/api/v1/namespaces/default/agentsessions/my-sess/message", "agentsessions/input"},
+		{http.MethodGet, "/api/v1/namespaces/default/agentsessions/my-sess/log", "agentsessions/logs"},
+	}
+
+	for _, tc := range paths {
+		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
+			ctx := context.WithValue(context.Background(), authmiddleware.UserInfoKey, &authmiddleware.UserInfo{
+				Username: "bob",
+			})
+			req := httptest.NewRequest(tc.method, tc.path, nil).WithContext(ctx)
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("%s %s: status = %d, want 403 (body: %s)", tc.method, tc.path, rec.Code, rec.Body.String())
+			}
+			if !strings.Contains(rec.Body.String(), tc.want) {
+				t.Fatalf("%s %s: body %q does not contain %q", tc.method, tc.path, rec.Body.String(), tc.want)
+			}
+		})
+	}
+}

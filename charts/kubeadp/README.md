@@ -17,11 +17,11 @@ This Helm chart deploys kubeadp, a Kubernetes-native system for executing AI-pow
 kubectl create namespace kubeopencode-system
 
 # Install from OCI registry
-helm install kubeopencode oci://ghcr.io/cjblackout/helm-charts/kubeopencode \
+helm install kubeopencode oci://ghcr.io/cjblackout/helm-charts/kubeadp \
   --namespace kubeopencode-system
 
 # Or install from local chart (for development)
-helm install kubeopencode ./charts/kubeopencode \
+helm install kubeopencode ./charts/kubeadp \
   --namespace kubeopencode-system
 ```
 
@@ -32,7 +32,7 @@ helm install kubeopencode ./charts/kubeopencode \
 cat > my-values.yaml <<EOF
 controller:
   image:
-    repository: ghcr.io/cjblackout/kubeopencode
+    repository: ghcr.io/cjblackout/kubeadp
     tag: v0.0.26
 
   resources:
@@ -56,7 +56,7 @@ server:
 EOF
 
 # Install the chart
-helm install kubeopencode oci://ghcr.io/cjblackout/helm-charts/kubeopencode \
+helm install kubeopencode oci://ghcr.io/cjblackout/helm-charts/kubeadp \
   --namespace kubeopencode-system \
   --values my-values.yaml
 ```
@@ -91,7 +91,7 @@ The following table lists the configurable parameters of the kubeadp chart and t
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `controller.image.repository` | Controller image repository | `ghcr.io/cjblackout/kubeopencode` |
+| `controller.image.repository` | Controller image repository | `ghcr.io/cjblackout/kubeadp` |
 | `controller.image.tag` | Controller image tag | `""` (uses chart appVersion) |
 | `controller.image.pullPolicy` | Image pull policy | `IfNotPresent` |
 | `controller.replicas` | Number of controller replicas | `1` |
@@ -161,7 +161,7 @@ metadata:
   name: default
   namespace: kubeopencode-system
 spec:
-  executorImage: ghcr.io/cjblackout/kubeopencode-agent-devbox:latest
+  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
   workspaceDir: /workspace
   serviceAccountName: kubeopencode-agent
   credentials:

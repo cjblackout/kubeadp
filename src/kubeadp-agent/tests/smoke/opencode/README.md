@@ -52,7 +52,7 @@ A live Kubernetes smoke test verifying the `opencode` engine running under the `
 Run `run.sh` with the target container image specified in `SMOKE_IMAGE`:
 
 ```bash
-SMOKE_IMAGE=ghcr.io/cjblackout/kubeopencode/kubeadp-agent:2026.11.61 \
+SMOKE_IMAGE=ghcr.io/cjblackout/kubeadp-agent:2026.11.61 \
   src/kubeadp-agent/tests/smoke/opencode/run.sh
 ```
 

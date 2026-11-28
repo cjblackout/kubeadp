@@ -23,6 +23,8 @@ import (
 // template, inheriting its configuration while optionally overriding specific fields.
 //
 // +kubebuilder:validation:XValidation:rule="!has(self.spec.engine) || !has(self.spec.worker) || !has(self.spec.worker.defaultEngine) || self.spec.engine == self.spec.worker.defaultEngine",message="spec.engine must match spec.worker.defaultEngine when both are set"
+// +kubebuilder:validation:XValidation:rule="!has(self.spec.orchestrator) || self.spec.role == 'orchestrator'",message="spec.orchestrator requires spec.role=orchestrator"
+// +kubebuilder:validation:XValidation:rule="self.spec.role != 'orchestrator' || !has(self.spec.worker)",message="spec.worker is not allowed when spec.role=orchestrator"
 type AgentTemplate struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
@@ -56,7 +58,7 @@ type AgentTemplateSpec struct {
 	// bundled opencode CLI; it runs the worker as the server container by
 	// default, and carries the kubeadp-init container that copies the binaries
 	// to /tools when an explicit executorImage is used.
-	// If not specified, defaults to "ghcr.io/cjblackout/kubeopencode/kubeadp-agent:2026.11.64".
+	// If not specified, defaults to "ghcr.io/cjblackout/kubeadp-agent:2026.11.64".
 	// +optional
 	KubeadpImage string `json:"kubeadpImage,omitempty"`
 
@@ -164,6 +166,15 @@ type AgentTemplateSpec struct {
 	// Worker configures default worker daemon settings for Agents using this template.
 	// +optional
 	Worker *WorkerConfig `json:"worker,omitempty"`
+
+	// Role is the default role of Agents using this template (an Agent's own role wins).
+	// +optional
+	// +kubebuilder:default=worker
+	Role AgentRole `json:"role,omitempty"`
+
+	// Orchestrator holds default orchestrator settings; only allowed when role=orchestrator.
+	// +optional
+	Orchestrator *OrchestratorConfig `json:"orchestrator,omitempty"`
 }
 
 // AgentTemplateStatus defines the observed state of AgentTemplate

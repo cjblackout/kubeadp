@@ -30,12 +30,25 @@ export default function TaskDiffViewer({ namespace, name }: TaskDiffViewerProps)
         </label>
       </div>
 
-      <div className="bg-stone-900 text-stone-100 p-4 font-mono text-xs overflow-x-auto max-h-[500px]">
+      <div className="always-dark bg-stone-900 text-stone-100 p-4 font-mono text-xs overflow-x-auto max-h-[500px]">
         {isLoading && <div className="text-stone-500">Loading diff...</div>}
         {error && <div className="text-rose-400">Error loading diff: {(error as Error).message}</div>}
         {!isLoading && !error && !diff && <div className="text-stone-500">No changes detected in worktree.</div>}
         {!isLoading && !error && diff && (
-          <pre className="whitespace-pre">{diff}</pre>
+          <pre className="whitespace-pre">
+            {diff.split('\n').map((line, i) => {
+              let cls = '';
+              if (line.startsWith('+') && !line.startsWith('+++')) cls = 'text-emerald-400';
+              else if (line.startsWith('-') && !line.startsWith('---')) cls = 'text-rose-400';
+              else if (line.startsWith('@@')) cls = 'text-sky-400';
+              else if (line.startsWith('diff ') || line.startsWith('index ') || line.startsWith('+++') || line.startsWith('---')) cls = 'text-stone-400';
+              return (
+                <div key={i} className={cls}>
+                  {line || ' '}
+                </div>
+              );
+            })}
+          </pre>
         )}
       </div>
     </div>

@@ -199,194 +199,148 @@ func (s *Server) setupRoutes() *chi.Mux {
 		r.Use(s.impersonationMiddleware)
 
 		// Info endpoints
-		r.Get("/info", infoHandler.GetInfo)
-		r.Get("/namespaces", infoHandler.ListNamespaces)
+		r.With(s.authzMiddleware).Get("/info", infoHandler.GetInfo)
+		r.With(s.authzMiddleware).Get("/namespaces", infoHandler.ListNamespaces)
 
 		// Task endpoints (all-namespaces)
-		r.Get("/tasks", taskHandler.ListAll)
+		r.With(s.authzMiddleware).Get("/tasks", taskHandler.ListAll)
 
 		// Task endpoints (namespace-scoped)
 		taskSessionHandler := handlers.NewTaskSessionHandler(s.k8sClient, s.clusterDomain)
 		taskActionHandler := handlers.NewTaskActionHandler(s.k8sClient, s.clientset, s.clusterDomain)
 		r.Route("/namespaces/{namespace}/tasks", func(r chi.Router) {
-			r.Get("/", taskHandler.List)
-			r.Post("/", taskHandler.Create)
-			r.Get("/{name}", taskHandler.Get)
-			r.Delete("/{name}", taskHandler.Delete)
-			r.Post("/{name}/stop", taskHandler.Stop)
-			r.Get("/{name}/logs", taskHandler.GetLogs)
+			r.With(s.authzMiddleware).Get("/", taskHandler.List)
+			r.With(s.authzMiddleware).Post("/", taskHandler.Create)
+			r.With(s.authzMiddleware).Get("/{name}", taskHandler.Get)
+			r.With(s.authzMiddleware).Delete("/{name}", taskHandler.Delete)
+			r.With(s.authzMiddleware).Post("/{name}/stop", taskHandler.Stop)
+			r.With(s.authzMiddleware).Get("/{name}/logs", taskHandler.GetLogs)
 
 			// Session proxy — forwards to Agent's OpenCode server
-			r.Get("/{name}/session", taskSessionHandler.GetSession)
-			r.Get("/{name}/session/messages", taskSessionHandler.GetSessionMessages)
+			r.With(s.authzMiddleware).Get("/{name}/session", taskSessionHandler.GetSession)
+			r.With(s.authzMiddleware).Get("/{name}/session/messages", taskSessionHandler.GetSessionMessages)
 
-			// Imperative task actions (SAR guarded on "patch" tasks)
-			r.Group(func(ar chi.Router) {
-				ar.Use(func(next http.Handler) http.Handler {
-					return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-						ns := chi.URLParam(r, "namespace")
-						if !RequireSubjectAccess(w, r, s.clientset, ns, "tasks", "patch", "") {
-							return
-						}
-						next.ServeHTTP(w, r)
-					})
-				})
-				ar.Post("/{name}/retry", taskActionHandler.Retry)
-				ar.Post("/{name}/kill", taskActionHandler.Kill)
-				ar.Post("/{name}/commit", taskActionHandler.Commit)
-				ar.Post("/{name}/discard", taskActionHandler.Discard)
-				ar.Post("/{name}/clean", taskActionHandler.Clean)
-				ar.Post("/{name}/review", taskActionHandler.Review)
-				ar.Post("/{name}/message", taskActionHandler.Message)
-				ar.Post("/{name}/interrupt", taskActionHandler.Interrupt)
-				ar.Post("/{name}/pause", taskActionHandler.Pause)
-				ar.Post("/{name}/compact", taskActionHandler.Compact)
-				ar.Post("/{name}/fork", taskActionHandler.Fork)
-				ar.Post("/{name}/revert", taskActionHandler.Revert)
-			})
+			// Imperative task actions
+			r.With(s.authzMiddleware).Post("/{name}/retry", taskActionHandler.Retry)
+			r.With(s.authzMiddleware).Post("/{name}/kill", taskActionHandler.Kill)
+			r.With(s.authzMiddleware).Post("/{name}/commit", taskActionHandler.Commit)
+			r.With(s.authzMiddleware).Post("/{name}/discard", taskActionHandler.Discard)
+			r.With(s.authzMiddleware).Post("/{name}/clean", taskActionHandler.Clean)
+			r.With(s.authzMiddleware).Post("/{name}/review", taskActionHandler.Review)
+			r.With(s.authzMiddleware).Post("/{name}/message", taskActionHandler.Message)
+			r.With(s.authzMiddleware).Post("/{name}/interrupt", taskActionHandler.Interrupt)
+			r.With(s.authzMiddleware).Post("/{name}/pause", taskActionHandler.Pause)
+			r.With(s.authzMiddleware).Post("/{name}/compact", taskActionHandler.Compact)
+			r.With(s.authzMiddleware).Post("/{name}/fork", taskActionHandler.Fork)
+			r.With(s.authzMiddleware).Post("/{name}/revert", taskActionHandler.Revert)
 
-			// Task streams and inspections (SAR guarded on "get" tasks)
-			r.Group(func(gr chi.Router) {
-				gr.Use(func(next http.Handler) http.Handler {
-					return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-						ns := chi.URLParam(r, "namespace")
-						if !RequireSubjectAccess(w, r, s.clientset, ns, "tasks", "get", "") {
-							return
-						}
-						next.ServeHTTP(w, r)
-					})
-				})
-				gr.Get("/{name}/export", taskActionHandler.Export)
-				gr.Get("/{name}/diff", taskActionHandler.Diff)
-				gr.Get("/{name}/files", taskActionHandler.Files)
-				gr.Get("/{name}/cat", taskActionHandler.Cat)
-				gr.Get("/{name}/job-log", taskActionHandler.Log)
-				gr.Get("/{name}/events", taskActionHandler.Events)
-				gr.Get("/{name}/todo", taskActionHandler.Todo)
-				gr.Get("/{name}/permissions", taskActionHandler.Permissions)
-			})
+			// Task streams and inspections
+			r.With(s.authzMiddleware).Get("/{name}/export", taskActionHandler.Export)
+			r.With(s.authzMiddleware).Get("/{name}/diff", taskActionHandler.Diff)
+			r.With(s.authzMiddleware).Get("/{name}/files", taskActionHandler.Files)
+			r.With(s.authzMiddleware).Get("/{name}/cat", taskActionHandler.Cat)
+			r.With(s.authzMiddleware).Get("/{name}/job-log", taskActionHandler.Log)
+			r.With(s.authzMiddleware).Get("/{name}/events", taskActionHandler.Events)
+			r.With(s.authzMiddleware).Get("/{name}/todo", taskActionHandler.Todo)
+			r.With(s.authzMiddleware).Get("/{name}/permissions", taskActionHandler.Permissions)
 		})
 
 		// CronTask endpoints
 		cronTaskHandler := handlers.NewCronTaskHandler(s.k8sClient)
-		r.Get("/crontasks", cronTaskHandler.ListAll)
+		r.With(s.authzMiddleware).Get("/crontasks", cronTaskHandler.ListAll)
 		r.Route("/namespaces/{namespace}/crontasks", func(r chi.Router) {
-			r.Get("/", cronTaskHandler.List)
-			r.Post("/", cronTaskHandler.Create)
-			r.Get("/{name}", cronTaskHandler.Get)
-			r.Put("/{name}", cronTaskHandler.Update)
-			r.Delete("/{name}", cronTaskHandler.Delete)
-			r.Post("/{name}/suspend", cronTaskHandler.Suspend)
-			r.Post("/{name}/resume", cronTaskHandler.Resume)
-			r.Post("/{name}/trigger", cronTaskHandler.Trigger)
-			r.Get("/{name}/history", cronTaskHandler.History)
+			r.With(s.authzMiddleware).Get("/", cronTaskHandler.List)
+			r.With(s.authzMiddleware).Post("/", cronTaskHandler.Create)
+			r.With(s.authzMiddleware).Get("/{name}", cronTaskHandler.Get)
+			r.With(s.authzMiddleware).Put("/{name}", cronTaskHandler.Update)
+			r.With(s.authzMiddleware).Delete("/{name}", cronTaskHandler.Delete)
+			r.With(s.authzMiddleware).Post("/{name}/suspend", cronTaskHandler.Suspend)
+			r.With(s.authzMiddleware).Post("/{name}/resume", cronTaskHandler.Resume)
+			r.With(s.authzMiddleware).Post("/{name}/trigger", cronTaskHandler.Trigger)
+			r.With(s.authzMiddleware).Get("/{name}/history", cronTaskHandler.History)
 		})
 
 		// AgentTemplate endpoints
 		agentTemplateHandler := handlers.NewAgentTemplateHandler(s.k8sClient)
-		r.Get("/agenttemplates", agentTemplateHandler.ListAll)
+		r.With(s.authzMiddleware).Get("/agenttemplates", agentTemplateHandler.ListAll)
 		r.Route("/namespaces/{namespace}/agenttemplates", func(r chi.Router) {
-			r.Get("/", agentTemplateHandler.List)
-			r.Post("/", agentTemplateHandler.Create)
-			r.Get("/{name}", agentTemplateHandler.Get)
-			r.Put("/{name}", agentTemplateHandler.Update)
-			r.Delete("/{name}", agentTemplateHandler.Delete)
+			r.With(s.authzMiddleware).Get("/", agentTemplateHandler.List)
+			r.With(s.authzMiddleware).Post("/", agentTemplateHandler.Create)
+			r.With(s.authzMiddleware).Get("/{name}", agentTemplateHandler.Get)
+			r.With(s.authzMiddleware).Put("/{name}", agentTemplateHandler.Update)
+			r.With(s.authzMiddleware).Delete("/{name}", agentTemplateHandler.Delete)
 		})
 
 		// AgentSession endpoints
 		agentSessionHandler := handlers.NewAgentSessionHandler(s.k8sClient, s.clusterDomain)
-		r.Get("/agentsessions", agentSessionHandler.ListAll)
+		r.With(s.authzMiddleware).Get("/agentsessions", agentSessionHandler.ListAll)
 		r.Route("/namespaces/{namespace}/agentsessions", func(r chi.Router) {
-			r.Get("/", agentSessionHandler.List)
-			r.Post("/", agentSessionHandler.Create)
-			r.Get("/{name}", agentSessionHandler.Get)
-			r.Delete("/{name}", agentSessionHandler.Delete)
-			r.Post("/{name}/start", agentSessionHandler.Start)
-			r.Post("/{name}/stop", agentSessionHandler.Stop)
-			r.Post("/{name}/restart", agentSessionHandler.Restart)
-			r.Get("/{name}/log", agentSessionHandler.Log)
-			r.Post("/{name}/message", agentSessionHandler.Message)
+			r.With(s.authzMiddleware).Get("/", agentSessionHandler.List)
+			r.With(s.authzMiddleware).Post("/", agentSessionHandler.Create)
+			r.With(s.authzMiddleware).Get("/{name}", agentSessionHandler.Get)
+			r.With(s.authzMiddleware).Delete("/{name}", agentSessionHandler.Delete)
+			r.With(s.authzMiddleware).Post("/{name}/start", agentSessionHandler.Start)
+			r.With(s.authzMiddleware).Post("/{name}/stop", agentSessionHandler.Stop)
+			r.With(s.authzMiddleware).Post("/{name}/restart", agentSessionHandler.Restart)
+			r.With(s.authzMiddleware).Get("/{name}/log", agentSessionHandler.Log)
+			r.With(s.authzMiddleware).Post("/{name}/message", agentSessionHandler.Message)
 		})
 
 		// Config endpoint (cluster-scoped singleton)
 		configHandler := handlers.NewConfigHandler(s.k8sClient)
-		r.Get("/config", configHandler.Get)
-		r.Put("/config", configHandler.Update)
+		r.With(s.authzMiddleware).Get("/config", configHandler.Get)
+		r.With(s.authzMiddleware).Put("/config", configHandler.Update)
 
 		// Registry endpoints
 		registryHandler := handlers.NewRegistryHandler(s.k8sClient)
-		r.Get("/registries", registryHandler.ListAll)
+		r.With(s.authzMiddleware).Get("/registries", registryHandler.ListAll)
 		r.Route("/namespaces/{namespace}/registries", func(r chi.Router) {
-			r.Get("/", registryHandler.List)
-			r.Post("/", registryHandler.Create)
-			r.Get("/{name}", registryHandler.Get)
-			r.Put("/{name}", registryHandler.Update)
-			r.Delete("/{name}", registryHandler.Delete)
+			r.With(s.authzMiddleware).Get("/", registryHandler.List)
+			r.With(s.authzMiddleware).Post("/", registryHandler.Create)
+			r.With(s.authzMiddleware).Get("/{name}", registryHandler.Get)
+			r.With(s.authzMiddleware).Put("/{name}", registryHandler.Update)
+			r.With(s.authzMiddleware).Delete("/{name}", registryHandler.Delete)
 		})
 
 		// Agent endpoints
-		r.Get("/agents", agentHandler.ListAll)
+		r.With(s.authzMiddleware).Get("/agents", agentHandler.ListAll)
 		r.Route("/namespaces/{namespace}/agents", func(r chi.Router) {
-			r.Get("/", agentHandler.List)
-			r.Post("/", agentHandler.Create)
-			r.Get("/{name}", agentHandler.Get)
-			r.Put("/{name}", agentHandler.Update)
-			r.Delete("/{name}", agentHandler.Delete)
-			r.Post("/{name}/suspend", agentHandler.Suspend)
-			r.Post("/{name}/resume", agentHandler.Resume)
-			r.Get("/{name}/share", agentHandler.GetShare)
-			r.Post("/{name}/share", agentHandler.UpdateShare)
-			r.Delete("/{name}/share", agentHandler.DeleteShare)
+			r.With(s.authzMiddleware).Get("/", agentHandler.List)
+			r.With(s.authzMiddleware).Post("/", agentHandler.Create)
+			r.With(s.authzMiddleware).Get("/{name}", agentHandler.Get)
+			r.With(s.authzMiddleware).Put("/{name}", agentHandler.Update)
+			r.With(s.authzMiddleware).Delete("/{name}", agentHandler.Delete)
+			r.With(s.authzMiddleware).Post("/{name}/suspend", agentHandler.Suspend)
+			r.With(s.authzMiddleware).Post("/{name}/resume", agentHandler.Resume)
+			r.With(s.authzMiddleware).Get("/{name}/share", agentHandler.GetShare)
+			r.With(s.authzMiddleware).Post("/{name}/share", agentHandler.UpdateShare)
+			r.With(s.authzMiddleware).Delete("/{name}/share", agentHandler.DeleteShare)
 
 			// Agent terminal - WebSocket terminal to agent server pods
 			agentTerminalHandler := handlers.NewAgentTerminalHandler(s.k8sClient, s.clientset, s.restConfig)
-			r.Get("/{name}/terminal", agentTerminalHandler.ServeTerminal)
+			r.With(s.authzMiddleware).Get("/{name}/terminal", agentTerminalHandler.ServeTerminal)
 
 			// Agent Worker endpoints (M6)
 			agentWorkerHandler := handlers.NewAgentWorkerHandler(s.k8sClient, s.clusterDomain)
 			r.Route("/{name}/worker", func(wr chi.Router) {
-				// Read worker info (SAR get agents)
-				wr.Group(func(gr chi.Router) {
-					gr.Use(func(next http.Handler) http.Handler {
-						return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-							ns := chi.URLParam(r, "namespace")
-							if !RequireSubjectAccess(w, r, s.clientset, ns, "agents", "get", "") {
-								return
-							}
-							next.ServeHTTP(w, r)
-						})
-					})
-					gr.Get("/info", agentWorkerHandler.Info)
-					gr.Get("/capabilities", agentWorkerHandler.Capabilities)
-					gr.Get("/models", agentWorkerHandler.Models)
-					gr.Get("/quota", agentWorkerHandler.Quota)
-					gr.Get("/projects", agentWorkerHandler.Projects)
-					gr.Get("/jobs", agentWorkerHandler.Jobs)
-					gr.Get("/auth/status", agentWorkerHandler.AuthStatus)
-					gr.Get("/remote-control/status", agentWorkerHandler.RemoteControlStatus)
-				})
+				wr.With(s.authzMiddleware).Get("/info", agentWorkerHandler.Info)
+				wr.With(s.authzMiddleware).Get("/capabilities", agentWorkerHandler.Capabilities)
+				wr.With(s.authzMiddleware).Get("/models", agentWorkerHandler.Models)
+				wr.With(s.authzMiddleware).Get("/quota", agentWorkerHandler.Quota)
+				wr.With(s.authzMiddleware).Get("/projects", agentWorkerHandler.Projects)
+				wr.With(s.authzMiddleware).Get("/jobs", agentWorkerHandler.Jobs)
+				wr.With(s.authzMiddleware).Get("/auth/status", agentWorkerHandler.AuthStatus)
+				wr.With(s.authzMiddleware).Get("/remote-control/status", agentWorkerHandler.RemoteControlStatus)
 
-				// Mutation worker operations (SAR patch agents)
-				wr.Group(func(pr chi.Router) {
-					pr.Use(func(next http.Handler) http.Handler {
-						return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-							ns := chi.URLParam(r, "namespace")
-							if !RequireSubjectAccess(w, r, s.clientset, ns, "agents", "patch", "") {
-								return
-							}
-							next.ServeHTTP(w, r)
-						})
-					})
-					pr.Post("/auth/start", agentWorkerHandler.AuthStart)
-					pr.Post("/auth/code", agentWorkerHandler.AuthCode)
-					pr.Post("/auth/cancel", agentWorkerHandler.AuthCancel)
-					pr.Post("/remote-control/enable", agentWorkerHandler.RemoteControlEnable)
-					pr.Post("/remote-control/disable", agentWorkerHandler.RemoteControlDisable)
-					pr.Post("/gc", agentWorkerHandler.GC)
-					pr.Post("/init", agentWorkerHandler.Init)
-					pr.Post("/jobs/repair", agentWorkerHandler.RepairJobs)
-					pr.Post("/jobsets/{id}/end", agentWorkerHandler.JobsetEnd)
-				})
+				wr.With(s.authzMiddleware).Post("/auth/start", agentWorkerHandler.AuthStart)
+				wr.With(s.authzMiddleware).Post("/auth/code", agentWorkerHandler.AuthCode)
+				wr.With(s.authzMiddleware).Post("/auth/cancel", agentWorkerHandler.AuthCancel)
+				wr.With(s.authzMiddleware).Post("/remote-control/enable", agentWorkerHandler.RemoteControlEnable)
+				wr.With(s.authzMiddleware).Post("/remote-control/disable", agentWorkerHandler.RemoteControlDisable)
+				wr.With(s.authzMiddleware).Post("/gc", agentWorkerHandler.GC)
+				wr.With(s.authzMiddleware).Post("/init", agentWorkerHandler.Init)
+				wr.With(s.authzMiddleware).Post("/jobs/repair", agentWorkerHandler.RepairJobs)
+				wr.With(s.authzMiddleware).Post("/jobsets/{id}/end", agentWorkerHandler.JobsetEnd)
 			})
 		})
 

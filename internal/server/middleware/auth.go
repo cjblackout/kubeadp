@@ -51,6 +51,13 @@ func Auth(clientset kubernetes.Interface, config AuthConfig) func(http.Handler) 
 
 			// Extract Bearer token from Authorization header
 			authHeader := r.Header.Get("Authorization")
+			// Browsers cannot set headers on WebSocket handshakes, so the
+			// terminal passes its token as access_token on upgrade requests.
+			if authHeader == "" && strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+				if t := r.URL.Query().Get("access_token"); t != "" {
+					authHeader = "Bearer " + t
+				}
+			}
 			if authHeader == "" {
 				if config.AllowAnonymous {
 					next.ServeHTTP(w, r)

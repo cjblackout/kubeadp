@@ -3,6 +3,15 @@ import { render, screen, fireEvent, act, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import LogViewer from '../LogViewer';
 
+// LogViewer streams through AuthEventSource (EventSource with a bearer token).
+vi.mock('../../auth', () => ({
+  AuthEventSource: class {
+    constructor(url: string) {
+      return new (globalThis as unknown as { EventSource: new (u: string) => object }).EventSource(url);
+    }
+  },
+}));
+
 // Mock EventSource for SSE testing
 class MockEventSource {
   url: string;

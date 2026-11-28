@@ -1,0 +1,173 @@
+// Copyright Contributors to the KubeOpenCode project
+
+package controller
+
+import (
+	"context"
+	"crypto/sha256"
+	"fmt"
+
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+
+	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+)
+
+// upsertConfigMap creates or updates an owned ConfigMap.
+func (r *AgentReconciler) upsertConfigMap(ctx context.Context, agent *kubeopenv1alpha1.Agent, desired *corev1.ConfigMap) error {
+	cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: desired.Name, Namespace: desired.Namespace}}
+	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, cm, func() error {
+		cm.Labels, cm.Data = desired.Labels, desired.Data
+		return controllerutil.SetControllerReference(agent, cm, r.Scheme)
+	})
+	return err
+}
+
+func (r *AgentReconciler) deleteIfExists(ctx context.Context, obj client.Object) error {
+	return client.IgnoreNotFound(r.Delete(ctx, obj))
+}
+
+// reconcileRepoSync keeps the ConfigMap <agent>-repo-sync in step with the Git
+// contexts and returns its content hash ("" when there is nothing to sync).
+func (r *AgentReconciler) reconcileRepoSync(ctx context.Context, agent *kubeopenv1alpha1.Agent, cfg agentConfig, gms []gitMount) (string, error) {
+	plan := planRepoSync(cfg.workspaceDir, gms)
+	if IsOrchestrator(agent) {
+		if agent.Status.Orchestrator == nil {
+			agent.Status.Orchestrator = &kubeopenv1alpha1.OrchestratorStatus{}
+		}
+		agent.Status.Orchestrator.RepoSyncRepos = int32(len(plan.repos))
+	}
+	if len(plan.repos) == 0 {
+		return "", r.deleteIfExists(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: RepoSyncConfigMapName(agent.Name), Namespace: agent.Namespace}})
+	}
+	config := plan.renderConfig()
+	if err := r.upsertConfigMap(ctx, agent, BuildRepoSyncConfigMap(agent, config)); err != nil {
+		return "", fmt.Errorf("failed to reconcile repo-sync ConfigMap: %w", err)
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(config))), nil
+}
+
+// sessionsOf lists the AgentSessions of an Agent.
+func (r *AgentReconciler) sessionsOf(ctx context.Context, agent *kubeopenv1alpha1.Agent) ([]kubeopenv1alpha1.AgentSession, error) {
+	var list kubeopenv1alpha1.AgentSessionList
+	if err := r.List(ctx, &list, client.InNamespace(agent.Namespace)); err != nil {
+		return nil, fmt.Errorf("failed to list AgentSessions: %w", err)
+	}
+	var out []kubeopenv1alpha1.AgentSession
+	for _, s := range list.Items {
+		if s.Spec.AgentRef.Name == agent.Name && s.DeletionTimestamp.IsZero() && ValidateSessionGrants(&s.Spec) == nil {
+			out = append(out, s)
+		}
+	}
+	return out, nil
+}
+
+// reconcileOrchestrator renders the supervisor configuration ConfigMap from the
+// AgentSessions and returns the function that turns the worker Deployment into
+// the orchestrator Deployment.
+func (r *AgentReconciler) reconcileOrchestrator(ctx context.Context, agent *kubeopenv1alpha1.Agent, cfg agentConfig) (func(*appsv1.Deployment), error) {
+	sessions, err := r.sessionsOf(ctx, agent)
+	if err != nil {
+		return nil, err
+	}
+	config := RenderOrchestratorConfig(agent, sessions, cfg.workspaceDir)
+	if err := r.upsertConfigMap(ctx, agent, BuildOrchestratorConfigMap(agent, config)); err != nil {
+		return nil, fmt.Errorf("failed to reconcile orchestrator ConfigMap: %w", err)
+	}
+	insHash, err := r.instructionsHash(ctx, agent, sessions)
+	if err != nil {
+		return nil, err
+	}
+	configHash := fmt.Sprintf("%x", sha256.Sum256(config))
+
+	if agent.Status.Orchestrator == nil {
+		agent.Status.Orchestrator = &kubeopenv1alpha1.OrchestratorStatus{}
+	}
+	st := agent.Status.Orchestrator
+	st.ConfigHash, st.Sessions, st.PreviewServiceName, st.A2AURL = configHash, int32(len(sessions)), "", ""
+	if a2aEnabled(orchestratorSpec(agent)) {
+		st.A2AURL = fmt.Sprintf("http://%s.%s.svc:%d", ServerServiceName(agent.Name), agent.Namespace, orchestratorPort(agent))
+	}
+	if orchestratorSpec(agent).Preview != nil {
+		st.PreviewServiceName = PreviewServiceName(agent.Name)
+	}
+	return func(d *appsv1.Deployment) { applyOrchestrator(d, agent, cfg, sessions, configHash, insHash) }, nil
+}
+
+// instructionsHash hashes the instruction files so that a change of the
+// user-owned ConfigMaps rolls the Deployment.
+func (r *AgentReconciler) instructionsHash(ctx context.Context, agent *kubeopenv1alpha1.Agent, sessions []kubeopenv1alpha1.AgentSession) (string, error) {
+	sources := instructionSources(agent, sessions)
+	if len(sources) == 0 {
+		return "", nil
+	}
+	h := sha256.New()
+	for _, s := range sources {
+		var cm corev1.ConfigMap
+		name := s.ConfigMap.Name
+		if err := r.Get(ctx, client.ObjectKey{Namespace: agent.Namespace, Name: name}, &cm); err != nil {
+			if !apierrors.IsNotFound(err) {
+				return "", fmt.Errorf("failed to get instructions ConfigMap %q: %w", name, err)
+			}
+			fmt.Fprintf(h, "%s missing;", name)
+			continue
+		}
+		for _, it := range s.ConfigMap.Items {
+			fmt.Fprintf(h, "%s/%s=%s;", name, it.Key, cm.Data[it.Key])
+		}
+	}
+	return fmt.Sprintf("%x", h.Sum(nil)), nil
+}
+
+// reconcilePreviewService keeps the Service <agent>-preview in step with spec.orchestrator.preview.
+func (r *AgentReconciler) reconcilePreviewService(ctx context.Context, agent *kubeopenv1alpha1.Agent) error {
+	desired := BuildPreviewService(agent)
+	if desired == nil || !IsOrchestrator(agent) {
+		return r.deleteIfExists(ctx, &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: PreviewServiceName(agent.Name), Namespace: agent.Namespace}})
+	}
+	svc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: desired.Name, Namespace: desired.Namespace}}
+	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, svc, func() error {
+		svc.Labels, svc.Spec.Selector, svc.Spec.Ports, svc.Spec.Type = desired.Labels, desired.Spec.Selector, desired.Spec.Ports, desired.Spec.Type
+		return controllerutil.SetControllerReference(agent, svc, r.Scheme)
+	})
+	return err
+}
+
+// findOrchestratorsForConfigMap maps a user-owned instructions ConfigMap to the
+// orchestrators that mount it.
+func (r *AgentReconciler) findOrchestratorsForConfigMap(ctx context.Context, obj client.Object) []reconcile.Request {
+	var agents kubeopenv1alpha1.AgentList
+	if err := r.List(ctx, &agents, client.InNamespace(obj.GetNamespace())); err != nil {
+		return nil
+	}
+	var sessions kubeopenv1alpha1.AgentSessionList
+	if err := r.List(ctx, &sessions, client.InNamespace(obj.GetNamespace())); err != nil {
+		return nil
+	}
+	var reqs []reconcile.Request
+	for i := range agents.Items {
+		a := &agents.Items[i]
+		if !IsOrchestrator(a) {
+			continue
+		}
+		var own []kubeopenv1alpha1.AgentSession
+		for _, s := range sessions.Items {
+			if s.Spec.AgentRef.Name == a.Name {
+				own = append(own, s)
+			}
+		}
+		for _, src := range instructionSources(a, own) {
+			if src.ConfigMap.Name == obj.GetName() {
+				reqs = append(reqs, reconcile.Request{NamespacedName: types.NamespacedName{Namespace: a.Namespace, Name: a.Name}})
+				break
+			}
+		}
+	}
+	return reqs
+}

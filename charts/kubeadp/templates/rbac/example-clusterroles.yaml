@@ -1,0 +1,119 @@
+{{- if .Values.rbac.examples.enabled }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "kubeopencode.fullname" . }}-viewer
+  labels:
+    {{- include "kubeopencode.labels" . | nindent 4 }}
+    app.kubernetes.io/component: rbac-example
+rules:
+- apiGroups: ["kubeopencode.io"]
+  resources: ["tasks", "crontasks", "agents", "agenttemplates", "agentsessions", "registries", "kubeopencodeconfigs"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["kubeopencode.io"]
+  resources:
+    - "tasks/logs"
+    - "tasks/session"
+    - "tasks/export"
+    - "tasks/diff"
+    - "tasks/files"
+    - "tasks/events"
+    - "tasks/todo"
+    - "tasks/permissions"
+    - "agents/share"
+    - "agents/worker/info"
+    - "agents/worker/capabilities"
+    - "agents/worker/models"
+    - "agents/worker/quota"
+    - "agents/worker/projects"
+    - "agents/worker/jobs"
+    - "agents/worker/auth"
+    - "agentsessions/logs"
+  verbs: ["get"]
+- apiGroups: [""]
+  resources: ["pods", "pods/log"]
+  verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "kubeopencode.fullname" . }}-operator
+  labels:
+    {{- include "kubeopencode.labels" . | nindent 4 }}
+    app.kubernetes.io/component: rbac-example
+rules:
+- apiGroups: ["kubeopencode.io"]
+  resources: ["tasks", "crontasks", "agents", "agenttemplates", "agentsessions", "registries", "kubeopencodeconfigs"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["kubeopencode.io"]
+  resources: ["tasks", "agentsessions"]
+  verbs: ["create", "update", "patch", "delete"]
+- apiGroups: ["kubeopencode.io"]
+  resources:
+    - "tasks/logs"
+    - "tasks/session"
+    - "tasks/export"
+    - "tasks/diff"
+    - "tasks/files"
+    - "tasks/events"
+    - "tasks/todo"
+    - "tasks/permissions"
+    - "agents/share"
+    - "agents/worker/info"
+    - "agents/worker/capabilities"
+    - "agents/worker/models"
+    - "agents/worker/quota"
+    - "agents/worker/projects"
+    - "agents/worker/jobs"
+    - "agents/worker/auth"
+    - "agentsessions/logs"
+  verbs: ["get"]
+- apiGroups: ["kubeopencode.io"]
+  resources:
+    - "tasks/stop"
+    - "tasks/retry"
+    - "tasks/kill"
+    - "tasks/commit"
+    - "tasks/discard"
+    - "tasks/clean"
+    - "tasks/review"
+    - "tasks/message"
+    - "tasks/interrupt"
+    - "tasks/pause"
+    - "tasks/compact"
+    - "tasks/fork"
+    - "tasks/revert"
+    - "agentsessions/input"
+  verbs: ["update"]
+- apiGroups: ["kubeopencode.io"]
+  resources: ["crontasks/trigger"]
+  verbs: ["create"]
+- apiGroups: ["kubeopencode.io"]
+  resources: ["agents/terminal"]
+  verbs: ["create"]
+- apiGroups: [""]
+  resources: ["pods", "pods/log"]
+  verbs: ["get", "list"]
+- apiGroups: [""]
+  resources: ["pods/exec"]
+  verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "kubeopencode.fullname" . }}-admin
+  labels:
+    {{- include "kubeopencode.labels" . | nindent 4 }}
+    app.kubernetes.io/component: rbac-example
+rules:
+- apiGroups: ["kubeopencode.io"]
+  resources: ["*"]
+  verbs: ["*"]
+- apiGroups: [""]
+  resources: ["pods", "pods/log"]
+  verbs: ["get", "list"]
+- apiGroups: [""]
+  resources: ["pods/exec"]
+  verbs: ["create"]
+{{- end }}

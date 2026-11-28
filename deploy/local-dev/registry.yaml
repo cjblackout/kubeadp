@@ -17,7 +17,7 @@ spec:
   # Executor images — public images used by the local-dev Agents
   images:
     - name: devbox
-      image: "ghcr.io/cjblackout/kubeopencode-agent-devbox:latest"
+      image: "ghcr.io/cjblackout/kubeadp-devbox:latest"
       metadata:
         description: "General-purpose development environment with Go, Node, Python, and common CLI tools"
         category: executor
@@ -26,7 +26,7 @@ spec:
         baseImage: "ubuntu:22.04"
         maintainer: "kubeopencode-team"
     - name: kubeadp-agent
-      image: "ghcr.io/cjblackout/kubeopencode/kubeadp-agent:latest"
+      image: "ghcr.io/cjblackout/kubeadp-agent:latest"
       metadata:
         description: "kubeadp-agent worker with the bundled opencode CLI engine"
         category: agent

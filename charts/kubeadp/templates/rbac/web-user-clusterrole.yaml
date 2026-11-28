@@ -57,6 +57,68 @@ rules:
 - apiGroups: ["kubeopencode.io"]
   resources: ["kubeopencodeconfigs"]
   verbs: ["get", "list", "watch", "update"]
+# Task subresources (actions and inspections)
+- apiGroups: ["kubeopencode.io"]
+  resources:
+    - "tasks/logs"
+    - "tasks/session"
+    - "tasks/export"
+    - "tasks/diff"
+    - "tasks/files"
+    - "tasks/events"
+    - "tasks/todo"
+    - "tasks/permissions"
+  verbs: ["get"]
+- apiGroups: ["kubeopencode.io"]
+  resources:
+    - "tasks/stop"
+    - "tasks/retry"
+    - "tasks/kill"
+    - "tasks/commit"
+    - "tasks/discard"
+    - "tasks/clean"
+    - "tasks/review"
+    - "tasks/message"
+    - "tasks/interrupt"
+    - "tasks/pause"
+    - "tasks/compact"
+    - "tasks/fork"
+    - "tasks/revert"
+  verbs: ["update"]
+# CronTask trigger
+- apiGroups: ["kubeopencode.io"]
+  resources: ["crontasks/trigger"]
+  verbs: ["create"]
+# Agent subresources (share, terminal, worker proxy)
+- apiGroups: ["kubeopencode.io"]
+  resources: ["agents/share"]
+  verbs: ["get", "update"]
+- apiGroups: ["kubeopencode.io"]
+  resources: ["agents/terminal"]
+  verbs: ["create"]
+- apiGroups: ["kubeopencode.io"]
+  resources:
+    - "agents/worker/info"
+    - "agents/worker/capabilities"
+    - "agents/worker/models"
+    - "agents/worker/quota"
+    - "agents/worker/projects"
+    - "agents/worker/jobs"
+    - "agents/worker/auth"
+  verbs: ["get"]
+- apiGroups: ["kubeopencode.io"]
+  resources:
+    - "agents/worker/auth"
+    - "agents/worker/maintenance"
+    - "agents/worker/jobs"
+  verbs: ["update"]
+# AgentSession subresources
+- apiGroups: ["kubeopencode.io"]
+  resources: ["agentsessions/logs"]
+  verbs: ["get"]
+- apiGroups: ["kubeopencode.io"]
+  resources: ["agentsessions/input"]
+  verbs: ["update"]
 # View pod status (required by task detail page)
 - apiGroups: [""]
   resources: ["pods"]

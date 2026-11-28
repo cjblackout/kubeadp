@@ -36,13 +36,13 @@ Compiled binaries:
 
 ## Container Image
 
-The server container is defined in `docker/agent-run-api/Dockerfile` and published as `ghcr.io/cjblackout/kubeopencode/agent-run-api:<TAG>`.
+The server container is defined in `docker/agent-run-api/Dockerfile` and published as `ghcr.io/cjblackout/kubeadp/agent-run-api:<TAG>`.
 
 Contents:
 - Base system: Debian/Ubuntu Linux containing `git`, `curl`, `ca-certificates`, `procps`, `gcc`, and `libc6-dev`.
 - Agent binary: `agy` installed at `/usr/local/libexec/agy`.
 - Server binary: `agent-run-api` placed at `/usr/local/bin/agent-run-api`.
-- Shared tools: Mounted at runtime from `ghcr.io/cjblackout/kubeopencode/modules:<TAG>` into `/opt/tools`.
+- Shared tools: Mounted at runtime from `ghcr.io/cjblackout/kubeadp/modules:<TAG>` into `/opt/tools`.
 
 ## Kubernetes Deployment
 
