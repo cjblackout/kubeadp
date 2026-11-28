@@ -124,7 +124,7 @@ function AgentTemplateDetailPage() {
       <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card">
         {/* Header */}
         <div className="px-6 py-5 border-b border-stone-100">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="font-display text-xl font-bold text-stone-900">{tmpl.name}</h2>
               <p className="text-xs text-stone-400 mt-0.5 font-mono">{tmpl.namespace}</p>
@@ -150,8 +150,8 @@ function AgentTemplateDetailPage() {
         </div>
 
         {/* Tab Bar */}
-        <div className="px-6 border-b border-stone-100 bg-stone-50/50">
-          <nav className="flex space-x-1 -mb-px" aria-label="Tabs">
+        <div className="px-2 sm:px-6 border-b border-stone-100 bg-stone-50/50 overflow-x-auto">
+          <nav className="flex space-x-1 -mb-px min-w-max" aria-label="Tabs">
             {TEMPLATE_TABS.map((tab) => {
               const isActive = activeTab === tab.id;
               return (

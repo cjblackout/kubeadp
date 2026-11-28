@@ -202,8 +202,8 @@ function TerminalPanel({ namespace, agentName, defaultMode = 'collapsed' }: Term
       <div
         className={
           isMaximized
-            ? 'fixed inset-3 z-50 bg-stone-950 flex flex-col rounded-2xl overflow-hidden shadow-2xl ring-1 ring-white/10'
-            : 'bg-stone-950 rounded-xl overflow-hidden border border-stone-800 animate-fade-in flex flex-col'
+            ? 'always-dark fixed inset-3 z-50 bg-stone-950 flex flex-col rounded-2xl overflow-hidden shadow-2xl ring-1 ring-white/10'
+            : 'always-dark bg-stone-950 rounded-xl overflow-hidden border border-stone-800 animate-fade-in flex flex-col'
         }
         style={isMaximized ? { animation: 'panel-maximize 0.2s cubic-bezier(0.16, 1, 0.3, 1)' } : undefined}
       >

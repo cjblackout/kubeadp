@@ -50,7 +50,7 @@ function LoginGate() {
           <button
             type="submit"
             disabled={!token.trim()}
-            className="rounded-lg bg-stone-900 px-4 py-2 text-sm text-white disabled:opacity-40"
+            className="always-dark rounded-lg bg-stone-900 px-4 py-2 text-sm text-white disabled:opacity-40"
           >
             Sign in
           </button>

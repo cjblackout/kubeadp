@@ -193,7 +193,7 @@ function CronTaskDetailPage() {
       <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card">
         {/* Header */}
         <div className="px-6 py-5 border-b border-stone-100">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="flex items-center gap-2.5">
                 <h2 className="font-display text-xl font-bold text-stone-900">{cronTask.name}</h2>
@@ -253,8 +253,8 @@ function CronTaskDetailPage() {
         </div>
 
         {/* Tab Bar */}
-        <div className="px-6 border-b border-stone-100 bg-stone-50/50">
-          <nav className="flex space-x-1 -mb-px" aria-label="Tabs">
+        <div className="px-2 sm:px-6 border-b border-stone-100 bg-stone-50/50 overflow-x-auto">
+          <nav className="flex space-x-1 -mb-px min-w-max" aria-label="Tabs">
             {CRONTASK_TABS.map((tab) => {
               const isActive = activeTab === tab.id;
               return (

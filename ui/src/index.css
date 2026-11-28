@@ -101,6 +101,12 @@
   --stone-900: 28 25 23;
   --stone-950: 12 10 9;
 }
+/* Surfaces that stay dark in both themes (terminals, logs, code): restore the light-theme stone scale locally. */
+.always-dark {
+  --stone-50: 250 250 249; --stone-100: 245 245 244; --stone-200: 231 229 228; --stone-300: 214 211 209;
+  --stone-400: 168 162 158; --stone-500: 120 113 108; --stone-600: 87 83 78; --stone-700: 68 64 60;
+  --stone-800: 41 37 36; --stone-900: 28 25 23; --stone-950: 12 10 9;
+}
 @media (prefers-color-scheme: dark) {
   :root { color-scheme: dark;
     --stone-50: 12 10 9;
@@ -122,6 +128,20 @@
   .text-sidebar-text { color: rgb(231 229 228); }
   .text-sidebar-muted { color: rgb(168 162 158); }
   .border-sidebar-border, .border-surface-200 { border-color: rgb(41 37 36); }
+  .bg-white\/60 { background-color: rgb(12 10 9 / 0.6); }
+  .bg-slate-50, .bg-slate-100 { background-color: rgb(41 37 36 / 0.6); }
+  .border-slate-200 { border-color: rgb(68 64 60); }
+  .text-slate-500 { color: rgb(168 162 158); }
+  .text-slate-600, .text-slate-700 { color: rgb(214 211 209); }
+  .text-slate-800, .text-slate-900 { color: rgb(250 250 249); }
+  .bg-primary-50\/80, .bg-primary-50\/60, .bg-primary-50\/50, .bg-primary-50\/40, .bg-primary-50\/30 { background-color: rgb(254 242 242 / 0.14); }
+  .bg-red-50\/80 { background-color: rgb(254 242 242 / 0.14); }
+  .bg-amber-50\/80 { background-color: rgb(255 251 235 / 0.14); }
+  .bg-emerald-50\/80 { background-color: rgb(236 253 245 / 0.14); }
+  .bg-amber-100\/50 { background-color: rgb(254 243 199 / 0.2); }
+  .text-red-900, .text-primary-900 { color: rgb(254 202 202); }
+  .text-amber-900 { color: rgb(253 230 138); }
+  .text-emerald-900 { color: rgb(167 243 208); }
   .bg-red-50 { background-color: rgb(254 242 242 / 0.14); }
   .bg-red-100 { background-color: rgb(254 226 226 / 0.2); }
   .bg-red-200 { background-color: rgb(254 202 202 / 0.28); }

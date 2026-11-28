@@ -148,8 +148,8 @@ function LogViewer({ namespace, taskName, podName, isRunning }: LogViewerProps) 
   const matchCount = searchQuery ? filteredLogs.filter((l) => l.matches).length : 0;
 
   const containerClass = isFullscreen
-    ? 'fixed inset-0 z-40 bg-stone-950 flex flex-col'
-    : 'bg-stone-950 rounded-xl overflow-hidden border border-stone-800';
+    ? 'always-dark fixed inset-0 z-40 bg-stone-950 flex flex-col'
+    : 'always-dark bg-stone-950 rounded-xl overflow-hidden border border-stone-800';
 
   const logAreaClass = isFullscreen
     ? 'flex-1 overflow-y-auto font-mono text-xs text-stone-300 whitespace-pre-wrap p-4 sidebar-scroll'
