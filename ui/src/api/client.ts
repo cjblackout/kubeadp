@@ -621,6 +621,13 @@ export interface CreateCronTaskRequest {
   effort?: string;
   plan?: boolean;
   mode?: string;
+  sandbox?: boolean;
+  addDirs?: string[];
+  printTimeout?: string;
+  proxy?: string;
+  jobset?: string;
+  hindsight?: { enabled?: boolean; bank?: string; query?: string };
+  fromPatch?: string;
   contexts?: ContextItem[];
 }
 

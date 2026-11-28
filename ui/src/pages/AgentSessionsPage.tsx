@@ -72,6 +72,7 @@ function AgentSessionsPage() {
         </div>
       ) : (
         <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card">
+          <div className="overflow-x-auto">
           <table className="min-w-full divide-y divide-stone-100">
             <thead className="bg-stone-50/60">
               <tr>
@@ -136,6 +137,7 @@ function AgentSessionsPage() {
               )}
             </tbody>
           </table>
+          </div>
         </div>
       )}
     </div>

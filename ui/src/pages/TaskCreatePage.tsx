@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import JobOptionsForm, { JobOptions, emptyJobOptions, jobOptionsToRequest } from '../components/JobOptionsForm';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import api, { CreateTaskRequest } from '../api/client';
@@ -32,21 +33,7 @@ function TaskCreatePage() {
   const [selectedAgent, setSelectedAgent] = useState('');
   const [selectedTemplate, setSelectedTemplate] = useState('');
 
-  // Worker task options
-  const [project, setProject] = useState('');
-  const [gitRef, setGitRef] = useState('');
-  const [model, setModel] = useState('');
-  const [effort, setEffort] = useState('');
-  const [plan, setPlan] = useState(false);
-  const [mode, setMode] = useState('');
-  const [sandbox, setSandbox] = useState<'' | 'true' | 'false'>('');
-  const [addDirs, setAddDirs] = useState('');
-  const [printTimeout, setPrintTimeout] = useState('');
-  const [proxy, setProxy] = useState('');
-  const [jobset, setJobset] = useState('');
-  const [hindsightBank, setHindsightBank] = useState('');
-  const [hindsight, setHindsight] = useState<'' | 'true' | 'false'>('');
-  const [fromPatch, setFromPatch] = useState('');
+  const [jobOptions, setJobOptions] = useState<JobOptions>(emptyJobOptions);
 
   const { data: namespacesData } = useQuery({
     queryKey: ['namespaces'],
@@ -180,22 +167,7 @@ function TaskCreatePage() {
       task.timeout = timeout;
     }
 
-    if (project) task.project = project;
-    if (gitRef) task.gitRef = gitRef;
-    if (model) task.model = model;
-    if (effort) task.effort = effort;
-    if (plan) task.plan = plan;
-    if (mode) task.mode = mode;
-    if (sandbox) task.sandbox = sandbox === 'true';
-    const dirs = addDirs.split(',').map((d) => d.trim()).filter(Boolean);
-    if (dirs.length) task.addDirs = dirs;
-    if (printTimeout) task.printTimeout = printTimeout;
-    if (proxy) task.proxy = proxy;
-    if (jobset) task.jobset = jobset;
-    if (hindsight || hindsightBank) {
-      task.hindsight = { enabled: hindsight ? hindsight === 'true' : undefined, bank: hindsightBank || undefined };
-    }
-    if (fromPatch.trim()) task.fromPatch = fromPatch;
+    Object.assign(task, jobOptionsToRequest(jobOptions));
 
     if (sourceType === 'agent' && selectedAgent) {
       const agent = agentsData?.agents.find(
@@ -419,198 +391,7 @@ function TaskCreatePage() {
             </p>
           </div>
 
-          {/* Job Configuration Options */}
-          <div className="border-t border-stone-100 pt-5 space-y-4">
-            <h3 className="text-xs font-display font-semibold text-stone-600 uppercase tracking-wider">
-              Execution Options
-            </h3>
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <label className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5">
-                  Project
-                </label>
-                <input
-                  type="text"
-                  value={project}
-                  onChange={(e) => setProject(e.target.value)}
-                  placeholder="e.g. backend, frontend"
-                  className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm text-sm text-stone-700 font-mono"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5">
-                  Git Ref / Base Branch
-                </label>
-                <input
-                  type="text"
-                  value={gitRef}
-                  onChange={(e) => setGitRef(e.target.value)}
-                  placeholder="e.g. main, feat/api"
-                  className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm text-sm text-stone-700 font-mono"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5">
-                  Model Override
-                </label>
-                <input
-                  type="text"
-                  value={model}
-                  onChange={(e) => setModel(e.target.value)}
-                  placeholder="e.g. claude-3-5-sonnet, gemini-2.0-flash"
-                  className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm text-sm text-stone-700 font-mono"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5">
-                  Effort Level
-                </label>
-                <input
-                  type="text"
-                  value={effort}
-                  onChange={(e) => setEffort(e.target.value)}
-                  placeholder="e.g. low, medium, high"
-                  className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm text-sm text-stone-700 font-mono"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5">
-                  Mode
-                </label>
-                <input
-                  type="text"
-                  value={mode}
-                  onChange={(e) => setMode(e.target.value)}
-                  placeholder="e.g. default, ask"
-                  className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm text-sm text-stone-700 font-mono"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5">
-                  Sandbox
-                </label>
-                <select
-                  value={sandbox}
-                  onChange={(e) => setSandbox(e.target.value as '' | 'true' | 'false')}
-                  className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm text-sm text-stone-700"
-                >
-                  <option value="">Default</option>
-                  <option value="true">On</option>
-                  <option value="false">Off</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5">
-                  Additional Directories
-                </label>
-                <input
-                  type="text"
-                  value={addDirs}
-                  onChange={(e) => setAddDirs(e.target.value)}
-                  placeholder="comma-separated absolute paths"
-                  className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm text-sm text-stone-700 font-mono"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5">
-                  Print Timeout
-                </label>
-                <input
-                  type="text"
-                  value={printTimeout}
-                  onChange={(e) => setPrintTimeout(e.target.value)}
-                  placeholder="e.g. 30s, 5m"
-                  className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm text-sm text-stone-700 font-mono"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5">
-                  Proxy
-                </label>
-                <input
-                  type="text"
-                  value={proxy}
-                  onChange={(e) => setProxy(e.target.value)}
-                  placeholder="http://proxy:3128"
-                  className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm text-sm text-stone-700 font-mono"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5">
-                  Jobset
-                </label>
-                <input
-                  type="text"
-                  value={jobset}
-                  onChange={(e) => setJobset(e.target.value)}
-                  placeholder="jobset id to join"
-                  className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm text-sm text-stone-700 font-mono"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5">
-                  Hindsight Memory
-                </label>
-                <select
-                  value={hindsight}
-                  onChange={(e) => setHindsight(e.target.value as '' | 'true' | 'false')}
-                  className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm text-sm text-stone-700"
-                >
-                  <option value="">Default</option>
-                  <option value="true">On</option>
-                  <option value="false">Off</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5">
-                  Hindsight Bank
-                </label>
-                <input
-                  type="text"
-                  value={hindsightBank}
-                  onChange={(e) => setHindsightBank(e.target.value)}
-                  placeholder="bank id (default: project)"
-                  className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm text-sm text-stone-700 font-mono"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5">
-                Seed Patch (applied to the worktree before the job)
-              </label>
-              <textarea
-                value={fromPatch}
-                onChange={(e) => setFromPatch(e.target.value)}
-                rows={4}
-                placeholder="git diff / format-patch text (optional)"
-                className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm text-xs text-stone-700 font-mono"
-              />
-            </div>
-
-            <div className="flex items-center gap-6 pt-2">
-              <label className="flex items-center gap-2 text-xs font-medium text-stone-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={plan}
-                  onChange={(e) => setPlan(e.target.checked)}
-                  className="rounded border-stone-300 text-primary-600 focus:ring-primary-500"
-                />
-                Plan Mode (read-only plan before execution)
-              </label>
-            </div>
-          </div>
+          <JobOptionsForm value={jobOptions} onChange={setJobOptions} />
 
           {createMutation.isError && (
             <div className="bg-red-50 border border-red-200 rounded-lg p-4">

@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import api, { CreateCronTaskRequest } from '../api/client';
+import JobOptionsForm, { JobOptions, emptyJobOptions, jobOptionsToRequest } from '../components/JobOptionsForm';
 import { useToast } from '../contexts/ToastContext';
 import { useNamespace } from '../contexts/NamespaceContext';
 import Breadcrumbs from '../components/Breadcrumbs';
@@ -26,6 +27,7 @@ function CronTaskCreatePage() {
   const [selectedAgent, setSelectedAgent] = useState('');
   const [selectedTemplate, setSelectedTemplate] = useState('');
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [jobOptions, setJobOptions] = useState<JobOptions>(emptyJobOptions);
   const [maxRetainedTasks, setMaxRetainedTasks] = useState(10);
   const [startingDeadlineSeconds, setStartingDeadlineSeconds] = useState<number | ''>('');
 
@@ -102,6 +104,7 @@ function CronTaskCreatePage() {
       schedule,
       timeZone: timeZone || undefined,
       concurrencyPolicy,
+      ...jobOptionsToRequest(jobOptions),
     };
 
     if (name) {
@@ -347,6 +350,8 @@ function CronTaskCreatePage() {
               This will be the instruction for each scheduled task execution
             </p>
           </div>
+
+          <JobOptionsForm value={jobOptions} onChange={setJobOptions} />
 
           {/* Advanced section */}
           <div className="border border-stone-200 rounded-lg">
