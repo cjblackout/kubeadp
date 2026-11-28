@@ -458,8 +458,8 @@ spec:
                         - message: exactly one of configMapKeyRef or non-empty text
                             must be specified
                           rule: (has(self.configMapKeyRef) && !has(self.text)) ||
-                            (!has(self.configMapKeyRef) && has(self.text) && self.text
-                            != '')
+                            (!has(self.configMapKeyRef) && has(self.text) && size(self.text)
+                            > 0)
                       gitRef:
                         description: |-
                           GitRef specifies the git ref (branch, tag, commit) to checkout for the job.
