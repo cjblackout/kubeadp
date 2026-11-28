@@ -17,11 +17,11 @@ This Helm chart deploys kubeadp, a Kubernetes-native system for executing AI-pow
 kubectl create namespace kubeopencode-system
 
 # Install from OCI registry
-helm install kubeopencode oci://ghcr.io/cjblackout/helm-charts/kubeopencode \
+helm install kubeopencode oci://ghcr.io/cjblackout/helm-charts/kubeadp \
   --namespace kubeopencode-system
 
 # Or install from local chart (for development)
-helm install kubeopencode ./charts/kubeopencode \
+helm install kubeopencode ./charts/kubeadp \
   --namespace kubeopencode-system
 ```
 
@@ -56,7 +56,7 @@ server:
 EOF
 
 # Install the chart
-helm install kubeopencode oci://ghcr.io/cjblackout/helm-charts/kubeopencode \
+helm install kubeopencode oci://ghcr.io/cjblackout/helm-charts/kubeadp \
   --namespace kubeopencode-system \
   --values my-values.yaml
 ```

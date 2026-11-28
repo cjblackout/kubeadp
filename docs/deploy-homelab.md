@@ -44,10 +44,10 @@ kubectl create secret generic ai-credentials \
 
 ## 4. Helm Deployment
 
-Deploy KubeADP using the official chart in `charts/kubeopencode`:
+Deploy KubeADP using the official chart in `charts/kubeadp`:
 
 ```bash
-helm upgrade --install kubeadp ./charts/kubeopencode \
+helm upgrade --install kubeadp ./charts/kubeadp \
   --namespace kubeopencode-system \
   --create-namespace \
   --set server.enabled=true \

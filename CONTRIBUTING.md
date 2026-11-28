@@ -225,7 +225,7 @@ done
 #### 4. Deploy with Helm
 
 ```bash
-helm upgrade --install kubeopencode ./charts/kubeopencode \
+helm upgrade --install kubeopencode ./charts/kubeadp \
   --namespace kubeopencode-system \
   --create-namespace \
   --set controller.image.tag=dev \

@@ -75,8 +75,8 @@ update-crds: controller-gen
 		paths="./api/v1alpha1" \
 		output:crd:dir=./deploy/crds
 	@echo "Copying CRDs to Helm chart..."
-	@mkdir -p ./charts/kubeopencode/crds
-	@cp -f ./deploy/crds/*.yaml ./charts/kubeopencode/crds/
+	@mkdir -p ./charts/kubeadp/crds
+	@cp -f ./deploy/crds/*.yaml ./charts/kubeadp/crds/
 	@echo "CRDs updated successfully in both locations"
 .PHONY: update-crds
 
@@ -159,12 +159,12 @@ docker-buildx: ui-build
 
 # Package helm chart
 helm-package:
-	helm package charts/kubeopencode -d dist/
+	helm package charts/kubeadp -d dist/
 .PHONY: helm-package
 
 # Install helm chart
 helm-install:
-	helm install kubeopencode charts/kubeopencode \
+	helm install kubeopencode charts/kubeadp \
 		--namespace kubeopencode-system \
 		--create-namespace \
 		--set controller.image.repository=$(IMG_REGISTRY)/$(IMG_ORG)/$(IMG_NAME) \
@@ -173,7 +173,7 @@ helm-install:
 
 # Upgrade helm chart
 helm-upgrade:
-	helm upgrade kubeopencode charts/kubeopencode \
+	helm upgrade kubeopencode charts/kubeadp \
 		--namespace kubeopencode-system \
 		--set controller.image.repository=$(IMG_REGISTRY)/$(IMG_ORG)/$(IMG_NAME) \
 		--set controller.image.tag=$(VERSION)
@@ -186,7 +186,7 @@ helm-uninstall:
 
 # Template helm chart (dry-run)
 helm-template:
-	helm template kubeopencode charts/kubeopencode \
+	helm template kubeopencode charts/kubeadp \
 		--namespace kubeopencode-system \
 		--set controller.image.repository=$(IMG_REGISTRY)/$(IMG_ORG)/$(IMG_NAME) \
 		--set controller.image.tag=$(VERSION)
@@ -319,7 +319,7 @@ e2e-verify-image: ## Verify image is loaded in kind cluster
 # Webhook is exposed as NodePort for E2E testing
 e2e-deploy: ## Deploy controller and CRDs to kind cluster using Helm
 	@helm uninstall kubeopencode --namespace kubeopencode-system 2>/dev/null || true
-	helm install kubeopencode charts/kubeopencode \
+	helm install kubeopencode charts/kubeadp \
 		--namespace kubeopencode-system \
 		--create-namespace \
 		--set controller.image.repository=$(IMG_REGISTRY)/$(IMG_ORG)/$(IMG_NAME) \
@@ -490,7 +490,7 @@ local-dev-setup: local-dev-check-context ## One-command local dev setup: cluster
 	done
 	@# Step 4: Deploy with Helm (all images use :dev tag; systemImage overrides DefaultKubeOpenCodeImage for init containers)
 	@echo "[4/5] Deploying KubeOpenCode with Helm..."
-	@helm upgrade --install kubeopencode ./charts/kubeopencode \
+	@helm upgrade --install kubeopencode ./charts/kubeadp \
 		--namespace kubeopencode-system \
 		--create-namespace \
 		--set controller.image.pullPolicy=Never \

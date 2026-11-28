@@ -230,7 +230,7 @@ list (empty list = no restriction); a deployment can set it to those allowed ban
 2. CRD fields, validation, controller flow behind `Agent.spec.worktrees.enabled`.
 3. Agent controller sidecar wiring; network policy and deployment values.
 4. Live test on one Agent (Qwen), then the others.
-5. Document in `docs/` and `charts/kubeopencode/README.md`.
+5. Document in `docs/` and `charts/kubeadp/README.md`.
 
 Estimated effort: 2–3 days implementation plus 1 day for the live test and hardening.
 
@@ -260,7 +260,7 @@ the Claude login.
 
 ### 2.2 Helm chart
 
-New templates under `charts/kubeopencode/templates/supervisor/`, all gated by
+New templates under `charts/kubeadp/templates/supervisor/`, all gated by
 `supervisor.enabled` (default `false`):
 
 - **Workload**: a single-replica StatefulSet (stable volume names, `Recreate`-like
@@ -425,7 +425,7 @@ of the Agent's runtime.
 - `server_builder.go`: unchanged apart from reading the field through the same helper.
 - `template_merge.go`: merge `taskPodSpec.runtimeClassName` like the other scalar pointer
   fields (Agent over template).
-- CRD regeneration (`make manifests`), deepcopy, and the chart CRDs (`charts/kubeopencode/crds`)
+- CRD regeneration (`make manifests`), deepcopy, and the chart CRDs (`charts/kubeadp/crds`)
   are part of the change; deployment manifests pick them up through the new tag.
 
 ### 3.5 Validation and safety
