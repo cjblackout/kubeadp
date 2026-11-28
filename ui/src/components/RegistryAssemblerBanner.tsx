@@ -35,7 +35,7 @@ function RegistryAssemblerBanner({ outputKind }: Props) {
   };
 
   return (
-    <div className="bg-primary-50/40 border border-primary-100 rounded-lg px-4 py-3 flex items-center gap-3">
+    <div className="bg-primary-50/40 border border-primary-100 rounded-lg px-4 py-3 flex flex-col sm:flex-row sm:items-center gap-3">
       <div className="flex-1 min-w-0">
         <p className="text-xs font-semibold text-stone-700">
           Assemble from a Registry
@@ -44,7 +44,7 @@ function RegistryAssemblerBanner({ outputKind }: Props) {
           Pick a Registry to choose images, skills, and plugins from a catalog.
         </p>
       </div>
-      <div className="w-64">
+      <div className="w-full sm:w-64">
         <SearchableSelect
           id="assembler-registry"
           value={selected}
