@@ -47,9 +47,11 @@ func taskAgentName(task *kubeopenv1alpha1.Task) string {
 
 // buildKubeadpClientVolume returns the read-only Secret volume that gives a
 // Task Pod the bearer token of the Agent's kubeadp-agent worker. Only the API
-// token key is projected; the jobset root key never leaves the server Pod.
+// token key is projected, world-readable (0444) because the submit container
+// runs as a non-root user that does not own the mount; the jobset root key
+// never leaves the server Pod.
 func buildKubeadpClientVolume(agentName string) corev1.Volume {
-	mode := int32(0o400)
+	mode := int32(0o444)
 	return corev1.Volume{
 		Name: KubeadpClientVolumeName,
 		VolumeSource: corev1.VolumeSource{
