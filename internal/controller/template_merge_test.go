@@ -1179,10 +1179,6 @@ func TestMergePodSpec_SystemContainersAllTypesAndVolumeMountsMerged(t *testing.T
 				ExtraEnv:          []corev1.EnvVar{{Name: prefix + "-gi-env"}},
 				ExtraVolumeMounts: []corev1.VolumeMount{{Name: prefix + "-gi-vm", MountPath: "/" + prefix + "-gi"}},
 			},
-			GitSync: &kubeopenv1alpha1.InitContainerOverrides{
-				ExtraEnv:          []corev1.EnvVar{{Name: prefix + "-gs-env"}},
-				ExtraVolumeMounts: []corev1.VolumeMount{{Name: prefix + "-gs-vm", MountPath: "/" + prefix + "-gs"}},
-			},
 			PluginInit: &kubeopenv1alpha1.InitContainerOverrides{
 				ExtraEnv:          []corev1.EnvVar{{Name: prefix + "-pi-env"}},
 				ExtraVolumeMounts: []corev1.VolumeMount{{Name: prefix + "-pi-vm", MountPath: "/" + prefix + "-pi"}},
@@ -1204,7 +1200,6 @@ func TestMergePodSpec_SystemContainersAllTypesAndVolumeMountsMerged(t *testing.T
 		{"OpenCodeInit", "oci", got.SystemContainers.OpenCodeInit},
 		{"ContextInit", "ci", got.SystemContainers.ContextInit},
 		{"GitInit", "gi", got.SystemContainers.GitInit},
-		{"GitSync", "gs", got.SystemContainers.GitSync},
 		{"PluginInit", "pi", got.SystemContainers.PluginInit},
 	}
 	for _, c := range checks {
@@ -1277,7 +1272,7 @@ func TestMergePodSpec_InitContainerOverrideOneSideNil(t *testing.T) {
 	if got.SystemContainers.ContextInit == nil || len(envVarNames(got.SystemContainers.ContextInit.ExtraEnv)) == 0 {
 		t.Errorf("expected ContextInit from template inherited, got %v", got.SystemContainers.ContextInit)
 	}
-	if got.SystemContainers.GitSync != nil || got.SystemContainers.PluginInit != nil || got.SystemContainers.OpenCodeInit != nil {
+	if got.SystemContainers.PluginInit != nil || got.SystemContainers.OpenCodeInit != nil {
 		t.Errorf("unset container types should stay nil, got %v", got.SystemContainers)
 	}
 }

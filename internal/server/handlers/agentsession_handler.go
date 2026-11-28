@@ -174,9 +174,8 @@ func (h *AgentSessionHandler) Create(w http.ResponseWriter, r *http.Request) {
 			AgentRef: kubeopenv1alpha1.LocalAgentReference{
 				Name: req.AgentName,
 			},
-			Engine:           engine,
-			InstructionsFile: req.InstructionsFile,
-			Sandbox:          req.Sandbox,
+			Engine:  engine,
+			Sandbox: req.Sandbox,
 		},
 	}
 

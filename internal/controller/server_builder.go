@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -273,13 +274,16 @@ func BuildServerDeployment(agent *kubeopenv1alpha1.Agent, agentCfg agentConfig, 
 	// read from there instead.
 	stateRoot := ServerSessionMountPath
 	opencodeBinary := "/usr/local/bin/opencode"
-	workerCommand := "exec kubeadp-agent worker"
+	daemon := string(agentRole(agent))
+	binPath := "kubeadp-agent"
+	workerCommand := "exec kubeadp-agent " + daemon
 	containerImage := agentCfg.kubeadpImage
 	initPrefix := "true"
 	homeDir := DefaultHomeDir
 	if agentCfg.executorImageExplicit {
 		opencodeBinary = ToolsMountPath + "/opencode"
-		workerCommand = "exec /tools/kubeadp-agent worker"
+		binPath = ToolsMountPath + "/kubeadp-agent"
+		workerCommand = "exec " + binPath + " " + daemon
 		containerImage = agentCfg.executorImage
 		initPrefix = OpenCodeSymlinkCmd
 	}
@@ -306,7 +310,7 @@ func BuildServerDeployment(agent *kubeopenv1alpha1.Agent, agentCfg agentConfig, 
 		// kubeadp-agent configuration
 		{Name: "KUBEADP_API_TOKEN_FILE", Value: KubeadpSecretMountPath + "/" + KubeadpAPITokenKey},
 		{Name: "KUBEADP_JOBSET_ROOT_KEY_FILE", Value: KubeadpSecretMountPath + "/" + KubeadpJobsetRootKeyKey},
-		{Name: "KUBEADP_ROLE", Value: "worker"},
+		{Name: "KUBEADP_ROLE", Value: daemon},
 		{Name: "AGENT_RUN_WORKSPACE_ROOT", Value: agentCfg.workspaceDir},
 		{Name: "AGENT_RUN_STATE_ROOT", Value: stateRoot},
 		{Name: "AGENT_RUN_OPENCODE_PATH", Value: opencodeBinary},
@@ -428,7 +432,7 @@ func BuildServerDeployment(agent *kubeopenv1alpha1.Agent, agentCfg agentConfig, 
 	volumeMounts := []corev1.VolumeMount{
 		{Name: ToolsVolumeName, MountPath: ToolsMountPath},
 		{Name: WorkspaceVolumeName, MountPath: agentCfg.workspaceDir},
-		{Name: KubeadpWorkerConfigVolumeName, MountPath: KubeadpWorkerConfigMountPath, ReadOnly: true},
+		{Name: KubeadpWorkerConfigVolumeName, MountPath: KubeadpWorkerConfigMountPath + "/config.toml", SubPath: "config.toml", ReadOnly: true},
 	}
 
 	// Build volumes
@@ -626,63 +630,32 @@ func BuildServerDeployment(agent *kubeopenv1alpha1.Agent, agentCfg agentConfig, 
 		initContainers = append(initContainers, contextInit)
 	}
 
-	// Add Git context mounts (using git-init containers)
-	for i, gm := range ctxGitMounts {
-		volumeName := fmt.Sprintf("git-context-%d", i)
+	// Git contexts are synced by repo-sync: the init container (--once) creates the
+	// content before the server starts, the sidecar (--loop) keeps it current.
+	var sidecars []corev1.Container
+	if plan := planRepoSync(agentCfg.workspaceDir, ctxGitMounts); len(plan.repos) > 0 {
 		volumes = append(volumes, corev1.Volume{
-			Name: volumeName,
-			VolumeSource: corev1.VolumeSource{
-				EmptyDir: &corev1.EmptyDirVolumeSource{},
-			},
+			Name: RepoSyncConfigVolumeName,
+			VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{
+				LocalObjectReference: corev1.LocalObjectReference{Name: RepoSyncConfigMapName(agent.Name)},
+			}},
 		})
-
-		isWorkspaceRoot := filepath.Clean(gm.mountPath) == filepath.Clean(agentCfg.workspaceDir)
-		gitInitContainer := buildGitInitContainer(gm, volumeName, i, sysCfg)
-
-		if isWorkspaceRoot {
-			gitInitContainer.Env = append(gitInitContainer.Env,
-				corev1.EnvVar{Name: "GIT_WORKSPACE_DIR", Value: agentCfg.workspaceDir},
-			)
-			if gm.repoPath != "" {
-				gitInitContainer.Env = append(gitInitContainer.Env,
-					corev1.EnvVar{Name: "GIT_REPO_SUBPATH", Value: gm.repoPath},
-				)
+		var syncMounts []corev1.VolumeMount
+		for _, dir := range plan.externalDirs(agentCfg.workspaceDir) {
+			name := sanitizeVolumeName(dir)
+			if !slices.ContainsFunc(volumes, func(v corev1.Volume) bool { return v.Name == name }) {
+				volumes = append(volumes, corev1.Volume{Name: name, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}})
+				volumeMounts = append(volumeMounts, corev1.VolumeMount{Name: name, MountPath: dir})
 			}
-			gitInitContainer.VolumeMounts = append(gitInitContainer.VolumeMounts,
-				corev1.VolumeMount{
-					Name:      WorkspaceVolumeName,
-					MountPath: agentCfg.workspaceDir,
-				},
-			)
+			syncMounts = append(syncMounts, corev1.VolumeMount{Name: name, MountPath: dir})
 		}
-
-		initContainers = append(initContainers, gitInitContainer)
-
-		if !isWorkspaceRoot {
-			baseSubPath := DefaultGitLink
-			if gm.repoPath != "" {
-				baseSubPath = DefaultGitLink + "/" + strings.TrimPrefix(gm.repoPath, "/")
-			}
-
-			if len(gm.names) > 0 {
-				// When specific names are set, mount only the named subdirectories
-				// instead of the entire directory. This prevents agents from
-				// discovering unselected skills in the repository.
-				cleanBase := filepath.Clean(baseSubPath)
-				for _, name := range gm.names {
-					volumeMounts = append(volumeMounts, corev1.VolumeMount{
-						Name:      volumeName,
-						MountPath: filepath.Join(gm.mountPath, name),
-						SubPath:   filepath.Join(cleanBase, name),
-					})
-				}
-			} else {
-				volumeMounts = append(volumeMounts, corev1.VolumeMount{
-					Name:      volumeName,
-					MountPath: gm.mountPath,
-					SubPath:   baseSubPath,
-				})
-			}
+		if agentCfg.executorImageExplicit {
+			syncMounts = append(syncMounts, corev1.VolumeMount{Name: ToolsVolumeName, MountPath: ToolsMountPath, ReadOnly: true})
+		}
+		initContainers = append(initContainers, buildRepoSyncContainer("--once", binPath, containerImage, plan, agentCfg.workspaceDir, syncMounts, agentCfg))
+		sidecars = append(sidecars, buildRepoSyncContainer("--loop", binPath, containerImage, plan, agentCfg.workspaceDir, syncMounts, agentCfg))
+		if script := plan.symlinkScript(); script != "" {
+			initPrefix += "; " + script
 		}
 	}
 
@@ -780,8 +753,8 @@ func BuildServerDeployment(agent *kubeopenv1alpha1.Agent, agentCfg agentConfig, 
 	}
 
 	// Apply user-defined extraEnv and per-container-type systemContainers overrides.
-	// Note: git-sync sidecar overrides are applied separately below (after sidecar construction)
-	// because sidecars are not init containers and are only present in Agent Deployments.
+	// Note: repo-sync sidecar overrides are applied separately below (after sidecar construction)
+	// because sidecars are not init containers.
 	applyExtraEnvAndSystemOverrides(initContainers, &envVars, agentCfg)
 
 	// Inject secret env vars from rendered worker config (e.g. AGENT_RUN_HINDSIGHT_API_KEY, proxy)
@@ -904,40 +877,19 @@ func BuildServerDeployment(agent *kubeopenv1alpha1.Agent, agentCfg agentConfig, 
 		}
 	}
 
-	// Build git-sync sidecar containers for HotReload policy
-	var sidecars []corev1.Container
-
-	// Pre-compute CA and proxy env vars once (shared across all sidecars)
-	var sidecarCAMount corev1.VolumeMount
-	var sidecarCAEnv corev1.EnvVar
-	hasCA := agentCfg.caBundle != nil && (agentCfg.caBundle.ConfigMapRef != nil || agentCfg.caBundle.SecretRef != nil)
-	if hasCA {
-		_, sidecarCAMount, sidecarCAEnv = buildCABundleVolumeMountEnv(agentCfg.caBundle)
-	}
-	var proxyEnvs []corev1.EnvVar
-	if agentCfg.proxy != nil {
-		proxyEnvs = buildProxyEnvVars(agentCfg.proxy, sysCfg.clusterDomain)
-	}
-
-	for i, gm := range ctxGitMounts {
-		if gm.syncEnabled && gm.syncPolicy == kubeopenv1alpha1.GitSyncPolicyHotReload {
-			sidecar := buildGitSyncSidecar(gm, fmt.Sprintf("git-context-%d", i), i, sysCfg)
-			if hasCA {
-				sidecar.VolumeMounts = append(sidecar.VolumeMounts, sidecarCAMount)
-				sidecar.Env = append(sidecar.Env, sidecarCAEnv)
-			}
-			if len(proxyEnvs) > 0 {
-				sidecar.Env = append(sidecar.Env, proxyEnvs...)
-			}
-			// Apply global extraEnv to git-sync sidecars
-			if len(agentCfg.extraEnv) > 0 {
-				sidecar.Env = append(sidecar.Env, agentCfg.extraEnv...)
-			}
-			// Apply per-container git-sync overrides
-			if agentCfg.systemContainers != nil {
-				applyInitContainerOverrides(&sidecar, agentCfg.systemContainers.GitSync)
-			}
-			sidecars = append(sidecars, sidecar)
+	// CA bundle, proxy, extraEnv and the repoSync overrides apply to the repo-sync sidecar too.
+	for i := range sidecars {
+		if agentCfg.caBundle != nil && (agentCfg.caBundle.ConfigMapRef != nil || agentCfg.caBundle.SecretRef != nil) {
+			_, caMount, caEnv := buildCABundleVolumeMountEnv(agentCfg.caBundle)
+			sidecars[i].VolumeMounts = append(sidecars[i].VolumeMounts, caMount)
+			sidecars[i].Env = append(sidecars[i].Env, caEnv)
+		}
+		if agentCfg.proxy != nil {
+			sidecars[i].Env = append(sidecars[i].Env, buildProxyEnvVars(agentCfg.proxy, sysCfg.clusterDomain)...)
+		}
+		sidecars[i].Env = append(sidecars[i].Env, agentCfg.extraEnv...)
+		if agentCfg.systemContainers != nil {
+			applyInitContainerOverrides(&sidecars[i], agentCfg.systemContainers.RepoSync)
 		}
 	}
 
@@ -989,6 +941,12 @@ func BuildServerDeployment(agent *kubeopenv1alpha1.Agent, agentCfg agentConfig, 
 	// Single replica for now (simplicity)
 	replicas := int32(1)
 
+	// ReadWriteOnce volumes cannot be mounted by an old and a new pod at once.
+	strategy := appsv1.DeploymentStrategy{}
+	if agent.Spec.Persistence != nil {
+		strategy.Type = appsv1.RecreateDeploymentStrategyType
+	}
+
 	return &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      ServerDeploymentName(agent.Name),
@@ -997,6 +955,7 @@ func BuildServerDeployment(agent *kubeopenv1alpha1.Agent, agentCfg agentConfig, 
 		},
 		Spec: appsv1.DeploymentSpec{
 			Replicas: &replicas,
+			Strategy: strategy,
 			Selector: &metav1.LabelSelector{
 				MatchLabels: map[string]string{
 					AgentLabelKey: agent.Name,
@@ -1019,7 +978,7 @@ func BuildServerService(agent *kubeopenv1alpha1.Agent) *corev1.Service {
 
 	labels := getServerLabels(agent.Name)
 
-	return &corev1.Service{
+	svc := &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      ServerServiceName(agent.Name),
 			Namespace: agent.Namespace,
@@ -1033,6 +992,10 @@ func BuildServerService(agent *kubeopenv1alpha1.Agent) *corev1.Service {
 			Ports: buildServicePorts(port, agent.Spec.ExtraPorts),
 		},
 	}
+	if IsOrchestrator(agent) {
+		orchestratorServiceExtras(svc, agent)
+	}
+	return svc
 }
 
 // buildContainerPorts constructs the container port list for an Agent Deployment.
@@ -1087,6 +1050,9 @@ func buildServicePorts(serverPort int32, extraPorts []kubeopenv1alpha1.ExtraPort
 
 // GetServerPort returns the configured port or default.
 func GetServerPort(agent *kubeopenv1alpha1.Agent) int32 {
+	if IsOrchestrator(agent) {
+		return orchestratorPort(agent)
+	}
 	if agent.Spec.Port != 0 {
 		return agent.Spec.Port
 	}

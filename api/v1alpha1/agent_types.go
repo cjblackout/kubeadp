@@ -24,6 +24,8 @@ import (
 // Tasks reference Agents via agentRef and connect using `opencode run --attach`.
 //
 // +kubebuilder:validation:XValidation:rule="!has(self.spec.engine) || !has(self.spec.worker) || !has(self.spec.worker.defaultEngine) || self.spec.engine == self.spec.worker.defaultEngine",message="spec.engine must match spec.worker.defaultEngine when both are set"
+// +kubebuilder:validation:XValidation:rule="!has(self.spec.orchestrator) || self.spec.role == 'orchestrator'",message="spec.orchestrator requires spec.role=orchestrator"
+// +kubebuilder:validation:XValidation:rule="self.spec.role != 'orchestrator' || !has(self.spec.worker)",message="spec.worker is not allowed when spec.role=orchestrator"
 type Agent struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
@@ -536,6 +538,17 @@ type AgentSpec struct {
 	// Rendered into ConfigMap <agent>-worker-config mounted at /etc/kubeadp-agent/config.toml.
 	// +optional
 	Worker *WorkerConfig `json:"worker,omitempty"`
+
+	// Role selects the daemon the server pod runs: worker (default) or orchestrator.
+	// Immutable. Sessions (AgentSession) exist on orchestrator Agents only.
+	// +optional
+	// +kubebuilder:default=worker
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="role is immutable"
+	Role AgentRole `json:"role,omitempty"`
+
+	// Orchestrator configures an orchestrator Agent; only allowed when role=orchestrator.
+	// +optional
+	Orchestrator *OrchestratorConfig `json:"orchestrator,omitempty"`
 }
 
 // AgentStatus defines the observed state of Agent
@@ -589,11 +602,6 @@ type AgentStatus struct {
 	// +optional
 	IdleSince *metav1.Time `json:"idleSince,omitempty"`
 
-	// GitSyncStatuses tracks the sync state of each Git context with sync enabled.
-	// +optional
-	// +listType=atomic
-	GitSyncStatuses []GitSyncStatus `json:"gitSyncStatuses,omitempty"`
-
 	// Share contains the status of the share link feature.
 	// +optional
 	Share *ShareStatus `json:"share,omitempty"`
@@ -602,19 +610,14 @@ type AgentStatus struct {
 	// Mirrored from the worker API.
 	// +optional
 	Worker *WorkerStatus `json:"worker,omitempty"`
-}
 
-// GitSyncStatus tracks the observed sync state of a single Git context.
-type GitSyncStatus struct {
-	// Name is the context name.
-	Name string `json:"name"`
+	// Role mirrors spec.role.
+	// +optional
+	Role AgentRole `json:"role,omitempty"`
 
-	// CommitHash is the last observed remote commit hash that has been
-	// successfully applied (either via sidecar pull or deployment rollout).
-	CommitHash string `json:"commitHash,omitempty"`
-
-	// LastSynced is the timestamp of the last successful sync check.
-	LastSynced *metav1.Time `json:"lastSynced,omitempty"`
+	// Orchestrator reports the operator-managed components of an orchestrator Agent.
+	// +optional
+	Orchestrator *OrchestratorStatus `json:"orchestrator,omitempty"`
 }
 
 // StandbyConfig configures automatic suspend/resume lifecycle management for an Agent.
@@ -740,7 +743,7 @@ type InitContainerOverrides struct {
 }
 
 // SystemContainerOverrides configures per-container-type overrides for
-// KubeOpenCode-managed system containers (init containers and git-sync sidecars).
+// KubeOpenCode-managed system containers (init containers and repo-sync sidecar).
 // Use this when you need different env vars or volume mounts on specific
 // container types rather than all containers.
 //
@@ -748,7 +751,7 @@ type InitContainerOverrides struct {
 //   - openCodeInit: copies kubeadp-agent, agent-run and the opencode binary from kubeadpImage to /tools (kubeadp-init container)
 //   - contextInit: copies ConfigMap content into the writable workspace
 //   - gitInit: clones Git repositories for Git contexts (all git-init-* containers)
-//   - gitSync: periodically syncs Git repositories (HotReload policy sidecars)
+//   - repoSync: the repo-sync sidecar and init container that keep Git contexts in sync
 //   - pluginInit: installs OpenCode plugins via npm
 type SystemContainerOverrides struct {
 	// OpenCodeInit configures overrides for the kubeadp-init init container.
@@ -778,10 +781,10 @@ type SystemContainerOverrides struct {
 	// +optional
 	GitInit *InitContainerOverrides `json:"gitInit,omitempty"`
 
-	// GitSync configures overrides applied to ALL git-sync-* sidecar containers.
-	// These containers periodically pull Git repositories when sync.policy is HotReload.
+	// RepoSync configures overrides applied to the repo-sync sidecar and its
+	// init container (kubeadp-agent repo-sync), which sync the Git contexts of an Agent.
 	// +optional
-	GitSync *InitContainerOverrides `json:"gitSync,omitempty"`
+	RepoSync *InitContainerOverrides `json:"repoSync,omitempty"`
 
 	// PluginInit configures overrides for the plugin-init init container.
 	// This container installs OpenCode plugins via npm into the shared /plugins volume.
@@ -974,19 +977,19 @@ type AgentPodSpec struct {
 	ExtraEnv []corev1.EnvVar `json:"extraEnv,omitempty"`
 
 	// SystemContainers configures per-container-type overrides for KubeOpenCode-managed
-	// system containers (init containers and git-sync sidecars).
+	// system containers (init containers and repo-sync sidecar).
 	// Use this for fine-grained control when you need different env vars or volume mounts
 	// on specific container types rather than all containers.
 	//
 	// This is particularly useful for OpenShift SCC environments where git-init and
-	// git-sync containers need HOME=/tmp set explicitly:
+	// repo-sync containers need HOME=/tmp set explicitly:
 	//
 	//   systemContainers:
 	//     gitInit:
 	//       extraEnv:
 	//         - name: HOME
 	//           value: /tmp
-	//     gitSync:
+	//     repoSync:
 	//       extraEnv:
 	//         - name: HOME
 	//           value: /tmp

@@ -3,6 +3,7 @@
 package v1alpha1
 
 import (
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -21,51 +22,141 @@ const (
 	AgentSessionPhaseFailed AgentSessionPhase = "Failed"
 )
 
+// SessionRepo is the repository cloned as the session workdir.
+type SessionRepo struct {
+	// URL of the Git repository.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=2048
+	URL string `json:"url"`
+
+	// Ref is the branch or tag to clone (default: the remote default branch).
+	// +optional
+	// +kubebuilder:validation:MaxLength=256
+	Ref string `json:"ref,omitempty"`
+
+	// SecretRef references a Secret with Git credentials (username/password or
+	// token keys, as for Git contexts). They reach git only through a credential
+	// helper environment, never through .git/config or the URL.
+	// +optional
+	SecretRef *GitSecretReference `json:"secretRef,omitempty"`
+}
+
+// SessionGrants is the supervisor grants schema (kubeadp-agent SPEC 6.4): what a
+// sandboxed session may additionally see.
+type SessionGrants struct {
+	// ServiceAccount re-exposes the read-only ServiceAccount token.
+	// +optional
+	ServiceAccount bool `json:"serviceAccount,omitempty"`
+
+	// ROPaths are absolute paths readable inside the sandbox.
+	// +optional
+	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:items:MaxLength=1024
+	// +kubebuilder:validation:XValidation:rule="self.all(p, p.startsWith('/') && p != '/' && !p.contains('..') && p != '/proc' && !p.startsWith('/proc/') && p != '/dev' && !p.startsWith('/dev/'))",message="paths must be absolute and must not be /, /proc, /dev or contain .."
+	ROPaths []string `json:"roPaths,omitempty"`
+
+	// RWPaths are absolute paths writable inside the sandbox.
+	// +optional
+	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:items:MaxLength=1024
+	// +kubebuilder:validation:XValidation:rule="self.all(p, p.startsWith('/') && p != '/' && !p.contains('..') && p != '/proc' && !p.startsWith('/proc/') && p != '/dev' && !p.startsWith('/dev/'))",message="paths must be absolute and must not be /, /proc, /dev or contain .."
+	RWPaths []string `json:"rwPaths,omitempty"`
+
+	// Env lists environment variable names or trailing-star globs passed into the sandbox.
+	// +optional
+	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=128
+	// +kubebuilder:validation:items:MaxLength=128
+	// +kubebuilder:validation:items:Pattern=`^[A-Za-z_][A-Za-z0-9_]*\*?$`
+	Env []string `json:"env,omitempty"`
+}
+
 // AgentSessionSpec defines the desired state of an AgentSession.
+// Sessions exist on orchestrator Agents only. Adding or changing a session
+// rewrites the supervisor configuration, which the supervisor reads at start,
+// so the orchestrator pod restarts.
+// +kubebuilder:validation:XValidation:rule="!(has(self.sandbox) && !self.sandbox && has(self.grants))",message="grants require sandbox=true"
 type AgentSessionSpec struct {
-	// AgentRef specifies the target Agent running the session supervisor.
-	// Required.
+	// AgentRef specifies the orchestrator Agent running the session.
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="agentRef is immutable"
 	AgentRef LocalAgentReference `json:"agentRef"`
 
+	// Repo is cloned (a real clone, not a repo-sync link) to /workspace/sessions/<name>
+	// by an init step of the orchestrator pod and used as the session workdir.
+	// +optional
+	Repo *SessionRepo `json:"repo,omitempty"`
+
+	// SessionID is the session UUID (transcript continuity). Defaults to a
+	// deterministic UUIDv5 of the session name.
+	// +optional
+	// +kubebuilder:validation:Pattern=`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`
+	SessionID string `json:"sessionId,omitempty"`
+
+	// RemoteName is the remote-control name (default <agent>-<name>).
+	// +optional
+	// +kubebuilder:validation:MaxLength=128
+	RemoteName string `json:"remoteName,omitempty"`
+
 	// Engine specifies the execution engine (claude, agy, opencode).
-	// If omitted, defaults to the Agent's default engine.
+	// If omitted, the supervisor's default session engine applies.
 	// +optional
 	// +kubebuilder:validation:Enum=opencode;agy;claude
 	Engine *AgentEngine `json:"engine,omitempty"`
 
-	// InstructionsFile specifies the absolute path of this session's instruction file.
+	// ClaudeArgs are the engine arguments. Default:
+	// --dangerously-skip-permissions --remote-control <remoteName>.
 	// +optional
-	InstructionsFile string `json:"instructionsFile,omitempty"`
+	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=32
+	// +kubebuilder:validation:items:MaxLength=512
+	ClaudeArgs []string `json:"claudeArgs,omitempty"`
+
+	// Instructions selects the per-session instruction file, mounted as
+	// /etc/kubeadp-agent/instructions/sessions/<name>.md.
+	// +optional
+	Instructions *corev1.ConfigMapKeySelector `json:"instructions,omitempty"`
 
 	// Sandbox indicates whether the session runs under sandbox containment. Default true.
 	// +optional
 	Sandbox *bool `json:"sandbox,omitempty"`
 
+	// Grants re-expose selected resources to a sandboxed session.
+	// +optional
+	Grants *SessionGrants `json:"grants,omitempty"`
+
 	// ReadinessPollSecs specifies auth-readiness check interval in seconds.
 	// +optional
+	// +kubebuilder:validation:Minimum=1
 	ReadinessPollSecs *int32 `json:"readinessPollSecs,omitempty"`
 
 	// HangTimeoutSecs specifies silent-PTY seconds before kill+restart (0 = disabled).
 	// +optional
+	// +kubebuilder:validation:Minimum=0
 	HangTimeoutSecs *int32 `json:"hangTimeoutSecs,omitempty"`
 
 	// KillGraceSecs specifies SIGTERM to SIGKILL grace period in seconds.
 	// +optional
+	// +kubebuilder:validation:Minimum=1
 	KillGraceSecs *int32 `json:"killGraceSecs,omitempty"`
 
-	// MaxCrashes specifies crashes within crash_window_secs before marking session failed.
+	// MaxCrashes specifies crashes within crashWindowSecs before marking the session failed (0 = unlimited).
 	// +optional
+	// +kubebuilder:validation:Minimum=0
 	MaxCrashes *int32 `json:"maxCrashes,omitempty"`
 
 	// CrashWindowSecs specifies the crash-threshold window in seconds.
 	// +optional
+	// +kubebuilder:validation:Minimum=1
 	CrashWindowSecs *int32 `json:"crashWindowSecs,omitempty"`
 
 	// FailedCooldownSecs specifies how long a failed session stays failed before retrying.
 	// +optional
+	// +kubebuilder:validation:Minimum=1
 	FailedCooldownSecs *int32 `json:"failedCooldownSecs,omitempty"`
 
-	// Suspended pauses or stops the session.
+	// Suspended stops the session through the supervisor sessions API (no pod restart).
 	// +optional
 	Suspended bool `json:"suspended,omitempty"`
 }
@@ -122,6 +213,22 @@ type AgentSessionStatus struct {
 	// +optional
 	EngineReady *bool `json:"engineReady,omitempty"`
 
+	// SessionID is the resolved session UUID.
+	// +optional
+	SessionID string `json:"sessionId,omitempty"`
+
+	// RemoteName is the resolved remote-control name.
+	// +optional
+	RemoteName string `json:"remoteName,omitempty"`
+
+	// WorkDir is the session workdir inside the orchestrator pod.
+	// +optional
+	WorkDir string `json:"workDir,omitempty"`
+
+	// ConfigHash is the hash of this session's rendered supervisor entry.
+	// +optional
+	ConfigHash string `json:"configHash,omitempty"`
+
 	// Conditions represent the latest available observations of the session's state.
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
@@ -132,6 +239,7 @@ type AgentSessionStatus struct {
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope="Namespaced",shortName=ags
+// +kubebuilder:validation:XValidation:rule="!self.metadata.name.matches('^[0-9a-f]{8}$')",message="session names must not look like a job id (8 hex characters)"
 // +kubebuilder:printcolumn:JSONPath=`.spec.agentRef.name`,name="Agent",type=string
 // +kubebuilder:printcolumn:JSONPath=`.status.phase`,name="Status",type=string
 // +kubebuilder:printcolumn:JSONPath=`.status.engine`,name="Engine",type=string

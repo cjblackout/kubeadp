@@ -566,6 +566,168 @@ spec:
                   Agents can override this value in their own spec.
                 format: int32
                 type: integer
+              orchestrator:
+                description: Orchestrator holds default orchestrator settings; only
+                  allowed when role=orchestrator.
+                properties:
+                  a2a:
+                    description: A2A configures the agent-to-agent surface and the
+                      orchestrator listen port.
+                    properties:
+                      enabled:
+                        default: true
+                        description: Enabled exposes the A2A surface (default true).
+                        type: boolean
+                      labels:
+                        additionalProperties:
+                          type: string
+                        description: |-
+                          Labels are added to the Agent Service (peer discovery, for example
+                          a2a.homelab/agent: "true").
+                        maxProperties: 16
+                        type: object
+                      port:
+                        default: 8002
+                        description: |-
+                          Port is the listen port of the orchestrator API and A2A surface (default 8002).
+                          Exported as AGENT_ORCHESTRATE_LISTEN=0.0.0.0:<port> and exposed on the Agent Service.
+                        format: int32
+                        maximum: 65535
+                        minimum: 1
+                        type: integer
+                    type: object
+                  instructions:
+                    description: Instructions mounts the global and per-session instruction
+                      files.
+                    properties:
+                      global:
+                        description: Global selects the key mounted as global.md.
+                        properties:
+                          key:
+                            description: The key to select.
+                            type: string
+                          name:
+                            default: ""
+                            description: |-
+                              Name of the referent.
+                              This field is effectively required, but due to backwards compatibility is
+                              allowed to be empty. Instances of this type with an empty value here are
+                              almost certainly wrong.
+                              More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                            type: string
+                          optional:
+                            description: Specify whether the ConfigMap or its key
+                              must be defined
+                            type: boolean
+                        required:
+                        - key
+                        type: object
+                        x-kubernetes-map-type: atomic
+                      sessionsFrom:
+                        description: |-
+                          SessionsFrom references a ConfigMap whose keys session-<name>.md are
+                          projected to sessions/<name>.md (a ConfigMap key may not contain '/').
+                        properties:
+                          name:
+                            description: Name of the ConfigMap.
+                            maxLength: 253
+                            minLength: 1
+                            type: string
+                        required:
+                        - name
+                        type: object
+                    type: object
+                  preview:
+                    description: Preview exposes a port range on the Service <agent>-preview.
+                    properties:
+                      portEnd:
+                        description: PortEnd is the last port of the range (inclusive).
+                        format: int32
+                        maximum: 65535
+                        minimum: 1
+                        type: integer
+                      portStart:
+                        description: PortStart is the first port of the range.
+                        format: int32
+                        maximum: 65535
+                        minimum: 1
+                        type: integer
+                    required:
+                    - portEnd
+                    - portStart
+                    type: object
+                    x-kubernetes-validations:
+                    - message: portEnd must be >= portStart
+                      rule: self.portEnd >= self.portStart
+                    - message: at most 100 preview ports
+                      rule: self.portEnd - self.portStart < 100
+                  supervisor:
+                    description: Supervisor holds the global supervisor options.
+                    properties:
+                      claudeConfigDir:
+                        description: ClaudeConfigDir is the base Claude configuration
+                          directory.
+                        maxLength: 4096
+                        type: string
+                        x-kubernetes-validations:
+                        - message: claudeConfigDir must be an absolute path without
+                            ..
+                          rule: self.startsWith('/') && !self.contains('..')
+                      claudeSessionArgs:
+                        description: |-
+                          ClaudeSessionArgs are extra arguments appended to every session invocation
+                          (CLAUDE_SESSION_ARGS).
+                        maxLength: 1024
+                        type: string
+                      defaultSandbox:
+                        description: DefaultSandbox is the sandbox setting of generated
+                          sessions.
+                        type: boolean
+                      defaultSessionEngine:
+                        description: |-
+                          DefaultSessionEngine is the engine of sessions that do not set one
+                          (default_session_engine). Falls back to spec.engine.
+                        enum:
+                        - opencode
+                        - agy
+                        - claude
+                        type: string
+                      heartbeatIntervalSecs:
+                        description: HeartbeatIntervalSecs is the heartbeat write
+                          interval.
+                        format: int32
+                        minimum: 1
+                        type: integer
+                      shutdownGraceSecs:
+                        description: ShutdownGraceSecs is the grace before SIGKILL
+                          on supervisor shutdown.
+                        format: int32
+                        minimum: 1
+                        type: integer
+                      staleHeartbeatSecs:
+                        description: StaleHeartbeatSecs is the heartbeat age after
+                          which the status probe reports stale.
+                        format: int32
+                        minimum: 1
+                        type: integer
+                    type: object
+                  webTerminal:
+                    description: WebTerminal exposes a ttyd terminal (opt-in).
+                    properties:
+                      enabled:
+                        description: |-
+                          Enabled starts ttyd next to the orchestrator and exposes it on the Agent Service.
+                          Requires a ttyd binary in the image (the kubeadp-agent image ships one).
+                        type: boolean
+                      port:
+                        default: 8443
+                        description: Port is the ttyd listen port (default 8443).
+                        format: int32
+                        maximum: 65535
+                        minimum: 1
+                        type: integer
+                    type: object
+                type: object
               plugins:
                 description: |-
                   Plugins declares OpenCode plugins to load for Agents derived from this template.
@@ -4627,19 +4789,19 @@ spec:
                   systemContainers:
                     description: |-
                       SystemContainers configures per-container-type overrides for KubeOpenCode-managed
-                      system containers (init containers and git-sync sidecars).
+                      system containers (init containers and repo-sync sidecar).
                       Use this for fine-grained control when you need different env vars or volume mounts
                       on specific container types rather than all containers.
 
                       This is particularly useful for OpenShift SCC environments where git-init and
-                      git-sync containers need HOME=/tmp set explicitly:
+                      repo-sync containers need HOME=/tmp set explicitly:
 
                         systemContainers:
                           gitInit:
                             extraEnv:
                               - name: HOME
                                 value: /tmp
-                          gitSync:
+                          repoSync:
                             extraEnv:
                               - name: HOME
                                 value: /tmp
@@ -4913,262 +5075,6 @@ spec:
                               extraEnv:
                                 - name: HOME
                                   value: /tmp
-                        properties:
-                          extraEnv:
-                            description: |-
-                              ExtraEnv defines additional environment variables for this container.
-                              These are appended after the controller-managed env vars, so they can
-                              override controller defaults (e.g., HOME, SHELL) if needed.
-
-                              Supports all Kubernetes EnvVar sources: raw values, SecretKeyRef, ConfigMapKeyRef,
-                              and fieldRef.
-
-                              Example — fix HOME for OpenShift SCC compatibility:
-                                extraEnv:
-                                  - name: HOME
-                                    value: /tmp
-
-                              Example — inject a secret value:
-                                extraEnv:
-                                  - name: GIT_TOKEN
-                                    valueFrom:
-                                      secretKeyRef:
-                                        name: my-git-secret
-                                        key: token
-                            items:
-                              description: EnvVar represents an environment variable
-                                present in a Container.
-                              properties:
-                                name:
-                                  description: |-
-                                    Name of the environment variable.
-                                    May consist of any printable ASCII characters except '='.
-                                  type: string
-                                value:
-                                  description: |-
-                                    Variable references $(VAR_NAME) are expanded
-                                    using the previously defined environment variables in the container and
-                                    any service environment variables. If a variable cannot be resolved,
-                                    the reference in the input string will be unchanged. Double $$ are reduced
-                                    to a single $, which allows for escaping the $(VAR_NAME) syntax: i.e.
-                                    "$$(VAR_NAME)" will produce the string literal "$(VAR_NAME)".
-                                    Escaped references will never be expanded, regardless of whether the variable
-                                    exists or not.
-                                    Defaults to "".
-                                  type: string
-                                valueFrom:
-                                  description: Source for the environment variable's
-                                    value. Cannot be used if value is not empty.
-                                  properties:
-                                    configMapKeyRef:
-                                      description: Selects a key of a ConfigMap.
-                                      properties:
-                                        key:
-                                          description: The key to select.
-                                          type: string
-                                        name:
-                                          default: ""
-                                          description: |-
-                                            Name of the referent.
-                                            This field is effectively required, but due to backwards compatibility is
-                                            allowed to be empty. Instances of this type with an empty value here are
-                                            almost certainly wrong.
-                                            More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
-                                          type: string
-                                        optional:
-                                          description: Specify whether the ConfigMap
-                                            or its key must be defined
-                                          type: boolean
-                                      required:
-                                      - key
-                                      type: object
-                                      x-kubernetes-map-type: atomic
-                                    fieldRef:
-                                      description: |-
-                                        Selects a field of the pod: supports metadata.name, metadata.namespace, `metadata.labels['<KEY>']`, `metadata.annotations['<KEY>']`,
-                                        spec.nodeName, spec.serviceAccountName, status.hostIP, status.podIP, status.podIPs.
-                                      properties:
-                                        apiVersion:
-                                          description: Version of the schema the FieldPath
-                                            is written in terms of, defaults to "v1".
-                                          type: string
-                                        fieldPath:
-                                          description: Path of the field to select
-                                            in the specified API version.
-                                          type: string
-                                      required:
-                                      - fieldPath
-                                      type: object
-                                      x-kubernetes-map-type: atomic
-                                    fileKeyRef:
-                                      description: |-
-                                        FileKeyRef selects a key of the env file.
-                                        Requires the EnvFiles feature gate to be enabled.
-                                      properties:
-                                        key:
-                                          description: |-
-                                            The key within the env file. An invalid key will prevent the pod from starting.
-                                            The keys defined within a source may consist of any printable ASCII characters except '='.
-                                            During Alpha stage of the EnvFiles feature gate, the key size is limited to 128 characters.
-                                          type: string
-                                        optional:
-                                          default: false
-                                          description: |-
-                                            Specify whether the file or its key must be defined. If the file or key
-                                            does not exist, then the env var is not published.
-                                            If optional is set to true and the specified key does not exist,
-                                            the environment variable will not be set in the Pod's containers.
-
-                                            If optional is set to false and the specified key does not exist,
-                                            an error will be returned during Pod creation.
-                                          type: boolean
-                                        path:
-                                          description: |-
-                                            The path within the volume from which to select the file.
-                                            Must be relative and may not contain the '..' path or start with '..'.
-                                          type: string
-                                        volumeName:
-                                          description: The name of the volume mount
-                                            containing the env file.
-                                          type: string
-                                      required:
-                                      - key
-                                      - path
-                                      - volumeName
-                                      type: object
-                                      x-kubernetes-map-type: atomic
-                                    resourceFieldRef:
-                                      description: |-
-                                        Selects a resource of the container: only resources limits and requests
-                                        (limits.cpu, limits.memory, limits.ephemeral-storage, requests.cpu, requests.memory and requests.ephemeral-storage) are currently supported.
-                                      properties:
-                                        containerName:
-                                          description: 'Container name: required for
-                                            volumes, optional for env vars'
-                                          type: string
-                                        divisor:
-                                          anyOf:
-                                          - type: integer
-                                          - type: string
-                                          description: Specifies the output format
-                                            of the exposed resources, defaults to
-                                            "1"
-                                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
-                                          x-kubernetes-int-or-string: true
-                                        resource:
-                                          description: 'Required: resource to select'
-                                          type: string
-                                      required:
-                                      - resource
-                                      type: object
-                                      x-kubernetes-map-type: atomic
-                                    secretKeyRef:
-                                      description: Selects a key of a secret in the
-                                        pod's namespace
-                                      properties:
-                                        key:
-                                          description: The key of the secret to select
-                                            from.  Must be a valid secret key.
-                                          type: string
-                                        name:
-                                          default: ""
-                                          description: |-
-                                            Name of the referent.
-                                            This field is effectively required, but due to backwards compatibility is
-                                            allowed to be empty. Instances of this type with an empty value here are
-                                            almost certainly wrong.
-                                            More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
-                                          type: string
-                                        optional:
-                                          description: Specify whether the Secret
-                                            or its key must be defined
-                                          type: boolean
-                                      required:
-                                      - key
-                                      type: object
-                                      x-kubernetes-map-type: atomic
-                                  type: object
-                              required:
-                              - name
-                              type: object
-                            type: array
-                          extraVolumeMounts:
-                            description: |-
-                              ExtraVolumeMounts defines additional volume mounts for this container.
-                              Referenced volumes must be declared in podSpec.extraVolumes.
-
-                              Example — mount a corporate CA bundle into git-init:
-                                extraVolumeMounts:
-                                  - name: corp-ca
-                                    mountPath: /etc/ssl/corp
-                                    readOnly: true
-                            items:
-                              description: VolumeMount describes a mounting of a Volume
-                                within a container.
-                              properties:
-                                mountPath:
-                                  description: |-
-                                    Path within the container at which the volume should be mounted.  Must
-                                    not contain ':'.
-                                  type: string
-                                mountPropagation:
-                                  description: |-
-                                    mountPropagation determines how mounts are propagated from the host
-                                    to container and the other way around.
-                                    When not set, MountPropagationNone is used.
-                                    This field is beta in 1.10.
-                                    When RecursiveReadOnly is set to IfPossible or to Enabled, MountPropagation must be None or unspecified
-                                    (which defaults to None).
-                                  type: string
-                                name:
-                                  description: This must match the Name of a Volume.
-                                  type: string
-                                readOnly:
-                                  description: |-
-                                    Mounted read-only if true, read-write otherwise (false or unspecified).
-                                    Defaults to false.
-                                  type: boolean
-                                recursiveReadOnly:
-                                  description: |-
-                                    RecursiveReadOnly specifies whether read-only mounts should be handled
-                                    recursively.
-
-                                    If ReadOnly is false, this field has no meaning and must be unspecified.
-
-                                    If ReadOnly is true, and this field is set to Disabled, the mount is not made
-                                    recursively read-only.  If this field is set to IfPossible, the mount is made
-                                    recursively read-only, if it is supported by the container runtime.  If this
-                                    field is set to Enabled, the mount is made recursively read-only if it is
-                                    supported by the container runtime, otherwise the pod will not be started and
-                                    an error will be generated to indicate the reason.
-
-                                    If this field is set to IfPossible or Enabled, MountPropagation must be set to
-                                    None (or be unspecified, which defaults to None).
-
-                                    If this field is not specified, it is treated as an equivalent of Disabled.
-                                  type: string
-                                subPath:
-                                  description: |-
-                                    Path within the volume from which the container's volume should be mounted.
-                                    Defaults to "" (volume's root).
-                                  type: string
-                                subPathExpr:
-                                  description: |-
-                                    Expanded path within the volume from which the container's volume should be mounted.
-                                    Behaves similarly to SubPath but environment variable references $(VAR_NAME) are expanded using the container's environment.
-                                    Defaults to "" (volume's root).
-                                    SubPathExpr and SubPath are mutually exclusive.
-                                  type: string
-                              required:
-                              - mountPath
-                              - name
-                              type: object
-                            type: array
-                        type: object
-                      gitSync:
-                        description: |-
-                          GitSync configures overrides applied to ALL git-sync-* sidecar containers.
-                          These containers periodically pull Git repositories when sync.policy is HotReload.
                         properties:
                           extraEnv:
                             description: |-
@@ -5935,6 +5841,262 @@ spec:
                               type: object
                             type: array
                         type: object
+                      repoSync:
+                        description: |-
+                          RepoSync configures overrides applied to the repo-sync sidecar and its
+                          init container (kubeadp-agent repo-sync), which sync the Git contexts of an Agent.
+                        properties:
+                          extraEnv:
+                            description: |-
+                              ExtraEnv defines additional environment variables for this container.
+                              These are appended after the controller-managed env vars, so they can
+                              override controller defaults (e.g., HOME, SHELL) if needed.
+
+                              Supports all Kubernetes EnvVar sources: raw values, SecretKeyRef, ConfigMapKeyRef,
+                              and fieldRef.
+
+                              Example — fix HOME for OpenShift SCC compatibility:
+                                extraEnv:
+                                  - name: HOME
+                                    value: /tmp
+
+                              Example — inject a secret value:
+                                extraEnv:
+                                  - name: GIT_TOKEN
+                                    valueFrom:
+                                      secretKeyRef:
+                                        name: my-git-secret
+                                        key: token
+                            items:
+                              description: EnvVar represents an environment variable
+                                present in a Container.
+                              properties:
+                                name:
+                                  description: |-
+                                    Name of the environment variable.
+                                    May consist of any printable ASCII characters except '='.
+                                  type: string
+                                value:
+                                  description: |-
+                                    Variable references $(VAR_NAME) are expanded
+                                    using the previously defined environment variables in the container and
+                                    any service environment variables. If a variable cannot be resolved,
+                                    the reference in the input string will be unchanged. Double $$ are reduced
+                                    to a single $, which allows for escaping the $(VAR_NAME) syntax: i.e.
+                                    "$$(VAR_NAME)" will produce the string literal "$(VAR_NAME)".
+                                    Escaped references will never be expanded, regardless of whether the variable
+                                    exists or not.
+                                    Defaults to "".
+                                  type: string
+                                valueFrom:
+                                  description: Source for the environment variable's
+                                    value. Cannot be used if value is not empty.
+                                  properties:
+                                    configMapKeyRef:
+                                      description: Selects a key of a ConfigMap.
+                                      properties:
+                                        key:
+                                          description: The key to select.
+                                          type: string
+                                        name:
+                                          default: ""
+                                          description: |-
+                                            Name of the referent.
+                                            This field is effectively required, but due to backwards compatibility is
+                                            allowed to be empty. Instances of this type with an empty value here are
+                                            almost certainly wrong.
+                                            More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                                          type: string
+                                        optional:
+                                          description: Specify whether the ConfigMap
+                                            or its key must be defined
+                                          type: boolean
+                                      required:
+                                      - key
+                                      type: object
+                                      x-kubernetes-map-type: atomic
+                                    fieldRef:
+                                      description: |-
+                                        Selects a field of the pod: supports metadata.name, metadata.namespace, `metadata.labels['<KEY>']`, `metadata.annotations['<KEY>']`,
+                                        spec.nodeName, spec.serviceAccountName, status.hostIP, status.podIP, status.podIPs.
+                                      properties:
+                                        apiVersion:
+                                          description: Version of the schema the FieldPath
+                                            is written in terms of, defaults to "v1".
+                                          type: string
+                                        fieldPath:
+                                          description: Path of the field to select
+                                            in the specified API version.
+                                          type: string
+                                      required:
+                                      - fieldPath
+                                      type: object
+                                      x-kubernetes-map-type: atomic
+                                    fileKeyRef:
+                                      description: |-
+                                        FileKeyRef selects a key of the env file.
+                                        Requires the EnvFiles feature gate to be enabled.
+                                      properties:
+                                        key:
+                                          description: |-
+                                            The key within the env file. An invalid key will prevent the pod from starting.
+                                            The keys defined within a source may consist of any printable ASCII characters except '='.
+                                            During Alpha stage of the EnvFiles feature gate, the key size is limited to 128 characters.
+                                          type: string
+                                        optional:
+                                          default: false
+                                          description: |-
+                                            Specify whether the file or its key must be defined. If the file or key
+                                            does not exist, then the env var is not published.
+                                            If optional is set to true and the specified key does not exist,
+                                            the environment variable will not be set in the Pod's containers.
+
+                                            If optional is set to false and the specified key does not exist,
+                                            an error will be returned during Pod creation.
+                                          type: boolean
+                                        path:
+                                          description: |-
+                                            The path within the volume from which to select the file.
+                                            Must be relative and may not contain the '..' path or start with '..'.
+                                          type: string
+                                        volumeName:
+                                          description: The name of the volume mount
+                                            containing the env file.
+                                          type: string
+                                      required:
+                                      - key
+                                      - path
+                                      - volumeName
+                                      type: object
+                                      x-kubernetes-map-type: atomic
+                                    resourceFieldRef:
+                                      description: |-
+                                        Selects a resource of the container: only resources limits and requests
+                                        (limits.cpu, limits.memory, limits.ephemeral-storage, requests.cpu, requests.memory and requests.ephemeral-storage) are currently supported.
+                                      properties:
+                                        containerName:
+                                          description: 'Container name: required for
+                                            volumes, optional for env vars'
+                                          type: string
+                                        divisor:
+                                          anyOf:
+                                          - type: integer
+                                          - type: string
+                                          description: Specifies the output format
+                                            of the exposed resources, defaults to
+                                            "1"
+                                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                          x-kubernetes-int-or-string: true
+                                        resource:
+                                          description: 'Required: resource to select'
+                                          type: string
+                                      required:
+                                      - resource
+                                      type: object
+                                      x-kubernetes-map-type: atomic
+                                    secretKeyRef:
+                                      description: Selects a key of a secret in the
+                                        pod's namespace
+                                      properties:
+                                        key:
+                                          description: The key of the secret to select
+                                            from.  Must be a valid secret key.
+                                          type: string
+                                        name:
+                                          default: ""
+                                          description: |-
+                                            Name of the referent.
+                                            This field is effectively required, but due to backwards compatibility is
+                                            allowed to be empty. Instances of this type with an empty value here are
+                                            almost certainly wrong.
+                                            More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                                          type: string
+                                        optional:
+                                          description: Specify whether the Secret
+                                            or its key must be defined
+                                          type: boolean
+                                      required:
+                                      - key
+                                      type: object
+                                      x-kubernetes-map-type: atomic
+                                  type: object
+                              required:
+                              - name
+                              type: object
+                            type: array
+                          extraVolumeMounts:
+                            description: |-
+                              ExtraVolumeMounts defines additional volume mounts for this container.
+                              Referenced volumes must be declared in podSpec.extraVolumes.
+
+                              Example — mount a corporate CA bundle into git-init:
+                                extraVolumeMounts:
+                                  - name: corp-ca
+                                    mountPath: /etc/ssl/corp
+                                    readOnly: true
+                            items:
+                              description: VolumeMount describes a mounting of a Volume
+                                within a container.
+                              properties:
+                                mountPath:
+                                  description: |-
+                                    Path within the container at which the volume should be mounted.  Must
+                                    not contain ':'.
+                                  type: string
+                                mountPropagation:
+                                  description: |-
+                                    mountPropagation determines how mounts are propagated from the host
+                                    to container and the other way around.
+                                    When not set, MountPropagationNone is used.
+                                    This field is beta in 1.10.
+                                    When RecursiveReadOnly is set to IfPossible or to Enabled, MountPropagation must be None or unspecified
+                                    (which defaults to None).
+                                  type: string
+                                name:
+                                  description: This must match the Name of a Volume.
+                                  type: string
+                                readOnly:
+                                  description: |-
+                                    Mounted read-only if true, read-write otherwise (false or unspecified).
+                                    Defaults to false.
+                                  type: boolean
+                                recursiveReadOnly:
+                                  description: |-
+                                    RecursiveReadOnly specifies whether read-only mounts should be handled
+                                    recursively.
+
+                                    If ReadOnly is false, this field has no meaning and must be unspecified.
+
+                                    If ReadOnly is true, and this field is set to Disabled, the mount is not made
+                                    recursively read-only.  If this field is set to IfPossible, the mount is made
+                                    recursively read-only, if it is supported by the container runtime.  If this
+                                    field is set to Enabled, the mount is made recursively read-only if it is
+                                    supported by the container runtime, otherwise the pod will not be started and
+                                    an error will be generated to indicate the reason.
+
+                                    If this field is set to IfPossible or Enabled, MountPropagation must be set to
+                                    None (or be unspecified, which defaults to None).
+
+                                    If this field is not specified, it is treated as an equivalent of Disabled.
+                                  type: string
+                                subPath:
+                                  description: |-
+                                    Path within the volume from which the container's volume should be mounted.
+                                    Defaults to "" (volume's root).
+                                  type: string
+                                subPathExpr:
+                                  description: |-
+                                    Expanded path within the volume from which the container's volume should be mounted.
+                                    Behaves similarly to SubPath but environment variable references $(VAR_NAME) are expanded using the container's environment.
+                                    Defaults to "" (volume's root).
+                                    SubPathExpr and SubPath are mutually exclusive.
+                                  type: string
+                              required:
+                              - mountPath
+                              - name
+                              type: object
+                            type: array
+                        type: object
                     type: object
                 type: object
               proxy:
@@ -5984,6 +6146,14 @@ spec:
                 - maxTaskStarts
                 - windowSeconds
                 type: object
+              role:
+                default: worker
+                description: Role is the default role of Agents using this template
+                  (an Agent's own role wins).
+                enum:
+                - worker
+                - orchestrator
+                type: string
               serviceAccountName:
                 description: ServiceAccountName specifies the Kubernetes ServiceAccount
                   to use for agent pods.
@@ -6548,6 +6718,10 @@ spec:
             set
           rule: '!has(self.spec.engine) || !has(self.spec.worker) || !has(self.spec.worker.defaultEngine)
             || self.spec.engine == self.spec.worker.defaultEngine'
+        - message: spec.orchestrator requires spec.role=orchestrator
+          rule: '!has(self.spec.orchestrator) || self.spec.role == ''orchestrator'''
+        - message: spec.worker is not allowed when spec.role=orchestrator
+          rule: self.spec.role != 'orchestrator' || !has(self.spec.worker)
     served: true
     storage: true
     subresources:
