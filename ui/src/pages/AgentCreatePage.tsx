@@ -331,7 +331,7 @@ function AgentCreatePage() {
                 id="executorImage"
                 value={executorImage}
                 onChange={(e) => setExecutorImage(e.target.value)}
-                placeholder={hasTemplate && templateDetail?.executorImage ? templateDetail.executorImage : 'ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest'}
+                placeholder={hasTemplate && templateDetail?.executorImage ? templateDetail.executorImage : 'ghcr.io/cjblackout/kubeadp-devbox:latest'}
                 className={monoInputClass}
               />
             </div>

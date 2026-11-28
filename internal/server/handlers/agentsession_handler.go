@@ -127,6 +127,7 @@ func (h *AgentSessionHandler) Get(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if r.URL.Query().Get("output") == "yaml" {
+		session.SetManagedFields(nil)
 		yamlBytes, err := yaml.Marshal(session)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "Failed to marshal YAML", err.Error())

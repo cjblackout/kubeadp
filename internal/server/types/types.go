@@ -88,6 +88,33 @@ type CreateTaskRequest struct {
 	TemplateRef *AgentTemplateReference `json:"templateRef,omitempty"`
 	Timeout     string                  `json:"timeout,omitempty"`
 	Contexts    []ContextItem           `json:"contexts,omitempty"`
+
+	TaskJobOptions
+}
+
+// TaskJobOptions are the worker job options of a Task (kubeadp-agent job API).
+type TaskJobOptions struct {
+	Project      string         `json:"project,omitempty"`
+	GitRef       string         `json:"gitRef,omitempty"`
+	Model        string         `json:"model,omitempty"`
+	Effort       string         `json:"effort,omitempty"`
+	Sandbox      *bool          `json:"sandbox,omitempty"`
+	AddDirs      []string       `json:"addDirs,omitempty"`
+	Plan         *bool          `json:"plan,omitempty"`
+	PrintTimeout string         `json:"printTimeout,omitempty"`
+	Mode         string         `json:"mode,omitempty"`
+	Proxy        string         `json:"proxy,omitempty"`
+	Jobset       string         `json:"jobset,omitempty"`
+	Hindsight    *HindsightInfo `json:"hindsight,omitempty"`
+	// FromPatch seeds the job worktree with an inline patch.
+	FromPatch string `json:"fromPatch,omitempty"`
+}
+
+// HindsightInfo configures Hindsight memory for a task run.
+type HindsightInfo struct {
+	Enabled *bool  `json:"enabled,omitempty"`
+	Bank    string `json:"bank,omitempty"`
+	Query   string `json:"query,omitempty"`
 }
 
 // CreateAgentRequest represents a request to create an agent
@@ -390,6 +417,7 @@ type CreateCronTaskRequest struct {
 	AgentRef                *AgentReference         `json:"agentRef,omitempty"`
 	TemplateRef             *AgentTemplateReference `json:"templateRef,omitempty"`
 	Contexts                []ContextItem           `json:"contexts,omitempty"`
+	TaskJobOptions
 }
 
 // UpdateCronTaskRequest represents a request to update a CronTask

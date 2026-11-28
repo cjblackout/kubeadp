@@ -130,6 +130,10 @@ export interface CreateTaskRequest {
   plan?: boolean;
   printTimeout?: string;
   mode?: string;
+  proxy?: string;
+  jobset?: string;
+  hindsight?: { enabled?: boolean; bank?: string; query?: string };
+  fromPatch?: string;
 }
 
 export interface CreateVolumePersistence {
@@ -362,9 +366,25 @@ export interface UpdateShareRequest {
   allowedIPs?: string[];
 }
 
-export interface CapabilitiesResponse {
+export type CapabilitySupport = 'native' | 'emulated' | 'unsupported';
+
+export interface EngineCapabilities {
   engine: string;
-  endpoints: Record<string, 'native' | 'emulated' | 'unsupported'>;
+  endpoints: Record<string, CapabilitySupport>;
+}
+
+/** The worker reports one capability matrix per engine. */
+export interface CapabilitiesResponse {
+  capabilities: EngineCapabilities[];
+}
+
+/** Picks the matrix of one engine (falls back to the first one reported). */
+export function capabilitiesFor(
+  resp: CapabilitiesResponse | null | undefined,
+  engine?: string,
+): EngineCapabilities | undefined {
+  const list = resp?.capabilities ?? [];
+  return list.find((c) => c.engine === (engine || 'opencode')) ?? list[0];
 }
 
 export interface ModelEntry {
@@ -693,6 +713,12 @@ export interface RegistryListResponse {
   pagination?: Pagination;
 }
 
+/** Builds an Error from a failed response, preferring the server's message. */
+async function httpError(res: Response): Promise<Error> {
+  const body = await res.json().catch(() => null);
+  return new Error(body?.message || body?.error || `HTTP ${res.status}`);
+}
+
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, {
     ...options,
@@ -749,7 +775,7 @@ export const api = {
 
   getTaskYaml: async (namespace: string, name: string): Promise<string> => {
     const response = await fetch(`${API_BASE}/namespaces/${namespace}/tasks/${name}?output=yaml`);
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    if (!response.ok) throw await httpError(response);
     return response.text();
   },
 
@@ -840,7 +866,7 @@ export const api = {
 
   getTaskDiff: async (namespace: string, name: string, stat?: boolean): Promise<string> => {
     const res = await fetch(`${API_BASE}/namespaces/${namespace}/tasks/${name}/diff${stat ? '?stat=true' : ''}`);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) throw await httpError(res);
     return res.text();
   },
 
@@ -857,7 +883,7 @@ export const api = {
     if (lines) p.set('lines', lines);
     if (maxBytes) p.set('max_bytes', maxBytes.toString());
     const res = await fetch(`${API_BASE}/namespaces/${namespace}/tasks/${name}/cat?${p.toString()}`);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) throw await httpError(res);
     return res.text();
   },
 
@@ -916,7 +942,7 @@ export const api = {
 
   getAgentYaml: async (namespace: string, name: string): Promise<string> => {
     const response = await fetch(`${API_BASE}/namespaces/${namespace}/agents/${name}?output=yaml`);
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    if (!response.ok) throw await httpError(response);
     return response.text();
   },
 
@@ -1008,7 +1034,7 @@ export const api = {
     const p = new URLSearchParams();
     if (tail) p.set('tail', tail.toString());
     const res = await fetch(`${API_BASE}/namespaces/${namespace}/agentsessions/${name}/log?${p.toString()}`);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) throw await httpError(res);
     return res.text();
   },
 
@@ -1055,7 +1081,7 @@ export const api = {
 
   getAgentTemplateYaml: async (namespace: string, name: string): Promise<string> => {
     const response = await fetch(`${API_BASE}/namespaces/${namespace}/agenttemplates/${name}?output=yaml`);
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    if (!response.ok) throw await httpError(response);
     return response.text();
   },
 
@@ -1099,7 +1125,7 @@ export const api = {
 
   getCronTaskYaml: async (namespace: string, name: string): Promise<string> => {
     const response = await fetch(`${API_BASE}/namespaces/${namespace}/crontasks/${name}?output=yaml`);
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    if (!response.ok) throw await httpError(response);
     return response.text();
   },
 
@@ -1143,7 +1169,7 @@ export const api = {
 
   getConfigYaml: async (): Promise<string> => {
     const response = await fetch(`${API_BASE}/config?output=yaml`);
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    if (!response.ok) throw await httpError(response);
     return response.text();
   },
 
@@ -1199,7 +1225,7 @@ export const api = {
 
   getRegistryYaml: async (namespace: string, name: string): Promise<string> => {
     const response = await fetch(`${API_BASE}/namespaces/${namespace}/registries/${name}?output=yaml`);
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    if (!response.ok) throw await httpError(response);
     return response.text();
   },
 

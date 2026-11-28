@@ -146,6 +146,8 @@ function ShareLinkSection({ namespace, name, shareStatus }: {
     queryKey: ['agentShare', namespace, name],
     queryFn: () => api.getAgentShare(namespace, name),
     enabled: enabled,
+    // The controller provisions the token asynchronously: poll until it is active.
+    refetchInterval: (query) => (query.state.data?.active ? false : 3000),
   });
 
   const invalidate = useCallback(() => {
@@ -266,7 +268,7 @@ function ShareLinkSection({ namespace, name, shareStatus }: {
             <div className="flex items-center gap-2 mb-2">
               <span className={`w-2 h-2 rounded-full ${shareToken?.active ? 'bg-emerald-500' : 'bg-amber-500'}`} />
               <span className="text-xs font-medium text-emerald-800">
-                {shareToken?.active ? 'Active' : 'Inactive'}
+                {shareToken?.active ? 'Active' : 'Provisioning link…'}
               </span>
             </div>
             <div className="flex items-center gap-3 text-[11px] text-stone-500 mb-2">
@@ -713,6 +715,14 @@ function AgentDetailPage() {
                     <div>
                       <dt className="text-xs text-stone-400">Service Account</dt>
                       <dd className="mt-1 text-sm text-stone-700 font-mono">{agent.serviceAccountName}</dd>
+                    </div>
+                  )}
+                  {agent.worker && Object.keys(agent.worker).length > 0 && (
+                    <div className="col-span-2">
+                      <dt className="text-xs text-stone-400">Worker Settings (spec.worker)</dt>
+                      <dd className="mt-1 text-xs text-stone-700 font-mono bg-stone-50 px-3 py-2 rounded-lg border border-stone-100 whitespace-pre-wrap">
+                        {JSON.stringify(agent.worker, null, 2)}
+                      </dd>
                     </div>
                   )}
                 </div>

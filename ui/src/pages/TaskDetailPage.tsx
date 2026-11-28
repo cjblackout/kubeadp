@@ -247,6 +247,7 @@ function TaskDetailPage() {
               namespace={namespace!}
               name={name!}
               agentName={task.agentRef?.name}
+              engine={task.job?.engine}
               isCompleted={task.phase === 'Completed' || task.phase === 'Failed'}
             />
             {/* Labels */}

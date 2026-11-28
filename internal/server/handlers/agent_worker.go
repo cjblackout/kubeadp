@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
@@ -67,6 +68,14 @@ func (h *AgentWorkerHandler) resolveAgentClient(ctx context.Context, namespace, 
 	return adpClient, &agent, nil
 }
 
+// agyQueryTimeout bounds the worker calls that shell out to the agy CLI.
+const agyQueryTimeout = 20 * time.Second
+
+// usesAgy reports whether the Agent's engine is agy.
+func usesAgy(agent *kubeopenv1alpha1.Agent) bool {
+	return agent != nil && agent.Spec.Engine != nil && *agent.Spec.Engine == kubeopenv1alpha1.AgentEngineAgy
+}
+
 // Info handles GET .../agents/{name}/worker/info
 func (h *AgentWorkerHandler) Info(w http.ResponseWriter, r *http.Request) {
 	ns := chi.URLParam(r, "namespace")
@@ -112,13 +121,20 @@ func (h *AgentWorkerHandler) Models(w http.ResponseWriter, r *http.Request) {
 	ns := chi.URLParam(r, "namespace")
 	name := chi.URLParam(r, "name")
 
-	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
+	client, agent, err := h.resolveAgentClient(r.Context(), ns, name)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "ResolveError", err.Error())
 		return
 	}
+	// The worker lists models by running the agy CLI; other engines have none.
+	if !usesAgy(agent) {
+		writeJSON(w, http.StatusOK, []kubeadp.ModelEntry{})
+		return
+	}
 
-	models, err := client.Models(r.Context())
+	ctx, cancel := context.WithTimeout(r.Context(), agyQueryTimeout)
+	defer cancel()
+	models, err := client.Models(ctx)
 	if err != nil {
 		writeWorkerError(w, err)
 		return
@@ -134,13 +150,20 @@ func (h *AgentWorkerHandler) Quota(w http.ResponseWriter, r *http.Request) {
 
 	fresh := r.URL.Query().Get("fresh") == "true"
 
-	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
+	client, agent, err := h.resolveAgentClient(r.Context(), ns, name)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "ResolveError", err.Error())
 		return
 	}
+	// Quota comes from the agy CLI; other engines report none.
+	if !usesAgy(agent) {
+		writeJSON(w, http.StatusOK, kubeadp.QuotaResponse{})
+		return
+	}
 
-	quota, err := client.Quota(r.Context(), fresh)
+	ctx, cancel := context.WithTimeout(r.Context(), agyQueryTimeout)
+	defer cancel()
+	quota, err := client.Quota(ctx, fresh)
 	if err != nil {
 		writeWorkerError(w, err)
 		return

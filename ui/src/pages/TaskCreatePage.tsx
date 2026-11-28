@@ -39,6 +39,14 @@ function TaskCreatePage() {
   const [effort, setEffort] = useState('');
   const [plan, setPlan] = useState(false);
   const [mode, setMode] = useState('');
+  const [sandbox, setSandbox] = useState<'' | 'true' | 'false'>('');
+  const [addDirs, setAddDirs] = useState('');
+  const [printTimeout, setPrintTimeout] = useState('');
+  const [proxy, setProxy] = useState('');
+  const [jobset, setJobset] = useState('');
+  const [hindsightBank, setHindsightBank] = useState('');
+  const [hindsight, setHindsight] = useState<'' | 'true' | 'false'>('');
+  const [fromPatch, setFromPatch] = useState('');
 
   const { data: namespacesData } = useQuery({
     queryKey: ['namespaces'],
@@ -178,6 +186,16 @@ function TaskCreatePage() {
     if (effort) task.effort = effort;
     if (plan) task.plan = plan;
     if (mode) task.mode = mode;
+    if (sandbox) task.sandbox = sandbox === 'true';
+    const dirs = addDirs.split(',').map((d) => d.trim()).filter(Boolean);
+    if (dirs.length) task.addDirs = dirs;
+    if (printTimeout) task.printTimeout = printTimeout;
+    if (proxy) task.proxy = proxy;
+    if (jobset) task.jobset = jobset;
+    if (hindsight || hindsightBank) {
+      task.hindsight = { enabled: hindsight ? hindsight === 'true' : undefined, bank: hindsightBank || undefined };
+    }
+    if (fromPatch.trim()) task.fromPatch = fromPatch;
 
     if (sourceType === 'agent' && selectedAgent) {
       const agent = agentsData?.agents.find(
@@ -316,7 +334,7 @@ function TaskCreatePage() {
                       <path d="M12 16v-4M12 8h.01" strokeLinecap="round" />
                     </svg>
                     <p className="text-xs text-violet-700">
-                      Task will be sent to the running Agent via <code className="bg-violet-100 px-1 py-0.5 rounded font-mono">--attach</code>. For interactive sessions, use <code className="bg-violet-100 px-1 py-0.5 rounded font-mono">opencode attach</code> instead.
+                      Task will run as a job on the running Agent's kubeadp-agent worker. For an interactive shell, open the Agent's Terminal tab or create a Session.
                     </p>
                   </div>
                 )}
@@ -458,6 +476,127 @@ function TaskCreatePage() {
                   className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm text-sm text-stone-700 font-mono"
                 />
               </div>
+
+              <div>
+                <label className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5">
+                  Mode
+                </label>
+                <input
+                  type="text"
+                  value={mode}
+                  onChange={(e) => setMode(e.target.value)}
+                  placeholder="e.g. default, ask"
+                  className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm text-sm text-stone-700 font-mono"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5">
+                  Sandbox
+                </label>
+                <select
+                  value={sandbox}
+                  onChange={(e) => setSandbox(e.target.value as '' | 'true' | 'false')}
+                  className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm text-sm text-stone-700"
+                >
+                  <option value="">Default</option>
+                  <option value="true">On</option>
+                  <option value="false">Off</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5">
+                  Additional Directories
+                </label>
+                <input
+                  type="text"
+                  value={addDirs}
+                  onChange={(e) => setAddDirs(e.target.value)}
+                  placeholder="comma-separated absolute paths"
+                  className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm text-sm text-stone-700 font-mono"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5">
+                  Print Timeout
+                </label>
+                <input
+                  type="text"
+                  value={printTimeout}
+                  onChange={(e) => setPrintTimeout(e.target.value)}
+                  placeholder="e.g. 30s, 5m"
+                  className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm text-sm text-stone-700 font-mono"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5">
+                  Proxy
+                </label>
+                <input
+                  type="text"
+                  value={proxy}
+                  onChange={(e) => setProxy(e.target.value)}
+                  placeholder="http://proxy:3128"
+                  className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm text-sm text-stone-700 font-mono"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5">
+                  Jobset
+                </label>
+                <input
+                  type="text"
+                  value={jobset}
+                  onChange={(e) => setJobset(e.target.value)}
+                  placeholder="jobset id to join"
+                  className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm text-sm text-stone-700 font-mono"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5">
+                  Hindsight Memory
+                </label>
+                <select
+                  value={hindsight}
+                  onChange={(e) => setHindsight(e.target.value as '' | 'true' | 'false')}
+                  className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm text-sm text-stone-700"
+                >
+                  <option value="">Default</option>
+                  <option value="true">On</option>
+                  <option value="false">Off</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5">
+                  Hindsight Bank
+                </label>
+                <input
+                  type="text"
+                  value={hindsightBank}
+                  onChange={(e) => setHindsightBank(e.target.value)}
+                  placeholder="bank id (default: project)"
+                  className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm text-sm text-stone-700 font-mono"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5">
+                Seed Patch (applied to the worktree before the job)
+              </label>
+              <textarea
+                value={fromPatch}
+                onChange={(e) => setFromPatch(e.target.value)}
+                rows={4}
+                placeholder="git diff / format-patch text (optional)"
+                className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm text-xs text-stone-700 font-mono"
+              />
             </div>
 
             <div className="flex items-center gap-6 pt-2">

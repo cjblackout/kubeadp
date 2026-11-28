@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
+import { AuthEventSource } from '../auth';
 import api, { LogEvent } from '../api/client';
 
 interface LogViewerProps {
@@ -19,7 +20,7 @@ function LogViewer({ namespace, taskName, podName, isRunning }: LogViewerProps) 
   const [showSearch, setShowSearch] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const logContainerRef = useRef<HTMLDivElement>(null);
-  const eventSourceRef = useRef<EventSource | null>(null);
+  const eventSourceRef = useRef<AuthEventSource | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -34,7 +35,7 @@ function LogViewer({ namespace, taskName, podName, isRunning }: LogViewerProps) 
     hasConnectedRef.current = false;
 
     const url = api.getTaskLogsUrl(namespace, taskName);
-    const eventSource = new EventSource(url);
+    const eventSource = new AuthEventSource(url);
     eventSourceRef.current = eventSource;
 
     eventSource.onopen = () => {

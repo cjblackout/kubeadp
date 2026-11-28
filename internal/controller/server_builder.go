@@ -294,6 +294,11 @@ func BuildServerDeployment(agent *kubeopenv1alpha1.Agent, agentCfg agentConfig, 
 	envVars := []corev1.EnvVar{
 		{Name: "HOME", Value: homeDir},
 		{Name: "SHELL", Value: DefaultShell},
+		// Commits made through the worker API (task commit) need an identity.
+		{Name: "GIT_AUTHOR_NAME", Value: "kubeadp"},
+		{Name: "GIT_AUTHOR_EMAIL", Value: "kubeadp@localhost"},
+		{Name: "GIT_COMMITTER_NAME", Value: "kubeadp"},
+		{Name: "GIT_COMMITTER_EMAIL", Value: "kubeadp@localhost"},
 		// Prepend /tools to PATH so the OpenCode and kubeadp-agent binaries (copied by kubeadp-init)
 		// are discoverable from interactive terminals.
 		{Name: "PATH", Value: ToolsMountPath + ":/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"},

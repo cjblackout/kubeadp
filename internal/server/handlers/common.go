@@ -99,6 +99,8 @@ func validateServerURL(rawURL string, clusterDomain string) error {
 func writeResourceOutput(w http.ResponseWriter, r *http.Request, statusCode int, obj client.Object, jsonResponse interface{}) {
 	output := r.URL.Query().Get("output")
 	if output == "yaml" {
+		// managedFields is server bookkeeping and makes the YAML unusable for editing.
+		obj.SetManagedFields(nil)
 		data, err := json.Marshal(obj)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "Failed to marshal resource", err.Error())
