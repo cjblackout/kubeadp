@@ -10,8 +10,8 @@ kind: Agent
 metadata:
   name: plugin-test-agent
 spec:
-  kubeadpImage: ghcr.io/cjblackout/kubeopencode/kubeadp-agent:dev
-  executorImage: ghcr.io/cjblackout/kubeopencode-agent-devbox:dev
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:dev
+  executorImage: ghcr.io/cjblackout/kubeadp-devbox:dev
   workspaceDir: /workspace
   serviceAccountName: kubeopencode-agent
 

@@ -1,9 +1,9 @@
 // Mock data fixtures for tests and development mode
 
 import type {
-  Task, Agent, AgentTemplate, CronTask, Registry,
-  TaskListResponse, AgentListResponse, AgentTemplateListResponse,
-  CronTaskListResponse, RegistryListResponse,
+  Job, Agent, AgentTemplate, CronJob, Registry,
+  JobListResponse, AgentListResponse, AgentTemplateListResponse,
+  CronJobListResponse, RegistryListResponse,
   ConfigResponse,
 } from '../api/client';
 
@@ -36,7 +36,7 @@ export const mockNamespaces = {
   ],
 };
 
-export const mockTasks: Task[] = [
+export const mockJobs: Job[] = [
   {
     name: 'fix-auth-bug',
     namespace: 'default',
@@ -77,7 +77,7 @@ export const mockTasks: Task[] = [
     duration: '30m 12s',
     labels: { app: 'frontend', team: 'frontend' },
     conditions: [
-      { type: 'Ready', status: 'True', reason: 'TaskCompleted', message: 'Task completed successfully' },
+      { type: 'Ready', status: 'True', reason: 'JobCompleted', message: 'Job completed successfully' },
     ],
   },
   {
@@ -104,7 +104,7 @@ export const mockTasks: Task[] = [
     createdAt: '2026-03-30T13:55:00Z',
     duration: '1h 45m',
     conditions: [
-      { type: 'Ready', status: 'True', reason: 'TaskCompleted' },
+      { type: 'Ready', status: 'True', reason: 'JobCompleted' },
     ],
   },
   {
@@ -155,7 +155,7 @@ export const mockTasks: Task[] = [
     createdAt: '2026-03-30T19:55:00Z',
     duration: '15m',
     conditions: [
-      { type: 'Ready', status: 'False', reason: 'TaskFailed', message: 'Build failed: incompatible dependency versions' },
+      { type: 'Ready', status: 'False', reason: 'JobFailed', message: 'Build failed: incompatible dependency versions' },
     ],
   },
   {
@@ -182,7 +182,7 @@ export const mockTasks: Task[] = [
     createdAt: '2026-03-30T09:55:00Z',
     duration: '1h 20m',
     conditions: [
-      { type: 'Ready', status: 'True', reason: 'TaskCompleted' },
+      { type: 'Ready', status: 'True', reason: 'JobCompleted' },
     ],
   },
   {
@@ -207,7 +207,7 @@ export const mockTasks: Task[] = [
     duration: '45m',
     labels: { type: 'security' },
     conditions: [
-      { type: 'Ready', status: 'True', reason: 'TaskCompleted' },
+      { type: 'Ready', status: 'True', reason: 'JobCompleted' },
     ],
   },
   {
@@ -222,7 +222,7 @@ export const mockTasks: Task[] = [
     createdAt: '2026-03-29T15:55:00Z',
     duration: '10m',
     conditions: [
-      { type: 'Ready', status: 'True', reason: 'TaskCompleted' },
+      { type: 'Ready', status: 'True', reason: 'JobCompleted' },
     ],
   },
   {
@@ -258,7 +258,7 @@ export const mockTasks: Task[] = [
     createdAt: '2026-03-30T21:55:00Z',
     duration: '30m',
     conditions: [
-      { type: 'Ready', status: 'False', reason: 'TaskFailed', message: 'Test still flaky after 3 attempts' },
+      { type: 'Ready', status: 'False', reason: 'JobFailed', message: 'Test still flaky after 3 attempts' },
     ],
   },
   {
@@ -282,12 +282,12 @@ export const mockAgents: Agent[] = [
     profile: 'Full-stack development agent with GitHub access and comprehensive tooling for Go, TypeScript, and Python projects',
     templateRef: { name: 'standard-base' },
     executorImage: 'ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest',
-    kubeadpImage: 'ghcr.io/cjblackout/kubeopencode/kubeadp-agent:2026.11.64',
-    agentImage: 'ghcr.io/cjblackout/kubeopencode/kubeadp-agent:2026.11.64',
+    kubeadpImage: 'ghcr.io/cjblackout/kubeadp-agent:2026.11.64',
+    agentImage: 'ghcr.io/cjblackout/kubeadp-agent:2026.11.64',
     workspaceDir: '/workspace',
     contextsCount: 3,
     credentialsCount: 2,
-    maxConcurrentTasks: 5,
+    maxConcurrentJobs: 5,
     createdAt: '2026-02-01T00:00:00Z',
     serverStatus: {
       deploymentName: 'opencode-agent-server',
@@ -331,14 +331,14 @@ export const mockAgents: Agent[] = [
     profile: 'Deployment and infrastructure agent for CI/CD pipelines',
     templateRef: { name: 'standard-base' },
     executorImage: 'ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest',
-    kubeadpImage: 'ghcr.io/cjblackout/kubeopencode/kubeadp-agent:2026.11.64',
-    agentImage: 'ghcr.io/cjblackout/kubeopencode/kubeadp-agent:2026.11.64',
+    kubeadpImage: 'ghcr.io/cjblackout/kubeadp-agent:2026.11.64',
+    agentImage: 'ghcr.io/cjblackout/kubeadp-agent:2026.11.64',
     workspaceDir: '/workspace',
     contextsCount: 1,
     credentialsCount: 3,
     skillsCount: 0,
     pluginsCount: 0,
-    maxConcurrentTasks: 2,
+    maxConcurrentJobs: 2,
     createdAt: '2026-02-10T00:00:00Z',
     serverStatus: {
       deploymentName: 'deploy-agent-server',
@@ -363,15 +363,15 @@ export const mockAgents: Agent[] = [
     namespace: 'production',
     profile: 'Production-grade agent with strict security controls and audit logging',
     executorImage: 'ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest',
-    kubeadpImage: 'ghcr.io/cjblackout/kubeopencode/kubeadp-agent:2026.11.64',
-    agentImage: 'ghcr.io/cjblackout/kubeopencode/kubeadp-agent:2026.11.64',
+    kubeadpImage: 'ghcr.io/cjblackout/kubeadp-agent:2026.11.64',
+    agentImage: 'ghcr.io/cjblackout/kubeadp-agent:2026.11.64',
     workspaceDir: '/workspace',
     contextsCount: 2,
     credentialsCount: 1,
     skillsCount: 0,
     pluginsCount: 0,
-    maxConcurrentTasks: 1,
-    quota: { maxTaskStarts: 10, windowSeconds: 3600 },
+    maxConcurrentJobs: 1,
+    quota: { maxJobStarts: 10, windowSeconds: 3600 },
     createdAt: '2026-02-15T00:00:00Z',
     serverStatus: {
       deploymentName: 'prod-agent-server',
@@ -396,14 +396,14 @@ export const mockAgents: Agent[] = [
     profile: 'Persistent server-mode agent with session and workspace persistence for iterative development',
     templateRef: { name: 'local-dev-base' },
     executorImage: 'ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest',
-    kubeadpImage: 'ghcr.io/cjblackout/kubeopencode/kubeadp-agent:2026.11.64',
-    agentImage: 'ghcr.io/cjblackout/kubeopencode/kubeadp-agent:2026.11.64',
+    kubeadpImage: 'ghcr.io/cjblackout/kubeadp-agent:2026.11.64',
+    agentImage: 'ghcr.io/cjblackout/kubeadp-agent:2026.11.64',
     workspaceDir: '/workspace',
     contextsCount: 1,
     credentialsCount: 1,
     skillsCount: 0,
     pluginsCount: 0,
-    maxConcurrentTasks: 3,
+    maxConcurrentJobs: 3,
     createdAt: '2026-03-01T00:00:00Z',
     serverStatus: {
       deploymentName: 'server-agent-server',
@@ -428,11 +428,11 @@ export const mockAgents: Agent[] = [
   {
     name: 'pod-agent',
     namespace: 'test',
-    profile: 'Ephemeral agent for one-off tasks',
+    profile: 'Ephemeral agent for one-off jobs',
     templateRef: { name: 'local-dev-base' },
     executorImage: 'ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest',
-    kubeadpImage: 'ghcr.io/cjblackout/kubeopencode/kubeadp-agent:2026.11.64',
-    agentImage: 'ghcr.io/cjblackout/kubeopencode/kubeadp-agent:2026.11.64',
+    kubeadpImage: 'ghcr.io/cjblackout/kubeadp-agent:2026.11.64',
+    agentImage: 'ghcr.io/cjblackout/kubeadp-agent:2026.11.64',
     workspaceDir: '/workspace',
     contextsCount: 0,
     credentialsCount: 1,
@@ -457,8 +457,8 @@ export const mockAgents: Agent[] = [
     namespace: 'test',
     profile: 'Agent currently suspended to save compute resources',
     executorImage: 'ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest',
-    kubeadpImage: 'ghcr.io/cjblackout/kubeopencode/kubeadp-agent:2026.11.64',
-    agentImage: 'ghcr.io/cjblackout/kubeopencode/kubeadp-agent:2026.11.64',
+    kubeadpImage: 'ghcr.io/cjblackout/kubeadp-agent:2026.11.64',
+    agentImage: 'ghcr.io/cjblackout/kubeadp-agent:2026.11.64',
     workspaceDir: '/workspace',
     contextsCount: 0,
     credentialsCount: 1,
@@ -487,14 +487,14 @@ export const mockAgents: Agent[] = [
     profile: 'kubeadp agent — PR review, refactoring, dependency updates, GitHub and Slack responses, community operations, documentation generation, release management, security scanning, and cross-repository coordination',
     templateRef: { name: 'standard-base' },
     executorImage: 'ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest',
-    kubeadpImage: 'ghcr.io/cjblackout/kubeopencode/kubeadp-agent:2026.11.64',
-    agentImage: 'ghcr.io/cjblackout/kubeopencode/kubeadp-agent:2026.11.64',
+    kubeadpImage: 'ghcr.io/cjblackout/kubeadp-agent:2026.11.64',
+    agentImage: 'ghcr.io/cjblackout/kubeadp-agent:2026.11.64',
     workspaceDir: '/workspace',
     contextsCount: 5,
     credentialsCount: 3,
     skillsCount: 0,
     pluginsCount: 0,
-    maxConcurrentTasks: 8,
+    maxConcurrentJobs: 8,
     createdAt: '2026-01-10T00:00:00Z',
     serverStatus: {
       deploymentName: 'kubeopencode-agent-server',
@@ -521,16 +521,16 @@ export const mockAgents: Agent[] = [
   {
     name: 'platform-agent',
     namespace: 'platform',
-    profile: 'Platform engineering agent for infrastructure and monitoring tasks',
+    profile: 'Platform engineering agent for infrastructure and monitoring jobs',
     executorImage: 'ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest',
-    kubeadpImage: 'ghcr.io/cjblackout/kubeopencode/kubeadp-agent:2026.11.64',
-    agentImage: 'ghcr.io/cjblackout/kubeopencode/kubeadp-agent:2026.11.64',
+    kubeadpImage: 'ghcr.io/cjblackout/kubeadp-agent:2026.11.64',
+    agentImage: 'ghcr.io/cjblackout/kubeadp-agent:2026.11.64',
     workspaceDir: '/workspace',
     contextsCount: 2,
     credentialsCount: 2,
     skillsCount: 0,
     pluginsCount: 0,
-    maxConcurrentTasks: 3,
+    maxConcurrentJobs: 3,
     createdAt: '2026-01-15T00:00:00Z',
     serverStatus: {
       deploymentName: 'platform-agent-server',
@@ -556,7 +556,7 @@ export const mockAgentTemplates: AgentTemplate[] = [
   {
     name: 'standard-base',
     namespace: 'default',
-    agentImage: 'ghcr.io/cjblackout/kubeopencode/kubeadp-agent:2026.11.64',
+    agentImage: 'ghcr.io/cjblackout/kubeadp-agent:2026.11.64',
     executorImage: 'ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest',
     workspaceDir: '/workspace',
     serviceAccountName: 'kubeopencode-agent',
@@ -581,7 +581,7 @@ export const mockAgentTemplates: AgentTemplate[] = [
   {
     name: 'local-dev-base',
     namespace: 'test',
-    agentImage: 'ghcr.io/cjblackout/kubeopencode/kubeadp-agent:2026.11.64',
+    agentImage: 'ghcr.io/cjblackout/kubeadp-agent:2026.11.64',
     executorImage: 'ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest',
     workspaceDir: '/workspace',
     serviceAccountName: 'kubeopencode-agent',
@@ -599,7 +599,7 @@ export const mockAgentTemplates: AgentTemplate[] = [
   {
     name: 'production-base',
     namespace: 'production',
-    agentImage: 'ghcr.io/cjblackout/kubeopencode/kubeadp-agent:2026.11.64',
+    agentImage: 'ghcr.io/cjblackout/kubeadp-agent:2026.11.64',
     executorImage: 'ghcr.io/kubeopencode/kubeopencode-agent-devbox:v1.0.0',
     workspaceDir: '/workspace',
     serviceAccountName: 'kubeopencode-agent-prod',
@@ -621,7 +621,7 @@ export const mockAgentTemplates: AgentTemplate[] = [
   },
 ];
 
-export const mockCronTasks: CronTask[] = [
+export const mockCronJobs: CronJob[] = [
   {
     name: 'daily-vuln-scan',
     namespace: 'default',
@@ -629,20 +629,20 @@ export const mockCronTasks: CronTask[] = [
     timeZone: 'Asia/Shanghai',
     concurrencyPolicy: 'Forbid',
     suspend: false,
-    maxRetainedTasks: 10,
+    maxRetainedJobs: 10,
     active: 1,
     lastScheduleTime: '2026-04-02T01:00:00Z',
     lastSuccessfulTime: '2026-04-01T01:12:00Z',
     nextScheduleTime: '2026-04-03T01:00:00Z',
     totalExecutions: 15,
-    taskTemplate: {
+    jobTemplate: {
       description: 'Scan all Go dependencies for security vulnerabilities. If critical/high severity found, create a PR with the fix.',
       agentRef: { name: 'opencode-agent' },
     },
     createdAt: '2026-03-15T00:00:00Z',
     labels: { team: 'security', type: 'scheduled' },
     conditions: [
-      { type: 'Ready', status: 'True', reason: 'Scheduled', message: 'Task created successfully' },
+      { type: 'Ready', status: 'True', reason: 'Scheduled', message: 'Job created successfully' },
     ],
   },
   {
@@ -651,19 +651,19 @@ export const mockCronTasks: CronTask[] = [
     schedule: '0 10 * * 1',
     concurrencyPolicy: 'Forbid',
     suspend: true,
-    maxRetainedTasks: 5,
+    maxRetainedJobs: 5,
     active: 0,
     lastScheduleTime: '2026-03-25T10:00:00Z',
     lastSuccessfulTime: '2026-03-25T10:45:00Z',
     totalExecutions: 8,
-    taskTemplate: {
+    jobTemplate: {
       description: 'Review all PRs merged last week. Generate summary report with code quality metrics.',
       agentRef: { name: 'opencode-agent' },
     },
     createdAt: '2026-02-01T00:00:00Z',
     labels: { team: 'backend', type: 'review' },
     conditions: [
-      { type: 'Ready', status: 'False', reason: 'Suspended', message: 'CronTask is suspended' },
+      { type: 'Ready', status: 'False', reason: 'Suspended', message: 'CronJob is suspended' },
     ],
   },
   {
@@ -672,20 +672,20 @@ export const mockCronTasks: CronTask[] = [
     schedule: '0 * * * *',
     concurrencyPolicy: 'Replace',
     suspend: false,
-    maxRetainedTasks: 24,
+    maxRetainedJobs: 24,
     active: 1,
     lastScheduleTime: '2026-04-02T08:00:00Z',
     lastSuccessfulTime: '2026-04-02T07:05:00Z',
     nextScheduleTime: '2026-04-02T09:00:00Z',
     totalExecutions: 342,
-    taskTemplate: {
+    jobTemplate: {
       description: 'Check all production services for health issues. Alert on-call if critical problems found.',
       agentRef: { name: 'prod-agent' },
     },
     createdAt: '2026-03-01T00:00:00Z',
     labels: { team: 'sre', env: 'production', priority: 'high' },
     conditions: [
-      { type: 'Ready', status: 'True', reason: 'Scheduled', message: 'Task created successfully' },
+      { type: 'Ready', status: 'True', reason: 'Scheduled', message: 'Job created successfully' },
     ],
   },
   {
@@ -695,13 +695,13 @@ export const mockCronTasks: CronTask[] = [
     timeZone: 'America/New_York',
     concurrencyPolicy: 'Forbid',
     suspend: false,
-    maxRetainedTasks: 7,
+    maxRetainedJobs: 7,
     active: 0,
     lastScheduleTime: '2026-04-02T06:00:00Z',
     lastSuccessfulTime: '2026-04-02T06:30:00Z',
     nextScheduleTime: '2026-04-03T06:00:00Z',
     totalExecutions: 28,
-    taskTemplate: {
+    jobTemplate: {
       description: 'Run full integration test suite against staging environment. Report failures via Slack.',
       agentRef: { name: 'deploy-agent' },
     },
@@ -717,14 +717,14 @@ export const mockCronTasks: CronTask[] = [
     schedule: '0 10 1 * *',
     concurrencyPolicy: 'Forbid',
     suspend: false,
-    maxRetainedTasks: 3,
+    maxRetainedJobs: 3,
     startingDeadlineSeconds: 3600,
     active: 0,
     lastScheduleTime: '2026-04-01T10:00:00Z',
     lastSuccessfulTime: '2026-04-01T10:25:00Z',
     nextScheduleTime: '2026-05-01T10:00:00Z',
     totalExecutions: 3,
-    taskTemplate: {
+    jobTemplate: {
       description: 'Update all dependencies to latest versions. Run tests and create a PR if everything passes.',
       templateRef: { name: 'standard-base' },
     },
@@ -740,13 +740,13 @@ export const mockCronTasks: CronTask[] = [
     schedule: '*/30 * * * *',
     concurrencyPolicy: 'Allow',
     suspend: false,
-    maxRetainedTasks: 10,
+    maxRetainedJobs: 10,
     active: 0,
     lastScheduleTime: '2026-04-02T08:30:00Z',
     lastSuccessfulTime: '2026-04-02T08:32:00Z',
     nextScheduleTime: '2026-04-02T09:00:00Z',
     totalExecutions: 156,
-    taskTemplate: {
+    jobTemplate: {
       description: 'Clean up stale CI artifacts and expired container images from registry.',
       agentRef: { name: 'platform-agent' },
     },
@@ -758,8 +758,8 @@ export const mockCronTasks: CronTask[] = [
   },
 ];
 
-// Mock child Tasks for CronTask history
-export const mockCronTaskHistory: Task[] = [
+// Mock child Jobs for CronJob history
+export const mockCronJobHistory: Job[] = [
   {
     name: 'daily-vuln-scan-1711958400',
     namespace: 'default',
@@ -770,7 +770,7 @@ export const mockCronTaskHistory: Task[] = [
     startTime: '2026-04-02T01:00:00Z',
     createdAt: '2026-04-02T01:00:00Z',
     duration: '8m',
-    labels: { 'kubeopencode.io/crontask': 'daily-vuln-scan' },
+    labels: { 'kubeopencode.io/cronjob': 'daily-vuln-scan' },
   },
   {
     name: 'daily-vuln-scan-1711872000',
@@ -783,9 +783,9 @@ export const mockCronTaskHistory: Task[] = [
     completionTime: '2026-04-01T01:12:00Z',
     createdAt: '2026-04-01T01:00:00Z',
     duration: '12m',
-    labels: { 'kubeopencode.io/crontask': 'daily-vuln-scan' },
+    labels: { 'kubeopencode.io/cronjob': 'daily-vuln-scan' },
     conditions: [
-      { type: 'Ready', status: 'True', reason: 'TaskCompleted' },
+      { type: 'Ready', status: 'True', reason: 'JobCompleted' },
     ],
   },
   {
@@ -799,9 +799,9 @@ export const mockCronTaskHistory: Task[] = [
     completionTime: '2026-03-31T01:08:00Z',
     createdAt: '2026-03-31T01:00:00Z',
     duration: '8m',
-    labels: { 'kubeopencode.io/crontask': 'daily-vuln-scan' },
+    labels: { 'kubeopencode.io/cronjob': 'daily-vuln-scan' },
     conditions: [
-      { type: 'Ready', status: 'True', reason: 'TaskCompleted' },
+      { type: 'Ready', status: 'True', reason: 'JobCompleted' },
     ],
   },
   {
@@ -815,9 +815,9 @@ export const mockCronTaskHistory: Task[] = [
     completionTime: '2026-03-30T01:02:00Z',
     createdAt: '2026-03-30T01:00:00Z',
     duration: '2m',
-    labels: { 'kubeopencode.io/crontask': 'daily-vuln-scan' },
+    labels: { 'kubeopencode.io/cronjob': 'daily-vuln-scan' },
     conditions: [
-      { type: 'Ready', status: 'False', reason: 'TaskFailed', message: 'Agent unavailable' },
+      { type: 'Ready', status: 'False', reason: 'JobFailed', message: 'Agent unavailable' },
     ],
   },
 ];
@@ -844,7 +844,7 @@ export const mockRegistries: Registry[] = [
       },
       {
         name: 'opencode',
-        image: 'ghcr.io/cjblackout/kubeopencode/kubeadp-agent:2026.11.64',
+        image: 'ghcr.io/cjblackout/kubeadp-agent:2026.11.64',
         phase: 'Ready',
         digest: 'sha256:789ghi012jkl',
         lastChecked: '2026-04-02T10:00:00Z',
@@ -994,7 +994,7 @@ export const mockConfig: ConfigResponse = {
   },
   cleanup: {
     ttlSecondsAfterFinished: 86400,
-    maxRetainedTasks: 100,
+    maxRetainedJobs: 100,
   },
   proxy: {
     httpProxy: '',
@@ -1018,13 +1018,13 @@ export function paginateList<T>(items: T[], limit: number, offset: number) {
 }
 
 // Pre-built responses for backward compatibility with tests
-export const mockTaskListResponse: TaskListResponse = {
-  tasks: mockTasks,
-  total: mockTasks.length,
+export const mockJobListResponse: JobListResponse = {
+  jobs: mockJobs,
+  total: mockJobs.length,
   pagination: {
     limit: 20,
     offset: 0,
-    totalCount: mockTasks.length,
+    totalCount: mockJobs.length,
     hasMore: false,
   },
 };
@@ -1051,13 +1051,13 @@ export const mockAgentTemplateListResponse: AgentTemplateListResponse = {
   },
 };
 
-export const mockCronTaskListResponse: CronTaskListResponse = {
-  cronTasks: mockCronTasks,
-  total: mockCronTasks.length,
+export const mockCronJobListResponse: CronJobListResponse = {
+  cronJobs: mockCronJobs,
+  total: mockCronJobs.length,
   pagination: {
     limit: 20,
     offset: 0,
-    totalCount: mockCronTasks.length,
+    totalCount: mockCronJobs.length,
     hasMore: false,
   },
 };

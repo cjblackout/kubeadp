@@ -26,7 +26,7 @@ const (
 	ContextTypeRuntime ContextType = "Runtime"
 
 	// ContextTypeURL represents content fetched from a remote HTTP/HTTPS URL.
-	// The content is fetched at task execution time via an init container.
+	// The content is fetched at job execution time via an init container.
 	//
 	// Use cases:
 	//   - Remote API specifications (OpenAPI, GraphQL schemas)
@@ -97,7 +97,7 @@ type GitContext struct {
 	SecretRef *GitSecretReference `json:"secretRef,omitempty"`
 
 	// Sync configures automatic synchronization of the Git repository.
-	// Only effective for Agent contexts (ignored for Task contexts).
+	// Only effective for Agent contexts (ignored for Job contexts).
 	// When enabled, the repository content is kept up-to-date with the remote.
 	// +optional
 	Sync *GitSync `json:"sync,omitempty"`
@@ -108,16 +108,19 @@ type GitContext struct {
 type GitSyncPolicy string
 
 const (
-	// GitSyncPolicyHotReload updates files in-place without restarting the Pod.
-	// A git-sync sidecar periodically pulls changes into the shared volume.
+	// GitSyncPolicyHotReload keeps the content current through the repo-sync sidecar.
 	GitSyncPolicyHotReload GitSyncPolicy = "HotReload"
 
-	// GitSyncPolicyRollout triggers a Deployment rolling update when changes are detected.
-	// The Agent controller periodically checks the remote ref and triggers rollout on change.
+	// GitSyncPolicyRollout is accepted for compatibility; like HotReload it uses the
+	// repo-sync sidecar (a change of the repo-sync configuration rolls the Deployment).
 	GitSyncPolicyRollout GitSyncPolicy = "Rollout"
 )
 
 // GitSync configures automatic synchronization of a Git repository.
+//
+// Deprecated: every Git context of an Agent is synced by the repo-sync sidecar;
+// only interval is used (default 5m, minimum 30s). The other fields are accepted
+// so existing manifests still apply.
 type GitSync struct {
 	// Enabled enables periodic sync of the Git repository.
 	// When true, a sidecar container (HotReload) or controller polling (Rollout)
@@ -147,10 +150,10 @@ type GitSecretReference struct {
 
 // RuntimeContext enables KubeOpenCode platform awareness for agents.
 // When enabled, the controller injects a system prompt that explains:
-//   - The agent is running in a Kubernetes environment as a KubeOpenCode Task
-//   - Available environment variables (TASK_NAME, TASK_NAMESPACE, WORKSPACE_DIR)
-//   - How to query Task/Workflow information via kubectl
-//   - Understanding of task.md structure and context mounting
+//   - The agent is running in a Kubernetes environment as a KubeOpenCode Job
+//   - Available environment variables (JOB_NAME, JOB_NAMESPACE, WORKSPACE_DIR)
+//   - How to query Job/Workflow information via kubectl
+//   - Understanding of job.md structure and context mounting
 //
 // This context type has no configurable fields - the content is generated
 // by the controller at runtime.
@@ -159,7 +162,7 @@ type RuntimeContext struct {
 }
 
 // URLContext references content from a remote HTTP/HTTPS URL.
-// The content is fetched at task execution time via an init container.
+// The content is fetched at job execution time via an init container.
 type URLContext struct {
 	// Source is the URL to fetch content from.
 	// Must be a valid HTTP or HTTPS URL.
@@ -202,7 +205,7 @@ type URLSecretReference struct {
 }
 
 // ContextItem defines context with content and mount path.
-// Used directly in Task/Agent specs to provide additional context for task execution.
+// Used directly in Job/Agent specs to provide additional context for job execution.
 // +kubebuilder:validation:XValidation:rule="self.type != 'Text' || has(self.text)",message="text is required when type is Text"
 // +kubebuilder:validation:XValidation:rule="self.type != 'ConfigMap' || has(self.configMap)",message="configMap is required when type is ConfigMap"
 // +kubebuilder:validation:XValidation:rule="self.type != 'Git' || has(self.git)",message="git is required when type is Git"
@@ -214,7 +217,7 @@ type ContextItem struct {
 	// Name is an optional identifier for this context.
 	// Used for:
 	//   - Logging and debugging (clearer error messages)
-	//   - XML tag generation (appears in task.md context blocks)
+	//   - XML tag generation (appears in job.md context blocks)
 	//   - Context deduplication (same-named contexts can override each other)
 	// If not specified, a default name is generated based on the context type and index.
 	// +optional
@@ -238,10 +241,10 @@ type ContextItem struct {
 	// - Absolute paths (starting with "/") are used as-is
 	// - Relative paths (NOT starting with "/") are prefixed with the agent's workspaceDir
 	//
-	// If not specified, the content is appended to task.md with XML tags.
+	// If not specified, the content is appended to job.md with XML tags.
 	//
 	// Note: For Runtime context type, MountPath is ignored - content is always
-	// appended to task.md.
+	// appended to job.md.
 	// +optional
 	MountPath string `json:"mountPath,omitempty"`
 
@@ -273,7 +276,7 @@ type ContextItem struct {
 	Runtime *RuntimeContext `json:"runtime,omitempty"`
 
 	// URL context (required when Type == "URL")
-	// Fetches content from a remote HTTP/HTTPS URL at task execution time.
+	// Fetches content from a remote HTTP/HTTPS URL at job execution time.
 	// +optional
 	URL *URLContext `json:"url,omitempty"`
 }

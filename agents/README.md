@@ -4,11 +4,11 @@ This guide explains how to build custom executor images for KubeOpenCode.
 
 ## Overview
 
-KubeOpenCode uses a **single-server pattern** for executing AI-powered tasks:
+KubeOpenCode uses a **single-server pattern** for executing AI-powered jobs:
 
 1. **Server Image** (`kubeadp-agent`): Runs the agent's persistent worker (`kubeadp-agent worker`) and bundles the `opencode` CLI engine under `/usr/local/bin`. This is the default server container for an Agent.
 2. **Kubeadp Init Container** (`kubeadpImage`, only when an explicit `executorImage` is set): Copies `kubeadp-agent`, `agent-run` and `opencode` to the shared `/tools` volume.
-3. **Executor Image** (Worker Container when `executorImage` is explicitly set, or the standalone opencode runner in ephemeral template-based Task Pods): The user's development environment.
+3. **Executor Image** (Worker Container when `executorImage` is explicitly set, or the standalone opencode runner in ephemeral template-based Job Pods): The user's development environment.
 
 This design keeps the AI tool (OpenCode) and the worker runtime bundled in one maintained image, while still allowing users to bring their own executor toolset.
 
@@ -191,10 +191,10 @@ make AGENT=my-executor build
 # Test locally (simulating the init container pattern)
 docker run --rm \
   -v /tmp/tools:/tools \
-  -v /tmp/task.md:/workspace/task.md:ro \
+  -v /tmp/job.md:/workspace/job.md:ro \
   -e PATH="/tools:$PATH" \
   ghcr.io/kubeopencode/kubeopencode-agent-my-executor:latest \
-  /tools/opencode run "$(cat /workspace/task.md)"
+  /tools/opencode run "$(cat /workspace/job.md)"
 ```
 
 ## Executor Image Requirements
@@ -222,8 +222,8 @@ Every executor image should follow these conventions:
 
 | Variable | Description |
 |----------|-------------|
-| `TASK_NAME` | Name of the Task CR |
-| `TASK_NAMESPACE` | Namespace of the Task CR |
+| `JOB_NAME` | Name of the Job CR |
+| `JOB_NAMESPACE` | Namespace of the Job CR |
 
 ### AI Provider Credentials
 

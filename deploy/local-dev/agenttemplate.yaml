@@ -11,9 +11,9 @@ metadata:
   name: team-base
 spec:
   # kubeadp-agent image (provides kubeadp-agent + opencode to kubeadp-init /tools provisioning)
-  kubeadpImage: ghcr.io/cjblackout/kubeopencode/kubeadp-agent:dev
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:dev
   # Executor container image
-  executorImage: ghcr.io/cjblackout/kubeopencode-agent-devbox:dev
+  executorImage: ghcr.io/cjblackout/kubeadp-devbox:dev
   # Working directory
   workspaceDir: /workspace
   # ServiceAccount for RBAC

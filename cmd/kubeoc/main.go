@@ -40,13 +40,13 @@ func init() {
 var rootCmd = &cobra.Command{
 	Use:   "kubeoc",
 	Short: "KubeOpenCode CLI",
-	Long: `kubeoc is the KubeOpenCode CLI for managing agents and tasks.
+	Long: `kubeoc is the KubeOpenCode CLI for managing agents and jobs.
 
 Commands:
-  get agents|tasks|crontasks|agenttemplates   List resources
+  get agents|jobs|cronjobs|agenttemplates   List resources
   agent attach|suspend|resume|share|unshare   Interact with agents
-  task stop|logs                               Manage tasks
-  crontask trigger|suspend|resume             Manage CronTasks
+  job stop|logs                               Manage jobs
+  cronjob trigger|suspend|resume             Manage CronJobs
   completion bash|zsh|fish|powershell         Generate shell completion
   version                                      Print version information
 
@@ -59,10 +59,10 @@ Kubeconfig resolution (in priority order):
 
 Examples:
   kubeoc get agents
-  kubeoc get tasks -n production -o json
+  kubeoc get jobs -n production -o json
   kubeoc agent attach my-agent -n test
-  kubeoc task logs my-task -n test -f
-  kubeoc crontask trigger daily-scan -n production`,
+  kubeoc job logs my-job -n test -f
+  kubeoc cronjob trigger daily-scan -n production`,
 	SilenceUsage: true,
 }
 

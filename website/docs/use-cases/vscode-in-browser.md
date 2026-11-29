@@ -71,7 +71,7 @@ WORKDIR /workspace
 CMD ["/bin/zsh"]
 ```
 
-> **Note**: The `bashrc`/`zshrc` auto-start ensures code-server launches when OpenCode spawns an interactive shell (e.g., during the first Task). To start code-server immediately at Pod startup, use a `lifecycle.postStart` hook in the Agent configuration (see below).
+> **Note**: The `bashrc`/`zshrc` auto-start ensures code-server launches when OpenCode spawns an interactive shell (e.g., during the first Job). To start code-server immediately at Pod startup, use a `lifecycle.postStart` hook in the Agent configuration (see below).
 
 Build and push:
 
@@ -105,7 +105,7 @@ spec:
           command: ["/usr/local/bin/start-code-server.sh"]
 ```
 
-The `lifecycle.postStart` hook starts code-server automatically when the Pod starts, running in parallel with the OpenCode server. This eliminates the need to manually `kubectl exec` the startup script or wait for the first Task to trigger it via `bashrc`.
+The `lifecycle.postStart` hook starts code-server automatically when the Pod starts, running in parallel with the OpenCode server. This eliminates the need to manually `kubectl exec` the startup script or wait for the first Job to trigger it via `bashrc`.
 
 > **Try it locally**: Ready-to-use examples are available in [`deploy/local-dev/`](https://github.com/kubeopencode/kubeopencode/tree/main/deploy/local-dev) — see [`Dockerfile.devbox-vscode`](https://github.com/kubeopencode/kubeopencode/blob/main/deploy/local-dev/Dockerfile.devbox-vscode) for the image and [`agent-vscode.yaml`](https://github.com/kubeopencode/kubeopencode/blob/main/deploy/local-dev/agent-vscode.yaml) for the Agent configuration. Follow the [Local Development Environment](https://github.com/kubeopencode/kubeopencode/blob/main/CONTRIBUTING.md#local-development-environment) section in CONTRIBUTING.md to set up a Kind cluster.
 
@@ -134,7 +134,7 @@ kubectl port-forward svc/dev-agent 4096:4096 8080:8080 -n <namespace>
 
 1. **Create an Agent** with the custom executor image and `extraPorts`
 2. **Open VS Code** in your browser via port-forward
-3. **Create a Task** — the AI agent starts working in the same workspace
+3. **Create a Job** — the AI agent starts working in the same workspace
 4. **Watch in real-time** — VS Code shows file changes as the agent edits them
 5. **Collaborate** — make manual edits in VS Code while the agent works, or use the terminal in VS Code to run commands
 

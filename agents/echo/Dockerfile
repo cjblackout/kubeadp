@@ -1,7 +1,7 @@
 # Copyright Contributors to the KubeOpenCode project
 #
 # Simple echo agent for E2E testing
-# This agent simply executes shell commands and echoes task content
+# This agent simply executes shell commands and echoes job content
 #
 # Uses Debian (not Alpine) because the OpenCode init container copies a glibc-linked
 # binary to /tools/opencode. Alpine uses musl libc, which causes "not found" errors.

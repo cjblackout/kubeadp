@@ -8,38 +8,38 @@ describe('Breadcrumbs', () => {
     renderWithProviders(
       <Breadcrumbs items={[
         { label: 'Home', to: '/' },
-        { label: 'Tasks', to: '/tasks' },
-        { label: 'my-task' },
+        { label: 'Jobs', to: '/jobs' },
+        { label: 'my-job' },
       ]} />
     );
 
     expect(screen.getByText('Home')).toBeInTheDocument();
-    expect(screen.getByText('Tasks')).toBeInTheDocument();
-    expect(screen.getByText('my-task')).toBeInTheDocument();
+    expect(screen.getByText('Jobs')).toBeInTheDocument();
+    expect(screen.getByText('my-job')).toBeInTheDocument();
   });
 
   it('renders links for items with "to" property', () => {
     renderWithProviders(
       <Breadcrumbs items={[
-        { label: 'Tasks', to: '/tasks' },
+        { label: 'Jobs', to: '/jobs' },
         { label: 'current' },
       ]} />
     );
 
-    const link = screen.getByText('Tasks');
+    const link = screen.getByText('Jobs');
     expect(link.tagName).toBe('A');
-    expect(link).toHaveAttribute('href', '/tasks');
+    expect(link).toHaveAttribute('href', '/jobs');
   });
 
   it('renders plain text for the last item (no "to")', () => {
     renderWithProviders(
       <Breadcrumbs items={[
-        { label: 'Tasks', to: '/tasks' },
-        { label: 'my-task' },
+        { label: 'Jobs', to: '/jobs' },
+        { label: 'my-job' },
       ]} />
     );
 
-    const lastItem = screen.getByText('my-task');
+    const lastItem = screen.getByText('my-job');
     expect(lastItem.tagName).toBe('SPAN');
     expect(lastItem.className).toContain('font-medium');
   });

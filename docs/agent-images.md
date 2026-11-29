@@ -9,7 +9,7 @@ An Agent Deployment uses:
 1. **Server Container** (`kubeadpImage` by default, or `executorImage` when explicitly set): Runs `kubeadp-agent worker` (persistent multi-session worker). By default this is the `kubeadp-agent` image itself, which already contains `kubeadp-agent`, `agent-run` **and** the bundled `opencode` CLI under `/usr/local/bin` — no init container is needed.
 2. **Kubeadp Init Container** (`kubeadpImage`, only when an explicit `executorImage` is set): Copies `kubeadp-agent`, `agent-run` and `opencode` to the shared `/tools` volume so a custom executor image without those binaries can still run the worker.
 3. **OpenCode Init Container** (`agentImage`): **Deprecated and ignored.** Kept only for CRD compatibility; the opencode CLI is bundled into the `kubeadp-agent` image instead.
-4. **Attach Container** (`attachImage`): **Deprecated and ignored.** Task Pods that reference an Agent run `kubeopencode task-submit` from the system image.
+4. **Attach Container** (`attachImage`): **Deprecated and ignored.** Job Pods that reference an Agent run `kubeopencode job-submit` from the system image.
 
 ## Available Images
 
@@ -33,8 +33,8 @@ When configuring an Agent, the controller resolves the server container as follo
 
 ### Default Images
 
-- Server: `ghcr.io/cjblackout/kubeopencode/kubeadp-agent:2026.11.64`
-- Devbox executor: `ghcr.io/cjblackout/kubeopencode-agent-devbox:latest`
+- Server: `ghcr.io/cjblackout/kubeadp-agent:2026.11.64`
+- Devbox executor: `ghcr.io/cjblackout/kubeadp-devbox:latest`
 
 ## Building Agent Images
 

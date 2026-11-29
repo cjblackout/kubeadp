@@ -32,7 +32,7 @@
 ```bash
 kubectl create namespace kubeopencode-system
 
-helm install kubeopencode oci://ghcr.io/cjblackout/helm-charts/kubeopencode \
+helm install kubeopencode oci://ghcr.io/cjblackout/helm-charts/kubeadp \
   --namespace kubeopencode-system \
   --set server.enabled=true
 ```
@@ -57,9 +57,9 @@ spec:
       env: OPENCODE_API_KEY
 ---
 apiVersion: kubeopencode.io/v1alpha1
-kind: Task
+kind: Job
 metadata:
-  name: my-task
+  name: my-job
   namespace: kubeopencode-system
 spec:
   agentRef:

@@ -1,14 +1,15 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
+import { AuthEventSource } from '../auth';
 import api, { LogEvent } from '../api/client';
 
 interface LogViewerProps {
   namespace: string;
-  taskName: string;
+  jobName: string;
   podName?: string;
   isRunning: boolean;
 }
 
-function LogViewer({ namespace, taskName, podName, isRunning }: LogViewerProps) {
+function LogViewer({ namespace, jobName, podName, isRunning }: LogViewerProps) {
   const [logs, setLogs] = useState<string[]>([]);
   const [status, setStatus] = useState<string>('Connecting...');
   const [error, setError] = useState<string | null>(null);
@@ -19,7 +20,7 @@ function LogViewer({ namespace, taskName, podName, isRunning }: LogViewerProps) 
   const [showSearch, setShowSearch] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const logContainerRef = useRef<HTMLDivElement>(null);
-  const eventSourceRef = useRef<EventSource | null>(null);
+  const eventSourceRef = useRef<AuthEventSource | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -33,8 +34,8 @@ function LogViewer({ namespace, taskName, podName, isRunning }: LogViewerProps) 
     }
     hasConnectedRef.current = false;
 
-    const url = api.getTaskLogsUrl(namespace, taskName);
-    const eventSource = new EventSource(url);
+    const url = api.getJobLogsUrl(namespace, jobName);
+    const eventSource = new AuthEventSource(url);
     eventSourceRef.current = eventSource;
 
     eventSource.onopen = () => {
@@ -91,7 +92,7 @@ function LogViewer({ namespace, taskName, podName, isRunning }: LogViewerProps) 
     return () => {
       eventSource.close();
     };
-  }, [namespace, taskName, podName, isRunning]);
+  }, [namespace, jobName, podName, isRunning]);
 
   useEffect(() => {
     if (autoScroll && logContainerRef.current) {
@@ -135,7 +136,7 @@ function LogViewer({ namespace, taskName, podName, isRunning }: LogViewerProps) 
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${taskName}-logs.txt`;
+    a.download = `${jobName}-logs.txt`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -147,8 +148,8 @@ function LogViewer({ namespace, taskName, podName, isRunning }: LogViewerProps) 
   const matchCount = searchQuery ? filteredLogs.filter((l) => l.matches).length : 0;
 
   const containerClass = isFullscreen
-    ? 'fixed inset-0 z-40 bg-stone-950 flex flex-col'
-    : 'bg-stone-950 rounded-xl overflow-hidden border border-stone-800';
+    ? 'always-dark fixed inset-0 z-40 bg-stone-950 flex flex-col'
+    : 'always-dark bg-stone-950 rounded-xl overflow-hidden border border-stone-800';
 
   const logAreaClass = isFullscreen
     ? 'flex-1 overflow-y-auto font-mono text-xs text-stone-300 whitespace-pre-wrap p-4 sidebar-scroll'

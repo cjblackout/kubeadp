@@ -209,13 +209,13 @@ func agentToResponse(agent *kubeopenv1alpha1.Agent) types.AgentResponse {
 		resp.TemplateRef = &types.AgentReference{Name: agent.Spec.TemplateRef.Name}
 	}
 
-	if agent.Spec.MaxConcurrentTasks != nil {
-		resp.MaxConcurrentTasks = agent.Spec.MaxConcurrentTasks
+	if agent.Spec.MaxConcurrentJobs != nil {
+		resp.MaxConcurrentJobs = agent.Spec.MaxConcurrentJobs
 	}
 
 	if agent.Spec.Quota != nil {
 		resp.Quota = &types.QuotaInfo{
-			MaxTaskStarts: agent.Spec.Quota.MaxTaskStarts,
+			MaxJobStarts:  agent.Spec.Quota.MaxJobStarts,
 			WindowSeconds: agent.Spec.Quota.WindowSeconds,
 		}
 	}
@@ -259,18 +259,6 @@ func agentToResponse(agent *kubeopenv1alpha1.Agent) types.AgentResponse {
 		t := agent.Status.IdleSince.Time
 		serverStatus.IdleSince = &t
 	}
-	// Populate git sync statuses
-	for _, gs := range agent.Status.GitSyncStatuses {
-		info := types.GitSyncStatusInfo{
-			Name:       gs.Name,
-			CommitHash: gs.CommitHash,
-		}
-		if gs.LastSynced != nil {
-			t := gs.LastSynced.Time
-			info.LastSynced = &t
-		}
-		serverStatus.GitSyncStatuses = append(serverStatus.GitSyncStatuses, info)
-	}
 	resp.ServerStatus = serverStatus
 
 	resp.Credentials = credentialsToInfo(agent.Spec.Credentials)
@@ -281,6 +269,7 @@ func agentToResponse(agent *kubeopenv1alpha1.Agent) types.AgentResponse {
 	resp.Plugins = pluginsToInfo(agent.Spec.Plugins)
 	resp.Config = rawExtensionToMap(agent.Spec.Config)
 	resp.Engine = agent.Spec.Engine
+	resp.Role = roleOrNil(agent.Spec.Role)
 	resp.Worker = agent.Spec.Worker
 	resp.WorkerStatus = agent.Status.Worker
 
@@ -359,7 +348,7 @@ func (h *AgentHandler) Create(w http.ResponseWriter, r *http.Request) {
 			AgentImage:         req.AgentImage,
 			KubeadpImage:       req.KubeadpImage,
 			ExecutorImage:      req.ExecutorImage,
-			MaxConcurrentTasks: req.MaxConcurrentTasks,
+			MaxConcurrentJobs:  req.MaxConcurrentJobs,
 		},
 	}
 
@@ -423,6 +412,9 @@ func (h *AgentHandler) Create(w http.ResponseWriter, r *http.Request) {
 
 	if req.Engine != nil {
 		agent.Spec.Engine = req.Engine
+	}
+	if req.Role != nil {
+		agent.Spec.Role = *req.Role
 	}
 	if req.Worker != nil {
 		agent.Spec.Worker = req.Worker
@@ -652,22 +644,22 @@ func (h *AgentHandler) setSuspendState(w http.ResponseWriter, r *http.Request, s
 		return
 	}
 
-	// Reject suspend if there are active tasks (Running, Queued, Pending)
+	// Reject suspend if there are active jobs (Running, Queued, Pending)
 	if suspend {
-		var taskList kubeopenv1alpha1.TaskList
-		if err := k8sClient.List(ctx, &taskList,
+		var jobList kubeopenv1alpha1.JobList
+		if err := k8sClient.List(ctx, &jobList,
 			client.InNamespace(namespace),
 			client.MatchingLabels{controller.AgentLabelKey: name},
 		); err != nil {
-			writeError(w, http.StatusInternalServerError, "Failed to list tasks", err.Error())
+			writeError(w, http.StatusInternalServerError, "Failed to list jobs", err.Error())
 			return
 		}
-		for i := range taskList.Items {
-			phase := taskList.Items[i].Status.Phase
-			if phase == kubeopenv1alpha1.TaskPhaseRunning ||
-				phase == kubeopenv1alpha1.TaskPhasePending ||
+		for i := range jobList.Items {
+			phase := jobList.Items[i].Status.Phase
+			if phase == kubeopenv1alpha1.JobPhaseRunning ||
+				phase == kubeopenv1alpha1.JobPhasePending ||
 				phase == "" {
-				writeError(w, http.StatusConflict, "Cannot suspend agent", "Agent has active tasks")
+				writeError(w, http.StatusConflict, "Cannot suspend agent", "Agent has active jobs")
 				return
 			}
 		}

@@ -18,7 +18,7 @@ function ToastContainer() {
         return (
           <div
             key={toast.id}
-            className={`${styles[toast.type]} text-white px-4 py-3 rounded-xl border shadow-2xl flex items-center space-x-3 min-w-[280px] max-w-md animate-slide-in backdrop-blur-sm`}
+            className={`always-dark ${styles[toast.type]} text-white px-4 py-3 rounded-xl border shadow-2xl flex items-center space-x-3 min-w-[280px] max-w-md animate-slide-in backdrop-blur-sm`}
           >
             <span className="text-sm flex-1">{toast.message}</span>
             <button

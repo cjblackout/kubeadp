@@ -16,7 +16,7 @@ export function formatRelativeTime(date: string | Date): string {
   const now = new Date();
   const diffSeconds = Math.floor((now.getTime() - d.getTime()) / 1000);
 
-  // Handle future dates (e.g., Next Run for CronTasks)
+  // Handle future dates (e.g., Next Run for CronJobs)
   if (diffSeconds < 0) {
     const absDiff = Math.abs(diffSeconds);
 

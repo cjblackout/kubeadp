@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import api, { Agent, WorkerJob, ProjectEntry, QuotaResponse, AuthStatusResponse, CapabilitiesResponse, RemoteControlStatusResponse } from '../api/client';
+import api, { Agent, WorkerJob, ProjectEntry, QuotaResponse, AuthStatusResponse, CapabilitiesResponse, RemoteControlStatusResponse, capabilitiesFor } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 
 interface Props {
@@ -239,7 +239,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
           <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">
             Worker Jobs ({jobs?.length ?? 0})
           </h3>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <select
               value={jobEngineFilter}
               onChange={(e) => setJobEngineFilter(e.target.value)}
@@ -276,10 +276,10 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
         ) : (
           <div className="divide-y divide-stone-100 border border-stone-200 rounded-lg overflow-hidden bg-white">
             {jobs.map((job) => (
-              <div key={job.id} className="p-3 hover:bg-stone-50/60 flex items-center justify-between">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-mono font-medium text-stone-900">{job.id}</span>
+              <div key={job.job_id} className="p-3 hover:bg-stone-50/60 flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-mono font-medium text-stone-900">{job.job_id}</span>
                     <span className={`text-[10px] uppercase font-mono px-1.5 py-0.5 rounded font-semibold ${
                       job.status === 'running' ? 'bg-blue-100 text-blue-700' :
                       job.status === 'done' ? 'bg-emerald-100 text-emerald-700' :
@@ -296,10 +296,14 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
                   {job.project && (
                     <p className="text-[11px] text-stone-500 mt-1">Project: <span className="font-mono">{job.project}</span></p>
                   )}
+                  {job.prompt && (
+                    <p className="text-[11px] text-stone-600 mt-1 line-clamp-2 break-words">{job.prompt}</p>
+                  )}
+                  {job.error && <p className="text-[11px] text-red-600 mt-1 break-words">{job.error}</p>}
                 </div>
-                <div className="text-right">
-                  {job.elapsed_seconds !== undefined && (
-                    <span className="text-xs text-stone-400 font-mono">{job.elapsed_seconds}s</span>
+                <div className="text-right shrink-0">
+                  {job.created_at && (
+                    <span className="text-[11px] text-stone-400 font-mono">{new Date(job.created_at).toLocaleString()}</span>
                   )}
                 </div>
               </div>
@@ -402,6 +406,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
   }
 
   if (tab === 'capabilities') {
+    const matrices = caps?.capabilities ?? [];
     return (
       <div className="px-6 py-5 space-y-4">
         <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">
@@ -409,28 +414,33 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
         </h3>
         {loadingCaps ? (
           <p className="text-xs text-stone-400">Loading capabilities...</p>
-        ) : !caps || !caps.endpoints ? (
+        ) : matrices.length === 0 ? (
           <p className="text-xs text-stone-400 font-mono">No capabilities reported.</p>
         ) : (
-          <div className="border border-stone-200 rounded-lg overflow-hidden bg-white">
-            <div className="px-4 py-2 bg-stone-50 border-b border-stone-200 flex justify-between items-center text-xs font-mono">
-              <span className="font-semibold text-stone-800">Engine: {caps.engine}</span>
+          matrices.map((m) => (
+            <div key={m.engine} className="border border-stone-200 rounded-lg overflow-hidden bg-white">
+              <div className="px-4 py-2 bg-stone-50 border-b border-stone-200 flex justify-between items-center text-xs font-mono">
+                <span className="font-semibold text-stone-800">Engine: {m.engine}</span>
+                {m.engine === capabilitiesFor(caps, agent.engine)?.engine && (
+                  <span className="text-[10px] uppercase text-primary-700">this agent</span>
+                )}
+              </div>
+              <div className="divide-y divide-stone-100">
+                {Object.entries(m.endpoints).map(([endpoint, support]) => (
+                  <div key={endpoint} className="px-4 py-2 flex items-center justify-between text-xs font-mono">
+                    <span className="text-stone-700">{endpoint}</span>
+                    <span className={`px-2 py-0.5 rounded text-[10px] font-semibold uppercase ${
+                      support === 'native' ? 'bg-emerald-100 text-emerald-800' :
+                      support === 'emulated' ? 'bg-blue-100 text-blue-800' :
+                      'bg-stone-100 text-stone-500'
+                    }`}>
+                      {support}
+                    </span>
+                  </div>
+                ))}
+              </div>
             </div>
-            <div className="divide-y divide-stone-100">
-              {Object.entries(caps.endpoints).map(([endpoint, support]) => (
-                <div key={endpoint} className="px-4 py-2 flex items-center justify-between text-xs font-mono">
-                  <span className="text-stone-700">{endpoint}</span>
-                  <span className={`px-2 py-0.5 rounded text-[10px] font-semibold uppercase ${
-                    support === 'native' ? 'bg-emerald-100 text-emerald-800' :
-                    support === 'emulated' ? 'bg-blue-100 text-blue-800' :
-                    'bg-stone-100 text-stone-500'
-                  }`}>
-                    {support}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
+          ))
         )}
       </div>
     );
@@ -448,7 +458,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
               <p className="text-xs font-medium text-stone-800">
                 Daemon State: <span className="font-mono font-semibold">{rcStatus?.enabled ? 'Active / Enabled' : 'Disabled'}</span>
               </p>
-              <p className="text-[11px] text-stone-400 mt-0.5">Control autonomous task dispatch and telemetry</p>
+              <p className="text-[11px] text-stone-400 mt-0.5">Control autonomous job dispatch and telemetry</p>
             </div>
             <div>
               {rcStatus?.enabled ? (

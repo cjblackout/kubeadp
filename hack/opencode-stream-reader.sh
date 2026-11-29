@@ -10,7 +10,7 @@
 #   kubectl logs <pod-name> -n kubeopencode-system | ./hack/opencode-stream-reader.sh
 #
 #   # Read from a saved log file
-#   cat task-output.log | ./hack/opencode-stream-reader.sh
+#   cat job-output.log | ./hack/opencode-stream-reader.sh
 #
 #   # Directly pipe from opencode CLI (for local development)
 #   opencode run --format json "your prompt" | ./hack/opencode-stream-reader.sh

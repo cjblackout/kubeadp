@@ -36,7 +36,7 @@ Signed-off-by: Your Name <your.email@example.com>
 - `docs`: Documentation changes
 - `refactor`: Code refactoring
 - `test`: Adding or updating tests
-- `chore`: Maintenance tasks
+- `chore`: Maintenance jobs
 
 ## Pull Requests
 
@@ -123,7 +123,7 @@ This section describes how to set up a local development environment using Kind 
 
 - [Docker](https://docs.docker.com/get-docker/)
 - [Kind](https://kind.sigs.k8s.io/) (`brew install kind` on macOS)
-- [kubectl](https://kubernetes.io/docs/tasks/tools/)
+- [kubectl](https://@@K8SDOCJOBS@@/tools/)
 - [Helm](https://helm.sh/) 3.8+
 - [Go](https://go.dev/) 1.25+
 
@@ -202,10 +202,10 @@ Or build individual agent images:
 ```bash
 make agent-build AGENT=opencode    # OpenCode init container
 make agent-build AGENT=devbox      # Executor container (development environment)
-make agent-build AGENT=attach      # Attach image (required for agentRef Tasks)
+make agent-build AGENT=attach      # Attach image (required for agentRef Jobs)
 ```
 
-> **Note:** The `attach` image is required for Tasks that reference Agents via `agentRef`. `make agent-build-all` is recommended to avoid missing images.
+> **Note:** The `attach` image is required for Jobs that reference Agents via `agentRef`. `make agent-build-all` is recommended to avoid missing images.
 
 #### 3. Load Images to Kind
 
@@ -225,7 +225,7 @@ done
 #### 4. Deploy with Helm
 
 ```bash
-helm upgrade --install kubeopencode ./charts/kubeopencode \
+helm upgrade --install kubeopencode ./charts/kubeadp \
   --namespace kubeopencode-system \
   --create-namespace \
   --set controller.image.tag=dev \
@@ -325,7 +325,7 @@ If you see `ErrImagePull` or `ImagePullBackOff`:
 
 1. Verify images are loaded: `docker exec kubeopencode-control-plane crictl images | grep kubeopencode`
 2. Check `imagePullPolicy` is `Never` in Helm values
-3. Ensure the `attach` image is loaded (required for `agentRef` Tasks)
+3. Ensure the `attach` image is loaded (required for `agentRef` Jobs)
 
 #### Controller Not Starting
 

@@ -233,7 +233,7 @@ func runGitInit(cmd *cobra.Command, args []string) error {
 	// If GIT_WORKSPACE_DIR is set, merge cloned content into the workspace directory.
 	// This is used when a Git context has mountPath equal to workspaceDir (e.g., mountPath: ".").
 	// Instead of overlaying the workspace with a separate volume mount (which would shadow
-	// files like task.md written by context-init), we copy the repo content so both coexist.
+	// files like job.md written by context-init), we copy the repo content so both coexist.
 	if wsDir := os.Getenv(envGitWorkspaceDir); wsDir != "" {
 		sourceDir := targetDir
 		if subpath := os.Getenv(envGitRepoSubpath); subpath != "" {

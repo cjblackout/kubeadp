@@ -36,9 +36,9 @@ vi.mock('@codemirror/view', () => ({
 }));
 
 const sampleYaml = `apiVersion: kubeopencode.io/v1alpha1
-kind: Task
+kind: Job
 metadata:
-  name: test-task
+  name: test-job
   namespace: default`;
 
 describe('YamlViewer', () => {
@@ -76,7 +76,7 @@ describe('YamlViewer', () => {
       const pre = screen.getByTestId('codemirror-readonly');
       expect(pre).toBeInTheDocument();
       expect(pre.textContent).toContain('apiVersion: kubeopencode.io/v1alpha1');
-      expect(pre.textContent).toContain('kind: Task');
+      expect(pre.textContent).toContain('kind: Job');
     });
   });
 

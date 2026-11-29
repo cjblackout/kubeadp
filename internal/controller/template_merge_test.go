@@ -194,7 +194,7 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 			},
 		},
 		{
-			name: "maxConcurrentTasks and quota inherited from template",
+			name: "maxConcurrentJobs and quota inherited from template",
 			agent: &kubeopenv1alpha1.Agent{
 				Spec: kubeopenv1alpha1.AgentSpec{
 					WorkspaceDir:       "/workspace",
@@ -205,31 +205,31 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 				Spec: kubeopenv1alpha1.AgentTemplateSpec{
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "sa",
-					MaxConcurrentTasks: int32Ptr(3),
+					MaxConcurrentJobs:  int32Ptr(3),
 					Quota: &kubeopenv1alpha1.QuotaConfig{
-						MaxTaskStarts: 20,
+						MaxJobStarts:  20,
 						WindowSeconds: 3600,
 					},
 				},
 			},
 			check: func(t *testing.T, cfg agentConfig) {
-				if cfg.maxConcurrentTasks == nil || *cfg.maxConcurrentTasks != 3 {
-					t.Errorf("expected maxConcurrentTasks=3 from template, got %v", cfg.maxConcurrentTasks)
+				if cfg.maxConcurrentJobs == nil || *cfg.maxConcurrentJobs != 3 {
+					t.Errorf("expected maxConcurrentJobs=3 from template, got %v", cfg.maxConcurrentJobs)
 				}
-				if cfg.quota == nil || cfg.quota.MaxTaskStarts != 20 {
-					t.Errorf("expected quota.MaxTaskStarts=20 from template, got %v", cfg.quota)
+				if cfg.quota == nil || cfg.quota.MaxJobStarts != 20 {
+					t.Errorf("expected quota.MaxJobStarts=20 from template, got %v", cfg.quota)
 				}
 			},
 		},
 		{
-			name: "agent maxConcurrentTasks and quota override template",
+			name: "agent maxConcurrentJobs and quota override template",
 			agent: &kubeopenv1alpha1.Agent{
 				Spec: kubeopenv1alpha1.AgentSpec{
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "sa",
-					MaxConcurrentTasks: int32Ptr(5),
+					MaxConcurrentJobs:  int32Ptr(5),
 					Quota: &kubeopenv1alpha1.QuotaConfig{
-						MaxTaskStarts: 10,
+						MaxJobStarts:  10,
 						WindowSeconds: 3600,
 					},
 				},
@@ -238,19 +238,19 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 				Spec: kubeopenv1alpha1.AgentTemplateSpec{
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "sa",
-					MaxConcurrentTasks: int32Ptr(3),
+					MaxConcurrentJobs:  int32Ptr(3),
 					Quota: &kubeopenv1alpha1.QuotaConfig{
-						MaxTaskStarts: 20,
+						MaxJobStarts:  20,
 						WindowSeconds: 7200,
 					},
 				},
 			},
 			check: func(t *testing.T, cfg agentConfig) {
-				if cfg.maxConcurrentTasks == nil || *cfg.maxConcurrentTasks != 5 {
-					t.Errorf("expected maxConcurrentTasks=5 from agent override, got %v", cfg.maxConcurrentTasks)
+				if cfg.maxConcurrentJobs == nil || *cfg.maxConcurrentJobs != 5 {
+					t.Errorf("expected maxConcurrentJobs=5 from agent override, got %v", cfg.maxConcurrentJobs)
 				}
-				if cfg.quota == nil || cfg.quota.MaxTaskStarts != 10 {
-					t.Errorf("expected quota.MaxTaskStarts=10 from agent override, got %v", cfg.quota)
+				if cfg.quota == nil || cfg.quota.MaxJobStarts != 10 {
+					t.Errorf("expected quota.MaxJobStarts=10 from agent override, got %v", cfg.quota)
 				}
 			},
 		},
@@ -570,7 +570,7 @@ func TestMergeWithEmptyTemplateMatchesResolveConfig(t *testing.T) {
 			ExecutorImage:      "my-executor:v1",
 			WorkspaceDir:       "/workspace",
 			ServiceAccountName: "my-sa",
-			MaxConcurrentTasks: int32Ptr(3),
+			MaxConcurrentJobs:  int32Ptr(3),
 		},
 	}
 	emptyTemplate := &kubeopenv1alpha1.AgentTemplate{
@@ -620,9 +620,9 @@ func TestResolveTemplateToConfig(t *testing.T) {
 					ServiceAccountName: "tmpl-sa",
 					Command:            []string{"sh", "-c", "run"},
 					Config:             rawExtPtr(`{"model":"gpt-4"}`),
-					MaxConcurrentTasks: int32Ptr(5),
+					MaxConcurrentJobs:  int32Ptr(5),
 					Quota: &kubeopenv1alpha1.QuotaConfig{
-						MaxTaskStarts: 100,
+						MaxJobStarts:  100,
 						WindowSeconds: 3600,
 					},
 					Contexts: []kubeopenv1alpha1.ContextItem{
@@ -658,10 +658,10 @@ func TestResolveTemplateToConfig(t *testing.T) {
 				if cfg.config == nil || string(cfg.config.Raw) != `{"model":"gpt-4"}` {
 					t.Errorf("expected config from template, got %v", cfg.config)
 				}
-				// maxConcurrentTasks and quota are intentionally NOT populated
-				// for templateRef tasks (no persistent Agent to enforce limits)
-				if cfg.maxConcurrentTasks != nil {
-					t.Errorf("expected maxConcurrentTasks=nil for template config, got %v", cfg.maxConcurrentTasks)
+				// maxConcurrentJobs and quota are intentionally NOT populated
+				// for templateRef jobs (no persistent Agent to enforce limits)
+				if cfg.maxConcurrentJobs != nil {
+					t.Errorf("expected maxConcurrentJobs=nil for template config, got %v", cfg.maxConcurrentJobs)
 				}
 				if cfg.quota != nil {
 					t.Errorf("expected quota=nil for template config, got %v", cfg.quota)
@@ -1179,10 +1179,6 @@ func TestMergePodSpec_SystemContainersAllTypesAndVolumeMountsMerged(t *testing.T
 				ExtraEnv:          []corev1.EnvVar{{Name: prefix + "-gi-env"}},
 				ExtraVolumeMounts: []corev1.VolumeMount{{Name: prefix + "-gi-vm", MountPath: "/" + prefix + "-gi"}},
 			},
-			GitSync: &kubeopenv1alpha1.InitContainerOverrides{
-				ExtraEnv:          []corev1.EnvVar{{Name: prefix + "-gs-env"}},
-				ExtraVolumeMounts: []corev1.VolumeMount{{Name: prefix + "-gs-vm", MountPath: "/" + prefix + "-gs"}},
-			},
 			PluginInit: &kubeopenv1alpha1.InitContainerOverrides{
 				ExtraEnv:          []corev1.EnvVar{{Name: prefix + "-pi-env"}},
 				ExtraVolumeMounts: []corev1.VolumeMount{{Name: prefix + "-pi-vm", MountPath: "/" + prefix + "-pi"}},
@@ -1204,7 +1200,6 @@ func TestMergePodSpec_SystemContainersAllTypesAndVolumeMountsMerged(t *testing.T
 		{"OpenCodeInit", "oci", got.SystemContainers.OpenCodeInit},
 		{"ContextInit", "ci", got.SystemContainers.ContextInit},
 		{"GitInit", "gi", got.SystemContainers.GitInit},
-		{"GitSync", "gs", got.SystemContainers.GitSync},
 		{"PluginInit", "pi", got.SystemContainers.PluginInit},
 	}
 	for _, c := range checks {
@@ -1277,7 +1272,7 @@ func TestMergePodSpec_InitContainerOverrideOneSideNil(t *testing.T) {
 	if got.SystemContainers.ContextInit == nil || len(envVarNames(got.SystemContainers.ContextInit.ExtraEnv)) == 0 {
 		t.Errorf("expected ContextInit from template inherited, got %v", got.SystemContainers.ContextInit)
 	}
-	if got.SystemContainers.GitSync != nil || got.SystemContainers.PluginInit != nil || got.SystemContainers.OpenCodeInit != nil {
+	if got.SystemContainers.PluginInit != nil || got.SystemContainers.OpenCodeInit != nil {
 		t.Errorf("unset container types should stay nil, got %v", got.SystemContainers)
 	}
 }

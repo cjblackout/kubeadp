@@ -80,7 +80,7 @@ function AgentSessionDetailPage() {
       ]} />
 
       <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card">
-        <div className="px-6 py-5 border-b border-stone-100 flex items-center justify-between">
+        <div className="px-6 py-5 border-b border-stone-100 flex flex-wrap items-center justify-between gap-3">
           <div>
             <div className="flex items-center gap-3">
               <h2 className="font-display text-xl font-bold text-stone-900">{session.name}</h2>
@@ -98,7 +98,7 @@ function AgentSessionDetailPage() {
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {session.phase === 'Running' ? (
               <button
                 onClick={() => stopMutation.mutate()}
@@ -157,7 +157,7 @@ function AgentSessionDetailPage() {
             <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-2">
               Inject Prompt / Interactive Message
             </h3>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap sm:flex-nowrap gap-2">
               <input
                 type="text"
                 placeholder="Type message to send into session stdin / server..."
@@ -192,7 +192,7 @@ function AgentSessionDetailPage() {
                 Refresh Log
               </button>
             </div>
-            <pre className="bg-stone-900 text-stone-200 p-4 rounded-lg font-mono text-xs overflow-x-auto max-h-96 whitespace-pre-wrap leading-relaxed">
+            <pre className="always-dark bg-stone-900 text-stone-200 p-4 rounded-lg font-mono text-xs overflow-x-auto max-h-96 whitespace-pre-wrap leading-relaxed">
               {logText || 'No log output captured yet.'}
             </pre>
           </div>

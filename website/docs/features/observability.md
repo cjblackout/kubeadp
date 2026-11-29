@@ -114,7 +114,7 @@ Config.get / Agent.state / ...           ← Layer 3 (app-level spans)
             ├─ ai.usage.outputTokens=117
             └─ ai.toolCall               ← Layer 2 (AI SDK tool call)
                  ├─ ai.toolCall.name=read
-                 └─ ai.toolCall.args={"filePath":"/workspace/task.md"}
+                 └─ ai.toolCall.args={"filePath":"/workspace/job.md"}
 ```
 
 This gives you fine-grained LLM observability: which model was called, how many tokens were consumed, how long each call took, and what tools were invoked.
@@ -160,8 +160,8 @@ The controller automatically injects these resource attributes on all spans:
 
 | Attribute | Source |
 |-----------|--------|
-| `kubeopencode.task.name` | Task resource name (Task Pods only) |
-| `kubeopencode.task.namespace` | Task/Agent namespace |
+| `kubeopencode.job.name` | Job resource name (Job Pods only) |
+| `kubeopencode.job.namespace` | Job/Agent namespace |
 | `kubeopencode.agent.name` | Agent or AgentTemplate name |
 | `k8s.namespace.name` | Namespace |
 | `k8s.pod.name` | Pod name (Downward API for Deployments) |
@@ -276,7 +276,7 @@ connectors:
       - name: gen_ai.request.model
       - name: gen_ai.system
       - name: kubeopencode.agent.name
-      - name: kubeopencode.task.namespace
+      - name: kubeopencode.job.namespace
     metrics_flush_interval: 15s
 
 service:

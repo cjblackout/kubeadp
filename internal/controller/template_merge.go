@@ -15,7 +15,7 @@ import (
 
 // ResolveAgentConfigFromTemplate fetches the referenced AgentTemplate (if any)
 // and returns the merged agentConfig. This is the shared entry point used by
-// both AgentReconciler and TaskReconciler.
+// both AgentReconciler and JobReconciler.
 func ResolveAgentConfigFromTemplate(ctx context.Context, reader client.Reader, agent *kubeopenv1alpha1.Agent) (agentConfig, error) {
 	var cfg agentConfig
 	if agent.Spec.TemplateRef == nil {
@@ -74,8 +74,8 @@ func MergeAgentWithTemplate(agent *kubeopenv1alpha1.Agent, tmpl *kubeopenv1alpha
 		workspaceDir:       defaultString(agent.Spec.WorkspaceDir, tmpl.Spec.WorkspaceDir),
 		serviceAccountName: defaultString(agent.Spec.ServiceAccountName, tmpl.Spec.ServiceAccountName),
 
-		maxConcurrentTasks: firstNonNilPtr(agent.Spec.MaxConcurrentTasks, tmpl.Spec.MaxConcurrentTasks),
-		quota:              firstNonNilPtr(agent.Spec.Quota, tmpl.Spec.Quota),
+		maxConcurrentJobs: firstNonNilPtr(agent.Spec.MaxConcurrentJobs, tmpl.Spec.MaxConcurrentJobs),
+		quota:             firstNonNilPtr(agent.Spec.Quota, tmpl.Spec.Quota),
 
 		command:          firstNonEmptyStringSlice(agent.Spec.Command, tmpl.Spec.Command),
 		contexts:         firstNonNilSlice(agent.Spec.Contexts, tmpl.Spec.Contexts),
@@ -291,7 +291,7 @@ func mergeSystemContainers(a, b *kubeopenv1alpha1.SystemContainerOverrides) *kub
 		OpenCodeInit: mergeInitContainerOverrides(a.OpenCodeInit, b.OpenCodeInit),
 		ContextInit:  mergeInitContainerOverrides(a.ContextInit, b.ContextInit),
 		GitInit:      mergeInitContainerOverrides(a.GitInit, b.GitInit),
-		GitSync:      mergeInitContainerOverrides(a.GitSync, b.GitSync),
+		RepoSync:     mergeInitContainerOverrides(a.RepoSync, b.RepoSync),
 		PluginInit:   mergeInitContainerOverrides(a.PluginInit, b.PluginInit),
 	}
 }
@@ -308,5 +308,22 @@ func mergeInitContainerOverrides(a, b *kubeopenv1alpha1.InitContainerOverrides) 
 	return &kubeopenv1alpha1.InitContainerOverrides{
 		ExtraEnv:          mergeEnvVars(a.ExtraEnv, b.ExtraEnv),
 		ExtraVolumeMounts: mergeVolumeMounts(a.ExtraVolumeMounts, b.ExtraVolumeMounts),
+	}
+}
+
+// MergeOrchestrator merges orchestrator settings block by block; the Agent wins.
+func MergeOrchestrator(a, t *kubeopenv1alpha1.OrchestratorConfig) *kubeopenv1alpha1.OrchestratorConfig {
+	if a == nil {
+		return t
+	}
+	if t == nil {
+		return a
+	}
+	return &kubeopenv1alpha1.OrchestratorConfig{
+		A2A:          firstNonNilPtr(a.A2A, t.A2A),
+		WebTerminal:  firstNonNilPtr(a.WebTerminal, t.WebTerminal),
+		Preview:      firstNonNilPtr(a.Preview, t.Preview),
+		Instructions: firstNonNilPtr(a.Instructions, t.Instructions),
+		Supervisor:   firstNonNilPtr(a.Supervisor, t.Supervisor),
 	}
 }

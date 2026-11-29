@@ -1882,7 +1882,7 @@ on the A2A routes).
 ## 11. Deployment Constraints
 
 ### 11.1 One image, two roles
-A single image `ghcr.io/cjblackout/kubeopencode/kubeadp-agent` serves both roles,
+A single image `ghcr.io/cjblackout/kubeadp-agent` serves both roles,
 built with features `a2a` (plus `cli,server`), containing `kubeadp-agent` and `agent-run` and
 the engine harnesses (`claude`, `agy` at `/usr/local/libexec/agy`, `ttyd`,
 `tini`). `KUBEADP_ROLE` invalid exits 2. Every on-main image build bumps the
@@ -2102,3 +2102,13 @@ Implemented: the sandbox (§6.1–§6.9 including the per-agent delivery socket)
   edge configurations.
 - opencode injection ladder: wired the harness-owned `mcp-a2a` and `a2a` plugin
   through `opencode.json` (KA-7) providing `hook`, `tool_result`, and `idle_turn`.
+
+---
+
+## Operator requirements (Task CRD parity)
+
+The KubeOpenCode `Task` CRD (`api/v1alpha1/task_types.go`), the typed client (`internal/kubeadp/jobs.go`) and the controller (`internal/controller/task_actions.go`, `job_sync.go`) use the job API as follows; no worker change is required for the action types:
+
+- `actionRequests` `resume` calls `POST /api/v1/jobs/{id}/pause` with `{"paused": false}`; `unrevert` calls `POST /api/v1/jobs/{id}/revert` with an empty `commit`; `retry` calls `POST /api/v1/jobs/{id}/retry`.
+- Start options sent by `task-submit` in `POST /api/v1/jobs`: `project`, `prompt`, `engine`, `model`, `effort`, `git_ref`, `sandbox`, `plan`, `print_timeout`, `proxy`, `jobset_id`, `add_dirs`, `hindsight`, `hindsight_bank`, `hindsight_query`, `from_worktree`, `from_patch_content`, `max_runtime`. The job API has no `mode`.
+- Optional, used when present (the operator mirrors what the job record gives it and leaves the rest empty): in `GET /api/v1/jobs/{id}` `started_at`, `completed_at`, `worktree`, `branch`, `commit`/`commits`; in `GET /api/v1/jobs/{id}/result` `response` and `usage` (`input_tokens`, `output_tokens`, `reasoning_tokens`, `cache_tokens`, `cost`). Gaps here only leave the matching `status.job` fields empty.

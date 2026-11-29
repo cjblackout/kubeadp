@@ -10,9 +10,9 @@
 
 | Component | Description | kubeadp Status |
 |-----------|-------------|---------------------|
-| `opencode run` | Non-interactive task execution | **Used** — Pod Mode core |
+| `opencode run` | Non-interactive job execution | **Used** — Pod Mode core |
 | `opencode serve` | Headless HTTP server | **Used** — Server Mode core |
-| `opencode run --attach` | Connect to running server | **Used** — Server Mode Task attach |
+| `opencode run --attach` | Connect to running server | **Used** — Server Mode Job attach |
 | Plugin System | JS/TS plugins with 10+ hook points | **Not used** |
 | Custom Tools | `.opencode/tool/*.ts` custom tools | **Not used** |
 | Custom Agents | `.opencode/agent/*.md` custom agents | **Not used** |
@@ -59,7 +59,7 @@ OpenCode plugins are async JS/TS functions that receive `PluginInput` and return
 |-------|------|---------|
 | `build` | primary | Default full-access development agent |
 | `plan` | primary | Read-only analysis/planning agent |
-| `general` | subagent | Complex multi-step parallel tasks |
+| `general` | subagent | Complex multi-step parallel jobs |
 | `explore` | subagent | Fast codebase exploration |
 | `compaction` | internal | Session compaction |
 | `title` | internal | Generate session titles |
@@ -143,19 +143,19 @@ OpenCode auto-detects file extensions and starts the corresponding LSP server, p
 
 | Plugin | Function | Integration Approach |
 |--------|----------|---------------------|
-| **opencode-plugin-otel** | OpenTelemetry telemetry | Pre-install in devbox image; Tasks auto-gain observability, feed into Jaeger/Tempo |
+| **opencode-plugin-otel** | OpenTelemetry telemetry | Pre-install in devbox image; Jobs auto-gain observability, feed into Jaeger/Tempo |
 | **cc-safety-net** | Intercepts dangerous git/filesystem commands | Cluster environments need stronger safety; pre-install in Agent image |
 | **opencode-quota** | Token/quota usage tracking | Link with Agent's `quota` field; LLM token-level cost tracking |
-| **dynamic-context-pruning** | Optimize token consumption | Save costs in long-running task scenarios |
-| **morph-fast-apply** | 10,500+ tokens/sec code editing | Accelerate large file edits; cluster tasks often involve large codebases |
+| **dynamic-context-pruning** | Optimize token consumption | Save costs in long-running job scenarios |
+| **morph-fast-apply** | 10,500+ tokens/sec code editing | Accelerate large file edits; cluster jobs often involve large codebases |
 
 ### 2.2 Tier 2 — Scenario-Based Integration
 
 | Plugin | Function | Integration Approach |
 |--------|----------|---------------------|
-| **agent-memory** | Self-editable memory blocks (Letta-style) | Server Mode persistent Agent retains memory across Tasks |
-| **background-agents** | Async agent delegation | Parallelize sub-tasks within a Task |
-| **opencode-worktree** | Git worktree management | Avoid conflicts when multiple Tasks concurrently operate on the same repo |
+| **agent-memory** | Self-editable memory blocks (Letta-style) | Server Mode persistent Agent retains memory across Jobs |
+| **background-agents** | Async agent delegation | Parallelize sub-jobs within a Job |
+| **opencode-worktree** | Git worktree management | Avoid conflicts when multiple Jobs concurrently operate on the same repo |
 | **envsitter-guard** | Prevent .env leaks | Essential for security compliance |
 | **pilot** | Poll GitHub Issues/Linear tickets | DevOps automation (but we already have Argo Events) |
 
@@ -216,10 +216,10 @@ OpenCode auto-detects file extensions and starts the corresponding LSP server, p
 
 Create a kubeadp-specific MCP server enabling Agents to:
 
-- View status of other Tasks in the cluster
-- Create sub-Tasks (Agent delegates work to other Agents)
+- View status of other Jobs in the cluster
+- Create sub-Jobs (Agent delegates work to other Agents)
 - View Agent list and quotas
-- Read other Tasks' output
+- Read other Jobs' output
 
 ```yaml
 config:
@@ -255,7 +255,7 @@ spec:
           value: argocd-server.argocd.svc:443
 ```
 
-Controller auto-injects MCP servers as sidecar containers into Task Pods and generates OpenCode MCP configuration.
+Controller auto-injects MCP servers as sidecar containers into Job Pods and generates OpenCode MCP configuration.
 
 **Value**: Users don't need to understand MCP configuration; declaratively manage Agent tool capabilities.
 
@@ -304,15 +304,15 @@ Use `opencode-sdk-go` to replace HTTP proxy approach for Server Mode Agent commu
 - Session management (create, resume, list)
 - Direct streaming of Agent output
 
-### F. Structured Task Results
+### F. Structured Job Results
 
-Inject a custom OpenCode Tool `report` for structured JSON task output:
+Inject a custom OpenCode Tool `report` for structured JSON job output:
 
 ```typescript
 // .opencode/tool/report.ts
 export default {
   name: "report",
-  description: "Submit structured task result",
+  description: "Submit structured job result",
   parameters: z.object({
     status: z.enum(["success", "failure", "partial"]),
     summary: z.string(),
@@ -326,7 +326,7 @@ export default {
 }
 ```
 
-Controller reads `result.json` and writes to Task status — **machine-readable task output**.
+Controller reads `result.json` and writes to Job status — **machine-readable job output**.
 
 ### G. OTel Observability Pipeline
 
@@ -334,7 +334,7 @@ Combine with `opencode-plugin-otel`:
 
 - LLM API call count, latency, token consumption
 - Tool execution count and duration
-- Total task duration and cost
+- Total job duration and cost
 - Expose as Prometheus metrics or send to OTLP collector
 
 ---
@@ -345,7 +345,7 @@ Combine with `opencode-plugin-otel`:
 |----------|-----------------|--------|-------|-------|
 | **P0** | MCP Sidecar Injection (B) | Medium | Very High | Differentiating feature; declarative tool capabilities |
 | **P0** | kubeadp MCP Server (A) | Medium | Very High | Agent autonomy; Agent-to-Agent orchestration |
-| **P1** | Structured Task Results (F) | Small | High | Machine-readable output; workflow integration foundation |
+| **P1** | Structured Job Results (F) | Small | High | Machine-readable output; workflow integration foundation |
 | **P1** | Safety Net Plugin Pre-install | Small | High | Security compliance |
 | **P1** | OTel Observability (G) | Medium | High | Enterprise requirement |
 | **P1** | LSP Servers Installation | Small | High | Three LSP servers ~100MB; significantly improves code intelligence |

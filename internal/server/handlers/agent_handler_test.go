@@ -408,7 +408,7 @@ func TestAgentHandler_Resume(t *testing.T) {
 	}
 }
 
-func TestAgentHandler_Suspend_RejectsWithActiveTasks(t *testing.T) {
+func TestAgentHandler_Suspend_RejectsWithActiveJobs(t *testing.T) {
 	scheme := newTestScheme()
 	agentName := "busy-agent"
 
@@ -421,21 +421,21 @@ func TestAgentHandler_Suspend_RejectsWithActiveTasks(t *testing.T) {
 					WorkspaceDir: "/workspace",
 				},
 			},
-			&kubeopenv1alpha1.Task{
+			&kubeopenv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
-					Name:      "running-task",
+					Name:      "running-job",
 					Namespace: "default",
 					Labels:    map[string]string{"kubeopencode.io/agent": agentName},
 				},
-				Spec: kubeopenv1alpha1.TaskSpec{
+				Spec: kubeopenv1alpha1.JobSpec{
 					AgentRef: &kubeopenv1alpha1.AgentReference{Name: agentName},
 				},
-				Status: kubeopenv1alpha1.TaskExecutionStatus{
-					Phase: kubeopenv1alpha1.TaskPhaseRunning,
+				Status: kubeopenv1alpha1.JobExecutionStatus{
+					Phase: kubeopenv1alpha1.JobPhaseRunning,
 				},
 			},
 		).
-		WithStatusSubresource(&kubeopenv1alpha1.Task{}).
+		WithStatusSubresource(&kubeopenv1alpha1.Job{}).
 		Build()
 
 	handler := NewAgentHandler(k8sClient)

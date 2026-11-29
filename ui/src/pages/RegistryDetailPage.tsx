@@ -204,8 +204,8 @@ function RegistryDetailPage() {
         </div>
 
         {/* Tab Bar */}
-        <div className="px-6 border-b border-stone-100 bg-stone-50/50">
-          <nav className="flex space-x-1 -mb-px" aria-label="Tabs">
+        <div className="px-2 sm:px-6 border-b border-stone-100 bg-stone-50/50 overflow-x-auto">
+          <nav className="flex space-x-1 -mb-px min-w-max" aria-label="Tabs">
             {REGISTRY_TABS.map((tab) => {
               const isActive = activeTab === tab.id;
               return (

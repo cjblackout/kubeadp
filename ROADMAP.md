@@ -1,28 +1,28 @@
 # Roadmap
 
-This file tracks changes planned for this fork (`cjblackout/kubeopencode`), which
+This file tracks changes planned for this fork (`cjblackout/kubeadp`), which
 is built by `.github/workflows/build.yaml`.
 
-## 1. Per-task worktrees and per-task memory banks
+## 1. Per-job worktrees and per-job memory banks
 
 Status: specified, not started.
 
 ### 1.1 Goal
 
-A Task declares a Hindsight bank and a git context. For a Server-mode Task the
+A Job declares a Hindsight bank and a git context. For a Server-mode Job the
 system then:
 
 1. creates a git worktree of that repository on the agent's persistent volume,
 2. starts the opencode session in that worktree (`opencode run --attach … --dir <worktree>`),
 3. makes the session read and write the declared Hindsight bank, and
-4. keeps the worktree after the Task finishes, and removes it when the Task
+4. keeps the worktree after the Job finishes, and removes it when the Job
    object is deleted from Kubernetes.
 
 ### 1.2 Non-goals
 
-- No change for Pod-mode Tasks (no `agentRef`): they keep their own git-init flow.
+- No change for Pod-mode Jobs (no `agentRef`): they keep their own git-init flow.
 - No pushing: the worktree is a scratch workspace; reviewers extract patches.
-- No new Kubernetes privileges for agent pods or Task pods. In particular the
+- No new Kubernetes privileges for agent pods or Job pods. In particular the
   controller does **not** get `pods/exec`, and the agent ServiceAccount stays
   token-less.
 - No Hindsight bank management (banks are created by Hindsight on first write;
@@ -35,8 +35,8 @@ Rejected alternatives:
 | Alternative | Why not |
 |---|---|
 | Controller runs `git` in the server pod through `pods/exec` | Gives the operator an exec privilege on the agent pods. |
-| Task pod creates the worktree | The session runs in the *server* pod; the Task pod has no access to the server's volume, and the attach image has neither git nor credentials. |
-| opencode's own `POST /experimental/worktree` | Experimental, path and branch naming not controllable, no repository bootstrap, no cleanup tied to a Task. |
+| Job pod creates the worktree | The session runs in the *server* pod; the Job pod has no access to the server's volume, and the attach image has neither git nor credentials. |
+| opencode's own `POST /experimental/worktree` | Experimental, path and branch naming not controllable, no repository bootstrap, no cleanup tied to a Job. |
 
 Chosen: a small **worktree helper** that runs as a sidecar of the agent server
 pod, shares the `/workspace` volume with the opencode server, and exposes a
@@ -45,7 +45,7 @@ opencode server (`internal/controller/opencode_client.go`).
 
 ### 1.4 API changes
 
-`TaskSpec` (API group `kubeopencode.io/v1alpha1`):
+`JobSpec` (API group `kubeopencode.io/v1alpha1`):
 
 ```yaml
 spec:
@@ -54,7 +54,7 @@ spec:
   worktree:
     contextName: nested-full       # name of a git context in spec.contexts or the Agent
     ref: main                      # optional, default: the context's ref, else the default branch
-    branch: ""                     # optional, default task/<namespace>-<name>
+    branch: ""                     # optional, default job/<namespace>-<name>
   contexts:
     - name: nested-full
       type: Git
@@ -67,16 +67,16 @@ Validation (CEL on the CRD, plus controller re-check):
 - `worktree` requires `bankId` and `agentRef` (Server mode); immutable.
 - `worktree.contextName` must resolve to a Git context; `ref` and `branch` match
   `^[A-Za-z0-9._/-]{1,200}$` and may not start with `-` or contain `..`.
-- A Task with `bankId` but no `worktree` is allowed (see 1.7, default directory).
+- A Job with `bankId` but no `worktree` is allowed (see 1.7, default directory).
 
-`TaskStatus` additions:
+`JobStatus` additions:
 
 ```yaml
 status:
   worktree:
     phase: Pending | Ready | Failed | Removing
-    path: /workspace/worktrees/<task-uid>/<bankId>
-    branch: task/<namespace>-<name>
+    path: /workspace/worktrees/<job-uid>/<bankId>
+    branch: job/<namespace>-<name>
     commit: <sha the worktree was created at>
     message: ""
   conditions:
@@ -89,9 +89,9 @@ status:
 spec:
   worktrees:
     enabled: true
-    helperImage: ghcr.io/cjblackout/kubeopencode-worktree-helper:<tag>
+    helperImage: ghcr.io/cjblackout/kubeadp-worktree-helper:<tag>
     allowedRepositories: ["https://github.com/cjblackout/*"]
-    defaultBankId: default        # bank used by Tasks that set no bankId (see 1.7)
+    defaultBankId: default        # bank used by Jobs that set no bankId (see 1.7)
     maxWorktrees: 20
     minFreeBytes: 5Gi             # refuse new worktrees below this free space
     credentialsSecretRef: {name: gh-kubeoc-token}   # read-only token, keys username/password
@@ -118,7 +118,7 @@ Layout on the volume:
 
 ```
 /workspace/repos/<repo-key>.git            bare clone, <repo-key> = sha256(repository URL)[:12]
-/workspace/worktrees/<task-uid>/<bankId>/  the worktree (basename == bankId, see 1.7)
+/workspace/worktrees/<job-uid>/<bankId>/  the worktree (basename == bankId, see 1.7)
 /workspace/banks/<bankId>/                 empty default directory (see 1.7)
 ```
 
@@ -126,9 +126,9 @@ HTTP API (JSON, all idempotent):
 
 | Request | Behaviour |
 |---|---|
-| `PUT /v1/worktrees/<task-uid>` body `{repository, ref, branch, bankId, namespace, name}` | Validate input against `allowedRepositories` and the patterns in 1.4. Take a per-repo lock. Clone the bare repo if absent (`git clone --bare --filter=blob:none`), else `git fetch --prune`. Resolve `ref` to a commit. `git worktree add -b <branch> <path> <commit>` (or reuse the existing worktree and branch when it already exists at that path). Returns `{path, branch, commit}`. |
-| `GET /v1/worktrees/<task-uid>` | Returns state or 404. |
-| `DELETE /v1/worktrees/<task-uid>` | `git worktree remove --force`, `git branch -D`, remove the directory, `git worktree prune`; 200 also when nothing exists. |
+| `PUT /v1/worktrees/<job-uid>` body `{repository, ref, branch, bankId, namespace, name}` | Validate input against `allowedRepositories` and the patterns in 1.4. Take a per-repo lock. Clone the bare repo if absent (`git clone --bare --filter=blob:none`), else `git fetch --prune`. Resolve `ref` to a commit. `git worktree add -b <branch> <path> <commit>` (or reuse the existing worktree and branch when it already exists at that path). Returns `{path, branch, commit}`. |
+| `GET /v1/worktrees/<job-uid>` | Returns state or 404. |
+| `DELETE /v1/worktrees/<job-uid>` | `git worktree remove --force`, `git branch -D`, remove the directory, `git worktree prune`; 200 also when nothing exists. |
 | `GET /v1/worktrees` | List (uid, path, branch, size, created) for garbage collection. |
 | `GET /healthz` | Liveness. |
 
@@ -139,33 +139,33 @@ Safety rules:
   retries with backoff.
 - Credentials are passed to git through `GIT_ASKPASS` for the one invocation, never
   written to `.git/config`, never logged. Clone URL must be `https`.
-- Every path is derived from the task UID and validated bankId, never from raw
+- Every path is derived from the job UID and validated bankId, never from raw
   user input; symlinks and `..` are rejected.
 - Orphan GC: the controller calls `GET /v1/worktrees` once per agent reconcile
-  period and deletes helper entries whose Task UID no longer exists.
+  period and deletes helper entries whose Job UID no longer exists.
 
 ### 1.6 Controller changes
 
-In `internal/controller/task_controller.go` (Server mode only, and only when
+In `internal/controller/job_controller.go` (Server mode only, and only when
 `spec.worktree` is set):
 
 1. **Finalizer** `kubeopencode.io/worktree` is added before any worktree request.
-   Today Tasks have no finalizer; it is added only for Tasks that use worktrees.
-2. **Create phase**: before creating the Task pod, resolve the context, call
+   Today Jobs have no finalizer; it is added only for Jobs that use worktrees.
+2. **Create phase**: before creating the Job pod, resolve the context, call
    `PUT /v1/worktrees/<uid>` on the Agent's helper (service DNS of the agent, port
    `worktree`), set `status.worktree` and the `WorktreeReady` condition. Transient
    errors (helper not ready, lock busy, low disk) requeue with exponential backoff
-   (30 s … 5 min); a validation error (400) fails the Task with a clear message.
-   The Task pod is not created until `WorktreeReady` is true.
+   (30 s … 5 min); a validation error (400) fails the Job with a clear message.
+   The Job pod is not created until `WorktreeReady` is true.
 3. **Pod**: the attach command becomes
-   `opencode run --attach <serverURL> --dir <worktree path> --title <title> "$(cat task.md)"`.
+   `opencode run --attach <serverURL> --dir <worktree path> --title <title> "$(cat job.md)"`.
    Session lookup by title is unchanged.
 4. **Completion**: nothing is removed. `status.worktree.phase` stays `Ready`.
 5. **Deletion** (`deletionTimestamp` set): call `DELETE /v1/worktrees/<uid>`. On
    success, or 404, or when the Agent no longer exists, remove the finalizer. If the
    helper is unreachable the controller retries for up to 10 minutes and then removes
    the finalizer anyway and emits a Warning event `WorktreeLeaked` (the helper's orphan
-   GC removes it later). A Task must never be stuck in `Terminating`.
+   GC removes it later). A Job must never be stuck in `Terminating`.
 6. **Agent controller**: when `spec.worktrees.enabled`, add the sidecar, the helper
    port on the Service, the token Secret, and the environment in 1.7 to the server
    Deployment; remove them again when disabled.
@@ -181,10 +181,10 @@ plugin change:
 - Agent server environment (set by the controller when worktrees are enabled):
   `HINDSIGHT_DYNAMIC_BANK_ID=true`, `HINDSIGHT_BANK_GRANULARITY=project`
   (or the equivalent plugin options in `opencode.json`).
-- Tasks **with** a worktree run in `/workspace/worktrees/<uid>/<bankId>`.
-- Tasks **without** a worktree run in `/workspace/banks/<bankId>` (created empty by
+- Jobs **with** a worktree run in `/workspace/worktrees/<uid>/<bankId>`.
+- Jobs **without** a worktree run in `/workspace/banks/<bankId>` (created empty by
   the helper) when they set `bankId`, else in `/workspace/banks/<defaultBankId>`.
-  This also covers Tasks that predate the feature, so no session can fall back to a
+  This also covers Jobs that predate the feature, so no session can fall back to a
   directory like `/workspace` and create an unintended bank named `workspace`.
 - Because the bank is derived from the directory, `bankId` is immutable and validated
   to be a plain DNS-style label.
@@ -215,13 +215,13 @@ list (empty list = no restriction); a deployment can set it to those allowed ban
 
 - Unit: validation (CEL and controller), path derivation, finalizer logic, command
   construction, helper input validation, per-repo locking, disk and count guards.
-- envtest: Task lifecycle (create → Ready → Completed → delete → finalizer removed),
-  helper down at create time, helper down at delete time, Agent deleted before Task.
+- envtest: Job lifecycle (create → Ready → Completed → delete → finalizer removed),
+  helper down at create time, helper down at delete time, Agent deleted before Job.
 - Helper integration: real `git` against a local repository (clone, fetch, add, remove,
   repeat calls, concurrent calls on one repo, corrupt worktree directory).
-- e2e (kind): one Task with a worktree against an echo agent; assert the directory,
+- e2e (kind): one Job with a worktree against an echo agent; assert the directory,
   the attach `--dir`, and removal on delete.
-- Live: a Qwen Task with `bankId: project-a` and a worktree; check that
+- Live: a Qwen Job with `bankId: project-a` and a worktree; check that
   Hindsight retains into that bank only and that no extra bank appears.
 
 ### 1.11 Rollout
@@ -230,7 +230,7 @@ list (empty list = no restriction); a deployment can set it to those allowed ban
 2. CRD fields, validation, controller flow behind `Agent.spec.worktrees.enabled`.
 3. Agent controller sidecar wiring; network policy and deployment values.
 4. Live test on one Agent (Qwen), then the others.
-5. Document in `docs/` and `charts/kubeopencode/README.md`.
+5. Document in `docs/` and `charts/kubeadp/README.md`.
 
 Estimated effort: 2–3 days implementation plus 1 day for the live test and hardening.
 
@@ -238,10 +238,10 @@ Estimated effort: 2–3 days implementation plus 1 day for the live test and har
 
 - Whether the plugin's `project` granularity with an explicit `bankId` basename is
   stable across opencode releases (see the fallback in 1.7).
-- Whether Pod-mode Tasks should get the same feature later (they currently clone via
+- Whether Pod-mode Jobs should get the same feature later (they currently clone via
   git-init into an ephemeral volume).
 - Retention: whether finished worktrees should also expire after N days even if the
-  Task object is kept (currently: only on Task deletion, plus orphan GC).
+  Job object is kept (currently: only on Job deletion, plus orphan GC).
 
 ## 2. Supervisor deployment and UI page
 
@@ -260,7 +260,7 @@ the Claude login.
 
 ### 2.2 Helm chart
 
-New templates under `charts/kubeopencode/templates/supervisor/`, all gated by
+New templates under `charts/kubeadp/templates/supervisor/`, all gated by
 `supervisor.enabled` (default `false`):
 
 - **Workload**: a single-replica StatefulSet (stable volume names, `Recreate`-like
@@ -341,7 +341,7 @@ New templates under `charts/kubeopencode/templates/supervisor/`, all gated by
   `auth/status`; the button "Sign in with Claude" calls `auth/login`, shows the returned
   URL (open in a new tab) and a code field; submitting the code calls `auth/login/{id}/code`
   and polls the result; errors show the sanitized supervisor output. Only one login at a time.
-- Reuse the existing list/detail page components, the log viewer used by Task detail
+- Reuse the existing list/detail page components, the log viewer used by Job detail
   pages if suitable, and the i18n setup; add dark-mode-safe styling like the other pages.
 - **Tests**: Vitest component tests with the existing mocks (`ui/src/mocks`), a Go handler
   test with a fake supervisor server (auth, proxying, SSE closing), and a page smoke test.
@@ -363,7 +363,7 @@ New templates under `charts/kubeopencode/templates/supervisor/`, all gated by
 - Where the log retention lives if a longer history than the ring buffer is wanted
   (currently: none, by design, because logs can contain sensitive data).
 
-## 3. Separate container runtime for Agent pods and Task pods
+## 3. Separate container runtime for Agent pods and Job pods
 
 Status: specified, not started. Estimated effort: 1-1.5 working days.
 
@@ -374,18 +374,18 @@ can be configured separately for the two kinds of pods KubeOpenCode creates, and
 CRDs:
 
 - the **Agent server pod** (the persistent opencode server, created from the Agent), and
-- the **Task pod** (the short-lived `opencode run --attach` pod, or the whole run in
-  Pod mode), which a Task can additionally override for itself.
+- the **Job pod** (the short-lived `opencode run --attach` pod, or the whole run in
+  Pod mode), which a Job can additionally override for itself.
 
 ### 3.2 Current behaviour
 
 - `Agent.spec.podSpec.runtimeClassName` is the only runtime setting. It is applied to
   **both** the Agent server Deployment (`internal/controller/server_builder.go`) and the
-  Task pods of that Agent (`internal/controller/pod_builder.go`), merged from the
+  Job pods of that Agent (`internal/controller/pod_builder.go`), merged from the
   AgentTemplate by `template_merge.go` (`firstNonNilPtr`).
-- `Task.spec` has no pod or runtime settings at all.
+- `Job.spec` has no pod or runtime settings at all.
 - Consequence: a sandboxed server (for example gVisor, where `apt-get` as root is safe) forces
-  the same runtime on the attach pods, which need no sandbox, and a Task cannot ask for a
+  the same runtime on the attach pods, which need no sandbox, and a Job cannot ask for a
   stronger or weaker runtime than its Agent.
 
 ### 3.3 API changes
@@ -395,27 +395,27 @@ CRDs:
 ```yaml
 spec:
   podSpec:                       # unchanged: applies to the server pod, and is the
-    runtimeClassName: gvisor     # fallback for Task pods when taskPodSpec sets none
-  taskPodSpec:                   # NEW, optional: overrides for the Task pods of this Agent
+    runtimeClassName: gvisor     # fallback for Job pods when jobPodSpec sets none
+  jobPodSpec:                   # NEW, optional: overrides for the Job pods of this Agent
     runtimeClassName: ""         # "" (explicit empty) = cluster default runtime, absent = inherit
     # further fields can follow the same shape later (scheduling, resources); in this
     # change only runtimeClassName is introduced
 ```
 
-`TaskSpec`:
+`JobSpec`:
 
 ```yaml
 spec:
-  runtimeClassName: kata         # NEW, optional: runtime of this Task's pod
+  runtimeClassName: kata         # NEW, optional: runtime of this Job's pod
 ```
 
-Resolution order for a Task pod: `Task.spec.runtimeClassName` > `Agent.spec.taskPodSpec.runtimeClassName`
+Resolution order for a Job pod: `Job.spec.runtimeClassName` > `Agent.spec.jobPodSpec.runtimeClassName`
 (after template merge) > `Agent.spec.podSpec.runtimeClassName` > unset (cluster default).
 The server pod uses `Agent.spec.podSpec.runtimeClassName` as today, so existing manifests
 behave exactly as before (backward compatible: no new field means no change).
 
 An **empty string** means "use the cluster default runtime" (no `runtimeClassName` on the
-pod) and must be distinguishable from "not set" (pointer semantics), so a Task can opt out
+pod) and must be distinguishable from "not set" (pointer semantics), so a Job can opt out
 of the Agent's runtime.
 
 ### 3.4 Controller changes
@@ -423,19 +423,19 @@ of the Agent's runtime.
 - `pod_builder.go`: compute the effective runtime class with the resolution order above and
   set `PodSpec.RuntimeClassName` (nil for the empty string).
 - `server_builder.go`: unchanged apart from reading the field through the same helper.
-- `template_merge.go`: merge `taskPodSpec.runtimeClassName` like the other scalar pointer
+- `template_merge.go`: merge `jobPodSpec.runtimeClassName` like the other scalar pointer
   fields (Agent over template).
-- CRD regeneration (`make manifests`), deepcopy, and the chart CRDs (`charts/kubeopencode/crds`)
+- CRD regeneration (`make manifests`), deepcopy, and the chart CRDs (`charts/kubeadp/crds`)
   are part of the change; deployment manifests pick them up through the new tag.
 
 ### 3.5 Validation and safety
 
 - The controller does not verify that the `RuntimeClass` exists; the scheduler reports the
-  failure on the pod. The Task status gets a clear condition when pod creation fails with a
+  failure on the pod. The Job status gets a clear condition when pod creation fails with a
   runtime error (`RuntimeClass "x" not found`), instead of staying silent.
 - An optional chart setting `controller.allowedRuntimeClasses` (list) restricts what a
-  **Task** may request (empty = no restriction); a Task asking for another class is rejected
-  at reconcile time with a `Failed` condition. This keeps Task authors from choosing a
+  **Job** may request (empty = no restriction); a Job asking for another class is rejected
+  at reconcile time with a `Failed` condition. This keeps Job authors from choosing a
   weaker runtime than the cluster policy allows. Agents are configured by operators and are
   not restricted by this list.
 - No change to the privilege boundary: choosing a runtime class does not grant any
@@ -445,26 +445,26 @@ of the Agent's runtime.
 
 - Unit tests for the resolution order (all combinations including the explicit empty
   string), template merge, and the pod/server builders.
-- envtest: a Task overriding the runtime; a Task rejected by `allowedRuntimeClasses`.
+- envtest: a Job overriding the runtime; a Job rejected by `allowedRuntimeClasses`.
 - CRD/openapi check that old manifests without the new fields still validate and render
   identical pods (golden comparison against the current output).
-- Live: server pod stays on `gvisor` while a Task pod runs with the default
+- Live: server pod stays on `gvisor` while a Job pod runs with the default
   runtime on the same Agent; verify with `kubectl get pod -o jsonpath='{.spec.runtimeClassName}'`.
 
 ### 3.7 Rollout
 
 1. Types, CRDs, resolution helper and builders with tests.
 2. Chart value `controller.allowedRuntimeClasses` and docs.
-3. Build, bump the deployment pins, optionally set `taskPodSpec` for the agents (a deployment
+3. Build, bump the deployment pins, optionally set `jobPodSpec` for the agents (a deployment
    might use gVisor for the servers while attach pods could use the default runtime).
 
 ## 4. Vikunja integration: link, steer, write back
 
-Controller-side parts of the "Vikunja task events reach their assignees" design (the `vikunja-bridge` service may live here next to the supervisor chart; decision open). Vikunja is the work tracker; KubeOpenCode Tasks are the units of work it drives.
+Controller-side parts of the "Vikunja job events reach their assignees" design (the `vikunja-bridge` service may live here next to the supervisor chart; decision open). Vikunja is the work tracker; KubeOpenCode Jobs are the units of work it drives.
 
-- **Link:** Task annotation `vikunja.rish-home.de/task-id` (and optional `vikunja.rish-home.de/project-id`). The controller keeps no Vikunja state; the bridge resolves task id to Task.
-- **Steer a running Task:** `kubeopencode steer <task> "<text>"` and the controller/bridge call `POST /session/<status.session.id>/prompt_async` on the agent server pod (port 4096). Verified on opencode 1.19.4: a message sent while the session is busy is queued and picked up at the next step; the run is not killed. If the session is idle the message starts a new turn; if the Task is finished, a new Task with the same description plus the update is created.
-- **Create from assignment:** a Vikunja task assigned to an agent's bot user and without a live Task becomes a Task (agent chosen by the bot user, description = task description, annotation set). RBAC: create/get Tasks in the agents namespace only.
-- **Write back:** Task phase transitions (`Running`, `Completed`, `Failed`, stall) become a Vikunja comment plus a label (`in-progress`, `review`, `failed`) through the agent's own API token; the supervisor closes the task after verifying.
+- **Link:** Job annotation `vikunja.rish-home.de/job-id` (and optional `vikunja.rish-home.de/project-id`). The controller keeps no Vikunja state; the bridge resolves job id to Job.
+- **Steer a running Job:** `kubeopencode steer <job> "<text>"` and the controller/bridge call `POST /session/<status.session.id>/prompt_async` on the agent server pod (port 4096). Verified on opencode 1.19.4: a message sent while the session is busy is queued and picked up at the next step; the run is not killed. If the session is idle the message starts a new turn; if the Job is finished, a new Job with the same description plus the update is created.
+- **Create from assignment:** a Vikunja job assigned to an agent's bot user and without a live Job becomes a Job (agent chosen by the bot user, description = job description, annotation set). RBAC: create/get Jobs in the agents namespace only.
+- **Write back:** Job phase transitions (`Running`, `Completed`, `Failed`, stall) become a Vikunja comment plus a label (`in-progress`, `review`, `failed`) through the agent's own API token; the supervisor closes the job after verifying.
 - **Safety:** only allowlisted Vikunja authors can cause a delivery; Vikunja text is data, delivered as a plain labelled turn; events authored by the receiving bot are dropped.
-- **Effort:** 2 to 3 days on top of the bridge (annotation, steer command and endpoint, Task creation, write-back).
+- **Effort:** 2 to 3 days on top of the bridge (annotation, steer command and endpoint, Job creation, write-back).

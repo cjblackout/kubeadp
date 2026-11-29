@@ -33,7 +33,7 @@ describe('ConfigPage', () => {
       expect(screen.getByText('System Image')).toBeInTheDocument();
     });
 
-    expect(screen.getByText('Task Cleanup')).toBeInTheDocument();
+    expect(screen.getByText('Job Cleanup')).toBeInTheDocument();
     expect(screen.getByText('Proxy')).toBeInTheDocument();
   });
 

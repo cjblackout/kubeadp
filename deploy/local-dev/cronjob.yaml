@@ -1,0 +1,36 @@
+# Copyright Contributors to the KubeOpenCode project
+# CronJob example — daily workspace health report
+#
+# Analyzes workspace files and generates a summary report every morning.
+# No external credentials needed — works out of the box with local-dev setup.
+#
+# Usage:
+#   kubectl apply -f deploy/local-dev/cronjob.yaml
+#   kubectl get cronjobs -n test
+#   kubectl annotate cronjob workspace-report kubeopencode.io/trigger=true -n test  # Manual trigger
+#   kubectl patch cronjob workspace-report -n test --type merge -p '{"spec":{"suspend":true}}'  # Suspend
+#
+apiVersion: kubeopencode.io/v1alpha1
+kind: CronJob
+metadata:
+  name: workspace-report
+spec:
+  # Daily at 9:00 AM
+  schedule: "0 9 * * *"
+  timeZone: "Asia/Shanghai"
+  concurrencyPolicy: Forbid
+  maxRetainedJobs: 5
+  jobTemplate:
+    metadata:
+      labels:
+        type: scheduled
+        component: workspace-analysis
+    spec:
+      agentRef:
+        name: team-agent
+      description: |
+        Analyze the current workspace and generate a health report:
+        1. List all projects and their structure
+        2. Identify any TODO or FIXME comments
+        3. Summarize recent file changes
+        Write the report to workspace-report.md in the workspace root.

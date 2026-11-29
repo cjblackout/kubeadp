@@ -42,7 +42,7 @@ metadata:
 spec:
   cleanup:
     ttlSecondsAfterFinished: 3600
-    maxRetainedTasks: 100`;
+    maxRetainedJobs: 100`;
 
 function ConfigPage() {
   const queryClient = useQueryClient();
@@ -118,8 +118,8 @@ function ConfigPage() {
         </div>
 
         {/* Tab Bar */}
-        <div className="px-6 border-b border-stone-100 bg-stone-50/50">
-          <nav className="flex space-x-1 -mb-px" aria-label="Tabs">
+        <div className="px-2 sm:px-6 border-b border-stone-100 bg-stone-50/50 overflow-x-auto">
+          <nav className="flex space-x-1 -mb-px min-w-max" aria-label="Tabs">
             {CONFIG_TABS.map((tab) => {
               const isActive = activeTab === tab.id;
               return (
@@ -173,7 +173,7 @@ function ConfigPage() {
             {/* Cleanup */}
             <div>
               <h3 className="text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-4">
-                Task Cleanup
+                Job Cleanup
               </h3>
               {config.cleanup ? (
                 <div className="grid grid-cols-2 gap-x-6 gap-y-4">
@@ -186,10 +186,10 @@ function ConfigPage() {
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-xs text-stone-400">Max Retained Tasks (per namespace)</dt>
+                    <dt className="text-xs text-stone-400">Max Retained Jobs (per namespace)</dt>
                     <dd className="mt-1 text-sm text-stone-700">
-                      {config.cleanup.maxRetainedTasks != null
-                        ? config.cleanup.maxRetainedTasks
+                      {config.cleanup.maxRetainedJobs != null
+                        ? config.cleanup.maxRetainedJobs
                         : <span className="text-stone-400">Not set</span>}
                     </dd>
                   </div>
@@ -236,11 +236,11 @@ function ConfigPage() {
               )}
             </div>
 
-            {/* Worker & Task Defaults */}
-            {(config.workerDefaults || config.taskDefaults) && (
+            {/* Worker & Job Defaults */}
+            {(config.workerDefaults || config.jobDefaults) && (
               <div>
                 <h3 className="text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-4">
-                  Worker & Task Cluster Defaults
+                  Worker & Job Cluster Defaults
                 </h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {config.workerDefaults && (
@@ -275,32 +275,32 @@ function ConfigPage() {
                     </div>
                   )}
 
-                  {config.taskDefaults && (
+                  {config.jobDefaults && (
                     <div className="bg-stone-50 border border-stone-200 rounded-lg p-4 space-y-2">
-                      <h4 className="text-xs font-semibold text-stone-800">Task Defaults</h4>
+                      <h4 className="text-xs font-semibold text-stone-800">Job Defaults</h4>
                       <dl className="text-xs space-y-1 font-mono text-stone-600">
-                        {config.taskDefaults.model && (
+                        {config.jobDefaults.model && (
                           <div className="flex justify-between">
                             <dt className="text-stone-400">Default Model:</dt>
-                            <dd>{config.taskDefaults.model}</dd>
+                            <dd>{config.jobDefaults.model}</dd>
                           </div>
                         )}
-                        {config.taskDefaults.effort && (
+                        {config.jobDefaults.effort && (
                           <div className="flex justify-between">
                             <dt className="text-stone-400">Default Effort:</dt>
-                            <dd>{config.taskDefaults.effort}</dd>
+                            <dd>{config.jobDefaults.effort}</dd>
                           </div>
                         )}
-                        {config.taskDefaults.timeout && (
+                        {config.jobDefaults.timeout && (
                           <div className="flex justify-between">
                             <dt className="text-stone-400">Default Timeout:</dt>
-                            <dd>{config.taskDefaults.timeout}</dd>
+                            <dd>{config.jobDefaults.timeout}</dd>
                           </div>
                         )}
-                        {config.taskDefaults.sandbox !== undefined && (
+                        {config.jobDefaults.sandbox !== undefined && (
                           <div className="flex justify-between">
                             <dt className="text-stone-400">Default Sandbox:</dt>
-                            <dd>{config.taskDefaults.sandbox ? 'true' : 'false'}</dd>
+                            <dd>{config.jobDefaults.sandbox ? 'true' : 'false'}</dd>
                           </div>
                         )}
                       </dl>

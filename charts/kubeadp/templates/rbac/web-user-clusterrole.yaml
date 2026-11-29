@@ -1,0 +1,134 @@
+{{- if .Values.server.enabled }}
+# ClusterRole for KubeOpenCode Web UI users.
+# Bind this to users/groups per namespace via RoleBinding to grant
+# access to the web dashboard, job management, log viewing, and terminal.
+#
+# Example RoleBinding:
+#   apiVersion: rbac.authorization.k8s.io/v1
+#   kind: RoleBinding
+#   metadata:
+#     name: team-kubeopencode-user
+#     namespace: team-namespace
+#   subjects:
+#     - kind: Group
+#       name: my-team
+#       apiGroup: rbac.authorization.k8s.io
+#   roleRef:
+#     kind: ClusterRole
+#     name: {{ include "kubeopencode.fullname" . }}-web-user
+#     apiGroup: rbac.authorization.k8s.io
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "kubeopencode.fullname" . }}-web-user
+  labels:
+    {{- include "kubeopencode.labels" . | nindent 4 }}
+    app.kubernetes.io/component: web-user
+rules:
+# View jobs, cronjobs, agents, templates, and registries
+- apiGroups: ["kubeopencode.io"]
+  resources: ["jobs", "cronjobs", "agents", "agenttemplates", "agentsessions", "registries"]
+  verbs: ["get", "list", "watch"]
+# Manage registries (create, update, delete)
+- apiGroups: ["kubeopencode.io"]
+  resources: ["registries"]
+  verbs: ["create", "update", "delete"]
+# Create, stop, and delete jobs
+- apiGroups: ["kubeopencode.io"]
+  resources: ["jobs"]
+  verbs: ["create", "delete", "patch"]
+# Manage cronjobs (create, update, delete, trigger, suspend/resume)
+- apiGroups: ["kubeopencode.io"]
+  resources: ["cronjobs"]
+  verbs: ["create", "update", "delete", "patch"]
+# Manage agents (create, delete, suspend/resume, connection heartbeat)
+- apiGroups: ["kubeopencode.io"]
+  resources: ["agents"]
+  verbs: ["create", "update", "patch", "delete"]
+# Manage agent templates (create, update YAML, delete)
+- apiGroups: ["kubeopencode.io"]
+  resources: ["agenttemplates"]
+  verbs: ["create", "update", "delete"]
+# Manage agent sessions (create, delete, start, stop, message)
+- apiGroups: ["kubeopencode.io"]
+  resources: ["agentsessions"]
+  verbs: ["create", "update", "delete", "patch"]
+# View and update cluster config
+- apiGroups: ["kubeopencode.io"]
+  resources: ["kubeopencodeconfigs"]
+  verbs: ["get", "list", "watch", "update"]
+# Job subresources (actions and inspections)
+- apiGroups: ["kubeopencode.io"]
+  resources:
+    - "jobs/logs"
+    - "jobs/session"
+    - "jobs/export"
+    - "jobs/diff"
+    - "jobs/files"
+    - "jobs/events"
+    - "jobs/todo"
+    - "jobs/permissions"
+  verbs: ["get"]
+- apiGroups: ["kubeopencode.io"]
+  resources:
+    - "jobs/stop"
+    - "jobs/retry"
+    - "jobs/kill"
+    - "jobs/commit"
+    - "jobs/discard"
+    - "jobs/clean"
+    - "jobs/review"
+    - "jobs/message"
+    - "jobs/interrupt"
+    - "jobs/pause"
+    - "jobs/compact"
+    - "jobs/fork"
+    - "jobs/revert"
+  verbs: ["update"]
+# CronJob trigger
+- apiGroups: ["kubeopencode.io"]
+  resources: ["cronjobs/trigger"]
+  verbs: ["create"]
+# Agent subresources (share, terminal, worker proxy)
+- apiGroups: ["kubeopencode.io"]
+  resources: ["agents/share"]
+  verbs: ["get", "update"]
+- apiGroups: ["kubeopencode.io"]
+  resources: ["agents/terminal"]
+  verbs: ["create"]
+- apiGroups: ["kubeopencode.io"]
+  resources:
+    - "agents/worker/info"
+    - "agents/worker/capabilities"
+    - "agents/worker/models"
+    - "agents/worker/quota"
+    - "agents/worker/projects"
+    - "agents/worker/jobs"
+    - "agents/worker/auth"
+  verbs: ["get"]
+- apiGroups: ["kubeopencode.io"]
+  resources:
+    - "agents/worker/auth"
+    - "agents/worker/maintenance"
+    - "agents/worker/jobs"
+  verbs: ["update"]
+# AgentSession subresources
+- apiGroups: ["kubeopencode.io"]
+  resources: ["agentsessions/logs"]
+  verbs: ["get"]
+- apiGroups: ["kubeopencode.io"]
+  resources: ["agentsessions/input"]
+  verbs: ["update"]
+# View pod status (required by job detail page)
+- apiGroups: [""]
+  resources: ["pods"]
+  verbs: ["get", "list"]
+# Stream job logs (required by log viewer)
+- apiGroups: [""]
+  resources: ["pods/log"]
+  verbs: ["get"]
+# Web terminal access (required to exec into agent server pods)
+- apiGroups: [""]
+  resources: ["pods/exec"]
+  verbs: ["create"]
+{{- end }}

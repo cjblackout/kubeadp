@@ -239,3 +239,25 @@ func TestGetUserInfo_WrongType(t *testing.T) {
 		t.Errorf("expected nil UserInfo for wrong type, got %+v", got)
 	}
 }
+
+func TestAuth_WebSocketAccessTokenQuery(t *testing.T) {
+	cs := fakeClientsetWithTokenReview(true, "alice", "uid-1", nil)
+	handler := Auth(cs, AuthConfig{Enabled: true, AllowAnonymous: false})(successHandler)
+
+	// A WebSocket handshake may carry the token as access_token.
+	req := httptest.NewRequest(http.MethodGet, "/terminal?access_token=abc", nil)
+	req.Header.Set("Upgrade", "websocket")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Errorf("websocket with access_token: expected %d, got %d", http.StatusOK, rec.Code)
+	}
+
+	// A plain request must not accept the query parameter.
+	req = httptest.NewRequest(http.MethodGet, "/terminal?access_token=abc", nil)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("plain request with access_token: expected %d, got %d", http.StatusUnauthorized, rec.Code)
+	}
+}

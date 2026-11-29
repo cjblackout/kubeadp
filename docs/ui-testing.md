@@ -103,7 +103,7 @@ ui/
 ├── vitest.setup.ts               # Global setup (MSW lifecycle, jest-dom)
 ├── src/
 │   ├── mocks/                    # API mocking layer
-│   │   ├── data.ts               # Mock data fixtures (Tasks, Agents, Templates)
+│   │   ├── data.ts               # Mock data fixtures (Jobs, Agents, Templates)
 │   │   ├── handlers.ts           # MSW request handlers for all API endpoints
 │   │   └── server.ts             # MSW server instance
 │   ├── test/
@@ -126,10 +126,10 @@ ui/
 │   ├── contexts/__tests__/
 │   │   └── ToastContext.test.tsx  # Add/remove, types, auto-dismiss (7 tests)
 │   └── pages/__tests__/          # Page integration tests
-│       ├── DashboardPage.test.tsx      # Stats, recent tasks/agents (12 tests)
-│       ├── TasksPage.test.tsx          # List, filter, namespace, pagination (12 tests)
-│       ├── TaskCreatePage.test.tsx     # Form, agent/template, submit (12 tests)
-│       ├── TaskDetailPage.test.tsx     # Detail, stop, delete, rerun (17 tests)
+│       ├── DashboardPage.test.tsx      # Stats, recent jobs/agents (12 tests)
+│       ├── JobsPage.test.tsx          # List, filter, namespace, pagination (12 tests)
+│       ├── JobCreatePage.test.tsx     # Form, agent/template, submit (12 tests)
+│       ├── JobDetailPage.test.tsx     # Detail, stop, delete, rerun (17 tests)
 │       ├── AgentsPage.test.tsx         # Cards, filter, namespace, error (11 tests)
 │       ├── AgentDetailPage.test.tsx    # Config, credentials, contexts (16 tests)
 │       ├── TemplatesPage.test.tsx      # Cards, description, filter (11 tests)
@@ -190,16 +190,16 @@ This ensures:
 **Mock data** (`src/mocks/data.ts`) — Typed fixtures that mirror real API responses:
 
 ```typescript
-export const mockTasks: Task[] = [
+export const mockJobs: Job[] = [
   {
     name: 'fix-bug-123',
     namespace: 'default',
     phase: 'Running',
     description: 'Fix authentication bug in login flow',
     agentRef: { name: 'opencode-agent', namespace: 'default' },
-    // ... full Task object
+    // ... full Job object
   },
-  // ... more tasks
+  // ... more jobs
 ];
 ```
 
@@ -207,20 +207,20 @@ export const mockTasks: Task[] = [
 
 ```typescript
 export const handlers = [
-  http.get('/api/v1/tasks', () => {
-    return HttpResponse.json(mockTaskListResponse);
+  http.get('/api/v1/jobs', () => {
+    return HttpResponse.json(mockJobListResponse);
   }),
-  http.get('/api/v1/namespaces/:namespace/tasks/:name', ({ params, request }) => {
+  http.get('/api/v1/namespaces/:namespace/jobs/:name', ({ params, request }) => {
     const { namespace, name } = params;
-    const task = mockTasks.find(t => t.namespace === namespace && t.name === name);
-    if (!task) return HttpResponse.json({ error: 'not found' }, { status: 404 });
-    return HttpResponse.json(task);
+    const job = mockJobs.find(t => t.namespace === namespace && t.name === name);
+    if (!job) return HttpResponse.json({ error: 'not found' }, { status: 404 });
+    return HttpResponse.json(job);
   }),
   // ... handlers for all 18+ endpoints
 ];
 ```
 
-The handlers cover all API endpoints: `info`, `namespaces`, tasks (list/get/create/delete/stop), agents (list/get), templates (list/get), and YAML output variants.
+The handlers cover all API endpoints: `info`, `namespaces`, jobs (list/get/create/delete/stop), agents (list/get), templates (list/get), and YAML output variants.
 
 **Overriding handlers in specific tests** — Use `server.use()` to temporarily replace a handler:
 
@@ -314,7 +314,7 @@ This allows tests to control the SSE connection lifecycle:
 
 ```typescript
 it('displays log lines from SSE messages', () => {
-  render(<LogViewer namespace="default" taskName="test" podName="pod" isRunning={true} />);
+  render(<LogViewer namespace="default" jobName="test" podName="pod" isRunning={true} />);
   const es = MockEventSource.instances[0];
 
   act(() => {
@@ -381,14 +381,14 @@ Untested files (by design):
 
 | Suite | Tests | What It Verifies |
 |-------|-------|------------------|
-| `DashboardPage.test.tsx` | 12 | Stats cards (task/agent/template counts), recent tasks list, recent agents list, "New Task" link, empty states, error states |
-| `TasksPage.test.tsx` | 12 | Task list rendering, phase filter buttons, namespace selector, name filter, pagination, empty state, error state with retry |
-| `TaskCreatePage.test.tsx` | 12 | Form fields, agent dropdown, template dropdown, namespace selector, form submission, API error handling, navigation after create |
-| `TaskDetailPage.test.tsx` | 17 | Task metadata, agent reference link, status badge, stop/delete/rerun actions, confirm dialog, breadcrumbs, conditions display, error/loading/not-found states |
-| `AgentsPage.test.tsx` | 11 | Agent cards, context/credential counts, maxConcurrentTasks badge, allowed namespaces, card links, namespace filter, error/empty states |
+| `DashboardPage.test.tsx` | 12 | Stats cards (job/agent/template counts), recent jobs list, recent agents list, "New Job" link, empty states, error states |
+| `JobsPage.test.tsx` | 12 | Job list rendering, phase filter buttons, namespace selector, name filter, pagination, empty state, error state with retry |
+| `JobCreatePage.test.tsx` | 12 | Form fields, agent dropdown, template dropdown, namespace selector, form submission, API error handling, navigation after create |
+| `JobDetailPage.test.tsx` | 17 | Job metadata, agent reference link, status badge, stop/delete/rerun actions, confirm dialog, breadcrumbs, conditions display, error/loading/not-found states |
+| `AgentsPage.test.tsx` | 11 | Agent cards, context/credential counts, maxConcurrentJobs badge, allowed namespaces, card links, namespace filter, error/empty states |
 | `AgentDetailPage.test.tsx` | 16 | Agent name/namespace, executor/agent images, workspaceDir, credentials list, contexts list, server status, conditions, allowed namespaces, labels, error/loading states |
 | `TemplatesPage.test.tsx` | 11 | Template cards, description display, agent reference, contexts count, card links, namespace filter, error/empty states |
-| `TemplateDetailPage.test.tsx` | 10 | Template name/namespace, description, agent reference link, contexts list, "Create Task" CTA, error/loading states |
+| `TemplateDetailPage.test.tsx` | 10 | Template name/namespace, description, agent reference link, contexts list, "Create Job" CTA, error/loading states |
 
 ## Maintenance Guide
 
@@ -489,10 +489,10 @@ When multiple elements share the same text (e.g., breadcrumb + heading both say 
 
 ```typescript
 // Wrong — matches breadcrumb and heading
-screen.getByText('Create Task'); // Error: found multiple elements
+screen.getByText('Create Job'); // Error: found multiple elements
 
 // Correct — use role-based query
-screen.getByRole('heading', { name: 'Create Task' });
+screen.getByRole('heading', { name: 'Create Job' });
 ```
 
 **3. Use `getAllByText` for repeated elements**
@@ -514,7 +514,7 @@ Multi-line text in `<pre>` elements can't be matched with `getByText`. Use DOM q
 
 ```typescript
 // Wrong
-screen.getByText('apiVersion: kubeopencode.io/v1alpha1\nkind: Task'); // Fails
+screen.getByText('apiVersion: kubeopencode.io/v1alpha1\nkind: Job'); // Fails
 
 // Correct
 const pre = container.querySelector('pre');

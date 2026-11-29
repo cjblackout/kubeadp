@@ -23,6 +23,8 @@ import (
 // template, inheriting its configuration while optionally overriding specific fields.
 //
 // +kubebuilder:validation:XValidation:rule="!has(self.spec.engine) || !has(self.spec.worker) || !has(self.spec.worker.defaultEngine) || self.spec.engine == self.spec.worker.defaultEngine",message="spec.engine must match spec.worker.defaultEngine when both are set"
+// +kubebuilder:validation:XValidation:rule="!has(self.spec.orchestrator) || self.spec.role == 'orchestrator'",message="spec.orchestrator requires spec.role=orchestrator"
+// +kubebuilder:validation:XValidation:rule="self.spec.role != 'orchestrator' || !has(self.spec.worker)",message="spec.worker is not allowed when spec.role=orchestrator"
 type AgentTemplate struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
@@ -56,25 +58,25 @@ type AgentTemplateSpec struct {
 	// bundled opencode CLI; it runs the worker as the server container by
 	// default, and carries the kubeadp-init container that copies the binaries
 	// to /tools when an explicit executorImage is used.
-	// If not specified, defaults to "ghcr.io/cjblackout/kubeopencode/kubeadp-agent:2026.11.64".
+	// If not specified, defaults to "ghcr.io/cjblackout/kubeadp-agent:2026.11.64".
 	// +optional
 	KubeadpImage string `json:"kubeadpImage,omitempty"`
 
-	// ExecutorImage specifies the main worker container image for task execution.
+	// ExecutorImage specifies the main worker container image for job execution.
 	// If not specified, defaults to the kubeadp image itself.
 	// +optional
 	ExecutorImage string `json:"executorImage,omitempty"`
 
 	// AttachImage specifies the lightweight image used for --attach Pods.
 	//
-	// Deprecated: ignored. Task Pods submit jobs to the Agent's kubeadp-agent
-	// worker through kubeopencode task-submit from the system image; no
+	// Deprecated: ignored. Job Pods submit jobs to the Agent's kubeadp-agent
+	// worker through kubeopencode job-submit from the system image; no
 	// attach image is used any more. Kept for CRD compatibility.
 	// +optional
 	AttachImage string `json:"attachImage,omitempty"`
 
 	// WorkspaceDir specifies the working directory inside the agent container.
-	// This is where task.md and context files are mounted.
+	// This is where job.md and context files are mounted.
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:Pattern=`^/.*`
 	// +kubebuilder:validation:MinLength=1
@@ -82,11 +84,11 @@ type AgentTemplateSpec struct {
 
 	// Command specifies the entrypoint command for the agent container.
 	// If not specified, defaults to:
-	//   ["sh", "-c", "/tools/opencode run \"$(cat ${WORKSPACE_DIR}/task.md)\""]
+	//   ["sh", "-c", "/tools/opencode run \"$(cat ${WORKSPACE_DIR}/job.md)\""]
 	// +optional
 	Command []string `json:"command,omitempty"`
 
-	// Contexts provides default contexts for all tasks using Agents derived from this template.
+	// Contexts provides default contexts for all jobs using Agents derived from this template.
 	// +optional
 	Contexts []ContextItem `json:"contexts,omitempty"`
 
@@ -145,10 +147,10 @@ type AgentTemplateSpec struct {
 	// +optional
 	ExtraPorts []ExtraPort `json:"extraPorts,omitempty"`
 
-	// MaxConcurrentTasks provides a default concurrency limit for Agents derived from this template.
+	// MaxConcurrentJobs provides a default concurrency limit for Agents derived from this template.
 	// Agents can override this value in their own spec.
 	// +optional
-	MaxConcurrentTasks *int32 `json:"maxConcurrentTasks,omitempty"`
+	MaxConcurrentJobs *int32 `json:"maxConcurrentJobs,omitempty"`
 
 	// Quota provides default rate limiting for Agents derived from this template.
 	// Agents can override this value in their own spec.
@@ -164,6 +166,15 @@ type AgentTemplateSpec struct {
 	// Worker configures default worker daemon settings for Agents using this template.
 	// +optional
 	Worker *WorkerConfig `json:"worker,omitempty"`
+
+	// Role is the default role of Agents using this template (an Agent's own role wins).
+	// +optional
+	// +kubebuilder:default=worker
+	Role AgentRole `json:"role,omitempty"`
+
+	// Orchestrator holds default orchestrator settings; only allowed when role=orchestrator.
+	// +optional
+	Orchestrator *OrchestratorConfig `json:"orchestrator,omitempty"`
 }
 
 // AgentTemplateStatus defines the observed state of AgentTemplate

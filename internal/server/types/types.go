@@ -80,14 +80,42 @@ type AgentTemplateReference struct {
 	Name string `json:"name"`
 }
 
-// CreateTaskRequest represents a request to create a task
-type CreateTaskRequest struct {
+// CreateJobRequest represents a request to create a job
+type CreateJobRequest struct {
 	Name        string                  `json:"name,omitempty"`
 	Description string                  `json:"description,omitempty"`
 	AgentRef    *AgentReference         `json:"agentRef,omitempty"`
 	TemplateRef *AgentTemplateReference `json:"templateRef,omitempty"`
 	Timeout     string                  `json:"timeout,omitempty"`
 	Contexts    []ContextItem           `json:"contexts,omitempty"`
+	// Attach binds the Job to an existing worker job instead of starting one.
+	Attach *kubeopenv1alpha1.JobAttach `json:"attach,omitempty"`
+
+	JobStartOptions
+}
+
+// JobStartOptions are the worker job options of a Job (kubeadp-agent job API).
+type JobStartOptions struct {
+	Project      string         `json:"project,omitempty"`
+	GitRef       string         `json:"gitRef,omitempty"`
+	Model        string         `json:"model,omitempty"`
+	Effort       string         `json:"effort,omitempty"`
+	Sandbox      *bool          `json:"sandbox,omitempty"`
+	AddDirs      []string       `json:"addDirs,omitempty"`
+	Plan         *bool          `json:"plan,omitempty"`
+	PrintTimeout string         `json:"printTimeout,omitempty"`
+	Proxy        string         `json:"proxy,omitempty"`
+	Jobset       string         `json:"jobset,omitempty"`
+	Hindsight    *HindsightInfo `json:"hindsight,omitempty"`
+	// FromPatch seeds the job worktree with an inline patch.
+	FromPatch string `json:"fromPatch,omitempty"`
+}
+
+// HindsightInfo configures Hindsight memory for a job run.
+type HindsightInfo struct {
+	Enabled *bool  `json:"enabled,omitempty"`
+	Bank    string `json:"bank,omitempty"`
+	Query   string `json:"query,omitempty"`
 }
 
 // CreateAgentRequest represents a request to create an agent
@@ -104,9 +132,9 @@ type CreateAgentRequest struct {
 	ExecutorImage string `json:"executorImage,omitempty"`
 
 	// P1: Common configuration
-	MaxConcurrentTasks *int32                   `json:"maxConcurrentTasks,omitempty"`
-	Standby            *StandbyInfo             `json:"standby,omitempty"`
-	Persistence        *CreatePersistenceConfig `json:"persistence,omitempty"`
+	MaxConcurrentJobs *int32                   `json:"maxConcurrentJobs,omitempty"`
+	Standby           *StandbyInfo             `json:"standby,omitempty"`
+	Persistence       *CreatePersistenceConfig `json:"persistence,omitempty"`
 
 	// P2: Advanced configuration
 	Port  *int32           `json:"port,omitempty"`
@@ -118,6 +146,7 @@ type CreateAgentRequest struct {
 
 	// Engine & Worker configuration
 	Engine *kubeopenv1alpha1.AgentEngine  `json:"engine,omitempty"`
+	Role   *kubeopenv1alpha1.AgentRole    `json:"role,omitempty"`
 	Worker *kubeopenv1alpha1.WorkerConfig `json:"worker,omitempty"`
 }
 
@@ -133,8 +162,8 @@ type CreateVolumePersistence struct {
 	Size             string `json:"size,omitempty"`
 }
 
-// TaskResponse represents a task in API responses
-type TaskResponse struct {
+// JobResponse represents a job in API responses
+type JobResponse struct {
 	Name           string                  `json:"name"`
 	Namespace      string                  `json:"namespace"`
 	Phase          string                  `json:"phase"`
@@ -150,6 +179,15 @@ type TaskResponse struct {
 	CreatedAt      time.Time               `json:"createdAt"`
 	Conditions     []Condition             `json:"conditions,omitempty"`
 	Labels         map[string]string       `json:"labels,omitempty"`
+
+	// JobID is the worker job this Job is bound to (status.jobId).
+	JobID string `json:"jobId,omitempty"`
+	// Worker mirrors status.worker (the kubeadp-agent worker job state).
+	Worker *kubeopenv1alpha1.WorkerJobStatus `json:"worker,omitempty"`
+	// ActionRequests are the declared actions (spec.actionRequests).
+	ActionRequests []kubeopenv1alpha1.JobActionRequest `json:"actionRequests,omitempty"`
+	// Actions is the history of executed actionRequests (status.actions).
+	Actions []kubeopenv1alpha1.JobAction `json:"actions,omitempty"`
 }
 
 // SessionInfoResponse represents session information in API responses
@@ -185,11 +223,11 @@ type Pagination struct {
 	HasMore    bool `json:"hasMore"`
 }
 
-// TaskListResponse represents a list of tasks
-type TaskListResponse struct {
-	Tasks      []TaskResponse `json:"tasks"`
-	Total      int            `json:"total"` // Keep for backward compat
-	Pagination *Pagination    `json:"pagination,omitempty"`
+// JobListResponse represents a list of jobs
+type JobListResponse struct {
+	Jobs       []JobResponse `json:"jobs"`
+	Total      int           `json:"total"` // Keep for backward compat
+	Pagination *Pagination   `json:"pagination,omitempty"`
 }
 
 // Condition represents a status condition
@@ -210,7 +248,7 @@ type CredentialInfo struct {
 
 // QuotaInfo represents quota configuration
 type QuotaInfo struct {
-	MaxTaskStarts int32 `json:"maxTaskStarts,omitempty"`
+	MaxJobStarts  int32 `json:"maxJobStarts,omitempty"`
 	WindowSeconds int32 `json:"windowSeconds,omitempty"`
 }
 
@@ -250,7 +288,7 @@ type AgentResponse struct {
 	CredentialsCount   int                            `json:"credentialsCount"`
 	SkillsCount        int                            `json:"skillsCount"`
 	PluginsCount       int                            `json:"pluginsCount"`
-	MaxConcurrentTasks *int32                         `json:"maxConcurrentTasks,omitempty"`
+	MaxConcurrentJobs  *int32                         `json:"maxConcurrentJobs,omitempty"`
 	Quota              *QuotaInfo                     `json:"quota,omitempty"`
 	Credentials        []CredentialInfo               `json:"credentials,omitempty"`
 	Contexts           []ContextItem                  `json:"contexts,omitempty"`
@@ -264,6 +302,7 @@ type AgentResponse struct {
 	Conditions         []Condition                    `json:"conditions,omitempty"`
 	ServerStatus       *ServerStatusInfo              `json:"serverStatus,omitempty"`
 	Engine             *kubeopenv1alpha1.AgentEngine  `json:"engine,omitempty"`
+	Role               *kubeopenv1alpha1.AgentRole    `json:"role,omitempty"`
 	Worker             *kubeopenv1alpha1.WorkerConfig `json:"worker,omitempty"`
 	WorkerStatus       *kubeopenv1alpha1.WorkerStatus `json:"workerStatus,omitempty"`
 }
@@ -291,6 +330,7 @@ type AgentTemplateResponse struct {
 	Conditions         []Condition                    `json:"conditions,omitempty"`
 	AgentCount         int                            `json:"agentCount"`
 	Engine             *kubeopenv1alpha1.AgentEngine  `json:"engine,omitempty"`
+	Role               *kubeopenv1alpha1.AgentRole    `json:"role,omitempty"`
 	Worker             *kubeopenv1alpha1.WorkerConfig `json:"worker,omitempty"`
 }
 
@@ -367,7 +407,7 @@ type SystemImageConfig struct {
 // CleanupConfig represents cleanup configuration
 type CleanupConfig struct {
 	TTLSecondsAfterFinished *int32 `json:"ttlSecondsAfterFinished,omitempty"`
-	MaxRetainedTasks        *int32 `json:"maxRetainedTasks,omitempty"`
+	MaxRetainedJobs         *int32 `json:"maxRetainedJobs,omitempty"`
 }
 
 // ProxyConfigInfo represents proxy configuration in API responses
@@ -377,65 +417,66 @@ type ProxyConfigInfo struct {
 	NoProxy    string `json:"noProxy,omitempty"`
 }
 
-// CreateCronTaskRequest represents a request to create a CronTask
-type CreateCronTaskRequest struct {
+// CreateCronJobRequest represents a request to create a CronJob
+type CreateCronJobRequest struct {
 	Name                    string                  `json:"name,omitempty"`
 	Schedule                string                  `json:"schedule"`
 	TimeZone                string                  `json:"timeZone,omitempty"`
 	ConcurrencyPolicy       string                  `json:"concurrencyPolicy,omitempty"`
 	Suspend                 bool                    `json:"suspend,omitempty"`
 	StartingDeadlineSeconds *int64                  `json:"startingDeadlineSeconds,omitempty"`
-	MaxRetainedTasks        *int32                  `json:"maxRetainedTasks,omitempty"`
+	MaxRetainedJobs         *int32                  `json:"maxRetainedJobs,omitempty"`
 	Description             string                  `json:"description,omitempty"`
 	AgentRef                *AgentReference         `json:"agentRef,omitempty"`
 	TemplateRef             *AgentTemplateReference `json:"templateRef,omitempty"`
 	Contexts                []ContextItem           `json:"contexts,omitempty"`
+	JobStartOptions
 }
 
-// UpdateCronTaskRequest represents a request to update a CronTask
-type UpdateCronTaskRequest struct {
+// UpdateCronJobRequest represents a request to update a CronJob
+type UpdateCronJobRequest struct {
 	Schedule                string  `json:"schedule,omitempty"`
 	TimeZone                *string `json:"timeZone,omitempty"`
 	ConcurrencyPolicy       string  `json:"concurrencyPolicy,omitempty"`
 	Suspend                 *bool   `json:"suspend,omitempty"`
 	StartingDeadlineSeconds *int64  `json:"startingDeadlineSeconds,omitempty"`
-	MaxRetainedTasks        *int32  `json:"maxRetainedTasks,omitempty"`
+	MaxRetainedJobs         *int32  `json:"maxRetainedJobs,omitempty"`
 	Description             *string `json:"description,omitempty"`
 }
 
-// CronTaskResponse represents a CronTask in API responses
-type CronTaskResponse struct {
-	Name                    string               `json:"name"`
-	Namespace               string               `json:"namespace"`
-	Schedule                string               `json:"schedule"`
-	TimeZone                string               `json:"timeZone,omitempty"`
-	ConcurrencyPolicy       string               `json:"concurrencyPolicy"`
-	Suspend                 bool                 `json:"suspend"`
-	MaxRetainedTasks        int32                `json:"maxRetainedTasks,omitempty"`
-	StartingDeadlineSeconds *int64               `json:"startingDeadlineSeconds,omitempty"`
-	Active                  int32                `json:"active"`
-	LastScheduleTime        *time.Time           `json:"lastScheduleTime,omitempty"`
-	LastSuccessfulTime      *time.Time           `json:"lastSuccessfulTime,omitempty"`
-	NextScheduleTime        *time.Time           `json:"nextScheduleTime,omitempty"`
-	TotalExecutions         int64                `json:"totalExecutions"`
-	TaskTemplate            CronTaskTemplateInfo `json:"taskTemplate"`
-	CreatedAt               time.Time            `json:"createdAt"`
-	Labels                  map[string]string    `json:"labels,omitempty"`
-	Conditions              []Condition          `json:"conditions,omitempty"`
+// CronJobResponse represents a CronJob in API responses
+type CronJobResponse struct {
+	Name                    string              `json:"name"`
+	Namespace               string              `json:"namespace"`
+	Schedule                string              `json:"schedule"`
+	TimeZone                string              `json:"timeZone,omitempty"`
+	ConcurrencyPolicy       string              `json:"concurrencyPolicy"`
+	Suspend                 bool                `json:"suspend"`
+	MaxRetainedJobs         int32               `json:"maxRetainedJobs,omitempty"`
+	StartingDeadlineSeconds *int64              `json:"startingDeadlineSeconds,omitempty"`
+	Active                  int32               `json:"active"`
+	LastScheduleTime        *time.Time          `json:"lastScheduleTime,omitempty"`
+	LastSuccessfulTime      *time.Time          `json:"lastSuccessfulTime,omitempty"`
+	NextScheduleTime        *time.Time          `json:"nextScheduleTime,omitempty"`
+	TotalExecutions         int64               `json:"totalExecutions"`
+	JobTemplate             CronJobTemplateInfo `json:"jobTemplate"`
+	CreatedAt               time.Time           `json:"createdAt"`
+	Labels                  map[string]string   `json:"labels,omitempty"`
+	Conditions              []Condition         `json:"conditions,omitempty"`
 }
 
-// CronTaskTemplateInfo represents the task template in CronTask responses
-type CronTaskTemplateInfo struct {
+// CronJobTemplateInfo represents the job template in CronJob responses
+type CronJobTemplateInfo struct {
 	Description string                  `json:"description,omitempty"`
 	AgentRef    *AgentReference         `json:"agentRef,omitempty"`
 	TemplateRef *AgentTemplateReference `json:"templateRef,omitempty"`
 }
 
-// CronTaskListResponse represents a list of CronTasks
-type CronTaskListResponse struct {
-	CronTasks  []CronTaskResponse `json:"cronTasks"`
-	Total      int                `json:"total"`
-	Pagination *Pagination        `json:"pagination,omitempty"`
+// CronJobListResponse represents a list of CronJobs
+type CronJobListResponse struct {
+	CronJobs   []CronJobResponse `json:"cronJobs"`
+	Total      int               `json:"total"`
+	Pagination *Pagination       `json:"pagination,omitempty"`
 }
 
 // CreateAgentTemplateRequest represents a request to create an agent template
@@ -453,6 +494,7 @@ type CreateAgentTemplateRequest struct {
 
 	// Engine & Worker configuration
 	Engine *kubeopenv1alpha1.AgentEngine  `json:"engine,omitempty"`
+	Role   *kubeopenv1alpha1.AgentRole    `json:"role,omitempty"`
 	Worker *kubeopenv1alpha1.WorkerConfig `json:"worker,omitempty"`
 }
 

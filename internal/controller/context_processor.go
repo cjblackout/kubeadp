@@ -52,13 +52,13 @@ func hashConfigMapData(data map[string]string) string {
 }
 
 // contextReader is the minimal interface needed for context resolution.
-// Both TaskReconciler and AgentReconciler satisfy this via client.Client.
+// Both JobReconciler and AgentReconciler satisfy this via client.Client.
 type contextReader interface {
 	Get(ctx context.Context, key types.NamespacedName, obj client.Object, opts ...client.GetOption) error
 }
 
 // resolveContextItemFromReader resolves a ContextItem to its content, directory mount, or git mount.
-// This is a standalone function that can be used by both TaskReconciler and AgentReconciler.
+// This is a standalone function that can be used by both JobReconciler and AgentReconciler.
 func resolveContextItemFromReader(reader contextReader, ctx context.Context, item *kubeopenv1alpha1.ContextItem, namespace, workspaceDir string) (*resolvedContext, *dirMount, *gitMount, error) {
 	// Validate: Git context requires mountPath to be specified
 	if item.Type == kubeopenv1alpha1.ContextTypeGit && item.MountPath == "" {
@@ -169,10 +169,6 @@ func resolveContextContentFromReader(reader contextReader, ctx context.Context, 
 		// Populate sync fields if configured
 		if git.Sync != nil && git.Sync.Enabled {
 			gm.syncEnabled = true
-			gm.syncPolicy = git.Sync.Policy
-			if gm.syncPolicy == "" {
-				gm.syncPolicy = kubeopenv1alpha1.GitSyncPolicyHotReload
-			}
 			gm.syncInterval = git.Sync.Interval.Duration
 			if gm.syncInterval == 0 {
 				gm.syncInterval = 5 * time.Minute
@@ -235,7 +231,7 @@ func getConfigMapAllKeysFromReader(reader contextReader, ctx context.Context, na
 }
 
 // processContextItems resolves a slice of ContextItems into resolved contexts, dir mounts, and git mounts.
-// This is used by both Task and Agent context processing.
+// This is used by both Job and Agent context processing.
 func processContextItems(reader contextReader, ctx context.Context, items []kubeopenv1alpha1.ContextItem, namespace, workspaceDir string) ([]resolvedContext, []dirMount, []gitMount, error) {
 	var resolved []resolvedContext
 	var dirMounts []dirMount

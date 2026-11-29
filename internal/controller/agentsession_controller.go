@@ -34,108 +34,93 @@ type AgentSessionReconciler struct {
 // +kubebuilder:rbac:groups=kubeopencode.io,resources=agentsessions/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=kubeopencode.io,resources=agentsessions/finalizers,verbs=update
 
-// Reconcile handles AgentSession reconciliation.
+// Conditions of an AgentSession.
+const (
+	// SessionConditionAgentReady reports whether the referenced Agent is an orchestrator that can run the session.
+	SessionConditionAgentReady = "AgentReady"
+	// SessionConditionConfigValid reports whether the session configuration is valid.
+	SessionConditionConfigValid = "ConfigValid"
+	// SessionConditionSupervised reports whether the supervisor of the orchestrator pod knows the session.
+	SessionConditionSupervised = "Supervised"
+)
+
+// Reconcile handles AgentSession reconciliation. The supervisor configuration of
+// the orchestrator is rendered by the Agent reconciler; this reconciler only
+// validates the session, mirrors the state the supervisor reports for it and
+// applies spec.suspended through the supervisor sessions API.
 func (r *AgentSessionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
 
 	var session kubeopenv1alpha1.AgentSession
 	if err := r.Get(ctx, req.NamespacedName, &session); err != nil {
-		if apierrors.IsNotFound(err) {
-			return ctrl.Result{}, nil
-		}
-		logger.Error(err, "Failed to get AgentSession")
-		return ctrl.Result{}, err
+		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
-	// Fetch referenced Agent
+	pending := func(cond string, status metav1.ConditionStatus, reason, msg string, requeue time.Duration) (ctrl.Result, error) {
+		meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{Type: cond, Status: status, Reason: reason, Message: msg, ObservedGeneration: session.Generation})
+		session.Status.Phase = kubeopenv1alpha1.AgentSessionPhasePending
+		if err := r.Status().Update(ctx, &session); err != nil {
+			return ctrl.Result{}, err
+		}
+		return ctrl.Result{RequeueAfter: requeue}, nil
+	}
+
 	var agent kubeopenv1alpha1.Agent
-	agentKey := client.ObjectKey{
-		Namespace: session.Namespace,
-		Name:      session.Spec.AgentRef.Name,
-	}
-	if err := r.Get(ctx, agentKey, &agent); err != nil {
+	if err := r.Get(ctx, client.ObjectKey{Namespace: session.Namespace, Name: session.Spec.AgentRef.Name}, &agent); err != nil {
 		if apierrors.IsNotFound(err) {
-			meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{
-				Type:    "AgentReady",
-				Status:  metav1.ConditionFalse,
-				Reason:  "AgentNotFound",
-				Message: fmt.Sprintf("Referenced Agent %s not found in namespace %s", session.Spec.AgentRef.Name, session.Namespace),
-			})
-			session.Status.Phase = kubeopenv1alpha1.AgentSessionPhasePending
-			_ = r.Status().Update(ctx, &session)
-			return ctrl.Result{RequeueAfter: 10 * time.Second}, nil
+			return pending(SessionConditionAgentReady, metav1.ConditionFalse, "AgentNotFound",
+				fmt.Sprintf("Referenced Agent %s not found in namespace %s", session.Spec.AgentRef.Name, session.Namespace), 10*time.Second)
 		}
 		return ctrl.Result{}, err
 	}
+	if !IsOrchestrator(&agent) {
+		return pending(SessionConditionAgentReady, metav1.ConditionFalse, "NotOrchestrator",
+			fmt.Sprintf("Agent %s has role %s; sessions need an orchestrator Agent", agent.Name, agentRole(&agent)), 30*time.Second)
+	}
+	meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{Type: SessionConditionAgentReady, Status: metav1.ConditionTrue, Reason: "Orchestrator", Message: "Agent is an orchestrator", ObservedGeneration: session.Generation})
 
-	// Build worker client
+	if err := ValidateSessionGrants(&session.Spec); err != nil {
+		return pending(SessionConditionConfigValid, metav1.ConditionFalse, "InvalidGrants", err.Error(), 0)
+	}
+	meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{Type: SessionConditionConfigValid, Status: metav1.ConditionTrue, Reason: "Valid", Message: "Session configuration is valid", ObservedGeneration: session.Generation})
+	agentCfg, err := ResolveAgentConfigFromTemplate(ctx, r.Client, &agent)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	workspaceDir := agentCfg.workspaceDir
+	session.Status.SessionID, session.Status.RemoteName = SessionID(&session), SessionRemoteName(&session)
+	session.Status.WorkDir, session.Status.ConfigHash = SessionWorkDir(workspaceDir, session.Name), SessionConfigHash(&session, workspaceDir)
+
 	workerClient, err := buildWorkerClientForAgent(ctx, r.Client, &agent)
 	if err != nil {
-		logger.V(1).Info("Worker client not ready for AgentSession", "error", err)
-		meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{
-			Type:    "WorkerReachable",
-			Status:  metav1.ConditionFalse,
-			Reason:  "ClientBuildFailed",
-			Message: err.Error(),
-		})
-		session.Status.Phase = kubeopenv1alpha1.AgentSessionPhasePending
-		_ = r.Status().Update(ctx, &session)
-		return ctrl.Result{RequeueAfter: 10 * time.Second}, nil
+		return pending(SessionConditionSupervised, metav1.ConditionFalse, "ClientBuildFailed", err.Error(), 10*time.Second)
 	}
-
-	// Query worker for session state
 	wSession, err := workerClient.SessionGet(ctx, session.Name)
 	if err != nil {
-		// If session is suspended, we don't start it
-		if session.Spec.Suspended {
-			session.Status.Phase = kubeopenv1alpha1.AgentSessionPhaseStopped
-			session.Status.Paused = true
-			_ = r.Status().Update(ctx, &session)
-			return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
-		}
-
-		// Try starting the session
-		startResp, startErr := workerClient.SessionStart(ctx, session.Name)
-		if startErr != nil {
-			logger.V(1).Info("Could not start session on worker", "session", session.Name, "error", startErr)
-			session.Status.Phase = kubeopenv1alpha1.AgentSessionPhasePending
-			meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{
-				Type:    "SessionStarted",
-				Status:  metav1.ConditionFalse,
-				Reason:  "StartFailed",
-				Message: startErr.Error(),
-			})
-			_ = r.Status().Update(ctx, &session)
-			return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
-		}
-		wSession = startResp
+		logger.V(1).Info("Supervisor does not report the session yet", "session", session.Name, "error", err)
+		return pending(SessionConditionSupervised, metav1.ConditionFalse, "NotReported",
+			"The supervisor does not report this session; a new session reaches it when the orchestrator pod restarts with the updated configuration", 10*time.Second)
 	}
 
-	// Handle desired suspension
 	if session.Spec.Suspended && !wSession.Paused && wSession.Status != "stopped" {
-		stopResp, stopErr := workerClient.SessionStop(ctx, session.Name)
-		if stopErr == nil && stopResp != nil {
-			wSession = stopResp
+		if resp, err := workerClient.SessionStop(ctx, session.Name); err == nil && resp != nil {
+			wSession = resp
 		}
 	} else if !session.Spec.Suspended && (wSession.Paused || wSession.Status == "stopped") {
-		startResp, startErr := workerClient.SessionStart(ctx, session.Name)
-		if startErr == nil && startResp != nil {
-			wSession = startResp
+		if resp, err := workerClient.SessionStart(ctx, session.Name); err == nil && resp != nil {
+			wSession = resp
 		}
 	}
 
-	// Mirror status
 	r.mirrorSessionStatus(&session, wSession)
 	if err := r.Status().Update(ctx, &session); err != nil {
 		logger.Error(err, "Failed to update AgentSession status")
 		return ctrl.Result{}, err
 	}
-
-	pollInterval := 10 * time.Second
 	if session.Status.Phase == kubeopenv1alpha1.AgentSessionPhaseRunning {
-		pollInterval = 5 * time.Second
+		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
 	}
-	return ctrl.Result{RequeueAfter: pollInterval}, nil
+	return ctrl.Result{RequeueAfter: 10 * time.Second}, nil
 }
 
 func (r *AgentSessionReconciler) mirrorSessionStatus(session *kubeopenv1alpha1.AgentSession, wSession *kubeadp.Session) {
@@ -173,7 +158,7 @@ func (r *AgentSessionReconciler) mirrorSessionStatus(session *kubeopenv1alpha1.A
 	}
 
 	meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{
-		Type:               ConditionReady,
+		Type:               SessionConditionSupervised,
 		Status:             metav1.ConditionTrue,
 		Reason:             "Synchronized",
 		Message:            fmt.Sprintf("Session status mirrored: %s", wSession.Status),

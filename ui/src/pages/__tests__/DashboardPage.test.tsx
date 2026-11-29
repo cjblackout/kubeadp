@@ -10,10 +10,10 @@ vi.mock('../../components/TimeAgo', () => ({
 }));
 
 describe('DashboardPage', () => {
-  it('renders the dashboard heading and new task link', () => {
+  it('renders the dashboard heading and new job link', () => {
     renderWithProviders(<DashboardPage />, { initialEntries: ['/'] });
     expect(screen.getByText('Dashboard')).toBeInTheDocument();
-    expect(screen.getByText('New Task')).toBeInTheDocument();
+    expect(screen.getByText('New Job')).toBeInTheDocument();
   });
 
   it('renders stat cards with data from API', async () => {
@@ -32,7 +32,7 @@ describe('DashboardPage', () => {
   it('shows stat values once loaded', async () => {
     renderWithProviders(<DashboardPage />, { initialEntries: ['/'] });
 
-    // Total tasks count from mock data (limited to 10 by API call)
+    // Total jobs count from mock data (limited to 10 by API call)
     await waitFor(() => {
       const totalCard = screen.getByText('Total').closest('div')!;
       const value = totalCard.querySelector('p:last-child');
@@ -41,22 +41,22 @@ describe('DashboardPage', () => {
     });
   });
 
-  it('renders recent tasks section with task names', async () => {
+  it('renders recent jobs section with job names', async () => {
     renderWithProviders(<DashboardPage />, { initialEntries: ['/'] });
 
-    expect(screen.getByText('Recent Tasks')).toBeInTheDocument();
+    expect(screen.getByText('Recent Jobs')).toBeInTheDocument();
 
     await waitFor(() => {
       expect(screen.getByText('fix-auth-bug')).toBeInTheDocument();
     });
   });
 
-  it('renders task names as links to detail pages', async () => {
+  it('renders job names as links to detail pages', async () => {
     renderWithProviders(<DashboardPage />, { initialEntries: ['/'] });
 
     await waitFor(() => {
       const link = screen.getByText('fix-auth-bug').closest('a');
-      expect(link).toHaveAttribute('href', '/tasks/default/fix-auth-bug');
+      expect(link).toHaveAttribute('href', '/jobs/default/fix-auth-bug');
     });
   });
 
@@ -93,14 +93,14 @@ describe('DashboardPage', () => {
     renderWithProviders(<DashboardPage />, { initialEntries: ['/'] });
 
     const viewAllLinks = screen.getAllByText('View all');
-    expect(viewAllLinks.length).toBe(2); // tasks + agents
+    expect(viewAllLinks.length).toBe(2); // jobs + agents
   });
 
-  it('shows empty state when no tasks exist', async () => {
+  it('shows empty state when no jobs exist', async () => {
     server.use(
-      http.get('/api/v1/tasks', () => {
+      http.get('/api/v1/jobs', () => {
         return HttpResponse.json({
-          tasks: [],
+          jobs: [],
           total: 0,
           pagination: { limit: 10, offset: 0, totalCount: 0, hasMore: false },
         });
@@ -110,10 +110,10 @@ describe('DashboardPage', () => {
     renderWithProviders(<DashboardPage />, { initialEntries: ['/'] });
 
     await waitFor(() => {
-      expect(screen.getByText(/No tasks yet/)).toBeInTheDocument();
+      expect(screen.getByText(/No jobs yet/)).toBeInTheDocument();
     });
 
-    expect(screen.getByText('Create your first task')).toBeInTheDocument();
+    expect(screen.getByText('Create your first job')).toBeInTheDocument();
   });
 
   it('shows empty state when no agents exist', async () => {
@@ -136,9 +136,9 @@ describe('DashboardPage', () => {
 
   it('shows loading dashes while data is fetching', () => {
     server.use(
-      http.get('/api/v1/tasks', async () => {
+      http.get('/api/v1/jobs', async () => {
         await new Promise((r) => setTimeout(r, 200));
-        return HttpResponse.json({ tasks: [], total: 0 });
+        return HttpResponse.json({ jobs: [], total: 0 });
       }),
       http.get('/api/v1/agents', async () => {
         await new Promise((r) => setTimeout(r, 200));

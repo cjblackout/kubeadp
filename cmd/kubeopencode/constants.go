@@ -10,9 +10,9 @@ import (
 
 // Common environment variable names shared across subcommands
 const (
-	envTaskName      = "TASK_NAME"
-	envTaskNamespace = "TASK_NAMESPACE"
-	envWorkspaceDir  = "WORKSPACE_DIR"
+	envJobName      = "JOB_NAME"
+	envJobNamespace = "JOB_NAMESPACE"
+	envWorkspaceDir = "WORKSPACE_DIR"
 )
 
 // Environment variable names for context-init

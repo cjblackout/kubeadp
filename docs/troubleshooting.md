@@ -52,7 +52,7 @@ This means the controller ClusterRole is missing `agents/finalizers` permission.
 - apiGroups:
   - kubeopencode.io
   resources:
-  - tasks/finalizers
+  - jobs/finalizers
   - agents/finalizers    # Required for Agents
   verbs:
   - update
@@ -62,7 +62,7 @@ Or patch it directly:
 
 ```bash
 kubectl patch clusterrole kubeopencode-controller --type='json' \
-  -p='[{"op": "replace", "path": "/rules/2/resources", "value": ["tasks/finalizers", "agents/finalizers"]}]'
+  -p='[{"op": "replace", "path": "/rules/2/resources", "value": ["jobs/finalizers", "agents/finalizers"]}]'
 ```
 
 > **Note**: This issue is more likely to surface on OpenShift clusters, which enforce `blockOwnerDeletion` RBAC checks more strictly than Kind or vanilla Kubernetes clusters.
@@ -80,7 +80,7 @@ Expected output:
 ```
 agents.kubeopencode.io                <timestamp>
 kubeopencodeconfigs.kubeopencode.io   <timestamp>
-tasks.kubeopencode.io                 <timestamp>
+jobs.kubeopencode.io                 <timestamp>
 ```
 
 If missing, reinstall with Helm or apply manually:
@@ -89,39 +89,39 @@ If missing, reinstall with Helm or apply manually:
 kubectl apply -f deploy/crds/
 ```
 
-## Task and Pod Issues
+## Job and Pod Issues
 
-### Task Stuck in Pending
+### Job Stuck in Pending
 
-Check Task status:
+Check Job status:
 
 ```bash
-kubectl describe task <task-name> -n <namespace>
+kubectl describe job <job-name> -n <namespace>
 ```
 
 Common causes:
 - Agent not found (check `agentRef`)
-- Agent does not exist in the same namespace as the Task
+- Agent does not exist in the same namespace as the Job
 
-### Task Stuck in Queued
+### Job Stuck in Queued
 
 Check if Agent has concurrency limits:
 
 ```bash
-kubectl get agent <agent-name> -o yaml | grep -A5 maxConcurrentTasks
+kubectl get agent <agent-name> -o yaml | grep -A5 maxConcurrentJobs
 kubectl get agent <agent-name> -o yaml | grep -A5 quota
 ```
 
-If `maxConcurrentTasks` is set, wait for running Tasks to complete or increase the limit.
+If `maxConcurrentJobs` is set, wait for running Jobs to complete or increase the limit.
 
-If `quota` is configured, check the sliding window hasn't exceeded `maxTaskStarts`.
+If `quota` is configured, check the sliding window hasn't exceeded `maxJobStarts`.
 
 ### Pod Failures
 
-List task pods:
+List job pods:
 
 ```bash
-kubectl get pods -n <namespace> -l kubeopencode.io/task=<task-name>
+kubectl get pods -n <namespace> -l kubeopencode.io/job=<job-name>
 ```
 
 Check pod logs:
@@ -187,7 +187,7 @@ Verify the ConfigMap exists in the correct namespace:
 kubectl get configmap <configmap-name> -n <namespace>
 ```
 
-Note: ConfigMaps are resolved from the same namespace as the Task and Agent.
+Note: ConfigMaps are resolved from the same namespace as the Job and Agent.
 
 ### URL Context Failures
 
@@ -247,7 +247,7 @@ controller:
       memory: 1Gi
 ```
 
-### Slow Task Creation
+### Slow Job Creation
 
 Check controller logs for reconciliation times:
 
@@ -256,7 +256,7 @@ kubectl logs -n kubeopencode-system deployment/kubeopencode-controller | grep "R
 ```
 
 Common causes:
-- Too many Tasks with `maxConcurrentTasks` limits
+- Too many Jobs with `maxConcurrentJobs` limits
 - Slow etcd performance
 - Network latency to API server
 
@@ -265,13 +265,13 @@ Common causes:
 ### Get All kubeadp Resources
 
 ```bash
-kubectl get tasks,agents,kubeopencodeconfigs --all-namespaces
+kubectl get jobs,agents,kubeopencodeconfigs --all-namespaces
 ```
 
-### Watch Task Status Changes
+### Watch Job Status Changes
 
 ```bash
-kubectl get tasks -w
+kubectl get jobs -w
 ```
 
 ### Check Controller Logs with Debug Level
@@ -301,14 +301,14 @@ kubectl logs -n <namespace> -l sensor-name=<sensor-name>
 
 ### Reading OpenCode Stream JSON Output
 
-When running Tasks with `--format json`, the output is in stream-json format which can be hard to read. Use the provided utility script to format the output:
+When running Jobs with `--format json`, the output is in stream-json format which can be hard to read. Use the provided utility script to format the output:
 
 ```bash
 # Read from kubectl logs
 kubectl logs <pod-name> -n <namespace> | ./hack/opencode-stream-reader.sh
 
 # Read from a saved log file
-cat task-output.log | ./hack/opencode-stream-reader.sh
+cat job-output.log | ./hack/opencode-stream-reader.sh
 ```
 
 The script requires `jq` and converts the JSON stream into human-readable output with colors and formatting.
@@ -319,7 +319,7 @@ The script requires `jq` and converts the JSON stream into human-readable output
 
 The referenced Agent doesn't exist. Check:
 - Agent name is correct
-- Agent exists in the same namespace as the Task
+- Agent exists in the same namespace as the Job
 
 ### "context resolution failed"
 

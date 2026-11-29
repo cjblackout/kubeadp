@@ -366,9 +366,9 @@ func TestResolveSessionInfoFillsJobIDAndUsage(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "ag" + KubeadpSecretSuffix, Namespace: "ns"},
 		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("tok\n")},
 	}
-	task := &kubeopenv1alpha1.Task{
+	job := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: "t", Namespace: "ns"},
-		Status: kubeopenv1alpha1.TaskExecutionStatus{
+		Status: kubeopenv1alpha1.JobExecutionStatus{
 			AgentRef: &kubeopenv1alpha1.AgentReference{Name: "ag"},
 			Session:  &kubeopenv1alpha1.SessionInfo{Title: "kubeopencode/ns/t"},
 		},
@@ -378,19 +378,19 @@ func TestResolveSessionInfoFillsJobIDAndUsage(t *testing.T) {
 		State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Message: `{"jobId":"a1b2c3d4"}`}},
 	}}}}
 
-	r := &TaskReconciler{
+	r := &JobReconciler{
 		Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent, secret).Build(),
 		Scheme: scheme,
 	}
-	r.resolveSessionInfo(context.Background(), task, pod)
+	r.resolveSessionInfo(context.Background(), job, pod)
 
-	if task.Status.Session.ID != "a1b2c3d4" {
-		t.Errorf("session id = %q, want the job id", task.Status.Session.ID)
+	if job.Status.Session.ID != "a1b2c3d4" {
+		t.Errorf("session id = %q, want the job id", job.Status.Session.ID)
 	}
 	if gotAuth != "Bearer tok" {
 		t.Errorf("the trimmed Secret token must be sent as bearer, got %q", gotAuth)
 	}
-	sum := task.Status.Session.Summary
+	sum := job.Status.Session.Summary
 	if sum == nil || sum.TokenUsage == nil || sum.TokenUsage.Input != 11 || sum.TokenUsage.Output != 4 ||
 		sum.TokenUsage.Reasoning != 1 || sum.TokenUsage.Cache != 2 || sum.Cost != "0.250000" {
 		t.Errorf("summary = %+v", sum)
@@ -399,9 +399,9 @@ func TestResolveSessionInfoFillsJobIDAndUsage(t *testing.T) {
 
 func TestResolveSessionInfoKeepsJobIDWhenUsageUnavailable(t *testing.T) {
 	scheme := kubeadpTestScheme(t)
-	task := &kubeopenv1alpha1.Task{
+	job := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: "t", Namespace: "ns"},
-		Status: kubeopenv1alpha1.TaskExecutionStatus{
+		Status: kubeopenv1alpha1.JobExecutionStatus{
 			AgentRef: &kubeopenv1alpha1.AgentReference{Name: "ag"},
 			Session:  &kubeopenv1alpha1.SessionInfo{Title: "kubeopencode/ns/t"},
 		},
@@ -411,16 +411,16 @@ func TestResolveSessionInfoKeepsJobIDWhenUsageUnavailable(t *testing.T) {
 		State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Message: `{"jobId":"deadbeef"}`}},
 	}}}}
 	// No Agent object exists: usage cannot be read, the job id must survive.
-	r := &TaskReconciler{Client: fake.NewClientBuilder().WithScheme(scheme).Build(), Scheme: scheme}
-	r.resolveSessionInfo(context.Background(), task, pod)
-	if task.Status.Session.ID != "deadbeef" || task.Status.Session.Summary != nil {
-		t.Errorf("session = %+v", task.Status.Session)
+	r := &JobReconciler{Client: fake.NewClientBuilder().WithScheme(scheme).Build(), Scheme: scheme}
+	r.resolveSessionInfo(context.Background(), job, pod)
+	if job.Status.Session.ID != "deadbeef" || job.Status.Session.Summary != nil {
+		t.Errorf("session = %+v", job.Status.Session)
 	}
 
-	// No published job id (stopped Task): nothing is resolved and nothing panics.
-	task.Status.Session.ID = ""
-	r.resolveSessionInfo(context.Background(), task, nil)
-	if task.Status.Session.ID != "" {
-		t.Errorf("session id must stay empty without a published job id: %q", task.Status.Session.ID)
+	// No published job id (stopped Job): nothing is resolved and nothing panics.
+	job.Status.Session.ID = ""
+	r.resolveSessionInfo(context.Background(), job, nil)
+	if job.Status.Session.ID != "" {
+		t.Errorf("session id must stay empty without a published job id: %q", job.Status.Session.ID)
 	}
 }

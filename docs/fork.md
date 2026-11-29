@@ -9,4 +9,4 @@ Kubernetes-native agent platform. This repository holds two parts:
   engine, sessions, authenticated agent-to-agent messaging, the `agent-run` CLI). Its normative specification is
   [`SPEC.md`](src/kubeadp-agent/SPEC.md); user and developer docs are in [`docs/`](src/kubeadp-agent/docs).
   Releases use calendar versions (`kubeadp-agent-YYYY.MM.N`) and publish the image
-  `ghcr.io/cjblackout/kubeopencode/kubeadp-agent`.
+  `ghcr.io/cjblackout/kubeadp-agent`.

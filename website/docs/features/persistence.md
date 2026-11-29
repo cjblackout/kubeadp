@@ -117,14 +117,14 @@ spec:
       size: "1Gi"
 ```
 
-- Tasks targeting a suspended agent enter `Queued` phase with reason `AgentSuspended`
-- Set `suspend: false` to resume — queued tasks start automatically
+- Jobs targeting a suspended agent enter `Queued` phase with reason `AgentSuspended`
+- Set `suspend: false` to resume — queued jobs start automatically
 - API: `POST /api/v1/namespaces/{ns}/agents/{name}/suspend` and `.../resume`
-- Cannot suspend while tasks are running (API returns 409 Conflict)
+- Cannot suspend while jobs are running (API returns 409 Conflict)
 
 ### Standby (Automatic Suspend/Resume)
 
-Configure `spec.standby` for automatic lifecycle management. The controller manages `spec.suspend` automatically — suspending after idle timeout and resuming when new Tasks arrive.
+Configure `spec.standby` for automatic lifecycle management. The controller manages `spec.suspend` automatically — suspending after idle timeout and resuming when new Jobs arrive.
 
 ```yaml
 apiVersion: kubeopencode.io/v1alpha1
@@ -135,7 +135,7 @@ spec:
   workspaceDir: /workspace
   serviceAccountName: kubeopencode-agent
   standby:
-    idleTimeout: "30m"    # auto-suspend after 30 minutes with no tasks
+    idleTimeout: "30m"    # auto-suspend after 30 minutes with no jobs
   persistence:
     sessions:
       size: "1Gi"
@@ -146,14 +146,14 @@ spec:
 **How it works:**
 
 1. Agent starts running normally
-2. All Tasks complete and no active connections → idle timer starts (`status.idleSince` is set)
-3. After 30 minutes with no new Tasks and no active connections → controller sets `spec.suspend = true` → Deployment scales to 0
-4. New Task arrives → controller sets `spec.suspend = false` → Deployment scales back to 1
-5. Agent becomes ready (~30-60s cold start) → queued Task executes
+2. All Jobs complete and no active connections → idle timer starts (`status.idleSince` is set)
+3. After 30 minutes with no new Jobs and no active connections → controller sets `spec.suspend = true` → Deployment scales to 0
+4. New Job arrives → controller sets `spec.suspend = false` → Deployment scales back to 1
+5. Agent becomes ready (~30-60s cold start) → queued Job executes
 
-**Connection-aware idle detection:** The standby system considers both active Tasks and active user connections (web terminal, `kubeoc agent attach`). While a user is connected, the idle timer is deferred — your interactive session won't be interrupted by auto-suspend. Connection activity is tracked via the `kubeopencode.io/last-connection-active` annotation, updated every 60 seconds by the web terminal handler and CLI. See [ADR 0028](https://github.com/kubeopencode/kubeopencode/blob/main/docs/adr/0028-connection-aware-standby.md) for details.
+**Connection-aware idle detection:** The standby system considers both active Jobs and active user connections (web terminal, `kubeoc agent attach`). While a user is connected, the idle timer is deferred — your interactive session won't be interrupted by auto-suspend. Connection activity is tracked via the `kubeopencode.io/last-connection-active` annotation, updated every 60 seconds by the web terminal handler and CLI. See [ADR 0028](https://github.com/kubeopencode/kubeopencode/blob/main/docs/adr/0028-connection-aware-standby.md) for details.
 
-**Manual override:** Even with standby configured, you can still manually suspend/resume. The controller will resume automatically when new Tasks arrive.
+**Manual override:** Even with standby configured, you can still manually suspend/resume. The controller will resume automatically when new Jobs arrive.
 
 **Condition reasons:**
 - `Suspended: True, reason: UserRequested` — suspended (no standby configured)

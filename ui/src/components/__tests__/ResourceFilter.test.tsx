@@ -16,8 +16,8 @@ describe('ResourceFilter', () => {
   });
 
   it('uses custom placeholder', () => {
-    render(<ResourceFilter {...defaultProps} placeholder="Search tasks..." />);
-    expect(screen.getByPlaceholderText('Search tasks...')).toBeInTheDocument();
+    render(<ResourceFilter {...defaultProps} placeholder="Search jobs..." />);
+    expect(screen.getByPlaceholderText('Search jobs...')).toBeInTheDocument();
   });
 
   it('renders Apply button', () => {
@@ -41,11 +41,11 @@ describe('ResourceFilter', () => {
     render(<ResourceFilter {...defaultProps} onFilterChange={onFilterChange} />);
 
     const nameInput = screen.getByPlaceholderText('Filter by name...');
-    await user.type(nameInput, 'my-task');
+    await user.type(nameInput, 'my-job');
     await user.click(screen.getByText('Apply'));
 
     expect(onFilterChange).toHaveBeenCalledWith({
-      name: 'my-task',
+      name: 'my-job',
       labelSelector: '',
     });
   });

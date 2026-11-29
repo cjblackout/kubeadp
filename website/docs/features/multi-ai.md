@@ -14,24 +14,24 @@ spec:
   workspaceDir: /workspace
   serviceAccountName: kubeopencode-agent
 ---
-# Task sent to a running Agent
+# Job sent to a running Agent
 apiVersion: kubeopencode.io/v1alpha1
-kind: Task
+kind: Job
 metadata:
-  name: task-with-opencode
+  name: job-with-opencode
 spec:
   agentRef:
     name: opencode-devbox
   description: "Update dependencies and create a PR"
 ```
 
-Tasks can also reference an AgentTemplate for ephemeral execution without a running Agent:
+Jobs can also reference an AgentTemplate for ephemeral execution without a running Agent:
 
 ```yaml
 apiVersion: kubeopencode.io/v1alpha1
-kind: Task
+kind: Job
 metadata:
-  name: ephemeral-task
+  name: ephemeral-job
 spec:
   templateRef:
     name: team-config

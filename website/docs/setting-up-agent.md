@@ -136,8 +136,8 @@ By default the Agent Deployment runs the `kubeadp-agent` image directly: no init
 
 If you don't specify images, kubeadp uses these defaults:
 
-- **Server**: `ghcr.io/cjblackout/kubeopencode/kubeadp-agent:2026.11.64`
-- **Devbox executor**: `ghcr.io/cjblackout/kubeopencode-agent-devbox:latest`
+- **Server**: `ghcr.io/cjblackout/kubeadp-agent:2026.11.64`
+- **Devbox executor**: `ghcr.io/cjblackout/kubeadp-devbox:latest`
 
 For most users, the defaults work out of the box — you don't need to set `kubeadpImage` or `executorImage`.
 
@@ -153,7 +153,7 @@ When configuring an Agent, the controller resolves images as follows:
 
 ### Deprecated Fields
 
-`agentImage` and `attachImage` are deprecated and **ignored**: Task Pods that reference an Agent run `kubeopencode task-submit` from the KubeOpenCode system image and submit a job to the Agent's kubeadp-agent worker. The fields are still accepted for compatibility.
+`agentImage` and `attachImage` are deprecated and **ignored**: Job Pods that reference an Agent run `kubeopencode job-submit` from the KubeOpenCode system image and submit a job to the Agent's kubeadp-agent worker. The fields are still accepted for compatibility.
 
 ### System Containers and Extra Environment Variables
 
@@ -295,10 +295,10 @@ Save cluster resources by automatically suspending idle Agents:
 ```yaml
 spec:
   standby:
-    idleTimeout: "30m"   # Suspend after 30 minutes with no active Tasks
+    idleTimeout: "30m"   # Suspend after 30 minutes with no active Jobs
 ```
 
-When a new Task arrives, the Agent resumes automatically. Active web terminal or CLI sessions prevent auto-suspend.
+When a new Job arrives, the Agent resumes automatically. Active web terminal or CLI sessions prevent auto-suspend.
 
 You can also manually suspend/resume an Agent:
 
@@ -400,13 +400,13 @@ The controller installs plugins to `/plugins/node_modules/` and merges `file://`
 
 ### Concurrency & Quota
 
-Control how many Tasks can run simultaneously and limit task creation rate:
+Control how many Jobs can run simultaneously and limit job creation rate:
 
 ```yaml
 spec:
-  maxConcurrentTasks: 3      # Max 3 tasks running at once
+  maxConcurrentJobs: 3      # Max 3 jobs running at once
   quota:
-    maxTaskStarts: 20        # Max 20 tasks per hour
+    maxJobStarts: 20        # Max 20 jobs per hour
     windowSeconds: 3600
 ```
 
@@ -448,7 +448,7 @@ spec:
         name: ai-credentials
 
   # Step 2: Images (optional — defaults work for most cases)
-  # kubeadpImage: ghcr.io/cjblackout/kubeopencode/kubeadp-agent:2026.11.64
+  # kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:2026.11.64
   # executorImage: ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest
 
   # Step 3: Workspace
@@ -465,7 +465,7 @@ spec:
   standby:
     idleTimeout: "30m"
 
-  maxConcurrentTasks: 3
+  maxConcurrentJobs: 3
 
   contexts:
     - name: platform-repo
@@ -539,14 +539,14 @@ Agent fields override template fields for scalars. For lists (contexts, credenti
 
 See [Agent Templates](features/agent-templates.md) for merge behavior details.
 
-## Submitting Tasks to Your Agent
+## Submitting Jobs to Your Agent
 
-Once your Agent is running, submit Tasks to it:
+Once your Agent is running, submit Jobs to it:
 
 ```bash
 kubectl apply -n my-team -f - <<EOF
 apiVersion: kubeopencode.io/v1alpha1
-kind: Task
+kind: Job
 metadata:
   name: fix-login-bug
 spec:
@@ -556,7 +556,7 @@ spec:
 EOF
 
 # Watch progress
-kubectl get task -n my-team -w
+kubectl get job -n my-team -w
 ```
 
 ## Further Reading: Repo-as-Agent Pattern

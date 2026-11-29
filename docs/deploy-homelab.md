@@ -21,14 +21,14 @@ Ensure the following image versions (or your custom homelab registry mirror) are
 | Component | Default Image Pin | Notes |
 |---|---|---|
 | **Operator & Server** | `ghcr.io/kubeopencode/kubeopencode:v0.2.0` | Controller and management API server |
-| **Worker Daemon** | `ghcr.io/cjblackout/kubeopencode/kubeadp-agent:2026.11.64` | `kubeadp-agent worker` daemon + tools |
+| **Worker Daemon** | `ghcr.io/cjblackout/kubeadp-agent:2026.11.64` | `kubeadp-agent worker` daemon + tools |
 | **Default Executor** | `ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest` | Devbox environment with toolchains |
 
 ---
 
 ## 3. Secrets and Authentication
 
-Before running tasks, create necessary provider secrets in the namespaces where your agents run (e.g., `default` or `kubeadp-system`):
+Before running jobs, create necessary provider secrets in the namespaces where your agents run (e.g., `default` or `kubeadp-system`):
 
 ```bash
 # Example AI Provider Secrets
@@ -44,10 +44,10 @@ kubectl create secret generic ai-credentials \
 
 ## 4. Helm Deployment
 
-Deploy KubeADP using the official chart in `charts/kubeopencode`:
+Deploy KubeADP using the official chart in `charts/kubeadp`:
 
 ```bash
-helm upgrade --install kubeadp ./charts/kubeopencode \
+helm upgrade --install kubeadp ./charts/kubeadp \
   --namespace kubeopencode-system \
   --create-namespace \
   --set server.enabled=true \
@@ -62,7 +62,7 @@ kubectl get pods -n kubeopencode-system
 
 ---
 
-## 5. Minimal Agent & Task Manifests
+## 5. Minimal Agent & Job Manifests
 
 ### 5.1 Agent with Multi-Engine Support
 
@@ -103,11 +103,11 @@ Wait until the agent is ready:
 kubectl get agent homelab-coder -n default -w
 ```
 
-### 5.2 Executing a Task
+### 5.2 Executing a Job
 
 ```yaml
 apiVersion: kubeopencode.io/v1alpha1
-kind: Task
+kind: Job
 metadata:
   name: fix-bug-1
   namespace: default
@@ -122,8 +122,8 @@ spec:
 ```
 
 ```bash
-kubectl apply -f task.yaml
-kubectl get task fix-bug-1 -n default -w
+kubectl apply -f job.yaml
+kubectl get job fix-bug-1 -n default -w
 ```
 
 ### 5.3 Supervised Interactive Session
@@ -153,7 +153,7 @@ To access the UI dashboard:
 kubectl port-forward -n kubeopencode-system svc/kubeopencode-server 2746:2746
 ```
 
-Open `http://localhost:2746` in your browser. You can inspect Tasks, diff outputs, file trees, Agent worker status, models, quota, and interactive Sessions directly from the UI.
+Open `http://localhost:2746` in your browser. You can inspect Jobs, diff outputs, file trees, Agent worker status, models, quota, and interactive Sessions directly from the UI.
 
 ---
 
@@ -161,7 +161,7 @@ Open `http://localhost:2746` in your browser. You can inspect Tasks, diff output
 
 - [ ] Operator controller and server pods are in `Running` state.
 - [ ] Agent deployment becomes `Ready` (`GET /readyz` health check succeeds).
-- [ ] Submitting a test Task initiates a job worktree and logs progress in `status.job`.
-- [ ] Task diff and file inspection endpoints respond with patch statistics.
-- [ ] Stopping a task (`kubectl annotate task <name> kubeopencode.io/stop=true`) gracefully aborts the worker job.
+- [ ] Submitting a test Job initiates a job worktree and logs progress in `status.worker`.
+- [ ] Job diff and file inspection endpoints respond with patch statistics.
+- [ ] Stopping a job (`kubectl annotate job <name> kubeopencode.io/stop=true`) gracefully aborts the worker job.
 - [ ] Session supervisor allows sending interactive messages and displays ring logs.

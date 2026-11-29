@@ -60,24 +60,24 @@ const (
 	defaultTestNS = "kubeopencode-e2e-test"
 
 	// Default echo agent image (uses :dev tag to get IfNotPresent pull policy in Kind)
-	defaultEchoImage = "ghcr.io/cjblackout/kubeopencode-agent-echo:dev"
+	defaultEchoImage = "ghcr.io/cjblackout/kubeadp-echo:dev"
 
 	// Default kubeadp-agent image / init container (uses :dev tag to get
 	// IfNotPresent pull policy in Kind)
-	defaultKubeadpImage = "ghcr.io/cjblackout/kubeopencode/kubeadp-agent:dev"
+	defaultKubeadpImage = "ghcr.io/cjblackout/kubeadp-agent:dev"
 
 	// Test ServiceAccount name for e2e tests
 	testServiceAccount = "kubeopencode-e2e-agent"
 )
 
 // Test labels for selective execution
-// Usage: make e2e-test-label LABEL="task"
+// Usage: make e2e-test-label LABEL="job"
 const (
-	LabelTask     = "task"
+	LabelJob      = "job"
 	LabelAgent    = "agent"
 	LabelServer   = "server"
 	LabelOpenCode = "opencode" // Tests using real OpenCode with free models
-	LabelCronTask = "crontask"
+	LabelCronJob  = "cronjob"
 
 	// Extended timeout for Deployment readiness tests
 	serverTimeout = time.Minute * 10
@@ -200,11 +200,11 @@ var _ = BeforeSuite(func() {
 var _ = AfterSuite(func() {
 	By("Cleaning up test namespace")
 
-	// Delete all Tasks in test namespace
-	tasks := &kubeopenv1alpha1.TaskList{}
-	if err := k8sClient.List(ctx, tasks, client.InNamespace(testNS)); err == nil {
-		for _, task := range tasks.Items {
-			_ = k8sClient.Delete(ctx, &task)
+	// Delete all Jobs in test namespace
+	jobs := &kubeopenv1alpha1.JobList{}
+	if err := k8sClient.List(ctx, jobs, client.InNamespace(testNS)); err == nil {
+		for _, job := range jobs.Items {
+			_ = k8sClient.Delete(ctx, &job)
 		}
 	}
 
@@ -216,10 +216,10 @@ var _ = AfterSuite(func() {
 		}
 	}
 
-	// Delete all CronTasks in test namespace
-	cronTasks := &kubeopenv1alpha1.CronTaskList{}
-	if err := k8sClient.List(ctx, cronTasks, client.InNamespace(testNS)); err == nil {
-		for _, ct := range cronTasks.Items {
+	// Delete all CronJobs in test namespace
+	cronJobs := &kubeopenv1alpha1.CronJobList{}
+	if err := k8sClient.List(ctx, cronJobs, client.InNamespace(testNS)); err == nil {
+		for _, ct := range cronJobs.Items {
 			_ = k8sClient.Delete(ctx, &ct)
 		}
 	}
@@ -272,11 +272,11 @@ func uniqueName(prefix string) string {
 	return fmt.Sprintf("%s-%s-%04d", prefix, time.Now().Format("150405"), rand.IntN(10000)) //nolint:gosec // Test helper, no security requirement
 }
 
-// getTaskCondition retrieves a specific condition from Task status
-func getTaskCondition(task *kubeopenv1alpha1.Task, conditionType string) *metav1.Condition {
-	for i := range task.Status.Conditions {
-		if task.Status.Conditions[i].Type == conditionType {
-			return &task.Status.Conditions[i]
+// getJobCondition retrieves a specific condition from Job status
+func getJobCondition(job *kubeopenv1alpha1.Job, conditionType string) *metav1.Condition {
+	for i := range job.Status.Conditions {
+		if job.Status.Conditions[i].Type == conditionType {
+			return &job.Status.Conditions[i]
 		}
 	}
 	return nil
@@ -292,12 +292,12 @@ func getAgentCondition(agent *kubeopenv1alpha1.Agent, conditionType string) *met
 	return nil
 }
 
-// getPodForTask retrieves the Pod created for a Task
-func getPodForTask(testCtx context.Context, namespace, taskName string) (*corev1.Pod, error) {
+// getPodForJob retrieves the Pod created for a Job
+func getPodForJob(testCtx context.Context, namespace, jobName string) (*corev1.Pod, error) {
 	pods := &corev1.PodList{}
 	err := k8sClient.List(testCtx, pods,
 		client.InNamespace(namespace),
-		client.MatchingLabels{"kubeopencode.io/task": taskName})
+		client.MatchingLabels{"kubeopencode.io/job": jobName})
 	if err != nil {
 		return nil, err
 	}
@@ -307,31 +307,31 @@ func getPodForTask(testCtx context.Context, namespace, taskName string) (*corev1
 	return &pods.Items[0], nil
 }
 
-// dumpTaskDiagnostics prints diagnostic information for a Task to help debug
+// dumpJobDiagnostics prints diagnostic information for a Job to help debug
 // flaky test failures (e.g., Pod startup timeouts in CI).
-func dumpTaskDiagnostics(testCtx context.Context, namespace, taskName string) {
-	GinkgoWriter.Printf("\n=== DIAGNOSTICS for Task %s/%s ===\n", namespace, taskName)
+func dumpJobDiagnostics(testCtx context.Context, namespace, jobName string) {
+	GinkgoWriter.Printf("\n=== DIAGNOSTICS for Job %s/%s ===\n", namespace, jobName)
 
-	// Dump Task status
-	task := &kubeopenv1alpha1.Task{}
-	taskKey := types.NamespacedName{Name: taskName, Namespace: namespace}
-	if err := k8sClient.Get(testCtx, taskKey, task); err != nil {
-		GinkgoWriter.Printf("Failed to get Task: %v\n", err)
+	// Dump Job status
+	job := &kubeopenv1alpha1.Job{}
+	jobKey := types.NamespacedName{Name: jobName, Namespace: namespace}
+	if err := k8sClient.Get(testCtx, jobKey, job); err != nil {
+		GinkgoWriter.Printf("Failed to get Job: %v\n", err)
 	} else {
-		GinkgoWriter.Printf("Task Phase: %s\n", task.Status.Phase)
-		for _, c := range task.Status.Conditions {
+		GinkgoWriter.Printf("Job Phase: %s\n", job.Status.Phase)
+		for _, c := range job.Status.Conditions {
 			GinkgoWriter.Printf("  Condition: %s=%s (reason=%s, message=%s)\n",
 				c.Type, c.Status, c.Reason, c.Message)
 		}
 	}
 
 	// Dump Pod status
-	pod, err := getPodForTask(testCtx, namespace, taskName)
+	pod, err := getPodForJob(testCtx, namespace, jobName)
 	switch {
 	case err != nil:
 		GinkgoWriter.Printf("Failed to get Pod: %v\n", err)
 	case pod == nil:
-		GinkgoWriter.Println("No Pod found for Task")
+		GinkgoWriter.Println("No Pod found for Job")
 	default:
 		GinkgoWriter.Printf("Pod %s Phase: %s\n", pod.Name, pod.Status.Phase)
 		for _, cs := range pod.Status.InitContainerStatuses {
@@ -369,19 +369,19 @@ func dumpTaskDiagnostics(testCtx context.Context, namespace, taskName string) {
 	GinkgoWriter.Println("=== END DIAGNOSTICS ===")
 }
 
-// waitForTaskPhase waits for a Task to reach the expected phase, and dumps
-// diagnostics if it times out or the Task fails unexpectedly.
-func waitForTaskPhase(namespace, taskName string, expectedPhase kubeopenv1alpha1.TaskPhase) {
-	taskKey := types.NamespacedName{Name: taskName, Namespace: namespace}
+// waitForJobPhase waits for a Job to reach the expected phase, and dumps
+// diagnostics if it times out or the Job fails unexpectedly.
+func waitForJobPhase(namespace, jobName string, expectedPhase kubeopenv1alpha1.JobPhase) {
+	jobKey := types.NamespacedName{Name: jobName, Namespace: namespace}
 	succeeded := false
 	defer func() {
 		if !succeeded {
-			dumpTaskDiagnostics(ctx, namespace, taskName)
+			dumpJobDiagnostics(ctx, namespace, jobName)
 		}
 	}()
-	Eventually(func() kubeopenv1alpha1.TaskPhase {
-		t := &kubeopenv1alpha1.Task{}
-		if err := k8sClient.Get(ctx, taskKey, t); err != nil {
+	Eventually(func() kubeopenv1alpha1.JobPhase {
+		t := &kubeopenv1alpha1.Job{}
+		if err := k8sClient.Get(ctx, jobKey, t); err != nil {
 			return ""
 		}
 		return t.Status.Phase

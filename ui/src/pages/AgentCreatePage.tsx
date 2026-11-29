@@ -16,6 +16,7 @@ function AgentCreatePage() {
 
   // Basic fields
   const [name, setName] = useState('');
+  const [role, setRole] = useState<'worker' | 'orchestrator'>('worker');
   const [engine, setEngine] = useState<'opencode' | 'agy' | 'claude' | ''>('');
   const [profile, setProfile] = useState('');
   const [workspaceDir, setWorkspaceDir] = useState('');
@@ -39,7 +40,7 @@ function AgentCreatePage() {
   const [sandboxEnvAllow, setSandboxEnvAllow] = useState('');
 
   // P1: Common configuration
-  const [maxConcurrentTasks, setMaxConcurrentTasks] = useState('');
+  const [maxConcurrentJobs, setMaxConcurrentJobs] = useState('');
   const [standbyIdleTimeout, setStandbyIdleTimeout] = useState('');
   const [sessionsEnabled, setSessionsEnabled] = useState(false);
   const [sessionsSize, setSessionsSize] = useState('');
@@ -113,6 +114,7 @@ function AgentCreatePage() {
 
     const agent: CreateAgentRequest = { name };
 
+    agent.role = role;
     if (engine) agent.engine = engine;
     if (profile) agent.profile = profile;
 
@@ -149,9 +151,9 @@ function AgentCreatePage() {
     }
 
     // P1
-    if (maxConcurrentTasks) {
-      const parsed = parseInt(maxConcurrentTasks, 10);
-      if (!isNaN(parsed)) agent.maxConcurrentTasks = parsed;
+    if (maxConcurrentJobs) {
+      const parsed = parseInt(maxConcurrentJobs, 10);
+      if (!isNaN(parsed)) agent.maxConcurrentJobs = parsed;
     }
     if (standbyIdleTimeout) agent.standby = { idleTimeout: standbyIdleTimeout };
 
@@ -256,6 +258,20 @@ function AgentCreatePage() {
               />
             </div>
             <div>
+              <label htmlFor="role" className={labelClass}>
+                Role
+              </label>
+              <select
+                id="role"
+                value={role}
+                onChange={(e) => setRole(e.target.value as 'worker' | 'orchestrator')}
+                className={inputClass}
+              >
+                <option value="worker">worker</option>
+                <option value="orchestrator">orchestrator</option>
+              </select>
+            </div>
+            <div>
               <label htmlFor="engine" className={labelClass}>
                 AI Engine <span className="normal-case tracking-normal text-stone-300">(default: opencode)</span>
               </label>
@@ -317,7 +333,7 @@ function AgentCreatePage() {
                 id="kubeadpImage"
                 value={kubeadpImage}
                 onChange={(e) => setKubeadpImage(e.target.value)}
-                placeholder={hasTemplate && (templateDetail?.kubeadpImage || templateDetail?.agentImage) ? (templateDetail.kubeadpImage || templateDetail.agentImage) : 'ghcr.io/cjblackout/kubeopencode/kubeadp-agent:2026.11.64'}
+                placeholder={hasTemplate && (templateDetail?.kubeadpImage || templateDetail?.agentImage) ? (templateDetail.kubeadpImage || templateDetail.agentImage) : 'ghcr.io/cjblackout/kubeadp-agent:2026.11.64'}
                 className={monoInputClass}
               />
             </div>
@@ -331,7 +347,7 @@ function AgentCreatePage() {
                 id="executorImage"
                 value={executorImage}
                 onChange={(e) => setExecutorImage(e.target.value)}
-                placeholder={hasTemplate && templateDetail?.executorImage ? templateDetail.executorImage : 'ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest'}
+                placeholder={hasTemplate && templateDetail?.executorImage ? templateDetail.executorImage : 'ghcr.io/cjblackout/kubeadp-devbox:latest'}
                 className={monoInputClass}
               />
             </div>
@@ -360,14 +376,14 @@ function AgentCreatePage() {
 
             <div className="grid grid-cols-2 gap-4 mb-4">
               <div>
-                <label htmlFor="maxConcurrentTasks" className={labelClass}>
-                  Max Concurrent Tasks <span className="normal-case tracking-normal text-stone-300">(optional)</span>
+                <label htmlFor="maxConcurrentJobs" className={labelClass}>
+                  Max Concurrent Jobs <span className="normal-case tracking-normal text-stone-300">(optional)</span>
                 </label>
                 <input
                   type="number"
-                  id="maxConcurrentTasks"
-                  value={maxConcurrentTasks}
-                  onChange={(e) => setMaxConcurrentTasks(e.target.value)}
+                  id="maxConcurrentJobs"
+                  value={maxConcurrentJobs}
+                  onChange={(e) => setMaxConcurrentJobs(e.target.value)}
                   min="1"
                   placeholder="Unlimited"
                   className={inputClass}
@@ -385,7 +401,7 @@ function AgentCreatePage() {
                   placeholder="e.g. 30m, 1h"
                   className={monoInputClass}
                 />
-                <p className="mt-1 text-xs text-stone-400">Auto-suspend after idle, auto-resume on new task</p>
+                <p className="mt-1 text-xs text-stone-400">Auto-suspend after idle, auto-resume on new job</p>
               </div>
             </div>
 

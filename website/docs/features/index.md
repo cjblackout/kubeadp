@@ -7,20 +7,20 @@ kubeadp brings Agentic AI capabilities into the Kubernetes ecosystem. Here's an 
 - **[Live Agents](live-agents.md)** - Persistent, always-running AI agents as Kubernetes services
 - **[Flexible Context System](context-system.md)** - Provide knowledge to agents via Text, ConfigMap, Git, URL, and Runtime contexts
 - **[Agent Configuration](agent-configuration.md)** - Complete reference for all Agent spec fields
-- **[Agent Templates](agent-templates.md)** - Reusable base configurations and ephemeral task blueprints
+- **[Agent Templates](agent-templates.md)** - Reusable base configurations and ephemeral job blueprints
 - **[Skills](skills.md)** - Reusable AI agent capabilities from Git repositories
 - **[Plugins](plugins.md)** - OpenCode plugins for deep agent customization
 - **[Multi-AI Support](multi-ai.md)** - Use different agent images for various AI backends
 
 ## Automation
 
-- **[CronTask](crontask.md)** - Scheduled and recurring task execution
+- **[CronJob](cronjob.md)** - Scheduled and recurring job execution
 - **[Git Auto-Sync](git-auto-sync.md)** - Automatic sync with remote Git repositories
-- **[Task Timeout](task-timeout.md)** - Automatic timeout for long-running tasks
-- **[Task Stop](task-stop.md)** - Stop running tasks via annotation
-- **[Task Cleanup](task-cleanup.md)** - Automatic cleanup of finished Tasks
-- **[Task Session](task-session.md)** - OpenCode session info, token usage, and cost in Task status
-- **[Concurrency & Quota](concurrency-quota.md)** - Limit concurrent tasks and rate of task starts
+- **[Job Timeout](job-timeout.md)** - Automatic timeout for long-running jobs
+- **[Job Stop](job-stop.md)** - Stop running jobs via annotation
+- **[Job Cleanup](job-cleanup.md)** - Automatic cleanup of finished Jobs
+- **[Job Session](job-session.md)** - OpenCode session info, token usage, and cost in Job status
+- **[Concurrency & Quota](concurrency-quota.md)** - Limit concurrent jobs and rate of job starts
 
 ## Collaboration
 

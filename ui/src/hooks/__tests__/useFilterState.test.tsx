@@ -23,10 +23,10 @@ describe('useFilterState', () => {
 
   it('reads initial state from URL search params', () => {
     const { result } = renderHook(() => useFilterState(), {
-      wrapper: wrapperWithParams('name=my-task&labels=app%3Dmyapp'),
+      wrapper: wrapperWithParams('name=my-job&labels=app%3Dmyapp'),
     });
     const [filters] = result.current;
-    expect(filters.name).toBe('my-task');
+    expect(filters.name).toBe('my-job');
     expect(filters.labelSelector).toBe('app=myapp');
   });
 
@@ -35,11 +35,11 @@ describe('useFilterState', () => {
 
     act(() => {
       const [, setFilters] = result.current;
-      setFilters({ name: 'test-task', labelSelector: 'env=prod' });
+      setFilters({ name: 'test-job', labelSelector: 'env=prod' });
     });
 
     const [filters] = result.current;
-    expect(filters.name).toBe('test-task');
+    expect(filters.name).toBe('test-job');
     expect(filters.labelSelector).toBe('env=prod');
   });
 

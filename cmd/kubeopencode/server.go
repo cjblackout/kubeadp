@@ -26,7 +26,7 @@ var serverCmd = &cobra.Command{
 	Long: `Start the KubeOpenCode UI server that provides REST API and web interface.
 
 The server exposes:
-  - REST API for Task and Agent management
+  - REST API for Job and Agent management
   - Embedded web UI for browser-based access
   - Health and readiness endpoints
 

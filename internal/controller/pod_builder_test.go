@@ -34,8 +34,8 @@ func TestSanitizeConfigMapKey(t *testing.T) {
 	}{
 		{
 			name:     "simple path",
-			filePath: "/workspace/task.md",
-			want:     "workspace-task.md",
+			filePath: "/workspace/job.md",
+			want:     "workspace-job.md",
 		},
 		{
 			name:     "nested path",
@@ -49,13 +49,13 @@ func TestSanitizeConfigMapKey(t *testing.T) {
 		},
 		{
 			name:     "no leading slash",
-			filePath: "workspace/task.md",
-			want:     "workspace-task.md",
+			filePath: "workspace/job.md",
+			want:     "workspace-job.md",
 		},
 		{
 			name:     "single file",
-			filePath: "/task.md",
-			want:     "task.md",
+			filePath: "/job.md",
+			want:     "job.md",
 		},
 		{
 			name:     "empty string",
@@ -128,12 +128,12 @@ func TestGetParentDir(t *testing.T) {
 		},
 		{
 			name:     "root level file",
-			filePath: "/task.md",
+			filePath: "/job.md",
 			want:     "/",
 		},
 		{
 			name:     "single file without path",
-			filePath: "task.md",
+			filePath: "job.md",
 			want:     "/",
 		},
 	}
@@ -157,7 +157,7 @@ func TestIsUnderPath(t *testing.T) {
 	}{
 		{
 			name:     "file under workspace",
-			filePath: "/workspace/task.md",
+			filePath: "/workspace/job.md",
 			basePath: "/workspace",
 			want:     true,
 		},
@@ -175,7 +175,7 @@ func TestIsUnderPath(t *testing.T) {
 		},
 		{
 			name:     "similar prefix but different path",
-			filePath: "/workspace-foo/task.md",
+			filePath: "/workspace-foo/job.md",
 			basePath: "/workspace",
 			want:     false,
 		},
@@ -187,7 +187,7 @@ func TestIsUnderPath(t *testing.T) {
 		},
 		{
 			name:     "basePath with trailing slash",
-			filePath: "/workspace/task.md",
+			filePath: "/workspace/job.md",
 			basePath: "/workspace/",
 			want:     true,
 		},
@@ -236,16 +236,16 @@ func TestSanitizeVolumeName(t *testing.T) {
 	}
 }
 
-func TestBuildPod_BasicTask(t *testing.T) {
-	task := &kubeopenv1alpha1.Task{
+func TestBuildPod_BasicJob(t *testing.T) {
+	job := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task",
+			Name:      "test-job",
 			Namespace: "default",
 			UID:       types.UID("test-uid"),
 		},
 	}
-	task.APIVersion = "kubeopencode.io/v1alpha1"
-	task.Kind = "Task"
+	job.APIVersion = "kubeopencode.io/v1alpha1"
+	job.Kind = "Job"
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
@@ -254,11 +254,11 @@ func TestBuildPod_BasicTask(t *testing.T) {
 		serviceAccountName: "test-sa",
 	}
 
-	pod := buildPod(task, "test-task-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
+	pod := buildPod(job, "test-job-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
 
 	// Verify pod metadata
-	if pod.Name != "test-task-pod" {
-		t.Errorf("Pod.Name = %q, want %q", pod.Name, "test-task-pod")
+	if pod.Name != "test-job-pod" {
+		t.Errorf("Pod.Name = %q, want %q", pod.Name, "test-job-pod")
 	}
 	if pod.Namespace != "default" {
 		t.Errorf("Pod.Namespace = %q, want %q", pod.Namespace, "default")
@@ -268,19 +268,19 @@ func TestBuildPod_BasicTask(t *testing.T) {
 	if pod.Labels["app"] != "kubeopencode" {
 		t.Errorf("Pod.Labels[app] = %q, want %q", pod.Labels["app"], "kubeopencode")
 	}
-	if pod.Labels["kubeopencode.io/task"] != "test-task" {
-		t.Errorf("Pod.Labels[kubeopencode.io/task] = %q, want %q", pod.Labels["kubeopencode.io/task"], "test-task")
+	if pod.Labels["kubeopencode.io/job"] != "test-job" {
+		t.Errorf("Pod.Labels[kubeopencode.io/job] = %q, want %q", pod.Labels["kubeopencode.io/job"], "test-job")
 	}
 
-	// Verify owner reference points to the Task
+	// Verify owner reference points to the Job
 	if len(pod.OwnerReferences) != 1 {
 		t.Fatalf("len(Pod.OwnerReferences) = %d, want 1", len(pod.OwnerReferences))
 	}
-	if pod.OwnerReferences[0].Name != "test-task" {
-		t.Errorf("Pod.OwnerReferences[0].Name = %q, want %q", pod.OwnerReferences[0].Name, "test-task")
+	if pod.OwnerReferences[0].Name != "test-job" {
+		t.Errorf("Pod.OwnerReferences[0].Name = %q, want %q", pod.OwnerReferences[0].Name, "test-job")
 	}
-	if pod.OwnerReferences[0].Kind != "Task" {
-		t.Errorf("Pod.OwnerReferences[0].Kind = %q, want %q", pod.OwnerReferences[0].Kind, "Task")
+	if pod.OwnerReferences[0].Kind != "Job" {
+		t.Errorf("Pod.OwnerReferences[0].Kind = %q, want %q", pod.OwnerReferences[0].Kind, "Job")
 	}
 
 	// Verify init containers (kubeadp-init should be first)
@@ -336,11 +336,11 @@ func TestBuildPod_BasicTask(t *testing.T) {
 	for _, env := range container.Env {
 		envMap[env.Name] = env.Value
 	}
-	if envMap["TASK_NAME"] != "test-task" {
-		t.Errorf("Env[TASK_NAME] = %q, want %q", envMap["TASK_NAME"], "test-task")
+	if envMap["JOB_NAME"] != "test-job" {
+		t.Errorf("Env[JOB_NAME] = %q, want %q", envMap["JOB_NAME"], "test-job")
 	}
-	if envMap["TASK_NAMESPACE"] != "default" {
-		t.Errorf("Env[TASK_NAMESPACE] = %q, want %q", envMap["TASK_NAMESPACE"], "default")
+	if envMap["JOB_NAMESPACE"] != "default" {
+		t.Errorf("Env[JOB_NAMESPACE] = %q, want %q", envMap["JOB_NAMESPACE"], "default")
 	}
 	if envMap["WORKSPACE_DIR"] != "/workspace" {
 		t.Errorf("Env[WORKSPACE_DIR] = %q, want %q", envMap["WORKSPACE_DIR"], "/workspace")
@@ -358,15 +358,15 @@ func TestBuildPod_BasicTask(t *testing.T) {
 }
 
 func TestBuildPod_WithCredentials(t *testing.T) {
-	task := &kubeopenv1alpha1.Task{
+	job := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task",
+			Name:      "test-job",
 			Namespace: "default",
 			UID:       types.UID("test-uid"),
 		},
 	}
-	task.APIVersion = "kubeopencode.io/v1alpha1"
-	task.Kind = "Task"
+	job.APIVersion = "kubeopencode.io/v1alpha1"
+	job.Kind = "Job"
 
 	envName := "API_TOKEN"
 	mountPath := "/home/agent/.ssh/id_rsa"
@@ -396,7 +396,7 @@ func TestBuildPod_WithCredentials(t *testing.T) {
 		},
 	}
 
-	pod := buildPod(task, "test-task-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
+	pod := buildPod(job, "test-job-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
 
 	container := pod.Spec.Containers[0]
 
@@ -445,15 +445,15 @@ func TestBuildPod_WithCredentials(t *testing.T) {
 }
 
 func TestBuildPod_WithEntireSecretCredential(t *testing.T) {
-	task := &kubeopenv1alpha1.Task{
+	job := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task",
+			Name:      "test-job",
 			Namespace: "default",
 			UID:       types.UID("test-uid"),
 		},
 	}
-	task.APIVersion = "kubeopencode.io/v1alpha1"
-	task.Kind = "Task"
+	job.APIVersion = "kubeopencode.io/v1alpha1"
+	job.Kind = "Job"
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
@@ -472,7 +472,7 @@ func TestBuildPod_WithEntireSecretCredential(t *testing.T) {
 		},
 	}
 
-	pod := buildPod(task, "test-task-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
+	pod := buildPod(job, "test-job-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
 
 	container := pod.Spec.Containers[0]
 
@@ -490,15 +490,15 @@ func TestBuildPod_WithEntireSecretCredential(t *testing.T) {
 }
 
 func TestBuildPod_WithMixedCredentials(t *testing.T) {
-	task := &kubeopenv1alpha1.Task{
+	job := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task",
+			Name:      "test-job",
 			Namespace: "default",
 			UID:       types.UID("test-uid"),
 		},
 	}
-	task.APIVersion = "kubeopencode.io/v1alpha1"
-	task.Kind = "Task"
+	job.APIVersion = "kubeopencode.io/v1alpha1"
+	job.Kind = "Job"
 
 	envName := "GITHUB_TOKEN"
 
@@ -527,7 +527,7 @@ func TestBuildPod_WithMixedCredentials(t *testing.T) {
 		},
 	}
 
-	pod := buildPod(task, "test-task-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
+	pod := buildPod(job, "test-job-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
 
 	container := pod.Spec.Containers[0]
 
@@ -562,15 +562,15 @@ func TestBuildPod_WithMixedCredentials(t *testing.T) {
 }
 
 func TestBuildPod_WithEntireSecretAsDirectory(t *testing.T) {
-	task := &kubeopenv1alpha1.Task{
+	job := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task",
+			Name:      "test-job",
 			Namespace: "default",
 			UID:       types.UID("test-uid"),
 		},
 	}
-	task.APIVersion = "kubeopencode.io/v1alpha1"
-	task.Kind = "Task"
+	job.APIVersion = "kubeopencode.io/v1alpha1"
+	job.Kind = "Job"
 
 	mountPath := "/etc/ssl/certs"
 	var fileMode int32 = 0400
@@ -594,7 +594,7 @@ func TestBuildPod_WithEntireSecretAsDirectory(t *testing.T) {
 		},
 	}
 
-	pod := buildPod(task, "test-task-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
+	pod := buildPod(job, "test-job-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
 
 	container := pod.Spec.Containers[0]
 
@@ -648,15 +648,15 @@ func TestBuildPod_WithEntireSecretAsDirectory(t *testing.T) {
 }
 
 func TestBuildPod_WithPodScheduling(t *testing.T) {
-	task := &kubeopenv1alpha1.Task{
+	job := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task",
+			Name:      "test-job",
 			Namespace: "default",
 			UID:       types.UID("test-uid"),
 		},
 	}
-	task.APIVersion = "kubeopencode.io/v1alpha1"
-	task.Kind = "Task"
+	job.APIVersion = "kubeopencode.io/v1alpha1"
+	job.Kind = "Job"
 
 	runtimeClass := "gvisor"
 	cfg := agentConfig{
@@ -685,7 +685,7 @@ func TestBuildPod_WithPodScheduling(t *testing.T) {
 		},
 	}
 
-	pod := buildPod(task, "test-task-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
+	pod := buildPod(job, "test-job-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
 
 	// Verify node selector
 	if pod.Spec.NodeSelector["node-type"] != "gpu" {
@@ -716,17 +716,17 @@ func TestBuildPod_WithPodScheduling(t *testing.T) {
 }
 
 // TestBuildPod_WithPodSpecAnnotations verifies that podSpec.annotations are
-// applied to the Task Pod's ObjectMeta. See issue #280.
+// applied to the Job Pod's ObjectMeta. See issue #280.
 func TestBuildPod_WithPodSpecAnnotations(t *testing.T) {
-	task := &kubeopenv1alpha1.Task{
+	job := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task",
+			Name:      "test-job",
 			Namespace: "default",
 			UID:       types.UID("test-uid"),
 		},
 	}
-	task.APIVersion = "kubeopencode.io/v1alpha1"
-	task.Kind = "Task"
+	job.APIVersion = "kubeopencode.io/v1alpha1"
+	job.Kind = "Job"
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
@@ -741,7 +741,7 @@ func TestBuildPod_WithPodSpecAnnotations(t *testing.T) {
 		},
 	}
 
-	pod := buildPod(task, "test-task-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
+	pod := buildPod(job, "test-job-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
 
 	if pod.Annotations == nil {
 		t.Fatal("expected pod annotations, got nil")
@@ -762,15 +762,15 @@ func TestBuildPod_WithPodSpecAnnotations(t *testing.T) {
 // TestBuildPod_WithoutPodSpecAnnotations verifies that pods have no annotations
 // when podSpec.annotations is not set.
 func TestBuildPod_WithoutPodSpecAnnotations(t *testing.T) {
-	task := &kubeopenv1alpha1.Task{
+	job := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task",
+			Name:      "test-job",
 			Namespace: "default",
 			UID:       types.UID("test-uid"),
 		},
 	}
-	task.APIVersion = "kubeopencode.io/v1alpha1"
-	task.Kind = "Task"
+	job.APIVersion = "kubeopencode.io/v1alpha1"
+	job.Kind = "Job"
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
@@ -779,7 +779,7 @@ func TestBuildPod_WithoutPodSpecAnnotations(t *testing.T) {
 		serviceAccountName: "test-sa",
 	}
 
-	pod := buildPod(task, "test-task-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
+	pod := buildPod(job, "test-job-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
 
 	for k := range pod.Annotations {
 		t.Errorf("expected no pod annotations, found %q=%q", k, pod.Annotations[k])
@@ -787,15 +787,15 @@ func TestBuildPod_WithoutPodSpecAnnotations(t *testing.T) {
 }
 
 func TestBuildPod_WithContextConfigMap(t *testing.T) {
-	task := &kubeopenv1alpha1.Task{
+	job := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task",
+			Name:      "test-job",
 			Namespace: "default",
 			UID:       types.UID("test-uid"),
 		},
 	}
-	task.APIVersion = "kubeopencode.io/v1alpha1"
-	task.Kind = "Task"
+	job.APIVersion = "kubeopencode.io/v1alpha1"
+	job.Kind = "Job"
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
@@ -806,27 +806,27 @@ func TestBuildPod_WithContextConfigMap(t *testing.T) {
 
 	contextConfigMap := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task-context",
+			Name:      "test-job-context",
 			Namespace: "default",
 		},
 		Data: map[string]string{
-			"workspace-task.md": "# Test Task",
+			"workspace-job.md": "# Test Job",
 		},
 	}
 
 	fileMounts := []fileMount{
-		{filePath: "/workspace/task.md"},
+		{filePath: "/workspace/job.md"},
 	}
 
-	pod := buildPod(task, "test-task-pod", cfg, contextConfigMap, fileMounts, nil, nil, defaultSystemConfig(), "")
+	pod := buildPod(job, "test-job-pod", cfg, contextConfigMap, fileMounts, nil, nil, defaultSystemConfig(), "")
 
 	// Verify context-files volume exists (for init container to read from)
 	var foundContextVolume bool
 	for _, vol := range pod.Spec.Volumes {
 		if vol.Name == "context-files" && vol.ConfigMap != nil {
 			foundContextVolume = true
-			if vol.ConfigMap.Name != "test-task-context" {
-				t.Errorf("context-files volume ConfigMap.Name = %q, want %q", vol.ConfigMap.Name, "test-task-context")
+			if vol.ConfigMap.Name != "test-job-context" {
+				t.Errorf("context-files volume ConfigMap.Name = %q, want %q", vol.ConfigMap.Name, "test-job-context")
 			}
 		}
 	}
@@ -888,15 +888,15 @@ func TestBuildPod_WithContextConfigMap(t *testing.T) {
 }
 
 func TestBuildPod_WithDirMounts(t *testing.T) {
-	task := &kubeopenv1alpha1.Task{
+	job := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task",
+			Name:      "test-job",
 			Namespace: "default",
 			UID:       types.UID("test-uid"),
 		},
 	}
-	task.APIVersion = "kubeopencode.io/v1alpha1"
-	task.Kind = "Task"
+	job.APIVersion = "kubeopencode.io/v1alpha1"
+	job.Kind = "Job"
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
@@ -913,7 +913,7 @@ func TestBuildPod_WithDirMounts(t *testing.T) {
 		},
 	}
 
-	pod := buildPod(task, "test-task-pod", cfg, nil, nil, dirMounts, nil, defaultSystemConfig(), "")
+	pod := buildPod(job, "test-job-pod", cfg, nil, nil, dirMounts, nil, defaultSystemConfig(), "")
 
 	// Verify dir-mount volume exists (for init container to read from)
 	var foundDirVolume bool
@@ -979,15 +979,15 @@ func TestBuildPod_WithDirMounts(t *testing.T) {
 }
 
 func TestBuildPod_WithGitMounts(t *testing.T) {
-	task := &kubeopenv1alpha1.Task{
+	job := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task",
+			Name:      "test-job",
 			Namespace: "default",
 			UID:       "test-uid",
 		},
 		TypeMeta: metav1.TypeMeta{
 			APIVersion: "kubeopencode.io/v1alpha1",
-			Kind:       "Task",
+			Kind:       "Job",
 		},
 	}
 
@@ -1010,7 +1010,7 @@ func TestBuildPod_WithGitMounts(t *testing.T) {
 		},
 	}
 
-	pod := buildPod(task, "test-task-pod", cfg, nil, nil, nil, gitMounts, defaultSystemConfig(), "")
+	pod := buildPod(job, "test-job-pod", cfg, nil, nil, nil, gitMounts, defaultSystemConfig(), "")
 
 	// Verify init containers exist (kubeadp-init first, then git-init-0)
 	if len(pod.Spec.InitContainers) != 2 {
@@ -1100,15 +1100,15 @@ func TestBuildPod_WithGitMounts(t *testing.T) {
 }
 
 func TestBuildPod_WithGitMountsAndAuth(t *testing.T) {
-	task := &kubeopenv1alpha1.Task{
+	job := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task",
+			Name:      "test-job",
 			Namespace: "default",
 			UID:       "test-uid",
 		},
 		TypeMeta: metav1.TypeMeta{
 			APIVersion: "kubeopencode.io/v1alpha1",
-			Kind:       "Task",
+			Kind:       "Job",
 		},
 	}
 
@@ -1131,7 +1131,7 @@ func TestBuildPod_WithGitMountsAndAuth(t *testing.T) {
 		},
 	}
 
-	pod := buildPod(task, "test-task-pod", cfg, nil, nil, nil, gitMounts, defaultSystemConfig(), "")
+	pod := buildPod(job, "test-job-pod", cfg, nil, nil, nil, gitMounts, defaultSystemConfig(), "")
 
 	// Verify we have 2 init containers (kubeadp-init + git-init)
 	if len(pod.Spec.InitContainers) != 2 {
@@ -1327,14 +1327,14 @@ func TestBuildContextInitContainer(t *testing.T) {
 			name:         "with file mounts only",
 			workspaceDir: "/workspace",
 			fileMounts: []fileMount{
-				{filePath: "/workspace/task.md"},
+				{filePath: "/workspace/job.md"},
 				{filePath: "/workspace/guides/readme.md"},
 			},
 			dirMounts: nil,
 			wantEnvVars: map[string]string{
 				"WORKSPACE_DIR":  "/workspace",
 				"CONFIGMAP_PATH": "/configmap-files",
-				"FILE_MAPPINGS":  `[{"key":"workspace-task.md","targetPath":"/workspace/task.md"},{"key":"workspace-guides-readme.md","targetPath":"/workspace/guides/readme.md"}]`,
+				"FILE_MAPPINGS":  `[{"key":"workspace-job.md","targetPath":"/workspace/job.md"},{"key":"workspace-guides-readme.md","targetPath":"/workspace/guides/readme.md"}]`,
 			},
 		},
 		{
@@ -1355,7 +1355,7 @@ func TestBuildContextInitContainer(t *testing.T) {
 			name:         "with both file and dir mounts",
 			workspaceDir: "/workspace",
 			fileMounts: []fileMount{
-				{filePath: "/workspace/task.md"},
+				{filePath: "/workspace/job.md"},
 			},
 			dirMounts: []dirMount{
 				{dirPath: "/workspace/guides", configMapName: "guides-cm"},
@@ -1363,7 +1363,7 @@ func TestBuildContextInitContainer(t *testing.T) {
 			wantEnvVars: map[string]string{
 				"WORKSPACE_DIR":  "/workspace",
 				"CONFIGMAP_PATH": "/configmap-files",
-				"FILE_MAPPINGS":  `[{"key":"workspace-task.md","targetPath":"/workspace/task.md"}]`,
+				"FILE_MAPPINGS":  `[{"key":"workspace-job.md","targetPath":"/workspace/job.md"}]`,
 				"DIR_MAPPINGS":   `[{"sourcePath":"/configmap-dir-0","targetPath":"/workspace/guides"}]`,
 			},
 		},
@@ -1371,13 +1371,13 @@ func TestBuildContextInitContainer(t *testing.T) {
 			name:         "with custom workspace dir",
 			workspaceDir: "/home/agent/work",
 			fileMounts: []fileMount{
-				{filePath: "/home/agent/work/task.md"},
+				{filePath: "/home/agent/work/job.md"},
 			},
 			dirMounts: nil,
 			wantEnvVars: map[string]string{
 				"WORKSPACE_DIR":  "/home/agent/work",
 				"CONFIGMAP_PATH": "/configmap-files",
-				"FILE_MAPPINGS":  `[{"key":"home-agent-work-task.md","targetPath":"/home/agent/work/task.md"}]`,
+				"FILE_MAPPINGS":  `[{"key":"home-agent-work-job.md","targetPath":"/home/agent/work/job.md"}]`,
 			},
 		},
 	}
@@ -1442,15 +1442,15 @@ func TestBuildContextInitContainer(t *testing.T) {
 // TestBuildPod_WithExternalFileMounts tests that files mounted outside of /workspace
 // are properly handled by creating shared emptyDir volumes.
 func TestBuildPod_WithExternalFileMounts(t *testing.T) {
-	task := &kubeopenv1alpha1.Task{
+	job := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task",
+			Name:      "test-job",
 			Namespace: "default",
 			UID:       types.UID("test-uid"),
 		},
 	}
-	task.APIVersion = "kubeopencode.io/v1alpha1"
-	task.Kind = "Task"
+	job.APIVersion = "kubeopencode.io/v1alpha1"
+	job.Kind = "Job"
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
@@ -1461,22 +1461,22 @@ func TestBuildPod_WithExternalFileMounts(t *testing.T) {
 
 	contextConfigMap := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task-context",
+			Name:      "test-job-context",
 			Namespace: "default",
 		},
 		Data: map[string]string{
-			"workspace-task.md":                "# Test Task",
+			"workspace-job.md":                 "# Test Job",
 			"etc-github-app-github-app-iat.sh": "#!/bin/bash\necho token",
 		},
 	}
 
 	// File mounts: one inside /workspace, one outside (in /etc/github-app)
 	fileMounts := []fileMount{
-		{filePath: "/workspace/task.md"},
+		{filePath: "/workspace/job.md"},
 		{filePath: "/etc/github-app/github-app-iat.sh"},
 	}
 
-	pod := buildPod(task, "test-task-pod", cfg, contextConfigMap, fileMounts, nil, nil, defaultSystemConfig(), "")
+	pod := buildPod(job, "test-job-pod", cfg, contextConfigMap, fileMounts, nil, nil, defaultSystemConfig(), "")
 
 	// Verify workspace emptyDir volume exists
 	var foundWorkspaceVolume bool
@@ -1571,9 +1571,9 @@ func TestResolveMountPath(t *testing.T) {
 		},
 		{
 			name:         "absolute path with workspace prefix unchanged",
-			mountPath:    "/workspace/task.md",
+			mountPath:    "/workspace/job.md",
 			workspaceDir: "/workspace",
-			want:         "/workspace/task.md",
+			want:         "/workspace/job.md",
 		},
 		{
 			name:         "relative path gets prefixed",
@@ -1583,9 +1583,9 @@ func TestResolveMountPath(t *testing.T) {
 		},
 		{
 			name:         "simple filename gets prefixed",
-			mountPath:    "task-context.md",
+			mountPath:    "job-context.md",
 			workspaceDir: "/workspace",
-			want:         "/workspace/task-context.md",
+			want:         "/workspace/job-context.md",
 		},
 		{
 			name:         "dot-slash relative path gets prefixed",
@@ -1618,15 +1618,15 @@ func TestResolveMountPath(t *testing.T) {
 }
 
 func TestBuildPod_WithOpenCodeConfig(t *testing.T) {
-	task := &kubeopenv1alpha1.Task{
+	job := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task",
+			Name:      "test-job",
 			Namespace: "default",
 			UID:       types.UID("test-uid"),
 		},
 	}
-	task.APIVersion = "kubeopencode.io/v1alpha1"
-	task.Kind = "Task"
+	job.APIVersion = "kubeopencode.io/v1alpha1"
+	job.Kind = "Job"
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
@@ -1637,11 +1637,11 @@ func TestBuildPod_WithOpenCodeConfig(t *testing.T) {
 	}
 
 	// Create a ConfigMap with the config content
-	// Use sanitizeConfigMapKey to match the key generated by task_controller
+	// Use sanitizeConfigMapKey to match the key generated by job_controller
 	expectedConfigKey := sanitizeConfigMapKey(OpenCodeConfigPath)
 	configMap := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task-context",
+			Name:      "test-job-context",
 			Namespace: "default",
 		},
 		Data: map[string]string{
@@ -1654,7 +1654,7 @@ func TestBuildPod_WithOpenCodeConfig(t *testing.T) {
 		{filePath: OpenCodeConfigPath},
 	}
 
-	pod := buildPod(task, "test-task-pod", cfg, configMap, fileMounts, nil, nil, defaultSystemConfig(), "")
+	pod := buildPod(job, "test-job-pod", cfg, configMap, fileMounts, nil, nil, defaultSystemConfig(), "")
 
 	// Verify OPENCODE_CONFIG env var is set
 	container := pod.Spec.Containers[0]
@@ -1697,15 +1697,15 @@ func TestBuildPod_WithOpenCodeConfig(t *testing.T) {
 }
 
 func TestBuildPod_WithoutOpenCodeConfig(t *testing.T) {
-	task := &kubeopenv1alpha1.Task{
+	job := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task",
+			Name:      "test-job",
 			Namespace: "default",
 			UID:       types.UID("test-uid"),
 		},
 	}
-	task.APIVersion = "kubeopencode.io/v1alpha1"
-	task.Kind = "Task"
+	job.APIVersion = "kubeopencode.io/v1alpha1"
+	job.Kind = "Job"
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
@@ -1715,7 +1715,7 @@ func TestBuildPod_WithoutOpenCodeConfig(t *testing.T) {
 		config:             nil, // No config provided
 	}
 
-	pod := buildPod(task, "test-task-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
+	pod := buildPod(job, "test-job-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
 
 	// Verify OPENCODE_CONFIG env var is NOT set
 	container := pod.Spec.Containers[0]
@@ -1749,11 +1749,11 @@ func hasToolsVolumeMount(c *corev1.Container) bool {
 // buildSkillsPluginsTestArtifacts constructs a ConfigMap and fileMounts that
 // mirror what skill_processor produces when injecting skills/plugins into
 // opencode.json. Returns inputs suitable for buildPod.
-func buildSkillsPluginsTestArtifacts(taskName string) (*corev1.ConfigMap, []fileMount) {
+func buildSkillsPluginsTestArtifacts(jobName string) (*corev1.ConfigMap, []fileMount) {
 	configKey := sanitizeConfigMapKey(OpenCodeConfigPath)
 	cm := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      taskName + "-context",
+			Name:      jobName + "-context",
 			Namespace: "default",
 		},
 		Data: map[string]string{
@@ -1769,15 +1769,15 @@ func buildSkillsPluginsTestArtifacts(taskName string) (*corev1.ConfigMap, []file
 // container still receives the /tools volume mount so it can write the
 // injected opencode.json. Regression guard for PR #242.
 func TestBuildPod_SkillsOnly_MountsToolsVolume(t *testing.T) {
-	task := &kubeopenv1alpha1.Task{
+	job := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task",
+			Name:      "test-job",
 			Namespace: "default",
 			UID:       types.UID("test-uid"),
 		},
 	}
-	task.APIVersion = "kubeopencode.io/v1alpha1"
-	task.Kind = "Task"
+	job.APIVersion = "kubeopencode.io/v1alpha1"
+	job.Kind = "Job"
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
@@ -1794,8 +1794,8 @@ func TestBuildPod_SkillsOnly_MountsToolsVolume(t *testing.T) {
 		},
 	}
 
-	cm, fileMounts := buildSkillsPluginsTestArtifacts(task.Name)
-	pod := buildPod(task, "test-task-pod", cfg, cm, fileMounts, nil, nil, defaultSystemConfig(), "")
+	cm, fileMounts := buildSkillsPluginsTestArtifacts(job.Name)
+	pod := buildPod(job, "test-job-pod", cfg, cm, fileMounts, nil, nil, defaultSystemConfig(), "")
 
 	contextInit := findContextInitContainer(pod)
 	if contextInit == nil {
@@ -1822,15 +1822,15 @@ func TestBuildPod_SkillsOnly_MountsToolsVolume(t *testing.T) {
 // context-init container still receives the /tools volume mount.
 // Regression guard for PR #242.
 func TestBuildPod_ServerPluginsOnly_MountsToolsVolume(t *testing.T) {
-	task := &kubeopenv1alpha1.Task{
+	job := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task",
+			Name:      "test-job",
 			Namespace: "default",
 			UID:       types.UID("test-uid"),
 		},
 	}
-	task.APIVersion = "kubeopencode.io/v1alpha1"
-	task.Kind = "Task"
+	job.APIVersion = "kubeopencode.io/v1alpha1"
+	job.Kind = "Job"
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
@@ -1842,8 +1842,8 @@ func TestBuildPod_ServerPluginsOnly_MountsToolsVolume(t *testing.T) {
 		},
 	}
 
-	cm, fileMounts := buildSkillsPluginsTestArtifacts(task.Name)
-	pod := buildPod(task, "test-task-pod", cfg, cm, fileMounts, nil, nil, defaultSystemConfig(), "")
+	cm, fileMounts := buildSkillsPluginsTestArtifacts(job.Name)
+	pod := buildPod(job, "test-job-pod", cfg, cm, fileMounts, nil, nil, defaultSystemConfig(), "")
 
 	contextInit := findContextInitContainer(pod)
 	if contextInit == nil {
@@ -1870,15 +1870,15 @@ func TestBuildPod_ServerPluginsOnly_MountsToolsVolume(t *testing.T) {
 // /tools volume is NOT mounted into context-init, because TUI plugins do
 // not require opencode.json to be materialized at /tools/opencode.json.
 func TestBuildPod_TUIPluginsOnly_NoToolsMount(t *testing.T) {
-	task := &kubeopenv1alpha1.Task{
+	job := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task",
+			Name:      "test-job",
 			Namespace: "default",
 			UID:       types.UID("test-uid"),
 		},
 	}
-	task.APIVersion = "kubeopencode.io/v1alpha1"
-	task.Kind = "Task"
+	job.APIVersion = "kubeopencode.io/v1alpha1"
+	job.Kind = "Job"
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
@@ -1894,7 +1894,7 @@ func TestBuildPod_TUIPluginsOnly_NoToolsMount(t *testing.T) {
 	fileMounts := []fileMount{{filePath: contextFilePath}}
 	cm := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      task.Name + "-context",
+			Name:      job.Name + "-context",
 			Namespace: "default",
 		},
 		Data: map[string]string{
@@ -1902,7 +1902,7 @@ func TestBuildPod_TUIPluginsOnly_NoToolsMount(t *testing.T) {
 		},
 	}
 
-	pod := buildPod(task, "test-task-pod", cfg, cm, fileMounts, nil, nil, defaultSystemConfig(), "")
+	pod := buildPod(job, "test-job-pod", cfg, cm, fileMounts, nil, nil, defaultSystemConfig(), "")
 
 	contextInit := findContextInitContainer(pod)
 	if contextInit == nil {
@@ -1914,15 +1914,15 @@ func TestBuildPod_TUIPluginsOnly_NoToolsMount(t *testing.T) {
 }
 
 func TestBuildPod_WithContextFile(t *testing.T) {
-	task := &kubeopenv1alpha1.Task{
+	job := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task",
+			Name:      "test-job",
 			Namespace: "default",
 			UID:       types.UID("test-uid"),
 		},
 	}
-	task.APIVersion = "kubeopencode.io/v1alpha1"
-	task.Kind = "Task"
+	job.APIVersion = "kubeopencode.io/v1alpha1"
+	job.Kind = "Job"
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
@@ -1939,7 +1939,7 @@ func TestBuildPod_WithContextFile(t *testing.T) {
 
 	contextConfigMap := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task-context",
+			Name:      "test-job-context",
 			Namespace: "default",
 		},
 		Data: map[string]string{
@@ -1947,7 +1947,7 @@ func TestBuildPod_WithContextFile(t *testing.T) {
 		},
 	}
 
-	pod := buildPod(task, "test-task-pod", cfg, contextConfigMap, fileMounts, nil, nil, defaultSystemConfig(), "")
+	pod := buildPod(job, "test-job-pod", cfg, contextConfigMap, fileMounts, nil, nil, defaultSystemConfig(), "")
 
 	// Verify OPENCODE_CONFIG_CONTENT env var is set
 	container := pod.Spec.Containers[0]
@@ -1968,15 +1968,15 @@ func TestBuildPod_WithContextFile(t *testing.T) {
 }
 
 func TestBuildPod_WithoutContextFile(t *testing.T) {
-	task := &kubeopenv1alpha1.Task{
+	job := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task",
+			Name:      "test-job",
 			Namespace: "default",
 			UID:       types.UID("test-uid"),
 		},
 	}
-	task.APIVersion = "kubeopencode.io/v1alpha1"
-	task.Kind = "Task"
+	job.APIVersion = "kubeopencode.io/v1alpha1"
+	job.Kind = "Job"
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
@@ -1985,12 +1985,12 @@ func TestBuildPod_WithoutContextFile(t *testing.T) {
 		serviceAccountName: "test-sa",
 	}
 
-	// No context file mount - only task.md
+	// No context file mount - only job.md
 	fileMounts := []fileMount{
-		{filePath: "/workspace/task.md"},
+		{filePath: "/workspace/job.md"},
 	}
 
-	pod := buildPod(task, "test-task-pod", cfg, nil, fileMounts, nil, nil, defaultSystemConfig(), "")
+	pod := buildPod(job, "test-job-pod", cfg, nil, fileMounts, nil, nil, defaultSystemConfig(), "")
 
 	// Verify OPENCODE_CONFIG_CONTENT env var is NOT set
 	container := pod.Spec.Containers[0]
@@ -2001,19 +2001,19 @@ func TestBuildPod_WithoutContextFile(t *testing.T) {
 	}
 }
 
-func TestBuildPod_AgentRef_WithTaskSubmitCommand(t *testing.T) {
-	task := &kubeopenv1alpha1.Task{
+func TestBuildPod_AgentRef_WithJobSubmitCommand(t *testing.T) {
+	job := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task",
+			Name:      "test-job",
 			Namespace: "default",
 			UID:       types.UID("test-uid"),
 		},
-		Spec: kubeopenv1alpha1.TaskSpec{
+		Spec: kubeopenv1alpha1.JobSpec{
 			AgentRef: &kubeopenv1alpha1.AgentReference{Name: "test-agent"},
 		},
 	}
-	task.APIVersion = "kubeopencode.io/v1alpha1"
-	task.Kind = "Task"
+	job.APIVersion = "kubeopencode.io/v1alpha1"
+	job.Kind = "Job"
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
@@ -2024,22 +2024,22 @@ func TestBuildPod_AgentRef_WithTaskSubmitCommand(t *testing.T) {
 
 	serverURL := "http://test-agent.default.svc.cluster.local:4096"
 	sys := defaultSystemConfig()
-	pod := buildPod(task, "test-task-pod", cfg, nil, nil, nil, nil, sys, serverURL)
+	pod := buildPod(job, "test-job-pod", cfg, nil, nil, nil, nil, sys, serverURL)
 	if pod == nil {
 		t.Fatal("buildPod returned nil")
 	}
 	container := pod.Spec.Containers[0]
 
-	// The Task Pod only runs the small HTTP client `kubeopencode task-submit`,
+	// The Job Pod only runs the small HTTP client `kubeopencode job-submit`,
 	// shipped in the unified system image (not the opencode-only attach image).
 	if container.Image != sys.systemImage {
 		t.Errorf("Container.Image = %q, want the system image %q", container.Image, sys.systemImage)
 	}
 	joined := strings.Join(container.Command, " ")
-	if len(container.Command) < 2 || container.Command[0] != "/kubeopencode" || container.Command[1] != "task-submit" {
-		t.Fatalf("Container.Command = %v, want /kubeopencode task-submit ...", container.Command)
+	if len(container.Command) < 2 || container.Command[0] != "/kubeopencode" || container.Command[1] != "job-submit" {
+		t.Fatalf("Container.Command = %v, want /kubeopencode job-submit ...", container.Command)
 	}
-	for _, want := range []string{"--url " + serverURL, "--task-file /workspace/task.md", "--token-file " + KubeadpClientMountPath + "/" + KubeadpAPITokenKey, "--project " + DefaultTaskProject} {
+	for _, want := range []string{"--url " + serverURL, "--job-file /workspace/job.md", "--token-file " + KubeadpClientMountPath + "/" + KubeadpAPITokenKey, "--project " + DefaultJobProject} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("command should contain %q, got: %s", want, joined)
 		}
@@ -2050,15 +2050,15 @@ func TestBuildPod_AgentRef_WithTaskSubmitCommand(t *testing.T) {
 }
 
 func TestBuildPod_AgentRef_WithCustomCommand_KeepsExecutorImage(t *testing.T) {
-	task := &kubeopenv1alpha1.Task{
+	job := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task",
+			Name:      "test-job",
 			Namespace: "default",
 			UID:       types.UID("test-uid"),
 		},
 	}
-	task.APIVersion = "kubeopencode.io/v1alpha1"
-	task.Kind = "Task"
+	job.APIVersion = "kubeopencode.io/v1alpha1"
+	job.Kind = "Job"
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
@@ -2069,7 +2069,7 @@ func TestBuildPod_AgentRef_WithCustomCommand_KeepsExecutorImage(t *testing.T) {
 	}
 
 	serverURL := "http://test-agent.default.svc.cluster.local:4096"
-	pod := buildPod(task, "test-task-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), serverURL)
+	pod := buildPod(job, "test-job-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), serverURL)
 
 	if pod == nil {
 		t.Fatal("buildPod returned nil")
@@ -2090,15 +2090,15 @@ func TestBuildPod_AgentRef_WithCustomCommand_KeepsExecutorImage(t *testing.T) {
 }
 
 func TestBuildPod_TemplateRef_WithoutAttachCommand(t *testing.T) {
-	task := &kubeopenv1alpha1.Task{
+	job := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task",
+			Name:      "test-job",
 			Namespace: "default",
 			UID:       types.UID("test-uid"),
 		},
 	}
-	task.APIVersion = "kubeopencode.io/v1alpha1"
-	task.Kind = "Task"
+	job.APIVersion = "kubeopencode.io/v1alpha1"
+	job.Kind = "Job"
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
@@ -2108,7 +2108,7 @@ func TestBuildPod_TemplateRef_WithoutAttachCommand(t *testing.T) {
 	}
 
 	// Empty serverURL means Pod mode
-	pod := buildPod(task, "test-task-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
+	pod := buildPod(job, "test-job-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
 
 	// Verify pod was created
 	if pod == nil {
@@ -2133,25 +2133,25 @@ func TestBuildPod_TemplateRef_WithoutAttachCommand(t *testing.T) {
 	if !strings.Contains(container.Command[2], "opencode models --refresh") {
 		t.Errorf("Command should include models warmup step for templateRef path, got: %s", container.Command[2])
 	}
-	// Verify the command includes --title with task name prefix
+	// Verify the command includes --title with job name prefix
 	if !strings.Contains(container.Command[2], "--title") {
 		t.Errorf("Command should contain --title flag")
 	}
-	if !strings.Contains(container.Command[2], "kubeopencode/default/test-task") {
+	if !strings.Contains(container.Command[2], "kubeopencode/default/test-job") {
 		t.Errorf("Command --title should contain deterministic session title, got: %s", container.Command[2])
 	}
 }
 
 func TestBuildPod_SkipsOPENCODE_PERMISSIONWhenConfigHasPermission(t *testing.T) {
-	task := &kubeopenv1alpha1.Task{
+	job := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task",
+			Name:      "test-job",
 			Namespace: "default",
 			UID:       types.UID("test-uid"),
 		},
 	}
-	task.APIVersion = "kubeopencode.io/v1alpha1"
-	task.Kind = "Task"
+	job.APIVersion = "kubeopencode.io/v1alpha1"
+	job.Kind = "Job"
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
@@ -2161,7 +2161,7 @@ func TestBuildPod_SkipsOPENCODE_PERMISSIONWhenConfigHasPermission(t *testing.T) 
 		config:             &runtime.RawExtension{Raw: []byte(`{"permission": "ask", "model": "gpt-4"}`)},
 	}
 
-	pod := buildPod(task, "test-task-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
+	pod := buildPod(job, "test-job-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
 
 	container := pod.Spec.Containers[0]
 
@@ -2174,15 +2174,15 @@ func TestBuildPod_SkipsOPENCODE_PERMISSIONWhenConfigHasPermission(t *testing.T) 
 }
 
 func TestBuildPod_SetsOPENCODE_PERMISSIONWhenConfigHasNoPermission(t *testing.T) {
-	task := &kubeopenv1alpha1.Task{
+	job := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task",
+			Name:      "test-job",
 			Namespace: "default",
 			UID:       types.UID("test-uid"),
 		},
 	}
-	task.APIVersion = "kubeopencode.io/v1alpha1"
-	task.Kind = "Task"
+	job.APIVersion = "kubeopencode.io/v1alpha1"
+	job.Kind = "Job"
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
@@ -2192,7 +2192,7 @@ func TestBuildPod_SetsOPENCODE_PERMISSIONWhenConfigHasNoPermission(t *testing.T)
 		config:             &runtime.RawExtension{Raw: []byte(`{"model": "gpt-4"}`)},
 	}
 
-	pod := buildPod(task, "test-task-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
+	pod := buildPod(job, "test-job-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
 
 	container := pod.Spec.Containers[0]
 
@@ -2212,15 +2212,15 @@ func TestBuildPod_SetsOPENCODE_PERMISSIONWhenConfigHasNoPermission(t *testing.T)
 }
 
 func TestBuildPod_SessionTitleDeterministic(t *testing.T) {
-	task := &kubeopenv1alpha1.Task{
+	job := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "my-task",
+			Name:      "my-job",
 			Namespace: "default",
 			UID:       types.UID("test-uid"),
 		},
 	}
-	task.APIVersion = "kubeopencode.io/v1alpha1"
-	task.Kind = "Task"
+	job.APIVersion = "kubeopencode.io/v1alpha1"
+	job.Kind = "Job"
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
@@ -2229,25 +2229,25 @@ func TestBuildPod_SessionTitleDeterministic(t *testing.T) {
 		serviceAccountName: "test-sa",
 	}
 
-	pod := buildPod(task, "my-task-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
+	pod := buildPod(job, "my-job-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
 	container := pod.Spec.Containers[0]
 
-	// Should contain unique title format: kubeopencode/<namespace>/<task-name>/<uid-prefix>
-	if !strings.Contains(container.Command[2], "'kubeopencode/default/my-task/test-uid") {
+	// Should contain unique title format: kubeopencode/<namespace>/<job-name>/<uid-prefix>
+	if !strings.Contains(container.Command[2], "'kubeopencode/default/my-job/test-uid") {
 		t.Errorf("Command --title should contain unique session title with UID prefix, got: %s", container.Command[2])
 	}
 }
 
 func TestBuildPod_SessionTitleNotSetForCustomCommand(t *testing.T) {
-	task := &kubeopenv1alpha1.Task{
+	job := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task",
+			Name:      "test-job",
 			Namespace: "default",
 			UID:       types.UID("test-uid"),
 		},
 	}
-	task.APIVersion = "kubeopencode.io/v1alpha1"
-	task.Kind = "Task"
+	job.APIVersion = "kubeopencode.io/v1alpha1"
+	job.Kind = "Job"
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
@@ -2257,7 +2257,7 @@ func TestBuildPod_SessionTitleNotSetForCustomCommand(t *testing.T) {
 		command:            []string{"sh", "-c", "echo hello"},
 	}
 
-	pod := buildPod(task, "test-task-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
+	pod := buildPod(job, "test-job-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
 	container := pod.Spec.Containers[0]
 
 	// Custom command should not be modified
@@ -2420,15 +2420,15 @@ func TestBuildCABundleVolumeMountEnv_SecretDefaultKey(t *testing.T) {
 }
 
 func TestBuildPod_WithCABundleConfigMap(t *testing.T) {
-	task := &kubeopenv1alpha1.Task{
+	job := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task",
+			Name:      "test-job",
 			Namespace: "default",
 			UID:       types.UID("test-uid"),
 		},
 	}
-	task.APIVersion = "kubeopencode.io/v1alpha1"
-	task.Kind = "Task"
+	job.APIVersion = "kubeopencode.io/v1alpha1"
+	job.Kind = "Job"
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
@@ -2443,7 +2443,7 @@ func TestBuildPod_WithCABundleConfigMap(t *testing.T) {
 		},
 	}
 
-	pod := buildPod(task, "test-task-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
+	pod := buildPod(job, "test-job-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
 
 	// Verify CA bundle volume exists with correct ConfigMap source
 	var foundCAVolume bool
@@ -2509,15 +2509,15 @@ func TestBuildPod_WithCABundleConfigMap(t *testing.T) {
 }
 
 func TestBuildPod_WithCABundleSecret(t *testing.T) {
-	task := &kubeopenv1alpha1.Task{
+	job := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task",
+			Name:      "test-job",
 			Namespace: "default",
 			UID:       types.UID("test-uid"),
 		},
 	}
-	task.APIVersion = "kubeopencode.io/v1alpha1"
-	task.Kind = "Task"
+	job.APIVersion = "kubeopencode.io/v1alpha1"
+	job.Kind = "Job"
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
@@ -2532,7 +2532,7 @@ func TestBuildPod_WithCABundleSecret(t *testing.T) {
 		},
 	}
 
-	pod := buildPod(task, "test-task-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
+	pod := buildPod(job, "test-job-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
 
 	// Verify CA bundle volume exists with correct Secret source
 	var foundCAVolume bool
@@ -2601,15 +2601,15 @@ func TestBuildPod_WithCABundleSecret(t *testing.T) {
 }
 
 func TestBuildPod_WithCABundleAndGitMounts(t *testing.T) {
-	task := &kubeopenv1alpha1.Task{
+	job := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task",
+			Name:      "test-job",
 			Namespace: "default",
 			UID:       types.UID("test-uid"),
 		},
 	}
-	task.APIVersion = "kubeopencode.io/v1alpha1"
-	task.Kind = "Task"
+	job.APIVersion = "kubeopencode.io/v1alpha1"
+	job.Kind = "Job"
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
@@ -2634,7 +2634,7 @@ func TestBuildPod_WithCABundleAndGitMounts(t *testing.T) {
 		},
 	}
 
-	pod := buildPod(task, "test-task-pod", cfg, nil, nil, nil, gitMounts, defaultSystemConfig(), "")
+	pod := buildPod(job, "test-job-pod", cfg, nil, nil, nil, gitMounts, defaultSystemConfig(), "")
 
 	// Verify we have at least 2 init containers: kubeadp-init + git-init-0
 	if len(pod.Spec.InitContainers) < 2 {
@@ -2719,15 +2719,15 @@ func TestBuildPod_WithCABundleAndGitMounts(t *testing.T) {
 }
 
 func TestBuildPod_WithoutCABundle(t *testing.T) {
-	task := &kubeopenv1alpha1.Task{
+	job := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task",
+			Name:      "test-job",
 			Namespace: "default",
 			UID:       types.UID("test-uid"),
 		},
 	}
-	task.APIVersion = "kubeopencode.io/v1alpha1"
-	task.Kind = "Task"
+	job.APIVersion = "kubeopencode.io/v1alpha1"
+	job.Kind = "Job"
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
@@ -2737,7 +2737,7 @@ func TestBuildPod_WithoutCABundle(t *testing.T) {
 		caBundle:           nil, // No CA bundle
 	}
 
-	pod := buildPod(task, "test-task-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
+	pod := buildPod(job, "test-job-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
 
 	// Verify no CA bundle volume exists
 	for _, vol := range pod.Spec.Volumes {
@@ -2794,29 +2794,29 @@ func TestShellEscape(t *testing.T) {
 }
 
 func TestSessionTitle(t *testing.T) {
-	task := &kubeopenv1alpha1.Task{
+	job := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "my-task",
+			Name:      "my-job",
 			Namespace: "test-ns",
 			UID:       types.UID("abcdef12-3456-7890-abcd-ef1234567890"),
 		},
 	}
-	title := sessionTitle(task)
-	expected := "kubeopencode/test-ns/my-task/abcdef12"
+	title := sessionTitle(job)
+	expected := "kubeopencode/test-ns/my-job/abcdef12"
 	if title != expected {
 		t.Errorf("sessionTitle = %q, want %q", title, expected)
 	}
 
 	// Verify deterministic (same input = same output)
-	title2 := sessionTitle(task)
+	title2 := sessionTitle(job)
 	if title != title2 {
 		t.Errorf("sessionTitle should be deterministic, got %q and %q", title, title2)
 	}
 
 	// Verify different UID produces different title
-	task2 := task.DeepCopy()
-	task2.UID = types.UID("99999999-0000-1111-2222-333344445555")
-	title3 := sessionTitle(task2)
+	job2 := job.DeepCopy()
+	job2.UID = types.UID("99999999-0000-1111-2222-333344445555")
+	title3 := sessionTitle(job2)
 	if title == title3 {
 		t.Errorf("different UIDs should produce different titles, both got %q", title)
 	}
@@ -3068,15 +3068,15 @@ func TestBuildPodWithProxy(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			task := &kubeopenv1alpha1.Task{
+			job := &kubeopenv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
-					Name:      "test-task",
+					Name:      "test-job",
 					Namespace: "default",
 					UID:       "test-uid",
 				},
 			}
-			task.APIVersion = "kubeopencode.io/v1alpha1"
-			task.Kind = "Task"
+			job.APIVersion = "kubeopencode.io/v1alpha1"
+			job.Kind = "Job"
 
 			cfg := agentConfig{
 				kubeadpImage:       "test-opencode:v1.0.0",
@@ -3086,7 +3086,7 @@ func TestBuildPodWithProxy(t *testing.T) {
 				proxy:              tt.proxy,
 			}
 
-			pod := buildPod(task, "test-task-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
+			pod := buildPod(job, "test-job-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
 
 			hasProxyEnv := func(envs []corev1.EnvVar) bool {
 				for _, env := range envs {
@@ -3144,15 +3144,15 @@ func TestBuildPodWithImagePullSecrets(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			task := &kubeopenv1alpha1.Task{
+			job := &kubeopenv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
-					Name:      "test-task",
+					Name:      "test-job",
 					Namespace: "default",
 					UID:       "test-uid",
 				},
 			}
-			task.APIVersion = "kubeopencode.io/v1alpha1"
-			task.Kind = "Task"
+			job.APIVersion = "kubeopencode.io/v1alpha1"
+			job.Kind = "Job"
 
 			cfg := agentConfig{
 				kubeadpImage:       "test-opencode:v1.0.0",
@@ -3162,7 +3162,7 @@ func TestBuildPodWithImagePullSecrets(t *testing.T) {
 				imagePullSecrets:   tt.imagePullSecrets,
 			}
 
-			pod := buildPod(task, "test-task-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
+			pod := buildPod(job, "test-job-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
 
 			if tt.wantCount == 0 {
 				if len(pod.Spec.ImagePullSecrets) != 0 {
@@ -3215,15 +3215,15 @@ func TestDefaultSecurityContext(t *testing.T) {
 
 func TestBuildPodSecurityContext(t *testing.T) {
 	t.Run("no podSpec SecurityContext - agent uses default", func(t *testing.T) {
-		task := &kubeopenv1alpha1.Task{
+		job := &kubeopenv1alpha1.Job{
 			ObjectMeta: metav1.ObjectMeta{
-				Name:      "test-task",
+				Name:      "test-job",
 				Namespace: "default",
 				UID:       "test-uid",
 			},
 		}
-		task.APIVersion = "kubeopencode.io/v1alpha1"
-		task.Kind = "Task"
+		job.APIVersion = "kubeopencode.io/v1alpha1"
+		job.Kind = "Job"
 
 		cfg := agentConfig{
 			kubeadpImage:       "test-opencode:v1.0.0",
@@ -3232,7 +3232,7 @@ func TestBuildPodSecurityContext(t *testing.T) {
 			serviceAccountName: "test-sa",
 		}
 
-		pod := buildPod(task, "test-task-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
+		pod := buildPod(job, "test-job-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
 
 		container := pod.Spec.Containers[0]
 		if container.SecurityContext == nil {
@@ -3247,15 +3247,15 @@ func TestBuildPodSecurityContext(t *testing.T) {
 	})
 
 	t.Run("custom podSpec SecurityContext - agent uses custom", func(t *testing.T) {
-		task := &kubeopenv1alpha1.Task{
+		job := &kubeopenv1alpha1.Job{
 			ObjectMeta: metav1.ObjectMeta{
-				Name:      "test-task",
+				Name:      "test-job",
 				Namespace: "default",
 				UID:       "test-uid",
 			},
 		}
-		task.APIVersion = "kubeopencode.io/v1alpha1"
-		task.Kind = "Task"
+		job.APIVersion = "kubeopencode.io/v1alpha1"
+		job.Kind = "Job"
 
 		runAsNonRoot := true
 		cfg := agentConfig{
@@ -3270,7 +3270,7 @@ func TestBuildPodSecurityContext(t *testing.T) {
 			},
 		}
 
-		pod := buildPod(task, "test-task-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
+		pod := buildPod(job, "test-job-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
 
 		container := pod.Spec.Containers[0]
 		if container.SecurityContext == nil {
@@ -3286,15 +3286,15 @@ func TestBuildPodSecurityContext(t *testing.T) {
 	})
 
 	t.Run("init containers always get default security context", func(t *testing.T) {
-		task := &kubeopenv1alpha1.Task{
+		job := &kubeopenv1alpha1.Job{
 			ObjectMeta: metav1.ObjectMeta{
-				Name:      "test-task",
+				Name:      "test-job",
 				Namespace: "default",
 				UID:       "test-uid",
 			},
 		}
-		task.APIVersion = "kubeopencode.io/v1alpha1"
-		task.Kind = "Task"
+		job.APIVersion = "kubeopencode.io/v1alpha1"
+		job.Kind = "Job"
 
 		cfg := agentConfig{
 			kubeadpImage:       "test-opencode:v1.0.0",
@@ -3303,7 +3303,7 @@ func TestBuildPodSecurityContext(t *testing.T) {
 			serviceAccountName: "test-sa",
 		}
 
-		pod := buildPod(task, "test-task-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
+		pod := buildPod(job, "test-job-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
 
 		for _, ic := range pod.Spec.InitContainers {
 			if ic.SecurityContext == nil {
@@ -3317,15 +3317,15 @@ func TestBuildPodSecurityContext(t *testing.T) {
 	})
 
 	t.Run("lifecycle hook is applied to agent container", func(t *testing.T) {
-		task := &kubeopenv1alpha1.Task{
+		job := &kubeopenv1alpha1.Job{
 			ObjectMeta: metav1.ObjectMeta{
-				Name:      "test-task",
+				Name:      "test-job",
 				Namespace: "default",
 				UID:       "test-uid",
 			},
 		}
-		task.APIVersion = "kubeopencode.io/v1alpha1"
-		task.Kind = "Task"
+		job.APIVersion = "kubeopencode.io/v1alpha1"
+		job.Kind = "Job"
 
 		cfg := agentConfig{
 			kubeadpImage:       "test-opencode:v1.0.0",
@@ -3343,7 +3343,7 @@ func TestBuildPodSecurityContext(t *testing.T) {
 			},
 		}
 
-		pod := buildPod(task, "test-task-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
+		pod := buildPod(job, "test-job-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
 
 		container := pod.Spec.Containers[0]
 		if container.Lifecycle == nil {
@@ -3358,15 +3358,15 @@ func TestBuildPodSecurityContext(t *testing.T) {
 	})
 
 	t.Run("no lifecycle when podSpec has no lifecycle", func(t *testing.T) {
-		task := &kubeopenv1alpha1.Task{
+		job := &kubeopenv1alpha1.Job{
 			ObjectMeta: metav1.ObjectMeta{
-				Name:      "test-task",
+				Name:      "test-job",
 				Namespace: "default",
 				UID:       "test-uid",
 			},
 		}
-		task.APIVersion = "kubeopencode.io/v1alpha1"
-		task.Kind = "Task"
+		job.APIVersion = "kubeopencode.io/v1alpha1"
+		job.Kind = "Job"
 
 		cfg := agentConfig{
 			kubeadpImage:       "test-opencode:v1.0.0",
@@ -3375,7 +3375,7 @@ func TestBuildPodSecurityContext(t *testing.T) {
 			serviceAccountName: "test-sa",
 		}
 
-		pod := buildPod(task, "test-task-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
+		pod := buildPod(job, "test-job-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
 
 		container := pod.Spec.Containers[0]
 		if container.Lifecycle != nil {
@@ -3384,15 +3384,15 @@ func TestBuildPodSecurityContext(t *testing.T) {
 	})
 
 	t.Run("podSpec PodSecurityContext is set on pod spec", func(t *testing.T) {
-		task := &kubeopenv1alpha1.Task{
+		job := &kubeopenv1alpha1.Job{
 			ObjectMeta: metav1.ObjectMeta{
-				Name:      "test-task",
+				Name:      "test-job",
 				Namespace: "default",
 				UID:       "test-uid",
 			},
 		}
-		task.APIVersion = "kubeopencode.io/v1alpha1"
-		task.Kind = "Task"
+		job.APIVersion = "kubeopencode.io/v1alpha1"
+		job.Kind = "Job"
 
 		var runAsUser int64 = 1000
 		var fsGroup int64 = 1000
@@ -3409,7 +3409,7 @@ func TestBuildPodSecurityContext(t *testing.T) {
 			},
 		}
 
-		pod := buildPod(task, "test-task-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
+		pod := buildPod(job, "test-job-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
 
 		if pod.Spec.SecurityContext == nil {
 			t.Fatal("Pod.Spec.SecurityContext should not be nil")
@@ -3424,15 +3424,15 @@ func TestBuildPodSecurityContext(t *testing.T) {
 }
 
 func TestBuildPod_WithExtraVolumesAndMounts(t *testing.T) {
-	task := &kubeopenv1alpha1.Task{
+	job := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task",
+			Name:      "test-job",
 			Namespace: "default",
 			UID:       types.UID("test-uid"),
 		},
 	}
-	task.APIVersion = "kubeopencode.io/v1alpha1"
-	task.Kind = "Task"
+	job.APIVersion = "kubeopencode.io/v1alpha1"
+	job.Kind = "Job"
 
 	t.Run("extra volumes and mounts are applied", func(t *testing.T) {
 		cfg := agentConfig{
@@ -3477,7 +3477,7 @@ func TestBuildPod_WithExtraVolumesAndMounts(t *testing.T) {
 			},
 		}
 
-		pod := buildPod(task, "test-task-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
+		pod := buildPod(job, "test-job-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
 
 		// Verify extra volumes are in pod spec
 		volumeNames := make(map[string]bool)
@@ -3529,7 +3529,7 @@ func TestBuildPod_WithExtraVolumesAndMounts(t *testing.T) {
 			serviceAccountName: "test-sa",
 		}
 
-		pod := buildPod(task, "test-task-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
+		pod := buildPod(job, "test-job-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
 
 		// Only controller-managed volumes should be present
 		for _, vol := range pod.Spec.Volumes {
@@ -3585,13 +3585,13 @@ func TestBuildPluginInitContainer(t *testing.T) {
 }
 
 func TestBuildPod_WithPlugins(t *testing.T) {
-	task := &kubeopenv1alpha1.Task{
+	job := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task",
+			Name:      "test-job",
 			Namespace: "default",
 			UID:       types.UID("test-uid"),
 		},
-		Spec: kubeopenv1alpha1.TaskSpec{
+		Spec: kubeopenv1alpha1.JobSpec{
 			TemplateRef: &kubeopenv1alpha1.AgentTemplateReference{Name: "test-template"},
 		},
 	}
@@ -3606,7 +3606,7 @@ func TestBuildPod_WithPlugins(t *testing.T) {
 		},
 	}
 
-	pod := buildPod(task, "test-task-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
+	pod := buildPod(job, "test-job-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
 
 	// Should have a plugin-init container
 	hasPluginInit := false
@@ -3653,13 +3653,13 @@ func TestBuildPod_WithPlugins(t *testing.T) {
 }
 
 func TestBuildPod_WithTUIPlugins(t *testing.T) {
-	task := &kubeopenv1alpha1.Task{
+	job := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task",
+			Name:      "test-job",
 			Namespace: "default",
 			UID:       types.UID("test-uid"),
 		},
-		Spec: kubeopenv1alpha1.TaskSpec{
+		Spec: kubeopenv1alpha1.JobSpec{
 			TemplateRef: &kubeopenv1alpha1.AgentTemplateReference{Name: "test-template"},
 		},
 	}
@@ -3674,7 +3674,7 @@ func TestBuildPod_WithTUIPlugins(t *testing.T) {
 				{Name: "@example/tui-plugin", Target: "tui"},
 			},
 		}
-		pod := buildPod(task, "test-task-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
+		pod := buildPod(job, "test-job-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
 		executor := pod.Spec.Containers[0]
 		hasTUIConfig := false
 		for _, env := range executor.Env {
@@ -3700,7 +3700,7 @@ func TestBuildPod_WithTUIPlugins(t *testing.T) {
 				{Name: "@example/server-plugin", Target: "server"},
 			},
 		}
-		pod := buildPod(task, "test-task-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
+		pod := buildPod(job, "test-job-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
 		executor := pod.Spec.Containers[0]
 		for _, env := range executor.Env {
 			if env.Name == OpenCodeTUIConfigEnvVar {
@@ -3711,13 +3711,13 @@ func TestBuildPod_WithTUIPlugins(t *testing.T) {
 }
 
 func TestBuildPod_WithGitWorkspaceRoot(t *testing.T) {
-	task := &kubeopenv1alpha1.Task{
+	job := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task",
+			Name:      "test-job",
 			Namespace: "default",
 			UID:       types.UID("test-uid"),
 		},
-		Spec: kubeopenv1alpha1.TaskSpec{
+		Spec: kubeopenv1alpha1.JobSpec{
 			TemplateRef: &kubeopenv1alpha1.AgentTemplateReference{Name: "test-template"},
 		},
 	}
@@ -3738,7 +3738,7 @@ func TestBuildPod_WithGitWorkspaceRoot(t *testing.T) {
 				depth:       1,
 			},
 		}
-		pod := buildPod(task, "test-task-pod", cfg, nil, nil, nil, gitMounts, defaultSystemConfig(), "")
+		pod := buildPod(job, "test-job-pod", cfg, nil, nil, nil, gitMounts, defaultSystemConfig(), "")
 
 		// The git-init container should have GIT_WORKSPACE_DIR env var
 		var gitInit *corev1.Container
@@ -3806,7 +3806,7 @@ func TestBuildPod_WithGitWorkspaceRoot(t *testing.T) {
 				depth:       1,
 			},
 		}
-		pod := buildPod(task, "test-task-pod", cfg, nil, nil, nil, gitMounts, defaultSystemConfig(), "")
+		pod := buildPod(job, "test-job-pod", cfg, nil, nil, nil, gitMounts, defaultSystemConfig(), "")
 
 		var gitInit *corev1.Container
 		for i := range pod.Spec.InitContainers {
@@ -3938,23 +3938,6 @@ func TestBuildGitInitContainer_HomeEnv(t *testing.T) {
 	}
 }
 
-func TestBuildGitSyncSidecar_HomeEnv(t *testing.T) {
-	gm := gitMount{
-		repository: "https://gitlab.example.com/repo.git",
-		ref:        "main",
-		mountPath:  "/workspace",
-	}
-	sysCfg := defaultSystemConfig()
-	c := buildGitSyncSidecar(gm, "git-context-0", 0, sysCfg)
-
-	if !hasEnvVar(c.Env, "HOME", DefaultHomeDir) {
-		t.Errorf("git-sync sidecar missing HOME=%s env var for SCC compatibility", DefaultHomeDir)
-	}
-	if !hasEnvVar(c.Env, "SHELL", DefaultShell) {
-		t.Errorf("git-sync sidecar missing SHELL=%s env var for SCC compatibility", DefaultShell)
-	}
-}
-
 func TestBuildContextInitContainer_HomeEnv(t *testing.T) {
 	sysCfg := defaultSystemConfig()
 	c := buildContextInitContainer("/workspace", nil, nil, sysCfg)
@@ -4021,8 +4004,8 @@ func TestApplyInitContainerOverrides_ExtraVolumeMounts(t *testing.T) {
 }
 
 func TestBuildPod_ExtraEnvAllContainers(t *testing.T) {
-	task := &kubeopenv1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-task", Namespace: "default"},
+	job := &kubeopenv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-job", Namespace: "default"},
 	}
 	extraEnv := []corev1.EnvVar{
 		{Name: "CORP_REGISTRY", Value: "registry.corp.example.com"},
@@ -4036,7 +4019,7 @@ func TestBuildPod_ExtraEnvAllContainers(t *testing.T) {
 		extraEnv:           extraEnv,
 	}
 
-	pod := buildPod(task, "test-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
+	pod := buildPod(job, "test-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
 
 	// Verify extraEnv is on the executor container
 	executor := pod.Spec.Containers[0]
@@ -4057,8 +4040,8 @@ func TestBuildPod_ExtraEnvAllContainers(t *testing.T) {
 }
 
 func TestBuildPod_SystemContainers_GitInit(t *testing.T) {
-	task := &kubeopenv1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-task", Namespace: "default"},
+	job := &kubeopenv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-job", Namespace: "default"},
 	}
 	gitMounts := []gitMount{
 		{
@@ -4083,7 +4066,7 @@ func TestBuildPod_SystemContainers_GitInit(t *testing.T) {
 		},
 	}
 
-	pod := buildPod(task, "test-pod", cfg, nil, nil, nil, gitMounts, defaultSystemConfig(), "")
+	pod := buildPod(job, "test-pod", cfg, nil, nil, nil, gitMounts, defaultSystemConfig(), "")
 
 	gitInit := findPodInitContainer(pod, "git-init-0")
 	if gitInit == nil {
@@ -4107,8 +4090,8 @@ func TestBuildPod_SystemContainers_GitInit(t *testing.T) {
 }
 
 func TestBuildPod_SystemContainers_OpenCodeInit(t *testing.T) {
-	task := &kubeopenv1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-task", Namespace: "default"},
+	job := &kubeopenv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-job", Namespace: "default"},
 	}
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
@@ -4124,7 +4107,7 @@ func TestBuildPod_SystemContainers_OpenCodeInit(t *testing.T) {
 		},
 	}
 
-	pod := buildPod(task, "test-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
+	pod := buildPod(job, "test-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
 
 	openCodeInit := findPodInitContainer(pod, "kubeadp-init")
 	if openCodeInit == nil {
@@ -4136,8 +4119,8 @@ func TestBuildPod_SystemContainers_OpenCodeInit(t *testing.T) {
 }
 
 func TestBuildPod_SystemContainers_ExtraVolumeMounts(t *testing.T) {
-	task := &kubeopenv1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-task", Namespace: "default"},
+	job := &kubeopenv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-job", Namespace: "default"},
 	}
 	gitMounts := []gitMount{
 		{
@@ -4165,7 +4148,7 @@ func TestBuildPod_SystemContainers_ExtraVolumeMounts(t *testing.T) {
 		},
 	}
 
-	pod := buildPod(task, "test-pod", cfg, nil, nil, nil, gitMounts, defaultSystemConfig(), "")
+	pod := buildPod(job, "test-pod", cfg, nil, nil, nil, gitMounts, defaultSystemConfig(), "")
 
 	gitInit := findPodInitContainer(pod, "git-init-0")
 	if gitInit == nil {
@@ -4183,8 +4166,8 @@ func TestBuildPod_SystemContainers_ExtraVolumeMounts(t *testing.T) {
 }
 
 func TestBuildPod_ExtraEnvNilWhenNotSet(t *testing.T) {
-	task := &kubeopenv1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-task", Namespace: "default"},
+	job := &kubeopenv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-job", Namespace: "default"},
 	}
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
@@ -4194,7 +4177,7 @@ func TestBuildPod_ExtraEnvNilWhenNotSet(t *testing.T) {
 		// extraEnv and systemContainers are nil — must not panic
 	}
 
-	pod := buildPod(task, "test-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
+	pod := buildPod(job, "test-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
 	if pod == nil {
 		t.Fatal("buildPod returned nil")
 	}
@@ -4294,7 +4277,7 @@ func TestBuildOTelEnvVars_Disabled(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			envVars := buildOTelEnvVars(tt.observability, otelResourceIDs{TaskName: "my-task", TaskNamespace: "default", AgentName: "my-agent", PodName: "my-task-pod"})
+			envVars := buildOTelEnvVars(tt.observability, otelResourceIDs{JobName: "my-job", JobNamespace: "default", AgentName: "my-agent", PodName: "my-job-pod"})
 			if len(envVars) != 0 {
 				t.Errorf("expected no env vars, got %d", len(envVars))
 			}
@@ -4313,7 +4296,7 @@ func TestBuildOTelEnvVars_Enabled(t *testing.T) {
 		},
 	}
 
-	envVars := buildOTelEnvVars(observability, otelResourceIDs{TaskName: "my-task", TaskNamespace: "myns", AgentName: "my-agent", PodName: "my-task-pod"})
+	envVars := buildOTelEnvVars(observability, otelResourceIDs{JobName: "my-job", JobNamespace: "myns", AgentName: "my-agent", PodName: "my-job-pod"})
 
 	// Should have OTEL_EXPORTER_OTLP_ENDPOINT and OTEL_RESOURCE_ATTRIBUTES
 	if len(envVars) != 2 {
@@ -4334,11 +4317,11 @@ func TestBuildOTelEnvVars_Enabled(t *testing.T) {
 	}
 	attrs := envVars[1].Value
 	for _, expected := range []string{
-		"kubeopencode.task.name=my-task",
-		"kubeopencode.task.namespace=myns",
+		"kubeopencode.job.name=my-job",
+		"kubeopencode.job.namespace=myns",
 		"kubeopencode.agent.name=my-agent",
 		"k8s.namespace.name=myns",
-		"k8s.pod.name=my-task-pod",
+		"k8s.pod.name=my-job-pod",
 		"kubeopencode.cluster.name=production",
 	} {
 		if !strings.Contains(attrs, expected) {
@@ -4356,7 +4339,7 @@ func TestBuildOTelEnvVars_WithRecordContent(t *testing.T) {
 		},
 	}
 
-	envVars := buildOTelEnvVars(observability, otelResourceIDs{TaskName: "task", TaskNamespace: "ns", AgentName: "agent", PodName: "pod"})
+	envVars := buildOTelEnvVars(observability, otelResourceIDs{JobName: "job", JobNamespace: "ns", AgentName: "agent", PodName: "pod"})
 
 	foundCaptureMsg := false
 	for _, ev := range envVars {
@@ -4383,7 +4366,7 @@ func TestBuildOTelEnvVars_WithInlineHeaders(t *testing.T) {
 		},
 	}
 
-	envVars := buildOTelEnvVars(observability, otelResourceIDs{TaskName: "task", TaskNamespace: "ns", AgentName: "agent", PodName: "pod"})
+	envVars := buildOTelEnvVars(observability, otelResourceIDs{JobName: "job", JobNamespace: "ns", AgentName: "agent", PodName: "pod"})
 
 	foundHeaders := false
 	for _, ev := range envVars {
@@ -4417,7 +4400,7 @@ func TestBuildOTelEnvVars_WithSecretKeyRefHeaders(t *testing.T) {
 		},
 	}
 
-	envVars := buildOTelEnvVars(observability, otelResourceIDs{TaskName: "task", TaskNamespace: "ns", AgentName: "agent", PodName: "pod"})
+	envVars := buildOTelEnvVars(observability, otelResourceIDs{JobName: "job", JobNamespace: "ns", AgentName: "agent", PodName: "pod"})
 
 	// Should have helper env var with ValueFrom.SecretKeyRef
 	foundHelper := false
@@ -4513,13 +4496,13 @@ func TestMergeOpenCodeConfigContent(t *testing.T) {
 }
 
 func TestBuildPod_OTelDisabled(t *testing.T) {
-	task := &kubeopenv1alpha1.Task{
+	job := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task",
+			Name:      "test-job",
 			Namespace: "default",
 			UID:       "test-uid-1234",
 		},
-		Spec: kubeopenv1alpha1.TaskSpec{
+		Spec: kubeopenv1alpha1.JobSpec{
 			Description: ptr.To("test"),
 			AgentRef:    &kubeopenv1alpha1.AgentReference{Name: "test-agent"},
 		},
@@ -4532,7 +4515,7 @@ func TestBuildPod_OTelDisabled(t *testing.T) {
 		serviceAccountName: "test-sa",
 	}
 
-	pod := buildPod(task, "test-task-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
+	pod := buildPod(job, "test-job-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
 
 	container := pod.Spec.Containers[0]
 	for _, env := range container.Env {
@@ -4543,13 +4526,13 @@ func TestBuildPod_OTelDisabled(t *testing.T) {
 }
 
 func TestBuildPod_OTelEnabled(t *testing.T) {
-	task := &kubeopenv1alpha1.Task{
+	job := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task",
+			Name:      "test-job",
 			Namespace: "myns",
 			UID:       "test-uid-1234",
 		},
-		Spec: kubeopenv1alpha1.TaskSpec{
+		Spec: kubeopenv1alpha1.JobSpec{
 			Description: ptr.To("test"),
 			AgentRef:    &kubeopenv1alpha1.AgentReference{Name: "test-agent"},
 		},
@@ -4576,7 +4559,7 @@ func TestBuildPod_OTelEnabled(t *testing.T) {
 		},
 	}
 
-	pod := buildPod(task, "test-task-pod", cfg, nil, nil, nil, nil, sysCfg, "")
+	pod := buildPod(job, "test-job-pod", cfg, nil, nil, nil, nil, sysCfg, "")
 
 	container := pod.Spec.Containers[0]
 
@@ -4594,14 +4577,14 @@ func TestBuildPod_OTelEnabled(t *testing.T) {
 		t.Error("expected OTEL_EXPORTER_OTLP_ENDPOINT to be set")
 	}
 
-	// Verify OTEL_RESOURCE_ATTRIBUTES contains task/namespace/agent info
+	// Verify OTEL_RESOURCE_ATTRIBUTES contains job/namespace/agent info
 	foundAttrs := false
 	for _, env := range container.Env {
 		if env.Name == OtelResourceAttributesEnvVar {
 			foundAttrs = true
 			for _, expected := range []string{
-				"kubeopencode.task.name=test-task",
-				"kubeopencode.task.namespace=myns",
+				"kubeopencode.job.name=test-job",
+				"kubeopencode.job.namespace=myns",
 				"kubeopencode.cluster.name=production",
 			} {
 				if !strings.Contains(env.Value, expected) {
@@ -4629,13 +4612,13 @@ func TestBuildPod_OTelEnabled(t *testing.T) {
 }
 
 func TestBuildPod_OTelEnableLLMTraces(t *testing.T) {
-	task := &kubeopenv1alpha1.Task{
+	job := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task",
+			Name:      "test-job",
 			Namespace: "default",
 			UID:       "test-uid-1234",
 		},
-		Spec: kubeopenv1alpha1.TaskSpec{
+		Spec: kubeopenv1alpha1.JobSpec{
 			Description: ptr.To("test"),
 			AgentRef:    &kubeopenv1alpha1.AgentReference{Name: "test-agent"},
 		},
@@ -4660,7 +4643,7 @@ func TestBuildPod_OTelEnableLLMTraces(t *testing.T) {
 		},
 	}
 
-	pod := buildPod(task, "test-task-pod", cfg, nil, nil, nil, nil, sysCfg, "")
+	pod := buildPod(job, "test-job-pod", cfg, nil, nil, nil, nil, sysCfg, "")
 
 	container := pod.Spec.Containers[0]
 
@@ -4680,13 +4663,13 @@ func TestBuildPod_OTelEnableLLMTraces(t *testing.T) {
 }
 
 func TestBuildPod_OTelEnableLLMTracesWithContextFile(t *testing.T) {
-	task := &kubeopenv1alpha1.Task{
+	job := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task",
+			Name:      "test-job",
 			Namespace: "default",
 			UID:       "test-uid-1234",
 		},
-		Spec: kubeopenv1alpha1.TaskSpec{
+		Spec: kubeopenv1alpha1.JobSpec{
 			Description: ptr.To("test"),
 			AgentRef:    &kubeopenv1alpha1.AgentReference{Name: "test-agent"},
 		},
@@ -4706,7 +4689,7 @@ func TestBuildPod_OTelEnableLLMTracesWithContextFile(t *testing.T) {
 		},
 	}
 	fileMounts := []fileMount{
-		{filePath: "/workspace/task.md"},
+		{filePath: "/workspace/job.md"},
 		{filePath: "/workspace/.kubeopencode/context.md"},
 	}
 
@@ -4722,7 +4705,7 @@ func TestBuildPod_OTelEnableLLMTracesWithContextFile(t *testing.T) {
 		},
 	}
 
-	pod := buildPod(task, "test-task-pod", cfg, contextConfigMap, fileMounts, nil, nil, sysCfg, "")
+	pod := buildPod(job, "test-job-pod", cfg, contextConfigMap, fileMounts, nil, nil, sysCfg, "")
 
 	container := pod.Spec.Containers[0]
 
@@ -4809,7 +4792,7 @@ func TestBuildOTelEnvVars_DeterministicOutput(t *testing.T) {
 	// Call multiple times and verify identical output
 	var results []string
 	for i := 0; i < 10; i++ {
-		envVars := buildOTelEnvVars(observability, otelResourceIDs{TaskName: "task", TaskNamespace: "ns", AgentName: "agent", PodName: "pod"})
+		envVars := buildOTelEnvVars(observability, otelResourceIDs{JobName: "job", JobNamespace: "ns", AgentName: "agent", PodName: "pod"})
 		var parts []string
 		for _, ev := range envVars {
 			parts = append(parts, fmt.Sprintf("%s=%s", ev.Name, ev.Value))
@@ -4824,7 +4807,7 @@ func TestBuildOTelEnvVars_DeterministicOutput(t *testing.T) {
 
 	// Verify headers are sorted
 	var headersValue string
-	for _, ev := range buildOTelEnvVars(observability, otelResourceIDs{TaskName: "task", TaskNamespace: "ns", AgentName: "agent", PodName: "pod"}) {
+	for _, ev := range buildOTelEnvVars(observability, otelResourceIDs{JobName: "job", JobNamespace: "ns", AgentName: "agent", PodName: "pod"}) {
 		if ev.Name == OtelExporterHeadersEnvVar {
 			headersValue = ev.Value
 		}

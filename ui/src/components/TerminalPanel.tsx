@@ -5,6 +5,7 @@ import { ClipboardAddon } from '@xterm/addon-clipboard';
 import { WebglAddon } from '@xterm/addon-webgl';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import '@xterm/xterm/css/xterm.css';
+import { getToken } from '../auth';
 
 interface TerminalPanelProps {
   namespace: string;
@@ -66,7 +67,7 @@ function TerminalPanel({ namespace, agentName, defaultMode = 'collapsed' }: Term
 
     // Connect WebSocket
     const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${protocol}//${location.host}/api/v1/namespaces/${namespace}/agents/${agentName}/terminal`;
+    const wsUrl = `${protocol}//${location.host}/api/v1/namespaces/${namespace}/agents/${agentName}/terminal${getToken() ? `?access_token=${encodeURIComponent(getToken())}` : ''}`;
     const ws = new WebSocket(wsUrl);
     ws.binaryType = 'arraybuffer';
     wsRef.current = ws;
@@ -201,8 +202,8 @@ function TerminalPanel({ namespace, agentName, defaultMode = 'collapsed' }: Term
       <div
         className={
           isMaximized
-            ? 'fixed inset-3 z-50 bg-stone-950 flex flex-col rounded-2xl overflow-hidden shadow-2xl ring-1 ring-white/10'
-            : 'bg-stone-950 rounded-xl overflow-hidden border border-stone-800 animate-fade-in flex flex-col'
+            ? 'always-dark fixed inset-3 z-50 bg-stone-950 flex flex-col rounded-2xl overflow-hidden shadow-2xl ring-1 ring-white/10'
+            : 'always-dark bg-stone-950 rounded-xl overflow-hidden border border-stone-800 animate-fade-in flex flex-col'
         }
         style={isMaximized ? { animation: 'panel-maximize 0.2s cubic-bezier(0.16, 1, 0.3, 1)' } : undefined}
       >

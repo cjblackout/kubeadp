@@ -28,14 +28,14 @@ function Layout() {
     queryFn: () => api.getNamespaces(),
   });
 
-  const { data: tasksData } = useQuery({
-    queryKey: ['sidebar-tasks'],
-    queryFn: () => api.listAllTasks({ limit: 20, sortOrder: 'desc' }),
+  const { data: jobsData } = useQuery({
+    queryKey: ['sidebar-jobs'],
+    queryFn: () => api.listAllJobs({ limit: 20, sortOrder: 'desc' }),
     refetchInterval: 5000,
   });
 
-  const tasks = tasksData?.tasks || [];
-  const runningCount = tasks.filter(t => t.phase === 'Running').length;
+  const jobs = jobsData?.jobs || [];
+  const runningCount = jobs.filter(t => t.phase === 'Running').length;
 
   const navLinkClass = ({ isActive }: { isActive: boolean }) =>
     `flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-all ${
@@ -64,16 +64,16 @@ function Layout() {
         </button>
       </div>
 
-      {/* New Task Button */}
+      {/* New Job Button */}
       <div className="px-3 pt-3 pb-1 flex-shrink-0">
         <Link
-          to="/tasks/create"
+          to="/jobs/create"
           className="flex items-center gap-2 w-full px-3 py-2.5 rounded-lg bg-primary-500 text-white hover:bg-primary-600 transition-all text-sm font-medium group shadow-sm"
         >
           <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
             <path d="M12 5v14M5 12h14" strokeLinecap="round" />
           </svg>
-          New Task
+          New Job
         </Link>
       </div>
 
@@ -87,10 +87,10 @@ function Layout() {
         </NavLink>
 
         <NavLink
-          to="/tasks"
+          to="/jobs"
           className={({ isActive }) =>
             `flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-all ${
-              isActive || location.pathname.startsWith('/tasks/')
+              isActive || location.pathname.startsWith('/jobs/')
                 ? 'bg-primary-50 text-primary-700 font-medium'
                 : 'text-sidebar-muted hover:text-sidebar-text hover:bg-sidebar-hover'
             }`
@@ -100,14 +100,14 @@ function Layout() {
           <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
             <path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
-          <span className="flex-1">Tasks</span>
+          <span className="flex-1">Jobs</span>
         </NavLink>
 
         <NavLink
-          to="/crontasks"
+          to="/cronjobs"
           className={({ isActive }) =>
             `flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-all ${
-              isActive || location.pathname.startsWith('/crontasks/')
+              isActive || location.pathname.startsWith('/cronjobs/')
                 ? 'bg-primary-50 text-primary-700 font-medium'
                 : 'text-sidebar-muted hover:text-sidebar-text hover:bg-sidebar-hover'
             }`
@@ -118,7 +118,7 @@ function Layout() {
             <circle cx="12" cy="12" r="10" />
             <polyline points="12 6 12 12 16 14" />
           </svg>
-          <span className="flex-1">CronTasks</span>
+          <span className="flex-1">CronJobs</span>
         </NavLink>
 
         <NavLink
@@ -270,9 +270,9 @@ function Layout() {
               </svg>
             </button>
             <Link
-              to="/tasks/create"
+              to="/jobs/create"
               className="w-9 h-9 rounded-lg flex items-center justify-center text-sidebar-muted hover:text-primary-600 hover:bg-sidebar-hover transition-colors"
-              title="New Task"
+              title="New Job"
             >
               <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                 <path d="M12 5v14M5 12h14" strokeLinecap="round" />
@@ -293,26 +293,26 @@ function Layout() {
               </svg>
             </NavLink>
             <NavLink
-              to="/tasks"
+              to="/jobs"
               className={({ isActive }) =>
                 `w-9 h-9 rounded-lg flex items-center justify-center transition-colors ${
                   isActive ? 'text-primary-700 bg-primary-50' : 'text-sidebar-muted hover:text-sidebar-text hover:bg-sidebar-hover'
                 }`
               }
-              title="Tasks"
+              title="Jobs"
             >
               <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
                 <path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
             </NavLink>
             <NavLink
-              to="/crontasks"
+              to="/cronjobs"
               className={({ isActive }) =>
                 `w-9 h-9 rounded-lg flex items-center justify-center transition-colors ${
                   isActive ? 'text-primary-700 bg-primary-50' : 'text-sidebar-muted hover:text-sidebar-text hover:bg-sidebar-hover'
                 }`
               }
-              title="CronTasks"
+              title="CronJobs"
             >
               <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
                 <circle cx="12" cy="12" r="10" />

@@ -14,18 +14,18 @@ KubeOpenCode brings Agentic AI capabilities into the Kubernetes ecosystem. By le
 
 **Architecture Philosophy:**
 - No external dependencies (no PostgreSQL, Redis) — Kubernetes-native (etcd for state, Pods for execution)
-- Simple API: Task (WHAT to do) + Agent (HOW to execute)
-- Use Helm/Kustomize for batch operations (multiple Tasks)
+- Simple API: Job (WHAT to do) + Agent (HOW to execute)
+- Use Helm/Kustomize for batch operations (multiple Jobs)
 - Event-driven triggers delegated to [Argo Events](https://argoproj.github.io/argo-events/)
 
-**Unified Binary:** Single container image (`ghcr.io/kubeopencode/kubeopencode`) with subcommands: `controller`, `server`, `git-init`, `git-sync`, `context-init`, `url-fetch`, `plugin-init`, `task-submit`. Image constant: `internal/controller/pod_builder.go` → `DefaultKubeOpenCodeImage`.
+**Unified Binary:** Single container image (`ghcr.io/kubeopencode/kubeopencode`) with subcommands: `controller`, `server`, `git-init`, `git-sync`, `context-init`, `url-fetch`, `plugin-init`, `job-submit`. Image constant: `internal/controller/pod_builder.go` → `DefaultKubeOpenCodeImage`.
 
 ## Core Concepts
 
 ### Resource Hierarchy
 
-1. **Task** - Single task execution (the primary API)
-2. **CronTask** - Scheduled/recurring task execution (creates Tasks on cron schedule)
+1. **Job** - Single job execution (the primary API)
+2. **CronJob** - Scheduled/recurring job execution (creates Jobs on cron schedule)
 3. **Agent** - AI agent configuration (HOW to execute)
 4. **AgentTemplate** - Reusable base configuration for Agents (optional)
 5. **KubeOpenCodeConfig** - Cluster-scoped system-level configuration (optional, singleton named `cluster`)
@@ -34,14 +34,14 @@ KubeOpenCode brings Agentic AI capabilities into the Kubernetes ecosystem. By le
 
 - **Agent** (not KubeOpenCodeConfig) - Stable, project-independent naming
 - **Agent = running instance** - Always creates Deployment + Service (no Pod mode vs Server mode)
-- **agentRef or templateRef** - Task must reference exactly one: an Agent (persistent) or AgentTemplate (ephemeral)
+- **agentRef or templateRef** - Job must reference exactly one: an Agent (persistent) or AgentTemplate (ephemeral)
 - **No Batch/BatchRun** - Use Helm/Kustomize (Kubernetes-native approach)
-- **CronTask** - Scheduled task execution (CronTask:Task = CronJob:Job). Creates Tasks on cron schedule with concurrency policy, maxRetainedTasks (blocks creation, does NOT delete), and manual trigger support
-- **Single-container server**: The Agent Deployment's server container runs the `kubeadp-agent` image (which bundles the `kubeadp-agent` binary, `agent-run` and the `opencode` CLI) with `kubeadp-agent worker`. When an explicit `executorImage` is set, a `kubeadp-init` container copies those three binaries from `kubeadpImage` to `/tools` and the worker reads them from there.
+- **CronJob** - Scheduled job execution (CronJob:Job = CronJob:Job). Creates Jobs on cron schedule with concurrency policy, maxRetainedJobs (blocks creation, does NOT delete), and manual trigger support
+- **Single-container server**: The Agent Deployment's server container runs the `kubeadp-agent` image (which bundles the `kubeadp-agent` binary, `agent-run` and the `opencode` CLI) with `kubeadp-agent worker` (for `spec.role: worker`, default) or `kubeadp-agent orchestrator` (for `spec.role: orchestrator`, with `AGENT_ORCHESTRATE_CONFIG=/etc/agent-orchestrate/config.json`). Git contexts are synced by `kubeadp-agent repo-sync` (`/etc/kubeadp-agent/repo-sync.toml`). When an explicit `executorImage` is set, a `kubeadp-init` container copies those three binaries from `kubeadpImage` to `/tools` and the worker reads them from there.
 
 ### Context System
 
-Tasks and Agents use inline **ContextItem** for additional context. Types: Text, ConfigMap, Git, Runtime, URL.
+Jobs and Agents use inline **ContextItem** for additional context. Types: Text, ConfigMap, Git, Runtime, URL.
 
 Key behaviors:
 - Empty `mountPath` → content written to `${WORKSPACE_DIR}/.kubeopencode/context.md` with XML tags
@@ -51,23 +51,23 @@ Key behaviors:
 
 ### Agent Configuration (Summary)
 
-Key Agent spec fields: `templateRef`, `profile`, `kubeadpImage` (initializes `/tools` with kubeadp-agent + opencode when provisioning is needed), `executorImage` (worker container; default == kubeadp image), `agentImage`/`attachImage` (deprecated, ignored), `command` (optional, has default), `workspaceDir` (required), `port` (default: 4096), `extraPorts` (additional Service/Deployment ports for DinD, VS Code, etc.), `persistence`, `suspend`, `standby` (automatic suspend/resume lifecycle), `contexts`, `skills` (external SKILL.md sources from Git repos, auto-injects `skills.paths` into OpenCode config), `plugins` (OpenCode plugins installed via npm; controller creates a plugin-init container that runs `npm install` into a shared `/plugins` volume, loads via `file:///plugins/node_modules/<package>` path into OpenCode config's `plugin` array — executor container does not need npm), `config` (inline YAML/JSON object → `/tools/opencode.json`), `credentials`, `caBundle`, `proxy`, `imagePullSecrets`, `podSpec`, `serviceAccountName`, `maxConcurrentTasks`, `quota`, `share` (shareable terminal link).
+Key Agent spec fields: `templateRef`, `profile`, `kubeadpImage` (initializes `/tools` with kubeadp-agent + opencode when provisioning is needed), `executorImage` (worker container; default == kubeadp image), `agentImage`/`attachImage` (deprecated, ignored), `command` (optional, has default), `workspaceDir` (required), `port` (default: 4096), `extraPorts` (additional Service/Deployment ports for DinD, VS Code, etc.), `persistence`, `suspend`, `standby` (automatic suspend/resume lifecycle), `contexts`, `skills` (external SKILL.md sources from Git repos, auto-injects `skills.paths` into OpenCode config), `plugins` (OpenCode plugins installed via npm; controller creates a plugin-init container that runs `npm install` into a shared `/plugins` volume, loads via `file:///plugins/node_modules/<package>` path into OpenCode config's `plugin` array — executor container does not need npm), `config` (inline YAML/JSON object → `/tools/opencode.json`), `credentials`, `caBundle`, `proxy`, `imagePullSecrets`, `podSpec`, `serviceAccountName`, `maxConcurrentJobs`, `quota`, `share` (shareable terminal link).
 
 > See `website/docs/features.md` for detailed YAML examples of Agent configuration, proxy, credentials, concurrency, quota, persistence, and Git auto-sync.
 
 **Docker in Docker (DinD)**: The devbox executor image includes Docker CLI. Full DinD (build + run containers) is supported via `podSpec.runtimeClassName` (Sysbox recommended) or `podSpec.securityContext` (privileged/rootless). No code changes needed — existing `AgentPodSpec` fields are sufficient. See `website/docs/use-cases/docker-in-docker.md`.
 
-**Git Auto-Sync**: Git contexts support `sync` field with `enabled`, `interval`, and `policy` (HotReload or Rollout). HotReload uses a `kubeopencode git-sync` sidecar for in-place updates. Rollout triggers Deployment rolling update with Task protection (waits for active Tasks, 1h safety timeout). See ADR 0027.
+**Git Auto-Sync**: Git contexts support `sync` field with `enabled`, `interval`, and `policy` (HotReload or Rollout). HotReload uses a `kubeopencode git-sync` sidecar for in-place updates. Rollout triggers Deployment rolling update with Job protection (waits for active Jobs, 1h safety timeout). See ADR 0027.
 
 ### AgentTemplate
 
-Reusable blueprint serving two roles: (1) base configuration for Agents via `spec.templateRef.name`, (2) blueprint for ephemeral Tasks via `Task.spec.templateRef`. Merge strategy: Agent wins for scalars; Agent **replaces** template for lists. Agent-only fields: `profile`, `port`, `persistence`, `suspend`, `standby`, `share`, `templateRef`.
+Reusable blueprint serving two roles: (1) base configuration for Agents via `spec.templateRef.name`, (2) blueprint for ephemeral Jobs via `Job.spec.templateRef`. Merge strategy: Agent wins for scalars; Agent **replaces** template for lists. Agent-only fields: `profile`, `port`, `persistence`, `suspend`, `standby`, `share`, `templateRef`.
 
 > See `website/docs/architecture.md` for AgentTemplate spec fields and merge details.
 
 ### Agent Lifecycle
 
-Agent always creates a Deployment + Service running `kubeadp-agent worker`. Supports persistence (sessions/workspace PVCs), manual suspend/resume (`suspend`), and standby mode (`standby` auto-suspends after idle, auto-resumes when new task arrives). Standby is connection-aware: active web terminal or CLI attach sessions prevent auto-suspend via annotation heartbeat (`kubeopencode.io/last-connection-active`). See ADR 0028, ADR 0042.
+Agent always creates a Deployment + Service running `kubeadp-agent worker`. Supports persistence (sessions/workspace PVCs), manual suspend/resume (`suspend`), and standby mode (`standby` auto-suspends after idle, auto-resumes when new job arrives). Standby is connection-aware: active web terminal or CLI attach sessions prevent auto-suspend via annotation heartbeat (`kubeopencode.io/last-connection-active`). See ADR 0028, ADR 0042.
 
 > See `website/docs/features.md` for Agent setup, persistence, suspend/resume, and comparison table.
 
@@ -75,27 +75,27 @@ Agent always creates a Deployment + Service running `kubeadp-agent worker`. Supp
 
 Agents support shareable terminal links for users without Kubernetes credentials. When `spec.share.enabled: true`, the controller generates a cryptographic token (32-byte, base64url) stored in a Secret `{agent-name}-share`. The server exposes a standalone terminal page at `/s/{token}` outside the auth middleware. Options: `expiresAt` (expiry time), `allowedIPs` (CIDR allowlist). CLI: `kubeoc agent share/unshare`. See ADR 0033.
 
-### Task Timeout
+### Job Timeout
 
-Tasks support an optional `timeout` field (Go duration string, e.g., `"30m"`, `"1h"`, `"2h30m"`). The timeout clock starts when the Task enters the Running phase (`status.startTime`), not at creation time. Queue time (Pending/Queued phases) is excluded. When the timeout is exceeded, the controller deletes the Pod (SIGTERM) and sets `Phase=Completed` with condition `Stopped`, reason `Timeout`. If not set, the Task runs indefinitely (backward compatible). See ADR 0037.
+Jobs support an optional `timeout` field (Go duration string, e.g., `"30m"`, `"1h"`, `"2h30m"`). The timeout clock starts when the Job enters the Running phase (`status.startTime`), not at creation time. Queue time (Pending/Queued phases) is excluded. When the timeout is exceeded, the controller deletes the Pod (SIGTERM) and sets `Phase=Completed` with condition `Stopped`, reason `Timeout`. If not set, the Job runs indefinitely (backward compatible). See ADR 0037.
 
-### Task Stop
+### Job Stop
 
-Stop running Tasks via annotation: `kubectl annotate task <name> kubeopencode.io/stop=true`. Prefer this over `kubectl delete task`. Logs are lost when stopped.
+Stop running Jobs via annotation: `kubectl annotate job <name> kubeopencode.io/stop=true`. Prefer this over `kubectl delete job`. Logs are lost when stopped.
 
-### Task Cleanup
+### Job Cleanup
 
-Automatic cleanup via `KubeOpenCodeConfig` (cluster-scoped singleton named `cluster`): `ttlSecondsAfterFinished` and/or `maxRetainedTasks` per namespace.
+Automatic cleanup via `KubeOpenCodeConfig` (cluster-scoped singleton named `cluster`): `ttlSecondsAfterFinished` and/or `maxRetainedJobs` per namespace.
 
-### CronTask (Scheduled Execution)
+### CronJob (Scheduled Execution)
 
-CronTask creates Tasks on a cron schedule. Key fields: `schedule` (cron expression), `timeZone`, `concurrencyPolicy` (Allow/Forbid/Replace, default Forbid), `startingDeadlineSeconds` (optional, seconds to wait before skipping a missed schedule), `maxRetainedTasks` (blocks creation when reached, default 10), `suspend`, `taskTemplate`.
+CronJob creates Jobs on a cron schedule. Key fields: `schedule` (cron expression), `timeZone`, `concurrencyPolicy` (Allow/Forbid/Replace, default Forbid), `startingDeadlineSeconds` (optional, seconds to wait before skipping a missed schedule), `maxRetainedJobs` (blocks creation when reached, default 10), `suspend`, `jobTemplate`.
 
 - Manual trigger: annotation `kubeopencode.io/trigger=true` or API `POST /trigger`
-- CronTask does NOT delete Tasks — cleanup is handled by global KubeOpenCodeConfig
-- Generated Tasks are named `{crontask-name}-{unix-timestamp}` with label `kubeopencode.io/crontask={name}`
+- CronJob does NOT delete Jobs — cleanup is handled by global KubeOpenCodeConfig
+- Generated Jobs are named `{cronjob-name}-{unix-timestamp}` with label `kubeopencode.io/cronjob={name}`
 
-> See `docs/adr/0025-crontask.md` for design decisions.
+> See `docs/adr/0025-cronjob.md` for design decisions.
 
 ## Code Standards
 
@@ -125,7 +125,7 @@ All Go files must include:
 > - **Linux (Debian/Ubuntu)**: `docker buildx` is **NOT** bundled with `docker-ce` — install `docker-buildx-plugin` separately (`sudo apt install docker-buildx-plugin`) or download manually to `~/.docker/cli-plugins/`. The devbox agent Dockerfile uses BuildKit-only features (`COPY --chmod`), so BuildKit must be available.
 > - **macOS**: Docker Desktop includes `buildx` and BuildKit by default. No extra steps needed.
 
-| Task | Command |
+| Job | Command |
 |------|---------|
 | **Full setup (recommended)** | `make local-dev-setup` |
 | **Rebuild + reload after code changes** | `make local-dev-reload` |
@@ -207,7 +207,7 @@ kubectl port-forward -n kubeopencode-system svc/kubeopencode-server 2746:2746
 # Then open http://localhost:2746
 ```
 
-Helm flag `--set server.enabled=true` deploys the UI server. Port is configured in `charts/kubeopencode/values.yaml` (`server.port: 2746`).
+Helm flag `--set server.enabled=true` deploys the UI server. Port is configured in `charts/kubeadp/values.yaml` (`server.port: 2746`).
 
 ### Agent Images
 
@@ -221,13 +221,13 @@ docker build -f docker/kubeadp-agent/Dockerfile -t kubeadp-agent .  # Build the 
 ## Key Files and Directories
 
 ```
-api/v1alpha1/             # CRD type definitions (agent_types.go, task_types.go, crontask_types.go, config_types.go, agenttemplate_types.go, context_types.go, skill_types.go)
-cmd/kubeopencode/         # Unified binary (controller, server, git-init, git-sync, context-init, url-fetch, plugin-init, task-submit)
+api/v1alpha1/             # CRD type definitions (agent_types.go, job_types.go, cronjob_types.go, config_types.go, agenttemplate_types.go, context_types.go, skill_types.go)
+cmd/kubeopencode/         # Unified binary (controller, server, git-init, git-sync, context-init, url-fetch, plugin-init, job-submit)
 cmd/kubeoc/               # CLI client (kubeoc get agents, kubeoc agent attach, etc.)
-internal/controller/      # Reconcilers (task_controller, agent_controller, agenttemplate_controller, crontask_controller, pod_builder, server_builder, context_processor, skill_processor, template_merge, share, git_sync, opencode_client, heartbeat, metrics)
+internal/controller/      # Reconcilers (job_controller, agent_controller, agenttemplate_controller, cronjob_controller, pod_builder, server_builder, context_processor, skill_processor, template_merge, share, git_sync, opencode_client, heartbeat, metrics)
 deploy/crds/              # Generated CRD YAMLs
 deploy/local-dev/         # Local development manifests and examples (setup instructions in CONTRIBUTING.md)
-charts/kubeopencode/      # Helm chart
+charts/kubeadp/      # Helm chart
 agents/                   # Executor agent images (devbox/, echo/)
 e2e/                      # E2E tests
 docs/                     # Documentation
@@ -242,7 +242,7 @@ docs/                     # Documentation
 **1. API Layer**
 - [ ] `api/v1alpha1/` — New/modified types with kubebuilder markers
 - [ ] `api/v1alpha1/register.go` — Register new resource type
-- [ ] Run `make update` — Regenerate deepcopy + CRDs (`deploy/crds/` and `charts/kubeopencode/crds/`)
+- [ ] Run `make update` — Regenerate deepcopy + CRDs (`deploy/crds/` and `charts/kubeadp/crds/`)
 
 **2. Controller Layer**
 - [ ] `internal/controller/` — New/modified reconciler
@@ -276,10 +276,10 @@ docs/                     # Documentation
 - [ ] UI tests — `ui/src/**/__tests__/`
 
 **8. Helm Chart (especially RBAC!)**
-- [ ] `charts/kubeopencode/templates/rbac/controller-clusterrole.yaml` — Controller permissions
-- [ ] `charts/kubeopencode/templates/rbac/web-user-clusterrole.yaml` — UI user permissions
-- [ ] `charts/kubeopencode/templates/server/clusterrole.yaml` — **Server permissions (most commonly missed!)**
-- [ ] `charts/kubeopencode/values.yaml` — New config values if needed
+- [ ] `charts/kubeadp/templates/rbac/controller-clusterrole.yaml` — Controller permissions
+- [ ] `charts/kubeadp/templates/rbac/web-user-clusterrole.yaml` — UI user permissions
+- [ ] `charts/kubeadp/templates/server/clusterrole.yaml` — **Server permissions (most commonly missed!)**
+- [ ] `charts/kubeadp/values.yaml` — New config values if needed
 
 **9. Documentation**
 - [ ] `website/docs/architecture.md` — Architecture, resource relationships
@@ -324,7 +324,7 @@ docs/                     # Documentation
 ### Updating CRDs
 
 ```bash
-make update-crds    # Generates to deploy/crds/ and charts/kubeopencode/templates/crds/
+make update-crds    # Generates to deploy/crds/ and charts/kubeadp/templates/crds/
 ```
 
 ## Testing Guidelines
@@ -347,7 +347,7 @@ Three-tier strategy: unit (`make test`), integration (`make integration-test`, u
 | `website/docs/security.md` | RBAC, credentials |
 | `website/docs/architecture.md` | System design, API reference |
 | `docs/troubleshooting.md` | Common issues |
-| `charts/kubeopencode/README.md` | Helm values |
+| `charts/kubeadp/README.md` | Helm values |
 | `AGENTS.md` | API changes (also update inline godoc) |
 
 > **IMPORTANT**: Always update ALL relevant documentation when making changes. ADRs go in `docs/adr/`.
@@ -376,7 +376,7 @@ Three-tier strategy: unit (`make test`), integration (`make integration-test`, u
 1. Keep reconcile loops idempotent
 2. Use owner references for garbage collection
 3. Never log sensitive data (tokens, credentials)
-4. Use `kubectl annotate task <name> kubeopencode.io/stop=true` to stop Tasks (not `kubectl delete`)
+4. Use `kubectl annotate job <name> kubeopencode.io/stop=true` to stop Jobs (not `kubectl delete`)
 
 ## Project Status
 

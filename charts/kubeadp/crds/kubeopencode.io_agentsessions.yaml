@@ -1,0 +1,397 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.16.5
+  name: agentsessions.kubeopencode.io
+spec:
+  group: kubeopencode.io
+  names:
+    kind: AgentSession
+    listKind: AgentSessionList
+    plural: agentsessions
+    shortNames:
+    - ags
+    singular: agentsession
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.agentRef.name
+      name: Agent
+      type: string
+    - jsonPath: .status.phase
+      name: Status
+      type: string
+    - jsonPath: .status.engine
+      name: Engine
+      type: string
+    - jsonPath: .status.pid
+      name: PID
+      priority: 1
+      type: integer
+    - jsonPath: .status.restartCount
+      name: Restarts
+      priority: 1
+      type: integer
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: AgentSession manages a long-running, supervised interactive agent
+          session on an Agent pod.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              AgentSessionSpec defines the desired state of an AgentSession.
+              Sessions exist on orchestrator Agents only. Adding or changing a session
+              rewrites the supervisor configuration, which the supervisor reads at start,
+              so the orchestrator pod restarts.
+            properties:
+              agentRef:
+                description: AgentRef specifies the orchestrator Agent running the
+                  session.
+                properties:
+                  name:
+                    description: Name of the referent.
+                    type: string
+                required:
+                - name
+                type: object
+                x-kubernetes-validations:
+                - message: agentRef is immutable
+                  rule: self == oldSelf
+              claudeArgs:
+                description: |-
+                  ClaudeArgs are the engine arguments. Default:
+                  --dangerously-skip-permissions --remote-control <remoteName>.
+                items:
+                  maxLength: 512
+                  type: string
+                maxItems: 32
+                type: array
+                x-kubernetes-list-type: atomic
+              crashWindowSecs:
+                description: CrashWindowSecs specifies the crash-threshold window
+                  in seconds.
+                format: int32
+                minimum: 1
+                type: integer
+              engine:
+                allOf:
+                - enum:
+                  - opencode
+                  - agy
+                  - claude
+                - enum:
+                  - opencode
+                  - agy
+                  - claude
+                description: |-
+                  Engine specifies the execution engine (claude, agy, opencode).
+                  If omitted, the supervisor's default session engine applies.
+                type: string
+              failedCooldownSecs:
+                description: FailedCooldownSecs specifies how long a failed session
+                  stays failed before retrying.
+                format: int32
+                minimum: 1
+                type: integer
+              grants:
+                description: Grants re-expose selected resources to a sandboxed session.
+                properties:
+                  env:
+                    description: Env lists environment variable names or trailing-star
+                      globs passed into the sandbox.
+                    items:
+                      maxLength: 128
+                      pattern: ^[A-Za-z_][A-Za-z0-9_]*\*?$
+                      type: string
+                    maxItems: 128
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  roPaths:
+                    description: ROPaths are absolute paths readable inside the sandbox.
+                    items:
+                      maxLength: 1024
+                      type: string
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-type: atomic
+                    x-kubernetes-validations:
+                    - message: paths must be absolute and must not be /, /proc, /dev
+                        or contain ..
+                      rule: self.all(p, p.startsWith('/') && p != '/' && !p.contains('..')
+                        && p != '/proc' && !p.startsWith('/proc/') && p != '/dev'
+                        && !p.startsWith('/dev/'))
+                  rwPaths:
+                    description: RWPaths are absolute paths writable inside the sandbox.
+                    items:
+                      maxLength: 1024
+                      type: string
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-type: atomic
+                    x-kubernetes-validations:
+                    - message: paths must be absolute and must not be /, /proc, /dev
+                        or contain ..
+                      rule: self.all(p, p.startsWith('/') && p != '/' && !p.contains('..')
+                        && p != '/proc' && !p.startsWith('/proc/') && p != '/dev'
+                        && !p.startsWith('/dev/'))
+                  serviceAccount:
+                    description: ServiceAccount re-exposes the read-only ServiceAccount
+                      token.
+                    type: boolean
+                type: object
+              hangTimeoutSecs:
+                description: HangTimeoutSecs specifies silent-PTY seconds before kill+restart
+                  (0 = disabled).
+                format: int32
+                minimum: 0
+                type: integer
+              instructions:
+                description: |-
+                  Instructions selects the per-session instruction file, mounted as
+                  /etc/kubeadp-agent/instructions/sessions/<name>.md.
+                properties:
+                  key:
+                    description: The key to select.
+                    type: string
+                  name:
+                    default: ""
+                    description: |-
+                      Name of the referent.
+                      This field is effectively required, but due to backwards compatibility is
+                      allowed to be empty. Instances of this type with an empty value here are
+                      almost certainly wrong.
+                      More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                    type: string
+                  optional:
+                    description: Specify whether the ConfigMap or its key must be
+                      defined
+                    type: boolean
+                required:
+                - key
+                type: object
+                x-kubernetes-map-type: atomic
+              killGraceSecs:
+                description: KillGraceSecs specifies SIGTERM to SIGKILL grace period
+                  in seconds.
+                format: int32
+                minimum: 1
+                type: integer
+              maxCrashes:
+                description: MaxCrashes specifies crashes within crashWindowSecs before
+                  marking the session failed (0 = unlimited).
+                format: int32
+                minimum: 0
+                type: integer
+              readinessPollSecs:
+                description: ReadinessPollSecs specifies auth-readiness check interval
+                  in seconds.
+                format: int32
+                minimum: 1
+                type: integer
+              remoteName:
+                description: RemoteName is the remote-control name (default <agent>-<name>).
+                maxLength: 128
+                type: string
+              repo:
+                description: |-
+                  Repo is cloned (a real clone, not a repo-sync link) to /workspace/sessions/<name>
+                  by an init step of the orchestrator pod and used as the session workdir.
+                properties:
+                  ref:
+                    description: 'Ref is the branch or tag to clone (default: the
+                      remote default branch).'
+                    maxLength: 256
+                    type: string
+                  secretRef:
+                    description: |-
+                      SecretRef references a Secret with Git credentials (username/password or
+                      token keys, as for Git contexts). They reach git only through a credential
+                      helper environment, never through .git/config or the URL.
+                    properties:
+                      name:
+                        description: Name of the Secret containing Git credentials.
+                        type: string
+                    required:
+                    - name
+                    type: object
+                  url:
+                    description: URL of the Git repository.
+                    maxLength: 2048
+                    minLength: 1
+                    type: string
+                required:
+                - url
+                type: object
+              sandbox:
+                description: Sandbox indicates whether the session runs under sandbox
+                  containment. Default true.
+                type: boolean
+              sessionId:
+                description: |-
+                  SessionID is the session UUID (transcript continuity). Defaults to a
+                  deterministic UUIDv5 of the session name.
+                pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$
+                type: string
+              suspended:
+                description: Suspended stops the session through the supervisor sessions
+                  API (no pod restart).
+                type: boolean
+            required:
+            - agentRef
+            type: object
+            x-kubernetes-validations:
+            - message: grants require sandbox=true
+              rule: '!(has(self.sandbox) && !self.sandbox && has(self.grants))'
+          status:
+            description: AgentSessionStatus defines the observed state of an AgentSession.
+            properties:
+              conditions:
+                description: Conditions represent the latest available observations
+                  of the session's state.
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+              configHash:
+                description: ConfigHash is the hash of this session's rendered supervisor
+                  entry.
+                type: string
+              controlled:
+                description: Controlled indicates whether remote control daemon is
+                  actively attached.
+                type: boolean
+              engine:
+                description: Engine reported by the worker daemon.
+                type: string
+              engineReady:
+                description: EngineReady is reported for server-backed engines requiring
+                  warm-up.
+                type: boolean
+              lastExitReason:
+                description: LastExitReason describes the exit code or signal from
+                  the last termination.
+                type: string
+              lastHealthResult:
+                description: LastHealthResult describes the outcome of the latest
+                  readiness/health check.
+                type: string
+              paused:
+                description: Paused indicates if the session is currently paused.
+                type: boolean
+              phase:
+                description: Phase is the high-level lifecycle status of the session.
+                enum:
+                - Pending
+                - Running
+                - Stopped
+                - Failed
+                type: string
+              pid:
+                description: PID is the operating system process ID on the agent container.
+                type: integer
+              remoteName:
+                description: RemoteName is the resolved remote-control name.
+                type: string
+              restartCount:
+                description: RestartCount is how many times the process has been restarted
+                  by the supervisor.
+                type: integer
+              sessionId:
+                description: SessionID is the resolved session UUID.
+                type: string
+              startTime:
+                description: StartTime is RFC3339 timestamp when the session started.
+                format: date-time
+                type: string
+              uptimeSecs:
+                description: UptimeSecs is the elapsed seconds the session has been
+                  continuously running.
+                format: int64
+                type: integer
+              workDir:
+                description: WorkDir is the session workdir inside the orchestrator
+                  pod.
+                type: string
+            type: object
+        type: object
+        x-kubernetes-validations:
+        - message: session names must not look like a job id (8 hex characters)
+          rule: '!self.metadata.name.matches(''^[0-9a-f]{8}$'')'
+    served: true
+    storage: true
+    subresources:
+      status: {}

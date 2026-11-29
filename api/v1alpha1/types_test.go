@@ -14,19 +14,19 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
-func TestTaskJSONRoundTrip(t *testing.T) {
+func TestJobJSONRoundTrip(t *testing.T) {
 	ptrBool := func(b bool) *bool { return &b }
 	dur := metav1.Duration{Duration: 10 * time.Minute}
-	task := Task{
+	job := Job{
 		TypeMeta: metav1.TypeMeta{
 			APIVersion: "kubeopencode.io/v1alpha1",
-			Kind:       "Task",
+			Kind:       "Job",
 		},
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task",
+			Name:      "test-job",
 			Namespace: "default",
 		},
-		Spec: TaskSpec{
+		Spec: JobSpec{
 			AgentRef: &AgentReference{Name: "dev-agent"},
 			Project:  "my-repo",
 			GitRef:   "feat/xyz",
@@ -36,7 +36,7 @@ func TestTaskJSONRoundTrip(t *testing.T) {
 			AddDirs:  []string{"/workspace/extra"},
 			Plan:     ptrBool(false),
 			Timeout:  &dur,
-			Hindsight: &TaskHindsight{
+			Hindsight: &JobHindsight{
 				Enabled: ptrBool(true),
 				Bank:    "dev-bank",
 				Query:   "context priming",
@@ -47,10 +47,10 @@ func TestTaskJSONRoundTrip(t *testing.T) {
 			},
 			Jobset: "jobset-123",
 		},
-		Status: TaskExecutionStatus{
-			Phase: TaskPhaseRunning,
-			Job: &JobStatus{
-				ID:             "job-456",
+		Status: JobExecutionStatus{
+			Phase: JobPhaseRunning,
+			JobID: "job-456",
+			Worker: &WorkerJobStatus{
 				Status:         "running",
 				Engine:         "agy",
 				Model:          "claude-3-7-sonnet",
@@ -69,7 +69,7 @@ func TestTaskJSONRoundTrip(t *testing.T) {
 					{Content: "Run tests", Status: "in_progress"},
 				},
 				PendingPermissions: 1,
-				LastAction: &TaskAction{
+				LastAction: &JobAction{
 					Type:   "interrupt",
 					By:     "user-admin",
 					Time:   metav1.Now(),
@@ -79,21 +79,21 @@ func TestTaskJSONRoundTrip(t *testing.T) {
 		},
 	}
 
-	bytes, err := json.Marshal(task)
+	bytes, err := json.Marshal(job)
 	if err != nil {
-		t.Fatalf("failed to marshal task: %v", err)
+		t.Fatalf("failed to marshal job: %v", err)
 	}
 
-	var decoded Task
+	var decoded Job
 	if err := json.Unmarshal(bytes, &decoded); err != nil {
-		t.Fatalf("failed to unmarshal task: %v", err)
+		t.Fatalf("failed to unmarshal job: %v", err)
 	}
 
 	if decoded.Spec.Project != "my-repo" {
 		t.Errorf("expected project 'my-repo', got %q", decoded.Spec.Project)
 	}
-	if decoded.Status.Job == nil || decoded.Status.Job.ID != "job-456" {
-		t.Errorf("expected job id 'job-456', got %+v", decoded.Status.Job)
+	if decoded.Status.Worker == nil || decoded.Status.JobID != "job-456" {
+		t.Errorf("expected job id 'job-456', got %+v", decoded.Status.Worker)
 	}
 }
 
@@ -228,14 +228,14 @@ func TestAgentWorkerConfigJSONRoundTrip(t *testing.T) {
 
 func TestCRDYAMLsContainCELRulesAndEnums(t *testing.T) {
 	crdFiles := []string{
-		"deploy/crds/kubeopencode.io_tasks.yaml",
+		"deploy/crds/kubeopencode.io_jobs.yaml",
 		"deploy/crds/kubeopencode.io_agents.yaml",
 		"deploy/crds/kubeopencode.io_agenttemplates.yaml",
 		"deploy/crds/kubeopencode.io_kubeopencodeconfigs.yaml",
-		"charts/kubeopencode/crds/kubeopencode.io_tasks.yaml",
-		"charts/kubeopencode/crds/kubeopencode.io_agents.yaml",
-		"charts/kubeopencode/crds/kubeopencode.io_agenttemplates.yaml",
-		"charts/kubeopencode/crds/kubeopencode.io_kubeopencodeconfigs.yaml",
+		"charts/kubeadp/crds/kubeopencode.io_jobs.yaml",
+		"charts/kubeadp/crds/kubeopencode.io_agents.yaml",
+		"charts/kubeadp/crds/kubeopencode.io_agenttemplates.yaml",
+		"charts/kubeadp/crds/kubeopencode.io_kubeopencodeconfigs.yaml",
 	}
 
 	for _, rel := range crdFiles {
@@ -252,7 +252,7 @@ func TestCRDYAMLsContainCELRulesAndEnums(t *testing.T) {
 
 		content := string(data)
 		switch {
-		case filepath.Base(rel) == "kubeopencode.io_tasks.yaml":
+		case filepath.Base(rel) == "kubeopencode.io_jobs.yaml":
 			// Assert CEL rules and enum values exist
 			for _, exp := range []string{
 				"either agentRef or templateRef must be specified",

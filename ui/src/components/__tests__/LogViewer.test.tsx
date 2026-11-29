@@ -3,6 +3,15 @@ import { render, screen, fireEvent, act, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import LogViewer from '../LogViewer';
 
+// LogViewer streams through AuthEventSource (EventSource with a bearer token).
+vi.mock('../../auth', () => ({
+  AuthEventSource: class {
+    constructor(url: string) {
+      return new (globalThis as unknown as { EventSource: new (u: string) => object }).EventSource(url);
+    }
+  },
+}));
+
 // Mock EventSource for SSE testing
 class MockEventSource {
   url: string;
@@ -46,7 +55,7 @@ describe('LogViewer', () => {
 
   const defaultProps = {
     namespace: 'default',
-    taskName: 'test-task',
+    jobName: 'test-job',
     podName: 'test-pod',
     isRunning: true,
   };
@@ -69,7 +78,7 @@ describe('LogViewer', () => {
   it('creates EventSource with correct URL when podName is provided', () => {
     render(<LogViewer {...defaultProps} />);
     expect(MockEventSource.instances.length).toBe(1);
-    expect(MockEventSource.instances[0].url).toContain('/api/v1/namespaces/default/tasks/test-task/logs');
+    expect(MockEventSource.instances[0].url).toContain('/api/v1/namespaces/default/jobs/test-job/logs');
   });
 
   it('shows "Connected" status after SSE connection opens', () => {

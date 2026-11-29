@@ -1,6 +1,6 @@
 # Flexible Context System
 
-Tasks and Agents use inline **ContextItem** to provide additional context to AI agents.
+Jobs and Agents use inline **ContextItem** to provide additional context to AI agents.
 
 ## Context Types
 
@@ -125,7 +125,7 @@ See [Security - Git Authentication](../security.md#git-authentication-for-privat
 
 ### Runtime Context
 
-Injects kubeadp platform awareness into the agent's context. This automatically provides information about the Task, Agent, and cluster environment:
+Injects kubeadp platform awareness into the agent's context. This automatically provides information about the Job, Agent, and cluster environment:
 
 ```yaml
 contexts:
@@ -134,7 +134,7 @@ contexts:
 ```
 
 The Runtime context type generates a system prompt with details about:
-- Current Task name and namespace
+- Current Job name and namespace
 - Agent name and configuration
 - Cluster domain and service URLs
 - Workspace directory location

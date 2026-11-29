@@ -8,7 +8,7 @@ The default devbox executor image already includes the **Docker CLI** (`docker-c
 
 kubeadp uses a two-container pattern: an init container copies the OpenCode binary to `/tools`, and the worker container runs it. The controller sets the container's `Command` explicitly (e.g., `sh -c "/tools/opencode serve ..."`), which **overrides any Dockerfile `ENTRYPOINT`**.
 
-This means you cannot simply set `ENTRYPOINT` to a dockerd startup script. Instead, the recommended approach is a **lazy-init wrapper** — a script that replaces the `docker` binary and transparently starts `dockerd` on first use. This works with both Agent Deployments and Task Pods without any controller code changes.
+This means you cannot simply set `ENTRYPOINT` to a dockerd startup script. Instead, the recommended approach is a **lazy-init wrapper** — a script that replaces the `docker` binary and transparently starts `dockerd` on first use. This works with both Agent Deployments and Job Pods without any controller code changes.
 
 ## Comparison
 
@@ -173,11 +173,11 @@ spec:
 
 ### Verification
 
-Create a Task to verify DinD is working:
+Create a Job to verify DinD is working:
 
 ```yaml
 apiVersion: kubeopencode.io/v1alpha1
-kind: Task
+kind: Job
 metadata:
   name: test-dind
 spec:

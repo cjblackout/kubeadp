@@ -1,0 +1,619 @@
+// Copyright Contributors to the KubeOpenCode project
+
+package v1alpha1
+
+import (
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+// JobPhase represents the current phase of a job
+// +kubebuilder:validation:Enum=Pending;Queued;Running;Completed;Failed
+type JobPhase string
+
+const (
+	// JobPhasePending means the job has not started yet
+	JobPhasePending JobPhase = "Pending"
+	// JobPhaseQueued means the job is waiting for Agent capacity.
+	// This occurs when the Agent has maxConcurrentJobs set and the limit is reached.
+	// The job will automatically transition to Running when capacity becomes available.
+	JobPhaseQueued JobPhase = "Queued"
+	// JobPhaseRunning means the job is currently executing
+	JobPhaseRunning JobPhase = "Running"
+	// JobPhaseCompleted means the job execution finished (Pod exited with code 0).
+	// This indicates the agent completed its work, not necessarily that the job "succeeded".
+	// The actual outcome should be determined by examining the agent's output.
+	JobPhaseCompleted JobPhase = "Completed"
+	// JobPhaseFailed means the job had a failure
+	// (e.g., Pod crashed, unable to schedule, missing Agent, or application error).
+	JobPhaseFailed JobPhase = "Failed"
+)
+
+const (
+	// ConditionTypeReady is the condition type for Job readiness
+	ConditionTypeReady = "Ready"
+	// ConditionTypeQueued is the condition type for Job queuing
+	ConditionTypeQueued = "Queued"
+	// ConditionTypeStopped is the condition type for Job stop
+	ConditionTypeStopped = "Stopped"
+	// ConditionTypeSucceeded is the standard condition type for execution outcome
+	ConditionTypeSucceeded = "Succeeded"
+	// ConditionTypeWorkerReachable indicates whether the worker API was reachable
+	ConditionTypeWorkerReachable = "WorkerReachable"
+	// ConditionTypeConfigValid indicates whether the configuration is valid
+	ConditionTypeConfigValid = "ConfigValid"
+
+	// ReasonAgentError is the reason for Agent errors
+	ReasonAgentError = "AgentError"
+	// ReasonAgentAtCapacity is the reason for Agent capacity limit
+	ReasonAgentAtCapacity = "AgentAtCapacity"
+	// ReasonQuotaExceeded is the reason for Agent quota limit
+	ReasonQuotaExceeded = "QuotaExceeded"
+	// ReasonContextError is the reason for Context errors
+	ReasonContextError = "ContextError"
+	// ReasonUserStopped is the reason for user-initiated stop
+	ReasonUserStopped = "UserStopped"
+	// ReasonNoLimits is the reason for no limits configured
+	ReasonNoLimits = "NoLimits"
+	// ReasonCapacityAvailable is the reason for capacity availability
+	ReasonCapacityAvailable = "CapacityAvailable"
+	// ReasonPodCreationError is the reason for Pod creation failures
+	ReasonPodCreationError = "PodCreationError"
+	// ReasonConfigMapCreationError is the reason for ConfigMap creation failures
+	ReasonConfigMapCreationError = "ConfigMapCreationError"
+	// ReasonPermissionRequired is the reason when agent needs permission approval
+	ReasonPermissionRequired = "PermissionRequired"
+	// ReasonQuestionAsked is the reason when agent asks a question
+	ReasonQuestionAsked = "QuestionAsked"
+	// ReasonAgentSuspended is the reason when agent is suspended (scaled to 0)
+	ReasonAgentSuspended = "AgentSuspended"
+	// ReasonAgentServerNotReady is the reason when agent server is not yet ready
+	ReasonAgentServerNotReady = "AgentServerNotReady"
+	// ReasonTimeout is the reason when a job is stopped due to exceeding its timeout
+	ReasonTimeout = "Timeout"
+
+	// ReasonJobFailed is set when the worker job status is failed
+	ReasonJobFailed = "failed"
+	// ReasonJobIncomplete is set when the worker job status is incomplete
+	ReasonJobIncomplete = "incomplete"
+	// ReasonJobQuotaExhausted is set when the worker job status is quota-exhausted
+	ReasonJobQuotaExhausted = "quota-exhausted"
+	// ReasonJobKilled is set when the worker job was killed
+	ReasonJobKilled = "killed"
+	// ReasonJobSelfTerminated is set when the worker job self-terminated
+	ReasonJobSelfTerminated = "self-terminated"
+	// ReasonJobLost is set when the worker job record was lost on the worker
+	ReasonJobLost = "lost"
+
+	// AnnotationModelFallback is the annotation fallback key for model
+	AnnotationModelFallback = "kubeopencode.io/model"
+	// AnnotationProjectFallback is the annotation fallback key for project
+	AnnotationProjectFallback = "kubeopencode.io/project"
+	// WorkerJobFinalizer keeps the Job until its worker job has been cleaned up.
+	WorkerJobFinalizer = "kubeopencode.io/worker-job"
+	// AnnotationRetainWorkerJob ("true") keeps the worker job when the Job is deleted.
+	AnnotationRetainWorkerJob = "kubeopencode.io/retain-worker-job"
+	// LabelForkedFrom names the Job a forked Job was created from.
+	LabelForkedFrom = "kubeopencode.io/forked-from"
+
+	// AnnotationRetryNonce is the annotation key to trigger a declarative retry
+	AnnotationRetryNonce = "kubeopencode.io/retry"
+	// AnnotationRetryPrompt is the optional follow-up prompt for a retry annotation
+	AnnotationRetryPrompt = "kubeopencode.io/retry-prompt"
+)
+
+// +genclient
+// +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
+// +kubebuilder:subresource:status
+// +kubebuilder:resource:scope="Namespaced",shortName=kj
+// +kubebuilder:printcolumn:JSONPath=`.status.phase`,name="Phase",type=string
+// +kubebuilder:printcolumn:JSONPath=`.status.agentRef.name`,name="Agent",type=string
+// +kubebuilder:printcolumn:JSONPath=`.status.jobId`,name="Job ID",type=string
+// +kubebuilder:printcolumn:JSONPath=`.status.worker.status`,name="Worker",type=string
+// +kubebuilder:printcolumn:JSONPath=`.status.templateRef.name`,name="Template",type=string,priority=1
+// +kubebuilder:printcolumn:JSONPath=`.status.podName`,name="Pod",type=string
+// +kubebuilder:printcolumn:JSONPath=`.metadata.creationTimestamp`,name="Age",type=date
+
+// Job represents a single job execution.
+// Job is the primary API for users who want to execute AI-powered jobs.
+type Job struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+
+	// Spec defines the desired state of Job
+	Spec JobSpec `json:"spec"`
+
+	// Status represents the current status of the Job
+	// +optional
+	Status JobExecutionStatus `json:"status,omitempty"`
+}
+
+// AgentReference specifies which Agent to use for job execution.
+// The Agent must be in the same namespace as the Job.
+type AgentReference struct {
+	// Name of the Agent.
+	// +required
+	Name string `json:"name"`
+}
+
+// JobHindsight specifies Hindsight memory configuration for a single job run.
+type JobHindsight struct {
+	// Enabled toggles Hindsight memory for this job run.
+	// +optional
+	Enabled *bool `json:"enabled,omitempty"`
+
+	// Bank specifies the memory bank id to use.
+	// +optional
+	Bank string `json:"bank,omitempty"`
+
+	// Query specifies a custom query to prime Hindsight context.
+	// +optional
+	Query string `json:"query,omitempty"`
+}
+
+// FromPatchSource specifies a patch source to apply before job execution.
+// Exactly one of configMapKeyRef or text must be specified.
+//
+// +kubebuilder:validation:XValidation:rule="(has(self.configMapKeyRef) && !has(self.text)) || (!has(self.configMapKeyRef) && has(self.text) && size(self.text) > 0)",message="exactly one of configMapKeyRef or non-empty text must be specified"
+type FromPatchSource struct {
+	// ConfigMapKeyRef selects a key of a ConfigMap containing the patch content.
+	// +optional
+	ConfigMapKeyRef *corev1.ConfigMapKeySelector `json:"configMapKeyRef,omitempty"`
+
+	// Text contains the patch content directly inline.
+	// +optional
+	Text string `json:"text,omitempty"`
+}
+
+// JobSpec defines the Job configuration.
+// Exactly one of agentRef or templateRef must be set.
+// Note: Engine is NOT configurable on Job (engine is an Agent / AgentTemplate property only).
+//
+// +kubebuilder:validation:XValidation:rule="has(self.agentRef) || has(self.templateRef)",message="either agentRef or templateRef must be specified"
+// +kubebuilder:validation:XValidation:rule="!(has(self.agentRef) && has(self.templateRef))",message="only one of agentRef or templateRef can be specified"
+// +kubebuilder:validation:XValidation:rule="!has(self.attach) || has(self.agentRef)",message="attach requires agentRef"
+type JobSpec struct {
+	// Attach binds this Job to a job that already exists on the Agent's worker
+	// (for example one started with agent-run) instead of starting a new one.
+	// The Job then mirrors and controls that worker job; no job-submit pod is created.
+	// +optional
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="attach is immutable"
+	Attach *JobAttach `json:"attach,omitempty"`
+
+	// Description is the job instruction/prompt.
+	// The controller creates ${WORKSPACE_DIR}/job.md with this content
+	// (where WORKSPACE_DIR is configured in Agent.spec.workspaceDir, defaulting to "/workspace").
+	// This is the primary way to tell the agent what to do.
+	//
+	// Example:
+	//   description: "Update all dependencies and create a PR"
+	// +optional
+	Description *string `json:"description,omitempty"`
+
+	// Contexts provides additional context for the job.
+	// Contexts are processed in array order, with later contexts taking precedence.
+	//
+	// Context priority (lowest to highest):
+	//   1. Agent/Template contexts (defaults)
+	//   2. Job.contexts (Job-specific contexts)
+	//   3. Job.description (highest, becomes ${WORKSPACE_DIR}/job.md)
+	//
+	// Example:
+	//   contexts:
+	//     - type: Text
+	//       text: "Always use conventional commits"
+	//     - type: Git
+	//       mountPath: src
+	//       git:
+	//         repository: https://github.com/org/repo
+	//         ref: main
+	// +optional
+	Contexts []ContextItem `json:"contexts,omitempty"`
+
+	// AgentRef references a running Agent in the same namespace.
+	// Exactly one of agentRef or templateRef must be set.
+	// +optional
+	AgentRef *AgentReference `json:"agentRef,omitempty"`
+
+	// TemplateRef references an AgentTemplate in the same namespace.
+	// Exactly one of agentRef or templateRef must be set.
+	// +optional
+	TemplateRef *AgentTemplateReference `json:"templateRef,omitempty"`
+
+	// Timeout specifies the maximum duration for job execution (maps to max_runtime).
+	// The timeout clock starts when the Job enters the Running phase (status.startTime),
+	// not when the Job is created. Queue time (Pending/Queued phases) is excluded.
+	//
+	// If the Job is still running after this duration, the controller stops it
+	// by deleting the Pod (SIGTERM). The Job transitions to Completed with
+	// condition Stopped, reason "Timeout".
+	//
+	// If not set, the Job runs indefinitely (no timeout).
+	//
+	// Example: "30m", "1h", "2h30m"
+	// +optional
+	Timeout *metav1.Duration `json:"timeout,omitempty"`
+
+	// Project specifies the target project repository name for this job.
+	// Maps to POST /api/v1/jobs project field.
+	// Fallback annotation: kubeopencode.io/project.
+	// +optional
+	Project string `json:"project,omitempty"`
+
+	// GitRef specifies the git ref (branch, tag, commit) to checkout for the job.
+	// Maps to POST /api/v1/jobs git_ref.
+	// +optional
+	GitRef string `json:"gitRef,omitempty"`
+
+	// Model specifies the LLM model to use for this job execution.
+	// Maps to POST /api/v1/jobs model.
+	// Fallback annotation: kubeopencode.io/model.
+	// +optional
+	Model string `json:"model,omitempty"`
+
+	// Effort specifies the reasoning effort level (e.g. low, medium, high, max).
+	// Maps to POST /api/v1/jobs effort.
+	// +kubebuilder:validation:Enum=low;medium;high;max
+	// +optional
+	Effort string `json:"effort,omitempty"`
+
+	// Sandbox toggles OS sandbox isolation for this job.
+	// Maps to POST /api/v1/jobs sandbox.
+	// +optional
+	Sandbox *bool `json:"sandbox,omitempty"`
+
+	// AddDirs specifies additional directories to make available in the job worktree.
+	// Maps to POST /api/v1/jobs add_dirs.
+	// +kubebuilder:validation:MaxItems=32
+	// +optional
+	AddDirs []string `json:"addDirs,omitempty"`
+
+	// Plan specifies whether the agent should run in plan-only mode.
+	// Maps to POST /api/v1/jobs plan.
+	// +optional
+	Plan *bool `json:"plan,omitempty"`
+
+	// PrintTimeout specifies the timeout for printing job output.
+	// Maps to POST /api/v1/jobs print_timeout.
+	// +optional
+	PrintTimeout *metav1.Duration `json:"printTimeout,omitempty"`
+
+	// Hindsight specifies Hindsight memory parameters for this job.
+	// Maps to POST /api/v1/jobs hindsight, hindsight_bank, hindsight_query.
+	// +optional
+	Hindsight *JobHindsight `json:"hindsight,omitempty"`
+
+	// Proxy specifies an explicit HTTP proxy URL for this job.
+	// Maps to POST /api/v1/jobs proxy.
+	// +kubebuilder:validation:MaxLength=512
+	// +optional
+	Proxy string `json:"proxy,omitempty"`
+
+	// FromWorktree specifies an existing worktree path or job ID to branch from.
+	// Maps to POST /api/v1/jobs from_worktree.
+	// +kubebuilder:validation:MaxLength=512
+	// +optional
+	FromWorktree string `json:"fromWorktree,omitempty"`
+
+	// FromPatch specifies a patch to apply to the repository before the job runs.
+	// Maps to POST /api/v1/jobs from_patch_content.
+	// +optional
+	FromPatch *FromPatchSource `json:"fromPatch,omitempty"`
+
+	// MaxRuntime specifies the maximum runtime for the worker job (maps to max_runtime).
+	// If set, takes precedence over Timeout for the worker's max_runtime parameter.
+	// +optional
+	MaxRuntime *metav1.Duration `json:"maxRuntime,omitempty"`
+
+	// Jobset specifies jobset grouping ID for multi-agent coordination.
+	// Maps to POST /api/v1/jobs jobset_id.
+	// +kubebuilder:validation:MaxLength=128
+	// +optional
+	Jobset string `json:"jobset,omitempty"`
+
+	// ActionRequests is an append-only list of declarative lifecycle/git actions
+	// to execute on the worker job. Each request is executed once per unique ID.
+	// +kubebuilder:validation:MaxItems=100
+	// +optional
+	ActionRequests []JobActionRequest `json:"actionRequests,omitempty"`
+}
+
+// SessionInfo contains information about the OpenCode session associated with a Job.
+// This enables correlation between Kubernetes Jobs and OpenCode conversation sessions.
+type SessionInfo struct {
+	// ID is the OpenCode session ID (e.g., "ses_ff34a1b2...").
+	// +optional
+	ID string `json:"id,omitempty"`
+
+	// Title is the session title used when creating the session.
+	// Format: "kubeopencode/<namespace>/<job-name>"
+	// +optional
+	Title string `json:"title,omitempty"`
+
+	// Summary is populated when the Job completes with session statistics.
+	// +optional
+	Summary *SessionSummary `json:"summary,omitempty"`
+}
+
+// SessionSummary contains aggregated statistics from an OpenCode session.
+type SessionSummary struct {
+	// MessageCount is the total number of messages in the session.
+	// +optional
+	MessageCount int32 `json:"messageCount,omitempty"`
+
+	// TokenUsage is the total token consumption.
+	// +optional
+	TokenUsage *TokenUsage `json:"tokenUsage,omitempty"`
+
+	// Cost is the total estimated cost in USD (as string for precision).
+	// +optional
+	Cost string `json:"cost,omitempty"`
+
+	// FilesChanged is the number of files modified during the session.
+	// +optional
+	FilesChanged int32 `json:"filesChanged,omitempty"`
+
+	// Additions is the total lines added.
+	// +optional
+	Additions int32 `json:"additions,omitempty"`
+
+	// Deletions is the total lines deleted.
+	// +optional
+	Deletions int32 `json:"deletions,omitempty"`
+}
+
+// TokenUsage contains token consumption details.
+type TokenUsage struct {
+	// Input tokens consumed.
+	// +optional
+	Input int64 `json:"input,omitempty"`
+
+	// Output tokens generated.
+	// +optional
+	Output int64 `json:"output,omitempty"`
+
+	// Reasoning tokens used (for models that support reasoning).
+	// +optional
+	Reasoning int64 `json:"reasoning,omitempty"`
+
+	// Cache tokens (cache hits).
+	// +optional
+	Cache int64 `json:"cache,omitempty"`
+}
+
+// DiffStat represents summary diff statistics from a completed job.
+type DiffStat struct {
+	// Files modified count.
+	// +optional
+	Files int32 `json:"files,omitempty"`
+
+	// Additions line count.
+	// +optional
+	Additions int32 `json:"additions,omitempty"`
+
+	// Deletions line count.
+	// +optional
+	Deletions int32 `json:"deletions,omitempty"`
+}
+
+// TodoItemStatus represents a todo item returned from the running agent.
+type TodoItemStatus struct {
+	// Content of the todo item.
+	Content string `json:"content"`
+
+	// Status of the todo item (e.g. pending, in_progress, done).
+	// +optional
+	Status string `json:"status,omitempty"`
+}
+
+// JobActionRequest represents a declarative action to execute on a Job's worker job.
+type JobActionRequest struct {
+	// ID is a unique identifier for this action request (e.g. UUID or nonce).
+	// The controller executes each ID at most once.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	ID string `json:"id"`
+
+	// Type is the action to perform on the worker job.
+	// +kubebuilder:validation:Enum=retry;kill;interrupt;pause;resume;message;compact;fork;revert;unrevert;commit;discard;review;clean
+	Type string `json:"type"`
+
+	// Prompt is an optional prompt or message (used by retry, message, fork, commit).
+	// +optional
+	Prompt string `json:"prompt,omitempty"`
+
+	// Only restricts commit to these file paths.
+	// +optional
+	Only []string `json:"only,omitempty"`
+
+	// Exclude excludes these file paths from commit.
+	// +optional
+	Exclude []string `json:"exclude,omitempty"`
+
+	// Files specifies file paths for discard.
+	// +optional
+	Files []string `json:"files,omitempty"`
+
+	// Model optionally overrides the model for retry or review.
+	// +optional
+	Model string `json:"model,omitempty"`
+
+	// By records the identity that requested this action.
+	// +optional
+	By string `json:"by,omitempty"`
+}
+
+// JobAction records an administrative action performed on a job.
+type JobAction struct {
+	// ID is the unique identifier from the JobActionRequest.
+	// +optional
+	ID string `json:"id,omitempty"`
+
+	// Type of action (e.g. retry, kill, commit, discard, review, interrupt, pause).
+	Type string `json:"type"`
+
+	// By indicates the identity that initiated the action.
+	// +optional
+	By string `json:"by,omitempty"`
+
+	// Time when the action was executed.
+	Time metav1.Time `json:"time"`
+
+	// Result summary of the action.
+	// +optional
+	Result string `json:"result,omitempty"`
+
+	// Error message if the action failed.
+	// +optional
+	Error string `json:"error,omitempty"`
+}
+
+// JobAttach identifies an existing worker job.
+type JobAttach struct {
+	// JobID is the worker job identifier.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	JobID string `json:"jobId"`
+}
+
+// WorkerJobStatus reflects the live state mirrored from the kubeadp-agent worker job.
+type WorkerJobStatus struct {
+	// Status of the job on the worker daemon.
+	// +kubebuilder:validation:Enum=running;done;failed;self-terminated;killed;incomplete;quota-exhausted;lost
+	Status string `json:"status"`
+
+	// Engine executing this job (e.g. opencode, agy, claude).
+	// +optional
+	Engine string `json:"engine,omitempty"`
+
+	// Model used for execution.
+	// +optional
+	Model string `json:"model,omitempty"`
+
+	// ElapsedSeconds is the duration of job execution in seconds.
+	// +optional
+	ElapsedSeconds int64 `json:"elapsedSeconds,omitempty"`
+
+	// ConversationID associated with this job run.
+	// +optional
+	ConversationID string `json:"conversationId,omitempty"`
+
+	// Branch created for this job worktree.
+	// +optional
+	Branch string `json:"branch,omitempty"`
+
+	// Worktree directory path on the worker filesystem.
+	// +optional
+	Worktree string `json:"worktree,omitempty"`
+
+	// Commit hash produced by this job.
+	// +optional
+	Commit string `json:"commit,omitempty"`
+
+	// Commits lists commit SHAs produced by this job.
+	// +optional
+	Commits []string `json:"commits,omitempty"`
+
+	// StartedAt is when the job started on the worker.
+	// +optional
+	StartedAt *metav1.Time `json:"startedAt,omitempty"`
+
+	// FinishedAt is when the job finished on the worker.
+	// +optional
+	FinishedAt *metav1.Time `json:"finishedAt,omitempty"`
+
+	// Result is the job's final response summary text (size-capped).
+	// +optional
+	Result string `json:"result,omitempty"`
+
+	// Usage holds token usage for this job.
+	// +optional
+	Usage *TokenUsage `json:"usage,omitempty"`
+
+	// Cost is the estimated cost in USD (as string for precision).
+	// +optional
+	Cost string `json:"cost,omitempty"`
+
+	// Diff summarizes files changed, additions and deletions.
+	// +optional
+	Diff *DiffStat `json:"diff,omitempty"`
+
+	// Todo items reported by the agent.
+	// +optional
+	Todo []TodoItemStatus `json:"todo,omitempty"`
+
+	// PendingPermissions count awaiting approval.
+	// +optional
+	PendingPermissions int32 `json:"pendingPermissions,omitempty"`
+
+	// LastAction records the last action performed on this job.
+	// +optional
+	LastAction *JobAction `json:"lastAction,omitempty"`
+}
+
+// JobExecutionStatus defines the observed state of Job
+type JobExecutionStatus struct {
+	// ObservedGeneration is the most recent generation observed by the controller.
+	// +optional
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+
+	// Execution phase
+	// +optional
+	Phase JobPhase `json:"phase,omitempty"`
+
+	// AgentRef is the resolved Agent reference used for this job.
+	// Only set when the job was created with agentRef.
+	// +optional
+	AgentRef *AgentReference `json:"agentRef,omitempty"`
+
+	// TemplateRef is the resolved AgentTemplate reference used for this job.
+	// Only set when the job was created with templateRef.
+	// +optional
+	TemplateRef *AgentTemplateReference `json:"templateRef,omitempty"`
+
+	// Kubernetes Pod name
+	// +optional
+	PodName string `json:"podName,omitempty"`
+
+	// Session contains information about the OpenCode session created for this Job.
+	// Only populated for agentRef Jobs where the session can be resolved.
+	// +optional
+	Session *SessionInfo `json:"session,omitempty"`
+
+	// JobID is the identifier of the worker job this Job is bound to. It is
+	// assigned by the worker when the job is started (or given in spec.attach).
+	// The Job and the worker job share one lifecycle.
+	// +optional
+	JobID string `json:"jobId,omitempty"`
+
+	// Worker holds the state mirrored from the kubeadp-agent worker job.
+	// +optional
+	Worker *WorkerJobStatus `json:"worker,omitempty"`
+
+	// Actions records the history of executed declarative actionRequests.
+	// +optional
+	Actions []JobAction `json:"actions,omitempty"`
+
+	// Start time
+	// +optional
+	StartTime *metav1.Time `json:"startTime,omitempty"`
+
+	// Completion time
+	// +optional
+	CompletionTime *metav1.Time `json:"completionTime,omitempty"`
+
+	// Kubernetes standard conditions
+	// +optional
+	// +listType=map
+	// +listMapKey=type
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
+}
+
+// +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
+
+// JobList contains a list of Job
+type JobList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []Job `json:"items"`
+}

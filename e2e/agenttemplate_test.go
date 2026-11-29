@@ -70,7 +70,7 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 		It("should use template values when Agent does not override", func() {
 			tmplName := uniqueName("tmpl-inherit")
 			agentName := uniqueName("agent-inherit")
-			taskName := uniqueName("task-inherit")
+			jobName := uniqueName("job-inherit")
 
 			By("Creating AgentTemplate with specific executor image and command")
 			tmpl := &kubeopenv1alpha1.AgentTemplate{
@@ -83,7 +83,7 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
-					Command:            []string{"sh", "-c", "echo 'TEMPLATE_INHERITED' && cat ${WORKSPACE_DIR}/task.md && echo '=== Task Completed ==='"},
+					Command:            []string{"sh", "-c", "echo 'TEMPLATE_INHERITED' && cat ${WORKSPACE_DIR}/job.md && echo '=== Job Completed ==='"},
 					Contexts: []kubeopenv1alpha1.ContextItem{
 						{
 							Name: "template-context",
@@ -121,32 +121,32 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 				return a.Labels["kubeopencode.io/agent-template"]
 			}, timeout, interval).Should(Equal(tmplName))
 
-			By("Creating Task to verify template command is inherited")
-			taskContent := "Test task content"
-			task := &kubeopenv1alpha1.Task{
+			By("Creating Job to verify template command is inherited")
+			jobContent := "Test job content"
+			job := &kubeopenv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
-					Name:      taskName,
+					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.TaskSpec{
+				Spec: kubeopenv1alpha1.JobSpec{
 					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
-					Description: &taskContent,
+					Description: &jobContent,
 				},
 			}
-			Expect(k8sClient.Create(ctx, task)).Should(Succeed())
+			Expect(k8sClient.Create(ctx, job)).Should(Succeed())
 
-			By("Waiting for Task to complete")
-			taskKey := types.NamespacedName{Name: taskName, Namespace: testNS}
-			Eventually(func() kubeopenv1alpha1.TaskPhase {
-				t := &kubeopenv1alpha1.Task{}
-				if err := k8sClient.Get(ctx, taskKey, t); err != nil {
+			By("Waiting for Job to complete")
+			jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
+			Eventually(func() kubeopenv1alpha1.JobPhase {
+				t := &kubeopenv1alpha1.Job{}
+				if err := k8sClient.Get(ctx, jobKey, t); err != nil {
 					return ""
 				}
 				return t.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.TaskPhaseCompleted))
+			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseCompleted))
 
 			By("Verifying Pod used the template command (TEMPLATE_INHERITED in logs)")
-			pod, err := getPodForTask(ctx, testNS, taskName)
+			pod, err := getPodForJob(ctx, testNS, jobName)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(pod).NotTo(BeNil())
 			// Verify the pod's command came from the template
@@ -154,7 +154,7 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 			Expect(agentContainer.Command).To(ContainElement("sh"))
 
 			By("Cleaning up")
-			Expect(k8sClient.Delete(ctx, task)).Should(Succeed())
+			Expect(k8sClient.Delete(ctx, job)).Should(Succeed())
 			Expect(k8sClient.Delete(ctx, agent)).Should(Succeed())
 			Expect(k8sClient.Delete(ctx, tmpl)).Should(Succeed())
 		})
@@ -164,7 +164,7 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 		It("should use Agent values when Agent specifies its own fields", func() {
 			tmplName := uniqueName("tmpl-override")
 			agentName := uniqueName("agent-override")
-			taskName := uniqueName("task-override")
+			jobName := uniqueName("job-override")
 
 			By("Creating AgentTemplate with a command")
 			tmpl := &kubeopenv1alpha1.AgentTemplate{
@@ -177,7 +177,7 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
-					Command:            []string{"sh", "-c", "echo 'FROM_TEMPLATE' && echo '=== Task Completed ==='"},
+					Command:            []string{"sh", "-c", "echo 'FROM_TEMPLATE' && echo '=== Job Completed ==='"},
 				},
 			}
 			Expect(k8sClient.Create(ctx, tmpl)).Should(Succeed())
@@ -194,37 +194,37 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
-					Command:            []string{"sh", "-c", "echo 'FROM_AGENT' && cat ${WORKSPACE_DIR}/task.md && echo '=== Task Completed ==='"},
+					Command:            []string{"sh", "-c", "echo 'FROM_AGENT' && cat ${WORKSPACE_DIR}/job.md && echo '=== Job Completed ==='"},
 				},
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
 
-			By("Creating Task")
-			taskContent := "Override test"
-			task := &kubeopenv1alpha1.Task{
+			By("Creating Job")
+			jobContent := "Override test"
+			job := &kubeopenv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
-					Name:      taskName,
+					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.TaskSpec{
+				Spec: kubeopenv1alpha1.JobSpec{
 					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
-					Description: &taskContent,
+					Description: &jobContent,
 				},
 			}
-			Expect(k8sClient.Create(ctx, task)).Should(Succeed())
+			Expect(k8sClient.Create(ctx, job)).Should(Succeed())
 
-			By("Waiting for Task to complete")
-			taskKey := types.NamespacedName{Name: taskName, Namespace: testNS}
-			Eventually(func() kubeopenv1alpha1.TaskPhase {
-				t := &kubeopenv1alpha1.Task{}
-				if err := k8sClient.Get(ctx, taskKey, t); err != nil {
+			By("Waiting for Job to complete")
+			jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
+			Eventually(func() kubeopenv1alpha1.JobPhase {
+				t := &kubeopenv1alpha1.Job{}
+				if err := k8sClient.Get(ctx, jobKey, t); err != nil {
 					return ""
 				}
 				return t.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.TaskPhaseCompleted))
+			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseCompleted))
 
 			By("Verifying Pod used Agent's command (FROM_AGENT), not template's")
-			pod, err := getPodForTask(ctx, testNS, taskName)
+			pod, err := getPodForJob(ctx, testNS, jobName)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(pod).NotTo(BeNil())
 			// The agent's command should have been used
@@ -238,7 +238,7 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 			Expect(found).To(BeTrue())
 
 			By("Cleaning up")
-			Expect(k8sClient.Delete(ctx, task)).Should(Succeed())
+			Expect(k8sClient.Delete(ctx, job)).Should(Succeed())
 			Expect(k8sClient.Delete(ctx, agent)).Should(Succeed())
 			Expect(k8sClient.Delete(ctx, tmpl)).Should(Succeed())
 		})
@@ -261,7 +261,7 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
-					Command:            []string{"sh", "-c", "echo '=== Task Completed ==='"},
+					Command:            []string{"sh", "-c", "echo '=== Job Completed ==='"},
 				},
 			}
 			Expect(k8sClient.Create(ctx, tmpl)).Should(Succeed())
@@ -317,9 +317,9 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 	})
 
 	Context("Missing template reference", func() {
-		It("should fail task when referenced template does not exist", func() {
+		It("should fail job when referenced template does not exist", func() {
 			agentName := uniqueName("agent-notmpl")
-			taskName := uniqueName("task-notmpl")
+			jobName := uniqueName("job-notmpl")
 
 			By("Creating Agent referencing a non-existent template")
 			agent := &kubeopenv1alpha1.Agent{
@@ -337,32 +337,32 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
 
-			By("Creating Task")
-			taskContent := "Should fail"
-			task := &kubeopenv1alpha1.Task{
+			By("Creating Job")
+			jobContent := "Should fail"
+			job := &kubeopenv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
-					Name:      taskName,
+					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.TaskSpec{
+				Spec: kubeopenv1alpha1.JobSpec{
 					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
-					Description: &taskContent,
+					Description: &jobContent,
 				},
 			}
-			Expect(k8sClient.Create(ctx, task)).Should(Succeed())
+			Expect(k8sClient.Create(ctx, job)).Should(Succeed())
 
-			By("Verifying Task fails with template not found error")
-			taskKey := types.NamespacedName{Name: taskName, Namespace: testNS}
-			Eventually(func() kubeopenv1alpha1.TaskPhase {
-				t := &kubeopenv1alpha1.Task{}
-				if err := k8sClient.Get(ctx, taskKey, t); err != nil {
+			By("Verifying Job fails with template not found error")
+			jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
+			Eventually(func() kubeopenv1alpha1.JobPhase {
+				t := &kubeopenv1alpha1.Job{}
+				if err := k8sClient.Get(ctx, jobKey, t); err != nil {
 					return ""
 				}
 				return t.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.TaskPhaseFailed))
+			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseFailed))
 
 			By("Cleaning up")
-			Expect(k8sClient.Delete(ctx, task)).Should(Succeed())
+			Expect(k8sClient.Delete(ctx, job)).Should(Succeed())
 			Expect(k8sClient.Delete(ctx, agent)).Should(Succeed())
 		})
 	})

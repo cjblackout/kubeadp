@@ -40,7 +40,7 @@ function ResourceFilter({ onFilterChange, filters, placeholder, children }: Reso
 
   return (
     <div className="bg-white rounded-xl border-0 shadow-card overflow-visible">
-      <div className="flex items-center gap-2 p-3">
+      <div className="flex flex-wrap items-center gap-2 p-3">
         <div className="relative flex-1 min-w-[180px]">
           <svg className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
             <path d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" strokeLinecap="round" strokeLinejoin="round" />
@@ -72,7 +72,7 @@ function ResourceFilter({ onFilterChange, filters, placeholder, children }: Reso
 
         <button
           onClick={handleApply}
-          className="px-4 py-2 text-sm font-medium text-white bg-stone-800 rounded-lg hover:bg-stone-700 active:bg-stone-900 transition-colors shadow-sm"
+          className="always-dark px-4 py-2 text-sm font-medium text-white bg-stone-800 rounded-lg hover:bg-stone-700 active:bg-stone-900 transition-colors shadow-sm"
         >
           Apply
         </button>

@@ -56,7 +56,7 @@ describe('AgentDetailPage', () => {
     });
 
     expect(screen.getByText('KubeADP / Worker Image')).toBeInTheDocument();
-    expect(screen.getByText('ghcr.io/cjblackout/kubeopencode/kubeadp-agent:2026.11.64')).toBeInTheDocument();
+    expect(screen.getByText('ghcr.io/cjblackout/kubeadp-agent:2026.11.64')).toBeInTheDocument();
   });
 
   it('shows workspace directory', async () => {
@@ -68,11 +68,11 @@ describe('AgentDetailPage', () => {
     });
   });
 
-  it('shows max concurrent tasks', async () => {
+  it('shows max concurrent jobs', async () => {
     renderAgentDetailPage('default', 'opencode-agent');
 
     await waitFor(() => {
-      expect(screen.getByText('Max Concurrent Tasks')).toBeInTheDocument();
+      expect(screen.getByText('Max Concurrent Jobs')).toBeInTheDocument();
       expect(screen.getByText('5')).toBeInTheDocument();
     });
   });
@@ -127,14 +127,14 @@ describe('AgentDetailPage', () => {
     });
   });
 
-  it('shows "Create Task" button', async () => {
+  it('shows "Create Job" button', async () => {
     renderAgentDetailPage('default', 'opencode-agent');
 
     await waitFor(() => {
-      const link = screen.getByText('Create Task');
+      const link = screen.getByText('Create Job');
       expect(link.closest('a')).toHaveAttribute(
         'href',
-        '/tasks/create?agent=default/opencode-agent'
+        '/jobs/create?agent=default/opencode-agent'
       );
     });
   });
