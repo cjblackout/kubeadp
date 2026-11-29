@@ -18,7 +18,7 @@ type Session struct {
 	PID              *int    `json:"pid,omitempty"`
 	StartTime        string  `json:"start_time,omitempty"`
 	StartTimeEpoch   int64   `json:"start_time_epoch,omitempty"`
-	UptimeSecs       int64   `json:"uptime_secs,omitempty"`
+	UptimeSecs       float64 `json:"uptime_secs,omitempty"` // the agent reports fractional seconds
 	RestartCount     int     `json:"restart_count,omitempty"`
 	LastExitReason   string  `json:"last_exit_reason,omitempty"`
 	LastHealthResult string  `json:"last_health_result,omitempty"`

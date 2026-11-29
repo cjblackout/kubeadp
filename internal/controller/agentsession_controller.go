@@ -128,7 +128,7 @@ func (r *AgentSessionReconciler) mirrorSessionStatus(session *kubeopenv1alpha1.A
 		return
 	}
 	session.Status.PID = wSession.PID
-	session.Status.UptimeSecs = wSession.UptimeSecs
+	session.Status.UptimeSecs = int64(wSession.UptimeSecs)
 	session.Status.RestartCount = wSession.RestartCount
 	session.Status.LastExitReason = wSession.LastExitReason
 	session.Status.LastHealthResult = wSession.LastHealthResult

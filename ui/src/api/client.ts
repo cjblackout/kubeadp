@@ -789,8 +789,16 @@ export interface RegistryListResponse {
 
 /** Builds an Error from a failed response, preferring the server's message. */
 async function httpError(res: Response): Promise<Error> {
-  const body = await res.json().catch(() => null);
-  const err = new Error(body?.message || body?.error || `HTTP ${res.status}`) as Error & { status?: number };
+  // The server answers with JSON ({message|error}) or, for authorization refusals, plain text.
+  const raw = await res.text().catch(() => '');
+  let message = '';
+  try {
+    const body = JSON.parse(raw);
+    message = body?.message || body?.error || '';
+  } catch {
+    message = raw.trim().slice(0, 300);
+  }
+  const err = new Error(message || `HTTP ${res.status}`) as Error & { status?: number };
   err.status = res.status;
   return err;
 }
@@ -812,10 +820,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   });
 
   if (!response.ok) {
-    const error = await response.json().catch(() => ({ error: 'Unknown error' }));
-    const err = new Error(error.message || error.error || `HTTP ${response.status}`) as Error & { status?: number };
-    err.status = response.status;
-    throw err;
+    throw await httpError(response);
   }
 
   if (response.status === 204) {
@@ -939,7 +944,7 @@ export const api = {
     }),
 
   forkJob: (namespace: string, name: string) =>
-    request<{ status: string; job_id: string }>(`/namespaces/${namespace}/jobs/${name}/fork`, {
+    request<{ status: string }>(`/namespaces/${namespace}/jobs/${name}/fork`, {
       method: 'POST',
     }),
 
@@ -1061,8 +1066,7 @@ export const api = {
       body: yaml,
     });
     if (!response.ok) {
-      const error = await response.json().catch(() => ({ error: 'Unknown error' }));
-      throw new Error(error.message || error.error || `HTTP ${response.status}`);
+      throw await httpError(response);
     }
   },
 
@@ -1188,8 +1192,7 @@ export const api = {
       body: yaml,
     });
     if (!response.ok) {
-      const error = await response.json().catch(() => ({ error: 'Unknown error' }));
-      throw new Error(error.message || error.error || `HTTP ${response.status}`);
+      throw await httpError(response);
     }
   },
 
@@ -1276,8 +1279,7 @@ export const api = {
       body: yaml,
     });
     if (!response.ok) {
-      const error = await response.json().catch(() => ({ error: 'Unknown error' }));
-      throw new Error(error.message || error.error || `HTTP ${response.status}`);
+      throw await httpError(response);
     }
   },
 
@@ -1288,8 +1290,7 @@ export const api = {
       body: yaml,
     });
     if (!response.ok) {
-      const error = await response.json().catch(() => ({ error: 'Unknown error' }));
-      throw new Error(error.message || error.error || `HTTP ${response.status}`);
+      throw await httpError(response);
     }
   },
 
@@ -1335,8 +1336,7 @@ export const api = {
       body: yaml,
     });
     if (!response.ok) {
-      const error = await response.json().catch(() => ({ error: 'Unknown error' }));
-      throw new Error(error.message || error.error || `HTTP ${response.status}`);
+      throw await httpError(response);
     }
   },
 

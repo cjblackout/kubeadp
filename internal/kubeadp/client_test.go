@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -598,5 +599,25 @@ func TestUnknownJSONFieldsIgnored(t *testing.T) {
 	}
 	if job.JobID == "" {
 		t.Errorf("job ID empty")
+	}
+}
+
+// The agent reports a session's uptime as fractional seconds.
+func TestSessionDecodesFractionalUptime(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"name":"s","status":"running","uptime_secs":5150.434590476,"paused":false,"controlled":true}`))
+	}))
+	defer srv.Close()
+	c, err := kubeadp.New(srv.URL, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := c.SessionGet(context.Background(), "s")
+	if err != nil {
+		t.Fatalf("SessionGet() failed: %v", err)
+	}
+	if s.UptimeSecs < 5150 || s.UptimeSecs > 5151 {
+		t.Errorf("uptime = %v", s.UptimeSecs)
 	}
 }

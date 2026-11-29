@@ -233,6 +233,10 @@ func (h *JobActionHandler) Discard(w http.ResponseWriter, r *http.Request) {
 		Files []string `json:"files"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
+	if len(req.Files) == 0 {
+		writeError(w, http.StatusBadRequest, "BadRequest", "files is required: the untracked files to delete")
+		return
+	}
 
 	h.appendActionRequest(w, r, namespace, jobName, kubeopenv1alpha1.JobActionRequest{
 		Type: "discard", Files: req.Files,
@@ -271,6 +275,10 @@ func (h *JobActionHandler) Message(w http.ResponseWriter, r *http.Request) {
 		Text string `json:"text"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
+	if strings.TrimSpace(req.Text) == "" {
+		writeError(w, http.StatusBadRequest, "BadRequest", "text is required")
+		return
+	}
 
 	h.appendActionRequest(w, r, namespace, jobName, kubeopenv1alpha1.JobActionRequest{
 		Type: "message", Prompt: req.Text,
@@ -310,25 +318,13 @@ func (h *JobActionHandler) Compact(w http.ResponseWriter, r *http.Request) {
 	h.appendActionRequest(w, r, namespace, jobName, kubeopenv1alpha1.JobActionRequest{Type: "compact"}, "compacted")
 }
 
-// Fork handles POST .../jobs/{name}/fork
+// Fork handles POST .../jobs/{name}/fork. The fork is executed by the controller,
+// which also creates the Job bound to the new worker job.
 func (h *JobActionHandler) Fork(w http.ResponseWriter, r *http.Request) {
 	namespace := chi.URLParam(r, "namespace")
 	jobName := chi.URLParam(r, "name")
 
-	adpClient, job, jobID, err := h.resolveJobWorker(r.Context(), namespace, jobName)
-	if err != nil {
-		writeError(w, http.StatusBadGateway, "ResolveError", err.Error())
-		return
-	}
-
-	newID, err := adpClient.Fork(r.Context(), jobID)
-	if err != nil {
-		writeWorkerError(w, err)
-		return
-	}
-
-	h.recordAction(r.Context(), job, "fork", "Forked to "+newID)
-	writeJSON(w, http.StatusOK, map[string]string{"status": "forked", "job_id": newID})
+	h.appendActionRequest(w, r, namespace, jobName, kubeopenv1alpha1.JobActionRequest{Type: "fork"}, "fork requested")
 }
 
 // Revert handles POST .../jobs/{name}/revert

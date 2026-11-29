@@ -73,7 +73,7 @@ export default function JobActionBar({ namespace, name, agentName, engine, isCom
   });
 
   const discardMut = useMutation({
-    mutationFn: () => api.discardJob(namespace, name, []),
+    mutationFn: (paths: string[]) => api.discardJob(namespace, name, paths),
     onSuccess: () => {
       addToast('Changes Discarded: Action succeeded', 'success');
       queryClient.invalidateQueries({ queryKey: ['job', namespace, name] });
@@ -110,8 +110,8 @@ export default function JobActionBar({ namespace, name, agentName, engine, isCom
 
   const forkMut = useMutation({
     mutationFn: () => api.forkJob(namespace, name),
-    onSuccess: (res) => {
-      addToast(`Job Forked: New job id: ${res.job_id}`, 'success');
+    onSuccess: () => {
+      addToast('Fork requested: the new Job appears in the list shortly', 'success');
       queryClient.invalidateQueries({ queryKey: ['job', namespace, name] });
     },
     onError: (err: any) => addToast(`Action Failed: ${err.message}`, 'error'),
@@ -216,7 +216,7 @@ export default function JobActionBar({ namespace, name, agentName, engine, isCom
       {/* Discard */}
       {isSupported('discard') && (
         <button
-          onClick={() => setConfirmAction('discard')}
+          onClick={() => setShowPromptModal('discard')}
           className="px-2.5 py-1 text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200 rounded-lg hover:bg-rose-100 transition-colors"
         >
           Discard
@@ -309,6 +309,7 @@ export default function JobActionBar({ namespace, name, agentName, engine, isCom
               {showPromptModal === 'retry' && 'Retry with prompt'}
               {showPromptModal === 'message' && 'Send message to job'}
               {showPromptModal === 'commit' && 'Commit changes'}
+              {showPromptModal === 'discard' && 'Delete untracked files'}
             </h3>
             {showPromptModal === 'retry' && workerStatus === 'done' && (
               <p className="text-xs text-stone-500">
@@ -318,7 +319,13 @@ export default function JobActionBar({ namespace, name, agentName, engine, isCom
             <textarea
               value={promptText}
               onChange={(e) => setPromptText(e.target.value)}
-              placeholder={showPromptModal === 'commit' ? 'Commit message' : 'Enter text...'}
+              placeholder={
+                showPromptModal === 'commit'
+                  ? 'Commit message'
+                  : showPromptModal === 'discard'
+                    ? 'One untracked file path per line'
+                    : 'Enter text...'
+              }
               rows={4}
               className="w-full text-xs font-mono p-2 border border-stone-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-primary-500"
             />
@@ -337,12 +344,17 @@ export default function JobActionBar({ namespace, name, agentName, engine, isCom
                   if (showPromptModal === 'retry') retryMut.mutate(promptText);
                   if (showPromptModal === 'message') messageMut.mutate(promptText);
                   if (showPromptModal === 'commit') commitMut.mutate(promptText);
+                  if (showPromptModal === 'discard') {
+                    discardMut.mutate(promptText.split('\n').map((l) => l.trim()).filter(Boolean));
+                  }
                   setShowPromptModal(null);
                   setPromptText('');
                 }}
                 disabled={
                   !promptText.trim() &&
-                  (showPromptModal === 'message' || (showPromptModal === 'retry' && workerStatus === 'done'))
+                  (showPromptModal === 'message' ||
+                    showPromptModal === 'discard' ||
+                    (showPromptModal === 'retry' && workerStatus === 'done'))
                 }
                 className="px-3 py-1.5 text-xs font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 disabled:opacity-40"
               >
@@ -362,19 +374,6 @@ export default function JobActionBar({ namespace, name, agentName, engine, isCom
         variant="danger"
         onConfirm={() => {
           killMut.mutate();
-          setConfirmAction(null);
-        }}
-        onCancel={() => setConfirmAction(null)}
-      />
-
-      <ConfirmDialog
-        open={confirmAction === 'discard'}
-        title="Discard Changes"
-        message="Are you sure you want to discard all uncommitted worktree changes?"
-        confirmLabel="Discard"
-        variant="danger"
-        onConfirm={() => {
-          discardMut.mutate();
           setConfirmAction(null);
         }}
         onCancel={() => setConfirmAction(null)}

@@ -175,6 +175,7 @@ func TestJobActionHandlersAppendActionRequests(t *testing.T) {
 		{"pause", func(h *JobActionHandler) http.HandlerFunc { return h.Pause }, "pause", `{"paused":true}`, "pause", nil},
 		{"unpause", func(h *JobActionHandler) http.HandlerFunc { return h.Pause }, "pause", `{"paused":false}`, "resume", nil},
 		{"resume", func(h *JobActionHandler) http.HandlerFunc { return h.Resume }, "resume", `{"prompt":"go"}`, "resume", nil},
+		{"fork", func(h *JobActionHandler) http.HandlerFunc { return h.Fork }, "fork", ``, "fork", nil},
 		{"compact", func(h *JobActionHandler) http.HandlerFunc { return h.Compact }, "compact", ``, "compact", nil},
 		{"revert", func(h *JobActionHandler) http.HandlerFunc { return h.Revert }, "revert", `{"commit":"abc"}`, "revert",
 			func(t *testing.T, r kubeopenv1alpha1.JobActionRequest) {
@@ -218,6 +219,32 @@ func TestJobActionHandlersAppendActionRequests(t *testing.T) {
 			}
 			if tc.checkFn != nil {
 				tc.checkFn(t, r)
+			}
+		})
+	}
+}
+
+func TestJobActionHandlersRejectEmptyInput(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeopenv1alpha1.AddToScheme(scheme)
+	for name, call := range map[string]func(h *JobActionHandler) http.HandlerFunc{
+		"discard": func(h *JobActionHandler) http.HandlerFunc { return h.Discard },
+		"message": func(h *JobActionHandler) http.HandlerFunc { return h.Message },
+	} {
+		t.Run(name, func(t *testing.T) {
+			job := &kubeopenv1alpha1.Job{ObjectMeta: metav1.ObjectMeta{Name: "t", Namespace: "default"}}
+			cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(job).Build()
+			h := NewJobActionHandler(cl, nil, "cluster.local")
+			req := httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(`{}`))
+			rctx := chi.NewRouteContext()
+			rctx.URLParams.Add("namespace", "default")
+			rctx.URLParams.Add("name", "t")
+			req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+			w := httptest.NewRecorder()
+			call(h)(w, req)
+			if w.Code != http.StatusBadRequest {
+				t.Fatalf("status %d, want 400", w.Code)
 			}
 		})
 	}
