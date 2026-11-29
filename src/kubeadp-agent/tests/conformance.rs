@@ -16,7 +16,7 @@
 //!    control keys, and the engine selection surface for the job default.
 //!
 //! 2. **Documented-contract parity (Part 2).** The `/capabilities` report is
-//!    cross-checked against the DOCUMENTED tables (`DOCS.md` §2.4). Since 
+//!    cross-checked against the DOCUMENTED tables (`DOCS.md` §2.4). Since
 //!    S2 arms `EmulatingEngine::enable_all` in production (worker/entry.rs) and
 //!    the engines declare the documented surfaces, the report must match the
 //!    docs exactly. The only rows that remain stale are the SPEC.md §5.5 rows

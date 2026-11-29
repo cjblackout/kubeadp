@@ -1,4 +1,4 @@
-//! Self-healing setup of opencode's A2A injection channels (design 
+//! Self-healing setup of opencode's A2A injection channels (design
 //! §7.14, KA-7).
 //!
 //! opencode has no Claude-format hooks and no plugin "install" CLI: it loads

@@ -234,7 +234,7 @@ pub const EPOCH_ZERO: Epoch = 0;
 ///
 /// `input = b"kubeadp-member-v1" || 0x00 || id || 0x00 || epoch.decimal
 ///          || 0x00 || agent_id`
-/// then `member_proof = hex(hmac_sha256(root_key, input))` (SPEC §7.3, 
+/// then `member_proof = hex(hmac_sha256(root_key, input))` (SPEC §7.3,
 /// Stream 3). The proof binds the agent id to the jobset: a member cannot
 /// compute another member's proof. Deterministic: the same root key, id, epoch
 /// and agent id always produce the same proof, so any pod holding the root key
