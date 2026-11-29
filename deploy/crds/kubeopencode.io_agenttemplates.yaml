@@ -583,7 +583,7 @@ spec:
                           type: string
                         description: |-
                           Labels are added to the Agent Service (peer discovery, for example
-                          a2a.homelab/agent: "true").
+                          a2a.example.com/agent: "true").
                         maxProperties: 16
                         type: object
                       port:

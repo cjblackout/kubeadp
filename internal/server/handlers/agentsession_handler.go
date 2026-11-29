@@ -274,6 +274,10 @@ func (h *AgentSessionHandler) Message(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "Invalid request body", err.Error())
 		return
 	}
+	if strings.TrimSpace(body.Text) == "" {
+		writeError(w, http.StatusBadRequest, "Invalid request body", "text is required")
+		return
+	}
 
 	client, err := h.getWorkerClientForSession(ctx, k8sClient, namespace, name)
 	if err != nil {
@@ -283,7 +287,7 @@ func (h *AgentSessionHandler) Message(w http.ResponseWriter, r *http.Request) {
 
 	resp, err := client.SessionMessage(ctx, name, body.Text)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to send message to session", err.Error())
+		writeWorkerError(w, err)
 		return
 	}
 
@@ -314,7 +318,7 @@ func (h *AgentSessionHandler) forwardSessionAction(w http.ResponseWriter, r *htt
 	}
 
 	if actErr != nil {
-		writeError(w, http.StatusInternalServerError, fmt.Sprintf("Failed to %s session", action), actErr.Error())
+		writeWorkerError(w, fmt.Errorf("failed to %s session: %w", action, actErr))
 		return
 	}
 
@@ -342,7 +346,8 @@ func (h *AgentSessionHandler) getWorkerClientForSession(ctx context.Context, k8s
 	}
 	var token string
 	var secret corev1.Secret
-	if err := k8sClient.Get(ctx, clientKey(namespace, controller.KubeadpSecretName(agent.Name)), &secret); err == nil {
+	// The worker token is read with the server's own identity (the caller was authorized for this route).
+	if err := h.defaultClient.Get(ctx, clientKey(namespace, controller.KubeadpSecretName(agent.Name)), &secret); err == nil {
 		if tok, ok := secret.Data[controller.KubeadpAPITokenKey]; ok {
 			token = strings.TrimSpace(string(tok))
 		}

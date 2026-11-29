@@ -70,6 +70,24 @@ func (r *JobReconciler) handleJobDeletion(ctx context.Context, job *kubeopenv1al
 	return ctrl.Result{}, nil
 }
 
+// killWorkerJob stops the worker job bound to the Job, best effort: a stopped or timed-out Job must not
+// leave its worker job running. A worker that is down or no longer knows the job is not an error.
+func (r *JobReconciler) killWorkerJob(ctx context.Context, job *kubeopenv1alpha1.Job) {
+	id := job.Status.JobID
+	if id == "" {
+		return
+	}
+	logger := log.FromContext(ctx)
+	client, err := r.workerClientForJob(ctx, job)
+	if err != nil {
+		logger.Info("worker job not killed: worker unavailable", "jobId", id, "error", err.Error())
+		return
+	}
+	if err := client.Kill(ctx, id); err != nil && !isWorkerNotFound(err) {
+		logger.Info("killing worker job failed", "jobId", id, "error", err.Error())
+	}
+}
+
 func isWorkerNotFound(err error) bool {
 	var apiErr *kubeadp.APIError
 	return errors.As(err, &apiErr) && apiErr.Status == 404

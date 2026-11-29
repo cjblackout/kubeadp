@@ -240,6 +240,35 @@ func apiError(action string, status int, body []byte) error {
 	return fmt.Errorf("%s: unexpected status %d: %s", action, status, msg)
 }
 
+// workerReadyTimeout bounds how long a submission waits for the worker to become ready (an Agent that
+// is rolling out has no ready pod for a while).
+const workerReadyTimeout = 3 * time.Minute
+
+// waitForWorker polls the worker's readiness endpoint until it answers 200, the timeout passes or ctx is
+// cancelled. A worker that never becomes ready is not an error here: the submission then reports the real
+// failure itself.
+func waitForWorker(ctx context.Context, c *jobClient, timeout, interval time.Duration) {
+	deadline := time.Now().Add(timeout)
+	announced := false
+	for {
+		if status, _, err := c.do(ctx, http.MethodGet, "/readyz", nil); err == nil && status == http.StatusOK {
+			return
+		}
+		if !time.Now().Before(deadline) || ctx.Err() != nil {
+			return
+		}
+		if !announced {
+			fmt.Println("[job-submit] worker not ready yet, waiting")
+			announced = true
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(interval):
+		}
+	}
+}
+
 // submit creates the job and returns its ID.
 func (c *jobClient) submit(ctx context.Context, req jobCreateRequest) (string, error) {
 	body, err := json.Marshal(req)
@@ -423,6 +452,8 @@ func runJobSubmit(cmd *cobra.Command, args []string) error {
 	if engine == "" {
 		engine = "opencode"
 	}
+
+	waitForWorker(ctx, client, workerReadyTimeout, 2*time.Second)
 
 	jobID, err := client.submit(ctx, jobCreateRequest{
 		Project:          project,

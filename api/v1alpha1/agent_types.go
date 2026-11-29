@@ -377,6 +377,7 @@ type AgentSpec struct {
 	// Users are responsible for creating the ServiceAccount and appropriate RBAC bindings
 	// based on what permissions their agent needs.
 	// When templateRef is set, this field is inherited from the template if not specified.
+	// When neither names one, the namespace's "default" ServiceAccount is used.
 	//
 	// +optional
 	ServiceAccountName string `json:"serviceAccountName,omitempty"`

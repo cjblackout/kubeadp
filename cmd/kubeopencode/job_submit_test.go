@@ -242,3 +242,39 @@ func TestWriteTerminationMessage(t *testing.T) {
 	writeTerminationMessage(filepath.Join(t.TempDir(), "missing", "x"), "a1")
 	writeTerminationMessage(path, "")
 }
+
+// A submission waits for a worker that is not ready yet (an Agent rolling out) instead of failing.
+func TestWaitForWorkerWaitsUntilReady(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/readyz" {
+			http.NotFound(w, r)
+			return
+		}
+		if calls.Add(1) < 3 {
+			http.Error(w, "starting", http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	c := &jobClient{http: srv.Client(), baseURL: srv.URL, token: "t"}
+
+	waitForWorker(context.Background(), c, 5*time.Second, 10*time.Millisecond)
+	if calls.Load() != 3 {
+		t.Fatalf("expected 3 readiness polls, got %d", calls.Load())
+	}
+}
+
+func TestWaitForWorkerGivesUpAfterTheTimeout(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "down", http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	c := &jobClient{http: srv.Client(), baseURL: srv.URL, token: "t"}
+	start := time.Now()
+	waitForWorker(context.Background(), c, 100*time.Millisecond, 20*time.Millisecond)
+	if time.Since(start) > 2*time.Second {
+		t.Fatal("waitForWorker did not stop at the timeout")
+	}
+}

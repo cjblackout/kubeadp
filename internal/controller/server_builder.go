@@ -397,9 +397,19 @@ func BuildServerDeployment(agent *kubeopenv1alpha1.Agent, agentCfg agentConfig, 
 			sandboxAllowList = append(sandboxAllowList, *cred.Env)
 		}
 	}
+	// Names the Agent's worker config allows explicitly (worker.sandbox.envAllow); the environment variable
+	// wins over the config file in the worker, so they must be part of it.
+	if agentCfg.worker != nil && agentCfg.worker.Sandbox != nil {
+		sandboxAllowList = append(sandboxAllowList, agentCfg.worker.Sandbox.EnvAllow...)
+	}
+	// spec.proxy puts the proxy variables into the pod; the job sandbox only passes what is allowed.
+	if agentCfg.proxy != nil {
+		sandboxAllowList = append(sandboxAllowList,
+			"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy")
+	}
 	envVars = append(envVars, corev1.EnvVar{
 		Name:  "KUBEADP_SANDBOX_ENV_ALLOW",
-		Value: strings.Join(sandboxAllowList, ","),
+		Value: strings.Join(uniqueStrings(sandboxAllowList), ","),
 	})
 
 	// Set OPENCODE_PERMISSION only if the Agent config does not include custom permissions.
@@ -1057,4 +1067,19 @@ func GetServerPort(agent *kubeopenv1alpha1.Agent) int32 {
 		return agent.Spec.Port
 	}
 	return DefaultServerPort
+}
+
+// uniqueStrings drops empty and repeated entries, keeping the first occurrence's order.
+func uniqueStrings(in []string) []string {
+	seen := make(map[string]bool, len(in))
+	out := make([]string, 0, len(in))
+	for _, v := range in {
+		v = strings.TrimSpace(v)
+		if v == "" || seen[v] {
+			continue
+		}
+		seen[v] = true
+		out = append(out, v)
+	}
+	return out
 }

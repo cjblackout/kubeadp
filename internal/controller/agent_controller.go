@@ -440,7 +440,7 @@ func (r *AgentReconciler) updateAgentStatus(ctx context.Context, agent *kubeopen
 			agent.Status.Ready = false
 			setAgentCondition(agent, AgentConditionServerHealthy, metav1.ConditionFalse, "DeploymentNotFound", "Agent deployment not found")
 		} else {
-			deploymentReady := deployment.Status.ReadyReplicas > 0
+			deploymentReady := deploymentRolledOut(&deployment)
 			// Gate Agent readiness on deployment ready AND worker readiness if worker status is present
 			workerReady := true
 			if agent.Status.Worker != nil {
@@ -451,7 +451,7 @@ func (r *AgentReconciler) updateAgentStatus(ctx context.Context, agent *kubeopen
 			if deploymentReady {
 				setAgentCondition(agent, AgentConditionServerHealthy, metav1.ConditionTrue, "DeploymentHealthy", "Agent deployment is ready")
 			} else {
-				setAgentCondition(agent, AgentConditionServerHealthy, metav1.ConditionFalse, "DeploymentNotReady", "Agent deployment is not ready")
+				setAgentCondition(agent, AgentConditionServerHealthy, metav1.ConditionFalse, "DeploymentNotReady", "Agent deployment is not ready (starting or rolling out)")
 			}
 		}
 
@@ -492,6 +492,28 @@ func (r *AgentReconciler) updateAgentStatus(ctx context.Context, agent *kubeopen
 	}
 
 	return nil
+}
+
+// deploymentRolledOut reports whether a Deployment has fully rolled out its current spec, as
+// `kubectl rollout status` does: the controller has seen the latest generation, every replica is on the
+// new spec and ready, and no replica of an older spec is left. A Deployment that still serves from an old
+// pod while a new one starts (or before the change is even observed) is NOT ready: work submitted to
+// that pod can be lost when it is replaced, since worker state lives in the pod unless persistence is on.
+func deploymentRolledOut(d *appsv1.Deployment) bool {
+	if d.Status.ObservedGeneration < d.Generation {
+		return false
+	}
+	want := int32(1)
+	if d.Spec.Replicas != nil {
+		want = *d.Spec.Replicas
+	}
+	if want == 0 {
+		return false
+	}
+	return d.Status.UpdatedReplicas >= want &&
+		d.Status.Replicas == d.Status.UpdatedReplicas &&
+		d.Status.ReadyReplicas >= want &&
+		d.Status.AvailableReplicas >= want
 }
 
 // processAgentContexts resolves Agent-level contexts into a ConfigMap, file mounts, dir mounts, and git mounts.

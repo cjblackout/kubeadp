@@ -81,7 +81,9 @@ func (h *JobSessionHandler) resolveJobSessionURL(ctx context.Context, namespace,
 
 	var token string
 	var secret corev1.Secret
-	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: controller.KubeadpSecretName(agentName)}, &secret); err == nil {
+	// The worker token is read with the server's own identity: the caller was already authorized for this
+	// route, and read-only roles must not need access to Secrets.
+	if err := h.defaultClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: controller.KubeadpSecretName(agentName)}, &secret); err == nil {
 		if tok, ok := secret.Data[controller.KubeadpAPITokenKey]; ok {
 			token = string(tok)
 		}

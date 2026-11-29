@@ -200,14 +200,8 @@ func (r *JobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 		return r.handleJobCleanup(ctx, job)
 	}
 
-	// If job already has a job ID or pod published one, run jobSync
-	if job.Status.JobID != "" {
-		if res, err := r.syncWorkerJob(ctx, job); err != nil || res.RequeueAfter > 0 || res.Requeue {
-			return res, err
-		}
-	}
-
-	// For Running jobs: check timeout, user-initiated stop, and Pod status
+	// For Running jobs: check timeout and user-initiated stop first. They must come before the worker
+	// sync, which asks for a requeue while the worker job runs and would otherwise return early.
 	if job.Status.Phase == kubeopenv1alpha1.JobPhaseRunning {
 		// Check timeout before user stop — if both apply, timeout is the cause
 		if isJobTimedOut(job) {
@@ -216,6 +210,13 @@ func (r *JobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 
 		if isJobStoppedByUser(job) {
 			return r.handleStop(ctx, job)
+		}
+	}
+
+	// If job already has a job ID or pod published one, run jobSync
+	if job.Status.JobID != "" {
+		if res, err := r.syncWorkerJob(ctx, job); err != nil || res.RequeueAfter > 0 || res.Requeue {
+			return res, err
 		}
 	}
 
@@ -913,12 +914,6 @@ func (r *JobReconciler) getAgentConfigWithName(ctx context.Context, job *kubeope
 		return agentConfig{}, "", err
 	}
 
-	// ServiceAccountName is required (ResolveAgentConfigFromTemplate validates
-	// post-merge, but agents without templates also need this check)
-	if cfg.serviceAccountName == "" {
-		return agentConfig{}, "", fmt.Errorf("agent %q is missing required field serviceAccountName", agentName)
-	}
-
 	return cfg, agentName, nil
 }
 
@@ -1385,6 +1380,7 @@ func (r *JobReconciler) handleQueuedJob(ctx context.Context, job *kubeopenv1alph
 func (r *JobReconciler) handleStop(ctx context.Context, job *kubeopenv1alpha1.Job) (ctrl.Result, error) {
 	log := log.FromContext(ctx)
 	log.Info("user-initiated stop detected", "job", job.Name)
+	r.killWorkerJob(ctx, job)
 
 	// Delete the Pod if it exists
 	if job.Status.PodName != "" {
@@ -1437,6 +1433,7 @@ func (r *JobReconciler) handleTimeout(ctx context.Context, job *kubeopenv1alpha1
 	log := log.FromContext(ctx)
 	timeoutDuration := job.Spec.Timeout.Duration
 	log.Info("job timeout exceeded", "job", job.Name, "timeout", timeoutDuration)
+	r.killWorkerJob(ctx, job)
 
 	// Delete the Pod if it exists
 	if job.Status.PodName != "" {
