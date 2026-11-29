@@ -69,7 +69,7 @@ export default function LoginPage({ onToken, rejected }: LoginPageProps) {
             <button
               type="button"
               onClick={startLogin}
-              className="always-dark w-full rounded-lg bg-stone-900 px-4 py-2.5 text-sm font-medium text-white"
+              className="w-full rounded-lg bg-primary-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-primary-700"
             >
               Sign in with SSO
             </button>
@@ -103,7 +103,7 @@ export default function LoginPage({ onToken, rejected }: LoginPageProps) {
             <button
               type="submit"
               disabled={!token.trim()}
-              className="always-dark mt-4 w-full rounded-lg bg-stone-900 px-4 py-2.5 text-sm font-medium text-white disabled:opacity-40"
+              className="mt-4 w-full rounded-lg bg-primary-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-primary-700 disabled:opacity-40"
             >
               Sign in
             </button>
