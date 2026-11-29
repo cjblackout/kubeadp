@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	authzv1 "k8s.io/api/authorization/v1"
@@ -158,7 +159,16 @@ var routeAuthzIndex = func() map[string]AuthzRule {
 
 // LookupAuthzRule returns the AuthzRule for a given HTTP method and chi route pattern.
 func LookupAuthzRule(method, pattern string) (AuthzRule, bool) {
-	rule, ok := routeAuthzIndex[method+" "+pattern]
+	if rule, ok := routeAuthzIndex[method+" "+pattern]; ok {
+		return rule, true
+	}
+	// chi reports a subrouter root as "/x" or "/x/" depending on the request
+	// path; the table lists collection routes with the trailing slash.
+	if strings.HasSuffix(pattern, "/") {
+		rule, ok := routeAuthzIndex[method+" "+strings.TrimSuffix(pattern, "/")]
+		return rule, ok
+	}
+	rule, ok := routeAuthzIndex[method+" "+pattern+"/"]
 	return rule, ok
 }
 

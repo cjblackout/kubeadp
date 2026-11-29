@@ -167,3 +167,16 @@ func TestHandlerAuthz_DeniedReturns403(t *testing.T) {
 		})
 	}
 }
+
+func TestLookupAuthzRuleTrailingSlash(t *testing.T) {
+	for _, pat := range []string{"/api/v1/namespaces/{namespace}/tasks", "/api/v1/namespaces/{namespace}/tasks/"} {
+		rule, ok := LookupAuthzRule(http.MethodGet, pat)
+		if !ok || rule.Resource != "tasks" || rule.Verb != "list" {
+			t.Fatalf("pattern %q: got %+v ok=%v", pat, rule, ok)
+		}
+		rule, ok = LookupAuthzRule(http.MethodPost, pat)
+		if !ok || rule.Verb != "create" {
+			t.Fatalf("pattern %q POST: got %+v ok=%v", pat, rule, ok)
+		}
+	}
+}
