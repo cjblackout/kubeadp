@@ -52,20 +52,28 @@ func (h *JobSessionHandler) resolveJobSessionURL(ctx context.Context, namespace,
 		return "", "", "", fmt.Errorf("job not found: %w", err)
 	}
 
-	// Check that job has session info
-	if job.Status.Session == nil || job.Status.Session.ID == "" {
-		return "", "", "", fmt.Errorf("job %q has no session information", jobName)
+	// The Job's worker job is its session: status.jobId (older Jobs recorded it in status.session.id).
+	sessionID := job.Status.JobID
+	if sessionID == "" && job.Status.Session != nil {
+		sessionID = job.Status.Session.ID
+	}
+	if sessionID == "" {
+		return "", "", "", fmt.Errorf("job %q has no worker job yet", jobName)
 	}
 
 	// Get the Agent's server URL directly from Agent status.
 	// We intentionally skip the suspended check because session data is
 	// immutable/read-only — users should be able to view conversation history
 	// even when the Agent is suspended or in standby.
-	if job.Status.AgentRef == nil {
+	agentName := ""
+	if job.Spec.AgentRef != nil {
+		agentName = job.Spec.AgentRef.Name
+	} else if job.Status.AgentRef != nil {
+		agentName = job.Status.AgentRef.Name
+	}
+	if agentName == "" {
 		return "", "", "", fmt.Errorf("job %q has no agent reference", jobName)
 	}
-
-	agentName := job.Status.AgentRef.Name
 	var agent kubeopenv1alpha1.Agent
 	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: agentName}, &agent); err != nil {
 		return "", "", "", fmt.Errorf("agent not found: %w", err)
@@ -89,7 +97,7 @@ func (h *JobSessionHandler) resolveJobSessionURL(ctx context.Context, namespace,
 		}
 	}
 
-	return agent.Status.URL, job.Status.Session.ID, token, nil
+	return agent.Status.URL, sessionID, token, nil
 }
 
 // GetSession proxies GET /api/v1/jobs/:id (the job record: status, timing) of the

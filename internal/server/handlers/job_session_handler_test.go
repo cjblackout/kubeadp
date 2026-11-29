@@ -47,7 +47,7 @@ func TestResolveJobSessionURL(t *testing.T) {
 					},
 				},
 			},
-			wantErr: "has no session information",
+			wantErr: "has no worker job yet",
 		},
 		{
 			name:      "job has no agent reference",
@@ -56,9 +56,7 @@ func TestResolveJobSessionURL(t *testing.T) {
 			objects: []runtime.Object{
 				&kubeopenv1alpha1.Job{
 					ObjectMeta: metav1.ObjectMeta{Name: "my-job", Namespace: "default"},
-					Spec: kubeopenv1alpha1.JobSpec{
-						AgentRef: &kubeopenv1alpha1.AgentReference{Name: "my-agent"},
-					},
+					Spec:       kubeopenv1alpha1.JobSpec{},
 					Status: kubeopenv1alpha1.JobExecutionStatus{
 						Phase: kubeopenv1alpha1.JobPhaseCompleted,
 						Session: &kubeopenv1alpha1.SessionInfo{
@@ -119,6 +117,32 @@ func TestResolveJobSessionURL(t *testing.T) {
 				},
 			},
 			wantErr: "has no server URL",
+		},
+		{
+			name:      "bound by status.jobId with the agent from the spec (no status.session, no status.agentRef)",
+			namespace: "default",
+			jobName:   "my-job",
+			objects: []runtime.Object{
+				&kubeopenv1alpha1.Job{
+					ObjectMeta: metav1.ObjectMeta{Name: "my-job", Namespace: "default"},
+					Spec: kubeopenv1alpha1.JobSpec{
+						AgentRef: &kubeopenv1alpha1.AgentReference{Name: "my-agent"},
+					},
+					Status: kubeopenv1alpha1.JobExecutionStatus{
+						Phase: kubeopenv1alpha1.JobPhaseCompleted,
+						JobID: "abcd1234",
+					},
+				},
+				&kubeopenv1alpha1.Agent{
+					ObjectMeta: metav1.ObjectMeta{Name: "my-agent", Namespace: "default"},
+					Spec:       kubeopenv1alpha1.AgentSpec{WorkspaceDir: "/workspace"},
+					Status: kubeopenv1alpha1.AgentStatus{
+						Ready: true,
+						URL:   "http://my-agent-server.default.svc.cluster.local:4096",
+					},
+				},
+			},
+			wantSessionID: "abcd1234",
 		},
 		{
 			name:      "successful resolution",
