@@ -139,12 +139,81 @@ spec:
                   spec:
                     description: Spec is the TaskSpec for created Tasks.
                     properties:
+                      actionRequests:
+                        description: |-
+                          ActionRequests is an append-only list of declarative lifecycle/git actions
+                          to execute on the worker job. Each request is executed once per unique ID.
+                        items:
+                          description: TaskActionRequest represents a declarative
+                            action to execute on a Task's worker job.
+                          properties:
+                            by:
+                              description: By records the identity that requested
+                                this action.
+                              type: string
+                            exclude:
+                              description: Exclude excludes these file paths from
+                                commit.
+                              items:
+                                type: string
+                              type: array
+                            files:
+                              description: Files specifies file paths for discard.
+                              items:
+                                type: string
+                              type: array
+                            id:
+                              description: |-
+                                ID is a unique identifier for this action request (e.g. UUID or nonce).
+                                The controller executes each ID at most once.
+                              maxLength: 128
+                              minLength: 1
+                              type: string
+                            model:
+                              description: Model optionally overrides the model for
+                                retry or review.
+                              type: string
+                            only:
+                              description: Only restricts commit to these file paths.
+                              items:
+                                type: string
+                              type: array
+                            prompt:
+                              description: Prompt is an optional prompt or message
+                                (used by retry, message, fork, commit).
+                              type: string
+                            type:
+                              description: Type is the action to perform on the worker
+                                job.
+                              enum:
+                              - retry
+                              - kill
+                              - interrupt
+                              - pause
+                              - resume
+                              - message
+                              - compact
+                              - fork
+                              - revert
+                              - unrevert
+                              - commit
+                              - discard
+                              - review
+                              - clean
+                              type: string
+                          required:
+                          - id
+                          - type
+                          type: object
+                        maxItems: 100
+                        type: array
                       addDirs:
                         description: |-
                           AddDirs specifies additional directories to make available in the job worktree.
                           Maps to POST /api/v1/jobs add_dirs.
                         items:
                           type: string
+                        maxItems: 32
                         type: array
                       agentRef:
                         description: |-
@@ -417,8 +486,13 @@ spec:
                         type: string
                       effort:
                         description: |-
-                          Effort specifies the reasoning effort level (e.g. low, medium, high).
+                          Effort specifies the reasoning effort level (e.g. low, medium, high, max).
                           Maps to POST /api/v1/jobs effort.
+                        enum:
+                        - low
+                        - medium
+                        - high
+                        - max
                         type: string
                       fromPatch:
                         description: |-
@@ -460,6 +534,12 @@ spec:
                           rule: (has(self.configMapKeyRef) && !has(self.text)) ||
                             (!has(self.configMapKeyRef) && has(self.text) && size(self.text)
                             > 0)
+                      fromWorktree:
+                        description: |-
+                          FromWorktree specifies an existing worktree path or job ID to branch from.
+                          Maps to POST /api/v1/jobs from_worktree.
+                        maxLength: 512
+                        type: string
                       gitRef:
                         description: |-
                           GitRef specifies the git ref (branch, tag, commit) to checkout for the job.
@@ -486,11 +566,18 @@ spec:
                         description: |-
                           Jobset specifies jobset grouping ID for multi-agent coordination.
                           Maps to POST /api/v1/jobs jobset_id.
+                        maxLength: 128
+                        type: string
+                      maxRuntime:
+                        description: |-
+                          MaxRuntime specifies the maximum runtime for the worker job (maps to max_runtime).
+                          If set, takes precedence over Timeout for the worker's max_runtime parameter.
                         type: string
                       mode:
                         description: |-
                           Mode specifies execution mode for the agent harness.
                           Maps to POST /api/v1/jobs mode.
+                        maxLength: 64
                         type: string
                       model:
                         description: |-
@@ -518,6 +605,7 @@ spec:
                         description: |-
                           Proxy specifies an explicit HTTP proxy URL for this job.
                           Maps to POST /api/v1/jobs proxy.
+                        maxLength: 512
                         type: string
                       sandbox:
                         description: |-

@@ -436,7 +436,6 @@ func runTaskSubmit(cmd *cobra.Command, args []string) error {
 		GitRef:           taskSubmitGitRef,
 		Sandbox:          taskSubmitSandbox,
 		Plan:             taskSubmitPlan,
-		Mode:             taskSubmitMode,
 		PrintTimeout:     taskSubmitPrintTimeout,
 		Proxy:            taskSubmitProxy,
 		JobsetID:         taskSubmitJobsetID,
