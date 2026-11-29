@@ -187,7 +187,7 @@ Available container targets:
 | `openCodeInit` | `kubeadp-init` | Copies `kubeadp-agent`, `agent-run` and `opencode` from `kubeadpImage` to `/tools` |
 | `contextInit` | `context-init` | Copies ConfigMap content into workspace |
 | `gitInit` | `git-init-*` | Clones Git repositories (all git-init containers) |
-| `gitSync` | `git-sync-*` | Periodically syncs Git repos (HotReload policy sidecars) |
+| `repoSync` | `repo-sync` | Init container and sidecar that clone and periodically sync Git contexts |
 | `pluginInit` | `plugin-init` | Installs OpenCode plugins via npm |
 
 #### OpenShift SCC Compatibility Fix
@@ -196,8 +196,8 @@ On OpenShift with `restricted-v2` SCC, containers run with random UIDs that have
 directory in `/etc/passwd`. This caused `git-init` containers to crash with
 `"failed to setup authentication: exit status 255"` when trying to write `~/.gitconfig`.
 
-kubeadp v0.1.2+ automatically sets `HOME=/tmp` and `SHELL=/bin/bash` on `git-init` and
-`git-sync` containers (the same fix already applied to the executor container since v0.1.0).
+kubeadp automatically sets `HOME=/tmp` and `SHELL=/bin/bash` on `git-init` and
+`repo-sync` containers (the same fix already applied to the executor container since v0.1.0).
 
 If you are running an older version or a custom system image, you can apply the fix via
 `podSpec.systemContainers`:
@@ -216,7 +216,7 @@ spec:
         extraEnv:
           - name: HOME
             value: /tmp
-      gitSync:
+      repoSync:
         extraEnv:
           - name: HOME
             value: /tmp
@@ -254,7 +254,7 @@ spec:
           - name: corp-ca
             mountPath: /etc/ssl/corp
             readOnly: true
-      gitSync:
+      repoSync:
         extraEnv:
           - name: HOME
             value: /tmp

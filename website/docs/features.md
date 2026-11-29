@@ -6,7 +6,9 @@ An Agent's server Pod runs `kubeadp-agent worker` (supporting OpenCode, Antigrav
 - **Where the work happens.** Every job runs in its own git worktree of a *project* under the Agent `workspaceDir`. The project is resolved from `spec.project`, Job annotations, or Agent git contexts. The patch is available via `/api/v1/jobs/{id}/diff` and mirrored in `Job.status.job.diff`.
 - **Engine Selection.** Each Agent or AgentTemplate can specify `spec.engine` (`opencode`, `agy`, or `claude`).
 - **Worker Configuration.** Agents and AgentTemplates define typed daemon configuration in `spec.worker` (e.g. `maxParallel`, `gcMaxAgeDays`, `stallMinutes`, `sandbox`, `hindsight`, `a2a`).
-- **Interactive Actions.** Running jobs support actions (retry, kill, commit, discard, clean, review, message, interrupt, pause, compact, fork, revert) via operator REST endpoints authorized with Kubernetes RBAC.
+- **Declarative actions.** `spec.actionRequests` asks for retry, kill, commit, discard, clean, review, message, interrupt, pause, resume, compact, fork, revert or unrevert; the controller executes each request once and records it in `status.actions`. The REST API and the UI write the same requests, each authorized per capability with Kubernetes RBAC. See [Job actions](features/job-actions.md).
+- **Attach.** `spec.attach.jobId` binds a Job to a job that already exists on the worker.
+- **Roles.** An Agent can be a `worker` (jobs) or an `orchestrator` (interactive sessions); see [Agent roles](features/agent-roles.md).
 - **Model and Effort.** Configured via `spec.model` and `spec.effort`, overriding worker defaults.
 - **Timeout and stop.** `spec.timeout` is sent to the worker as `max_runtime`. Stopping a Job signals the worker to terminate the underlying job.
 - **Live Status Mirroring.** `Job.status.jobId` (the worker job id) and `Job.status.worker` reflect real-time job state, branch, commit, diff statistics, and todo items.

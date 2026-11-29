@@ -407,63 +407,108 @@ The controller creates one Secret per Agent, `<agent>-kubeadp`, owned by the Age
 
 ## REST API Authorization Matrix
 
-When authentication is enabled, every `/api/v1` endpoint enforces a Kubernetes `SubjectAccessReview` (SAR) in the `kubeopencode.io` API group. Example ClusterRoles (`viewer`, `operator`, `admin`) are available in the Helm chart when `rbac.examples.enabled=true`.
+When authentication is enabled, every `/api/v1` endpoint enforces a Kubernetes `SubjectAccessReview` (SAR) in the `kubeopencode.io` API group, in the namespace of the request. A route without a rule is refused (default-deny). The table is generated from `internal/server/authz.go` (`RouteAuthzTable`), where each route lists the resource, verb and subresource it needs; grant a capability by granting that RBAC rule. Example ClusterRoles (`viewer`, `operator`, `admin`) are available in the Helm chart when `rbac.examples.enabled=true`.
+
+Job actions (`retry`, `kill`, `message`, `commit`, ...) append `actionRequests`; the server does this with its own client after the per-capability check, so a caller holding only `jobs/kill` can kill without holding `update` on `jobs`. The caller's identity is recorded in the request.
 
 | Method & Path | Resource | Verb | Subresource |
 | :--- | :--- | :--- | :--- |
 | `GET /api/v1/info` | `kubeopencodeconfigs` | `get` | — |
 | `GET /api/v1/namespaces` | `jobs` | `list` | — |
 | `GET /api/v1/jobs` | `jobs` | `list` | — |
-| `GET /api/v1/namespaces/{ns}/jobs/` | `jobs` | `list` | — |
-| `POST /api/v1/namespaces/{ns}/jobs/` | `jobs` | `create` | — |
-| `GET /api/v1/namespaces/{ns}/jobs/{name}` | `jobs` | `get` | — |
-| `DELETE /api/v1/namespaces/{ns}/jobs/{name}` | `jobs` | `delete` | — |
-| `POST /api/v1/namespaces/{ns}/jobs/{name}/stop` | `jobs` | `update` | `stop` |
-| `GET /api/v1/namespaces/{ns}/jobs/{name}/logs` | `jobs` | `get` | `logs` |
-| `GET /api/v1/namespaces/{ns}/jobs/{name}/job-log` | `jobs` | `get` | `logs` |
-| `GET /api/v1/namespaces/{ns}/jobs/{name}/session` | `jobs` | `get` | `session` |
-| `GET /api/v1/namespaces/{ns}/jobs/{name}/session/messages` | `jobs` | `get` | `session` |
-| `POST /api/v1/namespaces/{ns}/jobs/{name}/{retry,kill,commit,discard,clean,review,message,interrupt,pause,compact,fork,revert}` | `jobs` | `update` | `<action>` |
-| `GET /api/v1/namespaces/{ns}/jobs/{name}/{export,diff,files,events,todo,permissions}` | `jobs` | `get` | `<inspection>` |
-| `GET /api/v1/namespaces/{ns}/jobs/{name}/cat` | `jobs` | `get` | `files` |
-| `GET /api/v1/cronjobs`, `GET .../cronjobs/` | `cronjobs` | `list` | — |
-| `POST .../cronjobs/` | `cronjobs` | `create` | — |
-| `GET .../cronjobs/{name}`, `GET .../history` | `cronjobs` | `get` | — |
-| `PUT .../cronjobs/{name}`, `POST .../suspend`, `POST .../resume` | `cronjobs` | `update` | — |
-| `DELETE .../cronjobs/{name}` | `cronjobs` | `delete` | — |
-| `POST .../cronjobs/{name}/trigger` | `cronjobs` | `create` | `trigger` |
-| `GET /api/v1/agenttemplates`, `GET .../agenttemplates/` | `agenttemplates` | `list` | — |
-| `POST .../agenttemplates/` | `agenttemplates` | `create` | — |
-| `GET .../agenttemplates/{name}` | `agenttemplates` | `get` | — |
-| `PUT .../agenttemplates/{name}` | `agenttemplates` | `update` | — |
-| `DELETE .../agenttemplates/{name}` | `agenttemplates` | `delete` | — |
-| `GET /api/v1/agentsessions`, `GET .../agentsessions/` | `agentsessions` | `list` | — |
-| `POST .../agentsessions/` | `agentsessions` | `create` | — |
-| `GET .../agentsessions/{name}` | `agentsessions` | `get` | — |
-| `DELETE .../agentsessions/{name}` | `agentsessions` | `delete` | — |
-| `POST .../agentsessions/{name}/{start,stop,restart}` | `agentsessions` | `update` | — |
-| `GET .../agentsessions/{name}/log` | `agentsessions` | `get` | `logs` |
-| `POST .../agentsessions/{name}/message` | `agentsessions` | `update` | `input` |
+| `GET /api/v1/namespaces/{namespace}/jobs` | `jobs` | `list` | — |
+| `POST /api/v1/namespaces/{namespace}/jobs` | `jobs` | `create` | — |
+| `GET /api/v1/namespaces/{namespace}/jobs/{name}` | `jobs` | `get` | — |
+| `DELETE /api/v1/namespaces/{namespace}/jobs/{name}` | `jobs` | `delete` | — |
+| `POST /api/v1/namespaces/{namespace}/jobs/{name}/stop` | `jobs` | `update` | `stop` |
+| `GET /api/v1/namespaces/{namespace}/jobs/{name}/logs` | `jobs` | `get` | `logs` |
+| `GET /api/v1/namespaces/{namespace}/jobs/{name}/session` | `jobs` | `get` | `session` |
+| `GET /api/v1/namespaces/{namespace}/jobs/{name}/session/messages` | `jobs` | `get` | `session` |
+| `POST /api/v1/namespaces/{namespace}/jobs/{name}/retry` | `jobs` | `update` | `retry` |
+| `POST /api/v1/namespaces/{namespace}/jobs/{name}/kill` | `jobs` | `update` | `kill` |
+| `POST /api/v1/namespaces/{namespace}/jobs/{name}/commit` | `jobs` | `update` | `commit` |
+| `POST /api/v1/namespaces/{namespace}/jobs/{name}/discard` | `jobs` | `update` | `discard` |
+| `POST /api/v1/namespaces/{namespace}/jobs/{name}/clean` | `jobs` | `update` | `clean` |
+| `POST /api/v1/namespaces/{namespace}/jobs/{name}/review` | `jobs` | `update` | `review` |
+| `POST /api/v1/namespaces/{namespace}/jobs/{name}/message` | `jobs` | `update` | `message` |
+| `POST /api/v1/namespaces/{namespace}/jobs/{name}/interrupt` | `jobs` | `update` | `interrupt` |
+| `POST /api/v1/namespaces/{namespace}/jobs/{name}/pause` | `jobs` | `update` | `pause` |
+| `POST /api/v1/namespaces/{namespace}/jobs/{name}/resume` | `jobs` | `update` | `resume` |
+| `POST /api/v1/namespaces/{namespace}/jobs/{name}/unrevert` | `jobs` | `update` | `unrevert` |
+| `POST /api/v1/namespaces/{namespace}/jobs/{name}/compact` | `jobs` | `update` | `compact` |
+| `POST /api/v1/namespaces/{namespace}/jobs/{name}/fork` | `jobs` | `update` | `fork` |
+| `POST /api/v1/namespaces/{namespace}/jobs/{name}/revert` | `jobs` | `update` | `revert` |
+| `GET /api/v1/namespaces/{namespace}/jobs/{name}/export` | `jobs` | `get` | `export` |
+| `GET /api/v1/namespaces/{namespace}/jobs/{name}/diff` | `jobs` | `get` | `diff` |
+| `GET /api/v1/namespaces/{namespace}/jobs/{name}/files` | `jobs` | `get` | `files` |
+| `GET /api/v1/namespaces/{namespace}/jobs/{name}/cat` | `jobs` | `get` | `files` |
+| `GET /api/v1/namespaces/{namespace}/jobs/{name}/job-log` | `jobs` | `get` | `logs` |
+| `GET /api/v1/namespaces/{namespace}/jobs/{name}/events` | `jobs` | `get` | `events` |
+| `GET /api/v1/namespaces/{namespace}/jobs/{name}/todo` | `jobs` | `get` | `todo` |
+| `GET /api/v1/namespaces/{namespace}/jobs/{name}/permissions` | `jobs` | `get` | `permissions` |
+| `GET /api/v1/cronjobs` | `cronjobs` | `list` | — |
+| `GET /api/v1/namespaces/{namespace}/cronjobs` | `cronjobs` | `list` | — |
+| `POST /api/v1/namespaces/{namespace}/cronjobs` | `cronjobs` | `create` | — |
+| `GET /api/v1/namespaces/{namespace}/cronjobs/{name}` | `cronjobs` | `get` | — |
+| `PUT /api/v1/namespaces/{namespace}/cronjobs/{name}` | `cronjobs` | `update` | — |
+| `DELETE /api/v1/namespaces/{namespace}/cronjobs/{name}` | `cronjobs` | `delete` | — |
+| `POST /api/v1/namespaces/{namespace}/cronjobs/{name}/suspend` | `cronjobs` | `update` | — |
+| `POST /api/v1/namespaces/{namespace}/cronjobs/{name}/resume` | `cronjobs` | `update` | — |
+| `POST /api/v1/namespaces/{namespace}/cronjobs/{name}/trigger` | `cronjobs` | `create` | `trigger` |
+| `GET /api/v1/namespaces/{namespace}/cronjobs/{name}/history` | `cronjobs` | `get` | — |
+| `GET /api/v1/agenttemplates` | `agenttemplates` | `list` | — |
+| `GET /api/v1/namespaces/{namespace}/agenttemplates` | `agenttemplates` | `list` | — |
+| `POST /api/v1/namespaces/{namespace}/agenttemplates` | `agenttemplates` | `create` | — |
+| `GET /api/v1/namespaces/{namespace}/agenttemplates/{name}` | `agenttemplates` | `get` | — |
+| `PUT /api/v1/namespaces/{namespace}/agenttemplates/{name}` | `agenttemplates` | `update` | — |
+| `DELETE /api/v1/namespaces/{namespace}/agenttemplates/{name}` | `agenttemplates` | `delete` | — |
+| `GET /api/v1/agentsessions` | `agentsessions` | `list` | — |
+| `GET /api/v1/namespaces/{namespace}/agentsessions` | `agentsessions` | `list` | — |
+| `POST /api/v1/namespaces/{namespace}/agentsessions` | `agentsessions` | `create` | — |
+| `GET /api/v1/namespaces/{namespace}/agentsessions/{name}` | `agentsessions` | `get` | — |
+| `DELETE /api/v1/namespaces/{namespace}/agentsessions/{name}` | `agentsessions` | `delete` | — |
+| `POST /api/v1/namespaces/{namespace}/agentsessions/{name}/start` | `agentsessions` | `update` | — |
+| `POST /api/v1/namespaces/{namespace}/agentsessions/{name}/stop` | `agentsessions` | `update` | — |
+| `POST /api/v1/namespaces/{namespace}/agentsessions/{name}/restart` | `agentsessions` | `update` | — |
+| `GET /api/v1/namespaces/{namespace}/agentsessions/{name}/log` | `agentsessions` | `get` | `logs` |
+| `POST /api/v1/namespaces/{namespace}/agentsessions/{name}/message` | `agentsessions` | `update` | `input` |
 | `GET /api/v1/config` | `kubeopencodeconfigs` | `get` | — |
 | `PUT /api/v1/config` | `kubeopencodeconfigs` | `update` | — |
-| `GET /api/v1/registries`, `GET .../registries/` | `registries` | `list` | — |
-| `POST .../registries/` | `registries` | `create` | — |
-| `GET .../registries/{name}` | `registries` | `get` | — |
-| `PUT .../registries/{name}` | `registries` | `update` | — |
-| `DELETE .../registries/{name}` | `registries` | `delete` | — |
-| `GET /api/v1/agents`, `GET .../agents/` | `agents` | `list` | — |
-| `POST .../agents/` | `agents` | `create` | — |
-| `GET .../agents/{name}` | `agents` | `get` | — |
-| `PUT .../agents/{name}`, `POST .../suspend`, `POST .../resume` | `agents` | `update` | — |
-| `DELETE .../agents/{name}` | `agents` | `delete` | — |
-| `GET .../agents/{name}/share` | `agents` | `get` | `share` |
-| `POST .../agents/{name}/share`, `DELETE .../agents/{name}/share` | `agents` | `update` | `share` |
-| `GET .../agents/{name}/terminal` | `agents` | `create` | `terminal` |
-| `GET .../agents/{name}/worker/{info,capabilities,models,quota,projects,jobs}` | `agents` | `get` | `worker/<name>` |
-| `GET .../agents/{name}/worker/{auth/status,remote-control/status}` | `agents` | `get` | `worker/auth` |
-| `POST .../agents/{name}/worker/{auth/*,remote-control/*}` | `agents` | `update` | `worker/auth` |
-| `POST .../agents/{name}/worker/{gc,init}` | `agents` | `update` | `worker/maintenance` |
-| `POST .../agents/{name}/worker/{jobs/repair,jobsets/{id}/end}` | `agents` | `update` | `worker/jobs` |
+| `GET /api/v1/registries` | `registries` | `list` | — |
+| `GET /api/v1/namespaces/{namespace}/registries` | `registries` | `list` | — |
+| `POST /api/v1/namespaces/{namespace}/registries` | `registries` | `create` | — |
+| `GET /api/v1/namespaces/{namespace}/registries/{name}` | `registries` | `get` | — |
+| `PUT /api/v1/namespaces/{namespace}/registries/{name}` | `registries` | `update` | — |
+| `DELETE /api/v1/namespaces/{namespace}/registries/{name}` | `registries` | `delete` | — |
+| `GET /api/v1/agents` | `agents` | `list` | — |
+| `GET /api/v1/namespaces/{namespace}/agents` | `agents` | `list` | — |
+| `POST /api/v1/namespaces/{namespace}/agents` | `agents` | `create` | — |
+| `GET /api/v1/namespaces/{namespace}/agents/{name}` | `agents` | `get` | — |
+| `PUT /api/v1/namespaces/{namespace}/agents/{name}` | `agents` | `update` | — |
+| `DELETE /api/v1/namespaces/{namespace}/agents/{name}` | `agents` | `delete` | — |
+| `POST /api/v1/namespaces/{namespace}/agents/{name}/suspend` | `agents` | `update` | — |
+| `POST /api/v1/namespaces/{namespace}/agents/{name}/resume` | `agents` | `update` | — |
+| `GET /api/v1/namespaces/{namespace}/agents/{name}/share` | `agents` | `get` | `share` |
+| `POST /api/v1/namespaces/{namespace}/agents/{name}/share` | `agents` | `update` | `share` |
+| `DELETE /api/v1/namespaces/{namespace}/agents/{name}/share` | `agents` | `update` | `share` |
+| `GET /api/v1/namespaces/{namespace}/agents/{name}/terminal` | `agents` | `create` | `terminal` |
+| `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/info` | `agents` | `get` | `worker/info` |
+| `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/capabilities` | `agents` | `get` | `worker/capabilities` |
+| `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/models` | `agents` | `get` | `worker/models` |
+| `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/quota` | `agents` | `get` | `worker/quota` |
+| `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/projects` | `agents` | `get` | `worker/projects` |
+| `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/jobs` | `agents` | `get` | `worker/jobs` |
+| `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/status` | `agents` | `get` | `worker/auth` |
+| `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/status` | `agents` | `get` | `worker/auth` |
+| `POST /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/start` | `agents` | `update` | `worker/auth` |
+| `POST /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/code` | `agents` | `update` | `worker/auth` |
+| `POST /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/cancel` | `agents` | `update` | `worker/auth` |
+| `POST /api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/enable` | `agents` | `update` | `worker/auth` |
+| `POST /api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/disable` | `agents` | `update` | `worker/auth` |
+| `POST /api/v1/namespaces/{namespace}/agents/{name}/worker/gc` | `agents` | `update` | `worker/maintenance` |
+| `POST /api/v1/namespaces/{namespace}/agents/{name}/worker/init` | `agents` | `update` | `worker/maintenance` |
+| `POST /api/v1/namespaces/{namespace}/agents/{name}/worker/jobs/repair` | `agents` | `update` | `worker/jobs` |
+| `POST /api/v1/namespaces/{namespace}/agents/{name}/worker/jobsets/{id}/end` | `agents` | `update` | `worker/jobs` |
 
 ## Login with an external OIDC provider (Authelia)
 

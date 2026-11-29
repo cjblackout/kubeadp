@@ -9,7 +9,7 @@ This guide helps diagnose and resolve common issues with kubeadp.
 Check controller logs:
 
 ```bash
-kubectl logs -n kubeopencode-system deployment/kubeopencode-controller
+kubectl logs -n kubeopencode-system deployment/kubeadp-controller
 ```
 
 Check events:
@@ -29,7 +29,7 @@ Verify controller permissions:
 
 ```bash
 kubectl auth can-i create pods \
-  --as=system:serviceaccount:kubeopencode-system:kubeopencode-controller \
+  --as=system:serviceaccount:kubeopencode-system:kubeadp-controller \
   -n kubeopencode-system
 ```
 
@@ -61,7 +61,7 @@ This means the controller ClusterRole is missing `agents/finalizers` permission.
 Or patch it directly:
 
 ```bash
-kubectl patch clusterrole kubeopencode-controller --type='json' \
+kubectl patch clusterrole kubeadp-controller --type='json' \
   -p='[{"op": "replace", "path": "/rules/2/resources", "value": ["jobs/finalizers", "agents/finalizers"]}]'
 ```
 
@@ -252,7 +252,7 @@ controller:
 Check controller logs for reconciliation times:
 
 ```bash
-kubectl logs -n kubeopencode-system deployment/kubeopencode-controller | grep "Reconcile"
+kubectl logs -n kubeopencode-system deployment/kubeadp-controller | grep "Reconcile"
 ```
 
 Common causes:

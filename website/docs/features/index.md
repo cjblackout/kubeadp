@@ -5,6 +5,8 @@ kubeadp brings Agentic AI capabilities into the Kubernetes ecosystem. Here's an 
 ## Core
 
 - **[Live Agents](live-agents.md)** - Persistent, always-running AI agents as Kubernetes services
+- **[Agent Roles and Sessions](agent-roles.md)** - Worker and orchestrator Agents, interactive `AgentSession`s
+- **[Job Actions](job-actions.md)** - A Job is one worker job: binding, attach, declarative actions, status
 - **[Flexible Context System](context-system.md)** - Provide knowledge to agents via Text, ConfigMap, Git, URL, and Runtime contexts
 - **[Agent Configuration](agent-configuration.md)** - Complete reference for all Agent spec fields
 - **[Agent Templates](agent-templates.md)** - Reusable base configurations and ephemeral job blueprints
@@ -15,7 +17,7 @@ kubeadp brings Agentic AI capabilities into the Kubernetes ecosystem. Here's an 
 ## Automation
 
 - **[CronJob](cronjob.md)** - Scheduled and recurring job execution
-- **[Git Auto-Sync](git-auto-sync.md)** - Automatic sync with remote Git repositories
+- **[Git Sync](git-auto-sync.md)** - Git contexts kept current by the repo-sync sidecar
 - **[Job Timeout](job-timeout.md)** - Automatic timeout for long-running jobs
 - **[Job Stop](job-stop.md)** - Stop running jobs via annotation
 - **[Job Cleanup](job-cleanup.md)** - Automatic cleanup of finished Jobs

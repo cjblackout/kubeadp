@@ -1,6 +1,6 @@
-# Job Actions & `agent-run` Parity
+# Job Actions & Worker Parity
 
-KubeOpenCode `Job` resources provide declarative parity with `agent-run` jobs.
+A `Job` offers, declaratively, everything the `kubeadp-agent` worker job API (and its `agent-run` client) offers: every start option as a spec field, and every control as an action request.
 
 ## `agent-run` / Worker API Parity Table
 
@@ -47,12 +47,12 @@ spec:
 
 ## Job Phase Transitions
 
-- `Pending` -> `Queued` (when Agent `maxConcurrentJobs` is reached) or `Running` (Pod created).
+- `Pending` -> `Queued` (when the Agent's `maxConcurrentJobs` is reached, or the Agent is suspended or not ready) or `Running` (the submit pod is created, or, for `spec.attach`, immediately).
 - `Queued` -> `Running` when Agent capacity becomes available.
-- `Running` -> `Completed` (worker job `done`, or stopped via `kubeopencode.io/stop=true` / `timeout` with `Stopped` condition).
-- `Running` -> `Failed` (worker job `failed`, `incomplete`, `quota-exhausted`, `killed`, `self-terminated`, or `lost` when worker returns 404).
-- `Completed` / `Failed` -> `Running` when a `retry` actionRequest (or `kubeopencode.io/retry=<nonce>`) is executed.
-- `timeout` vs `maxRuntime`: `spec.timeout` controls Pod/controller timeout; `spec.maxRuntime` (if set, else `spec.timeout`) is sent to the worker as `max_runtime`.
+- `Running` -> `Completed` when the worker job ends. The `Succeeded` condition tells how: `True` for worker status `done`; `False` with the worker status as reason for `failed`, `incomplete` and `quota-exhausted`; a `Stopped` condition for `killed` and `self-terminated`, and for a stop through `kubeopencode.io/stop=true` or a `timeout`.
+- `Running` -> `Failed` when the Job cannot run (Agent or template error, submit pod failure) or the worker no longer knows the job (worker status `lost`).
+- `Completed` / `Failed` -> `Running` when a `retry` action request (or `kubeopencode.io/retry=<nonce>`) is executed: the same worker job continues in its worktree and conversation.
+- `timeout` vs `maxRuntime`: `spec.timeout` is enforced by the controller (it deletes the Pod, so the Job stops); `spec.maxRuntime` (if unset, `spec.timeout`) is also sent to the worker as `max_runtime`.
 
 ## Declarative Job Actions (`spec.actionRequests`)
 
@@ -73,14 +73,13 @@ spec:
     - id: act-2
       type: pause
     - id: act-3
-      type: resume
+      type: resume                     # un-pause
     - id: act-4
       type: interrupt
     - id: act-5
       type: compact
     - id: act-6
-      type: fork
-      prompt: "Try alternative approach"
+      type: fork                       # creates a new worker job (and a new Job if the worker keeps a record for it)
     - id: act-7
       type: review
       model: anthropic/claude-3-7-sonnet
@@ -91,8 +90,9 @@ spec:
       exclude: ["*.tmp"]
     - id: act-9
       type: revert
+      prompt: "<checkpoint>"           # the target checkpoint (the worker's revert argument)
     - id: act-10
-      type: unrevert
+      type: unrevert                   # undo the last revert
     - id: act-11
       type: discard
       files: ["scratch.txt"]
@@ -108,3 +108,39 @@ spec:
 Shortcut annotations:
 - `kubeopencode.io/stop: "true"` — stops a running Job.
 - `kubeopencode.io/retry: "<nonce>"` (with optional `kubeopencode.io/retry-prompt`) — triggers a one-time `retry` action.
+
+## Action reference
+
+| `type` | Fields | Worker call |
+|--------|--------|-------------|
+| `retry` | `prompt` (optional follow-up), `model` | `POST /jobs/{id}/retry` |
+| `kill` | — | `POST /jobs/{id}/kill` |
+| `interrupt` | — | `POST /jobs/{id}/interrupt` |
+| `pause` / `resume` | — | `POST /jobs/{id}/pause` with `paused: true` / `false` |
+| `message` | `prompt` (the text) | `POST /jobs/{id}/message` |
+| `compact` | — | `POST /jobs/{id}/compact` |
+| `fork` | — | `POST /jobs/{id}/fork` |
+| `revert` / `unrevert` | `prompt` (checkpoint) | `POST /jobs/{id}/revert` (an empty value un-reverts) |
+| `commit` | `prompt` (message), `only`, `exclude` | `POST /jobs/{id}/commit` |
+| `discard` | `files` | `POST /jobs/{id}/discard` |
+| `review` | `model` (reviewer) | `POST /jobs/{id}/review` |
+| `clean` | — | `POST /jobs/{id}/clean` |
+
+Which actions a worker supports depends on its engine (native, emulated or unsupported); see the Agent's Capabilities tab. An unsupported action fails with its error recorded in `status.actions`. The REST API and the UI write these same requests (`POST /api/v1/namespaces/{ns}/jobs/{name}/{action}`), authorized per action (`jobs/<action>`), and record the caller in `by`.
+
+## Status
+
+```yaml
+status:
+  jobId: a1b2c3d4              # the worker job
+  worker:
+    status: done               # running | done | failed | self-terminated | killed | incomplete | quota-exhausted | lost
+    engine: opencode
+    startedAt: ...
+    finishedAt: ...
+    result: "final response text (size-capped)"
+    commits: [...]
+    usage: {input: ..., output: ...}
+  actions:
+    - {id: act-1, type: message, by: alice, result: sent}
+```

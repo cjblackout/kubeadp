@@ -17,11 +17,11 @@ This Helm chart deploys kubeadp, a Kubernetes-native system for executing AI-pow
 kubectl create namespace kubeopencode-system
 
 # Install from OCI registry
-helm install kubeopencode oci://ghcr.io/cjblackout/helm-charts/kubeadp \
+helm install kubeadp oci://ghcr.io/cjblackout/helm-charts/kubeadp \
   --namespace kubeopencode-system
 
 # Or install from local chart (for development)
-helm install kubeopencode ./charts/kubeadp \
+helm install kubeadp ./charts/kubeadp \
   --namespace kubeopencode-system
 ```
 
@@ -33,7 +33,7 @@ cat > my-values.yaml <<EOF
 controller:
   image:
     repository: ghcr.io/cjblackout/kubeadp
-    tag: v0.0.26
+    tag: v0.2.0-fork.8
 
   resources:
     limits:
@@ -56,7 +56,7 @@ server:
 EOF
 
 # Install the chart
-helm install kubeopencode oci://ghcr.io/cjblackout/helm-charts/kubeadp \
+helm install kubeadp oci://ghcr.io/cjblackout/helm-charts/kubeadp \
   --namespace kubeopencode-system \
   --values my-values.yaml
 ```
@@ -91,6 +91,7 @@ The following table lists the configurable parameters of the kubeadp chart and t
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
+| `controller.enabled` | Deploy the controller (set `false` for a server-only release next to the controller of another release) | `true` |
 | `controller.image.repository` | Controller image repository | `ghcr.io/cjblackout/kubeadp` |
 | `controller.image.tag` | Controller image tag | `""` (uses chart appVersion) |
 | `controller.image.pullPolicy` | Image pull policy | `IfNotPresent` |
@@ -105,10 +106,13 @@ The following table lists the configurable parameters of the kubeadp chart and t
 | Parameter | Description | Default |
 |-----------|-------------|---------|
 | `server.enabled` | Enable the UI server | `true` |
+| `server.containerPort` | Port the server listens on inside the pod | `2746` |
 | `server.service.type` | Service type | `ClusterIP` |
-| `server.service.port` | Service port | `2746` |
-| `server.auth.enabled` | Enable token-based authentication | `true` |
-| `server.auth.allowAnonymous` | Allow unauthenticated requests | `false` |
+| `server.service.port` | Service port (targets the container port) | `2746` |
+| `server.service.name` | Service name | `""` (`<release>-server`) |
+| `server.service.annotations` | Service annotations, for example `service.cilium.io/global: "true"` | `{}` |
+| `server.auth.enabled` | Authenticate API calls (Kubernetes bearer token, TokenReview) | `true` |
+| `server.auth.allowAnonymous` | Allow unauthenticated requests (development only) | `false` |
 | `server.ingress.enabled` | Enable Ingress | `false` |
 | `server.ingress.className` | Ingress class name | `""` |
 | `server.route.main.enabled` | Enable Gateway API HTTPRoute | `false` |
@@ -116,6 +120,38 @@ The following table lists the configurable parameters of the kubeadp chart and t
 | `server.route.main.hostnames` | Hostnames for HTTPRoute matching | `[]` |
 | `server.route.main.httpsRedirect` | Enable HTTPS redirect (HTTP 301) | `false` |
 | `server.portForward.enabled` | Create port-forward RBAC | `false` |
+
+### Login with an external OIDC provider (`server.auth.oidc`)
+
+The server can sign users in with an OIDC provider that the Kubernetes API server does not know (Keycloak, Authelia, Entra ID, Okta, ...). It verifies the provider's ID tokens itself and impersonates the user with prefixed names; Kubernetes RBAC then decides what they may do. ServiceAccount tokens keep working. See [Security](../../website/docs/security.md#login-with-an-external-oidc-provider-authelia) for the Keycloak/Authelia setup and RBAC.
+
+| Parameter | Description | Default |
+|-----------|-------------|---------|
+| `server.auth.oidc.enabled` | Enable OIDC login | `false` |
+| `server.auth.oidc.issuer` | Issuer URL exactly as in the tokens' `iss` claim (required) | `""` |
+| `server.auth.oidc.discoveryUrl` | Where discovery is fetched when the server reaches the provider on another address than the public issuer (for example an in-cluster Service) | `""` |
+| `server.auth.oidc.clientId` | OIDC client id, the audience of accepted tokens (required) | `""` |
+| `server.auth.oidc.redirectUrl` | Public callback URL, `https://<host>/auth/callback` (required) | `""` |
+| `server.auth.oidc.scopes` | Scopes requested at login | `[profile, email, groups, offline_access]` |
+| `server.auth.oidc.usernameClaim` / `groupsClaim` | Claims for the user name and groups (dotted paths allowed, for example `realm_access.roles`) | `preferred_username` / `groups` |
+| `server.auth.oidc.usernamePrefix` / `groupsPrefix` | Mandatory prefix of every impersonated user and group (must not be empty or start with `system:` or `kube`) | `oidc:` |
+| `server.auth.oidc.allowedGroups` | Only these groups (raw names) are taken from the token | `[]` (all) |
+| `server.auth.oidc.requiredGroups` | A login fails (403) unless the user has one of these groups | `[]` |
+| `server.auth.oidc.requiredClaims` | `claim: value` pairs that must match | `{}` |
+| `server.auth.oidc.extraAudiences` | Accept tokens issued to these other clients of the provider | `[]` |
+| `server.auth.oidc.allowUnverifiedEmail` | Allow an email username claim whose `email_verified` is not true | `false` |
+| `server.auth.oidc.authParams` | Extra authorization request parameters (`prompt`, `acr_values`, ...) | `{}` |
+| `server.auth.oidc.sessionLifetime` | Absolute lifetime of a login | `12h` |
+| `server.auth.oidc.postLogoutRedirectUrl` | Where the provider sends the browser after logout | `""` (dashboard root) |
+| `server.auth.oidc.secretName` | Secret holding `cookie-secret` (required, at least 32 random bytes; comma separated keys, newest first, allow rotation) and the optional `client-secret` | `""` |
+| `server.auth.oidc.cookieSecretKey` / `clientSecretKey` | Keys inside that Secret | `cookie-secret` / `client-secret` |
+| `server.auth.oidc.caSecretName` | Secret with `ca.crt` for a private issuer CA | `""` |
+
+### RBAC examples (`rbac`)
+
+| Parameter | Description | Default |
+|-----------|-------------|---------|
+| `rbac.examples.enabled` | Create the example ClusterRoles (`viewer`, `operator`, `admin`) that grant the per-capability permissions of the REST API; bind them to your users or groups | `false` |
 
 ### Agent Configuration
 
@@ -257,7 +293,7 @@ kubeoc job logs update-deps -n kubeopencode-system -f
 kubectl logs $(kubectl get job update-deps -n kubeopencode-system -o jsonpath='{.status.podName}') -c agent -n kubeopencode-system
 
 # Access the UI (port 2746)
-kubectl port-forward -n kubeopencode-system svc/kubeopencode-server 2746:2746
+kubectl port-forward -n kubeopencode-system svc/kubeadp-server 2746:2746
 # Then open http://localhost:2746
 ```
 
@@ -295,10 +331,10 @@ kubectl delete namespace kubeopencode-system
 
 ```bash
 # Check controller logs
-kubectl logs -n kubeopencode-system deployment/kubeopencode-controller
+kubectl logs -n kubeopencode-system deployment/kubeadp-controller
 
 # Check RBAC permissions
-kubectl auth can-i create jobs --as=system:serviceaccount:kubeopencode-system:kubeopencode-controller -n kubeopencode-system
+kubectl auth can-i create jobs --as=system:serviceaccount:kubeopencode-system:kubeadp-controller -n kubeopencode-system
 ```
 
 ### Jobs failing

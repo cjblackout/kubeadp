@@ -324,20 +324,20 @@ spec:
                                     enabled:
                                       description: |-
                                         Enabled enables periodic sync of the Git repository.
-                                        When true, a sidecar container (HotReload) or controller polling (Rollout)
-                                        is used to keep the Git content up-to-date.
+                                        When true, the repo-sync sidecar keeps the Git content up to date; without
+                                        it the repository is refreshed once a day.
                                       type: boolean
                                     interval:
                                       description: |-
                                         Interval is the polling interval for checking remote changes.
-                                        Default: "5m".
+                                        Default: "5m"; the minimum is 30s.
                                       type: string
                                     policy:
                                       default: HotReload
                                       description: |-
                                         Policy determines how changes are applied.
-                                        HotReload (default): sidecar pulls changes in-place, no Pod restart.
-                                        Rollout: controller detects changes and triggers Deployment rolling update.
+                                        HotReload (default): the repo-sync sidecar pulls changes in-place, no Pod restart.
+                                        Rollout is accepted for compatibility and behaves like HotReload.
                                       enum:
                                       - HotReload
                                       - Rollout

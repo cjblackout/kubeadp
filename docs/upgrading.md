@@ -29,7 +29,7 @@ gh release view NEW_VERSION
 ### Step 3: Upgrade via Helm
 
 ```bash
-helm upgrade kubeopencode oci://ghcr.io/kubeopencode/helm-charts/kubeopencode \
+helm upgrade kubeopencode oci://ghcr.io/cjblackout/helm-charts/kubeadp \
   --version NEW_VERSION_BARE \
   --namespace kubeopencode-system
 ```
@@ -50,7 +50,7 @@ kubectl apply -f charts/kubeadp/crds/
 **Option B**: Apply from the OCI chart (pull and extract):
 
 ```bash
-helm pull oci://ghcr.io/kubeopencode/helm-charts/kubeopencode \
+helm pull oci://ghcr.io/cjblackout/helm-charts/kubeadp \
   --version NEW_VERSION_BARE --untar
 kubectl apply -f kubeopencode/crds/
 rm -rf kubeopencode/
@@ -67,8 +67,8 @@ kubectl get crd agents.kubeopencode.io -o jsonpath='{.metadata.resourceVersion}'
 
 ```bash
 # Check deployments are running
-kubectl rollout status deployment/kubeopencode-controller -n kubeopencode-system
-kubectl rollout status deployment/kubeopencode-server -n kubeopencode-system
+kubectl rollout status deployment/kubeadp-controller -n kubeopencode-system
+kubectl rollout status deployment/kubeadp-server -n kubeopencode-system
 
 # Verify pods are healthy
 kubectl get pods -n kubeopencode-system
@@ -89,7 +89,7 @@ kubectl get agents -A
 kubectl get jobs -A
 
 # Check controller logs for errors
-kubectl logs -n kubeopencode-system deployment/kubeopencode-controller --tail=50
+kubectl logs -n kubeopencode-system deployment/kubeadp-controller --tail=50
 ```
 
 ## Rollback
@@ -108,6 +108,7 @@ This section tracks which releases include CRD changes, so operators know when m
 
 | Version | CRD Changes | Description |
 |---------|-------------|-------------|
+| v0.2.0-fork.8 | Yes (breaking) | `Task` became `Job` and `CronTask` became `CronJob` (kinds, REST, RBAC resources, labels, metrics, field names); Jobs gain `spec.attach`, `spec.actionRequests` and the worker start options, and `status.jobId`, `status.worker`, `status.actions`; Agents gain `spec.role` (`worker`/`orchestrator`), `spec.orchestrator`, `spec.worker`; `AgentSession` and `Registry` CRDs; Git sync uses `repo-sync` instead of `git-sync`. See the migration guide in [Upgrading](../website/docs/operations/upgrading.md). |
 | v0.2.0  | Yes         | Added optional `kubeadpImage` field to Agent/AgentTemplate CRDs. Agent server Pods now run `kubeadp-agent worker` and Job Pods submit jobs through its API instead of using the opencode server API; `attachImage` is deprecated and unused. Update the CRDs before upgrading. |
 | v0.1.9  | Yes         | Added optional `annotations` field to `AgentPodSpec` in Agent/AgentTemplate CRDs for pod template annotations (e.g., ConfigMap/Secret checksums to trigger rollouts, annotation-based tooling integration) |
 | v0.0.28 | Yes         | Added `status.session` fields (sessionID, url) to Job CRD for OpenCode session integration |

@@ -7,7 +7,7 @@ description: Future directions for kubeadp
 # Roadmap
 
 :::caution Alpha Project
-kubeadp is in **early alpha** (v0.1.x). The API (`v1alpha1`) may introduce breaking changes between releases. We do not guarantee backward compatibility at this stage. See [Getting Started](getting-started.md) for details.
+kubeadp is in **early alpha** (v0.2.x). The API (`v1alpha1`) may introduce breaking changes between releases. We do not guarantee backward compatibility at this stage. See [Getting Started](getting-started.md) for details.
 :::
 
 ## Direction 1: Instant Messaging Integration
@@ -61,12 +61,16 @@ These features have been implemented and are available in the current release:
 
 | Feature | Description | Docs |
 |---------|-------------|------|
+| **Job = one worker job** | Jobs bind to the real job on the Agent's worker (`status.jobId`, `status.worker`), attach to existing jobs, clean up with a finalizer | [Job actions](features/job-actions.md) |
+| **Declarative Job actions** | Retry, kill, message, commit, fork, ... as `spec.actionRequests`, identical in `kubectl`, REST and the UI | [Job actions](features/job-actions.md) |
+| **Agent roles and sessions** | `worker` and `orchestrator` Agents, `AgentSession` | [Agent roles](features/agent-roles.md) |
+| **Per-capability RBAC and OIDC login** | Default-deny REST authorization with Kubernetes RBAC, login with an external OIDC provider | [Security](security.md) |
 | **Plugin Support** | First-class OpenCode plugin support with npm-based installation | [Plugins](features/plugins.md) |
 | **Job Session Integration** | Session info, token usage, and cost in Job status | [Job Session](features/job-session.md) |
 | **Job Timeout** | Automatic timeout for long-running jobs | [Job Timeout](features/job-timeout.md) |
 | **Job Stop** | Stop running jobs via annotation | [Job Stop](features/job-stop.md) |
 | **Agent Share Link** | Share terminal access via URL | [Share Link](features/share-link.md) |
-| **Git Auto-Sync** | Automatic sync with remote Git repositories | [Git Auto-Sync](features/git-auto-sync.md) |
+| **Git Sync (repo-sync)** | Git contexts kept current by the repo-sync sidecar | [Git Sync](features/git-auto-sync.md) |
 | **CronJob** | Scheduled and recurring job execution | [CronJob](features/cronjob.md) |
 | **Standby Mode** | Automatic suspend/resume for idle agents | [Persistence](features/persistence.md) |
 | **Extra Env & System Containers** | Additional environment variables and sidecar containers | [Pod Configuration](features/pod-configuration.md) |

@@ -1,0 +1,86 @@
+# Agent Roles and Sessions
+
+An Agent's server pod runs one of two daemons, chosen by `spec.role` (immutable after creation):
+
+| Role | Daemon | Use |
+|------|--------|-----|
+| `worker` (default) | `kubeadp-agent worker` | Runs the jobs of [Jobs](job-actions.md): worktrees, conversations, the job API |
+| `orchestrator` | `kubeadp-agent orchestrate` | Supervises **interactive sessions** (`AgentSession`): long-lived engine sessions with a terminal, agent-to-agent (A2A) messaging, preview ports |
+
+A worker executes work that Jobs describe. An orchestrator keeps people-facing sessions alive and restarts them when they crash; it does not run Jobs. Both roles use the same `kubeadp-agent` image.
+
+## Orchestrator Agent
+
+```yaml
+apiVersion: kubeopencode.io/v1alpha1
+kind: Agent
+metadata: {name: orchestrator, namespace: agents}
+spec:
+  role: orchestrator
+  engine: claude                  # default session engine
+  workspaceDir: /workspace
+  serviceAccountName: orchestrator
+  persistence:
+    sessions: {size: 50Gi}
+    workspace: {size: 50Gi}
+  contexts:                       # synced by the repo-sync sidecar (read-only)
+    - name: homepage
+      type: Git
+      git: {repository: https://github.com/org/repo.git, ref: main, sync: {enabled: true}}
+      mountPath: repos/homepage
+  orchestrator:
+    a2a:
+      enabled: true
+      port: 8002
+      labels: {a2a.example.com/agent: "true"}   # peer discovery label on the Service
+    webTerminal: {enabled: true, port: 8443}    # ttyd, opt-in
+    preview: {portStart: 18080, portEnd: 18099} # extra Service <agent>-preview
+    instructions:
+      global: {name: orchestrator-instructions, key: global.md}
+      sessionsFrom: {name: orchestrator-instructions}   # keys session-<name>.md
+    supervisor:
+      defaultSandbox: true
+      heartbeatIntervalSecs: 30
+```
+
+The controller manages the pieces of the orchestrator and keeps them in step with the spec:
+
+- the Deployment (role daemon, repo-sync sidecar for the Git contexts),
+- the supervisor configuration (a generated ConfigMap, hash-annotated so the pod rolls when it changes),
+- the Service (A2A port, optional ttyd port), the preview Service, and the persistent volumes,
+- the instruction files mounted read-only at `/etc/kubeadp-agent/instructions`.
+
+`status.orchestrator` reports the A2A URL, the preview Service name, the configuration hash, the number of sessions and the number of synced repositories.
+
+## AgentSession
+
+An `AgentSession` declares one session on an orchestrator Agent:
+
+```yaml
+apiVersion: kubeopencode.io/v1alpha1
+kind: AgentSession
+metadata: {name: homepage, namespace: agents}
+spec:
+  agentRef: {name: orchestrator}      # immutable
+  engine: claude
+  repo: {url: https://github.com/org/repo.git, ref: main}   # a real clone used as the session's workdir
+  sandbox: true
+  grants:                             # what a sandboxed session may still use
+    serviceAccount: true              # a read-only ServiceAccount token
+    roPaths: [/etc/kubeadp-agent/api-token]
+    rwPaths: [/workspace, /home/agent]
+    env: [GH_TOKEN, EXAMPLE_*]
+  instructions: {name: orchestrator-instructions, key: session-homepage.md}
+```
+
+The controller renders every AgentSession of the Agent into the orchestrator's supervisor configuration (the pod rolls when it changes) and mirrors the session's live state from the supervisor's sessions API (`phase`, `pid`, `uptimeSecs`, `restartCount`, `lastExitReason`, health) into the status. `spec.suspended: true` stops the session without restarting the pod; the supervisor's crash handling (`maxCrashes`, `crashWindowSecs`, `failedCooldownSecs`, `hangTimeoutSecs`) is tunable per session.
+
+A session on a `worker` Agent is refused (condition `AgentReady=False`, reason `NotOrchestrator`).
+
+## From the dashboard
+
+The **Sessions** page lists and creates sessions; a session page shows its state, restarts, output ring log, lets you send a message into the session and start, stop or restart it. The Agent page shows an orchestrator's role, its settings and its sessions, and hides the worker-only tabs (jobs).
+
+## Access control
+
+Sessions are authorized per capability (`agentsessions`, with subresources `input` and `logs`); see the [authorization matrix](../security.md#rest-api-authorization-matrix).

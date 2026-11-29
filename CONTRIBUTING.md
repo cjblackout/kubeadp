@@ -123,7 +123,7 @@ This section describes how to set up a local development environment using Kind 
 
 - [Docker](https://docs.docker.com/get-docker/)
 - [Kind](https://kind.sigs.k8s.io/) (`brew install kind` on macOS)
-- [kubectl](https://@@K8SDOCJOBS@@/tools/)
+- [kubectl](https://kubernetes.io/docs/tasks/tools/)
 - [Helm](https://helm.sh/) 3.8+
 - [Go](https://go.dev/) 1.25+
 

@@ -57,7 +57,7 @@ This design keeps the AI tool (OpenCode) and the worker runtime bundled in one m
 
 ## Devbox Image Contents
 
-The universal devbox image (`kubeopencode-agent-devbox`) provides a comprehensive development environment:
+The universal devbox image (`kubeadp-devbox`) provides a comprehensive development environment:
 
 ### Languages & Runtimes
 | Tool | Version | Description |
@@ -256,7 +256,7 @@ If the devbox image doesn't include a tool you need:
 ### Option 1: Create Custom Executor
 
 ```dockerfile
-FROM ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest
+FROM ghcr.io/cjblackout/kubeadp-devbox:latest
 
 # Add additional tools
 USER root

@@ -21,6 +21,8 @@ const sidebars: SidebarsConfig = {
         'features/multi-ai',
         'features/cronjob',
         'features/git-auto-sync',
+        'features/agent-roles',
+        'features/job-actions',
         'features/job-stop',
         'features/concurrency-quota',
         'features/persistence',
