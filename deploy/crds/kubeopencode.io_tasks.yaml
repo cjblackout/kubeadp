@@ -486,12 +486,6 @@ spec:
                   MaxRuntime specifies the maximum runtime for the worker job (maps to max_runtime).
                   If set, takes precedence over Timeout for the worker's max_runtime parameter.
                 type: string
-              mode:
-                description: |-
-                  Mode specifies execution mode for the agent harness.
-                  Maps to POST /api/v1/jobs mode.
-                maxLength: 64
-                type: string
               model:
                 description: |-
                   Model specifies the LLM model to use for this task execution.

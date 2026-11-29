@@ -261,12 +261,6 @@ type TaskSpec struct {
 	// +optional
 	PrintTimeout *metav1.Duration `json:"printTimeout,omitempty"`
 
-	// Mode specifies execution mode for the agent harness.
-	// Maps to POST /api/v1/jobs mode.
-	// +kubebuilder:validation:MaxLength=64
-	// +optional
-	Mode string `json:"mode,omitempty"`
-
 	// Hindsight specifies Hindsight memory parameters for this task.
 	// Maps to POST /api/v1/jobs hindsight, hindsight_bank, hindsight_query.
 	// +optional

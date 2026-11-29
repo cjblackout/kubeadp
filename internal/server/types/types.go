@@ -102,7 +102,6 @@ type TaskJobOptions struct {
 	AddDirs      []string       `json:"addDirs,omitempty"`
 	Plan         *bool          `json:"plan,omitempty"`
 	PrintTimeout string         `json:"printTimeout,omitempty"`
-	Mode         string         `json:"mode,omitempty"`
 	Proxy        string         `json:"proxy,omitempty"`
 	Jobset       string         `json:"jobset,omitempty"`
 	Hindsight    *HindsightInfo `json:"hindsight,omitempty"`

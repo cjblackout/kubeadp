@@ -150,7 +150,6 @@ export interface CreateTaskRequest {
   addDirs?: string[];
   plan?: boolean;
   printTimeout?: string;
-  mode?: string;
   proxy?: string;
   jobset?: string;
   hindsight?: { enabled?: boolean; bank?: string; query?: string };
@@ -684,7 +683,6 @@ export interface CreateCronTaskRequest {
   model?: string;
   effort?: string;
   plan?: boolean;
-  mode?: string;
   sandbox?: boolean;
   addDirs?: string[];
   printTimeout?: string;

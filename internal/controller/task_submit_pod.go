@@ -133,9 +133,6 @@ func buildTaskSubmitCommand(task *kubeopenv1alpha1.Task, cfg agentConfig, server
 	if task.Spec.Plan != nil {
 		cmd = append(cmd, "--plan="+strconv.FormatBool(*task.Spec.Plan))
 	}
-	if task.Spec.Mode != "" {
-		cmd = append(cmd, "--mode", task.Spec.Mode)
-	}
 	if task.Spec.Proxy != "" {
 		cmd = append(cmd, "--proxy", task.Spec.Proxy)
 	}

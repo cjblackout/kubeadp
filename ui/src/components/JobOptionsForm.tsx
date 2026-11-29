@@ -7,7 +7,6 @@ export interface JobOptions {
   model: string;
   effort: string;
   plan: boolean;
-  mode: string;
   sandbox: '' | 'true' | 'false';
   addDirs: string;
   printTimeout: string;
@@ -24,7 +23,6 @@ export const emptyJobOptions: JobOptions = {
   model: '',
   effort: '',
   plan: false,
-  mode: '',
   sandbox: '',
   addDirs: '',
   printTimeout: '',
@@ -43,7 +41,6 @@ export function jobOptionsToRequest(o: JobOptions) {
     model?: string;
     effort?: string;
     plan?: boolean;
-    mode?: string;
     sandbox?: boolean;
     addDirs?: string[];
     printTimeout?: string;
@@ -57,7 +54,6 @@ export function jobOptionsToRequest(o: JobOptions) {
   if (o.model) req.model = o.model;
   if (o.effort) req.effort = o.effort;
   if (o.plan) req.plan = true;
-  if (o.mode) req.mode = o.mode;
   if (o.sandbox) req.sandbox = o.sandbox === 'true';
   const dirs = o.addDirs.split(',').map((d) => d.trim()).filter(Boolean);
   if (dirs.length) req.addDirs = dirs;
@@ -120,7 +116,6 @@ export default function JobOptionsForm({ value, onChange }: Props) {
         {text('gitRef', 'Git Ref / Base Branch', 'e.g. main, feat/api')}
         {text('model', 'Model Override', 'e.g. claude-3-5-sonnet, gemini-2.0-flash')}
         {text('effort', 'Effort Level', 'e.g. low, medium, high')}
-        {text('mode', 'Mode', 'e.g. default, ask')}
         {tri('sandbox', 'Sandbox')}
         {text('addDirs', 'Additional Directories', 'comma-separated absolute paths')}
         {text('printTimeout', 'Print Timeout', 'e.g. 30s, 5m')}

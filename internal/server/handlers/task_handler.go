@@ -533,7 +533,6 @@ func applyJobOptions(spec *kubeopenv1alpha1.TaskSpec, o types.TaskJobOptions) er
 	spec.Sandbox = o.Sandbox
 	spec.AddDirs = o.AddDirs
 	spec.Plan = o.Plan
-	spec.Mode = o.Mode
 	spec.Proxy = o.Proxy
 	spec.Jobset = o.Jobset
 	if o.PrintTimeout != "" {

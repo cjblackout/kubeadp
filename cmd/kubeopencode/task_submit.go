@@ -67,7 +67,6 @@ var (
 	taskSubmitSandbox          bool
 	taskSubmitPlan             bool
 	taskSubmitPrintTimeout     string
-	taskSubmitMode             string
 	taskSubmitProxy            string
 	taskSubmitJobsetID         string
 	taskSubmitAddDirs          []string
@@ -85,14 +84,12 @@ func init() {
 	taskSubmitCmd.Flags().StringVar(&taskSubmitTaskFile, "task-file", "", "Path to the task prompt file")
 	taskSubmitCmd.Flags().StringVar(&taskSubmitTokenFile, "token-file", "", "Path to the bearer token file")
 	taskSubmitCmd.Flags().StringVar(&taskSubmitProject, "project", "workspace", "Project (git repository directory under the worker workspace root) the job runs in")
-	taskSubmitCmd.Flags().StringVar(&taskSubmitModel, "model", "", "Model in provider/model form (empty: the engine default from its config)")
 	taskSubmitCmd.Flags().StringVar(&taskSubmitEngine, "engine", "opencode", "Engine for job execution (opencode, agy, claude)")
 	taskSubmitCmd.Flags().StringVar(&taskSubmitEffort, "effort", "", "Effort level")
 	taskSubmitCmd.Flags().StringVar(&taskSubmitGitRef, "git-ref", "", "Git ref to checkout")
 	taskSubmitCmd.Flags().BoolVar(&taskSubmitSandbox, "sandbox", false, "Sandbox mode toggle")
 	taskSubmitCmd.Flags().BoolVar(&taskSubmitPlan, "plan", false, "Plan-only mode")
 	taskSubmitCmd.Flags().StringVar(&taskSubmitPrintTimeout, "print-timeout", "", "Output print timeout")
-	taskSubmitCmd.Flags().StringVar(&taskSubmitMode, "mode", "", "Execution mode")
 	taskSubmitCmd.Flags().StringVar(&taskSubmitProxy, "proxy", "", "Proxy URL")
 	taskSubmitCmd.Flags().StringVar(&taskSubmitJobsetID, "jobset-id", "", "Jobset ID")
 	taskSubmitCmd.Flags().StringSliceVar(&taskSubmitAddDirs, "add-dir", nil, "Additional directories")

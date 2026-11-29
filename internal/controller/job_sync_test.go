@@ -242,7 +242,6 @@ func TestBuildTaskSubmitCommandPerSpecField(t *testing.T) {
 			Plan:         ptrBool(false),
 			AddDirs:      []string{"/shared/schemas", "/shared/docs"},
 			PrintTimeout: &printDur,
-			Mode:         "architect",
 			Proxy:        "http://proxy.internal:3128",
 			Jobset:       "jobset-team-a",
 			Hindsight: &kubeopenv1alpha1.TaskHindsight{
@@ -276,7 +275,6 @@ func TestBuildTaskSubmitCommandPerSpecField(t *testing.T) {
 		"--git-ref feature/v2",
 		"--sandbox=true",
 		"--plan=false",
-		"--mode architect",
 		"--proxy http://proxy.internal:3128",
 		"--jobset-id jobset-team-a",
 		"--add-dir /shared/schemas",
