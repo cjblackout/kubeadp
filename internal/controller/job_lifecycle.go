@@ -83,8 +83,15 @@ func (r *JobReconciler) killWorkerJob(ctx context.Context, job *kubeopenv1alpha1
 		logger.Info("worker job not killed: worker unavailable", "jobId", id, "error", err.Error())
 		return
 	}
-	if err := client.Kill(ctx, id); err != nil && !isWorkerNotFound(err) {
-		logger.Info("killing worker job failed", "jobId", id, "error", err.Error())
+	if err := client.Kill(ctx, id); err != nil {
+		if !isWorkerNotFound(err) {
+			logger.Info("killing worker job failed", "jobId", id, "error", err.Error())
+		}
+		return
+	}
+	// The Job is finished from here on and is no longer synced: record the kill in the mirror.
+	if job.Status.Worker != nil {
+		job.Status.Worker.Status = "killed"
 	}
 }
 

@@ -235,6 +235,7 @@ func TestStopAnnotationStopsRunningJobAndKillsWorkerJob(t *testing.T) {
 		Spec: kubeopenv1alpha1.JobSpec{AgentRef: &kubeopenv1alpha1.AgentReference{Name: "a"}},
 		Status: kubeopenv1alpha1.JobExecutionStatus{
 			Phase: kubeopenv1alpha1.JobPhaseRunning, JobID: "w-1", PodName: "j-pod",
+			Worker: &kubeopenv1alpha1.WorkerJobStatus{Status: "running"},
 		},
 	}
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeopenv1alpha1.Job{}).WithObjects(append(objs, job)...).Build()
@@ -253,6 +254,9 @@ func TestStopAnnotationStopsRunningJobAndKillsWorkerJob(t *testing.T) {
 	}
 	if c := meta.FindStatusCondition(got.Status.Conditions, kubeopenv1alpha1.ConditionTypeStopped); c == nil || c.Reason != kubeopenv1alpha1.ReasonUserStopped {
 		t.Fatalf("Stopped/UserStopped condition missing: %+v", got.Status.Conditions)
+	}
+	if got.Status.Worker == nil || got.Status.Worker.Status != "killed" {
+		t.Fatalf("the mirrored worker status should say killed: %+v", got.Status.Worker)
 	}
 	killed := false
 	for _, rec := range fw.Requests() {

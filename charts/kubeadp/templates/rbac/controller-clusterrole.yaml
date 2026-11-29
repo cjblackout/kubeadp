@@ -76,14 +76,16 @@ rules:
   - update
   - patch
   - delete
-# Events
+# Events (the controller records them through the events.k8s.io API; the core group stays for older clients)
 - apiGroups:
   - ""
+  - events.k8s.io
   resources:
   - events
   verbs:
   - create
   - patch
+  - update
 # Pod logs (the controller reads the worker job id the job-submit pod prints)
 - apiGroups:
   - ""
