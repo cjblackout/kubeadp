@@ -52,6 +52,8 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/tasks/{name}/message", Resource: "tasks", Verb: "update", Subresource: "message"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/tasks/{name}/interrupt", Resource: "tasks", Verb: "update", Subresource: "interrupt"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/tasks/{name}/pause", Resource: "tasks", Verb: "update", Subresource: "pause"},
+	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/tasks/{name}/resume", Resource: "tasks", Verb: "update", Subresource: "resume"},
+	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/tasks/{name}/unrevert", Resource: "tasks", Verb: "update", Subresource: "unrevert"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/tasks/{name}/compact", Resource: "tasks", Verb: "update", Subresource: "compact"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/tasks/{name}/fork", Resource: "tasks", Verb: "update", Subresource: "fork"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/tasks/{name}/revert", Resource: "tasks", Verb: "update", Subresource: "revert"},

@@ -233,6 +233,8 @@ func (s *Server) setupRoutes() *chi.Mux {
 			r.With(s.authzMiddleware).Post("/{name}/compact", taskActionHandler.Compact)
 			r.With(s.authzMiddleware).Post("/{name}/fork", taskActionHandler.Fork)
 			r.With(s.authzMiddleware).Post("/{name}/revert", taskActionHandler.Revert)
+			r.With(s.authzMiddleware).Post("/{name}/resume", taskActionHandler.Resume)
+			r.With(s.authzMiddleware).Post("/{name}/unrevert", taskActionHandler.Unrevert)
 
 			// Task streams and inspections
 			r.With(s.authzMiddleware).Get("/{name}/export", taskActionHandler.Export)

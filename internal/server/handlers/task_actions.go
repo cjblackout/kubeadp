@@ -23,6 +23,7 @@ import (
 	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
 	"github.com/kubeopencode/kubeopencode/internal/controller"
 	"github.com/kubeopencode/kubeopencode/internal/kubeadp"
+	authmiddleware "github.com/kubeopencode/kubeopencode/internal/server/middleware"
 )
 
 var actionLog = ctrl.Log.WithName("task-actions")
@@ -144,17 +145,21 @@ func (h *TaskActionHandler) recordAction(ctx context.Context, task *kubeopenv1al
 	}
 }
 
+// callerIdentity returns the authenticated Kubernetes user of the request.
+// Request headers are never trusted for it.
 func callerIdentity(r *http.Request) string {
-	for _, h := range []string{"X-Remote-User", "X-Auth-Request-User", "X-Forwarded-User"} {
-		if v := strings.TrimSpace(r.Header.Get(h)); v != "" {
-			return v
-		}
+	if u := authmiddleware.GetUserInfo(r.Context()); u != nil && u.Username != "" {
+		return u.Username
 	}
-	return "api"
+	return "anonymous"
 }
 
 func (h *TaskActionHandler) appendActionRequest(w http.ResponseWriter, r *http.Request, namespace, taskName string, req kubeopenv1alpha1.TaskActionRequest, statusResp string) {
-	k8sClient := clientFromContext(r.Context(), h.defaultClient)
+	// The route was authorized per capability (tasks/<action>) by the authz
+	// middleware; the append itself is done with the server's own client so that
+	// a caller holding only that capability does not also need update on tasks.
+	// The caller's identity is recorded in the request.
+	k8sClient := h.defaultClient
 	var task kubeopenv1alpha1.Task
 	if err := k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: taskName}, &task); err != nil {
 		writeError(w, http.StatusNotFound, "NotFound", fmt.Sprintf("task not found: %v", err))
@@ -214,19 +219,9 @@ func (h *TaskActionHandler) Commit(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
 
-	adpClient, task, jobID, err := h.resolveTaskWorker(r.Context(), namespace, taskName)
-	if err != nil {
-		writeError(w, http.StatusBadGateway, "ResolveError", err.Error())
-		return
-	}
-
-	if err := adpClient.Commit(r.Context(), jobID, req.Message, req.Only, req.Exclude); err != nil {
-		writeWorkerError(w, err)
-		return
-	}
-
-	h.recordAction(r.Context(), task, "commit", "Changes committed: "+req.Message)
-	writeJSON(w, http.StatusOK, map[string]string{"status": "committed"})
+	h.appendActionRequest(w, r, namespace, taskName, kubeopenv1alpha1.TaskActionRequest{
+		Type: "commit", Prompt: req.Message, Only: req.Only, Exclude: req.Exclude,
+	}, "committed")
 }
 
 // Discard handles POST .../tasks/{name}/discard
@@ -239,19 +234,9 @@ func (h *TaskActionHandler) Discard(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
 
-	adpClient, task, jobID, err := h.resolveTaskWorker(r.Context(), namespace, taskName)
-	if err != nil {
-		writeError(w, http.StatusBadGateway, "ResolveError", err.Error())
-		return
-	}
-
-	if err := adpClient.Discard(r.Context(), jobID, req.Files); err != nil {
-		writeWorkerError(w, err)
-		return
-	}
-
-	h.recordAction(r.Context(), task, "discard", fmt.Sprintf("Discarded %d files", len(req.Files)))
-	writeJSON(w, http.StatusOK, map[string]string{"status": "discarded"})
+	h.appendActionRequest(w, r, namespace, taskName, kubeopenv1alpha1.TaskActionRequest{
+		Type: "discard", Files: req.Files,
+	}, "discarded")
 }
 
 // Clean handles POST .../tasks/{name}/clean
@@ -259,25 +244,7 @@ func (h *TaskActionHandler) Clean(w http.ResponseWriter, r *http.Request) {
 	namespace := chi.URLParam(r, "namespace")
 	taskName := chi.URLParam(r, "name")
 
-	var req struct {
-		Force    bool `json:"force"`
-		PurgeLog bool `json:"purge_log"`
-	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
-
-	adpClient, task, jobID, err := h.resolveTaskWorker(r.Context(), namespace, taskName)
-	if err != nil {
-		writeError(w, http.StatusBadGateway, "ResolveError", err.Error())
-		return
-	}
-
-	if err := adpClient.Clean(r.Context(), jobID, req.Force, req.PurgeLog); err != nil {
-		writeWorkerError(w, err)
-		return
-	}
-
-	h.recordAction(r.Context(), task, "clean", "Job worktree cleaned")
-	writeJSON(w, http.StatusOK, map[string]string{"status": "cleaned"})
+	h.appendActionRequest(w, r, namespace, taskName, kubeopenv1alpha1.TaskActionRequest{Type: "clean"}, "cleaned")
 }
 
 // Review handles POST .../tasks/{name}/review
@@ -290,19 +257,9 @@ func (h *TaskActionHandler) Review(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
 
-	adpClient, task, jobID, err := h.resolveTaskWorker(r.Context(), namespace, taskName)
-	if err != nil {
-		writeError(w, http.StatusBadGateway, "ResolveError", err.Error())
-		return
-	}
-
-	if err := adpClient.Review(r.Context(), jobID, req.ReviewerModel); err != nil {
-		writeWorkerError(w, err)
-		return
-	}
-
-	h.recordAction(r.Context(), task, "review", "Review triggered")
-	writeJSON(w, http.StatusOK, map[string]string{"status": "reviewed"})
+	h.appendActionRequest(w, r, namespace, taskName, kubeopenv1alpha1.TaskActionRequest{
+		Type: "review", Model: req.ReviewerModel,
+	}, "reviewed")
 }
 
 // Message handles POST .../tasks/{name}/message
@@ -315,19 +272,9 @@ func (h *TaskActionHandler) Message(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
 
-	adpClient, task, jobID, err := h.resolveTaskWorker(r.Context(), namespace, taskName)
-	if err != nil {
-		writeError(w, http.StatusBadGateway, "ResolveError", err.Error())
-		return
-	}
-
-	if err := adpClient.Message(r.Context(), jobID, req.Text); err != nil {
-		writeWorkerError(w, err)
-		return
-	}
-
-	h.recordAction(r.Context(), task, "message", "Message sent to job")
-	writeJSON(w, http.StatusOK, map[string]string{"status": "sent"})
+	h.appendActionRequest(w, r, namespace, taskName, kubeopenv1alpha1.TaskActionRequest{
+		Type: "message", Prompt: req.Text,
+	}, "sent")
 }
 
 // Interrupt handles POST .../tasks/{name}/interrupt
@@ -335,19 +282,7 @@ func (h *TaskActionHandler) Interrupt(w http.ResponseWriter, r *http.Request) {
 	namespace := chi.URLParam(r, "namespace")
 	taskName := chi.URLParam(r, "name")
 
-	adpClient, task, jobID, err := h.resolveTaskWorker(r.Context(), namespace, taskName)
-	if err != nil {
-		writeError(w, http.StatusBadGateway, "ResolveError", err.Error())
-		return
-	}
-
-	if err := adpClient.Interrupt(r.Context(), jobID); err != nil {
-		writeWorkerError(w, err)
-		return
-	}
-
-	h.recordAction(r.Context(), task, "interrupt", "Job interrupted")
-	writeJSON(w, http.StatusOK, map[string]string{"status": "interrupted"})
+	h.appendActionRequest(w, r, namespace, taskName, kubeopenv1alpha1.TaskActionRequest{Type: "interrupt"}, "interrupted")
 }
 
 // Pause handles POST .../tasks/{name}/pause
@@ -360,23 +295,11 @@ func (h *TaskActionHandler) Pause(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
 
-	adpClient, task, jobID, err := h.resolveTaskWorker(r.Context(), namespace, taskName)
-	if err != nil {
-		writeError(w, http.StatusBadGateway, "ResolveError", err.Error())
-		return
-	}
-
-	if err := adpClient.Pause(r.Context(), jobID, req.Paused); err != nil {
-		writeWorkerError(w, err)
-		return
-	}
-
-	actionStr := "resumed"
+	typ, resp := "resume", "resumed"
 	if req.Paused {
-		actionStr = "paused"
+		typ, resp = "pause", "paused"
 	}
-	h.recordAction(r.Context(), task, actionStr, "Job "+actionStr)
-	writeJSON(w, http.StatusOK, map[string]string{"status": actionStr})
+	h.appendActionRequest(w, r, namespace, taskName, kubeopenv1alpha1.TaskActionRequest{Type: typ}, resp)
 }
 
 // Compact handles POST .../tasks/{name}/compact
@@ -384,19 +307,7 @@ func (h *TaskActionHandler) Compact(w http.ResponseWriter, r *http.Request) {
 	namespace := chi.URLParam(r, "namespace")
 	taskName := chi.URLParam(r, "name")
 
-	adpClient, task, jobID, err := h.resolveTaskWorker(r.Context(), namespace, taskName)
-	if err != nil {
-		writeError(w, http.StatusBadGateway, "ResolveError", err.Error())
-		return
-	}
-
-	if err := adpClient.Compact(r.Context(), jobID); err != nil {
-		writeWorkerError(w, err)
-		return
-	}
-
-	h.recordAction(r.Context(), task, "compact", "Job context compacted")
-	writeJSON(w, http.StatusOK, map[string]string{"status": "compacted"})
+	h.appendActionRequest(w, r, namespace, taskName, kubeopenv1alpha1.TaskActionRequest{Type: "compact"}, "compacted")
 }
 
 // Fork handles POST .../tasks/{name}/fork
@@ -430,19 +341,30 @@ func (h *TaskActionHandler) Revert(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
 
-	adpClient, task, jobID, err := h.resolveTaskWorker(r.Context(), namespace, taskName)
-	if err != nil {
-		writeError(w, http.StatusBadGateway, "ResolveError", err.Error())
-		return
-	}
+	h.appendActionRequest(w, r, namespace, taskName, kubeopenv1alpha1.TaskActionRequest{
+		Type: "revert", Prompt: req.Commit,
+	}, "reverted")
+}
 
-	if err := adpClient.Revert(r.Context(), jobID, req.Commit); err != nil {
-		writeWorkerError(w, err)
-		return
-	}
+// Resume handles POST .../tasks/{name}/resume
+func (h *TaskActionHandler) Resume(w http.ResponseWriter, r *http.Request) {
+	namespace := chi.URLParam(r, "namespace")
+	taskName := chi.URLParam(r, "name")
 
-	h.recordAction(r.Context(), task, "revert", "Reverted commit "+req.Commit)
-	writeJSON(w, http.StatusOK, map[string]string{"status": "reverted"})
+	var req struct {
+		Prompt string `json:"prompt"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+
+	h.appendActionRequest(w, r, namespace, taskName, kubeopenv1alpha1.TaskActionRequest{Type: "resume", Prompt: req.Prompt}, "resumed")
+}
+
+// Unrevert handles POST .../tasks/{name}/unrevert
+func (h *TaskActionHandler) Unrevert(w http.ResponseWriter, r *http.Request) {
+	namespace := chi.URLParam(r, "namespace")
+	taskName := chi.URLParam(r, "name")
+
+	h.appendActionRequest(w, r, namespace, taskName, kubeopenv1alpha1.TaskActionRequest{Type: "unrevert"}, "unreverted")
 }
 
 // Export handles GET .../tasks/{name}/export

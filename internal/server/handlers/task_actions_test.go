@@ -133,3 +133,93 @@ func TestTaskActionHandler(t *testing.T) {
 func stringsReader(s string) *strings.Reader {
 	return strings.NewReader(s)
 }
+
+func TestTaskActionHandlersAppendActionRequests(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeopenv1alpha1.AddToScheme(scheme)
+
+	cases := []struct {
+		name    string
+		call    func(h *TaskActionHandler) http.HandlerFunc
+		path    string
+		body    string
+		want    string
+		checkFn func(t *testing.T, r kubeopenv1alpha1.TaskActionRequest)
+	}{
+		{"commit", func(h *TaskActionHandler) http.HandlerFunc { return h.Commit }, "commit", `{"message":"m","only":["a"],"exclude":["b"]}`, "commit",
+			func(t *testing.T, r kubeopenv1alpha1.TaskActionRequest) {
+				if r.Prompt != "m" || len(r.Only) != 1 || len(r.Exclude) != 1 {
+					t.Fatalf("commit fields not carried: %+v", r)
+				}
+			}},
+		{"discard", func(h *TaskActionHandler) http.HandlerFunc { return h.Discard }, "discard", `{"files":["x","y"]}`, "discard",
+			func(t *testing.T, r kubeopenv1alpha1.TaskActionRequest) {
+				if len(r.Files) != 2 {
+					t.Fatalf("discard files not carried: %+v", r)
+				}
+			}},
+		{"clean", func(h *TaskActionHandler) http.HandlerFunc { return h.Clean }, "clean", `{}`, "clean", nil},
+		{"review", func(h *TaskActionHandler) http.HandlerFunc { return h.Review }, "review", `{"reviewer_model":"m1"}`, "review",
+			func(t *testing.T, r kubeopenv1alpha1.TaskActionRequest) {
+				if r.Model != "m1" {
+					t.Fatalf("review model not carried: %+v", r)
+				}
+			}},
+		{"message", func(h *TaskActionHandler) http.HandlerFunc { return h.Message }, "message", `{"text":"hi"}`, "message",
+			func(t *testing.T, r kubeopenv1alpha1.TaskActionRequest) {
+				if r.Prompt != "hi" {
+					t.Fatalf("message text not carried: %+v", r)
+				}
+			}},
+		{"interrupt", func(h *TaskActionHandler) http.HandlerFunc { return h.Interrupt }, "interrupt", ``, "interrupt", nil},
+		{"pause", func(h *TaskActionHandler) http.HandlerFunc { return h.Pause }, "pause", `{"paused":true}`, "pause", nil},
+		{"unpause", func(h *TaskActionHandler) http.HandlerFunc { return h.Pause }, "pause", `{"paused":false}`, "resume", nil},
+		{"resume", func(h *TaskActionHandler) http.HandlerFunc { return h.Resume }, "resume", `{"prompt":"go"}`, "resume", nil},
+		{"compact", func(h *TaskActionHandler) http.HandlerFunc { return h.Compact }, "compact", ``, "compact", nil},
+		{"revert", func(h *TaskActionHandler) http.HandlerFunc { return h.Revert }, "revert", `{"commit":"abc"}`, "revert",
+			func(t *testing.T, r kubeopenv1alpha1.TaskActionRequest) {
+				if r.Prompt != "abc" {
+					t.Fatalf("revert commit not carried: %+v", r)
+				}
+			}},
+		{"unrevert", func(h *TaskActionHandler) http.HandlerFunc { return h.Unrevert }, "unrevert", ``, "unrevert", nil},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			task := &kubeopenv1alpha1.Task{
+				ObjectMeta: metav1.ObjectMeta{Name: "t", Namespace: "default"},
+				Spec:       kubeopenv1alpha1.TaskSpec{AgentRef: &kubeopenv1alpha1.AgentReference{Name: "a"}},
+			}
+			cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(task).Build()
+			h := NewTaskActionHandler(cl, nil, "cluster.local")
+
+			req := httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(tc.body))
+			rctx := chi.NewRouteContext()
+			rctx.URLParams.Add("namespace", "default")
+			rctx.URLParams.Add("name", "t")
+			req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+			w := httptest.NewRecorder()
+			tc.call(h)(w, req)
+			if w.Code != http.StatusOK {
+				t.Fatalf("status %d: %s", w.Code, w.Body.String())
+			}
+
+			var got kubeopenv1alpha1.Task
+			if err := cl.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "t"}, &got); err != nil {
+				t.Fatal(err)
+			}
+			if len(got.Spec.ActionRequests) != 1 {
+				t.Fatalf("want 1 actionRequest, got %d", len(got.Spec.ActionRequests))
+			}
+			r := got.Spec.ActionRequests[0]
+			if r.Type != tc.want || r.ID == "" || r.By != "anonymous" {
+				t.Fatalf("unexpected request %+v (want type %s, anonymous caller)", r, tc.want)
+			}
+			if tc.checkFn != nil {
+				tc.checkFn(t, r)
+			}
+		})
+	}
+}
