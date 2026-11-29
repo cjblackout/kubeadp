@@ -830,6 +830,14 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   return response.json();
 }
 
+/** One entry of a worktree listing: type is f (file), d (directory) or l (symbolic link). */
+export interface JobFileEntry {
+  name: string;
+  type: 'f' | 'd' | 'l' | string;
+  size: number;
+  mtime?: string;
+}
+
 export const api = {
   // Info
   getInfo: () => request<ServerInfo>('/info'),
@@ -976,7 +984,7 @@ export const api = {
     if (path) p.set('path', path);
     if (depth) p.set('depth', depth.toString());
     const q = p.toString();
-    return request<string[]>(`/namespaces/${namespace}/jobs/${name}/files${q ? `?${q}` : ''}`);
+    return request<JobFileEntry[]>(`/namespaces/${namespace}/jobs/${name}/files${q ? `?${q}` : ''}`);
   },
 
   getJobCat: async (namespace: string, name: string, path: string, lines?: string, maxBytes?: number): Promise<string> => {

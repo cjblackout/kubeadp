@@ -480,7 +480,7 @@ func (h *JobActionHandler) Files(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if fileList == nil {
-		fileList = []string{}
+		fileList = []kubeadp.FileEntry{}
 	}
 	writeJSON(w, http.StatusOK, fileList)
 }

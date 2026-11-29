@@ -621,3 +621,30 @@ func TestSessionDecodesFractionalUptime(t *testing.T) {
 		t.Errorf("uptime = %v", s.UptimeSecs)
 	}
 }
+
+// The worker's real answer for GET /api/v1/jobs/{id}/files (captured from a live worker): its command
+// envelope with data = {path, entries}. The client once decoded a shape the worker never sends, so
+// every listing came back empty.
+func TestFilesDecodesTheWorkersRealAnswer(t *testing.T) {
+	const real = `{"stdout_lines":["d       4096  2026-11-29T22:13:44Z  sub/","f          6  2026-11-29T22:13:44Z  hello.txt"],"stderr_lines":[],"exit_code":0,"data":{"path":".","entries":[{"name":"sub","type":"d","size":4096,"mtime":"2026-11-29T22:13:44Z"},{"name":"hello.txt","type":"f","size":6,"mtime":"2026-11-29T22:13:44Z"}]}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/jobs/j1/files" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(real))
+	}))
+	defer srv.Close()
+	c, err := kubeadp.New(srv.URL, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := c.Files(context.Background(), "j1", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 || entries[0].Name != "sub" || entries[0].Type != "d" || entries[1].Name != "hello.txt" || entries[1].Type != "f" || entries[1].Size != 6 {
+		t.Fatalf("entries = %+v", entries)
+	}
+}

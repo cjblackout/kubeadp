@@ -623,7 +623,12 @@ func (w *Worker) handleJobSubroute(rw http.ResponseWriter, req *http.Request, p,
 		if files == nil {
 			files = []string{"README.md"}
 		}
-		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"files": files}})
+		// The real worker's shape: data = {path, entries: [{name,type,size,mtime}]}.
+		entries := make([]map[string]any, 0, len(files))
+		for _, name := range files {
+			entries = append(entries, map[string]any{"name": name, "type": "f", "size": 0, "mtime": "2026-01-01T00:00:00Z"})
+		}
+		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"path": ".", "entries": entries}})
 	case m == http.MethodGet && action == "cat":
 		filePath := req.URL.Query().Get("path")
 		rw.Header().Set("Content-Type", "text/plain; charset=utf-8")
