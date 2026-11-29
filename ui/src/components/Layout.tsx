@@ -6,7 +6,8 @@ import { useNamespace } from '../contexts/NamespaceContext';
 import NamespaceSelector from './NamespaceSelector';
 import ToastContainer from './ToastContainer';
 import logoImg from '../assets/logo.png';
-import { currentSession, isSignedIn, logout, SESSION_EVENT } from '../auth';
+import { currentSession, FORBIDDEN_EVENT, isSignedIn, logout, SESSION_EVENT } from '../auth';
+import { useToast } from '../contexts/ToastContext';
 
 function useServerVersion() {
   const { data } = useQuery({
@@ -20,7 +21,17 @@ function useServerVersion() {
 function Layout() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const { addToast } = useToast();
   const [signedIn, setSignedIn] = useState(isSignedIn());
+  useEffect(() => {
+    const onForbidden = (e: Event) => {
+      const who = currentSession().user ? ` as ${currentSession().user}` : '';
+      const detail = (e as CustomEvent<string>).detail;
+      addToast(`Signed in${who}, but not permitted: ${detail || 'forbidden'}`, 'error');
+    };
+    window.addEventListener(FORBIDDEN_EVENT, onForbidden);
+    return () => window.removeEventListener(FORBIDDEN_EVENT, onForbidden);
+  }, [addToast]);
   useEffect(() => {
     const update = () => setSignedIn(isSignedIn());
     window.addEventListener(SESSION_EVENT, update);

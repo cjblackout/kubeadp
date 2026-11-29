@@ -7,6 +7,8 @@ const KEY = 'kubeadp.token';
 const EXP_KEY = 'kubeadp.token.exp';
 const REFRESH_HEADER = { 'X-Requested-With': 'kubeadp' };
 export const SESSION_EVENT = 'kubeadp-session-changed';
+export const FORBIDDEN_EVENT = 'kubeadp-forbidden';
+let lastForbidden = 0;
 export const AUTH_REQUIRED_EVENT = 'kubeadp-auth-required';
 
 export function getToken(): string {
@@ -202,6 +204,12 @@ export function installAuthFetch(): void {
         response = await original(input, { ...nextInit, headers });
       }
       if (response.status === 401) window.dispatchEvent(new Event(AUTH_REQUIRED_EVENT));
+    }
+    if (sameOriginApi && response.status === 403 && Date.now() - lastForbidden > 10_000) {
+      // Signed in, but Kubernetes RBAC refuses: say so instead of showing empty lists.
+      lastForbidden = Date.now();
+      const text = await response.clone().text().catch(() => '');
+      window.dispatchEvent(new CustomEvent(FORBIDDEN_EVENT, { detail: text.trim() }));
     }
     return response;
   };

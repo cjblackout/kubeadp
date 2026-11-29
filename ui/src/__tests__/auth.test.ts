@@ -81,3 +81,17 @@ describe('oidc token handling', () => {
     expect(calls.some((c) => c.startsWith('POST /auth/refresh'))).toBe(true);
   });
 });
+
+describe('forbidden notice', () => {
+  it('announces a 403 once with the server message', async () => {
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => undefined, removeItem: () => undefined });
+    window.fetch = vi.fn(async () => new Response('Forbidden: missing permission list on jobs', { status: 403 })) as unknown as typeof fetch;
+    installAuthFetch();
+    const { FORBIDDEN_EVENT } = await import('../auth');
+    const seen: string[] = [];
+    window.addEventListener(FORBIDDEN_EVENT, (e) => seen.push((e as CustomEvent<string>).detail));
+    await fetch('/api/v1/jobs');
+    await fetch('/api/v1/agents');
+    expect(seen).toEqual(['Forbidden: missing permission list on jobs']);
+  });
+});
