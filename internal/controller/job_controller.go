@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -116,7 +117,14 @@ type JobReconciler struct {
 	client.Client
 	Scheme   *runtime.Scheme
 	Recorder events.EventRecorder
+
+	// PodLogReader reads the head of a container's log. It lets the controller
+	// learn the worker job id while the job-submit pod is still running (the
+	// pod prints it right after the worker accepted the job). Optional.
+	PodLogReader func(ctx context.Context, namespace, pod, container string, limitBytes int64) (string, error)
 }
+
+var workerJobCreatedRE = regexp.MustCompile(`job created: ([0-9A-Za-z_-]+)`)
 
 // NewJobReconciler creates a new JobReconciler with all dependencies.
 func NewJobReconciler(c client.Client, scheme *runtime.Scheme, recorder events.EventRecorder) *JobReconciler {
@@ -137,6 +145,7 @@ func NewJobReconciler(c client.Client, scheme *runtime.Scheme, recorder events.E
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch;create;delete
+// +kubebuilder:rbac:groups="",resources=pods/log,verbs=get
 // +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
 
 // Reconcile is part of the main kubernetes reconciliation loop
@@ -649,6 +658,24 @@ func (r *JobReconciler) updateJobStatusFromPod(ctx context.Context, job *kubeope
 			return nil
 		}
 		return err
+	}
+
+	// Learn the worker job id as soon as the job-submit pod has started the job,
+	// so the Job is bound to the real worker job (and actions and mirroring
+	// work) while it runs, not only after it has finished.
+	if job.Status.JobID == "" && r.PodLogReader != nil && pod.Status.Phase == corev1.PodRunning {
+		if logs, err := r.PodLogReader(ctx, job.Namespace, pod.Name, jobSubmitContainerName, 8192); err == nil {
+			if m := workerJobCreatedRE.FindStringSubmatch(logs); m != nil {
+				job.Status.JobID = m[1]
+				if job.Status.Worker == nil {
+					job.Status.Worker = &kubeopenv1alpha1.WorkerJobStatus{Status: "running"}
+				}
+				if err := r.Status().Update(ctx, job); err != nil {
+					return err
+				}
+				return r.ensureWorkerFinalizer(ctx, job)
+			}
+		}
 	}
 
 	// Check Pod phase

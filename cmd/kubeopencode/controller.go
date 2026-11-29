@@ -3,12 +3,16 @@
 package main
 
 import (
+	"context"
 	"crypto/tls"
+	"io"
 	"os"
 
 	"github.com/spf13/cobra"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
+	"k8s.io/client-go/kubernetes"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -123,11 +127,25 @@ func runController(cmd *cobra.Command, args []string) error {
 		os.Exit(1)
 	}
 
-	if err = controller.NewJobReconciler(
+	jobReconciler := controller.NewJobReconciler(
 		mgr.GetClient(),
 		mgr.GetScheme(),
 		mgr.GetEventRecorder("job-controller"),
-	).SetupWithManager(mgr); err != nil {
+	)
+	if clientset, csErr := kubernetes.NewForConfig(mgr.GetConfig()); csErr == nil {
+		jobReconciler.PodLogReader = func(ctx context.Context, namespace, pod, container string, limitBytes int64) (string, error) {
+			stream, err := clientset.CoreV1().Pods(namespace).GetLogs(pod, &corev1.PodLogOptions{Container: container, LimitBytes: &limitBytes}).Stream(ctx)
+			if err != nil {
+				return "", err
+			}
+			defer func() { _ = stream.Close() }()
+			b, err := io.ReadAll(stream)
+			return string(b), err
+		}
+	} else {
+		setupLog.Error(csErr, "no clientset: the worker job id is learned when the job-submit pod ends")
+	}
+	if err = jobReconciler.SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "Job")
 		os.Exit(1)
 	}

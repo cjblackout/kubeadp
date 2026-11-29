@@ -180,3 +180,40 @@ func containsString(list []string, s string) bool {
 	}
 	return false
 }
+
+func TestRunningJobLearnsWorkerJobIDFromSubmitPodLog(t *testing.T) {
+	_, scheme, objs := lifecycleFixture(t)
+	job := &kubeopenv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "r", Namespace: "default"},
+		Spec:       kubeopenv1alpha1.JobSpec{AgentRef: &kubeopenv1alpha1.AgentReference{Name: "a"}},
+		Status: kubeopenv1alpha1.JobExecutionStatus{
+			Phase: kubeopenv1alpha1.JobPhaseRunning, PodName: "r-pod",
+		},
+	}
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "r-pod", Namespace: "default"},
+		Status:     corev1.PodStatus{Phase: corev1.PodRunning},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeopenv1alpha1.Job{}).WithObjects(append(objs, job, pod)...).Build()
+	r := &JobReconciler{Client: cl, Scheme: scheme}
+	r.PodLogReader = func(_ context.Context, ns, p, c string, _ int64) (string, error) {
+		if ns != "default" || p != "r-pod" || c != jobSubmitContainerName {
+			t.Errorf("unexpected log read %s/%s/%s", ns, p, c)
+		}
+		return "[job-submit] server: x\n[job-submit] job created: 3f9a10bc\n", nil
+	}
+	key := types.NamespacedName{Name: "r", Namespace: "default"}
+	var cur kubeopenv1alpha1.Job
+	_ = cl.Get(context.Background(), key, &cur)
+	if err := r.updateJobStatusFromPod(context.Background(), &cur); err != nil {
+		t.Fatal(err)
+	}
+	var got kubeopenv1alpha1.Job
+	_ = cl.Get(context.Background(), key, &got)
+	if got.Status.JobID != "3f9a10bc" || got.Status.Worker == nil || got.Status.Worker.Status != "running" {
+		t.Fatalf("worker job id not learned while running: %+v", got.Status)
+	}
+	if !containsString(got.Finalizers, kubeopenv1alpha1.WorkerJobFinalizer) {
+		t.Fatalf("finalizer missing: %v", got.Finalizers)
+	}
+}
