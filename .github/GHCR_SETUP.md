@@ -2,19 +2,19 @@
 
 ## Overview
 
-KubeOpenCode uses GitHub Container Registry (ghcr.io) for all container images and Helm charts.
+kubeadp uses GitHub Container Registry (ghcr.io) for all container images and Helm charts.
 GitHub Actions authenticates automatically using `GITHUB_TOKEN` — no external secrets needed.
 
 ## Repositories
 
-All images are published under the `ghcr.io/kubeopencode/` namespace:
+Images are published under the repository owner's namespace (`ghcr.io/<owner>/`; this fork: `ghcr.io/cjblackout/`):
 
 | Image | Description |
 |-------|-------------|
-| `ghcr.io/kubeopencode/kubeopencode` | Unified binary: controller, git-init, context-init |
-| `ghcr.io/cjblackout/kubeadp-agent` | Agent server image: kubeadp-agent worker + bundled opencode CLI |
-| `ghcr.io/kubeopencode/kubeopencode-agent-devbox` | Universal development environment |
-| `ghcr.io/kubeopencode/helm-charts/kubeopencode` | Helm chart (OCI) |
+| `ghcr.io/<owner>/kubeadp` | Operator binary: controller, server (UI + REST), job-submit, git-init, context-init |
+| `ghcr.io/<owner>/kubeadp-agent` | Agent server image: kubeadp-agent worker + bundled opencode CLI |
+| `ghcr.io/<owner>/kubeadp-devbox` | Universal development environment |
+| `ghcr.io/<owner>/helm-charts/kubeadp` | Helm chart (OCI) |
 
 ## GitHub Actions Authentication
 
@@ -49,9 +49,9 @@ This allows anonymous pulls without authentication (important for Kubernetes clu
 echo "$GITHUB_TOKEN" | helm registry login ghcr.io -u USERNAME --password-stdin
 
 # Pull chart
-helm pull oci://ghcr.io/kubeopencode/helm-charts/kubeopencode --version <version>
+helm pull oci://ghcr.io/<owner>/helm-charts/kubeadp --version <version>
 
 # Install from OCI
-helm install kubeopencode oci://ghcr.io/kubeopencode/helm-charts/kubeopencode \
+helm install kubeadp oci://ghcr.io/<owner>/helm-charts/kubeadp \
   --namespace kubeopencode-system --create-namespace
 ```

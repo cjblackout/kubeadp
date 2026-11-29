@@ -8,7 +8,7 @@ This document specifies the HTTP wire protocols, REST endpoints, Server-Sent Eve
 
 ## Transport and Conventions
 
-- **Base URL**: Default in-cluster endpoint `http://kubeadp-agent-worker-service.opencode.svc:8002`.
+- **Base URL**: Default in-cluster endpoint `http://kubeadp-agent-worker.default.svc:8002`.
 - **Content types**: Standard endpoints accept and return `application/json`. Log and diff return `text/plain; charset=utf-8`. Export returns `application/octet-stream`. Events stream as `text/event-stream`.
 - **Asynchronous model**: `POST /api/v1/jobs` starts an agent process in the background and returns immediately with `CommandOutput`. Subsequent monitoring is handled via polling (`/status`, `/wait`, `/log`) or SSE (`/events`).
 - **Response envelope**: Standard JSON responses serialize `CommandOutput`:
@@ -23,7 +23,7 @@ Failed requests return JSON with HTTP status 400, 404, 409, 500, or 503:
 {"error": "<human readable message>", "code": "<machine_readable_code>"}
 ```
 
-### Rejection Shape (HL-51)
+### Rejection Shape 
 
 Every extractor rejection -- an invalid JSON body, a wrong content type, an
 oversized body, or a malformed query/path parameter -- also answers the same

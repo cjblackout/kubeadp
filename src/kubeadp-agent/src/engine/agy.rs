@@ -1,4 +1,4 @@
-//! The agy engine (design HL-91 section 4, item E3): the agy job driver
+//! The agy engine (design section 4, item E3): the agy job driver
 //! behind the [`Engine`] trait.
 //!
 //! This is migration step M2 of the design, scoped as a THIN ADAPTER: every
@@ -61,13 +61,13 @@ impl AgyEngine {
     /// A registry carrying the agy engine (the per-role default for jobs). The
     /// worker role builds this at startup so `/api/v1/jobs` and
     /// `/api/v1/capabilities` resolve it through the trait. When the config
-    /// sets `default_engine` (HL-91 E1, selection precedence level 2) it
+    /// sets `default_engine` (E1, selection precedence level 2) it
     /// becomes the registry's job fallback (level 3 is per-role "agy").
     ///
     /// The E4 emulation layer is armed for every control endpoint the agy
     /// engine lacks natively (fork/compact/revert, plus interrupt/todo from
     /// the base wrapper) so the shared control routes answer them as
-    /// `emulated` -- never 501 because of the engine (HL-71 S2). `pause` is
+    /// `emulated` -- never 501 because of the engine (S2). `pause` is
     /// declared native by the engine even though the trait default is
     /// `Unsupported`; the config-attached emulation wrapper also fronts it, so
     /// the two tables are kept in sync by the worker's `enable_all_emulated`.
@@ -485,7 +485,7 @@ impl Engine for AgyEngine {
             "job.events",
             "job.result",
             "workspace.*",
-            // Design HL-113 §7.14: the harness puts queued A2A messages into
+            // Design §7.14: the harness puts queued A2A messages into
             // the model's context (the mcp-a2a tool_result channel); the
             // supported channels are listed in `inject_channels`.
             "a2a.inject",
@@ -891,7 +891,7 @@ some non-json noise line
         crate::core::reaper::untrack_child(pid);
     }
 
-    /// HL-71 S2 parity: through the exact production registry wiring
+    /// S2 parity: through the exact production registry wiring
     /// (`build_registry` + claude registration + `attach_config` +
     /// `enable_all_emulated`, mirroring `worker/entry.rs`), agy and claude
     /// report the SAME effective capability for every job-control endpoint

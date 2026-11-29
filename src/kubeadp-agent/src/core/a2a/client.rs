@@ -1407,7 +1407,7 @@ mod tests {
         let ctx = ctx_with(vec![(
             "kubeadp-agent-worker-service",
             "opencode",
-            "http://kubeadp-agent-worker-service.opencode.svc:8002",
+            "http://kubeadp-agent-worker.default.svc:8002",
         )]);
         // Exact bare agent name -> agent, no task.
         let (entry, task) = ctx
@@ -1435,7 +1435,7 @@ mod tests {
         let ctx = ctx_with(vec![(
             "kubeadp-agent-worker-service",
             "opencode",
-            "http://kubeadp-agent-worker-service.opencode.svc:8002",
+            "http://kubeadp-agent-worker.default.svc:8002",
         )]);
         // The target `<agent>/<job>` resolves to the host agent with the job as
         // the suffix task (the resolution send_message uses).

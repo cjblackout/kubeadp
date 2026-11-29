@@ -123,19 +123,19 @@ const (
 // so existing manifests still apply.
 type GitSync struct {
 	// Enabled enables periodic sync of the Git repository.
-	// When true, a sidecar container (HotReload) or controller polling (Rollout)
-	// is used to keep the Git content up-to-date.
+	// When true, the repo-sync sidecar keeps the Git content up to date; without
+	// it the repository is refreshed once a day.
 	// +optional
 	Enabled bool `json:"enabled,omitempty"`
 
 	// Interval is the polling interval for checking remote changes.
-	// Default: "5m".
+	// Default: "5m"; the minimum is 30s.
 	// +optional
 	Interval metav1.Duration `json:"interval,omitempty"`
 
 	// Policy determines how changes are applied.
-	// HotReload (default): sidecar pulls changes in-place, no Pod restart.
-	// Rollout: controller detects changes and triggers Deployment rolling update.
+	// HotReload (default): the repo-sync sidecar pulls changes in-place, no Pod restart.
+	// Rollout is accepted for compatibility and behaves like HotReload.
 	// +optional
 	// +kubebuilder:default=HotReload
 	Policy GitSyncPolicy `json:"policy,omitempty"`

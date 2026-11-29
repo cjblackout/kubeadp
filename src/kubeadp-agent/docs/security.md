@@ -13,8 +13,8 @@ The HTTP API server is independently authenticated at the application layer: the
 - **Bearer token (optional)**: When a token is configured (agent-orchestrate via `AGENT_ORCHESTRATE_TOKEN` or `AGENT_ORCHESTRATE_TOKEN_FILE`), every `/api/v1/*` route -- the shared agent-run routes and the supervisor's `/api/v1/sessions` group alike -- requires `Authorization: Bearer <token>`, enforced once by a single router layer, so a new route added to the group is authenticated automatically. The comparison is constant-time and repeated failures are throttled per peer (`429 rate_limited` with `Retry-After`). The unauthenticated `/healthz` and `/readyz` probes are never gated.
 - **No token for agent-run-api**: `agent-run-api` deliberately does not configure a bearer token of its own; it authenticates callers through the jobset identity (secret + proof) on the A2A routes, and its NetworkPolicy restricts who may reach it at all.
 - **Network exposure**: Plaintext HTTP on port 8002. Not exposed to the LAN or public internet.
-- **Cluster network policy**: Ingress to port 8002 is restricted by `CiliumNetworkPolicy` (`agent-run-api-ingress-from-ai-server`) exclusively to pods matching label `app: ai-server` in namespace `opencode` with ServiceAccount `ai-server`. The API layer itself is independently authenticated: the operator bearer token or the jobset identity on `/api/v1`, and the jobset secret + proof on the A2A routes. There is no gateway route.
-- **Internal isolation**: Untrusted agent pods in the `opencode` namespace cannot access port 8002.
+- **Cluster network policy**: Ingress to port 8002 is restricted by `CiliumNetworkPolicy` (an ingress policy) exclusively to the orchestrator pods (matched by label and ServiceAccount). The API layer itself is independently authenticated: the operator bearer token or the jobset identity on `/api/v1`, and the jobset secret + proof on the A2A routes. There is no gateway route.
+- **Internal isolation**: Untrusted agent pods cannot access port 8002.
 
 ## Remote Control Daemon Exposure
 

@@ -349,7 +349,7 @@ impl SandboxPolicy {
 
     /// Checks whether an environment variable name matches any pattern in `env_allow`
     /// or in `grants.env` if grants are configured.
-    /// Patterns support simple trailing `*` wildcard (e.g. `A2A_*`, `VIKUNJA_*`).
+    /// Patterns support simple trailing `*` wildcard (e.g. `A2A_*`, `EXAMPLE_*`).
     pub fn is_env_allowed(&self, var_name: &str) -> bool {
         for pattern in &self.env_allow {
             if pattern.ends_with('*') {
@@ -879,7 +879,7 @@ mod tests {
         assert!(policy.is_env_allowed("PATH"));
         assert!(policy.is_env_allowed("A2A_SOMETHING"));
         assert!(policy.is_env_allowed("KUBEADP_ROLE"));
-        assert!(!policy.is_env_allowed("VIKUNJA_API_TOKEN"));
+        assert!(!policy.is_env_allowed("EXAMPLE_API_TOKEN"));
     }
 
     #[test]
@@ -940,14 +940,14 @@ mod tests {
                 CLAUDE_OAUTH_TOKEN_ENV.to_string(),
                 "oat01-fake-token-value".to_string(),
             ),
-            ("VIKUNJA_API_TOKEN".to_string(), "vj-secret".to_string()),
+            ("EXAMPLE_API_TOKEN".to_string(), "vj-secret".to_string()),
         ];
         let filtered = policy.filter_env(env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         assert!(filtered.contains(&(
             CLAUDE_OAUTH_TOKEN_ENV.to_string(),
             "oat01-fake-token-value".to_string()
         )));
-        assert!(filtered.iter().all(|(k, _)| k != "VIKUNJA_API_TOKEN"));
+        assert!(filtered.iter().all(|(k, _)| k != "EXAMPLE_API_TOKEN"));
 
         // Without the allowlist entry the same variable is dropped entirely.
         let denied = SandboxPolicy::for_job(
@@ -1309,10 +1309,10 @@ mod tests {
                 PathBuf::from("/opt/ssh-home-cloud"),
             ],
             rw_paths: vec![PathBuf::from("/workspace"), PathBuf::from("/home/agent")],
-            env: vec!["VIKUNJA_*".to_string(), "GH_TOKEN".to_string()],
+            env: vec!["EXAMPLE_*".to_string(), "GH_TOKEN".to_string()],
         });
         assert!(policy.validate().is_ok());
-        assert!(policy.is_env_allowed("VIKUNJA_API_TOKEN"));
+        assert!(policy.is_env_allowed("EXAMPLE_API_TOKEN"));
         assert!(policy.is_env_allowed("GH_TOKEN"));
         assert!(!policy.is_env_allowed("OTHER_SECRET"));
     }

@@ -158,7 +158,7 @@ fn update_settings_map(map: &mut serde_json::Map<String, Value>) {
     }
 }
 
-/// The A2A hook command for one Claude Code event (design HL-113 §7.14,
+/// The A2A hook command for one Claude Code event (design §7.14,
 /// phase 2): the absolute launcher binary path plus the a2a-hook event. The
 /// hooks print the Claude formats (`hookSpecificOutput.additionalContext` for
 /// PostToolUse/UserPromptSubmit, `decision: block` for Stop).
@@ -689,7 +689,7 @@ mod tests {
         let _ = fs::remove_dir_all(&temp_dir);
     }
 
-    // ---- A2A hook settings writer (design HL-113 §7.14, phase 2) ----------
+    // ---- A2A hook settings writer (design §7.14, phase 2) ----------
 
     #[test]
     fn a2a_hooks_create_and_merge_without_clobbering() {

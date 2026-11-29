@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Outlet, NavLink, Link, useLocation } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import api from '../api/client';
@@ -6,6 +6,8 @@ import { useNamespace } from '../contexts/NamespaceContext';
 import NamespaceSelector from './NamespaceSelector';
 import ToastContainer from './ToastContainer';
 import logoImg from '../assets/logo.png';
+import { currentSession, FORBIDDEN_EVENT, isSignedIn, logout, SESSION_EVENT } from '../auth';
+import { useToast } from '../contexts/ToastContext';
 
 function useServerVersion() {
   const { data } = useQuery({
@@ -19,6 +21,22 @@ function useServerVersion() {
 function Layout() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const { addToast } = useToast();
+  const [signedIn, setSignedIn] = useState(isSignedIn());
+  useEffect(() => {
+    const onForbidden = (e: Event) => {
+      const who = currentSession().user ? ` as ${currentSession().user}` : '';
+      const detail = (e as CustomEvent<string>).detail;
+      addToast(`Signed in${who}, but not permitted: ${detail || 'forbidden'}`, 'error');
+    };
+    window.addEventListener(FORBIDDEN_EVENT, onForbidden);
+    return () => window.removeEventListener(FORBIDDEN_EVENT, onForbidden);
+  }, [addToast]);
+  useEffect(() => {
+    const update = () => setSignedIn(isSignedIn());
+    window.addEventListener(SESSION_EVENT, update);
+    return () => window.removeEventListener(SESSION_EVENT, update);
+  }, []);
   const location = useLocation();
   const serverVersion = useServerVersion();
   const { namespace, setNamespace, ALL_NAMESPACES } = useNamespace();
@@ -226,9 +244,21 @@ function Layout() {
 
       {/* Footer */}
       <div className="px-4 py-3 shadow-[0_-1px_0_0_rgba(0,0,0,0.06)] flex-shrink-0">
-        <div className="flex items-center gap-2 text-[11px] text-sidebar-muted">
-          <div className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-          <span className="font-display">{serverVersion}</span>
+        <div className="flex items-center justify-between gap-2 text-[11px] text-sidebar-muted">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+            <span className="font-display truncate">{serverVersion}</span>
+          </div>
+          {signedIn && (
+            <button
+              type="button"
+              onClick={() => void logout()}
+              title={currentSession().user}
+              className="underline hover:text-sidebar-text shrink-0"
+            >
+              Sign out
+            </button>
+          )}
         </div>
       </div>
     </div>

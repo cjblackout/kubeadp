@@ -10,7 +10,7 @@
 //! - the orchestrator's `supervisor_state` / `session_state` tables
 //!   (versions 2 and 4),
 //! - the per-run A2A inbox (`a2a_message` / `a2a_expiry`,
-//!   version 3). The inbox is the shared per-pod SQLite-backed store (HL-113
+//!   version 3). The inbox is the shared per-pod SQLite-backed store (
 //!   phase 3): the pod's own process (the A2A sink and the escalation ladder)
 //!   writes and reads it directly; a SANDBOXED run reaches it only through
 //!   the pod's local HTTP API, never the database file,
@@ -120,7 +120,7 @@ const JOBS_V1_COLUMNS: &[(&str, &str)] = &[
     ("started_at", "INTEGER"),
     ("hindsight_query", "TEXT"),
     ("sandbox_info", "TEXT"),
-    // Engine selection (HL-91 E5): an optional TEXT column defaulting to
+    // Engine selection (E5): an optional TEXT column defaulting to
     // NULL. NULL rows are the historical agy jobs (the agy engine was the
     // only driver before engine selection existed) -- `engine` resolves to
     // the configured/role default at read time, so NULL never changes
@@ -162,7 +162,7 @@ CREATE TABLE IF NOT EXISTS session_state (
 );
 ";
 
-/// The per-run A2A inbox (HL-113 §7.14, phase 3): one shared SQLite store
+/// The per-run A2A inbox (§7.14, phase 3): one shared SQLite store
 /// (`<state_root>/state.sqlite`) replaces the phase-1/2 per-run directory
 /// (`<state_root>/a2a-inbox/<run>/`).
 ///
@@ -252,7 +252,7 @@ fn supervisor_heartbeat_ms_v4(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// The `run_meta` table (migration 5, HL-91 §2.3 / HL-125 B3): stores per-run
+/// The `run_meta` table (migration 5, §2.3 / B3): stores per-run
 /// metadata (paused flag, compact summary, compaction timestamp, fork lineage)
 /// that supplements the authoritative `jobs` and `session_state` rows.
 fn run_meta_v5(conn: &Connection) -> Result<()> {
@@ -273,7 +273,7 @@ CREATE TABLE IF NOT EXISTS run_meta (
 CREATE INDEX IF NOT EXISTS run_meta_kind_idx ON run_meta (kind);
 ";
 
-/// The `jobset` / `jobset_member` tables (migration 6, HL-125 Stream 3 C1,
+/// The `jobset` / `jobset_member` tables (migration 6, Stream 3 C1,
 /// SPEC §2.3 / §7.2). Rows hold ids and epochs only -- never a secret, a
 /// proof or the root key. In addition to the plain schema this migration
 /// performs the ONE-TIME idempotent import of the legacy file-based
@@ -440,7 +440,7 @@ fn jobset_import_from_files(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// The A2A audit table (`a2a_audit`, migration 7, HL-125 stream 3 C2; SPEC
+/// The A2A audit table (`a2a_audit`, migration 7, stream 3 C2; SPEC
 /// §2.3/§7.15). One METADATA-ONLY row per delivered message: from/to, the
 /// jobset, the message id, the message size, the delivery channel, the
 /// delivery outcome and the timestamps. Message TEXT never lands here -- it

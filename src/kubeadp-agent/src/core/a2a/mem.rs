@@ -1,4 +1,4 @@
-//! In-memory A2A inbox repository for the test suites (HL-113 §7.14).
+//! In-memory A2A inbox repository for the test suites (§7.14).
 //!
 //! The real inbox is the shared per-pod SQLite store (`<state_root>/state.sqlite`,
 //! migration v3, see [`crate::core::a2a::inbox`]). The parity/black-box tests

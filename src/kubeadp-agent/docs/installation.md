@@ -46,21 +46,21 @@ Contents:
 
 ## Kubernetes Deployment
 
-The production daemon runs in namespace `opencode` via `apps/kubeadp-agent-worker/manifest.yaml`.
+The operator generates the worker Deployment for an Agent; for a hand-written manifest use the shape below.
 
 Key manifest specifications:
-- **Runtime class**: `runtimeClassName: kata` (sandboxed VM isolation on home-region amd64 nodes).
+- **Runtime class**: a sandboxing runtime class such as `kata` or `gvisor` where available.
 - **Security context**: `runAsUser: 1000`, `runAsGroup: 1000`, `fsGroup: 1000`.
 - **Termination grace**: `terminationGracePeriodSeconds: 60` (allows `AGENT_RUN_SHUTDOWN_GRACE` job drain).
 - **Resources**: CPU request 250m, limit 3; memory request 512Mi, limit 4Gi.
 - **Volumes**:
-  - `kubeadp-agent-worker-home-bw`: 5Gi RWO PVC mounted at `/home/agent`.
-  - `kubeadp-agent-worker-workspace-bw`: 50Gi RWO PVC mounted at `/workspace`.
+  - A 5Gi RWO volume mounted at `/home/agent`.
+  - A 50Gi RWO volume mounted at `/workspace`.
   - `tools`: Read-only OCI image volume mounted at `/opt/tools`.
 - **repo-sync sidecar**:
-  - Repositories: `nested-operator`, `kubeopencode`, and `project-a` synced from GitHub into `/workspace/.roots/<project>` with symlinks to `/workspace/<project>`.
-  - Credentials: `gh-kubeoc-token` secret (read-only token; Git push is prohibited).
-- **Network policy**: `CiliumNetworkPolicy` restricts ingress on port 8002 to the `ai-server` pod (label and ServiceAccount); the worker API is independently authenticated (operator bearer or jobset identity on /api/v1, jobset secret + proof on A2A).
+  - Repositories synced from GitHub into `/workspace/.roots/<project>` with symlinks to `/workspace/<project>`.
+  - Credentials: a secret with a read-only token (Git push is prohibited).
+- **Network policy**: a NetworkPolicy restricts ingress on port 8002 to the orchestrator pod (label and ServiceAccount); the worker API is independently authenticated (operator bearer or jobset identity on /api/v1, jobset secret + proof on A2A).
 
 ## agy Authentication
 
@@ -104,6 +104,6 @@ Ensure `AGENT_RUN_REMOTE` points to the cluster service or gateway ingress URL.
 ## Upgrade Procedures
 
 1. Build and publish a new container image via CI workflow `.github/workflows/build-agent-run-api.yml`.
-2. Update the image tag in `apps/kubeadp-agent-worker/manifest.yaml`.
+2. Update the image tag in the worker manifest.
 3. Apply the manifest through GitOps reconciliation. The Deployment uses `strategy: Recreate` due to RWO volume attachments.
 4. Update local client binaries if command arguments or wire schemas have changed.

@@ -1,4 +1,4 @@
-//! PTY session adapter (design HL-91 E2).
+//! PTY session adapter (design E2).
 //!
 //! The claude `Engine` delegates its session-mode operations to the existing
 //! supervisor machinery rather than moving the loop: [`ClaudePtyAdapter`]

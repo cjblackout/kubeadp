@@ -1,5 +1,5 @@
 //! Per-run message queue for the agy send-message mid-run emulation
-//! (design HL-91 E4, HL-125 B3).
+//! (design E4, B3).
 //!
 //! The claude PTY engines deliver a message into a live session directly; a
 //! batch engine such as agy has no live prompt channel once a turn is

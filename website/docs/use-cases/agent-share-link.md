@@ -123,7 +123,7 @@ kubeoc agent share team-agent -n platform --show
 
 - The share URL must be reachable by the consumer — ensure your Ingress, HTTPRoute, or LoadBalancer exposes the kubeadp server
 - The server port is `2746` by default
-- For local testing: `kubectl port-forward -n kubeopencode-system svc/kubeopencode-server 2746:2746`
+- For local testing: `kubectl port-forward -n kubeopencode-system svc/kubeadp-server 2746:2746`
 
 ### Monitoring
 

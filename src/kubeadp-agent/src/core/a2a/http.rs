@@ -1,4 +1,4 @@
-//! Pod-local HTTP API for a SANDBOXED run's A2A inbox (design HL-113 §7.14,
+//! Pod-local HTTP API for a SANDBOXED run's A2A inbox (design §7.14,
 //! phase 3).
 //!
 //! The worker/orchestrator process OWNS the shared state database, so a
@@ -570,7 +570,7 @@ mod tests {
 
     /// A running worker job has a NULL `status` column and a live pid: the
     /// token check must treat it as live (the derived status), and refuse a
-    /// finished job (HL-132: every hook call of a live job was refused).
+    /// finished job (: every hook call of a live job was refused).
     #[test]
     fn live_run_token_uses_the_derived_status_of_a_job() {
         let dir = tempfile::tempdir().unwrap();

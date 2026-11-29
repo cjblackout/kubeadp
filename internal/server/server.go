@@ -25,6 +25,7 @@ import (
 	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
 	"github.com/kubeopencode/kubeopencode/internal/server/handlers"
 	authmiddleware "github.com/kubeopencode/kubeopencode/internal/server/middleware"
+	"github.com/kubeopencode/kubeopencode/internal/server/oidc"
 	servertypes "github.com/kubeopencode/kubeopencode/internal/server/types"
 	"github.com/kubeopencode/kubeopencode/ui"
 )
@@ -53,6 +54,9 @@ type Options struct {
 	CORSAllowedOrigins []string
 	// APIRateLimit is the maximum number of concurrent API requests. 0 means no limit.
 	APIRateLimit int
+	// OIDC, when set, enables login with an external OIDC provider (the server
+	// verifies the provider's ID tokens itself). Requires AuthEnabled.
+	OIDC *oidc.Provider
 }
 
 // Server is the KubeOpenCode UI server
@@ -166,6 +170,13 @@ func (s *Server) setupRoutes() *chi.Mux {
 	r.Get("/health", s.healthHandler)
 	r.Get("/ready", s.readyHandler)
 
+	// Login flow of the OIDC provider (public: it is how a token is obtained)
+	if s.opts.OIDC != nil {
+		s.opts.OIDC.Mount(r)
+	} else {
+		oidc.MountDisabled(r)
+	}
+
 	// Share link routes (no auth required — token-based access)
 	// Rate limited to prevent brute-force token scanning
 	shareHandler := handlers.NewShareHandler(s.k8sClient, s.clientset, s.restConfig)
@@ -187,6 +198,9 @@ func (s *Server) setupRoutes() *chi.Mux {
 		authConfig := authmiddleware.AuthConfig{
 			Enabled:        s.opts.AuthEnabled,
 			AllowAnonymous: s.opts.AuthAllowAnonymous,
+		}
+		if s.opts.OIDC != nil {
+			authConfig.OIDC = s.opts.OIDC
 		}
 		r.Use(authmiddleware.Auth(s.clientset, authConfig))
 

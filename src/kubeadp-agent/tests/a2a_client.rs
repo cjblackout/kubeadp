@@ -1,5 +1,5 @@
 //! End-to-end test using the official `a2a-client-lf` SDK client against the
-//! SDK-backed A2A server (HL-78). Gated behind the `a2a` feature like the
+//! SDK-backed A2A server . Gated behind the `a2a` feature like the
 //! rest of the A2A surface.
 #![cfg(feature = "a2a")]
 
@@ -121,7 +121,7 @@ async fn serve(
 ) -> (String, tokio::task::JoinHandle<()>) {
     let model = A2aModel {
         name: "client-test-agent".to_string(),
-        description: "HL-78 client test".to_string(),
+        description: "client test".to_string(),
         version: "0.0.0".to_string(),
         skills: vec![],
         url: "http://127.0.0.1/unused".to_string(),

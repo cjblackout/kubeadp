@@ -1,16 +1,16 @@
-# Git Auto-Sync
+# Git Sync (repo-sync)
 
-Git contexts can be configured to automatically sync with the remote repository.
-This enables GitOps workflows where pushing to Git triggers Agent updates.
+Git contexts are cloned when the Agent pod starts and, with `sync.enabled`, kept current while it runs. This enables GitOps workflows where pushing to Git updates what the Agent sees, without restarting the pod.
 
-## Sync Policies
+## How it works
 
-| Policy | Mechanism | Pod Restart | Best For |
-|--------|-----------|-------------|----------|
-| **HotReload** (default) | Sidecar `git-sync` pulls in-place | No | Prompts, docs, context files |
-| **Rollout** | Controller detects change, triggers rolling update | Yes | Workspace root, configs loaded at startup |
+- An init container (`git-init`) clones every Git context before the server starts.
+- A `repo-sync` sidecar (`kubeadp-agent repo-sync --loop`) then fetches each repository on its own period and updates the checkout in place. There is no `git-sync` container.
+- The controller renders the sidecar's configuration from the Agent's Git contexts into the ConfigMap `<agent>-repo-sync`, mounted at `/etc/kubeadp-agent/repo-sync.toml`. When the configuration changes, the pod template hash changes and the Deployment rolls.
+- The Git token comes from the context's `secretRef` (exposed to the sidecar as `KUBEADP_REPO_SYNC_TOKEN`); the sidecar only reads, it never pushes.
+- Contexts with `sync.enabled: false` are refreshed once a day.
 
-## HotReload Example
+## Configuration
 
 ```yaml
 spec:
@@ -22,45 +22,19 @@ spec:
       ref: main
       sync:
         enabled: true
-        interval: 5m        # default
+        interval: 5m        # default 5m, minimum 30s
         policy: HotReload   # default
     mountPath: prompts/
 ```
 
-## Rollout Example
+| Field | Meaning |
+|-------|---------|
+| `sync.enabled` | Fetch periodically while the pod runs |
+| `sync.interval` | Fetch period (default 5m, minimum 30s) |
+| `sync.policy` | `HotReload` (default). `Rollout` is accepted for compatibility with older manifests and behaves the same |
 
-```yaml
-spec:
-  contexts:
-  - name: agent-config
-    type: Git
-    git:
-      repository: https://github.com/org/agent-config.git
-      ref: main
-      sync:
-        enabled: true
-        interval: 10m
-        policy: Rollout
-    mountPath: "."
-```
+Environment and volume overrides for the sidecar are set under `podSpec.systemContainers.repoSync` (see [Pod configuration](pod-configuration.md)).
 
-## Job Protection (Rollout Policy)
+## Orchestrator Agents
 
-When the controller detects a remote change with Rollout policy, it checks for active Jobs:
-- **No active Jobs**: proceeds with rolling update immediately
-- **Active Jobs exist**: sets `GitSyncPending` condition and waits
-- **Safety timeout (1 hour)**: forces rollout even if Jobs are still running
-
-New Jobs are **not blocked** during `GitSyncPending` — only the Deployment rollout is delayed.
-
-## Sync Status
-
-Agent status tracks the sync state:
-
-```yaml
-status:
-  gitSyncStatuses:
-  - name: team-prompts
-    commitHash: "a1b2c3d4e5f6..."
-    lastSynced: "2026-04-02T10:30:00Z"
-```
+An orchestrator Agent (`spec.role: orchestrator`) uses the same sidecar for the repositories of its sessions; see [Agent roles](agent-roles.md).

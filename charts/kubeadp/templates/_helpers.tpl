@@ -150,3 +150,10 @@ Server image
 {{- $tag := .Values.server.image.tag | default .Chart.AppVersion }}
 {{- printf "%s:%s" .Values.server.image.repository $tag }}
 {{- end }}
+
+{{/*
+Name of the server Service (server.service.name overrides the default).
+*/}}
+{{- define "kubeopencode.server.serviceName" -}}
+{{- default (printf "%s-server" (include "kubeopencode.fullname" .)) .Values.server.service.name }}
+{{- end }}

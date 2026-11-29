@@ -5,6 +5,7 @@ package middleware
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -12,6 +13,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	ctrl "sigs.k8s.io/controller-runtime"
+
+	"github.com/kubeopencode/kubeopencode/internal/server/oidc"
 )
 
 var log = ctrl.Log.WithName("auth")
@@ -37,6 +40,22 @@ type AuthConfig struct {
 	Enabled bool
 	// AllowAnonymous allows unauthenticated requests (for development)
 	AllowAnonymous bool
+	// OIDC, when set, verifies ID tokens of its issuer itself (the Kubernetes
+	// API server does not need to trust that issuer). Other tokens, such as
+	// ServiceAccount tokens, still go through TokenReview.
+	OIDC OIDCAuthenticator
+}
+
+// OIDCAuthenticator verifies tokens of an external OIDC issuer.
+type OIDCAuthenticator interface {
+	// Handles reports whether the token claims to come from this issuer.
+	Handles(token string) bool
+	// Authenticate verifies the token and returns the prefixed identity. It
+	// returns an error wrapping oidc.ErrNotAllowed for a valid token of a user
+	// who may not use the server.
+	Authenticate(ctx context.Context, token string) (*oidc.Identity, error)
+	// CookieToken returns the ID token of the browser session cookie, if any.
+	CookieToken(r *http.Request) (string, bool)
 }
 
 // Auth creates an authentication middleware
@@ -58,6 +77,18 @@ func Auth(clientset kubernetes.Interface, config AuthConfig) func(http.Handler) 
 					authHeader = "Bearer " + t
 				}
 			}
+			// A signed-in browser authenticates with its session cookie (HttpOnly, so
+			// page scripts never hold the token). Cookie requests that change state
+			// must carry a header a cross-site form cannot set (CSRF).
+			if authHeader == "" && config.OIDC != nil {
+				if raw, ok := config.OIDC.CookieToken(r); ok {
+					if !safeMethod(r.Method) && r.Header.Get(oidc.RefreshHeader) == "" {
+						http.Error(w, "Missing "+oidc.RefreshHeader+" header", http.StatusForbidden)
+						return
+					}
+					authHeader = "Bearer " + raw
+				}
+			}
 			if authHeader == "" {
 				if config.AllowAnonymous {
 					next.ServeHTTP(w, r)
@@ -74,6 +105,23 @@ func Auth(clientset kubernetes.Interface, config AuthConfig) func(http.Handler) 
 			}
 
 			token := parts[1]
+
+			if config.OIDC != nil && config.OIDC.Handles(token) {
+				id, err := config.OIDC.Authenticate(r.Context(), token)
+				if err != nil {
+					log.V(1).Info("OIDC token rejected", "error", err.Error())
+					if errors.Is(err, oidc.ErrNotAllowed) {
+						http.Error(w, "This account is not allowed to use the dashboard", http.StatusForbidden)
+						return
+					}
+					http.Error(w, "Invalid or expired token", http.StatusUnauthorized)
+					return
+				}
+				userInfo := UserInfo{Username: id.Username, Groups: id.Groups}
+				ctx := context.WithValue(r.Context(), UserInfoKey, &userInfo)
+				next.ServeHTTP(w, r.WithContext(ctx))
+				return
+			}
 
 			// Validate token using TokenReview API
 			tokenReview := &authv1.TokenReview{
@@ -117,4 +165,8 @@ func GetUserInfo(ctx context.Context) *UserInfo {
 		return userInfo
 	}
 	return nil
+}
+
+func safeMethod(m string) bool {
+	return m == http.MethodGet || m == http.MethodHead || m == http.MethodOptions
 }

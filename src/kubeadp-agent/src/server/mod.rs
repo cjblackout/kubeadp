@@ -233,7 +233,7 @@ pub fn router_with_engines_and_runs(
         .route("/auth/code", post(submit_auth_code))
         .route("/auth/cancel", post(cancel_auth))
         .route("/capabilities", get(capabilities::capabilities_handler))
-        // E4 run-control endpoints (design HL-91 2.5): interrupt/pause/compact/
+        // E4 run-control endpoints (design 2.5): interrupt/pause/compact/
         // fork/revert/todo, addressed by run id through the shared run
         // registry. In E4 the routes resolve no runs in production (the
         // drivers that populate the registry land in E3/E5); contracts are
@@ -245,7 +245,7 @@ pub fn router_with_engines_and_runs(
         .route("/runs/{run_id}/revert", post(runs::revert_run))
         .route("/runs/{run_id}/todo", get(runs::todo_run))
         .route("/runs/{run_id}/permissions", get(runs::permissions_run))
-        // HL-71 S2: the job-scoped run-control surface (the production
+        // S2: the job-scoped run-control surface (the production
         // counterpart of the run routes -- the run registry resolves no runs
         // in production, but a job row always resolves). Each endpoint gates
         // on the job's recorded engine's reported capability and dispatches
@@ -412,7 +412,7 @@ struct StartRequest {
     /// Join the job to an existing jobset (see `StartArgs::jobset_id`).
     #[serde(default)]
     pub jobset_id: Option<String>,
-    /// Engine to run this job with (HL-91 E3, selection precedence level 1).
+    /// Engine to run this job with (E3, selection precedence level 1).
     /// `agy` (the default) uses this pod's agy job driver; `claude` names the
     /// claude engine this pod does not host yet (501); any other value is an
     /// unregistered engine the server refuses with 400.
@@ -766,7 +766,7 @@ async fn start_job(
         // an existing jobset requires the creator proof (SPEC §5.2, §7.2.4).
         return jobset_creator_required();
     }
-    // HL-91 E3/E5: engine selection for this job with the documented
+    // E3/E5: engine selection for this job with the documented
     // precedence -- request (`engine` in the body) > configured default
     // (`default_engine` / `AGENT_RUN_DEFAULT_ENGINE`) > per-role default.
     let resolved_engine = engines.resolve(
@@ -1633,7 +1633,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_all_read_routes_gated_by_token_when_configured() {
-        // HL-50: with a bearer token configured, EVERY /api/v1 route
+        // : with a bearer token configured, EVERY /api/v1 route
         // (including the read endpoints /sessions, /jobs, /info) requires the
         // token -- the whole group sits behind one layer.
         let app = test_router_authed("sekret-token");
@@ -3406,7 +3406,7 @@ mod tests {
     }
 
     // -------------------------------------------------------------------
-    // GET /api/v1/capabilities (HL-91 E1): behind the same bearer layer as
+    // GET /api/v1/capabilities (E1): behind the same bearer layer as
     // every other /api/v1 route; serves the engine capability tables.
     // -------------------------------------------------------------------
 
@@ -3594,7 +3594,7 @@ mod tests {
     #[tokio::test]
     #[cfg(feature = "engine")]
     async fn engine_error_unsupported_maps_to_501_body_via_error_to_response() {
-        // The error_to_response 501 arm (HL-91 2.6): an EngineError in the
+        // The error_to_response 501 arm (2.6): an EngineError in the
         // anyhow chain answers 501 {"error","code":"unsupported","engine"}.
         let err = anyhow::Error::new(crate::engine::EngineError::unsupported("testcfg", "fork"));
         let res = super::error_to_response(err);
@@ -3609,7 +3609,7 @@ mod tests {
     }
 
     // -------------------------------------------------------------------
-    // POST /api/v1/jobs engine field (HL-91 E3): the agy engine is the job
+    // POST /api/v1/jobs engine field (E3): the agy engine is the job
     // default; "claude" answers 501 (a real engine this pod does not host);
     // any other name answers 400 unknown_engine (a selection error).
     // -------------------------------------------------------------------
@@ -3617,7 +3617,7 @@ mod tests {
     #[tokio::test]
     #[cfg(feature = "engine")]
     async fn test_start_job_claude_request_reaches_command_path() {
-        // HL-91 E5 cross-use: with the `engine` feature the claude engine is a
+        // E5 cross-use: with the `engine` feature the claude engine is a
         // registered job engine, so an explicit `engine: "claude"` request is
         // accepted by engine selection (never a 501 because of the engine) and
         // fails later at the command layer for the missing project directory.
@@ -3730,7 +3730,7 @@ mod tests {
     #[tokio::test]
     #[cfg(feature = "engine")]
     async fn test_start_job_config_default_engine_applies_without_request_field() {
-        // HL-91 E5 precedence: request engine > configured default >
+        // E5 precedence: request engine > configured default >
         // per-role default. With `default_engine = "claude"` and NO engine in
         // the body the job is routed as a claude job (accepted by engine
         // selection, then fails at the command layer for the missing project)

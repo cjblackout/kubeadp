@@ -592,7 +592,7 @@ mod tests {
         );
     }
 
-    // HL-113: a recall query that starts with a dash (e.g. an inbound A2A
+    // : a recall query that starts with a dash (e.g. an inbound A2A
     // frame `--- A2A INCOMING MESSAGE ...`, or a literal `--help`) must be
     // passed as a positional VALUE after the `--` separator, never parsed as a
     // flag by the hindsight CLI (which would exit status 2 with
@@ -737,7 +737,7 @@ mod tests {
         assert_eq!(args[args.len() - 1], "finding text");
     }
 
-    // HL-113: a retain finding that begins with a dash must be passed as a
+    // : a retain finding that begins with a dash must be passed as a
     // positional VALUE after the `--` separator (same clap safeguard as
     // recall).
     #[test]

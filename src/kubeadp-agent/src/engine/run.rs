@@ -1,4 +1,4 @@
-//! The unified engine run model (design HL-91 section 2.1).
+//! The unified engine run model (design section 2.1).
 //!
 //! These types are the union view that the engine trait, the future run
 //! registry and `GET /api/v1/capabilities` share during E1-E6. They replace
@@ -202,7 +202,7 @@ impl Run {
     /// row's recorded engine (defaulting to the config default / "agy"), and
     /// `meta` carries the process identity (`pid`/`pid_start_time`/`retry_count`)
     /// plus the worktree + conversation id so the emulation layer can drive
-    /// real process/state control (HL-71 S2).
+    /// real process/state control (S2).
     pub fn from_job(meta: &crate::core::job::JobMetadata, engine: &str) -> Self {
         let status = match meta.status {
             Some(crate::core::job::JobStatus::Running) => RunStatus::Running,

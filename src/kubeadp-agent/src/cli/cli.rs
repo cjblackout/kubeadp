@@ -32,7 +32,7 @@ pub struct Cli {
 pub struct GlobalOpts {
     /// Base URL of the agent-run API server (required). All execution happens
     /// server-side; this client renders the server's result. In-cluster:
-    /// http://agent-run-api.opencode.svc:8002
+    /// http://kubeadp-agent-worker.default.svc:8002
     #[arg(global = true, long, env = "AGENT_RUN_REMOTE")]
     pub remote: Option<String>,
 
@@ -436,7 +436,7 @@ mod tests {
         assert_eq!(args.engine, None);
 
         // The value passes through verbatim (the server maps it to the
-        // engine selection contract of HL-91 E3).
+        // engine selection contract of E3).
         let args = parsed_start(&["--engine", "agy"]);
         assert_eq!(args.engine.as_deref(), Some("agy"));
     }

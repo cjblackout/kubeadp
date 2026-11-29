@@ -1,4 +1,4 @@
-//! Metadata-only A2A audit store (design HL-125 stream 3 C2, SPEC §7.15).
+//! Metadata-only A2A audit store (design stream 3 C2, SPEC §7.15).
 //!
 //! Every accepted, rejected-after-authorization, sent, injected, expired and
 //! dropped message writes one metadata-only row to the `a2a_audit` table in

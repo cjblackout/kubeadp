@@ -261,7 +261,7 @@ fn load_base_config(config_path: Option<PathBuf>) -> SupervisorConfig {
         log_event("supervisor", &e);
         std::process::exit(1);
     }
-    // The agy binary for cross-engine sessions (HL-91 E5): env wins over the
+    // The agy binary for cross-engine sessions (E5): env wins over the
     // config file's `agy_path`, mirroring `AGENT_RUN_AGY_PATH` on the worker.
     if cfg.agy_path.is_none() {
         if let Ok(p) = std::env::var("AGENT_ORCHESTRATE_AGY_PATH") {
@@ -401,7 +401,7 @@ fn run_supervisor(config_path: Option<PathBuf>) {
     let state_root = core_config.state_root.clone();
 
     // Initialize session states. Each session records the engine it resolved
-    // (per-session `engine` > `default_session_engine` > "claude", HL-91 E5)
+    // (per-session `engine` > `default_session_engine` > "claude", E5)
     // so the sessions API and a restart keep the engine stable. The default
     // may come from the supervisor config OR the worker-side core config file
     // (the same resolution `run_session_iteration` applies at spawn time).

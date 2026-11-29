@@ -10,7 +10,7 @@
 //!
 //! # SDK decision
 //!
-//! Since the A2A plan (Vikunja HL-43/HL-56) was written, the official
+//! Since the A2A plan  was written, the official
 //! [`a2a-server-lf`](https://docs.rs/a2a-server-lf) SDK
 //! (`a2aproject/a2a-rs`, Apache-2.0) has matured past the "not a server
 //! framework" caveat: its `rest_router`/`agent_card_router`

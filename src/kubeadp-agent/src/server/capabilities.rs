@@ -1,4 +1,4 @@
-//! `GET /api/v1/capabilities` (design HL-91 E1).
+//! `GET /api/v1/capabilities` (design E1).
 //!
 //! The handler walks [`crate::engine::EngineRegistry::enabled_ids()`] and
 //! returns each engine's effective (post-`EmulatingEngine`, E4) capability

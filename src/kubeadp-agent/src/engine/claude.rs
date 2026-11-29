@@ -1,4 +1,4 @@
-//! The claude engine (design HL-91 E2).
+//! The claude engine (design E2).
 //!
 //! [`ClaudeEngine`] implements the E1 [`crate::engine::Engine`] trait for the
 //! claude harness, supporting both transports:
@@ -731,7 +731,7 @@ impl Engine for ClaudeEngine {
 
     fn capabilities(&self) -> CapabilityTable {
         // The claude job driver (engine-aware runner) provides the full job
-        // lifecycle over the same HTTP/CLI surface as agy (HL-71 S1 engine
+        // lifecycle over the same HTTP/CLI surface as agy (S1 engine
         // parity): start/status/retry/events plus list/kill/result and the
         // worktree inspection endpoints, which are engine-agnostic (they
         // operate on the job row / worktree and already parse claude's
@@ -754,7 +754,7 @@ impl Engine for ClaudeEngine {
                 "session.restart",
                 "session.log",
                 "session.message",
-                // Design HL-113 §7.14: the harness puts queued A2A messages
+                // Design §7.14: the harness puts queued A2A messages
                 // into the model's context (mcp-a2a tool_result + the session
                 // hooks); the supported channels are in `inject_channels`.
                 "a2a.inject",
@@ -1060,7 +1060,7 @@ exit 0
         // job.events / job.retry are native (event buffer + --resume).
         assert_eq!(table.capability("job.retry"), Some(Capability::Native));
         assert_eq!(table.capability("job.events"), Some(Capability::Native));
-        // HL-71 S1: the claude job driver reaches the full job lifecycle and
+        // S1: the claude job driver reaches the full job lifecycle and
         // the worktree endpoints over the same surface as agy (list/kill/
         // result are engine-agnostic; the black-box suite proves them).
         assert_eq!(table.capability("job.list"), Some(Capability::Native));

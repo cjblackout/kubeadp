@@ -1,5 +1,5 @@
 //! Parity contract tests of the harness-injected A2A delivery (design
-//! HL-113 §7.14): the same suite against both engines through the
+//! §7.14): the same suite against both engines through the
 //! engine capability vocabulary, with fake engines / fakes, hermetic (no
 //! Docker, no live engine process, passing without Landlock).
 //!
@@ -692,10 +692,10 @@ fn h_a2a_hook_output_format_per_event() {
     assert!(kubeadp_agent::core::a2a::inject::hook_json("SessionStart", "x").is_err());
 }
 
-// (h2) the user-visible echo (HL-125 3.7): both channels carry the message
+// (h2) the user-visible echo (3.7): both channels carry the message
 // ---------------------------------------------------------------------------
 
-/// The USER-VISIBLE echo (HL-125 3.7): the Claude Code hooks answer the full
+/// The USER-VISIBLE echo (3.7): the Claude Code hooks answer the full
 /// framed text in the model channel (`additionalContext` / `reason`) AND a
 /// short `systemMessage` line the transcript shows ("A2A from <sender> (hop
 /// n): <first 200 characters>"). The echoed content never exceeds the cap and

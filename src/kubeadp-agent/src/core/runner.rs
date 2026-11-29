@@ -324,7 +324,7 @@ pub fn sandboxed(
         let a2a_inbox_dir =
             crate::core::a2a::inbox::inbox_dir_for(&config.state_root, &meta.job_id);
         cmd.env(crate::core::a2a::inbox::INBOX_ENV, &a2a_inbox_dir);
-        // USER-VISIBLE A2A ECHO (HL-125 3.7): hand the resolved host config
+        // USER-VISIBLE A2A ECHO (3.7): hand the resolved host config
         // down as `KUBEADP_A2A_ECHO` so the in-run harness (`a2a-hook`,
         // `mcp-a2a`) echoes every message to the transcript. `KUBEADP_*`
         // passes the default sandbox env filter. The child reads it verbatim
@@ -1795,7 +1795,7 @@ mod tests {
         assert!(args.contains(&"/workspace/project-a/.agent-jobs/test1234".to_string()));
     }
 
-    /// The claude job argv (HL-91 E5) must use the REAL `claude` CLI flags
+    /// The claude job argv (E5) must use the REAL `claude` CLI flags
     /// only. The live finding (claude 2.1.322 in the worker pod): the agy
     /// `--mode` flag made every claude job fail immediately with
     /// `error: unknown option '--mode'`. Plan mode maps to
@@ -3412,7 +3412,7 @@ mod tests {
 
     #[test]
     fn test_claude_job_policy_allows_oauth_env_agy_does_not() {
-        // HL-71: only a claude-engine job's policy lists the OAuth token env
+        // : only a claude-engine job's policy lists the OAuth token env
         // NAME in `env_allow` (the pod's value then passes the sandbox-exec
         // env filter); agy jobs keep the default allowlist. The policy file
         // carries the NAME only -- never a token VALUE.

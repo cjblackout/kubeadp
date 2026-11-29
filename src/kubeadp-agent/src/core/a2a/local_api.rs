@@ -1,4 +1,4 @@
-//! The wire protocol of the per-agent A2A delivery socket (design HL-125
+//! The wire protocol of the per-agent A2A delivery socket (design
 //! stream 3 C4b, SPEC §6.9 / §7.14): a JSON-over-UnixStream request/response
 //! API through which the SANDBOXED receive side (`a2a-hook`, `mcp-a2a`,
 //! separate processes with NO database grant) reaches its run's inbox, just

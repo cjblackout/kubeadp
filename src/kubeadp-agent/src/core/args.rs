@@ -150,7 +150,7 @@ pub struct StartArgs {
     /// a retried job keeps its original jobset.
     #[arg(long = "jobset")]
     pub jobset_id: Option<String>,
-    /// Engine to run this job with (HL-91 E3, selection precedence level 1).
+    /// Engine to run this job with (E3, selection precedence level 1).
     /// `agy` (the default) uses the agy job driver; `claude` is a claude
     /// engine this pod does not host yet (the request answers 501); any other
     /// value is an unregistered engine the server refuses with 400.
@@ -633,7 +633,7 @@ pub struct JobsetEndArgs {
     pub jobset_id: String,
 }
 
-/// Pause/resume a job's E4 emulation flag (HL-71 S2).
+/// Pause/resume a job's E4 emulation flag (S2).
 #[derive(Debug, Args, Clone, serde::Deserialize)]
 pub struct PauseArgs {
     /// Short unique job ID.
@@ -650,7 +650,7 @@ pub struct PauseArgs {
     pub paused: bool,
 }
 
-/// Deliver a message to a job (HL-71 S2); queued for the next turn when the
+/// Deliver a message to a job (S2); queued for the next turn when the
 /// engine has no live mid-run channel.
 #[derive(Debug, Args, Clone, serde::Deserialize)]
 pub struct MessageArgs {
@@ -661,7 +661,7 @@ pub struct MessageArgs {
     pub message: String,
 }
 
-/// Revert a job's worktree to its latest engine checkpoint (HL-71 S2).
+/// Revert a job's worktree to its latest engine checkpoint (S2).
 #[derive(Debug, Args, Clone, serde::Deserialize)]
 pub struct RevertArgs {
     /// Short unique job ID.

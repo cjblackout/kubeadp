@@ -4631,8 +4631,8 @@ test_t69() {
     cat <<'EOF' > "$probe_script"
 #!/usr/bin/env bash
 echo "PROBE_START" >> "$FAKE_CLAUDE_LOG"
-echo "VIKUNJA_URL=${VIKUNJA_URL:-unset}" >> "$FAKE_CLAUDE_LOG"
-echo "VIKUNJA_TOKEN=${VIKUNJA_API_TOKEN:-unset}" >> "$FAKE_CLAUDE_LOG"
+echo "EXAMPLE_URL=${EXAMPLE_URL:-unset}" >> "$FAKE_CLAUDE_LOG"
+echo "EXAMPLE_TOKEN=${EXAMPLE_API_TOKEN:-unset}" >> "$FAKE_CLAUDE_LOG"
 echo "UNGRANTED_VAR=${SOME_UNGRANTED_VAR:-unset}" >> "$FAKE_CLAUDE_LOG"
 while true; do
     echo "fake-claude: heartbeat $(date +%s)"
@@ -4656,7 +4656,7 @@ EOF
                 "serviceaccount": false,
                 "ro_paths": ["$tdir/ro_granted"],
                 "rw_paths": ["$tdir/rw_granted"],
-                "env": ["VIKUNJA_*"]
+                "env": ["EXAMPLE_*"]
             },
             "env": {
                 "FAKE_CLAUDE_LOG": "$log_file"
@@ -4667,8 +4667,8 @@ EOF
 EOF
 
     HOME="$tdir/home" \
-    VIKUNJA_URL="http://vikunja.local:3456" \
-    VIKUNJA_API_TOKEN="secret-vik-tok" \
+    EXAMPLE_URL="http://vikunja.local:3456" \
+    EXAMPLE_API_TOKEN="secret-vik-tok" \
     SOME_UNGRANTED_VAR="secret-ungranted" \
         "$BIN" run --config "$cfg_file" > "$sup_log" 2>&1 &
     local spid=$!
@@ -4676,7 +4676,7 @@ EOF
 
     local ok=0
     for _ in $(seq 1 100); do
-        if grep -q "VIKUNJA_TOKEN=secret-vik-tok" "$log_file" 2>/dev/null; then
+        if grep -q "EXAMPLE_TOKEN=secret-vik-tok" "$log_file" 2>/dev/null; then
             ok=1
             break
         fi

@@ -36,7 +36,7 @@ The system consists of the agent-run crates communicating over HTTP and POSIX pr
 
 - `agent-run-cli`: Stateless remote command client that parses CLI arguments, sends HTTP requests, and formats server responses.
 - `agent-run-api`: Long-running HTTP service that coordinates execution, manages SQLite state, and manages child processes. Its HTTP router and handlers live in `agent-core` (module `agent_core::server`, feature `server`) and are re-exported here.
-- `agent-orchestrate`: Process orchestrator for the ai-server pod's agent sessions; it re-exports the same `agent_core::server` HTTP routes so the `agent-run` CLI works against it unchanged.
+- `agent-orchestrate`: Process orchestrator for the orchestrator pod's agent sessions; it re-exports the same `agent_core::server` HTTP routes so the `agent-run` CLI works against it unchanged.
 - `agent-core`: Shared engine implementing the job lifecycle, Git worktree operations, process spawning, Hindsight logic, and the axum-based HTTP server module.
 
 ## Job Lifecycle and State Machine

@@ -3,7 +3,7 @@
 # Dockerfile for the worker pod), built from the one cargo package
 # src/kubeadp-agent. Nothing consumes this image yet (test pods first); the two
 # old Dockerfiles, their workflows and their manifests stay untouched until the
-# cut-over (HL-70 phase 3).
+# cut-over (phase 3).
 #
 # What it contains (superset of both old images, one role per pod via env):
 #   - the `kubeadp-agent` binary (role chosen by KUBEADP_ROLE=orchestrator|worker
@@ -70,7 +70,7 @@ RUN for i in 1 2 3 4 5 6; do \
     && cargo clippy --locked --all-targets --no-default-features --features server -- -D warnings \
     && cargo test --locked --features a2a,test-hooks
 
-# Stage 1: tini, the pod's PID 1. tini is invoked WITHOUT -g (as the ai-server
+# Stage 1: tini, the pod's PID 1. tini is invoked WITHOUT -g (as the orchestrator
 # manifest documents): the orchestrator entrypoint installs its own TERM trap and
 # signals only the children it started by PID. The worker role's agent-run-api
 # server also sets PR_SET_CHILD_SUBREAPER itself at startup (source comment in
@@ -219,7 +219,7 @@ FROM debian:bookworm-slim AS runtime
 # worker-only but harmless and kept in the union so the identical image serves
 # both roles. rsync is orchestrator-only (repo-sync workflow over the mounted
 # SSH key) and kept for the same reason. python3/jq come from the tools image.
-# Orchestrator parity (HL-70 rehearsal): openssh-client (node SSH through the OpenBao CA), patch, zsh (the session
+# Orchestrator parity (rehearsal): openssh-client, patch, zsh (the session
 # shell), less, psmisc, wget, nano, vim-tiny, htop, git-lfs and bash-completion were in the old ai-server image.
 # No sudo/acl/libcap2-bin (no privilege separation in the agent stack).
 RUN apt_update() { for i in 1 2 3 4 5 6; do apt-get -o Acquire::Retries=5 update && [ -n "$(ls /var/lib/apt/lists/*_Packages* /var/lib/apt/lists/*_Packages.* 2>/dev/null)" ] && return 0; echo "apt update retry $i" >&2; sleep 10; done; return 1; }; \

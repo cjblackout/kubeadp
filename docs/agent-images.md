@@ -73,7 +73,7 @@ For detailed guidance on building custom agent images, see the [Agent Developer 
 ### Example Custom Executor
 
 ```dockerfile
-FROM ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest
+FROM ghcr.io/cjblackout/kubeadp-devbox:latest
 
 # Add your custom tools
 RUN apt-get update && apt-get install -y \

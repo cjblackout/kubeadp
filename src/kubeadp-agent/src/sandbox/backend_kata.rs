@@ -1547,7 +1547,7 @@ mod tests {
         );
     }
 
-    // HL-151: Test that:
+    // : Test that:
     // (a) default sessions and worker jobs still cannot read ServiceAccount token dir
     // (b) a granted session CAN read it read-only and CANNOT write it
     // (c) a granted path outside allowed shapes is rejected
@@ -1707,7 +1707,7 @@ mod tests {
         ));
     }
 
-    // HL-117 (behavioral): a session with a grant whose path does not exist
+    // (behavioral): a session with a grant whose path does not exist
     // still gets its domain applied -- the grant is dropped with a warning,
     // never fatal.
     #[cfg(target_os = "linux")]
@@ -1750,7 +1750,7 @@ mod tests {
         );
     }
 
-    // HL-113 (behavioral): a single-FILE ro grant lets the child read and stat
+    // (behavioral): a single-FILE ro grant lets the child read and stat
     // the exact file through its parent (path lookup and stat are not
     // Landlock-restricted), while listing the parent stays denied -- the
     // documented gap that makes a directory grant the supported way for tools

@@ -34,7 +34,7 @@ spec:
             statusCode: 301
     {{- else }}
     - backendRefs:
-        - name: {{ include "kubeopencode.fullname" $ }}-server
+        - name: {{ include "kubeopencode.server.serviceName" $ }}
           port: {{ $.Values.server.service.port }}
       {{- with $route.filters }}
       filters: {{ toYaml . | nindent 8 }}

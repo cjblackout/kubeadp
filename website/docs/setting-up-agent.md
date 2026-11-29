@@ -177,7 +177,7 @@ spec:
         extraEnv:
           - name: HOME
             value: /tmp
-      gitSync:
+      repoSync:
         extraEnv:
           - name: HOME
             value: /tmp
@@ -191,7 +191,7 @@ The `systemContainers` field has keys for each container type:
 - `openCodeInit` — Copies the OpenCode binary to `/tools`
 - `contextInit` — Copies ConfigMap content into the workspace
 - `gitInit` — Clones Git repositories (all `git-init-*` containers)
-- `gitSync` — Periodically syncs Git repos (HotReload sidecars)
+- `repoSync` — The repo-sync init container and sidecar (clone and periodic sync of Git contexts)
 - `pluginInit` — Installs OpenCode plugins via npm
 
 See [Pod Configuration](features/pod-configuration.md) for detailed examples.

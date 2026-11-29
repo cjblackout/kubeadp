@@ -234,7 +234,7 @@ pub const EPOCH_ZERO: Epoch = 0;
 ///
 /// `input = b"kubeadp-member-v1" || 0x00 || id || 0x00 || epoch.decimal
 ///          || 0x00 || agent_id`
-/// then `member_proof = hex(hmac_sha256(root_key, input))` (SPEC §7.3, HL-125
+/// then `member_proof = hex(hmac_sha256(root_key, input))` (SPEC §7.3,
 /// Stream 3). The proof binds the agent id to the jobset: a member cannot
 /// compute another member's proof. Deterministic: the same root key, id, epoch
 /// and agent id always produce the same proof, so any pod holding the root key
@@ -1140,7 +1140,7 @@ fn register_agent_at(agent_id: &str, cred: &JobsetCredential) {
             agent_id, e
         );
     }
-    // HL-125 Stream 3 (C1): mirror the membership into the SQLite
+    // Stream 3 (C1): mirror the membership into the SQLite
     // `jobset`/`jobset_member` tables. The in-memory [`JobsetRegistry`]
     // remains the read/verification path for this step; the store is the
     // persistence target the C5 flag-day switches to. The write is
@@ -1157,7 +1157,7 @@ pub fn drop_agent(agent_id: &str) {
     JobsetRegistry::drop(global_registry().as_ref(), agent_id);
 }
 
-/// HL-125 Stream 3 (C1): mirrors one registration into the SQLite store when
+/// Stream 3 (C1): mirrors one registration into the SQLite store when
 /// a store is open for the state root the registry is pointed at.
 ///
 /// `ensure_default` (the agent's own default jobset) + `add_member` are
@@ -1438,7 +1438,7 @@ pub fn end_jobset(jobset_id: &str) -> Result<Option<u64>, String> {
         return Ok(None);
     };
     save_memberships()?;
-    // HL-125 Stream 3 (C1): mirror the end into the SQLite store (epoch bump
+    // Stream 3 (C1): mirror the end into the SQLite store (epoch bump
     // + ended marker) when one is open for the registry's data dir. No-op
     // when the store is not reachable (the in-memory ended map still rejects
     // every old credential, and the C5 flag-day reads the store).
@@ -1792,7 +1792,7 @@ pub fn build_jobset_env(
 }
 
 // ---------------------------------------------------------------------------
-// Credential file (HL-125 Stream 3, SPEC §6.5)
+// Credential file (Stream 3, SPEC §6.5)
 // ---------------------------------------------------------------------------
 //
 // The Stream 3 layout gives an agent ONE 0400 file holding every jobset it is

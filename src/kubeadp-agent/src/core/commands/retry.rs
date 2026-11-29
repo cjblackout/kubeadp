@@ -347,7 +347,7 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
         }
     }
 
-    // E4 emulation (HL-71 S2) -- deliver queued mid-run messages (written via
+    // E4 emulation (S2) -- deliver queued mid-run messages (written via
     // `/api/v1/jobs/{id}/message` or `agent-run message <id>`) on the resume
     // turn: the `.engine-message-queue` in the job worktree is drained into
     // THIS attempt's prompt so the continuation carries them, and the file is

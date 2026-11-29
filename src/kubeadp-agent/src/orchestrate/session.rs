@@ -536,7 +536,7 @@ fn run_session_iteration(
         paused,
     };
 
-    // The engine this session runs on (HL-91 E5 cross-use): per-session
+    // The engine this session runs on (E5 cross-use): per-session
     // `engine` > `default_session_engine` > "claude". It selects the spawn
     // args, the setup steps and the message-delivery format. claude is the
     // historical supervisor PTY path; agy uses its live stream-json mode
@@ -601,7 +601,7 @@ fn run_session_iteration(
         if sess_st.engine.is_none() {
             // A session state created before engine selection (or by a path
             // that did not seed it) records the effective engine so the API
-            // reports it and a restart keeps the engine stable (HL-91 E5).
+            // reports it and a restart keeps the engine stable (E5).
             sess_st.engine = Some(engine.clone());
         }
         sess_st.status = SessionStatus::Starting;
@@ -838,7 +838,7 @@ fn run_session_iteration(
     // the sandbox `secret` channel inside the sandboxed branch below, so a
     // trusted session never receives a jobset secret fd.
     let mut session_secret_fd = None;
-    // HL-113 (sqlite inbox): the session's durable A2A inbox. Named to the
+    // (sqlite inbox): the session's durable A2A inbox. Named to the
     // agent by the `KUBEADP_A2A_INBOX_DIR` env var (below, after the command
     // is finalized); the inbox itself lives in the shared per-pod
     // `state.sqlite` and the sandbox gets NO directory grant for it (requests
@@ -914,7 +914,7 @@ fn run_session_iteration(
         // The jobset root key file is hidden too (agents see only their derived
         // per-jobset secret through the `secret` channel). No-op when unset.
         let policy = policy.hide_jobset_root_key_file();
-        // HL-113 phase 3 (sqlite inbox): the session's A2A inbox lives in the
+        // phase 3 (sqlite inbox): the session's A2A inbox lives in the
         // shared per-pod `state.sqlite`, which the sandbox NEVER gets (the
         // grant was removed: the database is host-owned). The sandboxed
         // receive side reaches its inbox through the pod-local HTTP API,
@@ -994,18 +994,18 @@ fn run_session_iteration(
         cmd = sandboxed_cmd;
     }
 
-    // HL-113: Apply A2A sender identity so messages from this session carry
+    // : Apply A2A sender identity so messages from this session carry
     // `<A2A_SELF_PREFIX>/<session_name>`.
     crate::core::runner::apply_a2a_self_name(&mut cmd, &session.name);
 
-    // HL-113 phase 1 (a2a builds): name the session's durable A2A inbox for
+    // phase 1 (a2a builds): name the session's durable A2A inbox for
     // the injecting processes (the `mcp-a2a` receive side and the `a2a-hook`
     // subcommand), on the final (sandboxed or trusted) command. The var
     // matches the default `KUBEADP_*` sandbox allow pattern (and the
     // session's grants filter), so it passes through.
     #[cfg(feature = "a2a")]
     cmd.env(crate::core::a2a::inbox::INBOX_ENV, &a2a_inbox_dir);
-    // USER-VISIBLE A2A ECHO (HL-125 3.7): hand the resolved supervisor config
+    // USER-VISIBLE A2A ECHO (3.7): hand the resolved supervisor config
     // down as `KUBEADP_A2A_ECHO` so the in-session harness (`a2a-hook`,
     // `mcp-a2a`) echoes every message to the transcript. `KUBEADP_*` passes
     // the default sandbox env filter (and the session's grants filter). The
@@ -1022,7 +1022,7 @@ fn run_session_iteration(
         .duration_since(SystemTime::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    // HL-113 phase 3: the sandbox has NO database grant, so the receive side
+    // phase 3: the sandbox has NO database grant, so the receive side
     // reaches its inbox through the pod-local HTTP API. Hand it the per-run
     // token (derived host-side from the jobset root key; the sandbox never
     // sees the key). Absent a root key nothing is set and the receive side

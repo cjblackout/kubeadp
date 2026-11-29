@@ -53,8 +53,8 @@ spec:
 ```
 
 The controller automatically creates:
-- A **Deployment** running `opencode serve` (persistent server)
-- A **Service** for in-cluster access (e.g., `http://team-agent.kubeopencode-system.svc.cluster.local:4096`)
+- A **Deployment** running `kubeadp-agent worker` (a persistent server that starts the engine harness, `opencode serve` for the opencode engine, and runs the Agent's jobs)
+- A **Service** for in-cluster access to the worker API (e.g., `http://team-agent.kubeopencode-system.svc.cluster.local:4096`)
 
 ## Interacting with Live Agents
 
@@ -66,7 +66,7 @@ kubeoc agent attach team-agent -n kubeopencode-system
 
 **Web Terminal**: Access the agent's OpenCode TUI directly from the kubeadp dashboard at `http://localhost:2746`.
 
-**Programmatic Jobs**: Submit Jobs referencing the Agent — they run on the persistent server via `--attach` flag:
+**Programmatic Jobs**: Submit Jobs referencing the Agent — a `job-submit` pod starts a job on the persistent worker, and the Job stays bound to it (`status.jobId`):
 
 ```bash
 kubectl apply -f job.yaml

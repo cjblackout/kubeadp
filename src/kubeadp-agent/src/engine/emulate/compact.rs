@@ -1,4 +1,4 @@
-//! Compact emulation: summarise-then-restart (design HL-91 E4, HL-125 B3).
+//! Compact emulation: summarise-then-restart (design E4, B3).
 //!
 //! A native compact (claude PTY's `/compact`) rewrites the harness's own
 //! context window in place. Engines without a native compact get the

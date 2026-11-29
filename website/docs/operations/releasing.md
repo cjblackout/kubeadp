@@ -17,7 +17,7 @@ A kubeadp release produces the following artifacts:
 | Controller image | `ghcr.io/kubeopencode/kubeopencode` | `:v0.1.0` |
 | kubeadp-agent server image | `ghcr.io/cjblackout/kubeadp-agent` | `:2026.11.64` |
 | Agent Devbox image | `ghcr.io/kubeopencode/kubeopencode-agent-devbox` | `:v0.1.0` |
-| Helm chart | `oci://ghcr.io/kubeopencode/helm-charts/kubeopencode` | `0.1.0` |
+| Helm chart | `oci://ghcr.io/cjblackout/helm-charts/kubeadp` | `0.1.0` |
 | GitHub Release | github.com/kubeopencode/kubeopencode/releases | `v0.1.0` |
 
 All container images are built for `linux/amd64` and `linux/arm64`.
@@ -190,10 +190,10 @@ docker run --rm ghcr.io/kubeopencode/kubeopencode:NEW_VERSION version
 # Expected output: kubeopencode version NEW_VERSION
 
 # Verify Helm chart (Helm chart version uses bare number without v prefix)
-helm pull oci://ghcr.io/kubeopencode/helm-charts/kubeopencode --version NEW_VERSION_BARE
+helm pull oci://ghcr.io/cjblackout/helm-charts/kubeadp --version NEW_VERSION_BARE
 
 # Test Helm install (dry-run)
-helm install kubeopencode oci://ghcr.io/kubeopencode/helm-charts/kubeopencode \
+helm install kubeopencode oci://ghcr.io/cjblackout/helm-charts/kubeadp \
   --version NEW_VERSION_BARE \
   --namespace kubeopencode-system \
   --create-namespace \
@@ -234,13 +234,13 @@ gh release edit NEW_VERSION --notes "$(cat <<'EOF'
 
 \```bash
 # Helm install
-helm install kubeopencode oci://ghcr.io/kubeopencode/helm-charts/kubeopencode \
+helm install kubeopencode oci://ghcr.io/cjblackout/helm-charts/kubeadp \
   --version NEW_VERSION_BARE \
   --namespace kubeopencode-system \
   --create-namespace
 
 # Or upgrade
-helm upgrade kubeopencode oci://ghcr.io/kubeopencode/helm-charts/kubeopencode \
+helm upgrade kubeopencode oci://ghcr.io/cjblackout/helm-charts/kubeadp \
   --version NEW_VERSION_BARE \
   --namespace kubeopencode-system
 \```

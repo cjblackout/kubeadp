@@ -30,7 +30,7 @@ pub const DEFAULT_STALL_MINUTES: u64 = 20;
 pub const DEFAULT_A2A_INTERRUPT_MIN_SECS: u64 = 20;
 /// How long (seconds) an inbound A2A message may stay queued in the run's
 /// inbox before the escalation ladder escalates to the `idle_turn` step
-/// (design HL-113 §7.14, phase 2) -- and only when the run is idle at a turn
+/// (design §7.14, phase 2) -- and only when the run is idle at a turn
 /// boundary. Below that the hook channel delivers at the next boundary.
 pub const DEFAULT_A2A_ACK_SECS: u64 = 45;
 /// How long (seconds) an inbound A2A message may stay queued before the
@@ -62,7 +62,7 @@ pub const DEFAULT_A2A_LIVE_IDLE_SECS: u64 = 120;
 /// response), so values below this are clamped up. `0` (never close) is
 /// unaffected.
 pub const MIN_A2A_LIVE_IDLE_SECS: u64 = 10;
-/// Whether the user-visible A2A echo is ON by default (HL-125 3.7): the
+/// Whether the user-visible A2A echo is ON by default (3.7): the
 /// Claude Code hooks additionally answer a top-level `systemMessage` per
 /// incoming message and the outgoing `send_message`/`reply` tools echo
 /// themselves, so the user sees every message in the transcript. `false` turns
@@ -192,7 +192,7 @@ pub struct Config {
     pub workspace_root: PathBuf,
     pub jobs_dir_name: String,
     pub agy_path: PathBuf,
-    /// The claude stream-json binary path, used to launch claude jobs (HL-91
+    /// The claude stream-json binary path, used to launch claude jobs (
     /// E5). The union image bakes claude at this path on every pod (worker and
     /// orchestrator). Overridable via `AGENT_RUN_CLAUDE_PATH` / the
     /// `claude_path` config key.
@@ -300,7 +300,7 @@ pub struct Config {
     /// past it the message stops being served and the sender's task fails
     /// with a clear reason.
     pub a2a_inbox_ttl_secs: u64,
-    /// Whether the user-visible A2A echo is ON (HL-125 3.7): the Claude Code
+    /// Whether the user-visible A2A echo is ON (3.7): the Claude Code
     /// hooks additionally answer a top-level `systemMessage` per incoming
     /// message and the outgoing `send_message`/`reply` tools echo themselves
     /// (see [`DEFAULT_A2A_ECHO`]). `false` turns the echo off
@@ -766,7 +766,7 @@ impl Config {
         };
 
         // 10e7. Resolve a2a_echo: whether the user-visible A2A echo is ON
-        // (HL-125 3.7). Boolean env values parse exactly like the other
+        // (3.7). Boolean env values parse exactly like the other
         // boolean settings; an unparseable value fails loud (a mistyped flag
         // defaulting one way could silently flip the visible echo, with no
         // reset point for the transcript).
@@ -992,7 +992,7 @@ impl Config {
                 .max(MIN_REMOTE_CONTROL_CHECK_SECS)
         };
 
-        // 13d. Resolve engine selection defaults (HL-91 E1). These feed the
+        // 13d. Resolve engine selection defaults (E1). These feed the
         // engine registry selection precedence level 3 (per-role default)
         // once E3/E5 route jobs/sessions behind the engine trait; until then
         // they are unused configuration. Empty strings resolve to None.
@@ -1809,7 +1809,7 @@ no_proxy = "file-no-proxy"
 
     #[test]
     fn test_engine_defaults_unset_by_default() {
-        // HL-91 E1: the engine selection defaults exist but are None unless
+        // E1: the engine selection defaults exist but are None unless
         // configured -- nothing changes for existing deployments.
         let temp_dir = tempdir().unwrap();
         let env = env_with(&[(

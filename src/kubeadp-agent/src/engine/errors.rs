@@ -1,4 +1,4 @@
-//! Engine error classification (design HL-91 section 2.6).
+//! Engine error classification (design section 2.6).
 //!
 //! [`EngineError`] is the trait's error type. The endpoint layer maps
 //! [`EngineError::Unsupported`] to HTTP 501 with the body

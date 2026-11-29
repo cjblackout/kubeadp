@@ -31,10 +31,10 @@ if [ -z "$SMOKE_IMAGE" ]; then
 fi
 
 # Determine optional runtimeClassName and nodeSelector
-# Cluster defaults: runtimeClassName: gvisor, nodeSelector: {kubernetes.io/arch: amd64, topology.kubernetes.io/region: bwcloud}
+# Cluster defaults: runtimeClassName: gvisor, nodeSelector: {kubernetes.io/arch: amd64}
 # Can be overridden or set to "none" to omit.
 SMOKE_RUNTIME_CLASS="${SMOKE_RUNTIME_CLASS:-gvisor}"
-SMOKE_NODE_SELECTOR="${SMOKE_NODE_SELECTOR:-kubernetes.io/arch: amd64, topology.kubernetes.io/region: bwcloud}"
+SMOKE_NODE_SELECTOR="${SMOKE_NODE_SELECTOR:-kubernetes.io/arch: amd64}"
 
 if [ "$SMOKE_RUNTIME_CLASS" = "none" ] || [ -z "$SMOKE_RUNTIME_CLASS" ]; then
   RENDERED_RUNTIME_CLASS=""

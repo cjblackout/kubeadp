@@ -1,4 +1,4 @@
-//! SQLite-backed jobset store (HL-125 Stream 3, C1).
+//! SQLite-backed jobset store (Stream 3, C1).
 //!
 //! The `jobset` and `jobset_member` tables (migration 6, SPEC §2.3 / §7.2)
 //! hold ids and epochs only -- never a secret, a proof or the root key.

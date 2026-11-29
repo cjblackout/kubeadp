@@ -1,4 +1,4 @@
-//! Headless stream-json driver (design HL-91 E2).
+//! Headless stream-json driver (design E2).
 //!
 //! Claude Code's headless job mode speaks newline-delimited JSON over stdio:
 //! `claude -p --input-format stream-json --output-format stream-json`. This
@@ -169,7 +169,7 @@ pub fn parse_stream_json_line(line: &str) -> Result<StreamMessage, String> {
         if value.get("subtype").and_then(|v| v.as_str()) == Some("error")
             || value.get("is_error") == Some(&serde_json::Value::Bool(true))
         {
-            // Defect 2 (HL-71 S1): the live error shape carries the reason in
+            // Defect 2 (S1): the live error shape carries the reason in
             // the `result` field ({"type":"result","subtype":"error",
             // "is_error":true,"result":"Failed to authenticate: ..."}) with no
             // `error` field at all; surface `result` first so the error text

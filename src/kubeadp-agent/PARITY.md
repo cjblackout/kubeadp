@@ -1,4 +1,4 @@
-# Engine parity record: agy vs claude vs opencode (HL-71 S2, KA-7)
+# Engine parity record: agy vs claude vs opencode (S2, KA-7)
 
 Side-by-side contract record for the three job engines of the kubeadp-agent
 stack. It mirrors the capability tables in `src/engine/agy.rs`,

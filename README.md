@@ -32,10 +32,14 @@
 ```bash
 kubectl create namespace kubeopencode-system
 
-helm install kubeopencode oci://ghcr.io/cjblackout/helm-charts/kubeadp \
+helm install kubeadp oci://ghcr.io/cjblackout/helm-charts/kubeadp \
   --namespace kubeopencode-system \
   --set server.enabled=true
 ```
+
+The chart installs the operator (controller) and the dashboard/REST server together in the release namespace; Agents and Jobs live in your own namespaces. The server authenticates callers with Kubernetes bearer tokens and, optionally, with an external OIDC provider (`server.auth.oidc.*`, see [Security](website/docs/security.md)). Open the dashboard with `kubectl port-forward -n kubeopencode-system svc/kubeadp-server 2746:2746` and sign in with a ServiceAccount token (`kubectl create token <sa> -n <ns>`).
+
+> **Upgrading from Task/CronTask:** `Task` became `Job` and `CronTask` became `CronJob`; see [Upgrading](website/docs/operations/upgrading.md) before replacing the CRDs, because removing the old CRDs deletes their resources.
 
 ### Quick Example
 
@@ -49,6 +53,9 @@ spec:
   profile: "General-purpose development agent"
   workspaceDir: /workspace
   serviceAccountName: kubeopencode-agent
+  persistence:            # keep worker jobs (sessions) and worktrees (workspace) across restarts
+    sessions: {size: 5Gi}
+    workspace: {size: 20Gi}
   credentials:
     - name: api-key
       secretRef:
@@ -69,6 +76,17 @@ spec:
     Run tests and create PR.
 ```
 
+A **Job** is one job on the Agent's `kubeadp-agent` worker: `kubectl get jobs` shows its worker job id and state, and further control is declarative. For example, ask the running job a question and later retry it:
+
+```yaml
+spec:
+  actionRequests:
+    - {id: a1, type: message, prompt: "focus on the unit tests first"}
+    - {id: a2, type: retry, prompt: "continue and fix the lint errors"}
+```
+
+An **orchestrator** Agent (`spec.role: orchestrator`) supervises interactive sessions (`AgentSession`) instead of running jobs; see [Agent roles](website/docs/features/agent-roles.md).
+
 ```bash
 # Open a shell in the agent's server pod from your terminal
 kubeoc agent attach default -n kubeopencode-system
@@ -76,7 +94,7 @@ kubeoc agent attach default -n kubeopencode-system
 
 ### Documentation
 
-For full documentation — including getting started, architecture, features, security, and more — [**head over to our docs**](website/docs/getting-started.md).
+For full documentation, including getting started, architecture, features, security, and more, [**head over to our docs**](website/docs/getting-started.md). A generic deployment walkthrough is in [docs/deployment.md](docs/deployment.md).
 
 ### CLI
 
@@ -84,6 +102,9 @@ For full documentation — including getting started, architecture, features, se
 go install github.com/kubeopencode/kubeopencode/cmd/kubeoc@latest
 
 kubeoc get agents                                    # List agents
+kubeoc get jobs                                      # List jobs
+kubeoc job logs my-job                               # Follow a job's log
+kubeoc cronjob trigger nightly                       # Run a CronJob now
 kubeoc agent attach my-agent -n kubeopencode-system  # Open a shell in the agent's server pod
 ```
 

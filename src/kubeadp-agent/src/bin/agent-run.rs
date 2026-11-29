@@ -18,7 +18,7 @@ fn main() {
     let Some(remote_url) = &cli.global_opts.remote else {
         eprintln!(
             "Error: agent-run is a remote-only client: --remote <URL> (or AGENT_RUN_REMOTE) is required.\n\
-             Example: agent-run --remote http://agent-run-api.opencode.svc:8002 start <project> <prompt>"
+             Example: agent-run --remote http://kubeadp-agent-worker.default.svc:8002 start <project> <prompt>"
         );
         exit(1);
     };

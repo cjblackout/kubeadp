@@ -4,9 +4,12 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -14,6 +17,7 @@ import (
 
 	"github.com/kubeopencode/kubeopencode/internal/server"
 	"github.com/kubeopencode/kubeopencode/internal/server/handlers"
+	"github.com/kubeopencode/kubeopencode/internal/server/oidc"
 )
 
 func init() {
@@ -43,6 +47,25 @@ var (
 	serverAuthAllowAnon  bool
 	serverCORSAllowedOri []string
 	serverAPIRateLimit   int
+
+	oidcIssuer          string
+	oidcDiscoveryURL    string
+	oidcClientID        string
+	oidcRedirectURL     string
+	oidcScopes          []string
+	oidcUsernameClaim   string
+	oidcGroupsClaim     string
+	oidcUsernamePrefix  string
+	oidcGroupsPrefix    string
+	oidcAllowedGroups   []string
+	oidcCAFile          string
+	oidcExtraAudiences  []string
+	oidcRequiredClaims  []string
+	oidcRequiredGroups  []string
+	oidcAllowUnverified bool
+	oidcAuthParams      []string
+	oidcSessionLife     time.Duration
+	oidcPostLogout      string
 )
 
 func init() {
@@ -58,6 +81,26 @@ func init() {
 		"Comma-separated list of allowed CORS origins (e.g., 'http://localhost:3000,https://dashboard.example.com')")
 	serverCmd.Flags().IntVar(&serverAPIRateLimit, "api-rate-limit", 0,
 		"Maximum number of concurrent API requests (0 = unlimited)")
+
+	serverCmd.Flags().StringVar(&oidcIssuer, "oidc-issuer", "",
+		"OIDC issuer URL (for example Authelia). Enables login with OIDC; requires --auth-enabled. The ID tokens are verified by the server itself and the user is impersonated with prefixed names. The client secret (optional) and the cookie secret (required, >= 32 bytes) come from the environment: KUBEADP_OIDC_CLIENT_SECRET, KUBEADP_OIDC_COOKIE_SECRET")
+	serverCmd.Flags().StringVar(&oidcDiscoveryURL, "oidc-discovery-url", "", "Optional URL the discovery document is fetched from when the server reaches the provider on another address than the public issuer (for example http://keycloak.default.svc:8080/realms/x); the document's issuer must still equal --oidc-issuer")
+	serverCmd.Flags().StringVar(&oidcClientID, "oidc-client-id", "", "OIDC client id (the audience of accepted tokens)")
+	serverCmd.Flags().StringVar(&oidcRedirectURL, "oidc-redirect-url", "", "Public URL of the callback, for example https://dashboard.example.com/auth/callback")
+	serverCmd.Flags().StringSliceVar(&oidcScopes, "oidc-scopes", []string{"profile", "email", "groups", "offline_access"}, "OIDC scopes requested at login (openid is always added)")
+	serverCmd.Flags().StringVar(&oidcUsernameClaim, "oidc-username-claim", "preferred_username", "Claim used as the user name (falls back to sub)")
+	serverCmd.Flags().StringVar(&oidcGroupsClaim, "oidc-groups-claim", "groups", "Claim holding the groups")
+	serverCmd.Flags().StringVar(&oidcUsernamePrefix, "oidc-username-prefix", "oidc:", "Prefix of every impersonated user name (must not be empty or start with system: or kube)")
+	serverCmd.Flags().StringVar(&oidcGroupsPrefix, "oidc-groups-prefix", "oidc:", "Prefix of every impersonated group (must not be empty or start with system: or kube)")
+	serverCmd.Flags().StringSliceVar(&oidcAllowedGroups, "oidc-allowed-groups", nil, "Only these groups (raw names) are taken from the token; empty takes all")
+	serverCmd.Flags().StringSliceVar(&oidcExtraAudiences, "oidc-extra-audiences", nil, "Accept tokens issued to these other clients of the provider as well (for example a CLI plugin)")
+	serverCmd.Flags().StringSliceVar(&oidcRequiredClaims, "oidc-required-claim", nil, "claim=value that must match (dotted path; a list claim must contain the value); repeatable")
+	serverCmd.Flags().StringSliceVar(&oidcRequiredGroups, "oidc-required-groups", nil, "A login fails unless the user has one of these groups (raw names)")
+	serverCmd.Flags().BoolVar(&oidcAllowUnverified, "oidc-allow-unverified-email", false, "Allow an email username claim whose email_verified is not true")
+	serverCmd.Flags().StringSliceVar(&oidcAuthParams, "oidc-auth-param", nil, "key=value added to the authorization request (prompt=login, acr_values=...); repeatable")
+	serverCmd.Flags().DurationVar(&oidcSessionLife, "oidc-session-lifetime", 12*time.Hour, "Absolute lifetime of a login; refreshing does not extend it")
+	serverCmd.Flags().StringVar(&oidcPostLogout, "oidc-post-logout-redirect-url", "", "Where the provider sends the browser after logout (default: the dashboard root)")
+	serverCmd.Flags().StringVar(&oidcCAFile, "oidc-ca-file", "", "PEM bundle trusted for the issuer's TLS certificate")
 }
 
 func runServer(cmd *cobra.Command, args []string) error {
@@ -80,6 +123,39 @@ func runServer(cmd *cobra.Command, args []string) error {
 		AuthAllowAnonymous: serverAuthAllowAnon,
 		CORSAllowedOrigins: serverCORSAllowedOri,
 		APIRateLimit:       serverAPIRateLimit,
+	}
+
+	if oidcIssuer != "" {
+		if !serverAuthEnabled {
+			return fmt.Errorf("--oidc-issuer requires --auth-enabled")
+		}
+		provider, err := oidc.New(oidc.Config{
+			Issuer:                oidcIssuer,
+			DiscoveryURL:          oidcDiscoveryURL,
+			ClientID:              oidcClientID,
+			ClientSecret:          os.Getenv("KUBEADP_OIDC_CLIENT_SECRET"),
+			RedirectURL:           oidcRedirectURL,
+			Scopes:                oidcScopes,
+			UsernameClaim:         oidcUsernameClaim,
+			GroupsClaim:           oidcGroupsClaim,
+			UsernamePrefix:        oidcUsernamePrefix,
+			GroupsPrefix:          oidcGroupsPrefix,
+			AllowedGroups:         oidcAllowedGroups,
+			CookieSecrets:         cookieSecrets(os.Getenv("KUBEADP_OIDC_COOKIE_SECRET")),
+			ExtraAudiences:        oidcExtraAudiences,
+			RequiredClaims:        kvMap(oidcRequiredClaims),
+			RequiredGroups:        oidcRequiredGroups,
+			AllowUnverifiedEmail:  oidcAllowUnverified,
+			AuthParams:            kvMap(oidcAuthParams),
+			SessionLifetime:       oidcSessionLife,
+			PostLogoutRedirectURL: oidcPostLogout,
+			CAFile:                oidcCAFile,
+		})
+		if err != nil {
+			return err
+		}
+		serverOpts.OIDC = provider
+		log.Info("OIDC login enabled", "issuer", oidcIssuer, "clientId", oidcClientID)
 	}
 
 	// Create the server
@@ -109,4 +185,25 @@ func runServer(cmd *cobra.Command, args []string) error {
 	}
 
 	return nil
+}
+
+// cookieSecrets splits KUBEADP_OIDC_COOKIE_SECRET (newest first, comma separated) for rotation.
+func cookieSecrets(v string) [][]byte {
+	var out [][]byte
+	for _, p := range strings.Split(v, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, []byte(p))
+		}
+	}
+	return out
+}
+
+func kvMap(pairs []string) map[string]string {
+	m := map[string]string{}
+	for _, p := range pairs {
+		if k, v, ok := strings.Cut(p, "="); ok && k != "" {
+			m[k] = v
+		}
+	}
+	return m
 }

@@ -79,9 +79,10 @@ graph TB
 
 | Component | Responsibility |
 |-----------|----------------|
-| **Controller** | Watches Job/Agent/CronJob CRs, creates Deployments/Pods/Services, manages lifecycle |
-| **Server** | REST API + embedded React UI, proxies to Kubernetes API |
-| **Agent Deployment** | Persistent `kubeadp-agent worker` instance, handles multiple Jobs |
+| **Controller** | Watches Job/Agent/CronJob/AgentSession CRs, creates Deployments/Pods/Services/ConfigMaps, binds each Job to its worker job and keeps the two in step |
+| **Server** | REST API + embedded React UI. Authenticates callers (Kubernetes token or external OIDC), authorizes every route with a SubjectAccessReview, and acts as the caller |
+| **Agent Deployment (role `worker`)** | Persistent `kubeadp-agent worker`: runs the jobs of its Agent, keeps their worktrees and conversations |
+| **Agent Deployment (role `orchestrator`)** | `kubeadp-agent orchestrate`: supervises interactive sessions (`AgentSession`), A2A messaging, optional ttyd and preview ports |
 | **Job Pod (agentRef)** | Lightweight Pod that submits jobs to Agent server via `job-submit` |
 | **Job Pod (templateRef)** | Standalone Pod with full environment, runs independently |
 
@@ -107,12 +108,35 @@ Agent Deployments run the `kubeadp-agent` image by default (which bundles `kubea
 ```mermaid
 flowchart LR
     Created["Job Created"] --> Check{agentRef or<br/>templateRef?}
-    Check -- agentRef --> Attach["Create Pod<br/>kubeopencode job-submit URL"]
+    Check -- attach --> Bind["Bind to existing<br/>worker job"]
+    Check -- agentRef --> Attach["Create Pod<br/>kubeopencode job-submit"]
     Check -- templateRef --> Standalone["Create Pod<br/>opencode run"]
-    Attach --> Running["Phase: Running"]
+    Attach --> Started["Worker job started<br/>status.jobId"]
+    Started --> Running["Phase: Running"]
+    Bind --> Running
     Standalone --> Running
     Running --> Done["Phase: Completed / Failed"]
 ```
+
+### A Job Is One Worker Job
+
+For Jobs that reference an Agent, the Job and the job on the Agent's worker are bound one to one and share one lifecycle:
+
+- **Identity.** The worker assigns the job id; the controller stores it in `status.jobId` (a `kubectl get jobs` column) and mirrors the worker's state (status, engine, model, times, branch, commit, diff, todo, usage, result) into `status.worker`. The id is learned from the `job-submit` pod's log while the job runs, so a Job is bound before it finishes.
+- **Attach.** `spec.attach.jobId` binds a Job to a job that already exists on the worker; nothing is started.
+- **Control.** `spec.actionRequests` carries declarative actions (retry, kill, message, commit, fork, ...). The controller executes each request once, in order, and records the outcome in `status.actions`. The REST API and the UI write the same requests, so `kubectl` and the dashboard behave identically. A fork becomes its own Job when the worker has a job record for it.
+- **Deletion.** A finalizer (`kubeopencode.io/worker-job`) kills the worker job if it is running and cleans it up; the annotation `kubeopencode.io/retain-worker-job: "true"` keeps it.
+- **Loss.** If the worker no longer knows the job (for example a pod restart without persistence), the Job fails with worker status `lost`. Enable Agent persistence (`sessions` for the job records, `workspace` for worktrees) to keep jobs across restarts.
+
+See [Job actions](features/job-actions.md) for the full list and the mapping to the worker API.
+
+### Agent Roles and Sessions
+
+`Agent.spec.role` selects the daemon of the Agent's server pod: `worker` (default) or `orchestrator` (immutable). An orchestrator is configured by `spec.orchestrator` (A2A, web terminal, preview ports, instruction ConfigMaps, supervisor options); the controller renders its supervisor configuration into a ConfigMap and manages its Service and repo-sync sidecar. `AgentSession` resources exist on orchestrator Agents only; each declares the session's engine, repository, sandbox and grants. See [Agent roles](features/agent-roles.md).
+
+### Access Control
+
+Every REST route has a rule in a default-deny table: the Kubernetes resource, verb and subresource it requires (for example `jobs/kill`, `agents/worker/models`). The server checks it with a SubjectAccessReview for the caller, so Kubernetes RBAC alone decides who may do what; the chart ships example ClusterRoles (`rbac.examples.enabled`). Callers authenticate with a Kubernetes bearer token, or with an ID token of an external OIDC provider that the server verifies itself. See [Security](security.md).
 
 ---
 
@@ -122,10 +146,11 @@ flowchart LR
 
 | Resource | Purpose | Stability |
 |----------|---------|-----------|
-| **Job** | Single job execution (primary API) | Stable |
+| **Job** | One job on an Agent's worker (primary API) | Stable |
 | **CronJob** | Scheduled/recurring job execution | Stable |
 | **Agent** | Running AI agent instance (Deployment + Service) | Stable |
 | **AgentTemplate** | Reusable blueprint for Agents and ephemeral Jobs | Stable |
+| **AgentSession** | Supervised interactive session on an orchestrator Agent | Alpha |
 | **KubeOpenCodeConfig** | Cluster-scoped system-level configuration (singleton named `cluster`) | Stable |
 | **Registry** | Enterprise agent catalog and marketplace (Alpha) | Alpha |
 
@@ -144,15 +169,9 @@ Simple, focused API for single job execution. For batch operations, use Helm/Kus
 
 Kubernetes-native approach — use Helm, Kustomize, or other templating tools to create multiple Jobs. Reduces API complexity and leverages existing Kubernetes tooling.
 
-#### 4. No Retry Mechanism
+#### 4. Retry Resumes the Same Job
 
-AI jobs are fundamentally different from traditional functions:
-
-- **Non-deterministic output**: AI agents may produce different results on each run
-- **Non-idempotent operations**: Jobs may perform actions (create PRs, modify files) that should not be repeated
-- **Compound failures**: Retrying a partially completed job may cause duplicate operations
-
-Pods are created with `RestartPolicy: Never`. If retry is needed, use [Argo Workflows](https://argoproj.github.io/argo-workflows/) or [Tekton Pipelines](https://tekton.dev/).
+AI jobs are not deterministic functions: a re-run may produce different output and repeat side effects (PRs, file changes). So the platform never retries automatically, and Pods are created with `RestartPolicy: Never`. A retry is an explicit action: the `retry` action request resumes the **same worker job** (its worktree and conversation) with an optional follow-up prompt, and the Job goes back to Running. To run the work again from scratch, create a new Job (for example the UI's Rerun). For workflows that need automatic retries, use [Argo Workflows](https://argoproj.github.io/argo-workflows/) or [Tekton Pipelines](https://tekton.dev/) around Jobs.
 
 ### Resource Hierarchy
 
@@ -163,7 +182,11 @@ Job (single job execution)
 │   ├── contexts: []ContextItem             (inline context definitions)
 │   ├── agentRef: *AgentReference           (Agent reference, same namespace)
 │   ├── templateRef: *AgentTemplateReference (AgentTemplate reference, alternative to agentRef)
-│   └── timeout: *metav1.Duration          (max execution duration, excludes queue time)
+│   ├── attach: *JobAttach                 (bind to an existing worker job, needs agentRef; immutable)
+│   ├── timeout: *metav1.Duration          (max execution duration, excludes queue time)
+│   ├── project, gitRef, model, effort, sandbox, addDirs, plan, printTimeout, proxy,
+│   │   jobset, hindsight, fromWorktree, fromPatch, maxRuntime   (worker job start options)
+│   └── actionRequests: []JobActionRequest (declarative actions, executed once per id)
 └── JobExecutionStatus
     ├── observedGeneration: int64
     ├── phase: JobPhase
@@ -171,6 +194,9 @@ Job (single job execution)
     ├── templateRef: *AgentTemplateReference (resolved template reference)
     ├── podName: string
     ├── session: *SessionInfo              (OpenCode session info)
+    ├── jobId: string                      (the worker job this Job is bound to)
+    ├── worker: *WorkerJobStatus           (state mirrored from the worker job)
+    ├── actions: []JobAction               (history of executed actionRequests)
     ├── startTime: *metav1.Time            (set when Job enters Running phase)
     ├── completionTime: *metav1.Time
     └── conditions: []metav1.Condition
@@ -286,7 +312,9 @@ type JobExecutionStatus struct {
     TemplateRef        *AgentTemplateReference   // Resolved template reference (templateRef Jobs only)
     PodName            string
     Session            *SessionInfo             // OpenCode session info (agentRef Jobs only)
-    Job                *JobStatus               // Mirrored status from kubeadp-agent worker
+    JobID              string                   // Worker job this Job is bound to
+    Worker             *WorkerJobStatus         // State mirrored from the worker job
+    Actions            []JobAction              // Executed actionRequests
     StartTime          *metav1.Time
     CompletionTime     *metav1.Time
     Conditions         []metav1.Condition
@@ -362,7 +390,7 @@ type SystemContainerOverrides struct {
     OpenCodeInit *InitContainerOverrides // Overrides for the kubeadp-init container (copies binaries to /tools)
     ContextInit  *InitContainerOverrides // Overrides for the context-init container (copies ConfigMap content)
     GitInit      *InitContainerOverrides // Overrides for ALL git-init-* containers (clones Git repos)
-    GitSync      *InitContainerOverrides // Overrides for ALL git-sync-* sidecars (periodic Git sync)
+    RepoSync     *InitContainerOverrides // Overrides for the repo-sync init container and sidecar (Git sync)
     PluginInit   *InitContainerOverrides // Overrides for the plugin-init container (installs OpenCode plugins)
 }
 
@@ -587,29 +615,22 @@ graph LR
 **Key Design:**
 - Single server binary (`kubeopencode server` subcommand)
 - React UI embedded in Go binary via `embed` package
-- ServiceAccount token authentication (Kubernetes RBAC)
+- Kubernetes bearer-token authentication (TokenReview) and, optionally, login with an external OIDC provider; every route is authorized per capability by a SubjectAccessReview (see [Security](security.md))
 - No external dependencies (no database)
 
 ### REST API Endpoints
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| GET | `/api/v1/namespaces/{ns}/jobs` | List Jobs |
-| GET | `/api/v1/namespaces/{ns}/jobs/{name}` | Get Job |
-| POST | `/api/v1/namespaces/{ns}/jobs` | Create Job |
-| DELETE | `/api/v1/namespaces/{ns}/jobs/{name}` | Delete Job |
-| POST | `/api/v1/namespaces/{ns}/jobs/{name}/stop` | Stop Job |
-| GET | `/api/v1/namespaces/{ns}/jobs/{name}/logs` | Stream logs (SSE) |
-| GET | `/api/v1/agents` | List all Agents |
-| GET | `/api/v1/namespaces/{ns}/agents` | List Agents in namespace |
-| GET | `/api/v1/namespaces/{ns}/agents/{name}` | Get Agent details |
-| POST | `/api/v1/namespaces/{ns}/agents/{name}/suspend` | Suspend Agent |
-| POST | `/api/v1/namespaces/{ns}/agents/{name}/resume` | Resume Agent |
-| GET | `/api/v1/namespaces/{ns}/cronjobs` | List CronJobs |
-| GET | `/api/v1/namespaces/{ns}/cronjobs/{name}` | Get CronJob |
-| POST | `/api/v1/namespaces/{ns}/cronjobs/{name}/trigger` | Trigger CronJob |
-| GET | `/api/v1/info` | Server info |
-| GET | `/api/v1/namespaces` | List namespaces |
+The full list, with the Kubernetes permission each route needs, is the [REST API Authorization Matrix](security.md#rest-api-authorization-matrix). The main groups:
+
+| Group | Endpoints (under `/api/v1/namespaces/{ns}`) |
+|-------|---------------------------------------------|
+| Jobs | `jobs`, `jobs/{name}` (get, create, delete), `jobs/{name}/{retry,kill,interrupt,pause,resume,message,compact,fork,revert,unrevert,commit,discard,review,clean}` (declarative actions), `jobs/{name}/{diff,files,cat,todo,events,job-log,export}` (reads from the worker), `jobs/{name}/permissions` |
+| CronJobs | `cronjobs`, `cronjobs/{name}` (+ `suspend`, `resume`, `trigger`, `history`) |
+| Agents | `agents`, `agents/{name}` (+ `suspend`, `resume`, `share`, `terminal`) |
+| Agent worker | `agents/{name}/worker/{info,capabilities,models,quota,projects,jobs,auth/*,remote-control/*,gc,init,jobs/repair,jobsets/{id}/end}` |
+| Sessions | `agentsessions`, `agentsessions/{name}` (+ `start`, `stop`, `restart`, `log`, `message`) |
+| Other | `agenttemplates`, `registries`, `/api/v1/config`, `/api/v1/info`, `/api/v1/namespaces` |
+| Login (public) | `/auth/config`, `/auth/login`, `/auth/callback`, `/auth/refresh`, `/auth/session`, `/auth/logout` (OIDC) |
 
 ### Deployment
 
@@ -618,16 +639,23 @@ Enable the UI server in Helm:
 ```yaml
 server:
   enabled: true
-  replicas: 1
+  containerPort: 2746      # port inside the pod
   service:
     type: ClusterIP
-    port: 2746
+    port: 2746             # port of the Service
+    # name: dashboard      # optional Service name (default <release>-server)
+    # annotations: {}      # for example service.cilium.io/global: "true"
+  auth:
+    enabled: true
+    # oidc: {...}          # login with an external OIDC provider, see Security
 ```
+
+A server-only release next to the controller of another release is possible with `controller.enabled=false`.
 
 Access via port-forward:
 
 ```bash
-kubectl port-forward -n kubeopencode-system svc/kubeopencode-server 2746:2746
+kubectl port-forward -n kubeopencode-system svc/kubeadp-server 2746:2746
 ```
 
 ---

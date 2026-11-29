@@ -1,5 +1,5 @@
 //! The shared A2A delivery-sink surface and the ONE escalation ladder used by
-//! both roles (design HL-113 §7.14, stream-3 C3).
+//! both roles (design §7.14, stream-3 C3).
 //!
 //! [`AgentSink`] is the behaviour a delivery sink must expose for the shared
 //! ladder to drive it: resolve the ladder configuration, the run's inbox, the

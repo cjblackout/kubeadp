@@ -1,0 +1,399 @@
+// Copyright Contributors to the KubeOpenCode project
+
+// Package oidc authenticates API callers with OIDC ID tokens issued by an
+// external provider (for example Authelia) without the Kubernetes API server
+// trusting that provider. The server verifies the token itself and maps its
+// claims to a Kubernetes user and groups that it then impersonates; every
+// name it produces carries a mandatory prefix, so a token can never claim a
+// built-in identity such as system:masters.
+package oidc
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	gooidc "github.com/coreos/go-oidc/v3/oidc"
+	"golang.org/x/oauth2"
+)
+
+// Config configures the provider.
+type Config struct {
+	// Issuer is the OIDC issuer URL, exactly as it appears in the tokens' "iss" claim
+	// and in the discovery document (discovery at <issuer>/.well-known/openid-configuration).
+	Issuer string
+	// DiscoveryURL, when set, is where the discovery document is fetched from instead
+	// of Issuer. Use it when the server reaches the provider on another address than
+	// the public issuer (for example an in-cluster Service); the document's "issuer"
+	// must still equal Issuer. The authorization and logout endpoints are taken from
+	// the document, so they stay the public ones.
+	DiscoveryURL string
+	// ClientID is the OAuth client id; it must be the audience of accepted tokens.
+	ClientID string
+	// ClientSecret is optional (a public client with PKCE needs none).
+	ClientSecret string
+	// RedirectURL is the public URL of the callback endpoint (…/auth/callback).
+	RedirectURL string
+	// Scopes requested at login (openid is always added).
+	Scopes []string
+	// UsernameClaim names the claim used as user name (default preferred_username, falling back to sub).
+	UsernameClaim string
+	// GroupsClaim names the claim holding the groups (default groups).
+	GroupsClaim string
+	// UsernamePrefix and GroupsPrefix are mandatory and are prepended to every
+	// user and group name. They must not be empty or start with "system:".
+	UsernamePrefix string
+	GroupsPrefix   string
+	// AllowedGroups, when set, limits the groups taken from the token (raw
+	// names, before the prefix). A user without any allowed group still logs in.
+	AllowedGroups []string
+	// CookieSecrets seal the login-flow and refresh cookies (each at least 32 bytes).
+	// The first is used to seal; all are tried to open, which allows rotation.
+	CookieSecrets [][]byte
+	// SessionLifetime is the absolute lifetime of a login (the refresh chain does
+	// not extend it). Default 12h.
+	SessionLifetime time.Duration
+	// ExtraAudiences are accepted in addition to ClientID, for tokens issued to
+	// other clients of the same provider (for example a CLI plugin).
+	ExtraAudiences []string
+	// RequiredClaims must all match: the claim (dotted path) equals the value, or
+	// is a list containing it.
+	RequiredClaims map[string]string
+	// RequiredGroups, when set, makes a login fail unless the user has one of
+	// these groups (raw names). Unlike AllowedGroups it rejects the user.
+	RequiredGroups []string
+	// AllowUnverifiedEmail permits an email username claim whose email_verified
+	// is not true. Off by default.
+	AllowUnverifiedEmail bool
+	// AuthParams are extra parameters on the authorization request (prompt, acr_values, ...).
+	AuthParams map[string]string
+	// PostLogoutRedirectURL is where the provider sends the browser after logout
+	// (default: the root of the redirect URL's origin).
+	PostLogoutRedirectURL string
+	// CAFile is an optional PEM bundle trusted for the issuer's TLS certificate.
+	CAFile string
+}
+
+// Identity is the Kubernetes identity derived from a token.
+type Identity struct {
+	Username string
+	Groups   []string
+	Expiry   time.Time
+}
+
+// Provider verifies tokens and runs the login flow.
+type Provider struct {
+	cfg  Config
+	http *http.Client
+
+	mu       sync.Mutex
+	provider *gooidc.Provider
+	verifier *gooidc.IDTokenVerifier
+	oauth    *oauth2.Config
+	lastTry  time.Time
+	endSess  string
+}
+
+// New validates the configuration. Discovery is lazy and retried, so a
+// temporarily unreachable issuer does not stop the server from starting.
+func New(cfg Config) (*Provider, error) {
+	if cfg.Issuer == "" || cfg.ClientID == "" {
+		return nil, errors.New("oidc: issuer and client id are required")
+	}
+	if cfg.UsernamePrefix == "" || cfg.GroupsPrefix == "" {
+		return nil, errors.New("oidc: username and groups prefixes must not be empty")
+	}
+	for _, p := range []string{cfg.UsernamePrefix, cfg.GroupsPrefix} {
+		if strings.HasPrefix(strings.ToLower(p), "system:") || strings.HasPrefix(strings.ToLower(p), "kube") {
+			return nil, fmt.Errorf("oidc: prefix %q is reserved", p)
+		}
+	}
+	if len(cfg.CookieSecrets) == 0 {
+		return nil, errors.New("oidc: a cookie secret is required")
+	}
+	for _, sec := range cfg.CookieSecrets {
+		if len(sec) < 32 {
+			return nil, errors.New("oidc: every cookie secret must be at least 32 bytes")
+		}
+	}
+	ru, err := url.Parse(cfg.RedirectURL)
+	if err != nil || ru.Host == "" || !strings.HasSuffix(ru.Path, "/auth/callback") {
+		return nil, errors.New("oidc: redirect URL must be an absolute URL ending in /auth/callback")
+	}
+	host := ru.Hostname()
+	if ru.Scheme != "https" && !(ru.Scheme == "http" && (host == "localhost" || host == "127.0.0.1" || host == "::1")) {
+		return nil, errors.New("oidc: redirect URL must use https (http only for localhost)")
+	}
+	if cfg.SessionLifetime <= 0 {
+		cfg.SessionLifetime = 12 * time.Hour
+	}
+	if cfg.PostLogoutRedirectURL == "" {
+		cfg.PostLogoutRedirectURL = ru.Scheme + "://" + ru.Host + "/"
+	}
+	if cfg.UsernameClaim == "" {
+		cfg.UsernameClaim = "preferred_username"
+	}
+	if cfg.GroupsClaim == "" {
+		cfg.GroupsClaim = "groups"
+	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	if cfg.CAFile != "" {
+		pem, err := os.ReadFile(cfg.CAFile)
+		if err != nil {
+			return nil, fmt.Errorf("oidc: read CA file: %w", err)
+		}
+		pool, err := x509.SystemCertPool()
+		if err != nil || pool == nil {
+			pool = x509.NewCertPool()
+		}
+		if !pool.AppendCertsFromPEM(pem) {
+			return nil, errors.New("oidc: CA file has no certificates")
+		}
+		transport.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+	}
+	return &Provider{cfg: cfg, http: &http.Client{Transport: transport, Timeout: 15 * time.Second}}, nil
+}
+
+// Issuer returns the configured issuer URL.
+func (p *Provider) Issuer() string { return p.cfg.Issuer }
+
+func (p *Provider) ctx(ctx context.Context) context.Context {
+	return gooidc.ClientContext(ctx, p.http)
+}
+
+// ensure performs discovery once it succeeds; failures are retried at most every 5 seconds.
+func (p *Provider) ensure(ctx context.Context) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.provider != nil {
+		return nil
+	}
+	if time.Since(p.lastTry) < 5*time.Second && !p.lastTry.IsZero() {
+		return errors.New("oidc: issuer discovery failed recently")
+	}
+	p.lastTry = time.Now()
+	var prov *gooidc.Provider
+	var err error
+	if p.cfg.DiscoveryURL != "" {
+		prov, err = gooidc.NewProvider(gooidc.InsecureIssuerURLContext(p.ctx(ctx), p.cfg.Issuer), p.cfg.DiscoveryURL)
+	} else {
+		prov, err = gooidc.NewProvider(p.ctx(ctx), p.cfg.Issuer)
+	}
+	if err != nil {
+		return fmt.Errorf("oidc: discovery: %w", err)
+	}
+	var meta struct {
+		EndSession string `json:"end_session_endpoint"`
+	}
+	_ = prov.Claims(&meta)
+	scopes := []string{gooidc.ScopeOpenID}
+	for _, s := range p.cfg.Scopes {
+		if s != gooidc.ScopeOpenID {
+			scopes = append(scopes, s)
+		}
+	}
+	p.provider = prov
+	p.endSess = meta.EndSession
+	// The audience is checked in checkAudience (client id or an extra audience).
+	p.verifier = prov.Verifier(&gooidc.Config{SkipClientIDCheck: true, SupportedSigningAlgs: []string{"RS256", "RS384", "RS512", "ES256", "ES384", "ES512", "PS256", "PS384", "PS512"}})
+	p.oauth = &oauth2.Config{
+		ClientID:     p.cfg.ClientID,
+		ClientSecret: p.cfg.ClientSecret,
+		Endpoint:     prov.Endpoint(),
+		RedirectURL:  p.cfg.RedirectURL,
+		Scopes:       scopes,
+	}
+	return nil
+}
+
+// Handles reports whether a bearer token claims to be issued by this
+// provider (its unverified "iss" equals the issuer). Tokens of other issuers,
+// such as ServiceAccount tokens, are left to the Kubernetes TokenReview.
+func (p *Provider) Handles(token string) bool {
+	iss, ok := unverifiedIssuer(token)
+	return ok && strings.TrimRight(iss, "/") == strings.TrimRight(p.cfg.Issuer, "/")
+}
+
+// ErrNotAllowed is returned for a valid token of a user who may not use the
+// server (required claim or group missing, unverified email). The caller
+// answers 403, not 401, so the UI does not loop through logins.
+var ErrNotAllowed = errors.New("oidc: user not allowed")
+
+// Authenticate verifies an ID token (signature, issuer, audience, expiry) and
+// maps its claims to an Identity.
+func (p *Provider) Authenticate(ctx context.Context, rawToken string) (*Identity, error) {
+	_, id, err := p.verify(ctx, rawToken)
+	return id, err
+}
+
+func (p *Provider) verify(ctx context.Context, rawToken string) (*gooidc.IDToken, *Identity, error) {
+	if err := p.ensure(ctx); err != nil {
+		return nil, nil, err
+	}
+	tok, err := p.verifier.Verify(p.ctx(ctx), rawToken)
+	if err != nil {
+		return nil, nil, fmt.Errorf("oidc: token rejected: %w", err)
+	}
+	if err := p.checkAudience(tok); err != nil {
+		return nil, nil, err
+	}
+	id, err := p.identityFromToken(tok)
+	if err != nil {
+		return nil, nil, err
+	}
+	return tok, id, nil
+}
+
+// checkAudience accepts a token issued to this client or to one of the extra
+// audiences. A token for several audiences must name an accepted party (azp).
+func (p *Provider) checkAudience(tok *gooidc.IDToken) error {
+	accepted := map[string]bool{p.cfg.ClientID: true}
+	for _, a := range p.cfg.ExtraAudiences {
+		accepted[a] = true
+	}
+	match := false
+	for _, a := range tok.Audience {
+		if accepted[a] {
+			match = true
+		}
+	}
+	if !match {
+		return errors.New("oidc: token audience not accepted")
+	}
+	if len(tok.Audience) > 1 {
+		var c struct {
+			AZP string `json:"azp"`
+		}
+		_ = tok.Claims(&c)
+		if c.AZP == "" || !accepted[c.AZP] {
+			return errors.New("oidc: token authorized party not accepted")
+		}
+	}
+	return nil
+}
+
+// lookup resolves a claim by dotted path (for example realm_access.roles).
+func lookup(claims map[string]any, path string) (any, bool) {
+	if v, ok := claims[path]; ok {
+		return v, true
+	}
+	var cur any = claims
+	for _, part := range strings.Split(path, ".") {
+		m, ok := cur.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		if cur, ok = m[part]; !ok {
+			return nil, false
+		}
+	}
+	return cur, true
+}
+
+// stringList reads a claim that is a list of strings, a single string, or a
+// comma/space separated string.
+func stringList(v any) []string {
+	var out []string
+	switch x := v.(type) {
+	case []any:
+		for _, e := range x {
+			if s, ok := e.(string); ok {
+				out = append(out, s)
+			}
+		}
+	case []string:
+		out = append(out, x...)
+	case string:
+		for _, f := range strings.FieldsFunc(x, func(r rune) bool { return r == ',' || r == ' ' }) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func claimMatches(claims map[string]any, path, want string) bool {
+	v, ok := lookup(claims, path)
+	if !ok {
+		return false
+	}
+	if s, ok := v.(string); ok && s == want {
+		return true
+	}
+	for _, e := range stringList(v) {
+		if e == want {
+			return true
+		}
+	}
+	if b, ok := v.(bool); ok && fmt.Sprint(b) == want {
+		return true
+	}
+	return false
+}
+
+func (p *Provider) identityFromToken(tok *gooidc.IDToken) (*Identity, error) {
+	var claims map[string]any
+	if err := tok.Claims(&claims); err != nil {
+		return nil, fmt.Errorf("oidc: claims: %w", err)
+	}
+	for path, want := range p.cfg.RequiredClaims {
+		if !claimMatches(claims, path, want) {
+			return nil, fmt.Errorf("%w: required claim %s not satisfied", ErrNotAllowed, path)
+		}
+	}
+	nameV, _ := lookup(claims, p.cfg.UsernameClaim)
+	name, _ := nameV.(string)
+	if name == "" {
+		name = tok.Subject
+	}
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > 200 || strings.ContainsAny(name, "\r\n\t") {
+		return nil, errors.New("oidc: token has no usable user name")
+	}
+	if p.cfg.UsernameClaim == "email" && !p.cfg.AllowUnverifiedEmail {
+		if ok, _ := claims["email_verified"].(bool); !ok {
+			return nil, fmt.Errorf("%w: email is not verified", ErrNotAllowed)
+		}
+	}
+	id := &Identity{Username: p.cfg.UsernamePrefix + name, Expiry: tok.Expiry}
+
+	gv, _ := lookup(claims, p.cfg.GroupsClaim)
+	raw := stringList(gv)
+	if len(p.cfg.RequiredGroups) > 0 {
+		has := false
+		for _, g := range raw {
+			for _, r := range p.cfg.RequiredGroups {
+				if g == r {
+					has = true
+				}
+			}
+		}
+		if !has {
+			return nil, fmt.Errorf("%w: not in a required group", ErrNotAllowed)
+		}
+	}
+	allowed := map[string]bool{}
+	for _, g := range p.cfg.AllowedGroups {
+		allowed[g] = true
+	}
+	seen := map[string]bool{}
+	for _, g := range raw {
+		g = strings.TrimSpace(g)
+		if g == "" || len(g) > 200 || strings.ContainsAny(g, "\r\n\t") || seen[g] {
+			continue
+		}
+		if len(allowed) > 0 && !allowed[g] {
+			continue
+		}
+		seen[g] = true
+		id.Groups = append(id.Groups, p.cfg.GroupsPrefix+g)
+	}
+	return id, nil
+}

@@ -1,4 +1,4 @@
-//! Instruction-file hierarchy (stream 6, HL-125): per-run instruction files
+//! Instruction-file hierarchy (stream 6,): per-run instruction files
 //! for both engines, layered global -> per-session/per-project.
 //!
 //! A run (a session on the orchestrator, a job on the worker) materialises

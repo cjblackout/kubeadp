@@ -7,11 +7,9 @@ cargo package (`docker/ai-server/Dockerfile` for the orchestrator pod,
 `ghcr.io/cjblackout/kubeadp-agent` (public GHCR, like the other
 own-build images).
 
-> Consumers: both agent Deployments in namespace `opencode` run this image: `kubeadp-agent-worker`
-> (apps/kubeadp-agent-worker, `KUBEADP_ROLE=worker`, gVisor on bwcloud-worker1) and
-> `kubeadp-agent-orchestrator` (apps/ai-server, `KUBEADP_ROLE=orchestrator`, Kata on a home node); both take the
-> tag from the shared `kubeadp-agent` key in `versions/versions.env`, and `build-kubeadp-agent.yml` moves it on
-> main. PR builds push an rc tag only, used for throwaway test pods (apps/kubeadp-agent-test).
+> Consumers: the worker and orchestrator Deployments of an Agent run this image (`KUBEADP_ROLE=worker` or
+> `KUBEADP_ROLE=orchestrator`); pin the tag your deployment consumes, `build-kubeadp-agent.yml` publishes a new
+> calendar version on every merge to main. PR builds push an rc tag only, meant for throwaway test pods.
 
 ## What is inside
 

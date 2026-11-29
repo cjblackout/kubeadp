@@ -249,6 +249,7 @@ function JobDetailPage() {
               name={name!}
               agentName={job.agentRef?.name}
               engine={job.worker?.engine}
+              workerStatus={job.worker?.status}
               isCompleted={job.phase === 'Completed' || job.phase === 'Failed'}
             />
             {/* Labels */}

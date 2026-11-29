@@ -7,7 +7,7 @@ description: Install kubeadp and run your first AI job
 # Getting Started
 
 :::caution Alpha Project
-kubeadp is in **early alpha** (v0.1.x). It is **not recommended for production use**. The API (`v1alpha1`) may introduce breaking changes between releases — backward compatibility is not guaranteed at this stage. We welcome contributions and feedback!
+kubeadp is in **early alpha** (v0.2.x). It is **not recommended for production use**. The API (`v1alpha1`) may introduce breaking changes between releases — backward compatibility is not guaranteed at this stage. We welcome contributions and feedback!
 :::
 
 This guide covers installing kubeadp on a Kubernetes cluster and running your first AI job. The default setup uses the free `opencode/big-pickle` model — **no API key required**.
@@ -17,7 +17,7 @@ This guide covers installing kubeadp on a Kubernetes cluster and running your fi
 ## Prerequisites
 
 - A Kubernetes cluster (1.28+)
-- [kubectl](https://@@K8SDOCJOBS@@/tools/)
+- [kubectl](https://kubernetes.io/docs/tasks/tools/)
 - [Helm](https://helm.sh/) 3.8+
 
 ## Installation
@@ -27,10 +27,12 @@ This guide covers installing kubeadp on a Kubernetes cluster and running your fi
 ```bash
 kubectl create namespace kubeopencode-system
 
-helm install kubeopencode oci://ghcr.io/kubeopencode/helm-charts/kubeopencode \
+helm install kubeadp oci://ghcr.io/cjblackout/helm-charts/kubeadp \
   --namespace kubeopencode-system \
   --set server.enabled=true
 ```
+
+The release installs the controller and the dashboard/REST server in `kubeopencode-system`. Agents and Jobs live in your own namespaces. Release names other than `kubeadp` change the resource names below.
 
 ### Verify Deployment
 
@@ -42,9 +44,9 @@ kubectl get pods -n kubeopencode-system
 Expected output:
 
 ```
-NAME                                       READY   STATUS    RESTARTS   AGE
-kubeopencode-controller-xxxxxxxxx-xxxxx    1/1     Running   0          30s
-kubeopencode-server-xxxxxxxxx-xxxxx        1/1     Running   0          30s
+NAME                                  READY   STATUS    RESTARTS   AGE
+kubeadp-controller-xxxxxxxxx-xxxxx    1/1     Running   0          30s
+kubeadp-server-xxxxxxxxx-xxxxx        1/1     Running   0          30s
 ```
 
 Check CRDs are installed:
@@ -56,14 +58,25 @@ kubectl get crds | grep kubeopencode
 ## Access the Web UI
 
 ```bash
-kubectl port-forward -n kubeopencode-system svc/kubeopencode-server 2746:2746
+kubectl port-forward -n kubeopencode-system svc/kubeadp-server 2746:2746
 ```
 
-Open [http://localhost:2746](http://localhost:2746). The UI provides:
-- **Job List** — View and filter Jobs across namespaces
-- **Job Detail** — Monitor execution with real-time log streaming
-- **Job Create** — Submit new Jobs to Agents
-- **Agent Browser** — View Agents and AgentTemplates
+Open [http://localhost:2746](http://localhost:2746). The server authenticates every API call, so the UI shows a sign-in screen first. Sign in with a Kubernetes bearer token. For a quick start create a ServiceAccount and bind it to a role (an administrator binding is only for trying things out; see [Security](security.md) for least-privilege roles, and for login with an external OIDC provider such as Keycloak or Authelia):
+
+```bash
+kubectl create serviceaccount dashboard-admin -n kubeopencode-system
+kubectl create clusterrolebinding dashboard-admin \
+  --clusterrole=cluster-admin --serviceaccount=kubeopencode-system:dashboard-admin
+kubectl create token dashboard-admin -n kubeopencode-system
+```
+
+Paste the token into the sign-in screen. The UI provides:
+- **Jobs** — List and filter Jobs across namespaces; each Job shows its worker job (id, state, engine, result), its action history, logs, diff, files and todo list, and the actions your permissions allow (retry, kill, message, commit, ...)
+- **Job Create** — Submit new Jobs to Agents, or attach a Job to an existing worker job
+- **CronJobs** — Scheduled Jobs and their execution history
+- **Agents and AgentTemplates** — Configure Agents (worker or orchestrator), see the worker's live state, models, quota, capabilities, terminal and share link
+- **Sessions** — Interactive sessions of orchestrator Agents
+- **Registries and Config** — Asset catalogs and cluster-wide settings
 
 ## Try It Out
 
@@ -99,8 +112,8 @@ spec:
   description: "Say hello and tell me what tools you have available"
 EOF
 
-# Watch the job
-kubectl get job -n test -w
+# Watch the job (the JOB ID column is the worker job it is bound to)
+kubectl get jobs -n test -w
 ```
 
 ### Using a Paid Model
@@ -110,7 +123,7 @@ The default setup uses the free `opencode/big-pickle` model. To switch to a paid
 ## Upgrade
 
 ```bash
-helm upgrade kubeopencode oci://ghcr.io/kubeopencode/helm-charts/kubeopencode \
+helm upgrade kubeadp oci://ghcr.io/cjblackout/helm-charts/kubeadp \
   --namespace kubeopencode-system \
   --set server.enabled=true
 ```

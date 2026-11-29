@@ -49,7 +49,7 @@ pub fn is_executable_binary(binary: &Path) -> bool {
 }
 
 /// Engine-agnostic readiness for a session that needs no login gate (an agy
-/// session, HL-91 E5 cross-use): the binary must resolve (and be executable);
+/// session, E5 cross-use): the binary must resolve (and be executable);
 /// agy has no `auth status` concept, so a successful resolution is enough.
 pub fn binary_ready(
     binary: &Path,
