@@ -2,9 +2,9 @@ import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import Layout from './components/Layout';
 import { NamespaceProvider } from './contexts/NamespaceContext';
 import DashboardPage from './pages/DashboardPage';
-import TasksPage from './pages/TasksPage';
-import TaskDetailPage from './pages/TaskDetailPage';
-import TaskCreatePage from './pages/TaskCreatePage';
+import JobsPage from './pages/JobsPage';
+import JobDetailPage from './pages/JobDetailPage';
+import JobCreatePage from './pages/JobCreatePage';
 import AgentsPage from './pages/AgentsPage';
 import AgentDetailPage from './pages/AgentDetailPage';
 import AgentCreatePage from './pages/AgentCreatePage';
@@ -17,9 +17,9 @@ import AgentSessionCreatePage from './pages/AgentSessionCreatePage';
 import RegistriesPage from './pages/RegistriesPage';
 import RegistryDetailPage from './pages/RegistryDetailPage';
 import RegistryAssemblePage from './pages/RegistryAssemblePage';
-import CronTasksPage from './pages/CronTasksPage';
-import CronTaskCreatePage from './pages/CronTaskCreatePage';
-import CronTaskDetailPage from './pages/CronTaskDetailPage';
+import CronJobsPage from './pages/CronJobsPage';
+import CronJobCreatePage from './pages/CronJobCreatePage';
+import CronJobDetailPage from './pages/CronJobDetailPage';
 import ConfigPage from './pages/ConfigPage';
 import NotFoundPage from './pages/NotFoundPage';
 import ShareTerminalPage from './pages/ShareTerminalPage';
@@ -35,12 +35,12 @@ function App() {
         {/* Admin UI — full Layout with sidebar */}
         <Route path="/" element={<Layout />}>
           <Route index element={<DashboardPage />} />
-          <Route path="tasks" element={<TasksPage />} />
-          <Route path="tasks/create" element={<TaskCreatePage />} />
-          <Route path="tasks/:namespace/:name" element={<TaskDetailPage />} />
-          <Route path="crontasks" element={<CronTasksPage />} />
-          <Route path="crontasks/create" element={<CronTaskCreatePage />} />
-          <Route path="crontasks/:namespace/:name" element={<CronTaskDetailPage />} />
+          <Route path="jobs" element={<JobsPage />} />
+          <Route path="jobs/create" element={<JobCreatePage />} />
+          <Route path="jobs/:namespace/:name" element={<JobDetailPage />} />
+          <Route path="cronjobs" element={<CronJobsPage />} />
+          <Route path="cronjobs/create" element={<CronJobCreatePage />} />
+          <Route path="cronjobs/:namespace/:name" element={<CronJobDetailPage />} />
           <Route path="agents" element={<AgentsPage />} />
           <Route path="agents/create" element={<AgentCreatePage />} />
           <Route path="agents/:namespace/:name" element={<AgentDetailPage />} />

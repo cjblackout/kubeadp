@@ -8,20 +8,20 @@ import (
 )
 
 var (
-	// TasksTotal is a gauge tracking the number of tasks by namespace and phase.
-	TasksTotal = prometheus.NewGaugeVec(
+	// JobsTotal is a gauge tracking the number of jobs by namespace and phase.
+	JobsTotal = prometheus.NewGaugeVec(
 		prometheus.GaugeOpts{
-			Name: "kubeopencode_tasks_total",
-			Help: "Number of tasks by namespace and phase",
+			Name: "kubeopencode_jobs_total",
+			Help: "Number of jobs by namespace and phase",
 		},
 		[]string{"namespace", "phase"},
 	)
 
-	// TaskDurationSeconds is a histogram tracking task execution duration in seconds.
-	TaskDurationSeconds = prometheus.NewHistogramVec(
+	// JobDurationSeconds is a histogram tracking job execution duration in seconds.
+	JobDurationSeconds = prometheus.NewHistogramVec(
 		prometheus.HistogramOpts{
-			Name:    "kubeopencode_task_duration_seconds",
-			Help:    "Duration of task execution in seconds",
+			Name:    "kubeopencode_job_duration_seconds",
+			Help:    "Duration of job execution in seconds",
 			Buckets: prometheus.ExponentialBuckets(10, 2, 10), // 10s, 20s, 40s, ... ~2.8h
 		},
 		[]string{"namespace", "agent"},
@@ -31,16 +31,16 @@ var (
 	AgentCapacity = prometheus.NewGaugeVec(
 		prometheus.GaugeOpts{
 			Name: "kubeopencode_agent_capacity",
-			Help: "Remaining concurrent task capacity per agent (maxConcurrentTasks - running)",
+			Help: "Remaining concurrent job capacity per agent (maxConcurrentJobs - running)",
 		},
 		[]string{"agent", "namespace"},
 	)
 
-	// AgentQueueLength is a gauge tracking the number of queued tasks per agent.
+	// AgentQueueLength is a gauge tracking the number of queued jobs per agent.
 	AgentQueueLength = prometheus.NewGaugeVec(
 		prometheus.GaugeOpts{
 			Name: "kubeopencode_agent_queue_length",
-			Help: "Number of queued tasks per agent",
+			Help: "Number of queued jobs per agent",
 		},
 		[]string{"agent", "namespace"},
 	)
@@ -48,8 +48,8 @@ var (
 
 func init() {
 	metrics.Registry.MustRegister(
-		TasksTotal,
-		TaskDurationSeconds,
+		JobsTotal,
+		JobDurationSeconds,
 		AgentCapacity,
 		AgentQueueLength,
 	)

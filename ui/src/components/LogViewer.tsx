@@ -4,12 +4,12 @@ import api, { LogEvent } from '../api/client';
 
 interface LogViewerProps {
   namespace: string;
-  taskName: string;
+  jobName: string;
   podName?: string;
   isRunning: boolean;
 }
 
-function LogViewer({ namespace, taskName, podName, isRunning }: LogViewerProps) {
+function LogViewer({ namespace, jobName, podName, isRunning }: LogViewerProps) {
   const [logs, setLogs] = useState<string[]>([]);
   const [status, setStatus] = useState<string>('Connecting...');
   const [error, setError] = useState<string | null>(null);
@@ -34,7 +34,7 @@ function LogViewer({ namespace, taskName, podName, isRunning }: LogViewerProps) 
     }
     hasConnectedRef.current = false;
 
-    const url = api.getTaskLogsUrl(namespace, taskName);
+    const url = api.getJobLogsUrl(namespace, jobName);
     const eventSource = new AuthEventSource(url);
     eventSourceRef.current = eventSource;
 
@@ -92,7 +92,7 @@ function LogViewer({ namespace, taskName, podName, isRunning }: LogViewerProps) 
     return () => {
       eventSource.close();
     };
-  }, [namespace, taskName, podName, isRunning]);
+  }, [namespace, jobName, podName, isRunning]);
 
   useEffect(() => {
     if (autoScroll && logContainerRef.current) {
@@ -136,7 +136,7 @@ function LogViewer({ namespace, taskName, podName, isRunning }: LogViewerProps) 
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${taskName}-logs.txt`;
+    a.download = `${jobName}-logs.txt`;
     a.click();
     URL.revokeObjectURL(url);
   };

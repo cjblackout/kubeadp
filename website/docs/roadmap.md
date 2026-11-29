@@ -14,9 +14,9 @@ kubeadp is in **early alpha** (v0.1.x). The API (`v1alpha1`) may introduce break
 
 **Goal**: Make AI agents part of your team's daily communication workflow.
 
-- **Slack integration** — Bi-directional: receive commands from Slack channels, push task results and notifications back
+- **Slack integration** — Bi-directional: receive commands from Slack channels, push job results and notifications back
 - **Other IM platforms** — Microsoft Teams, Lark/Feishu, and other enterprise messaging tools
-- **ChatOps patterns** — Trigger tasks, check agent status, and review results without leaving your messaging app
+- **ChatOps patterns** — Trigger jobs, check agent status, and review results without leaving your messaging app
 
 Plugin infrastructure ([ADR 0034](https://github.com/kubeopencode/kubeopencode/blob/main/docs/adr/0034-plugin-support-and-slack-integration.md) Part 1) is implemented. Slack integration (Part 2) is pending.
 
@@ -38,10 +38,10 @@ This direction focuses on **stability and security** — making kubeadp ready fo
 **Goal**: Full observability for AI agent workloads — understand what agents are doing, how they perform, and where they fail.
 
 - **OpenTelemetry integration** — Instrument controller and agent lifecycle with OTel traces, metrics, and logs
-- **Task execution tracing** — End-to-end distributed traces from Task creation through agent execution to completion
-- **Prometheus metrics** — Task duration, success/failure rates, queue depth, agent utilization, token usage
+- **Job execution tracing** — End-to-end distributed traces from Job creation through agent execution to completion
+- **Prometheus metrics** — Job duration, success/failure rates, queue depth, agent utilization, token usage
 - **Structured logging** — Consistent, queryable log format across controller, init containers, and agents
-- **Dashboard templates** — Pre-built Grafana dashboards for task throughput, agent health, and error analysis
+- **Dashboard templates** — Pre-built Grafana dashboards for job throughput, agent health, and error analysis
 
 This direction focuses on **operational insight** — giving platform teams the data they need to run AI agents reliably at scale.
 
@@ -62,12 +62,12 @@ These features have been implemented and are available in the current release:
 | Feature | Description | Docs |
 |---------|-------------|------|
 | **Plugin Support** | First-class OpenCode plugin support with npm-based installation | [Plugins](features/plugins.md) |
-| **Task Session Integration** | Session info, token usage, and cost in Task status | [Task Session](features/task-session.md) |
-| **Task Timeout** | Automatic timeout for long-running tasks | [Task Timeout](features/task-timeout.md) |
-| **Task Stop** | Stop running tasks via annotation | [Task Stop](features/task-stop.md) |
+| **Job Session Integration** | Session info, token usage, and cost in Job status | [Job Session](features/job-session.md) |
+| **Job Timeout** | Automatic timeout for long-running jobs | [Job Timeout](features/job-timeout.md) |
+| **Job Stop** | Stop running jobs via annotation | [Job Stop](features/job-stop.md) |
 | **Agent Share Link** | Share terminal access via URL | [Share Link](features/share-link.md) |
 | **Git Auto-Sync** | Automatic sync with remote Git repositories | [Git Auto-Sync](features/git-auto-sync.md) |
-| **CronTask** | Scheduled and recurring task execution | [CronTask](features/crontask.md) |
+| **CronJob** | Scheduled and recurring job execution | [CronJob](features/cronjob.md) |
 | **Standby Mode** | Automatic suspend/resume for idle agents | [Persistence](features/persistence.md) |
 | **Extra Env & System Containers** | Additional environment variables and sidecar containers | [Pod Configuration](features/pod-configuration.md) |
 
@@ -87,4 +87,4 @@ See [ADR 0036](https://github.com/kubeopencode/kubeopencode/blob/main/docs/adr/0
 
 **Status**: Waiting for upstream OpenCode support
 
-Track per-Task token consumption and estimated cost. Blocked on OpenCode lacking machine-readable output for token statistics. See [ADR 0013](https://github.com/kubeopencode/kubeopencode/blob/main/docs/adr/0013-defer-token-usage-tracking.md) for details.
+Track per-Job token consumption and estimated cost. Blocked on OpenCode lacking machine-readable output for token statistics. See [ADR 0013](https://github.com/kubeopencode/kubeopencode/blob/main/docs/adr/0013-defer-token-usage-tracking.md) for details.

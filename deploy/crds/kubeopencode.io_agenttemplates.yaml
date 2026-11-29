@@ -72,8 +72,8 @@ spec:
                 description: |-
                   AttachImage specifies the lightweight image used for --attach Pods.
 
-                  Deprecated: ignored. Task Pods submit jobs to the Agent's kubeadp-agent
-                  worker through kubeopencode task-submit from the system image; no
+                  Deprecated: ignored. Job Pods submit jobs to the Agent's kubeadp-agent
+                  worker through kubeopencode job-submit from the system image; no
                   attach image is used any more. Kept for CRD compatibility.
                 type: string
               caBundle:
@@ -120,7 +120,7 @@ spec:
                 description: |-
                   Command specifies the entrypoint command for the agent container.
                   If not specified, defaults to:
-                    ["sh", "-c", "/tools/opencode run \"$(cat ${WORKSPACE_DIR}/task.md)\""]
+                    ["sh", "-c", "/tools/opencode run \"$(cat ${WORKSPACE_DIR}/job.md)\""]
                 items:
                   type: string
                 type: array
@@ -176,12 +176,12 @@ spec:
                 - message: only one of configMapRef or secretRef can be specified
                   rule: '!(has(self.configMapRef) && has(self.secretRef))'
               contexts:
-                description: Contexts provides default contexts for all tasks using
+                description: Contexts provides default contexts for all jobs using
                   Agents derived from this template.
                 items:
                   description: |-
                     ContextItem defines context with content and mount path.
-                    Used directly in Task/Agent specs to provide additional context for task execution.
+                    Used directly in Job/Agent specs to provide additional context for job execution.
                   properties:
                     configMap:
                       description: ConfigMap context (required when Type == "ConfigMap")
@@ -269,7 +269,7 @@ spec:
                         sync:
                           description: |-
                             Sync configures automatic synchronization of the Git repository.
-                            Only effective for Agent contexts (ignored for Task contexts).
+                            Only effective for Agent contexts (ignored for Job contexts).
                             When enabled, the repository content is kept up-to-date with the remote.
                           properties:
                             enabled:
@@ -305,17 +305,17 @@ spec:
                         - Absolute paths (starting with "/") are used as-is
                         - Relative paths (NOT starting with "/") are prefixed with the agent's workspaceDir
 
-                        If not specified, the content is appended to task.md with XML tags.
+                        If not specified, the content is appended to job.md with XML tags.
 
                         Note: For Runtime context type, MountPath is ignored - content is always
-                        appended to task.md.
+                        appended to job.md.
                       type: string
                     name:
                       description: |-
                         Name is an optional identifier for this context.
                         Used for:
                           - Logging and debugging (clearer error messages)
-                          - XML tag generation (appears in task.md context blocks)
+                          - XML tag generation (appears in job.md context blocks)
                           - Context deduplication (same-named contexts can override each other)
                         If not specified, a default name is generated based on the context type and index.
                       type: string
@@ -343,7 +343,7 @@ spec:
                     url:
                       description: |-
                         URL context (required when Type == "URL")
-                        Fetches content from a remote HTTP/HTTPS URL at task execution time.
+                        Fetches content from a remote HTTP/HTTPS URL at job execution time.
                       properties:
                         headers:
                           additionalProperties:
@@ -490,7 +490,7 @@ spec:
                 type: string
               executorImage:
                 description: |-
-                  ExecutorImage specifies the main worker container image for task execution.
+                  ExecutorImage specifies the main worker container image for job execution.
                   If not specified, defaults to the kubeadp image itself.
                 type: string
               extraPorts:
@@ -560,9 +560,9 @@ spec:
                   to /tools when an explicit executorImage is used.
                   If not specified, defaults to "ghcr.io/cjblackout/kubeadp-agent:2026.11.64".
                 type: string
-              maxConcurrentTasks:
+              maxConcurrentJobs:
                 description: |-
-                  MaxConcurrentTasks provides a default concurrency limit for Agents derived from this template.
+                  MaxConcurrentJobs provides a default concurrency limit for Agents derived from this template.
                   Agents can override this value in their own spec.
                 format: int32
                 type: integer
@@ -3489,7 +3489,7 @@ spec:
                   resources:
                     description: |-
                       Resources specifies the compute resources (CPU, memory) for the agent container.
-                      This applies to both the Agent's Deployment and Task Pods.
+                      This applies to both the Agent's Deployment and Job Pods.
                       If not specified, uses the cluster's default resource limits.
 
                       Example:
@@ -6128,8 +6128,8 @@ spec:
                   Quota provides default rate limiting for Agents derived from this template.
                   Agents can override this value in their own spec.
                 properties:
-                  maxTaskStarts:
-                    description: MaxTaskStarts is the maximum number of Task starts
+                  maxJobStarts:
+                    description: MaxJobStarts is the maximum number of Job starts
                       allowed within the window.
                     format: int32
                     minimum: 1
@@ -6137,13 +6137,13 @@ spec:
                   windowSeconds:
                     description: |-
                       WindowSeconds defines the sliding window duration in seconds.
-                      For example, 3600 (1 hour) means "max N tasks per hour".
+                      For example, 3600 (1 hour) means "max N jobs per hour".
                     format: int32
                     maximum: 86400
                     minimum: 60
                     type: integer
                 required:
-                - maxTaskStarts
+                - maxJobStarts
                 - windowSeconds
                 type: object
               role:
@@ -6632,7 +6632,7 @@ spec:
               workspaceDir:
                 description: |-
                   WorkspaceDir specifies the working directory inside the agent container.
-                  This is where task.md and context files are mounted.
+                  This is where job.md and context files are mounted.
                 minLength: 1
                 pattern: ^/.*
                 type: string

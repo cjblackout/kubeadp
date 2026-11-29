@@ -44,7 +44,7 @@ var urlFetchCmd = &cobra.Command{
 	Short: "Fetch content from a URL and write to a file",
 	Long: `url-fetch fetches content from a remote HTTP/HTTPS URL and writes it to a target file.
 
-This command is used as an init container to fetch URL contexts for Tasks.
+This command is used as an init container to fetch URL contexts for Jobs.
 
 Environment variables:
   URL_SOURCE        The URL to fetch content from (required)
@@ -196,7 +196,7 @@ func runURLFetch(cmd *cobra.Command, args []string) error {
 	}
 
 	// Write content to target file
-	file, err := os.Create(target) //nolint:gosec // target is a controlled path from Task spec
+	file, err := os.Create(target) //nolint:gosec // target is a controlled path from Job spec
 	if err != nil {
 		return fmt.Errorf("failed to create target file: %w", err)
 	}

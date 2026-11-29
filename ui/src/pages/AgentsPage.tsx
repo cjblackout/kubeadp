@@ -118,7 +118,7 @@ function AgentsPage() {
         <div>
           <h2 className="font-display text-2xl font-bold text-stone-900 tracking-tight">Agents</h2>
           <p className="mt-1 text-sm text-stone-500">
-            Browse available AI agents for task execution
+            Browse available AI agents for job execution
           </p>
         </div>
         <Link
@@ -185,7 +185,7 @@ function AgentsPage() {
               <EmptyState
                 icon={<AgentIcon />}
                 title="No agents found"
-                description="Agents are persistent AI workers running in your cluster. Create an agent to start executing tasks, or ask your platform administrator to set one up."
+                description="Agents are persistent AI workers running in your cluster. Create an agent to start executing jobs, or ask your platform administrator to set one up."
                 action={{ label: 'Create Agent', to: '/agents/create' }}
                 secondaryAction={{ label: 'View Templates', to: '/templates' }}
               />
@@ -224,10 +224,10 @@ function AgentsPage() {
                         </span>
                       </div>
                     )}
-                    {agent.maxConcurrentTasks && (
+                    {agent.maxConcurrentJobs && (
                       <div className="flex justify-between text-xs">
                         <span className="text-stone-400">Concurrency</span>
-                        <span className="text-stone-600 font-mono">{agent.maxConcurrentTasks}</span>
+                        <span className="text-stone-600 font-mono">{agent.maxConcurrentJobs}</span>
                       </div>
                     )}
                     <div className="flex justify-between text-xs">

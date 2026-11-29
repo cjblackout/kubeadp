@@ -41,10 +41,10 @@ type KubeOpenCodeConfigSpec struct {
 	// +optional
 	SystemImage *SystemImageConfig `json:"systemImage,omitempty"`
 
-	// Cleanup configures automatic cleanup of completed Tasks.
-	// When configured, completed/failed Tasks are automatically deleted based on
+	// Cleanup configures automatic cleanup of completed Jobs.
+	// When configured, completed/failed Jobs are automatically deleted based on
 	// TTL (time-to-live) and/or retention count policies.
-	// If not specified, Tasks are not automatically deleted (default behavior).
+	// If not specified, Jobs are not automatically deleted (default behavior).
 	// +optional
 	Cleanup *CleanupConfig `json:"cleanup,omitempty"`
 
@@ -66,40 +66,40 @@ type KubeOpenCodeConfigSpec struct {
 	// +optional
 	WorkerDefaults *WorkerConfig `json:"workerDefaults,omitempty"`
 
-	// TaskDefaults provides cluster-wide default settings for task execution.
+	// JobDefaults provides cluster-wide default settings for job execution.
 	// +optional
-	TaskDefaults *TaskDefaultsConfig `json:"taskDefaults,omitempty"`
+	JobDefaults *JobDefaultsConfig `json:"jobDefaults,omitempty"`
 }
 
-// TaskDefaultsConfig defines cluster-wide default settings for tasks.
-type TaskDefaultsConfig struct {
-	// Model default for tasks.
+// JobDefaultsConfig defines cluster-wide default settings for jobs.
+type JobDefaultsConfig struct {
+	// Model default for jobs.
 	// +optional
 	Model string `json:"model,omitempty"`
 
-	// Effort default for tasks.
+	// Effort default for jobs.
 	// +optional
 	Effort string `json:"effort,omitempty"`
 
-	// Sandbox default for tasks.
+	// Sandbox default for jobs.
 	// +optional
 	Sandbox *bool `json:"sandbox,omitempty"`
 
-	// Hindsight default for tasks.
+	// Hindsight default for jobs.
 	// +optional
-	Hindsight *TaskHindsight `json:"hindsight,omitempty"`
+	Hindsight *JobHindsight `json:"hindsight,omitempty"`
 
-	// Proxy default for tasks.
+	// Proxy default for jobs.
 	// +optional
 	Proxy string `json:"proxy,omitempty"`
 }
 
-// CleanupConfig defines cleanup policies for completed/failed Tasks.
+// CleanupConfig defines cleanup policies for completed/failed Jobs.
 // Both TTL and retention-based cleanup can be configured independently or combined.
 // When both are configured, TTL is checked first, then retention count.
 type CleanupConfig struct {
-	// TTLSecondsAfterFinished specifies the TTL for cleaning up finished Tasks.
-	// If set, completed/failed Tasks will be deleted after this duration from CompletionTime.
+	// TTLSecondsAfterFinished specifies the TTL for cleaning up finished Jobs.
+	// If set, completed/failed Jobs will be deleted after this duration from CompletionTime.
 	// If unset or nil, TTL-based cleanup is disabled.
 	//
 	// Example:
@@ -108,19 +108,19 @@ type CleanupConfig struct {
 	// +kubebuilder:validation:Minimum=0
 	TTLSecondsAfterFinished *int32 `json:"ttlSecondsAfterFinished,omitempty"`
 
-	// MaxRetainedTasks specifies the maximum number of completed/failed Tasks to retain
-	// per namespace. When exceeded, the oldest Tasks (by CompletionTime) are deleted first.
+	// MaxRetainedJobs specifies the maximum number of completed/failed Jobs to retain
+	// per namespace. When exceeded, the oldest Jobs (by CompletionTime) are deleted first.
 	// If unset or nil, retention-based cleanup is disabled.
 	//
 	// Note: This is a cluster-wide configuration that applies the same limit to each namespace.
-	// TTL cleanup takes precedence - Tasks exceeding TTL are deleted regardless of this limit.
-	// This count only applies to Tasks that haven't exceeded TTL yet.
+	// TTL cleanup takes precedence - Jobs exceeding TTL are deleted regardless of this limit.
+	// This count only applies to Jobs that haven't exceeded TTL yet.
 	//
 	// Example:
-	//   maxRetainedTasks: 100  # Keep at most 100 completed Tasks per namespace
+	//   maxRetainedJobs: 100  # Keep at most 100 completed Jobs per namespace
 	// +optional
 	// +kubebuilder:validation:Minimum=0
-	MaxRetainedTasks *int32 `json:"maxRetainedTasks,omitempty"`
+	MaxRetainedJobs *int32 `json:"maxRetainedJobs,omitempty"`
 }
 
 // SystemImageConfig configures the KubeOpenCode system image used for internal components
@@ -204,7 +204,7 @@ type OpenTelemetryConfig struct {
 
 	// ResourceAttributes specifies additional resource attributes to add to all spans.
 	// The controller also automatically injects standard attributes:
-	// kubeopencode.task.name, kubeopencode.task.namespace, kubeopencode.agent.name,
+	// kubeopencode.job.name, kubeopencode.job.namespace, kubeopencode.agent.name,
 	// k8s.namespace.name, k8s.pod.name.
 	// +optional
 	ResourceAttributes map[string]string `json:"resourceAttributes,omitempty"`

@@ -51,30 +51,30 @@ spec:
             properties:
               cleanup:
                 description: |-
-                  Cleanup configures automatic cleanup of completed Tasks.
-                  When configured, completed/failed Tasks are automatically deleted based on
+                  Cleanup configures automatic cleanup of completed Jobs.
+                  When configured, completed/failed Jobs are automatically deleted based on
                   TTL (time-to-live) and/or retention count policies.
-                  If not specified, Tasks are not automatically deleted (default behavior).
+                  If not specified, Jobs are not automatically deleted (default behavior).
                 properties:
-                  maxRetainedTasks:
+                  maxRetainedJobs:
                     description: |-
-                      MaxRetainedTasks specifies the maximum number of completed/failed Tasks to retain
-                      per namespace. When exceeded, the oldest Tasks (by CompletionTime) are deleted first.
+                      MaxRetainedJobs specifies the maximum number of completed/failed Jobs to retain
+                      per namespace. When exceeded, the oldest Jobs (by CompletionTime) are deleted first.
                       If unset or nil, retention-based cleanup is disabled.
 
                       Note: This is a cluster-wide configuration that applies the same limit to each namespace.
-                      TTL cleanup takes precedence - Tasks exceeding TTL are deleted regardless of this limit.
-                      This count only applies to Tasks that haven't exceeded TTL yet.
+                      TTL cleanup takes precedence - Jobs exceeding TTL are deleted regardless of this limit.
+                      This count only applies to Jobs that haven't exceeded TTL yet.
 
                       Example:
-                        maxRetainedTasks: 100  # Keep at most 100 completed Tasks per namespace
+                        maxRetainedJobs: 100  # Keep at most 100 completed Jobs per namespace
                     format: int32
                     minimum: 0
                     type: integer
                   ttlSecondsAfterFinished:
                     description: |-
-                      TTLSecondsAfterFinished specifies the TTL for cleaning up finished Tasks.
-                      If set, completed/failed Tasks will be deleted after this duration from CompletionTime.
+                      TTLSecondsAfterFinished specifies the TTL for cleaning up finished Jobs.
+                      If set, completed/failed Jobs will be deleted after this duration from CompletionTime.
                       If unset or nil, TTL-based cleanup is disabled.
 
                       Example:
@@ -91,6 +91,38 @@ spec:
                 maxLength: 253
                 pattern: ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$
                 type: string
+              jobDefaults:
+                description: JobDefaults provides cluster-wide default settings for
+                  job execution.
+                properties:
+                  effort:
+                    description: Effort default for jobs.
+                    type: string
+                  hindsight:
+                    description: Hindsight default for jobs.
+                    properties:
+                      bank:
+                        description: Bank specifies the memory bank id to use.
+                        type: string
+                      enabled:
+                        description: Enabled toggles Hindsight memory for this job
+                          run.
+                        type: boolean
+                      query:
+                        description: Query specifies a custom query to prime Hindsight
+                          context.
+                        type: string
+                    type: object
+                  model:
+                    description: Model default for jobs.
+                    type: string
+                  proxy:
+                    description: Proxy default for jobs.
+                    type: string
+                  sandbox:
+                    description: Sandbox default for jobs.
+                    type: boolean
+                type: object
               observability:
                 description: |-
                   Observability configures OpenTelemetry telemetry for OpenCode agent Pods.
@@ -201,7 +233,7 @@ spec:
                         description: |-
                           ResourceAttributes specifies additional resource attributes to add to all spans.
                           The controller also automatically injects standard attributes:
-                          kubeopencode.task.name, kubeopencode.task.namespace, kubeopencode.agent.name,
+                          kubeopencode.job.name, kubeopencode.job.namespace, kubeopencode.agent.name,
                           k8s.namespace.name, k8s.pod.name.
                         type: object
                     required:
@@ -258,38 +290,6 @@ spec:
                     - Never
                     - IfNotPresent
                     type: string
-                type: object
-              taskDefaults:
-                description: TaskDefaults provides cluster-wide default settings for
-                  task execution.
-                properties:
-                  effort:
-                    description: Effort default for tasks.
-                    type: string
-                  hindsight:
-                    description: Hindsight default for tasks.
-                    properties:
-                      bank:
-                        description: Bank specifies the memory bank id to use.
-                        type: string
-                      enabled:
-                        description: Enabled toggles Hindsight memory for this task
-                          run.
-                        type: boolean
-                      query:
-                        description: Query specifies a custom query to prime Hindsight
-                          context.
-                        type: string
-                    type: object
-                  model:
-                    description: Model default for tasks.
-                    type: string
-                  proxy:
-                    description: Proxy default for tasks.
-                    type: string
-                  sandbox:
-                    description: Sandbox default for tasks.
-                    type: boolean
                 type: object
               workerDefaults:
                 description: |-

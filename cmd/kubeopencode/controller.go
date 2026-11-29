@@ -38,7 +38,7 @@ var controllerCmd = &cobra.Command{
 	Short: "Start the KubeOpenCode controller",
 	Long: `Start the KubeOpenCode Kubernetes controller.
 
-The controller watches for Task resources and manages their execution
+The controller watches for Job resources and manages their execution
 as Kubernetes Jobs using the referenced Agent configuration.
 
 Example:
@@ -123,12 +123,12 @@ func runController(cmd *cobra.Command, args []string) error {
 		os.Exit(1)
 	}
 
-	if err = controller.NewTaskReconciler(
+	if err = controller.NewJobReconciler(
 		mgr.GetClient(),
 		mgr.GetScheme(),
-		mgr.GetEventRecorder("task-controller"),
+		mgr.GetEventRecorder("job-controller"),
 	).SetupWithManager(mgr); err != nil {
-		setupLog.Error(err, "unable to create controller", "controller", "Task")
+		setupLog.Error(err, "unable to create controller", "controller", "Job")
 		os.Exit(1)
 	}
 
@@ -149,12 +149,12 @@ func runController(cmd *cobra.Command, args []string) error {
 		os.Exit(1)
 	}
 
-	if err = (&controller.CronTaskReconciler{
+	if err = (&controller.CronJobReconciler{
 		Client:   mgr.GetClient(),
 		Scheme:   mgr.GetScheme(),
-		Recorder: mgr.GetEventRecorder("crontask-controller"),
+		Recorder: mgr.GetEventRecorder("cronjob-controller"),
 	}).SetupWithManager(mgr); err != nil {
-		setupLog.Error(err, "unable to create controller", "controller", "CronTask")
+		setupLog.Error(err, "unable to create controller", "controller", "CronJob")
 		os.Exit(1)
 	}
 

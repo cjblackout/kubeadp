@@ -15,13 +15,13 @@ import (
 // +kubebuilder:printcolumn:JSONPath=`.spec.profile`,name="Profile",type=string,priority=1
 // +kubebuilder:printcolumn:JSONPath=`.spec.executorImage`,name="Image",type=string,priority=1
 // +kubebuilder:printcolumn:JSONPath=`.spec.serviceAccountName`,name="ServiceAccount",type=string
-// +kubebuilder:printcolumn:JSONPath=`.spec.maxConcurrentTasks`,name="MaxTasks",type=integer,priority=1
+// +kubebuilder:printcolumn:JSONPath=`.spec.maxConcurrentJobs`,name="MaxJobs",type=integer,priority=1
 // +kubebuilder:printcolumn:JSONPath=`.status.ready`,name="Ready",type=boolean
 // +kubebuilder:printcolumn:JSONPath=`.metadata.creationTimestamp`,name="Age",type=date
 
 // Agent defines a running AI agent instance.
 // When created, the controller provisions a Deployment (running OpenCode server) and a Service.
-// Tasks reference Agents via agentRef and connect using `opencode run --attach`.
+// Jobs reference Agents via agentRef and connect using `opencode run --attach`.
 //
 // +kubebuilder:validation:XValidation:rule="!has(self.spec.engine) || !has(self.spec.worker) || !has(self.spec.worker.defaultEngine) || self.spec.engine == self.spec.worker.defaultEngine",message="spec.engine must match spec.worker.defaultEngine when both are set"
 // +kubebuilder:validation:XValidation:rule="!has(self.spec.orchestrator) || self.spec.role == 'orchestrator'",message="spec.orchestrator requires spec.role=orchestrator"
@@ -38,33 +38,33 @@ type Agent struct {
 	Status AgentStatus `json:"status,omitempty"`
 }
 
-// QuotaConfig defines rate limiting for Task starts within a sliding time window.
-// This is different from maxConcurrentTasks which limits concurrent running Tasks.
-// Quota limits the RATE at which new Tasks can start.
+// QuotaConfig defines rate limiting for Job starts within a sliding time window.
+// This is different from maxConcurrentJobs which limits concurrent running Jobs.
+// Quota limits the RATE at which new Jobs can start.
 type QuotaConfig struct {
-	// MaxTaskStarts is the maximum number of Task starts allowed within the window.
+	// MaxJobStarts is the maximum number of Job starts allowed within the window.
 	// +kubebuilder:validation:Minimum=1
 	// +required
-	MaxTaskStarts int32 `json:"maxTaskStarts"`
+	MaxJobStarts int32 `json:"maxJobStarts"`
 
 	// WindowSeconds defines the sliding window duration in seconds.
-	// For example, 3600 (1 hour) means "max N tasks per hour".
+	// For example, 3600 (1 hour) means "max N jobs per hour".
 	// +kubebuilder:validation:Minimum=60
 	// +kubebuilder:validation:Maximum=86400
 	// +required
 	WindowSeconds int32 `json:"windowSeconds"`
 }
 
-// TaskStartRecord represents a record of a Task start for quota tracking.
+// JobStartRecord represents a record of a Job start for quota tracking.
 // Stored in AgentStatus to persist across controller restarts.
-type TaskStartRecord struct {
-	// TaskName is the name of the Task that was started.
-	TaskName string `json:"taskName"`
+type JobStartRecord struct {
+	// JobName is the name of the Job that was started.
+	JobName string `json:"jobName"`
 
-	// TaskNamespace is the namespace of the Task.
-	TaskNamespace string `json:"taskNamespace"`
+	// JobNamespace is the namespace of the Job.
+	JobNamespace string `json:"jobNamespace"`
 
-	// StartTime is when the Task transitioned to Running phase.
+	// StartTime is when the Job transitioned to Running phase.
 	StartTime metav1.Time `json:"startTime"`
 }
 
@@ -227,7 +227,7 @@ type AgentSpec struct {
 	// +optional
 	KubeadpImage string `json:"kubeadpImage,omitempty"`
 
-	// ExecutorImage specifies the main worker container image for task execution.
+	// ExecutorImage specifies the main worker container image for job execution.
 	// The container image that actually runs the kubeadp-agent worker in the
 	// server Deployment. When set explicitly, the kubeadp-init container
 	// provisions /tools with kubeadp-agent, agent-run and the opencode CLI.
@@ -237,14 +237,14 @@ type AgentSpec struct {
 
 	// AttachImage specifies the lightweight image used for --attach Pods.
 	//
-	// Deprecated: ignored. Task Pods submit jobs to the Agent's kubeadp-agent
-	// worker through kubeopencode task-submit from the system image; no
+	// Deprecated: ignored. Job Pods submit jobs to the Agent's kubeadp-agent
+	// worker through kubeopencode job-submit from the system image; no
 	// attach image is used any more. Kept for CRD compatibility.
 	// +optional
 	AttachImage string `json:"attachImage,omitempty"`
 
 	// WorkspaceDir specifies the working directory inside the agent container.
-	// This is where task.md and context files are mounted.
+	// This is where job.md and context files are mounted.
 	// The agent image must support the WORKSPACE_DIR environment variable.
 	// When templateRef is set, this field is inherited from the template if not specified.
 	// +optional
@@ -255,28 +255,28 @@ type AgentSpec struct {
 	// This is optional and overrides the default ENTRYPOINT of the container image.
 	//
 	// If not specified, defaults to:
-	//   ["sh", "-c", "/tools/opencode run \"$(cat ${WORKSPACE_DIR}/task.md)\""]
+	//   ["sh", "-c", "/tools/opencode run \"$(cat ${WORKSPACE_DIR}/job.md)\""]
 	//
-	// The command defines HOW the agent executes tasks. Most users should not
+	// The command defines HOW the agent executes jobs. Most users should not
 	// need to customize this. Override only if you need custom execution behavior.
 	//
 	// ## Example
 	//
-	//   command: ["sh", "-c", "/tools/opencode run --format json \"$(cat /workspace/task.md)\""]
+	//   command: ["sh", "-c", "/tools/opencode run --format json \"$(cat /workspace/job.md)\""]
 	//
 	// +optional
 	Command []string `json:"command,omitempty"`
 
-	// Contexts provides default contexts for all tasks using this Agent.
+	// Contexts provides default contexts for all jobs using this Agent.
 	// These have the lowest priority in context merging.
 	//
 	// Context priority (lowest to highest):
 	//   1. Agent.contexts (Agent-level defaults)
-	//   2. Task.contexts (Task-specific contexts)
-	//   3. Task.description (highest, becomes ${WORKSPACE_DIR}/task.md)
+	//   2. Job.contexts (Job-specific contexts)
+	//   3. Job.description (highest, becomes ${WORKSPACE_DIR}/job.md)
 	//
 	// Use this for organization-wide defaults like coding standards, security policies,
-	// or common tool configurations that should apply to all tasks.
+	// or common tool configurations that should apply to all jobs.
 	// +optional
 	Contexts []ContextItem `json:"contexts,omitempty"`
 
@@ -381,31 +381,31 @@ type AgentSpec struct {
 	// +optional
 	ServiceAccountName string `json:"serviceAccountName,omitempty"`
 
-	// MaxConcurrentTasks limits the number of Tasks that can run concurrently
-	// using this Agent. When the limit is reached, new Tasks will enter Queued
+	// MaxConcurrentJobs limits the number of Jobs that can run concurrently
+	// using this Agent. When the limit is reached, new Jobs will enter Queued
 	// phase until capacity becomes available.
 	//
 	// This is useful when the Agent uses backend AI services with rate limits
 	// (e.g., Claude, Gemini API quotas) to prevent overwhelming the service.
 	//
 	// - nil or 0: unlimited (default behavior, no concurrency limit)
-	// - positive number: maximum number of Tasks that can be in Running phase
+	// - positive number: maximum number of Jobs that can be in Running phase
 	//
 	// Example:
-	//   maxConcurrentTasks: 3  # Only 3 Tasks can run at once
+	//   maxConcurrentJobs: 3  # Only 3 Jobs can run at once
 	// +optional
-	MaxConcurrentTasks *int32 `json:"maxConcurrentTasks,omitempty"`
+	MaxConcurrentJobs *int32 `json:"maxConcurrentJobs,omitempty"`
 
-	// Quota defines rate limiting for Task starts within a sliding time window.
-	// When configured, Tasks will be queued if the quota is exceeded.
-	// This is complementary to maxConcurrentTasks:
-	//   - maxConcurrentTasks: limits how many Tasks run at once
-	//   - quota: limits how quickly new Tasks can start
+	// Quota defines rate limiting for Job starts within a sliding time window.
+	// When configured, Jobs will be queued if the quota is exceeded.
+	// This is complementary to maxConcurrentJobs:
+	//   - maxConcurrentJobs: limits how many Jobs run at once
+	//   - quota: limits how quickly new Jobs can start
 	//
 	// Example:
 	//   quota:
-	//     maxTaskStarts: 10
-	//     windowSeconds: 3600  # 10 tasks per hour
+	//     maxJobStarts: 10
+	//     windowSeconds: 3600  # 10 jobs per hour
 	// +optional
 	Quota *QuotaConfig `json:"quota,omitempty"`
 
@@ -457,7 +457,7 @@ type AgentSpec struct {
 	ImagePullSecrets []corev1.LocalObjectReference `json:"imagePullSecrets,omitempty"`
 
 	// Port is the port OpenCode server listens on inside the Agent's Deployment.
-	// Tasks connect to the Agent via this port using `opencode run --attach`.
+	// Jobs connect to the Agent via this port using `opencode run --attach`.
 	// Defaults to 4096 if not specified.
 	// +optional
 	// +kubebuilder:default=4096
@@ -489,7 +489,7 @@ type AgentSpec struct {
 
 	// Suspend scales the Agent's Deployment to 0 replicas when true.
 	// The Agent is stopped but PVCs and Service are retained, so it
-	// can be resumed without data loss. Tasks targeting a suspended Agent
+	// can be resumed without data loss. Jobs targeting a suspended Agent
 	// enter Queued phase until the Agent is resumed.
 	//
 	// This field can be set by users (via kubectl/UI) or by the controller
@@ -501,8 +501,8 @@ type AgentSpec struct {
 
 	// Standby configures automatic suspend/resume lifecycle management.
 	// When configured, the controller automatically:
-	//   - Suspends the Agent (sets spec.suspend=true) after idleTimeout with no active Tasks
-	//   - Resumes the Agent (sets spec.suspend=false) when a new Task arrives
+	//   - Suspends the Agent (sets spec.suspend=true) after idleTimeout with no active Jobs
+	//   - Resumes the Agent (sets spec.suspend=false) when a new Job arrives
 	//
 	// Without standby, spec.suspend is controlled only by the user.
 	//
@@ -563,12 +563,12 @@ type AgentStatus struct {
 	// +listMapKey=type
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TaskStartHistory tracks recent Task starts for quota enforcement.
+	// JobStartHistory tracks recent Job starts for quota enforcement.
 	// The controller prunes entries older than the quota window automatically.
 	// This is only populated when quota is configured on the Agent.
 	// +optional
 	// +listType=atomic
-	TaskStartHistory []TaskStartRecord `json:"taskStartHistory,omitempty"`
+	JobStartHistory []JobStartRecord `json:"jobStartHistory,omitempty"`
 
 	// DeploymentName is the name of the Kubernetes Deployment running the Agent.
 	// Format: "{agent-name}-server"
@@ -582,11 +582,11 @@ type AgentStatus struct {
 
 	// URL is the in-cluster URL to reach the Agent's OpenCode server.
 	// Format: "http://{service-name}.{namespace}.svc.cluster.local:{port}"
-	// Tasks use this URL with `opencode run --attach` to connect to the Agent.
+	// Jobs use this URL with `opencode run --attach` to connect to the Agent.
 	// +optional
 	URL string `json:"url,omitempty"`
 
-	// Ready indicates whether the Agent's Deployment is ready to accept tasks.
+	// Ready indicates whether the Agent's Deployment is ready to accept jobs.
 	// +optional
 	Ready bool `json:"ready,omitempty"`
 
@@ -596,8 +596,8 @@ type AgentStatus struct {
 	// +optional
 	Suspended bool `json:"suspended,omitempty"`
 
-	// IdleSince records when the Agent became idle (no running or queued Tasks).
-	// Nil when Tasks are active. Used with spec.standby to determine
+	// IdleSince records when the Agent became idle (no running or queued Jobs).
+	// Nil when Jobs are active. Used with spec.standby to determine
 	// when to auto-suspend.
 	// +optional
 	IdleSince *metav1.Time `json:"idleSince,omitempty"`
@@ -622,11 +622,11 @@ type AgentStatus struct {
 
 // StandbyConfig configures automatic suspend/resume lifecycle management for an Agent.
 // When configured on an Agent, the controller manages spec.suspend automatically:
-// it suspends the Agent after idleTimeout with no active Tasks, and resumes it
-// when a new Task arrives.
+// it suspends the Agent after idleTimeout with no active Jobs, and resumes it
+// when a new Job arrives.
 type StandbyConfig struct {
 	// IdleTimeout is the duration after which the Agent is automatically suspended
-	// when there are no running or queued Tasks.
+	// when there are no running or queued Jobs.
 	//
 	// Example: "30m", "1h"
 	IdleTimeout metav1.Duration `json:"idleTimeout"`
@@ -794,7 +794,7 @@ type SystemContainerOverrides struct {
 
 // AgentPodSpec defines advanced Pod configuration for agent pods.
 // This groups all Pod-level settings that control how the agent container runs.
-// These settings apply to the Agent's Deployment and to Task Pods.
+// These settings apply to the Agent's Deployment and to Job Pods.
 type AgentPodSpec struct {
 	// Labels defines additional labels to add to the agent pod.
 	// These labels are applied to the Pod template and enable integration with:
@@ -853,7 +853,7 @@ type AgentPodSpec struct {
 	RuntimeClassName *string `json:"runtimeClassName,omitempty"`
 
 	// Resources specifies the compute resources (CPU, memory) for the agent container.
-	// This applies to both the Agent's Deployment and Task Pods.
+	// This applies to both the Agent's Deployment and Job Pods.
 	// If not specified, uses the cluster's default resource limits.
 	//
 	// Example:

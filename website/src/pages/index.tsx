@@ -25,8 +25,8 @@ spec:
   standby:
     idleTimeout: "30m"`;
 
-const taskYaml = `apiVersion: kubeopencode.io/v1alpha1
-kind: Task
+const jobYaml = `apiVersion: kubeopencode.io/v1alpha1
+kind: Job
 metadata:
   name: update-dependencies
 spec:
@@ -157,7 +157,7 @@ const features: FeatureItem[] = [
     icon: '\u26A1',
     color: '#f59e0b',
     description:
-      'Agents run as persistent Deployments with zero cold start. Shared context across tasks, session history survives restarts.',
+      'Agents run as persistent Deployments with zero cold start. Shared context across jobs, session history survives restarts.',
   },
   {
     title: 'Web Terminal',
@@ -171,28 +171,28 @@ const features: FeatureItem[] = [
     icon: '\uD83D\uDCA4',
     color: '#8b5cf6',
     description:
-      'Agents auto-suspend after idle timeout, auto-resume when new Tasks arrive. Connection-aware \u2014 active sessions prevent suspension.',
+      'Agents auto-suspend after idle timeout, auto-resume when new Jobs arrive. Connection-aware \u2014 active sessions prevent suspension.',
   },
   {
-    title: 'CronTask',
+    title: 'CronJob',
     icon: '\u23F0',
     color: '#ec4899',
     description:
-      'Scheduled and recurring task execution. Concurrency policies (Allow/Forbid/Replace), manual trigger support, and retention control.',
+      'Scheduled and recurring job execution. Concurrency policies (Allow/Forbid/Replace), manual trigger support, and retention control.',
   },
   {
     title: 'Git Auto-Sync',
     icon: '\uD83D\uDD04',
     color: '#10b981',
     description:
-      'HotReload syncs Git contexts in-place without restart. Rollout policy triggers rolling updates with active Task protection.',
+      'HotReload syncs Git contexts in-place without restart. Rollout policy triggers rolling updates with active Job protection.',
   },
   {
     title: 'Concurrency & Quota',
     icon: '\uD83D\uDCCA',
     color: '#f97316',
     description:
-      'Limit concurrent tasks per Agent and rate-limit task starts with sliding time windows. Tasks queue automatically when limits are reached.',
+      'Limit concurrent jobs per Agent and rate-limit job starts with sliding time windows. Jobs queue automatically when limits are reached.',
   },
   {
     title: 'Skills',
@@ -254,7 +254,7 @@ function HowItWorksSection(): ReactNode {
               <Heading as="h3">Define an Agent</Heading>
               <p>
                 Deploy persistent AI agents your team can interact with in real time
-                &mdash; through the web terminal, CLI, or by submitting Tasks.
+                &mdash; through the web terminal, CLI, or by submitting Jobs.
               </p>
               <ul className={styles.stepList}>
                 <li>Zero cold start &mdash; agent is always running</li>
@@ -272,9 +272,9 @@ function HowItWorksSection(): ReactNode {
           <div className={styles.step}>
             <div className={styles.stepNumber}>2</div>
             <div className={styles.stepContent}>
-              <Heading as="h3">Submit a Task</Heading>
+              <Heading as="h3">Submit a Job</Heading>
               <p>
-                Run stable, repeatable AI tasks in ephemeral Pods. Perfect for
+                Run stable, repeatable AI jobs in ephemeral Pods. Perfect for
                 CI/CD pipelines, batch operations, and automated workflows.
               </p>
               <ul className={styles.stepList}>
@@ -285,8 +285,8 @@ function HowItWorksSection(): ReactNode {
               </ul>
             </div>
             <div className={styles.stepCode}>
-              <CodeBlock language="yaml" title="task.yaml">
-                {taskYaml}
+              <CodeBlock language="yaml" title="job.yaml">
+                {jobYaml}
               </CodeBlock>
             </div>
           </div>
@@ -314,7 +314,7 @@ function ArchitectureSection(): ReactNode {
                 <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm-1 2l5 5h-5V4zM6 20V4h5v7h7v9H6z"/>
               </svg>
             </div>
-            <Heading as="h4">Task</Heading>
+            <Heading as="h4">Job</Heading>
             <p>WHAT to do</p>
           </div>
           <div className={styles.archArrow}>

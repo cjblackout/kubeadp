@@ -1,0 +1,801 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.16.5
+  name: cronjobs.kubeopencode.io
+spec:
+  group: kubeopencode.io
+  names:
+    kind: CronJob
+    listKind: CronJobList
+    plural: cronjobs
+    shortNames:
+    - ct
+    singular: cronjob
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.schedule
+      name: Schedule
+      type: string
+    - jsonPath: .spec.suspend
+      name: Suspend
+      type: boolean
+    - jsonPath: .status.active
+      name: Active
+      priority: 1
+      type: integer
+    - jsonPath: .status.lastScheduleTime
+      name: Last Schedule
+      type: date
+    - jsonPath: .status.nextScheduleTime
+      name: Next Schedule
+      priority: 1
+      type: date
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          CronJob defines a scheduled Job execution.
+          CronJob is a Job factory that creates Job objects on a cron schedule.
+          It is analogous to Kubernetes CronJob, but creates Jobs instead of Jobs.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: Spec defines the desired state of CronJob
+            properties:
+              concurrencyPolicy:
+                default: Forbid
+                description: |-
+                  ConcurrencyPolicy specifies how to handle concurrent executions
+                  of Jobs created by this CronJob.
+
+                  - "Allow": allows concurrent Job executions (multiple Jobs can run simultaneously)
+                  - "Forbid": skips the new Job if the previous one is still running (default)
+                  - "Replace": stops the running Job and creates a new one
+                enum:
+                - Allow
+                - Forbid
+                - Replace
+                type: string
+              jobTemplate:
+                description: JobTemplate is the template for Jobs created by this
+                  CronJob.
+                properties:
+                  metadata:
+                    description: |-
+                      Metadata is the metadata to apply to created Jobs.
+                      Only labels and annotations are supported.
+                    properties:
+                      annotations:
+                        additionalProperties:
+                          type: string
+                        description: Annotations to apply to the created Job.
+                        type: object
+                      labels:
+                        additionalProperties:
+                          type: string
+                        description: Labels to apply to the created Job.
+                        type: object
+                    type: object
+                  spec:
+                    description: Spec is the JobSpec for created Jobs.
+                    properties:
+                      actionRequests:
+                        description: |-
+                          ActionRequests is an append-only list of declarative lifecycle/git actions
+                          to execute on the worker job. Each request is executed once per unique ID.
+                        items:
+                          description: JobActionRequest represents a declarative action
+                            to execute on a Job's worker job.
+                          properties:
+                            by:
+                              description: By records the identity that requested
+                                this action.
+                              type: string
+                            exclude:
+                              description: Exclude excludes these file paths from
+                                commit.
+                              items:
+                                type: string
+                              type: array
+                            files:
+                              description: Files specifies file paths for discard.
+                              items:
+                                type: string
+                              type: array
+                            id:
+                              description: |-
+                                ID is a unique identifier for this action request (e.g. UUID or nonce).
+                                The controller executes each ID at most once.
+                              maxLength: 128
+                              minLength: 1
+                              type: string
+                            model:
+                              description: Model optionally overrides the model for
+                                retry or review.
+                              type: string
+                            only:
+                              description: Only restricts commit to these file paths.
+                              items:
+                                type: string
+                              type: array
+                            prompt:
+                              description: Prompt is an optional prompt or message
+                                (used by retry, message, fork, commit).
+                              type: string
+                            type:
+                              description: Type is the action to perform on the worker
+                                job.
+                              enum:
+                              - retry
+                              - kill
+                              - interrupt
+                              - pause
+                              - resume
+                              - message
+                              - compact
+                              - fork
+                              - revert
+                              - unrevert
+                              - commit
+                              - discard
+                              - review
+                              - clean
+                              type: string
+                          required:
+                          - id
+                          - type
+                          type: object
+                        maxItems: 100
+                        type: array
+                      addDirs:
+                        description: |-
+                          AddDirs specifies additional directories to make available in the job worktree.
+                          Maps to POST /api/v1/jobs add_dirs.
+                        items:
+                          type: string
+                        maxItems: 32
+                        type: array
+                      agentRef:
+                        description: |-
+                          AgentRef references a running Agent in the same namespace.
+                          Exactly one of agentRef or templateRef must be set.
+                        properties:
+                          name:
+                            description: Name of the Agent.
+                            type: string
+                        required:
+                        - name
+                        type: object
+                      contexts:
+                        description: |-
+                          Contexts provides additional context for the job.
+                          Contexts are processed in array order, with later contexts taking precedence.
+
+                          Context priority (lowest to highest):
+                            1. Agent/Template contexts (defaults)
+                            2. Job.contexts (Job-specific contexts)
+                            3. Job.description (highest, becomes ${WORKSPACE_DIR}/job.md)
+
+                          Example:
+                            contexts:
+                              - type: Text
+                                text: "Always use conventional commits"
+                              - type: Git
+                                mountPath: src
+                                git:
+                                  repository: https://github.com/org/repo
+                                  ref: main
+                        items:
+                          description: |-
+                            ContextItem defines context with content and mount path.
+                            Used directly in Job/Agent specs to provide additional context for job execution.
+                          properties:
+                            configMap:
+                              description: ConfigMap context (required when Type ==
+                                "ConfigMap")
+                              properties:
+                                key:
+                                  description: |-
+                                    Key specifies a single key to mount as a file.
+                                    If not specified, all keys are mounted as files in the directory.
+                                  type: string
+                                name:
+                                  description: Name of the ConfigMap
+                                  type: string
+                                optional:
+                                  description: Optional specifies whether the ConfigMap
+                                    must exist.
+                                  type: boolean
+                              required:
+                              - name
+                              type: object
+                            description:
+                              description: |-
+                                Description provides human-readable documentation for this context.
+                                This is purely for documentation purposes and does not affect behavior.
+                                Useful for explaining why a context is included or what it provides.
+                              type: string
+                            fileMode:
+                              description: |-
+                                FileMode is the file permission mode for the mounted file (e.g., 0755 for executable scripts).
+                                Only applicable when MountPath is specified.
+                                If not specified, defaults to 0644.
+                              format: int32
+                              type: integer
+                            git:
+                              description: Git context (required when Type == "Git")
+                              properties:
+                                depth:
+                                  default: 1
+                                  description: |-
+                                    Depth specifies the clone depth for shallow cloning.
+                                    1 means shallow clone (fastest), 0 means full clone.
+                                    Defaults to 1 for efficiency.
+                                  type: integer
+                                path:
+                                  description: |-
+                                    Path is the path within the repository to mount.
+                                    Can be a file or directory. If empty, the entire repository is mounted.
+
+                                    Note on .git directory:
+                                      - If Path is empty (entire repo): The mounted directory WILL contain .git/
+                                      - If Path is specified (subdirectory): The mounted directory will NOT contain .git/
+
+                                    Example: ".claude/", "docs/guide.md"
+                                  type: string
+                                recurseSubmodules:
+                                  description: |-
+                                    RecurseSubmodules enables recursive cloning of Git submodules.
+                                    If true, submodules are initialized and cloned along with the repository.
+                                    Defaults to false (submodules are not cloned).
+                                  type: boolean
+                                ref:
+                                  default: HEAD
+                                  description: |-
+                                    Ref is the Git reference (branch, tag, or commit SHA).
+                                    Defaults to "HEAD" if not specified.
+                                  type: string
+                                repository:
+                                  description: |-
+                                    Repository is the Git repository URL.
+                                    Example: "https://github.com/org/contexts"
+                                  type: string
+                                secretRef:
+                                  description: |-
+                                    SecretRef references a Secret containing Git credentials.
+                                    The Secret should contain one of:
+                                      - "username" + "password": For HTTPS token-based auth (password can be a PAT)
+                                      - "ssh-privatekey": For SSH key-based auth
+                                    If not specified, anonymous clone is attempted.
+                                  properties:
+                                    name:
+                                      description: Name of the Secret containing Git
+                                        credentials.
+                                      type: string
+                                  required:
+                                  - name
+                                  type: object
+                                sync:
+                                  description: |-
+                                    Sync configures automatic synchronization of the Git repository.
+                                    Only effective for Agent contexts (ignored for Job contexts).
+                                    When enabled, the repository content is kept up-to-date with the remote.
+                                  properties:
+                                    enabled:
+                                      description: |-
+                                        Enabled enables periodic sync of the Git repository.
+                                        When true, a sidecar container (HotReload) or controller polling (Rollout)
+                                        is used to keep the Git content up-to-date.
+                                      type: boolean
+                                    interval:
+                                      description: |-
+                                        Interval is the polling interval for checking remote changes.
+                                        Default: "5m".
+                                      type: string
+                                    policy:
+                                      default: HotReload
+                                      description: |-
+                                        Policy determines how changes are applied.
+                                        HotReload (default): sidecar pulls changes in-place, no Pod restart.
+                                        Rollout: controller detects changes and triggers Deployment rolling update.
+                                      enum:
+                                      - HotReload
+                                      - Rollout
+                                      type: string
+                                  type: object
+                              required:
+                              - repository
+                              type: object
+                            mountPath:
+                              description: |-
+                                MountPath specifies where this context should be mounted in the agent pod.
+
+                                Path resolution follows Tekton conventions:
+                                - Absolute paths (starting with "/") are used as-is
+                                - Relative paths (NOT starting with "/") are prefixed with the agent's workspaceDir
+
+                                If not specified, the content is appended to job.md with XML tags.
+
+                                Note: For Runtime context type, MountPath is ignored - content is always
+                                appended to job.md.
+                              type: string
+                            name:
+                              description: |-
+                                Name is an optional identifier for this context.
+                                Used for:
+                                  - Logging and debugging (clearer error messages)
+                                  - XML tag generation (appears in job.md context blocks)
+                                  - Context deduplication (same-named contexts can override each other)
+                                If not specified, a default name is generated based on the context type and index.
+                              type: string
+                            runtime:
+                              description: |-
+                                Runtime context (optional when Type == "Runtime")
+                                Enables KubeOpenCode platform awareness. The controller injects a system prompt
+                                that explains the runtime environment to the agent.
+                              type: object
+                            text:
+                              description: |-
+                                Text is the text content (required when Type == "Text").
+                                Contains text content defined directly in YAML.
+                              type: string
+                            type:
+                              description: 'Type of context source: Text, ConfigMap,
+                                Git, Runtime, Secret, or URL'
+                              enum:
+                              - Text
+                              - ConfigMap
+                              - Git
+                              - Runtime
+                              - URL
+                              type: string
+                            url:
+                              description: |-
+                                URL context (required when Type == "URL")
+                                Fetches content from a remote HTTP/HTTPS URL at job execution time.
+                              properties:
+                                headers:
+                                  additionalProperties:
+                                    type: string
+                                  description: |-
+                                    Headers specifies HTTP headers to include in the request.
+                                    Useful for authentication tokens or custom headers.
+                                    Example: {"Authorization": "Bearer token123"}
+                                  type: object
+                                insecureSkipTLSVerify:
+                                  description: |-
+                                    InsecureSkipTLSVerify skips TLS certificate verification.
+                                    WARNING: This is insecure and should only be used for testing
+                                    or with self-signed certificates in controlled environments.
+                                  type: boolean
+                                secretRef:
+                                  description: |-
+                                    SecretRef references a Secret containing authentication credentials.
+                                    The Secret can contain:
+                                      - "token": Used as Bearer token in Authorization header
+                                      - "username" + "password": Used for HTTP Basic authentication
+                                    If both Headers["Authorization"] and SecretRef are specified,
+                                    SecretRef takes precedence.
+                                  properties:
+                                    name:
+                                      description: Name of the Secret containing authentication
+                                        credentials.
+                                      type: string
+                                  required:
+                                  - name
+                                  type: object
+                                source:
+                                  description: |-
+                                    Source is the URL to fetch content from.
+                                    Must be a valid HTTP or HTTPS URL.
+                                  type: string
+                                timeout:
+                                  default: 30
+                                  description: |-
+                                    Timeout specifies the request timeout in seconds.
+                                    Defaults to 30 seconds if not specified.
+                                  format: int32
+                                  type: integer
+                              required:
+                              - source
+                              type: object
+                          required:
+                          - type
+                          type: object
+                          x-kubernetes-validations:
+                          - message: text is required when type is Text
+                            rule: self.type != 'Text' || has(self.text)
+                          - message: configMap is required when type is ConfigMap
+                            rule: self.type != 'ConfigMap' || has(self.configMap)
+                          - message: git is required when type is Git
+                            rule: self.type != 'Git' || has(self.git)
+                          - message: url is required when type is URL
+                            rule: self.type != 'URL' || has(self.url)
+                          - message: mountPath is required for Git context type
+                            rule: self.type != 'Git' || has(self.mountPath)
+                        type: array
+                      description:
+                        description: |-
+                          Description is the job instruction/prompt.
+                          The controller creates ${WORKSPACE_DIR}/job.md with this content
+                          (where WORKSPACE_DIR is configured in Agent.spec.workspaceDir, defaulting to "/workspace").
+                          This is the primary way to tell the agent what to do.
+
+                          Example:
+                            description: "Update all dependencies and create a PR"
+                        type: string
+                      effort:
+                        description: |-
+                          Effort specifies the reasoning effort level (e.g. low, medium, high, max).
+                          Maps to POST /api/v1/jobs effort.
+                        enum:
+                        - low
+                        - medium
+                        - high
+                        - max
+                        type: string
+                      fromPatch:
+                        description: |-
+                          FromPatch specifies a patch to apply to the repository before the job runs.
+                          Maps to POST /api/v1/jobs from_patch_content.
+                        properties:
+                          configMapKeyRef:
+                            description: ConfigMapKeyRef selects a key of a ConfigMap
+                              containing the patch content.
+                            properties:
+                              key:
+                                description: The key to select.
+                                type: string
+                              name:
+                                default: ""
+                                description: |-
+                                  Name of the referent.
+                                  This field is effectively required, but due to backwards compatibility is
+                                  allowed to be empty. Instances of this type with an empty value here are
+                                  almost certainly wrong.
+                                  More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                                type: string
+                              optional:
+                                description: Specify whether the ConfigMap or its
+                                  key must be defined
+                                type: boolean
+                            required:
+                            - key
+                            type: object
+                            x-kubernetes-map-type: atomic
+                          text:
+                            description: Text contains the patch content directly
+                              inline.
+                            type: string
+                        type: object
+                        x-kubernetes-validations:
+                        - message: exactly one of configMapKeyRef or non-empty text
+                            must be specified
+                          rule: (has(self.configMapKeyRef) && !has(self.text)) ||
+                            (!has(self.configMapKeyRef) && has(self.text) && size(self.text)
+                            > 0)
+                      fromWorktree:
+                        description: |-
+                          FromWorktree specifies an existing worktree path or job ID to branch from.
+                          Maps to POST /api/v1/jobs from_worktree.
+                        maxLength: 512
+                        type: string
+                      gitRef:
+                        description: |-
+                          GitRef specifies the git ref (branch, tag, commit) to checkout for the job.
+                          Maps to POST /api/v1/jobs git_ref.
+                        type: string
+                      hindsight:
+                        description: |-
+                          Hindsight specifies Hindsight memory parameters for this job.
+                          Maps to POST /api/v1/jobs hindsight, hindsight_bank, hindsight_query.
+                        properties:
+                          bank:
+                            description: Bank specifies the memory bank id to use.
+                            type: string
+                          enabled:
+                            description: Enabled toggles Hindsight memory for this
+                              job run.
+                            type: boolean
+                          query:
+                            description: Query specifies a custom query to prime Hindsight
+                              context.
+                            type: string
+                        type: object
+                      jobset:
+                        description: |-
+                          Jobset specifies jobset grouping ID for multi-agent coordination.
+                          Maps to POST /api/v1/jobs jobset_id.
+                        maxLength: 128
+                        type: string
+                      maxRuntime:
+                        description: |-
+                          MaxRuntime specifies the maximum runtime for the worker job (maps to max_runtime).
+                          If set, takes precedence over Timeout for the worker's max_runtime parameter.
+                        type: string
+                      model:
+                        description: |-
+                          Model specifies the LLM model to use for this job execution.
+                          Maps to POST /api/v1/jobs model.
+                          Fallback annotation: kubeopencode.io/model.
+                        type: string
+                      plan:
+                        description: |-
+                          Plan specifies whether the agent should run in plan-only mode.
+                          Maps to POST /api/v1/jobs plan.
+                        type: boolean
+                      printTimeout:
+                        description: |-
+                          PrintTimeout specifies the timeout for printing job output.
+                          Maps to POST /api/v1/jobs print_timeout.
+                        type: string
+                      project:
+                        description: |-
+                          Project specifies the target project repository name for this job.
+                          Maps to POST /api/v1/jobs project field.
+                          Fallback annotation: kubeopencode.io/project.
+                        type: string
+                      proxy:
+                        description: |-
+                          Proxy specifies an explicit HTTP proxy URL for this job.
+                          Maps to POST /api/v1/jobs proxy.
+                        maxLength: 512
+                        type: string
+                      sandbox:
+                        description: |-
+                          Sandbox toggles OS sandbox isolation for this job.
+                          Maps to POST /api/v1/jobs sandbox.
+                        type: boolean
+                      templateRef:
+                        description: |-
+                          TemplateRef references an AgentTemplate in the same namespace.
+                          Exactly one of agentRef or templateRef must be set.
+                        properties:
+                          name:
+                            description: Name of the AgentTemplate.
+                            type: string
+                        required:
+                        - name
+                        type: object
+                      timeout:
+                        description: |-
+                          Timeout specifies the maximum duration for job execution (maps to max_runtime).
+                          The timeout clock starts when the Job enters the Running phase (status.startTime),
+                          not when the Job is created. Queue time (Pending/Queued phases) is excluded.
+
+                          If the Job is still running after this duration, the controller stops it
+                          by deleting the Pod (SIGTERM). The Job transitions to Completed with
+                          condition Stopped, reason "Timeout".
+
+                          If not set, the Job runs indefinitely (no timeout).
+
+                          Example: "30m", "1h", "2h30m"
+                        type: string
+                    type: object
+                    x-kubernetes-validations:
+                    - message: either agentRef or templateRef must be specified
+                      rule: has(self.agentRef) || has(self.templateRef)
+                    - message: only one of agentRef or templateRef can be specified
+                      rule: '!(has(self.agentRef) && has(self.templateRef))'
+                required:
+                - spec
+                type: object
+              maxRetainedJobs:
+                default: 10
+                description: |-
+                  MaxRetainedJobs is the maximum number of child Jobs (in any state)
+                  that can exist for this CronJob. When the limit is reached, new
+                  scheduled Jobs are skipped until existing Jobs are cleaned up
+                  (by global KubeOpenCodeConfig cleanup or manual deletion).
+
+                  This acts as a safety valve to prevent unbounded Job accumulation.
+                  Defaults to 10.
+                format: int32
+                minimum: 1
+                type: integer
+              schedule:
+                description: |-
+                  Schedule in Cron format.
+                  Uses standard 5-field cron syntax: minute hour day-of-month month day-of-week.
+
+                  Examples:
+                    "0 9 * * 1-5"   → Every weekday at 09:00
+                    "*/30 * * * *"  → Every 30 minutes
+                    "0 0 1 * *"     → First day of every month at midnight
+                type: string
+              startingDeadlineSeconds:
+                description: |-
+                  StartingDeadlineSeconds is the deadline in seconds for starting
+                  the Job if it misses its scheduled time for any reason.
+                  Missed Jobs past this deadline are counted as missed and skipped.
+                  If not specified, there is no deadline.
+                format: int64
+                minimum: 0
+                type: integer
+              suspend:
+                description: |-
+                  Suspend tells the controller to suspend subsequent executions.
+                  Existing running Jobs are not affected. Defaults to false.
+                type: boolean
+              timeZone:
+                description: |-
+                  TimeZone is the IANA timezone for the cron schedule.
+                  If not specified, UTC is used.
+
+                  Example: "Asia/Shanghai", "America/New_York", "Europe/London"
+                type: string
+            required:
+            - jobTemplate
+            - schedule
+            type: object
+          status:
+            description: Status represents the current status of the CronJob
+            properties:
+              active:
+                description: |-
+                  Active is the number of currently active (Pending/Queued/Running) Jobs
+                  created by this CronJob.
+                format: int32
+                type: integer
+              activeRefs:
+                description: ActiveRefs is the list of references to currently active
+                  Jobs.
+                items:
+                  description: ObjectReference contains enough information to let
+                    you inspect or modify the referred object.
+                  properties:
+                    apiVersion:
+                      description: API version of the referent.
+                      type: string
+                    fieldPath:
+                      description: |-
+                        If referring to a piece of an object instead of an entire object, this string
+                        should contain a valid JSON/Go field access statement, such as desiredState.manifest.containers[2].
+                        For example, if the object reference is to a container within a pod, this would take on a value like:
+                        "spec.containers{name}" (where "name" refers to the name of the container that triggered
+                        the event) or if no container name is specified "spec.containers[2]" (container with
+                        index 2 in this pod). This syntax is chosen only to have some well-defined way of
+                        referencing a part of an object.
+                      type: string
+                    kind:
+                      description: |-
+                        Kind of the referent.
+                        More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+                      type: string
+                    name:
+                      description: |-
+                        Name of the referent.
+                        More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                      type: string
+                    namespace:
+                      description: |-
+                        Namespace of the referent.
+                        More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/
+                      type: string
+                    resourceVersion:
+                      description: |-
+                        Specific resourceVersion to which this reference is made, if any.
+                        More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#concurrency-control-and-consistency
+                      type: string
+                    uid:
+                      description: |-
+                        UID of the referent.
+                        More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#uids
+                      type: string
+                  type: object
+                  x-kubernetes-map-type: atomic
+                type: array
+              conditions:
+                description: Conditions represent the latest available observations
+                  of the CronJob's state.
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              lastScheduleTime:
+                description: |-
+                  LastScheduleTime is the last time a Job was successfully scheduled
+                  (created) by this CronJob.
+                format: date-time
+                type: string
+              lastSuccessfulTime:
+                description: |-
+                  LastSuccessfulTime is the last time a Job created by this CronJob
+                  completed successfully (phase = Completed).
+                format: date-time
+                type: string
+              nextScheduleTime:
+                description: NextScheduleTime is the next calculated schedule time.
+                format: date-time
+                type: string
+              totalExecutions:
+                description: |-
+                  TotalExecutions is the total number of Jobs created by this CronJob
+                  since its creation.
+                format: int64
+                type: integer
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

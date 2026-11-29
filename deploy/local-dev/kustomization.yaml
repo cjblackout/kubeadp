@@ -26,5 +26,5 @@ resources:
   - rbac.yaml
   - agenttemplate.yaml
   - agent.yaml
-  - crontask.yaml
+  - cronjob.yaml
   - registry.yaml

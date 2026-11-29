@@ -298,7 +298,7 @@ func BuildServerDeployment(agent *kubeopenv1alpha1.Agent, agentCfg agentConfig, 
 	envVars := []corev1.EnvVar{
 		{Name: "HOME", Value: homeDir},
 		{Name: "SHELL", Value: DefaultShell},
-		// Commits made through the worker API (task commit) need an identity.
+		// Commits made through the worker API (job commit) need an identity.
 		{Name: "GIT_AUTHOR_NAME", Value: "kubeadp"},
 		{Name: "GIT_AUTHOR_EMAIL", Value: "kubeadp@localhost"},
 		{Name: "GIT_COMMITTER_NAME", Value: "kubeadp"},
@@ -747,8 +747,8 @@ func BuildServerDeployment(agent *kubeopenv1alpha1.Agent, agentCfg agentConfig, 
 		envVars = append(envVars, podNameEnv)
 
 		injectOTelEnv(sysCfg.observability, otelResourceIDs{
-			TaskNamespace: agent.Namespace,
-			AgentName:     agent.Name,
+			JobNamespace: agent.Namespace,
+			AgentName:    agent.Name,
 		}, initContainers, &envVars)
 	}
 

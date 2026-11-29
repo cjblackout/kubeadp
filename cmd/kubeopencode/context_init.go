@@ -49,11 +49,11 @@ which is not possible with direct ConfigMap mounts (read-only in Kubernetes).
 Environment variables:
   WORKSPACE_DIR     Target workspace directory, default: /workspace
   CONFIGMAP_PATH    Path where ConfigMap is mounted, default: /configmap-files
-  FILE_MAPPINGS     JSON array of file mappings: [{"key":"workspace-task.md","targetPath":"/workspace/task.md"}]
+  FILE_MAPPINGS     JSON array of file mappings: [{"key":"workspace-job.md","targetPath":"/workspace/job.md"}]
   DIR_MAPPINGS      JSON array of directory mappings: [{"sourcePath":"/configmap-dir-0","targetPath":"/workspace/guides"}]
 
 Example:
-  FILE_MAPPINGS='[{"key":"workspace-task.md","targetPath":"/workspace/task.md"}]'
+  FILE_MAPPINGS='[{"key":"workspace-job.md","targetPath":"/workspace/job.md"}]'
   DIR_MAPPINGS='[{"sourcePath":"/configmap-dir-0","targetPath":"/workspace/guides"}]'
   /kubeopencode context-init`,
 	RunE: runContextInit,

@@ -28,7 +28,7 @@ var _ = Describe("CA Bundle E2E Tests", Label(LabelAgent), func() {
 	Context("Agent with CA bundle from ConfigMap", func() {
 		It("should mount CA certificate and expose it via CUSTOM_CA_CERT_PATH", func() {
 			agentName := uniqueName("ws-cabundle")
-			taskName := uniqueName("task-cabundle")
+			jobName := uniqueName("job-cabundle")
 			configMapName := uniqueName("ca-bundle")
 			content := "# CA Bundle Test"
 
@@ -65,39 +65,39 @@ var _ = Describe("CA Bundle E2E Tests", Label(LabelAgent), func() {
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
 
-			By("Creating Task using the Agent")
-			task := &kubeopenv1alpha1.Task{
+			By("Creating Job using the Agent")
+			job := &kubeopenv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
-					Name:      taskName,
+					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.TaskSpec{
+				Spec: kubeopenv1alpha1.JobSpec{
 					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
 					Description: &content,
 				},
 			}
-			Expect(k8sClient.Create(ctx, task)).Should(Succeed())
+			Expect(k8sClient.Create(ctx, job)).Should(Succeed())
 
-			By("Waiting for Task to complete")
-			taskKey := types.NamespacedName{Name: taskName, Namespace: testNS}
-			Eventually(func() kubeopenv1alpha1.TaskPhase {
-				t := &kubeopenv1alpha1.Task{}
-				if err := k8sClient.Get(ctx, taskKey, t); err != nil {
+			By("Waiting for Job to complete")
+			jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
+			Eventually(func() kubeopenv1alpha1.JobPhase {
+				t := &kubeopenv1alpha1.Job{}
+				if err := k8sClient.Get(ctx, jobKey, t); err != nil {
 					return ""
 				}
 				return t.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.TaskPhaseCompleted))
+			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseCompleted))
 
 			By("Verifying pod logs contain the CA certificate content and verification marker")
-			jobName := fmt.Sprintf("%s-pod", taskName)
-			logs := getPodLogs(ctx, testNS, jobName)
+			podName := fmt.Sprintf("%s-pod", jobName)
+			logs := getPodLogs(ctx, testNS, podName)
 			Expect(logs).Should(ContainSubstring("CA_BUNDLE_VERIFIED"))
 			Expect(logs).Should(ContainSubstring("BEGIN CERTIFICATE"))
 			Expect(logs).Should(ContainSubstring("END CERTIFICATE"))
 			Expect(logs).Should(ContainSubstring("MIIBkTCB"))
 
 			By("Cleaning up")
-			Expect(k8sClient.Delete(ctx, task)).Should(Succeed())
+			Expect(k8sClient.Delete(ctx, job)).Should(Succeed())
 			Expect(k8sClient.Delete(ctx, agent)).Should(Succeed())
 			Expect(k8sClient.Delete(ctx, cm)).Should(Succeed())
 		})
@@ -106,7 +106,7 @@ var _ = Describe("CA Bundle E2E Tests", Label(LabelAgent), func() {
 	Context("Agent with CA bundle env var verification", func() {
 		It("should set CUSTOM_CA_CERT_PATH environment variable pointing to the mounted CA file", func() {
 			agentName := uniqueName("ws-ca-envvar")
-			taskName := uniqueName("task-ca-envvar")
+			jobName := uniqueName("job-ca-envvar")
 			configMapName := uniqueName("ca-bundle-envvar")
 			content := "# CA Bundle Env Var Test"
 
@@ -143,45 +143,45 @@ var _ = Describe("CA Bundle E2E Tests", Label(LabelAgent), func() {
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
 
-			By("Creating Task using the Agent")
-			task := &kubeopenv1alpha1.Task{
+			By("Creating Job using the Agent")
+			job := &kubeopenv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
-					Name:      taskName,
+					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.TaskSpec{
+				Spec: kubeopenv1alpha1.JobSpec{
 					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
 					Description: &content,
 				},
 			}
-			Expect(k8sClient.Create(ctx, task)).Should(Succeed())
+			Expect(k8sClient.Create(ctx, job)).Should(Succeed())
 
-			By("Waiting for Task to complete")
-			taskKey := types.NamespacedName{Name: taskName, Namespace: testNS}
-			Eventually(func() kubeopenv1alpha1.TaskPhase {
-				t := &kubeopenv1alpha1.Task{}
-				if err := k8sClient.Get(ctx, taskKey, t); err != nil {
+			By("Waiting for Job to complete")
+			jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
+			Eventually(func() kubeopenv1alpha1.JobPhase {
+				t := &kubeopenv1alpha1.Job{}
+				if err := k8sClient.Get(ctx, jobKey, t); err != nil {
 					return ""
 				}
 				return t.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.TaskPhaseCompleted))
+			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseCompleted))
 
 			By("Verifying pod logs contain the expected CUSTOM_CA_CERT_PATH value")
-			jobName := fmt.Sprintf("%s-pod", taskName)
-			logs := getPodLogs(ctx, testNS, jobName)
+			podName := fmt.Sprintf("%s-pod", jobName)
+			logs := getPodLogs(ctx, testNS, podName)
 			Expect(logs).Should(ContainSubstring("CUSTOM_CA_PATH=/etc/ssl/certs/custom-ca/tls.crt"))
 
 			By("Cleaning up")
-			Expect(k8sClient.Delete(ctx, task)).Should(Succeed())
+			Expect(k8sClient.Delete(ctx, job)).Should(Succeed())
 			Expect(k8sClient.Delete(ctx, agent)).Should(Succeed())
 			Expect(k8sClient.Delete(ctx, cm)).Should(Succeed())
 		})
 	})
 
 	Context("Agent without CA bundle (baseline)", func() {
-		It("should complete tasks normally without CA bundle configuration", func() {
+		It("should complete jobs normally without CA bundle configuration", func() {
 			agentName := uniqueName("ws-no-ca")
-			taskName := uniqueName("task-no-ca")
+			jobName := uniqueName("job-no-ca")
 			content := "# No CA Bundle Baseline Test"
 
 			By("Creating Agent without caBundle")
@@ -200,37 +200,37 @@ var _ = Describe("CA Bundle E2E Tests", Label(LabelAgent), func() {
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
 
-			By("Creating Task using the Agent")
-			task := &kubeopenv1alpha1.Task{
+			By("Creating Job using the Agent")
+			job := &kubeopenv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
-					Name:      taskName,
+					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.TaskSpec{
+				Spec: kubeopenv1alpha1.JobSpec{
 					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
 					Description: &content,
 				},
 			}
-			Expect(k8sClient.Create(ctx, task)).Should(Succeed())
+			Expect(k8sClient.Create(ctx, job)).Should(Succeed())
 
-			By("Waiting for Task to complete")
-			taskKey := types.NamespacedName{Name: taskName, Namespace: testNS}
-			Eventually(func() kubeopenv1alpha1.TaskPhase {
-				t := &kubeopenv1alpha1.Task{}
-				if err := k8sClient.Get(ctx, taskKey, t); err != nil {
+			By("Waiting for Job to complete")
+			jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
+			Eventually(func() kubeopenv1alpha1.JobPhase {
+				t := &kubeopenv1alpha1.Job{}
+				if err := k8sClient.Get(ctx, jobKey, t); err != nil {
 					return ""
 				}
 				return t.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.TaskPhaseCompleted))
+			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseCompleted))
 
 			By("Verifying pod logs confirm normal execution without CA bundle")
-			jobName := fmt.Sprintf("%s-pod", taskName)
-			logs := getPodLogs(ctx, testNS, jobName)
+			podName := fmt.Sprintf("%s-pod", jobName)
+			logs := getPodLogs(ctx, testNS, podName)
 			Expect(logs).Should(ContainSubstring("NO_CA_BUNDLE_CONFIGURED"))
 			Expect(logs).Should(ContainSubstring("BASELINE_VERIFIED"))
 
 			By("Cleaning up")
-			Expect(k8sClient.Delete(ctx, task)).Should(Succeed())
+			Expect(k8sClient.Delete(ctx, job)).Should(Succeed())
 			Expect(k8sClient.Delete(ctx, agent)).Should(Succeed())
 		})
 	})

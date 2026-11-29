@@ -1,6 +1,6 @@
 # kubeadp Helm Chart
 
-This Helm chart deploys kubeadp, a Kubernetes-native system for executing AI-powered tasks.
+This Helm chart deploys kubeadp, a Kubernetes-native system for executing AI-powered jobs.
 
 ## Prerequisites
 
@@ -137,7 +137,7 @@ Agent images are configured in Agent CRDs, not in this Helm chart. The server co
 
 ### Cleanup Configuration
 
-Task cleanup is configured via the `KubeOpenCodeConfig` resource (not Helm values):
+Job cleanup is configured via the `KubeOpenCodeConfig` resource (not Helm values):
 
 ```yaml
 apiVersion: kubeopencode.io/v1alpha1
@@ -147,7 +147,7 @@ metadata:
 spec:
   cleanup:
     ttlSecondsAfterFinished: 604800  # 7 days
-    maxRetainedTasks: 100            # Per namespace
+    maxRetainedJobs: 100            # Per namespace
 ```
 
 ## Usage Examples
@@ -172,11 +172,11 @@ spec:
       env: ANTHROPIC_API_KEY
 ```
 
-### Creating a Task
+### Creating a Job
 
 ```yaml
 apiVersion: kubeopencode.io/v1alpha1
-kind: Task
+kind: Job
 metadata:
   name: update-deps
   namespace: kubeopencode-system
@@ -205,21 +205,21 @@ spec:
 
 ### Batch Operations with Helm
 
-For running the same task across multiple targets, use Helm templating:
+For running the same job across multiple targets, use Helm templating:
 
 ```yaml
 # values.yaml
-tasks:
+jobs:
   - name: update-service-a
     repo: service-a
   - name: update-service-b
     repo: service-b
 
-# templates/tasks.yaml
-{{- range .Values.tasks }}
+# templates/jobs.yaml
+{{- range .Values.jobs }}
 ---
 apiVersion: kubeopencode.io/v1alpha1
-kind: Task
+kind: Job
 metadata:
   name: {{ .name }}
 spec:
@@ -237,24 +237,24 @@ spec:
 ```
 
 ```bash
-# Generate and apply multiple tasks
-helm template my-tasks ./chart | kubectl apply -f -
+# Generate and apply multiple jobs
+helm template my-jobs ./chart | kubectl apply -f -
 ```
 
 ### Monitoring Progress
 
 ```bash
-# Watch Task status
-kubectl get tasks -n kubeopencode-system -w
+# Watch Job status
+kubectl get jobs -n kubeopencode-system -w
 
 # View detailed status with events
-kubectl describe task update-deps -n kubeopencode-system
+kubectl describe job update-deps -n kubeopencode-system
 
-# View task logs via CLI
-kubeoc task logs update-deps -n kubeopencode-system -f
+# View job logs via CLI
+kubeoc job logs update-deps -n kubeopencode-system -f
 
-# View task logs via kubectl
-kubectl logs $(kubectl get task update-deps -n kubeopencode-system -o jsonpath='{.status.podName}') -c agent -n kubeopencode-system
+# View job logs via kubectl
+kubectl logs $(kubectl get job update-deps -n kubeopencode-system -o jsonpath='{.status.podName}') -c agent -n kubeopencode-system
 
 # Access the UI (port 2746)
 kubectl port-forward -n kubeopencode-system svc/kubeopencode-server 2746:2746
@@ -298,23 +298,23 @@ kubectl delete namespace kubeopencode-system
 kubectl logs -n kubeopencode-system deployment/kubeopencode-controller
 
 # Check RBAC permissions
-kubectl auth can-i create tasks --as=system:serviceaccount:kubeopencode-system:kubeopencode-controller -n kubeopencode-system
+kubectl auth can-i create jobs --as=system:serviceaccount:kubeopencode-system:kubeopencode-controller -n kubeopencode-system
 ```
 
-### Tasks failing
+### Jobs failing
 
 ```bash
-# List failed Tasks
-kubectl get tasks -n kubeopencode-system --field-selector status.phase=Failed
+# List failed Jobs
+kubectl get jobs -n kubeopencode-system --field-selector status.phase=Failed
 
-# Check Task conditions for error details
-kubectl get task <task-name> -n kubeopencode-system -o jsonpath='{.status.conditions}' | jq .
+# Check Job conditions for error details
+kubectl get job <job-name> -n kubeopencode-system -o jsonpath='{.status.conditions}' | jq .
 
-# View Task pod logs
-kubeoc task logs <task-name> -n kubeopencode-system
+# View Job pod logs
+kubeoc job logs <job-name> -n kubeopencode-system
 
-# Describe Task for events
-kubectl describe task <task-name> -n kubeopencode-system
+# Describe Job for events
+kubectl describe job <job-name> -n kubeopencode-system
 ```
 
 ### Agent not ready

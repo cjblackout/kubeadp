@@ -53,7 +53,7 @@ controller:
 
 # Agent configuration
 # NOTE: Agent ServiceAccount is NOT created by this chart.
-# Users must create their own ServiceAccount and RBAC in each namespace where tasks run,
+# Users must create their own ServiceAccount and RBAC in each namespace where jobs run,
 # and reference it in Agent.spec.serviceAccountName (required field).
 # NOTE: Agent images are configured in Agent CRDs, not in this Helm chart.
 # The server container runs the kubeadp-agent image (bundles kubeadp-agent,
@@ -267,8 +267,8 @@ kubeopencodeConfig:
       # Default false; set true only in trusted environments.
       recordContent: false
       # Additional resource attributes for all spans.
-      # The controller also automatically injects: kubeopencode.task.name,
-      # kubeopencode.task.namespace, kubeopencode.agent.name, k8s.namespace.name, k8s.pod.name.
+      # The controller also automatically injects: kubeopencode.job.name,
+      # kubeopencode.job.namespace, kubeopencode.agent.name, k8s.namespace.name, k8s.pod.name.
       resourceAttributes: {}
 
 rbac:

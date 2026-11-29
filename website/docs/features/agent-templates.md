@@ -3,7 +3,7 @@
 AgentTemplate serves two purposes:
 
 1. **Reusable base configuration for Agents**: Teams define shared settings (images, contexts, credentials) in one template. Individual users create Agents that reference it via `templateRef`.
-2. **Blueprint for ephemeral tasks**: Tasks can reference a template directly via `templateRef` to run one-off, ephemeral Pods without a persistent Agent.
+2. **Blueprint for ephemeral jobs**: Jobs can reference a template directly via `templateRef` to run one-off, ephemeral Pods without a persistent Agent.
 
 ## Creating a Template
 
@@ -57,9 +57,9 @@ spec:
       port: 2375
       targetPort: 2375
       protocol: TCP
-  maxConcurrentTasks: 5
+  maxConcurrentJobs: 5
   quota:
-    maxTaskStarts: 20
+    maxJobStarts: 20
     windowSeconds: 3600
 ```
 
@@ -85,15 +85,15 @@ spec:
     expiresAt: "2026-12-31T23:59:59Z"
 ```
 
-## Running Ephemeral Tasks from a Template
+## Running Ephemeral Jobs from a Template
 
-Tasks can reference a template directly instead of a running Agent. This creates an ephemeral Pod that runs standalone and terminates when done — ideal for batch operations and CI/CD:
+Jobs can reference a template directly instead of a running Agent. This creates an ephemeral Pod that runs standalone and terminates when done — ideal for batch operations and CI/CD:
 
 ```yaml
 apiVersion: kubeopencode.io/v1alpha1
-kind: Task
+kind: Job
 metadata:
-  name: one-off-task
+  name: one-off-job
 spec:
   templateRef:
     name: team-config
@@ -101,7 +101,7 @@ spec:
     Update all dependencies and run tests.
 ```
 
-The Task controller creates a standalone Pod using the template's configuration. No persistent Agent is needed. Exactly one of `agentRef` or `templateRef` must be set on a Task.
+The Job controller creates a standalone Pod using the template's configuration. No persistent Agent is needed. Exactly one of `agentRef` or `templateRef` must be set on a Job.
 
 ## Template Fields Reference
 
@@ -127,8 +127,8 @@ The Task controller creates a standalone Pod using the template's configuration.
 | `imagePullSecrets` | []LocalObjectReference | Private registry authentication |
 | `podSpec` | *AgentPodSpec | Pod-level customization (security, scheduling, volumes) |
 | `extraPorts` | []ExtraPort | Additional Service/Deployment ports |
-| `maxConcurrentTasks` | *int32 | Max concurrent Tasks |
-| `quota` | *QuotaConfig | Rate limiting for Task starts |
+| `maxConcurrentJobs` | *int32 | Max concurrent Jobs |
+| `quota` | *QuotaConfig | Rate limiting for Job starts |
 
 ### Agent-Only Fields (Not Available in Templates)
 

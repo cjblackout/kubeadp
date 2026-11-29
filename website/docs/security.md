@@ -12,8 +12,8 @@ This document covers security considerations and best practices for kubeadp.
 
 kubeadp follows the principle of least privilege:
 
-- **Controller**: ClusterRole with minimal permissions for Tasks, Agents, Pods, ConfigMaps, Secrets, and Events
-- **Agent ServiceAccount**: Namespace-scoped Role with read/update access to Tasks and read-only access to related resources
+- **Controller**: ClusterRole with minimal permissions for Jobs, Agents, Pods, ConfigMaps, Secrets, and Events
+- **Agent ServiceAccount**: Namespace-scoped Role with read/update access to Jobs and read-only access to related resources
 
 ### Web UI User Permissions
 
@@ -21,9 +21,9 @@ The Helm chart includes a `kubeopencode-web-user` ClusterRole with all permissio
 
 | Permission | Resource | Verbs | Used By |
 |-----------|----------|-------|---------|
-| View tasks and agents | `kubeopencode.io` tasks, agents | get, list, watch | Dashboard, task list |
-| Manage tasks | `kubeopencode.io` tasks | create, delete, patch | Task creation, stop, delete |
-| View pods | `""` pods | get, list | Task detail (pod status) |
+| View jobs and agents | `kubeopencode.io` jobs, agents | get, list, watch | Dashboard, job list |
+| Manage jobs | `kubeopencode.io` jobs | create, delete, patch | Job creation, stop, delete |
+| View pods | `""` pods | get, list | Job detail (pod status) |
 | Stream logs | `""` pods/log | get | Log viewer |
 | Web terminal | `""` pods/exec | create | Terminal to agent server pods |
 
@@ -56,7 +56,7 @@ metadata:
   name: kubeopencode-viewer
 rules:
   - apiGroups: ["kubeopencode.io"]
-    resources: ["tasks", "agents"]
+    resources: ["jobs", "agents"]
     verbs: ["get", "list", "watch"]
   - apiGroups: [""]
     resources: ["pods"]
@@ -75,16 +75,16 @@ The `kubeoc` CLI communicates directly with the Kubernetes API using your kubeco
 | Command | Resource | Verbs | Notes |
 |---------|----------|-------|-------|
 | `kubeoc get agents` | `kubeopencode.io` agents | get, list | |
-| `kubeoc get tasks` | `kubeopencode.io` tasks | get, list | |
-| `kubeoc get crontasks` | `kubeopencode.io` crontasks | get, list | |
+| `kubeoc get jobs` | `kubeopencode.io` jobs | get, list | |
+| `kubeoc get cronjobs` | `kubeopencode.io` cronjobs | get, list | |
 | `kubeoc get agenttemplates` | `kubeopencode.io` agenttemplates, agents | get, list | Lists agents to count template references |
 | `kubeoc agent attach` | `kubeopencode.io` agents | get, **patch** | `patch` needed for connection heartbeat annotation |
 | `kubeoc agent attach` | `""` pods, pods/exec | get, list, create | Opens a shell in the agent's server pod via exec (needs `pods` to resolve the pod, `pods/exec` to run the shell) |
 | `kubeoc agent suspend/resume` | `kubeopencode.io` agents | get, update | |
-| `kubeoc task stop` | `kubeopencode.io` tasks | get, update | Adds `kubeopencode.io/stop` annotation |
-| `kubeoc task logs` | `kubeopencode.io` tasks, `""` pods, pods/log | get | |
-| `kubeoc crontask trigger` | `kubeopencode.io` crontasks | get, patch | Adds `kubeopencode.io/trigger` annotation |
-| `kubeoc crontask suspend/resume` | `kubeopencode.io` crontasks | get, update | |
+| `kubeoc job stop` | `kubeopencode.io` jobs | get, update | Adds `kubeopencode.io/stop` annotation |
+| `kubeoc job logs` | `kubeopencode.io` jobs, `""` pods, pods/log | get | |
+| `kubeoc cronjob trigger` | `kubeopencode.io` cronjobs | get, patch | Adds `kubeopencode.io/trigger` annotation |
+| `kubeoc cronjob suspend/resume` | `kubeopencode.io` cronjobs | get, update | |
 
 **Full CLI user ClusterRole:**
 
@@ -96,19 +96,19 @@ metadata:
 rules:
 # View all kubeadp resources
 - apiGroups: ["kubeopencode.io"]
-  resources: ["agents", "agenttemplates", "tasks", "crontasks"]
+  resources: ["agents", "agenttemplates", "jobs", "cronjobs"]
   verbs: ["get", "list"]
 # Manage agents (suspend/resume, connection heartbeat during attach)
 - apiGroups: ["kubeopencode.io"]
   resources: ["agents"]
   verbs: ["update", "patch"]
-# Manage tasks (stop)
+# Manage jobs (stop)
 - apiGroups: ["kubeopencode.io"]
-  resources: ["tasks"]
+  resources: ["jobs"]
   verbs: ["update"]
-# Manage crontasks (trigger, suspend/resume)
+# Manage cronjobs (trigger, suspend/resume)
 - apiGroups: ["kubeopencode.io"]
-  resources: ["crontasks"]
+  resources: ["cronjobs"]
   verbs: ["update", "patch"]
 # View pod status and logs
 - apiGroups: [""]
@@ -246,7 +246,7 @@ credentials:
 
 ## TLS and CA Certificate Management
 
-When Tasks need to access private Git servers or internal HTTPS services that use self-signed or private CA certificates, use the Agent's `caBundle` field to provide custom CA certificates.
+When Jobs need to access private Git servers or internal HTTPS services that use self-signed or private CA certificates, use the Agent's `caBundle` field to provide custom CA certificates.
 
 ### Recommended: Custom CA Bundle
 
@@ -354,7 +354,7 @@ See [HTTP/HTTPS Proxy Configuration](features/enterprise.md#httphttps-proxy-conf
 
 - **Never commit secrets to Git** - use Kubernetes Secrets, External Secrets Operator, or HashiCorp Vault
 - **Apply NetworkPolicies** to limit Agent Pod egress to required endpoints only
-- **Enable Kubernetes audit logging** to track Task creation and execution
+- **Enable Kubernetes audit logging** to track Job creation and execution
 
 ## Share Link Security
 
@@ -383,7 +383,7 @@ See [Pod Configuration](features/pod-configuration.md) for detailed examples.
 
 The controller ClusterRole includes permissions for:
 
-- Tasks, Agents, AgentTemplates, CronTasks, KubeOpenCodeConfigs: full CRUD
+- Jobs, Agents, AgentTemplates, CronJobs, KubeOpenCodeConfigs: full CRUD
 - Pods, ConfigMaps, Secrets, Services, Deployments: managed by the controller
 
 When adding custom RBAC, ensure the controller has `agents/finalizers` permission to set owner references with `blockOwnerDeletion` (required on OpenShift).
@@ -400,7 +400,7 @@ When adding custom RBAC, ensure the controller has `agents/finalizers` permissio
 The controller creates one Secret per Agent, `<agent>-kubeadp`, owned by the Agent, with two random keys: `api-token` (the bearer token of the worker's `/api/v1` API) and `jobset-root-key` (the root key of the worker's agent-to-agent messaging). The Secret is generated once and never rotated or overwritten by reconcile.
 
 - The server Pod mounts both keys read-only at `/etc/kubeadp` (`KUBEADP_API_TOKEN_FILE`, `KUBEADP_JOBSET_ROOT_KEY_FILE`).
-- Task Pods mount only the `api-token` key, read-only with mode 0400, at `/etc/kubeadp-client`. The jobset root key never leaves the server Pod.
+- Job Pods mount only the `api-token` key, read-only with mode 0400, at `/etc/kubeadp-client`. The jobset root key never leaves the server Pod.
 - The controller and the KubeOpenCode server read the token from the Secret to query job results and to proxy requests to the worker. The server adds the bearer header itself; the token is never forwarded to the browser, written to logs, events or status.
 - Agents get no Kubernetes API rights, as before.
 - The sandbox of a worker job only passes through environment variables on its allow-list. The controller sets `KUBEADP_SANDBOX_ENV_ALLOW` to `OPENCODE_*` plus the environment variable names of the Agent's env-type credentials (names only, never values).
@@ -412,26 +412,26 @@ When authentication is enabled, every `/api/v1` endpoint enforces a Kubernetes `
 | Method & Path | Resource | Verb | Subresource |
 | :--- | :--- | :--- | :--- |
 | `GET /api/v1/info` | `kubeopencodeconfigs` | `get` | — |
-| `GET /api/v1/namespaces` | `tasks` | `list` | — |
-| `GET /api/v1/tasks` | `tasks` | `list` | — |
-| `GET /api/v1/namespaces/{ns}/tasks/` | `tasks` | `list` | — |
-| `POST /api/v1/namespaces/{ns}/tasks/` | `tasks` | `create` | — |
-| `GET /api/v1/namespaces/{ns}/tasks/{name}` | `tasks` | `get` | — |
-| `DELETE /api/v1/namespaces/{ns}/tasks/{name}` | `tasks` | `delete` | — |
-| `POST /api/v1/namespaces/{ns}/tasks/{name}/stop` | `tasks` | `update` | `stop` |
-| `GET /api/v1/namespaces/{ns}/tasks/{name}/logs` | `tasks` | `get` | `logs` |
-| `GET /api/v1/namespaces/{ns}/tasks/{name}/job-log` | `tasks` | `get` | `logs` |
-| `GET /api/v1/namespaces/{ns}/tasks/{name}/session` | `tasks` | `get` | `session` |
-| `GET /api/v1/namespaces/{ns}/tasks/{name}/session/messages` | `tasks` | `get` | `session` |
-| `POST /api/v1/namespaces/{ns}/tasks/{name}/{retry,kill,commit,discard,clean,review,message,interrupt,pause,compact,fork,revert}` | `tasks` | `update` | `<action>` |
-| `GET /api/v1/namespaces/{ns}/tasks/{name}/{export,diff,files,events,todo,permissions}` | `tasks` | `get` | `<inspection>` |
-| `GET /api/v1/namespaces/{ns}/tasks/{name}/cat` | `tasks` | `get` | `files` |
-| `GET /api/v1/crontasks`, `GET .../crontasks/` | `crontasks` | `list` | — |
-| `POST .../crontasks/` | `crontasks` | `create` | — |
-| `GET .../crontasks/{name}`, `GET .../history` | `crontasks` | `get` | — |
-| `PUT .../crontasks/{name}`, `POST .../suspend`, `POST .../resume` | `crontasks` | `update` | — |
-| `DELETE .../crontasks/{name}` | `crontasks` | `delete` | — |
-| `POST .../crontasks/{name}/trigger` | `crontasks` | `create` | `trigger` |
+| `GET /api/v1/namespaces` | `jobs` | `list` | — |
+| `GET /api/v1/jobs` | `jobs` | `list` | — |
+| `GET /api/v1/namespaces/{ns}/jobs/` | `jobs` | `list` | — |
+| `POST /api/v1/namespaces/{ns}/jobs/` | `jobs` | `create` | — |
+| `GET /api/v1/namespaces/{ns}/jobs/{name}` | `jobs` | `get` | — |
+| `DELETE /api/v1/namespaces/{ns}/jobs/{name}` | `jobs` | `delete` | — |
+| `POST /api/v1/namespaces/{ns}/jobs/{name}/stop` | `jobs` | `update` | `stop` |
+| `GET /api/v1/namespaces/{ns}/jobs/{name}/logs` | `jobs` | `get` | `logs` |
+| `GET /api/v1/namespaces/{ns}/jobs/{name}/job-log` | `jobs` | `get` | `logs` |
+| `GET /api/v1/namespaces/{ns}/jobs/{name}/session` | `jobs` | `get` | `session` |
+| `GET /api/v1/namespaces/{ns}/jobs/{name}/session/messages` | `jobs` | `get` | `session` |
+| `POST /api/v1/namespaces/{ns}/jobs/{name}/{retry,kill,commit,discard,clean,review,message,interrupt,pause,compact,fork,revert}` | `jobs` | `update` | `<action>` |
+| `GET /api/v1/namespaces/{ns}/jobs/{name}/{export,diff,files,events,todo,permissions}` | `jobs` | `get` | `<inspection>` |
+| `GET /api/v1/namespaces/{ns}/jobs/{name}/cat` | `jobs` | `get` | `files` |
+| `GET /api/v1/cronjobs`, `GET .../cronjobs/` | `cronjobs` | `list` | — |
+| `POST .../cronjobs/` | `cronjobs` | `create` | — |
+| `GET .../cronjobs/{name}`, `GET .../history` | `cronjobs` | `get` | — |
+| `PUT .../cronjobs/{name}`, `POST .../suspend`, `POST .../resume` | `cronjobs` | `update` | — |
+| `DELETE .../cronjobs/{name}` | `cronjobs` | `delete` | — |
+| `POST .../cronjobs/{name}/trigger` | `cronjobs` | `create` | `trigger` |
 | `GET /api/v1/agenttemplates`, `GET .../agenttemplates/` | `agenttemplates` | `list` | — |
 | `POST .../agenttemplates/` | `agenttemplates` | `create` | — |
 | `GET .../agenttemplates/{name}` | `agenttemplates` | `get` | — |

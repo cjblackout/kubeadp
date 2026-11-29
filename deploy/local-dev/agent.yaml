@@ -23,11 +23,11 @@ spec:
     workspace:
       size: "5Gi"
 
-  # Standby: auto-suspend after 30min idle, auto-resume when new Task arrives
+  # Standby: auto-suspend after 30min idle, auto-resume when new Job arrives
   standby:
     idleTimeout: "30m"
 
-  maxConcurrentTasks: 3
+  maxConcurrentJobs: 3
 
   # OpenCode configuration (overrides template config)
   # Controls model selection, credentials, and behavior.

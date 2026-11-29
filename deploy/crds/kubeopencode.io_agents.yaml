@@ -28,8 +28,8 @@ spec:
     - jsonPath: .spec.serviceAccountName
       name: ServiceAccount
       type: string
-    - jsonPath: .spec.maxConcurrentTasks
-      name: MaxTasks
+    - jsonPath: .spec.maxConcurrentJobs
+      name: MaxJobs
       priority: 1
       type: integer
     - jsonPath: .status.ready
@@ -44,7 +44,7 @@ spec:
         description: |-
           Agent defines a running AI agent instance.
           When created, the controller provisions a Deployment (running OpenCode server) and a Service.
-          Tasks reference Agents via agentRef and connect using `opencode run --attach`.
+          Jobs reference Agents via agentRef and connect using `opencode run --attach`.
         properties:
           apiVersion:
             description: |-
@@ -78,8 +78,8 @@ spec:
                 description: |-
                   AttachImage specifies the lightweight image used for --attach Pods.
 
-                  Deprecated: ignored. Task Pods submit jobs to the Agent's kubeadp-agent
-                  worker through kubeopencode task-submit from the system image; no
+                  Deprecated: ignored. Job Pods submit jobs to the Agent's kubeadp-agent
+                  worker through kubeopencode job-submit from the system image; no
                   attach image is used any more. Kept for CRD compatibility.
                 type: string
               caBundle:
@@ -139,14 +139,14 @@ spec:
                   This is optional and overrides the default ENTRYPOINT of the container image.
 
                   If not specified, defaults to:
-                    ["sh", "-c", "/tools/opencode run \"$(cat ${WORKSPACE_DIR}/task.md)\""]
+                    ["sh", "-c", "/tools/opencode run \"$(cat ${WORKSPACE_DIR}/job.md)\""]
 
-                  The command defines HOW the agent executes tasks. Most users should not
+                  The command defines HOW the agent executes jobs. Most users should not
                   need to customize this. Override only if you need custom execution behavior.
 
                   ## Example
 
-                    command: ["sh", "-c", "/tools/opencode run --format json \"$(cat /workspace/task.md)\""]
+                    command: ["sh", "-c", "/tools/opencode run --format json \"$(cat /workspace/job.md)\""]
                 items:
                   type: string
                 type: array
@@ -228,20 +228,20 @@ spec:
                   rule: '!(has(self.configMapRef) && has(self.secretRef))'
               contexts:
                 description: |-
-                  Contexts provides default contexts for all tasks using this Agent.
+                  Contexts provides default contexts for all jobs using this Agent.
                   These have the lowest priority in context merging.
 
                   Context priority (lowest to highest):
                     1. Agent.contexts (Agent-level defaults)
-                    2. Task.contexts (Task-specific contexts)
-                    3. Task.description (highest, becomes ${WORKSPACE_DIR}/task.md)
+                    2. Job.contexts (Job-specific contexts)
+                    3. Job.description (highest, becomes ${WORKSPACE_DIR}/job.md)
 
                   Use this for organization-wide defaults like coding standards, security policies,
-                  or common tool configurations that should apply to all tasks.
+                  or common tool configurations that should apply to all jobs.
                 items:
                   description: |-
                     ContextItem defines context with content and mount path.
-                    Used directly in Task/Agent specs to provide additional context for task execution.
+                    Used directly in Job/Agent specs to provide additional context for job execution.
                   properties:
                     configMap:
                       description: ConfigMap context (required when Type == "ConfigMap")
@@ -329,7 +329,7 @@ spec:
                         sync:
                           description: |-
                             Sync configures automatic synchronization of the Git repository.
-                            Only effective for Agent contexts (ignored for Task contexts).
+                            Only effective for Agent contexts (ignored for Job contexts).
                             When enabled, the repository content is kept up-to-date with the remote.
                           properties:
                             enabled:
@@ -365,17 +365,17 @@ spec:
                         - Absolute paths (starting with "/") are used as-is
                         - Relative paths (NOT starting with "/") are prefixed with the agent's workspaceDir
 
-                        If not specified, the content is appended to task.md with XML tags.
+                        If not specified, the content is appended to job.md with XML tags.
 
                         Note: For Runtime context type, MountPath is ignored - content is always
-                        appended to task.md.
+                        appended to job.md.
                       type: string
                     name:
                       description: |-
                         Name is an optional identifier for this context.
                         Used for:
                           - Logging and debugging (clearer error messages)
-                          - XML tag generation (appears in task.md context blocks)
+                          - XML tag generation (appears in job.md context blocks)
                           - Context deduplication (same-named contexts can override each other)
                         If not specified, a default name is generated based on the context type and index.
                       type: string
@@ -403,7 +403,7 @@ spec:
                     url:
                       description: |-
                         URL context (required when Type == "URL")
-                        Fetches content from a remote HTTP/HTTPS URL at task execution time.
+                        Fetches content from a remote HTTP/HTTPS URL at job execution time.
                       properties:
                         headers:
                           additionalProperties:
@@ -558,7 +558,7 @@ spec:
                 type: string
               executorImage:
                 description: |-
-                  ExecutorImage specifies the main worker container image for task execution.
+                  ExecutorImage specifies the main worker container image for job execution.
                   The container image that actually runs the kubeadp-agent worker in the
                   server Deployment. When set explicitly, the kubeadp-init container
                   provisions /tools with kubeadp-agent, agent-run and the opencode CLI.
@@ -653,20 +653,20 @@ spec:
                   to /tools when an explicit executorImage is used.
                   If not specified, defaults to "ghcr.io/cjblackout/kubeadp-agent:2026.11.64".
                 type: string
-              maxConcurrentTasks:
+              maxConcurrentJobs:
                 description: |-
-                  MaxConcurrentTasks limits the number of Tasks that can run concurrently
-                  using this Agent. When the limit is reached, new Tasks will enter Queued
+                  MaxConcurrentJobs limits the number of Jobs that can run concurrently
+                  using this Agent. When the limit is reached, new Jobs will enter Queued
                   phase until capacity becomes available.
 
                   This is useful when the Agent uses backend AI services with rate limits
                   (e.g., Claude, Gemini API quotas) to prevent overwhelming the service.
 
                   - nil or 0: unlimited (default behavior, no concurrency limit)
-                  - positive number: maximum number of Tasks that can be in Running phase
+                  - positive number: maximum number of Jobs that can be in Running phase
 
                   Example:
-                    maxConcurrentTasks: 3  # Only 3 Tasks can run at once
+                    maxConcurrentJobs: 3  # Only 3 Jobs can run at once
                 format: int32
                 type: integer
               orchestrator:
@@ -3646,7 +3646,7 @@ spec:
                   resources:
                     description: |-
                       Resources specifies the compute resources (CPU, memory) for the agent container.
-                      This applies to both the Agent's Deployment and Task Pods.
+                      This applies to both the Agent's Deployment and Job Pods.
                       If not specified, uses the cluster's default resource limits.
 
                       Example:
@@ -6260,7 +6260,7 @@ spec:
                 default: 4096
                 description: |-
                   Port is the port OpenCode server listens on inside the Agent's Deployment.
-                  Tasks connect to the Agent via this port using `opencode run --attach`.
+                  Jobs connect to the Agent via this port using `opencode run --attach`.
                   Defaults to 4096 if not specified.
                 format: int32
                 maximum: 65535
@@ -6314,19 +6314,19 @@ spec:
                 type: object
               quota:
                 description: |-
-                  Quota defines rate limiting for Task starts within a sliding time window.
-                  When configured, Tasks will be queued if the quota is exceeded.
-                  This is complementary to maxConcurrentTasks:
-                    - maxConcurrentTasks: limits how many Tasks run at once
-                    - quota: limits how quickly new Tasks can start
+                  Quota defines rate limiting for Job starts within a sliding time window.
+                  When configured, Jobs will be queued if the quota is exceeded.
+                  This is complementary to maxConcurrentJobs:
+                    - maxConcurrentJobs: limits how many Jobs run at once
+                    - quota: limits how quickly new Jobs can start
 
                   Example:
                     quota:
-                      maxTaskStarts: 10
-                      windowSeconds: 3600  # 10 tasks per hour
+                      maxJobStarts: 10
+                      windowSeconds: 3600  # 10 jobs per hour
                 properties:
-                  maxTaskStarts:
-                    description: MaxTaskStarts is the maximum number of Task starts
+                  maxJobStarts:
+                    description: MaxJobStarts is the maximum number of Job starts
                       allowed within the window.
                     format: int32
                     minimum: 1
@@ -6334,13 +6334,13 @@ spec:
                   windowSeconds:
                     description: |-
                       WindowSeconds defines the sliding window duration in seconds.
-                      For example, 3600 (1 hour) means "max N tasks per hour".
+                      For example, 3600 (1 hour) means "max N jobs per hour".
                     format: int32
                     maximum: 86400
                     minimum: 60
                     type: integer
                 required:
-                - maxTaskStarts
+                - maxJobStarts
                 - windowSeconds
                 type: object
               role:
@@ -6517,8 +6517,8 @@ spec:
                 description: |-
                   Standby configures automatic suspend/resume lifecycle management.
                   When configured, the controller automatically:
-                    - Suspends the Agent (sets spec.suspend=true) after idleTimeout with no active Tasks
-                    - Resumes the Agent (sets spec.suspend=false) when a new Task arrives
+                    - Suspends the Agent (sets spec.suspend=true) after idleTimeout with no active Jobs
+                    - Resumes the Agent (sets spec.suspend=false) when a new Job arrives
 
                   Without standby, spec.suspend is controlled only by the user.
 
@@ -6529,7 +6529,7 @@ spec:
                   idleTimeout:
                     description: |-
                       IdleTimeout is the duration after which the Agent is automatically suspended
-                      when there are no running or queued Tasks.
+                      when there are no running or queued Jobs.
 
                       Example: "30m", "1h"
                     type: string
@@ -6540,7 +6540,7 @@ spec:
                 description: |-
                   Suspend scales the Agent's Deployment to 0 replicas when true.
                   The Agent is stopped but PVCs and Service are retained, so it
-                  can be resumed without data loss. Tasks targeting a suspended Agent
+                  can be resumed without data loss. Jobs targeting a suspended Agent
                   enter Queued phase until the Agent is resumed.
 
                   This field can be set by users (via kubectl/UI) or by the controller
@@ -6938,7 +6938,7 @@ spec:
               workspaceDir:
                 description: |-
                   WorkspaceDir specifies the working directory inside the agent container.
-                  This is where task.md and context files are mounted.
+                  This is where job.md and context files are mounted.
                   The agent image must support the WORKSPACE_DIR environment variable.
                   When templateRef is set, this field is inherited from the template if not specified.
                 pattern: ^/.*
@@ -7015,11 +7015,39 @@ spec:
                 type: string
               idleSince:
                 description: |-
-                  IdleSince records when the Agent became idle (no running or queued Tasks).
-                  Nil when Tasks are active. Used with spec.standby to determine
+                  IdleSince records when the Agent became idle (no running or queued Jobs).
+                  Nil when Jobs are active. Used with spec.standby to determine
                   when to auto-suspend.
                 format: date-time
                 type: string
+              jobStartHistory:
+                description: |-
+                  JobStartHistory tracks recent Job starts for quota enforcement.
+                  The controller prunes entries older than the quota window automatically.
+                  This is only populated when quota is configured on the Agent.
+                items:
+                  description: |-
+                    JobStartRecord represents a record of a Job start for quota tracking.
+                    Stored in AgentStatus to persist across controller restarts.
+                  properties:
+                    jobName:
+                      description: JobName is the name of the Job that was started.
+                      type: string
+                    jobNamespace:
+                      description: JobNamespace is the namespace of the Job.
+                      type: string
+                    startTime:
+                      description: StartTime is when the Job transitioned to Running
+                        phase.
+                      format: date-time
+                      type: string
+                  required:
+                  - jobName
+                  - jobNamespace
+                  - startTime
+                  type: object
+                type: array
+                x-kubernetes-list-type: atomic
               observedGeneration:
                 description: ObservedGeneration is the most recent generation observed
                   by the controller.
@@ -7053,7 +7081,7 @@ spec:
                 type: object
               ready:
                 description: Ready indicates whether the Agent's Deployment is ready
-                  to accept tasks.
+                  to accept jobs.
                 type: boolean
               role:
                 description: Role mirrors spec.role.
@@ -7091,39 +7119,11 @@ spec:
                   When true, Ready is always false. Use this to distinguish "suspended"
                   from "not ready due to an issue".
                 type: boolean
-              taskStartHistory:
-                description: |-
-                  TaskStartHistory tracks recent Task starts for quota enforcement.
-                  The controller prunes entries older than the quota window automatically.
-                  This is only populated when quota is configured on the Agent.
-                items:
-                  description: |-
-                    TaskStartRecord represents a record of a Task start for quota tracking.
-                    Stored in AgentStatus to persist across controller restarts.
-                  properties:
-                    startTime:
-                      description: StartTime is when the Task transitioned to Running
-                        phase.
-                      format: date-time
-                      type: string
-                    taskName:
-                      description: TaskName is the name of the Task that was started.
-                      type: string
-                    taskNamespace:
-                      description: TaskNamespace is the namespace of the Task.
-                      type: string
-                  required:
-                  - startTime
-                  - taskName
-                  - taskNamespace
-                  type: object
-                type: array
-                x-kubernetes-list-type: atomic
               url:
                 description: |-
                   URL is the in-cluster URL to reach the Agent's OpenCode server.
                   Format: "http://{service-name}.{namespace}.svc.cluster.local:{port}"
-                  Tasks use this URL with `opencode run --attach` to connect to the Agent.
+                  Jobs use this URL with `opencode run --attach` to connect to the Agent.
                 type: string
               worker:
                 description: |-

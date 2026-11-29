@@ -614,17 +614,17 @@ var _ = Describe("AgentController", func() {
 				return *deployment.Spec.Replicas
 			}, standbyTimeout, interval).Should(Equal(int32(0)))
 
-			By("Creating a Task targeting the suspended Agent to trigger auto-resume")
-			task := &kubeopenv1alpha1.Task{
+			By("Creating a Job targeting the suspended Agent to trigger auto-resume")
+			job := &kubeopenv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
-					Name:      "test-standby-resume-task",
+					Name:      "test-standby-resume-job",
 					Namespace: agentNamespace,
 				},
-				Spec: kubeopenv1alpha1.TaskSpec{
+				Spec: kubeopenv1alpha1.JobSpec{
 					AgentRef: &kubeopenv1alpha1.AgentReference{Name: agentName},
 				},
 			}
-			Expect(k8sClient.Create(ctx, task)).Should(Succeed())
+			Expect(k8sClient.Create(ctx, job)).Should(Succeed())
 
 			By("Expecting controller to auto-resume (spec.suspend=false)")
 			Eventually(func() bool {
@@ -636,7 +636,7 @@ var _ = Describe("AgentController", func() {
 					return true
 				}
 				return a.Spec.Suspend
-			}, timeout, interval).Should(BeFalse(), "spec.suspend should be set to false by standby controller on new task")
+			}, timeout, interval).Should(BeFalse(), "spec.suspend should be set to false by standby controller on new job")
 
 			By("Expecting Deployment to scale back to 1 replica")
 			Eventually(func() int32 {
@@ -654,7 +654,7 @@ var _ = Describe("AgentController", func() {
 			}, timeout, interval).Should(Equal(int32(1)))
 
 			By("Cleaning up")
-			Expect(k8sClient.Delete(ctx, task)).Should(Succeed())
+			Expect(k8sClient.Delete(ctx, job)).Should(Succeed())
 			Expect(k8sClient.Delete(ctx, agent)).Should(Succeed())
 		})
 

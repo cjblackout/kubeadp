@@ -40,7 +40,7 @@ function AgentCreatePage() {
   const [sandboxEnvAllow, setSandboxEnvAllow] = useState('');
 
   // P1: Common configuration
-  const [maxConcurrentTasks, setMaxConcurrentTasks] = useState('');
+  const [maxConcurrentJobs, setMaxConcurrentJobs] = useState('');
   const [standbyIdleTimeout, setStandbyIdleTimeout] = useState('');
   const [sessionsEnabled, setSessionsEnabled] = useState(false);
   const [sessionsSize, setSessionsSize] = useState('');
@@ -151,9 +151,9 @@ function AgentCreatePage() {
     }
 
     // P1
-    if (maxConcurrentTasks) {
-      const parsed = parseInt(maxConcurrentTasks, 10);
-      if (!isNaN(parsed)) agent.maxConcurrentTasks = parsed;
+    if (maxConcurrentJobs) {
+      const parsed = parseInt(maxConcurrentJobs, 10);
+      if (!isNaN(parsed)) agent.maxConcurrentJobs = parsed;
     }
     if (standbyIdleTimeout) agent.standby = { idleTimeout: standbyIdleTimeout };
 
@@ -376,14 +376,14 @@ function AgentCreatePage() {
 
             <div className="grid grid-cols-2 gap-4 mb-4">
               <div>
-                <label htmlFor="maxConcurrentTasks" className={labelClass}>
-                  Max Concurrent Tasks <span className="normal-case tracking-normal text-stone-300">(optional)</span>
+                <label htmlFor="maxConcurrentJobs" className={labelClass}>
+                  Max Concurrent Jobs <span className="normal-case tracking-normal text-stone-300">(optional)</span>
                 </label>
                 <input
                   type="number"
-                  id="maxConcurrentTasks"
-                  value={maxConcurrentTasks}
-                  onChange={(e) => setMaxConcurrentTasks(e.target.value)}
+                  id="maxConcurrentJobs"
+                  value={maxConcurrentJobs}
+                  onChange={(e) => setMaxConcurrentJobs(e.target.value)}
                   min="1"
                   placeholder="Unlimited"
                   className={inputClass}
@@ -401,7 +401,7 @@ function AgentCreatePage() {
                   placeholder="e.g. 30m, 1h"
                   className={monoInputClass}
                 />
-                <p className="mt-1 text-xs text-stone-400">Auto-suspend after idle, auto-resume on new task</p>
+                <p className="mt-1 text-xs text-stone-400">Auto-suspend after idle, auto-resume on new job</p>
               </div>
             </div>
 

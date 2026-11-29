@@ -2292,9 +2292,9 @@ func TestBuildServerDeployment_OTelEnabled(t *testing.T) {
 					t.Errorf("expected OTEL_RESOURCE_ATTRIBUTES to contain %q, got %q", expected, env.Value)
 				}
 			}
-			// Server-mode should NOT have kubeopencode.task.name
-			if strings.Contains(env.Value, "kubeopencode.task.name=") {
-				t.Errorf("OTEL_RESOURCE_ATTRIBUTES should not contain kubeopencode.task.name for server-mode, got: %s", env.Value)
+			// Server-mode should NOT have kubeopencode.job.name
+			if strings.Contains(env.Value, "kubeopencode.job.name=") {
+				t.Errorf("OTEL_RESOURCE_ATTRIBUTES should not contain kubeopencode.job.name for server-mode, got: %s", env.Value)
 			}
 		}
 	}

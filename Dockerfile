@@ -51,7 +51,7 @@ LABEL org.opencontainers.image.revision="${GIT_COMMIT}" \
       org.opencontainers.image.created="${BUILD_TIME}" \
       org.opencontainers.image.source="https://github.com/kubeopencode/kubeopencode" \
       org.opencontainers.image.title="kubeopencode" \
-      org.opencontainers.image.description="KubeOpenCode - Kubernetes-native AI task execution"
+      org.opencontainers.image.description="KubeOpenCode - Kubernetes-native AI job execution"
 
 # Copy the binary from builder
 COPY --from=builder /workspace/kubeopencode /kubeopencode

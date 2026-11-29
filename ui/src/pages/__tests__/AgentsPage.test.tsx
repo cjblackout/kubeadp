@@ -16,7 +16,7 @@ describe('AgentsPage', () => {
   it('renders page title and description', () => {
     renderWithProviders(<AgentsPage />, { initialEntries: ['/agents'] });
     expect(screen.getByText('Agents')).toBeInTheDocument();
-    expect(screen.getByText('Browse available AI agents for task execution')).toBeInTheDocument();
+    expect(screen.getByText('Browse available AI agents for job execution')).toBeInTheDocument();
   });
 
   it('renders agent cards from API', async () => {
@@ -42,7 +42,7 @@ describe('AgentsPage', () => {
     expect(credentialLabels.length).toBeGreaterThan(0);
   });
 
-  it('shows maxConcurrentTasks when set', async () => {
+  it('shows maxConcurrentJobs when set', async () => {
     renderWithProviders(<AgentsPage />, { initialEntries: ['/agents'] });
 
     await waitFor(() => {

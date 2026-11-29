@@ -6,9 +6,9 @@ kubeadp brings Agentic AI capabilities into the Kubernetes ecosystem. By leverag
 
 ### Core Goals
 
-- Use Kubernetes CRDs to define Task and Agent resources
+- Use Kubernetes CRDs to define Job and Agent resources
 - Use Controller pattern to manage resource lifecycle
-- Agents run as persistent Deployments; Tasks execute via lightweight attach Pods or ephemeral template Pods
+- Agents run as persistent Deployments; Jobs execute via lightweight attach Pods or ephemeral template Pods
 - Seamless integration with Kubernetes ecosystem
 
 ### Key Advantages
@@ -17,19 +17,19 @@ kubeadp brings Agentic AI capabilities into the Kubernetes ecosystem. By leverag
 - **Declarative Management**: Use K8s resource definitions, supports GitOps
 - **Infrastructure Reuse**: Logs, monitoring, auth/authz all leverage K8s capabilities
 - **Simplified Operations**: Manage with standard K8s tools (kubectl, dashboard)
-- **Batch Operations**: Use Helm/Kustomize to create multiple Tasks (Kubernetes-native approach)
+- **Batch Operations**: Use Helm/Kustomize to create multiple Jobs (Kubernetes-native approach)
 
 ### External Integrations
 
-kubeadp focuses on the core Task/Agent abstraction. For advanced features, integrate with external projects:
+kubeadp focuses on the core Job/Agent abstraction. For advanced features, integrate with external projects:
 
 | Feature | Recommended Integration |
 |---------|------------------------|
 | Workflow orchestration | [Argo Workflows](https://argoproj.github.io/argo-workflows/) |
 | Event-driven triggers | [Argo Events](https://argoproj.github.io/argo-events/) |
-| Scheduled execution | [CronTask](features/crontask.md) (built-in) |
+| Scheduled execution | [CronJob](features/cronjob.md) (built-in) |
 
-See the [kubeopencode/dogfooding](https://github.com/kubeopencode/dogfooding) repository for examples of GitHub webhook integration using Argo Events that creates kubeadp Tasks.
+See the [kubeopencode/dogfooding](https://github.com/kubeopencode/dogfooding) repository for examples of GitHub webhook integration using Argo Events that creates kubeadp Jobs.
 
 ---
 
@@ -48,12 +48,12 @@ graph TB
         subgraph DP["Data Plane"]
             Agent["Agent Deployment<br/><i>kubeadp-agent worker (persistent)</i>"]
             AgentSvc["Agent Service<br/><i>ClusterIP</i>"]
-            TaskPod1["Task Pod (agentRef)<br/><i>kubeopencode task-submit</i>"]
-            TaskPod2["Task Pod (templateRef)<br/><i>opencode run (standalone)</i>"]
+            JobPod1["Job Pod (agentRef)<br/><i>kubeopencode job-submit</i>"]
+            JobPod2["Job Pod (templateRef)<br/><i>opencode run (standalone)</i>"]
         end
 
         subgraph Storage["Storage"]
-            etcd["etcd<br/><i>Task · Agent · CronTask CRs</i>"]
+            etcd["etcd<br/><i>Job · Agent · CronJob CRs</i>"]
             PVC["PVCs<br/><i>Sessions · Workspace</i>"]
             CM["ConfigMaps / Secrets<br/><i>Context · Credentials</i>"]
         end
@@ -66,9 +66,9 @@ graph TB
     API --> Controller
     Controller --> Agent
     Controller --> AgentSvc
-    Controller --> TaskPod1
-    Controller --> TaskPod2
-    TaskPod1 -- "POST /api/v1/jobs" --> AgentSvc
+    Controller --> JobPod1
+    Controller --> JobPod2
+    JobPod1 -- "POST /api/v1/jobs" --> AgentSvc
     AgentSvc --> Agent
     API --> etcd
     Agent --> PVC
@@ -79,11 +79,11 @@ graph TB
 
 | Component | Responsibility |
 |-----------|----------------|
-| **Controller** | Watches Task/Agent/CronTask CRs, creates Deployments/Pods/Services, manages lifecycle |
+| **Controller** | Watches Job/Agent/CronJob CRs, creates Deployments/Pods/Services, manages lifecycle |
 | **Server** | REST API + embedded React UI, proxies to Kubernetes API |
-| **Agent Deployment** | Persistent `kubeadp-agent worker` instance, handles multiple Tasks |
-| **Task Pod (agentRef)** | Lightweight Pod that submits tasks to Agent server via `task-submit` |
-| **Task Pod (templateRef)** | Standalone Pod with full environment, runs independently |
+| **Agent Deployment** | Persistent `kubeadp-agent worker` instance, handles multiple Jobs |
+| **Job Pod (agentRef)** | Lightweight Pod that submits jobs to Agent server via `job-submit` |
+| **Job Pod (templateRef)** | Standalone Pod with full environment, runs independently |
 
 ### Server Container Pattern
 
@@ -102,12 +102,12 @@ Agent Deployments run the `kubeadp-agent` image by default (which bundles `kubea
 | `agentImage` | Deprecated, ignored | — |
 | `attachImage` | Deprecated, ignored | — |
 
-### Task Execution Flow
+### Job Execution Flow
 
 ```mermaid
 flowchart LR
-    Created["Task Created"] --> Check{agentRef or<br/>templateRef?}
-    Check -- agentRef --> Attach["Create Pod<br/>kubeopencode task-submit URL"]
+    Created["Job Created"] --> Check{agentRef or<br/>templateRef?}
+    Check -- agentRef --> Attach["Create Pod<br/>kubeopencode job-submit URL"]
     Check -- templateRef --> Standalone["Create Pod<br/>opencode run"]
     Attach --> Running["Phase: Running"]
     Standalone --> Running
@@ -122,18 +122,18 @@ flowchart LR
 
 | Resource | Purpose | Stability |
 |----------|---------|-----------|
-| **Task** | Single task execution (primary API) | Stable |
-| **CronTask** | Scheduled/recurring task execution | Stable |
+| **Job** | Single job execution (primary API) | Stable |
+| **CronJob** | Scheduled/recurring job execution | Stable |
 | **Agent** | Running AI agent instance (Deployment + Service) | Stable |
-| **AgentTemplate** | Reusable blueprint for Agents and ephemeral Tasks | Stable |
+| **AgentTemplate** | Reusable blueprint for Agents and ephemeral Jobs | Stable |
 | **KubeOpenCodeConfig** | Cluster-scoped system-level configuration (singleton named `cluster`) | Stable |
 | **Registry** | Enterprise agent catalog and marketplace (Alpha) | Alpha |
 
 ### Key Design Decisions
 
-#### 1. Task as Primary API
+#### 1. Job as Primary API
 
-Simple, focused API for single task execution. For batch operations, use Helm/Kustomize to create multiple Tasks.
+Simple, focused API for single job execution. For batch operations, use Helm/Kustomize to create multiple Jobs.
 
 #### 2. Agent (not KubeOpenCodeConfig)
 
@@ -142,36 +142,36 @@ Simple, focused API for single task execution. For batch operations, use Helm/Ku
 
 #### 3. No Batch/BatchRun
 
-Kubernetes-native approach — use Helm, Kustomize, or other templating tools to create multiple Tasks. Reduces API complexity and leverages existing Kubernetes tooling.
+Kubernetes-native approach — use Helm, Kustomize, or other templating tools to create multiple Jobs. Reduces API complexity and leverages existing Kubernetes tooling.
 
 #### 4. No Retry Mechanism
 
-AI tasks are fundamentally different from traditional functions:
+AI jobs are fundamentally different from traditional functions:
 
 - **Non-deterministic output**: AI agents may produce different results on each run
-- **Non-idempotent operations**: Tasks may perform actions (create PRs, modify files) that should not be repeated
-- **Compound failures**: Retrying a partially completed task may cause duplicate operations
+- **Non-idempotent operations**: Jobs may perform actions (create PRs, modify files) that should not be repeated
+- **Compound failures**: Retrying a partially completed job may cause duplicate operations
 
 Pods are created with `RestartPolicy: Never`. If retry is needed, use [Argo Workflows](https://argoproj.github.io/argo-workflows/) or [Tekton Pipelines](https://tekton.dev/).
 
 ### Resource Hierarchy
 
 ```
-Task (single task execution)
-├── TaskSpec
-│   ├── description: *string                (syntactic sugar for /workspace/task.md)
+Job (single job execution)
+├── JobSpec
+│   ├── description: *string                (syntactic sugar for /workspace/job.md)
 │   ├── contexts: []ContextItem             (inline context definitions)
 │   ├── agentRef: *AgentReference           (Agent reference, same namespace)
 │   ├── templateRef: *AgentTemplateReference (AgentTemplate reference, alternative to agentRef)
 │   └── timeout: *metav1.Duration          (max execution duration, excludes queue time)
-└── TaskExecutionStatus
+└── JobExecutionStatus
     ├── observedGeneration: int64
-    ├── phase: TaskPhase
+    ├── phase: JobPhase
     ├── agentRef: *AgentReference          (resolved Agent reference)
     ├── templateRef: *AgentTemplateReference (resolved template reference)
     ├── podName: string
     ├── session: *SessionInfo              (OpenCode session info)
-    ├── startTime: *metav1.Time            (set when Task enters Running phase)
+    ├── startTime: *metav1.Time            (set when Job enters Running phase)
     ├── completionTime: *metav1.Time
     └── conditions: []metav1.Condition
 
@@ -200,24 +200,24 @@ Agent (running AI agent instance — always creates Deployment + Service)
     ├── imagePullSecrets: []LocalObjectReference  (private registry auth)
     ├── podSpec: *AgentPodSpec
     ├── serviceAccountName: string
-    ├── maxConcurrentTasks: *int32   (limit concurrent Tasks)
-    ├── quota: *QuotaConfig          (rate limiting for Task starts)
+    ├── maxConcurrentJobs: *int32   (limit concurrent Jobs)
+    ├── quota: *QuotaConfig          (rate limiting for Job starts)
     └── share: *ShareConfig          (shareable terminal link)
 
-AgentTemplate (reusable blueprint for Agents and ephemeral Tasks)
+AgentTemplate (reusable blueprint for Agents and ephemeral Jobs)
 └── AgentTemplateSpec
     ├── (shares most fields with AgentSpec)
     └── (except: profile, port, persistence, suspend, standby, share, templateRef)
 
-CronTask (scheduled/recurring task execution)
-└── CronTaskSpec
+CronJob (scheduled/recurring job execution)
+└── CronJobSpec
     ├── schedule: string             (cron expression)
     ├── timeZone: *string            (IANA timezone, default: UTC)
     ├── concurrencyPolicy: string    (Allow/Forbid/Replace, default: Forbid)
     ├── suspend: *bool
     ├── startingDeadlineSeconds: *int64
-    ├── maxRetainedTasks: *int32     (default: 10)
-    └── taskTemplate: TaskTemplateSpec
+    ├── maxRetainedJobs: *int32     (default: 10)
+    └── jobTemplate: JobTemplateSpec
 
 KubeOpenCodeConfig (system configuration, cluster-scoped singleton named "cluster")
 └── KubeOpenCodeConfigSpec
@@ -232,14 +232,14 @@ KubeOpenCodeConfig (system configuration, cluster-scoped singleton named "cluste
 ## Complete Type Definitions
 
 ```go
-// Task represents a single task execution
-type Task struct {
-    Spec   TaskSpec
-    Status TaskExecutionStatus
+// Job represents a single job execution
+type Job struct {
+    Spec   JobSpec
+    Status JobExecutionStatus
 }
 
-type TaskSpec struct {
-    Description  *string                 // Syntactic sugar for /workspace/task.md
+type JobSpec struct {
+    Description  *string                 // Syntactic sugar for /workspace/job.md
     Contexts     []ContextItem           // Inline context definitions
     AgentRef     *AgentReference         // Agent reference (same namespace)
     TemplateRef  *AgentTemplateReference // AgentTemplate reference (alternative to agentRef)
@@ -254,7 +254,7 @@ type TaskSpec struct {
     Plan         *bool                   // Plan-only mode
     PrintTimeout *metav1.Duration        // Output print timeout
     Mode         string                  // Agent execution mode
-    Hindsight    *TaskHindsight          // Hindsight memory settings
+    Hindsight    *JobHindsight          // Hindsight memory settings
     Proxy        string                  // Job proxy URL
     FromPatch    *FromPatchSource        // Patch applied before job execution
     Jobset       string                  // Multi-agent jobset ID
@@ -279,13 +279,13 @@ type ContextItem struct {
     URL         *URLContext       // Remote URL when Type is URL
 }
 
-type TaskExecutionStatus struct {
+type JobExecutionStatus struct {
     ObservedGeneration int64
-    Phase              TaskPhase
-    AgentRef           *AgentReference          // Resolved Agent reference (agentRef Tasks only)
-    TemplateRef        *AgentTemplateReference   // Resolved template reference (templateRef Tasks only)
+    Phase              JobPhase
+    AgentRef           *AgentReference          // Resolved Agent reference (agentRef Jobs only)
+    TemplateRef        *AgentTemplateReference   // Resolved template reference (templateRef Jobs only)
     PodName            string
-    Session            *SessionInfo             // OpenCode session info (agentRef Tasks only)
+    Session            *SessionInfo             // OpenCode session info (agentRef Jobs only)
     Job                *JobStatus               // Mirrored status from kubeadp-agent worker
     StartTime          *metav1.Time
     CompletionTime     *metav1.Time
@@ -322,7 +322,7 @@ type AgentSpec struct {
     Credentials        []Credential
     PodSpec            *AgentPodSpec
     ServiceAccountName string
-    MaxConcurrentTasks *int32
+    MaxConcurrentJobs *int32
     Quota              *QuotaConfig
     CABundle           *CABundleConfig
     Proxy              *ProxyConfig
@@ -339,7 +339,7 @@ type AgentSpec struct {
 
 type SessionInfo struct {
     ID    string // OpenCode session ID
-    URL   string // OpenCode session URL (for agentRef Tasks)
+    URL   string // OpenCode session URL (for agentRef Jobs)
     Title string // Session title (set by OpenCode)
     Summary *SessionSummary // Token usage and cost summary (Phase 3)
 }
@@ -388,7 +388,7 @@ type PodScheduling struct {
 }
 
 type QuotaConfig struct {
-    MaxTaskStarts  int32 // Maximum number of Task starts within the window
+    MaxJobStarts  int32 // Maximum number of Job starts within the window
     WindowSeconds  int64 // Time window in seconds (default: 3600)
 }
 
@@ -488,10 +488,10 @@ type GitSyncStatus struct {
     Message    string      // Status message or error
 }
 
-type TaskStartRecord struct {
-    TaskName string       // Name of the Task
-    TaskUID  types.UID    // UID of the Task
-    StartTime *metav1.Time // When the Task started
+type JobStartRecord struct {
+    JobName string       // Name of the Job
+    JobUID  types.UID    // UID of the Job
+    StartTime *metav1.Time // When the Job started
 }
 
 // KubeOpenCodeConfig defines system-level configuration
@@ -508,8 +508,8 @@ type KubeOpenCodeConfigSpec struct {
 }
 
 type CleanupConfig struct {
-    TTLSecondsAfterFinished *int32 // TTL for cleaning up finished Tasks (nil = disabled)
-    MaxRetainedTasks        *int32 // Max completed Tasks to retain per namespace (nil = unlimited)
+    TTLSecondsAfterFinished *int32 // TTL for cleaning up finished Jobs (nil = disabled)
+    MaxRetainedJobs        *int32 // Max completed Jobs to retain per namespace (nil = unlimited)
 }
 ```
 
@@ -517,7 +517,7 @@ type CleanupConfig struct {
 
 ## KubeOpenCodeConfig (System Configuration)
 
-KubeOpenCodeConfig provides **cluster-wide** settings for container image configuration and Task cleanup policies.
+KubeOpenCodeConfig provides **cluster-wide** settings for container image configuration and Job cleanup policies.
 
 > **Note**: KubeOpenCodeConfig is a **cluster-scoped singleton** resource. Following OpenShift convention, it must be named `cluster`.
 
@@ -532,10 +532,10 @@ spec:
     image: ghcr.io/kubeopencode/kubeopencode:latest
     imagePullPolicy: Always  # Always/Never/IfNotPresent (default: IfNotPresent)
 
-  # Task cleanup (optional)
+  # Job cleanup (optional)
   cleanup:
-    ttlSecondsAfterFinished: 3600  # Delete finished Tasks after 1 hour
-    maxRetainedTasks: 100          # Keep at most 100 per namespace
+    ttlSecondsAfterFinished: 3600  # Delete finished Jobs after 1 hour
+    maxRetainedJobs: 100          # Keep at most 100 per namespace
 
   # Cluster-wide proxy (Agent-level proxy overrides this)
   proxy:
@@ -555,24 +555,24 @@ spec:
 |-------|------|-------------|
 | `systemImage.image` | string | System image for internal components (default: built-in) |
 | `systemImage.imagePullPolicy` | string | Pull policy: Always/Never/IfNotPresent (default: IfNotPresent) |
-| `cleanup.ttlSecondsAfterFinished` | *int32 | TTL for finished Tasks. nil = disabled |
-| `cleanup.maxRetainedTasks` | *int32 | Max completed Tasks per namespace. nil = unlimited |
+| `cleanup.ttlSecondsAfterFinished` | *int32 | TTL for finished Jobs. nil = disabled |
+| `cleanup.maxRetainedJobs` | *int32 | Max completed Jobs per namespace. nil = unlimited |
 | `proxy` | *ProxyConfig | Cluster-wide proxy. See [Enterprise](features/enterprise.md#httphttps-proxy-configuration) |
 | `observability` | *ObservabilitySpec | OpenTelemetry telemetry for agent Pods. See [Observability](features/observability.md) |
 | `clusterDomain` | string | Cluster domain name for in-cluster service URLs (default: "cluster.local") |
 
-**Task Cleanup behavior:**
-- **TTL-based**: Tasks deleted after `ttlSecondsAfterFinished` seconds from completion
-- **Retention-based**: Only the most recent `maxRetainedTasks` completed Tasks retained per namespace
+**Job Cleanup behavior:**
+- **TTL-based**: Jobs deleted after `ttlSecondsAfterFinished` seconds from completion
+- **Retention-based**: Only the most recent `maxRetainedJobs` completed Jobs retained per namespace
 - **Combined**: Both can be used together. TTL checked first, then retention count
-- **Cascading deletion**: Deleting a Task automatically deletes its associated Pod and ConfigMap
+- **Cascading deletion**: Deleting a Job automatically deletes its associated Pod and ConfigMap
 - Cleanup is disabled by default
 
 ---
 
 ## Web UI & REST API
 
-kubeadp includes a web-based UI for managing Tasks, Agents, and CronTasks.
+kubeadp includes a web-based UI for managing Jobs, Agents, and CronJobs.
 
 ```mermaid
 graph LR
@@ -581,7 +581,7 @@ graph LR
     UI --> API["REST API<br/><i>kubeopencode server</i>"]
     CLI --> K8sAPI["Kubernetes API"]
     API --> K8sAPI
-    K8sAPI --> CRs["Tasks · Agents<br/>Pods · Namespaces"]
+    K8sAPI --> CRs["Jobs · Agents<br/>Pods · Namespaces"]
 ```
 
 **Key Design:**
@@ -594,20 +594,20 @@ graph LR
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/api/v1/namespaces/{ns}/tasks` | List Tasks |
-| GET | `/api/v1/namespaces/{ns}/tasks/{name}` | Get Task |
-| POST | `/api/v1/namespaces/{ns}/tasks` | Create Task |
-| DELETE | `/api/v1/namespaces/{ns}/tasks/{name}` | Delete Task |
-| POST | `/api/v1/namespaces/{ns}/tasks/{name}/stop` | Stop Task |
-| GET | `/api/v1/namespaces/{ns}/tasks/{name}/logs` | Stream logs (SSE) |
+| GET | `/api/v1/namespaces/{ns}/jobs` | List Jobs |
+| GET | `/api/v1/namespaces/{ns}/jobs/{name}` | Get Job |
+| POST | `/api/v1/namespaces/{ns}/jobs` | Create Job |
+| DELETE | `/api/v1/namespaces/{ns}/jobs/{name}` | Delete Job |
+| POST | `/api/v1/namespaces/{ns}/jobs/{name}/stop` | Stop Job |
+| GET | `/api/v1/namespaces/{ns}/jobs/{name}/logs` | Stream logs (SSE) |
 | GET | `/api/v1/agents` | List all Agents |
 | GET | `/api/v1/namespaces/{ns}/agents` | List Agents in namespace |
 | GET | `/api/v1/namespaces/{ns}/agents/{name}` | Get Agent details |
 | POST | `/api/v1/namespaces/{ns}/agents/{name}/suspend` | Suspend Agent |
 | POST | `/api/v1/namespaces/{ns}/agents/{name}/resume` | Resume Agent |
-| GET | `/api/v1/namespaces/{ns}/crontasks` | List CronTasks |
-| GET | `/api/v1/namespaces/{ns}/crontasks/{name}` | Get CronTask |
-| POST | `/api/v1/namespaces/{ns}/crontasks/{name}/trigger` | Trigger CronTask |
+| GET | `/api/v1/namespaces/{ns}/cronjobs` | List CronJobs |
+| GET | `/api/v1/namespaces/{ns}/cronjobs/{name}` | Get CronJob |
+| POST | `/api/v1/namespaces/{ns}/cronjobs/{name}/trigger` | Trigger CronJob |
 | GET | `/api/v1/info` | Server info |
 | GET | `/api/v1/namespaces` | List namespaces |
 
@@ -635,24 +635,24 @@ kubectl port-forward -n kubeopencode-system svc/kubeopencode-server 2746:2746
 ## kubectl Usage
 
 ```bash
-# Task operations
-kubectl apply -f task.yaml
-kubectl get tasks -n kubeopencode-system
-kubectl get task update-service-a -w
-kubectl logs $(kubectl get task update-service-a -o jsonpath='{.status.podName}')
-kubectl annotate task my-task kubeopencode.io/stop=true
+# Job operations
+kubectl apply -f job.yaml
+kubectl get jobs -n kubeopencode-system
+kubectl get job update-service-a -w
+kubectl logs $(kubectl get job update-service-a -o jsonpath='{.status.podName}')
+kubectl annotate job my-job kubeopencode.io/stop=true
 
 # Agent operations
 kubectl get agents -n kubeopencode-system
 kubectl apply -f agent.yaml
 kubectl get agent my-agent -o yaml
 
-# CronTask operations
-kubectl get crontasks -n kubeopencode-system
-kubectl annotate crontask daily-scan kubeopencode.io/trigger=true
+# CronJob operations
+kubectl get cronjobs -n kubeopencode-system
+kubectl annotate cronjob daily-scan kubeopencode.io/trigger=true
 
 # Batch operations with Helm
-helm template my-tasks ./chart | kubectl apply -f -
+helm template my-jobs ./chart | kubectl apply -f -
 ```
 
 ---
@@ -661,21 +661,21 @@ helm template my-tasks ./chart | kubectl apply -f -
 
 For detailed usage and configuration of each feature, see the [Features](features/index.md) section:
 
-- [Live Agents](features/live-agents.md) — Persistent agents, interactive access, agent vs template tasks
+- [Live Agents](features/live-agents.md) — Persistent agents, interactive access, agent vs template jobs
 - [Flexible Context System](features/context-system.md) — Text, ConfigMap, Git, Runtime, URL contexts
 - [Agent Configuration](features/agent-configuration.md) — All Agent spec fields and configuration reference
 - [Agent Templates](features/agent-templates.md) — Reusable blueprints, merge behavior
 - [Skills](features/skills.md) — External SKILL.md from Git repos
 - [Plugins](features/plugins.md) — OpenCode plugins for deep agent customization
-- [CronTask](features/crontask.md) — Scheduled execution, concurrency policy
-- [Concurrency & Quota](features/concurrency-quota.md) — Task limits, rate limiting
+- [CronJob](features/cronjob.md) — Scheduled execution, concurrency policy
+- [Concurrency & Quota](features/concurrency-quota.md) — Job limits, rate limiting
 - [Persistence & Lifecycle](features/persistence.md) — PVCs, suspend/resume, standby
 - [Enterprise](features/enterprise.md) — Proxy, CA certificates, private registry
 - [Pod Configuration](features/pod-configuration.md) — Security context, scheduling, system containers
 - [OpenTelemetry Observability](features/observability.md) — LLM call traces, token usage, and application-level spans
-- [Task Timeout](features/task-timeout.md) — Automatic timeout for long-running tasks
-- [Task Stop](features/task-stop.md) — Stop running tasks via annotation
-- [Task Cleanup](features/task-cleanup.md) — Automatic cleanup of finished Tasks
+- [Job Timeout](features/job-timeout.md) — Automatic timeout for long-running jobs
+- [Job Stop](features/job-stop.md) — Stop running jobs via annotation
+- [Job Cleanup](features/job-cleanup.md) — Automatic cleanup of finished Jobs
 - [Agent Share Link](features/share-link.md) — Share terminal access via URL
 - [Git Auto-Sync](features/git-auto-sync.md) — Automatic sync with remote Git repositories
 - [Multi-AI Support](features/multi-ai.md) — Use different agent images for various AI backends

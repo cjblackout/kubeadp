@@ -55,7 +55,7 @@ describe('LogViewer', () => {
 
   const defaultProps = {
     namespace: 'default',
-    taskName: 'test-task',
+    jobName: 'test-job',
     podName: 'test-pod',
     isRunning: true,
   };
@@ -78,7 +78,7 @@ describe('LogViewer', () => {
   it('creates EventSource with correct URL when podName is provided', () => {
     render(<LogViewer {...defaultProps} />);
     expect(MockEventSource.instances.length).toBe(1);
-    expect(MockEventSource.instances[0].url).toContain('/api/v1/namespaces/default/tasks/test-task/logs');
+    expect(MockEventSource.instances[0].url).toContain('/api/v1/namespaces/default/jobs/test-job/logs');
   });
 
   it('shows "Connected" status after SSE connection opens', () => {

@@ -23,13 +23,13 @@ describe('auth fetch', () => {
     const required = vi.fn();
     window.addEventListener(AUTH_REQUIRED_EVENT, required);
 
-    await fetch('/api/v1/tasks');
+    await fetch('/api/v1/jobs');
     expect(seen[0]).toBeNull();
     expect(required).toHaveBeenCalledTimes(1);
 
     setToken('abc');
     expect(getToken()).toBe('abc');
-    await fetch('/api/v1/tasks');
+    await fetch('/api/v1/jobs');
     expect(seen[1]).toBe('Bearer abc');
 
     await fetch('https://example.com/other');

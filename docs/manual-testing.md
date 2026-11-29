@@ -12,7 +12,7 @@ These tests verify that standby auto-suspend is deferred while users have active
 
 ### Test 1: CLI Attach Prevents Auto-Suspend
 
-**Precondition**: Agent with `standby.idleTimeout` configured, no active Tasks.
+**Precondition**: Agent with `standby.idleTimeout` configured, no active Jobs.
 
 ```bash
 # 1. Create Agent
@@ -185,17 +185,17 @@ These tests require a real Git repository that you can push to.
 5. **Verify**: commit hash in status and pod template annotation updates to the new hash
 6. **Verify**: old Pod enters `Terminating`, new Pod starts `Running`
 
-### Test 6: Task Protection Delays Rollout
+### Test 6: Job Protection Delays Rollout
 
-**Precondition**: Agent with `sync.policy: Rollout` and a way to create a long-running Task.
+**Precondition**: Agent with `sync.policy: Rollout` and a way to create a long-running Job.
 
 1. Create Agent with Rollout sync
-2. Create a Task against the Agent (Task stays in Running state)
+2. Create a Job against the Agent (Job stays in Running state)
 3. Push a new commit to the remote repo
 4. Wait for one sync interval
-5. **Verify**: `GitSyncPending` condition becomes `True` with message "Waiting for N active task(s)..."
+5. **Verify**: `GitSyncPending` condition becomes `True` with message "Waiting for N active job(s)..."
 6. **Verify**: Pod is NOT restarted (annotation keeps old hash)
-7. Stop the Task (`kubectl annotate task <name> kubeopencode.io/stop=true`)
+7. Stop the Job (`kubectl annotate job <name> kubeopencode.io/stop=true`)
 8. **Verify**: within seconds, `GitSyncPending` becomes `False`, hash updates, rollout executes
 
 ---

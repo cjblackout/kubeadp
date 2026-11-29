@@ -65,7 +65,7 @@ rm -rf kubeopencode/
 Verify CRDs are updated:
 
 ```bash
-kubectl get crd tasks.kubeopencode.io -o jsonpath='{.metadata.resourceVersion}'
+kubectl get crd jobs.kubeopencode.io -o jsonpath='{.metadata.resourceVersion}'
 kubectl get crd agents.kubeopencode.io -o jsonpath='{.metadata.resourceVersion}'
 ```
 
@@ -91,8 +91,8 @@ Run a quick smoke test to ensure the upgrade was successful:
 # List agents
 kubectl get agents -A
 
-# List tasks
-kubectl get tasks -A
+# List jobs
+kubectl get jobs -A
 
 # Check controller logs for errors
 kubectl logs -n kubeopencode-system deployment/kubeopencode-controller --tail=50
@@ -114,17 +114,17 @@ This section tracks which releases include CRD changes, so operators know when m
 
 | Version | CRD Changes | Description |
 |---------|-------------|-------------|
-| v0.0.28 | Yes         | Added `status.session` fields (sessionID, url) to Task CRD for OpenCode session integration |
+| v0.0.28 | Yes         | Added `status.session` fields (sessionID, url) to Job CRD for OpenCode session integration |
 | v0.0.27 | Yes         | Added `extraVolumes` and `extraVolumeMounts` fields to `AgentPodSpec` in Agent/AgentTemplate CRDs |
 | v0.0.26 | Yes         | Removed `readOnly` field from `ShareConfig` in Agent CRD |
 | v0.0.25 | Yes         | Added `plugins` field to Agent/AgentTemplate CRDs; changed `config` field type from `*string` to `*runtime.RawExtension` |
 | v0.0.24 | Yes         | Added `share` fields (enabled, expiresAt, allowedIPs) to Agent CRD for token-based terminal sharing |
 | v0.0.18 | Yes         | Added `git.sync` (HotReload/Rollout), `skills`, `standby` fields to Agent/AgentTemplate CRDs |
-| v0.0.15 | Yes         | Added AgentTemplate CRD. Unified Agent model (always running + idle timeout). Go upgraded from 1.25 to 1.26. UI improvements: favicon, agent create form, polling for agent status, config page. CLI: added task/agenttemplate/suspend/resume commands. |
-| v0.0.14 | Yes         | Removed `serverConfig` from Agent spec; `port`, `persistence`, and `suspend` are now top-level fields. Agent always creates Deployment + Service (no Pod mode). Task now supports `templateRef` as alternative to `agentRef` for ephemeral tasks via AgentTemplate. |
+| v0.0.15 | Yes         | Added AgentTemplate CRD. Unified Agent model (always running + idle timeout). Go upgraded from 1.25 to 1.26. UI improvements: favicon, agent create form, polling for agent status, config page. CLI: added job/agenttemplate/suspend/resume commands. |
+| v0.0.14 | Yes         | Removed `serverConfig` from Agent spec; `port`, `persistence`, and `suspend` are now top-level fields. Agent always creates Deployment + Service (no Pod mode). Job now supports `templateRef` as alternative to `agentRef` for ephemeral jobs via AgentTemplate. |
 | v0.0.13 | Yes         | Replaced `ServerStatus.readyReplicas` (int32) with `ready` (bool) in Agent CRD |
 | v0.0.9  | No (RBAC)   | Added `agents/finalizers` permission to controller ClusterRole (required for Server-mode Agents on OpenShift); fixed UI version display |
-| v0.0.4  | Yes         | Removed `AgentReference.Namespace`, `TaskExecutionStatus.PodNamespace`, `AgentSpec.AllowedNamespaces` |
+| v0.0.4  | Yes         | Removed `AgentReference.Namespace`, `JobExecutionStatus.PodNamespace`, `AgentSpec.AllowedNamespaces` |
 | v0.0.3  | No          | Bug fixes only |
 | v0.0.2  | No          | Bug fixes only |
 | v0.0.1  | Yes         | Initial release |

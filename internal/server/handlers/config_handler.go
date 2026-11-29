@@ -99,7 +99,7 @@ func configToResponse(config *kubeopenv1alpha1.KubeOpenCodeConfig) *types.Config
 	if config.Spec.Cleanup != nil {
 		resp.Cleanup = &types.CleanupConfig{
 			TTLSecondsAfterFinished: config.Spec.Cleanup.TTLSecondsAfterFinished,
-			MaxRetainedTasks:        config.Spec.Cleanup.MaxRetainedTasks,
+			MaxRetainedJobs:         config.Spec.Cleanup.MaxRetainedJobs,
 		}
 	}
 

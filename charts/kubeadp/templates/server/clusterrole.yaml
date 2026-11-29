@@ -8,19 +8,19 @@ metadata:
 rules:
 # Read access to KubeOpenCode resources
 - apiGroups: ["kubeopencode.io"]
-  resources: ["tasks", "crontasks", "agents", "agenttemplates", "agentsessions", "kubeopencodeconfigs", "registries"]
+  resources: ["jobs", "cronjobs", "agents", "agenttemplates", "agentsessions", "kubeopencodeconfigs", "registries"]
   verbs: ["get", "list", "watch"]
 # Write access to Registries (create, update, delete via UI)
 - apiGroups: ["kubeopencode.io"]
   resources: ["registries"]
   verbs: ["create", "update", "delete"]
-# Write access to Tasks (create, delete, patch for stop annotation)
+# Write access to Jobs (create, delete, patch for stop annotation)
 - apiGroups: ["kubeopencode.io"]
-  resources: ["tasks"]
+  resources: ["jobs"]
   verbs: ["create", "update", "delete", "patch"]
-# Write access to CronTasks (create, update, delete, patch for trigger/suspend)
+# Write access to CronJobs (create, update, delete, patch for trigger/suspend)
 - apiGroups: ["kubeopencode.io"]
-  resources: ["crontasks"]
+  resources: ["cronjobs"]
   verbs: ["create", "update", "delete", "patch"]
 # Write access to Agents (create, delete via UI, update for suspend/resume, patch for connection heartbeat)
 - apiGroups: ["kubeopencode.io"]

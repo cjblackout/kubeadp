@@ -1,7 +1,7 @@
 ---
 sidebar_position: 1
 title: Getting Started
-description: Install kubeadp and run your first AI task
+description: Install kubeadp and run your first AI job
 ---
 
 # Getting Started
@@ -10,14 +10,14 @@ description: Install kubeadp and run your first AI task
 kubeadp is in **early alpha** (v0.1.x). It is **not recommended for production use**. The API (`v1alpha1`) may introduce breaking changes between releases — backward compatibility is not guaranteed at this stage. We welcome contributions and feedback!
 :::
 
-This guide covers installing kubeadp on a Kubernetes cluster and running your first AI task. The default setup uses the free `opencode/big-pickle` model — **no API key required**.
+This guide covers installing kubeadp on a Kubernetes cluster and running your first AI job. The default setup uses the free `opencode/big-pickle` model — **no API key required**.
 
 > **Looking for local development setup?** If you want to build from source and run on a local Kind cluster, see the [Contributing Guide](https://github.com/kubeopencode/kubeopencode/blob/main/CONTRIBUTING.md#local-development-environment).
 
 ## Prerequisites
 
 - A Kubernetes cluster (1.28+)
-- [kubectl](https://kubernetes.io/docs/tasks/tools/)
+- [kubectl](https://@@K8SDOCJOBS@@/tools/)
 - [Helm](https://helm.sh/) 3.8+
 
 ## Installation
@@ -60,9 +60,9 @@ kubectl port-forward -n kubeopencode-system svc/kubeopencode-server 2746:2746
 ```
 
 Open [http://localhost:2746](http://localhost:2746). The UI provides:
-- **Task List** — View and filter Tasks across namespaces
-- **Task Detail** — Monitor execution with real-time log streaming
-- **Task Create** — Submit new Tasks to Agents
+- **Job List** — View and filter Jobs across namespaces
+- **Job Detail** — Monitor execution with real-time log streaming
+- **Job Create** — Submit new Jobs to Agents
 - **Agent Browser** — View Agents and AgentTemplates
 
 ## Try It Out
@@ -85,12 +85,12 @@ spec:
 EOF
 ```
 
-### Submit a Task
+### Submit a Job
 
 ```bash
 kubectl apply -n test -f - <<EOF
 apiVersion: kubeopencode.io/v1alpha1
-kind: Task
+kind: Job
 metadata:
   name: hello-world
 spec:
@@ -99,8 +99,8 @@ spec:
   description: "Say hello and tell me what tools you have available"
 EOF
 
-# Watch the task
-kubectl get task -n test -w
+# Watch the job
+kubectl get job -n test -w
 ```
 
 ### Using a Paid Model

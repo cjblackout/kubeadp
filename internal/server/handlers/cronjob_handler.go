@@ -1,0 +1,486 @@
+// Copyright Contributors to the KubeOpenCode project
+
+package handlers
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"sort"
+	"strings"
+
+	"github.com/robfig/cron/v3"
+
+	"github.com/go-chi/chi/v5"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/yaml"
+
+	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	"github.com/kubeopencode/kubeopencode/internal/server/types"
+)
+
+// CronJobHandler handles cronjob-related HTTP requests
+type CronJobHandler struct {
+	defaultClient client.Client
+}
+
+// NewCronJobHandler creates a new CronJobHandler
+func NewCronJobHandler(c client.Client) *CronJobHandler {
+	return &CronJobHandler{defaultClient: c}
+}
+
+func (h *CronJobHandler) getClient(r *http.Request) client.Client {
+	return clientFromContext(r.Context(), h.defaultClient)
+}
+
+// ListAll returns all CronJobs across all namespaces
+func (h *CronJobHandler) ListAll(w http.ResponseWriter, r *http.Request) {
+	h.listCronJobs(w, r, "")
+}
+
+// List returns CronJobs in a namespace
+func (h *CronJobHandler) List(w http.ResponseWriter, r *http.Request) {
+	namespace := chi.URLParam(r, "namespace")
+	h.listCronJobs(w, r, namespace)
+}
+
+func (h *CronJobHandler) listCronJobs(w http.ResponseWriter, r *http.Request, namespace string) {
+	ctx := r.Context()
+	k8sClient := h.getClient(r)
+
+	filterOpts, err := ParseFilterOptions(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid filter parameters", err.Error())
+		return
+	}
+
+	var cronJobList kubeopenv1alpha1.CronJobList
+	listOpts := BuildListOptions(namespace, filterOpts)
+
+	if err := k8sClient.List(ctx, &cronJobList, listOpts...); err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to list CronJobs", err.Error())
+		return
+	}
+
+	// Filter by name
+	var filteredItems []kubeopenv1alpha1.CronJob
+	for _, ct := range cronJobList.Items {
+		if !MatchesNameFilter(ct.Name, filterOpts.Name) {
+			continue
+		}
+		filteredItems = append(filteredItems, ct)
+	}
+
+	// Sort by CreationTimestamp
+	sort.Slice(filteredItems, func(i, j int) bool {
+		if filterOpts.SortOrder == "asc" {
+			return filteredItems[i].CreationTimestamp.Before(&filteredItems[j].CreationTimestamp)
+		}
+		return filteredItems[j].CreationTimestamp.Before(&filteredItems[i].CreationTimestamp)
+	})
+
+	totalCount := len(filteredItems)
+	start := min(filterOpts.Offset, totalCount)
+	end := min(start+filterOpts.Limit, totalCount)
+	paginatedItems := filteredItems[start:end]
+
+	response := types.CronJobListResponse{
+		CronJobs: make([]types.CronJobResponse, 0, len(paginatedItems)),
+		Total:    totalCount,
+		Pagination: &types.Pagination{
+			Limit:      filterOpts.Limit,
+			Offset:     filterOpts.Offset,
+			TotalCount: totalCount,
+			HasMore:    end < totalCount,
+		},
+	}
+
+	for _, ct := range paginatedItems {
+		response.CronJobs = append(response.CronJobs, cronJobToResponse(&ct))
+	}
+
+	writeJSON(w, http.StatusOK, response)
+}
+
+// Get returns a specific CronJob
+func (h *CronJobHandler) Get(w http.ResponseWriter, r *http.Request) {
+	namespace := chi.URLParam(r, "namespace")
+	name := chi.URLParam(r, "name")
+	k8sClient := h.getClient(r)
+
+	var cronJob kubeopenv1alpha1.CronJob
+	if err := k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: name}, &cronJob); err != nil {
+		writeError(w, http.StatusNotFound, "CronJob not found", err.Error())
+		return
+	}
+
+	writeResourceOutput(w, r, http.StatusOK, &cronJob, cronJobToResponse(&cronJob))
+}
+
+// Create creates a new CronJob
+func (h *CronJobHandler) Create(w http.ResponseWriter, r *http.Request) {
+	namespace := chi.URLParam(r, "namespace")
+	k8sClient := h.getClient(r)
+
+	var req types.CreateCronJobRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid request body", err.Error())
+		return
+	}
+
+	if req.Schedule == "" {
+		writeError(w, http.StatusBadRequest, "Schedule is required", "")
+		return
+	}
+
+	// Validate cron expression
+	cronParser := cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
+	if _, err := cronParser.Parse(req.Schedule); err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid cron schedule", err.Error())
+		return
+	}
+
+	// Validate concurrency policy
+	if req.ConcurrencyPolicy != "" {
+		switch req.ConcurrencyPolicy {
+		case "Allow", "Forbid", "Replace":
+			// valid
+		default:
+			writeError(w, http.StatusBadRequest, "Invalid concurrencyPolicy", "must be one of: Allow, Forbid, Replace")
+			return
+		}
+	}
+
+	if req.AgentRef == nil && req.TemplateRef == nil {
+		writeError(w, http.StatusBadRequest, "Invalid request", "either agentRef or templateRef must be specified in jobTemplate")
+		return
+	}
+	if req.AgentRef != nil && req.TemplateRef != nil {
+		writeError(w, http.StatusBadRequest, "Invalid request", "only one of agentRef or templateRef can be specified")
+		return
+	}
+
+	cronJob := &kubeopenv1alpha1.CronJob{}
+	cronJob.Namespace = namespace
+
+	if req.Name != "" {
+		cronJob.Name = req.Name
+	} else {
+		cronJob.GenerateName = "cronjob-"
+	}
+
+	cronJob.Spec.Schedule = req.Schedule
+
+	if req.TimeZone != "" {
+		cronJob.Spec.TimeZone = &req.TimeZone
+	}
+	if req.ConcurrencyPolicy != "" {
+		cronJob.Spec.ConcurrencyPolicy = kubeopenv1alpha1.ConcurrencyPolicy(req.ConcurrencyPolicy)
+	}
+	if req.Suspend {
+		cronJob.Spec.Suspend = &req.Suspend
+	}
+	if req.StartingDeadlineSeconds != nil {
+		cronJob.Spec.StartingDeadlineSeconds = req.StartingDeadlineSeconds
+	}
+	if req.MaxRetainedJobs != nil {
+		cronJob.Spec.MaxRetainedJobs = req.MaxRetainedJobs
+	}
+
+	// Build job template
+	jobSpec := kubeopenv1alpha1.JobSpec{}
+	if req.Description != "" {
+		jobSpec.Description = &req.Description
+	}
+	if req.AgentRef != nil {
+		jobSpec.AgentRef = &kubeopenv1alpha1.AgentReference{Name: req.AgentRef.Name}
+	}
+	if req.TemplateRef != nil {
+		jobSpec.TemplateRef = &kubeopenv1alpha1.AgentTemplateReference{Name: req.TemplateRef.Name}
+	}
+	for _, c := range req.Contexts {
+		item := kubeopenv1alpha1.ContextItem{
+			Name:        c.Name,
+			Description: c.Description,
+			MountPath:   c.MountPath,
+		}
+		if c.Type == "Text" {
+			item.Type = kubeopenv1alpha1.ContextTypeText
+			item.Text = c.Text
+		}
+		jobSpec.Contexts = append(jobSpec.Contexts, item)
+	}
+	if err := applyJobOptions(&jobSpec, req.JobStartOptions); err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid job options", err.Error())
+		return
+	}
+	cronJob.Spec.JobTemplate = kubeopenv1alpha1.JobTemplateSpec{
+		Spec: jobSpec,
+	}
+
+	if err := k8sClient.Create(r.Context(), cronJob); err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to create CronJob", err.Error())
+		return
+	}
+
+	writeJSON(w, http.StatusCreated, cronJobToResponse(cronJob))
+}
+
+// Update updates an existing CronJob.
+// Accepts either JSON (UpdateCronJobRequest) or YAML (full CronJob spec replacement).
+func (h *CronJobHandler) Update(w http.ResponseWriter, r *http.Request) {
+	namespace := chi.URLParam(r, "namespace")
+	name := chi.URLParam(r, "name")
+	k8sClient := h.getClient(r)
+
+	var existing kubeopenv1alpha1.CronJob
+	if err := k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: name}, &existing); err != nil {
+		writeError(w, http.StatusNotFound, "CronJob not found", err.Error())
+		return
+	}
+
+	contentType := r.Header.Get("Content-Type")
+	if strings.Contains(contentType, "yaml") {
+		// YAML mode: full spec replacement (like Agent and AgentTemplate Update)
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<20) // 1 MiB limit
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "Failed to read request body", err.Error())
+			return
+		}
+
+		var submitted kubeopenv1alpha1.CronJob
+		if err := yaml.Unmarshal(body, &submitted); err != nil {
+			writeError(w, http.StatusBadRequest, "Invalid YAML", err.Error())
+			return
+		}
+
+		existing.Spec = submitted.Spec
+		if err := k8sClient.Update(r.Context(), &existing); err != nil {
+			writeError(w, http.StatusInternalServerError, "Failed to update CronJob", err.Error())
+			return
+		}
+
+		writeResourceOutput(w, r, http.StatusOK, &existing, cronJobToResponse(&existing))
+		return
+	}
+
+	// JSON mode: partial update
+	var req types.UpdateCronJobRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid request body", err.Error())
+		return
+	}
+
+	if req.Schedule != "" {
+		existing.Spec.Schedule = req.Schedule
+	}
+	if req.TimeZone != nil {
+		existing.Spec.TimeZone = req.TimeZone
+	}
+	if req.ConcurrencyPolicy != "" {
+		existing.Spec.ConcurrencyPolicy = kubeopenv1alpha1.ConcurrencyPolicy(req.ConcurrencyPolicy)
+	}
+	if req.Suspend != nil {
+		existing.Spec.Suspend = req.Suspend
+	}
+	if req.MaxRetainedJobs != nil {
+		existing.Spec.MaxRetainedJobs = req.MaxRetainedJobs
+	}
+	if req.StartingDeadlineSeconds != nil {
+		existing.Spec.StartingDeadlineSeconds = req.StartingDeadlineSeconds
+	}
+	if req.Description != nil {
+		existing.Spec.JobTemplate.Spec.Description = req.Description
+	}
+
+	if err := k8sClient.Update(r.Context(), &existing); err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to update CronJob", err.Error())
+		return
+	}
+
+	writeResourceOutput(w, r, http.StatusOK, &existing, cronJobToResponse(&existing))
+}
+
+// Delete deletes a CronJob
+func (h *CronJobHandler) Delete(w http.ResponseWriter, r *http.Request) {
+	namespace := chi.URLParam(r, "namespace")
+	name := chi.URLParam(r, "name")
+	k8sClient := h.getClient(r)
+
+	var cronJob kubeopenv1alpha1.CronJob
+	if err := k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: name}, &cronJob); err != nil {
+		writeError(w, http.StatusNotFound, "CronJob not found", err.Error())
+		return
+	}
+
+	if err := k8sClient.Delete(r.Context(), &cronJob); err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to delete CronJob", err.Error())
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// Suspend pauses the CronJob scheduling
+func (h *CronJobHandler) Suspend(w http.ResponseWriter, r *http.Request) {
+	h.setSuspendState(w, r, true)
+}
+
+// Resume resumes the CronJob scheduling
+func (h *CronJobHandler) Resume(w http.ResponseWriter, r *http.Request) {
+	h.setSuspendState(w, r, false)
+}
+
+func (h *CronJobHandler) setSuspendState(w http.ResponseWriter, r *http.Request, suspend bool) {
+	namespace := chi.URLParam(r, "namespace")
+	name := chi.URLParam(r, "name")
+	k8sClient := h.getClient(r)
+
+	var cronJob kubeopenv1alpha1.CronJob
+	if err := k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: name}, &cronJob); err != nil {
+		writeError(w, http.StatusNotFound, "CronJob not found", err.Error())
+		return
+	}
+
+	cronJob.Spec.Suspend = &suspend
+	if err := k8sClient.Update(r.Context(), &cronJob); err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to update CronJob", err.Error())
+		return
+	}
+
+	writeJSON(w, http.StatusOK, cronJobToResponse(&cronJob))
+}
+
+// Trigger manually triggers a CronJob to create a Job immediately
+func (h *CronJobHandler) Trigger(w http.ResponseWriter, r *http.Request) {
+	namespace := chi.URLParam(r, "namespace")
+	name := chi.URLParam(r, "name")
+	k8sClient := h.getClient(r)
+
+	var cronJob kubeopenv1alpha1.CronJob
+	if err := k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: name}, &cronJob); err != nil {
+		writeError(w, http.StatusNotFound, "CronJob not found", err.Error())
+		return
+	}
+
+	if cronJob.Annotations == nil {
+		cronJob.Annotations = make(map[string]string)
+	}
+	cronJob.Annotations[kubeopenv1alpha1.CronJobTriggerAnnotation] = "true"
+
+	if err := k8sClient.Update(r.Context(), &cronJob); err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to trigger CronJob", err.Error())
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]string{
+		"message": fmt.Sprintf("CronJob %q triggered", name),
+	})
+}
+
+// History returns the list of child Jobs created by this CronJob
+func (h *CronJobHandler) History(w http.ResponseWriter, r *http.Request) {
+	namespace := chi.URLParam(r, "namespace")
+	name := chi.URLParam(r, "name")
+	k8sClient := h.getClient(r)
+
+	filterOpts, err := ParseFilterOptions(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid filter parameters", err.Error())
+		return
+	}
+
+	var jobList kubeopenv1alpha1.JobList
+	if err := k8sClient.List(r.Context(), &jobList,
+		client.InNamespace(namespace),
+		client.MatchingLabels{kubeopenv1alpha1.CronJobLabelKey: name},
+	); err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to list child Jobs", err.Error())
+		return
+	}
+
+	// Sort by creation time descending (newest first)
+	items := jobList.Items
+	sort.Slice(items, func(i, j int) bool {
+		return items[j].CreationTimestamp.Before(&items[i].CreationTimestamp)
+	})
+
+	totalCount := len(items)
+	start := min(filterOpts.Offset, totalCount)
+	end := min(start+filterOpts.Limit, totalCount)
+	paginatedItems := items[start:end]
+
+	response := types.JobListResponse{
+		Jobs:  make([]types.JobResponse, 0, len(paginatedItems)),
+		Total: totalCount,
+		Pagination: &types.Pagination{
+			Limit:      filterOpts.Limit,
+			Offset:     filterOpts.Offset,
+			TotalCount: totalCount,
+			HasMore:    end < totalCount,
+		},
+	}
+
+	for _, job := range paginatedItems {
+		response.Jobs = append(response.Jobs, jobToResponse(&job))
+	}
+
+	writeJSON(w, http.StatusOK, response)
+}
+
+// cronJobToResponse converts a CronJob CR to API response format
+func cronJobToResponse(ct *kubeopenv1alpha1.CronJob) types.CronJobResponse {
+	resp := types.CronJobResponse{
+		Name:              ct.Name,
+		Namespace:         ct.Namespace,
+		Schedule:          ct.Spec.Schedule,
+		ConcurrencyPolicy: string(ct.Spec.ConcurrencyPolicy),
+		Active:            ct.Status.Active,
+		TotalExecutions:   ct.Status.TotalExecutions,
+		CreatedAt:         ct.CreationTimestamp.Time,
+		Labels:            ct.Labels,
+		Conditions:        conditionsToResponse(ct.Status.Conditions),
+	}
+
+	if ct.Spec.TimeZone != nil {
+		resp.TimeZone = *ct.Spec.TimeZone
+	}
+	if ct.Spec.Suspend != nil {
+		resp.Suspend = *ct.Spec.Suspend
+	}
+	if ct.Spec.MaxRetainedJobs != nil {
+		resp.MaxRetainedJobs = *ct.Spec.MaxRetainedJobs
+	}
+	if ct.Spec.StartingDeadlineSeconds != nil {
+		resp.StartingDeadlineSeconds = ct.Spec.StartingDeadlineSeconds
+	}
+
+	if ct.Status.LastScheduleTime != nil {
+		t := ct.Status.LastScheduleTime.Time
+		resp.LastScheduleTime = &t
+	}
+	if ct.Status.LastSuccessfulTime != nil {
+		t := ct.Status.LastSuccessfulTime.Time
+		resp.LastSuccessfulTime = &t
+	}
+	if ct.Status.NextScheduleTime != nil {
+		t := ct.Status.NextScheduleTime.Time
+		resp.NextScheduleTime = &t
+	}
+
+	// Job template info
+	resp.JobTemplate = types.CronJobTemplateInfo{}
+	if ct.Spec.JobTemplate.Spec.Description != nil {
+		resp.JobTemplate.Description = *ct.Spec.JobTemplate.Spec.Description
+	}
+	if ct.Spec.JobTemplate.Spec.AgentRef != nil {
+		resp.JobTemplate.AgentRef = &types.AgentReference{Name: ct.Spec.JobTemplate.Spec.AgentRef.Name}
+	}
+	if ct.Spec.JobTemplate.Spec.TemplateRef != nil {
+		resp.JobTemplate.TemplateRef = &types.AgentTemplateReference{Name: ct.Spec.JobTemplate.Spec.TemplateRef.Name}
+	}
+
+	return resp
+}

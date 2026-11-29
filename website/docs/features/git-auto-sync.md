@@ -44,14 +44,14 @@ spec:
     mountPath: "."
 ```
 
-## Task Protection (Rollout Policy)
+## Job Protection (Rollout Policy)
 
-When the controller detects a remote change with Rollout policy, it checks for active Tasks:
-- **No active Tasks**: proceeds with rolling update immediately
-- **Active Tasks exist**: sets `GitSyncPending` condition and waits
-- **Safety timeout (1 hour)**: forces rollout even if Tasks are still running
+When the controller detects a remote change with Rollout policy, it checks for active Jobs:
+- **No active Jobs**: proceeds with rolling update immediately
+- **Active Jobs exist**: sets `GitSyncPending` condition and waits
+- **Safety timeout (1 hour)**: forces rollout even if Jobs are still running
 
-New Tasks are **not blocked** during `GitSyncPending` — only the Deployment rollout is delayed.
+New Jobs are **not blocked** during `GitSyncPending` — only the Deployment rollout is delayed.
 
 ## Sync Status
 

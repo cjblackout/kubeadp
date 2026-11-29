@@ -329,8 +329,8 @@ func TestRootCmdStructure(t *testing.T) {
 		"completion": false,
 		"get":        false,
 		"agent":      false,
-		"task":       false,
-		"crontask":   false,
+		"job":        false,
+		"cronjob":    false,
 	}
 
 	for _, cmd := range subCmds {
@@ -352,8 +352,8 @@ func TestGetCmdStructure(t *testing.T) {
 	wantCmds := map[string]bool{
 		"agents":         false,
 		"agenttemplates": false,
-		"tasks":          false,
-		"crontasks":      false,
+		"jobs":           false,
+		"cronjobs":       false,
 	}
 
 	for _, cmd := range subCmds {
@@ -393,9 +393,9 @@ func TestAgentCmdStructure(t *testing.T) {
 	}
 }
 
-func TestTaskCmdStructure(t *testing.T) {
-	taskCmd := newTaskCmd()
-	subCmds := taskCmd.Commands()
+func TestJobCmdStructure(t *testing.T) {
+	jobCmd := newJobCmd()
+	subCmds := jobCmd.Commands()
 	wantCmds := map[string]bool{
 		"stop": false,
 		"logs": false,
@@ -409,20 +409,20 @@ func TestTaskCmdStructure(t *testing.T) {
 
 	for name, found := range wantCmds {
 		if !found {
-			t.Errorf("expected task subcommand %q not found", name)
+			t.Errorf("expected job subcommand %q not found", name)
 		}
 	}
 }
 
-func TestCronTaskCmdStructure(t *testing.T) {
-	cronTaskCmd := newCronTaskCmd()
+func TestCronJobCmdStructure(t *testing.T) {
+	cronJobCmd := newCronJobCmd()
 
 	// Verify alias
-	if len(cronTaskCmd.Aliases) == 0 || cronTaskCmd.Aliases[0] != "ct" {
-		t.Errorf("expected alias 'ct', got %v", cronTaskCmd.Aliases)
+	if len(cronJobCmd.Aliases) == 0 || cronJobCmd.Aliases[0] != "ct" {
+		t.Errorf("expected alias 'ct', got %v", cronJobCmd.Aliases)
 	}
 
-	subCmds := cronTaskCmd.Commands()
+	subCmds := cronJobCmd.Commands()
 	wantCmds := map[string]bool{
 		"trigger": false,
 		"suspend": false,
@@ -437,7 +437,7 @@ func TestCronTaskCmdStructure(t *testing.T) {
 
 	for name, found := range wantCmds {
 		if !found {
-			t.Errorf("expected crontask subcommand %q not found", name)
+			t.Errorf("expected cronjob subcommand %q not found", name)
 		}
 	}
 }

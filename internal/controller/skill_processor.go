@@ -86,10 +86,10 @@ func processSkills(skills []kubeopenv1alpha1.SkillSource) ([]gitMount, []string)
 // converts SkillSources to git mounts, injects skills.paths and plugins into the OpenCode config,
 // and adds the config to the ConfigMap data.
 //
-// Note: This function does NOT validate JSON syntax. The caller (Task controller)
+// Note: This function does NOT validate JSON syntax. The caller (Job controller)
 // is responsible for JSON validation when needed. The Agent controller intentionally
 // skips validation to allow Deployment creation even with invalid config (the error
-// surfaces at Task execution time instead).
+// surfaces at Job execution time instead).
 func processSkillsPluginsAndInjectConfig(skills []kubeopenv1alpha1.SkillSource, plugins []kubeopenv1alpha1.PluginSpec, config *runtime.RawExtension, configMapData map[string]string, fileMounts []fileMount) ([]gitMount, []fileMount, error) {
 	skillGitMounts, skillPaths := processSkills(skills)
 

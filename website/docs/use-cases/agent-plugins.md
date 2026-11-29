@@ -48,7 +48,7 @@ plugin:
   - "file:///plugins/node_modules/cc-safety-net"
 ```
 
-Any task that tries to execute a destructive command will be blocked.
+Any job that tries to execute a destructive command will be blocked.
 
 ### Strict Mode
 
@@ -172,11 +172,11 @@ spec:
 
 ### Verifying Server Plugins
 
-To verify a server plugin like `cc-safety-net` is loaded and working, create a Task that asks the agent to execute a command the plugin should block:
+To verify a server plugin like `cc-safety-net` is loaded and working, create a Job that asks the agent to execute a command the plugin should block:
 
 ```yaml
 apiVersion: kubeopencode.io/v1alpha1
-kind: Task
+kind: Job
 metadata:
   name: test-safety-net
 spec:

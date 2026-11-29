@@ -37,7 +37,7 @@ When the agent actually needs to work on a specific product repo — developing 
 
 This is where the agent gets its full view of the world. We bring all related repositories into a single `repos/` directory as read-only reference copies. The agent doesn't work inside these repos; it reads across all of them, just like a human engineer who has the entire codebase in their head — but at full scope, all the time.
 
-When the agent needs to actually modify code, it creates isolated Git worktree checkouts in a separate directory — one per task, no interference with the read-only view.
+When the agent needs to actually modify code, it creates isolated Git worktree checkouts in a separate directory — one per job, no interference with the read-only view.
 
 But putting repos side by side is not enough. You also need to explicitly document the relationships between them — which repo depends on which, at what layer, and how changes propagate. We maintain a repo registry and dependency documentation that maps out the full dependency chain. Without this, the agent is just searching blindly across directories. With it, the agent can trace a bug through the correct dependency path, understand which repos are affected by a version bump, and reason about cross-repo impact — just like a senior engineer would.
 
@@ -59,7 +59,7 @@ We maintain information about each engineer — their name, GitHub username, ema
 
 ### 5. Scheduled Workflows
 
-An agent that only works when you talk to it is useful, but an agent that works on a schedule — without being asked — is where things get interesting. We use [KubeOpenCode](https://kubeopencode.github.io/kubeopencode/), a Kubernetes-native platform for running AI agents, to deploy our agent with [CronTask](/docs/features/crontask)-based scheduled workflows.
+An agent that only works when you talk to it is useful, but an agent that works on a schedule — without being asked — is where things get interesting. We use [KubeOpenCode](https://kubeopencode.github.io/kubeopencode/), a Kubernetes-native platform for running AI agents, to deploy our agent with [CronJob](/docs/features/cronjob)-based scheduled workflows.
 
 Here are some examples:
 
@@ -84,7 +84,7 @@ We deploy the agent on Kubernetes using KubeOpenCode. Our agent repo — [kubeop
 
 - An [`AgentTemplate`](/docs/features/agent-templates) that defines the agent's base configuration — which AI model to use via the [`config` field](/docs/setting-up-agent#step-1-configure-the-ai-model), and how repos are synced via [Git contexts](/docs/setting-up-agent#context)
 - [`Skills`](/docs/setting-up-agent#skills) imported from Git repositories — reusable AI capabilities defined as `SKILL.md` files
-- [`CronTask`](/docs/features/crontask) resources that schedule each workflow independently
+- [`CronJob`](/docs/features/cronjob) resources that schedule each workflow independently
 - [`Credentials`](/docs/setting-up-agent#providing-api-keys) for GitHub tokens and API keys, managed as Kubernetes Secrets
 
 The entire deployment is defined as Kubernetes manifests, version-controlled alongside the agent code. Infrastructure as code, but for your AI agent. See [Setting Up an Agent](/docs/setting-up-agent) for a step-by-step guide.

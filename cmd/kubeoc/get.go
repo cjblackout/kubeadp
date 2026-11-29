@@ -26,8 +26,8 @@ func newGetCmd() *cobra.Command {
 	}
 	cmd.AddCommand(newGetAgentsCmd())
 	cmd.AddCommand(newGetAgentTemplatesCmd())
-	cmd.AddCommand(newGetTasksCmd())
-	cmd.AddCommand(newGetCronTasksCmd())
+	cmd.AddCommand(newGetJobsCmd())
+	cmd.AddCommand(newGetCronJobsCmd())
 	cmd.AddCommand(newGetRegistriesCmd())
 	return cmd
 }

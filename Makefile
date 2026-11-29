@@ -361,7 +361,7 @@ e2e-reload: e2e-docker-build e2e-kind-load e2e-verify-image ## Rebuild and reloa
 
 # Build agent images for e2e testing
 # Uses E2E_IMG_TAG (default: dev) to avoid :latest which triggers PullAlways in Kind
-# echo is the executor used by most e2e task tests; the kubeadp-agent image
+# echo is the executor used by most e2e job tests; the kubeadp-agent image
 # (built from the repo root, see docker/kubeadp-agent) provides kubeadp-agent +
 # opencode to the kubeadp-init container that provisions /tools.
 e2e-agent-build: ## Build agent images for e2e testing (echo + kubeadp-agent)
@@ -386,7 +386,7 @@ e2e-test: ## Run e2e tests
 .PHONY: e2e-test
 
 # Run specific e2e test by focus string
-e2e-test-focus: ## Run specific e2e test (usage: make e2e-test-focus FOCUS="Task")
+e2e-test-focus: ## Run specific e2e test (usage: make e2e-test-focus FOCUS="Job")
 	@echo "Running focused e2e tests..."
 	E2E_TEST_NAMESPACE=kubeopencode-e2e-test \
 	E2E_ECHO_IMAGE=ghcr.io/kubeopencode/kubeopencode-agent-echo:$(E2E_IMG_TAG) \
@@ -395,7 +395,7 @@ e2e-test-focus: ## Run specific e2e test (usage: make e2e-test-focus FOCUS="Task
 .PHONY: e2e-test-focus
 
 # Run e2e tests by label (recommended)
-# Available labels: task, agent, server, opencode
+# Available labels: job, agent, server, opencode
 # Examples:
 #   make e2e-test-label LABEL="server"
 #   make e2e-test-label LABEL="server || agent"

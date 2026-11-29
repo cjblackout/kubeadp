@@ -67,9 +67,9 @@ func TestRequireSubjectAccess_AnonymousAllowed(t *testing.T) {
 		return false, nil, nil
 	})
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/tasks", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/jobs", nil)
 	rec := httptest.NewRecorder()
-	if !RequireSubjectAccess(rec, req, clientset, "default", "tasks", "list", "") {
+	if !RequireSubjectAccess(rec, req, clientset, "default", "jobs", "list", "") {
 		t.Fatal("expected anonymous request to be allowed")
 	}
 }
@@ -139,9 +139,9 @@ func TestHandlerAuthz_DeniedReturns403(t *testing.T) {
 		path   string
 		want   string
 	}{
-		{http.MethodGet, "/api/v1/tasks", "tasks"},
-		{http.MethodPost, "/api/v1/namespaces/default/tasks/my-task/kill", "tasks/kill"},
-		{http.MethodPost, "/api/v1/namespaces/default/crontasks/my-cron/trigger", "crontasks/trigger"},
+		{http.MethodGet, "/api/v1/jobs", "jobs"},
+		{http.MethodPost, "/api/v1/namespaces/default/jobs/my-job/kill", "jobs/kill"},
+		{http.MethodPost, "/api/v1/namespaces/default/cronjobs/my-cron/trigger", "cronjobs/trigger"},
 		{http.MethodGet, "/api/v1/namespaces/default/agents/my-agent/worker/jobs", "agents/worker/jobs"},
 		{http.MethodPost, "/api/v1/namespaces/default/agents/my-agent/worker/gc", "agents/worker/maintenance"},
 		{http.MethodGet, "/api/v1/namespaces/default/agents/my-agent/terminal", "agents/terminal"},
@@ -169,9 +169,9 @@ func TestHandlerAuthz_DeniedReturns403(t *testing.T) {
 }
 
 func TestLookupAuthzRuleTrailingSlash(t *testing.T) {
-	for _, pat := range []string{"/api/v1/namespaces/{namespace}/tasks", "/api/v1/namespaces/{namespace}/tasks/"} {
+	for _, pat := range []string{"/api/v1/namespaces/{namespace}/jobs", "/api/v1/namespaces/{namespace}/jobs/"} {
 		rule, ok := LookupAuthzRule(http.MethodGet, pat)
-		if !ok || rule.Resource != "tasks" || rule.Verb != "list" {
+		if !ok || rule.Resource != "jobs" || rule.Verb != "list" {
 			t.Fatalf("pattern %q: got %+v ok=%v", pat, rule, ok)
 		}
 		rule, ok = LookupAuthzRule(http.MethodPost, pat)

@@ -57,8 +57,8 @@ const (
 	DefaultServerReconcileInterval = 30 * time.Second
 )
 
-// CountActiveTasksFunc is the function signature for counting active tasks.
-type CountActiveTasksFunc func(ctx context.Context, agentName, namespace string) (int, error)
+// CountActiveJobsFunc is the function signature for counting active jobs.
+type CountActiveJobsFunc func(ctx context.Context, agentName, namespace string) (int, error)
 
 // AgentReconciler reconciles Agent resources.
 // It manages the Deployment and Service for each Agent.
@@ -67,13 +67,13 @@ type AgentReconciler struct {
 	Scheme   *runtime.Scheme
 	Recorder events.EventRecorder
 
-	// CountActiveTasksFn counts active tasks. Defaults to r.countActiveTasks.
-	CountActiveTasksFn CountActiveTasksFunc
+	// CountActiveJobsFn counts active jobs. Defaults to r.countActiveJobs.
+	CountActiveJobsFn CountActiveJobsFunc
 }
 
 // +kubebuilder:rbac:groups=kubeopencode.io,resources=agents,verbs=get;list;watch;update;patch
 // +kubebuilder:rbac:groups=kubeopencode.io,resources=agents/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=kubeopencode.io,resources=tasks,verbs=get;list;watch
+// +kubebuilder:rbac:groups=kubeopencode.io,resources=jobs,verbs=get;list;watch
 // +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update;patch;delete
@@ -478,7 +478,7 @@ func (r *AgentReconciler) updateAgentStatus(ctx context.Context, agent *kubeopen
 		r.Recorder.Eventf(agent, nil, corev1.EventTypeNormal, "Resumed", "Resume", "Agent resumed")
 	}
 	if !wasReady && agent.Status.Ready {
-		r.Recorder.Eventf(agent, nil, corev1.EventTypeNormal, "Ready", "Ready", "Agent deployment is ready and accepting tasks")
+		r.Recorder.Eventf(agent, nil, corev1.EventTypeNormal, "Ready", "Ready", "Agent deployment is ready and accepting jobs")
 	} else if wasReady && !agent.Status.Ready && !agent.Status.Suspended {
 		r.Recorder.Eventf(agent, nil, corev1.EventTypeWarning, "NotReady", "Ready", "Agent deployment is no longer ready")
 	}
@@ -495,7 +495,7 @@ func (r *AgentReconciler) updateAgentStatus(ctx context.Context, agent *kubeopen
 }
 
 // processAgentContexts resolves Agent-level contexts into a ConfigMap, file mounts, dir mounts, and git mounts.
-// This is similar to TaskReconciler.processAllContexts but only handles Agent.contexts (no Task description).
+// This is similar to JobReconciler.processAllContexts but only handles Agent.contexts (no Job description).
 func (r *AgentReconciler) processAgentContexts(ctx context.Context, agent *kubeopenv1alpha1.Agent, cfg agentConfig) (*corev1.ConfigMap, []fileMount, []dirMount, []gitMount, error) {
 	logger := log.FromContext(ctx)
 	if len(cfg.contexts) == 0 && len(cfg.skills) == 0 && len(cfg.plugins) == 0 && configIsEmpty(cfg.config) {
@@ -681,22 +681,22 @@ func (r *AgentReconciler) reconcilePVC(ctx context.Context, agent *kubeopenv1alp
 	return nil
 }
 
-// countActiveTasks counts Tasks targeting this Agent that are in Running, Queued, or Pending phase.
-func (r *AgentReconciler) countActiveTasks(ctx context.Context, agentName, namespace string) (int, error) {
-	taskList := &kubeopenv1alpha1.TaskList{}
-	if err := r.List(ctx, taskList,
+// countActiveJobs counts Jobs targeting this Agent that are in Running, Queued, or Pending phase.
+func (r *AgentReconciler) countActiveJobs(ctx context.Context, agentName, namespace string) (int, error) {
+	jobList := &kubeopenv1alpha1.JobList{}
+	if err := r.List(ctx, jobList,
 		client.InNamespace(namespace),
 		client.MatchingLabels{AgentLabelKey: agentName},
 	); err != nil {
-		return 0, fmt.Errorf("failed to list tasks for agent %q: %w", agentName, err)
+		return 0, fmt.Errorf("failed to list jobs for agent %q: %w", agentName, err)
 	}
 
 	count := 0
-	for i := range taskList.Items {
-		phase := taskList.Items[i].Status.Phase
-		if phase == kubeopenv1alpha1.TaskPhaseRunning ||
-			phase == kubeopenv1alpha1.TaskPhaseQueued ||
-			phase == kubeopenv1alpha1.TaskPhasePending ||
+	for i := range jobList.Items {
+		phase := jobList.Items[i].Status.Phase
+		if phase == kubeopenv1alpha1.JobPhaseRunning ||
+			phase == kubeopenv1alpha1.JobPhaseQueued ||
+			phase == kubeopenv1alpha1.JobPhasePending ||
 			phase == "" {
 			count++
 		}
@@ -753,8 +753,8 @@ func reconcileHeartbeatStaleness(agent *kubeopenv1alpha1.Agent) time.Duration {
 
 // reconcileStandby manages the standby lifecycle (auto-suspend/auto-resume).
 // When standby is configured, the controller patches spec.suspend:
-//   - Sets spec.suspend=true when idle timeout expires (no active Tasks and no active connections)
-//   - Sets spec.suspend=false when a new Task arrives on a suspended Agent
+//   - Sets spec.suspend=true when idle timeout expires (no active Jobs and no active connections)
+//   - Sets spec.suspend=false when a new Job arrives on a suspended Agent
 //
 // Returns true if spec.suspend was patched (caller should return early since
 // the patch triggers a new reconcile via the watch).
@@ -777,7 +777,7 @@ func (r *AgentReconciler) reconcileStandby(ctx context.Context, agent *kubeopenv
 		agent.Status.IdleSince = nil
 	}
 
-	activeTasks, err := r.CountActiveTasksFn(ctx, agent.Name, agent.Namespace)
+	activeJobs, err := r.CountActiveJobsFn(ctx, agent.Name, agent.Namespace)
 	if err != nil {
 		return false, err
 	}
@@ -785,16 +785,16 @@ func (r *AgentReconciler) reconcileStandby(ctx context.Context, agent *kubeopenv
 	activeConnection := hasActiveConnection(agent, staleness)
 
 	switch {
-	case activeTasks > 0:
-		// Tasks are active — clear idle timer
+	case activeJobs > 0:
+		// Jobs are active — clear idle timer
 		if agent.Status.IdleSince != nil {
-			logger.Info("Tasks active, clearing idle timer", "agent", agent.Name, "activeTasks", activeTasks)
+			logger.Info("Jobs active, clearing idle timer", "agent", agent.Name, "activeJobs", activeJobs)
 			agent.Status.IdleSince = nil
 		}
 
-		// Auto-resume: if agent is suspended and tasks are waiting, unsuspend
+		// Auto-resume: if agent is suspended and jobs are waiting, unsuspend
 		if agent.Spec.Suspend {
-			logger.Info("Standby auto-resume: active tasks detected, unsuspending agent", "agent", agent.Name, "activeTasks", activeTasks)
+			logger.Info("Standby auto-resume: active jobs detected, unsuspending agent", "agent", agent.Name, "activeJobs", activeJobs)
 			patch := client.MergeFrom(agent.DeepCopy())
 			agent.Spec.Suspend = false
 			if err := r.Patch(ctx, agent, patch); err != nil {
@@ -803,17 +803,17 @@ func (r *AgentReconciler) reconcileStandby(ctx context.Context, agent *kubeopenv
 			return true, nil
 		}
 	case activeConnection:
-		// No active tasks but active connection — defer idle timer
+		// No active jobs but active connection — defer idle timer
 		if agent.Status.IdleSince != nil {
 			logger.Info("Active connection detected, clearing idle timer", "agent", agent.Name)
 			agent.Status.IdleSince = nil
 		}
 	default:
-		// No active tasks and no active connection
+		// No active jobs and no active connection
 		if agent.Status.IdleSince == nil {
 			now := metav1.Now()
 			agent.Status.IdleSince = &now
-			logger.Info("No active tasks or connections, starting idle timer", "agent", agent.Name)
+			logger.Info("No active jobs or connections, starting idle timer", "agent", agent.Name)
 		} else if !agent.Spec.Suspend && time.Since(agent.Status.IdleSince.Time) >= agent.Spec.Standby.IdleTimeout.Duration {
 			// Idle timeout expired — auto-suspend
 			logger.Info("Standby auto-suspend: idle timeout expired", "agent", agent.Name, "idleTimeout", agent.Spec.Standby.IdleTimeout.Duration)
@@ -829,16 +829,16 @@ func (r *AgentReconciler) reconcileStandby(ctx context.Context, agent *kubeopenv
 	return false, nil
 }
 
-// findAgentForTask returns a reconcile request for the Agent referenced by a Task.
-// This enables the agent controller to react immediately when Tasks are created or updated,
+// findAgentForJob returns a reconcile request for the Agent referenced by a Job.
+// This enables the agent controller to react immediately when Jobs are created or updated,
 // supporting fast auto-resume via standby.
-func (r *AgentReconciler) findAgentForTask(ctx context.Context, obj client.Object) []reconcile.Request {
-	task, ok := obj.(*kubeopenv1alpha1.Task)
+func (r *AgentReconciler) findAgentForJob(ctx context.Context, obj client.Object) []reconcile.Request {
+	job, ok := obj.(*kubeopenv1alpha1.Job)
 	if !ok {
 		return nil
 	}
 
-	agentName := task.Labels[AgentLabelKey]
+	agentName := job.Labels[AgentLabelKey]
 	if agentName == "" {
 		return nil
 	}
@@ -846,7 +846,7 @@ func (r *AgentReconciler) findAgentForTask(ctx context.Context, obj client.Objec
 	return []reconcile.Request{{
 		NamespacedName: types.NamespacedName{
 			Name:      agentName,
-			Namespace: task.Namespace,
+			Namespace: job.Namespace,
 		},
 	}}
 }
@@ -984,8 +984,8 @@ func (r *AgentReconciler) reconcileKubeadpSecret(ctx context.Context, agent *kub
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *AgentReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	if r.CountActiveTasksFn == nil {
-		r.CountActiveTasksFn = r.countActiveTasks
+	if r.CountActiveJobsFn == nil {
+		r.CountActiveJobsFn = r.countActiveJobs
 	}
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&kubeopenv1alpha1.Agent{}).
@@ -995,7 +995,7 @@ func (r *AgentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(&corev1.PersistentVolumeClaim{}).
 		Owns(&corev1.Secret{}).
 		Watches(&kubeopenv1alpha1.AgentTemplate{}, handler.EnqueueRequestsFromMapFunc(r.findAgentsForTemplate)).
-		Watches(&kubeopenv1alpha1.Task{}, handler.EnqueueRequestsFromMapFunc(r.findAgentForTask)).
+		Watches(&kubeopenv1alpha1.Job{}, handler.EnqueueRequestsFromMapFunc(r.findAgentForJob)).
 		Watches(&kubeopenv1alpha1.AgentSession{}, handler.EnqueueRequestsFromMapFunc(func(_ context.Context, obj client.Object) []reconcile.Request {
 			return []reconcile.Request{{NamespacedName: types.NamespacedName{Namespace: obj.GetNamespace(), Name: obj.(*kubeopenv1alpha1.AgentSession).Spec.AgentRef.Name}}}
 		})).

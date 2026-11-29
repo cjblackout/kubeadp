@@ -48,8 +48,8 @@ function SuspendResumeButton({ namespace, name, suspended, onSuccess }: { namesp
     } catch (err: unknown) {
       setOptimisticSuspended(null);
       setLoading(false);
-      const isConflict = err instanceof Error && (err.message.includes('409') || err.message.includes('running tasks'));
-      setError(isConflict ? 'Cannot suspend: agent has running tasks' : (newState ? 'Failed to suspend' : 'Failed to resume'));
+      const isConflict = err instanceof Error && (err.message.includes('409') || err.message.includes('running jobs'));
+      setError(isConflict ? 'Cannot suspend: agent has running jobs' : (newState ? 'Failed to suspend' : 'Failed to resume'));
       setTimeout(() => setError(''), 5000);
     }
   };
@@ -603,13 +603,13 @@ function AgentDetailPage() {
                 />
               )}
               <Link
-                to={`/tasks/create?agent=${agent.namespace}/${agent.name}`}
+                to={`/jobs/create?agent=${agent.namespace}/${agent.name}`}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 transition-colors"
               >
                 <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <path d="M12 5v14M5 12h14" strokeLinecap="round" />
                 </svg>
-                Create Task
+                Create Job
               </Link>
               <button
                 onClick={() => setShowDeleteDialog(true)}
@@ -745,22 +745,22 @@ function AgentDetailPage() {
               </div>
             )}
 
-            {/* Task Management */}
-            {(agent.maxConcurrentTasks || agent.quota || agent.standby) && (
+            {/* Job Management */}
+            {(agent.maxConcurrentJobs || agent.quota || agent.standby) && (
               <div>
-                <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-4">Task Management</h3>
+                <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-4">Job Management</h3>
                 <div className="grid grid-cols-2 gap-x-6 gap-y-4">
-                  {agent.maxConcurrentTasks && (
+                  {agent.maxConcurrentJobs && (
                     <div>
-                      <dt className="text-xs text-stone-400">Max Concurrent Tasks</dt>
-                      <dd className="mt-1 text-sm text-stone-700 font-mono">{agent.maxConcurrentTasks}</dd>
+                      <dt className="text-xs text-stone-400">Max Concurrent Jobs</dt>
+                      <dd className="mt-1 text-sm text-stone-700 font-mono">{agent.maxConcurrentJobs}</dd>
                     </div>
                   )}
                   {agent.quota && (
                     <div>
                       <dt className="text-xs text-stone-400">Quota</dt>
                       <dd className="mt-1 text-sm text-stone-700">
-                        Max <span className="font-mono font-medium text-stone-800">{agent.quota.maxTaskStarts}</span> starts per{' '}
+                        Max <span className="font-mono font-medium text-stone-800">{agent.quota.maxJobStarts}</span> starts per{' '}
                         <span className="font-mono font-medium text-stone-800">{agent.quota.windowSeconds}</span>s
                       </dd>
                     </div>

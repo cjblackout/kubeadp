@@ -55,19 +55,19 @@ func TestJobSyncTransitions(t *testing.T) {
 		Engine: "agy",
 	})
 	fw.SetTodos(jobID, []kubeadp.TodoItem{
-		{Task: "Implement sync", Status: "in_progress"},
+		{Job: "Implement sync", Status: "in_progress"},
 	})
 
-	task := &kubeopenv1alpha1.Task{
+	job := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "task-1",
+			Name:      "job-1",
 			Namespace: "default",
 		},
-		Spec: kubeopenv1alpha1.TaskSpec{
+		Spec: kubeopenv1alpha1.JobSpec{
 			AgentRef: &kubeopenv1alpha1.AgentReference{Name: "test-agent"},
 		},
-		Status: kubeopenv1alpha1.TaskExecutionStatus{
-			Phase: kubeopenv1alpha1.TaskPhaseRunning,
+		Status: kubeopenv1alpha1.JobExecutionStatus{
+			Phase: kubeopenv1alpha1.JobPhaseRunning,
 			Job: &kubeopenv1alpha1.JobStatus{
 				ID:     jobID,
 				Status: "running",
@@ -75,22 +75,22 @@ func TestJobSyncTransitions(t *testing.T) {
 		},
 	}
 
-	client := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeopenv1alpha1.Task{}).WithObjects(agent, secret, task).Build()
-	reconciler := &TaskReconciler{
+	client := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeopenv1alpha1.Job{}).WithObjects(agent, secret, job).Build()
+	reconciler := &JobReconciler{
 		Client: client,
 		Scheme: scheme,
 	}
 
-	res, err := reconciler.syncTaskJob(context.Background(), task)
+	res, err := reconciler.syncWorkerJob(context.Background(), job)
 	if err != nil {
-		t.Fatalf("syncTaskJob returned error: %v", err)
+		t.Fatalf("syncWorkerJob returned error: %v", err)
 	}
 	if res.RequeueAfter != 5*time.Second {
 		t.Errorf("expected 5s requeue for running job, got %v", res.RequeueAfter)
 	}
 
-	if len(task.Status.Job.Todo) != 1 || task.Status.Job.Todo[0].Content != "Implement sync" {
-		t.Errorf("unexpected todos: %+v", task.Status.Job.Todo)
+	if len(job.Status.Job.Todo) != 1 || job.Status.Job.Todo[0].Content != "Implement sync" {
+		t.Errorf("unexpected todos: %+v", job.Status.Job.Todo)
 	}
 
 	// Test 2: Terminal done with result and diff stat
@@ -112,69 +112,69 @@ func TestJobSyncTransitions(t *testing.T) {
 	})
 	fw.SetDiff(jobIDDone, "2 files changed, 10 insertions(+), 2 deletions(-)")
 
-	taskDone := &kubeopenv1alpha1.Task{
+	jobDone := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "task-done",
+			Name:      "job-done",
 			Namespace: "default",
 		},
-		Spec: kubeopenv1alpha1.TaskSpec{
+		Spec: kubeopenv1alpha1.JobSpec{
 			AgentRef: &kubeopenv1alpha1.AgentReference{Name: "test-agent"},
 		},
-		Status: kubeopenv1alpha1.TaskExecutionStatus{
-			Phase: kubeopenv1alpha1.TaskPhaseRunning,
+		Status: kubeopenv1alpha1.JobExecutionStatus{
+			Phase: kubeopenv1alpha1.JobPhaseRunning,
 			Job: &kubeopenv1alpha1.JobStatus{
 				ID:     jobIDDone,
 				Status: "running",
 			},
 		},
 	}
-	_ = client.Create(context.Background(), taskDone)
+	_ = client.Create(context.Background(), jobDone)
 
-	res, err = reconciler.syncTaskJob(context.Background(), taskDone)
+	res, err = reconciler.syncWorkerJob(context.Background(), jobDone)
 	if err != nil {
-		t.Fatalf("syncTaskJob done returned error: %v", err)
+		t.Fatalf("syncWorkerJob done returned error: %v", err)
 	}
 	if res.RequeueAfter != 0 {
 		t.Errorf("expected no requeue for terminal job, got %v", res.RequeueAfter)
 	}
-	if taskDone.Status.Phase != kubeopenv1alpha1.TaskPhaseCompleted {
-		t.Errorf("expected phase Completed, got %s", taskDone.Status.Phase)
+	if jobDone.Status.Phase != kubeopenv1alpha1.JobPhaseCompleted {
+		t.Errorf("expected phase Completed, got %s", jobDone.Status.Phase)
 	}
-	if taskDone.Status.Job.Diff == nil || taskDone.Status.Job.Diff.Files != 2 || taskDone.Status.Job.Diff.Additions != 10 {
-		t.Errorf("expected parsed diff stat files=2 adds=10, got %+v", taskDone.Status.Job.Diff)
+	if jobDone.Status.Job.Diff == nil || jobDone.Status.Job.Diff.Files != 2 || jobDone.Status.Job.Diff.Additions != 10 {
+		t.Errorf("expected parsed diff stat files=2 adds=10, got %+v", jobDone.Status.Job.Diff)
 	}
-	if taskDone.Status.Session == nil || taskDone.Status.Session.Summary == nil || taskDone.Status.Session.Summary.TokenUsage.Input != 100 {
-		t.Errorf("expected session token usage summary, got %+v", taskDone.Status.Session)
+	if jobDone.Status.Session == nil || jobDone.Status.Session.Summary == nil || jobDone.Status.Session.Summary.TokenUsage.Input != 100 {
+		t.Errorf("expected session token usage summary, got %+v", jobDone.Status.Session)
 	}
 
 	// Test 3: Lost job (404 from worker)
-	taskLost := &kubeopenv1alpha1.Task{
+	jobLost := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "task-lost",
+			Name:      "job-lost",
 			Namespace: "default",
 		},
-		Spec: kubeopenv1alpha1.TaskSpec{
+		Spec: kubeopenv1alpha1.JobSpec{
 			AgentRef: &kubeopenv1alpha1.AgentReference{Name: "test-agent"},
 		},
-		Status: kubeopenv1alpha1.TaskExecutionStatus{
-			Phase: kubeopenv1alpha1.TaskPhaseRunning,
+		Status: kubeopenv1alpha1.JobExecutionStatus{
+			Phase: kubeopenv1alpha1.JobPhaseRunning,
 			Job: &kubeopenv1alpha1.JobStatus{
 				ID:     "nonexistent-job-404",
 				Status: "running",
 			},
 		},
 	}
-	_ = client.Create(context.Background(), taskLost)
+	_ = client.Create(context.Background(), jobLost)
 
-	_, err = reconciler.syncTaskJob(context.Background(), taskLost)
+	_, err = reconciler.syncWorkerJob(context.Background(), jobLost)
 	if err != nil {
-		t.Fatalf("syncTaskJob lost returned error: %v", err)
+		t.Fatalf("syncWorkerJob lost returned error: %v", err)
 	}
-	if taskLost.Status.Job.Status != "lost" {
-		t.Errorf("expected job status 'lost', got %s", taskLost.Status.Job.Status)
+	if jobLost.Status.Job.Status != "lost" {
+		t.Errorf("expected job status 'lost', got %s", jobLost.Status.Job.Status)
 	}
 
-	// Test 4: Unreachable worker sets WorkerReachable=False and does not fail task
+	// Test 4: Unreachable worker sets WorkerReachable=False and does not fail job
 	agentBroken := &kubeopenv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "broken-agent",
@@ -187,53 +187,53 @@ func TestJobSyncTransitions(t *testing.T) {
 	}
 	_ = client.Create(context.Background(), agentBroken)
 
-	taskUnreach := &kubeopenv1alpha1.Task{
+	jobUnreach := &kubeopenv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "task-unreach",
+			Name:      "job-unreach",
 			Namespace: "default",
 		},
-		Spec: kubeopenv1alpha1.TaskSpec{
+		Spec: kubeopenv1alpha1.JobSpec{
 			AgentRef: &kubeopenv1alpha1.AgentReference{Name: "broken-agent"},
 		},
-		Status: kubeopenv1alpha1.TaskExecutionStatus{
-			Phase: kubeopenv1alpha1.TaskPhaseRunning,
+		Status: kubeopenv1alpha1.JobExecutionStatus{
+			Phase: kubeopenv1alpha1.JobPhaseRunning,
 			Job: &kubeopenv1alpha1.JobStatus{
 				ID:     "some-job",
 				Status: "running",
 			},
 		},
 	}
-	_ = client.Create(context.Background(), taskUnreach)
+	_ = client.Create(context.Background(), jobUnreach)
 
-	res, err = reconciler.syncTaskJob(context.Background(), taskUnreach)
+	res, err = reconciler.syncWorkerJob(context.Background(), jobUnreach)
 	if err != nil {
-		t.Fatalf("syncTaskJob unreachable should not return error, got: %v", err)
+		t.Fatalf("syncWorkerJob unreachable should not return error, got: %v", err)
 	}
 	if res.RequeueAfter != 10*time.Second {
 		t.Errorf("expected 10s backoff for unreachable worker, got %v", res.RequeueAfter)
 	}
 	foundWorkerReachableFalse := false
-	for _, c := range taskUnreach.Status.Conditions {
+	for _, c := range jobUnreach.Status.Conditions {
 		if c.Type == kubeopenv1alpha1.ConditionTypeWorkerReachable && c.Status == metav1.ConditionFalse {
 			foundWorkerReachableFalse = true
 		}
 	}
 	if !foundWorkerReachableFalse {
-		t.Errorf("expected WorkerReachable=False condition on unreachable worker, got: %+v", taskUnreach.Status.Conditions)
+		t.Errorf("expected WorkerReachable=False condition on unreachable worker, got: %+v", jobUnreach.Status.Conditions)
 	}
-	if taskUnreach.Status.Phase != kubeopenv1alpha1.TaskPhaseRunning {
-		t.Errorf("task phase must not change on unreachable worker, got: %s", taskUnreach.Status.Phase)
+	if jobUnreach.Status.Phase != kubeopenv1alpha1.JobPhaseRunning {
+		t.Errorf("job phase must not change on unreachable worker, got: %s", jobUnreach.Status.Phase)
 	}
 }
 
-func TestBuildTaskSubmitCommandPerSpecField(t *testing.T) {
+func TestBuildJobSubmitCommandPerSpecField(t *testing.T) {
 	ptrBool := func(b bool) *bool { return &b }
 	dur := metav1.Duration{Duration: 45 * time.Minute}
 	printDur := metav1.Duration{Duration: 15 * time.Second}
 	eng := kubeopenv1alpha1.AgentEngineAgy
 
-	task := &kubeopenv1alpha1.Task{
-		Spec: kubeopenv1alpha1.TaskSpec{
+	job := &kubeopenv1alpha1.Job{
+		Spec: kubeopenv1alpha1.JobSpec{
 			Project:      "backend-service",
 			GitRef:       "feature/v2",
 			Model:        "claude-3-7-sonnet",
@@ -244,7 +244,7 @@ func TestBuildTaskSubmitCommandPerSpecField(t *testing.T) {
 			PrintTimeout: &printDur,
 			Proxy:        "http://proxy.internal:3128",
 			Jobset:       "jobset-team-a",
-			Hindsight: &kubeopenv1alpha1.TaskHindsight{
+			Hindsight: &kubeopenv1alpha1.JobHindsight{
 				Enabled: ptrBool(true),
 				Bank:    "memory-bank-1",
 				Query:   "api conventions",
@@ -261,13 +261,13 @@ func TestBuildTaskSubmitCommandPerSpecField(t *testing.T) {
 		engine:       &eng,
 	}
 
-	cmd := buildTaskSubmitCommand(task, cfg, "http://server:4096", "backend-service")
+	cmd := buildJobSubmitCommand(job, cfg, "http://server:4096", "backend-service")
 	joined := strings.Join(cmd, " ")
 
 	expectedTokens := []string{
-		"/kubeopencode task-submit",
+		"/kubeopencode job-submit",
 		"--url http://server:4096",
-		"--task-file /workspace/task.md",
+		"--job-file /workspace/job.md",
 		"--project backend-service",
 		"--engine agy",
 		"--model claude-3-7-sonnet",

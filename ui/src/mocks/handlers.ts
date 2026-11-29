@@ -3,16 +3,16 @@
 import { http, HttpResponse } from 'msw';
 import {
   mockNamespaces,
-  mockTasks,
+  mockJobs,
   mockAgents,
   mockAgentTemplates,
-  mockCronTasks,
-  mockCronTaskHistory,
+  mockCronJobs,
+  mockCronJobHistory,
   mockRegistries,
   mockConfig,
   paginateList,
 } from './data';
-import type { Task, Agent, AgentTemplate, CronTask, Registry } from '../api/client';
+import type { Job, Agent, AgentTemplate, CronJob, Registry } from '../api/client';
 
 const API_BASE = '/api/v1';
 
@@ -63,16 +63,16 @@ function sortByCreatedAt<T extends { createdAt: string }>(items: T[], order: str
   });
 }
 
-function buildTaskListResponse(tasks: Task[], url: URL) {
+function buildJobListResponse(jobs: Job[], url: URL) {
   const params = parseListParams(url);
-  let filtered = filterByName(tasks, params.name);
+  let filtered = filterByName(jobs, params.name);
   filtered = filterByLabels(filtered, params.labelSelector);
   if (params.phase) {
     filtered = filtered.filter((t) => t.phase === params.phase);
   }
   filtered = sortByCreatedAt(filtered, params.sortOrder);
   const { items, pagination } = paginateList(filtered, params.limit, params.offset);
-  return { tasks: items, total: filtered.length, pagination };
+  return { jobs: items, total: filtered.length, pagination };
 }
 
 function buildAgentListResponse(agents: Agent[], url: URL) {
@@ -84,13 +84,13 @@ function buildAgentListResponse(agents: Agent[], url: URL) {
   return { agents: items, total: filtered.length, pagination };
 }
 
-function buildCronTaskListResponse(cronTasks: CronTask[], url: URL) {
+function buildCronJobListResponse(cronJobs: CronJob[], url: URL) {
   const params = parseListParams(url);
-  let filtered = filterByName(cronTasks, params.name);
+  let filtered = filterByName(cronJobs, params.name);
   filtered = filterByLabels(filtered, params.labelSelector);
   filtered = sortByCreatedAt(filtered, params.sortOrder);
   const { items, pagination } = paginateList(filtered, params.limit, params.offset);
-  return { cronTasks: items, total: filtered.length, pagination };
+  return { cronJobs: items, total: filtered.length, pagination };
 }
 
 function buildTemplateListResponse(templates: AgentTemplate[], url: URL) {
@@ -131,82 +131,82 @@ export const handlers = [
     const url = new URL(request.url);
     if (url.searchParams.get('output') === 'yaml') {
       return new HttpResponse(
-        `apiVersion: kubeopencode.io/v1alpha1\nkind: KubeOpenCodeConfig\nmetadata:\n  name: cluster\nspec:\n  cleanup:\n    ttlSecondsAfterFinished: 86400\n    maxRetainedTasks: 100`,
+        `apiVersion: kubeopencode.io/v1alpha1\nkind: KubeOpenCodeConfig\nmetadata:\n  name: cluster\nspec:\n  cleanup:\n    ttlSecondsAfterFinished: 86400\n    maxRetainedJobs: 100`,
         { headers: { 'Content-Type': 'text/plain' } },
       );
     }
     return HttpResponse.json(mockConfig);
   }),
 
-  // === Tasks ===
-  http.get(`${API_BASE}/tasks`, ({ request }) => {
+  // === Jobs ===
+  http.get(`${API_BASE}/jobs`, ({ request }) => {
     const url = new URL(request.url);
-    return HttpResponse.json(buildTaskListResponse(mockTasks, url));
+    return HttpResponse.json(buildJobListResponse(mockJobs, url));
   }),
 
-  http.get(`${API_BASE}/namespaces/:namespace/tasks`, ({ params, request }) => {
+  http.get(`${API_BASE}/namespaces/:namespace/jobs`, ({ params, request }) => {
     const url = new URL(request.url);
-    const filtered = filterByNamespace(mockTasks, params.namespace as string);
-    return HttpResponse.json(buildTaskListResponse(filtered, url));
+    const filtered = filterByNamespace(mockJobs, params.namespace as string);
+    return HttpResponse.json(buildJobListResponse(filtered, url));
   }),
 
-  http.get(`${API_BASE}/namespaces/:namespace/tasks/:name`, ({ params, request }) => {
+  http.get(`${API_BASE}/namespaces/:namespace/jobs/:name`, ({ params, request }) => {
     const { namespace, name } = params;
     const url = new URL(request.url);
-    const task = mockTasks.find((t) => t.namespace === namespace && t.name === name);
-    if (!task) {
-      return HttpResponse.json({ error: 'task not found' }, { status: 404 });
+    const job = mockJobs.find((t) => t.namespace === namespace && t.name === name);
+    if (!job) {
+      return HttpResponse.json({ error: 'job not found' }, { status: 404 });
     }
     if (url.searchParams.get('output') === 'yaml') {
       return new HttpResponse(
-        `apiVersion: kubeopencode.io/v1alpha1\nkind: Task\nmetadata:\n  name: ${name}\n  namespace: ${namespace}\nspec:\n  agentRef:\n    name: ${task.agentRef?.name || 'unknown'}\n  description: "${task.description || ''}"`,
+        `apiVersion: kubeopencode.io/v1alpha1\nkind: Job\nmetadata:\n  name: ${name}\n  namespace: ${namespace}\nspec:\n  agentRef:\n    name: ${job.agentRef?.name || 'unknown'}\n  description: "${job.description || ''}"`,
         { headers: { 'Content-Type': 'text/plain' } },
       );
     }
-    return HttpResponse.json(task);
+    return HttpResponse.json(job);
   }),
 
-  http.post(`${API_BASE}/namespaces/:namespace/tasks`, async ({ params, request }) => {
+  http.post(`${API_BASE}/namespaces/:namespace/jobs`, async ({ params, request }) => {
     const { namespace } = params;
     const body = await request.json() as Record<string, unknown>;
-    const newTask: Task = {
-      name: (body.name as string) || `task-${Date.now()}`,
+    const newJob: Job = {
+      name: (body.name as string) || `job-${Date.now()}`,
       namespace: namespace as string,
       phase: 'Pending',
       description: body.description as string,
       agentRef: body.agentRef as { name: string },
       createdAt: new Date().toISOString(),
     };
-    return HttpResponse.json(newTask, { status: 201 });
+    return HttpResponse.json(newJob, { status: 201 });
   }),
 
-  http.delete(`${API_BASE}/namespaces/:namespace/tasks/:name`, ({ params }) => {
+  http.delete(`${API_BASE}/namespaces/:namespace/jobs/:name`, ({ params }) => {
     const { namespace, name } = params;
-    const task = mockTasks.find((t) => t.namespace === namespace && t.name === name);
-    if (!task) {
-      return HttpResponse.json({ error: 'task not found' }, { status: 404 });
+    const job = mockJobs.find((t) => t.namespace === namespace && t.name === name);
+    if (!job) {
+      return HttpResponse.json({ error: 'job not found' }, { status: 404 });
     }
     return new HttpResponse(null, { status: 204 });
   }),
 
-  http.post(`${API_BASE}/namespaces/:namespace/tasks/:name/stop`, ({ params }) => {
+  http.post(`${API_BASE}/namespaces/:namespace/jobs/:name/stop`, ({ params }) => {
     const { namespace, name } = params;
-    const task = mockTasks.find((t) => t.namespace === namespace && t.name === name);
-    if (!task) {
-      return HttpResponse.json({ error: 'task not found' }, { status: 404 });
+    const job = mockJobs.find((t) => t.namespace === namespace && t.name === name);
+    if (!job) {
+      return HttpResponse.json({ error: 'job not found' }, { status: 404 });
     }
-    return HttpResponse.json({ ...task, phase: 'Completed' });
+    return HttpResponse.json({ ...job, phase: 'Completed' });
   }),
 
-  // Task logs - SSE stream
-  http.get(`${API_BASE}/namespaces/:namespace/tasks/:name/logs`, ({ params }) => {
+  // Job logs - SSE stream
+  http.get(`${API_BASE}/namespaces/:namespace/jobs/:name/logs`, ({ params }) => {
     const { name } = params;
     const encoder = new TextEncoder();
     const stream = new ReadableStream({
       start(controller) {
         const lines = [
           `data: ${JSON.stringify({ type: 'status', phase: 'Running', podPhase: 'Running' })}\n\n`,
-          `data: ${JSON.stringify({ type: 'log', content: `[${name}] Starting task execution...` })}\n\n`,
+          `data: ${JSON.stringify({ type: 'log', content: `[${name}] Starting job execution...` })}\n\n`,
           `data: ${JSON.stringify({ type: 'log', content: `[${name}] Cloning repository...` })}\n\n`,
           `data: ${JSON.stringify({ type: 'log', content: `[${name}] Running opencode agent...` })}\n\n`,
           `data: ${JSON.stringify({ type: 'log', content: `[${name}] Analyzing codebase structure...` })}\n\n`,
@@ -229,7 +229,7 @@ export const handlers = [
         setTimeout(() => {
           clearInterval(interval);
           controller.enqueue(
-            encoder.encode(`data: ${JSON.stringify({ type: 'complete', message: 'Task completed' })}\n\n`),
+            encoder.encode(`data: ${JSON.stringify({ type: 'complete', message: 'Job completed' })}\n\n`),
           );
           controller.close();
         }, 60000);
@@ -373,49 +373,49 @@ export const handlers = [
     });
   }),
 
-  // === CronTasks ===
-  http.get(`${API_BASE}/crontasks`, ({ request }) => {
+  // === CronJobs ===
+  http.get(`${API_BASE}/cronjobs`, ({ request }) => {
     const url = new URL(request.url);
-    return HttpResponse.json(buildCronTaskListResponse(mockCronTasks, url));
+    return HttpResponse.json(buildCronJobListResponse(mockCronJobs, url));
   }),
 
-  http.get(`${API_BASE}/namespaces/:namespace/crontasks`, ({ params, request }) => {
+  http.get(`${API_BASE}/namespaces/:namespace/cronjobs`, ({ params, request }) => {
     const url = new URL(request.url);
-    const filtered = filterByNamespace(mockCronTasks, params.namespace as string);
-    return HttpResponse.json(buildCronTaskListResponse(filtered, url));
+    const filtered = filterByNamespace(mockCronJobs, params.namespace as string);
+    return HttpResponse.json(buildCronJobListResponse(filtered, url));
   }),
 
-  http.get(`${API_BASE}/namespaces/:namespace/crontasks/:name`, ({ params, request }) => {
+  http.get(`${API_BASE}/namespaces/:namespace/cronjobs/:name`, ({ params, request }) => {
     const { namespace, name } = params;
     const url = new URL(request.url);
-    const cronTask = mockCronTasks.find((ct) => ct.namespace === namespace && ct.name === name);
-    if (!cronTask) {
-      return HttpResponse.json({ error: 'CronTask not found' }, { status: 404 });
+    const cronJob = mockCronJobs.find((ct) => ct.namespace === namespace && ct.name === name);
+    if (!cronJob) {
+      return HttpResponse.json({ error: 'CronJob not found' }, { status: 404 });
     }
     if (url.searchParams.get('output') === 'yaml') {
       return new HttpResponse(
-        `apiVersion: kubeopencode.io/v1alpha1\nkind: CronTask\nmetadata:\n  name: ${name}\n  namespace: ${namespace}\nspec:\n  schedule: "${cronTask.schedule}"\n  concurrencyPolicy: ${cronTask.concurrencyPolicy}\n  maxRetainedTasks: ${cronTask.maxRetainedTasks || 10}\n  taskTemplate:\n    spec:\n      agentRef:\n        name: ${cronTask.taskTemplate.agentRef?.name || 'unknown'}\n      description: "${cronTask.taskTemplate.description || ''}"`,
+        `apiVersion: kubeopencode.io/v1alpha1\nkind: CronJob\nmetadata:\n  name: ${name}\n  namespace: ${namespace}\nspec:\n  schedule: "${cronJob.schedule}"\n  concurrencyPolicy: ${cronJob.concurrencyPolicy}\n  maxRetainedJobs: ${cronJob.maxRetainedJobs || 10}\n  jobTemplate:\n    spec:\n      agentRef:\n        name: ${cronJob.jobTemplate.agentRef?.name || 'unknown'}\n      description: "${cronJob.jobTemplate.description || ''}"`,
         { headers: { 'Content-Type': 'text/plain' } },
       );
     }
-    return HttpResponse.json(cronTask);
+    return HttpResponse.json(cronJob);
   }),
 
-  http.post(`${API_BASE}/namespaces/:namespace/crontasks`, async ({ params, request }) => {
+  http.post(`${API_BASE}/namespaces/:namespace/cronjobs`, async ({ params, request }) => {
     const { namespace } = params;
     const body = await request.json() as Record<string, unknown>;
-    const newCronTask: CronTask = {
-      name: (body.name as string) || `crontask-${Date.now()}`,
+    const newCronJob: CronJob = {
+      name: (body.name as string) || `cronjob-${Date.now()}`,
       namespace: namespace as string,
       schedule: body.schedule as string,
       timeZone: body.timeZone as string,
       concurrencyPolicy: (body.concurrencyPolicy as string) || 'Forbid',
       suspend: false,
-      maxRetainedTasks: (body.maxRetainedTasks as number) || 10,
+      maxRetainedJobs: (body.maxRetainedJobs as number) || 10,
       active: 0,
       totalExecutions: 0,
       nextScheduleTime: new Date(Date.now() + 3600000).toISOString(),
-      taskTemplate: {
+      jobTemplate: {
         description: body.description as string,
         agentRef: body.agentRef as { name: string },
         templateRef: body.templateRef as { name: string },
@@ -425,68 +425,68 @@ export const handlers = [
         { type: 'Ready', status: 'True', reason: 'Scheduled', message: 'Waiting for next schedule' },
       ],
     };
-    return HttpResponse.json(newCronTask, { status: 201 });
+    return HttpResponse.json(newCronJob, { status: 201 });
   }),
 
-  http.put(`${API_BASE}/namespaces/:namespace/crontasks/:name`, async ({ params, request }) => {
+  http.put(`${API_BASE}/namespaces/:namespace/cronjobs/:name`, async ({ params, request }) => {
     const { namespace, name } = params;
-    const cronTask = mockCronTasks.find((ct) => ct.namespace === namespace && ct.name === name);
-    if (!cronTask) {
-      return HttpResponse.json({ error: 'CronTask not found' }, { status: 404 });
+    const cronJob = mockCronJobs.find((ct) => ct.namespace === namespace && ct.name === name);
+    if (!cronJob) {
+      return HttpResponse.json({ error: 'CronJob not found' }, { status: 404 });
     }
     const body = await request.json() as Record<string, unknown>;
-    return HttpResponse.json({ ...cronTask, ...body });
+    return HttpResponse.json({ ...cronJob, ...body });
   }),
 
-  http.delete(`${API_BASE}/namespaces/:namespace/crontasks/:name`, ({ params }) => {
+  http.delete(`${API_BASE}/namespaces/:namespace/cronjobs/:name`, ({ params }) => {
     const { namespace, name } = params;
-    const cronTask = mockCronTasks.find((ct) => ct.namespace === namespace && ct.name === name);
-    if (!cronTask) {
-      return HttpResponse.json({ error: 'CronTask not found' }, { status: 404 });
+    const cronJob = mockCronJobs.find((ct) => ct.namespace === namespace && ct.name === name);
+    if (!cronJob) {
+      return HttpResponse.json({ error: 'CronJob not found' }, { status: 404 });
     }
     return new HttpResponse(null, { status: 204 });
   }),
 
-  http.post(`${API_BASE}/namespaces/:namespace/crontasks/:name/suspend`, ({ params }) => {
+  http.post(`${API_BASE}/namespaces/:namespace/cronjobs/:name/suspend`, ({ params }) => {
     const { namespace, name } = params;
-    const cronTask = mockCronTasks.find((ct) => ct.namespace === namespace && ct.name === name);
-    if (!cronTask) {
-      return HttpResponse.json({ error: 'CronTask not found' }, { status: 404 });
+    const cronJob = mockCronJobs.find((ct) => ct.namespace === namespace && ct.name === name);
+    if (!cronJob) {
+      return HttpResponse.json({ error: 'CronJob not found' }, { status: 404 });
     }
     return HttpResponse.json({
-      ...cronTask,
+      ...cronJob,
       suspend: true,
       nextScheduleTime: null,
-      conditions: [{ type: 'Ready', status: 'False', reason: 'Suspended', message: 'CronTask is suspended' }],
+      conditions: [{ type: 'Ready', status: 'False', reason: 'Suspended', message: 'CronJob is suspended' }],
     });
   }),
 
-  http.post(`${API_BASE}/namespaces/:namespace/crontasks/:name/resume`, ({ params }) => {
+  http.post(`${API_BASE}/namespaces/:namespace/cronjobs/:name/resume`, ({ params }) => {
     const { namespace, name } = params;
-    const cronTask = mockCronTasks.find((ct) => ct.namespace === namespace && ct.name === name);
-    if (!cronTask) {
-      return HttpResponse.json({ error: 'CronTask not found' }, { status: 404 });
+    const cronJob = mockCronJobs.find((ct) => ct.namespace === namespace && ct.name === name);
+    if (!cronJob) {
+      return HttpResponse.json({ error: 'CronJob not found' }, { status: 404 });
     }
     return HttpResponse.json({
-      ...cronTask,
+      ...cronJob,
       suspend: false,
       nextScheduleTime: new Date(Date.now() + 3600000).toISOString(),
-      conditions: [{ type: 'Ready', status: 'True', reason: 'Scheduled', message: 'Task created successfully' }],
+      conditions: [{ type: 'Ready', status: 'True', reason: 'Scheduled', message: 'Job created successfully' }],
     });
   }),
 
-  http.post(`${API_BASE}/namespaces/:namespace/crontasks/:name/trigger`, ({ params }) => {
+  http.post(`${API_BASE}/namespaces/:namespace/cronjobs/:name/trigger`, ({ params }) => {
     const { name } = params;
-    return HttpResponse.json({ message: `CronTask "${name}" triggered` });
+    return HttpResponse.json({ message: `CronJob "${name}" triggered` });
   }),
 
-  http.get(`${API_BASE}/namespaces/:namespace/crontasks/:name/history`, ({ params, request }) => {
+  http.get(`${API_BASE}/namespaces/:namespace/cronjobs/:name/history`, ({ params, request }) => {
     const { name } = params;
     const url = new URL(request.url);
-    const historyTasks = mockCronTaskHistory.filter(
-      (t) => t.labels?.['kubeopencode.io/crontask'] === name,
+    const historyJobs = mockCronJobHistory.filter(
+      (t) => t.labels?.['kubeopencode.io/cronjob'] === name,
     );
-    return HttpResponse.json(buildTaskListResponse(historyTasks.length > 0 ? historyTasks : mockCronTaskHistory, url));
+    return HttpResponse.json(buildJobListResponse(historyJobs.length > 0 ? historyJobs : mockCronJobHistory, url));
   }),
 
   // === Agent Templates ===

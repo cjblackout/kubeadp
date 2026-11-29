@@ -48,7 +48,7 @@ export interface TodoItem {
   activeForm?: string;
 }
 
-export interface TaskAction {
+export interface JobAction {
   id?: string;
   type: string;
   by?: string;
@@ -57,7 +57,7 @@ export interface TaskAction {
   error?: string;
 }
 
-export interface TaskActionRequest {
+export interface JobActionRequest {
   id: string;
   type: string;
   by?: string;
@@ -68,7 +68,7 @@ export interface TaskActionRequest {
   model?: string;
 }
 
-export interface TaskJobStatus {
+export interface WorkerJobStatus {
   id?: string;
   status?: string;
   engine?: string;
@@ -87,10 +87,10 @@ export interface TaskJobStatus {
   diff?: DiffStat;
   todo?: TodoItem[];
   pendingPermissions?: number;
-  lastAction?: TaskAction;
+  lastAction?: JobAction;
 }
 
-export interface Task {
+export interface Job {
   name: string;
   namespace: string;
   phase: string;
@@ -100,9 +100,9 @@ export interface Task {
   timeout?: string;
   podName?: string;
   session?: SessionInfo;
-  job?: TaskJobStatus;
-  actionRequests?: TaskActionRequest[];
-  actions?: TaskAction[];
+  job?: WorkerJobStatus;
+  actionRequests?: JobActionRequest[];
+  actions?: JobAction[];
   startTime?: string;
   completionTime?: string;
   duration?: string;
@@ -118,8 +118,8 @@ export interface Pagination {
   hasMore: boolean;
 }
 
-export interface TaskListResponse {
-  tasks: Task[];
+export interface JobListResponse {
+  jobs: Job[];
   total: number;
   pagination?: Pagination;
 }
@@ -132,11 +132,11 @@ export interface FilterParams {
   sortOrder?: 'asc' | 'desc';
 }
 
-export interface ListTasksParams extends FilterParams {
+export interface ListJobsParams extends FilterParams {
   phase?: string;
 }
 
-export interface CreateTaskRequest {
+export interface CreateJobRequest {
   name?: string;
   description?: string;
   agentRef?: AgentReference;
@@ -288,7 +288,7 @@ export interface CreateAgentRequest {
   kubeadpImage?: string;
   executorImage?: string;
   // P1: Common configuration
-  maxConcurrentTasks?: number;
+  maxConcurrentJobs?: number;
   standby?: StandbyInfo;
   persistence?: CreatePersistenceConfig;
   // P2: Advanced
@@ -325,7 +325,7 @@ export interface CredentialInfo {
 }
 
 export interface QuotaInfo {
-  maxTaskStarts?: number;
+  maxJobStarts?: number;
   windowSeconds?: number;
 }
 
@@ -437,7 +437,7 @@ export interface WorkerJob {
   engine?: string;
   status: string;
   elapsed_seconds?: number;
-  task_name?: string;
+  job_name?: string;
 }
 
 export interface AuthStatusResponse {
@@ -514,7 +514,7 @@ export interface Agent {
   credentialsCount: number;
   skillsCount: number;
   pluginsCount: number;
-  maxConcurrentTasks?: number;
+  maxConcurrentJobs?: number;
   quota?: QuotaInfo;
   credentials?: CredentialInfo[];
   contexts?: ContextItem[];
@@ -608,7 +608,7 @@ export interface SystemImageConfig {
 
 export interface CleanupConfig {
   ttlSecondsAfterFinished?: number;
-  maxRetainedTasks?: number;
+  maxRetainedJobs?: number;
 }
 
 export interface ProxyConfigInfo {
@@ -624,7 +624,7 @@ export interface ConfigResponse {
   cleanup?: CleanupConfig;
   proxy?: ProxyConfigInfo;
   workerDefaults?: WorkerConfigInput;
-  taskDefaults?: {
+  jobDefaults?: {
     model?: string;
     effort?: string;
     timeout?: string;
@@ -634,47 +634,47 @@ export interface ConfigResponse {
   labels?: Record<string, string>;
 }
 
-// CronTask types
-export interface CronTaskTemplateInfo {
+// CronJob types
+export interface CronJobTemplateInfo {
   description?: string;
   agentRef?: AgentReference;
   templateRef?: AgentReference;
 }
 
-export interface CronTask {
+export interface CronJob {
   name: string;
   namespace: string;
   schedule: string;
   timeZone?: string;
   concurrencyPolicy: string;
   suspend: boolean;
-  maxRetainedTasks?: number;
+  maxRetainedJobs?: number;
   startingDeadlineSeconds?: number;
   active: number;
   lastScheduleTime?: string;
   lastSuccessfulTime?: string;
   nextScheduleTime?: string;
   totalExecutions: number;
-  taskTemplate: CronTaskTemplateInfo;
+  jobTemplate: CronJobTemplateInfo;
   createdAt: string;
   labels?: Record<string, string>;
   conditions?: Condition[];
 }
 
-export interface CronTaskListResponse {
-  cronTasks: CronTask[];
+export interface CronJobListResponse {
+  cronJobs: CronJob[];
   total: number;
   pagination?: Pagination;
 }
 
-export interface CreateCronTaskRequest {
+export interface CreateCronJobRequest {
   name?: string;
   schedule: string;
   timeZone?: string;
   concurrencyPolicy?: string;
   suspend?: boolean;
   startingDeadlineSeconds?: number;
-  maxRetainedTasks?: number;
+  maxRetainedJobs?: number;
   description?: string;
   agentRef?: AgentReference;
   templateRef?: { name: string };
@@ -825,8 +825,8 @@ export const api = {
   getInfo: () => request<ServerInfo>('/info'),
   getNamespaces: () => request<NamespaceList>('/namespaces'),
 
-  // Tasks
-  listAllTasks: (params?: ListTasksParams) => {
+  // Jobs
+  listAllJobs: (params?: ListJobsParams) => {
     const searchParams = new URLSearchParams();
     if (params?.name) searchParams.set('name', params.name);
     if (params?.labelSelector) searchParams.set('labelSelector', params.labelSelector);
@@ -835,10 +835,10 @@ export const api = {
     if (params?.offset !== undefined) searchParams.set('offset', params.offset.toString());
     if (params?.sortOrder) searchParams.set('sortOrder', params.sortOrder);
     const queryString = searchParams.toString();
-    return request<TaskListResponse>(`/tasks${queryString ? `?${queryString}` : ''}`);
+    return request<JobListResponse>(`/jobs${queryString ? `?${queryString}` : ''}`);
   },
 
-  listTasks: (namespace: string, params?: ListTasksParams) => {
+  listJobs: (namespace: string, params?: ListJobsParams) => {
     const searchParams = new URLSearchParams();
     if (params?.name) searchParams.set('name', params.name);
     if (params?.labelSelector) searchParams.set('labelSelector', params.labelSelector);
@@ -847,162 +847,162 @@ export const api = {
     if (params?.offset !== undefined) searchParams.set('offset', params.offset.toString());
     if (params?.sortOrder) searchParams.set('sortOrder', params.sortOrder);
     const queryString = searchParams.toString();
-    return request<TaskListResponse>(`/namespaces/${namespace}/tasks${queryString ? `?${queryString}` : ''}`);
+    return request<JobListResponse>(`/namespaces/${namespace}/jobs${queryString ? `?${queryString}` : ''}`);
   },
 
-  getTask: (namespace: string, name: string) =>
-    request<Task>(`/namespaces/${namespace}/tasks/${name}`),
+  getJob: (namespace: string, name: string) =>
+    request<Job>(`/namespaces/${namespace}/jobs/${name}`),
 
-  getTaskYaml: async (namespace: string, name: string): Promise<string> => {
-    const response = await fetch(`${API_BASE}/namespaces/${namespace}/tasks/${name}?output=yaml`);
+  getJobYaml: async (namespace: string, name: string): Promise<string> => {
+    const response = await fetch(`${API_BASE}/namespaces/${namespace}/jobs/${name}?output=yaml`);
     if (!response.ok) throw await httpError(response);
     return response.text();
   },
 
-  createTask: (namespace: string, task: CreateTaskRequest) =>
-    request<Task>(`/namespaces/${namespace}/tasks`, {
+  createJob: (namespace: string, job: CreateJobRequest) =>
+    request<Job>(`/namespaces/${namespace}/jobs`, {
       method: 'POST',
-      body: JSON.stringify(task),
+      body: JSON.stringify(job),
     }),
 
-  deleteTask: (namespace: string, name: string) =>
-    request<void>(`/namespaces/${namespace}/tasks/${name}`, {
+  deleteJob: (namespace: string, name: string) =>
+    request<void>(`/namespaces/${namespace}/jobs/${name}`, {
       method: 'DELETE',
     }),
 
-  stopTask: (namespace: string, name: string) =>
-    request<Task>(`/namespaces/${namespace}/tasks/${name}/stop`, {
+  stopJob: (namespace: string, name: string) =>
+    request<Job>(`/namespaces/${namespace}/jobs/${name}/stop`, {
       method: 'POST',
     }),
 
-  // Task Actions
-  retryTask: (namespace: string, name: string, prompt?: string) =>
-    request<{ status: string }>(`/namespaces/${namespace}/tasks/${name}/retry`, {
+  // Job Actions
+  retryJob: (namespace: string, name: string, prompt?: string) =>
+    request<{ status: string }>(`/namespaces/${namespace}/jobs/${name}/retry`, {
       method: 'POST',
       body: JSON.stringify({ prompt }),
     }),
 
-  killTask: (namespace: string, name: string) =>
-    request<{ status: string }>(`/namespaces/${namespace}/tasks/${name}/kill`, {
+  killJob: (namespace: string, name: string) =>
+    request<{ status: string }>(`/namespaces/${namespace}/jobs/${name}/kill`, {
       method: 'POST',
     }),
 
-  commitTask: (namespace: string, name: string, message: string, only?: string[], exclude?: string[]) =>
-    request<{ status: string }>(`/namespaces/${namespace}/tasks/${name}/commit`, {
+  commitJob: (namespace: string, name: string, message: string, only?: string[], exclude?: string[]) =>
+    request<{ status: string }>(`/namespaces/${namespace}/jobs/${name}/commit`, {
       method: 'POST',
       body: JSON.stringify({ message, only, exclude }),
     }),
 
-  discardTask: (namespace: string, name: string, files: string[]) =>
-    request<{ status: string }>(`/namespaces/${namespace}/tasks/${name}/discard`, {
+  discardJob: (namespace: string, name: string, files: string[]) =>
+    request<{ status: string }>(`/namespaces/${namespace}/jobs/${name}/discard`, {
       method: 'POST',
       body: JSON.stringify({ files }),
     }),
 
-  cleanTask: (namespace: string, name: string, force?: boolean, purgeLog?: boolean) =>
-    request<{ status: string }>(`/namespaces/${namespace}/tasks/${name}/clean`, {
+  cleanJob: (namespace: string, name: string, force?: boolean, purgeLog?: boolean) =>
+    request<{ status: string }>(`/namespaces/${namespace}/jobs/${name}/clean`, {
       method: 'POST',
       body: JSON.stringify({ force, purge_log: purgeLog }),
     }),
 
-  reviewTask: (namespace: string, name: string, reviewerModel?: string) =>
-    request<{ status: string }>(`/namespaces/${namespace}/tasks/${name}/review`, {
+  reviewJob: (namespace: string, name: string, reviewerModel?: string) =>
+    request<{ status: string }>(`/namespaces/${namespace}/jobs/${name}/review`, {
       method: 'POST',
       body: JSON.stringify({ reviewer_model: reviewerModel }),
     }),
 
-  messageTask: (namespace: string, name: string, text: string) =>
-    request<{ status: string }>(`/namespaces/${namespace}/tasks/${name}/message`, {
+  messageJob: (namespace: string, name: string, text: string) =>
+    request<{ status: string }>(`/namespaces/${namespace}/jobs/${name}/message`, {
       method: 'POST',
       body: JSON.stringify({ text }),
     }),
 
-  interruptTask: (namespace: string, name: string) =>
-    request<{ status: string }>(`/namespaces/${namespace}/tasks/${name}/interrupt`, {
+  interruptJob: (namespace: string, name: string) =>
+    request<{ status: string }>(`/namespaces/${namespace}/jobs/${name}/interrupt`, {
       method: 'POST',
     }),
 
-  pauseTask: (namespace: string, name: string, paused: boolean) =>
-    request<{ status: string }>(`/namespaces/${namespace}/tasks/${name}/pause`, {
+  pauseJob: (namespace: string, name: string, paused: boolean) =>
+    request<{ status: string }>(`/namespaces/${namespace}/jobs/${name}/pause`, {
       method: 'POST',
       body: JSON.stringify({ paused }),
     }),
 
-  compactTask: (namespace: string, name: string) =>
-    request<{ status: string }>(`/namespaces/${namespace}/tasks/${name}/compact`, {
+  compactJob: (namespace: string, name: string) =>
+    request<{ status: string }>(`/namespaces/${namespace}/jobs/${name}/compact`, {
       method: 'POST',
     }),
 
-  forkTask: (namespace: string, name: string) =>
-    request<{ status: string; job_id: string }>(`/namespaces/${namespace}/tasks/${name}/fork`, {
+  forkJob: (namespace: string, name: string) =>
+    request<{ status: string; job_id: string }>(`/namespaces/${namespace}/jobs/${name}/fork`, {
       method: 'POST',
     }),
 
-  resumeTask: (namespace: string, name: string, prompt?: string) =>
-    request<{ status: string; actionId?: string }>(`/namespaces/${namespace}/tasks/${name}/resume`, {
+  resumeJob: (namespace: string, name: string, prompt?: string) =>
+    request<{ status: string; actionId?: string }>(`/namespaces/${namespace}/jobs/${name}/resume`, {
       method: 'POST',
       body: JSON.stringify({ prompt }),
     }),
 
-  unrevertTask: (namespace: string, name: string) =>
-    request<{ status: string; actionId?: string }>(`/namespaces/${namespace}/tasks/${name}/unrevert`, {
+  unrevertJob: (namespace: string, name: string) =>
+    request<{ status: string; actionId?: string }>(`/namespaces/${namespace}/jobs/${name}/unrevert`, {
       method: 'POST',
     }),
 
-  revertTask: (namespace: string, name: string, commit: string) =>
-    request<{ status: string }>(`/namespaces/${namespace}/tasks/${name}/revert`, {
+  revertJob: (namespace: string, name: string, commit: string) =>
+    request<{ status: string }>(`/namespaces/${namespace}/jobs/${name}/revert`, {
       method: 'POST',
       body: JSON.stringify({ commit }),
     }),
 
-  getTaskDiff: async (namespace: string, name: string, stat?: boolean): Promise<string> => {
-    const res = await fetch(`${API_BASE}/namespaces/${namespace}/tasks/${name}/diff${stat ? '?stat=true' : ''}`);
+  getJobDiff: async (namespace: string, name: string, stat?: boolean): Promise<string> => {
+    const res = await fetch(`${API_BASE}/namespaces/${namespace}/jobs/${name}/diff${stat ? '?stat=true' : ''}`);
     if (!res.ok) throw await httpError(res);
     return res.text();
   },
 
-  getTaskFiles: (namespace: string, name: string, path?: string, depth?: number) => {
+  getJobFiles: (namespace: string, name: string, path?: string, depth?: number) => {
     const p = new URLSearchParams();
     if (path) p.set('path', path);
     if (depth) p.set('depth', depth.toString());
     const q = p.toString();
-    return request<string[]>(`/namespaces/${namespace}/tasks/${name}/files${q ? `?${q}` : ''}`);
+    return request<string[]>(`/namespaces/${namespace}/jobs/${name}/files${q ? `?${q}` : ''}`);
   },
 
-  getTaskCat: async (namespace: string, name: string, path: string, lines?: string, maxBytes?: number): Promise<string> => {
+  getJobCat: async (namespace: string, name: string, path: string, lines?: string, maxBytes?: number): Promise<string> => {
     const p = new URLSearchParams({ path });
     if (lines) p.set('lines', lines);
     if (maxBytes) p.set('max_bytes', maxBytes.toString());
-    const res = await fetch(`${API_BASE}/namespaces/${namespace}/tasks/${name}/cat?${p.toString()}`);
+    const res = await fetch(`${API_BASE}/namespaces/${namespace}/jobs/${name}/cat?${p.toString()}`);
     if (!res.ok) throw await httpError(res);
     return res.text();
   },
 
-  getTaskJobLog: (namespace: string, name: string, offset?: number) => {
+  getJobLog: (namespace: string, name: string, offset?: number) => {
     const p = new URLSearchParams();
     if (offset !== undefined) p.set('offset', offset.toString());
     const q = p.toString();
-    return request<{ log: string; next_offset: number }>(`/namespaces/${namespace}/tasks/${name}/job-log${q ? `?${q}` : ''}`);
+    return request<{ log: string; next_offset: number }>(`/namespaces/${namespace}/jobs/${name}/job-log${q ? `?${q}` : ''}`);
   },
 
-  getTaskTodo: (namespace: string, name: string) =>
-    request<TodoItem[]>(`/namespaces/${namespace}/tasks/${name}/todo`),
+  getJobTodo: (namespace: string, name: string) =>
+    request<TodoItem[]>(`/namespaces/${namespace}/jobs/${name}/todo`),
 
-  getTaskPermissions: (namespace: string, name: string) =>
-    request<string[]>(`/namespaces/${namespace}/tasks/${name}/permissions`),
+  getJobPermissions: (namespace: string, name: string) =>
+    request<string[]>(`/namespaces/${namespace}/jobs/${name}/permissions`),
 
-  getTaskExportUrl: (namespace: string, name: string) =>
-    `${API_BASE}/namespaces/${namespace}/tasks/${name}/export`,
+  getJobExportUrl: (namespace: string, name: string) =>
+    `${API_BASE}/namespaces/${namespace}/jobs/${name}/export`,
 
-  getTaskEventsUrl: (namespace: string, name: string) =>
-    `${API_BASE}/namespaces/${namespace}/tasks/${name}/events`,
+  getJobEventsUrl: (namespace: string, name: string) =>
+    `${API_BASE}/namespaces/${namespace}/jobs/${name}/events`,
 
   // Log streaming - returns an EventSource for SSE
-  getTaskLogsUrl: (namespace: string, name: string, container?: string) => {
+  getJobLogsUrl: (namespace: string, name: string, container?: string) => {
     const params = new URLSearchParams();
     if (container) params.set('container', container);
     const queryString = params.toString();
-    return `${API_BASE}/namespaces/${namespace}/tasks/${name}/logs${queryString ? `?${queryString}` : ''}`;
+    return `${API_BASE}/namespaces/${namespace}/jobs/${name}/logs${queryString ? `?${queryString}` : ''}`;
   },
 
   // Agents
@@ -1188,8 +1188,8 @@ export const api = {
     }
   },
 
-  // CronTasks
-  listAllCronTasks: (params?: FilterParams) => {
+  // CronJobs
+  listAllCronJobs: (params?: FilterParams) => {
     const searchParams = new URLSearchParams();
     if (params?.name) searchParams.set('name', params.name);
     if (params?.labelSelector) searchParams.set('labelSelector', params.labelSelector);
@@ -1197,10 +1197,10 @@ export const api = {
     if (params?.offset !== undefined) searchParams.set('offset', params.offset.toString());
     if (params?.sortOrder) searchParams.set('sortOrder', params.sortOrder);
     const queryString = searchParams.toString();
-    return request<CronTaskListResponse>(`/crontasks${queryString ? `?${queryString}` : ''}`);
+    return request<CronJobListResponse>(`/cronjobs${queryString ? `?${queryString}` : ''}`);
   },
 
-  listCronTasks: (namespace: string, params?: FilterParams) => {
+  listCronJobs: (namespace: string, params?: FilterParams) => {
     const searchParams = new URLSearchParams();
     if (params?.name) searchParams.set('name', params.name);
     if (params?.labelSelector) searchParams.set('labelSelector', params.labelSelector);
@@ -1208,51 +1208,51 @@ export const api = {
     if (params?.offset !== undefined) searchParams.set('offset', params.offset.toString());
     if (params?.sortOrder) searchParams.set('sortOrder', params.sortOrder);
     const queryString = searchParams.toString();
-    return request<CronTaskListResponse>(`/namespaces/${namespace}/crontasks${queryString ? `?${queryString}` : ''}`);
+    return request<CronJobListResponse>(`/namespaces/${namespace}/cronjobs${queryString ? `?${queryString}` : ''}`);
   },
 
-  getCronTask: (namespace: string, name: string) =>
-    request<CronTask>(`/namespaces/${namespace}/crontasks/${name}`),
+  getCronJob: (namespace: string, name: string) =>
+    request<CronJob>(`/namespaces/${namespace}/cronjobs/${name}`),
 
-  getCronTaskYaml: async (namespace: string, name: string): Promise<string> => {
-    const response = await fetch(`${API_BASE}/namespaces/${namespace}/crontasks/${name}?output=yaml`);
+  getCronJobYaml: async (namespace: string, name: string): Promise<string> => {
+    const response = await fetch(`${API_BASE}/namespaces/${namespace}/cronjobs/${name}?output=yaml`);
     if (!response.ok) throw await httpError(response);
     return response.text();
   },
 
-  createCronTask: (namespace: string, cronTask: CreateCronTaskRequest) =>
-    request<CronTask>(`/namespaces/${namespace}/crontasks`, {
+  createCronJob: (namespace: string, cronJob: CreateCronJobRequest) =>
+    request<CronJob>(`/namespaces/${namespace}/cronjobs`, {
       method: 'POST',
-      body: JSON.stringify(cronTask),
+      body: JSON.stringify(cronJob),
     }),
 
-  updateCronTask: (namespace: string, name: string, data: Partial<CreateCronTaskRequest>) =>
-    request<CronTask>(`/namespaces/${namespace}/crontasks/${name}`, {
+  updateCronJob: (namespace: string, name: string, data: Partial<CreateCronJobRequest>) =>
+    request<CronJob>(`/namespaces/${namespace}/cronjobs/${name}`, {
       method: 'PUT',
       body: JSON.stringify(data),
     }),
 
-  deleteCronTask: (namespace: string, name: string) =>
-    request<void>(`/namespaces/${namespace}/crontasks/${name}`, {
+  deleteCronJob: (namespace: string, name: string) =>
+    request<void>(`/namespaces/${namespace}/cronjobs/${name}`, {
       method: 'DELETE',
     }),
 
-  suspendCronTask: (namespace: string, name: string) =>
-    request<CronTask>(`/namespaces/${namespace}/crontasks/${name}/suspend`, { method: 'POST' }),
+  suspendCronJob: (namespace: string, name: string) =>
+    request<CronJob>(`/namespaces/${namespace}/cronjobs/${name}/suspend`, { method: 'POST' }),
 
-  resumeCronTask: (namespace: string, name: string) =>
-    request<CronTask>(`/namespaces/${namespace}/crontasks/${name}/resume`, { method: 'POST' }),
+  resumeCronJob: (namespace: string, name: string) =>
+    request<CronJob>(`/namespaces/${namespace}/cronjobs/${name}/resume`, { method: 'POST' }),
 
-  triggerCronTask: (namespace: string, name: string) =>
-    request<{ message: string }>(`/namespaces/${namespace}/crontasks/${name}/trigger`, { method: 'POST' }),
+  triggerCronJob: (namespace: string, name: string) =>
+    request<{ message: string }>(`/namespaces/${namespace}/cronjobs/${name}/trigger`, { method: 'POST' }),
 
-  getCronTaskHistory: (namespace: string, name: string, params?: FilterParams) => {
+  getCronJobHistory: (namespace: string, name: string, params?: FilterParams) => {
     const searchParams = new URLSearchParams();
     if (params?.limit) searchParams.set('limit', params.limit.toString());
     if (params?.offset !== undefined) searchParams.set('offset', params.offset.toString());
     if (params?.sortOrder) searchParams.set('sortOrder', params.sortOrder);
     const queryString = searchParams.toString();
-    return request<TaskListResponse>(`/namespaces/${namespace}/crontasks/${name}/history${queryString ? `?${queryString}` : ''}`);
+    return request<JobListResponse>(`/namespaces/${namespace}/cronjobs/${name}/history${queryString ? `?${queryString}` : ''}`);
   },
 
   // Config (cluster-scoped singleton)
@@ -1276,8 +1276,8 @@ export const api = {
     }
   },
 
-  updateCronTaskYaml: async (namespace: string, name: string, yaml: string): Promise<void> => {
-    const response = await fetch(`${API_BASE}/namespaces/${namespace}/crontasks/${name}`, {
+  updateCronJobYaml: async (namespace: string, name: string, yaml: string): Promise<void> => {
+    const response = await fetch(`${API_BASE}/namespaces/${namespace}/cronjobs/${name}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/x-yaml' },
       body: yaml,

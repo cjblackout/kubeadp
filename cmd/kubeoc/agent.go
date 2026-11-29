@@ -51,7 +51,7 @@ func newAgentSuspendCmd() *cobra.Command {
 		Long: `Suspend a server-mode agent by scaling its deployment to 0 replicas.
 
 PVCs and Service are retained, so the agent can be resumed without data loss.
-Tasks targeting a suspended agent enter Queued phase until the agent is resumed.
+Jobs targeting a suspended agent enter Queued phase until the agent is resumed.
 
 Examples:
   kubeoc agent suspend my-agent -n test`,
@@ -73,7 +73,7 @@ func newAgentResumeCmd() *cobra.Command {
 		Short: "Resume a suspended server-mode agent",
 		Long: `Resume a suspended server-mode agent by scaling its deployment back to 1 replica.
 
-Queued tasks will automatically start running once the agent is ready.
+Queued jobs will automatically start running once the agent is ready.
 
 Examples:
   kubeoc agent resume my-agent -n test`,

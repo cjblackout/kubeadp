@@ -99,10 +99,10 @@ var _ = BeforeSuite(func() {
 	})
 	Expect(err).ToNot(HaveOccurred())
 
-	err = NewTaskReconciler(
+	err = NewJobReconciler(
 		k8sManager.GetClient(),
 		k8sManager.GetScheme(),
-		k8sManager.GetEventRecorder("task-controller"),
+		k8sManager.GetEventRecorder("job-controller"),
 	).SetupWithManager(k8sManager)
 	Expect(err).ToNot(HaveOccurred())
 
@@ -113,10 +113,10 @@ var _ = BeforeSuite(func() {
 	}).SetupWithManager(k8sManager)
 	Expect(err).ToNot(HaveOccurred())
 
-	err = (&CronTaskReconciler{
+	err = (&CronJobReconciler{
 		Client:   k8sManager.GetClient(),
 		Scheme:   k8sManager.GetScheme(),
-		Recorder: k8sManager.GetEventRecorder("crontask-controller"),
+		Recorder: k8sManager.GetEventRecorder("cronjob-controller"),
 	}).SetupWithManager(k8sManager)
 	Expect(err).ToNot(HaveOccurred())
 

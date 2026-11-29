@@ -14,10 +14,10 @@ rules:
   - agentsessions
   - contexts
   - cronworkflows
-  - crontasks
+  - cronjobs
   - kubeopencodeconfigs
   - registries
-  - tasks
+  - jobs
   - webhooktriggers
   - workflows
   - workflowruns
@@ -38,10 +38,10 @@ rules:
   - agentsessions/status
   - contexts/status
   - cronworkflows/status
-  - crontasks/status
+  - cronjobs/status
   - kubeopencodeconfigs/status
   - registries/status
-  - tasks/status
+  - jobs/status
   - webhooktriggers/status
   - workflows/status
   - workflowruns/status
@@ -53,15 +53,15 @@ rules:
 - apiGroups:
   - kubeopencode.io
   resources:
-  - tasks/finalizers
-  - crontasks/finalizers
+  - jobs/finalizers
+  - cronjobs/finalizers
   - agents/finalizers
   - agenttemplates/finalizers
   - agentsessions/finalizers
   - registries/finalizers
   verbs:
   - update
-# ConfigMaps and Secrets (full access for task context)
+# ConfigMaps and Secrets (full access for job context)
 - apiGroups:
   - ""
   resources:
@@ -83,7 +83,7 @@ rules:
   verbs:
   - create
   - patch
-# Pods (for task execution)
+# Pods (for job execution)
 - apiGroups:
   - ""
   resources:

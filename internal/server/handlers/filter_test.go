@@ -174,7 +174,7 @@ func TestMatchesNameFilter(t *testing.T) {
 		{"test-agent", "test", true},  // substring match
 		{"test-agent", "AGENT", true}, // case insensitive
 		{"test-agent", "prod", false}, // no match
-		{"my-task-123", "task", true}, // middle substring
+		{"my-job-123", "job", true},   // middle substring
 		{"UPPERCASE", "upper", true},  // case insensitive both ways
 		{"", "anything", false},       // empty name
 		{"", "", true},                // both empty

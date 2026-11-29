@@ -5,7 +5,7 @@ Every Agent in kubeadp is a persistent, running service on Kubernetes — availa
 ## Why Live Agents?
 
 - **Zero cold start**: The agent is always running. No waiting for container startup when you need help.
-- **Shared context**: Pre-load codebases, documentation, and organizational standards. All tasks share the same context.
+- **Shared context**: Pre-load codebases, documentation, and organizational standards. All jobs share the same context.
 - **Interactive access**: Connect via web terminal or CLI for real-time pair programming.
 - **Session persistence**: Conversation history survives pod restarts (crashes, node drains, upgrades).
 - **Team-shared agents**: One agent serves your entire team — consistent configuration, centralized credential management.
@@ -66,22 +66,22 @@ kubeoc agent attach team-agent -n kubeopencode-system
 
 **Web Terminal**: Access the agent's OpenCode TUI directly from the kubeadp dashboard at `http://localhost:2746`.
 
-**Programmatic Tasks**: Submit Tasks referencing the Agent — they run on the persistent server via `--attach` flag:
+**Programmatic Jobs**: Submit Jobs referencing the Agent — they run on the persistent server via `--attach` flag:
 
 ```bash
-kubectl apply -f task.yaml
+kubectl apply -f job.yaml
 ```
 
-## Agent vs Template Tasks
+## Agent vs Template Jobs
 
 | Aspect | `agentRef` (Agent) | `templateRef` (AgentTemplate) |
 |--------|-------------------|-------------------------------|
-| Lifecycle | Persistent Deployment + lightweight Pod per Task | Ephemeral Pod per Task |
-| Command | `opencode run --attach <url> "task"` | `opencode run "task"` |
+| Lifecycle | Persistent Deployment + lightweight Pod per Job | Ephemeral Pod per Job |
+| Command | `opencode run --attach <url> "job"` | `opencode run "job"` |
 | Cold start | No (server already running) | Yes (container startup) |
-| Context sharing | Shared across Tasks via server | Isolated per Task |
+| Context sharing | Shared across Jobs via server | Isolated per Job |
 | Interaction | Web Terminal, CLI attach, API | Logs only |
-| Best for | Interactive coding, team agents | Batch operations, CI/CD, one-off tasks |
+| Best for | Interactive coding, team agents | Batch operations, CI/CD, one-off jobs |
 | Concurrency/Quota | Enforced by Agent | Not enforced |
 
 ## Agent Status

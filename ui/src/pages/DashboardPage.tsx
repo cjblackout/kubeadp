@@ -12,15 +12,15 @@ import { useNamespace } from '../contexts/NamespaceContext';
 function DashboardPage() {
   const { namespace, isAllNamespaces } = useNamespace();
 
-  // Fetch more tasks for stats (up to 100 recent)
-  const { data: tasksData, isLoading: tasksLoading } = useQuery({
-    queryKey: ['dashboard-tasks', namespace],
+  // Fetch more jobs for stats (up to 100 recent)
+  const { data: jobsData, isLoading: jobsLoading } = useQuery({
+    queryKey: ['dashboard-jobs', namespace],
     queryFn: () => isAllNamespaces
-      ? api.listAllTasks({ limit: 100 })
-      : api.listTasks(namespace, { limit: 100 }),
+      ? api.listAllJobs({ limit: 100 })
+      : api.listJobs(namespace, { limit: 100 }),
     refetchInterval: (query) => {
-      const tasks = query.state.data?.tasks;
-      if (tasks?.some((t) => ['Running', 'Queued', 'Pending'].includes(t.phase))) return 5000;
+      const jobs = query.state.data?.jobs;
+      if (jobs?.some((t) => ['Running', 'Queued', 'Pending'].includes(t.phase))) return 5000;
       return 30000;
     },
   });
@@ -37,27 +37,27 @@ function DashboardPage() {
     },
   });
 
-  const tasks = tasksData?.tasks || [];
+  const jobs = jobsData?.jobs || [];
   const agents = agentsData?.agents || [];
 
-  const taskStats = {
-    total: tasksData?.total || 0,
-    running: tasks.filter((t) => t.phase === 'Running').length,
-    queued: tasks.filter((t) => t.phase === 'Queued').length,
-    completed: tasks.filter((t) => t.phase === 'Completed').length,
-    failed: tasks.filter((t) => t.phase === 'Failed').length,
+  const jobStats = {
+    total: jobsData?.total || 0,
+    running: jobs.filter((t) => t.phase === 'Running').length,
+    queued: jobs.filter((t) => t.phase === 'Queued').length,
+    completed: jobs.filter((t) => t.phase === 'Completed').length,
+    failed: jobs.filter((t) => t.phase === 'Failed').length,
   };
 
   // Compute aggregate stats from session data
   const aggregateStats = useMemo(() => {
     let totalCost = 0;
     let totalTokens = 0;
-    let tasksWithSession = 0;
+    let jobsWithSession = 0;
 
-    for (const task of tasks) {
-      if (task.session?.summary) {
-        tasksWithSession++;
-        const s = task.session.summary;
+    for (const job of jobs) {
+      if (job.session?.summary) {
+        jobsWithSession++;
+        const s = job.session.summary;
         if (s.cost) totalCost += parseFloat(s.cost) || 0;
         if (s.tokenUsage) {
           totalTokens += (s.tokenUsage.input || 0) + (s.tokenUsage.output || 0);
@@ -65,37 +65,37 @@ function DashboardPage() {
       }
     }
 
-    const finishedTasks = taskStats.completed + taskStats.failed;
-    const successRate = finishedTasks > 0 ? Math.round((taskStats.completed / finishedTasks) * 100) : 0;
+    const finishedJobs = jobStats.completed + jobStats.failed;
+    const successRate = finishedJobs > 0 ? Math.round((jobStats.completed / finishedJobs) * 100) : 0;
 
-    return { totalCost, totalTokens, tasksWithSession, successRate, finishedTasks };
-  }, [tasks, taskStats.completed, taskStats.failed]);
+    return { totalCost, totalTokens, jobsWithSession, successRate, finishedJobs };
+  }, [jobs, jobStats.completed, jobStats.failed]);
 
   const statCards = [
-    { label: 'Total', value: taskStats.total, color: 'bg-slate-50 border-slate-200 text-slate-700', accent: 'text-slate-900' },
-    { label: 'Running', value: taskStats.running, color: 'bg-primary-50/80 border-primary-200 text-primary-700', accent: 'text-primary-900' },
-    { label: 'Queued', value: taskStats.queued, color: 'bg-amber-50/80 border-amber-200 text-amber-700', accent: 'text-amber-900' },
-    { label: 'Completed', value: taskStats.completed, color: 'bg-emerald-50/80 border-emerald-200 text-emerald-700', accent: 'text-emerald-900' },
-    { label: 'Failed', value: taskStats.failed, color: 'bg-red-50/80 border-red-200 text-red-700', accent: 'text-red-900' },
+    { label: 'Total', value: jobStats.total, color: 'bg-slate-50 border-slate-200 text-slate-700', accent: 'text-slate-900' },
+    { label: 'Running', value: jobStats.running, color: 'bg-primary-50/80 border-primary-200 text-primary-700', accent: 'text-primary-900' },
+    { label: 'Queued', value: jobStats.queued, color: 'bg-amber-50/80 border-amber-200 text-amber-700', accent: 'text-amber-900' },
+    { label: 'Completed', value: jobStats.completed, color: 'bg-emerald-50/80 border-emerald-200 text-emerald-700', accent: 'text-emerald-900' },
+    { label: 'Failed', value: jobStats.failed, color: 'bg-red-50/80 border-red-200 text-red-700', accent: 'text-red-900' },
   ];
 
-  const isLoading = tasksLoading || agentsLoading;
+  const isLoading = jobsLoading || agentsLoading;
 
   return (
     <div className="space-y-8 animate-fade-in">
       <div className="flex items-center justify-between">
         <div>
           <h1 className="font-display text-2xl font-bold text-stone-900 tracking-tight">Dashboard</h1>
-          <p className="text-sm text-stone-500 mt-1">Overview of your AI agent tasks</p>
+          <p className="text-sm text-stone-500 mt-1">Overview of your AI agent jobs</p>
         </div>
         <Link
-          to="/tasks/create"
+          to="/jobs/create"
           className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 transition-colors shadow-sm"
         >
           <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
             <path d="M12 5v14M5 12h14" strokeLinecap="round" />
           </svg>
-          New Task
+          New Job
         </Link>
       </div>
 
@@ -115,20 +115,20 @@ function DashboardPage() {
       </div>
 
       {/* Activity Overview */}
-      {!isLoading && taskStats.total > 0 && (
+      {!isLoading && jobStats.total > 0 && (
         <div className={`grid grid-cols-1 ${aggregateStats.totalCost > 0 ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-3`}>
           {/* Success Rate */}
           <div className="bg-white rounded-xl border-0 shadow-card p-4">
             <p className="text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider">Success Rate</p>
             <div className="mt-2 flex items-end gap-2">
               <span className="text-2xl font-display font-bold text-stone-900">
-                {aggregateStats.finishedTasks > 0 ? `${aggregateStats.successRate}%` : '-'}
+                {aggregateStats.finishedJobs > 0 ? `${aggregateStats.successRate}%` : '-'}
               </span>
-              {aggregateStats.finishedTasks > 0 && (
-                <span className="text-xs text-stone-400 mb-0.5">{aggregateStats.finishedTasks} finished</span>
+              {aggregateStats.finishedJobs > 0 && (
+                <span className="text-xs text-stone-400 mb-0.5">{aggregateStats.finishedJobs} finished</span>
               )}
             </div>
-            {aggregateStats.finishedTasks > 0 && (
+            {aggregateStats.finishedJobs > 0 && (
               <div className="mt-2 h-1.5 bg-stone-100 rounded-full overflow-hidden flex">
                 <div
                   className="bg-emerald-400 rounded-full transition-all duration-500"
@@ -151,8 +151,8 @@ function DashboardPage() {
                   {formatCost(aggregateStats.totalCost.toString())}
                 </span>
               </div>
-              {aggregateStats.tasksWithSession > 0 && (
-                <p className="text-xs text-stone-400 mt-1">across {aggregateStats.tasksWithSession} tasks</p>
+              {aggregateStats.jobsWithSession > 0 && (
+                <p className="text-xs text-stone-400 mt-1">across {aggregateStats.jobsWithSession} jobs</p>
               )}
             </div>
           )}
@@ -178,11 +178,11 @@ function DashboardPage() {
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Recent Tasks */}
+        {/* Recent Jobs */}
         <div className="lg:col-span-2 bg-white rounded-xl border-0 overflow-hidden shadow-card">
           <div className="px-5 py-4 border-b border-stone-100 flex items-center justify-between">
-            <h2 className="font-display text-sm font-semibold text-stone-900">Recent Tasks</h2>
-            <Link to="/tasks" className="text-xs text-stone-500 hover:text-primary-600 transition-colors font-medium">
+            <h2 className="font-display text-sm font-semibold text-stone-900">Recent Jobs</h2>
+            <Link to="/jobs" className="text-xs text-stone-500 hover:text-primary-600 transition-colors font-medium">
               View all
             </Link>
           </div>
@@ -196,7 +196,7 @@ function DashboardPage() {
                 </div>
               ))}
             </div>
-          ) : tasks.length === 0 ? (
+          ) : jobs.length === 0 ? (
             <div className="px-5 py-10 text-center">
               <div className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-stone-100 mb-3">
                 <svg className="w-5 h-5 text-stone-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
@@ -205,34 +205,34 @@ function DashboardPage() {
                   <path d="M9 14l2 2 4-4" />
                 </svg>
               </div>
-              <p className="text-sm font-medium text-stone-700">No tasks yet</p>
-              <p className="text-xs text-stone-400 mt-1 max-w-xs mx-auto">Create a task to start running AI agent workflows in your cluster.</p>
-              <Link to="/tasks/create" className="inline-flex items-center gap-1.5 mt-3 text-sm text-primary-600 hover:text-primary-700 font-medium">
+              <p className="text-sm font-medium text-stone-700">No jobs yet</p>
+              <p className="text-xs text-stone-400 mt-1 max-w-xs mx-auto">Create a job to start running AI agent workflows in your cluster.</p>
+              <Link to="/jobs/create" className="inline-flex items-center gap-1.5 mt-3 text-sm text-primary-600 hover:text-primary-700 font-medium">
                 <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <path d="M12 5v14M5 12h14" strokeLinecap="round" />
                 </svg>
-                Create your first task
+                Create your first job
               </Link>
             </div>
           ) : (
             <ul className="divide-y divide-stone-100">
-              {tasks.slice(0, 8).map((task) => (
-                <li key={`${task.namespace}/${task.name}`}>
+              {jobs.slice(0, 8).map((job) => (
+                <li key={`${job.namespace}/${job.name}`}>
                   <Link
-                    to={`/tasks/${task.namespace}/${task.name}`}
+                    to={`/jobs/${job.namespace}/${job.name}`}
                     className="block px-5 py-3 hover:bg-stone-50/80 transition-colors"
                   >
                     <div className="flex items-center justify-between">
                       <div className="min-w-0 flex-1">
                         <p className="text-sm font-medium text-stone-800 truncate">
-                          {task.name}
+                          {job.name}
                         </p>
-                        <p className="text-xs text-stone-400 mt-0.5">{task.namespace}</p>
+                        <p className="text-xs text-stone-400 mt-0.5">{job.namespace}</p>
                       </div>
                       <div className="flex items-center space-x-3 ml-4">
-                        <StatusBadge phase={task.phase || 'Pending'} />
+                        <StatusBadge phase={job.phase || 'Pending'} />
                         <span className="text-[11px] text-stone-400 whitespace-nowrap">
-                          <TimeAgo date={task.createdAt} />
+                          <TimeAgo date={job.createdAt} />
                         </span>
                       </div>
                     </div>
@@ -264,7 +264,7 @@ function DashboardPage() {
                 </svg>
               </div>
               <p className="text-sm font-medium text-stone-700">No agents configured</p>
-              <p className="text-xs text-stone-400 mt-1">Agents execute your AI tasks. Set up an agent to get started.</p>
+              <p className="text-xs text-stone-400 mt-1">Agents execute your AI jobs. Set up an agent to get started.</p>
               <Link to="/agents/create" className="inline-flex items-center gap-1.5 mt-3 text-sm text-primary-600 hover:text-primary-700 font-medium">
                 <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <path d="M12 5v14M5 12h14" strokeLinecap="round" />

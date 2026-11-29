@@ -57,9 +57,9 @@ spec:
       env: OPENCODE_API_KEY
 ---
 apiVersion: kubeopencode.io/v1alpha1
-kind: Task
+kind: Job
 metadata:
-  name: my-task
+  name: my-job
   namespace: kubeopencode-system
 spec:
   agentRef:

@@ -191,7 +191,7 @@ func (s *Server) setupRoutes() *chi.Mux {
 		r.Use(authmiddleware.Auth(s.clientset, authConfig))
 
 		// Create handlers with impersonation support
-		taskHandler := handlers.NewTaskHandler(s.k8sClient, s.clientset, s.restConfig)
+		jobHandler := handlers.NewJobHandler(s.k8sClient, s.clientset, s.restConfig)
 		agentHandler := handlers.NewAgentHandler(s.k8sClient)
 		infoHandler := handlers.NewInfoHandler(s.k8sClient)
 
@@ -202,64 +202,64 @@ func (s *Server) setupRoutes() *chi.Mux {
 		r.With(s.authzMiddleware).Get("/info", infoHandler.GetInfo)
 		r.With(s.authzMiddleware).Get("/namespaces", infoHandler.ListNamespaces)
 
-		// Task endpoints (all-namespaces)
-		r.With(s.authzMiddleware).Get("/tasks", taskHandler.ListAll)
+		// Job endpoints (all-namespaces)
+		r.With(s.authzMiddleware).Get("/jobs", jobHandler.ListAll)
 
-		// Task endpoints (namespace-scoped)
-		taskSessionHandler := handlers.NewTaskSessionHandler(s.k8sClient, s.clusterDomain)
-		taskActionHandler := handlers.NewTaskActionHandler(s.k8sClient, s.clientset, s.clusterDomain)
-		r.Route("/namespaces/{namespace}/tasks", func(r chi.Router) {
-			r.With(s.authzMiddleware).Get("/", taskHandler.List)
-			r.With(s.authzMiddleware).Post("/", taskHandler.Create)
-			r.With(s.authzMiddleware).Get("/{name}", taskHandler.Get)
-			r.With(s.authzMiddleware).Delete("/{name}", taskHandler.Delete)
-			r.With(s.authzMiddleware).Post("/{name}/stop", taskHandler.Stop)
-			r.With(s.authzMiddleware).Get("/{name}/logs", taskHandler.GetLogs)
+		// Job endpoints (namespace-scoped)
+		jobSessionHandler := handlers.NewJobSessionHandler(s.k8sClient, s.clusterDomain)
+		jobActionHandler := handlers.NewJobActionHandler(s.k8sClient, s.clientset, s.clusterDomain)
+		r.Route("/namespaces/{namespace}/jobs", func(r chi.Router) {
+			r.With(s.authzMiddleware).Get("/", jobHandler.List)
+			r.With(s.authzMiddleware).Post("/", jobHandler.Create)
+			r.With(s.authzMiddleware).Get("/{name}", jobHandler.Get)
+			r.With(s.authzMiddleware).Delete("/{name}", jobHandler.Delete)
+			r.With(s.authzMiddleware).Post("/{name}/stop", jobHandler.Stop)
+			r.With(s.authzMiddleware).Get("/{name}/logs", jobHandler.GetLogs)
 
 			// Session proxy — forwards to Agent's OpenCode server
-			r.With(s.authzMiddleware).Get("/{name}/session", taskSessionHandler.GetSession)
-			r.With(s.authzMiddleware).Get("/{name}/session/messages", taskSessionHandler.GetSessionMessages)
+			r.With(s.authzMiddleware).Get("/{name}/session", jobSessionHandler.GetSession)
+			r.With(s.authzMiddleware).Get("/{name}/session/messages", jobSessionHandler.GetSessionMessages)
 
-			// Imperative task actions
-			r.With(s.authzMiddleware).Post("/{name}/retry", taskActionHandler.Retry)
-			r.With(s.authzMiddleware).Post("/{name}/kill", taskActionHandler.Kill)
-			r.With(s.authzMiddleware).Post("/{name}/commit", taskActionHandler.Commit)
-			r.With(s.authzMiddleware).Post("/{name}/discard", taskActionHandler.Discard)
-			r.With(s.authzMiddleware).Post("/{name}/clean", taskActionHandler.Clean)
-			r.With(s.authzMiddleware).Post("/{name}/review", taskActionHandler.Review)
-			r.With(s.authzMiddleware).Post("/{name}/message", taskActionHandler.Message)
-			r.With(s.authzMiddleware).Post("/{name}/interrupt", taskActionHandler.Interrupt)
-			r.With(s.authzMiddleware).Post("/{name}/pause", taskActionHandler.Pause)
-			r.With(s.authzMiddleware).Post("/{name}/compact", taskActionHandler.Compact)
-			r.With(s.authzMiddleware).Post("/{name}/fork", taskActionHandler.Fork)
-			r.With(s.authzMiddleware).Post("/{name}/revert", taskActionHandler.Revert)
-			r.With(s.authzMiddleware).Post("/{name}/resume", taskActionHandler.Resume)
-			r.With(s.authzMiddleware).Post("/{name}/unrevert", taskActionHandler.Unrevert)
+			// Imperative job actions
+			r.With(s.authzMiddleware).Post("/{name}/retry", jobActionHandler.Retry)
+			r.With(s.authzMiddleware).Post("/{name}/kill", jobActionHandler.Kill)
+			r.With(s.authzMiddleware).Post("/{name}/commit", jobActionHandler.Commit)
+			r.With(s.authzMiddleware).Post("/{name}/discard", jobActionHandler.Discard)
+			r.With(s.authzMiddleware).Post("/{name}/clean", jobActionHandler.Clean)
+			r.With(s.authzMiddleware).Post("/{name}/review", jobActionHandler.Review)
+			r.With(s.authzMiddleware).Post("/{name}/message", jobActionHandler.Message)
+			r.With(s.authzMiddleware).Post("/{name}/interrupt", jobActionHandler.Interrupt)
+			r.With(s.authzMiddleware).Post("/{name}/pause", jobActionHandler.Pause)
+			r.With(s.authzMiddleware).Post("/{name}/compact", jobActionHandler.Compact)
+			r.With(s.authzMiddleware).Post("/{name}/fork", jobActionHandler.Fork)
+			r.With(s.authzMiddleware).Post("/{name}/revert", jobActionHandler.Revert)
+			r.With(s.authzMiddleware).Post("/{name}/resume", jobActionHandler.Resume)
+			r.With(s.authzMiddleware).Post("/{name}/unrevert", jobActionHandler.Unrevert)
 
-			// Task streams and inspections
-			r.With(s.authzMiddleware).Get("/{name}/export", taskActionHandler.Export)
-			r.With(s.authzMiddleware).Get("/{name}/diff", taskActionHandler.Diff)
-			r.With(s.authzMiddleware).Get("/{name}/files", taskActionHandler.Files)
-			r.With(s.authzMiddleware).Get("/{name}/cat", taskActionHandler.Cat)
-			r.With(s.authzMiddleware).Get("/{name}/job-log", taskActionHandler.Log)
-			r.With(s.authzMiddleware).Get("/{name}/events", taskActionHandler.Events)
-			r.With(s.authzMiddleware).Get("/{name}/todo", taskActionHandler.Todo)
-			r.With(s.authzMiddleware).Get("/{name}/permissions", taskActionHandler.Permissions)
+			// Job streams and inspections
+			r.With(s.authzMiddleware).Get("/{name}/export", jobActionHandler.Export)
+			r.With(s.authzMiddleware).Get("/{name}/diff", jobActionHandler.Diff)
+			r.With(s.authzMiddleware).Get("/{name}/files", jobActionHandler.Files)
+			r.With(s.authzMiddleware).Get("/{name}/cat", jobActionHandler.Cat)
+			r.With(s.authzMiddleware).Get("/{name}/job-log", jobActionHandler.Log)
+			r.With(s.authzMiddleware).Get("/{name}/events", jobActionHandler.Events)
+			r.With(s.authzMiddleware).Get("/{name}/todo", jobActionHandler.Todo)
+			r.With(s.authzMiddleware).Get("/{name}/permissions", jobActionHandler.Permissions)
 		})
 
-		// CronTask endpoints
-		cronTaskHandler := handlers.NewCronTaskHandler(s.k8sClient)
-		r.With(s.authzMiddleware).Get("/crontasks", cronTaskHandler.ListAll)
-		r.Route("/namespaces/{namespace}/crontasks", func(r chi.Router) {
-			r.With(s.authzMiddleware).Get("/", cronTaskHandler.List)
-			r.With(s.authzMiddleware).Post("/", cronTaskHandler.Create)
-			r.With(s.authzMiddleware).Get("/{name}", cronTaskHandler.Get)
-			r.With(s.authzMiddleware).Put("/{name}", cronTaskHandler.Update)
-			r.With(s.authzMiddleware).Delete("/{name}", cronTaskHandler.Delete)
-			r.With(s.authzMiddleware).Post("/{name}/suspend", cronTaskHandler.Suspend)
-			r.With(s.authzMiddleware).Post("/{name}/resume", cronTaskHandler.Resume)
-			r.With(s.authzMiddleware).Post("/{name}/trigger", cronTaskHandler.Trigger)
-			r.With(s.authzMiddleware).Get("/{name}/history", cronTaskHandler.History)
+		// CronJob endpoints
+		cronJobHandler := handlers.NewCronJobHandler(s.k8sClient)
+		r.With(s.authzMiddleware).Get("/cronjobs", cronJobHandler.ListAll)
+		r.Route("/namespaces/{namespace}/cronjobs", func(r chi.Router) {
+			r.With(s.authzMiddleware).Get("/", cronJobHandler.List)
+			r.With(s.authzMiddleware).Post("/", cronJobHandler.Create)
+			r.With(s.authzMiddleware).Get("/{name}", cronJobHandler.Get)
+			r.With(s.authzMiddleware).Put("/{name}", cronJobHandler.Update)
+			r.With(s.authzMiddleware).Delete("/{name}", cronJobHandler.Delete)
+			r.With(s.authzMiddleware).Post("/{name}/suspend", cronJobHandler.Suspend)
+			r.With(s.authzMiddleware).Post("/{name}/resume", cronJobHandler.Resume)
+			r.With(s.authzMiddleware).Post("/{name}/trigger", cronJobHandler.Trigger)
+			r.With(s.authzMiddleware).Get("/{name}/history", cronJobHandler.History)
 		})
 
 		// AgentTemplate endpoints
@@ -369,8 +369,8 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
-	var tasks kubeopenv1alpha1.TaskList
-	if err := s.k8sClient.List(ctx, &tasks, client.Limit(1)); err != nil {
+	var jobs kubeopenv1alpha1.JobList
+	if err := s.k8sClient.List(ctx, &jobs, client.Limit(1)); err != nil {
 		writeHealthJSON(w, http.StatusServiceUnavailable, servertypes.HealthResponse{
 			Status:  "not ready",
 			Version: handlers.Version,

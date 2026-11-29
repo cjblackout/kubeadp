@@ -1,6 +1,6 @@
 import React from 'react';
 
-/** Worker job options shared by the Task and CronTask create forms. */
+/** Worker job options shared by the Job and CronJob create forms. */
 export interface JobOptions {
   project: string;
   gitRef: string;

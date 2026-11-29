@@ -22,7 +22,7 @@ spec:
       targetPort: 2375
       protocol: TCP
 
-  # Default contexts for all tasks (inline ContextItems)
+  # Default contexts for all jobs (inline ContextItems)
   contexts:
     - type: Text
       text: |
@@ -82,10 +82,10 @@ spec:
   imagePullSecrets:
     - name: my-registry-secret
 
-  # Task concurrency control
-  maxConcurrentTasks: 3
+  # Job concurrency control
+  maxConcurrentJobs: 3
   quota:
-    maxTaskStarts: 20
+    maxJobStarts: 20
     windowSeconds: 3600
 
   # Shareable terminal link
@@ -159,8 +159,8 @@ spec:
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `maxConcurrentTasks` | *int32 | - | Maximum number of Tasks running simultaneously. See [Concurrency & Quota](concurrency-quota.md) |
-| `quota` | *QuotaConfig | - | Rate limiting for Task starts. See [Concurrency & Quota](concurrency-quota.md) |
+| `maxConcurrentJobs` | *int32 | - | Maximum number of Jobs running simultaneously. See [Concurrency & Quota](concurrency-quota.md) |
+| `quota` | *QuotaConfig | - | Rate limiting for Job starts. See [Concurrency & Quota](concurrency-quota.md) |
 
 ### Persistence and Lifecycle
 
@@ -293,7 +293,7 @@ See [Agent Templates](agent-templates.md) for merge behavior when using `templat
 ## Agent Roles (`worker` vs `orchestrator`) and `repo-sync`
 
 Agents support `spec.role`:
-- `worker` (default): runs `kubeadp-agent worker` to execute Tasks.
+- `worker` (default): runs `kubeadp-agent worker` to execute Jobs.
 - `orchestrator`: runs `kubeadp-agent orchestrator` with `AGENT_ORCHESTRATE_CONFIG=/etc/agent-orchestrate/config.json`, managing `AgentSession`s, optional A2A (`spec.orchestrator.a2a`), web terminal (`spec.orchestrator.webTerminal`), persistence (`spec.orchestrator.persistence`), and `repoSync` (`spec.orchestrator.repoSync`).
 
 Git contexts on all Agents are synced by `kubeadp-agent repo-sync` (configured via `/etc/kubeadp-agent/repo-sync.toml` from `<agent>-repo-sync` ConfigMap): an init container (`--once`) prepares the repositories and a `repo-sync` sidecar keeps them updated.

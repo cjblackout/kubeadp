@@ -40,8 +40,8 @@ func init() {
 
 var rootCmd = &cobra.Command{
 	Use:   "kubeopencode",
-	Short: "KubeOpenCode - Kubernetes-native AI task execution",
-	Long: `KubeOpenCode is a Kubernetes-native system for executing AI-powered tasks.
+	Short: "KubeOpenCode - Kubernetes-native AI job execution",
+	Long: `KubeOpenCode is a Kubernetes-native system for executing AI-powered jobs.
 
 This unified binary provides:
   controller     Start the Kubernetes controller

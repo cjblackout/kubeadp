@@ -9,18 +9,18 @@ metadata:
     app.kubernetes.io/component: rbac-example
 rules:
 - apiGroups: ["kubeopencode.io"]
-  resources: ["tasks", "crontasks", "agents", "agenttemplates", "agentsessions", "registries", "kubeopencodeconfigs"]
+  resources: ["jobs", "cronjobs", "agents", "agenttemplates", "agentsessions", "registries", "kubeopencodeconfigs"]
   verbs: ["get", "list", "watch"]
 - apiGroups: ["kubeopencode.io"]
   resources:
-    - "tasks/logs"
-    - "tasks/session"
-    - "tasks/export"
-    - "tasks/diff"
-    - "tasks/files"
-    - "tasks/events"
-    - "tasks/todo"
-    - "tasks/permissions"
+    - "jobs/logs"
+    - "jobs/session"
+    - "jobs/export"
+    - "jobs/diff"
+    - "jobs/files"
+    - "jobs/events"
+    - "jobs/todo"
+    - "jobs/permissions"
     - "agents/share"
     - "agents/worker/info"
     - "agents/worker/capabilities"
@@ -44,21 +44,21 @@ metadata:
     app.kubernetes.io/component: rbac-example
 rules:
 - apiGroups: ["kubeopencode.io"]
-  resources: ["tasks", "crontasks", "agents", "agenttemplates", "agentsessions", "registries", "kubeopencodeconfigs"]
+  resources: ["jobs", "cronjobs", "agents", "agenttemplates", "agentsessions", "registries", "kubeopencodeconfigs"]
   verbs: ["get", "list", "watch"]
 - apiGroups: ["kubeopencode.io"]
-  resources: ["tasks", "agentsessions"]
+  resources: ["jobs", "agentsessions"]
   verbs: ["create", "update", "patch", "delete"]
 - apiGroups: ["kubeopencode.io"]
   resources:
-    - "tasks/logs"
-    - "tasks/session"
-    - "tasks/export"
-    - "tasks/diff"
-    - "tasks/files"
-    - "tasks/events"
-    - "tasks/todo"
-    - "tasks/permissions"
+    - "jobs/logs"
+    - "jobs/session"
+    - "jobs/export"
+    - "jobs/diff"
+    - "jobs/files"
+    - "jobs/events"
+    - "jobs/todo"
+    - "jobs/permissions"
     - "agents/share"
     - "agents/worker/info"
     - "agents/worker/capabilities"
@@ -71,23 +71,23 @@ rules:
   verbs: ["get"]
 - apiGroups: ["kubeopencode.io"]
   resources:
-    - "tasks/stop"
-    - "tasks/retry"
-    - "tasks/kill"
-    - "tasks/commit"
-    - "tasks/discard"
-    - "tasks/clean"
-    - "tasks/review"
-    - "tasks/message"
-    - "tasks/interrupt"
-    - "tasks/pause"
-    - "tasks/compact"
-    - "tasks/fork"
-    - "tasks/revert"
+    - "jobs/stop"
+    - "jobs/retry"
+    - "jobs/kill"
+    - "jobs/commit"
+    - "jobs/discard"
+    - "jobs/clean"
+    - "jobs/review"
+    - "jobs/message"
+    - "jobs/interrupt"
+    - "jobs/pause"
+    - "jobs/compact"
+    - "jobs/fork"
+    - "jobs/revert"
     - "agentsessions/input"
   verbs: ["update"]
 - apiGroups: ["kubeopencode.io"]
-  resources: ["crontasks/trigger"]
+  resources: ["cronjobs/trigger"]
   verbs: ["create"]
 - apiGroups: ["kubeopencode.io"]
   resources: ["agents/terminal"]
