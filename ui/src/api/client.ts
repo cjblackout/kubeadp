@@ -939,7 +939,7 @@ export const api = {
     }),
 
   forkJob: (namespace: string, name: string) =>
-    request<{ status: string; job_id: string }>(`/namespaces/${namespace}/jobs/${name}/fork`, {
+    request<{ status: string }>(`/namespaces/${namespace}/jobs/${name}/fork`, {
       method: 'POST',
     }),
 
