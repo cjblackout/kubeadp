@@ -464,3 +464,57 @@ When authentication is enabled, every `/api/v1` endpoint enforces a Kubernetes `
 | `POST .../agents/{name}/worker/{auth/*,remote-control/*}` | `agents` | `update` | `worker/auth` |
 | `POST .../agents/{name}/worker/{gc,init}` | `agents` | `update` | `worker/maintenance` |
 | `POST .../agents/{name}/worker/{jobs/repair,jobsets/{id}/end}` | `agents` | `update` | `worker/jobs` |
+
+## Login with an external OIDC provider (Authelia)
+
+The dashboard can sign users in with an OIDC provider that the Kubernetes API server does not know. The server verifies the provider's ID tokens itself (signature, issuer, audience, expiry) and maps the claims to a Kubernetes user and groups that it impersonates, so Kubernetes RBAC and the per-capability checks (`jobs/kill`, ...) apply to real people. ServiceAccount tokens keep working next to it.
+
+Every impersonated name carries a mandatory prefix (`oidc:` by default; a prefix that is empty or starts with `system:` or `kube` is refused), so a token can never claim a built-in identity such as `system:masters`.
+
+**Authelia client** (public client with PKCE, or confidential with a secret):
+
+```yaml
+identity_providers:
+  oidc:
+    clients:
+      - client_id: kubeadp
+        client_name: kubeadp dashboard
+        public: true                     # PKCE; use client_secret instead for a confidential client
+        authorization_policy: two_factor
+        redirect_uris: ['https://dashboard.example.com/auth/callback']
+        scopes: [openid, profile, email, groups, offline_access]
+        grant_types: [authorization_code, refresh_token]
+        response_types: [code]
+        token_endpoint_auth_method: none
+```
+
+**Chart values:**
+
+```yaml
+server:
+  auth:
+    enabled: true
+    oidc:
+      enabled: true
+      issuer: https://auth.example.com
+      clientId: kubeadp
+      redirectUrl: https://dashboard.example.com/auth/callback
+      allowedGroups: [admins, dev]      # optional: only these groups are taken from the token
+      secretName: kubeadp-oidc          # Secret with cookie-secret (>= 32 random bytes) and optional client-secret
+      # caSecretName: issuer-ca         # Secret with ca.crt when the issuer uses a private CA
+```
+
+**RBAC** for the signed-in users (names are prefixed):
+
+```yaml
+kind: ClusterRoleBinding
+metadata: {name: kubeadp-admins}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: kubeadp-admin}   # see rbac.examples.enabled
+subjects: [{kind: Group, name: "oidc:admins", apiGroup: rbac.authorization.k8s.io}]
+```
+
+**Impersonation.** The server's ServiceAccount needs `impersonate` on users and groups. The prefix guarantees the names it asks for are `oidc:*`; to also restrict it in RBAC, limit `resourceNames` of the `groups` rule to the prefixed groups you use (`oidc:admins`, ...).
+
+**How the login works.** The browser goes to `/auth/login`; the server runs the authorization-code flow with PKCE and state/nonce against the issuer (so the issuer needs no CORS setup and may be external), keeps the refresh token in an encrypted HttpOnly cookie, and hands the ID token to the page in the URL fragment. The UI refreshes the token shortly before it expires. If the issuer is unreachable at startup the server still starts and retries discovery.
+
+**Flags** (`kubeopencode server`): `--oidc-issuer`, `--oidc-client-id`, `--oidc-redirect-url`, `--oidc-scopes`, `--oidc-username-claim`, `--oidc-groups-claim`, `--oidc-username-prefix`, `--oidc-groups-prefix`, `--oidc-allowed-groups`, `--oidc-ca-file`; secrets from the environment: `KUBEADP_OIDC_COOKIE_SECRET`, `KUBEADP_OIDC_CLIENT_SECRET`.

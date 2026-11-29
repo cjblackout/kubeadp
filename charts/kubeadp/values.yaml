@@ -104,6 +104,30 @@ server:
     enabled: true
     # Allow unauthenticated requests (for development only)
     allowAnonymous: false
+    # Login with an external OIDC provider (for example Authelia). The server
+    # verifies the provider's ID tokens itself, so the Kubernetes API server does
+    # not need to trust the provider; the user is impersonated with prefixed names
+    # (usernamePrefix / groupsPrefix, mandatory) and Kubernetes RBAC applies, e.g. a
+    # ClusterRoleBinding to the group "oidc:admins". ServiceAccount tokens keep working.
+    oidc:
+      enabled: false
+      issuer: ""
+      clientId: ""
+      # Public URL of the callback: https://<dashboard host>/auth/callback
+      redirectUrl: ""
+      scopes: [profile, email, groups, offline_access]
+      usernameClaim: preferred_username
+      groupsClaim: groups
+      usernamePrefix: "oidc:"
+      groupsPrefix: "oidc:"
+      # Only these groups (raw names) are taken from the token; empty takes all.
+      allowedGroups: []
+      # Secret with the cookie key (required, >= 32 random bytes) and the optional client secret.
+      secretName: ""
+      cookieSecretKey: cookie-secret
+      clientSecretKey: client-secret
+      # Secret (key ca.crt) with the CA that signed the issuer's certificate, if private.
+      caSecretName: ""
 
   # Ingress configuration
   ingress:

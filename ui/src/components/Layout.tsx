@@ -6,6 +6,7 @@ import { useNamespace } from '../contexts/NamespaceContext';
 import NamespaceSelector from './NamespaceSelector';
 import ToastContainer from './ToastContainer';
 import logoImg from '../assets/logo.png';
+import { getToken, logout } from '../auth';
 
 function useServerVersion() {
   const { data } = useQuery({
@@ -226,9 +227,20 @@ function Layout() {
 
       {/* Footer */}
       <div className="px-4 py-3 shadow-[0_-1px_0_0_rgba(0,0,0,0.06)] flex-shrink-0">
-        <div className="flex items-center gap-2 text-[11px] text-sidebar-muted">
-          <div className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-          <span className="font-display">{serverVersion}</span>
+        <div className="flex items-center justify-between gap-2 text-[11px] text-sidebar-muted">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+            <span className="font-display truncate">{serverVersion}</span>
+          </div>
+          {getToken() && (
+            <button
+              type="button"
+              onClick={() => void logout()}
+              className="underline hover:text-sidebar-text shrink-0"
+            >
+              Sign out
+            </button>
+          )}
         </div>
       </div>
     </div>

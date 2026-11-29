@@ -41,6 +41,42 @@ spec:
         {{- if .Values.server.auth.enabled }}
         - --auth-enabled=true
         - --auth-allow-anonymous={{ .Values.server.auth.allowAnonymous }}
+        {{- if .Values.server.auth.oidc.enabled }}
+        - --oidc-issuer={{ required "server.auth.oidc.issuer is required" .Values.server.auth.oidc.issuer }}
+        - --oidc-client-id={{ required "server.auth.oidc.clientId is required" .Values.server.auth.oidc.clientId }}
+        - --oidc-redirect-url={{ required "server.auth.oidc.redirectUrl is required" .Values.server.auth.oidc.redirectUrl }}
+        - --oidc-scopes={{ join "," .Values.server.auth.oidc.scopes }}
+        - --oidc-username-claim={{ .Values.server.auth.oidc.usernameClaim }}
+        - --oidc-groups-claim={{ .Values.server.auth.oidc.groupsClaim }}
+        - --oidc-username-prefix={{ .Values.server.auth.oidc.usernamePrefix }}
+        - --oidc-groups-prefix={{ .Values.server.auth.oidc.groupsPrefix }}
+        {{- if .Values.server.auth.oidc.allowedGroups }}
+        - --oidc-allowed-groups={{ join "," .Values.server.auth.oidc.allowedGroups }}
+        {{- end }}
+        {{- if .Values.server.auth.oidc.caSecretName }}
+        - --oidc-ca-file=/etc/oidc-ca/ca.crt
+        {{- end }}
+        {{- end }}
+        {{- end }}
+        {{- if and .Values.server.auth.enabled .Values.server.auth.oidc.enabled }}
+        env:
+        - name: KUBEADP_OIDC_COOKIE_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: {{ required "server.auth.oidc.secretName is required" .Values.server.auth.oidc.secretName }}
+              key: {{ .Values.server.auth.oidc.cookieSecretKey }}
+        - name: KUBEADP_OIDC_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: {{ .Values.server.auth.oidc.secretName }}
+              key: {{ .Values.server.auth.oidc.clientSecretKey }}
+              optional: true
+        {{- if .Values.server.auth.oidc.caSecretName }}
+        volumeMounts:
+        - name: oidc-ca
+          mountPath: /etc/oidc-ca
+          readOnly: true
+        {{- end }}
         {{- end }}
         securityContext:
           {{- toYaml .Values.server.securityContext | nindent 10 }}
@@ -73,6 +109,12 @@ spec:
       {{- with .Values.server.tolerations }}
       tolerations:
         {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if and .Values.server.auth.enabled .Values.server.auth.oidc.enabled .Values.server.auth.oidc.caSecretName }}
+      volumes:
+      - name: oidc-ca
+        secret:
+          secretName: {{ .Values.server.auth.oidc.caSecretName }}
       {{- end }}
       terminationGracePeriodSeconds: 30
 {{- end }}

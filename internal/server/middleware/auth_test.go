@@ -12,6 +12,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	kubetesting "k8s.io/client-go/testing"
 
+	"github.com/kubeopencode/kubeopencode/internal/server/oidc"
+
 	"k8s.io/client-go/kubernetes/fake"
 )
 
@@ -259,5 +261,66 @@ func TestAuth_WebSocketAccessTokenQuery(t *testing.T) {
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnauthorized {
 		t.Errorf("plain request with access_token: expected %d, got %d", http.StatusUnauthorized, rec.Code)
+	}
+}
+
+type stubOIDC struct {
+	issuerToken string
+	fail        bool
+}
+
+func (s stubOIDC) Handles(token string) bool { return token == s.issuerToken || token == "bad-oidc" }
+func (s stubOIDC) Authenticate(_ context.Context, token string) (*oidc.Identity, error) {
+	if token == "bad-oidc" || s.fail {
+		return nil, context.DeadlineExceeded
+	}
+	return &oidc.Identity{Username: "oidc:alice", Groups: []string{"oidc:dev"}}, nil
+}
+
+func TestAuth_OIDCTokenUsesPrefixedIdentityAndSkipsTokenReview(t *testing.T) {
+	cs := fake.NewSimpleClientset() // no TokenReview reactor: a call would not authenticate
+	h := Auth(cs, AuthConfig{Enabled: true, OIDC: stubOIDC{issuerToken: "oidc-token"}})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		u := GetUserInfo(r.Context())
+		if u == nil || u.Username != "oidc:alice" || len(u.Groups) != 1 || u.Groups[0] != "oidc:dev" {
+			t.Errorf("unexpected user %+v", u)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Authorization", "Bearer oidc-token")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status %d", w.Code)
+	}
+}
+
+func TestAuth_RejectedOIDCTokenDoesNotFallBackToTokenReview(t *testing.T) {
+	// A TokenReview that would accept everything must not rescue a rejected OIDC token.
+	cs := fakeClientsetWithTokenReview(true, "system:admin", "", []string{"system:masters"})
+	h := Auth(cs, AuthConfig{Enabled: true, OIDC: stubOIDC{}})(successHandler)
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Authorization", "Bearer bad-oidc")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("status %d, want 401", w.Code)
+	}
+}
+
+func TestAuth_NonOIDCTokenStillUsesTokenReview(t *testing.T) {
+	cs := fakeClientsetWithTokenReview(true, "system:serviceaccount:ns:sa", "uid-1", nil)
+	h := Auth(cs, AuthConfig{Enabled: true, OIDC: stubOIDC{issuerToken: "oidc-token"}})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if u := GetUserInfo(r.Context()); u == nil || u.Username != "system:serviceaccount:ns:sa" {
+			t.Errorf("unexpected user %+v", u)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Authorization", "Bearer sa-token")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status %d", w.Code)
 	}
 }
