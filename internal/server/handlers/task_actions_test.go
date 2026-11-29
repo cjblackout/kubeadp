@@ -93,16 +93,16 @@ func TestTaskActionHandler(t *testing.T) {
 		t.Fatalf("expected 200 OK from retry, got %d: %s", w.Code, w.Body.String())
 	}
 
-	// Verify task lastAction recorded
+	// Verify task actionRequests recorded
 	var updatedTask kubeopenv1alpha1.Task
 	if err := cl.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "test-task"}, &updatedTask); err != nil {
 		t.Fatalf("failed to get updated task: %v", err)
 	}
-	if updatedTask.Status.Job == nil || updatedTask.Status.Job.LastAction == nil {
-		t.Fatalf("expected lastAction to be set on task")
+	if len(updatedTask.Spec.ActionRequests) == 0 {
+		t.Fatalf("expected actionRequests to be appended on task")
 	}
-	if updatedTask.Status.Job.LastAction.Type != "retry" {
-		t.Errorf("expected lastAction.type retry, got %s", updatedTask.Status.Job.LastAction.Type)
+	if updatedTask.Spec.ActionRequests[0].Type != "retry" {
+		t.Errorf("expected actionRequests[0].type retry, got %s", updatedTask.Spec.ActionRequests[0].Type)
 	}
 
 	// 2. Kill

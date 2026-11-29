@@ -74,6 +74,7 @@ var (
 	taskSubmitHindsight        string
 	taskSubmitHindsightBank    string
 	taskSubmitHindsightQuery   string
+	taskSubmitFromWorktree     string
 	taskSubmitFromPatchContent string
 	taskSubmitTimeout          time.Duration
 	taskSubmitTermination      string
@@ -98,6 +99,7 @@ func init() {
 	taskSubmitCmd.Flags().StringVar(&taskSubmitHindsight, "hindsight", "", "Hindsight toggle")
 	taskSubmitCmd.Flags().StringVar(&taskSubmitHindsightBank, "hindsight-bank", "", "Hindsight memory bank")
 	taskSubmitCmd.Flags().StringVar(&taskSubmitHindsightQuery, "hindsight-query", "", "Hindsight query")
+	taskSubmitCmd.Flags().StringVar(&taskSubmitFromWorktree, "from-worktree", "", "Existing worktree path or job ID to branch from")
 	taskSubmitCmd.Flags().StringVar(&taskSubmitFromPatchContent, "from-patch-content", "", "Inline patch content to apply")
 	taskSubmitCmd.Flags().DurationVar(&taskSubmitTimeout, "timeout", 0, "Maximum job runtime (sent as max_runtime); 0 means unbounded")
 	taskSubmitCmd.Flags().StringVar(&taskSubmitTermination, "termination-log", defaultTerminationLog, "File the job ID is written to for the Task controller")
@@ -434,6 +436,7 @@ func runTaskSubmit(cmd *cobra.Command, args []string) error {
 		GitRef:           taskSubmitGitRef,
 		Sandbox:          taskSubmitSandbox,
 		Plan:             taskSubmitPlan,
+		Mode:             taskSubmitMode,
 		PrintTimeout:     taskSubmitPrintTimeout,
 		Proxy:            taskSubmitProxy,
 		JobsetID:         taskSubmitJobsetID,
@@ -441,6 +444,7 @@ func runTaskSubmit(cmd *cobra.Command, args []string) error {
 		Hindsight:        taskSubmitHindsight,
 		HindsightBank:    taskSubmitHindsightBank,
 		HindsightQuery:   taskSubmitHindsightQuery,
+		FromWorktree:     taskSubmitFromWorktree,
 		FromPatchContent: taskSubmitFromPatchContent,
 		MaxRuntime:       formatMaxRuntime(taskSubmitTimeout),
 	})

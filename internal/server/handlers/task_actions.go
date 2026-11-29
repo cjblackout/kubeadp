@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
@@ -143,6 +144,36 @@ func (h *TaskActionHandler) recordAction(ctx context.Context, task *kubeopenv1al
 	}
 }
 
+func callerIdentity(r *http.Request) string {
+	for _, h := range []string{"X-Remote-User", "X-Auth-Request-User", "X-Forwarded-User"} {
+		if v := strings.TrimSpace(r.Header.Get(h)); v != "" {
+			return v
+		}
+	}
+	return "api"
+}
+
+func (h *TaskActionHandler) appendActionRequest(w http.ResponseWriter, r *http.Request, namespace, taskName string, req kubeopenv1alpha1.TaskActionRequest, statusResp string) {
+	k8sClient := clientFromContext(r.Context(), h.defaultClient)
+	var task kubeopenv1alpha1.Task
+	if err := k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: taskName}, &task); err != nil {
+		writeError(w, http.StatusNotFound, "NotFound", fmt.Sprintf("task not found: %v", err))
+		return
+	}
+	if req.ID == "" {
+		req.ID = fmt.Sprintf("%s-%d", req.Type, time.Now().UnixNano())
+	}
+	if req.By == "" {
+		req.By = callerIdentity(r)
+	}
+	task.Spec.ActionRequests = append(task.Spec.ActionRequests, req)
+	if err := k8sClient.Update(r.Context(), &task); err != nil {
+		writeError(w, http.StatusInternalServerError, "UpdateError", fmt.Sprintf("failed to append actionRequest: %v", err))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": statusResp, "actionId": req.ID})
+}
+
 // Retry handles POST .../tasks/{name}/retry
 func (h *TaskActionHandler) Retry(w http.ResponseWriter, r *http.Request) {
 	namespace := chi.URLParam(r, "namespace")
@@ -150,22 +181,15 @@ func (h *TaskActionHandler) Retry(w http.ResponseWriter, r *http.Request) {
 
 	var req struct {
 		Prompt string `json:"prompt"`
+		Model  string `json:"model"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
 
-	adpClient, task, jobID, err := h.resolveTaskWorker(r.Context(), namespace, taskName)
-	if err != nil {
-		writeError(w, http.StatusBadGateway, "ResolveError", err.Error())
-		return
-	}
-
-	if err := adpClient.Retry(r.Context(), jobID, req.Prompt); err != nil {
-		writeWorkerError(w, err)
-		return
-	}
-
-	h.recordAction(r.Context(), task, "retry", "Task retried with prompt: "+req.Prompt)
-	writeJSON(w, http.StatusOK, map[string]string{"status": "retried"})
+	h.appendActionRequest(w, r, namespace, taskName, kubeopenv1alpha1.TaskActionRequest{
+		Type:   "retry",
+		Prompt: req.Prompt,
+		Model:  req.Model,
+	}, "retried")
 }
 
 // Kill handles POST .../tasks/{name}/kill
@@ -173,19 +197,9 @@ func (h *TaskActionHandler) Kill(w http.ResponseWriter, r *http.Request) {
 	namespace := chi.URLParam(r, "namespace")
 	taskName := chi.URLParam(r, "name")
 
-	adpClient, task, jobID, err := h.resolveTaskWorker(r.Context(), namespace, taskName)
-	if err != nil {
-		writeError(w, http.StatusBadGateway, "ResolveError", err.Error())
-		return
-	}
-
-	if err := adpClient.Kill(r.Context(), jobID); err != nil {
-		writeWorkerError(w, err)
-		return
-	}
-
-	h.recordAction(r.Context(), task, "kill", "Task job killed")
-	writeJSON(w, http.StatusOK, map[string]string{"status": "killed"})
+	h.appendActionRequest(w, r, namespace, taskName, kubeopenv1alpha1.TaskActionRequest{
+		Type: "kill",
+	}, "killed")
 }
 
 // Commit handles POST .../tasks/{name}/commit

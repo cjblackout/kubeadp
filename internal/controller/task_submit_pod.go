@@ -159,14 +159,21 @@ func buildTaskSubmitCommand(task *kubeopenv1alpha1.Task, cfg agentConfig, server
 			cmd = append(cmd, "--hindsight-query", task.Spec.Hindsight.Query)
 		}
 	}
+	if task.Spec.FromWorktree != "" {
+		cmd = append(cmd, "--from-worktree", task.Spec.FromWorktree)
+	}
 	if task.Spec.FromPatch != nil && task.Spec.FromPatch.Text != "" {
 		cmd = append(cmd, "--from-patch-content", task.Spec.FromPatch.Text)
 	}
 
-	if task.Spec.Timeout != nil && task.Spec.Timeout.Duration > 0 {
+	runtimeLimit := task.Spec.Timeout
+	if task.Spec.MaxRuntime != nil && task.Spec.MaxRuntime.Duration > 0 {
+		runtimeLimit = task.Spec.MaxRuntime
+	}
+	if runtimeLimit != nil && runtimeLimit.Duration > 0 {
 		// Pass the timeout in whole seconds so the worker enforces max_runtime
 		// even if the Pod is not deleted on time.
-		secs := int64(task.Spec.Timeout.Duration.Seconds())
+		secs := int64(runtimeLimit.Duration.Seconds())
 		if secs < 1 {
 			secs = 1
 		}
