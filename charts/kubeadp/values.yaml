@@ -1,328 +1,375 @@
-# Default values for kubeopencode
-# This is a YAML-formatted file.
-# Declare variables to be passed into your templates.
+# kubeadp Helm Chart
 
-# Controller configuration
+This Helm chart deploys kubeadp, a Kubernetes-native system for executing AI-powered jobs.
+
+## Prerequisites
+
+- Kubernetes 1.25+
+- Helm 3.8+
+- AI provider API key (e.g., Anthropic, Google AI, OpenAI) for OpenCode (optional — a free model is available by default)
+
+## Installing the Chart
+
+### Quick Start
+
+```bash
+# Create namespace
+kubectl create namespace kubeopencode-system
+
+# Install from OCI registry
+helm install kubeadp oci://ghcr.io/cjblackout/helm-charts/kubeadp \
+  --namespace kubeopencode-system
+
+# Or install from local chart (for development)
+helm install kubeadp ./charts/kubeadp \
+  --namespace kubeopencode-system
+```
+
+### Production Installation
+
+```bash
+# Create a values file with your configuration
+cat > my-values.yaml <<EOF
 controller:
-  # Set to false for a server-only release (an extra dashboard next to the controller of another release).
-  enabled: true
-  # Container image for kubeopencode (unified image with controller, git-init)
   image:
     repository: ghcr.io/cjblackout/kubeadp
-    pullPolicy: IfNotPresent
-    # Overrides the image tag whose default is the chart appVersion.
-    tag: ""
+    tag: v0.2.0-fork.8
 
-  # Number of controller replicas (only 1 active with leader election)
-  replicas: 1
-
-  # Resource limits and requests
   resources:
     limits:
-      cpu: 500m
-      memory: 512Mi
+      cpu: 1000m
+      memory: 1Gi
     requests:
-      cpu: 100m
-      memory: 128Mi
+      cpu: 200m
+      memory: 256Mi
 
-  # Service account for the controller
-  serviceAccount:
-    # Annotations to add to the service account
-    annotations: {}
-    # The name of the service account to use.
-    # If not set and create is true, a name is generated using the fullname template
-    name: ""
-
-  # Security context for controller pods
-  podSecurityContext:
-    runAsNonRoot: true
-    # runAsUser: 65532
-
-  securityContext:
-    allowPrivilegeEscalation: false
-    capabilities:
-      drop:
-      - ALL
-
-  # Node selector for controller pods
-  nodeSelector: {}
-
-  # Tolerations for controller pods
-  tolerations: []
-
-  # Affinity for controller pods
-  affinity: {}
-
-# Agent configuration
-# NOTE: Agent ServiceAccount is NOT created by this chart.
-# Users must create their own ServiceAccount and RBAC in each namespace where jobs run,
-# and reference it in Agent.spec.serviceAccountName (required field).
-# NOTE: Agent images are configured in Agent CRDs, not in this Helm chart.
-# The server container runs the kubeadp-agent image (bundles kubeadp-agent,
-# agent-run and the opencode CLI); an explicit executorImage provisions /tools:
-#   - kubeadpImage: server container / /tools provisioner (default: ghcr.io/cjblackout/kubeadp-agent)
-#   - executorImage: Worker container (default: ghcr.io/cjblackout/kubeadp-devbox)
-agent:
-  # Default image settings (used for local development with Kind)
-  image:
-    pullPolicy: IfNotPresent
-
-# Namespace configuration
-namespaceOverride: ""
-
-# Image pull secrets
-imagePullSecrets: []
-
-# Additional labels for all resources
-commonLabels: {}
-
-# Additional annotations for all resources
-commonAnnotations: {}
-
-# Server configuration (UI + API)
 server:
-  # Whether to enable the UI server
   enabled: true
-
-  # Container image for the server (uses same image as controller)
-  image:
-    repository: ghcr.io/cjblackout/kubeadp
-    pullPolicy: IfNotPresent
-    # Overrides the image tag whose default is the chart appVersion.
-    tag: ""
-
-  # Number of server replicas
-  replicas: 1
-
-  # Service configuration
-  # Port the server listens on inside the Pod (unprivileged).
-  containerPort: 2746
-
-  service:
-    type: ClusterIP
-    # Port of the Service (targets the container port).
-    port: 2746
-    # Annotations of the Service, for example service.cilium.io/global: "true" to expose it across a Cilium cluster mesh.
-    annotations: {}
-    # Optional name of the Service (default <release>-server).
-    name: ""
-
-  # Authentication configuration
-  # Enable when exposing the server externally (via Ingress or HTTPRoute) for agent proxy access.
-  # Uses Kubernetes TokenReview to validate Bearer tokens from kubeconfig.
-  auth:
-    enabled: true
-    # Allow unauthenticated requests (for development only)
-    allowAnonymous: false
-    # Login with an external OIDC provider (for example Authelia). The server
-    # verifies the provider's ID tokens itself, so the Kubernetes API server does
-    # not need to trust the provider; the user is impersonated with prefixed names
-    # (usernamePrefix / groupsPrefix, mandatory) and Kubernetes RBAC applies, e.g. a
-    # ClusterRoleBinding to the group "oidc:admins". ServiceAccount tokens keep working.
-    oidc:
-      enabled: false
-      issuer: ""
-      # Optional: where the server fetches the discovery document when it reaches the provider on another
-      # address than the public issuer (for example an in-cluster Service). The document's issuer must equal `issuer`.
-      discoveryUrl: ""
-      clientId: ""
-      # Public URL of the callback: https://<dashboard host>/auth/callback
-      redirectUrl: ""
-      scopes: [profile, email, groups, offline_access]
-      usernameClaim: preferred_username
-      groupsClaim: groups
-      usernamePrefix: "oidc:"
-      groupsPrefix: "oidc:"
-      # Only these groups (raw names) are taken from the token; empty takes all.
-      allowedGroups: []
-      # A login fails (403) unless the user has one of these groups (raw names).
-      requiredGroups: []
-      # claim: value pairs that must match (dotted path; a list claim must contain the value).
-      requiredClaims: {}
-      # Accept tokens issued to these other clients of the provider too (for example a CLI plugin).
-      extraAudiences: []
-      # Allow an email username claim whose email_verified is not true.
-      allowUnverifiedEmail: false
-      # Extra authorization request parameters, for example {prompt: login, acr_values: "2"}.
-      authParams: {}
-      # Absolute lifetime of a login; refreshing does not extend it.
-      sessionLifetime: 12h
-      # Where the provider sends the browser after logout (default: the dashboard root).
-      postLogoutRedirectUrl: ""
-      # Secret with the cookie key (required, >= 32 random bytes; several comma separated keys, newest first,
-      # allow rotation) and the optional client secret.
-      secretName: ""
-      cookieSecretKey: cookie-secret
-      clientSecretKey: client-secret
-      # Secret (key ca.crt) with the CA that signed the issuer's certificate, if private.
-      caSecretName: ""
-
-  # Ingress configuration
   ingress:
-    enabled: false
-    className: ""
-    # The agent proxy uses SSE (Server-Sent Events) for streaming. Depending on your
-    # gateway controller, you may need to add annotations it to disable response buffering
-    # and increase timeouts.
-    annotations: {}
+    enabled: true
+    className: nginx
     hosts:
-      - host: kubeopencode.local
+      - host: kubeopencode.example.com
         paths:
           - path: /
             pathType: Prefix
-    tls: []
-    #  - secretName: kubeopencode-tls
-    #    hosts:
-    #      - kubeopencode.local
+EOF
 
-  ## route (map) allows configuration of HTTPRoute resources
-  ## Requires Gateway API resources and suitable controller installed within the cluster
-  ## Ref. https://gateway-api.sigs.k8s.io/guides/http-routing/
-  ##
-  ## The agent proxy uses SSE (Server-Sent Events) for streaming. Depending on your
-  ## gateway controller, you may need to configure it to disable response buffering and
-  ## increase timeouts.
+# Install the chart
+helm install kubeadp oci://ghcr.io/cjblackout/helm-charts/kubeadp \
+  --namespace kubeopencode-system \
+  --values my-values.yaml
+```
+
+#### Using Gateway API (HTTPRoute)
+
+If your cluster uses the [Gateway API](https://gateway-api.sigs.k8s.io/) instead of Ingress:
+
+```yaml
+server:
+  enabled: true
   route:
     main:
-      ## Enable this route
-      enabled: false
+      enabled: true
+      parentRefs:
+        - name: my-gateway
+          namespace: gateway-system
+      hostnames:
+        - kubeopencode.example.com
+```
 
-      ## ApiVersion set by default to "gateway.networking.k8s.io/v1"
-      apiVersion: ""
-      ## kind set by default to HTTPRoute
-      kind: ""
+> **Note:** The agent proxy uses SSE (Server-Sent Events) for streaming. Depending on your
+> gateway controller, you may need to disable response buffering and increase timeouts.
+> For example, with Envoy Gateway, add a [BackendTrafficPolicy](https://gateway.envoyproxy.io/docs/api/extension_types/#backendtrafficpolicy)
+> to configure timeouts.
 
-      ## Annotations to attach to the HTTPRoute resource
-      annotations: {}
-      ## Labels to attach to the HTTPRoute resource
-      labels: {}
+## Configuration
 
-      ## ParentRefs refers to resources this HTTPRoute is to be attached to (Gateways)
-      parentRefs: []
-        # - name: contour
-        #   sectionName: http
+The following table lists the configurable parameters of the kubeadp chart and their default values.
 
-      ## Hostnames (templated) defines a set of hostnames that should match against
-      ## the HTTP Host header to select a HTTPRoute used to process the request
-      hostnames: []
-        # - my.example.com
+### Controller Configuration
 
-      ## additionalRules (templated) allows adding custom rules to the route
-      additionalRules: []
+| Parameter | Description | Default |
+|-----------|-------------|---------|
+| `controller.enabled` | Deploy the controller (set `false` for a server-only release next to the controller of another release) | `true` |
+| `controller.image.repository` | Controller image repository | `ghcr.io/cjblackout/kubeadp` |
+| `controller.image.tag` | Controller image tag | `""` (uses chart appVersion) |
+| `controller.image.pullPolicy` | Image pull policy | `IfNotPresent` |
+| `controller.replicas` | Number of controller replicas | `1` |
+| `controller.resources.limits.cpu` | CPU limit | `500m` |
+| `controller.resources.limits.memory` | Memory limit | `512Mi` |
+| `controller.resources.requests.cpu` | CPU request | `100m` |
+| `controller.resources.requests.memory` | Memory request | `128Mi` |
 
-      ## Filters define the filters that are applied to requests that match
-      ## this rule
-      filters: []
+### Server Configuration (UI + API)
 
-      ## Matches define conditions used for matching the rule against incoming
-      ## HTTP requests
-      matches:
-        - path:
-            type: PathPrefix
-            value: /
+| Parameter | Description | Default |
+|-----------|-------------|---------|
+| `server.enabled` | Enable the UI server | `true` |
+| `server.containerPort` | Port the server listens on inside the pod | `2746` |
+| `server.service.type` | Service type | `ClusterIP` |
+| `server.service.port` | Service port (targets the container port) | `2746` |
+| `server.service.name` | Service name | `""` (`<release>-server`) |
+| `server.service.annotations` | Service annotations, for example `service.cilium.io/global: "true"` | `{}` |
+| `server.auth.enabled` | Authenticate API calls (Kubernetes bearer token, TokenReview) | `true` |
+| `server.auth.allowAnonymous` | Allow unauthenticated requests (development only) | `false` |
+| `server.ingress.enabled` | Enable Ingress | `false` |
+| `server.ingress.className` | Ingress class name | `""` |
+| `server.route.main.enabled` | Enable Gateway API HTTPRoute | `false` |
+| `server.route.main.parentRefs` | Gateway references for HTTPRoute | `[]` |
+| `server.route.main.hostnames` | Hostnames for HTTPRoute matching | `[]` |
+| `server.route.main.httpsRedirect` | Enable HTTPS redirect (HTTP 301) | `false` |
+| `server.portForward.enabled` | Create port-forward RBAC | `false` |
 
-      ## httpsRedirect adds a filter for redirecting to https (HTTP 301 Moved Permanently).
-      ## To redirect HTTP traffic to HTTPS, you need to have a Gateway with both HTTP and HTTPS listeners.
-      ## Matches and filters do not take effect if enabled.
-      ## Ref. https://gateway-api.sigs.k8s.io/guides/http-redirect-rewrite/
-      httpsRedirect: false
+### Login with an external OIDC provider (`server.auth.oidc`)
 
-  # Resource limits and requests
-  resources:
-    limits:
-      cpu: 500m
-      memory: 256Mi
-    requests:
-      cpu: 100m
-      memory: 128Mi
+The server can sign users in with an OIDC provider that the Kubernetes API server does not know (Keycloak, Authelia, Entra ID, Okta, ...). It verifies the provider's ID tokens itself and impersonates the user with prefixed names; Kubernetes RBAC then decides what they may do. ServiceAccount tokens keep working. See [Security](../../website/docs/security.md#login-with-an-external-oidc-provider-authelia) for the Keycloak/Authelia setup and RBAC.
 
-  # Service account for the server
-  serviceAccount:
-    # Annotations to add to the service account
-    annotations: {}
-    # The name of the service account to use.
-    # If not set and create is true, a name is generated using the fullname template
-    name: ""
+| Parameter | Description | Default |
+|-----------|-------------|---------|
+| `server.auth.oidc.enabled` | Enable OIDC login | `false` |
+| `server.auth.oidc.issuer` | Issuer URL exactly as in the tokens' `iss` claim (required) | `""` |
+| `server.auth.oidc.discoveryUrl` | Where discovery is fetched when the server reaches the provider on another address than the public issuer (for example an in-cluster Service) | `""` |
+| `server.auth.oidc.clientId` | OIDC client id, the audience of accepted tokens (required) | `""` |
+| `server.auth.oidc.redirectUrl` | Public callback URL, `https://<host>/auth/callback` (required) | `""` |
+| `server.auth.oidc.scopes` | Scopes requested at login (`offline_access` is dropped automatically for a user the provider refuses it for) | `[profile, email, groups, offline_access]` |
+| `server.auth.oidc.usernameClaim` / `groupsClaim` | Claims for the user name and groups (dotted paths allowed, for example `realm_access.roles`) | `preferred_username` / `groups` |
+| `server.auth.oidc.usernamePrefix` / `groupsPrefix` | Mandatory prefix of every impersonated user and group (must not be empty or start with `system:` or `kube`) | `oidc:` |
+| `server.auth.oidc.allowedGroups` | Only these groups (raw names) are taken from the token | `[]` (all) |
+| `server.auth.oidc.requiredGroups` | A login fails (403) unless the user has one of these groups | `[]` |
+| `server.auth.oidc.requiredClaims` | `claim: value` pairs that must match | `{}` |
+| `server.auth.oidc.extraAudiences` | Accept tokens issued to these other clients of the provider | `[]` |
+| `server.auth.oidc.allowUnverifiedEmail` | Allow an email username claim whose `email_verified` is not true | `false` |
+| `server.auth.oidc.authParams` | Extra authorization request parameters (`prompt`, `acr_values`, ...) | `{}` |
+| `server.auth.oidc.sessionLifetime` | Absolute lifetime of a login | `12h` |
+| `server.auth.oidc.postLogoutRedirectUrl` | Where the provider sends the browser after logout | `""` (dashboard root) |
+| `server.auth.oidc.secretName` | Secret holding `cookie-secret` (required, at least 32 random bytes; comma separated keys, newest first, allow rotation) and the optional `client-secret` | `""` |
+| `server.auth.oidc.cookieSecretKey` / `clientSecretKey` | Keys inside that Secret | `cookie-secret` / `client-secret` |
+| `server.auth.oidc.caSecretName` | Secret with `ca.crt` for a private issuer CA | `""` |
 
-  # Security context for server pods
-  podSecurityContext:
-    runAsNonRoot: true
+### RBAC examples (`rbac`)
 
-  securityContext:
-    allowPrivilegeEscalation: false
-    capabilities:
-      drop:
-      - ALL
+| Parameter | Description | Default |
+|-----------|-------------|---------|
+| `rbac.examples.enabled` | Create the example ClusterRoles (`viewer`, `operator`, `admin`) that grant the per-capability permissions of the REST API; bind them to your users or groups | `false` |
 
-  # Node selector for server pods
-  nodeSelector: {}
+### Agent Configuration
 
-  # Tolerations for server pods
-  tolerations: []
+Agent images are configured in Agent CRDs, not in this Helm chart. The server container uses:
+- `kubeadpImage`: kubeadp-agent image (server container by default; `/tools` provisioning when an explicit `executorImage` is set)
+- `executorImage`: Worker container (default: `kubeadpImage`)
 
-  # Affinity for server pods
-  affinity: {}
+| Parameter | Description | Default |
+|-----------|-------------|---------|
+| `agent.image.pullPolicy` | Agent image pull policy | `IfNotPresent` |
 
-  # Port-forward RBAC configuration
-  # Creates a Role/RoleBinding to allow specific subjects to port-forward
-  # the UI server (kubectl port-forward svc/kubeopencode-server).
-  portForward:
-    enabled: false
-    # Subjects to grant port-forward access to
-    # Example:
-    #   subjects:
-    #     - kind: ServiceAccount
-    #       name: my-sa
-    #       namespace: my-namespace
-    #     - kind: User
-    #       name: developer@example.com
-    subjects: []
+### System Configuration
 
-# KubeOpenCodeConfig - system-level configuration
-# This creates a default KubeOpenCodeConfig in the release namespace
-kubeopencodeConfig:
-  # Whether to create the default KubeOpenCodeConfig
-  create: true
-  # Cluster domain name (e.g., "cluster.local")
-  # This is used for constructing in-cluster service URLs.
-  # If not specified, "cluster.local" is used as the default.
-  clusterDomain: ""
-  # System image configuration for internal components (git-init, context-init)
-  systemImage:
-    # Image to use (empty = use controller image)
-    image: ""
-    # Image pull policy
-    imagePullPolicy: IfNotPresent
-  # OpenTelemetry observability configuration
-  # When enabled, the controller injects OTLP environment variables into agent Pods
-  # so that OpenCode's built-in OTel support is activated automatically.
-  # KubeOpenCode produces OTLP data; the user's Collector collects, processes, and stores it.
-  observability:
-    openTelemetry:
-      # Enable OpenTelemetry telemetry for agent Pods
-      enabled: false
-      # OTLP/HTTP endpoint for the user's OpenTelemetry Collector.
-      # Required when enabled is true.
-      # Examples:
-      #   - Gateway mode:  http://otel-collector.observability:4318
-      #   - Sidecar mode:  http://localhost:4318
-      #   - External SaaS: https://api.honeycomb.io
-      # Note: OpenCode uses OTLP/HTTP (port 4318), not gRPC (port 4317).
-      endpoint: ""
-      # Optional headers for collector authentication (e.g., SaaS API keys).
-      # Values can be inline or resolved from a Secret via valueFrom.secretKeyRef.
-      headers: {}
-      # Inject experimental.openTelemetry into OpenCode config to enable LLM call traces
-      # with GenAI semantic conventions (model, tokens, latency).
-      enableLLMTraces: false
-      # Whether to record full prompt/response content on LLM spans.
-      # Default false; set true only in trusted environments.
-      recordContent: false
-      # Additional resource attributes for all spans.
-      # The controller also automatically injects: kubeopencode.job.name,
-      # kubeopencode.job.namespace, kubeopencode.agent.name, k8s.namespace.name, k8s.pod.name.
-      resourceAttributes: {}
+| Parameter | Description | Default |
+|-----------|-------------|---------|
+| `kubeopencodeConfig.create` | Create default KubeOpenCodeConfig | `true` |
+| `kubeopencodeConfig.systemImage.image` | System image for init containers | `""` (uses controller image) |
+| `kubeopencodeConfig.systemImage.imagePullPolicy` | System image pull policy | `IfNotPresent` |
 
-rbac:
-  examples:
-    enabled: false
+### Cleanup Configuration
+
+Job cleanup is configured via the `KubeOpenCodeConfig` resource (not Helm values):
+
+```yaml
+apiVersion: kubeopencode.io/v1alpha1
+kind: KubeOpenCodeConfig
+metadata:
+  name: cluster
+spec:
+  cleanup:
+    ttlSecondsAfterFinished: 604800  # 7 days
+    maxRetainedJobs: 100            # Per namespace
+```
+
+## Usage Examples
+
+### Creating an Agent
+
+```yaml
+apiVersion: kubeopencode.io/v1alpha1
+kind: Agent
+metadata:
+  name: default
+  namespace: kubeopencode-system
+spec:
+  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
+  workspaceDir: /workspace
+  serviceAccountName: kubeopencode-agent
+  credentials:
+    - name: anthropic-key
+      secretRef:
+        name: ai-credentials
+        key: ANTHROPIC_API_KEY
+      env: ANTHROPIC_API_KEY
+```
+
+### Creating a Job
+
+```yaml
+apiVersion: kubeopencode.io/v1alpha1
+kind: Job
+metadata:
+  name: update-deps
+  namespace: kubeopencode-system
+spec:
+  agentRef:
+    name: default
+  description: |
+    Update go.mod to Go 1.25 and run go mod tidy.
+    Ensure all tests pass after the upgrade.
+  contexts:
+    # Git repository to work on
+    - type: Git
+      name: source-code
+      git:
+        repository: https://github.com/example/my-project.git
+        ref: main
+      mountPath: /workspace/my-project
+
+    # Additional context from ConfigMap
+    - type: ConfigMap
+      name: workflow-guide
+      configMap:
+        name: workflow-guides
+        key: pr-workflow.md
+```
+
+### Batch Operations with Helm
+
+For running the same job across multiple targets, use Helm templating:
+
+```yaml
+# values.yaml
+jobs:
+  - name: update-service-a
+    repo: service-a
+  - name: update-service-b
+    repo: service-b
+
+# templates/jobs.yaml
+{{- range .Values.jobs }}
+---
+apiVersion: kubeopencode.io/v1alpha1
+kind: Job
+metadata:
+  name: {{ .name }}
+spec:
+  agentRef:
+    name: default
+  description: "Update dependencies for {{ .repo }}"
+  contexts:
+    - type: Git
+      name: source
+      git:
+        repository: "https://github.com/example/{{ .repo }}.git"
+        ref: main
+      mountPath: /workspace/{{ .repo }}
+{{- end }}
+```
+
+```bash
+# Generate and apply multiple jobs
+helm template my-jobs ./chart | kubectl apply -f -
+```
+
+### Monitoring Progress
+
+```bash
+# Watch Job status
+kubectl get jobs -n kubeopencode-system -w
+
+# View detailed status with events
+kubectl describe job update-deps -n kubeopencode-system
+
+# View job logs via CLI
+kubeoc job logs update-deps -n kubeopencode-system -f
+
+# View job logs via kubectl
+kubectl logs $(kubectl get job update-deps -n kubeopencode-system -o jsonpath='{.status.podName}') -c agent -n kubeopencode-system
+
+# Access the UI (port 2746)
+kubectl port-forward -n kubeopencode-system svc/kubeadp-server 2746:2746
+# Then open http://localhost:2746
+```
+
+## Uninstalling the Chart
+
+```bash
+helm uninstall kubeopencode --namespace kubeopencode-system
+```
+
+To also delete the namespace:
+
+```bash
+kubectl delete namespace kubeopencode-system
+```
+
+## Security Considerations
+
+1. **Secrets Management**: Never commit secrets to Git. Use:
+   - Kubernetes Secrets
+   - External Secrets Operator
+   - Sealed Secrets
+   - HashiCorp Vault
+
+2. **RBAC**: The chart creates minimal RBAC permissions:
+   - Controller: Manages CRDs, Deployments, Services, Pods, ConfigMaps, Secrets
+   - Server: Read access to CRDs and Pods for UI/API
+
+3. **Network Policies**: Consider adding NetworkPolicies to restrict traffic
+
+4. **Pod Security**: Controller runs with non-root user and dropped capabilities
+
+## Troubleshooting
+
+### Controller not starting
+
+```bash
+# Check controller logs
+kubectl logs -n kubeopencode-system deployment/kubeadp-controller
+
+# Check RBAC permissions
+kubectl auth can-i create jobs --as=system:serviceaccount:kubeopencode-system:kubeadp-controller -n kubeopencode-system
+```
+
+### Jobs failing
+
+```bash
+# List failed Jobs
+kubectl get jobs -n kubeopencode-system --field-selector status.phase=Failed
+
+# Check Job conditions for error details
+kubectl get job <job-name> -n kubeopencode-system -o jsonpath='{.status.conditions}' | jq .
+
+# View Job pod logs
+kubeoc job logs <job-name> -n kubeopencode-system
+
+# Describe Job for events
+kubectl describe job <job-name> -n kubeopencode-system
+```
+
+### Agent not ready
+
+```bash
+# Check Agent status
+kubeoc get agents -n kubeopencode-system
+
+# Check Deployment
+kubectl get deployment -n kubeopencode-system -l kubeopencode.io/agent
+
+# View Deployment events
+kubectl describe deployment <agent-deployment> -n kubeopencode-system
+```
+
+## Contributing
+
+See the main project [README](../../README.md) for contribution guidelines.
+
+## License
+
+Copyright Contributors to the kubeadp project. Licensed under the MIT License.
