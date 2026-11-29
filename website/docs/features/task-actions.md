@@ -14,7 +14,6 @@ KubeOpenCode `Task` resources provide declarative parity with `agent-run` jobs.
 | `--add-dir` | `spec.addDirs` | `add_dirs` |
 | `--plan` | `spec.plan` | `plan` |
 | `--print-timeout` | `spec.printTimeout` | `print_timeout` |
-| `--mode` | `spec.mode` | `mode` |
 | `--proxy` | `spec.proxy` | `proxy` |
 | `--jobset` | `spec.jobset` | `jobset_id` |
 | `--hindsight` | `spec.hindsight.enabled` | `hindsight` |

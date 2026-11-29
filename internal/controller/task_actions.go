@@ -133,7 +133,7 @@ func executeWorkerAction(ctx context.Context, client *kubeadp.Client, jobID stri
 	case "pause":
 		return "paused", client.Pause(ctx, jobID, true)
 	case "resume":
-		return "resumed", client.Resume(ctx, jobID)
+		return "resumed", client.Pause(ctx, jobID, false)
 	case "message":
 		return "sent", client.Message(ctx, jobID, req.Prompt)
 	case "compact":
@@ -147,7 +147,8 @@ func executeWorkerAction(ctx context.Context, client *kubeadp.Client, jobID stri
 	case "revert":
 		return "reverted", client.Revert(ctx, jobID, req.Prompt)
 	case "unrevert":
-		return "unreverted", client.Unrevert(ctx, jobID)
+		// The worker unreverts through revert with an empty commit.
+		return "unreverted", client.Revert(ctx, jobID, "")
 	case "commit":
 		return "committed", client.Commit(ctx, jobID, req.Prompt, req.Only, req.Exclude)
 	case "discard":

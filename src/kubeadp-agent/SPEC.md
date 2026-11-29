@@ -2107,13 +2107,8 @@ Implemented: the sandbox (§6.1–§6.9 including the per-agent delivery socket)
 
 ## Operator requirements (Task CRD parity)
 
-The following requirements are driven by the KubeOpenCode `Task` CRD (`api/v1alpha1/task_types.go`), typed worker client (`internal/kubeadp/jobs.go`), and controller (`internal/controller/task_actions.go`, `internal/controller/job_sync.go`):
+The KubeOpenCode `Task` CRD (`api/v1alpha1/task_types.go`), the typed client (`internal/kubeadp/jobs.go`) and the controller (`internal/controller/task_actions.go`, `job_sync.go`) use the job API as follows; no worker change is required for the action types:
 
-1. **Action endpoints**:
-   - `POST /api/v1/jobs/{id}/resume` — resume a paused job (called by `Client.Resume` for `TaskSpec.actionRequests` type `resume`).
-   - `POST /api/v1/jobs/{id}/unrevert` — un-revert previously reverted changes in a job's worktree (called by `Client.Unrevert` for `TaskSpec.actionRequests` type `unrevert`).
-2. **Job status fields**:
-   - `GET /api/v1/jobs/{id}` should include `started_at`, `completed_at`, `worktree`, `branch`, `commit` / `commits` when available so `status.job` can mirror them without extra round-trips.
-   - `GET /api/v1/jobs/{id}/result` should include `response` (mirrored into `status.job.result`, size-capped at 4096 bytes) and `usage` (`input_tokens`, `output_tokens`, `reasoning_tokens`, `cache_tokens`, `cost`).
-3. **Job start options**:
-   - `POST /api/v1/jobs` must accept `max_runtime`, `from_worktree`, `from_patch_content`, `hindsight_query`, `mode`, `print_timeout`, `proxy`, `jobset_id`, `add_dirs`, `sandbox`, `plan`, `effort`, `git_ref`, `model`.
+- `actionRequests` `resume` calls `POST /api/v1/jobs/{id}/pause` with `{"paused": false}`; `unrevert` calls `POST /api/v1/jobs/{id}/revert` with an empty `commit`; `retry` calls `POST /api/v1/jobs/{id}/retry`.
+- Start options sent by `task-submit` in `POST /api/v1/jobs`: `project`, `prompt`, `engine`, `model`, `effort`, `git_ref`, `sandbox`, `plan`, `print_timeout`, `proxy`, `jobset_id`, `add_dirs`, `hindsight`, `hindsight_bank`, `hindsight_query`, `from_worktree`, `from_patch_content`, `max_runtime`. The job API has no `mode`.
+- Optional, used when present (the operator mirrors what the job record gives it and leaves the rest empty): in `GET /api/v1/jobs/{id}` `started_at`, `completed_at`, `worktree`, `branch`, `commit`/`commits`; in `GET /api/v1/jobs/{id}/result` `response` and `usage` (`input_tokens`, `output_tokens`, `reasoning_tokens`, `cache_tokens`, `cost`). Gaps here only leave the matching `status.job` fields empty.
