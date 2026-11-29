@@ -686,7 +686,7 @@ spec:
                           type: string
                         description: |-
                           Labels are added to the Agent Service (peer discovery, for example
-                          a2a.homelab/agent: "true").
+                          a2a.example.com/agent: "true").
                         maxProperties: 16
                         type: object
                       port:
@@ -6364,6 +6364,7 @@ spec:
                   Users are responsible for creating the ServiceAccount and appropriate RBAC bindings
                   based on what permissions their agent needs.
                   When templateRef is set, this field is inherited from the template if not specified.
+                  When neither names one, the namespace's "default" ServiceAccount is used.
                 type: string
               share:
                 description: |-

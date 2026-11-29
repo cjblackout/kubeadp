@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
@@ -247,5 +248,102 @@ func TestJobActionHandlersRejectEmptyInput(t *testing.T) {
 				t.Fatalf("status %d, want 400", w.Code)
 			}
 		})
+	}
+}
+
+// Read-only roles cannot read the Agent's worker-token Secret; the server must read it with its own
+// identity (the caller is authorized per route), or diff/files/events/worker info answer 401.
+func TestWorkerTokenIsReadWithServerIdentity(t *testing.T) {
+	fw := fakekubeadp.New("token-123")
+	defer fw.Close()
+	fw.AddJob(&kubeadp.Job{JobID: "job-1", Status: "done", Engine: "opencode"})
+
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeopenv1alpha1.AddToScheme(scheme)
+	agent := &kubeopenv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
+		Status:     kubeopenv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
+	}
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: controller.KubeadpSecretName("test-agent"), Namespace: "default"},
+		Data:       map[string][]byte{controller.KubeadpAPITokenKey: []byte("token-123")},
+	}
+	job := &kubeopenv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-job", Namespace: "default"},
+		Spec:       kubeopenv1alpha1.JobSpec{AgentRef: &kubeopenv1alpha1.AgentReference{Name: "test-agent"}},
+		Status:     kubeopenv1alpha1.JobExecutionStatus{JobID: "job-1", Worker: &kubeopenv1alpha1.WorkerJobStatus{}},
+	}
+	server := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent, secret, job).Build()
+	// The caller's (impersonated) client sees the Job and Agent but not the Secret.
+	caller := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent.DeepCopy(), job.DeepCopy()).Build()
+
+	h := NewJobActionHandler(server, nil, "cluster.local")
+	r := chi.NewRouter()
+	r.Get("/namespaces/{namespace}/jobs/{name}/diff", h.Diff)
+	req := httptest.NewRequest(http.MethodGet, "/namespaces/default/jobs/test-job/diff?stat=true", nil)
+	req = req.WithContext(context.WithValue(req.Context(), ClientContextKey{}, client.Client(caller)))
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("diff with a caller that cannot read Secrets: %d %s", w.Code, w.Body.String())
+	}
+}
+
+// A refused action must come back as an error, not as 200 "retried".
+func TestActionAnswerCarriesTheControllersResult(t *testing.T) {
+	old := actionResultWait
+	actionResultWait = 3 * time.Second
+	defer func() { actionResultWait = old }()
+
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeopenv1alpha1.AddToScheme(scheme)
+	job := &kubeopenv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "t", Namespace: "default"},
+		Spec:       kubeopenv1alpha1.JobSpec{AgentRef: &kubeopenv1alpha1.AgentReference{Name: "a"}},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeopenv1alpha1.Job{}).WithObjects(job).Build()
+	h := NewJobActionHandler(cl, nil, "cluster.local")
+
+	call := func(result, errMsg string) *httptest.ResponseRecorder {
+		// the "controller": records the result of the newest request shortly after it is appended
+		go func() {
+			time.Sleep(300 * time.Millisecond)
+			var j kubeopenv1alpha1.Job
+			if err := cl.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "t"}, &j); err != nil {
+				return
+			}
+			last := j.Spec.ActionRequests[len(j.Spec.ActionRequests)-1]
+			j.Status.Actions = append(j.Status.Actions, kubeopenv1alpha1.JobAction{ID: last.ID, Type: last.Type, Result: result, Error: errMsg})
+			_ = cl.Status().Update(context.Background(), &j)
+		}()
+		req := httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(`{}`))
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("namespace", "default")
+		rctx.URLParams.Add("name", "t")
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+		h.Retry(w, req)
+		return w
+	}
+
+	if w := call("retried", "kubeadp api error (status 400, code retry_already_completed): job has already completed successfully"); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "retry_already_completed") {
+		t.Fatalf("a refused retry must be 409 with the worker's message, got %d %s", w.Code, w.Body.String())
+	}
+	if w := call("retried", ""); w.Code != http.StatusOK {
+		t.Fatalf("a successful retry must be 200, got %d %s", w.Code, w.Body.String())
+	}
+
+	actionResultWait = 300 * time.Millisecond
+	req := httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(`{}`))
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("namespace", "default")
+	rctx.URLParams.Add("name", "t")
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	h.Retry(w, req)
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("an action nobody executed in time must be 202 queued, got %d %s", w.Code, w.Body.String())
 	}
 }

@@ -29,6 +29,10 @@ const (
 	// page scripts never see the token, and it authenticates /api requests.
 	SessionCookie = "kubeadp_session"
 	flowTTL       = 10 * time.Minute
+	// noOfflineCookie remembers that the provider refused the offline_access scope for this browser, so
+	// later logins ask without it (a provider or user that may not have offline tokens).
+	noOfflineCookie = "kubeadp_oidc_no_offline"
+	offlineScope    = "offline_access"
 	// maxSessionCookie keeps the cookie under the 4 KiB browser limit; a larger
 	// token falls back to the URL-fragment hand-over.
 	maxSessionCookie = 3800
@@ -43,6 +47,8 @@ type flowState struct {
 	Verifier string `json:"v"`
 	Return   string `json:"r"`
 	Exp      int64  `json:"e"`
+	// NoOffline is set when this attempt asked without offline_access.
+	NoOffline bool `json:"o,omitempty"`
 }
 
 type refreshState struct {
@@ -111,9 +117,11 @@ func (p *Provider) handleLogin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "identity provider unavailable", http.StatusBadGateway)
 		return
 	}
+	_, cookieErr := r.Cookie(noOfflineCookie)
 	fs := flowState{
 		State: randomString(24), Nonce: randomString(24), Verifier: oauth2.GenerateVerifier(),
 		Return: safeReturn(r.URL.Query().Get("return")), Exp: time.Now().Add(flowTTL).Unix(),
+		NoOffline: cookieErr == nil || r.URL.Query().Get("no_offline") == "1",
 	}
 	sealed, err := seal(p.cfg.CookieSecrets, fs)
 	if err != nil {
@@ -125,7 +133,45 @@ func (p *Provider) handleLogin(w http.ResponseWriter, r *http.Request) {
 	for k, v := range p.cfg.AuthParams {
 		opts = append(opts, oauth2.SetAuthURLParam(k, v))
 	}
+	if fs.NoOffline {
+		opts = append(opts, oauth2.SetAuthURLParam("scope", strings.Join(withoutScope(p.oauth.Scopes, offlineScope), " ")))
+	}
 	http.Redirect(w, r, p.oauth.AuthCodeURL(fs.State, opts...), http.StatusFound)
+}
+
+// withoutScope returns scopes without the named one.
+func withoutScope(scopes []string, drop string) []string {
+	out := make([]string, 0, len(scopes))
+	for _, s := range scopes {
+		if s != drop {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// isOfflineRefused reports whether a token-endpoint error says the provider refuses offline tokens.
+func isOfflineRefused(err error) bool {
+	var re *oauth2.RetrieveError
+	if !errors.As(err, &re) {
+		return false
+	}
+	msg := strings.ToLower(re.ErrorDescription + " " + string(re.Body))
+	return strings.Contains(msg, "offline")
+}
+
+// retryWithoutOffline restarts the login without offline_access (once per login) and remembers the
+// refusal for this browser. It returns false when the attempt already asked without it or the scope
+// was never requested.
+func (p *Provider) retryWithoutOffline(w http.ResponseWriter, r *http.Request, fs flowState) bool {
+	if fs.NoOffline || len(withoutScope(p.oauth.Scopes, offlineScope)) == len(p.oauth.Scopes) {
+		return false
+	}
+	log.Info("provider refused offline_access; retrying the login without it")
+	p.setCookie(w, flowCookie, "/auth", "", -1, http.SameSiteLaxMode)
+	p.setCookie(w, noOfflineCookie, "/auth", "1", 30*24*3600, http.SameSiteLaxMode)
+	http.Redirect(w, r, "/auth/login?no_offline=1&return="+url.QueryEscape(fs.Return), http.StatusFound)
+	return true
 }
 
 // loginError sends the browser back to the login screen with a reason code
@@ -140,18 +186,19 @@ func (p *Provider) handleCallback(w http.ResponseWriter, r *http.Request) {
 		loginError(w, r, "provider")
 		return
 	}
+	c, cookieErr := r.Cookie(flowCookie)
+	var fs flowState
+	haveFlow := cookieErr == nil && open(p.cfg.CookieSecrets, c.Value, &fs) == nil && time.Now().Unix() <= fs.Exp
 	if e := r.URL.Query().Get("error"); e != "" {
+		// A provider that does not know the offline_access scope: ask again without it.
+		if e == "invalid_scope" && haveFlow && p.retryWithoutOffline(w, r, fs) {
+			return
+		}
 		log.Info("login refused by the provider", "error", e)
 		loginError(w, r, "provider")
 		return
 	}
-	c, err := r.Cookie(flowCookie)
-	if err != nil {
-		loginError(w, r, "expired")
-		return
-	}
-	var fs flowState
-	if err := open(p.cfg.CookieSecrets, c.Value, &fs); err != nil || time.Now().Unix() > fs.Exp {
+	if !haveFlow {
 		loginError(w, r, "expired")
 		return
 	}
@@ -162,6 +209,11 @@ func (p *Provider) handleCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	tok, err := p.oauth.Exchange(p.ctx(r.Context()), r.URL.Query().Get("code"), oauth2.VerifierOption(fs.Verifier))
 	if err != nil {
+		// A provider or user that may not have offline tokens (for example Keycloak
+		// "Offline tokens not allowed"): ask again without offline_access.
+		if isOfflineRefused(err) && p.retryWithoutOffline(w, r, fs) {
+			return
+		}
 		log.Error(err, "login: code exchange failed")
 		loginError(w, r, "failed")
 		return

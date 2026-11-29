@@ -30,6 +30,8 @@ type fakeIssuer struct {
 	refresh atomic.Int32
 	// publicIssuer, when set, is the issuer the discovery document claims.
 	publicIssuer string
+	// refuseOffline makes the token endpoint answer like Keycloak for a user without offline tokens.
+	refuseOffline bool
 }
 
 func newFakeIssuer(t *testing.T) *fakeIssuer {
@@ -58,6 +60,12 @@ func newFakeIssuer(t *testing.T) *fakeIssuer {
 	})
 	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
+		if f.refuseOffline {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"not_allowed","error_description":"Offline tokens not allowed for the user or client"}`))
+			return
+		}
 		nonce := ""
 		if r.Form.Get("grant_type") == "authorization_code" {
 			if r.Form.Get("code") != "good-code" || r.Form.Get("code_verifier") == "" {
@@ -470,5 +478,103 @@ func TestAuthEndpointsAreRateLimited(t *testing.T) {
 	}
 	if !limited {
 		t.Fatal("the login endpoint must be rate limited")
+	}
+}
+
+func TestLoginRetriesWithoutOfflineAccess(t *testing.T) {
+	f := newFakeIssuer(t)
+	f.refuseOffline = true
+	p := testProvider(t, f, nil)
+	r := chi.NewRouter()
+	p.Mount(r)
+	srv := httptest.NewServer(r)
+	defer srv.Close()
+	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+	start := func(query string, cookies ...*http.Cookie) (*http.Response, *url.URL, *http.Cookie) {
+		req, _ := http.NewRequest(http.MethodGet, srv.URL+"/auth/login"+query, nil)
+		for _, c := range cookies {
+			req.AddCookie(c)
+		}
+		resp, err := noRedirect.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		loc, _ := url.Parse(resp.Header.Get("Location"))
+		var flow *http.Cookie
+		for _, c := range resp.Cookies() {
+			if c.Name == flowCookie {
+				flow = c
+			}
+		}
+		return resp, loc, flow
+	}
+	callback := func(loc *url.URL, flow *http.Cookie) *http.Response {
+		req, _ := http.NewRequest(http.MethodGet, srv.URL+"/auth/callback?code=good-code&state="+loc.Query().Get("state"), nil)
+		req.AddCookie(flow)
+		resp, err := noRedirect.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+
+	// first attempt asks for offline_access; the provider refuses it at the token endpoint
+	_, loc, flow := start("?return=/jobs")
+	if !strings.Contains(loc.Query().Get("scope"), "offline_access") {
+		t.Fatalf("the first attempt should ask for offline_access: %s", loc.Query().Get("scope"))
+	}
+	resp := callback(loc, flow)
+	retry, _ := url.Parse(resp.Header.Get("Location"))
+	if retry.Path != "/auth/login" || retry.Query().Get("no_offline") != "1" || retry.Query().Get("return") != "/jobs" {
+		t.Fatalf("expected a retry of the login without offline_access, got %s", resp.Header.Get("Location"))
+	}
+	var remembered *http.Cookie
+	for _, c := range resp.Cookies() {
+		if c.Name == noOfflineCookie {
+			remembered = c
+		}
+	}
+	if remembered == nil {
+		t.Fatal("the refusal should be remembered in a cookie")
+	}
+
+	// the retry asks without offline_access
+	_, loc2, flow2 := start("?no_offline=1&return=/jobs")
+	if strings.Contains(loc2.Query().Get("scope"), "offline_access") || !strings.Contains(loc2.Query().Get("scope"), "groups") {
+		t.Fatalf("the retry must drop only offline_access: %s", loc2.Query().Get("scope"))
+	}
+	// a later login of this browser starts without it right away
+	_, loc3, _ := start("?return=/", remembered)
+	if strings.Contains(loc3.Query().Get("scope"), "offline_access") {
+		t.Fatalf("a remembered refusal should skip offline_access: %s", loc3.Query().Get("scope"))
+	}
+	// a failure of the retry itself is an error, not a loop
+	resp = callback(loc2, flow2)
+	if !strings.Contains(resp.Header.Get("Location"), "login_error=failed") {
+		t.Fatalf("a refused retry must end on the login with an error, got %s", resp.Header.Get("Location"))
+	}
+}
+
+func TestInvalidScopeFromProviderRetriesWithoutOffline(t *testing.T) {
+	f := newFakeIssuer(t)
+	p := testProvider(t, f, nil)
+	r := chi.NewRouter()
+	p.Mount(r)
+	srv := httptest.NewServer(r)
+	defer srv.Close()
+	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, _ := noRedirect.Get(srv.URL + "/auth/login")
+	var flow *http.Cookie
+	for _, c := range resp.Cookies() {
+		if c.Name == flowCookie {
+			flow = c
+		}
+	}
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/auth/callback?error=invalid_scope", nil)
+	req.AddCookie(flow)
+	got, _ := noRedirect.Do(req)
+	if !strings.Contains(got.Header.Get("Location"), "no_offline=1") {
+		t.Fatalf("invalid_scope should retry without offline_access, got %s", got.Header.Get("Location"))
 	}
 }

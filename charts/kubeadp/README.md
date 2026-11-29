@@ -132,7 +132,7 @@ The server can sign users in with an OIDC provider that the Kubernetes API serve
 | `server.auth.oidc.discoveryUrl` | Where discovery is fetched when the server reaches the provider on another address than the public issuer (for example an in-cluster Service) | `""` |
 | `server.auth.oidc.clientId` | OIDC client id, the audience of accepted tokens (required) | `""` |
 | `server.auth.oidc.redirectUrl` | Public callback URL, `https://<host>/auth/callback` (required) | `""` |
-| `server.auth.oidc.scopes` | Scopes requested at login | `[profile, email, groups, offline_access]` |
+| `server.auth.oidc.scopes` | Scopes requested at login (`offline_access` is dropped automatically for a user the provider refuses it for) | `[profile, email, groups, offline_access]` |
 | `server.auth.oidc.usernameClaim` / `groupsClaim` | Claims for the user name and groups (dotted paths allowed, for example `realm_access.roles`) | `preferred_username` / `groups` |
 | `server.auth.oidc.usernamePrefix` / `groupsPrefix` | Mandatory prefix of every impersonated user and group (must not be empty or start with `system:` or `kube`) | `oidc:` |
 | `server.auth.oidc.allowedGroups` | Only these groups (raw names) are taken from the token | `[]` (all) |

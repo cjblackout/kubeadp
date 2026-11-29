@@ -174,6 +174,8 @@ func createReadyAgent(ctx context.Context, agent *kubeopenv1alpha1.Agent) {
 		if err := k8sClient.Get(ctx, deployKey, deploy); err != nil {
 			return err
 		}
+		deploy.Status.ObservedGeneration = deploy.Generation
+		deploy.Status.UpdatedReplicas = 1
 		deploy.Status.Replicas = 1
 		deploy.Status.ReadyReplicas = 1
 		deploy.Status.AvailableReplicas = 1

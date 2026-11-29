@@ -3,16 +3,23 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/kubeopencode/kubeopencode/internal/server/types"
 )
@@ -119,5 +126,26 @@ func TestInfoHandler_ListNamespaces(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A caller who may list jobs but not core Namespaces still gets the namespace picker's names: they are
+// listed with the server's identity, not the caller's.
+func TestInfoHandler_ListNamespacesDoesNotNeedCallerAccessToNamespaces(t *testing.T) {
+	scheme := newTestScheme()
+	server := fake.NewClientBuilder().WithScheme(scheme).
+		WithRuntimeObjects(&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "team-a"}}).Build()
+	caller := fake.NewClientBuilder().WithScheme(scheme).WithInterceptorFuncs(interceptor.Funcs{
+		List: func(_ context.Context, _ client.WithWatch, _ client.ObjectList, _ ...client.ListOption) error {
+			return apierrors.NewForbidden(schema.GroupResource{Resource: "namespaces"}, "", errors.New("no access"))
+		},
+	}).Build()
+
+	r := httptest.NewRequest(http.MethodGet, "/api/v1/namespaces", nil)
+	r = r.WithContext(context.WithValue(r.Context(), ClientContextKey{}, client.Client(caller)))
+	w := httptest.NewRecorder()
+	NewInfoHandler(server).ListNamespaces(w, r)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "team-a") {
+		t.Fatalf("expected 200 with team-a, got %d %s", w.Code, w.Body.String())
 	}
 }

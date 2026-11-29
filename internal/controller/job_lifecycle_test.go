@@ -9,9 +9,11 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -215,5 +217,54 @@ func TestRunningJobLearnsWorkerJobIDFromSubmitPodLog(t *testing.T) {
 	}
 	if !containsString(got.Finalizers, kubeopenv1alpha1.WorkerJobFinalizer) {
 		t.Fatalf("finalizer missing: %v", got.Finalizers)
+	}
+}
+
+// The stop annotation must stop a Job whose worker job is still running: the worker sync asks for a
+// requeue while the job runs, which used to return before the annotation was looked at.
+func TestStopAnnotationStopsRunningJobAndKillsWorkerJob(t *testing.T) {
+	fw, scheme, objs := lifecycleFixture(t)
+	fw.AddJob(&kubeadp.Job{JobID: "w-1", Status: "running", Engine: "opencode"})
+
+	job := &kubeopenv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "j", Namespace: "default",
+			Annotations: map[string]string{AnnotationStop: "true"},
+			Finalizers:  []string{kubeopenv1alpha1.WorkerJobFinalizer},
+		},
+		Spec: kubeopenv1alpha1.JobSpec{AgentRef: &kubeopenv1alpha1.AgentReference{Name: "a"}},
+		Status: kubeopenv1alpha1.JobExecutionStatus{
+			Phase: kubeopenv1alpha1.JobPhaseRunning, JobID: "w-1", PodName: "j-pod",
+			Worker: &kubeopenv1alpha1.WorkerJobStatus{Status: "running"},
+		},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeopenv1alpha1.Job{}).WithObjects(append(objs, job)...).Build()
+	r := &JobReconciler{Client: cl, Scheme: scheme, Recorder: events.NewFakeRecorder(10)}
+	key := types.NamespacedName{Name: "j", Namespace: "default"}
+
+	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: key}); err != nil {
+		t.Fatal(err)
+	}
+	var got kubeopenv1alpha1.Job
+	if err := cl.Get(context.Background(), key, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Status.Phase != kubeopenv1alpha1.JobPhaseCompleted {
+		t.Fatalf("a stopped Job must be Completed, got %q: %+v", got.Status.Phase, got.Status.Conditions)
+	}
+	if c := meta.FindStatusCondition(got.Status.Conditions, kubeopenv1alpha1.ConditionTypeStopped); c == nil || c.Reason != kubeopenv1alpha1.ReasonUserStopped {
+		t.Fatalf("Stopped/UserStopped condition missing: %+v", got.Status.Conditions)
+	}
+	if got.Status.Worker == nil || got.Status.Worker.Status != "killed" {
+		t.Fatalf("the mirrored worker status should say killed: %+v", got.Status.Worker)
+	}
+	killed := false
+	for _, rec := range fw.Requests() {
+		if rec.Method == "POST" && strings.HasSuffix(rec.Path, "/jobs/w-1/kill") {
+			killed = true
+		}
+	}
+	if !killed {
+		t.Fatalf("the worker job was not killed; requests: %+v", fw.Requests())
 	}
 }

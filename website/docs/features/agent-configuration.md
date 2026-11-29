@@ -129,7 +129,7 @@ spec:
 | `workspaceDir` | string | `/workspace` | Agent working directory |
 | `command` | []string | `kubeadp-agent worker` (default) | Command to run in the worker container |
 | `port` | int32 | 4096 | OpenCode server port |
-| `serviceAccountName` | string | - | Kubernetes ServiceAccount for the Agent pod |
+| `serviceAccountName` | string | `default` | Kubernetes ServiceAccount for the Agent pod (the namespace's `default` ServiceAccount when neither the Agent nor its template names one) |
 
 ### Context and Knowledge
 
@@ -152,7 +152,7 @@ spec:
 |-------|------|---------|-------------|
 | `credentials` | []Credential | - | Secrets mounted as env vars or file mounts. See [Security](../security.md) |
 | `caBundle` | *CABundleConfig | - | Custom CA certificates for TLS. See [Enterprise](enterprise.md) |
-| `proxy` | *ProxyConfig | - | HTTP/HTTPS proxy settings. See [Enterprise](enterprise.md) |
+| `proxy` | *ProxyConfig | - | HTTP/HTTPS proxy settings. See [Enterprise](enterprise.md). The proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, lowercase too) are also passed through the job sandbox. `worker.sandbox.envAllow` adds further environment variable names (patterns such as `MY_*` are allowed) that reach job processes; `OPENCODE_*` and the env names of `credentials` are always allowed. |
 | `imagePullSecrets` | []LocalObjectReference | - | Private registry authentication |
 
 ### Concurrency Control

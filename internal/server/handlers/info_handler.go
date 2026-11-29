@@ -8,6 +8,7 @@ import (
 	"sort"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/kubeopencode/kubeopencode/internal/server/types"
@@ -37,14 +38,19 @@ func (h *InfoHandler) GetInfo(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// ListNamespaces returns all accessible namespaces
+// ListNamespaces returns the namespace names for the namespace picker. The route is authorized per
+// capability (listing jobs); the names are listed with the server's own identity, because the callers
+// of this API (RBAC example roles) are not granted access to core Namespaces.
 func (h *InfoHandler) ListNamespaces(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	k8sClient := h.getClient(ctx)
 
 	var nsList corev1.NamespaceList
-	if err := k8sClient.List(ctx, &nsList); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to list namespaces", err.Error())
+	if err := h.defaultClient.List(ctx, &nsList); err != nil {
+		status := http.StatusInternalServerError
+		if apierrors.IsForbidden(err) {
+			status = http.StatusForbidden
+		}
+		writeError(w, status, "Failed to list namespaces", err.Error())
 		return
 	}
 

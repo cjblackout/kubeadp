@@ -16,6 +16,9 @@ import (
 // ResolveAgentConfigFromTemplate fetches the referenced AgentTemplate (if any)
 // and returns the merged agentConfig. This is the shared entry point used by
 // both AgentReconciler and JobReconciler.
+// DefaultServiceAccountName is used when neither the Agent nor its template names a ServiceAccount.
+const DefaultServiceAccountName = "default"
+
 func ResolveAgentConfigFromTemplate(ctx context.Context, reader client.Reader, agent *kubeopenv1alpha1.Agent) (agentConfig, error) {
 	var cfg agentConfig
 	if agent.Spec.TemplateRef == nil {
@@ -35,9 +38,11 @@ func ResolveAgentConfigFromTemplate(ctx context.Context, reader client.Reader, a
 		if cfg.workspaceDir == "" {
 			return agentConfig{}, fmt.Errorf("agent %q has empty workspaceDir after template merge", agent.Name)
 		}
-		if cfg.serviceAccountName == "" {
-			return agentConfig{}, fmt.Errorf("agent %q has empty serviceAccountName after template merge", agent.Name)
-		}
+	}
+
+	// Like a Pod, an Agent without a ServiceAccount runs as the namespace's default one.
+	if cfg.serviceAccountName == "" {
+		cfg.serviceAccountName = DefaultServiceAccountName
 	}
 
 	// Resolve configRef into inline config if set (configRef → config).

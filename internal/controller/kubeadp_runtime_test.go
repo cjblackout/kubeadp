@@ -424,3 +424,33 @@ func TestResolveSessionInfoKeepsJobIDWhenUsageUnavailable(t *testing.T) {
 		t.Errorf("session id must stay empty without a published job id: %q", job.Status.Session.ID)
 	}
 }
+
+// spec.proxy and worker.sandbox.envAllow must reach the job sandbox: they are part of the allow-list the
+// worker reads (the environment variable wins over the worker config file).
+func TestBuildServerDeployment_SandboxAllowsProxyAndConfiguredNames(t *testing.T) {
+	agent := &kubeopenv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "ag", Namespace: "ns"},
+		Spec:       kubeopenv1alpha1.AgentSpec{Port: 4096},
+	}
+	cfg := agentConfig{
+		kubeadpImage: "kubeadp:v1",
+		workspaceDir: "/workspace",
+		proxy:        &kubeopenv1alpha1.ProxyConfig{HttpProxy: "http://proxy:3128", HttpsProxy: "http://proxy:3128"},
+		worker: &kubeopenv1alpha1.WorkerConfig{
+			Sandbox: &kubeopenv1alpha1.WorkerSandboxConfig{EnvAllow: []string{"MY_TOKEN", "OPENCODE_*"}},
+		},
+	}
+	d := BuildServerDeployment(agent, cfg, defaultSystemConfig(), nil, nil, nil, nil, nil)
+	allow, ok := envValue(d.Spec.Template.Spec.Containers[0].Env, "KUBEADP_SANDBOX_ENV_ALLOW")
+	if !ok {
+		t.Fatal("KUBEADP_SANDBOX_ENV_ALLOW missing")
+	}
+	for _, want := range []string{"OPENCODE_*", "MY_TOKEN", "HTTP_PROXY", "https_proxy", "NO_PROXY"} {
+		if !strings.Contains(","+allow+",", ","+want+",") {
+			t.Errorf("allow-list %q lacks %s", allow, want)
+		}
+	}
+	if strings.Count(","+allow+",", ",OPENCODE_*,") != 1 {
+		t.Errorf("allow-list %q repeats OPENCODE_*", allow)
+	}
+}

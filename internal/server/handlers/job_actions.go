@@ -90,7 +90,9 @@ func (h *JobActionHandler) resolveJobWorker(ctx context.Context, namespace, jobN
 
 	var token string
 	var secret corev1.Secret
-	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: controller.KubeadpSecretName(agentName)}, &secret); err == nil {
+	// The worker token is read with the server's own identity: the caller was already authorized for this
+	// route, and read-only roles must not need access to Secrets.
+	if err := h.defaultClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: controller.KubeadpSecretName(agentName)}, &secret); err == nil {
 		if tok, ok := secret.Data[controller.KubeadpAPITokenKey]; ok {
 			token = strings.TrimSpace(string(tok))
 		}
@@ -176,7 +178,48 @@ func (h *JobActionHandler) appendActionRequest(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusInternalServerError, "UpdateError", fmt.Sprintf("failed to append actionRequest: %v", err))
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": statusResp, "actionId": req.ID})
+	h.respondWithActionResult(w, r, namespace, jobName, req.ID, statusResp)
+}
+
+// actionResultWait is how long an action request waits for the controller to execute it, so that the
+// answer carries the real outcome (a refused retry is an error, not "retried"). Zero answers at once.
+var actionResultWait = 4 * time.Second
+
+// respondWithActionResult answers 200 with the controller's result, 409 with the worker's error when the
+// action failed, and 202 when the controller has not recorded a result within actionResultWait.
+func (h *JobActionHandler) respondWithActionResult(w http.ResponseWriter, r *http.Request, namespace, jobName, id, statusResp string) {
+	if actionResultWait <= 0 {
+		writeJSON(w, http.StatusOK, map[string]string{"status": statusResp, "actionId": id})
+		return
+	}
+	deadline := time.Now().Add(actionResultWait)
+	for {
+		var job kubeopenv1alpha1.Job
+		if err := h.defaultClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: jobName}, &job); err == nil {
+			for _, a := range job.Status.Actions {
+				if a.ID != id {
+					continue
+				}
+				if a.Error != "" {
+					writeError(w, http.StatusConflict, "ActionFailed", a.Error)
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]string{"status": statusResp, "actionId": id})
+				return
+			}
+		}
+		if !time.Now().Before(deadline) {
+			break
+		}
+		select {
+		case <-r.Context().Done():
+			writeJSON(w, http.StatusAccepted, map[string]string{"status": "queued", "actionId": id})
+			return
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+	// Not executed yet (the controller is busy or the worker slow): the result appears in status.actions.
+	writeJSON(w, http.StatusAccepted, map[string]string{"status": "queued", "actionId": id})
 }
 
 // Retry handles POST .../jobs/{name}/retry

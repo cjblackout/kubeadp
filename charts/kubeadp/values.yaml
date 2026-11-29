@@ -128,6 +128,7 @@ server:
       clientId: ""
       # Public URL of the callback: https://<dashboard host>/auth/callback
       redirectUrl: ""
+      # offline_access gives a long-lived refresh token; a provider that refuses it for a user is retried without it.
       scopes: [profile, email, groups, offline_access]
       usernameClaim: preferred_username
       groupsClaim: groups
