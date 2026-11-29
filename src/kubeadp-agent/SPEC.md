@@ -1882,7 +1882,7 @@ on the A2A routes).
 ## 11. Deployment Constraints
 
 ### 11.1 One image, two roles
-A single image `ghcr.io/cjblackout/kubeopencode/kubeadp-agent` serves both roles,
+A single image `ghcr.io/cjblackout/kubeadp-agent` serves both roles,
 built with features `a2a` (plus `cli,server`), containing `kubeadp-agent` and `agent-run` and
 the engine harnesses (`claude`, `agy` at `/usr/local/libexec/agy`, `ttyd`,
 `tini`). `KUBEADP_ROLE` invalid exits 2. Every on-main image build bumps the
@@ -2102,3 +2102,18 @@ Implemented: the sandbox (§6.1–§6.9 including the per-agent delivery socket)
   edge configurations.
 - opencode injection ladder: wired the harness-owned `mcp-a2a` and `a2a` plugin
   through `opencode.json` (KA-7) providing `hook`, `tool_result`, and `idle_turn`.
+
+---
+
+## Operator requirements (Task CRD parity)
+
+The following requirements are driven by the KubeOpenCode `Task` CRD (`api/v1alpha1/task_types.go`), typed worker client (`internal/kubeadp/jobs.go`), and controller (`internal/controller/task_actions.go`, `internal/controller/job_sync.go`):
+
+1. **Action endpoints**:
+   - `POST /api/v1/jobs/{id}/resume` — resume a paused job (called by `Client.Resume` for `TaskSpec.actionRequests` type `resume`).
+   - `POST /api/v1/jobs/{id}/unrevert` — un-revert previously reverted changes in a job's worktree (called by `Client.Unrevert` for `TaskSpec.actionRequests` type `unrevert`).
+2. **Job status fields**:
+   - `GET /api/v1/jobs/{id}` should include `started_at`, `completed_at`, `worktree`, `branch`, `commit` / `commits` when available so `status.job` can mirror them without extra round-trips.
+   - `GET /api/v1/jobs/{id}/result` should include `response` (mirrored into `status.job.result`, size-capped at 4096 bytes) and `usage` (`input_tokens`, `output_tokens`, `reasoning_tokens`, `cache_tokens`, `cost`).
+3. **Job start options**:
+   - `POST /api/v1/jobs` must accept `max_runtime`, `from_worktree`, `from_patch_content`, `hindsight_query`, `mode`, `print_timeout`, `proxy`, `jobset_id`, `add_dirs`, `sandbox`, `plan`, `effort`, `git_ref`, `model`.

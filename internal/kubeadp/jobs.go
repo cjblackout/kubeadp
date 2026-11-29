@@ -563,3 +563,17 @@ func (c *Client) Message(ctx context.Context, jobID, text string) error {
 	_, err := c.do(ctx, http.MethodPost, path, nil, body, nil)
 	return err
 }
+
+// Resume resumes a paused job (POST /api/v1/jobs/{id}/resume).
+func (c *Client) Resume(ctx context.Context, jobID string) error {
+	path := fmt.Sprintf("/api/v1/jobs/%s/resume", url.PathEscape(jobID))
+	_, err := c.do(ctx, http.MethodPost, path, nil, map[string]any{}, nil)
+	return err
+}
+
+// Unrevert un-reverts previously reverted changes in a job's worktree (POST /api/v1/jobs/{id}/unrevert).
+func (c *Client) Unrevert(ctx context.Context, jobID string) error {
+	path := fmt.Sprintf("/api/v1/jobs/%s/unrevert", url.PathEscape(jobID))
+	_, err := c.do(ctx, http.MethodPost, path, nil, map[string]any{}, nil)
+	return err
+}

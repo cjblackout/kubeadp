@@ -89,6 +89,10 @@ const (
 	AnnotationModelFallback = "kubeopencode.io/model"
 	// AnnotationProjectFallback is the annotation fallback key for project
 	AnnotationProjectFallback = "kubeopencode.io/project"
+	// AnnotationRetryNonce is the annotation key to trigger a declarative retry
+	AnnotationRetryNonce = "kubeopencode.io/retry"
+	// AnnotationRetryPrompt is the optional follow-up prompt for a retry annotation
+	AnnotationRetryPrompt = "kubeopencode.io/retry-prompt"
 )
 
 // +genclient
@@ -141,7 +145,7 @@ type TaskHindsight struct {
 // FromPatchSource specifies a patch source to apply before job execution.
 // Exactly one of configMapKeyRef or text must be specified.
 //
-// +kubebuilder:validation:XValidation:rule="(has(self.configMapKeyRef) && !has(self.text)) || (!has(self.configMapKeyRef) && has(self.text) && self.text != ”)",message="exactly one of configMapKeyRef or non-empty text must be specified"
+// +kubebuilder:validation:XValidation:rule="(has(self.configMapKeyRef) && !has(self.text)) || (!has(self.configMapKeyRef) && has(self.text) && size(self.text) > 0)",message="exactly one of configMapKeyRef or non-empty text must be specified"
 type FromPatchSource struct {
 	// ConfigMapKeyRef selects a key of a ConfigMap containing the patch content.
 	// +optional
@@ -230,8 +234,9 @@ type TaskSpec struct {
 	// +optional
 	Model string `json:"model,omitempty"`
 
-	// Effort specifies the reasoning effort level (e.g. low, medium, high).
+	// Effort specifies the reasoning effort level (e.g. low, medium, high, max).
 	// Maps to POST /api/v1/jobs effort.
+	// +kubebuilder:validation:Enum=low;medium;high;max
 	// +optional
 	Effort string `json:"effort,omitempty"`
 
@@ -242,6 +247,7 @@ type TaskSpec struct {
 
 	// AddDirs specifies additional directories to make available in the job worktree.
 	// Maps to POST /api/v1/jobs add_dirs.
+	// +kubebuilder:validation:MaxItems=32
 	// +optional
 	AddDirs []string `json:"addDirs,omitempty"`
 
@@ -257,6 +263,7 @@ type TaskSpec struct {
 
 	// Mode specifies execution mode for the agent harness.
 	// Maps to POST /api/v1/jobs mode.
+	// +kubebuilder:validation:MaxLength=64
 	// +optional
 	Mode string `json:"mode,omitempty"`
 
@@ -267,18 +274,37 @@ type TaskSpec struct {
 
 	// Proxy specifies an explicit HTTP proxy URL for this job.
 	// Maps to POST /api/v1/jobs proxy.
+	// +kubebuilder:validation:MaxLength=512
 	// +optional
 	Proxy string `json:"proxy,omitempty"`
+
+	// FromWorktree specifies an existing worktree path or job ID to branch from.
+	// Maps to POST /api/v1/jobs from_worktree.
+	// +kubebuilder:validation:MaxLength=512
+	// +optional
+	FromWorktree string `json:"fromWorktree,omitempty"`
 
 	// FromPatch specifies a patch to apply to the repository before the job runs.
 	// Maps to POST /api/v1/jobs from_patch_content.
 	// +optional
 	FromPatch *FromPatchSource `json:"fromPatch,omitempty"`
 
+	// MaxRuntime specifies the maximum runtime for the worker job (maps to max_runtime).
+	// If set, takes precedence over Timeout for the worker's max_runtime parameter.
+	// +optional
+	MaxRuntime *metav1.Duration `json:"maxRuntime,omitempty"`
+
 	// Jobset specifies jobset grouping ID for multi-agent coordination.
 	// Maps to POST /api/v1/jobs jobset_id.
+	// +kubebuilder:validation:MaxLength=128
 	// +optional
 	Jobset string `json:"jobset,omitempty"`
+
+	// ActionRequests is an append-only list of declarative lifecycle/git actions
+	// to execute on the worker job. Each request is executed once per unique ID.
+	// +kubebuilder:validation:MaxItems=100
+	// +optional
+	ActionRequests []TaskActionRequest `json:"actionRequests,omitempty"`
 }
 
 // SessionInfo contains information about the OpenCode session associated with a Task.
@@ -369,8 +395,49 @@ type TodoItemStatus struct {
 	Status string `json:"status,omitempty"`
 }
 
-// TaskAction records the last administrative action performed on a task.
+// TaskActionRequest represents a declarative action to execute on a Task's worker job.
+type TaskActionRequest struct {
+	// ID is a unique identifier for this action request (e.g. UUID or nonce).
+	// The controller executes each ID at most once.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	ID string `json:"id"`
+
+	// Type is the action to perform on the worker job.
+	// +kubebuilder:validation:Enum=retry;kill;interrupt;pause;resume;message;compact;fork;revert;unrevert;commit;discard;review;clean
+	Type string `json:"type"`
+
+	// Prompt is an optional prompt or message (used by retry, message, fork, commit).
+	// +optional
+	Prompt string `json:"prompt,omitempty"`
+
+	// Only restricts commit to these file paths.
+	// +optional
+	Only []string `json:"only,omitempty"`
+
+	// Exclude excludes these file paths from commit.
+	// +optional
+	Exclude []string `json:"exclude,omitempty"`
+
+	// Files specifies file paths for discard.
+	// +optional
+	Files []string `json:"files,omitempty"`
+
+	// Model optionally overrides the model for retry or review.
+	// +optional
+	Model string `json:"model,omitempty"`
+
+	// By records the identity that requested this action.
+	// +optional
+	By string `json:"by,omitempty"`
+}
+
+// TaskAction records an administrative action performed on a task.
 type TaskAction struct {
+	// ID is the unique identifier from the TaskActionRequest.
+	// +optional
+	ID string `json:"id,omitempty"`
+
 	// Type of action (e.g. retry, kill, commit, discard, review, interrupt, pause).
 	Type string `json:"type"`
 
@@ -378,12 +445,16 @@ type TaskAction struct {
 	// +optional
 	By string `json:"by,omitempty"`
 
-	// Time when the action was requested.
+	// Time when the action was executed.
 	Time metav1.Time `json:"time"`
 
 	// Result summary of the action.
 	// +optional
 	Result string `json:"result,omitempty"`
+
+	// Error message if the action failed.
+	// +optional
+	Error string `json:"error,omitempty"`
 }
 
 // JobStatus reflects the live state mirrored from the kubeadp-agent worker job.
@@ -422,6 +493,30 @@ type JobStatus struct {
 	// Commit hash produced by this job.
 	// +optional
 	Commit string `json:"commit,omitempty"`
+
+	// Commits lists commit SHAs produced by this job.
+	// +optional
+	Commits []string `json:"commits,omitempty"`
+
+	// StartedAt is when the job started on the worker.
+	// +optional
+	StartedAt *metav1.Time `json:"startedAt,omitempty"`
+
+	// FinishedAt is when the job finished on the worker.
+	// +optional
+	FinishedAt *metav1.Time `json:"finishedAt,omitempty"`
+
+	// Result is the job's final response summary text (size-capped).
+	// +optional
+	Result string `json:"result,omitempty"`
+
+	// Usage holds token usage for this job.
+	// +optional
+	Usage *TokenUsage `json:"usage,omitempty"`
+
+	// Cost is the estimated cost in USD (as string for precision).
+	// +optional
+	Cost string `json:"cost,omitempty"`
 
 	// Diff summarizes files changed, additions and deletions.
 	// +optional
@@ -472,6 +567,10 @@ type TaskExecutionStatus struct {
 	// Job holds status mirrored from the kubeadp-agent worker.
 	// +optional
 	Job *JobStatus `json:"job,omitempty"`
+
+	// Actions records the history of executed declarative actionRequests.
+	// +optional
+	Actions []TaskAction `json:"actions,omitempty"`
 
 	// Start time
 	// +optional

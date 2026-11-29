@@ -67,6 +67,11 @@ func (r *TaskReconciler) syncTaskJob(ctx context.Context, task *kubeopenv1alpha1
 		if apiErr, ok := err.(*kubeadp.APIError); ok && apiErr.Status == 404 {
 			// Job not found on worker -> lost
 			task.Status.Job.Status = "lost"
+			task.Status.Phase = kubeopenv1alpha1.TaskPhaseFailed
+			now := metav1.Now()
+			if task.Status.CompletionTime == nil {
+				task.Status.CompletionTime = &now
+			}
 			meta.SetStatusCondition(&task.Status.Conditions, metav1.Condition{
 				Type:    kubeopenv1alpha1.ReasonJobLost,
 				Status:  metav1.ConditionTrue,
@@ -102,6 +107,18 @@ func (r *TaskReconciler) syncTaskJob(ctx context.Context, task *kubeopenv1alpha1
 	if job.Engine != "" {
 		task.Status.Job.Engine = job.Engine
 	}
+	if job.StartedAt != "" {
+		if t, err := time.Parse(time.RFC3339, job.StartedAt); err == nil {
+			mt := metav1.NewTime(t)
+			task.Status.Job.StartedAt = &mt
+		}
+	}
+	if job.CompletedAt != "" {
+		if t, err := time.Parse(time.RFC3339, job.CompletedAt); err == nil {
+			mt := metav1.NewTime(t)
+			task.Status.Job.FinishedAt = &mt
+		}
+	}
 
 	// Query todo and permissions while running if supported
 	if job.Status == "running" {
@@ -124,18 +141,30 @@ func (r *TaskReconciler) syncTaskJob(ctx context.Context, task *kubeopenv1alpha1
 	if isTerminalJobStatus(job.Status) {
 		// Read result
 		if res, err := client.Result(ctx, jobID); err == nil {
+			if res.Response != "" {
+				const maxResultLen = 4096
+				if len(res.Response) > maxResultLen {
+					task.Status.Job.Result = res.Response[:maxResultLen] + "... (truncated)"
+				} else {
+					task.Status.Job.Result = res.Response
+				}
+			}
 			if res.Usage != nil {
+				usage := &kubeopenv1alpha1.TokenUsage{
+					Input:     res.Usage.InputTokens,
+					Output:    res.Usage.OutputTokens,
+					Reasoning: res.Usage.ReasoningTokens,
+					Cache:     res.Usage.CacheTokens,
+				}
+				costStr := fmt.Sprintf("%.6f", res.Usage.Cost)
+				task.Status.Job.Usage = usage
+				task.Status.Job.Cost = costStr
 				if task.Status.Session == nil {
 					task.Status.Session = &kubeopenv1alpha1.SessionInfo{}
 				}
 				task.Status.Session.Summary = &kubeopenv1alpha1.SessionSummary{
-					Cost: fmt.Sprintf("%.6f", res.Usage.Cost),
-					TokenUsage: &kubeopenv1alpha1.TokenUsage{
-						Input:     res.Usage.InputTokens,
-						Output:    res.Usage.OutputTokens,
-						Reasoning: res.Usage.ReasoningTokens,
-						Cache:     res.Usage.CacheTokens,
-					},
+					Cost:       costStr,
+					TokenUsage: usage,
 				}
 			}
 		}

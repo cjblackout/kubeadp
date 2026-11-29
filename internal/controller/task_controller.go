@@ -168,6 +168,13 @@ func (r *TaskReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 		return r.handleQueuedTask(ctx, task)
 	}
 
+	// Execute any pending declarative actionRequests (including retry on finished tasks)
+	if changed, err := r.reconcileTaskActions(ctx, task); err != nil {
+		return ctrl.Result{}, err
+	} else if changed && task.Status.Phase == kubeopenv1alpha1.TaskPhaseRunning {
+		return ctrl.Result{RequeueAfter: 2 * time.Second}, nil
+	}
+
 	// If completed/failed, handle cleanup based on KubeOpenCodeConfig
 	if isTaskFinished(task.Status.Phase) {
 		return r.handleTaskCleanup(ctx, task)

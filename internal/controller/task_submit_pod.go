@@ -47,9 +47,11 @@ func taskAgentName(task *kubeopenv1alpha1.Task) string {
 
 // buildKubeadpClientVolume returns the read-only Secret volume that gives a
 // Task Pod the bearer token of the Agent's kubeadp-agent worker. Only the API
-// token key is projected; the jobset root key never leaves the server Pod.
+// token key is projected, world-readable (0444) because the submit container
+// runs as a non-root user that does not own the mount; the jobset root key
+// never leaves the server Pod.
 func buildKubeadpClientVolume(agentName string) corev1.Volume {
-	mode := int32(0o400)
+	mode := int32(0o444)
 	return corev1.Volume{
 		Name: KubeadpClientVolumeName,
 		VolumeSource: corev1.VolumeSource{
@@ -157,14 +159,21 @@ func buildTaskSubmitCommand(task *kubeopenv1alpha1.Task, cfg agentConfig, server
 			cmd = append(cmd, "--hindsight-query", task.Spec.Hindsight.Query)
 		}
 	}
+	if task.Spec.FromWorktree != "" {
+		cmd = append(cmd, "--from-worktree", task.Spec.FromWorktree)
+	}
 	if task.Spec.FromPatch != nil && task.Spec.FromPatch.Text != "" {
 		cmd = append(cmd, "--from-patch-content", task.Spec.FromPatch.Text)
 	}
 
-	if task.Spec.Timeout != nil && task.Spec.Timeout.Duration > 0 {
+	runtimeLimit := task.Spec.Timeout
+	if task.Spec.MaxRuntime != nil && task.Spec.MaxRuntime.Duration > 0 {
+		runtimeLimit = task.Spec.MaxRuntime
+	}
+	if runtimeLimit != nil && runtimeLimit.Duration > 0 {
 		// Pass the timeout in whole seconds so the worker enforces max_runtime
 		// even if the Pod is not deleted on time.
-		secs := int64(task.Spec.Timeout.Duration.Seconds())
+		secs := int64(runtimeLimit.Duration.Seconds())
 		if secs < 1 {
 			secs = 1
 		}
