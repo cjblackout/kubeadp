@@ -112,6 +112,9 @@ server:
     oidc:
       enabled: false
       issuer: ""
+      # Optional: where the server fetches the discovery document when it reaches the provider on another
+      # address than the public issuer (for example an in-cluster Service). The document's issuer must equal `issuer`.
+      discoveryUrl: ""
       clientId: ""
       # Public URL of the callback: https://<dashboard host>/auth/callback
       redirectUrl: ""

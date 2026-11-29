@@ -43,6 +43,9 @@ spec:
         - --auth-allow-anonymous={{ .Values.server.auth.allowAnonymous }}
         {{- if .Values.server.auth.oidc.enabled }}
         - --oidc-issuer={{ required "server.auth.oidc.issuer is required" .Values.server.auth.oidc.issuer }}
+        {{- if .Values.server.auth.oidc.discoveryUrl }}
+        - --oidc-discovery-url={{ .Values.server.auth.oidc.discoveryUrl }}
+        {{- end }}
         - --oidc-client-id={{ required "server.auth.oidc.clientId is required" .Values.server.auth.oidc.clientId }}
         - --oidc-redirect-url={{ required "server.auth.oidc.redirectUrl is required" .Values.server.auth.oidc.redirectUrl }}
         - --oidc-scopes={{ join "," .Values.server.auth.oidc.scopes }}

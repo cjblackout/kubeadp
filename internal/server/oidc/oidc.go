@@ -26,8 +26,15 @@ import (
 
 // Config configures the provider.
 type Config struct {
-	// Issuer is the OIDC issuer URL (discovery at <issuer>/.well-known/openid-configuration).
+	// Issuer is the OIDC issuer URL, exactly as it appears in the tokens' "iss" claim
+	// and in the discovery document (discovery at <issuer>/.well-known/openid-configuration).
 	Issuer string
+	// DiscoveryURL, when set, is where the discovery document is fetched from instead
+	// of Issuer. Use it when the server reaches the provider on another address than
+	// the public issuer (for example an in-cluster Service); the document's "issuer"
+	// must still equal Issuer. The authorization and logout endpoints are taken from
+	// the document, so they stay the public ones.
+	DiscoveryURL string
 	// ClientID is the OAuth client id; it must be the audience of accepted tokens.
 	ClientID string
 	// ClientSecret is optional (a public client with PKCE needs none).
@@ -132,7 +139,13 @@ func (p *Provider) ensure(ctx context.Context) error {
 		return errors.New("oidc: issuer discovery failed recently")
 	}
 	p.lastTry = time.Now()
-	prov, err := gooidc.NewProvider(p.ctx(ctx), p.cfg.Issuer)
+	var prov *gooidc.Provider
+	var err error
+	if p.cfg.DiscoveryURL != "" {
+		prov, err = gooidc.NewProvider(gooidc.InsecureIssuerURLContext(p.ctx(ctx), p.cfg.Issuer), p.cfg.DiscoveryURL)
+	} else {
+		prov, err = gooidc.NewProvider(p.ctx(ctx), p.cfg.Issuer)
+	}
 	if err != nil {
 		return fmt.Errorf("oidc: discovery: %w", err)
 	}

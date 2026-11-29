@@ -47,6 +47,7 @@ var (
 	serverAPIRateLimit   int
 
 	oidcIssuer         string
+	oidcDiscoveryURL   string
 	oidcClientID       string
 	oidcRedirectURL    string
 	oidcScopes         []string
@@ -74,6 +75,7 @@ func init() {
 
 	serverCmd.Flags().StringVar(&oidcIssuer, "oidc-issuer", "",
 		"OIDC issuer URL (for example Authelia). Enables login with OIDC; requires --auth-enabled. The ID tokens are verified by the server itself and the user is impersonated with prefixed names. The client secret (optional) and the cookie secret (required, >= 32 bytes) come from the environment: KUBEADP_OIDC_CLIENT_SECRET, KUBEADP_OIDC_COOKIE_SECRET")
+	serverCmd.Flags().StringVar(&oidcDiscoveryURL, "oidc-discovery-url", "", "Optional URL the discovery document is fetched from when the server reaches the provider on another address than the public issuer (for example http://keycloak.default.svc:8080/realms/x); the document's issuer must still equal --oidc-issuer")
 	serverCmd.Flags().StringVar(&oidcClientID, "oidc-client-id", "", "OIDC client id (the audience of accepted tokens)")
 	serverCmd.Flags().StringVar(&oidcRedirectURL, "oidc-redirect-url", "", "Public URL of the callback, for example https://dashboard.example.com/auth/callback")
 	serverCmd.Flags().StringSliceVar(&oidcScopes, "oidc-scopes", []string{"profile", "email", "groups", "offline_access"}, "OIDC scopes requested at login (openid is always added)")
@@ -113,6 +115,7 @@ func runServer(cmd *cobra.Command, args []string) error {
 		}
 		provider, err := oidc.New(oidc.Config{
 			Issuer:         oidcIssuer,
+			DiscoveryURL:   oidcDiscoveryURL,
 			ClientID:       oidcClientID,
 			ClientSecret:   os.Getenv("KUBEADP_OIDC_CLIENT_SECRET"),
 			RedirectURL:    oidcRedirectURL,

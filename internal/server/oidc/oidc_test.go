@@ -27,6 +27,8 @@ type fakeIssuer struct {
 	key     *rsa.PrivateKey
 	claims  map[string]any // extra claims of issued tokens
 	refresh atomic.Int32
+	// publicIssuer, when set, is the issuer the discovery document claims.
+	publicIssuer string
 }
 
 func newFakeIssuer(t *testing.T) *fakeIssuer {
@@ -40,8 +42,12 @@ func newFakeIssuer(t *testing.T) *fakeIssuer {
 	f.srv = httptest.NewServer(mux)
 	t.Cleanup(f.srv.Close)
 	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+		iss := f.srv.URL
+		if f.publicIssuer != "" {
+			iss = f.publicIssuer
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"issuer": f.srv.URL, "authorization_endpoint": f.srv.URL + "/authorize", "token_endpoint": f.srv.URL + "/token",
+			"issuer": iss, "authorization_endpoint": f.srv.URL + "/authorize", "token_endpoint": f.srv.URL + "/token",
 			"jwks_uri": f.srv.URL + "/jwks", "id_token_signing_alg_values_supported": []string{"RS256"},
 			"end_session_endpoint": f.srv.URL + "/logout",
 		})
@@ -297,5 +303,30 @@ func TestSafeReturn(t *testing.T) {
 		if got := safeReturn(in); got != want {
 			t.Errorf("safeReturn(%q)=%q want %q", in, got, want)
 		}
+	}
+}
+
+func TestDiscoveryURLWithDifferentPublicIssuer(t *testing.T) {
+	f := newFakeIssuer(t)
+	f.publicIssuer = "https://keycloak.example.com/realms/homelab"
+	p := testProvider(t, f, func(c *Config) {
+		c.Issuer = f.publicIssuer
+		c.DiscoveryURL = f.srv.URL
+	})
+	tok := f.sign(f.publicIssuer, "kubeadp", time.Now().Add(time.Hour), f.claims)
+	if !p.Handles(tok) {
+		t.Fatal("a token of the public issuer must be handled")
+	}
+	id, err := p.Authenticate(context.Background(), tok)
+	if err != nil {
+		t.Fatalf("token with the public issuer must verify via the internal discovery URL: %v", err)
+	}
+	if id.Username != "oidc:alice" {
+		t.Fatalf("unexpected identity %+v", id)
+	}
+	// without DiscoveryURL the mismatching document is refused
+	bad := testProvider(t, f, func(c *Config) { c.Issuer = f.publicIssuer })
+	if _, err := bad.Authenticate(context.Background(), tok); err == nil {
+		t.Fatal("discovery from the wrong address must fail without --oidc-discovery-url")
 	}
 }
