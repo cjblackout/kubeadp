@@ -4,6 +4,8 @@
 
 # Controller configuration
 controller:
+  # Set to false for a server-only release (an extra dashboard next to the controller of another release).
+  enabled: true
   # Container image for kubeopencode (unified image with controller, git-init)
   image:
     repository: ghcr.io/cjblackout/kubeadp
@@ -96,6 +98,8 @@ server:
   service:
     type: ClusterIP
     port: 2746
+    # Optional name of the Service (default <release>-server).
+    name: ""
 
   # Authentication configuration
   # Enable when exposing the server externally (via Ingress or HTTPRoute) for agent proxy access.

@@ -34,7 +34,7 @@ spec:
             pathType: {{ .pathType }}
             backend:
               service:
-                name: {{ include "kubeopencode.fullname" $ }}-server
+                name: {{ include "kubeopencode.server.serviceName" $ }}
                 port:
                   name: http
           {{- end }}
