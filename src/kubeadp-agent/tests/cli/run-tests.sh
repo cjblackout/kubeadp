@@ -17,7 +17,7 @@
 #   KEEP=1   keep the temp dir (state, workspace, logs) for inspection
 #   ONLY     space-separated list of test ids to run (e.g. ONLY="T02 T07")
 #
-# Safety: AGENT_RUN_REMOTE (set to the real server in the ai-server pod) is
+# Safety: AGENT_RUN_REMOTE (set to the real server in the orchestrator pod) is
 # ignored with a warning and unset, and every call passes --remote explicitly.
 # The server runs with a temp HOME, a fake agy path,
 # GH_TOKEN/GITHUB_TOKEN unset and Hindsight disabled.
@@ -4400,7 +4400,7 @@ t_t170() {
   rec T170 PASS "orphaned worktree re-attached by repair (re-attach idempotent, diff works, --all reports healthy; job $id)"
 }
 
-# T171: the E4 emulation layer's per-run message queue contract (HL-91 2.5).
+# T171: the E4 emulation layer's per-run message queue contract (2.5).
 # A message written into the run worktree's `.engine-message-queue` while the
 # job runs (the agy channel has no live mid-run prompt surface) is delivered on
 # the next turn: a follow-up retry resumes the conversation and the fake agy
@@ -4481,7 +4481,7 @@ t_t171() {
   rec T171 PASS "mid-run queue message delivered on the resume turn (result echoes it, queue drained; job $id)"
 }
 
-# ---- T172+ : claude job engine parity (HL-71 S1) -------------------------------
+# ---- T172+ : claude job engine parity (S1) -------------------------------
 # Every job below is started with `--engine claude` against the private server,
 # which runs the scripted fake-claude.sh (AGENT_RUN_CLAUDE_PATH). The suite's
 # fake claude speaks the stream-json NDJSON protocol and emits a harness
@@ -4911,7 +4911,7 @@ t_t179() {
   rec T179 PASS "claude watch streams the log and exits 0 for a done job (job $id)"
 }
 
-# T180: table-driven agy-vs-claude parity (HL-71 S1). The SAME scenario list
+# T180: table-driven agy-vs-claude parity (S1). The SAME scenario list
 # runs against the fake agy (no --engine) and the fake claude (--engine
 # claude); each scenario reduces to a canonical engine-agnostic signature
 # (final statuses, result presence + exit code, kill return code + final
@@ -5034,7 +5034,7 @@ t_t180() {
 # /api/v1/capabilities endpoint reports the claude (stream-json) engine's
 # job endpoints (job.list, job.kill, job.result, workspace.*) native, exactly
 # because the black-box suite drives them end to end (T172-T180). Also
-# asserts agy declares the same set native (parity). Since HL-71 S2, every
+# asserts agy declares the same set native (parity). Since S2, every
 # job control endpoint the emulation layer fronts is declared emulated (never
 # unsupported) for BOTH engines: claude interrupt/pause/fork/compact/revert,
 # message, and agy pause/fork/compact/revert -- so no /api/v1/jobs control
@@ -5092,7 +5092,7 @@ EOF
     rec T181 FAIL "opencode capability table does not declare all proven job endpoints native (list=$opencode_joblist kill=$opencode_jobkill result=$opencode_jobresult ws=$opencode_ws): $body"
     return
   fi
-  # HL-71 S2 / KA-7: every control endpoint the emulation layer fronts is declared
+  # S2 / KA-7: every control endpoint the emulation layer fronts is declared
   # emulated for all engines -- never unsupported (owner rule: no endpoint
   # answers 501 because of the engine).
   if [ "$claude_interrupt" != "emulated" ] || [ "$claude_fork" != "emulated" ] \
@@ -5118,7 +5118,7 @@ EOF
   rec T181 PASS "capabilities: agy, claude, and opencode declare job.list/kill/result/workspace.* native; every emulated job-control endpoint (interrupt/pause/message/fork/compact/revert/todo) declared emulated for all"
 }
 
-# ---- T182+ : emulated job-control surface (HL-71 S2) --------------------------
+# ---- T182+ : emulated job-control surface (S2) --------------------------
 # Every /api/v1/jobs/{id} control endpoint (interrupt/pause/message/fork/
 # compact/revert/todo) is fronted by the E4 emulation layer for BOTH engines,
 # so no job-control route answers 501 because of the engine. T183-T186 drive
@@ -5525,7 +5525,7 @@ t_t186() {
   rec T186 PASS "todo returns a usable todos list for done claude and agy jobs"
 }
 
-# T182: claude plan mode argv (HL-71 S1). A plan-mode claude job must reach
+# T182: claude plan mode argv (S1). A plan-mode claude job must reach
 # the harness with `--permission-mode plan` and WITHOUT the agy-only `--mode`
 # flag (the live failure: real claude 2.1.322 exited with
 # `error: unknown option '--mode'` and every claude job failed). Also: the
@@ -5647,7 +5647,7 @@ t_t182() {
   rec T182 PASS "claude plan job argv carries --permission-mode plan + --verbose and NO --mode; normal argv carries no --permission-mode (jobs $id/$id2)"
 }
 
-# T187: claude kill accepts the ENGINE launch target (Defect 1, HL-71 S1).
+# T187: claude kill accepts the ENGINE launch target (Defect 1, S1).
 # The recorded job PID is the `sandbox-exec` wrapper around the claude
 # harness (`sandbox-exec --policy <file> -- <claude> ...`). `agent-run kill`
 # must pass its PID-identity sanity check (accepting the wrapper's claude
@@ -5741,7 +5741,7 @@ t_t187() {
 }
 
 # T188: a claude job that fails through the REAL claude error shape surfaces
-# the reason (Defect 2, HL-71 S1). FAKE_AUTHFAIL emits a synthetic assistant
+# the reason (Defect 2, S1). FAKE_AUTHFAIL emits a synthetic assistant
 # message + an error `result` whose `result` field holds the message (NO
 # `error` field), exactly the live "Failed to authenticate: OAuth session
 # expired" / unrecognized-model shape. `agent-run result --json` must report
@@ -5788,7 +5788,7 @@ t_t188() {
 
 # T189: engine selection is validated server-side -- a bogus `--engine`
 # reaches the (free-form) CLI flag and the server answers 400
-# `unknown_engine`, never 501 (selection errors are 4xx by design, HL-91 E3).
+# `unknown_engine`, never 501 (selection errors are 4xx by design, E3).
 t_t189() {
   local out rc
   out=$(ar start proj "t189 bogus engine" --engine bogus 2>&1)
@@ -5868,7 +5868,7 @@ print(" ".join(bad))
     return
   fi
   # a2a.inject is native for all (the harness puts queued A2A messages into
-  # the model context; design HL-113 §7.14).
+  # the model context; design §7.14).
   if [ "$agy_inject" != "native" ] || [ "$claude_inject" != "native" ] || [ "$opencode_inject" != "native" ]; then
     rec T190 FAIL "a2a.inject must be native for all (agy=$agy_inject claude=$claude_inject opencode=$opencode_inject)"
     return

@@ -350,7 +350,7 @@ func TestSafeReturn(t *testing.T) {
 
 func TestDiscoveryURLWithDifferentPublicIssuer(t *testing.T) {
 	f := newFakeIssuer(t)
-	f.publicIssuer = "https://keycloak.example.com/realms/homelab"
+	f.publicIssuer = "https://keycloak.example.com/realms/example"
 	p := testProvider(t, f, func(c *Config) {
 		c.Issuer = f.publicIssuer
 		c.DiscoveryURL = f.srv.URL

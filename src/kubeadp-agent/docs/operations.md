@@ -44,7 +44,7 @@ This document covers operational health diagnostics, retention policies, state r
 
 ## Disk and Resource Considerations
 
-- **Kata VM memory**: The Kata VM RAM backing `agent-run-api` resides in the host node's `/dev/shm`. The memory limit in `apps/kubeadp-agent-worker/manifest.yaml` is set to 4Gi to avoid filling `/dev/shm` on nodes hosting multiple sandboxes.
+- **Kata VM memory**: The Kata VM RAM backing `agent-run-api` resides in the host node's `/dev/shm`. The memory limit in the worker manifest is set to 4Gi to avoid filling `/dev/shm` on nodes hosting multiple sandboxes.
 - **Disk growth**: Long-running test builds or uncleaned worktrees consume space on `/workspace` (50Gi PVC). Regularly run `agent-run gc --older-than 7d` to prune unneeded worktrees.
 
 ## Monitoring Signals
@@ -55,8 +55,8 @@ This document covers operational health diagnostics, retention policies, state r
 
 ## Server Upgrade and Rollback
 
-Deployments use `strategy: Recreate` due to ReadWriteOnce Longhorn volume attachments:
-1. Update container image in `apps/kubeadp-agent-worker/manifest.yaml`.
+Deployments use `strategy: Recreate` due to ReadWriteOnce volume attachments:
+1. Update the container image in the worker manifest.
 2. Allow up to 60 seconds (`terminationGracePeriodSeconds`) for `AGENT_RUN_SHUTDOWN_GRACE` (default 25s) to signal active `agy` processes to persist conversation state before the pod terminates.
 3. Verify new pod startup with `agent-run info`.
 
@@ -64,7 +64,7 @@ Deployments use `strategy: Recreate` due to ReadWriteOnce Longhorn volume attach
 
 Remote control allows the `agent-run-api` host to appear in the Antigravity instance list:
 
-- **Deployment configuration**: Enabled by setting `AGENT_RUN_REMOTE_CONTROL="true"` on the `agent-run-api` Deployment container in `apps/kubeadp-agent-worker/manifest.yaml`. The built-in code default remains `false`. Setting the environment variable permits remote control management.
+- **Deployment configuration**: Enabled by setting `AGENT_RUN_REMOTE_CONTROL="true"` on the `agent-run-api` Deployment container in the worker manifest. The built-in code default remains `false`. Setting the environment variable permits remote control management.
 - **Autostart and supervision**: When `AGENT_RUN_REMOTE_CONTROL_AUTOSTART="true"` is set alongside `AGENT_RUN_REMOTE_CONTROL`, `agent-run-api` launches an asynchronous background supervisor once the server listener is active. The supervisor executes the idempotent enable logic at boot and periodically polls daemon health every `AGENT_RUN_REMOTE_CONTROL_CHECK_SECS` (default 60s, minimum 10s). If the daemon crashes or terminates, the supervisor automatically restarts it. Command errors invoke exponential backoff capped at 5 minutes (300s). Log entries are emitted exclusively on state transitions (`started`, `found inactive and restarted`, `error`), suppressing per-tick output.
 - **Suppression by disable**: A manual `agent-run remote-control disable` request sets an in-memory suppression flag on the API server. While suppressed, the supervisor leaves the daemon stopped. Calling `agent-run remote-control enable` clears the suppression flag and re-arms supervision. Container or server restarts clear the in-memory flag, allowing autostart to bring up the daemon upon reboot.
 - **Cold-start latency**: Initial `agy remote-control start` and `status` invocations following an idle period incur cold-start latency between 30 and 60 seconds (subsequent invocations complete in 1–2 seconds). Internal execution timeouts are set to 180 seconds server-side, and CLI client read timeouts are enforced at a minimum of 200 seconds to prevent premature transport aborts.

@@ -548,7 +548,7 @@ mod tests {
 
     #[test]
     fn test_plausibility_accepts_real_claude_and_agy_launch_shapes() {
-        // Defect 1 (HL-71 S1): a claude job's recorded PID is the always-on
+        // Defect 1 (S1): a claude job's recorded PID is the always-on
         // `sandbox-exec` wrapper (`sandbox-exec --policy <file> --
         // /usr/local/bin/claude --dangerously-skip-permissions -p ...`), and
         // the old name-only check (`agy`/`agent-run`/`sleep`) rejected it,

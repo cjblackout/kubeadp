@@ -1,4 +1,4 @@
-//! Per-turn git checkpoints on the run's own worktree (design HL-91 E4,
+//! Per-turn git checkpoints on the run's own worktree (design E4,
 //! revert/unrevert).
 //!
 //! `revert` is engine-independent: it does not talk to the engine process at

@@ -2,9 +2,9 @@
 //!
 //! The agent-run-api server owns agy's interactive OAuth flow on behalf of
 //! remote `agent-run` clients. The API server runs as its own pod
-//! (Deployment `agent-run-api` in namespace `opencode`, Service port 8002)
+//! (its own Deployment, Service port 8002)
 //! with its own writable home (`/home/agent` on the `agent-run-api-home`
-//! PVC), so
+//! volume), so
 //! agy **writes the finished credentials into its own home**
 //! (`$HOME/.gemini/...`) as part of the exchange: the server never
 //! transfers credential bytes over the wire and the CLI installs nothing.

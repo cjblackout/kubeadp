@@ -1,6 +1,6 @@
-# Homelab Deployment Guide for KubeADP
+# Deployment Guide for KubeADP
 
-This guide details how to deploy and operate KubeADP in a homelab Kubernetes cluster (k3s, Kind, or bare-metal), covering all components: the operator, admission controllers, Web UI, and `kubeadp-agent` worker runtime with multi-engine support (`opencode`, `agy`, `claude`).
+This guide details how to deploy and operate KubeADP in a Kubernetes cluster (k3s, Kind, or bare-metal), covering all components: the operator, admission controllers, Web UI, and `kubeadp-agent` worker runtime with multi-engine support (`opencode`, `agy`, `claude`).
 
 ---
 
@@ -16,7 +16,7 @@ This guide details how to deploy and operate KubeADP in a homelab Kubernetes clu
 
 ## 2. Pinned Container Images
 
-Ensure the following image versions (or your custom homelab registry mirror) are accessible by cluster nodes:
+Ensure the following image versions (or your registry mirror) are accessible by cluster nodes:
 
 | Component | Default Image Pin | Notes |
 |---|---|---|
@@ -70,7 +70,7 @@ kubectl get pods -n kubeopencode-system
 apiVersion: kubeopencode.io/v1alpha1
 kind: Agent
 metadata:
-  name: homelab-coder
+  name: my-agent
   namespace: default
 spec:
   engine: claude # Supported: opencode, agy, claude
@@ -100,7 +100,7 @@ kubectl apply -f agent.yaml
 Wait until the agent is ready:
 
 ```bash
-kubectl get agent homelab-coder -n default -w
+kubectl get agent my-agent -n default -w
 ```
 
 ### 5.2 Executing a Job
@@ -113,7 +113,7 @@ metadata:
   namespace: default
 spec:
   agentRef:
-    name: homelab-coder
+    name: my-agent
   project: workspace
   description: "Investigate and fix the failing unit test in pkg/utils"
   model: claude-3-5-sonnet-20241022
@@ -138,7 +138,7 @@ metadata:
   namespace: default
 spec:
   agentRef:
-    name: homelab-coder
+    name: my-agent
   engine: claude
   sandbox: true
 ```

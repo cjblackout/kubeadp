@@ -64,7 +64,7 @@ SMOKE_IMAGE=ghcr.io/cjblackout/kubeadp-agent:2026.11.61 \
 | `SMOKE_NAMESPACE` | `agents` | Kubernetes namespace for the test Pod and ConfigMap |
 | `SMOKE_TIMEOUT` | `900` | Maximum wait time in seconds (default 15 minutes) |
 | `SMOKE_RUNTIME_CLASS` | `gvisor` | Pod `runtimeClassName` (`none` to omit) |
-| `SMOKE_NODE_SELECTOR` | `kubernetes.io/arch: amd64, topology.kubernetes.io/region: bwcloud` | Pod `nodeSelector` (`none` to omit) |
+| `SMOKE_NODE_SELECTOR` | `kubernetes.io/arch: amd64` | Pod `nodeSelector` (`none` to omit) |
 | `SMOKE_KEEP` | `0` | If `1`, retains Pod and ConfigMap after execution for debugging |
 
 ## Reading the Output

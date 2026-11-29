@@ -9,7 +9,7 @@
 //! a stdio MCP server (feature `a2a`) and does not require `KUBEADP_ROLE`.
 //!
 //! The `a2a-hook` subcommand (first argument, feature `a2a`) is the hook
-//! entry of the A2A injection framework (design HL-113 §7.14):
+//! entry of the A2A injection framework (design §7.14):
 //! `a2a-hook <PostToolUse|UserPromptSubmit|Stop|pre-invocation|post-invocation|stop|transform>`
 //! reads the run's durable A2A inbox (`KUBEADP_A2A_INBOX_DIR`), marks the
 //! queued messages injected and prints the hook JSON that puts them into the

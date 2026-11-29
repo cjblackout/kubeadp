@@ -11,7 +11,7 @@
 //!   - `Failed` -> `Failed`
 //!   - an inbound message queued in the session's inbox -> `Submitted`
 //!     (the sender's task state while the message waits for a boundary;
-//!     design HL-113 §7.14)
+//!     design §7.14)
 //! - `list_tasks`/`get_task`/`cancel_task`: list, lookup, stop the session.
 //!
 //! Inbound delivery is the escalation ladder of design §7.14 (phase 2,
@@ -91,7 +91,7 @@ impl SupervisorTaskBackend {
             None
         };
 
-        // The escalation ladder (design HL-113 §7.14, phase 2): while an
+        // The escalation ladder (design §7.14, phase 2): while an
         // inbound message is queued for the session the sender's task is
         // `submitted`; once injected the normal mapping applies; a durable
         // expiry marker fails the task with its clear reason.
@@ -993,7 +993,7 @@ mod tests {
         );
     }
 
-    /// Test 2 (HL-113 path-mismatch fix): end-to-end through the real sink
+    /// Test 2 (path-mismatch fix): end-to-end through the real sink
     /// backend to the session hook reader. The sink (`SessionMessageSink`,
     /// the same backend `http_server.rs` wires to the A2A router) and the
     /// session launcher resolve the inbox from the SAME shared root

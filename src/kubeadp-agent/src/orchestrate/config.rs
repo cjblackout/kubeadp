@@ -151,7 +151,7 @@ pub fn validate_supervisor_duration(field_name: &str, val: f64) -> Result<(), St
     validate_duration_field(field_name, "supervisor", val)
 }
 
-/// Per-session sandbox resource and environment grants (HL-151).
+/// Per-session sandbox resource and environment grants .
 ///
 /// Configured explicitly per session in supervisor configuration files.
 /// Strict validation: unknown fields are rejected, paths must be absolute,
@@ -173,7 +173,7 @@ pub struct SessionGrants {
     pub rw_paths: Vec<PathBuf>,
 
     /// Environment variable names passed through from supervisor process environment.
-    /// Trailing wildcard `*` allowed (e.g. `VIKUNJA_*`). Names only, never values.
+    /// Trailing wildcard `*` allowed (e.g. `EXAMPLE_*`). Names only, never values.
     #[serde(default)]
     pub env: Vec<String>,
 }
@@ -366,7 +366,7 @@ pub struct SessionConfig {
     pub workdir: PathBuf,
     pub session_id: String,
 
-    /// The engine this session runs on (HL-91 E5 cross-use). `None` uses the
+    /// The engine this session runs on (E5 cross-use). `None` uses the
     /// orchestrator's `default_session_engine` (or the per-role default
     /// "claude"). The supervisor currently drives the claude PTY transport;
     /// an explicitly requested engine that cannot back a session here is
@@ -381,7 +381,7 @@ pub struct SessionConfig {
     #[serde(default = "default_claude_args")]
     pub claude_args: Vec<String>,
 
-    /// Binary invoked for an agy session (HL-91 E5 cross-use). Defaults to
+    /// Binary invoked for an agy session (E5 cross-use). Defaults to
     /// `"agy"`; the supervisor-level `agy_path` (env
     /// `AGENT_ORCHESTRATE_AGY_PATH`) overrides it for every session that runs
     /// on the agy engine. Mirrors the worker-side `[worker] agy_path`.
@@ -429,7 +429,7 @@ pub struct SessionConfig {
     #[serde(default = "default_sandbox")]
     pub sandbox: bool,
 
-    /// Explicit sandbox grants for sandboxed sessions (HL-151).
+    /// Explicit sandbox grants for sandboxed sessions .
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grants: Option<SessionGrants>,
 
@@ -472,7 +472,7 @@ pub struct SessionConfig {
 
 impl SessionConfig {
     /// Resolves this session's engine with the selection precedence
-    /// (HL-91 E1/E5): per-session `engine` > `default_session_engine` >
+    /// (E1/E5): per-session `engine` > `default_session_engine` >
     /// per-role default ("claude"). The empty string is treated as unset.
     pub fn effective_engine(&self, default_session_engine: Option<&str>) -> String {
         self.engine
@@ -544,13 +544,13 @@ pub struct SupervisorConfig {
     pub claude_config_dir: Option<PathBuf>,
 
     /// Default engine for sessions that do not set `engine` themselves
-    /// (HL-91 E5 selection precedence level 2; the per-role default is
+    /// (E5 selection precedence level 2; the per-role default is
     /// "claude"). Mirrors the worker-side `[orchestrator]
     /// default_session_engine` config key and `AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_session_engine: Option<String>,
 
-    /// The agy binary used for every agy session (HL-91 E5 cross-use),
+    /// The agy binary used for every agy session (E5 cross-use),
     /// falling back to each session's `agy_binary` then the `PATH` default
     /// `"agy"`. Loaded from the config and the
     /// `AGENT_ORCHESTRATE_AGY_PATH` environment variable (mirrors the
@@ -595,7 +595,7 @@ impl SupervisorConfig {
 
     /// The shared root every session's A2A inbox lives under
     /// (`<root>/a2a-inbox/<session>/`), resolved exactly like the sink's
-    /// `state_root` (design HL-113 §7.14). This is the ONE definition both
+    /// `state_root` (design §7.14). This is the ONE definition both
     /// sides of a session's inbox use -- the A2A sink (`orchestrate/a2a.rs`
     /// / `http_server.rs`, which route each session's deliveries through
     /// [`crate::core::a2a::inbox::inbox_dir_for`] on this root) and the
@@ -928,7 +928,7 @@ session_id = "id-b"
 
     #[test]
     fn test_effective_engine_selection_precedence() {
-        // HL-91 E5 selection precedence: per-session `engine` > configured
+        // E5 selection precedence: per-session `engine` > configured
         // `default_session_engine` > per-role default ("claude"). Empty values
         // count as unset.
         let base = SessionConfig {
@@ -1389,7 +1389,7 @@ mod sandbox_flag_tests {
                 "serviceaccount": true,
                 "ro_paths": ["/opt/tools", "/opt/ssh-home-cloud"],
                 "rw_paths": ["/workspace", "/home/agent"],
-                "env": ["GH_TOKEN", "VIKUNJA_*", "PATH"]
+                "env": ["GH_TOKEN", "EXAMPLE_*", "PATH"]
             }
         }"#;
         let s: SessionConfig = serde_json::from_str(valid_json).expect("valid grants must parse");
@@ -1421,7 +1421,7 @@ mod sandbox_flag_tests {
             "grants": {
                 "ro_paths": ["relative/path", "/opt/tools"],
                 "rw_paths": ["/workspace", "/workspace/../etc", "/dev/shm", "/proc/1", "/"],
-                "env": ["GH_TOKEN", "", "BAD*VAR", "BAD-VAR", "*", "FOO**", "VIKUNJA_*"]
+                "env": ["GH_TOKEN", "", "BAD*VAR", "BAD-VAR", "*", "FOO**", "EXAMPLE_*"]
             }
         }"#;
         let mut s: SessionConfig = serde_json::from_str(mixed).unwrap();
@@ -1433,7 +1433,7 @@ mod sandbox_flag_tests {
         let g = s.grants.unwrap();
         assert_eq!(g.ro_paths, vec![PathBuf::from("/opt/tools")]);
         assert_eq!(g.rw_paths, vec![PathBuf::from("/workspace")]);
-        assert_eq!(g.env, vec!["GH_TOKEN".to_string(), "VIKUNJA_*".to_string()]);
+        assert_eq!(g.env, vec!["GH_TOKEN".to_string(), "EXAMPLE_*".to_string()]);
         assert_eq!(warnings.len(), 1 + 4 + 5, "{warnings:?}");
         assert!(warnings.iter().all(|w| w.starts_with("grant dropped:")));
         assert!(warnings

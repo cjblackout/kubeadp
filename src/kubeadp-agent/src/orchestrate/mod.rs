@@ -1,4 +1,4 @@
-//! `orchestrate`: the process orchestrator for the ai-server pod's agent
+//! `orchestrate`: the process orchestrator for the orchestrator pod's agent
 //! sessions (all of the former `agent-orchestrate` crate lib modules).
 
 #[cfg(feature = "a2a")]

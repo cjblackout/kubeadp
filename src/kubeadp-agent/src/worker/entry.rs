@@ -43,7 +43,7 @@ pub async fn run() -> Result<()> {
         eprintln!("agent-run-api: ERROR: agy home setup: {e}");
     }
 
-    // The A2A hook channel (HL-113 phase 2): install the NATIVE agy plugin
+    // The A2A hook channel (phase 2): install the NATIVE agy plugin
     // (flat PreInvocation/PostInvocation/Stop handler lists) via `agy plugin
     // install`. The content is run-independent (each hook reads the run's
     // inbox from the environment), so one install covers every run; it never
@@ -200,10 +200,10 @@ pub async fn run() -> Result<()> {
         #[cfg(feature = "engine")]
         {
             // Register the agy engine (the per-role default for jobs) and the
-            // claude engine (HL-91 E5 cross-use: claude drives jobs through
+            // claude engine (E5 cross-use: claude drives jobs through
             // the engine-aware runner and reports its capabilities) so
             // /api/v1/jobs and /api/v1/capabilities resolve them through the
-            // trait (HL-91 E3/E5).
+            // trait (E3/E5).
             let mut registry = crate::engine::AgyEngine::build_registry(Arc::clone(&state));
             // The claude job engine's capabilities and registry presence come
             // from the trait; the launcher is the engine-aware runner
@@ -219,7 +219,7 @@ pub async fn run() -> Result<()> {
                 crate::engine::opencode::OpenCodeEngine::new(Arc::clone(&state)),
             ));
             // The emulation layer drives job-mode control against the real job
-            // rows, so the wrappers get the host config (HL-71 S2: the
+            // rows, so the wrappers get the host config (S2: the
             // emulated interrupt terminates the job's child process group).
             registry.attach_config(Arc::clone(&state));
             // Arm the E4 emulation for every control endpoint each inner

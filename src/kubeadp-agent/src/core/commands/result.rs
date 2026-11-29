@@ -203,7 +203,7 @@ mod tests {
 
     #[test]
     fn test_final_error_text_claude_result_field() {
-        // Defect 2 (HL-71 S1): a claude error `result` line with `is_error:
+        // Defect 2 (S1): a claude error `result` line with `is_error:
         // true` and the reason in the `result` field (NO `error` field) must
         // surface as the job's error text.
         let log = r#"{"type":"assistant","message":{"role":"assistant","model":"<synthetic>","content":[{"type":"text","text":"Failed to authenticate: OAuth session expired and could not be refreshed"}]},"session_id":"cl1"}

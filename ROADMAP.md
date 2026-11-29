@@ -246,7 +246,7 @@ Estimated effort: 2–3 days implementation plus 1 day for the live test and har
 ## 2. Supervisor deployment and UI page
 
 Status: specified, not started. The supervisor itself (REST API, OAuth flow, removal of
-code-server from the ai-server image, cutover) is specified in the deployment repository,
+code-server from the orchestrator image, cutover) is specified in the deployment repository,
 `ROADMAP.md`, section "Supervisor: REST-driven session supervisor". This section covers
 what belongs to this fork: the Helm deployment and the UI page. Estimated effort:
 6-8 working days (chart 3-4, UI and server 3-4).
@@ -462,7 +462,7 @@ of the Agent's runtime.
 
 Controller-side parts of the "Vikunja job events reach their assignees" design (the `vikunja-bridge` service may live here next to the supervisor chart; decision open). Vikunja is the work tracker; KubeOpenCode Jobs are the units of work it drives.
 
-- **Link:** Job annotation `vikunja.rish-home.de/job-id` (and optional `vikunja.rish-home.de/project-id`). The controller keeps no Vikunja state; the bridge resolves job id to Job.
+- **Link:** Job annotation `example.com/vikunja-job-id` (and optional `example.com/vikunja-project-id`). The controller keeps no Vikunja state; the bridge resolves job id to Job.
 - **Steer a running Job:** `kubeopencode steer <job> "<text>"` and the controller/bridge call `POST /session/<status.session.id>/prompt_async` on the agent server pod (port 4096). Verified on opencode 1.19.4: a message sent while the session is busy is queued and picked up at the next step; the run is not killed. If the session is idle the message starts a new turn; if the Job is finished, a new Job with the same description plus the update is created.
 - **Create from assignment:** a Vikunja job assigned to an agent's bot user and without a live Job becomes a Job (agent chosen by the bot user, description = job description, annotation set). RBAC: create/get Jobs in the agents namespace only.
 - **Write back:** Job phase transitions (`Running`, `Completed`, `Failed`, stall) become a Vikunja comment plus a label (`in-progress`, `review`, `failed`) through the agent's own API token; the supervisor closes the job after verifying.

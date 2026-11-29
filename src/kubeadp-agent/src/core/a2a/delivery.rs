@@ -1,4 +1,4 @@
-//! The shared escalation-ladder delivery state machine (design HL-113 §7.14,
+//! The shared escalation-ladder delivery state machine (design §7.14,
 //! phase 2).
 //!
 //! One state machine, used by [`crate::worker::a2a`] (agy) and

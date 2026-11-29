@@ -1,4 +1,4 @@
-//! The SANDBOXED receive side of the A2A inbox (design HL-113 §7.14, phase
+//! The SANDBOXED receive side of the A2A inbox (design §7.14, phase
 //! 3): the `a2a-hook` subcommand and the `mcp-a2a` `wait_message` tool run
 //! as separate processes inside the run's sandbox, which has NO database
 //! grant (the shared `state.sqlite` is owned by the host). They reach their

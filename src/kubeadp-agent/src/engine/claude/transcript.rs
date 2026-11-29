@@ -1,4 +1,4 @@
-//! Transcript parser (design HL-91 E2).
+//! Transcript parser (design E2).
 //!
 //! Claude Code writes one newline-delimited JSON (jsonl) entry per turn to
 //! `~/.claude/projects/<cwd-slug>/<session-id>.jsonl` (probe 398). This

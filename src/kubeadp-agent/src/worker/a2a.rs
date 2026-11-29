@@ -9,7 +9,7 @@
 //!   - `Failed`, `Incomplete`, `QuotaExhausted` -> `TaskState::Failed`
 //!   - `SelfTerminated`, `Killed` -> `TaskState::Canceled`
 //!   - an inbound message queued in the run's inbox -> `TaskState::Submitted`
-//!     (the sender's task state while the message waits; design HL-113 §7.14)
+//!     (the sender's task state while the message waits; design §7.14)
 //! - Artifacts: the job's final response text (if present), plus the git diff
 //!   text (if available and cheap).
 //! - `ListTasks`/`GetTask`/`CancelTask`: list, exact-id lookup, kill.

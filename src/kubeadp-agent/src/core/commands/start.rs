@@ -566,7 +566,7 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
         sandbox_info: None,
         // The engine this job runs on, resolved before the row is created
         // (request > config > role default). Stored so status/retry/kill
-        // re-derive the right driver after a restart (HL-91 E5).
+        // re-derive the right driver after a restart (E5).
         engine: args.engine.clone(),
     };
 

@@ -1109,7 +1109,7 @@ mod tests {
             ("HOME".to_string(), "/home/agent".to_string()),
             ("A2A_BASE".to_string(), "http://a2a".to_string()),
             ("KUBEADP_ROLE".to_string(), "worker".to_string()),
-            ("VIKUNJA_API_TOKEN".to_string(), "supersecret".to_string()),
+            ("EXAMPLE_API_TOKEN".to_string(), "supersecret".to_string()),
             ("SECRET_BYTES".to_string(), "abc".to_string()),
         ];
         let out = build_agent_env(&policy, &launcher_env, None);
@@ -1128,7 +1128,7 @@ mod tests {
             "agent env must be exactly the env_allow-filtered set"
         );
         assert!(
-            !out.iter().any(|(k, _)| k == "VIKUNJA_API_TOKEN"),
+            !out.iter().any(|(k, _)| k == "EXAMPLE_API_TOKEN"),
             "non-allowed variable leaked into agent env"
         );
         assert!(
@@ -1424,7 +1424,7 @@ mod tests {
             .collect()
     }
 
-    // HL-113: a policy `rw` path nested under a `ro` path would stay inside a
+    // : a policy `rw` path nested under a `ro` path would stay inside a
     // read-only bind-remount (the section-4 self-bind or the section-5
     // hide-preservation remount). The rw declaration is explicit policy, so a
     // nested rw path must be re-opened writable by the plan.
@@ -1931,7 +1931,7 @@ mod tests {
             serviceaccount: true,
             ro_paths: vec![PathBuf::from("/opt/tools")],
             rw_paths: vec![PathBuf::from("/workspace"), PathBuf::from("/no/such/path")],
-            env: vec!["GH_TOKEN".to_string(), "VIKUNJA_*".to_string()],
+            env: vec!["GH_TOKEN".to_string(), "EXAMPLE_*".to_string()],
         };
         let warnings = gvisor_grant_warnings(&grants);
         assert_eq!(

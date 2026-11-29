@@ -56,8 +56,8 @@ pub struct SessionState {
     /// The engine this session runs on (`"claude"`, `"agy"`, ...). `None`
     /// for sessions created before engine selection existed (they are claude
     /// sessions by definition). Resolved from request > config > role default
-    /// at start (HL-91 E1 §3.1) and persisted so the session survives a
-    /// restart on the same engine (HL-91 E5).
+    /// at start (E1 §3.1) and persisted so the session survives a
+    /// restart on the same engine (E5).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub engine: Option<String>,
 }

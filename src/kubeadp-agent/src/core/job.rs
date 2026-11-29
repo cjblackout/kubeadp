@@ -152,8 +152,8 @@ pub struct JobMetadata {
     /// The engine this job runs on (`"agy"`, `"claude"`, ...). `None` for
     /// rows created before engine selection existed (they are agy jobs by
     /// definition). Resolved from request > config > role default at start
-    /// (HL-91 E1 §3.1), persisted so status/retry/kill re-derive the right
-    /// driver after a server restart (HL-91 E5).
+    /// (E1 §3.1), persisted so status/retry/kill re-derive the right
+    /// driver after a server restart (E5).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub engine: Option<String>,
 }
@@ -1012,7 +1012,7 @@ pub(crate) fn claude_structured_text(line: &str) -> Option<(StructuredStatus, St
         "result" => {
             let is_err = value.get("subtype").and_then(|s| s.as_str()) == Some("error")
                 || value.get("is_error") == Some(&serde_json::Value::Bool(true));
-            // Defect 2 (HL-71 S1): an error `result` line carries its reason in
+            // Defect 2 (S1): an error `result` line carries its reason in
             // the `result` field (the live claude 2.1.322 error shape):
             //   {"type":"result","subtype":"error","is_error":true,
             //    "result":"Failed to authenticate: OAuth session expired ..."}
@@ -1144,7 +1144,7 @@ pub(crate) fn claude_fallback_error_text(log: &str) -> Option<String> {
     last_non_json_line(last_attempt)
 }
 
-/// Status classification for a claude stream-json job log (HL-91 E5).
+/// Status classification for a claude stream-json job log (E5).
 ///
 /// Rules, mirroring the agy taxonomy on the claude contract:
 /// - A terminal `result` success (the claude analogue of a complete agy
@@ -3820,7 +3820,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
     }
 
     // ---------------------------------------------------------------------
-    // claude engine classification (HL-71 slice S1): `compute_status` on a
+    // claude engine classification (slice S1): `compute_status` on a
     // claude row goes through `determine_status_from_claude`, whose rules are
     // unit-tested here on stream-json log shapes (the black-box suite T172+
     // drives the same paths end to end through the HTTP/CLI surface).
@@ -3972,7 +3972,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
 
     #[test]
     fn test_claude_structured_text_error_carries_result_field() {
-        // Defect 2 (HL-71 S1): the real claude error shape carries the reason
+        // Defect 2 (S1): the real claude error shape carries the reason
         // in the `result` field with NO `error` field at all (an
         // authentication/session failure, e.g. "Failed to authenticate: OAuth
         // session expired ..."). The text surfacing must prefer `result` so
@@ -4185,7 +4185,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
 
     #[test]
     fn concurrent_opens_of_a_fresh_state_db_all_succeed() {
-        // Regression (HL-113 gates): several openings of a brand-new
+        // Regression (gates): several openings of a brand-new
         // state.sqlite at the same time (parallel tests, or the worker and a
         // CLI) raced the first `PRAGMA journal_mode = WAL` on the fresh file
         // and one of them failed with "database is locked" (SQLITE_BUSY).

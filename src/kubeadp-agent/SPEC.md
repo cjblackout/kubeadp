@@ -1891,53 +1891,46 @@ orchestrator takes its tag from the same key, so an on-main build rolls both. PR
 builds push an `rc` tag only; candidates are tested in throwaway pods first.
 
 ### 11.2 Worker deployment
-- bwcloud, `runtimeClassName: gvisor`, amd64; node selector
-  `topology.kubernetes.io/region: bwcloud` + `kubernetes.io/arch: amd64`; bwCloud
-  unreachable/not-ready `NoExecute` tolerations (720 s).
-- `strategy: Recreate`; securityContext `runAsUser/runAsGroup: 1000`,
-  `runAsNonRoot`, `fsGroup: 1000`, `seccompProfile: RuntimeDefault`;
-  `automountServiceAccountToken: false`.
-- `AGENT_RUN_API_LISTEN=0.0.0.0:8002`; secret (mode 0400) for
-  `KUBEADP_API_TOKEN_FILE` + `KUBEADP_JOBSET_ROOT_KEY_FILE` (the same root key file as the orchestrator); `A2A_SELF_NAME` =
-  pod name, `KUBEADP_A2A_URL`, `A2A_PEERS`,
-  `AGENT_RUN_A2A_MCP_ENABLED=true`; CA-bundle env + `/opt/tools` PATH env.
-- PVCs (`local-path-bwcloud`): home 5 Gi and workspace 50 Gi at `/home/agent`,
-  `/workspace`; init container fixes `/home/agent/.gemini/config` owner.
-- CPU modest / memory 4 Gi; probes on `/healthz`;
-  `terminationGracePeriodSeconds` 60; `repo-sync` sidecar runs `repo-sync
-  --loop` (token via `GH_TOKEN`, read-only).
-- Service: cluster-internal, label `a2a.kubeadp/agent: "true"`, port 8002 named
-  `a2a`. Network policies: ingress from the ai-server pod only (label +
-  ServiceAccount match); egress likewise (§10.5). The API layer authenticates
-  independently (bearer/jobset identity).
+Recommended shape of a worker Deployment (the operator generates it for an Agent):
+- A sandboxing runtime class (gVisor or Kata) where available; `strategy: Recreate`;
+  `runAsUser/runAsGroup: 1000`, `runAsNonRoot`, `fsGroup: 1000`,
+  `seccompProfile: RuntimeDefault`; `automountServiceAccountToken: false`.
+- `AGENT_RUN_API_LISTEN=0.0.0.0:8002`; a secret (mode 0400) for
+  `KUBEADP_API_TOKEN_FILE` and `KUBEADP_JOBSET_ROOT_KEY_FILE` (the same root key file as the orchestrator);
+  `A2A_SELF_NAME` = pod name, `KUBEADP_A2A_URL`, `A2A_PEERS`,
+  `AGENT_RUN_A2A_MCP_ENABLED=true`; CA-bundle env and an `/opt/tools` PATH entry.
+- Persistent volumes for the home (`/home/agent`) and the workspace (`/workspace`);
+  an init container fixes the owner of the agy config directory.
+- Modest CPU and a few GiB of memory; probes on `/healthz`; `terminationGracePeriodSeconds` 60;
+  a `repo-sync` sidecar (`repo-sync --loop`, token via `GH_TOKEN`, read-only).
+- A cluster-internal Service labelled `a2a.kubeadp/agent: "true"`, port 8002 named `a2a`.
+  Network policies admit ingress from the orchestrator only (label and ServiceAccount match)
+  and restrict egress likewise (§10.5). The API layer authenticates independently
+  (bearer or jobset identity).
 
 ### 11.3 Orchestrator deployment
-- home, `runtimeClassName: kata`, amd64; ServiceAccount `ai-server`,
-  `automountServiceAccountToken: false`. Required pod anti-affinity: never
-  co-locate with the worker's Kata VM (their guest RAM shares `/dev/shm`).
-- Sessions sandboxed by default (`sandbox-exec`, Landlock on kata). `project-a`
-  declares grants (read-only ServiceAccount token; the API bearer file
-  as a single read-only path, for REST control only and transitional (§6.6); `/workspace` + `/home/agent` read-write; the
-  GitHub/Vikunja/info-hub/Hindsight env); `nested-operator` and `kubeopencode`
-  declare none. No session uses `"sandbox": false` by default.
-- The API bearer file and the jobset root key are hidden from every
-  sandboxed agent by default; a single-file grant can re-expose the token file
-  (as `project-a` does).
-- PVCs (Longhorn): home 50 Gi and workspace 50 Gi; init container clears stale
-  git locks and installs the global Claude instructions.
+- A sandboxing runtime class (Kata gives Landlock-capable guests); `automountServiceAccountToken: false`.
+  Required pod anti-affinity against the worker when both use Kata (their guest RAM shares `/dev/shm`).
+- Sessions are sandboxed by default (`sandbox-exec`, Landlock on Kata). A session declares the grants it
+  needs (read-only ServiceAccount token; the API bearer file as a single read-only path, for REST control
+  only and transitional (§6.6); `/workspace` and `/home/agent` read-write; named environment variables);
+  a session without grants gets none. No session uses `"sandbox": false` by default.
+- The API bearer file and the jobset root key are hidden from every sandboxed agent by default; a
+  single-file grant can re-expose the token file.
+- Persistent volumes for home and workspace; an init container clears stale git locks and installs the
+  global instructions.
 - `AGENT_ORCHESTRATE_CONFIG` = generated supervisor config;
   `AGENT_ORCHESTRATE_LISTEN=0.0.0.0:8002`; `CLAUDE_DEFAULT_SESSION=0`.
-- Service labelled `a2a.kubeadp/agent: "true"` (ttyd 8443 + a2a 8002); network
-  policies for kube-apiserver egress, worker egress/ingress, info-hub egress,
-  additive to the namespace-wide default-deny
-  `opencode-agent-isolation`.
-- The ai-server holds write-scoped credentials (e.g. a write GitHub PAT) by
-  design; the worker only read-only ones; jobs never hold the API bearer. Messaging needs only the root key on the pod and the credential file in the sandbox.
+- A Service labelled `a2a.kubeadp/agent: "true"` (ttyd 8443 and a2a 8002); network policies for
+  kube-apiserver egress and worker egress/ingress, additive to a namespace-wide default-deny.
+- The orchestrator may hold write-scoped credentials (for example a write GitHub token) by design; the
+  worker holds read-only ones only; jobs never hold the API bearer. Messaging needs only the root key on
+  the pod and the credential file in the pod.
 
 ### 11.4 Scheduling and volumes
-Kata workloads schedule only on home-region nodes (no nested virtualization on
-bwcloud); gVisor runs on bwcloud. The tools image volume (`/opt/tools`) is
-excluded from Velero FSB; any new image volume must carry the same exclude.
+Kata workloads need nodes with nested virtualization or bare metal; gVisor runs anywhere. The tools
+image volume (`/opt/tools`) should be excluded from volume backups; any new image volume needs the
+same exclusion.
 
 ### 11.5 Platforms
 The crate targets Linux only. PTY, process groups, PDEATHSIG, subreaper,

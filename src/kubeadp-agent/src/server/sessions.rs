@@ -662,7 +662,7 @@ pub fn deliver_message(
     // cold server): the caller answers a retryable 503 `not_ready` instead of
     // the 409 `not_running` a dead/missing server produces.
     let mut server_not_ready = false;
-    // The engine this session runs on (HL-91 E5 cross-use): read from the
+    // The engine this session runs on (E5 cross-use): read from the
     // resolved session state (the supervisor seeded it there when it spawned
     // the thread) and fall back to the config's effective engine. It selects
     // the PTY payload format: claude gets the bracketed paste (so newlines
@@ -1045,7 +1045,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_session_not_found_body_leaks_no_state_path() {
-        // HL-52: a not-found body must never carry a server-side state path
+        // : a not-found body must never carry a server-side state path
         // -- a path-shaped session name must not echo any filesystem location
         // back to the client; the only body content is the fixed message.
         let st = api_state();
@@ -1510,7 +1510,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_inject_wrong_content_type_is_415_json() {
-        // HL-51: a request with the wrong content type is rejected with the
+        // : a request with the wrong content type is rejected with the
         // JSON error shape (415 unsupported media type), like every other
         // POST route.
         let st = seeded_registry_state();
@@ -1600,7 +1600,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_inject_agy_session_is_ndjson_user_line_not_paste() {
-        // HL-91 E5 cross-use: an agy session's `/message` writes one
+        // E5 cross-use: an agy session's `/message` writes one
         // stream-json user NDJSON line (agy's live stdin contract) instead of
         // the claude bracketed paste. The outcome/staleness/rate contract is
         // otherwise identical (no engine-dependent status, never a 501).

@@ -1,4 +1,4 @@
-//! E6 engine-conformance suite (HL-71): drives every engine in the
+//! E6 engine-conformance suite : drives every engine in the
 //! [`EngineRegistry`] and every capability key from `GET /api/v1/capabilities`
 //! through the REAL endpoints and asserts the documented contract.
 //!
@@ -16,7 +16,7 @@
 //!    control keys, and the engine selection surface for the job default.
 //!
 //! 2. **Documented-contract parity (Part 2).** The `/capabilities` report is
-//!    cross-checked against the DOCUMENTED tables (`DOCS.md` §2.4). Since HL-71
+//!    cross-checked against the DOCUMENTED tables (`DOCS.md` §2.4). Since 
 //!    S2 arms `EmulatingEngine::enable_all` in production (worker/entry.rs) and
 //!    the engines declare the documented surfaces, the report must match the
 //!    docs exactly. The only rows that remain stale are the SPEC.md §5.5 rows
@@ -1109,7 +1109,7 @@ async fn job_lifecycle_opencode_hermetic() {
     teardown_job(&hcfg, &job_id);
 }
 
-/// The job-scoped run-control surface (`/api/v1/jobs/{id}/...`, HL-71 S2) is
+/// The job-scoped run-control surface (`/api/v1/jobs/{id}/...`, S2) is
 /// the PRODUCTION surface: the run registry resolves no runs in production, so
 /// the job routes are what an operator actually drives. Every control endpoint
 /// resolves the job row on demand and dispatches through the emulation
@@ -1297,7 +1297,7 @@ fn teardown_job(cfg: &HermeticConfig, job_id: &str) {
 // ---------------------------------------------------------------------------
 
 /// The `/capabilities` report must match the DOCUMENTED tables (`DOCS.md`
-/// §2.4). Since HL-71 S2 arms `enable_all_emulated` in production and the
+/// §2.4). Since S2 arms `enable_all_emulated` in production and the
 /// engines declare the documented surfaces, the report must match the docs
 /// exactly. The only remaining divergences are the SPEC.md §5.5 rows, which
 /// are locked (SPEC.md is a normative document this patch must not edit

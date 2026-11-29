@@ -86,7 +86,7 @@
 //!   hindsight_api_key       -> (rejected: secret, set AGENT_RUN_HINDSIGHT_API_KEY from a Secret)
 //! ```
 //!
-//! ## Engine selection defaults (HL-91 E1)
+//! ## Engine selection defaults (E1)
 //!
 //! The engine registry's per-role default (selection precedence level 3) is
 //! configured with `[worker] default_engine` (jobs) and
@@ -993,7 +993,7 @@ a2a_echo = false
 
     #[test]
     fn test_engine_default_keys_map_to_env() {
-        // HL-91 E1: per-role engine selection defaults (precedence level 3).
+        // E1: per-role engine selection defaults (precedence level 3).
         let vars = parse(
             "[worker]\ndefault_engine = \"claude\"\n\
              [orchestrator]\ndefault_session_engine = \"agy\"\n",
@@ -1011,7 +1011,7 @@ a2a_echo = false
 
     #[test]
     fn test_claude_path_key_maps_to_env() {
-        // HL-91 E5: the worker's claude job engine binary path.
+        // E5: the worker's claude job engine binary path.
         let vars = parse("[worker]\nclaude_path = \"/opt/claude/bin/claude\"\n");
         assert_eq!(
             vars.get("AGENT_RUN_CLAUDE_PATH").map(|s| s.as_str()),

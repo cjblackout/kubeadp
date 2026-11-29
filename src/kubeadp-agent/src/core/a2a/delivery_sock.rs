@@ -1,4 +1,4 @@
-//! The per-agent A2A DeliverySocket (design HL-125 stream 3 C4b, SPEC §6.9 /
+//! The per-agent A2A DeliverySocket (design stream 3 C4b, SPEC §6.9 /
 //! §7.14): the Unix stream socket every hosted agent's sandbox reaches its
 //! inbox through, bound by the pod BEFORE the agent is forked, in a
 //! per-agent 0700 owner-checked directory, serving the delivery API of

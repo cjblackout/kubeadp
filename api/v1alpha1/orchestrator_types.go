@@ -42,7 +42,7 @@ type OrchestratorA2AConfig struct {
 	Port int32 `json:"port,omitempty"`
 
 	// Labels are added to the Agent Service (peer discovery, for example
-	// a2a.homelab/agent: "true").
+	// a2a.example.com/agent: "true").
 	// +optional
 	// +kubebuilder:validation:MaxProperties=16
 	Labels map[string]string `json:"labels,omitempty"`

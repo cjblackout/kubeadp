@@ -1,4 +1,4 @@
-//! The A2A injection framework (design HL-113 §7.14): the harness puts a
+//! The A2A injection framework (design §7.14): the harness puts a
 //! queued A2A message into the run's model context through the engine's
 //! native channel; the injection is the acknowledgement. This module holds
 //! the framed-block join with the response byte cap and the hook JSON of the
@@ -16,7 +16,7 @@
 //! opencode `transform` prints the plain joined framed text (the harness
 //! plugin splices it into the outgoing model messages, KA-7).
 //!
-//! User-visible echo (HL-125 3.7): the Claude Code hooks additionally answer
+//! User-visible echo (3.7): the Claude Code hooks additionally answer
 //! a top-level `systemMessage` -- a short visible line per incoming message
 //! ("A2A from \<sender\> (hop n): \<first 200 chars\>") -- so the user sees
 //! every message in the transcript while the full framed text stays model-only.
@@ -39,7 +39,7 @@ use crate::engine::capability::InjectChannel;
 /// response cap so a tool result plus its injected messages stay bounded.
 pub const MAX_INJECT_BYTES: usize = 16 * 1024;
 
-/// The user-visible A2A echo (HL-125 3.7): in addition to the full framed text
+/// The user-visible A2A echo (3.7): in addition to the full framed text
 /// in the model channel (`additionalContext`), the Claude Code hooks answer a
 /// `systemMessage` line the transcript shows, so the user SEES every incoming
 /// message ("A2A from \<sender\> (hop n): \<first 200 characters\>") and every
@@ -287,7 +287,7 @@ fn is_opencode_transform(event: &str) -> bool {
 
 /// The `kubeadp-agent a2a-hook <PostToolUse|UserPromptSubmit|Stop|
 /// pre-invocation|post-invocation|stop|transform>` subcommand (the `hook`
-/// channel, design HL-113 §7.14): reads the run's inbox directory (named by
+/// channel, design §7.14): reads the run's inbox directory (named by
 /// `KUBEADP_A2A_INBOX_DIR`), marks the queued messages injected through the
 /// event's channel and prints the hook JSON to stdout.
 ///
@@ -582,7 +582,7 @@ mod tests {
     #[test]
     fn a2a_echo_line_keeps_the_model_channel_and_caps_the_text() {
         // The full framed text stays in the model channel; the echo is the
-        // short visible line (HL-125 3.7).
+        // short visible line (3.7).
         let v = hook_json_with_echo("PostToolUse", "FULL", "A2A from peer (hop 1): hello")
             .unwrap()
             .unwrap();

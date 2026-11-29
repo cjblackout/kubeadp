@@ -29,19 +29,13 @@ name: build-kubeadp-agent
 # invalidate the tag (tag creation via the REST API references the existing
 # commit).
 #
-# Runner notes (verified live 2026-09-28 against the exact images -- same as
-# build-ai-server.yml and build-agent-run-api.yml):
-# - runs-on: kubeadp-home (ARC scale set, min 0 / max 5).
-# - Runner pods run on the gVisor (runsc) runtime; standard
-#   bwcloud-preferred affinity (100/50), so they land on bwcloud-worker1,
-#   falling back to home x86 agents (compute3/compute4).
-# - The runner container runs as ROOT: the image's sudoers has no root entry,
-#   so this workflow calls dockerd/apt directly, no sudo. Containment is the
-#   gVisor sandbox.
-# - The runner image ships the docker CLI + dockerd but starts no daemon and
-#   has no iptables binary; the build job starts
-#   `dockerd --storage-driver=vfs`. vfs: the pod writable layer is overlayfs
-#   and the kernel forbids overlay-on-overlay.
+# Runner: GitHub-hosted ubuntu-latest by default (native docker). Set the
+# repository variable KUBEADP_AGENT_RUNNER to the label of a self-hosted runner
+# (for example an ARC scale set running under gVisor) to build there instead.
+# On such a runner the workflow starts its own dockerd with the vfs storage
+# driver (gVisor has no netfilter and the pod layer is overlayfs, so
+# overlay-on-overlay is forbidden), waits for DNS, and empties the docker data
+# dir before and after the build; those steps run only when the variable is set.
 # - Only GITHUB_TOKEN auth is used (contents + packages write).
 
 on:
@@ -79,7 +73,7 @@ env:
 
 jobs:
   version:
-    runs-on: kubeadp-home
+    runs-on: ${{ vars.KUBEADP_AGENT_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     outputs:
       version: ${{ steps.calc.outputs.version }}
@@ -131,11 +125,12 @@ jobs:
 
   build:
     needs: version
-    runs-on: kubeadp-home
+    runs-on: ${{ vars.KUBEADP_AGENT_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - name: Reset docker data dir (vfs layers from prior builds)
+        if: ${{ vars.KUBEADP_AGENT_RUNNER != '' }}
         # The runner Pod mounts the node's /mnt/data on /var/lib/docker
         # (scale-set-values.yaml) so vfs layers stop pinning sandbox
         # memory, but on vfs every layer is a full on-disk copy, so anything
@@ -147,6 +142,7 @@ jobs:
           set -uo pipefail
           sudo rm -rf /var/lib/docker/* 2>/dev/null || rm -rf /var/lib/docker/* 2>/dev/null || true
       - name: Wait for DNS
+        if: ${{ vars.KUBEADP_AGENT_RUNNER != '' }}
         # Fresh runner pods can have a broken DNS for the first minutes
         # (BuildKit base-image metadata requests failing with
         # "lookup registry-1.docker.io: i/o timeout" while the same lookups
@@ -176,6 +172,7 @@ jobs:
           cat /etc/resolv.conf
           exit 0
       - name: Start local docker daemon
+        if: ${{ vars.KUBEADP_AGENT_RUNNER != '' }}
         run: |
           set -euo pipefail
           # gVisor has no netfilter (NETLINK_NETFILTER: "Protocol not supported",
@@ -229,7 +226,7 @@ jobs:
           # The heavy stages are built ONE AT A TIME first, then the full image.
           # Why: a single `docker build .` makes BuildKit pull AND extract ALL
           # base images concurrently (rust, node, debian) and run the early RUN
-          # steps of all stages in parallel -- which ran the old ai-server pod
+          # steps of all stages in parallel -- which ran the old orchestrator pod
           # up to 8102 MiB of its 8192 MiB limit in the PULL+EXTRACT phase (run
           # 36716311565). Building the stages sequentially flattens that peak.
           # Stage names: cli-tools agent-builder tools-builder (the runtime
@@ -291,7 +288,7 @@ jobs:
         # build fails, otherwise a failed build leaves the vfs store of the
         # node's data disk in place for the next build. Stop dockerd first so
         # it drops all open file handles.
-        if: always()
+        if: ${{ always() && vars.KUBEADP_AGENT_RUNNER != '' }}
         run: |
           set -uo pipefail
           sudo pkill dockerd 2>/dev/null || pkill dockerd 2>/dev/null || true

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Scripted fake `claude` (stream-json headless harness) for the agent-run
-# black-box test suite (HL-71 claude job engine parity).
+# black-box test suite (claude job engine parity).
 #
 # The engine-aware runner invokes it for `engine:"claude"` jobs (see
 # agent-core/src/runner.rs build_claude_command_and_args):
@@ -8,7 +8,7 @@
 #                  --input-format stream-json --output-format stream-json \
 #                  --verbose [--permission-mode plan] [--resume <session-id>]
 #
-# STRICT flag validation (HL-71 S1): this fake mirrors the real `claude`
+# STRICT flag validation (S1): this fake mirrors the real `claude`
 # CLI's arg parser for the options it knows -- any option outside the
 # allow-list makes it exit 1 with `error: unknown option '<flag>'` (the
 # exact failure the real claude 2.1.322 gave for the agy-only `--mode`
@@ -181,7 +181,7 @@ emit_assistant() {
 
 # emit_synthetic_assistant <text>: one stream-json assistant message carrying
 # model "<synthetic>" -- the shape a FAILING real claude run uses to deliver
-# its reason text without a real model attribution (Defect 2, HL-71 S1).
+# its reason text without a real model attribution (Defect 2, S1).
 emit_synthetic_assistant() {
   printf '{"type":"assistant","message":{"role":"assistant","model":"<synthetic>","content":[{"type":"text","text":"%s"}]},"session_id":"%s"}\n' \
     "$1" "$SESSION_ID"
@@ -200,7 +200,7 @@ emit_error_result() {
 }
 
 # emit_error_result_with_result <err>: the REAL claude error shape (Defect 2,
-# HL-71 S1): the reason lives in the `result` field, there is NO `error`
+# S1): the reason lives in the `result` field, there is NO `error`
 # field.
 emit_error_result_with_result() {
   printf '{"type":"result","subtype":"error","is_error":true,"result":"%s","session_id":"%s"}\n' \

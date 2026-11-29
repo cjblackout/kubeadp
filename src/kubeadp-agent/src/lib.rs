@@ -5,7 +5,7 @@
 //! - [`core`] -- the job-execution engine (state store, git worktrees, job
 //!   lifecycle, hindsight, and -- behind the `server` feature -- the axum
 //!   HTTP API server). All of the former `agent-core` crate.
-//! - [`orchestrate`] -- the process orchestrator for the ai-server pod's
+//! - [`orchestrate`] -- the process orchestrator for the orchestrator pod's
 //!   agent sessions, with an agent-run-compatible REST API. All of the former
 //!   `agent-orchestrate` crate (lib modules).
 //! - [`worker`] -- the HTTP API server that executes agent-run jobs remotely

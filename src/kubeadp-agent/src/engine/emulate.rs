@@ -1,4 +1,4 @@
-//! The E4 emulation layer (design HL-91 section 2.5): [`EmulatingEngine`].
+//! The E4 emulation layer (design section 2.5): [`EmulatingEngine`].
 //!
 //! [`EmulatingEngine`] wraps a registered [`Engine`] and fronts the shared
 //! control surface (`interrupt`, `pause`, `fork`, `compact`, `revert`,
@@ -476,7 +476,7 @@ impl EmulatingEngine {
                 // emulated compact drives the same machinery both engines use
                 // for a resumed turn (the agy trait `start_job` is not wired;
                 // the job layer is the real driver for both agy and claude,
-                // HL-71 S2). The restart is best-effort: a wrapper without an
+                // S2). The restart is best-effort: a wrapper without an
                 // attached config (test/registry usage) or a job row that
                 // cannot be resumed still answers the endpoint honestly -- the
                 // compact record is written and survives for a later resume.

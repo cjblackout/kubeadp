@@ -4,7 +4,7 @@ This document provides a sequential walkthrough of executing an agent task from 
 
 ## Prerequisites
 - Executable `agent-run` client binary.
-- Network access to `agent-run-api` (`export AGENT_RUN_REMOTE="http://kubeadp-agent-worker-service.opencode.svc:8002"`).
+- Network access to `agent-run-api` (`export AGENT_RUN_REMOTE="http://kubeadp-agent-worker.default.svc:8002"`).
 - Authenticated `agy` credentials on the server instance.
 
 ## Execution Workflow
@@ -70,7 +70,7 @@ agent-run diff a1b2c3d4 --stat
 ```
 Output (Git status code, size in bytes, path):
 ```text
-M  21688  apps/ai-server/DOCS.md
+M  21688  docs/DOCS.md
 A  14739  docs/agent-run/api-reference.md
 ```
 

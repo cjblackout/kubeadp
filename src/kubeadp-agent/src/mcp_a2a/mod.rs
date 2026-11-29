@@ -33,7 +33,7 @@
 //!   timeout, so an agent that waits with this tool is WOKEN by the message
 //!   instead of being killed.
 //!
-//! There is no model-driven `inbox` read tool (design HL-113 §7.14): the
+//! There is no model-driven `inbox` read tool (design §7.14): the
 //! harness puts messages into the model's context, the model never has to
 //! decide to read them. The `tool_result` injection channel appends the FULL
 //! framed text of the queued messages (not a count) to the result of every
@@ -674,14 +674,14 @@ impl TryFrom<RawArgs> for WaitMessageArgs {
 #[derive(Clone)]
 pub struct A2aMcpServer {
     ctx: A2aClientCtx,
-    /// The run's durable A2A inbox (design HL-113 §7.14), named by the
+    /// The run's durable A2A inbox (design §7.14), named by the
     /// `KUBEADP_A2A_INBOX_DIR` environment variable. `None` when the run has
     /// no inbox (the receive side answers empty, the other tools change
     /// nothing). Inside a sandbox this is the pod-local HTTP receive side
     /// under the per-run token; a trusted/local invocation uses the direct
     /// database inbox.
     inbox: Option<ReceiveInbox>,
-    /// Whether the user-visible A2A echo is ON (HL-125 3.7): an outgoing
+    /// Whether the user-visible A2A echo is ON (3.7): an outgoing
     /// `send_message`/`reply` result additionally carries an `a2a_echo`
     /// line ("A2A to \<target\> (hop n): \<first 200 chars\>") so the user
     /// sees every message this run sends. Snapshot at server build from
@@ -763,7 +763,7 @@ impl A2aMcpServer {
     /// The result of a SUCCESSFUL outgoing `send_message`/`reply`: the
     /// [`Self::tool_result_value`] result (the fixed-shape send summary plus
     /// the drained `a2a_incoming`/budget handling) THIS time also carries,
-    /// when the user-visible A2A echo is ON (HL-125 3.7), an `a2a_echo` line
+    /// when the user-visible A2A echo is ON (3.7), an `a2a_echo` line
     /// ("A2A to \<target\> (hop n): \<first 200 characters\>") so the user
     /// sees every message this run sends. The `hop` comes from the send
     /// result (the hop the outgoing message carries); the echoed `text` is the

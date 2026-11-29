@@ -1,6 +1,6 @@
 //! Live delivery of A2A messages to a RUNNING job over its stdin pipe.
 //!
-//! Design (HL-113): instead of killing a running `agy` attempt and resuming
+//! Design : instead of killing a running `agy` attempt and resuming
 //! the job with the message as a follow-up turn (the interrupt-and-resume
 //! path in `worker/a2a.rs`), a job that is a member of a real A2A mesh
 //! (jobset) is launched in *live mode*: its `agy` process reads newline

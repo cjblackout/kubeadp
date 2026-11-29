@@ -1,4 +1,4 @@
-//! Integration tests for A2A ingress message processing and validation (HL-59 part B).
+//! Integration tests for A2A ingress message processing and validation (part B).
 #![cfg(feature = "a2a")]
 
 use a2a::{A2AError, Message, Part, Role, SendMessageRequest, TaskState};

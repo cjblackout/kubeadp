@@ -37,43 +37,43 @@ spec:
         - /kubeopencode
         - server
         args:
-        - --address=:{{ .Values.server.service.port }}
+        - --address=:{{ .Values.server.containerPort }}
         {{- if .Values.server.auth.enabled }}
         - --auth-enabled=true
         - --auth-allow-anonymous={{ .Values.server.auth.allowAnonymous }}
         {{- if .Values.server.auth.oidc.enabled }}
-        - --oidc-issuer={{ required "server.auth.oidc.issuer is required" .Values.server.auth.oidc.issuer }}
+        - {{ printf "--oidc-issuer=%s" (required "server.auth.oidc.issuer is required" .Values.server.auth.oidc.issuer) | quote }}
         {{- if .Values.server.auth.oidc.discoveryUrl }}
-        - --oidc-discovery-url={{ .Values.server.auth.oidc.discoveryUrl }}
+        - {{ printf "--oidc-discovery-url=%s" (.Values.server.auth.oidc.discoveryUrl) | quote }}
         {{- end }}
-        - --oidc-client-id={{ required "server.auth.oidc.clientId is required" .Values.server.auth.oidc.clientId }}
-        - --oidc-redirect-url={{ required "server.auth.oidc.redirectUrl is required" .Values.server.auth.oidc.redirectUrl }}
-        - --oidc-scopes={{ join "," .Values.server.auth.oidc.scopes }}
-        - --oidc-username-claim={{ .Values.server.auth.oidc.usernameClaim }}
-        - --oidc-groups-claim={{ .Values.server.auth.oidc.groupsClaim }}
-        - --oidc-username-prefix={{ .Values.server.auth.oidc.usernamePrefix }}
-        - --oidc-groups-prefix={{ .Values.server.auth.oidc.groupsPrefix }}
-        - --oidc-session-lifetime={{ .Values.server.auth.oidc.sessionLifetime }}
+        - {{ printf "--oidc-client-id=%s" (required "server.auth.oidc.clientId is required" .Values.server.auth.oidc.clientId) | quote }}
+        - {{ printf "--oidc-redirect-url=%s" (required "server.auth.oidc.redirectUrl is required" .Values.server.auth.oidc.redirectUrl) | quote }}
+        - {{ printf "--oidc-scopes=%s" (join "," .Values.server.auth.oidc.scopes) | quote }}
+        - {{ printf "--oidc-username-claim=%s" (.Values.server.auth.oidc.usernameClaim) | quote }}
+        - {{ printf "--oidc-groups-claim=%s" (.Values.server.auth.oidc.groupsClaim) | quote }}
+        - {{ printf "--oidc-username-prefix=%s" (.Values.server.auth.oidc.usernamePrefix) | quote }}
+        - {{ printf "--oidc-groups-prefix=%s" (.Values.server.auth.oidc.groupsPrefix) | quote }}
+        - {{ printf "--oidc-session-lifetime=%s" (.Values.server.auth.oidc.sessionLifetime) | quote }}
         {{- if .Values.server.auth.oidc.requiredGroups }}
-        - --oidc-required-groups={{ join "," .Values.server.auth.oidc.requiredGroups }}
+        - {{ printf "--oidc-required-groups=%s" (join "," .Values.server.auth.oidc.requiredGroups) | quote }}
         {{- end }}
         {{- range $k, $v := .Values.server.auth.oidc.requiredClaims }}
-        - --oidc-required-claim={{ $k }}={{ $v }}
+        - {{ printf "--oidc-required-claim=%s=%v" $k $v | quote }}
         {{- end }}
         {{- if .Values.server.auth.oidc.extraAudiences }}
-        - --oidc-extra-audiences={{ join "," .Values.server.auth.oidc.extraAudiences }}
+        - {{ printf "--oidc-extra-audiences=%s" (join "," .Values.server.auth.oidc.extraAudiences) | quote }}
         {{- end }}
         {{- if .Values.server.auth.oidc.allowUnverifiedEmail }}
         - --oidc-allow-unverified-email=true
         {{- end }}
         {{- range $k, $v := .Values.server.auth.oidc.authParams }}
-        - --oidc-auth-param={{ $k }}={{ $v }}
+        - {{ printf "--oidc-auth-param=%s=%v" $k $v | quote }}
         {{- end }}
         {{- if .Values.server.auth.oidc.postLogoutRedirectUrl }}
-        - --oidc-post-logout-redirect-url={{ .Values.server.auth.oidc.postLogoutRedirectUrl }}
+        - {{ printf "--oidc-post-logout-redirect-url=%s" (.Values.server.auth.oidc.postLogoutRedirectUrl) | quote }}
         {{- end }}
         {{- if .Values.server.auth.oidc.allowedGroups }}
-        - --oidc-allowed-groups={{ join "," .Values.server.auth.oidc.allowedGroups }}
+        - {{ printf "--oidc-allowed-groups=%s" (join "," .Values.server.auth.oidc.allowedGroups) | quote }}
         {{- end }}
         {{- if .Values.server.auth.oidc.caSecretName }}
         - --oidc-ca-file=/etc/oidc-ca/ca.crt
@@ -117,7 +117,7 @@ spec:
         resources:
           {{- toYaml .Values.server.resources | nindent 10 }}
         ports:
-        - containerPort: {{ .Values.server.service.port }}
+        - containerPort: {{ .Values.server.containerPort }}
           name: http
           protocol: TCP
       {{- with .Values.server.nodeSelector }}

@@ -1,4 +1,4 @@
-//! Capability reporting (design HL-91 section 2.3).
+//! Capability reporting (design section 2.3).
 //!
 //! [`Capability`] is an engine's answer for one endpoint key:
 //! `native` (the engine implements it itself), `emulated` (the emulation
@@ -30,7 +30,7 @@ pub enum Capability {
 /// A stable endpoint key name (identical across engines).
 pub type CapEndpointKey = &'static str;
 
-/// One A2A injection channel (design HL-113 §7.14): the native context
+/// One A2A injection channel (design §7.14): the native context
 /// channel a harness uses to put a queued A2A message into a run's model
 /// context. The injection is the acknowledgement; a channel that delivered a
 /// message marks it `injected` in the run's inbox
@@ -67,7 +67,7 @@ impl InjectChannel {
     }
 }
 
-/// The injection channels each engine supports (design HL-113 §7.14). All
+/// The injection channels each engine supports (design §7.14). All
 /// engines support `hook`, `tool_result` and `idle_turn` (the parity
 /// requirement: the agy hook channel is a native agy plugin `PreInvocation`
 /// hook, verified live; the Claude Code hook channel is the
@@ -233,7 +233,7 @@ pub struct CapabilityTable {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transport: Option<Transport>,
     pub endpoints: BTreeMap<CapEndpointKey, Capability>,
-    /// The A2A injection channels this engine supports (design HL-113 §7.14,
+    /// The A2A injection channels this engine supports (design §7.14,
     /// [`inject_channels`]); empty (and omitted) for engines without
     /// injection.
     #[serde(skip_serializing_if = "Vec::is_empty")]

@@ -53,7 +53,7 @@ pub fn build_router(
     let auth = Arc::new(crate::core::auth::AuthManager::new());
     let rc_state = RemoteControlState::default();
     let state_root = core_config.state_root.clone();
-    // The escalation ladder (design HL-113 §7.14, phase 2): the session
+    // The escalation ladder (design §7.14, phase 2): the session
     // inboxes live under the shared agent-run state root, and the ladder
     // knobs are the shared a2a_ack_secs / a2a_force_secs / inbox TTL keys
     // (captured before the config moves into the core router).
@@ -70,7 +70,7 @@ pub fn build_router(
         rc_state.clone(),
     );
 
-    // Engine-aware base router (HL-91 E1/E5): the orchestrator merges the
+    // Engine-aware base router (E1/E5): the orchestrator merges the
     // same router the worker uses so `/api/v1/capabilities` and the E4
     // run-control routes resolve; the registry carries the claude session
     // engine and the agy job engine (the orchestrator's roles per the E5

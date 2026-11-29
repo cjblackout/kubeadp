@@ -1,5 +1,5 @@
-//! Engine-agnostic durable per-run A2A inbox (design HL-113 §7.14, phase 3;
-//! design HL-125 stream 3 C2: refactored behind an [`InboxStore`] type).
+//! Engine-agnostic durable per-run A2A inbox (design §7.14, phase 3;
+//! design stream 3 C2: refactored behind an [`InboxStore`] type).
 //!
 //! Every message accepted by the ingress (after the existing checks: framing
 //! as untrusted data, idempotency by message id, hop limit, size caps) is

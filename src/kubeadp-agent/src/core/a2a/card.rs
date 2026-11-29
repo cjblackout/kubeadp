@@ -81,7 +81,7 @@ pub(crate) fn pod_name_from(names: &[&str], role: &str) -> String {
 ///
 /// `KUBEADP_A2A_URL` (when set to a non-empty value) is authoritative -- the
 /// manifests point it at the pod's cluster Service DNS (e.g.
-/// `http://kubeadp-agent-worker-service.opencode.svc:8002`) so the advertised
+/// `http://kubeadp-agent-worker.default.svc:8002`) so the advertised
 /// address is reachable by clients. When it is unset the configured listen
 /// address is used as the documented fallback.
 pub fn advertised_url(listen: &str) -> String {
@@ -254,11 +254,11 @@ mod tests {
         {
             let _g = testenv::Guard::set(&[(
                 "KUBEADP_A2A_URL",
-                Some("http://kubeadp-agent-worker-service.opencode.svc:8002"),
+                Some("http://kubeadp-agent-worker.default.svc:8002"),
             )]);
             assert_eq!(
                 advertised_url("http://0.0.0.0:8002"),
-                "http://kubeadp-agent-worker-service.opencode.svc:8002"
+                "http://kubeadp-agent-worker.default.svc:8002"
             );
         }
         // Unset -> the documented listen fallback (never a pod hostname).

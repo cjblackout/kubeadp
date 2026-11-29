@@ -1,4 +1,4 @@
-//! The NATIVE agy plugin carrying the A2A hook channel (design HL-113 §7.14,
+//! The NATIVE agy plugin carrying the A2A hook channel (design §7.14,
 //! phase 2; verified live against agy 1.5.5). agy rejects Claude-format
 //! plugins for hooks (a converted plugin's `PreInvocation` is dropped) and
 //! rejects `--settings` hooks, so the plugin is native: a plugin ROOT with

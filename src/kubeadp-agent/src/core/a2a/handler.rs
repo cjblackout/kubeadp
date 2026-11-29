@@ -69,7 +69,7 @@ pub fn a2a_rate_limited(msg: impl Into<String>) -> A2AError {
 }
 
 /// Trusted delivery metadata the ingress extracted from a `SendMessage`
-/// request (design HL-113 §7.14, phase 2): the receiver-verified hop count
+/// request (design §7.14, phase 2): the receiver-verified hop count
 /// and the `interrupt: true` escalation request. Never derived from the
 /// framed content.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

@@ -1,4 +1,4 @@
-//! Minimal default implementations helper (design HL-91 E1: "a minimal
+//! Minimal default implementations helper (design E1: "a minimal
 //! default-implementations helper if the design calls for it").
 //!
 //! [`EmptyEngineCtx`] is the default [`crate::engine::EngineCtx`] used before

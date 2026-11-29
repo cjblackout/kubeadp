@@ -95,8 +95,12 @@ server:
   replicas: 1
 
   # Service configuration
+  # Port the server listens on inside the Pod (unprivileged).
+  containerPort: 2746
+
   service:
     type: ClusterIP
+    # Port of the Service (targets the container port).
     port: 2746
     # Optional name of the Service (default <release>-server).
     name: ""

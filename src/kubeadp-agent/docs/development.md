@@ -12,7 +12,7 @@ The system is organized into three Rust crates located under `src/`:
 
 Deployment and infrastructure definitions:
 - `docker/agent-run-api/`: Container build definition.
-- `apps/kubeadp-agent-worker/manifest.yaml`: Kubernetes Deployment, Service, PVCs, and CiliumNetworkPolicy.
+- The worker manifest in your deployment repository: Kubernetes Deployment, Service, PVCs, and a NetworkPolicy.
 
 ## Source Build
 

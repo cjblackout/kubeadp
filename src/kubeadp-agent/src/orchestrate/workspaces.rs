@@ -412,7 +412,7 @@ pub fn resolve_supervisor_config_with_env(
             let transcript = base.resolve_session_file(sess);
             sess.transcript_path = Some(transcript);
         }
-        // HL-91 E5 cross-use: the supervisor-level agy path overrides every
+        // E5 cross-use: the supervisor-level agy path overrides every
         // session's agy binary (the per-session value only matters when no
         // supervisor-wide path is configured).
         if let Some(agy_path) = &base.agy_path {

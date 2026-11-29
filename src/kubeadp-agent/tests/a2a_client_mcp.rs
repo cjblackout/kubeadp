@@ -353,7 +353,7 @@ async fn mcp_a2a_tools_round_trip() {
     let val: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert_eq!(val["id"], "t-1");
     assert_eq!(val["status"]["state"], "TASK_STATE_WORKING");
-    // USER-VISIBLE ECHO (HL-125 3.7): the outgoing result carries the
+    // USER-VISIBLE ECHO (3.7): the outgoing result carries the
     // transcript line for the sent message, capped to 200 chars.
     let echo = val["a2a_echo"].as_str().unwrap_or_default();
     assert!(
@@ -480,7 +480,7 @@ async fn mcp_a2a_tools_round_trip() {
     std::env::remove_var("A2A_SELF_NAME");
 }
 
-/// The outgoing echo (HL-125 3.7): the sent text is echoed to the transcript
+/// The outgoing echo (3.7): the sent text is echoed to the transcript
 /// as "A2A to <target> (hop n): ...", capped at 200 characters with no
 /// control characters -- and the ONE switch off removes the echo while the
 /// send summary shape stays intact. The echo is snapshotted at server build

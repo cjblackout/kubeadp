@@ -1,4 +1,4 @@
-//! E4 run-control endpoints (design HL-91 section 2.5): `interrupt`, `pause`,
+//! E4 run-control endpoints (design section 2.5): `interrupt`, `pause`,
 //! `compact`, `fork`, `revert` and `todo`, all addressed by run id.
 //!
 //! A request resolves the [`Run`] through [`crate::state::RunRegistry`] and the run's
@@ -262,7 +262,7 @@ pub async fn permissions_run(
 }
 
 // ---------------------------------------------------------------------------
-// Job-scoped run control (`/api/v1/jobs/{job_id}/...`, HL-71 S2).
+// Job-scoped run control (`/api/v1/jobs/{job_id}/...`, S2).
 //
 // The job surface resolves the job row on demand (prefix-tolerant) and gates
 // on the recorded engine's reported capability; the same emulation wrapper

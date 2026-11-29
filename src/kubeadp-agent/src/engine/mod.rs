@@ -1,4 +1,4 @@
-//! The pluggable engine layer (design HL-91 section 2).
+//! The pluggable engine layer (design section 2).
 //!
 //! [`Engine`] is the object-safe, async, `Send + Sync` trait every harness
 //! (claude, agy, later engines) implements. It has a job mode and a session
@@ -25,7 +25,7 @@ pub mod emulate;
 pub mod errors;
 pub mod run;
 
-/// The claude engine (HL-91 E2): stream-json job driver, transcript parser
+/// The claude engine (E2): stream-json job driver, transcript parser
 /// and the PTY session adapter over the supervisor machinery.
 pub mod claude;
 
@@ -188,7 +188,7 @@ pub enum ServerDelivery {
     Err(String),
 }
 
-/// The engine trait (design HL-91 2.2). Object-safe, async where needed,
+/// The engine trait (design 2.2). Object-safe, async where needed,
 /// `Send + Sync`. Methods without an explicit default return an
 /// `Unsupported` error via [`agnostic`] so a partial engine implementation
 /// still satisfies the conformance contract honestly.
@@ -246,7 +246,7 @@ pub trait Engine: Send + Sync {
     /// Extracts or returns the engine-specific conversation context identifier.
     fn conversation_id(&self, job: &JobMetadata) -> Option<ContextId>;
 
-    // ---- A2A idle step (design HL-113 §7.14, stream-3 C3) -----------------
+    // ---- A2A idle step (design §7.14, stream-3 C3) -----------------
 
     /// Whether the run is idle at a turn boundary -- the `idle_turn` step of
     /// the A2A escalation ladder (§7.14) may start the next turn with a queued
