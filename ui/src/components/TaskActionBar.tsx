@@ -38,6 +38,8 @@ export default function TaskActionBar({ namespace, name, agentName, engine, isCo
     fork: 'fork',
     revert: 'revert',
     pause: 'pause',
+    resume: 'job.resume',
+    unrevert: 'unrevert',
   };
 
   // Mutations
@@ -108,6 +110,33 @@ export default function TaskActionBar({ namespace, name, agentName, engine, isCo
     mutationFn: () => api.forkTask(namespace, name),
     onSuccess: (res) => {
       addToast(`Task Forked: New job id: ${res.job_id}`, 'success');
+      queryClient.invalidateQueries({ queryKey: ['task', namespace, name] });
+    },
+    onError: (err: any) => addToast(`Action Failed: ${err.message}`, 'error'),
+  });
+
+  const resumeMut = useMutation({
+    mutationFn: () => api.resumeTask(namespace, name),
+    onSuccess: () => {
+      addToast('Resume requested', 'success');
+      queryClient.invalidateQueries({ queryKey: ['task', namespace, name] });
+    },
+    onError: (err: any) => addToast(`Action Failed: ${err.message}`, 'error'),
+  });
+
+  const unrevertMut = useMutation({
+    mutationFn: () => api.unrevertTask(namespace, name),
+    onSuccess: () => {
+      addToast('Unrevert requested', 'success');
+      queryClient.invalidateQueries({ queryKey: ['task', namespace, name] });
+    },
+    onError: (err: any) => addToast(`Action Failed: ${err.message}`, 'error'),
+  });
+
+  const cleanMut = useMutation({
+    mutationFn: () => api.cleanTask(namespace, name),
+    onSuccess: () => {
+      addToast('Clean requested', 'success');
       queryClient.invalidateQueries({ queryKey: ['task', namespace, name] });
     },
     onError: (err: any) => addToast(`Action Failed: ${err.message}`, 'error'),
@@ -222,6 +251,39 @@ export default function TaskActionBar({ namespace, name, agentName, engine, isCo
           className="px-2.5 py-1 text-xs font-medium text-stone-700 bg-white border border-stone-200 rounded-lg hover:bg-stone-50 transition-colors shadow-sm"
         >
           Fork {isEmulated('fork') && <span className="text-[10px] text-amber-600">(emulated)</span>}
+        </button>
+      )}
+
+      {/* Resume */}
+      {isSupported('resume') && (
+        <button
+          onClick={() => resumeMut.mutate()}
+          disabled={resumeMut.isPending}
+          className="px-2.5 py-1 text-xs font-medium text-stone-700 bg-white border border-stone-200 rounded-lg hover:bg-stone-50 transition-colors shadow-sm"
+        >
+          Resume {isEmulated('resume') && <span className="text-[10px] text-amber-600">(emulated)</span>}
+        </button>
+      )}
+
+      {/* Unrevert */}
+      {isSupported('unrevert') && (
+        <button
+          onClick={() => unrevertMut.mutate()}
+          disabled={unrevertMut.isPending}
+          className="px-2.5 py-1 text-xs font-medium text-stone-700 bg-white border border-stone-200 rounded-lg hover:bg-stone-50 transition-colors shadow-sm"
+        >
+          Unrevert {isEmulated('unrevert') && <span className="text-[10px] text-amber-600">(emulated)</span>}
+        </button>
+      )}
+
+      {/* Clean */}
+      {isSupported('clean') && (
+        <button
+          onClick={() => cleanMut.mutate()}
+          disabled={cleanMut.isPending}
+          className="px-2.5 py-1 text-xs font-medium text-stone-700 bg-white border border-stone-200 rounded-lg hover:bg-stone-50 transition-colors shadow-sm"
+        >
+          Clean {isEmulated('clean') && <span className="text-[10px] text-amber-600">(emulated)</span>}
         </button>
       )}
 

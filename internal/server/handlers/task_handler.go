@@ -437,6 +437,10 @@ func taskToResponse(task *kubeopenv1alpha1.Task) types.TaskResponse {
 		resp.Timeout = task.Spec.Timeout.Duration.String()
 	}
 
+	resp.Job = task.Status.Job
+	resp.ActionRequests = task.Spec.ActionRequests
+	resp.Actions = task.Status.Actions
+
 	if task.Spec.AgentRef != nil {
 		resp.AgentRef = &types.AgentReference{
 			Name: task.Spec.AgentRef.Name,

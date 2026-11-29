@@ -49,10 +49,23 @@ export interface TodoItem {
 }
 
 export interface TaskAction {
+  id?: string;
   type: string;
   by?: string;
   time?: string;
   result?: string;
+  error?: string;
+}
+
+export interface TaskActionRequest {
+  id: string;
+  type: string;
+  by?: string;
+  prompt?: string;
+  only?: string[];
+  exclude?: string[];
+  files?: string[];
+  model?: string;
 }
 
 export interface TaskJobStatus {
@@ -65,6 +78,12 @@ export interface TaskJobStatus {
   branch?: string;
   worktree?: string;
   commit?: string;
+  commits?: string[];
+  startedAt?: string;
+  finishedAt?: string;
+  result?: string;
+  usage?: { input?: number; output?: number; reasoning?: number; cache?: number };
+  cost?: string;
   diff?: DiffStat;
   todo?: TodoItem[];
   pendingPermissions?: number;
@@ -82,6 +101,8 @@ export interface Task {
   podName?: string;
   session?: SessionInfo;
   job?: TaskJobStatus;
+  actionRequests?: TaskActionRequest[];
+  actions?: TaskAction[];
   startTime?: string;
   completionTime?: string;
   duration?: string;
@@ -766,7 +787,16 @@ export interface RegistryListResponse {
 /** Builds an Error from a failed response, preferring the server's message. */
 async function httpError(res: Response): Promise<Error> {
   const body = await res.json().catch(() => null);
-  return new Error(body?.message || body?.error || `HTTP ${res.status}`);
+  const err = new Error(body?.message || body?.error || `HTTP ${res.status}`) as Error & { status?: number };
+  err.status = res.status;
+  return err;
+}
+
+/** react-query retry policy: never retry a 4xx answer (nothing will change), retry others twice. */
+export function retryUnlessClientError(failureCount: number, error: unknown): boolean {
+  const status = (error as { status?: number })?.status;
+  if (status !== undefined && status >= 400 && status < 500) return false;
+  return failureCount < 2;
 }
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
@@ -780,7 +810,9 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 
   if (!response.ok) {
     const error = await response.json().catch(() => ({ error: 'Unknown error' }));
-    throw new Error(error.message || error.error || `HTTP ${response.status}`);
+    const err = new Error(error.message || error.error || `HTTP ${response.status}`) as Error & { status?: number };
+    err.status = response.status;
+    throw err;
   }
 
   if (response.status === 204) {
@@ -905,6 +937,17 @@ export const api = {
 
   forkTask: (namespace: string, name: string) =>
     request<{ status: string; job_id: string }>(`/namespaces/${namespace}/tasks/${name}/fork`, {
+      method: 'POST',
+    }),
+
+  resumeTask: (namespace: string, name: string, prompt?: string) =>
+    request<{ status: string; actionId?: string }>(`/namespaces/${namespace}/tasks/${name}/resume`, {
+      method: 'POST',
+      body: JSON.stringify({ prompt }),
+    }),
+
+  unrevertTask: (namespace: string, name: string) =>
+    request<{ status: string; actionId?: string }>(`/namespaces/${namespace}/tasks/${name}/unrevert`, {
       method: 'POST',
     }),
 

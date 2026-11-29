@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import api from '../api/client';
+import api, { retryUnlessClientError } from '../api/client';
 
 interface TaskDiffViewerProps {
   namespace: string;
@@ -10,7 +10,8 @@ interface TaskDiffViewerProps {
 export default function TaskDiffViewer({ namespace, name }: TaskDiffViewerProps) {
   const [showStat, setShowStat] = useState(false);
 
-  const { data: diff, isLoading, error } = useQuery({
+  const { data: diff, isLoading, error, refetch } = useQuery({
+    retry: retryUnlessClientError,
     queryKey: ['taskDiff', namespace, name, showStat],
     queryFn: () => api.getTaskDiff(namespace, name, showStat),
   });
@@ -32,7 +33,12 @@ export default function TaskDiffViewer({ namespace, name }: TaskDiffViewerProps)
 
       <div className="always-dark bg-stone-900 text-stone-100 p-4 font-mono text-xs overflow-x-auto max-h-[500px]">
         {isLoading && <div className="text-stone-500">Loading diff...</div>}
-        {error && <div className="text-rose-400">Error loading diff: {(error as Error).message}</div>}
+        {!!error && (
+          <div className="text-rose-400">
+            Error loading diff: {(error as Error).message}{' '}
+            <button onClick={() => refetch()} className="underline text-stone-100">Retry</button>
+          </div>
+        )}
         {!isLoading && !error && !diff && <div className="text-stone-500">No changes detected in worktree.</div>}
         {!isLoading && !error && diff && (
           <pre className="whitespace-pre">

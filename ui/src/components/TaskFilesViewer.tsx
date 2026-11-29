@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import api from '../api/client';
+import api, { retryUnlessClientError } from '../api/client';
 
 interface TaskFilesViewerProps {
   namespace: string;
@@ -10,7 +10,8 @@ interface TaskFilesViewerProps {
 export default function TaskFilesViewer({ namespace, name }: TaskFilesViewerProps) {
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
 
-  const { data: files, isLoading: filesLoading } = useQuery({
+  const { data: files, isLoading: filesLoading, error: filesError, refetch: refetchFiles } = useQuery({
+    retry: retryUnlessClientError,
     queryKey: ['taskFiles', namespace, name],
     queryFn: () => api.getTaskFiles(namespace, name),
   });
@@ -27,6 +28,12 @@ export default function TaskFilesViewer({ namespace, name }: TaskFilesViewerProp
       <div className="w-full sm:w-1/3 max-h-40 sm:max-h-none border-b sm:border-b-0 sm:border-r border-stone-200 overflow-y-auto p-3 bg-stone-50">
         <h4 className="text-xs font-semibold text-stone-500 uppercase tracking-wider mb-2">Worktree Files</h4>
         {filesLoading && <div className="text-xs text-stone-400">Loading files...</div>}
+        {!!filesError && (
+          <div className="text-xs text-red-600">
+            {(filesError as Error).message}{' '}
+            <button onClick={() => refetchFiles()} className="underline">Retry</button>
+          </div>
+        )}
         {files && files.length === 0 && <div className="text-xs text-stone-400">No files found</div>}
         <ul className="space-y-1">
           {files?.map((file) => (

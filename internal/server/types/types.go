@@ -178,6 +178,13 @@ type TaskResponse struct {
 	CreatedAt      time.Time               `json:"createdAt"`
 	Conditions     []Condition             `json:"conditions,omitempty"`
 	Labels         map[string]string       `json:"labels,omitempty"`
+
+	// Job mirrors status.job (the kubeadp-agent worker job).
+	Job *kubeopenv1alpha1.JobStatus `json:"job,omitempty"`
+	// ActionRequests are the declared actions (spec.actionRequests).
+	ActionRequests []kubeopenv1alpha1.TaskActionRequest `json:"actionRequests,omitempty"`
+	// Actions is the history of executed actionRequests (status.actions).
+	Actions []kubeopenv1alpha1.TaskAction `json:"actions,omitempty"`
 }
 
 // SessionInfoResponse represents session information in API responses

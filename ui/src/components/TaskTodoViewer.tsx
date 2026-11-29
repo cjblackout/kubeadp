@@ -1,6 +1,6 @@
 import React from 'react';
 import { useQuery } from '@tanstack/react-query';
-import api from '../api/client';
+import api, { retryUnlessClientError } from '../api/client';
 
 interface TaskTodoViewerProps {
   namespace: string;
@@ -8,7 +8,8 @@ interface TaskTodoViewerProps {
 }
 
 export default function TaskTodoViewer({ namespace, name }: TaskTodoViewerProps) {
-  const { data: todos, isLoading } = useQuery({
+  const { data: todos, isLoading, error, refetch } = useQuery({
+    retry: retryUnlessClientError,
     queryKey: ['taskTodo', namespace, name],
     queryFn: () => api.getTaskTodo(namespace, name),
   });
@@ -17,6 +18,12 @@ export default function TaskTodoViewer({ namespace, name }: TaskTodoViewerProps)
     <div className="bg-white border border-stone-200 rounded-xl p-4">
       <h4 className="text-xs font-semibold text-stone-600 uppercase tracking-wider mb-3">Agent Task Checklist</h4>
       {isLoading && <div className="text-xs text-stone-400">Loading checklist...</div>}
+      {!!error && (
+        <div className="text-xs text-red-600">
+          {(error as Error).message}{' '}
+          <button onClick={() => refetch()} className="underline">Retry</button>
+        </div>
+      )}
       {todos && todos.length === 0 && <div className="text-xs text-stone-400">No items reported.</div>}
       <ul className="space-y-2">
         {todos?.map((item, idx) => (

@@ -11,6 +11,7 @@ import ConfirmDialog from '../components/ConfirmDialog';
 import Breadcrumbs from '../components/Breadcrumbs';
 import YamlViewer from '../components/YamlViewer';
 import TaskActionBar from '../components/TaskActionBar';
+import { TaskJobPanel, TaskActionsPanel } from '../components/TaskJobPanel';
 import TaskFilesViewer from '../components/TaskFilesViewer';
 import TaskDiffViewer from '../components/TaskDiffViewer';
 import TaskTodoViewer from '../components/TaskTodoViewer';
@@ -343,6 +344,9 @@ function TaskDetailPage() {
                 </dd>
               </div>
             )}
+
+            <TaskJobPanel task={task} />
+            <TaskActionsPanel task={task} />
 
             {/* Session Summary */}
             {task.session && (
