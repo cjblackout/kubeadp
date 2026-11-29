@@ -11,9 +11,11 @@ interface JobActionBarProps {
   agentName?: string;
   engine?: string;
   isCompleted?: boolean;
+  /** Worker status of the bound job (a job that finished successfully can only be retried with a follow-up prompt). */
+  workerStatus?: string;
 }
 
-export default function JobActionBar({ namespace, name, agentName, engine, isCompleted }: JobActionBarProps) {
+export default function JobActionBar({ namespace, name, agentName, engine, isCompleted, workerStatus }: JobActionBarProps) {
   const queryClient = useQueryClient();
   const { addToast } = useToast();
 
@@ -308,10 +310,15 @@ export default function JobActionBar({ namespace, name, agentName, engine, isCom
               {showPromptModal === 'message' && 'Send message to job'}
               {showPromptModal === 'commit' && 'Commit changes'}
             </h3>
+            {showPromptModal === 'retry' && workerStatus === 'done' && (
+              <p className="text-xs text-stone-500">
+                This job finished successfully. A retry needs a follow-up prompt that tells it what to do next.
+              </p>
+            )}
             <textarea
               value={promptText}
               onChange={(e) => setPromptText(e.target.value)}
-              placeholder="Enter text..."
+              placeholder={showPromptModal === 'commit' ? 'Commit message' : 'Enter text...'}
               rows={4}
               className="w-full text-xs font-mono p-2 border border-stone-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-primary-500"
             />
@@ -333,7 +340,11 @@ export default function JobActionBar({ namespace, name, agentName, engine, isCom
                   setShowPromptModal(null);
                   setPromptText('');
                 }}
-                className="px-3 py-1.5 text-xs font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700"
+                disabled={
+                  !promptText.trim() &&
+                  (showPromptModal === 'message' || (showPromptModal === 'retry' && workerStatus === 'done'))
+                }
+                className="px-3 py-1.5 text-xs font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 disabled:opacity-40"
               >
                 Submit
               </button>
