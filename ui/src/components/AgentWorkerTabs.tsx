@@ -239,7 +239,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
           <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">
             Worker Jobs ({jobs?.length ?? 0})
           </h3>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <select
               value={jobEngineFilter}
               onChange={(e) => setJobEngineFilter(e.target.value)}
@@ -276,10 +276,10 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
         ) : (
           <div className="divide-y divide-stone-100 border border-stone-200 rounded-lg overflow-hidden bg-white">
             {jobs.map((job) => (
-              <div key={job.id} className="p-3 hover:bg-stone-50/60 flex items-center justify-between">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-mono font-medium text-stone-900">{job.id}</span>
+              <div key={job.job_id} className="p-3 hover:bg-stone-50/60 flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-mono font-medium text-stone-900">{job.job_id}</span>
                     <span className={`text-[10px] uppercase font-mono px-1.5 py-0.5 rounded font-semibold ${
                       job.status === 'running' ? 'bg-blue-100 text-blue-700' :
                       job.status === 'done' ? 'bg-emerald-100 text-emerald-700' :
@@ -296,10 +296,14 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
                   {job.project && (
                     <p className="text-[11px] text-stone-500 mt-1">Project: <span className="font-mono">{job.project}</span></p>
                   )}
+                  {job.prompt && (
+                    <p className="text-[11px] text-stone-600 mt-1 line-clamp-2 break-words">{job.prompt}</p>
+                  )}
+                  {job.error && <p className="text-[11px] text-red-600 mt-1 break-words">{job.error}</p>}
                 </div>
-                <div className="text-right">
-                  {job.elapsed_seconds !== undefined && (
-                    <span className="text-xs text-stone-400 font-mono">{job.elapsed_seconds}s</span>
+                <div className="text-right shrink-0">
+                  {job.created_at && (
+                    <span className="text-[11px] text-stone-400 font-mono">{new Date(job.created_at).toLocaleString()}</span>
                   )}
                 </div>
               </div>

@@ -432,13 +432,17 @@ export interface ProjectEntry {
   path?: string;
 }
 
+// WorkerJob is a job record of the Agent's kubeadp-agent worker (REST: agents/{name}/worker/jobs).
 export interface WorkerJob {
-  id: string;
+  job_id: string;
   project?: string;
+  prompt?: string;
   engine?: string;
   status: string;
-  elapsed_seconds?: number;
-  job_name?: string;
+  created_at?: string;
+  started_at?: string;
+  completed_at?: string;
+  error?: string;
 }
 
 export interface AuthStatusResponse {
