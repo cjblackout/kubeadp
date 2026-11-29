@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Outlet, NavLink, Link, useLocation } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import api from '../api/client';
@@ -6,7 +6,7 @@ import { useNamespace } from '../contexts/NamespaceContext';
 import NamespaceSelector from './NamespaceSelector';
 import ToastContainer from './ToastContainer';
 import logoImg from '../assets/logo.png';
-import { getToken, logout } from '../auth';
+import { currentSession, isSignedIn, logout, SESSION_EVENT } from '../auth';
 
 function useServerVersion() {
   const { data } = useQuery({
@@ -20,6 +20,12 @@ function useServerVersion() {
 function Layout() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [signedIn, setSignedIn] = useState(isSignedIn());
+  useEffect(() => {
+    const update = () => setSignedIn(isSignedIn());
+    window.addEventListener(SESSION_EVENT, update);
+    return () => window.removeEventListener(SESSION_EVENT, update);
+  }, []);
   const location = useLocation();
   const serverVersion = useServerVersion();
   const { namespace, setNamespace, ALL_NAMESPACES } = useNamespace();
@@ -232,10 +238,11 @@ function Layout() {
             <div className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
             <span className="font-display truncate">{serverVersion}</span>
           </div>
-          {getToken() && (
+          {signedIn && (
             <button
               type="button"
               onClick={() => void logout()}
+              title={currentSession().user}
               className="underline hover:text-sidebar-text shrink-0"
             >
               Sign out

@@ -269,6 +269,13 @@ type stubOIDC struct {
 	fail        bool
 }
 
+func (s stubOIDC) CookieToken(r *http.Request) (string, bool) {
+	c, err := r.Cookie("kubeadp_session")
+	if err != nil {
+		return "", false
+	}
+	return c.Value, true
+}
 func (s stubOIDC) Handles(token string) bool { return token == s.issuerToken || token == "bad-oidc" }
 func (s stubOIDC) Authenticate(_ context.Context, token string) (*oidc.Identity, error) {
 	if token == "bad-oidc" || s.fail {
@@ -322,5 +329,45 @@ func TestAuth_NonOIDCTokenStillUsesTokenReview(t *testing.T) {
 	h.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
 		t.Fatalf("status %d", w.Code)
+	}
+}
+
+func TestAuth_SessionCookieAuthenticatesAndRequiresCSRFHeaderForWrites(t *testing.T) {
+	h := Auth(fake.NewSimpleClientset(), AuthConfig{Enabled: true, OIDC: stubOIDC{issuerToken: "cookie-token"}})(successHandler)
+	do := func(method string, header bool) int {
+		req := httptest.NewRequest(method, "/", nil)
+		req.AddCookie(&http.Cookie{Name: "kubeadp_session", Value: "cookie-token"})
+		if header {
+			req.Header.Set("X-Requested-With", "kubeadp")
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		return w.Code
+	}
+	if c := do(http.MethodGet, false); c != http.StatusOK {
+		t.Fatalf("GET with cookie: %d", c)
+	}
+	if c := do(http.MethodPost, false); c != http.StatusForbidden {
+		t.Fatalf("POST with cookie and no CSRF header must be 403, got %d", c)
+	}
+	if c := do(http.MethodPost, true); c != http.StatusOK {
+		t.Fatalf("POST with cookie and CSRF header: %d", c)
+	}
+}
+
+type notAllowedOIDC struct{ stubOIDC }
+
+func (notAllowedOIDC) Authenticate(_ context.Context, _ string) (*oidc.Identity, error) {
+	return nil, oidc.ErrNotAllowed
+}
+
+func TestAuth_NotAllowedUserGets403(t *testing.T) {
+	h := Auth(fake.NewSimpleClientset(), AuthConfig{Enabled: true, OIDC: notAllowedOIDC{stubOIDC{issuerToken: "t"}}})(successHandler)
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Authorization", "Bearer t")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("status %d, want 403", w.Code)
 	}
 }

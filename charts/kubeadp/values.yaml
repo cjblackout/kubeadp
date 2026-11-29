@@ -129,7 +129,22 @@ server:
       groupsPrefix: "oidc:"
       # Only these groups (raw names) are taken from the token; empty takes all.
       allowedGroups: []
-      # Secret with the cookie key (required, >= 32 random bytes) and the optional client secret.
+      # A login fails (403) unless the user has one of these groups (raw names).
+      requiredGroups: []
+      # claim: value pairs that must match (dotted path; a list claim must contain the value).
+      requiredClaims: {}
+      # Accept tokens issued to these other clients of the provider too (for example a CLI plugin).
+      extraAudiences: []
+      # Allow an email username claim whose email_verified is not true.
+      allowUnverifiedEmail: false
+      # Extra authorization request parameters, for example {prompt: login, acr_values: "2"}.
+      authParams: {}
+      # Absolute lifetime of a login; refreshing does not extend it.
+      sessionLifetime: 12h
+      # Where the provider sends the browser after logout (default: the dashboard root).
+      postLogoutRedirectUrl: ""
+      # Secret with the cookie key (required, >= 32 random bytes; several comma separated keys, newest first,
+      # allow rotation) and the optional client secret.
       secretName: ""
       cookieSecretKey: cookie-secret
       clientSecretKey: client-secret

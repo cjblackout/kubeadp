@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ToastProvider } from './contexts/ToastContext';
 import App from './App';
 import LoginGate from './components/LoginGate';
-import { consumeFragmentToken, installAuthFetch } from './auth';
+import { consumeFragmentToken, installAuthFetch, loadSession } from './auth';
 import './index.css';
 
 const queryClient = new QueryClient({
@@ -20,6 +20,7 @@ const queryClient = new QueryClient({
 
 consumeFragmentToken();
 installAuthFetch();
+void loadSession();
 
 async function startApp() {
   // Start MSW browser mock when MOCK_API is enabled (set via webpack DefinePlugin)

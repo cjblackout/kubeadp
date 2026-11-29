@@ -6,6 +6,7 @@
 const KEY = 'kubeadp.token';
 const EXP_KEY = 'kubeadp.token.exp';
 const REFRESH_HEADER = { 'X-Requested-With': 'kubeadp' };
+export const SESSION_EVENT = 'kubeadp-session-changed';
 export const AUTH_REQUIRED_EVENT = 'kubeadp-auth-required';
 
 export function getToken(): string {
@@ -73,6 +74,51 @@ export function startLogin(): void {
   location.assign(`/auth/login?return=${encodeURIComponent(location.pathname + location.search)}`);
 }
 
+export interface SessionInfo {
+  signedIn: boolean;
+  user?: string;
+  groups?: string[];
+  exp?: number;
+}
+
+let session: SessionInfo = { signedIn: false };
+let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+
+function setSession(next: SessionInfo): void {
+  session = next;
+  window.dispatchEvent(new Event(SESSION_EVENT));
+  if (refreshTimer) clearTimeout(refreshTimer);
+  if (next.signedIn && next.exp) {
+    const ms = Math.min(2_000_000_000, Math.max(5_000, (next.exp - 60) * 1000 - Date.now()));
+    refreshTimer = setTimeout(() => void refreshToken(), ms);
+  }
+}
+
+/** Whether the browser holds a login (a cookie session, or a stored bearer token). */
+export function isSignedIn(): boolean {
+  return session.signedIn || getToken() !== '';
+}
+
+export function currentSession(): SessionInfo {
+  return session;
+}
+
+/** Reads the cookie session of an OIDC login; the token itself stays in an HttpOnly cookie. */
+export async function loadSession(): Promise<SessionInfo> {
+  try {
+    const r = await fetch('/auth/session', { credentials: 'same-origin' });
+    if (r.ok) {
+      const body = (await r.json()) as SessionInfo;
+      setSession({ ...body, signedIn: true });
+      return session;
+    }
+  } catch {
+    /* offline */
+  }
+  setSession({ signedIn: false });
+  return session;
+}
+
 let refreshing: Promise<boolean> | null = null;
 
 /** Exchanges the refresh cookie for a new ID token. Resolves false when there is no session. */
@@ -81,14 +127,17 @@ export function refreshToken(): Promise<boolean> {
     refreshing = fetch('/auth/refresh', { method: 'POST', headers: REFRESH_HEADER, credentials: 'same-origin' })
       .then(async (r) => {
         if (!r.ok) return false;
-        const body = (await r.json()) as { token?: string; exp?: number };
-        if (!body.token) return false;
-        setToken(body.token);
-        try {
-          localStorage.setItem(EXP_KEY, String(body.exp ?? 0));
-        } catch {
-          /* storage unavailable */
+        const body = (await r.json()) as { token?: string; exp?: number; user?: string };
+        if (body.token) {
+          // The token was too large for the cookie: the UI keeps it.
+          setToken(body.token);
+          try {
+            localStorage.setItem(EXP_KEY, String(body.exp ?? 0));
+          } catch {
+            /* storage unavailable */
+          }
         }
+        setSession({ signedIn: true, user: body.user ?? session.user, exp: body.exp });
         return true;
       })
       .catch(() => false)
@@ -103,12 +152,18 @@ export function refreshToken(): Promise<boolean> {
 export async function logout(): Promise<void> {
   let endSession = '';
   try {
-    const r = await fetch('/auth/logout', { method: 'POST', headers: REFRESH_HEADER, credentials: 'same-origin' });
+    const r = await fetch('/auth/logout', {
+      method: 'POST',
+      headers: { ...REFRESH_HEADER, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idToken: getToken() }),
+      credentials: 'same-origin',
+    });
     if (r.ok) endSession = ((await r.json()) as { endSession?: string }).endSession ?? '';
   } catch {
     /* offline: still forget the token */
   }
   setToken('');
+  setSession({ signedIn: false });
   try {
     localStorage.removeItem(EXP_KEY);
   } catch {
@@ -131,17 +186,19 @@ export function installAuthFetch(): void {
     }
     const token = getToken();
     let nextInit = init;
-    if (sameOriginApi && token) {
+    if (sameOriginApi) {
       const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
-      if (!headers.has('Authorization')) headers.set('Authorization', `Bearer ${token}`);
+      // Marks the request as made by the app (required with the session cookie for writes).
+      headers.set('X-Requested-With', 'kubeadp');
+      if (token && !headers.has('Authorization')) headers.set('Authorization', `Bearer ${token}`);
       nextInit = { ...init, headers };
     }
     let response = await original(input, nextInit);
     if (sameOriginApi && response.status === 401) {
       // One retry with a refreshed OIDC token before asking for a login.
-      if (getExp() > 0 && (await refreshToken())) {
+      if ((getExp() > 0 || session.signedIn) && (await refreshToken())) {
         const headers = new Headers(nextInit?.headers ?? (input instanceof Request ? input.headers : undefined));
-        headers.set('Authorization', `Bearer ${getToken()}`);
+        if (getToken()) headers.set('Authorization', `Bearer ${getToken()}`);
         response = await original(input, { ...nextInit, headers });
       }
       if (response.status === 401) window.dispatchEvent(new Event(AUTH_REQUIRED_EVENT));

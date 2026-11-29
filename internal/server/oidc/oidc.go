@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -54,8 +55,29 @@ type Config struct {
 	// AllowedGroups, when set, limits the groups taken from the token (raw
 	// names, before the prefix). A user without any allowed group still logs in.
 	AllowedGroups []string
-	// CookieSecret seals the login-flow and refresh cookies (at least 32 bytes).
-	CookieSecret []byte
+	// CookieSecrets seal the login-flow and refresh cookies (each at least 32 bytes).
+	// The first is used to seal; all are tried to open, which allows rotation.
+	CookieSecrets [][]byte
+	// SessionLifetime is the absolute lifetime of a login (the refresh chain does
+	// not extend it). Default 12h.
+	SessionLifetime time.Duration
+	// ExtraAudiences are accepted in addition to ClientID, for tokens issued to
+	// other clients of the same provider (for example a CLI plugin).
+	ExtraAudiences []string
+	// RequiredClaims must all match: the claim (dotted path) equals the value, or
+	// is a list containing it.
+	RequiredClaims map[string]string
+	// RequiredGroups, when set, makes a login fail unless the user has one of
+	// these groups (raw names). Unlike AllowedGroups it rejects the user.
+	RequiredGroups []string
+	// AllowUnverifiedEmail permits an email username claim whose email_verified
+	// is not true. Off by default.
+	AllowUnverifiedEmail bool
+	// AuthParams are extra parameters on the authorization request (prompt, acr_values, ...).
+	AuthParams map[string]string
+	// PostLogoutRedirectURL is where the provider sends the browser after logout
+	// (default: the root of the redirect URL's origin).
+	PostLogoutRedirectURL string
 	// CAFile is an optional PEM bundle trusted for the issuer's TLS certificate.
 	CAFile string
 }
@@ -94,8 +116,27 @@ func New(cfg Config) (*Provider, error) {
 			return nil, fmt.Errorf("oidc: prefix %q is reserved", p)
 		}
 	}
-	if len(cfg.CookieSecret) < 32 {
-		return nil, errors.New("oidc: cookie secret must be at least 32 bytes")
+	if len(cfg.CookieSecrets) == 0 {
+		return nil, errors.New("oidc: a cookie secret is required")
+	}
+	for _, sec := range cfg.CookieSecrets {
+		if len(sec) < 32 {
+			return nil, errors.New("oidc: every cookie secret must be at least 32 bytes")
+		}
+	}
+	ru, err := url.Parse(cfg.RedirectURL)
+	if err != nil || ru.Host == "" || !strings.HasSuffix(ru.Path, "/auth/callback") {
+		return nil, errors.New("oidc: redirect URL must be an absolute URL ending in /auth/callback")
+	}
+	host := ru.Hostname()
+	if ru.Scheme != "https" && !(ru.Scheme == "http" && (host == "localhost" || host == "127.0.0.1" || host == "::1")) {
+		return nil, errors.New("oidc: redirect URL must use https (http only for localhost)")
+	}
+	if cfg.SessionLifetime <= 0 {
+		cfg.SessionLifetime = 12 * time.Hour
+	}
+	if cfg.PostLogoutRedirectURL == "" {
+		cfg.PostLogoutRedirectURL = ru.Scheme + "://" + ru.Host + "/"
 	}
 	if cfg.UsernameClaim == "" {
 		cfg.UsernameClaim = "preferred_username"
@@ -161,7 +202,8 @@ func (p *Provider) ensure(ctx context.Context) error {
 	}
 	p.provider = prov
 	p.endSess = meta.EndSession
-	p.verifier = prov.Verifier(&gooidc.Config{ClientID: p.cfg.ClientID, SupportedSigningAlgs: []string{"RS256", "RS384", "RS512", "ES256", "ES384", "ES512", "PS256", "PS384", "PS512"}})
+	// The audience is checked in checkAudience (client id or an extra audience).
+	p.verifier = prov.Verifier(&gooidc.Config{SkipClientIDCheck: true, SupportedSigningAlgs: []string{"RS256", "RS384", "RS512", "ES256", "ES384", "ES512", "PS256", "PS384", "PS512"}})
 	p.oauth = &oauth2.Config{
 		ClientID:     p.cfg.ClientID,
 		ClientSecret: p.cfg.ClientSecret,
@@ -180,17 +222,120 @@ func (p *Provider) Handles(token string) bool {
 	return ok && strings.TrimRight(iss, "/") == strings.TrimRight(p.cfg.Issuer, "/")
 }
 
+// ErrNotAllowed is returned for a valid token of a user who may not use the
+// server (required claim or group missing, unverified email). The caller
+// answers 403, not 401, so the UI does not loop through logins.
+var ErrNotAllowed = errors.New("oidc: user not allowed")
+
 // Authenticate verifies an ID token (signature, issuer, audience, expiry) and
 // maps its claims to an Identity.
 func (p *Provider) Authenticate(ctx context.Context, rawToken string) (*Identity, error) {
+	_, id, err := p.verify(ctx, rawToken)
+	return id, err
+}
+
+func (p *Provider) verify(ctx context.Context, rawToken string) (*gooidc.IDToken, *Identity, error) {
 	if err := p.ensure(ctx); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	tok, err := p.verifier.Verify(p.ctx(ctx), rawToken)
 	if err != nil {
-		return nil, fmt.Errorf("oidc: token rejected: %w", err)
+		return nil, nil, fmt.Errorf("oidc: token rejected: %w", err)
 	}
-	return p.identityFromToken(tok)
+	if err := p.checkAudience(tok); err != nil {
+		return nil, nil, err
+	}
+	id, err := p.identityFromToken(tok)
+	if err != nil {
+		return nil, nil, err
+	}
+	return tok, id, nil
+}
+
+// checkAudience accepts a token issued to this client or to one of the extra
+// audiences. A token for several audiences must name an accepted party (azp).
+func (p *Provider) checkAudience(tok *gooidc.IDToken) error {
+	accepted := map[string]bool{p.cfg.ClientID: true}
+	for _, a := range p.cfg.ExtraAudiences {
+		accepted[a] = true
+	}
+	match := false
+	for _, a := range tok.Audience {
+		if accepted[a] {
+			match = true
+		}
+	}
+	if !match {
+		return errors.New("oidc: token audience not accepted")
+	}
+	if len(tok.Audience) > 1 {
+		var c struct {
+			AZP string `json:"azp"`
+		}
+		_ = tok.Claims(&c)
+		if c.AZP == "" || !accepted[c.AZP] {
+			return errors.New("oidc: token authorized party not accepted")
+		}
+	}
+	return nil
+}
+
+// lookup resolves a claim by dotted path (for example realm_access.roles).
+func lookup(claims map[string]any, path string) (any, bool) {
+	if v, ok := claims[path]; ok {
+		return v, true
+	}
+	var cur any = claims
+	for _, part := range strings.Split(path, ".") {
+		m, ok := cur.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		if cur, ok = m[part]; !ok {
+			return nil, false
+		}
+	}
+	return cur, true
+}
+
+// stringList reads a claim that is a list of strings, a single string, or a
+// comma/space separated string.
+func stringList(v any) []string {
+	var out []string
+	switch x := v.(type) {
+	case []any:
+		for _, e := range x {
+			if s, ok := e.(string); ok {
+				out = append(out, s)
+			}
+		}
+	case []string:
+		out = append(out, x...)
+	case string:
+		for _, f := range strings.FieldsFunc(x, func(r rune) bool { return r == ',' || r == ' ' }) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func claimMatches(claims map[string]any, path, want string) bool {
+	v, ok := lookup(claims, path)
+	if !ok {
+		return false
+	}
+	if s, ok := v.(string); ok && s == want {
+		return true
+	}
+	for _, e := range stringList(v) {
+		if e == want {
+			return true
+		}
+	}
+	if b, ok := v.(bool); ok && fmt.Sprint(b) == want {
+		return true
+	}
+	return false
 }
 
 func (p *Provider) identityFromToken(tok *gooidc.IDToken) (*Identity, error) {
@@ -198,7 +343,13 @@ func (p *Provider) identityFromToken(tok *gooidc.IDToken) (*Identity, error) {
 	if err := tok.Claims(&claims); err != nil {
 		return nil, fmt.Errorf("oidc: claims: %w", err)
 	}
-	name, _ := claims[p.cfg.UsernameClaim].(string)
+	for path, want := range p.cfg.RequiredClaims {
+		if !claimMatches(claims, path, want) {
+			return nil, fmt.Errorf("%w: required claim %s not satisfied", ErrNotAllowed, path)
+		}
+	}
+	nameV, _ := lookup(claims, p.cfg.UsernameClaim)
+	name, _ := nameV.(string)
 	if name == "" {
 		name = tok.Subject
 	}
@@ -206,30 +357,42 @@ func (p *Provider) identityFromToken(tok *gooidc.IDToken) (*Identity, error) {
 	if name == "" || len(name) > 200 || strings.ContainsAny(name, "\r\n\t") {
 		return nil, errors.New("oidc: token has no usable user name")
 	}
+	if p.cfg.UsernameClaim == "email" && !p.cfg.AllowUnverifiedEmail {
+		if ok, _ := claims["email_verified"].(bool); !ok {
+			return nil, fmt.Errorf("%w: email is not verified", ErrNotAllowed)
+		}
+	}
 	id := &Identity{Username: p.cfg.UsernamePrefix + name, Expiry: tok.Expiry}
+
+	gv, _ := lookup(claims, p.cfg.GroupsClaim)
+	raw := stringList(gv)
+	if len(p.cfg.RequiredGroups) > 0 {
+		has := false
+		for _, g := range raw {
+			for _, r := range p.cfg.RequiredGroups {
+				if g == r {
+					has = true
+				}
+			}
+		}
+		if !has {
+			return nil, fmt.Errorf("%w: not in a required group", ErrNotAllowed)
+		}
+	}
 	allowed := map[string]bool{}
 	for _, g := range p.cfg.AllowedGroups {
 		allowed[g] = true
 	}
-	var raw []string
-	switch v := claims[p.cfg.GroupsClaim].(type) {
-	case []any:
-		for _, e := range v {
-			if s, ok := e.(string); ok {
-				raw = append(raw, s)
-			}
-		}
-	case string:
-		raw = append(raw, v)
-	}
+	seen := map[string]bool{}
 	for _, g := range raw {
 		g = strings.TrimSpace(g)
-		if g == "" || len(g) > 200 || strings.ContainsAny(g, "\r\n\t") {
+		if g == "" || len(g) > 200 || strings.ContainsAny(g, "\r\n\t") || seen[g] {
 			continue
 		}
 		if len(allowed) > 0 && !allowed[g] {
 			continue
 		}
+		seen[g] = true
 		id.Groups = append(id.Groups, p.cfg.GroupsPrefix+g)
 	}
 	return id, nil

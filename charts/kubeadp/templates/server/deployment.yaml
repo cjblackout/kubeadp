@@ -53,6 +53,25 @@ spec:
         - --oidc-groups-claim={{ .Values.server.auth.oidc.groupsClaim }}
         - --oidc-username-prefix={{ .Values.server.auth.oidc.usernamePrefix }}
         - --oidc-groups-prefix={{ .Values.server.auth.oidc.groupsPrefix }}
+        - --oidc-session-lifetime={{ .Values.server.auth.oidc.sessionLifetime }}
+        {{- if .Values.server.auth.oidc.requiredGroups }}
+        - --oidc-required-groups={{ join "," .Values.server.auth.oidc.requiredGroups }}
+        {{- end }}
+        {{- range $k, $v := .Values.server.auth.oidc.requiredClaims }}
+        - --oidc-required-claim={{ $k }}={{ $v }}
+        {{- end }}
+        {{- if .Values.server.auth.oidc.extraAudiences }}
+        - --oidc-extra-audiences={{ join "," .Values.server.auth.oidc.extraAudiences }}
+        {{- end }}
+        {{- if .Values.server.auth.oidc.allowUnverifiedEmail }}
+        - --oidc-allow-unverified-email=true
+        {{- end }}
+        {{- range $k, $v := .Values.server.auth.oidc.authParams }}
+        - --oidc-auth-param={{ $k }}={{ $v }}
+        {{- end }}
+        {{- if .Values.server.auth.oidc.postLogoutRedirectUrl }}
+        - --oidc-post-logout-redirect-url={{ .Values.server.auth.oidc.postLogoutRedirectUrl }}
+        {{- end }}
         {{- if .Values.server.auth.oidc.allowedGroups }}
         - --oidc-allowed-groups={{ join "," .Values.server.auth.oidc.allowedGroups }}
         {{- end }}

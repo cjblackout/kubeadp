@@ -42,8 +42,9 @@ func gcm(secret []byte) (cipher.AEAD, error) {
 	return cipher.NewGCM(block)
 }
 
-// seal encrypts and authenticates v for use in a cookie.
-func seal(secret []byte, v any) (string, error) {
+// seal encrypts and authenticates v for use in a cookie, with the first secret.
+func seal(secrets [][]byte, v any) (string, error) {
+	secret := secrets[0]
 	plain, err := json.Marshal(v)
 	if err != nil {
 		return "", err
@@ -59,24 +60,27 @@ func seal(secret []byte, v any) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(aead.Seal(nonce, nonce, plain, nil)), nil
 }
 
-// open reverses seal.
-func open(secret []byte, s string, v any) error {
+// open reverses seal, trying every secret (rotation).
+func open(secrets [][]byte, s string, v any) error {
 	raw, err := base64.RawURLEncoding.DecodeString(s)
 	if err != nil {
 		return err
 	}
-	aead, err := gcm(secret)
-	if err != nil {
-		return err
+	for _, secret := range secrets {
+		aead, err := gcm(secret)
+		if err != nil {
+			continue
+		}
+		if len(raw) < aead.NonceSize() {
+			return errors.New("short cookie")
+		}
+		plain, err := aead.Open(nil, raw[:aead.NonceSize()], raw[aead.NonceSize():], nil)
+		if err != nil {
+			continue
+		}
+		return json.Unmarshal(plain, v)
 	}
-	if len(raw) < aead.NonceSize() {
-		return errors.New("short cookie")
-	}
-	plain, err := aead.Open(nil, raw[:aead.NonceSize()], raw[aead.NonceSize():], nil)
-	if err != nil {
-		return err
-	}
-	return json.Unmarshal(plain, v)
+	return errors.New("cookie not valid")
 }
 
 func randomString(n int) string {

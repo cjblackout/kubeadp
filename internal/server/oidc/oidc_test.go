@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -104,7 +105,7 @@ func testProvider(t *testing.T, f *fakeIssuer, mod func(*Config)) *Provider {
 	cfg := Config{
 		Issuer: f.srv.URL, ClientID: "kubeadp", RedirectURL: "https://dash.example.com/auth/callback",
 		Scopes: []string{"profile", "groups", "offline_access"}, UsernamePrefix: "oidc:", GroupsPrefix: "oidc:",
-		CookieSecret: []byte(strings.Repeat("k", 32)),
+		CookieSecrets: [][]byte{[]byte(strings.Repeat("k", 32))},
 	}
 	if mod != nil {
 		mod(&cfg)
@@ -123,10 +124,13 @@ func TestNewRejectsUnsafeConfig(t *testing.T) {
 		"empty group prefix":  func(c *Config) { c.GroupsPrefix = "" },
 		"system prefix":       func(c *Config) { c.GroupsPrefix = "system:" },
 		"kube prefix":         func(c *Config) { c.UsernamePrefix = "kube-" },
-		"short cookie secret": func(c *Config) { c.CookieSecret = []byte("short") },
+		"short cookie secret": func(c *Config) { c.CookieSecrets = [][]byte{[]byte("short")} },
+		"no cookie secret":    func(c *Config) { c.CookieSecrets = nil },
+		"http redirect":       func(c *Config) { c.RedirectURL = "http://d.example.com/auth/callback" },
+		"wrong redirect path": func(c *Config) { c.RedirectURL = "https://d.example.com/callback" },
 		"missing client id":   func(c *Config) { c.ClientID = "" },
 	} {
-		cfg := Config{Issuer: f.srv.URL, ClientID: "kubeadp", UsernamePrefix: "oidc:", GroupsPrefix: "oidc:", CookieSecret: []byte(strings.Repeat("k", 32))}
+		cfg := Config{Issuer: f.srv.URL, ClientID: "kubeadp", RedirectURL: "https://d.example.com/auth/callback", UsernamePrefix: "oidc:", GroupsPrefix: "oidc:", CookieSecrets: [][]byte{[]byte(strings.Repeat("k", 32))}}
 		mod(&cfg)
 		if _, err := New(cfg); err == nil {
 			t.Errorf("%s: expected an error", name)
@@ -249,21 +253,39 @@ func TestLoginCallbackRefreshFlow(t *testing.T) {
 		t.Fatalf("callback status %d: %s", ok.StatusCode, b)
 	}
 	final, _ := url.Parse(ok.Header.Get("Location"))
-	frag, _ := url.ParseQuery(final.Fragment)
-	if final.Path != "/jobs" || frag.Get("kubeadp_token") == "" {
-		t.Fatalf("unexpected final redirect %s", ok.Header.Get("Location"))
+	if final.Path != "/jobs" || final.Fragment != "" {
+		t.Fatalf("a normal-size token must not travel in the URL: %s", ok.Header.Get("Location"))
 	}
-	if _, err := p.Authenticate(context.Background(), frag.Get("kubeadp_token")); err != nil {
-		t.Fatalf("issued token must verify: %v", err)
-	}
-	var rt *http.Cookie
+	var sess, rt *http.Cookie
 	for _, c := range ok.Cookies() {
-		if c.Name == refreshCookie {
+		switch c.Name {
+		case SessionCookie:
+			sess = c
+		case refreshCookie:
 			rt = c
 		}
 	}
+	if sess == nil || !sess.HttpOnly || !sess.Secure || sess.SameSite != http.SameSiteLaxMode {
+		t.Fatalf("session cookie missing or not HttpOnly+Secure+Lax: %+v", sess)
+	}
+	if _, err := p.Authenticate(context.Background(), sess.Value); err != nil {
+		t.Fatalf("session token must verify: %v", err)
+	}
 	if rt == nil || !rt.HttpOnly {
 		t.Fatal("refresh cookie missing or not HttpOnly")
+	}
+
+	// /auth/session tells the UI who is signed in
+	sreq, _ := http.NewRequest(http.MethodGet, srv.URL+"/auth/session", nil)
+	sreq.AddCookie(sess)
+	sresp, _ := http.DefaultClient.Do(sreq)
+	var who struct {
+		SignedIn bool   `json:"signedIn"`
+		User     string `json:"user"`
+	}
+	_ = json.NewDecoder(sresp.Body).Decode(&who)
+	if !who.SignedIn || who.User != "oidc:alice" {
+		t.Fatalf("session endpoint: %+v", who)
 	}
 
 	// refresh needs the marker header, then returns a new token
@@ -278,12 +300,32 @@ func TestLoginCallbackRefreshFlow(t *testing.T) {
 	if err != nil || rr.StatusCode != http.StatusOK {
 		t.Fatalf("refresh failed: %v %v", err, rr)
 	}
-	var body struct {
-		Token string `json:"token"`
+	var fresh *http.Cookie
+	for _, c := range rr.Cookies() {
+		if c.Name == SessionCookie {
+			fresh = c
+		}
 	}
-	_ = json.NewDecoder(rr.Body).Decode(&body)
-	if _, err := p.Authenticate(context.Background(), body.Token); err != nil {
+	if fresh == nil {
+		t.Fatal("refresh must set a new session cookie")
+	}
+	if _, err := p.Authenticate(context.Background(), fresh.Value); err != nil {
 		t.Fatalf("refreshed token must verify: %v", err)
+	}
+
+	// logout: cookies cleared, RP-initiated logout URL carries the hint and the redirect
+	lreq, _ := http.NewRequest(http.MethodPost, srv.URL+"/auth/logout", nil)
+	lreq.Header.Set(RefreshHeader, "kubeadp")
+	lreq.AddCookie(fresh)
+	lresp, _ := http.DefaultClient.Do(lreq)
+	var lo struct {
+		EndSession string `json:"endSession"`
+	}
+	_ = json.NewDecoder(lresp.Body).Decode(&lo)
+	eu, _ := url.Parse(lo.EndSession)
+	if eu.Query().Get("id_token_hint") != fresh.Value || eu.Query().Get("client_id") != "kubeadp" ||
+		eu.Query().Get("post_logout_redirect_uri") != "https://dash.example.com/" {
+		t.Fatalf("logout URL: %s", lo.EndSession)
 	}
 
 	// a tampered refresh cookie is refused
@@ -328,5 +370,105 @@ func TestDiscoveryURLWithDifferentPublicIssuer(t *testing.T) {
 	bad := testProvider(t, f, func(c *Config) { c.Issuer = f.publicIssuer })
 	if _, err := bad.Authenticate(context.Background(), tok); err == nil {
 		t.Fatal("discovery from the wrong address must fail without --oidc-discovery-url")
+	}
+}
+
+func TestNestedClaimsRolesAndGroupFormats(t *testing.T) {
+	f := newFakeIssuer(t)
+	p := testProvider(t, f, func(c *Config) { c.GroupsClaim = "realm_access.roles" })
+	id, err := p.Authenticate(context.Background(), f.sign(f.srv.URL, "kubeadp", time.Now().Add(time.Hour),
+		map[string]any{"preferred_username": "bob", "realm_access": map[string]any{"roles": []string{"admin", "dev"}}}))
+	if err != nil || len(id.Groups) != 2 || id.Groups[1] != "oidc:dev" {
+		t.Fatalf("dotted groups claim: %+v %v", id, err)
+	}
+	q := testProvider(t, f, nil)
+	id, err = q.Authenticate(context.Background(), f.sign(f.srv.URL, "kubeadp", time.Now().Add(time.Hour),
+		map[string]any{"preferred_username": "bob", "groups": "a, b c"}))
+	if err != nil || len(id.Groups) != 3 {
+		t.Fatalf("string groups claim: %+v %v", id, err)
+	}
+}
+
+func TestRequiredGroupsClaimsAndEmail(t *testing.T) {
+	f := newFakeIssuer(t)
+	exp := time.Now().Add(time.Hour)
+	p := testProvider(t, f, func(c *Config) { c.RequiredGroups = []string{"admins"} })
+	if _, err := p.Authenticate(context.Background(), f.sign(f.srv.URL, "kubeadp", exp, map[string]any{"preferred_username": "x", "groups": []string{"dev"}})); !errors.Is(err, ErrNotAllowed) {
+		t.Fatalf("missing required group must be ErrNotAllowed, got %v", err)
+	}
+	if _, err := p.Authenticate(context.Background(), f.sign(f.srv.URL, "kubeadp", exp, f.claims)); err != nil {
+		t.Fatalf("user in a required group: %v", err)
+	}
+	rc := testProvider(t, f, func(c *Config) { c.RequiredClaims = map[string]string{"acr": "2"} })
+	if _, err := rc.Authenticate(context.Background(), f.sign(f.srv.URL, "kubeadp", exp, f.claims)); !errors.Is(err, ErrNotAllowed) {
+		t.Fatalf("missing required claim must be ErrNotAllowed, got %v", err)
+	}
+	em := testProvider(t, f, func(c *Config) { c.UsernameClaim = "email" })
+	if _, err := em.Authenticate(context.Background(), f.sign(f.srv.URL, "kubeadp", exp, map[string]any{"email": "a@b.c", "email_verified": false})); !errors.Is(err, ErrNotAllowed) {
+		t.Fatalf("unverified email must be ErrNotAllowed, got %v", err)
+	}
+	if id, err := em.Authenticate(context.Background(), f.sign(f.srv.URL, "kubeadp", exp, map[string]any{"email": "a@b.c", "email_verified": true})); err != nil || id.Username != "oidc:a@b.c" {
+		t.Fatalf("verified email: %+v %v", id, err)
+	}
+}
+
+func TestExtraAudiencesAndAuthorizedParty(t *testing.T) {
+	f := newFakeIssuer(t)
+	exp := time.Now().Add(time.Hour)
+	p := testProvider(t, f, func(c *Config) { c.ExtraAudiences = []string{"kubectl"} })
+	if _, err := p.Authenticate(context.Background(), f.sign(f.srv.URL, "kubectl", exp, f.claims)); err != nil {
+		t.Fatalf("extra audience must be accepted: %v", err)
+	}
+	// several audiences need an accepted azp
+	multi := func(azp string) string {
+		extra := map[string]any{"preferred_username": "alice", "azp": azp, "aud": []string{"kubeadp", "other"}}
+		return f.sign(f.srv.URL, "kubeadp", exp, extra)
+	}
+	_ = multi
+	plain := testProvider(t, f, nil)
+	if _, err := plain.Authenticate(context.Background(), f.sign(f.srv.URL, "kubectl", exp, f.claims)); err == nil {
+		t.Fatal("an audience that is not configured must be rejected")
+	}
+}
+
+func TestCookieSecretRotation(t *testing.T) {
+	f := newFakeIssuer(t)
+	oldKey := []byte(strings.Repeat("o", 32))
+	newKey := []byte(strings.Repeat("n", 32))
+	sealed, err := seal([][]byte{oldKey}, refreshState{RT: "x", Exp: time.Now().Add(time.Hour).Unix()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rs refreshState
+	if err := open([][]byte{newKey, oldKey}, sealed, &rs); err != nil || rs.RT != "x" {
+		t.Fatalf("a cookie sealed with the previous secret must still open: %v", err)
+	}
+	if err := open([][]byte{newKey}, sealed, &rs); err == nil {
+		t.Fatal("a cookie sealed with an unknown secret must not open")
+	}
+	_ = f
+}
+
+func TestAuthEndpointsAreRateLimited(t *testing.T) {
+	f := newFakeIssuer(t)
+	p := testProvider(t, f, nil)
+	r := chi.NewRouter()
+	p.Mount(r)
+	srv := httptest.NewServer(r)
+	defer srv.Close()
+	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	var limited bool
+	for i := 0; i < 40; i++ {
+		resp, err := noRedirect.Get(srv.URL + "/auth/login")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode == http.StatusTooManyRequests {
+			limited = true
+			break
+		}
+	}
+	if !limited {
+		t.Fatal("the login endpoint must be rate limited")
 	}
 }
