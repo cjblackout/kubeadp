@@ -237,8 +237,8 @@ func TestLoginCallbackRefreshFlow(t *testing.T) {
 	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/auth/callback?code=good-code&state=wrong", nil)
 	req.AddCookie(flow)
 	bad, _ := noRedirect.Do(req)
-	if bad.StatusCode != http.StatusBadRequest {
-		t.Fatalf("state mismatch must be 400, got %d", bad.StatusCode)
+	if bad.StatusCode != http.StatusFound || !strings.Contains(bad.Header.Get("Location"), "login_error=failed") {
+		t.Fatalf("state mismatch must return to the login with an error, got %d %s", bad.StatusCode, bad.Header.Get("Location"))
 	}
 
 	// callback with the right state: token in the fragment, refresh cookie set

@@ -128,48 +128,54 @@ func (p *Provider) handleLogin(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, p.oauth.AuthCodeURL(fs.State, opts...), http.StatusFound)
 }
 
+// loginError sends the browser back to the login screen with a reason code
+// (not_allowed, expired, provider, failed) instead of a bare error page.
+func loginError(w http.ResponseWriter, r *http.Request, code string) {
+	http.Redirect(w, r, "/?login_error="+url.QueryEscape(code), http.StatusFound)
+}
+
 func (p *Provider) handleCallback(w http.ResponseWriter, r *http.Request) {
 	if err := p.ensure(r.Context()); err != nil {
 		log.Error(err, "callback: identity provider unavailable")
-		http.Error(w, "identity provider unavailable", http.StatusBadGateway)
+		loginError(w, r, "provider")
 		return
 	}
 	if e := r.URL.Query().Get("error"); e != "" {
 		log.Info("login refused by the provider", "error", e)
-		http.Error(w, "login failed: "+e, http.StatusBadRequest)
+		loginError(w, r, "provider")
 		return
 	}
 	c, err := r.Cookie(flowCookie)
 	if err != nil {
-		http.Error(w, "login session expired, start again", http.StatusBadRequest)
+		loginError(w, r, "expired")
 		return
 	}
 	var fs flowState
 	if err := open(p.cfg.CookieSecrets, c.Value, &fs); err != nil || time.Now().Unix() > fs.Exp {
-		http.Error(w, "login session invalid, start again", http.StatusBadRequest)
+		loginError(w, r, "expired")
 		return
 	}
 	p.setCookie(w, flowCookie, "/auth", "", -1, http.SameSiteLaxMode)
 	if subtle.ConstantTimeCompare([]byte(fs.State), []byte(r.URL.Query().Get("state"))) != 1 {
-		http.Error(w, "state mismatch", http.StatusBadRequest)
+		loginError(w, r, "failed")
 		return
 	}
 	tok, err := p.oauth.Exchange(p.ctx(r.Context()), r.URL.Query().Get("code"), oauth2.VerifierOption(fs.Verifier))
 	if err != nil {
 		log.Error(err, "login: code exchange failed")
-		http.Error(w, "code exchange failed", http.StatusBadGateway)
+		loginError(w, r, "failed")
 		return
 	}
 	raw, _ := tok.Extra("id_token").(string)
 	idt, id, err := p.verify(r.Context(), raw)
 	if errors.Is(err, ErrNotAllowed) {
 		log.Info("login rejected", "reason", err.Error())
-		http.Error(w, "this account is not allowed to use the dashboard", http.StatusForbidden)
+		loginError(w, r, "not_allowed")
 		return
 	}
 	if err != nil || subtle.ConstantTimeCompare([]byte(idt.Nonce), []byte(fs.Nonce)) != 1 {
 		log.Info("login rejected: invalid ID token")
-		http.Error(w, "invalid ID token", http.StatusUnauthorized)
+		loginError(w, r, "failed")
 		return
 	}
 	now := time.Now()
