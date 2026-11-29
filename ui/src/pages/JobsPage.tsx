@@ -382,14 +382,14 @@ function JobsPage() {
                     <td className="px-5 py-3.5 whitespace-nowrap">
                       <div className="flex items-center gap-1.5">
                         <StatusBadge phase={job.phase || 'Pending'} />
-                        {job.job?.status && (
+                        {job.worker?.status && (
                           <span className={`px-1.5 py-0.5 rounded text-[10px] font-mono uppercase font-semibold ${
-                            job.job.status === 'running' ? 'bg-blue-100 text-blue-700' :
-                            job.job.status === 'done' ? 'bg-emerald-100 text-emerald-700' :
-                            job.job.status === 'failed' || job.job.status === 'killed' ? 'bg-rose-100 text-rose-700' :
+                            job.worker.status === 'running' ? 'bg-blue-100 text-blue-700' :
+                            job.worker.status === 'done' ? 'bg-emerald-100 text-emerald-700' :
+                            job.worker.status === 'failed' || job.worker.status === 'killed' ? 'bg-rose-100 text-rose-700' :
                             'bg-stone-100 text-stone-600'
                           }`}>
-                            {job.job.status}
+                            {job.worker.status}
                           </span>
                         )}
                       </div>
@@ -397,22 +397,22 @@ function JobsPage() {
                     <td className="px-5 py-3.5 whitespace-nowrap hidden md:table-cell">
                       <div className="flex flex-col gap-0.5">
                         <div className="flex items-center gap-1.5">
-                          {job.job?.engine && (
+                          {job.worker?.engine && (
                             <span className="text-[11px] px-1.5 py-0.5 rounded bg-stone-100 text-stone-700 font-mono font-medium">
-                              {job.job.engine}
+                              {job.worker.engine}
                             </span>
                           )}
-                          {job.job?.model && (
-                            <span className="text-[11px] text-stone-500 font-mono truncate max-w-[120px]" title={job.job.model}>
-                              {job.job.model}
+                          {job.worker?.model && (
+                            <span className="text-[11px] text-stone-500 font-mono truncate max-w-[120px]" title={job.worker.model}>
+                              {job.worker.model}
                             </span>
                           )}
                         </div>
-                        {job.job?.diff && ((job.job.diff.files ?? 0) > 0 || (job.job.diff.additions ?? 0) > 0 || (job.job.diff.deletions ?? 0) > 0) ? (
+                        {job.worker?.diff && ((job.worker.diff.files ?? 0) > 0 || (job.worker.diff.additions ?? 0) > 0 || (job.worker.diff.deletions ?? 0) > 0) ? (
                           <div className="flex items-center gap-1 text-[11px] font-mono">
-                            <span className="text-stone-500">{job.job.diff.files} files</span>
-                            <span className="text-emerald-600 font-semibold">+{job.job.diff.additions}</span>
-                            <span className="text-rose-600 font-semibold">-{job.job.diff.deletions}</span>
+                            <span className="text-stone-500">{job.worker.diff.files} files</span>
+                            <span className="text-emerald-600 font-semibold">+{job.worker.diff.additions}</span>
+                            <span className="text-rose-600 font-semibold">-{job.worker.diff.deletions}</span>
                           </div>
                         ) : null}
                       </div>

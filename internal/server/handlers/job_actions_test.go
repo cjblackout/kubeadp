@@ -68,9 +68,8 @@ func TestJobActionHandler(t *testing.T) {
 			},
 		},
 		Status: kubeopenv1alpha1.JobExecutionStatus{
-			Job: &kubeopenv1alpha1.JobStatus{
-				ID: "job-1",
-			},
+			JobID:  "job-1",
+			Worker: &kubeopenv1alpha1.WorkerJobStatus{},
 		},
 	}
 

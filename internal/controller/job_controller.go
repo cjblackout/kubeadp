@@ -154,6 +154,17 @@ func (r *JobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 		return ctrl.Result{}, err
 	}
 
+	// A Job and its worker job share one lifecycle (see job_lifecycle.go).
+	if !job.DeletionTimestamp.IsZero() {
+		return r.handleJobDeletion(ctx, job)
+	}
+	if job.Spec.Attach != nil {
+		return r.reconcileAttachedJob(ctx, job)
+	}
+	if err := r.ensureWorkerFinalizer(ctx, job); err != nil {
+		return ctrl.Result{}, err
+	}
+
 	// If new, initialize status and create Pod
 	// Also handle incomplete Running state (Running but no Pod created yet)
 	// This can happen if context processing failed after Phase was set to Running
@@ -181,7 +192,7 @@ func (r *JobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 	}
 
 	// If job already has a job ID or pod published one, run jobSync
-	if job.Status.Job != nil && job.Status.Job.ID != "" {
+	if job.Status.JobID != "" {
 		if res, err := r.syncWorkerJob(ctx, job); err != nil || res.RequeueAfter > 0 || res.Requeue {
 			return res, err
 		}
@@ -652,15 +663,13 @@ func (r *JobReconciler) updateJobStatusFromPod(ctx context.Context, job *kubeope
 		r.recordJobDuration(job)
 		// Resolve session info and job ID from the Agent's kubeadp-agent worker (best-effort)
 		if id := jobIDFromPod(pod); id != "" {
-			if job.Status.Job == nil {
-				job.Status.Job = &kubeopenv1alpha1.JobStatus{
-					ID:     id,
-					Status: "running",
-				}
+			job.Status.JobID = id
+			if job.Status.Worker == nil {
+				job.Status.Worker = &kubeopenv1alpha1.WorkerJobStatus{Status: "running"}
 			}
 		}
 		r.resolveSessionInfo(ctx, job, pod)
-		if job.Status.Job != nil && job.Status.Job.ID != "" {
+		if job.Status.JobID != "" {
 			_, _ = r.syncWorkerJob(ctx, job)
 		}
 		return r.Status().Update(ctx, job)
@@ -682,15 +691,13 @@ func (r *JobReconciler) updateJobStatusFromPod(ctx context.Context, job *kubeope
 		r.recordJobDuration(job)
 		// Resolve session info and job ID from the Agent's kubeadp-agent worker (best-effort)
 		if id := jobIDFromPod(pod); id != "" {
-			if job.Status.Job == nil {
-				job.Status.Job = &kubeopenv1alpha1.JobStatus{
-					ID:     id,
-					Status: "running",
-				}
+			job.Status.JobID = id
+			if job.Status.Worker == nil {
+				job.Status.Worker = &kubeopenv1alpha1.WorkerJobStatus{Status: "running"}
 			}
 		}
 		r.resolveSessionInfo(ctx, job, pod)
-		if job.Status.Job != nil && job.Status.Job.ID != "" {
+		if job.Status.JobID != "" {
 			_, _ = r.syncWorkerJob(ctx, job)
 		}
 		return r.Status().Update(ctx, job)
@@ -830,13 +837,11 @@ func (r *JobReconciler) resolveSessionInfo(ctx context.Context, job *kubeopenv1a
 			Cache:     result.Usage.CacheTokens,
 		},
 	}
-	if job.Status.Job == nil {
-		job.Status.Job = &kubeopenv1alpha1.JobStatus{
-			ID:     jobID,
-			Status: result.Status,
-		}
+	job.Status.JobID = jobID
+	if job.Status.Worker == nil {
+		job.Status.Worker = &kubeopenv1alpha1.WorkerJobStatus{Status: result.Status}
 	} else {
-		job.Status.Job.Status = result.Status
+		job.Status.Worker.Status = result.Status
 	}
 }
 

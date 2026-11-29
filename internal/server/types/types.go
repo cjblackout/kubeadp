@@ -88,6 +88,8 @@ type CreateJobRequest struct {
 	TemplateRef *AgentTemplateReference `json:"templateRef,omitempty"`
 	Timeout     string                  `json:"timeout,omitempty"`
 	Contexts    []ContextItem           `json:"contexts,omitempty"`
+	// Attach binds the Job to an existing worker job instead of starting one.
+	Attach *kubeopenv1alpha1.JobAttach `json:"attach,omitempty"`
 
 	JobStartOptions
 }
@@ -178,8 +180,10 @@ type JobResponse struct {
 	Conditions     []Condition             `json:"conditions,omitempty"`
 	Labels         map[string]string       `json:"labels,omitempty"`
 
-	// Job mirrors status.job (the kubeadp-agent worker job).
-	Job *kubeopenv1alpha1.JobStatus `json:"job,omitempty"`
+	// JobID is the worker job this Job is bound to (status.jobId).
+	JobID string `json:"jobId,omitempty"`
+	// Worker mirrors status.worker (the kubeadp-agent worker job state).
+	Worker *kubeopenv1alpha1.WorkerJobStatus `json:"worker,omitempty"`
 	// ActionRequests are the declared actions (spec.actionRequests).
 	ActionRequests []kubeopenv1alpha1.JobActionRequest `json:"actionRequests,omitempty"`
 	// Actions is the history of executed actionRequests (status.actions).

@@ -55,7 +55,7 @@ func TestJobSyncTransitions(t *testing.T) {
 		Engine: "agy",
 	})
 	fw.SetTodos(jobID, []kubeadp.TodoItem{
-		{Job: "Implement sync", Status: "in_progress"},
+		{Content: "Implement sync", Status: "in_progress"},
 	})
 
 	job := &kubeopenv1alpha1.Job{
@@ -68,8 +68,8 @@ func TestJobSyncTransitions(t *testing.T) {
 		},
 		Status: kubeopenv1alpha1.JobExecutionStatus{
 			Phase: kubeopenv1alpha1.JobPhaseRunning,
-			Job: &kubeopenv1alpha1.JobStatus{
-				ID:     jobID,
+			JobID: jobID,
+			Worker: &kubeopenv1alpha1.WorkerJobStatus{
 				Status: "running",
 			},
 		},
@@ -89,8 +89,8 @@ func TestJobSyncTransitions(t *testing.T) {
 		t.Errorf("expected 5s requeue for running job, got %v", res.RequeueAfter)
 	}
 
-	if len(job.Status.Job.Todo) != 1 || job.Status.Job.Todo[0].Content != "Implement sync" {
-		t.Errorf("unexpected todos: %+v", job.Status.Job.Todo)
+	if len(job.Status.Worker.Todo) != 1 || job.Status.Worker.Todo[0].Content != "Implement sync" {
+		t.Errorf("unexpected todos: %+v", job.Status.Worker.Todo)
 	}
 
 	// Test 2: Terminal done with result and diff stat
@@ -122,8 +122,8 @@ func TestJobSyncTransitions(t *testing.T) {
 		},
 		Status: kubeopenv1alpha1.JobExecutionStatus{
 			Phase: kubeopenv1alpha1.JobPhaseRunning,
-			Job: &kubeopenv1alpha1.JobStatus{
-				ID:     jobIDDone,
+			JobID: jobIDDone,
+			Worker: &kubeopenv1alpha1.WorkerJobStatus{
 				Status: "running",
 			},
 		},
@@ -140,8 +140,8 @@ func TestJobSyncTransitions(t *testing.T) {
 	if jobDone.Status.Phase != kubeopenv1alpha1.JobPhaseCompleted {
 		t.Errorf("expected phase Completed, got %s", jobDone.Status.Phase)
 	}
-	if jobDone.Status.Job.Diff == nil || jobDone.Status.Job.Diff.Files != 2 || jobDone.Status.Job.Diff.Additions != 10 {
-		t.Errorf("expected parsed diff stat files=2 adds=10, got %+v", jobDone.Status.Job.Diff)
+	if jobDone.Status.Worker.Diff == nil || jobDone.Status.Worker.Diff.Files != 2 || jobDone.Status.Worker.Diff.Additions != 10 {
+		t.Errorf("expected parsed diff stat files=2 adds=10, got %+v", jobDone.Status.Worker.Diff)
 	}
 	if jobDone.Status.Session == nil || jobDone.Status.Session.Summary == nil || jobDone.Status.Session.Summary.TokenUsage.Input != 100 {
 		t.Errorf("expected session token usage summary, got %+v", jobDone.Status.Session)
@@ -158,8 +158,8 @@ func TestJobSyncTransitions(t *testing.T) {
 		},
 		Status: kubeopenv1alpha1.JobExecutionStatus{
 			Phase: kubeopenv1alpha1.JobPhaseRunning,
-			Job: &kubeopenv1alpha1.JobStatus{
-				ID:     "nonexistent-job-404",
+			JobID: "nonexistent-job-404",
+			Worker: &kubeopenv1alpha1.WorkerJobStatus{
 				Status: "running",
 			},
 		},
@@ -170,8 +170,8 @@ func TestJobSyncTransitions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("syncWorkerJob lost returned error: %v", err)
 	}
-	if jobLost.Status.Job.Status != "lost" {
-		t.Errorf("expected job status 'lost', got %s", jobLost.Status.Job.Status)
+	if jobLost.Status.Worker.Status != "lost" {
+		t.Errorf("expected job status 'lost', got %s", jobLost.Status.Worker.Status)
 	}
 
 	// Test 4: Unreachable worker sets WorkerReachable=False and does not fail job
@@ -197,8 +197,8 @@ func TestJobSyncTransitions(t *testing.T) {
 		},
 		Status: kubeopenv1alpha1.JobExecutionStatus{
 			Phase: kubeopenv1alpha1.JobPhaseRunning,
-			Job: &kubeopenv1alpha1.JobStatus{
-				ID:     "some-job",
+			JobID: "some-job",
+			Worker: &kubeopenv1alpha1.WorkerJobStatus{
 				Status: "running",
 			},
 		},

@@ -6,12 +6,12 @@ function fmt(t?: string) {
   return isNaN(d.getTime()) ? t : d.toLocaleString();
 }
 
-// JobWorkerPanel shows the worker job the Job CR is bound to (status.job).
+// JobWorkerPanel shows the worker job the Job CR is bound to (status.worker).
 export function JobWorkerPanel({ job }: { job: Job }) {
-  const w = job.job;
-  if (!w || !w.id) return null;
+  const w = job.worker;
+  if (!w || !job.jobId) return null;
   const rows: [string, React.ReactNode][] = [
-    ['Job ID', <span className="font-mono">{w.id}</span>],
+    ['Job ID', <span className="font-mono">{job.jobId}</span>],
     ['Status', w.status || '-'],
     ['Engine', w.engine || '-'],
     ['Model', w.model || '-'],

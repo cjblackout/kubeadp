@@ -25,6 +25,26 @@ KubeOpenCode `Job` resources provide declarative parity with `agent-run` jobs.
 
 > **Note:** `engine` is selectable **only** on `Agent` / `AgentTemplate`, never per `Job`.
 
+## A Job is one worker job
+
+A `Job` custom resource is bound one to one to a job on the Agent's `kubeadp-agent` worker and the two share one lifecycle:
+
+- **Start.** Creating a Job starts a worker job; the worker's job id is stored in `status.jobId` (shown by `kubectl get jobs` as `JOB ID`), and the worker's state is mirrored in `status.worker`.
+- **Attach.** `spec.attach.jobId` binds the Job to a job that already exists on the worker instead of starting one (it needs `agentRef`, and cannot be changed afterwards):
+
+```yaml
+apiVersion: kubeopencode.io/v1alpha1
+kind: Job
+metadata: {name: adopt-existing, namespace: agents}
+spec:
+  agentRef: {name: my-agent}
+  attach: {jobId: a1b2c3d4}
+```
+
+- **Fork.** The `fork` action creates a new worker job and a new Job (`<name>-fork-<id>`, label `kubeopencode.io/forked-from`) bound to it.
+- **Delete.** Deleting the Job kills the worker job if it is running and cleans it (finalizer `kubeopencode.io/worker-job`). Set the annotation `kubeopencode.io/retain-worker-job: "true"` to keep the worker job. A worker that is down does not block the deletion; a warning event is recorded.
+- **Lost.** If the worker no longer knows the job (for example its pod restarted without persistence), the Job fails with worker status `lost`.
+
 ## Job Phase Transitions
 
 - `Pending` -> `Queued` (when Agent `maxConcurrentJobs` is reached) or `Running` (Pod created).

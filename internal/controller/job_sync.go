@@ -21,16 +21,19 @@ import (
 	"github.com/kubeopencode/kubeopencode/internal/kubeadp"
 )
 
-// syncWorkerJob polls the worker for job status while status.job.id is known,
-// and updates job.Status.Job accordingly.
+// syncWorkerJob polls the worker for job status while status.jobId is known,
+// and updates job.Status.Worker accordingly.
 func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeopenv1alpha1.Job) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
 
-	if job.Status.Job == nil || job.Status.Job.ID == "" {
+	if job.Status.JobID == "" {
 		return ctrl.Result{}, nil
 	}
 
-	jobID := job.Status.Job.ID
+	if job.Status.Worker == nil {
+		job.Status.Worker = &kubeopenv1alpha1.WorkerJobStatus{}
+	}
+	jobID := job.Status.JobID
 	agentName := jobAgentName(job)
 	if agentName == "" {
 		return ctrl.Result{}, nil
@@ -66,7 +69,7 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeopenv1alpha1
 		// Check if unreachable
 		if apiErr, ok := err.(*kubeadp.APIError); ok && apiErr.Status == 404 {
 			// Job not found on worker -> lost
-			job.Status.Job.Status = "lost"
+			job.Status.Worker.Status = "lost"
 			job.Status.Phase = kubeopenv1alpha1.JobPhaseFailed
 			now := metav1.Now()
 			if job.Status.CompletionTime == nil {
@@ -103,20 +106,20 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeopenv1alpha1
 	})
 
 	// Update job status fields
-	job.Status.Job.Status = wjob.Status
+	job.Status.Worker.Status = wjob.Status
 	if wjob.Engine != "" {
-		job.Status.Job.Engine = wjob.Engine
+		job.Status.Worker.Engine = wjob.Engine
 	}
 	if wjob.StartedAt != "" {
 		if t, err := time.Parse(time.RFC3339, wjob.StartedAt); err == nil {
 			mt := metav1.NewTime(t)
-			job.Status.Job.StartedAt = &mt
+			job.Status.Worker.StartedAt = &mt
 		}
 	}
 	if wjob.CompletedAt != "" {
 		if t, err := time.Parse(time.RFC3339, wjob.CompletedAt); err == nil {
 			mt := metav1.NewTime(t)
-			job.Status.Job.FinishedAt = &mt
+			job.Status.Worker.FinishedAt = &mt
 		}
 	}
 
@@ -126,14 +129,14 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeopenv1alpha1
 			var items []kubeopenv1alpha1.TodoItemStatus
 			for _, item := range todoList {
 				items = append(items, kubeopenv1alpha1.TodoItemStatus{
-					Content: item.Job,
+					Content: item.Content,
 					Status:  item.Status,
 				})
 			}
-			job.Status.Job.Todo = items
+			job.Status.Worker.Todo = items
 		}
 		if perms, err := client.Permissions(ctx, jobID); err == nil {
-			job.Status.Job.PendingPermissions = int32(len(perms))
+			job.Status.Worker.PendingPermissions = int32(len(perms))
 		}
 	}
 
@@ -144,9 +147,9 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeopenv1alpha1
 			if res.Response != "" {
 				const maxResultLen = 4096
 				if len(res.Response) > maxResultLen {
-					job.Status.Job.Result = res.Response[:maxResultLen] + "... (truncated)"
+					job.Status.Worker.Result = res.Response[:maxResultLen] + "... (truncated)"
 				} else {
-					job.Status.Job.Result = res.Response
+					job.Status.Worker.Result = res.Response
 				}
 			}
 			if res.Usage != nil {
@@ -157,8 +160,8 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeopenv1alpha1
 					Cache:     res.Usage.CacheTokens,
 				}
 				costStr := fmt.Sprintf("%.6f", res.Usage.Cost)
-				job.Status.Job.Usage = usage
-				job.Status.Job.Cost = costStr
+				job.Status.Worker.Usage = usage
+				job.Status.Worker.Cost = costStr
 				if job.Status.Session == nil {
 					job.Status.Session = &kubeopenv1alpha1.SessionInfo{}
 				}
@@ -171,7 +174,7 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeopenv1alpha1
 
 		// Read diff stat
 		if diffStr, err := client.Diff(ctx, jobID, true); err == nil && diffStr != "" {
-			job.Status.Job.Diff = parseDiffStat(diffStr)
+			job.Status.Worker.Diff = parseDiffStat(diffStr)
 		}
 
 		// Map to Phase and Conditions per M1 specification

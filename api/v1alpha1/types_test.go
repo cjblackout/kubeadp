@@ -49,8 +49,8 @@ func TestJobJSONRoundTrip(t *testing.T) {
 		},
 		Status: JobExecutionStatus{
 			Phase: JobPhaseRunning,
-			Job: &JobStatus{
-				ID:             "job-456",
+			JobID: "job-456",
+			Worker: &WorkerJobStatus{
 				Status:         "running",
 				Engine:         "agy",
 				Model:          "claude-3-7-sonnet",
@@ -92,8 +92,8 @@ func TestJobJSONRoundTrip(t *testing.T) {
 	if decoded.Spec.Project != "my-repo" {
 		t.Errorf("expected project 'my-repo', got %q", decoded.Spec.Project)
 	}
-	if decoded.Status.Job == nil || decoded.Status.Job.ID != "job-456" {
-		t.Errorf("expected job id 'job-456', got %+v", decoded.Status.Job)
+	if decoded.Status.Worker == nil || decoded.Status.JobID != "job-456" {
+		t.Errorf("expected job id 'job-456', got %+v", decoded.Status.Worker)
 	}
 }
 

@@ -28,6 +28,7 @@ function JobCreatePage() {
   });
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [attachJobId, setAttachJobId] = useState('');
   const [timeout, setTimeout] = useState('');
   const [sourceType, setSourceType] = useState<SourceType>('agent');
   const [selectedAgent, setSelectedAgent] = useState('');
@@ -163,6 +164,10 @@ function JobCreatePage() {
       job.description = description;
     }
 
+    if (attachJobId && sourceType === 'agent') {
+      job.attach = { jobId: attachJobId.trim() };
+    }
+
     if (timeout) {
       job.timeout = timeout;
     }
@@ -190,7 +195,7 @@ function JobCreatePage() {
     createMutation.mutate(job);
   };
 
-  const isValid = description && (
+  const isValid = (description || (attachJobId.trim() && sourceType === 'agent')) && (
     (sourceType === 'agent' && selectedAgent) ||
     (sourceType === 'template' && selectedTemplate)
   );
@@ -350,6 +355,24 @@ function JobCreatePage() {
             )}
           </div>
 
+          {sourceType === 'agent' && (
+            <div>
+              <label
+                htmlFor="attach-job-id"
+                className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5"
+              >
+                Attach existing worker job <span className="normal-case tracking-normal text-stone-300">(optional)</span>
+              </label>
+              <input
+                id="attach-job-id"
+                value={attachJobId}
+                onChange={(e) => setAttachJobId(e.target.value)}
+                placeholder="worker job id, e.g. a1b2c3d4 (no new job is started)"
+                className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 font-mono"
+              />
+            </div>
+          )}
+
           <div>
             <label
               htmlFor="description"
@@ -362,7 +385,7 @@ function JobCreatePage() {
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               rows={12}
-              required
+              required={!attachJobId}
               placeholder="Describe what you want the AI agent to do..."
               className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 font-mono placeholder:text-stone-300 placeholder:font-body"
             />

@@ -56,8 +56,8 @@ func (h *JobActionHandler) resolveJobWorker(ctx context.Context, namespace, jobN
 	}
 
 	jobID := ""
-	if job.Status.Job != nil && job.Status.Job.ID != "" {
-		jobID = job.Status.Job.ID
+	if job.Status.JobID != "" {
+		jobID = job.Status.JobID
 	} else if job.Status.Session != nil && job.Status.Session.ID != "" {
 		jobID = job.Status.Session.ID
 	}
@@ -110,10 +110,10 @@ func (h *JobActionHandler) recordAction(ctx context.Context, job *kubeopenv1alph
 
 	now := metav1.Now()
 	// Update lastAction in job status if possible
-	if job.Status.Job == nil {
-		job.Status.Job = &kubeopenv1alpha1.JobStatus{}
+	if job.Status.Worker == nil {
+		job.Status.Worker = &kubeopenv1alpha1.WorkerJobStatus{}
 	}
-	job.Status.Job.LastAction = &kubeopenv1alpha1.JobAction{
+	job.Status.Worker.LastAction = &kubeopenv1alpha1.JobAction{
 		Type:   action,
 		Time:   now,
 		Result: message,

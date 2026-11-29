@@ -77,8 +77,8 @@ func TestReconcileJobActions_AllTypesAndIdempotence(t *testing.T) {
 		},
 		Status: kubeopenv1alpha1.JobExecutionStatus{
 			Phase: kubeopenv1alpha1.JobPhaseCompleted,
-			Job: &kubeopenv1alpha1.JobStatus{
-				ID:     "job-123",
+			JobID: "job-123",
+			Worker: &kubeopenv1alpha1.WorkerJobStatus{
 				Status: "done",
 			},
 		},

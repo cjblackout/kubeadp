@@ -89,6 +89,13 @@ const (
 	AnnotationModelFallback = "kubeopencode.io/model"
 	// AnnotationProjectFallback is the annotation fallback key for project
 	AnnotationProjectFallback = "kubeopencode.io/project"
+	// WorkerJobFinalizer keeps the Job until its worker job has been cleaned up.
+	WorkerJobFinalizer = "kubeopencode.io/worker-job"
+	// AnnotationRetainWorkerJob ("true") keeps the worker job when the Job is deleted.
+	AnnotationRetainWorkerJob = "kubeopencode.io/retain-worker-job"
+	// LabelForkedFrom names the Job a forked Job was created from.
+	LabelForkedFrom = "kubeopencode.io/forked-from"
+
 	// AnnotationRetryNonce is the annotation key to trigger a declarative retry
 	AnnotationRetryNonce = "kubeopencode.io/retry"
 	// AnnotationRetryPrompt is the optional follow-up prompt for a retry annotation
@@ -101,6 +108,8 @@ const (
 // +kubebuilder:resource:scope="Namespaced",shortName=kj
 // +kubebuilder:printcolumn:JSONPath=`.status.phase`,name="Phase",type=string
 // +kubebuilder:printcolumn:JSONPath=`.status.agentRef.name`,name="Agent",type=string
+// +kubebuilder:printcolumn:JSONPath=`.status.jobId`,name="Job ID",type=string
+// +kubebuilder:printcolumn:JSONPath=`.status.worker.status`,name="Worker",type=string
 // +kubebuilder:printcolumn:JSONPath=`.status.templateRef.name`,name="Template",type=string,priority=1
 // +kubebuilder:printcolumn:JSONPath=`.status.podName`,name="Pod",type=string
 // +kubebuilder:printcolumn:JSONPath=`.metadata.creationTimestamp`,name="Age",type=date
@@ -162,7 +171,15 @@ type FromPatchSource struct {
 //
 // +kubebuilder:validation:XValidation:rule="has(self.agentRef) || has(self.templateRef)",message="either agentRef or templateRef must be specified"
 // +kubebuilder:validation:XValidation:rule="!(has(self.agentRef) && has(self.templateRef))",message="only one of agentRef or templateRef can be specified"
+// +kubebuilder:validation:XValidation:rule="!has(self.attach) || has(self.agentRef)",message="attach requires agentRef"
 type JobSpec struct {
+	// Attach binds this Job to a job that already exists on the Agent's worker
+	// (for example one started with agent-run) instead of starting a new one.
+	// The Job then mirrors and controls that worker job; no job-submit pod is created.
+	// +optional
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="attach is immutable"
+	Attach *JobAttach `json:"attach,omitempty"`
+
 	// Description is the job instruction/prompt.
 	// The controller creates ${WORKSPACE_DIR}/job.md with this content
 	// (where WORKSPACE_DIR is configured in Agent.spec.workspaceDir, defaulting to "/workspace").
@@ -451,11 +468,16 @@ type JobAction struct {
 	Error string `json:"error,omitempty"`
 }
 
-// JobStatus reflects the live state mirrored from the kubeadp-agent worker job.
-type JobStatus struct {
-	// ID is the unique job identifier assigned by the worker daemon.
-	ID string `json:"id"`
+// JobAttach identifies an existing worker job.
+type JobAttach struct {
+	// JobID is the worker job identifier.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	JobID string `json:"jobId"`
+}
 
+// WorkerJobStatus reflects the live state mirrored from the kubeadp-agent worker job.
+type WorkerJobStatus struct {
 	// Status of the job on the worker daemon.
 	// +kubebuilder:validation:Enum=running;done;failed;self-terminated;killed;incomplete;quota-exhausted;lost
 	Status string `json:"status"`
@@ -558,9 +580,15 @@ type JobExecutionStatus struct {
 	// +optional
 	Session *SessionInfo `json:"session,omitempty"`
 
-	// Job holds status mirrored from the kubeadp-agent worker.
+	// JobID is the identifier of the worker job this Job is bound to. It is
+	// assigned by the worker when the job is started (or given in spec.attach).
+	// The Job and the worker job share one lifecycle.
 	// +optional
-	Job *JobStatus `json:"job,omitempty"`
+	JobID string `json:"jobId,omitempty"`
+
+	// Worker holds the state mirrored from the kubeadp-agent worker job.
+	// +optional
+	Worker *WorkerJobStatus `json:"worker,omitempty"`
 
 	// Actions records the history of executed declarative actionRequests.
 	// +optional

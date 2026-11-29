@@ -69,7 +69,6 @@ export interface JobActionRequest {
 }
 
 export interface WorkerJobStatus {
-  id?: string;
   status?: string;
   engine?: string;
   model?: string;
@@ -100,7 +99,8 @@ export interface Job {
   timeout?: string;
   podName?: string;
   session?: SessionInfo;
-  job?: WorkerJobStatus;
+  jobId?: string;
+  worker?: WorkerJobStatus;
   actionRequests?: JobActionRequest[];
   actions?: JobAction[];
   startTime?: string;
@@ -137,6 +137,7 @@ export interface ListJobsParams extends FilterParams {
 }
 
 export interface CreateJobRequest {
+  attach?: { jobId: string };
   name?: string;
   description?: string;
   agentRef?: AgentReference;

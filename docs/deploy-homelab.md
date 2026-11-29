@@ -161,7 +161,7 @@ Open `http://localhost:2746` in your browser. You can inspect Jobs, diff outputs
 
 - [ ] Operator controller and server pods are in `Running` state.
 - [ ] Agent deployment becomes `Ready` (`GET /readyz` health check succeeds).
-- [ ] Submitting a test Job initiates a job worktree and logs progress in `status.job`.
+- [ ] Submitting a test Job initiates a job worktree and logs progress in `status.worker`.
 - [ ] Job diff and file inspection endpoints respond with patch statistics.
 - [ ] Stopping a job (`kubectl annotate job <name> kubeopencode.io/stop=true`) gracefully aborts the worker job.
 - [ ] Session supervisor allows sending interactive messages and displays ring logs.

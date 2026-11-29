@@ -27,7 +27,7 @@ type CapabilityTable struct {
 
 // TodoItem represents a structured todo entry.
 type TodoItem struct {
-	Job      string `json:"job"`
+	Content  string `json:"content"`
 	Status   string `json:"status"`
 	Priority string `json:"priority,omitempty"`
 }

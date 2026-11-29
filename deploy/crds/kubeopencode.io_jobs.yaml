@@ -12,7 +12,7 @@ spec:
     listKind: JobList
     plural: jobs
     shortNames:
-    - tk
+    - kj
     singular: job
   scope: Namespaced
   versions:
@@ -22,6 +22,12 @@ spec:
       type: string
     - jsonPath: .status.agentRef.name
       name: Agent
+      type: string
+    - jsonPath: .status.jobId
+      name: Job ID
+      type: string
+    - jsonPath: .status.worker.status
+      name: Worker
       type: string
     - jsonPath: .status.templateRef.name
       name: Template
@@ -144,6 +150,23 @@ spec:
                 required:
                 - name
                 type: object
+              attach:
+                description: |-
+                  Attach binds this Job to a job that already exists on the Agent's worker
+                  (for example one started with agent-run) instead of starting a new one.
+                  The Job then mirrors and controls that worker job; no job-submit pod is created.
+                properties:
+                  jobId:
+                    description: JobID is the worker job identifier.
+                    maxLength: 128
+                    minLength: 1
+                    type: string
+                required:
+                - jobId
+                type: object
+                x-kubernetes-validations:
+                - message: attach is immutable
+                  rule: self == oldSelf
               contexts:
                 description: |-
                   Contexts provides additional context for the job.
@@ -550,6 +573,8 @@ spec:
               rule: has(self.agentRef) || has(self.templateRef)
             - message: only one of agentRef or templateRef can be specified
               rule: '!(has(self.agentRef) && has(self.templateRef))'
+            - message: attach requires agentRef
+              rule: '!has(self.attach) || has(self.agentRef)'
           status:
             description: Status represents the current status of the Job
             properties:
@@ -659,8 +684,109 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
-              job:
-                description: Job holds status mirrored from the kubeadp-agent worker.
+              jobId:
+                description: |-
+                  JobID is the identifier of the worker job this Job is bound to. It is
+                  assigned by the worker when the job is started (or given in spec.attach).
+                  The Job and the worker job share one lifecycle.
+                type: string
+              observedGeneration:
+                description: ObservedGeneration is the most recent generation observed
+                  by the controller.
+                format: int64
+                type: integer
+              phase:
+                description: Execution phase
+                enum:
+                - Pending
+                - Queued
+                - Running
+                - Completed
+                - Failed
+                type: string
+              podName:
+                description: Kubernetes Pod name
+                type: string
+              session:
+                description: |-
+                  Session contains information about the OpenCode session created for this Job.
+                  Only populated for agentRef Jobs where the session can be resolved.
+                properties:
+                  id:
+                    description: ID is the OpenCode session ID (e.g., "ses_ff34a1b2...").
+                    type: string
+                  summary:
+                    description: Summary is populated when the Job completes with
+                      session statistics.
+                    properties:
+                      additions:
+                        description: Additions is the total lines added.
+                        format: int32
+                        type: integer
+                      cost:
+                        description: Cost is the total estimated cost in USD (as string
+                          for precision).
+                        type: string
+                      deletions:
+                        description: Deletions is the total lines deleted.
+                        format: int32
+                        type: integer
+                      filesChanged:
+                        description: FilesChanged is the number of files modified
+                          during the session.
+                        format: int32
+                        type: integer
+                      messageCount:
+                        description: MessageCount is the total number of messages
+                          in the session.
+                        format: int32
+                        type: integer
+                      tokenUsage:
+                        description: TokenUsage is the total token consumption.
+                        properties:
+                          cache:
+                            description: Cache tokens (cache hits).
+                            format: int64
+                            type: integer
+                          input:
+                            description: Input tokens consumed.
+                            format: int64
+                            type: integer
+                          output:
+                            description: Output tokens generated.
+                            format: int64
+                            type: integer
+                          reasoning:
+                            description: Reasoning tokens used (for models that support
+                              reasoning).
+                            format: int64
+                            type: integer
+                        type: object
+                    type: object
+                  title:
+                    description: |-
+                      Title is the session title used when creating the session.
+                      Format: "kubeopencode/<namespace>/<job-name>"
+                    type: string
+                type: object
+              startTime:
+                description: Start time
+                format: date-time
+                type: string
+              templateRef:
+                description: |-
+                  TemplateRef is the resolved AgentTemplate reference used for this job.
+                  Only set when the job was created with templateRef.
+                properties:
+                  name:
+                    description: Name of the AgentTemplate.
+                    type: string
+                required:
+                - name
+                type: object
+              worker:
+                description: Worker holds the state mirrored from the kubeadp-agent
+                  worker job.
                 properties:
                   branch:
                     description: Branch created for this job worktree.
@@ -707,10 +833,6 @@ spec:
                   finishedAt:
                     description: FinishedAt is when the job finished on the worker.
                     format: date-time
-                    type: string
-                  id:
-                    description: ID is the unique job identifier assigned by the worker
-                      daemon.
                     type: string
                   lastAction:
                     description: LastAction records the last action performed on this
@@ -809,102 +931,7 @@ spec:
                     description: Worktree directory path on the worker filesystem.
                     type: string
                 required:
-                - id
                 - status
-                type: object
-              observedGeneration:
-                description: ObservedGeneration is the most recent generation observed
-                  by the controller.
-                format: int64
-                type: integer
-              phase:
-                description: Execution phase
-                enum:
-                - Pending
-                - Queued
-                - Running
-                - Completed
-                - Failed
-                type: string
-              podName:
-                description: Kubernetes Pod name
-                type: string
-              session:
-                description: |-
-                  Session contains information about the OpenCode session created for this Job.
-                  Only populated for agentRef Jobs where the session can be resolved.
-                properties:
-                  id:
-                    description: ID is the OpenCode session ID (e.g., "ses_ff34a1b2...").
-                    type: string
-                  summary:
-                    description: Summary is populated when the Job completes with
-                      session statistics.
-                    properties:
-                      additions:
-                        description: Additions is the total lines added.
-                        format: int32
-                        type: integer
-                      cost:
-                        description: Cost is the total estimated cost in USD (as string
-                          for precision).
-                        type: string
-                      deletions:
-                        description: Deletions is the total lines deleted.
-                        format: int32
-                        type: integer
-                      filesChanged:
-                        description: FilesChanged is the number of files modified
-                          during the session.
-                        format: int32
-                        type: integer
-                      messageCount:
-                        description: MessageCount is the total number of messages
-                          in the session.
-                        format: int32
-                        type: integer
-                      tokenUsage:
-                        description: TokenUsage is the total token consumption.
-                        properties:
-                          cache:
-                            description: Cache tokens (cache hits).
-                            format: int64
-                            type: integer
-                          input:
-                            description: Input tokens consumed.
-                            format: int64
-                            type: integer
-                          output:
-                            description: Output tokens generated.
-                            format: int64
-                            type: integer
-                          reasoning:
-                            description: Reasoning tokens used (for models that support
-                              reasoning).
-                            format: int64
-                            type: integer
-                        type: object
-                    type: object
-                  title:
-                    description: |-
-                      Title is the session title used when creating the session.
-                      Format: "kubeopencode/<namespace>/<job-name>"
-                    type: string
-                type: object
-              startTime:
-                description: Start time
-                format: date-time
-                type: string
-              templateRef:
-                description: |-
-                  TemplateRef is the resolved AgentTemplate reference used for this job.
-                  Only set when the job was created with templateRef.
-                properties:
-                  name:
-                    description: Name of the AgentTemplate.
-                    type: string
-                required:
-                - name
                 type: object
             type: object
         required:

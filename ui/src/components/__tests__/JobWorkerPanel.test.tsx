@@ -14,7 +14,7 @@ describe('JobWorkerPanel', () => {
   it('shows job fields and result', () => {
     render(
       <JobWorkerPanel
-        job={{ ...base, job: { id: 'j1', status: 'done', engine: 'agy', commit: 'abcdef1234567890', result: 'all good', usage: { input: 3, output: 4 } } }}
+        job={{ ...base, jobId: 'j1', worker: { status: 'done', engine: 'agy', commit: 'abcdef1234567890', result: 'all good', usage: { input: 3, output: 4 } } }}
       />,
     );
     expect(screen.getByText('j1')).toBeTruthy();

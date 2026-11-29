@@ -9,5 +9,5 @@ An Agent's server Pod runs `kubeadp-agent worker` (supporting OpenCode, Antigrav
 - **Interactive Actions.** Running jobs support actions (retry, kill, commit, discard, clean, review, message, interrupt, pause, compact, fork, revert) via operator REST endpoints authorized with Kubernetes RBAC.
 - **Model and Effort.** Configured via `spec.model` and `spec.effort`, overriding worker defaults.
 - **Timeout and stop.** `spec.timeout` is sent to the worker as `max_runtime`. Stopping a Job signals the worker to terminate the underlying job.
-- **Live Status Mirroring.** `Job.status.job` reflects real-time job state, branch, commit, diff statistics, and todo items.
+- **Live Status Mirroring.** `Job.status.jobId` (the worker job id) and `Job.status.worker` reflect real-time job state, branch, commit, diff statistics, and todo items.
 - **Web terminal.** The terminal opens a shell in the server container for direct workspace access.

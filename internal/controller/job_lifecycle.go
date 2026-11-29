@@ -1,0 +1,139 @@
+// Copyright Contributors to the KubeOpenCode project
+
+package controller
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/log"
+
+	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	"github.com/kubeopencode/kubeopencode/internal/kubeadp"
+)
+
+// A Job and the worker job it is bound to share one lifecycle: the Job holds a
+// finalizer from the moment it knows the worker job id, and deleting the Job
+// kills (when running) and cleans the worker job, unless the annotation
+// kubeopencode.io/retain-worker-job is "true". A Job created with spec.attach is
+// bound to an existing worker job instead of starting one.
+
+// ensureWorkerFinalizer adds the worker-job finalizer once the worker job id is known.
+func (r *JobReconciler) ensureWorkerFinalizer(ctx context.Context, job *kubeopenv1alpha1.Job) error {
+	if job.Status.JobID == "" || !job.DeletionTimestamp.IsZero() {
+		return nil
+	}
+	if controllerutil.ContainsFinalizer(job, kubeopenv1alpha1.WorkerJobFinalizer) {
+		return nil
+	}
+	controllerutil.AddFinalizer(job, kubeopenv1alpha1.WorkerJobFinalizer)
+	return r.Update(ctx, job)
+}
+
+// handleJobDeletion releases the worker job and removes the finalizer.
+func (r *JobReconciler) handleJobDeletion(ctx context.Context, job *kubeopenv1alpha1.Job) (ctrl.Result, error) {
+	logger := log.FromContext(ctx)
+	if !controllerutil.ContainsFinalizer(job, kubeopenv1alpha1.WorkerJobFinalizer) {
+		return ctrl.Result{}, nil
+	}
+
+	if id := job.Status.JobID; id != "" && job.Annotations[kubeopenv1alpha1.AnnotationRetainWorkerJob] != "true" {
+		client, err := r.workerClientForJob(ctx, job)
+		if err != nil {
+			// The Agent is gone or has no URL: there is nothing left to clean.
+			logger.Info("worker job not cleaned: worker unavailable", "jobId", id, "error", err.Error())
+		} else {
+			if job.Status.Worker != nil && job.Status.Worker.Status == "running" {
+				if err := client.Kill(ctx, id); err != nil && !isWorkerNotFound(err) {
+					logger.Info("killing worker job failed", "jobId", id, "error", err.Error())
+				}
+			}
+			if err := client.Clean(ctx, id, true, false); err != nil && !isWorkerNotFound(err) {
+				// Do not block the deletion on a worker that is down; report it.
+				logger.Info("cleaning worker job failed", "jobId", id, "error", err.Error())
+				if r.Recorder != nil {
+					r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "WorkerJobNotCleaned", "Delete", "worker job %s was not cleaned: %v", id, err)
+				}
+			}
+		}
+	}
+
+	controllerutil.RemoveFinalizer(job, kubeopenv1alpha1.WorkerJobFinalizer)
+	if err := r.Update(ctx, job); err != nil {
+		return ctrl.Result{}, err
+	}
+	return ctrl.Result{}, nil
+}
+
+func isWorkerNotFound(err error) bool {
+	var apiErr *kubeadp.APIError
+	return errors.As(err, &apiErr) && apiErr.Status == 404
+}
+
+// reconcileAttachedJob drives a Job bound to an existing worker job (spec.attach).
+func (r *JobReconciler) reconcileAttachedJob(ctx context.Context, job *kubeopenv1alpha1.Job) (ctrl.Result, error) {
+	agentName := jobAgentName(job)
+
+	if job.Status.Phase == "" {
+		// Metadata first: an Update returns the stored object and would discard
+		// status set in memory.
+		if agentName != "" {
+			if job.Labels == nil {
+				job.Labels = map[string]string{}
+			}
+			if job.Labels[AgentLabelKey] != agentName {
+				job.Labels[AgentLabelKey] = agentName
+				if err := r.Update(ctx, job); err != nil {
+					return ctrl.Result{}, err
+				}
+			}
+		}
+		if err := r.ensureAttachedFinalizer(ctx, job); err != nil {
+			return ctrl.Result{}, err
+		}
+		now := metav1.Now()
+		job.Status.ObservedGeneration = job.Generation
+		job.Status.Phase = kubeopenv1alpha1.JobPhaseRunning
+		job.Status.StartTime = &now
+		job.Status.JobID = job.Spec.Attach.JobID
+		if job.Spec.AgentRef != nil {
+			job.Status.AgentRef = &kubeopenv1alpha1.AgentReference{Name: job.Spec.AgentRef.Name}
+		}
+		job.Status.Worker = &kubeopenv1alpha1.WorkerJobStatus{Status: "running"}
+		if err := r.Status().Update(ctx, job); err != nil {
+			return ctrl.Result{}, err
+		}
+		return ctrl.Result{RequeueAfter: time.Second}, nil
+	}
+
+	if err := r.ensureWorkerFinalizer(ctx, job); err != nil {
+		return ctrl.Result{}, err
+	}
+
+	if changed, err := r.reconcileJobActions(ctx, job); err != nil {
+		return ctrl.Result{}, err
+	} else if changed && job.Status.Phase == kubeopenv1alpha1.JobPhaseRunning {
+		return ctrl.Result{RequeueAfter: 2 * time.Second}, nil
+	}
+
+	if isJobFinished(job.Status.Phase) {
+		return r.handleJobCleanup(ctx, job)
+	}
+
+	return r.syncWorkerJob(ctx, job)
+}
+
+// ensureAttachedFinalizer adds the finalizer for an attached Job before its
+// status is written (the worker job id is known from spec.attach).
+func (r *JobReconciler) ensureAttachedFinalizer(ctx context.Context, job *kubeopenv1alpha1.Job) error {
+	if controllerutil.ContainsFinalizer(job, kubeopenv1alpha1.WorkerJobFinalizer) {
+		return nil
+	}
+	controllerutil.AddFinalizer(job, kubeopenv1alpha1.WorkerJobFinalizer)
+	return r.Update(ctx, job)
+}

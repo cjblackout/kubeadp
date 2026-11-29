@@ -12,7 +12,7 @@ spec:
     listKind: CronJobList
     plural: cronjobs
     shortNames:
-    - ct
+    - kcj
     singular: cronjob
   scope: Namespaced
   versions:
@@ -189,6 +189,23 @@ spec:
                         required:
                         - name
                         type: object
+                      attach:
+                        description: |-
+                          Attach binds this Job to a job that already exists on the Agent's worker
+                          (for example one started with agent-run) instead of starting a new one.
+                          The Job then mirrors and controls that worker job; no job-submit pod is created.
+                        properties:
+                          jobId:
+                            description: JobID is the worker job identifier.
+                            maxLength: 128
+                            minLength: 1
+                            type: string
+                        required:
+                        - jobId
+                        type: object
+                        x-kubernetes-validations:
+                        - message: attach is immutable
+                          rule: self == oldSelf
                       contexts:
                         description: |-
                           Contexts provides additional context for the job.
@@ -600,6 +617,8 @@ spec:
                       rule: has(self.agentRef) || has(self.templateRef)
                     - message: only one of agentRef or templateRef can be specified
                       rule: '!(has(self.agentRef) && has(self.templateRef))'
+                    - message: attach requires agentRef
+                      rule: '!has(self.attach) || has(self.agentRef)'
                 required:
                 - spec
                 type: object

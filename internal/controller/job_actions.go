@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -22,7 +23,7 @@ import (
 func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeopenv1alpha1.Job) (bool, error) {
 	logger := log.FromContext(ctx)
 
-	if job.Status.Job == nil || job.Status.Job.ID == "" {
+	if job.Status.JobID == "" {
 		return false, nil
 	}
 
@@ -65,7 +66,7 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeopenv1
 		return false, nil
 	}
 
-	jobID := job.Status.Job.ID
+	jobID := job.Status.JobID
 	changed := false
 	for _, req := range pending {
 		resultMsg, actionErr := executeWorkerAction(ctx, client, jobID, req)
@@ -80,12 +81,25 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeopenv1
 			rec.Error = actionErr.Error()
 		}
 		job.Status.Actions = append(job.Status.Actions, rec)
-		job.Status.Job.LastAction = &rec
+		if job.Status.Worker == nil {
+			job.Status.Worker = &kubeopenv1alpha1.WorkerJobStatus{}
+		}
+		job.Status.Worker.LastAction = &rec
 		executed[req.ID] = struct{}{}
 		changed = true
 
+		if actionErr == nil && req.Type == "fork" {
+			// A fork is a new worker job: give it its own Job CR bound to it.
+			if forkID := strings.TrimPrefix(resultMsg, "forked: "); forkID != "" {
+				if err := r.createForkedJob(ctx, job, forkID); err != nil {
+					logger.Error(err, "forked worker job has no Job CR", "forkedJobId", forkID)
+					job.Status.Actions[len(job.Status.Actions)-1].Error = "fork created worker job " + forkID + " but its Job could not be created: " + err.Error()
+				}
+			}
+		}
+
 		if actionErr == nil && req.Type == "retry" {
-			job.Status.Job.Status = "running"
+			job.Status.Worker.Status = "running"
 			if job.Status.Phase == kubeopenv1alpha1.JobPhaseCompleted || job.Status.Phase == kubeopenv1alpha1.JobPhaseFailed {
 				job.Status.Phase = kubeopenv1alpha1.JobPhaseRunning
 				job.Status.CompletionTime = nil
@@ -160,4 +174,36 @@ func executeWorkerAction(ctx context.Context, client *kubeadp.Client, jobID stri
 	default:
 		return "", fmt.Errorf("unsupported action type %q", req.Type)
 	}
+}
+
+// createForkedJob creates the Job bound to a worker job produced by a fork.
+func (r *JobReconciler) createForkedJob(ctx context.Context, parent *kubeopenv1alpha1.Job, forkID string) error {
+	agentName := jobAgentName(parent)
+	if agentName == "" {
+		return fmt.Errorf("parent job has no agentRef")
+	}
+	short := forkID
+	if len(short) > 12 {
+		short = short[:12]
+	}
+	name := parent.Name + "-fork-" + strings.ToLower(short)
+	if len(name) > 63 {
+		name = name[len(name)-63:]
+		name = strings.TrimLeft(name, "-.")
+	}
+	fork := &kubeopenv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      name,
+			Namespace: parent.Namespace,
+			Labels:    map[string]string{kubeopenv1alpha1.LabelForkedFrom: parent.Name},
+		},
+		Spec: kubeopenv1alpha1.JobSpec{
+			AgentRef: &kubeopenv1alpha1.AgentReference{Name: agentName},
+			Attach:   &kubeopenv1alpha1.JobAttach{JobID: forkID},
+		},
+	}
+	if err := r.Create(ctx, fork); err != nil && !apierrors.IsAlreadyExists(err) {
+		return err
+	}
+	return nil
 }
