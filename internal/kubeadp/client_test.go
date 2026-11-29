@@ -648,3 +648,25 @@ func TestFilesDecodesTheWorkersRealAnswer(t *testing.T) {
 		t.Fatalf("entries = %+v", entries)
 	}
 }
+
+// The worker's real answer for GET /api/v1/jobs/{id}/cat (captured from a live worker): the command
+// envelope with data = {path, content, truncated}. Cat must return the file's text, not the envelope.
+func TestCatReturnsTheFileContentNotTheEnvelope(t *testing.T) {
+	const real = `{"stdout_lines":["x"],"stderr_lines":[],"exit_code":0,"data":{"path":"sub/inner.txt","content":"x\n","truncated":false}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(real))
+	}))
+	defer srv.Close()
+	c, err := kubeadp.New(srv.URL, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := c.Cat(context.Background(), "j1", "sub/inner.txt", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out != "x\n" {
+		t.Fatalf("Cat = %q, want the file content", out)
+	}
+}

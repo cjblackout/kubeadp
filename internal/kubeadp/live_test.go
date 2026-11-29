@@ -48,7 +48,7 @@ func TestLiveWorkerContract(t *testing.T) {
 	for _, f := range files {
 		if f.Type == "f" {
 			out, err := c.Cat(ctx, job, f.Name, "", nil)
-			if err != nil || out == "" {
+			if err != nil || out == "" || strings.HasPrefix(out, `{"stdout_lines"`) {
 				t.Errorf("Cat %s: %q, %v", f.Name, out, err)
 			}
 			break

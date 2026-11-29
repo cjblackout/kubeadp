@@ -631,9 +631,11 @@ func (w *Worker) handleJobSubroute(rw http.ResponseWriter, req *http.Request, p,
 		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"path": ".", "entries": entries}})
 	case m == http.MethodGet && action == "cat":
 		filePath := req.URL.Query().Get("path")
-		rw.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		rw.WriteHeader(http.StatusOK)
-		_, _ = rw.Write([]byte(fmt.Sprintf("content of %s\n", filePath)))
+		// The real worker's shape: data = {path, content, truncated}.
+		w.writeJSON(rw, http.StatusOK, map[string]any{
+			"stdout_lines": []string{},
+			"data":         map[string]any{"path": filePath, "content": fmt.Sprintf("content of %s\n", filePath), "truncated": false},
+		})
 	case m == http.MethodGet && action == "export":
 		rw.Header().Set("Content-Type", "application/octet-stream")
 		rw.WriteHeader(http.StatusOK)

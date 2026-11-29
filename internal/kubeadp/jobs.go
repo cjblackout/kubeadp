@@ -542,12 +542,20 @@ func (c *Client) Cat(ctx context.Context, jobID, filePath string, lines string, 
 		q.Set("max_bytes", strconv.FormatUint(*maxBytes, 10))
 	}
 
-	var out string
-	_, err := c.do(ctx, http.MethodGet, path, q, nil, &out)
-	if err != nil {
+	var raw string
+	if _, err := c.do(ctx, http.MethodGet, path, q, nil, &raw); err != nil {
 		return "", err
 	}
-	return out, nil
+	// The worker answers with its command envelope: data = {path, content, truncated}.
+	var env struct {
+		Data *struct {
+			Content string `json:"content"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(raw), &env); err == nil && env.Data != nil {
+		return env.Data.Content, nil
+	}
+	return raw, nil
 }
 
 // Wait waits for jobs to finish.
