@@ -91,7 +91,11 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeopenv1
 		if actionErr == nil && req.Type == "fork" {
 			// A fork is a new worker job: give it its own Job CR bound to it.
 			if forkID := strings.TrimPrefix(resultMsg, "forked: "); forkID != "" {
-				if err := r.createForkedJob(ctx, job, forkID); err != nil {
+				// Only a fork that is a real worker job gets a Job (some engines fork
+				// into a worktree copy that has no job record).
+				if _, getErr := client.Get(ctx, forkID); getErr != nil {
+					job.Status.Actions[len(job.Status.Actions)-1].Result = "forked: " + forkID + " (the worker has no job record for it, no Job created)"
+				} else if err := r.createForkedJob(ctx, job, forkID); err != nil {
 					logger.Error(err, "forked worker job has no Job CR", "forkedJobId", forkID)
 					job.Status.Actions[len(job.Status.Actions)-1].Error = "fork created worker job " + forkID + " but its Job could not be created: " + err.Error()
 				}
