@@ -21,7 +21,7 @@ Ensure the following image versions (or your custom homelab registry mirror) are
 | Component | Default Image Pin | Notes |
 |---|---|---|
 | **Operator & Server** | `ghcr.io/kubeopencode/kubeopencode:v0.2.0` | Controller and management API server |
-| **Worker Daemon** | `ghcr.io/cjblackout/kubeopencode/kubeadp-agent:2026.11.64` | `kubeadp-agent worker` daemon + tools |
+| **Worker Daemon** | `ghcr.io/cjblackout/kubeadp-agent:2026.11.64` | `kubeadp-agent worker` daemon + tools |
 | **Default Executor** | `ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest` | Devbox environment with toolchains |
 
 ---
@@ -44,10 +44,10 @@ kubectl create secret generic ai-credentials \
 
 ## 4. Helm Deployment
 
-Deploy KubeADP using the official chart in `charts/kubeopencode`:
+Deploy KubeADP using the official chart in `charts/kubeadp`:
 
 ```bash
-helm upgrade --install kubeadp ./charts/kubeopencode \
+helm upgrade --install kubeadp ./charts/kubeadp \
   --namespace kubeopencode-system \
   --create-namespace \
   --set server.enabled=true \

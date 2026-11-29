@@ -207,6 +207,11 @@ func (h *TaskHandler) Create(w http.ResponseWriter, r *http.Request) {
 		task.Spec.Timeout = &metav1.Duration{Duration: d}
 	}
 
+	if err := applyJobOptions(&task.Spec, req.TaskJobOptions); err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid job options", err.Error())
+		return
+	}
+
 	// Convert contexts
 	for _, c := range req.Contexts {
 		item := kubeopenv1alpha1.ContextItem{
@@ -513,4 +518,32 @@ func taskToResponse(task *kubeopenv1alpha1.Task) types.TaskResponse {
 	}
 
 	return resp
+}
+
+// applyJobOptions copies the worker job options of a request onto a TaskSpec.
+func applyJobOptions(spec *kubeopenv1alpha1.TaskSpec, o types.TaskJobOptions) error {
+	spec.Project = o.Project
+	spec.GitRef = o.GitRef
+	spec.Model = o.Model
+	spec.Effort = o.Effort
+	spec.Sandbox = o.Sandbox
+	spec.AddDirs = o.AddDirs
+	spec.Plan = o.Plan
+	spec.Mode = o.Mode
+	spec.Proxy = o.Proxy
+	spec.Jobset = o.Jobset
+	if o.PrintTimeout != "" {
+		d, err := time.ParseDuration(o.PrintTimeout)
+		if err != nil {
+			return fmt.Errorf("printTimeout: expected a Go duration: %w", err)
+		}
+		spec.PrintTimeout = &metav1.Duration{Duration: d}
+	}
+	if o.Hindsight != nil {
+		spec.Hindsight = &kubeopenv1alpha1.TaskHindsight{Enabled: o.Hindsight.Enabled, Bank: o.Hindsight.Bank, Query: o.Hindsight.Query}
+	}
+	if o.FromPatch != "" {
+		spec.FromPatch = &kubeopenv1alpha1.FromPatchSource{Text: o.FromPatch}
+	}
+	return nil
 }

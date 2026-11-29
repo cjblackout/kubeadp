@@ -56,7 +56,7 @@ describe('AgentDetailPage', () => {
     });
 
     expect(screen.getByText('KubeADP / Worker Image')).toBeInTheDocument();
-    expect(screen.getByText('ghcr.io/cjblackout/kubeopencode/kubeadp-agent:2026.11.64')).toBeInTheDocument();
+    expect(screen.getByText('ghcr.io/cjblackout/kubeadp-agent:2026.11.64')).toBeInTheDocument();
   });
 
   it('shows workspace directory', async () => {

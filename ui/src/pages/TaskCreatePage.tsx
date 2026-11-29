@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import JobOptionsForm, { JobOptions, emptyJobOptions, jobOptionsToRequest } from '../components/JobOptionsForm';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import api, { CreateTaskRequest } from '../api/client';
@@ -32,13 +33,7 @@ function TaskCreatePage() {
   const [selectedAgent, setSelectedAgent] = useState('');
   const [selectedTemplate, setSelectedTemplate] = useState('');
 
-  // Worker task options
-  const [project, setProject] = useState('');
-  const [gitRef, setGitRef] = useState('');
-  const [model, setModel] = useState('');
-  const [effort, setEffort] = useState('');
-  const [plan, setPlan] = useState(false);
-  const [mode, setMode] = useState('');
+  const [jobOptions, setJobOptions] = useState<JobOptions>(emptyJobOptions);
 
   const { data: namespacesData } = useQuery({
     queryKey: ['namespaces'],
@@ -172,12 +167,7 @@ function TaskCreatePage() {
       task.timeout = timeout;
     }
 
-    if (project) task.project = project;
-    if (gitRef) task.gitRef = gitRef;
-    if (model) task.model = model;
-    if (effort) task.effort = effort;
-    if (plan) task.plan = plan;
-    if (mode) task.mode = mode;
+    Object.assign(task, jobOptionsToRequest(jobOptions));
 
     if (sourceType === 'agent' && selectedAgent) {
       const agent = agentsData?.agents.find(
@@ -316,7 +306,7 @@ function TaskCreatePage() {
                       <path d="M12 16v-4M12 8h.01" strokeLinecap="round" />
                     </svg>
                     <p className="text-xs text-violet-700">
-                      Task will be sent to the running Agent via <code className="bg-violet-100 px-1 py-0.5 rounded font-mono">--attach</code>. For interactive sessions, use <code className="bg-violet-100 px-1 py-0.5 rounded font-mono">opencode attach</code> instead.
+                      Task will run as a job on the running Agent's kubeadp-agent worker. For an interactive shell, open the Agent's Terminal tab or create a Session.
                     </p>
                   </div>
                 )}
@@ -401,77 +391,7 @@ function TaskCreatePage() {
             </p>
           </div>
 
-          {/* Job Configuration Options */}
-          <div className="border-t border-stone-100 pt-5 space-y-4">
-            <h3 className="text-xs font-display font-semibold text-stone-600 uppercase tracking-wider">
-              Execution Options
-            </h3>
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <label className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5">
-                  Project
-                </label>
-                <input
-                  type="text"
-                  value={project}
-                  onChange={(e) => setProject(e.target.value)}
-                  placeholder="e.g. backend, frontend"
-                  className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm text-sm text-stone-700 font-mono"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5">
-                  Git Ref / Base Branch
-                </label>
-                <input
-                  type="text"
-                  value={gitRef}
-                  onChange={(e) => setGitRef(e.target.value)}
-                  placeholder="e.g. main, feat/api"
-                  className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm text-sm text-stone-700 font-mono"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5">
-                  Model Override
-                </label>
-                <input
-                  type="text"
-                  value={model}
-                  onChange={(e) => setModel(e.target.value)}
-                  placeholder="e.g. claude-3-5-sonnet, gemini-2.0-flash"
-                  className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm text-sm text-stone-700 font-mono"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5">
-                  Effort Level
-                </label>
-                <input
-                  type="text"
-                  value={effort}
-                  onChange={(e) => setEffort(e.target.value)}
-                  placeholder="e.g. low, medium, high"
-                  className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm text-sm text-stone-700 font-mono"
-                />
-              </div>
-            </div>
-
-            <div className="flex items-center gap-6 pt-2">
-              <label className="flex items-center gap-2 text-xs font-medium text-stone-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={plan}
-                  onChange={(e) => setPlan(e.target.checked)}
-                  className="rounded border-stone-300 text-primary-600 focus:ring-primary-500"
-                />
-                Plan Mode (read-only plan before execution)
-              </label>
-            </div>
-          </div>
+          <JobOptionsForm value={jobOptions} onChange={setJobOptions} />
 
           {createMutation.isError && (
             <div className="bg-red-50 border border-red-200 rounded-lg p-4">

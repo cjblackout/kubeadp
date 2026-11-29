@@ -192,7 +192,7 @@ function AgentSessionDetailPage() {
                 Refresh Log
               </button>
             </div>
-            <pre className="bg-stone-900 text-stone-200 p-4 rounded-lg font-mono text-xs overflow-x-auto max-h-96 whitespace-pre-wrap leading-relaxed">
+            <pre className="always-dark bg-stone-900 text-stone-200 p-4 rounded-lg font-mono text-xs overflow-x-auto max-h-96 whitespace-pre-wrap leading-relaxed">
               {logText || 'No log output captured yet.'}
             </pre>
           </div>

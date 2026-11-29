@@ -184,7 +184,7 @@ function AgentTemplateCreatePage() {
                 id="kubeadpImage"
                 value={kubeadpImage}
                 onChange={(e) => setKubeadpImage(e.target.value)}
-                placeholder="ghcr.io/cjblackout/kubeopencode/kubeadp-agent:2026.11.64"
+                placeholder="ghcr.io/cjblackout/kubeadp-agent:2026.11.64"
                 className={monoInputClass}
               />
             </div>
@@ -198,7 +198,7 @@ function AgentTemplateCreatePage() {
                 id="executorImage"
                 value={executorImage}
                 onChange={(e) => setExecutorImage(e.target.value)}
-                placeholder="ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest"
+                placeholder="ghcr.io/cjblackout/kubeadp-devbox:latest"
                 className={monoInputClass}
               />
             </div>

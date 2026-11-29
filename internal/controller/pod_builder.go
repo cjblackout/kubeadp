@@ -190,9 +190,8 @@ type gitMount struct {
 	names []string
 
 	// Sync fields (only effective for Agent contexts)
-	syncEnabled  bool                           // Whether auto-sync is enabled
-	syncPolicy   kubeopenv1alpha1.GitSyncPolicy // HotReload or Rollout
-	syncInterval time.Duration                  // Polling interval
+	syncEnabled  bool          // Whether auto-sync is enabled
+	syncInterval time.Duration // Polling interval
 }
 
 // resolvedContext holds a resolved context with its content and metadata
@@ -268,15 +267,15 @@ const (
 	// server container image of Agent Deployments, and the image of the
 	// kubeadp-init container that provisions /tools when an explicit
 	// executorImage is used or a Task Pod runs opencode from /tools.
-	DefaultKubeadpImage = "ghcr.io/cjblackout/kubeopencode/kubeadp-agent:2026.11.64"
+	DefaultKubeadpImage = "ghcr.io/cjblackout/kubeadp-agent:2026.11.64"
 
 	// DefaultExecutorImage is the default worker container image for task execution.
 	// This is the development environment where tasks actually run.
-	DefaultExecutorImage = "ghcr.io/cjblackout/kubeopencode-agent-devbox:latest"
+	DefaultExecutorImage = "ghcr.io/cjblackout/kubeadp-devbox:latest"
 
 	// DefaultKubeOpenCodeImage is the default kubeopencode container image.
 	// This unified image provides: controller, git-init (Git clone), etc.
-	DefaultKubeOpenCodeImage = "ghcr.io/cjblackout/kubeopencode:latest"
+	DefaultKubeOpenCodeImage = "ghcr.io/cjblackout/kubeadp:latest"
 
 	// ToolsVolumeName is the volume name for sharing OpenCode binary between containers
 	ToolsVolumeName = "tools"
@@ -370,10 +369,6 @@ const (
 
 	// DefaultShell is the default SHELL for SCC compatibility
 	DefaultShell = "/bin/bash"
-
-	// DefaultGitSyncIntervalSeconds is the default interval (in seconds) for the
-	// git-sync sidecar to poll for repository updates. Set to 5 minutes.
-	DefaultGitSyncIntervalSeconds = 300
 
 	// DefaultClusterDomain is the default Kubernetes cluster domain used for
 	// constructing service URLs when no custom domain is configured.
@@ -558,46 +553,6 @@ func buildGitCredentialEnvVars(secretName string) []corev1.EnvVar {
 				},
 			},
 		},
-	}
-}
-
-// buildGitSyncSidecar creates a sidecar container that periodically syncs a Git repository.
-// Used when sync.policy is HotReload to keep content up-to-date without Pod restart.
-func buildGitSyncSidecar(gm gitMount, volumeName string, index int, sysCfg systemConfig) corev1.Container {
-	ref := defaultString(gm.ref, DefaultGitRef)
-	intervalSeconds := int(gm.syncInterval.Seconds())
-	if intervalSeconds <= 0 {
-		intervalSeconds = DefaultGitSyncIntervalSeconds
-	}
-
-	// HOME and SHELL are set for SCC compatibility — same reason as buildGitInitContainer.
-	// git-sync also calls git credential helpers that require a writable home directory.
-	envVars := []corev1.EnvVar{
-		{Name: "HOME", Value: DefaultHomeDir},
-		{Name: "SHELL", Value: DefaultShell},
-		{Name: "GIT_REPO", Value: gm.repository},
-		{Name: "GIT_REF", Value: ref},
-		{Name: "GIT_ROOT", Value: DefaultGitRoot},
-		{Name: "GIT_LINK", Value: DefaultGitLink},
-		{Name: "GIT_SYNC_INTERVAL", Value: strconv.Itoa(intervalSeconds)},
-	}
-
-	volumeMounts := []corev1.VolumeMount{
-		{Name: volumeName, MountPath: DefaultGitRoot},
-	}
-
-	if gm.secretName != "" {
-		envVars = append(envVars, buildGitCredentialEnvVars(gm.secretName)...)
-	}
-
-	return corev1.Container{
-		Name:            fmt.Sprintf("git-sync-%d", index),
-		Image:           sysCfg.systemImage,
-		ImagePullPolicy: sysCfg.systemImagePullPolicy,
-		Command:         []string{"/kubeopencode", "git-sync"},
-		Env:             envVars,
-		VolumeMounts:    volumeMounts,
-		SecurityContext: defaultSecurityContext(),
 	}
 }
 
@@ -1240,8 +1195,8 @@ func applyInitContainerOverrides(c *corev1.Container, overrides *kubeopenv1alpha
 //  1. Global extraEnv → ALL containers (init + executor)
 //  2. Per-container-type systemContainers → matched init containers only
 //
-// Note: git-sync sidecars are NOT handled here because they are only present in Agent Deployments
-// (not Task Pods). Server builder applies git-sync overrides separately after calling this function.
+// Note: the repo-sync sidecar is NOT handled here because it is only present in Agent Deployments
+// (not Task Pods). Server builder applies repo-sync overrides separately after calling this function.
 func applyExtraEnvAndSystemOverrides(initContainers []corev1.Container, executorEnvVars *[]corev1.EnvVar, cfg agentConfig) {
 	// Apply user-defined extra env vars to ALL containers (init + executor).
 	// These are applied last so they can override any controller-managed defaults.

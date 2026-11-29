@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import api from '../api/client';
+import { downloadFile } from '../auth';
+import api, { capabilitiesFor } from '../api/client';
 import ConfirmDialog from './ConfirmDialog';
 import { useToast } from '../contexts/ToastContext';
 
@@ -8,10 +9,11 @@ interface TaskActionBarProps {
   namespace: string;
   name: string;
   agentName?: string;
+  engine?: string;
   isCompleted?: boolean;
 }
 
-export default function TaskActionBar({ namespace, name, agentName, isCompleted }: TaskActionBarProps) {
+export default function TaskActionBar({ namespace, name, agentName, engine, isCompleted }: TaskActionBarProps) {
   const queryClient = useQueryClient();
   const { addToast } = useToast();
 
@@ -26,7 +28,17 @@ export default function TaskActionBar({ namespace, name, agentName, isCompleted 
     enabled: !!agentName,
   });
 
-  const endpoints = caps?.endpoints || {};
+  const endpoints = capabilitiesFor(caps, engine)?.endpoints || {};
+  // UI action -> worker capability key; actions without a key are always offered.
+  const capabilityKey: Record<string, string> = {
+    retry: 'job.retry',
+    kill: 'job.kill',
+    interrupt: 'interrupt',
+    compact: 'compact',
+    fork: 'fork',
+    revert: 'revert',
+    pause: 'pause',
+  };
 
   // Mutations
   const retryMut = useMutation({
@@ -112,10 +124,10 @@ export default function TaskActionBar({ namespace, name, agentName, isCompleted 
 
   const isSupported = (endpoint: string) => {
     if (!caps) return true; // optimistic if not loaded yet
-    return endpoints[endpoint] !== 'unsupported';
+    return endpoints[capabilityKey[endpoint] ?? endpoint] !== 'unsupported';
   };
 
-  const isEmulated = (endpoint: string) => caps && endpoints[endpoint] === 'emulated';
+  const isEmulated = (endpoint: string) => caps && endpoints[capabilityKey[endpoint] ?? endpoint] === 'emulated';
 
   return (
     <div className="flex flex-wrap items-center gap-2 p-3 bg-stone-50 border border-stone-200 rounded-xl my-4">
@@ -214,13 +226,16 @@ export default function TaskActionBar({ namespace, name, agentName, isCompleted 
       )}
 
       {/* Export download */}
-      <a
-        href={api.getTaskExportUrl(namespace, name)}
-        download
+      <button
+        onClick={() =>
+          downloadFile(api.getTaskExportUrl(namespace, name), `${name}.tar.gz`).catch((e: Error) =>
+            addToast(`Export failed: ${e.message}`, 'error'),
+          )
+        }
         className="px-2.5 py-1 text-xs font-medium text-stone-700 bg-white border border-stone-200 rounded-lg hover:bg-stone-50 transition-colors shadow-sm"
       >
         Export tar.gz
-      </a>
+      </button>
 
       {/* Prompt / text input modal */}
       {showPromptModal && (

@@ -83,7 +83,7 @@ function ServerConnectCommands({ namespace, agentName }: { namespace: string; ag
           <p className="text-xs text-stone-500 mb-1.5">
             One-click attach via kubeadp CLI
           </p>
-          <div className="flex items-center gap-2 bg-stone-900 rounded-lg px-4 py-2.5 border border-stone-700">
+          <div className="always-dark flex items-center gap-2 bg-stone-900 rounded-lg px-4 py-2.5 border border-stone-700">
             <code className="text-xs text-emerald-400 font-mono flex-1">{kocCmd}</code>
             <CopyButton text={kocCmd} />
           </div>
@@ -146,6 +146,8 @@ function ShareLinkSection({ namespace, name, shareStatus }: {
     queryKey: ['agentShare', namespace, name],
     queryFn: () => api.getAgentShare(namespace, name),
     enabled: enabled,
+    // The controller provisions the token asynchronously: poll until it is active.
+    refetchInterval: (query) => (query.state.data?.active ? false : 3000),
   });
 
   const invalidate = useCallback(() => {
@@ -266,7 +268,7 @@ function ShareLinkSection({ namespace, name, shareStatus }: {
             <div className="flex items-center gap-2 mb-2">
               <span className={`w-2 h-2 rounded-full ${shareToken?.active ? 'bg-emerald-500' : 'bg-amber-500'}`} />
               <span className="text-xs font-medium text-emerald-800">
-                {shareToken?.active ? 'Active' : 'Inactive'}
+                {shareToken?.active ? 'Active' : 'Provisioning link…'}
               </span>
             </div>
             <div className="flex items-center gap-3 text-[11px] text-stone-500 mb-2">
@@ -283,7 +285,7 @@ function ShareLinkSection({ namespace, name, shareStatus }: {
               </span>
             </div>
             {shareUrl && (
-              <div className="flex items-center gap-2 bg-stone-900 rounded-lg px-3 py-2 border border-stone-700">
+              <div className="always-dark flex items-center gap-2 bg-stone-900 rounded-lg px-3 py-2 border border-stone-700">
                 <code className="text-xs text-emerald-400 font-mono flex-1 truncate">{shareUrl}</code>
                 <button
                   onClick={handleCopy}
@@ -561,7 +563,7 @@ function AgentDetailPage() {
       <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card">
         {/* Header */}
         <div className="px-6 py-5 border-b border-stone-100">
-          <div className="flex items-start justify-between gap-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2.5">
                 <h2 className="font-display text-xl font-bold text-stone-900">{agent.name}</h2>
@@ -609,8 +611,8 @@ function AgentDetailPage() {
         </div>
 
         {/* Tab Bar */}
-        <div className="px-6 border-b border-stone-100 bg-stone-50/50">
-          <nav className="flex space-x-1 -mb-px" aria-label="Tabs">
+        <div className="px-2 sm:px-6 border-b border-stone-100 bg-stone-50/50 overflow-x-auto">
+          <nav className="flex space-x-1 -mb-px min-w-max" aria-label="Tabs">
             {TABS.map((tab) => {
               const isActive = activeTab === tab.id;
               // Hide terminal tab if server not ready
@@ -713,6 +715,14 @@ function AgentDetailPage() {
                     <div>
                       <dt className="text-xs text-stone-400">Service Account</dt>
                       <dd className="mt-1 text-sm text-stone-700 font-mono">{agent.serviceAccountName}</dd>
+                    </div>
+                  )}
+                  {agent.worker && Object.keys(agent.worker).length > 0 && (
+                    <div className="col-span-2">
+                      <dt className="text-xs text-stone-400">Worker Settings (spec.worker)</dt>
+                      <dd className="mt-1 text-xs text-stone-700 font-mono bg-stone-50 px-3 py-2 rounded-lg border border-stone-100 whitespace-pre-wrap">
+                        {JSON.stringify(agent.worker, null, 2)}
+                      </dd>
                     </div>
                   )}
                 </div>

@@ -6,7 +6,7 @@
 controller:
   # Container image for kubeopencode (unified image with controller, git-init)
   image:
-    repository: ghcr.io/cjblackout/kubeopencode
+    repository: ghcr.io/cjblackout/kubeadp
     pullPolicy: IfNotPresent
     # Overrides the image tag whose default is the chart appVersion.
     tag: ""
@@ -58,8 +58,8 @@ controller:
 # NOTE: Agent images are configured in Agent CRDs, not in this Helm chart.
 # The server container runs the kubeadp-agent image (bundles kubeadp-agent,
 # agent-run and the opencode CLI); an explicit executorImage provisions /tools:
-#   - kubeadpImage: server container / /tools provisioner (default: ghcr.io/cjblackout/kubeopencode/kubeadp-agent)
-#   - executorImage: Worker container (default: ghcr.io/cjblackout/kubeopencode-agent-devbox)
+#   - kubeadpImage: server container / /tools provisioner (default: ghcr.io/cjblackout/kubeadp-agent)
+#   - executorImage: Worker container (default: ghcr.io/cjblackout/kubeadp-devbox)
 agent:
   # Default image settings (used for local development with Kind)
   image:
@@ -84,7 +84,7 @@ server:
 
   # Container image for the server (uses same image as controller)
   image:
-    repository: ghcr.io/cjblackout/kubeopencode
+    repository: ghcr.io/cjblackout/kubeadp
     pullPolicy: IfNotPresent
     # Overrides the image tag whose default is the chart appVersion.
     tag: ""

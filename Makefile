@@ -75,8 +75,8 @@ update-crds: controller-gen
 		paths="./api/v1alpha1" \
 		output:crd:dir=./deploy/crds
 	@echo "Copying CRDs to Helm chart..."
-	@mkdir -p ./charts/kubeopencode/crds
-	@cp -f ./deploy/crds/*.yaml ./charts/kubeopencode/crds/
+	@mkdir -p ./charts/kubeadp/crds
+	@cp -f ./deploy/crds/*.yaml ./charts/kubeadp/crds/
 	@echo "CRDs updated successfully in both locations"
 .PHONY: update-crds
 
@@ -159,12 +159,12 @@ docker-buildx: ui-build
 
 # Package helm chart
 helm-package:
-	helm package charts/kubeopencode -d dist/
+	helm package charts/kubeadp -d dist/
 .PHONY: helm-package
 
 # Install helm chart
 helm-install:
-	helm install kubeopencode charts/kubeopencode \
+	helm install kubeopencode charts/kubeadp \
 		--namespace kubeopencode-system \
 		--create-namespace \
 		--set controller.image.repository=$(IMG_REGISTRY)/$(IMG_ORG)/$(IMG_NAME) \
@@ -173,7 +173,7 @@ helm-install:
 
 # Upgrade helm chart
 helm-upgrade:
-	helm upgrade kubeopencode charts/kubeopencode \
+	helm upgrade kubeopencode charts/kubeadp \
 		--namespace kubeopencode-system \
 		--set controller.image.repository=$(IMG_REGISTRY)/$(IMG_ORG)/$(IMG_NAME) \
 		--set controller.image.tag=$(VERSION)
@@ -186,7 +186,7 @@ helm-uninstall:
 
 # Template helm chart (dry-run)
 helm-template:
-	helm template kubeopencode charts/kubeopencode \
+	helm template kubeopencode charts/kubeadp \
 		--namespace kubeopencode-system \
 		--set controller.image.repository=$(IMG_REGISTRY)/$(IMG_ORG)/$(IMG_NAME) \
 		--set controller.image.tag=$(VERSION)
@@ -319,7 +319,7 @@ e2e-verify-image: ## Verify image is loaded in kind cluster
 # Webhook is exposed as NodePort for E2E testing
 e2e-deploy: ## Deploy controller and CRDs to kind cluster using Helm
 	@helm uninstall kubeopencode --namespace kubeopencode-system 2>/dev/null || true
-	helm install kubeopencode charts/kubeopencode \
+	helm install kubeopencode charts/kubeadp \
 		--namespace kubeopencode-system \
 		--create-namespace \
 		--set controller.image.repository=$(IMG_REGISTRY)/$(IMG_ORG)/$(IMG_NAME) \
@@ -365,14 +365,14 @@ e2e-reload: e2e-docker-build e2e-kind-load e2e-verify-image ## Rebuild and reloa
 # (built from the repo root, see docker/kubeadp-agent) provides kubeadp-agent +
 # opencode to the kubeadp-init container that provisions /tools.
 e2e-agent-build: ## Build agent images for e2e testing (echo + kubeadp-agent)
-	docker build --network=host -t ghcr.io/cjblackout/kubeopencode-agent-echo:$(E2E_IMG_TAG) agents/echo/
-	docker build -f docker/kubeadp-agent/Dockerfile -t ghcr.io/cjblackout/kubeopencode/kubeadp-agent:$(E2E_IMG_TAG) .
+	docker build --network=host -t ghcr.io/cjblackout/kubeadp-echo:$(E2E_IMG_TAG) agents/echo/
+	docker build -f docker/kubeadp-agent/Dockerfile -t ghcr.io/cjblackout/kubeadp-agent:$(E2E_IMG_TAG) .
 .PHONY: e2e-agent-build
 
 # Load agent images into kind cluster
 e2e-agent-load: ## Load agent images into kind cluster (echo + kubeadp-agent)
-	kind load docker-image ghcr.io/cjblackout/kubeopencode-agent-echo:$(E2E_IMG_TAG) --name $(E2E_CLUSTER_NAME)
-	kind load docker-image ghcr.io/cjblackout/kubeopencode/kubeadp-agent:$(E2E_IMG_TAG) --name $(E2E_CLUSTER_NAME)
+	kind load docker-image ghcr.io/cjblackout/kubeadp-echo:$(E2E_IMG_TAG) --name $(E2E_CLUSTER_NAME)
+	kind load docker-image ghcr.io/cjblackout/kubeadp-agent:$(E2E_IMG_TAG) --name $(E2E_CLUSTER_NAME)
 .PHONY: e2e-agent-load
 
 
@@ -381,7 +381,7 @@ e2e-test: ## Run e2e tests
 	@echo "Running e2e tests..."
 	E2E_TEST_NAMESPACE=kubeopencode-e2e-test \
 	E2E_ECHO_IMAGE=ghcr.io/kubeopencode/kubeopencode-agent-echo:$(E2E_IMG_TAG) \
-	E2E_KUBEADP_IMAGE=ghcr.io/cjblackout/kubeopencode/kubeadp-agent:$(E2E_IMG_TAG) \
+	E2E_KUBEADP_IMAGE=ghcr.io/cjblackout/kubeadp-agent:$(E2E_IMG_TAG) \
 	go test -v ./e2e/... -timeout 30m -ginkgo.v -ginkgo.flake-attempts=2
 .PHONY: e2e-test
 
@@ -390,7 +390,7 @@ e2e-test-focus: ## Run specific e2e test (usage: make e2e-test-focus FOCUS="Task
 	@echo "Running focused e2e tests..."
 	E2E_TEST_NAMESPACE=kubeopencode-e2e-test \
 	E2E_ECHO_IMAGE=ghcr.io/kubeopencode/kubeopencode-agent-echo:$(E2E_IMG_TAG) \
-	E2E_KUBEADP_IMAGE=ghcr.io/cjblackout/kubeopencode/kubeadp-agent:$(E2E_IMG_TAG) \
+	E2E_KUBEADP_IMAGE=ghcr.io/cjblackout/kubeadp-agent:$(E2E_IMG_TAG) \
 	go test -v ./e2e/... -timeout 30m -ginkgo.v -ginkgo.focus="$(FOCUS)" -ginkgo.flake-attempts=2
 .PHONY: e2e-test-focus
 
@@ -404,7 +404,7 @@ e2e-test-label: ## Run e2e tests by label (usage: make e2e-test-label LABEL="ser
 	@echo "Running e2e tests with label: $(LABEL)..."
 	E2E_TEST_NAMESPACE=kubeopencode-e2e-test \
 	E2E_ECHO_IMAGE=ghcr.io/kubeopencode/kubeopencode-agent-echo:$(E2E_IMG_TAG) \
-	E2E_KUBEADP_IMAGE=ghcr.io/cjblackout/kubeopencode/kubeadp-agent:$(E2E_IMG_TAG) \
+	E2E_KUBEADP_IMAGE=ghcr.io/cjblackout/kubeadp-agent:$(E2E_IMG_TAG) \
 	go test -v ./e2e/... -timeout 30m -ginkgo.v -ginkgo.label-filter="$(LABEL)" -ginkgo.flake-attempts=2
 .PHONY: e2e-test-label
 
@@ -413,7 +413,7 @@ e2e-test-opencode: ## Run OpenCode integration tests with free models
 	@echo "Running OpenCode e2e tests (free model: opencode/big-pickle)..."
 	E2E_TEST_NAMESPACE=kubeopencode-e2e-test \
 	E2E_ECHO_IMAGE=ghcr.io/kubeopencode/kubeopencode-agent-echo:$(E2E_IMG_TAG) \
-	E2E_KUBEADP_IMAGE=ghcr.io/cjblackout/kubeopencode/kubeadp-agent:$(E2E_IMG_TAG) \
+	E2E_KUBEADP_IMAGE=ghcr.io/cjblackout/kubeadp-agent:$(E2E_IMG_TAG) \
 	go test -v ./e2e/... -timeout 30m -ginkgo.v -ginkgo.label-filter="opencode" -ginkgo.flake-attempts=2
 .PHONY: e2e-test-opencode
 
@@ -490,7 +490,7 @@ local-dev-setup: local-dev-check-context ## One-command local dev setup: cluster
 	done
 	@# Step 4: Deploy with Helm (all images use :dev tag; systemImage overrides DefaultKubeOpenCodeImage for init containers)
 	@echo "[4/5] Deploying KubeOpenCode with Helm..."
-	@helm upgrade --install kubeopencode ./charts/kubeopencode \
+	@helm upgrade --install kubeopencode ./charts/kubeadp \
 		--namespace kubeopencode-system \
 		--create-namespace \
 		--set controller.image.pullPolicy=Never \

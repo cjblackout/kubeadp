@@ -207,7 +207,7 @@ kubectl port-forward -n kubeopencode-system svc/kubeopencode-server 2746:2746
 # Then open http://localhost:2746
 ```
 
-Helm flag `--set server.enabled=true` deploys the UI server. Port is configured in `charts/kubeopencode/values.yaml` (`server.port: 2746`).
+Helm flag `--set server.enabled=true` deploys the UI server. Port is configured in `charts/kubeadp/values.yaml` (`server.port: 2746`).
 
 ### Agent Images
 
@@ -227,7 +227,7 @@ cmd/kubeoc/               # CLI client (kubeoc get agents, kubeoc agent attach, 
 internal/controller/      # Reconcilers (task_controller, agent_controller, agenttemplate_controller, crontask_controller, pod_builder, server_builder, context_processor, skill_processor, template_merge, share, git_sync, opencode_client, heartbeat, metrics)
 deploy/crds/              # Generated CRD YAMLs
 deploy/local-dev/         # Local development manifests and examples (setup instructions in CONTRIBUTING.md)
-charts/kubeopencode/      # Helm chart
+charts/kubeadp/      # Helm chart
 agents/                   # Executor agent images (devbox/, echo/)
 e2e/                      # E2E tests
 docs/                     # Documentation
@@ -242,7 +242,7 @@ docs/                     # Documentation
 **1. API Layer**
 - [ ] `api/v1alpha1/` — New/modified types with kubebuilder markers
 - [ ] `api/v1alpha1/register.go` — Register new resource type
-- [ ] Run `make update` — Regenerate deepcopy + CRDs (`deploy/crds/` and `charts/kubeopencode/crds/`)
+- [ ] Run `make update` — Regenerate deepcopy + CRDs (`deploy/crds/` and `charts/kubeadp/crds/`)
 
 **2. Controller Layer**
 - [ ] `internal/controller/` — New/modified reconciler
@@ -276,10 +276,10 @@ docs/                     # Documentation
 - [ ] UI tests — `ui/src/**/__tests__/`
 
 **8. Helm Chart (especially RBAC!)**
-- [ ] `charts/kubeopencode/templates/rbac/controller-clusterrole.yaml` — Controller permissions
-- [ ] `charts/kubeopencode/templates/rbac/web-user-clusterrole.yaml` — UI user permissions
-- [ ] `charts/kubeopencode/templates/server/clusterrole.yaml` — **Server permissions (most commonly missed!)**
-- [ ] `charts/kubeopencode/values.yaml` — New config values if needed
+- [ ] `charts/kubeadp/templates/rbac/controller-clusterrole.yaml` — Controller permissions
+- [ ] `charts/kubeadp/templates/rbac/web-user-clusterrole.yaml` — UI user permissions
+- [ ] `charts/kubeadp/templates/server/clusterrole.yaml` — **Server permissions (most commonly missed!)**
+- [ ] `charts/kubeadp/values.yaml` — New config values if needed
 
 **9. Documentation**
 - [ ] `website/docs/architecture.md` — Architecture, resource relationships
@@ -324,7 +324,7 @@ docs/                     # Documentation
 ### Updating CRDs
 
 ```bash
-make update-crds    # Generates to deploy/crds/ and charts/kubeopencode/templates/crds/
+make update-crds    # Generates to deploy/crds/ and charts/kubeadp/templates/crds/
 ```
 
 ## Testing Guidelines
@@ -347,7 +347,7 @@ Three-tier strategy: unit (`make test`), integration (`make integration-test`, u
 | `website/docs/security.md` | RBAC, credentials |
 | `website/docs/architecture.md` | System design, API reference |
 | `docs/troubleshooting.md` | Common issues |
-| `charts/kubeopencode/README.md` | Helm values |
+| `charts/kubeadp/README.md` | Helm values |
 | `AGENTS.md` | API changes (also update inline godoc) |
 
 > **IMPORTANT**: Always update ALL relevant documentation when making changes. ADRs go in `docs/adr/`.

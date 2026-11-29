@@ -22,9 +22,9 @@ export default function TaskFilesViewer({ namespace, name }: TaskFilesViewerProp
   });
 
   return (
-    <div className="flex border border-stone-200 rounded-xl overflow-hidden bg-white h-[450px]">
+    <div className="flex flex-col sm:flex-row border border-stone-200 rounded-xl overflow-hidden bg-white h-[560px] sm:h-[450px]">
       {/* File List */}
-      <div className="w-1/3 border-r border-stone-200 overflow-y-auto p-3 bg-stone-50">
+      <div className="w-full sm:w-1/3 max-h-40 sm:max-h-none border-b sm:border-b-0 sm:border-r border-stone-200 overflow-y-auto p-3 bg-stone-50">
         <h4 className="text-xs font-semibold text-stone-500 uppercase tracking-wider mb-2">Worktree Files</h4>
         {filesLoading && <div className="text-xs text-stone-400">Loading files...</div>}
         {files && files.length === 0 && <div className="text-xs text-stone-400">No files found</div>}
@@ -48,7 +48,7 @@ export default function TaskFilesViewer({ namespace, name }: TaskFilesViewerProp
       </div>
 
       {/* File Viewer */}
-      <div className="w-2/3 flex flex-col h-full bg-stone-900 text-stone-100 overflow-hidden">
+      <div className="always-dark w-full sm:w-2/3 flex flex-col flex-1 min-h-0 sm:h-full bg-stone-900 text-stone-100 overflow-hidden">
         <div className="px-4 py-2 bg-stone-950 border-b border-stone-800 text-xs font-mono text-stone-400 flex items-center justify-between">
           <span>{selectedFile || 'Select a file to view'}</span>
         </div>

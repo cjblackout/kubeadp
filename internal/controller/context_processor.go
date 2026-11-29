@@ -169,10 +169,6 @@ func resolveContextContentFromReader(reader contextReader, ctx context.Context, 
 		// Populate sync fields if configured
 		if git.Sync != nil && git.Sync.Enabled {
 			gm.syncEnabled = true
-			gm.syncPolicy = git.Sync.Policy
-			if gm.syncPolicy == "" {
-				gm.syncPolicy = kubeopenv1alpha1.GitSyncPolicyHotReload
-			}
 			gm.syncInterval = git.Sync.Interval.Duration
 			if gm.syncInterval == 0 {
 				gm.syncInterval = 5 * time.Minute

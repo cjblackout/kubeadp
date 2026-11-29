@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import api, { Agent, WorkerJob, ProjectEntry, QuotaResponse, AuthStatusResponse, CapabilitiesResponse, RemoteControlStatusResponse } from '../api/client';
+import api, { Agent, WorkerJob, ProjectEntry, QuotaResponse, AuthStatusResponse, CapabilitiesResponse, RemoteControlStatusResponse, capabilitiesFor } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 
 interface Props {
@@ -402,6 +402,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
   }
 
   if (tab === 'capabilities') {
+    const matrices = caps?.capabilities ?? [];
     return (
       <div className="px-6 py-5 space-y-4">
         <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">
@@ -409,28 +410,33 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
         </h3>
         {loadingCaps ? (
           <p className="text-xs text-stone-400">Loading capabilities...</p>
-        ) : !caps || !caps.endpoints ? (
+        ) : matrices.length === 0 ? (
           <p className="text-xs text-stone-400 font-mono">No capabilities reported.</p>
         ) : (
-          <div className="border border-stone-200 rounded-lg overflow-hidden bg-white">
-            <div className="px-4 py-2 bg-stone-50 border-b border-stone-200 flex justify-between items-center text-xs font-mono">
-              <span className="font-semibold text-stone-800">Engine: {caps.engine}</span>
+          matrices.map((m) => (
+            <div key={m.engine} className="border border-stone-200 rounded-lg overflow-hidden bg-white">
+              <div className="px-4 py-2 bg-stone-50 border-b border-stone-200 flex justify-between items-center text-xs font-mono">
+                <span className="font-semibold text-stone-800">Engine: {m.engine}</span>
+                {m.engine === capabilitiesFor(caps, agent.engine)?.engine && (
+                  <span className="text-[10px] uppercase text-primary-700">this agent</span>
+                )}
+              </div>
+              <div className="divide-y divide-stone-100">
+                {Object.entries(m.endpoints).map(([endpoint, support]) => (
+                  <div key={endpoint} className="px-4 py-2 flex items-center justify-between text-xs font-mono">
+                    <span className="text-stone-700">{endpoint}</span>
+                    <span className={`px-2 py-0.5 rounded text-[10px] font-semibold uppercase ${
+                      support === 'native' ? 'bg-emerald-100 text-emerald-800' :
+                      support === 'emulated' ? 'bg-blue-100 text-blue-800' :
+                      'bg-stone-100 text-stone-500'
+                    }`}>
+                      {support}
+                    </span>
+                  </div>
+                ))}
+              </div>
             </div>
-            <div className="divide-y divide-stone-100">
-              {Object.entries(caps.endpoints).map(([endpoint, support]) => (
-                <div key={endpoint} className="px-4 py-2 flex items-center justify-between text-xs font-mono">
-                  <span className="text-stone-700">{endpoint}</span>
-                  <span className={`px-2 py-0.5 rounded text-[10px] font-semibold uppercase ${
-                    support === 'native' ? 'bg-emerald-100 text-emerald-800' :
-                    support === 'emulated' ? 'bg-blue-100 text-blue-800' :
-                    'bg-stone-100 text-stone-500'
-                  }`}>
-                    {support}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
+          ))
         )}
       </div>
     );

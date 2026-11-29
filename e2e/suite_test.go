@@ -60,11 +60,11 @@ const (
 	defaultTestNS = "kubeopencode-e2e-test"
 
 	// Default echo agent image (uses :dev tag to get IfNotPresent pull policy in Kind)
-	defaultEchoImage = "ghcr.io/cjblackout/kubeopencode-agent-echo:dev"
+	defaultEchoImage = "ghcr.io/cjblackout/kubeadp-echo:dev"
 
 	// Default kubeadp-agent image / init container (uses :dev tag to get
 	// IfNotPresent pull policy in Kind)
-	defaultKubeadpImage = "ghcr.io/cjblackout/kubeopencode/kubeadp-agent:dev"
+	defaultKubeadpImage = "ghcr.io/cjblackout/kubeadp-agent:dev"
 
 	// Test ServiceAccount name for e2e tests
 	testServiceAccount = "kubeopencode-e2e-agent"
