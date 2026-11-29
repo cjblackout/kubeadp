@@ -6,7 +6,8 @@ metadata:
   namespace: {{ include "kubeopencode.namespace" . }}
   labels:
     {{- include "kubeopencode.server.labels" . | nindent 4 }}
-  {{- with .Values.commonAnnotations }}
+  {{- $annotations := merge (dict) (default (dict) .Values.server.service.annotations) (default (dict) .Values.commonAnnotations) }}
+  {{- with $annotations }}
   annotations:
     {{- toYaml . | nindent 4 }}
   {{- end }}

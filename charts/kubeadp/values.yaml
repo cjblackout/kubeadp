@@ -102,6 +102,8 @@ server:
     type: ClusterIP
     # Port of the Service (targets the container port).
     port: 2746
+    # Annotations of the Service, for example service.cilium.io/global: "true" to expose it across a Cilium cluster mesh.
+    annotations: {}
     # Optional name of the Service (default <release>-server).
     name: ""
 
