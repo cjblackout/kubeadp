@@ -12,7 +12,6 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
@@ -37,29 +36,16 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeopenv1
 	}
 
 	var pending []kubeopenv1alpha1.JobActionRequest
-	nonce := strings.TrimSpace(job.Annotations[kubeopenv1alpha1.AnnotationRetryNonce])
-	prompt := job.Annotations[kubeopenv1alpha1.AnnotationRetryPrompt]
-	hasRetryAnnotation := nonce != "" || strings.TrimSpace(prompt) != ""
-	if hasRetryAnnotation {
-		// The annotations are one-shot: they are removed when the action is accepted, so the same
-		// value (retry=true) can be used again for the next retry, and a retry-prompt alone is a
-		// follow-up. The id counts earlier uses of the nonce, so every use is executed once.
-		if nonce == "" {
-			nonce = "prompt"
+	if nonce := strings.TrimSpace(job.Annotations[kubeopenv1alpha1.AnnotationRetryNonce]); nonce != "" {
+		id := "annotation-retry-" + nonce
+		if _, ok := executed[id]; !ok {
+			pending = append(pending, kubeopenv1alpha1.JobActionRequest{
+				ID:     id,
+				Type:   "retry",
+				Prompt: job.Annotations[kubeopenv1alpha1.AnnotationRetryPrompt],
+				By:     "annotation",
+			})
 		}
-		prefix := "annotation-retry-" + nonce + "-"
-		n := 1
-		for id := range executed {
-			if strings.HasPrefix(id, prefix) {
-				n++
-			}
-		}
-		pending = append(pending, kubeopenv1alpha1.JobActionRequest{
-			ID:     fmt.Sprintf("%s%d", prefix, n),
-			Type:   "retry",
-			Prompt: prompt,
-			By:     "annotation",
-		})
 	}
 	for _, req := range job.Spec.ActionRequests {
 		if req.ID == "" {
@@ -79,16 +65,6 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeopenv1
 	if err != nil {
 		logger.V(1).Info("cannot execute job actions: worker client unavailable", "error", err)
 		return false, err
-	}
-
-	// Worker client is known available, remove retry annotations now
-	if hasRetryAnnotation {
-		base := job.DeepCopy()
-		delete(job.Annotations, kubeopenv1alpha1.AnnotationRetryNonce)
-		delete(job.Annotations, kubeopenv1alpha1.AnnotationRetryPrompt)
-		if err := r.Patch(ctx, job, client.MergeFrom(base)); err != nil {
-			return false, err
-		}
 	}
 
 	jobID := job.Status.JobID

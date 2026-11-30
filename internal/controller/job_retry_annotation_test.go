@@ -115,10 +115,10 @@ func (f *retryFixture) finish(t *testing.T) {
 	f.job = cur
 }
 
-func TestRetryAnnotation_ResetsOldRunAndIsOneShot(t *testing.T) {
+func TestRetryAnnotation_ResetsOldRunAndRunsOncePerNonce(t *testing.T) {
 	f := newRetryFixture(t)
 	f.annotate(t, map[string]string{
-		kubeopenv1alpha1.AnnotationRetryNonce:  "true",
+		kubeopenv1alpha1.AnnotationRetryNonce:  "n1",
 		kubeopenv1alpha1.AnnotationRetryPrompt: "now add tests",
 	})
 	changed, err := f.r.reconcileJobActions(context.Background(), f.job)
@@ -138,47 +138,15 @@ func TestRetryAnnotation_ResetsOldRunAndIsOneShot(t *testing.T) {
 	if meta.FindStatusCondition(f.job.Status.Conditions, kubeopenv1alpha1.ConditionTypeSucceeded) != nil {
 		t.Errorf("old Succeeded condition kept")
 	}
-	if _, ok := f.job.Annotations[kubeopenv1alpha1.AnnotationRetryNonce]; ok {
-		t.Errorf("retry annotation not consumed")
-	}
-	if _, ok := f.job.Annotations[kubeopenv1alpha1.AnnotationRetryPrompt]; ok {
-		t.Errorf("retry-prompt annotation not consumed")
-	}
 
-	// Nothing pending now.
-	if changed, _ := f.r.reconcileJobActions(context.Background(), f.job); changed || len(f.bodies) != 1 {
-		t.Fatalf("second pass ran again: changed=%v calls=%d", changed, len(f.bodies))
-	}
-
-	// The same value again retries again (it used to be ignored as a duplicate).
+	// The same nonce is not executed again (idempotent); a new nonce is.
 	f.finish(t)
-	f.annotate(t, map[string]string{kubeopenv1alpha1.AnnotationRetryNonce: "true"})
-	if changed, err := f.r.reconcileJobActions(context.Background(), f.job); err != nil || !changed {
-		t.Fatalf("second retry=true ignored: changed=%v err=%v", changed, err)
+	if changed, _ := f.r.reconcileJobActions(context.Background(), f.job); changed || len(f.bodies) != 1 {
+		t.Fatalf("same nonce ran again: changed=%v calls=%d", changed, len(f.bodies))
 	}
-	if len(f.bodies) != 2 {
-		t.Fatalf("worker calls = %d, want 2", len(f.bodies))
-	}
-	ids := map[string]bool{}
-	for _, a := range f.job.Status.Actions {
-		ids[a.ID] = true
-	}
-	if len(ids) != 2 {
-		t.Errorf("action ids not unique: %v", f.job.Status.Actions)
-	}
-}
-
-func TestRetryAnnotation_PromptAloneIsFollowUp(t *testing.T) {
-	f := newRetryFixture(t)
-	f.annotate(t, map[string]string{kubeopenv1alpha1.AnnotationRetryPrompt: "also fix the docs"})
-	if changed, err := f.r.reconcileJobActions(context.Background(), f.job); err != nil || !changed {
-		t.Fatalf("changed=%v err=%v", changed, err)
-	}
-	if len(f.bodies) != 1 || !strings.Contains(f.bodies[0], "/retry") || !strings.Contains(f.bodies[0], "also fix the docs") {
-		t.Fatalf("follow-up not sent: %v", f.bodies)
-	}
-	if f.job.Status.Phase != kubeopenv1alpha1.JobPhaseRunning {
-		t.Errorf("phase %s", f.job.Status.Phase)
+	f.annotate(t, map[string]string{kubeopenv1alpha1.AnnotationRetryNonce: "n2"})
+	if changed, err := f.r.reconcileJobActions(context.Background(), f.job); err != nil || !changed || len(f.bodies) != 2 {
+		t.Fatalf("new nonce not executed: changed=%v err=%v calls=%d", changed, err, len(f.bodies))
 	}
 }
 
@@ -194,8 +162,5 @@ func TestRetryAnnotation_RefusedRetryKeepsOldRunAndIsRecorded(t *testing.T) {
 	}
 	if f.job.Status.Phase != kubeopenv1alpha1.JobPhaseCompleted || f.job.Status.Worker.Result != "old result" {
 		t.Errorf("a refused retry must not reset the finished run: %s %+v", f.job.Status.Phase, f.job.Status.Worker)
-	}
-	if _, ok := f.job.Annotations[kubeopenv1alpha1.AnnotationRetryNonce]; ok {
-		t.Errorf("annotation not consumed after a refusal")
 	}
 }
