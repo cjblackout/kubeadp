@@ -19,7 +19,7 @@ import (
 )
 
 // LabelProject marks objects that belong to a Project.
-const LabelProject = "kubeopencode.io/project"
+const LabelProject = "kubeadp.io/project"
 
 // ExternalSecretGVK is the External Secrets Operator resource the controller creates for a
 // Project's externalSecrets. It is handled as unstructured so the operator has no build-time
