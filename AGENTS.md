@@ -49,7 +49,7 @@ A `Job` is bound one to one to a job on its Agent's `kubeadp-agent` worker, and 
 
 ### Credentials and trust between Agents
 
-- **Git hosts:** a Git context's `secretRef` (keys `password`, optional `username`) authenticates over HTTPS. One credential per Git host (`internal/controller/git_credentials.go`): repo-sync gets a token per repository (`token_env` in `repo-sync.toml`) and the worker gets `KUBEADP_GIT_CREDENTIALS` + `KUBEADP_GIT_TOKEN_<n>` for its own fetches (its git ignores config files by design). Never on the sandbox allow-list.
+- **Git hosts:** a Git context's `secretRef` (keys `password`, optional `username`) authenticates over HTTPS. One credential per Git host (`internal/controller/git_host_auth.go`): repo-sync gets a token per repository (`token_env` in `repo-sync.toml`) and the worker gets `KUBEADP_GIT_CREDENTIALS` + `KUBEADP_GIT_TOKEN_<n>` for its own fetches (its git ignores config files by design). Never on the sandbox allow-list.
 - **peerGroup:** Agents of a namespace with the same `spec.peerGroup` share one Secret `kubeadp-group-<group>` (API token, jobset root key), so an orchestrator can call its workers and A2A verifies across them. Use `KubeadpSecretNameFor(agent)` to find an Agent's Secret, never `KubeadpSecretName(name)` when an Agent is at hand.
 - **Condition reasons** must match the CRD pattern (CamelCase tokens): never write a worker status such as `quota-exhausted` verbatim (a rejected status write leaves a Job Running and holding its slot).
 
