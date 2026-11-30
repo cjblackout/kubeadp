@@ -341,6 +341,9 @@ pub fn execute_gvisor(
             build_agent_env(policy, env, private_tmp.as_deref()),
             relay_setup.as_ref().map(|s| s.exe.as_path()),
         );
+        // Verify post-condition that no hidden files remain readable
+        super::exec::verify_hidden_paths(policy);
+
         // Exec the agent command
         execute_target(cmd, args, &final_env);
     }
@@ -741,14 +744,17 @@ fn cstr(p: &Path) -> Result<CString, String> {
 
 /// Decides, at apply time, how a `hide` target is to be hidden. Returns
 /// `true` when `target` exists on the current mount tree and is NOT a
-/// directory (a regular file, the case of the operator token file behind
-/// `KUBEADP_API_TOKEN_FILE`): a mountpoint must be a directory, so such a
+/// directory (a regular file or a symlink to a regular file, such as the operator token
+/// file behind `KUBEADP_API_TOKEN_FILE`): a mountpoint must be a directory, so such a
 /// target cannot be overmounted with an empty tmpfs and is instead hidden by
 /// bind-mounting `/dev/null` over it. `false` for a directory or a target that
-/// does not exist (the current empty-tmpfs behaviour applies). Uses
-/// `symlink_metadata` so a symlinked dir is treated as a directory, never
-/// followed.
+/// does not exist (the current empty-tmpfs behaviour applies).
 fn hide_is_file(target: &Path) -> bool {
+    // If metadata follows symlinks and succeeds:
+    if let Ok(m) = std::fs::metadata(target) {
+        return !m.is_dir();
+    }
+    // If metadata failed (e.g. broken symlink or special file), check symlink_metadata
     match std::fs::symlink_metadata(target) {
         Ok(m) => !m.is_dir(),
         Err(_) => false,

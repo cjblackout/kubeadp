@@ -375,19 +375,21 @@ mod tests {
         let key = jobset_root_key_file_path();
         let finished = finish_policy(base.clone());
 
-        // The finished policy must equal the base policy with the two
-        // configured credential paths appended (each once, deduplicated by
-        // `with_hidden_path`, in token-then-key order), non-existent ro paths
-        // skipped, and nothing else changed. Build the expected vectors and compare.
+        // The finished policy must contain the configured credential paths and any expanded
+        // symlink / secret volume indirections, non-existent ro paths skipped, and nothing else changed.
         let mut expected = base.hide.clone();
         if let Some(t) = &token {
-            if !expected.iter().any(|h| h == t) {
-                expected.push(t.clone());
+            for p in crate::sandbox::policy::expand_hidden_path(t) {
+                if !expected.contains(&p) {
+                    expected.push(p);
+                }
             }
         }
         if let Some(k) = &key {
-            if !expected.iter().any(|h| h == k) {
-                expected.push(k.clone());
+            for p in crate::sandbox::policy::expand_hidden_path(k) {
+                if !expected.contains(&p) {
+                    expected.push(p);
+                }
             }
         }
         assert_eq!(

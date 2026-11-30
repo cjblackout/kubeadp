@@ -927,7 +927,7 @@ JSON, snake_case keys, no renames; unknown keys are a hard parse error
 | `hide` | paths | `["/workspace/.agent-jobs"]` (or `<workspace_root>/<jobs_dir_name>`) | paths hidden from the agent |
 | `tmp` | string | `"auto"` | private tmp: `""` off; `"auto"` → `/tmp/agent-sandbox-<agent_id\|agent>`; else verbatim |
 | `secret` | object | absent | secret channel `{fd, dest}` |
-| `env_allow` | globs | `["PATH","HOME","LANG","TERM","SSL_CERT_FILE","REQUESTS_CA_BUNDLE","NODE_USE_SYSTEM_CA","A2A_*","KUBEADP_*"]` | env filter (only allowlist; anything else dropped); exact or trailing `*` |
+| `env_allow` | globs | `["PATH","HOME","LANG","TERM","SSL_CERT_FILE","REQUESTS_CA_BUNDLE","NODE_USE_SYSTEM_CA","A2A_*","KUBEADP_JOBSET_ID","KUBEADP_JOBSET_CREDENTIALS_FILE","KUBEADP_JOBSET_EPOCH","KUBEADP_SANDBOX_HOME","KUBEADP_A2A_LOCAL_SOCKET","KUBEADP_A2A_INBOX_DIR","KUBEADP_A2A_INBOX_TOKEN","KUBEADP_A2A_INBOX_URL","KUBEADP_A2A_ECHO","KUBEADP_SELF_AGENT_ID"]` | env filter (only allowlist; anything else dropped); exact or trailing `*`. Hard-denies operator tokens (`KUBEADP_API_TOKEN*`, `KUBEADP_JOBSET_ROOT_KEY*`, `KUBEADP_GIT_*`, `*_TOKEN_FILE`, `*_ROOT_KEY_FILE`). |
 | `net` | `host`/`shared`/`relay` | `host` | `shared` = legacy alias of `host` |
 
 `grants` (`GrantsConfig`): `serviceaccount` (bool, default false), `ro_paths`,
@@ -956,14 +956,19 @@ log line.
 Every sandboxed policy (job, session, hand-run) must hide the API bearer
 file (`KUBEADP_API_TOKEN_FILE`) and jobset root key file
 (`KUBEADP_JOBSET_ROOT_KEY_FILE`):
+- Path hiding expands across symlinks and Kubernetes projected secret volumes
+  (lexical path, canonical path, and parent `..data` / timestamp directories `..*`).
 - Hidden **directories** are overmounted with an empty tmpfs (gvisor), then
   preserved `rw`/`shared_rw`/`ro` subpaths bind-backed; a `ro` ancestor of an
   `rw` path is not remounted RO. Derived roots (`~/.agent-run`, `.agent-jobs`,
   `{workspace_root}/.agent-repos`) are auto-hidden so agents cannot see each
   other's state; a job's own worktree stays visible.
-- Hidden **regular files** (token/root key) are overmounted by binding
-  `/dev/null` over them (mountpoint must be a directory) → reads return EOF; a
-  file hide with preserved children fails closed.
+- Hidden **regular files and symlinks to files** (token/root key) are
+  overmounted by binding `/dev/null` over them (mountpoint must be a directory)
+  → reads return EOF; a file hide with preserved children fails closed.
+- **Fail-closed verification**: before exec in gVisor and Kata/Landlock, all
+  hidden paths (lexical and canonical) are checked; if any hidden file is readable
+  with > 0 bytes, launch aborts immediately with exit code 125.
 - **Nested rw under ro (gvisor)**: a policy `rw` path nested under a policy
   `ro` path stays
   writable. After every ro bind-remount the gvisor backend re-binds each such
@@ -971,7 +976,7 @@ file (`KUBEADP_API_TOKEN_FILE`) and jobset root key file
   (keeping `nosuid`/`nodev`), ordered shallowest-first so a deeper path is
   applied after its parent; fail-closed (125) like every mount. A `rw` path not
   under any `ro` path needs no extra mount.
-- Kata/Landlock: hidden paths are structurally absent (default-deny); a directory grant that contains a hidden regular file (for example the default read-only `/etc` and the Secret mounted below it) is granted entry by entry without the hidden file, because a Landlock rule on a directory covers everything beneath it. The
+- Kata/Landlock: hidden paths are structurally absent (default-deny); a directory grant that contains a hidden regular file or directory (for example the default read-only `/etc` and the Secret mounted below it) is granted entry by entry without the hidden path (`expand_grant_around_hidden`), because a Landlock rule on a directory covers everything beneath it. If reading a directory fails during expansion, it fails closed (exit 125). FDs > 2 are closed prior to spawning relay-inner and before exec. The
   ServiceAccount dir `/var/run/secrets/kubernetes.io` is never granted unless the
   `serviceaccount` grant lifts it read-only; write access refused unconditionally;
   anything under/containing it still denied; any `hide` entry that is a git repo
