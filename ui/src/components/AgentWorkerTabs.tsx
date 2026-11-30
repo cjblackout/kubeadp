@@ -207,7 +207,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
     return (
       <div className="px-6 py-5 space-y-4">
         <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">
-          Workspace Projects
+          Projects
         </h3>
         {loadingProjects ? (
           <p className="text-xs text-stone-400">Loading projects...</p>
