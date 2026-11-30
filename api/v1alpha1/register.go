@@ -51,6 +51,8 @@ func addKnownTypes(scheme *runtime.Scheme) error {
 		&KubeOpenCodeConfigList{},
 		&Registry{},
 		&RegistryList{},
+		&Project{},
+		&ProjectList{},
 	)
 	metav1.AddToGroupVersion(scheme, GroupVersion)
 	return nil

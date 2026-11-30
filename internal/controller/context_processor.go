@@ -70,6 +70,11 @@ func resolveContextItemFromReader(reader contextReader, ctx context.Context, ite
 	if item.Type == kubeopenv1alpha1.ContextTypeRuntime {
 		name = "runtime"
 	}
+	// A Git context keeps its own name: it is the repo-sync repository name, which is the worker
+	// project name Jobs use (Job.spec.project).
+	if item.Type == kubeopenv1alpha1.ContextTypeGit && item.Name != "" {
+		name = item.Name
+	}
 
 	// Resolve mountPath: relative paths are prefixed with workspaceDir
 	resolvedPath := resolveMountPath(item.MountPath, workspaceDir)

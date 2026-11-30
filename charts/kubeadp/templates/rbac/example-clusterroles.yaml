@@ -9,7 +9,7 @@ metadata:
     app.kubernetes.io/component: rbac-example
 rules:
 - apiGroups: ["kubeopencode.io"]
-  resources: ["jobs", "cronjobs", "agents", "agenttemplates", "agentsessions", "registries", "kubeopencodeconfigs"]
+  resources: ["jobs", "cronjobs", "agents", "agenttemplates", "projects", "agentsessions", "registries", "kubeopencodeconfigs"]
   verbs: ["get", "list", "watch"]
 - apiGroups: ["kubeopencode.io"]
   resources:
@@ -44,7 +44,7 @@ metadata:
     app.kubernetes.io/component: rbac-example
 rules:
 - apiGroups: ["kubeopencode.io"]
-  resources: ["jobs", "cronjobs", "agents", "agenttemplates", "agentsessions", "registries", "kubeopencodeconfigs"]
+  resources: ["jobs", "cronjobs", "agents", "agenttemplates", "projects", "agentsessions", "registries", "kubeopencodeconfigs"]
   verbs: ["get", "list", "watch"]
 - apiGroups: ["kubeopencode.io"]
   resources: ["jobs", "agentsessions"]

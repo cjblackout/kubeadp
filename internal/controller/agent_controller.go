@@ -74,6 +74,7 @@ type AgentReconciler struct {
 // +kubebuilder:rbac:groups=kubeopencode.io,resources=agents,verbs=get;list;watch;update;patch
 // +kubebuilder:rbac:groups=kubeopencode.io,resources=agents/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=kubeopencode.io,resources=jobs,verbs=get;list;watch
+// +kubebuilder:rbac:groups=kubeopencode.io,resources=projects,verbs=get;list;watch
 // +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update;patch;delete
@@ -121,6 +122,22 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 
 	// Apply cluster-level defaults where Agent doesn't specify its own
 	agentCfg.applySystemDefaults(sysCfg)
+
+	// Attach the configuration of the Agent's Projects (repositories, contexts, skills, plugins).
+	if err := applyProjects(ctx, r.Client, &agent, &agentCfg); err != nil {
+		logger.Error(err, "Failed to apply Agent projects")
+		meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
+			Type:    kubeopenv1alpha1.ConditionTypeConfigValid,
+			Status:  metav1.ConditionFalse,
+			Reason:  "InvalidProjects",
+			Message: err.Error(),
+		})
+		r.Recorder.Eventf(&agent, nil, corev1.EventTypeWarning, "InvalidProjects", "ConfigValidation", "%s", err.Error())
+		if updateErr := r.Status().Update(ctx, &agent); updateErr != nil {
+			logger.Error(updateErr, "Failed to update Agent status after a project error")
+		}
+		return ctrl.Result{RequeueAfter: DefaultServerReconcileInterval}, nil
+	}
 
 	// Fetch template if referenced for worker config rendering
 	var tmpl *kubeopenv1alpha1.AgentTemplate
@@ -937,6 +954,22 @@ func (r *AgentReconciler) reconcileTemplateLabel(ctx context.Context, agent *kub
 
 // findAgentsForTemplate returns reconcile requests for all Agents referencing
 // the given AgentTemplate. Used to re-reconcile Agents when a template changes.
+// findAgentsForProject enqueues the Agents a Project is attached to.
+func (r *AgentReconciler) findAgentsForProject(ctx context.Context, obj client.Object) []reconcile.Request {
+	var agents kubeopenv1alpha1.AgentList
+	if err := r.List(ctx, &agents, client.InNamespace(obj.GetNamespace())); err != nil {
+		log.FromContext(ctx).Error(err, "Failed to list Agents for project", "project", obj.GetName())
+		return nil
+	}
+	var reqs []reconcile.Request
+	for i := range agents.Items {
+		if agentHasProject(&agents.Items[i], obj.GetName()) {
+			reqs = append(reqs, reconcile.Request{NamespacedName: types.NamespacedName{Namespace: agents.Items[i].Namespace, Name: agents.Items[i].Name}})
+		}
+	}
+	return reqs
+}
+
 func (r *AgentReconciler) findAgentsForTemplate(ctx context.Context, obj client.Object) []reconcile.Request {
 	logger := log.FromContext(ctx)
 	tmpl, ok := obj.(*kubeopenv1alpha1.AgentTemplate)
@@ -1052,6 +1085,7 @@ func (r *AgentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(&corev1.PersistentVolumeClaim{}).
 		Owns(&corev1.Secret{}).
 		Watches(&kubeopenv1alpha1.AgentTemplate{}, handler.EnqueueRequestsFromMapFunc(r.findAgentsForTemplate)).
+		Watches(&kubeopenv1alpha1.Project{}, handler.EnqueueRequestsFromMapFunc(r.findAgentsForProject)).
 		Watches(&kubeopenv1alpha1.Job{}, handler.EnqueueRequestsFromMapFunc(r.findAgentForJob)).
 		Watches(&kubeopenv1alpha1.AgentSession{}, handler.EnqueueRequestsFromMapFunc(func(_ context.Context, obj client.Object) []reconcile.Request {
 			return []reconcile.Request{{NamespacedName: types.NamespacedName{Namespace: obj.GetNamespace(), Name: obj.(*kubeopenv1alpha1.AgentSession).Spec.AgentRef.Name}}}

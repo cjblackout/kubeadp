@@ -27,7 +27,7 @@ metadata:
 rules:
 # View jobs, cronjobs, agents, templates, and registries
 - apiGroups: ["kubeopencode.io"]
-  resources: ["jobs", "cronjobs", "agents", "agenttemplates", "agentsessions", "registries"]
+  resources: ["jobs", "cronjobs", "agents", "agenttemplates", "projects", "agentsessions", "registries"]
   verbs: ["get", "list", "watch"]
 # Manage registries (create, update, delete)
 - apiGroups: ["kubeopencode.io"]

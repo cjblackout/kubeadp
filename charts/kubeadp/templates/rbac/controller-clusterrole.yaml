@@ -18,6 +18,7 @@ rules:
   - cronjobs
   - kubeopencodeconfigs
   - registries
+  - projects
   - jobs
   - webhooktriggers
   - workflows
@@ -42,6 +43,7 @@ rules:
   - cronjobs/status
   - kubeopencodeconfigs/status
   - registries/status
+  - projects/status
   - jobs/status
   - webhooktriggers/status
   - workflows/status

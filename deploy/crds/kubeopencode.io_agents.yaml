@@ -6289,6 +6289,24 @@ spec:
                   Example:
                     profile: "Full-stack development agent with GitHub and AWS access"
                 type: string
+              projects:
+                description: |-
+                  Projects attaches the Agent to Projects of its namespace. The Agent receives each
+                  Project's repositories, contexts, skills and plugins (before its own), and runs the Jobs
+                  of those Projects. Jobs name their Project in spec.projectRef.
+                items:
+                  description: ProjectReference names a Project of the same namespace.
+                  properties:
+                    name:
+                      description: Name of the Project.
+                      type: string
+                  required:
+                  - name
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
               proxy:
                 description: |-
                   Proxy configures HTTP/HTTPS proxy settings for all containers in generated Pods.

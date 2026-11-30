@@ -547,6 +547,15 @@ type AgentSpec struct {
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="role is immutable"
 	Role AgentRole `json:"role,omitempty"`
 
+	// Projects attaches the Agent to Projects of its namespace. The Agent receives each
+	// Project's repositories, contexts, skills and plugins (before its own), and runs the Jobs
+	// of those Projects. Jobs name their Project in spec.projectRef.
+	//
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	Projects []ProjectReference `json:"projects,omitempty"`
+
 	// PeerGroup puts the Agent into a group of Agents of its namespace that trust each other. The
 	// members share one API token and one jobset root key (Secret "kubeadp-group-<peerGroup>", created
 	// on first use and deleted with its last member), so an orchestrator can start and control jobs
