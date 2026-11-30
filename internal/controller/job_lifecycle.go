@@ -150,6 +150,15 @@ func (r *JobReconciler) reconcileAttachedJob(ctx context.Context, job *kubeopenv
 		return r.handleJobCleanup(ctx, job)
 	}
 
+	if job.Status.Phase == kubeopenv1alpha1.JobPhaseRunning {
+		if isJobTimedOut(job) {
+			return r.handleTimeout(ctx, job)
+		}
+		if isJobStoppedByUser(job) {
+			return r.handleStop(ctx, job)
+		}
+	}
+
 	return r.syncWorkerJob(ctx, job)
 }
 

@@ -13,6 +13,11 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	"github.com/kubeopencode/kubeopencode/internal/controller"
 )
 
 // startEnvelope is the real shape of POST /api/v1/jobs answers.
@@ -216,7 +221,7 @@ func TestFormatMaxRuntime(t *testing.T) {
 }
 
 func TestIsTerminalJobStatus(t *testing.T) {
-	for _, s := range []string{"done", "failed", "self-terminated", "incomplete", "quota-exhausted", "killed"} {
+	for _, s := range []string{"done", "failed", "self-terminated", "incomplete", "quota-exhausted", "killed", "lost"} {
 		if !isTerminalJobStatus(s) {
 			t.Errorf("%s must be terminal", s)
 		}
@@ -276,5 +281,66 @@ func TestWaitForWorkerGivesUpAfterTheTimeout(t *testing.T) {
 	waitForWorker(context.Background(), c, 100*time.Millisecond, 20*time.Millisecond)
 	if time.Since(start) > 2*time.Second {
 		t.Fatal("waitForWorker did not stop at the timeout")
+	}
+}
+
+func TestJobSubmitCommandParsesAllSpecOptions(t *testing.T) {
+	boolTrue := true
+	job := &kubeopenv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "test-job",
+			Namespace: "default",
+			Annotations: map[string]string{
+				controller.JobModelAnnotation: "annotated/model",
+			},
+		},
+		Spec: kubeopenv1alpha1.JobSpec{
+			Model:   "spec/model",
+			Effort:  "high",
+			GitRef:  "main",
+			Sandbox: &boolTrue,
+			Plan:    &boolTrue,
+			Proxy:   "http://proxy:8080",
+			Jobset:  "jobset-123",
+			AddDirs: []string{"/dir1", "/dir2"},
+			PrintTimeout: &metav1.Duration{
+				Duration: 15 * time.Second,
+			},
+			Hindsight: &kubeopenv1alpha1.JobHindsight{
+				Enabled: &boolTrue,
+				Bank:    "test-bank",
+				Query:   "test-query",
+			},
+			FromWorktree: "/work/wt",
+			FromPatch: &kubeopenv1alpha1.FromPatchSource{
+				Text: "diff --git ...",
+			},
+			Timeout: &metav1.Duration{
+				Duration: 5 * time.Minute,
+			},
+		},
+	}
+
+	cfg := controller.BuildDefaultAgentConfig("/workspace")
+	args := controller.BuildJobSubmitCommand(job, cfg, "http://worker:4096", "my-project")
+
+	// args starts with ["/kubeopencode", "job-submit", ...]
+	if len(args) < 2 || args[0] != "/kubeopencode" || args[1] != "job-submit" {
+		t.Fatalf("unexpected command prefix: %v", args)
+	}
+	flagArgs := args[2:]
+
+	cmd := jobSubmitCmd
+
+	// Parse flags using the real cobra command
+	if err := cmd.ParseFlags(flagArgs); err != nil {
+		t.Fatalf("job-submit command failed to parse flags from buildJobSubmitCommand: %v\nArgs: %v", err, flagArgs)
+	}
+
+	if jobSubmitModel != "spec/model" {
+		t.Errorf("expected model %q, got %q", "spec/model", jobSubmitModel)
+	}
+	if jobSubmitHindsight != "on" {
+		t.Errorf("expected hindsight %q, got %q", "on", jobSubmitHindsight)
 	}
 }

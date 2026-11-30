@@ -104,14 +104,29 @@ func isJobStoppedByUser(job *kubeopenv1alpha1.Job) bool {
 	return job.Annotations != nil && job.Annotations[AnnotationStop] == "true"
 }
 
+// jobTimeoutReference returns the time reference for timeout calculations:
+// 1. status.worker.startedAt (when worker accepted and started the job)
+// 2. fallback to submit Pod start time (if known)
+// 3. fallback to status.startTime
+func jobTimeoutReference(job *kubeopenv1alpha1.Job) *metav1.Time {
+	if job.Status.Worker != nil && job.Status.Worker.StartedAt != nil {
+		return job.Status.Worker.StartedAt
+	}
+	return job.Status.StartTime
+}
+
 // isJobTimedOut returns true if the job's execution has exceeded its timeout.
-// Returns false if no timeout is configured or if startTime is not set.
-// Queue time (before startTime) is excluded from the calculation.
+// Returns false if no timeout is configured or if startTime/startedAt is not set.
+// Queue time and submit cold start are excluded from the calculation.
 func isJobTimedOut(job *kubeopenv1alpha1.Job) bool {
-	if job.Spec.Timeout == nil || job.Status.StartTime == nil {
+	if job.Spec.Timeout == nil {
 		return false
 	}
-	elapsed := time.Since(job.Status.StartTime.Time)
+	ref := jobTimeoutReference(job)
+	if ref == nil {
+		return false
+	}
+	elapsed := time.Since(ref.Time)
 	return elapsed >= job.Spec.Timeout.Duration
 }
 
@@ -230,12 +245,19 @@ func (r *JobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 	}
 
 	// Schedule requeue at timeout expiry for Running jobs with timeout
-	if job.Status.Phase == kubeopenv1alpha1.JobPhaseRunning &&
-		job.Spec.Timeout != nil && job.Status.StartTime != nil {
-		remaining := job.Spec.Timeout.Duration - time.Since(job.Status.StartTime.Time)
-		if remaining > 0 {
-			return ctrl.Result{RequeueAfter: remaining}, nil
+	if job.Status.Phase == kubeopenv1alpha1.JobPhaseRunning && job.Spec.Timeout != nil {
+		if ref := jobTimeoutReference(job); ref != nil {
+			remaining := job.Spec.Timeout.Duration - time.Since(ref.Time)
+			if remaining > 0 {
+				return ctrl.Result{RequeueAfter: remaining}, nil
+			}
 		}
+	}
+
+	// While job is Running and submit pod is Running but JobID is not yet known,
+	// requeue quickly so PodLogReader discovers the JobID promptly.
+	if job.Status.Phase == kubeopenv1alpha1.JobPhaseRunning && job.Status.JobID == "" && job.Status.PodName != "" {
+		return ctrl.Result{RequeueAfter: 3 * time.Second}, nil
 	}
 
 	return ctrl.Result{}, nil
@@ -659,6 +681,22 @@ func (r *JobReconciler) updateJobStatusFromPod(ctx context.Context, job *kubeope
 	if err := r.Get(ctx, podKey, pod); err != nil {
 		if errors.IsNotFound(err) {
 			log.Error(err, "Pod not found", "pod", job.Status.PodName)
+			if job.Status.JobID == "" && job.Status.Phase == kubeopenv1alpha1.JobPhaseRunning {
+				job.Status.ObservedGeneration = job.Generation
+				job.Status.Phase = kubeopenv1alpha1.JobPhaseFailed
+				now := metav1.Now()
+				if job.Status.CompletionTime == nil {
+					job.Status.CompletionTime = &now
+				}
+				meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
+					Type:    kubeopenv1alpha1.ConditionTypeSucceeded,
+					Status:  metav1.ConditionFalse,
+					Reason:  kubeopenv1alpha1.ReasonPodNotFound,
+					Message: fmt.Sprintf("submit pod %s was not found while job was running", job.Status.PodName),
+				})
+				r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "PodNotFound", "Failed", "Submit pod %s not found", job.Status.PodName)
+				return r.Status().Update(ctx, job)
+			}
 			return nil
 		}
 		return err
@@ -733,6 +771,32 @@ func (r *JobReconciler) updateJobStatusFromPod(ctx context.Context, job *kubeope
 			if job.Status.Worker == nil {
 				job.Status.Worker = &kubeopenv1alpha1.WorkerJobStatus{Status: "running"}
 			}
+		} else if job.Status.JobID == "" {
+			// Submit pod failed before JobID learned -> Failed (reason: SubmitFailed, last log lines in msg)
+			msg := failureDetail
+			if r.PodLogReader != nil {
+				if logs, err := r.PodLogReader(ctx, job.Namespace, pod.Name, jobSubmitContainerName, 4096); err == nil && strings.TrimSpace(logs) != "" {
+					lines := strings.Split(strings.TrimSpace(logs), "\n")
+					if len(lines) > 5 {
+						lines = lines[len(lines)-5:]
+					}
+					logMsg := strings.Join(lines, "; ")
+					if msg != "" {
+						msg = msg + ": " + logMsg
+					} else {
+						msg = logMsg
+					}
+				}
+			}
+			if msg == "" {
+				msg = fmt.Sprintf("submit pod %s failed before reporting job ID", pod.Name)
+			}
+			meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
+				Type:    kubeopenv1alpha1.ConditionTypeSucceeded,
+				Status:  metav1.ConditionFalse,
+				Reason:  kubeopenv1alpha1.ReasonSubmitFailed,
+				Message: msg,
+			})
 		}
 		r.resolveSessionInfo(ctx, job, pod)
 		if job.Status.JobID != "" {

@@ -114,7 +114,7 @@ A retry that the worker accepts starts a new run of the same worker job: the Job
 
 ## Answers of the REST endpoints
 
-An action endpoint (`POST .../jobs/{name}/retry`, `.../kill`, ...) appends the request and waits a few seconds for the controller to execute it. It answers `200` with the result, `409` with the worker's own message when the worker refused (for example a retry of a job that finished successfully without a follow-up prompt), and `202` (`"status": "queued"`) when the result is not recorded yet; it then appears in `status.actions`.
+An action endpoint (`POST .../jobs/{name}/retry`, `.../kill`, ...) appends the request and waits a few seconds for the controller to execute it. It answers `200` with the result, maps worker errors to corresponding HTTP 4xx statuses (`409 Conflict` for state conflicts or refusals, `400 Bad Request` for invalid parameters, `404 Not Found` for missing targets) with the worker's own message, and `202` (`"status": "queued"`) when the result is not recorded yet; it then appears in `status.actions`. In `status.actions`, `result` is left empty when an action encounters an error.
 
 ## Action reference
 
