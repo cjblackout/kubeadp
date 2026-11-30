@@ -403,7 +403,7 @@ The controller creates one Secret per Agent, `<agent>-kubeadp`, owned by the Age
 - Job Pods mount only the `api-token` key, read-only with mode 0400, at `/etc/kubeadp-client`. The jobset root key never leaves the server Pod.
 - The controller and the KubeOpenCode server read the token from the Secret to query job results and to proxy requests to the worker. The server adds the bearer header itself; the token is never forwarded to the browser, written to logs, events or status.
 - Agents get no Kubernetes API rights, as before.
-- The sandbox of a worker job only passes through environment variables on its allow-list. The controller sets `KUBEADP_SANDBOX_ENV_ALLOW` to `OPENCODE_*` plus the environment variable names of the Agent's env-type credentials (names only, never values).
+- The sandbox of a worker job only passes through environment variables on its allow-list (`default_env_allow`). The operator secret variables (`KUBEADP_API_TOKEN*`, `KUBEADP_JOBSET_ROOT_KEY*`, `KUBEADP_GIT_*`, `*_TOKEN_FILE`, `*_ROOT_KEY_FILE`) are hard-denied regardless of wildcard patterns. In addition, secret volume paths (including symlinks, canonical targets, and intermediate Kubernetes `..data` / timestamp paths) are hidden, and a fail-closed post-condition verifies all hidden paths are unreadable before process execution.
 
 ## REST API Authorization Matrix
 

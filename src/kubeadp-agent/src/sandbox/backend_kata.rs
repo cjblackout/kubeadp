@@ -349,44 +349,53 @@ pub fn is_denied_path(path: &Path, hide: &[PathBuf], allow_serviceaccount: bool)
     })
 }
 
-/// The paths to grant instead of `path` so that no hidden REGULAR FILE stays reachable through it.
+/// The paths to grant instead of `path` so that no hidden path stays reachable through it.
 ///
 /// A Landlock rule on a directory covers everything beneath it, and a rule cannot carve a hole: a
-/// hidden file (the operator API token, the jobset root key) below a granted directory (`/etc` is a
+/// hidden file or directory (the operator API token, the jobset root key) below a granted directory (`/etc` is a
 /// default read-only root) would stay readable although it is on the policy's `hide` list. Such a
 /// directory is therefore replaced by its entries, recursing only into the entries that lead to a
-/// hidden file; the hidden file itself is left out. A directory that holds no hidden file, and every
-/// path that is not a directory, is returned unchanged. (Directories on the `hide` list keep their
-/// own handling: they hold granted children, for example a job's own worktree.)
-pub fn expand_grant_around_hidden(path: &Path, hide: &[PathBuf]) -> Vec<PathBuf> {
+/// hidden path; the hidden path itself is left out. A directory that holds no hidden path, and every
+/// path that is not a directory, is returned unchanged.
+///
+/// Fails closed: if reading a directory fails while it contains hidden targets, an Err is returned
+/// so the caller aborts with exit 125 instead of granting access to the directory unchanged.
+pub fn expand_grant_around_hidden(path: &Path, hide: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
     let root = resolve(path);
     let hidden: Vec<PathBuf> = hide
         .iter()
         .map(|h| resolve(h))
-        .filter(|h| {
-            h != &root && h.starts_with(&root) && fs::metadata(h).is_ok_and(|m| m.is_file())
-        })
+        .filter(|h| h != &root && h.starts_with(&root) && fs::metadata(h).is_ok())
         .collect();
     if hidden.is_empty() || !path.is_dir() {
-        return vec![path.to_path_buf()];
+        return Ok(vec![path.to_path_buf()]);
     }
-    let Ok(entries) = fs::read_dir(path) else {
-        return vec![path.to_path_buf()];
-    };
+    let entries = fs::read_dir(path).map_err(|e| {
+        format!(
+            "expand_grant_around_hidden: failed to read directory {}: {e}",
+            path.display()
+        )
+    })?;
     let mut out = Vec::new();
-    for entry in entries.flatten() {
+    for entry in entries {
+        let entry = entry.map_err(|e| {
+            format!(
+                "expand_grant_around_hidden: failed to read dir entry in {}: {e}",
+                path.display()
+            )
+        })?;
         let child = entry.path();
         let resolved = resolve(&child);
         if hidden.iter().any(|h| h == &resolved) {
             continue;
         }
         if hidden.iter().any(|h| h.starts_with(&resolved)) {
-            out.extend(expand_grant_around_hidden(&child, hide));
+            out.extend(expand_grant_around_hidden(&child, hide)?);
         } else {
             out.push(child);
         }
     }
-    out
+    Ok(out)
 }
 
 /// Drains every exited child other than `child_pid` (the agent root) so the
@@ -669,6 +678,8 @@ pub fn execute_kata(
         let argv = relay_lib::relay_inner_argv(&setup.exe, &socket_target);
         let inner_env = vec![("PATH".to_string(), super::exec::default_path().to_string())];
         let my_pid = unsafe { libc::getpid() };
+        // Close file descriptors above 2 before spawning relay-inner
+        super::init_shim::close_fds_above_2();
         let relay_pid = unsafe { libc::fork() };
         if relay_pid < 0 {
             eprintln!("kubeadp-agent relay: fork relay-inner failed");
@@ -723,6 +734,12 @@ pub fn execute_kata(
         final_env,
         relay_setup.as_ref().map(|s| s.exe.as_path()),
     );
+
+    // Close file descriptors above 2 before exec of target
+    super::init_shim::close_fds_above_2();
+
+    // Verify post-condition that no hidden files remain readable
+    super::exec::verify_hidden_paths(policy);
 
     // Exec command.
     // Inside the user namespace the agent runs as an unprivileged UID (1000:1000
@@ -948,7 +965,7 @@ pub fn apply_landlock_domain(
     // A directory that contains a hidden file is granted entry by entry (see
     // `expand_grant_around_hidden`), so the hidden file is not readable through its parent.
     let add_ro = |path: &Path| -> Result<(), String> {
-        for p in expand_grant_around_hidden(path, &policy.hide) {
+        for p in expand_grant_around_hidden(path, &policy.hide)? {
             add_rule(&p, access_flags_for_path(&p, false))?;
         }
         Ok(())
@@ -961,7 +978,7 @@ pub fn apply_landlock_domain(
                 "kata backend: refusing to grant write access to ServiceAccount path {path:?}"
             ));
         }
-        for p in expand_grant_around_hidden(path, &policy.hide) {
+        for p in expand_grant_around_hidden(path, &policy.hide)? {
             add_rule(&p, access_flags_for_path(&p, true))?;
         }
         Ok(())
@@ -1385,7 +1402,7 @@ mod tests {
         fs::write(root.join("kubeadp/other"), "y").unwrap();
         let token = root.join("kubeadp/api-token");
 
-        let got = expand_grant_around_hidden(&root, std::slice::from_ref(&token));
+        let got = expand_grant_around_hidden(&root, std::slice::from_ref(&token)).unwrap();
         let got: std::collections::BTreeSet<PathBuf> = got.into_iter().collect();
         let want: std::collections::BTreeSet<PathBuf> = [
             root.join("hosts"),
@@ -1408,21 +1425,16 @@ mod tests {
         fs::write(root.join("sub/f"), "x").unwrap();
         let elsewhere = t.path().join("token");
         fs::write(&elsewhere, "s").unwrap();
-        // The hidden file is elsewhere, missing, a directory, or the granted path itself.
-        for hide in [
-            vec![elsewhere.clone()],
-            vec![root.join("missing")],
-            vec![root.join("sub")],
-            vec![],
-        ] {
+        // The hidden file is elsewhere, missing, or the granted path itself.
+        for hide in [vec![elsewhere.clone()], vec![root.join("missing")], vec![]] {
             assert_eq!(
-                expand_grant_around_hidden(&root, &hide),
+                expand_grant_around_hidden(&root, &hide).unwrap(),
                 vec![root.clone()],
                 "{hide:?}"
             );
         }
         assert_eq!(
-            expand_grant_around_hidden(&elsewhere, std::slice::from_ref(&elsewhere)),
+            expand_grant_around_hidden(&elsewhere, std::slice::from_ref(&elsewhere)).unwrap(),
             vec![elsewhere.clone()],
             "an explicit grant of the hidden file itself is kept"
         );
