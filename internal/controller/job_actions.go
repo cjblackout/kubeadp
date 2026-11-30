@@ -9,8 +9,10 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
@@ -35,15 +37,33 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeopenv1
 	}
 
 	var pending []kubeopenv1alpha1.JobActionRequest
-	if nonce := strings.TrimSpace(job.Annotations[kubeopenv1alpha1.AnnotationRetryNonce]); nonce != "" {
-		id := "annotation-retry-" + nonce
-		if _, ok := executed[id]; !ok {
-			pending = append(pending, kubeopenv1alpha1.JobActionRequest{
-				ID:     id,
-				Type:   "retry",
-				Prompt: job.Annotations[kubeopenv1alpha1.AnnotationRetryPrompt],
-				By:     "annotation",
-			})
+	nonce := strings.TrimSpace(job.Annotations[kubeopenv1alpha1.AnnotationRetryNonce])
+	prompt := job.Annotations[kubeopenv1alpha1.AnnotationRetryPrompt]
+	if nonce != "" || strings.TrimSpace(prompt) != "" {
+		// The annotations are one-shot: they are removed before the action runs, so the same
+		// value (retry=true) can be used again for the next retry, and a retry-prompt alone is a
+		// follow-up. The id counts earlier uses of the nonce, so every use is executed once.
+		if nonce == "" {
+			nonce = "prompt"
+		}
+		prefix := "annotation-retry-" + nonce + "-"
+		n := 1
+		for id := range executed {
+			if strings.HasPrefix(id, prefix) {
+				n++
+			}
+		}
+		pending = append(pending, kubeopenv1alpha1.JobActionRequest{
+			ID:     fmt.Sprintf("%s%d", prefix, n),
+			Type:   "retry",
+			Prompt: prompt,
+			By:     "annotation",
+		})
+		base := job.DeepCopy()
+		delete(job.Annotations, kubeopenv1alpha1.AnnotationRetryNonce)
+		delete(job.Annotations, kubeopenv1alpha1.AnnotationRetryPrompt)
+		if err := r.Patch(ctx, job, client.MergeFrom(base)); err != nil {
+			return false, err
 		}
 	}
 	for _, req := range job.Spec.ActionRequests {
@@ -60,7 +80,7 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeopenv1
 		return false, nil
 	}
 
-	client, err := r.workerClientForJob(ctx, job)
+	wc, err := r.workerClientForJob(ctx, job)
 	if err != nil {
 		logger.V(1).Info("cannot execute job actions: worker client unavailable", "error", err)
 		return false, nil
@@ -69,7 +89,7 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeopenv1
 	jobID := job.Status.JobID
 	changed := false
 	for _, req := range pending {
-		resultMsg, actionErr := executeWorkerAction(ctx, client, jobID, req)
+		resultMsg, actionErr := executeWorkerAction(ctx, wc, jobID, req)
 		rec := kubeopenv1alpha1.JobAction{
 			ID:     req.ID,
 			Type:   req.Type,
@@ -93,7 +113,7 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeopenv1
 			if forkID := strings.TrimPrefix(resultMsg, "forked: "); forkID != "" {
 				// Only a fork that is a real worker job gets a Job (some engines fork
 				// into a worktree copy that has no job record).
-				if _, getErr := client.Get(ctx, forkID); getErr != nil {
+				if _, getErr := wc.Get(ctx, forkID); getErr != nil {
 					job.Status.Actions[len(job.Status.Actions)-1].Result = "forked: " + forkID + " (the worker has no job record for it, no Job created)"
 				} else if err := r.createForkedJob(ctx, job, forkID); err != nil {
 					logger.Error(err, "forked worker job has no Job CR", "forkedJobId", forkID)
@@ -103,11 +123,10 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeopenv1
 		}
 
 		if actionErr == nil && req.Type == "retry" {
-			job.Status.Worker.Status = "running"
-			if job.Status.Phase == kubeopenv1alpha1.JobPhaseCompleted || job.Status.Phase == kubeopenv1alpha1.JobPhaseFailed {
-				job.Status.Phase = kubeopenv1alpha1.JobPhaseRunning
-				job.Status.CompletionTime = nil
-			}
+			resetForRetry(job)
+		}
+		if actionErr != nil {
+			r.recordActionFailure(job, req, actionErr)
 		}
 	}
 
@@ -117,6 +136,40 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeopenv1
 		}
 	}
 	return changed, nil
+}
+
+// resetForRetry clears what describes the finished run (result, usage, diff, outcome conditions) when a
+// retry starts a new run of the same worker job, so the Job no longer shows the old result.
+func resetForRetry(job *kubeopenv1alpha1.Job) {
+	w := job.Status.Worker
+	if w == nil {
+		w = &kubeopenv1alpha1.WorkerJobStatus{}
+		job.Status.Worker = w
+	}
+	w.Status = "running"
+	w.Result = ""
+	w.Usage = nil
+	w.Cost = ""
+	w.Diff = nil
+	w.Todo = nil
+	w.PendingPermissions = 0
+	w.FinishedAt = nil
+	now := metav1.Now()
+	w.StartedAt = &now
+	for _, t := range []string{kubeopenv1alpha1.ConditionTypeSucceeded, kubeopenv1alpha1.ConditionTypeStopped, kubeopenv1alpha1.ReasonJobLost} {
+		meta.RemoveStatusCondition(&job.Status.Conditions, t)
+	}
+	if job.Status.Phase == kubeopenv1alpha1.JobPhaseCompleted || job.Status.Phase == kubeopenv1alpha1.JobPhaseFailed {
+		job.Status.Phase = kubeopenv1alpha1.JobPhaseRunning
+		job.Status.CompletionTime = nil
+	}
+}
+
+// recordActionFailure makes a refused action visible (a Warning event), besides status.actions.
+func (r *JobReconciler) recordActionFailure(job *kubeopenv1alpha1.Job, req kubeopenv1alpha1.JobActionRequest, err error) {
+	if r.Recorder != nil {
+		r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "ActionFailed", "ActionFailed", "%s %s: %v", req.Type, req.ID, err)
+	}
 }
 
 func (r *JobReconciler) workerClientForJob(ctx context.Context, job *kubeopenv1alpha1.Job) (*kubeadp.Client, error) {
@@ -140,41 +193,41 @@ func (r *JobReconciler) workerClientForJob(ctx context.Context, job *kubeopenv1a
 	return kubeadp.New(agent.Status.URL, token)
 }
 
-func executeWorkerAction(ctx context.Context, client *kubeadp.Client, jobID string, req kubeopenv1alpha1.JobActionRequest) (string, error) {
+func executeWorkerAction(ctx context.Context, wc *kubeadp.Client, jobID string, req kubeopenv1alpha1.JobActionRequest) (string, error) {
 	switch req.Type {
 	case "retry":
-		return "retried", client.Retry(ctx, jobID, req.Prompt)
+		return "retried", wc.Retry(ctx, jobID, req.Prompt)
 	case "kill":
-		return "killed", client.Kill(ctx, jobID)
+		return "killed", wc.Kill(ctx, jobID)
 	case "interrupt":
-		return "interrupted", client.Interrupt(ctx, jobID)
+		return "interrupted", wc.Interrupt(ctx, jobID)
 	case "pause":
-		return "paused", client.Pause(ctx, jobID, true)
+		return "paused", wc.Pause(ctx, jobID, true)
 	case "resume":
-		return "resumed", client.Pause(ctx, jobID, false)
+		return "resumed", wc.Pause(ctx, jobID, false)
 	case "message":
-		return "sent", client.Message(ctx, jobID, req.Prompt)
+		return "sent", wc.Message(ctx, jobID, req.Prompt)
 	case "compact":
-		return "compacted", client.Compact(ctx, jobID)
+		return "compacted", wc.Compact(ctx, jobID)
 	case "fork":
-		forkedID, err := client.Fork(ctx, jobID)
+		forkedID, err := wc.Fork(ctx, jobID)
 		if err != nil {
 			return "", err
 		}
 		return "forked: " + forkedID, nil
 	case "revert":
-		return "reverted", client.Revert(ctx, jobID, req.Prompt)
+		return "reverted", wc.Revert(ctx, jobID, req.Prompt)
 	case "unrevert":
 		// The worker unreverts through revert with an empty commit.
-		return "unreverted", client.Revert(ctx, jobID, "")
+		return "unreverted", wc.Revert(ctx, jobID, "")
 	case "commit":
-		return "committed", client.Commit(ctx, jobID, req.Prompt, req.Only, req.Exclude)
+		return "committed", wc.Commit(ctx, jobID, req.Prompt, req.Only, req.Exclude)
 	case "discard":
-		return "discarded", client.Discard(ctx, jobID, req.Files)
+		return "discarded", wc.Discard(ctx, jobID, req.Files)
 	case "review":
-		return "review requested", client.Review(ctx, jobID, req.Model)
+		return "review requested", wc.Review(ctx, jobID, req.Model)
 	case "clean":
-		return "cleaned", client.Clean(ctx, jobID, false, false)
+		return "cleaned", wc.Clean(ctx, jobID, false, false)
 	default:
 		return "", fmt.Errorf("unsupported action type %q", req.Type)
 	}
