@@ -111,7 +111,7 @@ Shortcut annotations:
 
 ## Answers of the REST endpoints
 
-An action endpoint (`POST .../jobs/{name}/retry`, `.../kill`, ...) appends the request and waits a few seconds for the controller to execute it. It answers `200` with the result, `409` with the worker's own message when the worker refused (for example a retry of a job that finished successfully without a follow-up prompt), and `202` (`"status": "queued"`) when the result is not recorded yet; it then appears in `status.actions`.
+An action endpoint (`POST .../jobs/{name}/retry`, `.../kill`, ...) appends the request and waits a few seconds for the controller to execute it. It answers `200` with the result, `409` with the worker's own message when the worker refused (for example a retry of a job that finished successfully without a follow-up prompt), and `202` (`"status": "queued"`) when the result is not recorded yet (a retry of a finished Job also answers `202` while it waits for a free slot, see [Concurrency and quota](concurrency-quota.md)); it then appears in `status.actions`.
 
 ## Action reference
 

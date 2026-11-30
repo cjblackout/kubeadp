@@ -41,6 +41,16 @@ spec:
     windowSeconds: 3600   # Per hour (sliding window)
 ```
 
+## Retries and the queue
+
+A `retry` of a finished Job starts execution again, so it needs a slot like a new Job. New Jobs and retries share one queue per Agent:
+
+- A Job (new, or a finished Job with a retry) starts only when the running Jobs plus the Jobs that have waited longer are fewer than `maxConcurrentJobs`. A younger Job never overtakes an older one, and a free slot is not left unused behind a waiter.
+- A retry also waits for the Agent's start quota (and counts as a start once it runs), for a suspended Agent to resume (a waiting retry counts as work for `standby`) and for the worker's own `max_parallel` (a worker that answers `parallel_limit` is a wait, not a failure).
+- A waiting retry stays in `spec.actionRequests` without a `status.actions` entry; the Job shows the condition `ActionQueued=True` with the reason (`WaitingForCapacity`, `WaitingForQuota`, `WaitingForAgent`, `WaitingForWorker`) and is not cleaned up while it waits. It runs in the order it was requested and is recorded as failed after 30 minutes without a slot.
+- A `kill` or the `kubeadp.io/stop` annotation cancels the retries that wait; a retry requested after the kill is a new request. Every other action (commit, discard, message, ...) is never held back.
+- Keep the worker's `max_parallel` at or above `maxConcurrentJobs`; with a lower value Jobs the operator starts wait or fail at the worker.
+
 ## Quota vs MaxConcurrentJobs
 
 | Feature | `maxConcurrentJobs` | `quota` |

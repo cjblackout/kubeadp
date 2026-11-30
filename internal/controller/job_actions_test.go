@@ -39,7 +39,7 @@ func TestReconcileJobActions_AllTypesAndIdempotence(t *testing.T) {
 
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
-		Status:     kubeadpv1alpha1.AgentStatus{URL: srv.URL},
+		Status:     kubeadpv1alpha1.AgentStatus{URL: srv.URL, Ready: true},
 	}
 	secret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName("test-agent"), Namespace: "default"},

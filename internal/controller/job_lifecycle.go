@@ -146,6 +146,9 @@ func (r *JobReconciler) reconcileAttachedJob(ctx context.Context, job *kubeadpv1
 		return ctrl.Result{RequeueAfter: 2 * time.Second}, nil
 	}
 
+	if d := actionRequeueDelay(job); d > 0 && isJobFinished(job.Status.Phase) {
+		return ctrl.Result{RequeueAfter: d}, nil
+	}
 	if isJobFinished(job.Status.Phase) {
 		return r.handleJobCleanup(ctx, job)
 	}

@@ -121,6 +121,10 @@ type JobReconciler struct {
 	Scheme   *runtime.Scheme
 	Recorder events.EventRecorder
 
+	// APIReader reads straight from the API server (not the cache). The scheduler counts the Jobs
+	// of an Agent with it, so the Job that took the last slot a moment ago is seen. Optional.
+	APIReader client.Reader
+
 	// PodLogReader reads the head of a container's log. It lets the controller
 	// learn the worker job id while the job-submit pod is still running (the
 	// pod prints it right after the worker accepted the job). Optional.
@@ -196,6 +200,11 @@ func (r *JobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 		return ctrl.Result{}, err
 	} else if changed && job.Status.Phase == kubeadpv1alpha1.JobPhaseRunning {
 		return ctrl.Result{RequeueAfter: 2 * time.Second}, nil
+	}
+
+	// A finished Job whose retry waits for the Agent is neither cleaned up nor forgotten.
+	if d := actionRequeueDelay(job); d > 0 && isJobFinished(job.Status.Phase) {
+		return ctrl.Result{RequeueAfter: d}, nil
 	}
 
 	// If completed/failed, handle cleanup based on KubeadpConfig
@@ -358,7 +367,7 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 
 		// Check agent capacity if MaxConcurrentJobs is set
 		if cfg.maxConcurrentJobs != nil && *cfg.maxConcurrentJobs > 0 {
-			hasCapacity, err := r.checkAgentCapacity(ctx, job.Namespace, refName, *cfg.maxConcurrentJobs)
+			hasCapacity, err := r.checkAgentCapacity(ctx, job.Namespace, refName, job.Name, time.Now(), *cfg.maxConcurrentJobs)
 			if err != nil {
 				log.Error(err, "unable to check agent capacity")
 				return ctrl.Result{}, err
@@ -1228,42 +1237,23 @@ func resolveMountPath(mountPath, workspaceDir string) string {
 	return workspaceDir + "/" + mountPath
 }
 
-// checkAgentCapacity checks if the agent has capacity for a new job.
-// Returns true if capacity is available, false if at limit.
-func (r *JobReconciler) checkAgentCapacity(ctx context.Context, namespace, agentName string, maxConcurrent int32) (bool, error) {
+// checkAgentCapacity checks whether a Job that started to wait at `since` may start now: the running
+// Jobs of the Agent plus the waiters that started to wait before it (new Jobs and retries of finished
+// Jobs, see job_scheduling.go) must be fewer than maxConcurrent.
+func (r *JobReconciler) checkAgentCapacity(ctx context.Context, namespace, agentName, self string, since time.Time, maxConcurrent int32) (bool, error) {
 	log := log.FromContext(ctx)
 
-	// List all Jobs for this Agent using label selector
-	jobList := &kubeadpv1alpha1.JobList{}
-	listOpts := []client.ListOption{
-		client.InNamespace(namespace),
-		client.MatchingLabels{AgentLabelKey: agentName},
-	}
-
-	if err := r.List(ctx, jobList, listOpts...); err != nil {
+	running, ahead, err := r.agentLoad(ctx, namespace, agentName, self, since)
+	if err != nil {
 		return false, err
 	}
-
-	// Count running and queued jobs
-	runningCount := int32(0)
-	queuedCount := int32(0)
-	for i := range jobList.Items {
-		job := &jobList.Items[i]
-		switch job.Status.Phase {
-		case kubeadpv1alpha1.JobPhaseRunning:
-			runningCount++
-		case kubeadpv1alpha1.JobPhaseQueued:
-			queuedCount++
-		}
-	}
-
-	log.V(1).Info("agent capacity check", "agent", agentName, "running", runningCount, "max", maxConcurrent)
+	log.V(1).Info("agent capacity check", "agent", agentName, "running", running, "ahead", ahead, "max", maxConcurrent)
 
 	// Record capacity metric
-	AgentCapacity.WithLabelValues(agentName, namespace).Set(float64(maxConcurrent - runningCount))
-	AgentQueueLength.WithLabelValues(agentName, namespace).Set(float64(queuedCount))
+	AgentCapacity.WithLabelValues(agentName, namespace).Set(float64(maxConcurrent - int32(running))) //nolint:gosec // small counts
+	AgentQueueLength.WithLabelValues(agentName, namespace).Set(float64(ahead))
 
-	return runningCount < maxConcurrent, nil
+	return int32(running+ahead) < maxConcurrent, nil //nolint:gosec // small counts
 }
 
 // handleQueuedJob checks if a queued job can now be started
@@ -1355,7 +1345,8 @@ func (r *JobReconciler) handleQueuedJob(ctx context.Context, job *kubeadpv1alpha
 
 	// Check capacity if limit is set
 	if hasCapacityLimit {
-		hasCapacity, err := r.checkAgentCapacity(ctx, job.Namespace, agentName, *agentCfg.maxConcurrentJobs)
+		since, _ := waiterSince(job)
+		hasCapacity, err := r.checkAgentCapacity(ctx, job.Namespace, agentName, job.Name, since, *agentCfg.maxConcurrentJobs)
 		if err != nil {
 			log.Error(err, "unable to check agent capacity")
 			return ctrl.Result{}, err
@@ -1709,7 +1700,7 @@ func (r *JobReconciler) checkRetentionCleanup(ctx context.Context, namespace str
 	var completedJobs []kubeadpv1alpha1.Job
 	for _, job := range jobList.Items {
 		if isJobFinished(job.Status.Phase) &&
-			job.Status.CompletionTime != nil {
+			job.Status.CompletionTime != nil && !actionQueued(&job) {
 			completedJobs = append(completedJobs, job)
 		}
 	}

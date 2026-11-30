@@ -132,6 +132,7 @@ func runController(cmd *cobra.Command, args []string) error {
 		mgr.GetScheme(),
 		mgr.GetEventRecorder("job-controller"),
 	)
+	jobReconciler.APIReader = mgr.GetAPIReader()
 	if clientset, csErr := kubernetes.NewForConfig(mgr.GetConfig()); csErr == nil {
 		jobReconciler.PodLogReader = func(ctx context.Context, namespace, pod, container string, limitBytes int64) (string, error) {
 			stream, err := clientset.CoreV1().Pods(namespace).GetLogs(pod, &corev1.PodLogOptions{Container: container, LimitBytes: &limitBytes}).Stream(ctx)

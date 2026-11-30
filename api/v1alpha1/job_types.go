@@ -46,6 +46,20 @@ const (
 	ConditionTypePodPending = "PodPending"
 	// ConditionTypeConfigValid indicates whether the configuration is valid
 	ConditionTypeConfigValid = "ConfigValid"
+	// ConditionTypeActionQueued is True while an action that starts execution on a finished Job (a
+	// retry) waits for the Agent: for a free slot (maxConcurrentJobs), quota, a ready server or a
+	// free worker slot (the worker's max_parallel). The action stays in spec.actionRequests, is not
+	// in status.actions yet and runs, in the order it was requested, once the Agent admits it.
+	ConditionTypeActionQueued = "ActionQueued"
+
+	// ReasonActionWaitingForCapacity: the Agent runs maxConcurrentJobs Jobs, or older waiting Jobs go first.
+	ReasonActionWaitingForCapacity = "WaitingForCapacity"
+	// ReasonActionWaitingForQuota: the Agent's start quota (quota.maxJobStarts) is used up.
+	ReasonActionWaitingForQuota = "WaitingForQuota"
+	// ReasonActionWaitingForAgent: the Agent is suspended or its server is not ready.
+	ReasonActionWaitingForAgent = "WaitingForAgent"
+	// ReasonActionWaitingForWorker: the worker refused the start because its own max_parallel is reached.
+	ReasonActionWaitingForWorker = "WaitingForWorker"
 
 	// ReasonAgentError is the reason for Agent errors
 	ReasonAgentError = "AgentError"

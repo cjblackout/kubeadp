@@ -748,6 +748,11 @@ func (r *AgentReconciler) countActiveJobs(ctx context.Context, agentName, namesp
 	count := 0
 	for i := range jobList.Items {
 		phase := jobList.Items[i].Status.Phase
+		// A finished Job whose retry waits for the Agent needs the server too (standby resume).
+		if actionQueued(&jobList.Items[i]) {
+			count++
+			continue
+		}
 		if phase == kubeadpv1alpha1.JobPhaseRunning ||
 			phase == kubeadpv1alpha1.JobPhaseQueued ||
 			phase == kubeadpv1alpha1.JobPhasePending ||
