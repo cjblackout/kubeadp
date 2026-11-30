@@ -971,7 +971,7 @@ file (`KUBEADP_API_TOKEN_FILE`) and jobset root key file
   (keeping `nosuid`/`nodev`), ordered shallowest-first so a deeper path is
   applied after its parent; fail-closed (125) like every mount. A `rw` path not
   under any `ro` path needs no extra mount.
-- Kata/Landlock: hidden paths are structurally absent (default-deny). The
+- Kata/Landlock: hidden paths are structurally absent (default-deny); a directory grant that contains a hidden regular file (for example the default read-only `/etc` and the Secret mounted below it) is granted entry by entry without the hidden file, because a Landlock rule on a directory covers everything beneath it. The
   ServiceAccount dir `/var/run/secrets/kubernetes.io` is never granted unless the
   `serviceaccount` grant lifts it read-only; write access refused unconditionally;
   anything under/containing it still denied; any `hide` entry that is a git repo
