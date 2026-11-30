@@ -104,20 +104,15 @@ func isJobStoppedByUser(job *kubeopenv1alpha1.Job) bool {
 	return job.Annotations != nil && job.Annotations[AnnotationStop] == "true"
 }
 
-// jobTimeoutReference returns the time reference for timeout calculations:
-// 1. status.worker.startedAt (when worker accepted and started the job)
-// 2. fallback to submit Pod start time (if known)
-// 3. fallback to status.startTime
+// jobTimeoutReference returns the time the timeout is measured from: status.startTime, when the Job
+// entered the Running phase (queue time is excluded; submit and agent cold start are included, as
+// documented). A retry sets it again.
 func jobTimeoutReference(job *kubeopenv1alpha1.Job) *metav1.Time {
-	if job.Status.Worker != nil && job.Status.Worker.StartedAt != nil {
-		return job.Status.Worker.StartedAt
-	}
 	return job.Status.StartTime
 }
 
 // isJobTimedOut returns true if the job's execution has exceeded its timeout.
-// Returns false if no timeout is configured or if startTime/startedAt is not set.
-// Queue time and submit cold start are excluded from the calculation.
+// Returns false if no timeout is configured or if startTime is not set.
 func isJobTimedOut(job *kubeopenv1alpha1.Job) bool {
 	if job.Spec.Timeout == nil {
 		return false
