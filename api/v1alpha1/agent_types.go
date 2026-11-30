@@ -551,7 +551,12 @@ type AgentSpec struct {
 	// Project's repositories, contexts, skills and plugins (before its own), and runs the Jobs
 	// of those Projects. Jobs name their Project in spec.projectRef.
 	//
+	// Every Agent belongs to at least one Project; the default is the Project "default" of the
+	// namespace, which the controller creates when it is missing.
+	//
 	// +optional
+	// +kubebuilder:default={{name: "default"}}
+	// +kubebuilder:validation:MinItems=1
 	// +listType=map
 	// +listMapKey=name
 	Projects []ProjectReference `json:"projects,omitempty"`

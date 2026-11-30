@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -55,21 +56,32 @@ func (r *ProjectReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	if err := validateProject(&project); err != nil {
 		cond.Status, cond.Reason, cond.Message = metav1.ConditionFalse, "InvalidConfiguration", err.Error()
 	}
+	secrets, err := r.reconcileProjectSecrets(ctx, &project)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
 	before := project.Status.DeepCopy()
 	project.Status.ObservedGeneration = project.Generation
 	project.Status.Agents = attached
+	project.Status.Secrets = secrets
 	meta.SetStatusCondition(&project.Status.Conditions, cond)
+	requeue := ctrl.Result{}
+	for _, st := range secrets {
+		if !st.Ready {
+			requeue.RequeueAfter = 30 * time.Second // ESO status changes are not watched (no build dependency)
+		}
+	}
 	if equalProjectStatus(before, &project.Status) {
-		return ctrl.Result{}, nil
+		return requeue, nil
 	}
 	if err := r.Status().Update(ctx, &project); err != nil && !apierrors.IsConflict(err) {
 		return ctrl.Result{}, err
 	}
-	return ctrl.Result{}, nil
+	return requeue, nil
 }
 
 func equalProjectStatus(a, b *kubeopenv1alpha1.ProjectStatus) bool {
-	if a.ObservedGeneration != b.ObservedGeneration || !slices.Equal(a.Agents, b.Agents) || len(a.Conditions) != len(b.Conditions) {
+	if a.ObservedGeneration != b.ObservedGeneration || !slices.Equal(a.Agents, b.Agents) || !slices.Equal(a.Secrets, b.Secrets) || len(a.Conditions) != len(b.Conditions) {
 		return false
 	}
 	for i := range a.Conditions {
@@ -92,7 +104,7 @@ func (r *ProjectReconciler) SetupWithManager(mgr ctrl.Manager) error {
 				return nil
 			}
 			var reqs []reconcile.Request
-			for _, p := range a.Spec.Projects {
+			for _, p := range agentProjects(a) {
 				reqs = append(reqs, reconcile.Request{NamespacedName: types.NamespacedName{Namespace: a.Namespace, Name: p.Name}})
 			}
 			return reqs
@@ -100,8 +112,40 @@ func (r *ProjectReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Complete(r)
 }
 
+// DefaultProjectName is the Project every Agent without an explicit one belongs to.
+const DefaultProjectName = "default"
+
+// agentProjects returns the Projects of an Agent; an Agent without any (an object stored before the
+// field existed) belongs to the default Project.
+func agentProjects(a *kubeopenv1alpha1.Agent) []kubeopenv1alpha1.ProjectReference {
+	if len(a.Spec.Projects) == 0 {
+		return []kubeopenv1alpha1.ProjectReference{{Name: DefaultProjectName}}
+	}
+	return a.Spec.Projects
+}
+
 func agentHasProject(a *kubeopenv1alpha1.Agent, project string) bool {
-	return slices.ContainsFunc(a.Spec.Projects, func(p kubeopenv1alpha1.ProjectReference) bool { return p.Name == project })
+	return slices.ContainsFunc(agentProjects(a), func(p kubeopenv1alpha1.ProjectReference) bool { return p.Name == project })
+}
+
+// ensureDefaultProject creates the Project "default" of a namespace when an Agent needs it.
+func ensureDefaultProject(ctx context.Context, c client.Client, agent *kubeopenv1alpha1.Agent) error {
+	if !agentHasProject(agent, DefaultProjectName) {
+		return nil
+	}
+	var p kubeopenv1alpha1.Project
+	err := c.Get(ctx, types.NamespacedName{Namespace: agent.Namespace, Name: DefaultProjectName}, &p)
+	if !apierrors.IsNotFound(err) {
+		return err
+	}
+	p = kubeopenv1alpha1.Project{
+		ObjectMeta: metav1.ObjectMeta{Name: DefaultProjectName, Namespace: agent.Namespace},
+		Spec:       kubeopenv1alpha1.ProjectSpec{DisplayName: "Default", Description: "Created for Agents without a Project"},
+	}
+	if err := c.Create(ctx, &p); err != nil && !apierrors.IsAlreadyExists(err) {
+		return err
+	}
+	return nil
 }
 
 // validateProject reports a configuration that cannot be given to Agents: a repository name used
@@ -115,6 +159,16 @@ func validateProject(p *kubeopenv1alpha1.Project) error {
 		seen[repo.Name] = true
 		if repo.Git.Repository == "" {
 			return fmt.Errorf("repository %q has no git.repository", repo.Name)
+		}
+	}
+	entries := map[string]bool{}
+	for _, e := range p.Spec.ExternalSecrets {
+		if entries[e.Name] {
+			return fmt.Errorf("externalSecret %q is listed twice", e.Name)
+		}
+		entries[e.Name] = true
+		if len(e.Data) == 0 && len(e.DataFrom) == 0 {
+			return fmt.Errorf("externalSecret %q needs data or dataFrom", e.Name)
 		}
 	}
 	return nil
@@ -146,7 +200,8 @@ func applyProjects(ctx context.Context, c client.Reader, agent *kubeopenv1alpha1
 	var contexts []kubeopenv1alpha1.ContextItem
 	var skills []kubeopenv1alpha1.SkillSource
 	var plugins []kubeopenv1alpha1.PluginSpec
-	for _, ref := range agent.Spec.Projects {
+	var credentials []kubeopenv1alpha1.Credential
+	for _, ref := range agentProjects(agent) {
 		var p kubeopenv1alpha1.Project
 		if err := c.Get(ctx, types.NamespacedName{Namespace: agent.Namespace, Name: ref.Name}, &p); err != nil {
 			if apierrors.IsNotFound(err) {
@@ -160,9 +215,11 @@ func applyProjects(ctx context.Context, c client.Reader, agent *kubeopenv1alpha1
 		contexts = append(contexts, projectContexts(&p)...)
 		skills = append(skills, p.Spec.Skills...)
 		plugins = append(plugins, p.Spec.Plugins...)
+		credentials = append(credentials, p.Spec.Credentials...)
 	}
 	cfg.contexts = append(contexts, cfg.contexts...)
 	cfg.skills = append(skills, cfg.skills...)
 	cfg.plugins = append(plugins, cfg.plugins...)
+	cfg.credentials = append(credentials, cfg.credentials...)
 	return nil
 }

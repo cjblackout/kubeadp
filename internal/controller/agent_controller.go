@@ -74,7 +74,7 @@ type AgentReconciler struct {
 // +kubebuilder:rbac:groups=kubeopencode.io,resources=agents,verbs=get;list;watch;update;patch
 // +kubebuilder:rbac:groups=kubeopencode.io,resources=agents/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=kubeopencode.io,resources=jobs,verbs=get;list;watch
-// +kubebuilder:rbac:groups=kubeopencode.io,resources=projects,verbs=get;list;watch
+// +kubebuilder:rbac:groups=kubeopencode.io,resources=projects,verbs=get;list;watch;create
 // +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update;patch;delete
@@ -124,6 +124,9 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	agentCfg.applySystemDefaults(sysCfg)
 
 	// Attach the configuration of the Agent's Projects (repositories, contexts, skills, plugins).
+	if err := ensureDefaultProject(ctx, r.Client, &agent); err != nil {
+		return ctrl.Result{}, err
+	}
 	if err := applyProjects(ctx, r.Client, &agent, &agentCfg); err != nil {
 		logger.Error(err, "Failed to apply Agent projects")
 		meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{

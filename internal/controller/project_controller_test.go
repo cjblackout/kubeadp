@@ -123,3 +123,108 @@ func TestProjectStatusListsAttachedAgents(t *testing.T) {
 		t.Fatalf("condition = %+v", cond)
 	}
 }
+
+func TestProjectCredentialsAreAttachedBeforeTheAgentsOwn(t *testing.T) {
+	scheme := kubeadpTestScheme(t)
+	env := "TOKEN"
+	p := testProject("web")
+	p.Spec.Credentials = []kubeopenv1alpha1.Credential{{Name: "api", Env: &env, SecretRef: kubeopenv1alpha1.SecretReference{Name: "web-api", Key: ptrStr("t")}}}
+	agent := testProjectAgent("web")
+	agent.Spec.Credentials = []kubeopenv1alpha1.Credential{{Name: "own", SecretRef: kubeopenv1alpha1.SecretReference{Name: "own"}}}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent, p).Build()
+	cfg := ResolveAgentConfig(agent)
+	if err := applyProjects(context.Background(), c, agent, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.credentials) != 2 || cfg.credentials[0].Name != "api" || cfg.credentials[1].Name != "own" {
+		t.Fatalf("credentials = %+v", cfg.credentials)
+	}
+}
+
+func ptrStr(s string) *string { return &s }
+
+// An Agent without a Project belongs to "default", which the controller creates.
+func TestAgentWithoutProjectGetsTheDefaultProject(t *testing.T) {
+	scheme := kubeadpTestScheme(t)
+	agent := testProjectAgent()
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent).Build()
+	if err := ensureDefaultProject(context.Background(), c, agent); err != nil {
+		t.Fatal(err)
+	}
+	var got kubeopenv1alpha1.Project
+	if err := c.Get(context.Background(), types.NamespacedName{Name: "default", Namespace: "ns"}, &got); err != nil {
+		t.Fatal(err)
+	}
+	cfg := ResolveAgentConfig(agent)
+	if err := applyProjects(context.Background(), c, agent, &cfg); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestExternalSecretFromOpenBaoEntry(t *testing.T) {
+	p := testProject("web")
+	e := kubeopenv1alpha1.ProjectExternalSecret{
+		Name:     "keys",
+		StoreRef: kubeopenv1alpha1.ExternalSecretStoreRef{Name: "openbao-homelab"},
+		Data:     []kubeopenv1alpha1.ExternalSecretData{{SecretKey: "token", Key: "kubeadp/web", Property: "token"}},
+		DataFrom: []kubeopenv1alpha1.ExternalSecretExtract{{Key: "kubeadp/all"}},
+	}
+	u := buildExternalSecret(p, e)
+	if u.GetName() != "web-keys" || u.GetNamespace() != "ns" || u.GetKind() != "ExternalSecret" {
+		t.Fatalf("object = %v", u.Object)
+	}
+	spec, _ := u.Object["spec"].(map[string]any)
+	if spec["refreshInterval"] != "1h0m0s" {
+		t.Fatalf("refresh = %v", spec["refreshInterval"])
+	}
+	store, _ := spec["secretStoreRef"].(map[string]any)
+	if store["name"] != "openbao-homelab" || store["kind"] != "ClusterSecretStore" {
+		t.Fatalf("store = %v", store)
+	}
+	tgt, _ := spec["target"].(map[string]any)
+	if tgt["name"] != "web-keys" {
+		t.Fatalf("target = %v", tgt)
+	}
+	p.Spec.ExternalSecrets = []kubeopenv1alpha1.ProjectExternalSecret{{Name: "empty", StoreRef: e.StoreRef}}
+	if err := validateProject(p); err == nil {
+		t.Fatal("an entry without data must be invalid")
+	}
+}
+
+func TestProjectReconcileCreatesAndPrunesExternalSecrets(t *testing.T) {
+	scheme := kubeadpTestScheme(t)
+	p := testProject("web")
+	p.UID = "pu"
+	p.Spec.ExternalSecrets = []kubeopenv1alpha1.ProjectExternalSecret{{
+		Name: "keys", StoreRef: kubeopenv1alpha1.ExternalSecretStoreRef{Name: "bao"},
+		Data: []kubeopenv1alpha1.ExternalSecretData{{SecretKey: "t", Key: "k"}},
+	}}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeopenv1alpha1.Project{}).WithObjects(p).Build()
+	r := &ProjectReconciler{Client: c, Scheme: scheme}
+	res, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: "web", Namespace: "ns"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.RequeueAfter <= 0 {
+		t.Fatal("an unsynchronised secret must be polled")
+	}
+	es := buildExternalSecret(p, p.Spec.ExternalSecrets[0])
+	if err := c.Get(context.Background(), types.NamespacedName{Name: "web-keys", Namespace: "ns"}, es); err != nil {
+		t.Fatalf("ExternalSecret not created: %v", err)
+	}
+	var got kubeopenv1alpha1.Project
+	_ = c.Get(context.Background(), types.NamespacedName{Name: "web", Namespace: "ns"}, &got)
+	if len(got.Status.Secrets) != 1 || got.Status.Secrets[0].SecretName != "web-keys" || got.Status.Secrets[0].Ready {
+		t.Fatalf("status = %+v", got.Status.Secrets)
+	}
+	got.Spec.ExternalSecrets = nil
+	if err := c.Update(context.Background(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: "web", Namespace: "ns"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Get(context.Background(), types.NamespacedName{Name: "web-keys", Namespace: "ns"}, es); err == nil {
+		t.Fatal("the ExternalSecret of a removed entry must be deleted")
+	}
+}

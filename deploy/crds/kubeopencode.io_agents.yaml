@@ -6290,10 +6290,15 @@ spec:
                     profile: "Full-stack development agent with GitHub and AWS access"
                 type: string
               projects:
+                default:
+                - name: default
                 description: |-
                   Projects attaches the Agent to Projects of its namespace. The Agent receives each
                   Project's repositories, contexts, skills and plugins (before its own), and runs the Jobs
                   of those Projects. Jobs name their Project in spec.projectRef.
+
+                  Every Agent belongs to at least one Project; the default is the Project "default" of the
+                  namespace, which the controller creates when it is missing.
                 items:
                   description: ProjectReference names a Project of the same namespace.
                   properties:
@@ -6303,6 +6308,7 @@ spec:
                   required:
                   - name
                   type: object
+                minItems: 1
                 type: array
                 x-kubernetes-list-map-keys:
                 - name

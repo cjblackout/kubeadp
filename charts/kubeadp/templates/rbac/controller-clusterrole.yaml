@@ -31,6 +31,19 @@ rules:
   - update
   - patch
   - delete
+# ExternalSecrets of Project externalSecrets (External Secrets Operator)
+- apiGroups:
+  - external-secrets.io
+  resources:
+  - externalsecrets
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
 # KubeOpenCode CR status
 - apiGroups:
   - kubeopencode.io

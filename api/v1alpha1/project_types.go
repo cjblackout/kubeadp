@@ -59,6 +59,86 @@ type ProjectSpec struct {
 	// Plugins are added to every attached Agent, before the Agent's own plugins.
 	// +optional
 	Plugins []PluginSpec `json:"plugins,omitempty"`
+
+	// Credentials attach Secrets of the namespace (as environment variables or files) to every
+	// attached Agent, before the Agent's own credentials. A credential's env name is passed on to the
+	// job sandbox, like an Agent credential. The Secret can be one of ExternalSecrets below.
+	// +optional
+	Credentials []Credential `json:"credentials,omitempty"`
+
+	// ExternalSecrets are Secrets synchronised from an external secret store (OpenBao, Vault,
+	// Bitwarden, ...) by the External Secrets Operator: the controller creates one ExternalSecret per
+	// entry, owned by the Project, and ESO writes the Secret <project>-<name>. Reference that Secret
+	// from Credentials. Needs the External Secrets Operator in the cluster.
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	ExternalSecrets []ProjectExternalSecret `json:"externalSecrets,omitempty"`
+}
+
+// ProjectExternalSecret describes a Secret kept in sync from an external store by the External
+// Secrets Operator.
+type ProjectExternalSecret struct {
+	// Name of the entry; the Secret is named <project>-<name>.
+	// +required
+	// +kubebuilder:validation:MaxLength=40
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	Name string `json:"name"`
+
+	// StoreRef selects the (Cluster)SecretStore, for example a ClusterSecretStore backed by OpenBao.
+	// +required
+	StoreRef ExternalSecretStoreRef `json:"storeRef"`
+
+	// RefreshInterval is how often the store is read again (default 1h).
+	// +optional
+	RefreshInterval *metav1.Duration `json:"refreshInterval,omitempty"`
+
+	// Data maps keys of the store to keys of the Secret.
+	// +optional
+	Data []ExternalSecretData `json:"data,omitempty"`
+
+	// DataFrom copies every key of the given store entries into the Secret.
+	// +optional
+	DataFrom []ExternalSecretExtract `json:"dataFrom,omitempty"`
+}
+
+// ExternalSecretStoreRef names a SecretStore or ClusterSecretStore.
+type ExternalSecretStoreRef struct {
+	// Name of the store.
+	// +required
+	Name string `json:"name"`
+
+	// Kind of the store.
+	// +optional
+	// +kubebuilder:default=ClusterSecretStore
+	// +kubebuilder:validation:Enum=SecretStore;ClusterSecretStore
+	Kind string `json:"kind,omitempty"`
+}
+
+// ExternalSecretData maps one value of the store to one key of the Secret.
+type ExternalSecretData struct {
+	// SecretKey is the key in the Kubernetes Secret.
+	// +required
+	SecretKey string `json:"secretKey"`
+
+	// Key is the path of the entry in the store (for OpenBao KV: the secret path).
+	// +required
+	Key string `json:"key"`
+
+	// Property selects one field of the entry (for OpenBao KV: the key inside the secret).
+	// +optional
+	Property string `json:"property,omitempty"`
+
+	// Version of the entry.
+	// +optional
+	Version string `json:"version,omitempty"`
+}
+
+// ExternalSecretExtract copies all keys of one store entry.
+type ExternalSecretExtract struct {
+	// Key is the path of the entry in the store.
+	// +required
+	Key string `json:"key"`
 }
 
 // ProjectStatus is the observed state of a Project.
@@ -66,6 +146,10 @@ type ProjectStatus struct {
 	// ObservedGeneration is the generation the status describes.
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+
+	// Secrets reports the synchronisation of each ExternalSecret entry.
+	// +optional
+	Secrets []ProjectSecretStatus `json:"secrets,omitempty"`
 
 	// Agents are the Agents of the namespace the Project is attached to.
 	// +optional
@@ -76,6 +160,19 @@ type ProjectStatus struct {
 	// +listType=map
 	// +listMapKey=type
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
+}
+
+// ProjectSecretStatus is the state of one ExternalSecret entry.
+type ProjectSecretStatus struct {
+	// Name of the entry.
+	Name string `json:"name"`
+	// SecretName is the Secret the entry produces.
+	SecretName string `json:"secretName"`
+	// Ready is true once the Secret has been synchronised.
+	Ready bool `json:"ready"`
+	// Message explains a Secret that is not ready.
+	// +optional
+	Message string `json:"message,omitempty"`
 }
 
 // +genclient

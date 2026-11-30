@@ -279,12 +279,167 @@ spec:
                   - message: mountPath is required for Git context type
                     rule: self.type != 'Git' || has(self.mountPath)
                 type: array
+              credentials:
+                description: |-
+                  Credentials attach Secrets of the namespace (as environment variables or files) to every
+                  attached Agent, before the Agent's own credentials. A credential's env name is passed on to the
+                  job sandbox, like an Agent credential. The Secret can be one of ExternalSecrets below.
+                items:
+                  description: |-
+                    Credential represents a secret that should be available to the agent.
+                    Each credential references a Kubernetes Secret and specifies how to expose it.
+
+                    Mounting behavior depends on whether SecretRef.Key is specified:
+
+                    1. No Key specified + No MountPath: entire Secret as environment variables
+                    2. No Key specified + MountPath: entire Secret as directory (each key becomes a file)
+                    3. Key specified + Env: single key as environment variable
+                    4. Key specified + MountPath: single key as file
+                  properties:
+                    env:
+                      description: |-
+                        Env specifies the environment variable name to expose the secret value.
+                        Only applicable when SecretRef.Key is specified.
+                        If specified, the secret key's value is set as this environment variable.
+                        Example: "GITHUB_TOKEN" for GitHub API access
+                      type: string
+                    fileMode:
+                      description: |-
+                        FileMode specifies the permission mode for mounted files.
+                        Only applicable when MountPath is specified.
+                        Defaults to 0600 (read/write for owner only) for security.
+                        Use 0400 for read-only files like SSH keys.
+                      format: int32
+                      type: integer
+                    mountPath:
+                      description: |-
+                        MountPath specifies where to mount the secret.
+                        - If SecretRef.Key is specified: mounts the single key's value as a file at this path.
+                          Example: "/home/agent/.ssh/id_rsa" for SSH keys
+                        - If SecretRef.Key is not specified: mounts the entire Secret as a directory,
+                          where each key in the Secret becomes a file in the directory.
+                          Example: "/etc/ssl/certs" for a Secret containing ca.crt, client.crt, client.key
+                      type: string
+                    name:
+                      description: Name is a descriptive name for this credential
+                        (for documentation purposes).
+                      type: string
+                    secretRef:
+                      description: SecretRef references the Kubernetes Secret containing
+                        the credential.
+                      properties:
+                        key:
+                          description: |-
+                            Key of the Secret to select.
+                            If not specified, the entire Secret is used:
+                            - With MountPath: mounted as a directory (each key becomes a file)
+                            - Without MountPath: all keys become environment variables
+                            When Key is omitted, the Env field on the Credential is ignored.
+                          type: string
+                        name:
+                          description: Name of the Secret.
+                          type: string
+                      required:
+                      - name
+                      type: object
+                  required:
+                  - name
+                  - secretRef
+                  type: object
+                  x-kubernetes-validations:
+                  - message: env can only be set when secretRef.key is specified
+                    rule: '!has(self.env) || has(self.secretRef.key)'
+                type: array
               description:
                 description: Description of the Project.
                 type: string
               displayName:
                 description: DisplayName is a human readable name.
                 type: string
+              externalSecrets:
+                description: |-
+                  ExternalSecrets are Secrets synchronised from an external secret store (OpenBao, Vault,
+                  Bitwarden, ...) by the External Secrets Operator: the controller creates one ExternalSecret per
+                  entry, owned by the Project, and ESO writes the Secret <project>-<name>. Reference that Secret
+                  from Credentials. Needs the External Secrets Operator in the cluster.
+                items:
+                  description: |-
+                    ProjectExternalSecret describes a Secret kept in sync from an external store by the External
+                    Secrets Operator.
+                  properties:
+                    data:
+                      description: Data maps keys of the store to keys of the Secret.
+                      items:
+                        description: ExternalSecretData maps one value of the store
+                          to one key of the Secret.
+                        properties:
+                          key:
+                            description: 'Key is the path of the entry in the store
+                              (for OpenBao KV: the secret path).'
+                            type: string
+                          property:
+                            description: 'Property selects one field of the entry
+                              (for OpenBao KV: the key inside the secret).'
+                            type: string
+                          secretKey:
+                            description: SecretKey is the key in the Kubernetes Secret.
+                            type: string
+                          version:
+                            description: Version of the entry.
+                            type: string
+                        required:
+                        - key
+                        - secretKey
+                        type: object
+                      type: array
+                    dataFrom:
+                      description: DataFrom copies every key of the given store entries
+                        into the Secret.
+                      items:
+                        description: ExternalSecretExtract copies all keys of one
+                          store entry.
+                        properties:
+                          key:
+                            description: Key is the path of the entry in the store.
+                            type: string
+                        required:
+                        - key
+                        type: object
+                      type: array
+                    name:
+                      description: Name of the entry; the Secret is named <project>-<name>.
+                      maxLength: 40
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    refreshInterval:
+                      description: RefreshInterval is how often the store is read
+                        again (default 1h).
+                      type: string
+                    storeRef:
+                      description: StoreRef selects the (Cluster)SecretStore, for
+                        example a ClusterSecretStore backed by OpenBao.
+                      properties:
+                        kind:
+                          default: ClusterSecretStore
+                          description: Kind of the store.
+                          enum:
+                          - SecretStore
+                          - ClusterSecretStore
+                          type: string
+                        name:
+                          description: Name of the store.
+                          type: string
+                      required:
+                      - name
+                      type: object
+                  required:
+                  - name
+                  - storeRef
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
               plugins:
                 description: Plugins are added to every attached Agent, before the
                   Agent's own plugins.
@@ -618,6 +773,31 @@ spec:
                 description: ObservedGeneration is the generation the status describes.
                 format: int64
                 type: integer
+              secrets:
+                description: Secrets reports the synchronisation of each ExternalSecret
+                  entry.
+                items:
+                  description: ProjectSecretStatus is the state of one ExternalSecret
+                    entry.
+                  properties:
+                    message:
+                      description: Message explains a Secret that is not ready.
+                      type: string
+                    name:
+                      description: Name of the entry.
+                      type: string
+                    ready:
+                      description: Ready is true once the Secret has been synchronised.
+                      type: boolean
+                    secretName:
+                      description: SecretName is the Secret the entry produces.
+                      type: string
+                  required:
+                  - name
+                  - ready
+                  - secretName
+                  type: object
+                type: array
             type: object
         type: object
     served: true
