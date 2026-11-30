@@ -515,7 +515,7 @@ function AgentCreatePage() {
 
             {/* Persistence */}
             <div className="space-y-3">
-              <div className="flex items-center justify-between bg-stone-50 rounded-lg p-3 border border-stone-100">
+              <div className="flex items-center justify-between gap-3 bg-stone-50 rounded-lg p-3 border border-stone-100">
                 <div>
                   <label className="text-sm font-medium text-stone-700 cursor-pointer">
                     <input
@@ -539,7 +539,7 @@ function AgentCreatePage() {
                 )}
               </div>
 
-              <div className="flex items-center justify-between bg-stone-50 rounded-lg p-3 border border-stone-100">
+              <div className="flex items-center justify-between gap-3 bg-stone-50 rounded-lg p-3 border border-stone-100">
                 <div>
                   <label className="text-sm font-medium text-stone-700 cursor-pointer">
                     <input

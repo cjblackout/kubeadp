@@ -158,7 +158,7 @@ function LogViewer({ namespace, jobName, podName, isRunning }: LogViewerProps) {
   return (
     <div className={containerClass}>
       {/* Header */}
-      <div className="px-4 py-2.5 bg-stone-900 flex items-center justify-between flex-shrink-0 border-b border-stone-800">
+      <div className="px-4 py-2.5 bg-stone-900 flex items-center justify-between gap-3 flex-shrink-0 border-b border-stone-800">
         <div className="flex items-center space-x-2.5">
           <span className="text-xs font-display font-medium text-stone-400 uppercase tracking-wider">Logs</span>
           <span
@@ -263,7 +263,7 @@ function LogViewer({ namespace, jobName, podName, isRunning }: LogViewerProps) {
       </div>
 
       {/* Footer */}
-      <div className="px-4 py-2 bg-stone-900 flex items-center justify-between flex-shrink-0 border-t border-stone-800">
+      <div className="px-4 py-2 bg-stone-900 flex items-center justify-between gap-3 flex-shrink-0 border-t border-stone-800">
         <span className="text-[11px] text-stone-600 font-mono">{logs.length} lines</span>
         <div className="flex items-center space-x-3">
           {!autoScroll && (

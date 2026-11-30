@@ -181,7 +181,7 @@ function AgentSessionDetailPage() {
           </div>
 
           <div>
-            <div className="flex items-center justify-between mb-2">
+            <div className="flex items-center justify-between gap-3 mb-2">
               <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">
                 Session Output Ring Log
               </h3>

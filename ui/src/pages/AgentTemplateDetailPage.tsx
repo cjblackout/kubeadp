@@ -246,7 +246,7 @@ function AgentTemplateDetailPage() {
                 <div className="space-y-2">
                   {tmpl.conditions.map((condition, idx) => (
                     <div key={idx} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-3">
                         <span className="font-medium text-sm text-stone-800">{condition.type}</span>
                         <span className={`text-[11px] px-2 py-0.5 rounded-md border font-medium ${
                           condition.status === 'True'
@@ -277,7 +277,7 @@ function AgentTemplateDetailPage() {
                 <div className="space-y-2">
                   {tmpl.credentials.map((cred, idx) => (
                     <div key={idx} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-3">
                         <span className="font-medium text-sm text-stone-800">{cred.name}</span>
                         <span className="text-xs text-stone-400 font-mono">{cred.secretRef}</span>
                       </div>
@@ -302,7 +302,7 @@ function AgentTemplateDetailPage() {
                 <div className="space-y-2">
                   {tmpl.plugins.map((plugin, idx) => (
                     <div key={idx} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-3">
                         <span className="font-medium text-sm text-stone-800 font-mono">
                           {plugin.name}
                         </span>
@@ -348,7 +348,7 @@ function AgentTemplateDetailPage() {
                 <div className="space-y-2">
                   {tmpl.contexts.map((ctx, idx) => (
                     <div key={idx} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-3">
                         <span className="font-medium text-sm text-stone-800">
                           {ctx.name || `Context ${idx + 1}`}
                         </span>
@@ -409,7 +409,7 @@ function AgentTemplateDetailPage() {
                   <Link
                     key={`${agent.namespace}/${agent.name}`}
                     to={`/agents/${agent.namespace}/${agent.name}`}
-                    className="flex items-center justify-between bg-stone-50 rounded-lg p-3 border border-stone-100 hover:border-stone-300 transition-colors group"
+                    className="flex items-center justify-between gap-3 bg-stone-50 rounded-lg p-3 border border-stone-100 hover:border-stone-300 transition-colors group"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <div className="min-w-0">
