@@ -147,7 +147,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
             {models.map((m, idx) => (
-              <div key={idx} className="bg-stone-50 border border-stone-200/80 rounded-lg px-3 py-2 text-xs font-mono text-stone-700 flex items-center justify-between">
+              <div key={idx} className="bg-stone-50 border border-stone-200/80 rounded-lg px-3 py-2 text-xs font-mono text-stone-700 flex items-center justify-between gap-3">
                 <span className="truncate">{m.id}</span>
                 {m.provider && (
                   <span className="text-[10px] px-1.5 py-0.5 rounded bg-stone-200/60 text-stone-500 ml-2">
@@ -165,7 +165,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
   if (tab === 'quota') {
     return (
       <div className="px-6 py-5 space-y-4">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-3">
           <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">
             Worker Quota & Rate Limits
           </h3>
@@ -184,7 +184,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {Object.entries(quota.groups).map(([grp, entry]) => (
               <div key={grp} className="bg-stone-50 border border-stone-200 rounded-lg p-3">
-                <div className="flex items-center justify-between mb-1">
+                <div className="flex items-center justify-between gap-3 mb-1">
                   <span className="text-xs font-medium text-stone-800 font-mono">{grp}</span>
                   {entry.remaining !== undefined && entry.limit !== undefined && (
                     <span className="text-xs font-mono text-stone-600 font-semibold">
@@ -216,7 +216,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
         ) : (
           <div className="space-y-2">
             {projects.map((proj) => (
-              <div key={proj.id} className="bg-stone-50 border border-stone-200 rounded-lg p-3 flex items-center justify-between">
+              <div key={proj.id} className="bg-stone-50 border border-stone-200 rounded-lg p-3 flex items-center justify-between gap-3">
                 <div>
                   <h4 className="text-xs font-semibold text-stone-800 font-mono">{proj.name || proj.id}</h4>
                   {proj.path && <p className="text-[11px] text-stone-400 font-mono mt-0.5">{proj.path}</p>}
@@ -326,7 +326,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
         ) : (
           <div className="space-y-4">
             <div className="bg-stone-50 border border-stone-200 rounded-lg p-4">
-              <div className="flex items-center justify-between mb-2">
+              <div className="flex items-center justify-between gap-3 mb-2">
                 <span className="text-xs font-medium text-stone-700">Overall Status:</span>
                 <span className={`text-xs font-semibold px-2 py-0.5 rounded ${
                   authStatus?.authenticated ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'
@@ -426,7 +426,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
               </div>
               <div className="divide-y divide-stone-100">
                 {Object.entries(m.endpoints).map(([endpoint, support]) => (
-                  <div key={endpoint} className="px-4 py-2 flex items-center justify-between text-xs font-mono">
+                  <div key={endpoint} className="px-4 py-2 flex items-center justify-between gap-3 text-xs font-mono">
                     <span className="text-stone-700">{endpoint}</span>
                     <span className={`px-2 py-0.5 rounded text-[10px] font-semibold uppercase ${
                       support === 'native' ? 'bg-emerald-100 text-emerald-800' :
@@ -452,7 +452,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
           <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">
             Remote Control Daemon
           </h3>
-          <div className="bg-stone-50 border border-stone-200 rounded-lg p-4 flex items-center justify-between">
+          <div className="bg-stone-50 border border-stone-200 rounded-lg p-4 flex items-center justify-between gap-3">
             <div>
               <p className="text-xs font-medium text-stone-800">
                 Daemon State: <span className="font-mono font-semibold">{rcStatus?.enabled ? 'Active / Enabled' : 'Disabled'}</span>

@@ -184,7 +184,7 @@ function YamlViewer({ queryKey, fetchYaml, onSave, defaultOpen = false, hideTogg
       )}
       {isOpen && (
         <div className="always-dark mt-2 bg-stone-800 rounded-xl overflow-hidden border border-stone-700 animate-fade-in">
-          <div className="px-4 py-2.5 bg-stone-700/50 flex items-center justify-between border-b border-stone-600/50">
+          <div className="px-4 py-2.5 bg-stone-700/50 flex items-center justify-between gap-3 border-b border-stone-600/50">
             <span className="text-xs text-stone-400 font-display">Resource Definition</span>
             <div className="flex items-center gap-2">
               {(yaml || editing) && (

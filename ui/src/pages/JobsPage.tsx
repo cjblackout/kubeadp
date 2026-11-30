@@ -185,7 +185,7 @@ function JobsPage() {
 
   return (
     <div className="animate-fade-in">
-      <div className="sm:flex sm:items-center sm:justify-between mb-6">
+      <div className="sm:flex sm:items-center sm:justify-between gap-4 mb-6 [&>a:last-child]:mt-4 sm:[&>a:last-child]:mt-0">
         <div>
           <h2 className="font-display text-2xl font-bold text-stone-900 tracking-tight">Jobs</h2>
           <p className="mt-1 text-sm text-stone-500">
@@ -258,7 +258,7 @@ function JobsPage() {
           <p className="text-red-700 text-sm">Error loading jobs: {(error as Error).message}</p>
           <button
             onClick={() => refetch()}
-            className="mt-2 text-sm text-red-600 hover:text-red-800 font-medium"
+            className="mt-3 text-sm text-red-600 hover:text-red-800 font-medium"
           >
             Retry
           </button>
@@ -267,7 +267,7 @@ function JobsPage() {
         <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card">
           {/* Batch action bar */}
           {selectedJobs.size > 0 && (
-            <div className="bg-primary-50 border-b border-primary-200 px-5 py-2.5 flex items-center justify-between">
+            <div className="bg-primary-50 border-b border-primary-200 px-5 py-2.5 flex items-center justify-between gap-3">
               <span className="text-xs font-medium text-primary-700">
                 {selectedJobs.size} job(s) selected
               </span>
@@ -455,7 +455,7 @@ function JobsPage() {
 
           {/* Pagination */}
           {data?.pagination && data.pagination.totalCount > 0 && (
-            <div className="bg-white px-5 py-3 flex items-center justify-between border-t border-stone-100">
+            <div className="bg-white px-5 py-3 flex items-center justify-between gap-3 border-t border-stone-100">
               <div className="flex-1 flex justify-between sm:hidden">
                 <button
                   onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
@@ -472,7 +472,7 @@ function JobsPage() {
                   Next
                 </button>
               </div>
-              <div className="hidden sm:flex-1 sm:flex sm:items-center sm:justify-between">
+              <div className="hidden sm:flex-1 sm:flex sm:items-center sm:justify-between gap-3">
                 <div className="flex items-center space-x-4">
                   <p className="text-xs text-stone-400">
                     <span className="font-medium text-stone-600">{data.pagination.offset + 1}</span>

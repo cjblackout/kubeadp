@@ -107,7 +107,10 @@ spec:
 
 Shortcut annotations:
 - `kubeopencode.io/stop: "true"` — stops a running Job.
-- `kubeopencode.io/retry: "<nonce>"` (with optional `kubeopencode.io/retry-prompt`) — triggers a one-time `retry` action.
+- `kubeopencode.io/retry: "<any value>"` (with optional `kubeopencode.io/retry-prompt`) — triggers one `retry` action. The controller removes both annotations when it takes them, so the same command works again for the next retry (`kubectl annotate job <name> kubeopencode.io/retry=true`).
+- `kubeopencode.io/retry-prompt: "<text>"` alone — a follow-up: retries with that prompt. A job that finished successfully is only retried with a prompt; without one the worker refuses and the refusal shows in `status.actions` (`error`) and as an `ActionFailed` event.
+
+A retry that the worker accepts starts a new run of the same worker job: the Job goes back to `Running` and `status.worker` (result, usage, cost, diff, finish time, outcome conditions) is cleared until the new run reports. A refused retry leaves the finished run untouched.
 
 ## Answers of the REST endpoints
 

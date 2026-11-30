@@ -63,7 +63,7 @@ function ImageGroups({ images }: { images: RegistryImageInfo[] }) {
           <div className="space-y-2">
             {group.items.map((img) => (
               <div key={img.name} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2">
                     <span className="font-medium text-sm text-stone-800">{img.name}</span>
                     {img.metadata?.category && (
@@ -178,7 +178,7 @@ function RegistryDetailPage() {
       <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card">
         {/* Header */}
         <div className="px-6 py-5 border-b border-stone-100">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-3">
             <div>
               <h2 className="font-display text-xl font-bold text-stone-900">{registry.name}</h2>
               <p className="text-xs text-stone-400 mt-0.5 font-mono">{registry.namespace}</p>
@@ -274,7 +274,7 @@ function RegistryDetailPage() {
                 <div className="space-y-2">
                   {registry.skills.map((skill, idx) => (
                     <div key={idx} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-3">
                         <span className="font-medium text-sm text-stone-800">{skill.name}</span>
                         <PhaseBadge phase={skill.phase} />
                       </div>
@@ -304,7 +304,7 @@ function RegistryDetailPage() {
                 <div className="space-y-2">
                   {registry.plugins.map((plugin, idx) => (
                     <div key={idx} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-3">
                         <span className="font-medium text-sm text-stone-800 font-mono">{plugin.name}</span>
                         <PhaseBadge phase={plugin.phase} />
                       </div>
@@ -330,7 +330,7 @@ function RegistryDetailPage() {
                 <div className="space-y-2">
                   {registry.conditions.map((condition, idx) => (
                     <div key={idx} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-3">
                         <span className="font-medium text-sm text-stone-800">{condition.type}</span>
                         <span className={`text-[11px] px-2 py-0.5 rounded-md border font-medium ${
                           condition.status === 'True'
