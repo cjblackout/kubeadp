@@ -1403,7 +1403,8 @@ mod tests {
         assert!(wt.join("artifact.bin").exists());
     }
 
-    /// Runs the credential helper a fetch would use, as git does: `sh -c '<helper>' <name> get`.
+    /// Runs the credential helper a fetch would use, as git does: a `!` helper is a shell snippet and
+    /// git appends the operation (`get`) to it.
     fn run_helper(arg: &str) -> String {
         let helper = arg
             .split_once(".helper=")
@@ -1412,9 +1413,7 @@ mod tests {
             .trim_start_matches('!');
         let out = std::process::Command::new("sh")
             .arg("-c")
-            .arg(helper)
-            .arg("helper")
-            .arg("get")
+            .arg(format!("{helper} get"))
             .output()
             .unwrap();
         String::from_utf8_lossy(&out.stdout).to_string()

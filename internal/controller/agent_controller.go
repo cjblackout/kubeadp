@@ -170,7 +170,19 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	contextConfigMap, fileMounts, dirMounts, gitMounts, err := r.processAgentContexts(ctx, &agent, agentCfg)
 	if err != nil {
 		logger.Error(err, "Failed to process Agent contexts")
-		return ctrl.Result{}, err
+		// Show the reason on the Agent: the controller log is not where a user looks, and a rejected
+		// configuration (for example two Secrets for one Git host) does not get better by retrying fast.
+		meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
+			Type:    kubeopenv1alpha1.ConditionTypeConfigValid,
+			Status:  metav1.ConditionFalse,
+			Reason:  "InvalidContexts",
+			Message: err.Error(),
+		})
+		r.Recorder.Eventf(&agent, nil, corev1.EventTypeWarning, "InvalidContexts", "ConfigValidation", "%s", err.Error())
+		if updateErr := r.Status().Update(ctx, &agent); updateErr != nil {
+			logger.Error(updateErr, "Failed to update Agent status after a context error")
+		}
+		return ctrl.Result{RequeueAfter: DefaultServerReconcileInterval}, nil
 	}
 
 	// Reconcile context ConfigMap if there are any contexts to store

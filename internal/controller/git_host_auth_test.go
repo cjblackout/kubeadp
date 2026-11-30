@@ -3,11 +3,17 @@
 package controller
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
 
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/events"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
 )
@@ -117,5 +123,40 @@ func TestWorkerGetsGitCredentialsButTheSandboxDoesNot(t *testing.T) {
 	}
 	if strings.Contains(server.env["KUBEADP_SANDBOX_ENV_ALLOW"], "KUBEADP_GIT") {
 		t.Fatalf("job sandbox must not see Git tokens: %s", server.env["KUBEADP_SANDBOX_ENV_ALLOW"])
+	}
+}
+
+// A context configuration the controller refuses must be visible on the Agent (a condition), not only in
+// the controller log.
+func TestAgentShowsWhyItsContextsAreRejected(t *testing.T) {
+	scheme := kubeadpTestScheme(t)
+	agent := &kubeopenv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "ag", Namespace: "ns", UID: "u"},
+		Spec: kubeopenv1alpha1.AgentSpec{
+			WorkspaceDir: "/workspace", ServiceAccountName: "sa",
+			Contexts: []kubeopenv1alpha1.ContextItem{
+				{Name: "a", Type: kubeopenv1alpha1.ContextTypeGit, MountPath: "a", Git: &kubeopenv1alpha1.GitContext{
+					Repository: "https://github.com/o/a.git", SecretRef: &kubeopenv1alpha1.GitSecretReference{Name: "one"}}},
+				{Name: "b", Type: kubeopenv1alpha1.ContextTypeGit, MountPath: "b", Git: &kubeopenv1alpha1.GitContext{
+					Repository: "https://github.com/o/b.git", SecretRef: &kubeopenv1alpha1.GitSecretReference{Name: "two"}}},
+			},
+		},
+	}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeopenv1alpha1.Agent{}).WithObjects(agent).Build()
+	r := &AgentReconciler{Client: c, Scheme: scheme, Recorder: events.NewFakeRecorder(10)}
+	res, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: "ag", Namespace: "ns"}})
+	if err != nil {
+		t.Fatalf("a rejected configuration is not a reconcile error (it would be retried with backoff): %v", err)
+	}
+	if res.RequeueAfter <= 0 {
+		t.Fatalf("expected a slow requeue, got %+v", res)
+	}
+	var got kubeopenv1alpha1.Agent
+	if err := c.Get(context.Background(), types.NamespacedName{Name: "ag", Namespace: "ns"}, &got); err != nil {
+		t.Fatal(err)
+	}
+	cond := meta.FindStatusCondition(got.Status.Conditions, kubeopenv1alpha1.ConditionTypeConfigValid)
+	if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != "InvalidContexts" || !strings.Contains(cond.Message, "one Secret per Git host") {
+		t.Fatalf("ConfigValid condition = %+v", cond)
 	}
 }
