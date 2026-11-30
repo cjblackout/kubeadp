@@ -118,18 +118,18 @@ function ConfigPage() {
         </div>
 
         {/* Tab Bar */}
-        <div className="px-2 sm:px-6 border-b border-stone-100 bg-stone-50/50 overflow-x-auto">
-          <nav className="flex space-x-1 -mb-px min-w-max" aria-label="Tabs">
+        <div className="tabbar">
+          <nav className="tabbar-nav" aria-label="Tabs">
             {CONFIG_TABS.map((tab) => {
               const isActive = activeTab === tab.id;
               return (
                 <button
                   key={tab.id}
                   onClick={() => handleTabChange(tab.id)}
-                  className={`flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium border-b-2 transition-colors ${
+                  className={`tab ${
                     isActive
-                      ? 'border-primary-600 text-primary-700'
-                      : 'border-transparent text-stone-500 hover:text-stone-700 hover:border-stone-300'
+                      ? 'tab-active'
+                      : 'tab-idle'
                   }`}
                 >
                   <span className={isActive ? 'text-primary-600' : 'text-stone-400'}>{tab.icon}</span>
