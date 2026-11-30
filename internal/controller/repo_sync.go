@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package controller
 
@@ -14,7 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 const (
@@ -31,7 +31,7 @@ const (
 	RepoSyncConfigVolumeName = "repo-sync-config"
 
 	// RepoSyncHashAnnotationKey carries the repo-sync configuration hash on the pod template.
-	RepoSyncHashAnnotationKey = "kubeopencode.io/repo-sync-hash"
+	RepoSyncHashAnnotationKey = "kubeadp.io/repo-sync-hash"
 
 	// RepoSyncContainerName is the name of the sidecar (and init) container.
 	RepoSyncContainerName = "repo-sync"
@@ -195,7 +195,7 @@ func (p *repoSyncPlan) externalDirs(workspaceDir string) []string {
 }
 
 // BuildRepoSyncConfigMap creates the ConfigMap with the repo-sync configuration.
-func BuildRepoSyncConfigMap(agent *kubeopenv1alpha1.Agent, config string) *corev1.ConfigMap {
+func BuildRepoSyncConfigMap(agent *kubeadpv1alpha1.Agent, config string) *corev1.ConfigMap {
 	return &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      RepoSyncConfigMapName(agent.Name),

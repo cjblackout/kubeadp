@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package controller
 
@@ -19,8 +19,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
-	"github.com/kubeopencode/kubeopencode/internal/kubeadp"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/kubeadp"
 )
 
 // AgentSessionReconciler reconciles AgentSession resources.
@@ -30,9 +30,9 @@ type AgentSessionReconciler struct {
 	Recorder events.EventRecorder
 }
 
-// +kubebuilder:rbac:groups=kubeopencode.io,resources=agentsessions,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=kubeopencode.io,resources=agentsessions/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=kubeopencode.io,resources=agentsessions/finalizers,verbs=update
+// +kubebuilder:rbac:groups=kubeadp.io,resources=agentsessions,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=kubeadp.io,resources=agentsessions/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=kubeadp.io,resources=agentsessions/finalizers,verbs=update
 
 // Conditions of an AgentSession.
 const (
@@ -51,21 +51,21 @@ const (
 func (r *AgentSessionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
 
-	var session kubeopenv1alpha1.AgentSession
+	var session kubeadpv1alpha1.AgentSession
 	if err := r.Get(ctx, req.NamespacedName, &session); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
 	pending := func(cond string, status metav1.ConditionStatus, reason, msg string, requeue time.Duration) (ctrl.Result, error) {
 		meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{Type: cond, Status: status, Reason: reason, Message: msg, ObservedGeneration: session.Generation})
-		session.Status.Phase = kubeopenv1alpha1.AgentSessionPhasePending
+		session.Status.Phase = kubeadpv1alpha1.AgentSessionPhasePending
 		if err := r.Status().Update(ctx, &session); err != nil {
 			return ctrl.Result{}, err
 		}
 		return ctrl.Result{RequeueAfter: requeue}, nil
 	}
 
-	var agent kubeopenv1alpha1.Agent
+	var agent kubeadpv1alpha1.Agent
 	if err := r.Get(ctx, client.ObjectKey{Namespace: session.Namespace, Name: session.Spec.AgentRef.Name}, &agent); err != nil {
 		if apierrors.IsNotFound(err) {
 			return pending(SessionConditionAgentReady, metav1.ConditionFalse, "AgentNotFound",
@@ -117,13 +117,13 @@ func (r *AgentSessionReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		logger.Error(err, "Failed to update AgentSession status")
 		return ctrl.Result{}, err
 	}
-	if session.Status.Phase == kubeopenv1alpha1.AgentSessionPhaseRunning {
+	if session.Status.Phase == kubeadpv1alpha1.AgentSessionPhaseRunning {
 		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
 	}
 	return ctrl.Result{RequeueAfter: 10 * time.Second}, nil
 }
 
-func (r *AgentSessionReconciler) mirrorSessionStatus(session *kubeopenv1alpha1.AgentSession, wSession *kubeadp.Session) {
+func (r *AgentSessionReconciler) mirrorSessionStatus(session *kubeadpv1alpha1.AgentSession, wSession *kubeadp.Session) {
 	if wSession == nil {
 		return
 	}
@@ -148,13 +148,13 @@ func (r *AgentSessionReconciler) mirrorSessionStatus(session *kubeopenv1alpha1.A
 
 	switch wSession.Status {
 	case "running":
-		session.Status.Phase = kubeopenv1alpha1.AgentSessionPhaseRunning
+		session.Status.Phase = kubeadpv1alpha1.AgentSessionPhaseRunning
 	case "stopped":
-		session.Status.Phase = kubeopenv1alpha1.AgentSessionPhaseStopped
+		session.Status.Phase = kubeadpv1alpha1.AgentSessionPhaseStopped
 	case "failed":
-		session.Status.Phase = kubeopenv1alpha1.AgentSessionPhaseFailed
+		session.Status.Phase = kubeadpv1alpha1.AgentSessionPhaseFailed
 	default:
-		session.Status.Phase = kubeopenv1alpha1.AgentSessionPhasePending
+		session.Status.Phase = kubeadpv1alpha1.AgentSessionPhasePending
 	}
 
 	meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{
@@ -166,7 +166,7 @@ func (r *AgentSessionReconciler) mirrorSessionStatus(session *kubeopenv1alpha1.A
 	})
 }
 
-func buildWorkerClientForAgent(ctx context.Context, c client.Client, agent *kubeopenv1alpha1.Agent) (*kubeadp.Client, error) {
+func buildWorkerClientForAgent(ctx context.Context, c client.Client, agent *kubeadpv1alpha1.Agent) (*kubeadp.Client, error) {
 	if agent.Status.URL == "" {
 		return nil, fmt.Errorf("agent %q has no URL in status", agent.Name)
 	}
@@ -180,6 +180,6 @@ func buildWorkerClientForAgent(ctx context.Context, c client.Client, agent *kube
 }
 func (r *AgentSessionReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&kubeopenv1alpha1.AgentSession{}).
+		For(&kubeadpv1alpha1.AgentSession{}).
 		Complete(r)
 }

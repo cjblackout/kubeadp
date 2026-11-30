@@ -22,7 +22,7 @@ Several developments make Pi increasingly compelling:
 4. **agentOS integration** — Rivet's agentOS has first-class Pi support with ~6ms cold starts via WebAssembly/V8 isolates
 5. **Context engineering** — Minimal system prompt leaves more context window for actual work; extensions can inject/filter messages dynamically
 
-This ADR analyzes the feasibility of building **KubePi** — a product with the same mission as KubeOpenCode (bringing agentic AI into Kubernetes) but using Pi as the agent runtime.
+This ADR analyzes the feasibility of building **KubePi** — a product with the same mission as kubeadp (bringing agentic AI into Kubernetes) but using Pi as the agent runtime.
 
 ### Pi vs OpenCode: Technical Comparison
 
@@ -44,7 +44,7 @@ This ADR analyzes the feasibility of building **KubePi** — a product with the 
 
 ### The Critical Gap: No HTTP Server Mode
 
-Pi's most significant limitation for Kubernetes orchestration is the **absence of a built-in HTTP server mode**. KubeOpenCode's architecture fundamentally relies on `opencode serve`:
+Pi's most significant limitation for Kubernetes orchestration is the **absence of a built-in HTTP server mode**. kubeadp's architecture fundamentally relies on `opencode serve`:
 
 - Agent runs as a Deployment with `opencode serve --port 4096 --hostname 0.0.0.0`
 - Task Pods connect via `opencode run --attach http://<agent-svc>:<port>`
@@ -75,7 +75,7 @@ Two relevant projects address this gap:
 - Designed for Zed editor integration
 - Supports session history, slash commands, skill commands
 
-### Current KubeOpenCode-OpenCode Coupling Depth
+### Current kubeadp-OpenCode Coupling Depth
 
 Analysis of the codebase reveals **very tight, monolithic coupling** with no abstraction layer:
 
@@ -89,7 +89,7 @@ Analysis of the codebase reveals **very tight, monolithic coupling** with no abs
 | Health monitoring | Probes against `/session/status` | `server_builder.go` |
 | Session lifecycle | Task status mapped to OpenCode session data (token usage, cost, file changes) | `task_controller.go`, `opencode_client.go` |
 | Plugin system | `PluginSpec` with npm-based plugins, server/tui targets | `agent_types.go`, `skill_processor.go` |
-| Agent images | 3 purpose-built images: `kubeopencode-agent-opencode`, `kubeopencode-agent-devbox`, `kubeopencode-agent-attach` | `agents/` |
+| Agent images | 3 purpose-built images: `kubeadp-agent`, `kubeadp-devbox`, `kubeadp-attach` | `agents/` |
 
 **Estimated migration effort**: 15-20 files, ~2000-3000 lines of production code, ~3000+ lines of tests.
 
@@ -97,7 +97,7 @@ Analysis of the codebase reveals **very tight, monolithic coupling** with no abs
 
 ### Architecture: kubepid as HTTP-to-RPC Bridge
 
-The key architectural insight: **do not try to make Pi into an HTTP server. Instead, build a Go sidecar (`kubepid`) that bridges HTTP to Pi's RPC protocol.** This preserves KubeOpenCode's proven Kubernetes orchestration model while leveraging Pi's runtime.
+The key architectural insight: **do not try to make Pi into an HTTP server. Instead, build a Go sidecar (`kubepid`) that bridges HTTP to Pi's RPC protocol.** This preserves kubeadp's proven Kubernetes orchestration model while leveraging Pi's runtime.
 
 ```
                     ┌── Agent Deployment (long-running) ──┐
@@ -140,11 +140,11 @@ WS   /attach                    → bidirectional Pi RPC event bridge
 
 ### Container Architecture
 
-**Two-container pattern (adapted from KubeOpenCode):**
+**Two-container pattern (adapted from kubeadp):**
 
-| Container | KubeOpenCode | KubePi |
+| Container | kubeadp | KubePi |
 |---|---|---|
-| Init | `kubeopencode-agent-opencode` (copies Go binary `/opencode` → `/tools/opencode`) | `kubeopencode-agent-pi` (Node.js with Pi installed, copies to `/tools/`) |
+| Init | `kubeadp-agent` (copies Go binary `/opencode` → `/tools/opencode`) | `kubeadp-pi` (Node.js with Pi installed, copies to `/tools/`) |
 | Main (server mode) | `opencode serve --port 4096` | `kubepid --port 4096` (spawns `pi --mode rpc` internally) |
 | Main (task mode) | `opencode run --attach <url>` | `kubepid run --server <url> --prompt <file>` (connects to server kubepid, submits prompt via HTTP) |
 
@@ -155,7 +155,7 @@ WS   /attach                    → bidirectional Pi RPC event bridge
 #### Agent Spec — What Changes
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1   # or kubepi.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1   # or kubepi.io/v1alpha1
 kind: Agent
 metadata:
   name: code-reviewer
@@ -214,7 +214,7 @@ spec:
 #### Task Spec — What Changes
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Task
 metadata:
   name: fix-auth-bug
@@ -255,7 +255,7 @@ spec:
 | Share link (token-based terminal) | WebSocket via kubepid instead of HTTP |
 | CronTask (scheduled execution) | Creates Tasks on schedule, runtime-independent |
 | Quota and concurrency control | Rate limiting is runtime-independent |
-| KubeOpenCodeConfig (cluster-scoped) | Cleanup, proxy, system config |
+| KubeadpConfig (cluster-scoped) | Cleanup, proxy, system config |
 | Git auto-sync (sidecar) | Runtime-independent sidecar |
 | Agent capacity management | Controller logic, not runtime-specific |
 | CLI (`kubeoc` / `kubepi`) | Adapts to new API fields |
@@ -263,7 +263,7 @@ spec:
 
 #### Features to CHANGE
 
-| Feature | KubeOpenCode | KubePi | Effort |
+| Feature | kubeadp | KubePi | Effort |
 |---|---|---|---|
 | Agent server process | `opencode serve` | `kubepid` (Go) + `pi --mode rpc` | High (new component) |
 | Runtime API client | `opencode_client.go` (HTTP to OpenCode REST) | `pi_client.go` or kubepid internal (HTTP to Pi RPC) | High (rewrite) |
@@ -337,7 +337,7 @@ This analysis considers two approaches:
 
 **Option A: New project (KubePi)** — Build from scratch, clean API design, no legacy constraints.
 
-**Option B: Runtime adapter in KubeOpenCode** — Add a `RuntimeAdapter` interface to KubeOpenCode, implement Pi as a second runtime alongside OpenCode.
+**Option B: Runtime adapter in kubeadp** — Add a `RuntimeAdapter` interface to kubeadp, implement Pi as a second runtime alongside OpenCode.
 
 | Criterion | Option A (New Project) | Option B (Runtime Adapter) |
 |---|---|---|
@@ -346,7 +346,7 @@ This analysis considers two approaches:
 | Maintenance burden | Two separate projects | One project, more complex |
 | User migration | Users must switch projects | Users configure `spec.runtime: "pi"` |
 | Community perception | Clear signal, dedicated focus | More features in one project |
-| Risk isolation | Pi issues don't affect KubeOpenCode | Pi issues could impact stability |
+| Risk isolation | Pi issues don't affect kubeadp | Pi issues could impact stability |
 
 **Recommendation**: If the goal is to evaluate Pi as a runtime, **Option B (Runtime Adapter)** is more pragmatic. It introduces:
 
@@ -372,13 +372,13 @@ type RuntimeAdapter interface {
 }
 ```
 
-This allows KubeOpenCode to support both runtimes without a full rewrite. The `kubepid` bridge would implement the Pi side of this interface.
+This allows kubeadp to support both runtimes without a full rewrite. The `kubepid` bridge would implement the Pi side of this interface.
 
 ## Decision
 
 **No decision to act at this time.** This ADR is an informational feasibility analysis. Key conclusions:
 
-1. **Pi as a runtime is technically feasible** — the kubepid HTTP-to-RPC bridge pattern solves Pi's lack of HTTP server mode while preserving KubeOpenCode's proven Kubernetes orchestration model.
+1. **Pi as a runtime is technically feasible** — the kubepid HTTP-to-RPC bridge pattern solves Pi's lack of HTTP server mode while preserving kubeadp's proven Kubernetes orchestration model.
 
 2. **The migration effort is substantial but bounded** — estimated 15-20 files, 2000-3000 lines of production code. The kubepid component (~1500-2000 lines of Go) is the primary new work.
 
@@ -390,9 +390,9 @@ This allows KubeOpenCode to support both runtimes without a full rewrite. The `k
 
 ## Next Steps (if pursued)
 
-1. **Phase 0: RuntimeAdapter interface** — Refactor KubeOpenCode internals to introduce the abstraction layer (no Pi code yet, just cleaner OpenCode integration)
+1. **Phase 0: RuntimeAdapter interface** — Refactor kubeadp internals to introduce the abstraction layer (no Pi code yet, just cleaner OpenCode integration)
 2. **Phase 1: kubepid prototype** — Build the HTTP-to-RPC bridge as a standalone Go binary, validate with Pi RPC protocol
-3. **Phase 2: Pi runtime implementation** — Implement `RuntimeAdapter` for Pi, build `kubeopencode-agent-pi` container image
+3. **Phase 2: Pi runtime implementation** — Implement `RuntimeAdapter` for Pi, build `kubeadp-pi` container image
 4. **Phase 3: Feature additions** — Steering API, extension system, multi-model tasks
 5. **Phase 4: Documentation and migration guide** — If Pi proves viable in production
 

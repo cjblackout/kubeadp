@@ -6,14 +6,14 @@ Accepted (Implemented)
 
 ## Context
 
-KubeOpenCode initially implemented several CRDs for workflow orchestration and event-driven triggers:
+kubeadp initially implemented several CRDs for workflow orchestration and event-driven triggers:
 
 - **Workflow**: Multi-stage task templates
 - **WorkflowRun**: Workflow execution instances
 - **CronWorkflow**: Scheduled workflow triggers
 - **WebhookTrigger**: Event-driven Task creation from webhooks
 
-Additionally, KubeOpenCode included:
+Additionally, kubeadp included:
 - A webhook server for receiving and processing webhooks
 - Session persistence and humanInTheLoop features for interactive debugging
 
@@ -25,13 +25,13 @@ As the project matured, we identified several issues:
 
 3. **Feature Gap**: Our implementations lacked features available in Argo (retry strategies, advanced DAG execution, extensive event sources, etc.).
 
-4. **Scope Creep**: KubeOpenCode's value proposition is the Task/Agent abstraction for AI workloads. Workflow orchestration and event handling are orthogonal concerns.
+4. **Scope Creep**: kubeadp's value proposition is the Task/Agent abstraction for AI workloads. Workflow orchestration and event handling are orthogonal concerns.
 
 5. **Unused Features**: Session persistence and humanInTheLoop were experimental features that saw limited adoption.
 
 ## Decision
 
-**Migrate workflow orchestration and webhook handling to Argo Workflows and Argo Events, while keeping KubeOpenCode focused on the core Task and Agent CRDs.**
+**Migrate workflow orchestration and webhook handling to Argo Workflows and Argo Events, while keeping kubeadp focused on the core Task and Agent CRDs.**
 
 ### What We Remove
 
@@ -49,11 +49,11 @@ As the project matured, we identified several issues:
 
 3. **Webhook Server**:
    - internal/webhook/ (server, auth, filter, template)
-   - cmd/kubeopencode/webhook.go
+   - cmd/kubeadp/webhook.go
 
 4. **Session Features**:
    - humanInTheLoop in Agent spec
-   - SessionPVC in KubeOpenCodeConfig
+   - SessionPVC in KubeadpConfig
    - TaskLifecycle TTL configuration
    - save-session subcommand
 
@@ -62,7 +62,7 @@ As the project matured, we identified several issues:
 1. **Core CRDs**:
    - Task (the primary API)
    - Agent (execution configuration)
-   - KubeOpenCodeConfig (simplified to systemImage only)
+   - KubeadpConfig (simplified to systemImage only)
 
 2. **Subcommands**:
    - controller (Task reconciliation)
@@ -71,20 +71,20 @@ As the project matured, we identified several issues:
 
 ### Integration Pattern
 
-Argo Events creates KubeOpenCode Tasks (not Argo Workflows directly), preserving the Task/Agent abstraction:
+Argo Events creates kubeadp Tasks (not Argo Workflows directly), preserving the Task/Agent abstraction:
 
 ```
 GitHub Webhook → Argo Events (EventSource) → Sensor → kubectl create Task → Task Controller → Job
 ```
 
 This pattern:
-- Keeps KubeOpenCode as the execution layer for AI tasks
+- Keeps kubeadp as the execution layer for AI tasks
 - Leverages Argo Events for event routing and filtering
 - Allows users to use Argo Workflows for complex orchestration if needed
 
 ### Dogfooding Migration
 
-The dogfooding environment was originally at `deploy/dogfooding/` and has since been moved to a dedicated repository at https://github.com/kubeopencode/dogfooding for security and separation of concerns.
+The dogfooding environment was originally at `deploy/dogfooding/` and has since been moved to a dedicated repository at https://github.com/example/dogfooding for security and separation of concerns.
 
 Historical changes (prior to the move):
 
@@ -98,7 +98,7 @@ Historical changes (prior to the move):
 
 1. **Reduced Maintenance**: ~50% reduction in controller code, no webhook server to maintain
 2. **Better Features**: Users get access to Argo's full feature set (complex DAGs, retry strategies, 40+ event sources)
-3. **Clear Focus**: KubeOpenCode has a clearer value proposition - AI task execution
+3. **Clear Focus**: kubeadp has a clearer value proposition - AI task execution
 4. **Proven Ecosystem**: Argo is a CNCF graduated project with extensive community support
 5. **Simpler API**: Fewer CRDs to learn, simpler mental model
 
@@ -115,14 +115,14 @@ For users with existing WebhookTrigger resources:
 
 1. Install Argo Events in the cluster
 2. Convert WebhookTrigger rules to Sensor triggers
-3. The Sensor should create KubeOpenCode Tasks (same agentRef, description, contexts)
+3. The Sensor should create kubeadp Tasks (same agentRef, description, contexts)
 4. Delete the old WebhookTrigger resources
 
 Example migration:
 
 **Before (WebhookTrigger)**:
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: WebhookTrigger
 metadata:
   name: github
@@ -151,7 +151,7 @@ spec:
   dependencies:
     - name: github-event
       eventSourceName: github
-      eventName: kubeopencode
+      eventName: kubeadp
   triggers:
     - template:
         name: pr-opened
@@ -160,7 +160,7 @@ spec:
           operation: create
           source:
             resource:
-              apiVersion: kubeopencode.io/v1alpha1
+              apiVersion: kubeadp.io/v1alpha1
               kind: Task
               metadata:
                 generateName: github-pr-opened-

@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 //go:build !integration
 
@@ -12,16 +12,16 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 func TestJobProject(t *testing.T) {
-	mk := func(annotations map[string]string) *kubeopenv1alpha1.Job {
-		return &kubeopenv1alpha1.Job{ObjectMeta: metav1.ObjectMeta{Name: "t", Namespace: "ns", Annotations: annotations}}
+	mk := func(annotations map[string]string) *kubeadpv1alpha1.Job {
+		return &kubeadpv1alpha1.Job{ObjectMeta: metav1.ObjectMeta{Name: "t", Namespace: "ns", Annotations: annotations}}
 	}
 	tests := []struct {
 		name   string
-		job    *kubeopenv1alpha1.Job
+		job    *kubeadpv1alpha1.Job
 		mounts []gitMount
 		want   string
 	}{
@@ -45,12 +45,12 @@ func TestJobProject(t *testing.T) {
 }
 
 func TestBuildJobSubmitCommand(t *testing.T) {
-	job := &kubeopenv1alpha1.Job{ObjectMeta: metav1.ObjectMeta{Name: "t", Namespace: "ns"}}
+	job := &kubeadpv1alpha1.Job{ObjectMeta: metav1.ObjectMeta{Name: "t", Namespace: "ns"}}
 	cfg := agentConfig{workspaceDir: "/work"}
 	cmd := buildJobSubmitCommand(job, cfg, "http://agent.ns.svc:4096", "proj")
 
 	want := []string{
-		"/kubeopencode", "job-submit",
+		"/kubeadp", "job-submit",
 		"--url", "http://agent.ns.svc:4096",
 		"--job-file", "/work/job.md",
 		"--token-file", KubeadpClientMountPath + "/" + KubeadpAPITokenKey,
@@ -74,7 +74,7 @@ func TestBuildJobSubmitCommand(t *testing.T) {
 }
 
 func TestBuildJobSubmitCommandTimeoutRoundsUpToOneSecond(t *testing.T) {
-	job := &kubeopenv1alpha1.Job{Spec: kubeopenv1alpha1.JobSpec{Timeout: &metav1.Duration{Duration: 100 * time.Millisecond}}}
+	job := &kubeadpv1alpha1.Job{Spec: kubeadpv1alpha1.JobSpec{Timeout: &metav1.Duration{Duration: 100 * time.Millisecond}}}
 	joined := strings.Join(buildJobSubmitCommand(job, agentConfig{workspaceDir: "/w"}, "http://x", "p"), " ")
 	if !strings.Contains(joined, "--timeout 1s") {
 		t.Errorf("sub-second timeouts must become 1s: %s", joined)
@@ -121,9 +121,9 @@ func TestWorkspaceInitScript(t *testing.T) {
 }
 
 func TestBuildPodAgentRefUsesJobSubmitAndSystemImage(t *testing.T) {
-	job := &kubeopenv1alpha1.Job{
+	job := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: "t", Namespace: "default"},
-		Spec:       kubeopenv1alpha1.JobSpec{AgentRef: &kubeopenv1alpha1.AgentReference{Name: "my-agent"}},
+		Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "my-agent"}},
 	}
 	cfg := agentConfig{
 		executorImage: "devbox:v1",
@@ -136,7 +136,7 @@ func TestBuildPodAgentRefUsesJobSubmitAndSystemImage(t *testing.T) {
 	if c.Image != sys.systemImage {
 		t.Errorf("image = %q, want the system image %q", c.Image, sys.systemImage)
 	}
-	if len(c.Command) < 2 || c.Command[0] != "/kubeopencode" || c.Command[1] != "job-submit" {
+	if len(c.Command) < 2 || c.Command[0] != "/kubeadp" || c.Command[1] != "job-submit" {
 		t.Fatalf("command = %v", c.Command)
 	}
 
@@ -161,9 +161,9 @@ func TestBuildPodAgentRefUsesJobSubmitAndSystemImage(t *testing.T) {
 }
 
 func TestBuildPodAgentRefWithCustomCommandKeepsExecutorImage(t *testing.T) {
-	job := &kubeopenv1alpha1.Job{
+	job := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: "t", Namespace: "default"},
-		Spec:       kubeopenv1alpha1.JobSpec{AgentRef: &kubeopenv1alpha1.AgentReference{Name: "a"}},
+		Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
 	}
 	cfg := agentConfig{
 		executorImage: "devbox:v1", workspaceDir: "/workspace",

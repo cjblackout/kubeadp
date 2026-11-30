@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package e2e
 
@@ -18,12 +18,12 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 	var (
-		agent     *kubeopenv1alpha1.Agent
+		agent     *kubeadpv1alpha1.Agent
 		agentName string
 	)
 
@@ -31,12 +31,12 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 		// Create an Agent with echo executor image for all tests
 		// We use a custom command that echoes job content instead of running opencode
 		agentName = uniqueName("echo-ws")
-		agent = &kubeopenv1alpha1.Agent{
+		agent = &kubeadpv1alpha1.Agent{
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      agentName,
 				Namespace: testNS,
 			},
-			Spec: kubeopenv1alpha1.AgentSpec{
+			Spec: kubeadpv1alpha1.AgentSpec{
 				KubeadpImage:       kubeadpImage,
 				ExecutorImage:      echoImage,
 				ServiceAccountName: testServiceAccount,
@@ -60,13 +60,13 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 			jobContent := "# Hello E2E Test\n\nThis is a test job for the echo agent.\n\n## Expected Output\nThe echo agent should display this content."
 
 			By("Creating a Job with description")
-			job := &kubeopenv1alpha1.Job{
+			job := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 					Description: &jobContent,
 				},
 			}
@@ -74,13 +74,13 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 
 			By("Waiting for Job to transition to Running")
 			jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
-			Eventually(func() kubeopenv1alpha1.JobPhase {
-				createdJob := &kubeopenv1alpha1.Job{}
+			Eventually(func() kubeadpv1alpha1.JobPhase {
+				createdJob := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, jobKey, createdJob); err != nil {
 					return ""
 				}
 				return createdJob.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseRunning))
+			}, timeout, interval).Should(Equal(kubeadpv1alpha1.JobPhaseRunning))
 
 			By("Verifying Pod is created")
 			podName := fmt.Sprintf("%s-pod", jobName)
@@ -109,13 +109,13 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 			}, timeout, interval).Should(Equal(corev1.PodSucceeded))
 
 			By("Verifying Job status is Completed")
-			Eventually(func() kubeopenv1alpha1.JobPhase {
-				createdJob := &kubeopenv1alpha1.Job{}
+			Eventually(func() kubeadpv1alpha1.JobPhase {
+				createdJob := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, jobKey, createdJob); err != nil {
 					return ""
 				}
 				return createdJob.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseCompleted))
+			}, timeout, interval).Should(Equal(kubeadpv1alpha1.JobPhaseCompleted))
 
 			By("Verifying pod logs contain the job content")
 			logs := getPodLogs(ctx, testNS, jobName)
@@ -137,27 +137,27 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 			description := "Review these documents"
 
 			By("Creating a Job with multiple inline contexts")
-			job := &kubeopenv1alpha1.Job{
+			job := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 					Description: &description,
-					Contexts: []kubeopenv1alpha1.ContextItem{
+					Contexts: []kubeadpv1alpha1.ContextItem{
 						{
-							Type:      kubeopenv1alpha1.ContextTypeText,
+							Type:      kubeadpv1alpha1.ContextTypeText,
 							MountPath: "/workspace/intro.md",
 							Text:      content1,
 						},
 						{
-							Type:      kubeopenv1alpha1.ContextTypeText,
+							Type:      kubeadpv1alpha1.ContextTypeText,
 							MountPath: "/workspace/details.md",
 							Text:      content2,
 						},
 						{
-							Type:      kubeopenv1alpha1.ContextTypeText,
+							Type:      kubeadpv1alpha1.ContextTypeText,
 							MountPath: "/workspace/conclusion.md",
 							Text:      content3,
 						},
@@ -168,13 +168,13 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 
 			By("Waiting for Job to complete")
 			jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
-			Eventually(func() kubeopenv1alpha1.JobPhase {
-				createdJob := &kubeopenv1alpha1.Job{}
+			Eventually(func() kubeadpv1alpha1.JobPhase {
+				createdJob := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, jobKey, createdJob); err != nil {
 					return ""
 				}
 				return createdJob.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseCompleted))
+			}, timeout, interval).Should(Equal(kubeadpv1alpha1.JobPhaseCompleted))
 
 			By("Verifying all content parts are in the logs")
 			podName := fmt.Sprintf("%s-pod", jobName)
@@ -208,19 +208,19 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 			Expect(k8sClient.Create(ctx, cm)).Should(Succeed())
 
 			By("Creating Job with inline ConfigMap context")
-			job := &kubeopenv1alpha1.Job{
+			job := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 					Description: &description,
-					Contexts: []kubeopenv1alpha1.ContextItem{
+					Contexts: []kubeadpv1alpha1.ContextItem{
 						{
-							Type:      kubeopenv1alpha1.ContextTypeConfigMap,
+							Type:      kubeadpv1alpha1.ContextTypeConfigMap,
 							MountPath: "/workspace/guides/content.md",
-							ConfigMap: &kubeopenv1alpha1.ConfigMapContext{
+							ConfigMap: &kubeadpv1alpha1.ConfigMapContext{
 								Name: configMapName,
 								Key:  "content.md",
 							},
@@ -232,13 +232,13 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 
 			By("Waiting for Job to complete")
 			jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
-			Eventually(func() kubeopenv1alpha1.JobPhase {
-				createdJob := &kubeopenv1alpha1.Job{}
+			Eventually(func() kubeadpv1alpha1.JobPhase {
+				createdJob := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, jobKey, createdJob); err != nil {
 					return ""
 				}
 				return createdJob.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseCompleted))
+			}, timeout, interval).Should(Equal(kubeadpv1alpha1.JobPhaseCompleted))
 
 			By("Verifying ConfigMap content is in the logs")
 			podName := fmt.Sprintf("%s-pod", jobName)
@@ -261,22 +261,22 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 			jobDescription := "# Specific Job\n\nThis is the specific job to execute."
 
 			By("Creating Agent with inline contexts")
-			customWSConfig := &kubeopenv1alpha1.Agent{
+			customWSConfig := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      customWSConfigName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Command:            []string{"sh", "-c", "echo '=== Job Content ===' && find ${WORKSPACE_DIR} -type f -print0 2>/dev/null | sort -z | xargs -0 -I {} sh -c 'echo \"--- File: {} ---\" && cat \"{}\" && echo' && echo '=== Job Completed ==='"},
-					Contexts: []kubeopenv1alpha1.ContextItem{
+					Contexts: []kubeadpv1alpha1.ContextItem{
 						{
-							Type: kubeopenv1alpha1.ContextTypeText,
+							Type: kubeadpv1alpha1.ContextTypeText,
 							Text: defaultContent,
-							// No mountPath - should be written to .kubeopencode/context.md
+							// No mountPath - should be written to .kubeadp/context.md
 						},
 					},
 				},
@@ -284,19 +284,19 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 			Expect(k8sClient.Create(ctx, customWSConfig)).Should(Succeed())
 
 			By("Creating Job with inline context")
-			job := &kubeopenv1alpha1.Job{
+			job := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: customWSConfigName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef:    &kubeadpv1alpha1.AgentReference{Name: customWSConfigName},
 					Description: &jobDescription,
-					Contexts: []kubeopenv1alpha1.ContextItem{
+					Contexts: []kubeadpv1alpha1.ContextItem{
 						{
-							Type: kubeopenv1alpha1.ContextTypeText,
+							Type: kubeadpv1alpha1.ContextTypeText,
 							Text: jobContextContent,
-							// No mountPath - should be written to .kubeopencode/context.md
+							// No mountPath - should be written to .kubeadp/context.md
 						},
 					},
 				},
@@ -305,13 +305,13 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 
 			By("Waiting for Job to complete")
 			jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
-			Eventually(func() kubeopenv1alpha1.JobPhase {
-				createdJob := &kubeopenv1alpha1.Job{}
+			Eventually(func() kubeadpv1alpha1.JobPhase {
+				createdJob := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, jobKey, createdJob); err != nil {
 					return ""
 				}
 				return createdJob.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseCompleted))
+			}, timeout, interval).Should(Equal(kubeadpv1alpha1.JobPhaseCompleted))
 
 			By("Verifying both default and job content are in the logs")
 			podName := fmt.Sprintf("%s-pod", jobName)
@@ -332,13 +332,13 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 			jobContent := "# Lifecycle Test\n\nSimple job for lifecycle testing."
 
 			By("Creating Job")
-			job := &kubeopenv1alpha1.Job{
+			job := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 					Description: &jobContent,
 				},
 			}
@@ -347,17 +347,17 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 			jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
 
 			By("Verifying Job transitions to Running")
-			Eventually(func() kubeopenv1alpha1.JobPhase {
-				createdJob := &kubeopenv1alpha1.Job{}
+			Eventually(func() kubeadpv1alpha1.JobPhase {
+				createdJob := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, jobKey, createdJob); err != nil {
 					return ""
 				}
 				return createdJob.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseRunning))
+			}, timeout, interval).Should(Equal(kubeadpv1alpha1.JobPhaseRunning))
 
 			By("Verifying StartTime, PodName, and AgentRef are set")
 			Eventually(func() bool {
-				runningJob := &kubeopenv1alpha1.Job{}
+				runningJob := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, jobKey, runningJob); err != nil {
 					return false
 				}
@@ -368,16 +368,16 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 			}, timeout, interval).Should(BeTrue())
 
 			By("Verifying Job transitions to Completed")
-			Eventually(func() kubeopenv1alpha1.JobPhase {
-				createdJob := &kubeopenv1alpha1.Job{}
+			Eventually(func() kubeadpv1alpha1.JobPhase {
+				createdJob := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, jobKey, createdJob); err != nil {
 					return ""
 				}
 				return createdJob.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseCompleted))
+			}, timeout, interval).Should(Equal(kubeadpv1alpha1.JobPhaseCompleted))
 
 			By("Verifying CompletionTime is set")
-			completedJob := &kubeopenv1alpha1.Job{}
+			completedJob := &kubeadpv1alpha1.Job{}
 			Expect(k8sClient.Get(ctx, jobKey, completedJob)).Should(Succeed())
 			Expect(completedJob.Status.CompletionTime).ShouldNot(BeNil())
 
@@ -392,13 +392,13 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 			jobContent := "# GC Test"
 
 			By("Creating and completing Job")
-			job := &kubeopenv1alpha1.Job{
+			job := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 					Description: &jobContent,
 				},
 			}
@@ -426,7 +426,7 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 
 			By("Verifying Job is deleted")
 			Eventually(func() bool {
-				job := &kubeopenv1alpha1.Job{}
+				job := &kubeadpv1alpha1.Job{}
 				err := k8sClient.Get(ctx, jobKey, job)
 				return err != nil
 			}, timeout, interval).Should(BeTrue())
@@ -446,12 +446,12 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 
 			By("Creating an Agent for stop test")
 			longRunAgentName := uniqueName("long-run-agent")
-			longRunAgent := &kubeopenv1alpha1.Agent{
+			longRunAgent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      longRunAgentName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
@@ -463,13 +463,13 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 
 			jobContent := "# Long Running Job"
 			By("Creating a Job that will run for a long time")
-			job := &kubeopenv1alpha1.Job{
+			job := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: longRunAgentName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef:    &kubeadpv1alpha1.AgentReference{Name: longRunAgentName},
 					Description: &jobContent,
 				},
 			}
@@ -478,38 +478,38 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 			jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
 
 			By("Waiting for Job to be Running")
-			Eventually(func() kubeopenv1alpha1.JobPhase {
-				t := &kubeopenv1alpha1.Job{}
+			Eventually(func() kubeadpv1alpha1.JobPhase {
+				t := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, jobKey, t); err != nil {
 					return ""
 				}
 				return t.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseRunning))
+			}, timeout, interval).Should(Equal(kubeadpv1alpha1.JobPhaseRunning))
 
 			By("Adding terminate annotation to the Job")
 			Eventually(func() error {
-				runningJob := &kubeopenv1alpha1.Job{}
+				runningJob := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, jobKey, runningJob); err != nil {
 					return err
 				}
 				if runningJob.Annotations == nil {
 					runningJob.Annotations = make(map[string]string)
 				}
-				runningJob.Annotations["kubeopencode.io/stop"] = "true"
+				runningJob.Annotations["kubeadp.io/stop"] = "true"
 				return k8sClient.Update(ctx, runningJob)
 			}, timeout, interval).Should(Succeed())
 
 			By("Verifying Job transitions to Completed with Stopped condition")
-			Eventually(func() kubeopenv1alpha1.JobPhase {
-				t := &kubeopenv1alpha1.Job{}
+			Eventually(func() kubeadpv1alpha1.JobPhase {
+				t := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, jobKey, t); err != nil {
 					return ""
 				}
 				return t.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseCompleted))
+			}, timeout, interval).Should(Equal(kubeadpv1alpha1.JobPhaseCompleted))
 
 			By("Verifying Stopped condition exists")
-			stoppedJob := &kubeopenv1alpha1.Job{}
+			stoppedJob := &kubeadpv1alpha1.Job{}
 			Expect(k8sClient.Get(ctx, jobKey, stoppedJob)).Should(Succeed())
 
 			var hasStoppedCondition bool
@@ -534,12 +534,12 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 
 			By("Creating an Agent with a long-running command")
 			timeoutAgentName := uniqueName("timeout-agent")
-			timeoutAgent := &kubeopenv1alpha1.Agent{
+			timeoutAgent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      timeoutAgentName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
@@ -552,13 +552,13 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 			jobContent := "# Long Running Job for Timeout Test"
 			By("Creating a Job with a short timeout")
 			timeoutDuration := metav1.Duration{Duration: 10 * time.Second}
-			job := &kubeopenv1alpha1.Job{
+			job := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: timeoutAgentName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef:    &kubeadpv1alpha1.AgentReference{Name: timeoutAgentName},
 					Description: &jobContent,
 					Timeout:     &timeoutDuration,
 				},
@@ -568,25 +568,25 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 			jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
 
 			By("Waiting for Job to be Running")
-			Eventually(func() kubeopenv1alpha1.JobPhase {
-				t := &kubeopenv1alpha1.Job{}
+			Eventually(func() kubeadpv1alpha1.JobPhase {
+				t := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, jobKey, t); err != nil {
 					return ""
 				}
 				return t.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseRunning))
+			}, timeout, interval).Should(Equal(kubeadpv1alpha1.JobPhaseRunning))
 
 			By("Waiting for Job to be stopped by timeout")
-			Eventually(func() kubeopenv1alpha1.JobPhase {
-				t := &kubeopenv1alpha1.Job{}
+			Eventually(func() kubeadpv1alpha1.JobPhase {
+				t := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, jobKey, t); err != nil {
 					return ""
 				}
 				return t.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseCompleted))
+			}, timeout, interval).Should(Equal(kubeadpv1alpha1.JobPhaseCompleted))
 
 			By("Verifying Stopped condition with Timeout reason")
-			timedOutJob := &kubeopenv1alpha1.Job{}
+			timedOutJob := &kubeadpv1alpha1.Job{}
 			Expect(k8sClient.Get(ctx, jobKey, timedOutJob)).Should(Succeed())
 
 			var hasStoppedCondition bool
@@ -614,13 +614,13 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 
 			By("Creating a Job with a generous timeout using the shared echo agent")
 			timeoutDuration := metav1.Duration{Duration: 5 * time.Minute}
-			job := &kubeopenv1alpha1.Job{
+			job := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 					Description: &jobContent,
 					Timeout:     &timeoutDuration,
 				},
@@ -629,16 +629,16 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 
 			By("Waiting for Job to complete normally")
 			jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
-			Eventually(func() kubeopenv1alpha1.JobPhase {
-				t := &kubeopenv1alpha1.Job{}
+			Eventually(func() kubeadpv1alpha1.JobPhase {
+				t := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, jobKey, t); err != nil {
 					return ""
 				}
 				return t.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseCompleted))
+			}, timeout, interval).Should(Equal(kubeadpv1alpha1.JobPhaseCompleted))
 
 			By("Verifying no Stopped condition exists")
-			completedJob := &kubeopenv1alpha1.Job{}
+			completedJob := &kubeadpv1alpha1.Job{}
 			Expect(k8sClient.Get(ctx, jobKey, completedJob)).Should(Succeed())
 
 			for _, cond := range completedJob.Status.Conditions {
@@ -658,12 +658,12 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 
 			By("Creating an Agent that always fails")
 			failAgentName := uniqueName("fail-agent")
-			failAgent := &kubeopenv1alpha1.Agent{
+			failAgent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      failAgentName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
@@ -675,13 +675,13 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 
 			jobContent := "# Failing Job"
 			By("Creating a Job that will fail")
-			job := &kubeopenv1alpha1.Job{
+			job := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: failAgentName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef:    &kubeadpv1alpha1.AgentReference{Name: failAgentName},
 					Description: &jobContent,
 				},
 			}
@@ -690,16 +690,16 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 			jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
 
 			By("Waiting for Job to transition to Failed")
-			Eventually(func() kubeopenv1alpha1.JobPhase {
-				t := &kubeopenv1alpha1.Job{}
+			Eventually(func() kubeadpv1alpha1.JobPhase {
+				t := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, jobKey, t); err != nil {
 					return ""
 				}
 				return t.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseFailed))
+			}, timeout, interval).Should(Equal(kubeadpv1alpha1.JobPhaseFailed))
 
 			By("Verifying Job status")
-			failedJob := &kubeopenv1alpha1.Job{}
+			failedJob := &kubeadpv1alpha1.Job{}
 			Expect(k8sClient.Get(ctx, jobKey, failedJob)).Should(Succeed())
 			Expect(failedJob.Status.CompletionTime).ShouldNot(BeNil())
 
@@ -717,19 +717,19 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 			By("Creating Job with inline Git context")
 			// Using a well-known public repo that is stable
 			depth := 1
-			job := &kubeopenv1alpha1.Job{
+			job := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 					Description: &description,
-					Contexts: []kubeopenv1alpha1.ContextItem{
+					Contexts: []kubeadpv1alpha1.ContextItem{
 						{
-							Type:      kubeopenv1alpha1.ContextTypeGit,
+							Type:      kubeadpv1alpha1.ContextTypeGit,
 							MountPath: "/workspace/repo",
-							Git: &kubeopenv1alpha1.GitContext{
+							Git: &kubeadpv1alpha1.GitContext{
 								Repository: "https://github.com/octocat/Hello-World.git",
 								Ref:        "master",
 								Depth:      &depth,
@@ -742,13 +742,13 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 
 			By("Waiting for Job to complete")
 			jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
-			Eventually(func() kubeopenv1alpha1.JobPhase {
-				createdJob := &kubeopenv1alpha1.Job{}
+			Eventually(func() kubeadpv1alpha1.JobPhase {
+				createdJob := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, jobKey, createdJob); err != nil {
 					return ""
 				}
 				return createdJob.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseCompleted))
+			}, timeout, interval).Should(Equal(kubeadpv1alpha1.JobPhaseCompleted))
 
 			By("Verifying Git repository content is available in logs")
 			podName := fmt.Sprintf("%s-pod", jobName)
@@ -766,19 +766,19 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 
 			By("Creating Job with inline Git context with specific path")
 			depth := 1
-			job := &kubeopenv1alpha1.Job{
+			job := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 					Description: &description,
-					Contexts: []kubeopenv1alpha1.ContextItem{
+					Contexts: []kubeadpv1alpha1.ContextItem{
 						{
-							Type:      kubeopenv1alpha1.ContextTypeGit,
+							Type:      kubeadpv1alpha1.ContextTypeGit,
 							MountPath: "/workspace/readme-file",
-							Git: &kubeopenv1alpha1.GitContext{
+							Git: &kubeadpv1alpha1.GitContext{
 								Repository: "https://github.com/octocat/Hello-World.git",
 								Ref:        "master",
 								Path:       "README",
@@ -792,13 +792,13 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 
 			By("Waiting for Job to complete")
 			jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
-			Eventually(func() kubeopenv1alpha1.JobPhase {
-				createdJob := &kubeopenv1alpha1.Job{}
+			Eventually(func() kubeadpv1alpha1.JobPhase {
+				createdJob := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, jobKey, createdJob); err != nil {
 					return ""
 				}
 				return createdJob.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseCompleted))
+			}, timeout, interval).Should(Equal(kubeadpv1alpha1.JobPhaseCompleted))
 
 			By("Verifying specific file content is available")
 			podName := fmt.Sprintf("%s-pod", jobName)
@@ -810,14 +810,14 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 		})
 	})
 
-	Context("Job Cleanup with KubeOpenCodeConfig", func() {
+	Context("Job Cleanup with KubeadpConfig", func() {
 		It("should delete Job after TTL expires", func() {
-			configName := "cluster" // Singleton name for cluster-scoped KubeOpenCodeConfig
+			configName := "cluster" // Singleton name for cluster-scoped KubeadpConfig
 			jobName := uniqueName("job-ttl")
 			description := "Job for TTL cleanup test"
 
-			By("Deleting existing KubeOpenCodeConfig if present")
-			existingConfig := &kubeopenv1alpha1.KubeOpenCodeConfig{}
+			By("Deleting existing KubeadpConfig if present")
+			existingConfig := &kubeadpv1alpha1.KubeadpConfig{}
 			if err := k8sClient.Get(ctx, types.NamespacedName{Name: configName}, existingConfig); err == nil {
 				Expect(k8sClient.Delete(ctx, existingConfig)).Should(Succeed())
 				// Wait for deletion to complete
@@ -827,14 +827,14 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 				}, timeout, interval).Should(BeTrue())
 			}
 
-			By("Creating KubeOpenCodeConfig with TTL cleanup (5 seconds)")
+			By("Creating KubeadpConfig with TTL cleanup (5 seconds)")
 			ttlSeconds := int32(5)
-			config := &kubeopenv1alpha1.KubeOpenCodeConfig{
+			config := &kubeadpv1alpha1.KubeadpConfig{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: configName,
 				},
-				Spec: kubeopenv1alpha1.KubeOpenCodeConfigSpec{
-					Cleanup: &kubeopenv1alpha1.CleanupConfig{
+				Spec: kubeadpv1alpha1.KubeadpConfigSpec{
+					Cleanup: &kubeadpv1alpha1.CleanupConfig{
 						TTLSecondsAfterFinished: &ttlSeconds,
 					},
 				},
@@ -842,13 +842,13 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 			Expect(k8sClient.Create(ctx, config)).Should(Succeed())
 
 			By("Creating Job")
-			job := &kubeopenv1alpha1.Job{
+			job := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 					Description: &description,
 				},
 			}
@@ -856,22 +856,22 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 
 			By("Waiting for Job to complete")
 			jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
-			Eventually(func() kubeopenv1alpha1.JobPhase {
-				createdJob := &kubeopenv1alpha1.Job{}
+			Eventually(func() kubeadpv1alpha1.JobPhase {
+				createdJob := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, jobKey, createdJob); err != nil {
 					return ""
 				}
 				return createdJob.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseCompleted))
+			}, timeout, interval).Should(Equal(kubeadpv1alpha1.JobPhaseCompleted))
 
 			By("Waiting for Job to be deleted due to TTL")
 			Eventually(func() bool {
-				job := &kubeopenv1alpha1.Job{}
+				job := &kubeadpv1alpha1.Job{}
 				err := k8sClient.Get(ctx, jobKey, job)
 				return err != nil // Job should be deleted (NotFound)
 			}, timeout, interval).Should(BeTrue())
 
-			By("Cleaning up KubeOpenCodeConfig")
+			By("Cleaning up KubeadpConfig")
 			Expect(k8sClient.Delete(ctx, config)).Should(Succeed())
 		})
 
@@ -879,14 +879,14 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 			jobName := uniqueName("job-no-cleanup")
 			description := "Job without cleanup config"
 
-			By("Creating Job without KubeOpenCodeConfig")
-			job := &kubeopenv1alpha1.Job{
+			By("Creating Job without KubeadpConfig")
+			job := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 					Description: &description,
 				},
 			}
@@ -894,17 +894,17 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 
 			By("Waiting for Job to complete")
 			jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
-			Eventually(func() kubeopenv1alpha1.JobPhase {
-				createdJob := &kubeopenv1alpha1.Job{}
+			Eventually(func() kubeadpv1alpha1.JobPhase {
+				createdJob := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, jobKey, createdJob); err != nil {
 					return ""
 				}
 				return createdJob.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseCompleted))
+			}, timeout, interval).Should(Equal(kubeadpv1alpha1.JobPhaseCompleted))
 
 			By("Verifying Job still exists after waiting")
 			Consistently(func() bool {
-				job := &kubeopenv1alpha1.Job{}
+				job := &kubeadpv1alpha1.Job{}
 				err := k8sClient.Get(ctx, jobKey, job)
 				return err == nil // Job should still exist
 			}, "5s", interval).Should(BeTrue())
@@ -914,11 +914,11 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 		})
 
 		It("should delete oldest Jobs when retention limit is exceeded", func() {
-			configName := "cluster" // Singleton name for cluster-scoped KubeOpenCodeConfig
+			configName := "cluster" // Singleton name for cluster-scoped KubeadpConfig
 			description := "Job for retention test"
 
-			By("Deleting existing KubeOpenCodeConfig if present")
-			existingConfig := &kubeopenv1alpha1.KubeOpenCodeConfig{}
+			By("Deleting existing KubeadpConfig if present")
+			existingConfig := &kubeadpv1alpha1.KubeadpConfig{}
 			if err := k8sClient.Get(ctx, types.NamespacedName{Name: configName}, existingConfig); err == nil {
 				Expect(k8sClient.Delete(ctx, existingConfig)).Should(Succeed())
 				// Wait for deletion to complete
@@ -928,14 +928,14 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 				}, timeout, interval).Should(BeTrue())
 			}
 
-			By("Creating KubeOpenCodeConfig with retention limit of 2")
+			By("Creating KubeadpConfig with retention limit of 2")
 			maxRetained := int32(2)
-			config := &kubeopenv1alpha1.KubeOpenCodeConfig{
+			config := &kubeadpv1alpha1.KubeadpConfig{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: configName,
 				},
-				Spec: kubeopenv1alpha1.KubeOpenCodeConfigSpec{
-					Cleanup: &kubeopenv1alpha1.CleanupConfig{
+				Spec: kubeadpv1alpha1.KubeadpConfigSpec{
+					Cleanup: &kubeadpv1alpha1.CleanupConfig{
 						MaxRetainedJobs: &maxRetained,
 					},
 				},
@@ -950,13 +950,13 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 			}
 
 			for _, jobName := range jobNames {
-				job := &kubeopenv1alpha1.Job{
+				job := &kubeadpv1alpha1.Job{
 					ObjectMeta: metav1.ObjectMeta{
 						Name:      jobName,
 						Namespace: testNS,
 					},
-					Spec: kubeopenv1alpha1.JobSpec{
-						AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+					Spec: kubeadpv1alpha1.JobSpec{
+						AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 						Description: &description,
 					},
 				}
@@ -964,19 +964,19 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 
 				// Wait for Job to complete
 				jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
-				Eventually(func() kubeopenv1alpha1.JobPhase {
-					createdJob := &kubeopenv1alpha1.Job{}
+				Eventually(func() kubeadpv1alpha1.JobPhase {
+					createdJob := &kubeadpv1alpha1.Job{}
 					if err := k8sClient.Get(ctx, jobKey, createdJob); err != nil {
 						return ""
 					}
 					return createdJob.Status.Phase
-				}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseCompleted))
+				}, timeout, interval).Should(Equal(kubeadpv1alpha1.JobPhaseCompleted))
 			}
 
 			By("Waiting for oldest Job to be deleted due to retention limit")
 			oldestJobKey := types.NamespacedName{Name: jobNames[0], Namespace: testNS}
 			Eventually(func() bool {
-				job := &kubeopenv1alpha1.Job{}
+				job := &kubeadpv1alpha1.Job{}
 				err := k8sClient.Get(ctx, oldestJobKey, job)
 				return err != nil // Should be deleted (NotFound)
 			}, timeout, interval).Should(BeTrue())
@@ -984,13 +984,13 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 			By("Verifying newer Jobs still exist")
 			for _, jobName := range jobNames[1:] {
 				jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
-				job := &kubeopenv1alpha1.Job{}
+				job := &kubeadpv1alpha1.Job{}
 				Expect(k8sClient.Get(ctx, jobKey, job)).Should(Succeed())
 			}
 
 			By("Cleaning up")
 			for _, jobName := range jobNames[1:] {
-				job := &kubeopenv1alpha1.Job{}
+				job := &kubeadpv1alpha1.Job{}
 				jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
 				if err := k8sClient.Get(ctx, jobKey, job); err == nil {
 					Expect(k8sClient.Delete(ctx, job)).Should(Succeed())
@@ -1006,18 +1006,18 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 			description := "Test runtime context injection"
 
 			By("Creating Job with Runtime context")
-			job := &kubeopenv1alpha1.Job{
+			job := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 					Description: &description,
-					Contexts: []kubeopenv1alpha1.ContextItem{
+					Contexts: []kubeadpv1alpha1.ContextItem{
 						{
-							Type: kubeopenv1alpha1.ContextTypeRuntime,
-							// No mountPath - should be written to .kubeopencode/context.md
+							Type: kubeadpv1alpha1.ContextTypeRuntime,
+							// No mountPath - should be written to .kubeadp/context.md
 						},
 					},
 				},
@@ -1026,19 +1026,19 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 
 			By("Waiting for Job to complete")
 			jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
-			Eventually(func() kubeopenv1alpha1.JobPhase {
-				createdJob := &kubeopenv1alpha1.Job{}
+			Eventually(func() kubeadpv1alpha1.JobPhase {
+				createdJob := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, jobKey, createdJob); err != nil {
 					return ""
 				}
 				return createdJob.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseCompleted))
+			}, timeout, interval).Should(Equal(kubeadpv1alpha1.JobPhaseCompleted))
 
 			By("Verifying Runtime context content is in the logs")
 			podName := fmt.Sprintf("%s-pod", jobName)
 			logs := getPodLogs(ctx, testNS, podName)
 			// Runtime context should include platform awareness content
-			Expect(logs).Should(ContainSubstring("KubeOpenCode"))
+			Expect(logs).Should(ContainSubstring("kubeadp"))
 
 			By("Cleaning up")
 			Expect(k8sClient.Delete(ctx, job)).Should(Succeed())
@@ -1053,19 +1053,19 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 
 			By("Creating Job with optional ConfigMap context referencing non-existent CM")
 			optional := true
-			job := &kubeopenv1alpha1.Job{
+			job := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 					Description: &description,
-					Contexts: []kubeopenv1alpha1.ContextItem{
+					Contexts: []kubeadpv1alpha1.ContextItem{
 						{
-							Type:      kubeopenv1alpha1.ContextTypeConfigMap,
+							Type:      kubeadpv1alpha1.ContextTypeConfigMap,
 							MountPath: "/workspace/optional-content.md",
-							ConfigMap: &kubeopenv1alpha1.ConfigMapContext{
+							ConfigMap: &kubeadpv1alpha1.ConfigMapContext{
 								Name:     nonExistentCM,
 								Key:      "content",
 								Optional: &optional,
@@ -1078,13 +1078,13 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 
 			By("Waiting for Job to complete (should succeed despite missing ConfigMap)")
 			jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
-			Eventually(func() kubeopenv1alpha1.JobPhase {
-				createdJob := &kubeopenv1alpha1.Job{}
+			Eventually(func() kubeadpv1alpha1.JobPhase {
+				createdJob := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, jobKey, createdJob); err != nil {
 					return ""
 				}
 				return createdJob.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseCompleted))
+			}, timeout, interval).Should(Equal(kubeadpv1alpha1.JobPhaseCompleted))
 
 			By("Verifying job.md content is in the logs")
 			podName := fmt.Sprintf("%s-pod", jobName)
@@ -1103,17 +1103,17 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 			fileContent := "# Relative Path Content\n\nThis file should be at guides/readme.md"
 
 			By("Creating Job with relative mountPath")
-			job := &kubeopenv1alpha1.Job{
+			job := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 					Description: &description,
-					Contexts: []kubeopenv1alpha1.ContextItem{
+					Contexts: []kubeadpv1alpha1.ContextItem{
 						{
-							Type:      kubeopenv1alpha1.ContextTypeText,
+							Type:      kubeadpv1alpha1.ContextTypeText,
 							Text:      fileContent,
 							MountPath: "guides/readme.md", // Relative path
 						},
@@ -1124,13 +1124,13 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 
 			By("Waiting for Job to complete")
 			jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
-			Eventually(func() kubeopenv1alpha1.JobPhase {
-				createdJob := &kubeopenv1alpha1.Job{}
+			Eventually(func() kubeadpv1alpha1.JobPhase {
+				createdJob := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, jobKey, createdJob); err != nil {
 					return ""
 				}
 				return createdJob.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseCompleted))
+			}, timeout, interval).Should(Equal(kubeadpv1alpha1.JobPhaseCompleted))
 
 			By("Verifying file is at the relative path under workspaceDir")
 			podName := fmt.Sprintf("%s-pod", jobName)
@@ -1152,12 +1152,12 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 
 			By("Creating Agent that checks file permissions")
 			fileModeAgentName := uniqueName("filemode-agent")
-			fileModeAgent := &kubeopenv1alpha1.Agent{
+			fileModeAgent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      fileModeAgentName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
@@ -1169,17 +1169,17 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 
 			By("Creating Job with fileMode 0755")
 			fileMode := int32(493) // 0755 in decimal
-			job := &kubeopenv1alpha1.Job{
+			job := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: fileModeAgentName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef:    &kubeadpv1alpha1.AgentReference{Name: fileModeAgentName},
 					Description: &description,
-					Contexts: []kubeopenv1alpha1.ContextItem{
+					Contexts: []kubeadpv1alpha1.ContextItem{
 						{
-							Type:      kubeopenv1alpha1.ContextTypeText,
+							Type:      kubeadpv1alpha1.ContextTypeText,
 							Text:      scriptContent,
 							MountPath: "/workspace/scripts/run.sh",
 							FileMode:  &fileMode,
@@ -1191,13 +1191,13 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 
 			By("Waiting for Job to complete")
 			jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
-			Eventually(func() kubeopenv1alpha1.JobPhase {
-				createdJob := &kubeopenv1alpha1.Job{}
+			Eventually(func() kubeadpv1alpha1.JobPhase {
+				createdJob := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, jobKey, createdJob); err != nil {
 					return ""
 				}
 				return createdJob.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseCompleted))
+			}, timeout, interval).Should(Equal(kubeadpv1alpha1.JobPhaseCompleted))
 
 			By("Verifying file has executable permissions")
 			podName := fmt.Sprintf("%s-pod", jobName)
@@ -1234,19 +1234,19 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 			Expect(k8sClient.Create(ctx, cm)).Should(Succeed())
 
 			By("Creating Job with ConfigMap context without key (directory mount)")
-			job := &kubeopenv1alpha1.Job{
+			job := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 					Description: &description,
-					Contexts: []kubeopenv1alpha1.ContextItem{
+					Contexts: []kubeadpv1alpha1.ContextItem{
 						{
-							Type:      kubeopenv1alpha1.ContextTypeConfigMap,
+							Type:      kubeadpv1alpha1.ContextTypeConfigMap,
 							MountPath: "/workspace/config",
-							ConfigMap: &kubeopenv1alpha1.ConfigMapContext{
+							ConfigMap: &kubeadpv1alpha1.ConfigMapContext{
 								Name: configMapName,
 								// No Key specified - entire ConfigMap as directory
 							},
@@ -1258,13 +1258,13 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 
 			By("Waiting for Job to complete")
 			jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
-			Eventually(func() kubeopenv1alpha1.JobPhase {
-				createdJob := &kubeopenv1alpha1.Job{}
+			Eventually(func() kubeadpv1alpha1.JobPhase {
+				createdJob := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, jobKey, createdJob); err != nil {
 					return ""
 				}
 				return createdJob.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseCompleted))
+			}, timeout, interval).Should(Equal(kubeadpv1alpha1.JobPhaseCompleted))
 
 			By("Verifying all ConfigMap files are mounted")
 			podName := fmt.Sprintf("%s-pod", jobName)
@@ -1288,13 +1288,13 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 			description := "Test AgentRef status resolution"
 
 			By("Creating Job with explicit agentRef")
-			job := &kubeopenv1alpha1.Job{
+			job := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 					Description: &description,
 				},
 			}
@@ -1302,31 +1302,31 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 
 			By("Waiting for Job to start running")
 			jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
-			Eventually(func() kubeopenv1alpha1.JobPhase {
-				createdJob := &kubeopenv1alpha1.Job{}
+			Eventually(func() kubeadpv1alpha1.JobPhase {
+				createdJob := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, jobKey, createdJob); err != nil {
 					return ""
 				}
 				return createdJob.Status.Phase
 			}, timeout, interval).Should(Or(
-				Equal(kubeopenv1alpha1.JobPhaseRunning),
-				Equal(kubeopenv1alpha1.JobPhaseCompleted),
+				Equal(kubeadpv1alpha1.JobPhaseRunning),
+				Equal(kubeadpv1alpha1.JobPhaseCompleted),
 			))
 
 			By("Verifying status.agentRef is populated correctly")
-			runningJob := &kubeopenv1alpha1.Job{}
+			runningJob := &kubeadpv1alpha1.Job{}
 			Expect(k8sClient.Get(ctx, jobKey, runningJob)).Should(Succeed())
 			Expect(runningJob.Status.AgentRef).ShouldNot(BeNil())
 			Expect(runningJob.Status.AgentRef.Name).Should(Equal(agentName))
 
 			By("Waiting for Job to complete")
-			Eventually(func() kubeopenv1alpha1.JobPhase {
-				createdJob := &kubeopenv1alpha1.Job{}
+			Eventually(func() kubeadpv1alpha1.JobPhase {
+				createdJob := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, jobKey, createdJob); err != nil {
 					return ""
 				}
 				return createdJob.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseCompleted))
+			}, timeout, interval).Should(Equal(kubeadpv1alpha1.JobPhaseCompleted))
 
 			By("Cleaning up")
 			Expect(k8sClient.Delete(ctx, job)).Should(Succeed())
@@ -1336,8 +1336,8 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 
 var _ = Describe("Controller RBAC", Label(LabelJob), func() {
 	// The ClusterRole name follows Helm naming: {release-name}-controller
-	// In E2E, release name is "kubeopencode", so the ClusterRole is "kubeopencode-controller"
-	const clusterRoleName = "kubeopencode-controller"
+	// In E2E, release name is "kubeadp", so the ClusterRole is "kubeadp-controller"
+	const clusterRoleName = "kubeadp-controller"
 
 	It("should grant jobs/finalizers update permission for blockOwnerDeletion ownerReferences", func() {
 		By("Reading the controller ClusterRole")
@@ -1349,7 +1349,7 @@ var _ = Describe("Controller RBAC", Label(LabelJob), func() {
 		for _, rule := range clusterRole.Rules {
 			hasAPIGroup := false
 			for _, group := range rule.APIGroups {
-				if group == "kubeopencode.io" {
+				if group == "kubeadp.io" {
 					hasAPIGroup = true
 					break
 				}
@@ -1378,7 +1378,7 @@ var _ = Describe("Controller RBAC", Label(LabelJob), func() {
 			}
 		}
 		Expect(found).Should(BeTrue(),
-			"ClusterRole %s must have update permission on kubeopencode.io jobs/finalizers "+
+			"ClusterRole %s must have update permission on kubeadp.io jobs/finalizers "+
 				"(required by metav1.NewControllerRef setting blockOwnerDeletion: true)", clusterRoleName)
 	})
 })
@@ -1388,11 +1388,11 @@ func getPodLogs(ctx context.Context, namespace, podName string) string {
 	// The pod name is "{job-name}-pod", job name is the label value
 	jobName := strings.TrimSuffix(podName, "-pod")
 
-	// List pods with the kubeopencode.io/job label
+	// List pods with the kubeadp.io/job label
 	pods := &corev1.PodList{}
 	err := k8sClient.List(ctx, pods,
 		client.InNamespace(namespace),
-		client.MatchingLabels{"kubeopencode.io/job": jobName})
+		client.MatchingLabels{"kubeadp.io/job": jobName})
 	if err != nil || len(pods.Items) == 0 {
 		return ""
 	}

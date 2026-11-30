@@ -5,15 +5,15 @@
 Limit concurrent jobs per Agent when using rate-limited AI services:
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: rate-limited-agent
 spec:
   profile: "Rate-limited agent for API-quota-constrained backends"
-  executorImage: ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest
+  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
   maxConcurrentJobs: 3  # Only 3 Jobs can run at once
 ```
 
@@ -27,15 +27,15 @@ When the limit is reached:
 In addition to `maxConcurrentJobs` (which limits simultaneous running Jobs), you can configure `quota` to limit the rate at which Jobs can start using a sliding time window:
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: rate-limited-agent
 spec:
   profile: "Rate-limited agent with sliding window quota"
-  executorImage: ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest
+  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
   quota:
     maxJobStarts: 10     # Maximum 10 job starts
     windowSeconds: 3600   # Per hour (sliding window)

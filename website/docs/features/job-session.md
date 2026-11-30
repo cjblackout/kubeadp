@@ -19,7 +19,7 @@ kubectl get job my-job -o jsonpath='{.status.session}'
 ```json
 {
   "id": "abc123-session-id",
-  "url": "http://my-agent.kubeopencode-system.svc.cluster.local:4096",
+  "url": "http://my-agent.kubeadp-system.svc.cluster.local:4096",
   "title": "Fix login timeout bug",
   "summary": {
     "messageCount": 15,

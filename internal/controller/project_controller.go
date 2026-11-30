@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package controller
 
@@ -18,7 +18,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 // ConditionTypeProjectValid reports whether a Project's configuration can be given to Agents.
@@ -31,16 +31,16 @@ type ProjectReconciler struct {
 	Scheme *runtime.Scheme
 }
 
-// +kubebuilder:rbac:groups=kubeopencode.io,resources=projects,verbs=get;list;watch
-// +kubebuilder:rbac:groups=kubeopencode.io,resources=projects/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=kubeadp.io,resources=projects,verbs=get;list;watch
+// +kubebuilder:rbac:groups=kubeadp.io,resources=projects/status,verbs=get;update;patch
 
 // Reconcile updates the status of a Project.
 func (r *ProjectReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	var project kubeopenv1alpha1.Project
+	var project kubeadpv1alpha1.Project
 	if err := r.Get(ctx, req.NamespacedName, &project); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
-	var agents kubeopenv1alpha1.AgentList
+	var agents kubeadpv1alpha1.AgentList
 	if err := r.List(ctx, &agents, client.InNamespace(project.Namespace)); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -80,7 +80,7 @@ func (r *ProjectReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	return requeue, nil
 }
 
-func equalProjectStatus(a, b *kubeopenv1alpha1.ProjectStatus) bool {
+func equalProjectStatus(a, b *kubeadpv1alpha1.ProjectStatus) bool {
 	if a.ObservedGeneration != b.ObservedGeneration || !slices.Equal(a.Agents, b.Agents) || !slices.Equal(a.Secrets, b.Secrets) || len(a.Conditions) != len(b.Conditions) {
 		return false
 	}
@@ -97,9 +97,9 @@ func equalProjectStatus(a, b *kubeopenv1alpha1.ProjectStatus) bool {
 // SetupWithManager registers the controller; an Agent change re-evaluates the Projects it names.
 func (r *ProjectReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&kubeopenv1alpha1.Project{}).
-		Watches(&kubeopenv1alpha1.Agent{}, handler.EnqueueRequestsFromMapFunc(func(_ context.Context, obj client.Object) []reconcile.Request {
-			a, ok := obj.(*kubeopenv1alpha1.Agent)
+		For(&kubeadpv1alpha1.Project{}).
+		Watches(&kubeadpv1alpha1.Agent{}, handler.EnqueueRequestsFromMapFunc(func(_ context.Context, obj client.Object) []reconcile.Request {
+			a, ok := obj.(*kubeadpv1alpha1.Agent)
 			if !ok {
 				return nil
 			}
@@ -117,30 +117,30 @@ const DefaultProjectName = "default"
 
 // agentProjects returns the Projects of an Agent; an Agent without any (an object stored before the
 // field existed) belongs to the default Project.
-func agentProjects(a *kubeopenv1alpha1.Agent) []kubeopenv1alpha1.ProjectReference {
+func agentProjects(a *kubeadpv1alpha1.Agent) []kubeadpv1alpha1.ProjectReference {
 	if len(a.Spec.Projects) == 0 {
-		return []kubeopenv1alpha1.ProjectReference{{Name: DefaultProjectName}}
+		return []kubeadpv1alpha1.ProjectReference{{Name: DefaultProjectName}}
 	}
 	return a.Spec.Projects
 }
 
-func agentHasProject(a *kubeopenv1alpha1.Agent, project string) bool {
-	return slices.ContainsFunc(agentProjects(a), func(p kubeopenv1alpha1.ProjectReference) bool { return p.Name == project })
+func agentHasProject(a *kubeadpv1alpha1.Agent, project string) bool {
+	return slices.ContainsFunc(agentProjects(a), func(p kubeadpv1alpha1.ProjectReference) bool { return p.Name == project })
 }
 
 // ensureDefaultProject creates the Project "default" of a namespace when an Agent needs it.
-func ensureDefaultProject(ctx context.Context, c client.Client, agent *kubeopenv1alpha1.Agent) error {
+func ensureDefaultProject(ctx context.Context, c client.Client, agent *kubeadpv1alpha1.Agent) error {
 	if !agentHasProject(agent, DefaultProjectName) {
 		return nil
 	}
-	var p kubeopenv1alpha1.Project
+	var p kubeadpv1alpha1.Project
 	err := c.Get(ctx, types.NamespacedName{Namespace: agent.Namespace, Name: DefaultProjectName}, &p)
 	if !apierrors.IsNotFound(err) {
 		return err
 	}
-	p = kubeopenv1alpha1.Project{
+	p = kubeadpv1alpha1.Project{
 		ObjectMeta: metav1.ObjectMeta{Name: DefaultProjectName, Namespace: agent.Namespace},
-		Spec:       kubeopenv1alpha1.ProjectSpec{DisplayName: "Default", Description: "Created for Agents without a Project"},
+		Spec:       kubeadpv1alpha1.ProjectSpec{DisplayName: "Default", Description: "Created for Agents without a Project"},
 	}
 	if err := c.Create(ctx, &p); err != nil && !apierrors.IsAlreadyExists(err) {
 		return err
@@ -150,7 +150,7 @@ func ensureDefaultProject(ctx context.Context, c client.Client, agent *kubeopenv
 
 // validateProject reports a configuration that cannot be given to Agents: a repository name used
 // twice (the name is the checkout directory and the worker project name).
-func validateProject(p *kubeopenv1alpha1.Project) error {
+func validateProject(p *kubeadpv1alpha1.Project) error {
 	seen := map[string]bool{}
 	for _, repo := range p.Spec.Repos {
 		if seen[repo.Name] {
@@ -177,15 +177,15 @@ func validateProject(p *kubeopenv1alpha1.Project) error {
 // projectContexts turns a Project into what an Agent receives: every repository as a Git context
 // checked out at ${WORKSPACE_DIR}/<name>, then the Project's own contexts. A repository's
 // directory is its name, which is also the worker project name Jobs use.
-func projectContexts(p *kubeopenv1alpha1.Project) []kubeopenv1alpha1.ContextItem {
-	items := make([]kubeopenv1alpha1.ContextItem, 0, len(p.Spec.Repos)+len(p.Spec.Contexts))
+func projectContexts(p *kubeadpv1alpha1.Project) []kubeadpv1alpha1.ContextItem {
+	items := make([]kubeadpv1alpha1.ContextItem, 0, len(p.Spec.Repos)+len(p.Spec.Contexts))
 	for i := range p.Spec.Repos {
 		repo := p.Spec.Repos[i]
 		git := repo.Git
-		items = append(items, kubeopenv1alpha1.ContextItem{
+		items = append(items, kubeadpv1alpha1.ContextItem{
 			Name:        repo.Name,
 			Description: repo.Description,
-			Type:        kubeopenv1alpha1.ContextTypeGit,
+			Type:        kubeadpv1alpha1.ContextTypeGit,
 			MountPath:   repo.Name,
 			Git:         &git,
 		})
@@ -196,13 +196,13 @@ func projectContexts(p *kubeopenv1alpha1.Project) []kubeopenv1alpha1.ContextItem
 // applyProjects prepends the configuration of the Agent's Projects to cfg (the Agent's own
 // contexts, skills and plugins keep the last word). A missing Project or an invalid one is an
 // error: the Agent is not rendered half configured.
-func applyProjects(ctx context.Context, c client.Reader, agent *kubeopenv1alpha1.Agent, cfg *agentConfig) error {
-	var contexts []kubeopenv1alpha1.ContextItem
-	var skills []kubeopenv1alpha1.SkillSource
-	var plugins []kubeopenv1alpha1.PluginSpec
-	var credentials []kubeopenv1alpha1.Credential
+func applyProjects(ctx context.Context, c client.Reader, agent *kubeadpv1alpha1.Agent, cfg *agentConfig) error {
+	var contexts []kubeadpv1alpha1.ContextItem
+	var skills []kubeadpv1alpha1.SkillSource
+	var plugins []kubeadpv1alpha1.PluginSpec
+	var credentials []kubeadpv1alpha1.Credential
 	for _, ref := range agentProjects(agent) {
-		var p kubeopenv1alpha1.Project
+		var p kubeadpv1alpha1.Project
 		if err := c.Get(ctx, types.NamespacedName{Namespace: agent.Namespace, Name: ref.Name}, &p); err != nil {
 			if apierrors.IsNotFound(err) {
 				return fmt.Errorf("project %q not found", ref.Name)

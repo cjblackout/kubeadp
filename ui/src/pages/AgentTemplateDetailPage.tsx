@@ -74,7 +74,7 @@ function AgentTemplateDetailPage() {
   // Fetch referencing agents via label selector
   const { data: agentsData } = useQuery({
     queryKey: ['template-agents', namespace, name],
-    queryFn: () => api.listAgents(namespace!, { labelSelector: `kubeopencode.io/agent-template=${name}` }),
+    queryFn: () => api.listAgents(namespace!, { labelSelector: `kubeadp.io/agent-template=${name}` }),
     enabled: !!namespace && !!name,
     refetchInterval: (query) => {
       const agents = query.state.data?.agents;

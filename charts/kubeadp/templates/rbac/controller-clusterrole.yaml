@@ -2,13 +2,13 @@
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: {{ include "kubeopencode.fullname" . }}-controller
+  name: {{ include "kubeadp.fullname" . }}-controller
   labels:
-    {{- include "kubeopencode.controller.labels" . | nindent 4 }}
+    {{- include "kubeadp.controller.labels" . | nindent 4 }}
 rules:
-# KubeOpenCode CRs
+# kubeadp CRs
 - apiGroups:
-  - kubeopencode.io
+  - kubeadp.io
   resources:
   - agents
   - agenttemplates
@@ -16,7 +16,7 @@ rules:
   - contexts
   - cronworkflows
   - cronjobs
-  - kubeopencodeconfigs
+  - kubeadpconfigs
   - registries
   - projects
   - jobs
@@ -44,9 +44,9 @@ rules:
   - update
   - patch
   - delete
-# KubeOpenCode CR status
+# kubeadp CR status
 - apiGroups:
-  - kubeopencode.io
+  - kubeadp.io
   resources:
   - agents/status
   - agenttemplates/status
@@ -54,7 +54,7 @@ rules:
   - contexts/status
   - cronworkflows/status
   - cronjobs/status
-  - kubeopencodeconfigs/status
+  - kubeadpconfigs/status
   - registries/status
   - projects/status
   - jobs/status
@@ -67,7 +67,7 @@ rules:
   - patch
 # Finalizers (required for creating Pods/ConfigMaps with blockOwnerDeletion ownerReferences)
 - apiGroups:
-  - kubeopencode.io
+  - kubeadp.io
   resources:
   - jobs/finalizers
   - cronjobs/finalizers

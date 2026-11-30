@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package e2e
 
@@ -9,24 +9,24 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 var _ = Describe("CronJob E2E Tests", Label(LabelCronJob), func() {
 	var (
-		agent     *kubeopenv1alpha1.Agent
+		agent     *kubeadpv1alpha1.Agent
 		agentName string
 	)
 
 	BeforeEach(func() {
 		// Create an Agent with echo executor image for CronJob tests
 		agentName = uniqueName("ct-echo")
-		agent = &kubeopenv1alpha1.Agent{
+		agent = &kubeadpv1alpha1.Agent{
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      agentName,
 				Namespace: testNS,
 			},
-			Spec: kubeopenv1alpha1.AgentSpec{
+			Spec: kubeadpv1alpha1.AgentSpec{
 				KubeadpImage:       kubeadpImage,
 				ExecutorImage:      echoImage,
 				ServiceAccountName: testServiceAccount,
@@ -50,16 +50,16 @@ var _ = Describe("CronJob E2E Tests", Label(LabelCronJob), func() {
 			description := "Scheduled test job"
 
 			By("Creating a CronJob with a far-future schedule")
-			cronJob := &kubeopenv1alpha1.CronJob{
+			cronJob := &kubeadpv1alpha1.CronJob{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      cronJobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.CronJobSpec{
+				Spec: kubeadpv1alpha1.CronJobSpec{
 					Schedule: "0 0 1 1 *", // Once a year on Jan 1st
-					JobTemplate: kubeopenv1alpha1.JobTemplateSpec{
-						Spec: kubeopenv1alpha1.JobSpec{
-							AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+					JobTemplate: kubeadpv1alpha1.JobTemplateSpec{
+						Spec: kubeadpv1alpha1.JobSpec{
+							AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 							Description: &description,
 						},
 					},
@@ -70,7 +70,7 @@ var _ = Describe("CronJob E2E Tests", Label(LabelCronJob), func() {
 			By("Verifying CronJob has nextScheduleTime set")
 			cronJobKey := types.NamespacedName{Name: cronJobName, Namespace: testNS}
 			Eventually(func() bool {
-				ct := &kubeopenv1alpha1.CronJob{}
+				ct := &kubeadpv1alpha1.CronJob{}
 				if err := k8sClient.Get(ctx, cronJobKey, ct); err != nil {
 					return false
 				}
@@ -88,16 +88,16 @@ var _ = Describe("CronJob E2E Tests", Label(LabelCronJob), func() {
 			description := "Manually triggered job"
 
 			By("Creating a CronJob with a far-future schedule")
-			cronJob := &kubeopenv1alpha1.CronJob{
+			cronJob := &kubeadpv1alpha1.CronJob{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      cronJobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.CronJobSpec{
+				Spec: kubeadpv1alpha1.CronJobSpec{
 					Schedule: "0 0 1 1 *",
-					JobTemplate: kubeopenv1alpha1.JobTemplateSpec{
-						Spec: kubeopenv1alpha1.JobSpec{
-							AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+					JobTemplate: kubeadpv1alpha1.JobTemplateSpec{
+						Spec: kubeadpv1alpha1.JobSpec{
+							AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 							Description: &description,
 						},
 					},
@@ -108,7 +108,7 @@ var _ = Describe("CronJob E2E Tests", Label(LabelCronJob), func() {
 			By("Waiting for CronJob to be reconciled")
 			cronJobKey := types.NamespacedName{Name: cronJobName, Namespace: testNS}
 			Eventually(func() bool {
-				ct := &kubeopenv1alpha1.CronJob{}
+				ct := &kubeadpv1alpha1.CronJob{}
 				if err := k8sClient.Get(ctx, cronJobKey, ct); err != nil {
 					return false
 				}
@@ -117,23 +117,23 @@ var _ = Describe("CronJob E2E Tests", Label(LabelCronJob), func() {
 
 			By("Adding trigger annotation")
 			Eventually(func() error {
-				ct := &kubeopenv1alpha1.CronJob{}
+				ct := &kubeadpv1alpha1.CronJob{}
 				if err := k8sClient.Get(ctx, cronJobKey, ct); err != nil {
 					return err
 				}
 				if ct.Annotations == nil {
 					ct.Annotations = make(map[string]string)
 				}
-				ct.Annotations[kubeopenv1alpha1.CronJobTriggerAnnotation] = "true"
+				ct.Annotations[kubeadpv1alpha1.CronJobTriggerAnnotation] = "true"
 				return k8sClient.Update(ctx, ct)
 			}, timeout, interval).Should(Succeed())
 
 			By("Verifying a child Job is created with cronjob label")
 			Eventually(func() int {
-				jobs := &kubeopenv1alpha1.JobList{}
+				jobs := &kubeadpv1alpha1.JobList{}
 				if err := k8sClient.List(ctx, jobs,
 					client.InNamespace(testNS),
-					client.MatchingLabels{kubeopenv1alpha1.CronJobLabelKey: cronJobName}); err != nil {
+					client.MatchingLabels{kubeadpv1alpha1.CronJobLabelKey: cronJobName}); err != nil {
 					return 0
 				}
 				return len(jobs.Items)
@@ -141,17 +141,17 @@ var _ = Describe("CronJob E2E Tests", Label(LabelCronJob), func() {
 
 			By("Verifying trigger annotation is removed")
 			Eventually(func() bool {
-				ct := &kubeopenv1alpha1.CronJob{}
+				ct := &kubeadpv1alpha1.CronJob{}
 				if err := k8sClient.Get(ctx, cronJobKey, ct); err != nil {
 					return false
 				}
-				_, exists := ct.Annotations[kubeopenv1alpha1.CronJobTriggerAnnotation]
+				_, exists := ct.Annotations[kubeadpv1alpha1.CronJobTriggerAnnotation]
 				return !exists
 			}, timeout, interval).Should(BeTrue())
 
 			By("Verifying totalExecutions is incremented")
 			Eventually(func() int64 {
-				ct := &kubeopenv1alpha1.CronJob{}
+				ct := &kubeadpv1alpha1.CronJob{}
 				if err := k8sClient.Get(ctx, cronJobKey, ct); err != nil {
 					return 0
 				}
@@ -169,16 +169,16 @@ var _ = Describe("CronJob E2E Tests", Label(LabelCronJob), func() {
 			description := "Suspend test job"
 
 			By("Creating a CronJob")
-			cronJob := &kubeopenv1alpha1.CronJob{
+			cronJob := &kubeadpv1alpha1.CronJob{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      cronJobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.CronJobSpec{
+				Spec: kubeadpv1alpha1.CronJobSpec{
 					Schedule: "0 0 1 1 *",
-					JobTemplate: kubeopenv1alpha1.JobTemplateSpec{
-						Spec: kubeopenv1alpha1.JobSpec{
-							AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+					JobTemplate: kubeadpv1alpha1.JobTemplateSpec{
+						Spec: kubeadpv1alpha1.JobSpec{
+							AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 							Description: &description,
 						},
 					},
@@ -189,7 +189,7 @@ var _ = Describe("CronJob E2E Tests", Label(LabelCronJob), func() {
 			By("Waiting for nextScheduleTime to be set")
 			cronJobKey := types.NamespacedName{Name: cronJobName, Namespace: testNS}
 			Eventually(func() bool {
-				ct := &kubeopenv1alpha1.CronJob{}
+				ct := &kubeadpv1alpha1.CronJob{}
 				if err := k8sClient.Get(ctx, cronJobKey, ct); err != nil {
 					return false
 				}
@@ -198,7 +198,7 @@ var _ = Describe("CronJob E2E Tests", Label(LabelCronJob), func() {
 
 			By("Suspending the CronJob")
 			Eventually(func() error {
-				ct := &kubeopenv1alpha1.CronJob{}
+				ct := &kubeadpv1alpha1.CronJob{}
 				if err := k8sClient.Get(ctx, cronJobKey, ct); err != nil {
 					return err
 				}
@@ -209,7 +209,7 @@ var _ = Describe("CronJob E2E Tests", Label(LabelCronJob), func() {
 
 			By("Verifying nextScheduleTime is cleared when suspended")
 			Eventually(func() bool {
-				ct := &kubeopenv1alpha1.CronJob{}
+				ct := &kubeadpv1alpha1.CronJob{}
 				if err := k8sClient.Get(ctx, cronJobKey, ct); err != nil {
 					return false
 				}
@@ -218,7 +218,7 @@ var _ = Describe("CronJob E2E Tests", Label(LabelCronJob), func() {
 
 			By("Resuming the CronJob")
 			Eventually(func() error {
-				ct := &kubeopenv1alpha1.CronJob{}
+				ct := &kubeadpv1alpha1.CronJob{}
 				if err := k8sClient.Get(ctx, cronJobKey, ct); err != nil {
 					return err
 				}
@@ -229,7 +229,7 @@ var _ = Describe("CronJob E2E Tests", Label(LabelCronJob), func() {
 
 			By("Verifying nextScheduleTime is restored after resume")
 			Eventually(func() bool {
-				ct := &kubeopenv1alpha1.CronJob{}
+				ct := &kubeadpv1alpha1.CronJob{}
 				if err := k8sClient.Get(ctx, cronJobKey, ct); err != nil {
 					return false
 				}
@@ -247,16 +247,16 @@ var _ = Describe("CronJob E2E Tests", Label(LabelCronJob), func() {
 			description := "OwnerRef test job"
 
 			By("Creating a CronJob")
-			cronJob := &kubeopenv1alpha1.CronJob{
+			cronJob := &kubeadpv1alpha1.CronJob{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      cronJobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.CronJobSpec{
+				Spec: kubeadpv1alpha1.CronJobSpec{
 					Schedule: "0 0 1 1 *",
-					JobTemplate: kubeopenv1alpha1.JobTemplateSpec{
-						Spec: kubeopenv1alpha1.JobSpec{
-							AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+					JobTemplate: kubeadpv1alpha1.JobTemplateSpec{
+						Spec: kubeadpv1alpha1.JobSpec{
+							AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 							Description: &description,
 						},
 					},
@@ -267,7 +267,7 @@ var _ = Describe("CronJob E2E Tests", Label(LabelCronJob), func() {
 			By("Waiting for CronJob to be reconciled")
 			cronJobKey := types.NamespacedName{Name: cronJobName, Namespace: testNS}
 			Eventually(func() bool {
-				ct := &kubeopenv1alpha1.CronJob{}
+				ct := &kubeadpv1alpha1.CronJob{}
 				if err := k8sClient.Get(ctx, cronJobKey, ct); err != nil {
 					return false
 				}
@@ -276,33 +276,33 @@ var _ = Describe("CronJob E2E Tests", Label(LabelCronJob), func() {
 
 			By("Triggering a child Job")
 			Eventually(func() error {
-				ct := &kubeopenv1alpha1.CronJob{}
+				ct := &kubeadpv1alpha1.CronJob{}
 				if err := k8sClient.Get(ctx, cronJobKey, ct); err != nil {
 					return err
 				}
 				if ct.Annotations == nil {
 					ct.Annotations = make(map[string]string)
 				}
-				ct.Annotations[kubeopenv1alpha1.CronJobTriggerAnnotation] = "true"
+				ct.Annotations[kubeadpv1alpha1.CronJobTriggerAnnotation] = "true"
 				return k8sClient.Update(ctx, ct)
 			}, timeout, interval).Should(Succeed())
 
 			By("Waiting for child Job to be created")
 			Eventually(func() int {
-				jobs := &kubeopenv1alpha1.JobList{}
+				jobs := &kubeadpv1alpha1.JobList{}
 				if err := k8sClient.List(ctx, jobs,
 					client.InNamespace(testNS),
-					client.MatchingLabels{kubeopenv1alpha1.CronJobLabelKey: cronJobName}); err != nil {
+					client.MatchingLabels{kubeadpv1alpha1.CronJobLabelKey: cronJobName}); err != nil {
 					return 0
 				}
 				return len(jobs.Items)
 			}, timeout, interval).Should(BeNumerically(">=", 1))
 
 			By("Verifying child Job has ownerReference to CronJob")
-			jobs := &kubeopenv1alpha1.JobList{}
+			jobs := &kubeadpv1alpha1.JobList{}
 			Expect(k8sClient.List(ctx, jobs,
 				client.InNamespace(testNS),
-				client.MatchingLabels{kubeopenv1alpha1.CronJobLabelKey: cronJobName})).Should(Succeed())
+				client.MatchingLabels{kubeadpv1alpha1.CronJobLabelKey: cronJobName})).Should(Succeed())
 			Expect(jobs.Items).ShouldNot(BeEmpty())
 			childJob := jobs.Items[0]
 			Expect(childJob.OwnerReferences).ShouldNot(BeEmpty())
@@ -320,10 +320,10 @@ var _ = Describe("CronJob E2E Tests", Label(LabelCronJob), func() {
 
 			By("Verifying child Jobs are garbage collected")
 			Eventually(func() int {
-				jobs := &kubeopenv1alpha1.JobList{}
+				jobs := &kubeadpv1alpha1.JobList{}
 				if err := k8sClient.List(ctx, jobs,
 					client.InNamespace(testNS),
-					client.MatchingLabels{kubeopenv1alpha1.CronJobLabelKey: cronJobName}); err != nil {
+					client.MatchingLabels{kubeadpv1alpha1.CronJobLabelKey: cronJobName}); err != nil {
 					return 0
 				}
 				return len(jobs.Items)

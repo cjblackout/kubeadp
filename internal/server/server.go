@@ -1,6 +1,6 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
-// Package server implements the KubeOpenCode UI server.
+// Package server implements the kubeadp UI server.
 package server
 
 import (
@@ -22,12 +22,12 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
-	"github.com/kubeopencode/kubeopencode/internal/server/handlers"
-	authmiddleware "github.com/kubeopencode/kubeopencode/internal/server/middleware"
-	"github.com/kubeopencode/kubeopencode/internal/server/oidc"
-	servertypes "github.com/kubeopencode/kubeopencode/internal/server/types"
-	"github.com/kubeopencode/kubeopencode/ui"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/server/handlers"
+	authmiddleware "github.com/cjblackout/kubeadp/internal/server/middleware"
+	"github.com/cjblackout/kubeadp/internal/server/oidc"
+	servertypes "github.com/cjblackout/kubeadp/internal/server/types"
+	"github.com/cjblackout/kubeadp/ui"
 )
 
 var log = ctrl.Log.WithName("server")
@@ -37,14 +37,14 @@ var scheme = runtime.NewScheme()
 
 func init() {
 	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
-	utilruntime.Must(kubeopenv1alpha1.AddToScheme(scheme))
+	utilruntime.Must(kubeadpv1alpha1.AddToScheme(scheme))
 }
 
 // Options holds the server configuration
 type Options struct {
 	// Address is the address the server listens on (e.g., ":2746")
 	Address string
-	// BaseURL is the base URL path for the UI (e.g., "/kubeopencode")
+	// BaseURL is the base URL path for the UI (e.g., "/kubeadp")
 	BaseURL string
 	// AuthEnabled enables token-based authentication
 	AuthEnabled bool
@@ -59,7 +59,7 @@ type Options struct {
 	OIDC *oidc.Provider
 }
 
-// Server is the KubeOpenCode UI server
+// Server is the kubeadp UI server
 type Server struct {
 	opts          Options
 	httpServer    *http.Server
@@ -98,15 +98,15 @@ func New(opts Options) (*Server, error) {
 		clusterDomain: "cluster.local", // Default value
 	}
 
-	// Try to get cluster-scoped KubeOpenCodeConfig to set clusterDomain
-	config := &kubeopenv1alpha1.KubeOpenCodeConfig{}
+	// Try to get cluster-scoped KubeadpConfig to set clusterDomain
+	config := &kubeadpv1alpha1.KubeadpConfig{}
 	configKey := client.ObjectKey{Name: "cluster"}
 
 	if err := k8sClient.Get(context.Background(), configKey, config); err != nil {
 		if apierrors.IsNotFound(err) {
-			log.Error(err, "unable to get KubeOpenCodeConfig for server, using default cluster domain")
+			log.Error(err, "unable to get KubeadpConfig for server, using default cluster domain")
 		} else {
-			log.Error(err, "failed to get KubeOpenCodeConfig")
+			log.Error(err, "failed to get KubeadpConfig")
 		}
 	} else {
 		if config.Spec.ClusterDomain != "" {
@@ -383,7 +383,7 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
-	var jobs kubeopenv1alpha1.JobList
+	var jobs kubeadpv1alpha1.JobList
 	if err := s.k8sClient.List(ctx, &jobs, client.Limit(1)); err != nil {
 		writeHealthJSON(w, http.StatusServiceUnavailable, servertypes.HealthResponse{
 			Status:  "not ready",

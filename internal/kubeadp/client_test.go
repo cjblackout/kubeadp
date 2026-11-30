@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package kubeadp_test
 
@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kubeopencode/kubeopencode/internal/kubeadp"
-	"github.com/kubeopencode/kubeopencode/internal/kubeadp/fake"
+	"github.com/cjblackout/kubeadp/internal/kubeadp"
+	"github.com/cjblackout/kubeadp/internal/kubeadp/fake"
 )
 
 func TestClientNew(t *testing.T) {

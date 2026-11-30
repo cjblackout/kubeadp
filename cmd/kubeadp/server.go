@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package main
 
@@ -15,9 +15,9 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
-	"github.com/kubeopencode/kubeopencode/internal/server"
-	"github.com/kubeopencode/kubeopencode/internal/server/handlers"
-	"github.com/kubeopencode/kubeopencode/internal/server/oidc"
+	"github.com/cjblackout/kubeadp/internal/server"
+	"github.com/cjblackout/kubeadp/internal/server/handlers"
+	"github.com/cjblackout/kubeadp/internal/server/oidc"
 )
 
 func init() {
@@ -26,8 +26,8 @@ func init() {
 
 var serverCmd = &cobra.Command{
 	Use:   "server",
-	Short: "Start the KubeOpenCode UI server",
-	Long: `Start the KubeOpenCode UI server that provides REST API and web interface.
+	Short: "Start the kubeadp UI server",
+	Long: `Start the kubeadp UI server that provides REST API and web interface.
 
 The server exposes:
   - REST API for Job and Agent management
@@ -35,7 +35,7 @@ The server exposes:
   - Health and readiness endpoints
 
 Example:
-  kubeopencode server --address=:2746`,
+  kubeadp server --address=:2746`,
 	RunE: runServer,
 }
 
@@ -72,7 +72,7 @@ func init() {
 	serverCmd.Flags().StringVar(&serverAddress, "address", ":2746",
 		"The address the server binds to (e.g., :2746 or 0.0.0.0:2746)")
 	serverCmd.Flags().StringVar(&serverBaseURL, "base-url", "",
-		"Base URL for the UI (e.g., /kubeopencode). Empty means root path.")
+		"Base URL for the UI (e.g., /kubeadp). Empty means root path.")
 	serverCmd.Flags().BoolVar(&serverAuthEnabled, "auth-enabled", false,
 		"Enable token-based authentication for API requests")
 	serverCmd.Flags().BoolVar(&serverAuthAllowAnon, "auth-allow-anonymous", true,
@@ -113,7 +113,7 @@ func runServer(cmd *cobra.Command, args []string) error {
 	// Pass version from ldflags to server handlers
 	handlers.Version = Version
 
-	log.Info("Starting KubeOpenCode server", "address", serverAddress)
+	log.Info("Starting kubeadp server", "address", serverAddress)
 
 	// Create server options
 	serverOpts := server.Options{

@@ -1,6 +1,6 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
-// Package middleware provides HTTP middleware for the KubeOpenCode server.
+// Package middleware provides HTTP middleware for the kubeadp server.
 package middleware
 
 import (
@@ -14,7 +14,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	ctrl "sigs.k8s.io/controller-runtime"
 
-	"github.com/kubeopencode/kubeopencode/internal/server/oidc"
+	"github.com/cjblackout/kubeadp/internal/server/oidc"
 )
 
 var log = ctrl.Log.WithName("auth")

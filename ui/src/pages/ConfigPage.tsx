@@ -35,8 +35,8 @@ const CONFIG_TABS: { id: ConfigTabId; label: string; icon: React.ReactNode }[] =
   },
 ];
 
-const CONFIG_TEMPLATE = `apiVersion: kubeopencode.io/v1alpha1
-kind: KubeOpenCodeConfig
+const CONFIG_TEMPLATE = `apiVersion: kubeadp.io/v1alpha1
+kind: KubeadpConfig
 metadata:
   name: cluster
 spec:
@@ -77,7 +77,7 @@ function ConfigPage() {
           </h3>
           <p className="text-sm text-amber-600">
             {isNotFound
-              ? 'No KubeOpenCodeConfig resource exists yet. Create a cluster-scoped resource named "cluster" to configure system-wide settings.'
+              ? 'No KubeadpConfig resource exists yet. Create a cluster-scoped resource named "cluster" to configure system-wide settings.'
               : errorMessage}
           </p>
           {isNotFound && (

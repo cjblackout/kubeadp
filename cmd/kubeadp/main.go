@@ -1,6 +1,6 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
-// kubeopencode is the unified binary for KubeOpenCode, providing both controller
+// kubeadp is the unified binary for kubeadp, providing both controller
 // and infrastructure tool functionality in a single image.
 //
 // Available commands:
@@ -28,7 +28,7 @@ var versionCmd = &cobra.Command{
 	Use:   "version",
 	Short: "Print version information",
 	Run: func(cmd *cobra.Command, args []string) {
-		fmt.Printf("kubeopencode version %s\n", Version)
+		fmt.Printf("kubeadp version %s\n", Version)
 		fmt.Printf("  git commit: %s\n", GitCommit)
 		fmt.Printf("  build date: %s\n", BuildDate)
 	},
@@ -39,9 +39,9 @@ func init() {
 }
 
 var rootCmd = &cobra.Command{
-	Use:   "kubeopencode",
-	Short: "KubeOpenCode - Kubernetes-native AI job execution",
-	Long: `KubeOpenCode is a Kubernetes-native system for executing AI-powered jobs.
+	Use:   "kubeadp",
+	Short: "kubeadp - Kubernetes-native AI job execution",
+	Long: `kubeadp is a Kubernetes-native system for executing AI-powered jobs.
 
 This unified binary provides:
   controller     Start the Kubernetes controller
@@ -51,13 +51,13 @@ This unified binary provides:
 
 Examples:
   # Start the controller
-  kubeopencode controller --metrics-bind-address=:8080
+  kubeadp controller --metrics-bind-address=:8080
 
   # Clone a Git repository (used in init containers)
-  kubeopencode git-init
+  kubeadp git-init
 
   # Fetch URL content (used in init containers)
-  kubeopencode url-fetch`,
+  kubeadp url-fetch`,
 }
 
 func main() {

@@ -2,10 +2,10 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ include "kubeopencode.fullname" . }}-server
-  namespace: {{ include "kubeopencode.namespace" . }}
+  name: {{ include "kubeadp.fullname" . }}-server
+  namespace: {{ include "kubeadp.namespace" . }}
   labels:
-    {{- include "kubeopencode.server.labels" . | nindent 4 }}
+    {{- include "kubeadp.server.labels" . | nindent 4 }}
   {{- with .Values.commonAnnotations }}
   annotations:
     {{- toYaml . | nindent 4 }}
@@ -14,11 +14,11 @@ spec:
   replicas: {{ .Values.server.replicas }}
   selector:
     matchLabels:
-      {{- include "kubeopencode.server.selectorLabels" . | nindent 6 }}
+      {{- include "kubeadp.server.selectorLabels" . | nindent 6 }}
   template:
     metadata:
       labels:
-        {{- include "kubeopencode.server.selectorLabels" . | nindent 8 }}
+        {{- include "kubeadp.server.selectorLabels" . | nindent 8 }}
       annotations:
         kubectl.kubernetes.io/default-container: server
     spec:
@@ -26,15 +26,15 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      serviceAccountName: {{ include "kubeopencode.server.serviceAccountName" . }}
+      serviceAccountName: {{ include "kubeadp.server.serviceAccountName" . }}
       securityContext:
         {{- toYaml .Values.server.podSecurityContext | nindent 8 }}
       containers:
       - name: server
-        image: {{ include "kubeopencode.server.image" . }}
+        image: {{ include "kubeadp.server.image" . }}
         imagePullPolicy: {{ .Values.server.image.pullPolicy }}
         command:
-        - /kubeopencode
+        - /kubeadp
         - server
         args:
         - --address=:{{ .Values.server.containerPort }}

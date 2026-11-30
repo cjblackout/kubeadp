@@ -1,7 +1,7 @@
 
 ## Job execution on the kubeadp-agent worker
 
-An Agent's server Pod runs `kubeadp-agent worker` (supporting OpenCode, Antigravity (`agy`), and Claude Code engines). A Job that references the Agent runs `kubeopencode job-submit`, which submits a job to the worker's `/api/v1/jobs` API, streams the job log into the Pod log and exits with a code reflecting the final job status.
+An Agent's server Pod runs `kubeadp-agent worker` (supporting OpenCode, Antigravity (`agy`), and Claude Code engines). A Job that references the Agent runs `kubeadp job-submit`, which submits a job to the worker's `/api/v1/jobs` API, streams the job log into the Pod log and exits with a code reflecting the final job status.
 
 - **Where the work happens.** Every job runs in its own git worktree of a *project* under the Agent `workspaceDir`. The project is resolved from `spec.project`, Job annotations, or Agent git contexts. The patch is available via `/api/v1/jobs/{id}/diff` and mirrored in `Job.status.job.diff`.
 - **Engine Selection.** Each Agent or AgentTemplate can specify `spec.engine` (`opencode`, `agy`, or `claude`).

@@ -33,7 +33,7 @@ A `Job` custom resource is bound one to one to a job on the Agent's `kubeadp-age
 - **Attach.** `spec.attach.jobId` binds the Job to a job that already exists on the worker instead of starting one (it needs `agentRef`, and cannot be changed afterwards):
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Job
 metadata: {name: adopt-existing, namespace: agents}
 spec:
@@ -41,17 +41,17 @@ spec:
   attach: {jobId: a1b2c3d4}
 ```
 
-- **Fork.** The `fork` action creates a new worker job and a new Job (`<name>-fork-<id>`, label `kubeopencode.io/forked-from`) bound to it.
-- **Delete.** Deleting the Job kills the worker job if it is running and cleans it (finalizer `kubeopencode.io/worker-job`). Set the annotation `kubeopencode.io/retain-worker-job: "true"` to keep the worker job. A worker that is down does not block the deletion; a warning event is recorded.
+- **Fork.** The `fork` action creates a new worker job and a new Job (`<name>-fork-<id>`, label `kubeadp.io/forked-from`) bound to it.
+- **Delete.** Deleting the Job kills the worker job if it is running and cleans it (finalizer `kubeadp.io/worker-job`). Set the annotation `kubeadp.io/retain-worker-job: "true"` to keep the worker job. A worker that is down does not block the deletion; a warning event is recorded.
 - **Lost.** If the worker no longer knows the job (for example its pod restarted without persistence), the Job fails with worker status `lost`.
 
 ## Job Phase Transitions
 
 - `Pending` -> `Queued` (when the Agent's `maxConcurrentJobs` is reached, or the Agent is suspended or not ready) or `Running` (the submit pod is created, or, for `spec.attach`, immediately).
 - `Queued` -> `Running` when Agent capacity becomes available.
-- `Running` -> `Completed` when the worker job ends. The `Succeeded` condition tells how: `True` for worker status `done`; `False` with the reason `Failed`, `Incomplete` or `QuotaExhausted` for the worker statuses `failed`, `incomplete` and `quota-exhausted`; a `Stopped` condition with the reason `Killed` or `SelfTerminated` for `killed` and `self-terminated`, and for a stop through `kubeopencode.io/stop=true` or a `timeout`.
+- `Running` -> `Completed` when the worker job ends. The `Succeeded` condition tells how: `True` for worker status `done`; `False` with the reason `Failed`, `Incomplete` or `QuotaExhausted` for the worker statuses `failed`, `incomplete` and `quota-exhausted`; a `Stopped` condition with the reason `Killed` or `SelfTerminated` for `killed` and `self-terminated`, and for a stop through `kubeadp.io/stop=true` or a `timeout`.
 - `Running` -> `Failed` when the Job cannot run (Agent or template error, submit pod failure) or the worker no longer knows the job (worker status `lost`).
-- `Completed` / `Failed` -> `Running` when a `retry` action request (or `kubeopencode.io/retry=<nonce>`) is executed: the same worker job continues in its worktree and conversation.
+- `Completed` / `Failed` -> `Running` when a `retry` action request (or `kubeadp.io/retry=<nonce>`) is executed: the same worker job continues in its worktree and conversation.
 - `timeout` vs `maxRuntime`: `spec.timeout` is enforced by the controller (it deletes the Pod, so the Job stops); `spec.maxRuntime` (if unset, `spec.timeout`) is also sent to the worker as `max_runtime`.
 
 ## Declarative Job Actions (`spec.actionRequests`)
@@ -59,7 +59,7 @@ spec:
 Each item in `spec.actionRequests` has a unique `id` and is executed **at most once** by the controller, with the result recorded in `status.actions`:
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Job
 metadata:
   name: example-actions
@@ -106,8 +106,8 @@ spec:
 ```
 
 Shortcut annotations:
-- `kubeopencode.io/stop: "true"` — stops a running Job.
-- `kubeopencode.io/retry: "<nonce>"` (with optional `kubeopencode.io/retry-prompt`) — triggers a one-time `retry` action.
+- `kubeadp.io/stop: "true"` — stops a running Job.
+- `kubeadp.io/retry: "<nonce>"` (with optional `kubeadp.io/retry-prompt`) — triggers a one-time `retry` action.
 
 ## Answers of the REST endpoints
 

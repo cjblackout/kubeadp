@@ -1,0 +1,58 @@
+{{- if .Values.kubeadpConfig.create }}
+apiVersion: kubeadp.io/v1alpha1
+kind: KubeadpConfig
+metadata:
+  name: cluster  # Singleton name following OpenShift convention
+  labels:
+    {{- include "kubeadp.labels" . | nindent 4 }}
+spec:
+  {{- if .Values.kubeadpConfig.clusterDomain }}
+  clusterDomain: {{ .Values.kubeadpConfig.clusterDomain | quote }}
+  {{- end }}
+  {{- if .Values.kubeadpConfig.systemImage }}
+  systemImage:
+    image: {{ .Values.kubeadpConfig.systemImage.image | default (include "kubeadp.controller.image" .) | quote }}
+    {{- if .Values.kubeadpConfig.systemImage.imagePullPolicy }}
+    imagePullPolicy: {{ .Values.kubeadpConfig.systemImage.imagePullPolicy }}
+    {{- end }}
+  {{- end }}
+  {{- if .Values.kubeadpConfig.observability }}
+  observability:
+    {{- if .Values.kubeadpConfig.observability.openTelemetry }}
+    openTelemetry:
+      enabled: {{ .Values.kubeadpConfig.observability.openTelemetry.enabled }}
+      {{- if .Values.kubeadpConfig.observability.openTelemetry.endpoint }}
+      endpoint: {{ .Values.kubeadpConfig.observability.openTelemetry.endpoint | quote }}
+      {{- end }}
+      {{- if .Values.kubeadpConfig.observability.openTelemetry.headers }}
+      headers:
+        {{- range $name, $source := .Values.kubeadpConfig.observability.openTelemetry.headers }}
+        {{ $name }}:
+          {{- if $source.value }}
+          value: {{ $source.value | quote }}
+          {{- end }}
+          {{- if $source.valueFrom }}
+          valueFrom:
+            {{- if $source.valueFrom.secretKeyRef }}
+            secretKeyRef:
+              name: {{ $source.valueFrom.secretKeyRef.name | quote }}
+              key: {{ $source.valueFrom.secretKeyRef.key | quote }}
+            {{- end }}
+          {{- end }}
+        {{- end }}
+      {{- end }}
+      {{- if .Values.kubeadpConfig.observability.openTelemetry.enableLLMTraces }}
+      enableLLMTraces: true
+      {{- end }}
+      {{- if .Values.kubeadpConfig.observability.openTelemetry.recordContent }}
+      recordContent: true
+      {{- end }}
+      {{- if .Values.kubeadpConfig.observability.openTelemetry.resourceAttributes }}
+      resourceAttributes:
+        {{- range $key, $value := .Values.kubeadpConfig.observability.openTelemetry.resourceAttributes }}
+        {{ $key }}: {{ $value | quote }}
+        {{- end }}
+      {{- end }}
+    {{- end }}
+  {{- end }}
+{{- end }}

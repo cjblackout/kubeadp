@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package controller
 
@@ -17,7 +17,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 func TestReconcileJobActions_AllTypesAndIdempotence(t *testing.T) {
@@ -35,11 +35,11 @@ func TestReconcileJobActions_AllTypesAndIdempotence(t *testing.T) {
 
 	scheme := runtime.NewScheme()
 	_ = corev1.AddToScheme(scheme)
-	_ = kubeopenv1alpha1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
 
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
-		Status:     kubeopenv1alpha1.AgentStatus{URL: srv.URL},
+		Status:     kubeadpv1alpha1.AgentStatus{URL: srv.URL},
 	}
 	secret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName("test-agent"), Namespace: "default"},
@@ -51,9 +51,9 @@ func TestReconcileJobActions_AllTypesAndIdempotence(t *testing.T) {
 		"message", "compact", "fork", "revert", "unrevert",
 		"commit", "discard", "review", "clean",
 	}
-	var reqs []kubeopenv1alpha1.JobActionRequest
+	var reqs []kubeadpv1alpha1.JobActionRequest
 	for i, typ := range actionTypes {
-		reqs = append(reqs, kubeopenv1alpha1.JobActionRequest{
+		reqs = append(reqs, kubeadpv1alpha1.JobActionRequest{
 			ID:     "act-" + typ,
 			Type:   typ,
 			Prompt: "prompt-" + typ,
@@ -62,23 +62,23 @@ func TestReconcileJobActions_AllTypesAndIdempotence(t *testing.T) {
 		_ = i
 	}
 
-	job := &kubeopenv1alpha1.Job{
+	job := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-job",
 			Namespace: "default",
 			Annotations: map[string]string{
-				kubeopenv1alpha1.AnnotationRetryNonce:  "nonce-1",
-				kubeopenv1alpha1.AnnotationRetryPrompt: "try again",
+				kubeadpv1alpha1.AnnotationRetryNonce:  "nonce-1",
+				kubeadpv1alpha1.AnnotationRetryPrompt: "try again",
 			},
 		},
-		Spec: kubeopenv1alpha1.JobSpec{
-			AgentRef:       &kubeopenv1alpha1.AgentReference{Name: "test-agent"},
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef:       &kubeadpv1alpha1.AgentReference{Name: "test-agent"},
 			ActionRequests: reqs,
 		},
-		Status: kubeopenv1alpha1.JobExecutionStatus{
-			Phase: kubeopenv1alpha1.JobPhaseCompleted,
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase: kubeadpv1alpha1.JobPhaseCompleted,
 			JobID: "job-123",
-			Worker: &kubeopenv1alpha1.WorkerJobStatus{
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{
 				Status: "done",
 			},
 		},
@@ -108,7 +108,7 @@ func TestReconcileJobActions_AllTypesAndIdempotence(t *testing.T) {
 			t.Errorf("action %s (%s) had unexpected error: %s", a.ID, a.Type, a.Error)
 		}
 	}
-	if job.Status.Phase != kubeopenv1alpha1.JobPhaseRunning {
+	if job.Status.Phase != kubeadpv1alpha1.JobPhaseRunning {
 		t.Errorf("expected retry on Completed job to move Phase to Running, got %s", job.Status.Phase)
 	}
 
@@ -136,9 +136,9 @@ func TestBuildJobSubmitCommand_AllFieldsPassed(t *testing.T) {
 	sandbox := true
 	plan := true
 	hsEnabled := true
-	job := &kubeopenv1alpha1.Job{
+	job := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: "t1", Namespace: "default"},
-		Spec: kubeopenv1alpha1.JobSpec{
+		Spec: kubeadpv1alpha1.JobSpec{
 			Project:      "my-proj",
 			GitRef:       "feature/x",
 			Model:        "anthropic/claude-3-7",
@@ -149,10 +149,10 @@ func TestBuildJobSubmitCommand_AllFieldsPassed(t *testing.T) {
 			PrintTimeout: &metav1.Duration{Duration: 30 * time.Second},
 			Proxy:        "http://proxy:8080",
 			FromWorktree: "/wt/abc",
-			FromPatch:    &kubeopenv1alpha1.FromPatchSource{Text: "diff --git a/x b/x"},
+			FromPatch:    &kubeadpv1alpha1.FromPatchSource{Text: "diff --git a/x b/x"},
 			MaxRuntime:   &metav1.Duration{Duration: 45 * time.Minute},
 			Jobset:       "js-1",
-			Hindsight: &kubeopenv1alpha1.JobHindsight{
+			Hindsight: &kubeadpv1alpha1.JobHindsight{
 				Enabled: &hsEnabled,
 				Bank:    "bank-1",
 				Query:   "find context",

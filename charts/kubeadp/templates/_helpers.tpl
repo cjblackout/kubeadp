@@ -1,14 +1,14 @@
 {{/*
 Expand the name of the chart.
 */}}
-{{- define "kubeopencode.name" -}}
+{{- define "kubeadp.name" -}}
 {{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" }}
 {{- end }}
 
 {{/*
 Create a default fully qualified app name.
 */}}
-{{- define "kubeopencode.fullname" -}}
+{{- define "kubeadp.fullname" -}}
 {{- if .Values.fullnameOverride }}
 {{- .Values.fullnameOverride | trunc 63 | trimSuffix "-" }}
 {{- else }}
@@ -24,16 +24,16 @@ Create a default fully qualified app name.
 {{/*
 Create chart name and version as used by the chart label.
 */}}
-{{- define "kubeopencode.chart" -}}
+{{- define "kubeadp.chart" -}}
 {{- printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
 {{- end }}
 
 {{/*
 Common labels
 */}}
-{{- define "kubeopencode.labels" -}}
-helm.sh/chart: {{ include "kubeopencode.chart" . }}
-{{ include "kubeopencode.selectorLabels" . }}
+{{- define "kubeadp.labels" -}}
+helm.sh/chart: {{ include "kubeadp.chart" . }}
+{{ include "kubeadp.selectorLabels" . }}
 {{- if .Chart.AppVersion }}
 app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
 {{- end }}
@@ -46,42 +46,42 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{/*
 Selector labels
 */}}
-{{- define "kubeopencode.selectorLabels" -}}
-app.kubernetes.io/name: {{ include "kubeopencode.name" . }}
+{{- define "kubeadp.selectorLabels" -}}
+app.kubernetes.io/name: {{ include "kubeadp.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 
 {{/*
 Controller labels
 */}}
-{{- define "kubeopencode.controller.labels" -}}
-{{ include "kubeopencode.labels" . }}
+{{- define "kubeadp.controller.labels" -}}
+{{ include "kubeadp.labels" . }}
 app.kubernetes.io/component: controller
 {{- end }}
 
 {{/*
 Controller selector labels
 */}}
-{{- define "kubeopencode.controller.selectorLabels" -}}
-{{ include "kubeopencode.selectorLabels" . }}
+{{- define "kubeadp.controller.selectorLabels" -}}
+{{ include "kubeadp.selectorLabels" . }}
 app.kubernetes.io/component: controller
 {{- end }}
 
 {{/*
 Create the name of the controller service account to use
 */}}
-{{- define "kubeopencode.controller.serviceAccountName" -}}
+{{- define "kubeadp.controller.serviceAccountName" -}}
 {{- if .Values.controller.serviceAccount.name }}
 {{- .Values.controller.serviceAccount.name }}
 {{- else }}
-{{- printf "%s-controller" (include "kubeopencode.fullname" .) }}
+{{- printf "%s-controller" (include "kubeadp.fullname" .) }}
 {{- end }}
 {{- end }}
 
 {{/*
 Controller image
 */}}
-{{- define "kubeopencode.controller.image" -}}
+{{- define "kubeadp.controller.image" -}}
 {{- $tag := .Values.controller.image.tag | default .Chart.AppVersion }}
 {{- printf "%s:%s" .Values.controller.image.repository $tag }}
 {{- end }}
@@ -89,64 +89,64 @@ Controller image
 {{/*
 Agent image
 */}}
-{{- define "kubeopencode.agent.image" -}}
+{{- define "kubeadp.agent.image" -}}
 {{- printf "%s:%s" .Values.agent.image.repository .Values.agent.image.tag }}
 {{- end }}
 
 {{/*
 Namespace
 */}}
-{{- define "kubeopencode.namespace" -}}
+{{- define "kubeadp.namespace" -}}
 {{- default .Release.Namespace .Values.namespaceOverride }}
 {{- end }}
 
 {{/*
 Webhook labels
 */}}
-{{- define "kubeopencode.webhook.labels" -}}
-{{ include "kubeopencode.labels" . }}
+{{- define "kubeadp.webhook.labels" -}}
+{{ include "kubeadp.labels" . }}
 app.kubernetes.io/component: webhook
 {{- end }}
 
 {{/*
 Webhook selector labels
 */}}
-{{- define "kubeopencode.webhook.selectorLabels" -}}
-{{ include "kubeopencode.selectorLabels" . }}
+{{- define "kubeadp.webhook.selectorLabels" -}}
+{{ include "kubeadp.selectorLabels" . }}
 app.kubernetes.io/component: webhook
 {{- end }}
 
 {{/*
 Server labels
 */}}
-{{- define "kubeopencode.server.labels" -}}
-{{ include "kubeopencode.labels" . }}
+{{- define "kubeadp.server.labels" -}}
+{{ include "kubeadp.labels" . }}
 app.kubernetes.io/component: server
 {{- end }}
 
 {{/*
 Server selector labels
 */}}
-{{- define "kubeopencode.server.selectorLabels" -}}
-{{ include "kubeopencode.selectorLabels" . }}
+{{- define "kubeadp.server.selectorLabels" -}}
+{{ include "kubeadp.selectorLabels" . }}
 app.kubernetes.io/component: server
 {{- end }}
 
 {{/*
 Create the name of the server service account to use
 */}}
-{{- define "kubeopencode.server.serviceAccountName" -}}
+{{- define "kubeadp.server.serviceAccountName" -}}
 {{- if .Values.server.serviceAccount.name }}
 {{- .Values.server.serviceAccount.name }}
 {{- else }}
-{{- printf "%s-server" (include "kubeopencode.fullname" .) }}
+{{- printf "%s-server" (include "kubeadp.fullname" .) }}
 {{- end }}
 {{- end }}
 
 {{/*
 Server image
 */}}
-{{- define "kubeopencode.server.image" -}}
+{{- define "kubeadp.server.image" -}}
 {{- $tag := .Values.server.image.tag | default .Chart.AppVersion }}
 {{- printf "%s:%s" .Values.server.image.repository $tag }}
 {{- end }}
@@ -154,6 +154,6 @@ Server image
 {{/*
 Name of the server Service (server.service.name overrides the default).
 */}}
-{{- define "kubeopencode.server.serviceName" -}}
-{{- default (printf "%s-server" (include "kubeopencode.fullname" .)) .Values.server.service.name }}
+{{- define "kubeadp.server.serviceName" -}}
+{{- default (printf "%s-server" (include "kubeadp.fullname" .)) .Values.server.service.name }}
 {{- end }}

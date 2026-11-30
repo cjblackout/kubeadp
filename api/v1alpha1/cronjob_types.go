@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package v1alpha1
 
@@ -26,11 +26,11 @@ const (
 const (
 	// CronJobLabelKey is the label key added to Jobs created by a CronJob.
 	// The value is the CronJob name.
-	CronJobLabelKey = "kubeopencode.io/cronjob"
+	CronJobLabelKey = "kubeadp.io/cronjob"
 
 	// CronJobTriggerAnnotation is the annotation key used to manually trigger
 	// a CronJob to create a Job immediately.
-	CronJobTriggerAnnotation = "kubeopencode.io/trigger"
+	CronJobTriggerAnnotation = "kubeadp.io/trigger"
 )
 
 // +genclient
@@ -104,7 +104,7 @@ type CronJobSpec struct {
 	// MaxRetainedJobs is the maximum number of child Jobs (in any state)
 	// that can exist for this CronJob. When the limit is reached, new
 	// scheduled Jobs are skipped until existing Jobs are cleaned up
-	// (by global KubeOpenCodeConfig cleanup or manual deletion).
+	// (by global KubeadpConfig cleanup or manual deletion).
 	//
 	// This acts as a safety valve to prevent unbounded Job accumulation.
 	// Defaults to 10.

@@ -23,14 +23,14 @@ Kubernetes storage has three layers:
 Add `persistence` to your Agent spec:
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: persistent-agent
 spec:
-  executorImage: ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest
+  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
   port: 4096
   persistence:
     sessions:
@@ -104,13 +104,13 @@ Agents can be suspended to save compute resources. `spec.suspend` is the single 
 Set `spec.suspend: true` to scale the Deployment to 0 replicas. PVCs and Service are retained.
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: suspendable-agent
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
   suspend: true    # scales deployment to 0
   persistence:
     sessions:
@@ -127,13 +127,13 @@ spec:
 Configure `spec.standby` for automatic lifecycle management. The controller manages `spec.suspend` automatically — suspending after idle timeout and resuming when new Jobs arrive.
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: auto-scaling-agent
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
   standby:
     idleTimeout: "30m"    # auto-suspend after 30 minutes with no jobs
   persistence:
@@ -151,7 +151,7 @@ spec:
 4. New Job arrives → controller sets `spec.suspend = false` → Deployment scales back to 1
 5. Agent becomes ready (~30-60s cold start) → queued Job executes
 
-**Connection-aware idle detection:** The standby system considers both active Jobs and active user connections (web terminal, `kubeoc agent attach`). While a user is connected, the idle timer is deferred — your interactive session won't be interrupted by auto-suspend. Connection activity is tracked via the `kubeopencode.io/last-connection-active` annotation, updated every 60 seconds by the web terminal handler and CLI. See [ADR 0028](https://github.com/kubeopencode/kubeopencode/blob/main/docs/adr/0028-connection-aware-standby.md) for details.
+**Connection-aware idle detection:** The standby system considers both active Jobs and active user connections (web terminal, `kubeoc agent attach`). While a user is connected, the idle timer is deferred — your interactive session won't be interrupted by auto-suspend. Connection activity is tracked via the `kubeadp.io/last-connection-active` annotation, updated every 60 seconds by the web terminal handler and CLI. See [ADR 0028](https://github.com/cjblackout/kubeadp/blob/main/docs/adr/0028-connection-aware-standby.md) for details.
 
 **Manual override:** Even with standby configured, you can still manually suspend/resume. The controller will resume automatically when new Jobs arrive.
 

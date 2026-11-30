@@ -13,7 +13,7 @@ Stop a running Job using an annotation. This is the recommended way to terminate
 The annotation stops the Job's worker job as well as its submit Pod (the worker job is killed, its worktree is kept until the Job is deleted). The same applies when a Job times out.
 
 ```bash
-kubectl annotate job my-job kubeopencode.io/stop=true
+kubectl annotate job my-job kubeadp.io/stop=true
 ```
 
 When this annotation is detected:

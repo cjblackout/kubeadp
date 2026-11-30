@@ -8,13 +8,13 @@ Originally Accepted (2025-12-10)
 
 ## Context
 
-When presenting KubeOpenCode, two important design questions were raised:
+When presenting kubeadp, two important design questions were raised:
 
 1. **Why use a declarative API for Task?** Task appears to be a one-off execution rather than a "desired state" that should be maintained. Traditional Kubernetes declarative resources (like Deployment) describe a state that controllers continuously reconcile toward. Task, however, represents a single execution - once completed, there's nothing to maintain.
 
 2. **Why not use Kubernetes Jobs directly?** Jobs are the native Kubernetes primitive for running tasks to completion. Why introduce an additional abstraction layer?
 
-These are fundamental questions about the design philosophy of KubeOpenCode that deserve clear documentation.
+These are fundamental questions about the design philosophy of kubeadp that deserve clear documentation.
 
 ## Decision
 
@@ -95,12 +95,12 @@ With raw Jobs, users would need to manually:
 Agent centralizes execution environment configuration:
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: default
 spec:
-  agentImage: ghcr.io/kubeopencode/kubeopencode-agent-opencode:latest
+  agentImage: ghcr.io/cjblackout/kubeadp-agent:latest
   credentials:
     - name: github-token
       secretRef:
@@ -110,7 +110,7 @@ spec:
   scheduling:
     nodeSelector:
       workload-type: ai-agent
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
 ```
 
 Multiple Tasks share this configuration without repetition. With raw Jobs, each Job would need complete environment specification.
@@ -123,7 +123,7 @@ For running the same task across multiple targets, use Helm, Kustomize, or other
 # Helm template example
 {{- range .Values.tasks }}
 ---
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Task
 metadata:
   name: {{ .name }}
@@ -157,12 +157,12 @@ This approach:
 
 ### 4. Why We Removed Batch/BatchRun CRDs
 
-Initially, KubeOpenCode included Batch and BatchRun CRDs for batch operations. We removed them because:
+Initially, kubeadp included Batch and BatchRun CRDs for batch operations. We removed them because:
 
 1. **Kubernetes-native alternative exists**: Helm, Kustomize, and other templating tools already solve the "create multiple similar resources" problem
 2. **Reduced complexity**: Two fewer CRDs to maintain and document
 3. **Better tooling integration**: Works naturally with ArgoCD, Flux, and other GitOps tools
-4. **Separation of concerns**: KubeOpenCode focuses on task execution, templating is handled by external tools
+4. **Separation of concerns**: kubeadp focuses on task execution, templating is handled by external tools
 
 ## Consequences
 
@@ -192,4 +192,4 @@ Initially, KubeOpenCode included Batch and BatchRun CRDs for batch operations. W
 
 - [Kubernetes Jobs Documentation](https://kubernetes.io/docs/concepts/workloads/controllers/job/)
 - [Operator Pattern](https://kubernetes.io/docs/concepts/extend-kubernetes/operator/)
-- [KubeOpenCode Architecture](../architecture.md)
+- [kubeadp Architecture](../architecture.md)

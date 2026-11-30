@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package main
 
@@ -21,8 +21,8 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
-	"github.com/kubeopencode/kubeopencode/internal/controller"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/controller"
 )
 
 var (
@@ -32,21 +32,21 @@ var (
 
 func init() {
 	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
-	utilruntime.Must(kubeopenv1alpha1.AddToScheme(scheme))
+	utilruntime.Must(kubeadpv1alpha1.AddToScheme(scheme))
 
 	rootCmd.AddCommand(controllerCmd)
 }
 
 var controllerCmd = &cobra.Command{
 	Use:   "controller",
-	Short: "Start the KubeOpenCode controller",
-	Long: `Start the KubeOpenCode Kubernetes controller.
+	Short: "Start the kubeadp controller",
+	Long: `Start the kubeadp Kubernetes controller.
 
 The controller watches for Job resources and manages their execution
 as Kubernetes Jobs using the referenced Agent configuration.
 
 Example:
-  kubeopencode controller --metrics-bind-address=:8080 --health-probe-bind-address=:8081`,
+  kubeadp controller --metrics-bind-address=:8080 --health-probe-bind-address=:8081`,
 	RunE: runController,
 }
 
@@ -109,7 +109,7 @@ func runController(cmd *cobra.Command, args []string) error {
 		WebhookServer:          webhookServer,
 		HealthProbeBindAddress: probeAddr,
 		LeaderElection:         enableLeaderElection,
-		LeaderElectionID:       "kubeopencode.io",
+		LeaderElectionID:       "kubeadp.io",
 		// LeaderElectionReleaseOnCancel defines if the leader should step down voluntarily
 		// when the Manager ends. This requires the binary to immediately end when the
 		// Manager is stopped, otherwise, this setting is unsafe. Setting this significantly

@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package v1alpha1
 
@@ -94,20 +94,20 @@ const (
 	ReasonJobLost = "lost"
 
 	// AnnotationModelFallback is the annotation fallback key for model
-	AnnotationModelFallback = "kubeopencode.io/model"
+	AnnotationModelFallback = "kubeadp.io/model"
 	// AnnotationProjectFallback is the annotation fallback key for project
-	AnnotationProjectFallback = "kubeopencode.io/project"
+	AnnotationProjectFallback = "kubeadp.io/project"
 	// WorkerJobFinalizer keeps the Job until its worker job has been cleaned up.
-	WorkerJobFinalizer = "kubeopencode.io/worker-job"
+	WorkerJobFinalizer = "kubeadp.io/worker-job"
 	// AnnotationRetainWorkerJob ("true") keeps the worker job when the Job is deleted.
-	AnnotationRetainWorkerJob = "kubeopencode.io/retain-worker-job"
+	AnnotationRetainWorkerJob = "kubeadp.io/retain-worker-job"
 	// LabelForkedFrom names the Job a forked Job was created from.
-	LabelForkedFrom = "kubeopencode.io/forked-from"
+	LabelForkedFrom = "kubeadp.io/forked-from"
 
 	// AnnotationRetryNonce is the annotation key to trigger a declarative retry
-	AnnotationRetryNonce = "kubeopencode.io/retry"
+	AnnotationRetryNonce = "kubeadp.io/retry"
 	// AnnotationRetryPrompt is the optional follow-up prompt for a retry annotation
-	AnnotationRetryPrompt = "kubeopencode.io/retry-prompt"
+	AnnotationRetryPrompt = "kubeadp.io/retry-prompt"
 )
 
 // +genclient
@@ -244,7 +244,7 @@ type JobSpec struct {
 
 	// Project specifies the target project repository name for this job.
 	// Maps to POST /api/v1/jobs project field.
-	// Fallback annotation: kubeopencode.io/project.
+	// Fallback annotation: kubeadp.io/project.
 	// +optional
 	Project string `json:"project,omitempty"`
 
@@ -255,7 +255,7 @@ type JobSpec struct {
 
 	// Model specifies the LLM model to use for this job execution.
 	// Maps to POST /api/v1/jobs model.
-	// Fallback annotation: kubeopencode.io/model.
+	// Fallback annotation: kubeadp.io/model.
 	// +optional
 	Model string `json:"model,omitempty"`
 
@@ -334,7 +334,7 @@ type SessionInfo struct {
 	ID string `json:"id,omitempty"`
 
 	// Title is the session title used when creating the session.
-	// Format: "kubeopencode/<namespace>/<job-name>"
+	// Format: "kubeadp/<namespace>/<job-name>"
 	// +optional
 	Title string `json:"title,omitempty"`
 

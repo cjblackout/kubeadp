@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package handlers
 
@@ -15,9 +15,9 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
-	"github.com/kubeopencode/kubeopencode/internal/controller"
-	"github.com/kubeopencode/kubeopencode/internal/kubeadp"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/controller"
+	"github.com/cjblackout/kubeadp/internal/kubeadp"
 )
 
 var sessionLog = ctrl.Log.WithName("job-session")
@@ -27,7 +27,7 @@ const sessionProxyTimeout = 30 * time.Second
 
 // JobSessionHandler handles proxying session-related requests from a Job
 // to the corresponding Agent's kubeadp-agent worker (the Job session ID is the job ID).
-// This enables the KubeOpenCode UI to display conversation history without
+// This enables the kubeadp UI to display conversation history without
 // requiring direct access to the Agent's worker API.
 type JobSessionHandler struct {
 	defaultClient client.Client
@@ -47,7 +47,7 @@ func (h *JobSessionHandler) resolveJobSessionURL(ctx context.Context, namespace,
 	k8sClient := clientFromContext(ctx, h.defaultClient)
 
 	// Get the Job
-	var job kubeopenv1alpha1.Job
+	var job kubeadpv1alpha1.Job
 	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: jobName}, &job); err != nil {
 		return "", "", "", fmt.Errorf("job not found: %w", err)
 	}
@@ -74,7 +74,7 @@ func (h *JobSessionHandler) resolveJobSessionURL(ctx context.Context, namespace,
 	if agentName == "" {
 		return "", "", "", fmt.Errorf("job %q has no agent reference", jobName)
 	}
-	var agent kubeopenv1alpha1.Agent
+	var agent kubeadpv1alpha1.Agent
 	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: agentName}, &agent); err != nil {
 		return "", "", "", fmt.Errorf("agent not found: %w", err)
 	}

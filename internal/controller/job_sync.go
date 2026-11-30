@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package controller
 
@@ -17,8 +17,8 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
-	"github.com/kubeopencode/kubeopencode/internal/kubeadp"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/kubeadp"
 )
 
 // syncWorkerJob polls the worker for job status while status.jobId is known,
@@ -26,7 +26,7 @@ import (
 // workerSyncRetryDelay is how long a Job waits before the worker sync is retried after a transient problem.
 const workerSyncRetryDelay = 10 * time.Second
 
-func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeopenv1alpha1.Job) (ctrl.Result, error) {
+func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.Job) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
 
 	if job.Status.JobID == "" {
@@ -39,7 +39,7 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeopenv1alpha1
 		return ctrl.Result{}, nil
 	}
 
-	agent := &kubeopenv1alpha1.Agent{}
+	agent := &kubeadpv1alpha1.Agent{}
 	if err := r.Get(ctx, types.NamespacedName{Name: agentName, Namespace: job.Namespace}, agent); err != nil {
 		// Transient (informer lag, Agent being recreated): keep polling, or a finished worker job
 		// would leave the Job Running (holding its slot) until something touches it.
@@ -72,18 +72,18 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeopenv1alpha1
 		if apiErr, ok := err.(*kubeadp.APIError); ok && apiErr.Status == 404 {
 			// Job not found on worker -> lost
 			if job.Status.Worker == nil {
-				job.Status.Worker = &kubeopenv1alpha1.WorkerJobStatus{}
+				job.Status.Worker = &kubeadpv1alpha1.WorkerJobStatus{}
 			}
 			job.Status.Worker.Status = "lost"
-			job.Status.Phase = kubeopenv1alpha1.JobPhaseFailed
+			job.Status.Phase = kubeadpv1alpha1.JobPhaseFailed
 			now := metav1.Now()
 			if job.Status.CompletionTime == nil {
 				job.Status.CompletionTime = &now
 			}
 			meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
-				Type:    kubeopenv1alpha1.ReasonJobLost,
+				Type:    kubeadpv1alpha1.ReasonJobLost,
 				Status:  metav1.ConditionTrue,
-				Reason:  kubeopenv1alpha1.ReasonJobLost,
+				Reason:  kubeadpv1alpha1.ReasonJobLost,
 				Message: fmt.Sprintf("job %s was lost on worker", jobID),
 			})
 			_ = r.Status().Update(ctx, job)
@@ -93,7 +93,7 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeopenv1alpha1
 		// Failure to reach worker sets WorkerReachable=False, never fails the Job
 		logger.V(1).Info("worker unreachable during job sync", "error", err)
 		meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
-			Type:    kubeopenv1alpha1.ConditionTypeWorkerReachable,
+			Type:    kubeadpv1alpha1.ConditionTypeWorkerReachable,
 			Status:  metav1.ConditionFalse,
 			Reason:  "WorkerUnreachable",
 			Message: err.Error(),
@@ -104,7 +104,7 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeopenv1alpha1
 
 	// Worker is reachable
 	meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
-		Type:    kubeopenv1alpha1.ConditionTypeWorkerReachable,
+		Type:    kubeadpv1alpha1.ConditionTypeWorkerReachable,
 		Status:  metav1.ConditionTrue,
 		Reason:  "WorkerReachable",
 		Message: "Worker API responded successfully",
@@ -112,7 +112,7 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeopenv1alpha1
 
 	// Update job status fields (the worker is known from here on: only now is a status written)
 	if job.Status.Worker == nil {
-		job.Status.Worker = &kubeopenv1alpha1.WorkerJobStatus{}
+		job.Status.Worker = &kubeadpv1alpha1.WorkerJobStatus{}
 	}
 	job.Status.Worker.Status = wjob.Status
 	if wjob.Engine != "" {
@@ -134,9 +134,9 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeopenv1alpha1
 	// Query todo and permissions while running if supported
 	if wjob.Status == "running" {
 		if todoList, err := client.Todo(ctx, jobID); err == nil {
-			var items []kubeopenv1alpha1.TodoItemStatus
+			var items []kubeadpv1alpha1.TodoItemStatus
 			for _, item := range todoList {
-				items = append(items, kubeopenv1alpha1.TodoItemStatus{
+				items = append(items, kubeadpv1alpha1.TodoItemStatus{
 					Content: item.Content,
 					Status:  item.Status,
 				})
@@ -161,7 +161,7 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeopenv1alpha1
 				}
 			}
 			if res.Usage != nil {
-				usage := &kubeopenv1alpha1.TokenUsage{
+				usage := &kubeadpv1alpha1.TokenUsage{
 					Input:     res.Usage.InputTokens,
 					Output:    res.Usage.OutputTokens,
 					Reasoning: res.Usage.ReasoningTokens,
@@ -171,9 +171,9 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeopenv1alpha1
 				job.Status.Worker.Usage = usage
 				job.Status.Worker.Cost = costStr
 				if job.Status.Session == nil {
-					job.Status.Session = &kubeopenv1alpha1.SessionInfo{}
+					job.Status.Session = &kubeadpv1alpha1.SessionInfo{}
 				}
-				job.Status.Session.Summary = &kubeopenv1alpha1.SessionSummary{
+				job.Status.Session.Summary = &kubeadpv1alpha1.SessionSummary{
 					Cost:       costStr,
 					TokenUsage: usage,
 				}
@@ -210,9 +210,9 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeopenv1alpha1
 // done -> Completed
 // failed|incomplete|quota-exhausted -> Completed with condition Succeeded=False and a CamelCase reason (Failed, Incomplete, QuotaExhausted)
 // self-terminated|killed -> Completed with condition Stopped (reason SelfTerminated, Killed)
-func mapWorkerStatusToJobOutcome(job *kubeopenv1alpha1.Job, status string) {
+func mapWorkerStatusToJobOutcome(job *kubeadpv1alpha1.Job, status string) {
 	job.Status.ObservedGeneration = job.Generation
-	job.Status.Phase = kubeopenv1alpha1.JobPhaseCompleted
+	job.Status.Phase = kubeadpv1alpha1.JobPhaseCompleted
 	if job.Status.CompletionTime == nil {
 		now := metav1.Now()
 		job.Status.CompletionTime = &now
@@ -221,21 +221,21 @@ func mapWorkerStatusToJobOutcome(job *kubeopenv1alpha1.Job, status string) {
 	switch status {
 	case "done":
 		meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
-			Type:    kubeopenv1alpha1.ConditionTypeSucceeded,
+			Type:    kubeadpv1alpha1.ConditionTypeSucceeded,
 			Status:  metav1.ConditionTrue,
 			Reason:  "Completed",
 			Message: "Job completed successfully",
 		})
 	case "failed", "incomplete", "quota-exhausted":
 		meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
-			Type:    kubeopenv1alpha1.ConditionTypeSucceeded,
+			Type:    kubeadpv1alpha1.ConditionTypeSucceeded,
 			Status:  metav1.ConditionFalse,
 			Reason:  workerStatusReason(status),
 			Message: fmt.Sprintf("Job finished with status %s", status),
 		})
 	case "self-terminated", "killed":
 		meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
-			Type:    kubeopenv1alpha1.ConditionTypeStopped,
+			Type:    kubeadpv1alpha1.ConditionTypeStopped,
 			Status:  metav1.ConditionTrue,
 			Reason:  workerStatusReason(status),
 			Message: fmt.Sprintf("Job stopped with status %s", status),
@@ -249,15 +249,15 @@ func mapWorkerStatusToJobOutcome(job *kubeopenv1alpha1.Job, status string) {
 func workerStatusReason(status string) string {
 	switch status {
 	case "failed":
-		return kubeopenv1alpha1.ReasonJobFailed
+		return kubeadpv1alpha1.ReasonJobFailed
 	case "incomplete":
-		return kubeopenv1alpha1.ReasonJobIncomplete
+		return kubeadpv1alpha1.ReasonJobIncomplete
 	case "quota-exhausted":
-		return kubeopenv1alpha1.ReasonJobQuotaExhausted
+		return kubeadpv1alpha1.ReasonJobQuotaExhausted
 	case "killed":
-		return kubeopenv1alpha1.ReasonJobKilled
+		return kubeadpv1alpha1.ReasonJobKilled
 	case "self-terminated":
-		return kubeopenv1alpha1.ReasonJobSelfTerminated
+		return kubeadpv1alpha1.ReasonJobSelfTerminated
 	}
 	var b strings.Builder
 	upper := true
@@ -292,7 +292,7 @@ func isTerminalJobStatus(s string) bool {
 }
 
 // parseDiffStat parses summary line of git diff --stat (e.g., "3 files changed, 25 insertions(+), 5 deletions(-)")
-func parseDiffStat(diff string) *kubeopenv1alpha1.DiffStat {
+func parseDiffStat(diff string) *kubeadpv1alpha1.DiffStat {
 	lines := strings.Split(strings.TrimSpace(diff), "\n")
 	if len(lines) == 0 {
 		return nil
@@ -317,7 +317,7 @@ func parseDiffStat(diff string) *kubeopenv1alpha1.DiffStat {
 		}
 	}
 
-	return &kubeopenv1alpha1.DiffStat{
+	return &kubeadpv1alpha1.DiffStat{
 		Files:     files,
 		Additions: adds,
 		Deletions: dels,

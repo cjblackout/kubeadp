@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package handlers
 
@@ -19,9 +19,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
-	"github.com/kubeopencode/kubeopencode/internal/controller"
-	"github.com/kubeopencode/kubeopencode/internal/server/types"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/controller"
+	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
 // ClientContextKey is the context key for the impersonated Kubernetes client.
@@ -58,7 +58,7 @@ func (h *AgentHandler) ListAll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var agentList kubeopenv1alpha1.AgentList
+	var agentList kubeadpv1alpha1.AgentList
 	listOpts := BuildListOptions("", filterOpts) // empty namespace = all namespaces
 
 	if err := k8sClient.List(ctx, &agentList, listOpts...); err != nil {
@@ -67,7 +67,7 @@ func (h *AgentHandler) ListAll(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Filter by name (in-memory)
-	var filteredItems []kubeopenv1alpha1.Agent
+	var filteredItems []kubeadpv1alpha1.Agent
 	for _, agent := range agentList.Items {
 		if MatchesNameFilter(agent.Name, filterOpts.Name) {
 			filteredItems = append(filteredItems, agent)
@@ -121,7 +121,7 @@ func (h *AgentHandler) List(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var agentList kubeopenv1alpha1.AgentList
+	var agentList kubeadpv1alpha1.AgentList
 	listOpts := BuildListOptions(namespace, filterOpts)
 
 	if err := k8sClient.List(ctx, &agentList, listOpts...); err != nil {
@@ -130,7 +130,7 @@ func (h *AgentHandler) List(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Filter by name (in-memory)
-	var filteredItems []kubeopenv1alpha1.Agent
+	var filteredItems []kubeadpv1alpha1.Agent
 	for _, agent := range agentList.Items {
 		if MatchesNameFilter(agent.Name, filterOpts.Name) {
 			filteredItems = append(filteredItems, agent)
@@ -179,7 +179,7 @@ func (h *AgentHandler) Get(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	k8sClient := h.getClient(ctx)
 
-	var agent kubeopenv1alpha1.Agent
+	var agent kubeadpv1alpha1.Agent
 	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &agent); err != nil {
 		writeError(w, http.StatusNotFound, "Agent not found", err.Error())
 		return
@@ -189,7 +189,7 @@ func (h *AgentHandler) Get(w http.ResponseWriter, r *http.Request) {
 }
 
 // agentToResponse converts an Agent CRD to an API response
-func agentToResponse(agent *kubeopenv1alpha1.Agent) types.AgentResponse {
+func agentToResponse(agent *kubeadpv1alpha1.Agent) types.AgentResponse {
 	resp := types.AgentResponse{
 		Name:               agent.Name,
 		Namespace:          agent.Namespace,
@@ -291,7 +291,7 @@ func rawExtensionToMap(raw *runtime.RawExtension) map[string]interface{} {
 }
 
 // pluginsToInfo converts CRD PluginSpec slice to API PluginInfo slice.
-func pluginsToInfo(plugins []kubeopenv1alpha1.PluginSpec) []types.PluginInfo {
+func pluginsToInfo(plugins []kubeadpv1alpha1.PluginSpec) []types.PluginInfo {
 	if len(plugins) == 0 {
 		return nil
 	}
@@ -336,12 +336,12 @@ func (h *AgentHandler) Create(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      req.Name,
 			Namespace: namespace,
 		},
-		Spec: kubeopenv1alpha1.AgentSpec{
+		Spec: kubeadpv1alpha1.AgentSpec{
 			Profile:            req.Profile,
 			WorkspaceDir:       req.WorkspaceDir,
 			ServiceAccountName: req.ServiceAccountName,
@@ -353,7 +353,7 @@ func (h *AgentHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.TemplateRef != nil {
-		agent.Spec.TemplateRef = &kubeopenv1alpha1.AgentTemplateReference{
+		agent.Spec.TemplateRef = &kubeadpv1alpha1.AgentTemplateReference{
 			Name: req.TemplateRef.Name,
 		}
 	}
@@ -364,15 +364,15 @@ func (h *AgentHandler) Create(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "Invalid standby.idleTimeout format", fmt.Sprintf("expected Go duration (e.g. 30m, 1h): %v", err))
 			return
 		}
-		agent.Spec.Standby = &kubeopenv1alpha1.StandbyConfig{
+		agent.Spec.Standby = &kubeadpv1alpha1.StandbyConfig{
 			IdleTimeout: metav1.Duration{Duration: d},
 		}
 	}
 
 	if req.Persistence != nil {
-		agent.Spec.Persistence = &kubeopenv1alpha1.PersistenceConfig{}
+		agent.Spec.Persistence = &kubeadpv1alpha1.PersistenceConfig{}
 		if req.Persistence.Sessions != nil {
-			agent.Spec.Persistence.Sessions = &kubeopenv1alpha1.VolumePersistence{
+			agent.Spec.Persistence.Sessions = &kubeadpv1alpha1.VolumePersistence{
 				Size: req.Persistence.Sessions.Size,
 			}
 			if req.Persistence.Sessions.StorageClassName != "" {
@@ -381,7 +381,7 @@ func (h *AgentHandler) Create(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if req.Persistence.Workspace != nil {
-			agent.Spec.Persistence.Workspace = &kubeopenv1alpha1.VolumePersistence{
+			agent.Spec.Persistence.Workspace = &kubeadpv1alpha1.VolumePersistence{
 				Size: req.Persistence.Workspace.Size,
 			}
 			if req.Persistence.Workspace.StorageClassName != "" {
@@ -396,7 +396,7 @@ func (h *AgentHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.Proxy != nil {
-		agent.Spec.Proxy = &kubeopenv1alpha1.ProxyConfig{
+		agent.Spec.Proxy = &kubeadpv1alpha1.ProxyConfig{
 			HttpProxy:  req.Proxy.HttpProxy,
 			HttpsProxy: req.Proxy.HttpsProxy,
 			NoProxy:    req.Proxy.NoProxy,
@@ -439,7 +439,7 @@ func (h *AgentHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	k8sClient := h.getClient(ctx)
 
-	var agent kubeopenv1alpha1.Agent
+	var agent kubeadpv1alpha1.Agent
 	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &agent); err != nil {
 		if apierrors.IsNotFound(err) {
 			writeError(w, http.StatusNotFound, "Agent not found", err.Error())
@@ -471,13 +471,13 @@ func (h *AgentHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var submitted kubeopenv1alpha1.Agent
+	var submitted kubeadpv1alpha1.Agent
 	if err := yaml.Unmarshal(body, &submitted); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid YAML", err.Error())
 		return
 	}
 
-	var existing kubeopenv1alpha1.Agent
+	var existing kubeadpv1alpha1.Agent
 	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &existing); err != nil {
 		if apierrors.IsNotFound(err) {
 			writeError(w, http.StatusNotFound, "Agent not found", err.Error())
@@ -514,7 +514,7 @@ func (h *AgentHandler) GetShare(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	k8sClient := h.getClient(ctx)
 
-	var agent kubeopenv1alpha1.Agent
+	var agent kubeadpv1alpha1.Agent
 	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &agent); err != nil {
 		writeError(w, http.StatusNotFound, "Agent not found", err.Error())
 		return
@@ -567,7 +567,7 @@ func (h *AgentHandler) UpdateShare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var agent kubeopenv1alpha1.Agent
+	var agent kubeadpv1alpha1.Agent
 	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &agent); err != nil {
 		if apierrors.IsNotFound(err) {
 			writeError(w, http.StatusNotFound, "Agent not found", err.Error())
@@ -577,7 +577,7 @@ func (h *AgentHandler) UpdateShare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	shareConfig := &kubeopenv1alpha1.ShareConfig{
+	shareConfig := &kubeadpv1alpha1.ShareConfig{
 		Enabled:    req.Enabled,
 		AllowedIPs: req.AllowedIPs,
 	}
@@ -609,7 +609,7 @@ func (h *AgentHandler) DeleteShare(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	k8sClient := h.getClient(ctx)
 
-	var agent kubeopenv1alpha1.Agent
+	var agent kubeadpv1alpha1.Agent
 	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &agent); err != nil {
 		if apierrors.IsNotFound(err) {
 			writeError(w, http.StatusNotFound, "Agent not found", err.Error())
@@ -634,7 +634,7 @@ func (h *AgentHandler) setSuspendState(w http.ResponseWriter, r *http.Request, s
 	ctx := r.Context()
 	k8sClient := h.getClient(ctx)
 
-	var agent kubeopenv1alpha1.Agent
+	var agent kubeadpv1alpha1.Agent
 	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &agent); err != nil {
 		if apierrors.IsNotFound(err) {
 			writeError(w, http.StatusNotFound, "Agent not found", err.Error())
@@ -646,7 +646,7 @@ func (h *AgentHandler) setSuspendState(w http.ResponseWriter, r *http.Request, s
 
 	// Reject suspend if there are active jobs (Running, Queued, Pending)
 	if suspend {
-		var jobList kubeopenv1alpha1.JobList
+		var jobList kubeadpv1alpha1.JobList
 		if err := k8sClient.List(ctx, &jobList,
 			client.InNamespace(namespace),
 			client.MatchingLabels{controller.AgentLabelKey: name},
@@ -656,8 +656,8 @@ func (h *AgentHandler) setSuspendState(w http.ResponseWriter, r *http.Request, s
 		}
 		for i := range jobList.Items {
 			phase := jobList.Items[i].Status.Phase
-			if phase == kubeopenv1alpha1.JobPhaseRunning ||
-				phase == kubeopenv1alpha1.JobPhasePending ||
+			if phase == kubeadpv1alpha1.JobPhaseRunning ||
+				phase == kubeadpv1alpha1.JobPhasePending ||
 				phase == "" {
 				writeError(w, http.StatusConflict, "Cannot suspend agent", "Agent has active jobs")
 				return

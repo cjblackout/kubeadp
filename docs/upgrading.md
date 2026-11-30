@@ -6,14 +6,14 @@ This document describes how to upgrade kubeadp on an existing cluster.
 
 - `helm` CLI installed
 - `kubectl` or `oc` CLI with cluster admin access
-- Access to the target cluster (`kubeopencode-system` namespace)
+- Access to the target cluster (`kubeadp-system` namespace)
 
 ## Upgrade Steps
 
 ### Step 1: Check Current Version
 
 ```bash
-helm list -n kubeopencode-system
+helm list -n kubeadp-system
 ```
 
 ### Step 2: Review Release Notes
@@ -29,9 +29,9 @@ gh release view NEW_VERSION
 ### Step 3: Upgrade via Helm
 
 ```bash
-helm upgrade kubeopencode oci://ghcr.io/cjblackout/helm-charts/kubeadp \
+helm upgrade kubeadp oci://ghcr.io/cjblackout/helm-charts/kubeadp \
   --version NEW_VERSION_BARE \
-  --namespace kubeopencode-system
+  --namespace kubeadp-system
 ```
 
 ### Step 4: Apply CRD Updates (REQUIRED)
@@ -52,29 +52,29 @@ kubectl apply -f charts/kubeadp/crds/
 ```bash
 helm pull oci://ghcr.io/cjblackout/helm-charts/kubeadp \
   --version NEW_VERSION_BARE --untar
-kubectl apply -f kubeopencode/crds/
-rm -rf kubeopencode/
+kubectl apply -f kubeadp/crds/
+rm -rf kubeadp/
 ```
 
 Verify CRDs are updated:
 
 ```bash
-kubectl get crd jobs.kubeopencode.io -o jsonpath='{.metadata.resourceVersion}'
-kubectl get crd agents.kubeopencode.io -o jsonpath='{.metadata.resourceVersion}'
+kubectl get crd jobs.kubeadp.io -o jsonpath='{.metadata.resourceVersion}'
+kubectl get crd agents.kubeadp.io -o jsonpath='{.metadata.resourceVersion}'
 ```
 
 ### Step 5: Verify Rollout
 
 ```bash
 # Check deployments are running
-kubectl rollout status deployment/kubeadp-controller -n kubeopencode-system
-kubectl rollout status deployment/kubeadp-server -n kubeopencode-system
+kubectl rollout status deployment/kubeadp-controller -n kubeadp-system
+kubectl rollout status deployment/kubeadp-server -n kubeadp-system
 
 # Verify pods are healthy
-kubectl get pods -n kubeopencode-system
+kubectl get pods -n kubeadp-system
 
 # Confirm version
-helm list -n kubeopencode-system
+helm list -n kubeadp-system
 ```
 
 ### Step 6: Validate
@@ -89,7 +89,7 @@ kubectl get agents -A
 kubectl get jobs -A
 
 # Check controller logs for errors
-kubectl logs -n kubeopencode-system deployment/kubeadp-controller --tail=50
+kubectl logs -n kubeadp-system deployment/kubeadp-controller --tail=50
 ```
 
 ## Rollback
@@ -97,7 +97,7 @@ kubectl logs -n kubeopencode-system deployment/kubeadp-controller --tail=50
 If something goes wrong, rollback to the previous version:
 
 ```bash
-helm rollback kubeopencode -n kubeopencode-system
+helm rollback kubeadp -n kubeadp-system
 ```
 
 > **Note**: Helm rollback does **not** rollback CRD changes. If you need to rollback CRDs, manually apply the CRDs from the previous version.

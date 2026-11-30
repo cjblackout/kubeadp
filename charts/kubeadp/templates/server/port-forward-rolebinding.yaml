@@ -2,14 +2,14 @@
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: {{ include "kubeopencode.fullname" . }}-port-forward
-  namespace: {{ include "kubeopencode.namespace" . }}
+  name: {{ include "kubeadp.fullname" . }}-port-forward
+  namespace: {{ include "kubeadp.namespace" . }}
   labels:
-    {{- include "kubeopencode.server.labels" . | nindent 4 }}
+    {{- include "kubeadp.server.labels" . | nindent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: {{ include "kubeopencode.fullname" . }}-port-forward
+  name: {{ include "kubeadp.fullname" . }}-port-forward
 subjects:
   {{- range .Values.server.portForward.subjects }}
   - kind: {{ .kind }}

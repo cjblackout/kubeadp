@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 // Package kubeadp provides a typed Go client for the kubeadp-agent worker HTTP API.
 //

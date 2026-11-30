@@ -4,30 +4,37 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.16.5
-  name: agenttemplates.kubeopencode.io
+  name: agents.kubeadp.io
 spec:
-  group: kubeopencode.io
+  group: kubeadp.io
   names:
-    kind: AgentTemplate
-    listKind: AgentTemplateList
-    plural: agenttemplates
+    kind: Agent
+    listKind: AgentList
+    plural: agents
     shortNames:
-    - agt
-    singular: agenttemplate
+    - ag
+    singular: agent
   scope: Namespaced
   versions:
   - additionalPrinterColumns:
-    - jsonPath: .spec.executorImage
-      name: Image
+    - jsonPath: .spec.profile
+      name: Profile
       priority: 1
       type: string
-    - jsonPath: .spec.workspaceDir
-      name: WorkspaceDir
+    - jsonPath: .spec.executorImage
+      name: Image
       priority: 1
       type: string
     - jsonPath: .spec.serviceAccountName
       name: ServiceAccount
       type: string
+    - jsonPath: .spec.maxConcurrentJobs
+      name: MaxJobs
+      priority: 1
+      type: integer
+    - jsonPath: .status.ready
+      name: Ready
+      type: boolean
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
@@ -35,10 +42,9 @@ spec:
     schema:
       openAPIV3Schema:
         description: |-
-          AgentTemplate defines a reusable base configuration for Agents.
-          Teams can maintain a single AgentTemplate with shared settings (images, contexts,
-          credentials, etc.) and individual users can create Agents that reference the
-          template, inheriting its configuration while optionally overriding specific fields.
+          Agent defines a running AI agent instance.
+          When created, the controller provisions a Deployment (running OpenCode server) and a Service.
+          Jobs reference Agents via agentRef and connect using `opencode run --attach`.
         properties:
           apiVersion:
             description: |-
@@ -58,7 +64,7 @@ spec:
           metadata:
             type: object
           spec:
-            description: Spec defines the template configuration
+            description: Spec defines the agent configuration
             properties:
               agentImage:
                 description: |-
@@ -73,11 +79,22 @@ spec:
                   AttachImage specifies the lightweight image used for --attach Pods.
 
                   Deprecated: ignored. Job Pods submit jobs to the Agent's kubeadp-agent
-                  worker through kubeopencode job-submit from the system image; no
+                  worker through kubeadp job-submit from the system image; no
                   attach image is used any more. Kept for CRD compatibility.
                 type: string
               caBundle:
-                description: CABundle configures custom CA certificates for TLS verification.
+                description: |-
+                  CABundle configures custom CA certificates for TLS verification.
+                  The CA bundle is mounted into all init containers (git-init, url-fetch, context-init)
+                  and the worker container, enabling HTTPS access to servers using private/self-signed CAs.
+
+                  Compatible with cert-manager trust-manager Bundle resources (ConfigMap with "ca-bundle.crt" key).
+
+                  Example:
+                    caBundle:
+                      configMapRef:
+                        name: custom-ca-bundle
+                        key: ca-bundle.crt
                 properties:
                   configMapRef:
                     description: |-
@@ -119,21 +136,55 @@ spec:
               command:
                 description: |-
                   Command specifies the entrypoint command for the agent container.
+                  This is optional and overrides the default ENTRYPOINT of the container image.
+
                   If not specified, defaults to:
                     ["sh", "-c", "/tools/opencode run \"$(cat ${WORKSPACE_DIR}/job.md)\""]
+
+                  The command defines HOW the agent executes jobs. Most users should not
+                  need to customize this. Override only if you need custom execution behavior.
+
+                  ## Example
+
+                    command: ["sh", "-c", "/tools/opencode run --format json \"$(cat /workspace/job.md)\""]
                 items:
                   type: string
                 type: array
               config:
                 description: |-
                   Config provides OpenCode configuration as an inline object.
-                  Mutually exclusive with configRef.
+                  This configuration is written to /tools/opencode.json and the OPENCODE_CONFIG
+                  environment variable is set to point to this file.
+
+                  The config should be a valid JSON object compatible with OpenCode's config schema.
+                  See: https://opencode.ai/config.json for the schema.
+
+                  Mutually exclusive with configRef — use one or the other.
+
+                  Example:
+                    config:
+                      model: opencode/big-pickle
+                      small_model: opencode/big-pickle
                 x-kubernetes-preserve-unknown-fields: true
               configRef:
                 description: |-
-                  ConfigRef references an external source for the OpenCode configuration JSON.
-                  The controller reads the referenced resource and uses its content the same way as inline config.
-                  Mutually exclusive with config.
+                  ConfigMapRef references a ConfigMap containing the OpenCode configuration.
+                  The controller reads the ConfigMap at reconcile time and uses its content
+                  the same way as inline config (written to /tools/opencode.json, with
+                  skills/plugins injected before writing).
+
+                  The ConfigMap must contain a key with the OpenCode config JSON.
+                  If key is omitted, defaults to "opencode.json".
+                  The value must be a valid JSON object compatible with OpenCode's config schema.
+                  See: https://opencode.ai/config.json for the schema.
+
+                  Mutually exclusive with config — use one or the other.
+
+                  Example:
+                    configRef:
+                      configMapRef:
+                        name: my-opencode-config
+                        key: config.json
                 properties:
                   configMapRef:
                     description: |-
@@ -176,8 +227,17 @@ spec:
                 - message: only one of configMapRef or secretRef can be specified
                   rule: '!(has(self.configMapRef) && has(self.secretRef))'
               contexts:
-                description: Contexts provides default contexts for all jobs using
-                  Agents derived from this template.
+                description: |-
+                  Contexts provides default contexts for all jobs using this Agent.
+                  These have the lowest priority in context merging.
+
+                  Context priority (lowest to highest):
+                    1. Agent.contexts (Agent-level defaults)
+                    2. Job.contexts (Job-specific contexts)
+                    3. Job.description (highest, becomes ${WORKSPACE_DIR}/job.md)
+
+                  Use this for organization-wide defaults like coding standards, security policies,
+                  or common tool configurations that should apply to all jobs.
                 items:
                   description: |-
                     ContextItem defines context with content and mount path.
@@ -322,7 +382,7 @@ spec:
                     runtime:
                       description: |-
                         Runtime context (optional when Type == "Runtime")
-                        Enables KubeOpenCode platform awareness. The controller injects a system prompt
+                        Enables kubeadp platform awareness. The controller injects a system prompt
                         that explains the runtime environment to the agent.
                       type: object
                     text:
@@ -406,8 +466,16 @@ spec:
                     rule: self.type != 'Git' || has(self.mountPath)
                 type: array
               credentials:
-                description: Credentials defines secrets that should be available
-                  to the agent.
+                description: |-
+                  Credentials defines secrets that should be available to the agent.
+                  Similar to GitHub Actions secrets, these can be mounted as files or
+                  exposed as environment variables.
+
+                  Example use cases:
+                    - GitHub token for repository access (env: GITHUB_TOKEN)
+                    - SSH keys for git operations (file: ~/.ssh/id_rsa)
+                    - API keys for external services (env: ANTHROPIC_API_KEY)
+                    - Cloud credentials (file: ~/.config/gcloud/credentials.json)
                 items:
                   description: |-
                     Credential represents a secret that should be available to the agent.
@@ -485,19 +553,33 @@ spec:
                   - agy
                   - claude
                 description: |-
-                  Engine specifies the default execution engine for Agents using this template.
-                  Maps to worker.default_engine.
+                  Engine specifies the execution engine for the Agent.
+                  Single source of truth that maps to worker.default_engine.
                 type: string
               executorImage:
                 description: |-
                   ExecutorImage specifies the main worker container image for job execution.
-                  If not specified, defaults to the kubeadp image itself.
+                  The container image that actually runs the kubeadp-agent worker in the
+                  server Deployment. When set explicitly, the kubeadp-init container
+                  provisions /tools with kubeadp-agent, agent-run and the opencode CLI.
+                  If not specified, the kubeadp-image itself runs the worker.
                 type: string
               extraPorts:
                 description: |-
                   ExtraPorts defines additional ports to expose on the Agent's Service and Deployment.
-                  These serve as defaults for Agents derived from this template.
-                  Agents can override this list in their own spec.
+                  This is useful for DinD scenarios where containers running inside the agent
+                  need to be accessible from outside (e.g., web application UIs, VS Code server,
+                  database ports for debugging).
+
+                  Each extra port is added to both the Deployment's container ports and the
+                  Agent's Service. Users can then access them via kubectl port-forward or Ingress.
+
+                  Example:
+                    extraPorts:
+                      - name: webapp
+                        port: 3000
+                      - name: vscode
+                        port: 8080
                 items:
                   description: |-
                     ExtraPort defines an additional port to expose on the Agent's Service and Deployment.
@@ -533,7 +615,18 @@ spec:
               imagePullSecrets:
                 description: |-
                   ImagePullSecrets is a list of references to secrets for pulling container images
-                  from private registries.
+                  from private registries. These are added to the Pod spec's imagePullSecrets field.
+
+                  This is useful when agentImage, executorImage, or attachImage are hosted in
+                  private registries that require authentication (e.g., Harbor, AWS ECR, GCR).
+
+                  The referenced Secrets must exist in the same namespace as the Agent and be
+                  of type kubernetes.io/dockerconfigjson.
+
+                  Example:
+                    imagePullSecrets:
+                      - name: harbor-registry-secret
+                      - name: gcr-secret
                 items:
                   description: |-
                     LocalObjectReference contains enough information to let you locate the
@@ -562,13 +655,23 @@ spec:
                 type: string
               maxConcurrentJobs:
                 description: |-
-                  MaxConcurrentJobs provides a default concurrency limit for Agents derived from this template.
-                  Agents can override this value in their own spec.
+                  MaxConcurrentJobs limits the number of Jobs that can run concurrently
+                  using this Agent. When the limit is reached, new Jobs will enter Queued
+                  phase until capacity becomes available.
+
+                  This is useful when the Agent uses backend AI services with rate limits
+                  (e.g., Claude, Gemini API quotas) to prevent overwhelming the service.
+
+                  - nil or 0: unlimited (default behavior, no concurrency limit)
+                  - positive number: maximum number of Jobs that can be in Running phase
+
+                  Example:
+                    maxConcurrentJobs: 3  # Only 3 Jobs can run at once
                 format: int32
                 type: integer
               orchestrator:
-                description: Orchestrator holds default orchestrator settings; only
-                  allowed when role=orchestrator.
+                description: Orchestrator configures an orchestrator Agent; only allowed
+                  when role=orchestrator.
                 properties:
                   a2a:
                     description: A2A configures the agent-to-agent surface and the
@@ -728,11 +831,77 @@ spec:
                         type: integer
                     type: object
                 type: object
+              peerGroup:
+                description: |-
+                  PeerGroup puts the Agent into a group of Agents of its namespace that trust each other. The
+                  members share one API token and one jobset root key (Secret "kubeadp-group-<peerGroup>", created
+                  on first use and deleted with its last member), so an orchestrator can start and control jobs
+                  on the workers of its group and agent-to-agent messages are verified across the group. Without a
+                  peerGroup every Agent has its own token and key (Secret "<agent>-kubeadp") and no other Agent can
+                  call it.
+
+                  Every member can authenticate to every other member's API: only group Agents that should trust
+                  each other.
+                maxLength: 53
+                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                type: string
+              persistence:
+                description: |-
+                  Persistence configures persistent storage for the Agent.
+                  When set, session data (and optionally workspace files) survive pod restarts.
+                properties:
+                  sessions:
+                    description: |-
+                      Sessions enables persistent storage for OpenCode session data (SQLite DB).
+                      A PVC is created to store the session database, so conversation
+                      history survives server pod restarts.
+                    properties:
+                      size:
+                        description: |-
+                          Size of the PVC.
+                          If not specified, defaults to 1Gi for sessions and 10Gi for workspace.
+                        type: string
+                      storageClassName:
+                        description: StorageClassName for the PVC. If empty, uses
+                          cluster default StorageClass.
+                        type: string
+                    type: object
+                  workspace:
+                    description: |-
+                      Workspace enables persistent storage for the workspace directory.
+                      When enabled, git-cloned repos, AI-modified files, and in-progress work
+                      survive server pod restarts. Without this, workspace uses EmptyDir and
+                      is re-initialized on every restart (git repos re-cloned by init containers).
+                    properties:
+                      size:
+                        description: |-
+                          Size of the PVC.
+                          If not specified, defaults to 1Gi for sessions and 10Gi for workspace.
+                        type: string
+                      storageClassName:
+                        description: StorageClassName for the PVC. If empty, uses
+                          cluster default StorageClass.
+                        type: string
+                    type: object
+                type: object
               plugins:
                 description: |-
-                  Plugins declares OpenCode plugins to load for Agents derived from this template.
+                  Plugins declares OpenCode plugins to load for this Agent.
                   The controller merges these into the OpenCode configuration's plugin array.
-                  Agents can override this list in their own spec.
+                  Plugin credentials should be provided via spec.credentials (as env vars).
+
+                  Plugins extend Agent capabilities through OpenCode's hook system:
+                  custom tools, auth providers, message interception, event handling, etc.
+
+                  When templateRef is set, Agent plugins replace template plugins (same merge
+                  strategy as contexts, skills, and credentials).
+
+                  Example:
+                    plugins:
+                      - name: "@kubeadp/opencode-slack-plugin"
+                      - name: "opencode-plugin-otel"
+                        options:
+                          endpoint: "http://otel-collector:4318"
                 items:
                   description: |-
                     PluginSpec defines an OpenCode plugin to install from the npm registry.
@@ -783,8 +952,10 @@ spec:
                   type: object
                 type: array
               podSpec:
-                description: PodSpec defines advanced Pod configuration for agent
-                  pods.
+                description: |-
+                  PodSpec defines advanced Pod configuration for agent pods.
+                  This includes labels, scheduling, runtime class, and other Pod-level settings.
+                  Use this for fine-grained control over how agent pods are created.
                 properties:
                   annotations:
                     additionalProperties:
@@ -4788,7 +4959,7 @@ spec:
                     type: object
                   systemContainers:
                     description: |-
-                      SystemContainers configures per-container-type overrides for KubeOpenCode-managed
+                      SystemContainers configures per-container-type overrides for kubeadp-managed
                       system containers (init containers and repo-sync sidecar).
                       Use this for fine-grained control when you need different env vars or volume mounts
                       on specific container types rather than all containers.
@@ -6099,9 +6270,65 @@ spec:
                         type: object
                     type: object
                 type: object
+              port:
+                default: 4096
+                description: |-
+                  Port is the port OpenCode server listens on inside the Agent's Deployment.
+                  Jobs connect to the Agent via this port using `opencode run --attach`.
+                  Defaults to 4096 if not specified.
+                format: int32
+                maximum: 65535
+                minimum: 1
+                type: integer
+              profile:
+                description: |-
+                  Profile is a brief, human-readable summary of the Agent's purpose and capabilities.
+                  This is for documentation and discovery only — it has no functional effect on execution.
+                  Visible via `kubectl get agents -o wide` for quick identification.
+
+                  Example:
+                    profile: "Full-stack development agent with GitHub and AWS access"
+                type: string
+              projects:
+                default:
+                - name: default
+                description: |-
+                  Projects attaches the Agent to Projects of its namespace. The Agent receives each
+                  Project's repositories, contexts, skills and plugins (before its own), and runs the Jobs
+                  of those Projects. Jobs name their Project in spec.projectRef.
+
+                  Every Agent belongs to at least one Project; the default is the Project "default" of the
+                  namespace, which the controller creates when it is missing.
+                items:
+                  description: ProjectReference names a Project of the same namespace.
+                  properties:
+                    name:
+                      description: Name of the Project.
+                      type: string
+                  required:
+                  - name
+                  type: object
+                minItems: 1
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
               proxy:
-                description: Proxy configures HTTP/HTTPS proxy settings for all containers
-                  in generated Pods.
+                description: |-
+                  Proxy configures HTTP/HTTPS proxy settings for all containers in generated Pods.
+                  When set, HTTP_PROXY, HTTPS_PROXY, NO_PROXY (and lowercase variants) environment
+                  variables are injected into all init containers and the worker container.
+
+                  This is useful in enterprise environments where all outbound traffic must go
+                  through a corporate proxy server.
+
+                  Agent-level proxy overrides cluster-level proxy from KubeadpConfig.
+
+                  Example:
+                    proxy:
+                      httpProxy: "http://proxy.corp.example.com:8080"
+                      httpsProxy: "http://proxy.corp.example.com:8080"
+                      noProxy: "localhost,127.0.0.1,10.0.0.0/8"
                 properties:
                   httpProxy:
                     description: |-
@@ -6125,8 +6352,16 @@ spec:
                 type: object
               quota:
                 description: |-
-                  Quota provides default rate limiting for Agents derived from this template.
-                  Agents can override this value in their own spec.
+                  Quota defines rate limiting for Job starts within a sliding time window.
+                  When configured, Jobs will be queued if the quota is exceeded.
+                  This is complementary to maxConcurrentJobs:
+                    - maxConcurrentJobs: limits how many Jobs run at once
+                    - quota: limits how quickly new Jobs can start
+
+                  Example:
+                    quota:
+                      maxJobStarts: 10
+                      windowSeconds: 3600  # 10 jobs per hour
                 properties:
                   maxJobStarts:
                     description: MaxJobStarts is the maximum number of Job starts
@@ -6148,20 +6383,81 @@ spec:
                 type: object
               role:
                 default: worker
-                description: Role is the default role of Agents using this template
-                  (an Agent's own role wins).
+                description: |-
+                  Role selects the daemon the server pod runs: worker (default) or orchestrator.
+                  Immutable. Sessions (AgentSession) exist on orchestrator Agents only.
                 enum:
                 - worker
                 - orchestrator
                 type: string
+                x-kubernetes-validations:
+                - message: role is immutable
+                  rule: self == oldSelf
               serviceAccountName:
-                description: ServiceAccountName specifies the Kubernetes ServiceAccount
-                  to use for agent pods.
+                description: |-
+                  ServiceAccountName specifies the Kubernetes ServiceAccount to use for agent pods.
+                  This controls what cluster resources the agent can access via RBAC.
+
+                  The ServiceAccount must exist in the Agent's namespace (where Pods run).
+                  Users are responsible for creating the ServiceAccount and appropriate RBAC bindings
+                  based on what permissions their agent needs.
+                  When templateRef is set, this field is inherited from the template if not specified.
+                  When neither names one, the namespace's "default" ServiceAccount is used.
                 type: string
+              share:
+                description: |-
+                  Share configures a shareable terminal link for this Agent.
+                  When enabled, the controller generates a cryptographic share token and stores it
+                  in a Secret. The kubeadp server exposes a standalone terminal page at
+                  /s/{token} that requires no Kubernetes credentials.
+
+                  This enables Agent developers to share terminal access with "Agent Consumers"
+                  (e.g., QA engineers, stakeholders) who don't have cluster access.
+
+                  Example:
+                    share:
+                      enabled: true
+                      expiresAt: "2026-05-01T00:00:00Z"
+                properties:
+                  allowedIPs:
+                    description: |-
+                      AllowedIPs is an optional list of CIDR ranges allowed to access the share link.
+                      When set, the server validates the client IP against these ranges.
+                      Empty means all IPs are allowed.
+
+                      Example:
+                        allowedIPs: ["10.0.0.0/8", "192.168.1.0/24"]
+                    items:
+                      type: string
+                    type: array
+                  enabled:
+                    description: |-
+                      Enabled enables the share link feature.
+                      When set to true, the controller generates a share token and stores it in a Secret.
+                      When set to false (or the field is removed), the controller deletes the share Secret.
+                    type: boolean
+                  expiresAt:
+                    description: |-
+                      ExpiresAt is the optional expiry time for the share link.
+                      After this time, the link becomes invalid and the controller marks status.share.active as false.
+                      The token Secret is retained (not deleted) so re-enabling with a new expiresAt reuses the same token.
+                    format: date-time
+                    type: string
+                required:
+                - enabled
+                type: object
               skills:
                 description: |-
-                  Skills defines external skill sources for Agents derived from this template.
-                  Skills are SKILL.md files in Git repositories. Agents can override this list.
+                  Skills defines external skill sources for the Agent.
+                  Skills are SKILL.md files organized as one-folder-per-skill in Git repositories.
+                  The controller clones skill repositories and auto-injects skills.paths into
+                  the OpenCode configuration so skills are discovered automatically.
+
+                  Skills are semantically different from Contexts:
+                    - Contexts provide knowledge ("what the agent knows")
+                    - Skills provide capabilities ("what the agent can do")
+
+                  When templateRef is set, Agent skills replace template skills (same as contexts).
                 items:
                   description: "SkillSource defines a source of skills for an agent.\nEach
                     SkillSource references a Git repository containing SKILL.md files\norganized
@@ -6256,9 +6552,58 @@ spec:
                   - message: git source is required
                     rule: has(self.git)
                 type: array
+              standby:
+                description: |-
+                  Standby configures automatic suspend/resume lifecycle management.
+                  When configured, the controller automatically:
+                    - Suspends the Agent (sets spec.suspend=true) after idleTimeout with no active Jobs
+                    - Resumes the Agent (sets spec.suspend=false) when a new Job arrives
+
+                  Without standby, spec.suspend is controlled only by the user.
+
+                  Example:
+                    standby:
+                      idleTimeout: "30m"   # Auto-suspend after 30 minutes idle
+                properties:
+                  idleTimeout:
+                    description: |-
+                      IdleTimeout is the duration after which the Agent is automatically suspended
+                      when there are no running or queued Jobs.
+
+                      Example: "30m", "1h"
+                    type: string
+                required:
+                - idleTimeout
+                type: object
+              suspend:
+                description: |-
+                  Suspend scales the Agent's Deployment to 0 replicas when true.
+                  The Agent is stopped but PVCs and Service are retained, so it
+                  can be resumed without data loss. Jobs targeting a suspended Agent
+                  enter Queued phase until the Agent is resumed.
+
+                  This field can be set by users (via kubectl/UI) or by the controller
+                  when standby is configured (automatic lifecycle management).
+
+                  Similar to Kubernetes CronJob's spec.suspend field.
+                type: boolean
+              templateRef:
+                description: |-
+                  TemplateRef references an AgentTemplate in the same namespace.
+                  When set, the Agent inherits configuration from the template.
+                  Agent-level fields override template values (scalar: non-zero wins; lists: replace).
+                properties:
+                  name:
+                    description: Name of the AgentTemplate.
+                    type: string
+                required:
+                - name
+                type: object
               worker:
-                description: Worker configures default worker daemon settings for
-                  Agents using this template.
+                description: |-
+                  Worker configures the kubeadp-agent worker daemon settings.
+                  Mirrors SPEC 9.2 [common] and [worker] configuration keys.
+                  Rendered into ConfigMap <agent>-worker-config mounted at /etc/kubeadp-agent/config.toml.
                 properties:
                   a2a:
                     description: A2A defines Agent-to-Agent protocol configuration.
@@ -6633,19 +6978,17 @@ spec:
                 description: |-
                   WorkspaceDir specifies the working directory inside the agent container.
                   This is where job.md and context files are mounted.
-                minLength: 1
+                  The agent image must support the WORKSPACE_DIR environment variable.
+                  When templateRef is set, this field is inherited from the template if not specified.
                 pattern: ^/.*
                 type: string
-            required:
-            - serviceAccountName
-            - workspaceDir
             type: object
           status:
-            description: Status represents the current status of the AgentTemplate
+            description: Status represents the current status of the Agent
             properties:
               conditions:
                 description: Conditions represent the latest available observations
-                  of the AgentTemplate's state.
+                  of the Agent's state.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -6704,11 +7047,283 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              deploymentName:
+                description: |-
+                  DeploymentName is the name of the Kubernetes Deployment running the Agent.
+                  Format: "{agent-name}-server"
+                type: string
+              idleSince:
+                description: |-
+                  IdleSince records when the Agent became idle (no running or queued Jobs).
+                  Nil when Jobs are active. Used with spec.standby to determine
+                  when to auto-suspend.
+                format: date-time
+                type: string
+              jobStartHistory:
+                description: |-
+                  JobStartHistory tracks recent Job starts for quota enforcement.
+                  The controller prunes entries older than the quota window automatically.
+                  This is only populated when quota is configured on the Agent.
+                items:
+                  description: |-
+                    JobStartRecord represents a record of a Job start for quota tracking.
+                    Stored in AgentStatus to persist across controller restarts.
+                  properties:
+                    jobName:
+                      description: JobName is the name of the Job that was started.
+                      type: string
+                    jobNamespace:
+                      description: JobNamespace is the namespace of the Job.
+                      type: string
+                    startTime:
+                      description: StartTime is when the Job transitioned to Running
+                        phase.
+                      format: date-time
+                      type: string
+                  required:
+                  - jobName
+                  - jobNamespace
+                  - startTime
+                  type: object
+                type: array
+                x-kubernetes-list-type: atomic
               observedGeneration:
                 description: ObservedGeneration is the most recent generation observed
                   by the controller.
                 format: int64
                 type: integer
+              orchestrator:
+                description: Orchestrator reports the operator-managed components
+                  of an orchestrator Agent.
+                properties:
+                  a2aURL:
+                    description: A2AURL is the in-cluster URL peers use (KUBEADP_A2A_URL).
+                    type: string
+                  configHash:
+                    description: ConfigHash is the hash of the generated supervisor
+                      configuration.
+                    type: string
+                  previewServiceName:
+                    description: PreviewServiceName is the name of the preview Service,
+                      if any.
+                    type: string
+                  repoSyncRepos:
+                    description: RepoSyncRepos is the number of repositories synced
+                      by the repo-sync sidecar.
+                    format: int32
+                    type: integer
+                  sessions:
+                    description: Sessions is the number of AgentSessions rendered
+                      into the supervisor configuration.
+                    format: int32
+                    type: integer
+                type: object
+              ready:
+                description: Ready indicates whether the Agent's Deployment is ready
+                  to accept jobs.
+                type: boolean
+              role:
+                description: Role mirrors spec.role.
+                enum:
+                - worker
+                - orchestrator
+                type: string
+              serviceName:
+                description: |-
+                  ServiceName is the name of the Kubernetes Service exposing the Agent.
+                  Format: "{agent-name}"
+                type: string
+              share:
+                description: Share contains the status of the share link feature.
+                properties:
+                  active:
+                    description: |-
+                      Active indicates whether the share link is currently valid.
+                      False when: share is disabled, expired, or Agent is not ready.
+                    type: boolean
+                  secretName:
+                    description: |-
+                      SecretName is the name of the Secret containing the share token.
+                      Format: "{agent-name}-share"
+                    type: string
+                  url:
+                    description: |-
+                      URL is the full shareable URL.
+                      Only set when the server's external URL is configured in KubeadpConfig.
+                    type: string
+                type: object
+              suspended:
+                description: |-
+                  Suspended mirrors spec.suspend for observability.
+                  When true, Ready is always false. Use this to distinguish "suspended"
+                  from "not ready due to an issue".
+                type: boolean
+              url:
+                description: |-
+                  URL is the in-cluster URL to reach the Agent's OpenCode server.
+                  Format: "http://{service-name}.{namespace}.svc.cluster.local:{port}"
+                  Jobs use this URL with `opencode run --attach` to connect to the Agent.
+                type: string
+              worker:
+                description: |-
+                  Worker contains the observed status of the kubeadp-agent worker daemon.
+                  Mirrored from the worker API.
+                properties:
+                  auth:
+                    description: Auth reports auth state overall and per engine.
+                    properties:
+                      engines:
+                        description: Engines reports auth status per engine.
+                        items:
+                          description: WorkerEngineAuthState describes authentication
+                            state for a specific engine.
+                          properties:
+                            engine:
+                              description: Engine name (e.g., opencode, agy, claude).
+                              type: string
+                            state:
+                              description: State of engine authentication.
+                              type: string
+                          required:
+                          - engine
+                          - state
+                          type: object
+                        type: array
+                      state:
+                        description: State represents overall auth status summary.
+                        type: string
+                    type: object
+                  capabilities:
+                    description: Capabilities matrix per engine.
+                    items:
+                      description: WorkerCapability describes engine capability matrix.
+                      properties:
+                        endpoints:
+                          additionalProperties:
+                            type: string
+                          description: 'Endpoints maps endpoint keys to support level:
+                            native, emulated, or unsupported.'
+                          type: object
+                        engine:
+                          description: Engine name.
+                          type: string
+                        transport:
+                          description: Transport mechanism.
+                          type: string
+                      required:
+                      - engine
+                      type: object
+                    type: array
+                  capacity:
+                    description: Capacity holds running and maximum parallel job counts.
+                    properties:
+                      maxParallel:
+                        description: MaxParallel is maximum allowed parallel jobs.
+                        format: int32
+                        type: integer
+                      running:
+                        description: Running is current count of running jobs.
+                        format: int32
+                        type: integer
+                    type: object
+                  disk:
+                    description: Disk reports total and free disk bytes on worker
+                      storage.
+                    properties:
+                      freeBytes:
+                        description: FreeBytes of available storage.
+                        format: int64
+                        type: integer
+                      totalBytes:
+                        description: TotalBytes of storage.
+                        format: int64
+                        type: integer
+                    type: object
+                  lastSyncTime:
+                    description: LastSyncTime is when status was last refreshed from
+                      the worker.
+                    format: date-time
+                    type: string
+                  models:
+                    description: Models available on the worker, capped at 200 entries.
+                    items:
+                      type: string
+                    maxItems: 200
+                    type: array
+                  projects:
+                    description: Projects tracked in the worker workspace.
+                    items:
+                      description: WorkerProjectStatus represents a project tracked
+                        in the worker.
+                      properties:
+                        branch:
+                          description: Branch currently checked out.
+                          type: string
+                        head:
+                          description: Head commit hash.
+                          type: string
+                        jobs:
+                          description: Jobs count for this project.
+                          format: int32
+                          type: integer
+                        lastSync:
+                          description: LastSync time.
+                          format: date-time
+                          type: string
+                        name:
+                          description: Name of the project.
+                          type: string
+                      required:
+                      - name
+                      type: object
+                    type: array
+                  quota:
+                    description: Quota usage across engines and groups.
+                    items:
+                      description: WorkerQuotaStatus represents quota tracking per
+                        group/window.
+                      properties:
+                        group:
+                          description: Group name for quota bucket.
+                          type: string
+                        remainingPercent:
+                          description: RemainingPercent of quota remaining (0-100).
+                          format: int32
+                          type: integer
+                        resetsAt:
+                          description: ResetsAt indicates when the quota window resets.
+                          format: date-time
+                          type: string
+                        window:
+                          description: Window duration label.
+                          type: string
+                      required:
+                      - group
+                      type: object
+                    type: array
+                  ready:
+                    description: Ready indicates worker is ready to accept jobs (passing
+                      /readyz).
+                    type: boolean
+                  remoteControl:
+                    description: RemoteControl reports status of remote control daemon.
+                    properties:
+                      enabled:
+                        description: Enabled indicates whether remote control is enabled.
+                        type: boolean
+                      state:
+                        description: State indicates current remote control daemon
+                          state.
+                        type: string
+                    type: object
+                  toolchains:
+                    description: Toolchains reports installed toolchain versions/paths.
+                    type: object
+                    x-kubernetes-preserve-unknown-fields: true
+                  version:
+                    description: Version of kubeadp-agent worker.
+                    type: string
+                type: object
             type: object
         required:
         - spec

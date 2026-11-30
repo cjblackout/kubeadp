@@ -9,13 +9,13 @@ This guide helps diagnose and resolve common issues with kubeadp.
 Check controller logs:
 
 ```bash
-kubectl logs -n kubeopencode-system deployment/kubeadp-controller
+kubectl logs -n kubeadp-system deployment/kubeadp-controller
 ```
 
 Check events:
 
 ```bash
-kubectl get events -n kubeopencode-system --sort-by='.lastTimestamp'
+kubectl get events -n kubeadp-system --sort-by='.lastTimestamp'
 ```
 
 Common causes:
@@ -29,8 +29,8 @@ Verify controller permissions:
 
 ```bash
 kubectl auth can-i create pods \
-  --as=system:serviceaccount:kubeopencode-system:kubeadp-controller \
-  -n kubeopencode-system
+  --as=system:serviceaccount:kubeadp-system:kubeadp-controller \
+  -n kubeadp-system
 ```
 
 If denied, check the ClusterRole and ClusterRoleBinding are properly installed.
@@ -50,7 +50,7 @@ This means the controller ClusterRole is missing `agents/finalizers` permission.
 
 ```yaml
 - apiGroups:
-  - kubeopencode.io
+  - kubeadp.io
   resources:
   - jobs/finalizers
   - agents/finalizers    # Required for Agents
@@ -72,15 +72,15 @@ kubectl patch clusterrole kubeadp-controller --type='json' \
 Ensure CRDs are installed:
 
 ```bash
-kubectl get crds | grep kubeopencode
+kubectl get crds | grep kubeadp
 ```
 
 Expected output:
 
 ```
-agents.kubeopencode.io                <timestamp>
-kubeopencodeconfigs.kubeopencode.io   <timestamp>
-jobs.kubeopencode.io                 <timestamp>
+agents.kubeadp.io                <timestamp>
+kubeadpconfigs.kubeadp.io   <timestamp>
+jobs.kubeadp.io                 <timestamp>
 ```
 
 If missing, reinstall with Helm or apply manually:
@@ -121,7 +121,7 @@ If `quota` is configured, check the sliding window hasn't exceeded `maxJobStarts
 List job pods:
 
 ```bash
-kubectl get pods -n <namespace> -l kubeopencode.io/job=<job-name>
+kubectl get pods -n <namespace> -l kubeadp.io/job=<job-name>
 ```
 
 Check pod logs:
@@ -235,7 +235,7 @@ Kubernetes has a 4KB limit for termination messages. For larger outputs:
 Check controller resource usage:
 
 ```bash
-kubectl top pod -n kubeopencode-system
+kubectl top pod -n kubeadp-system
 ```
 
 Consider increasing memory limits in Helm values:
@@ -252,7 +252,7 @@ controller:
 Check controller logs for reconciliation times:
 
 ```bash
-kubectl logs -n kubeopencode-system deployment/kubeadp-controller | grep "Reconcile"
+kubectl logs -n kubeadp-system deployment/kubeadp-controller | grep "Reconcile"
 ```
 
 Common causes:
@@ -265,7 +265,7 @@ Common causes:
 ### Get All kubeadp Resources
 
 ```bash
-kubectl get jobs,agents,kubeopencodeconfigs --all-namespaces
+kubectl get jobs,agents,kubeadpconfigs --all-namespaces
 ```
 
 ### Watch Job Status Changes
@@ -279,7 +279,7 @@ kubectl get jobs -w
 If running locally:
 
 ```bash
-go run ./cmd/kubeopencode controller --zap-log-level=debug
+go run ./cmd/kubeadp controller --zap-log-level=debug
 ```
 
 In cluster, update the deployment to add the flag.

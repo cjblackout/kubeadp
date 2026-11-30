@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package controller
 
@@ -14,26 +14,26 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
-func testProject(name string, repos ...string) *kubeopenv1alpha1.Project {
-	p := &kubeopenv1alpha1.Project{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "ns"}}
+func testProject(name string, repos ...string) *kubeadpv1alpha1.Project {
+	p := &kubeadpv1alpha1.Project{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "ns"}}
 	for _, r := range repos {
-		p.Spec.Repos = append(p.Spec.Repos, kubeopenv1alpha1.ProjectRepo{
-			Name: r, Git: kubeopenv1alpha1.GitContext{Repository: "https://github.com/o/" + r + ".git"},
+		p.Spec.Repos = append(p.Spec.Repos, kubeadpv1alpha1.ProjectRepo{
+			Name: r, Git: kubeadpv1alpha1.GitContext{Repository: "https://github.com/o/" + r + ".git"},
 		})
 	}
 	return p
 }
 
-func testProjectAgent(projects ...string) *kubeopenv1alpha1.Agent {
-	a := &kubeopenv1alpha1.Agent{
+func testProjectAgent(projects ...string) *kubeadpv1alpha1.Agent {
+	a := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "ag", Namespace: "ns", UID: "u"},
-		Spec:       kubeopenv1alpha1.AgentSpec{WorkspaceDir: "/workspace", ServiceAccountName: "sa"},
+		Spec:       kubeadpv1alpha1.AgentSpec{WorkspaceDir: "/workspace", ServiceAccountName: "sa"},
 	}
 	for _, p := range projects {
-		a.Spec.Projects = append(a.Spec.Projects, kubeopenv1alpha1.ProjectReference{Name: p})
+		a.Spec.Projects = append(a.Spec.Projects, kubeadpv1alpha1.ProjectReference{Name: p})
 	}
 	return a
 }
@@ -42,7 +42,7 @@ func testProjectAgent(projects ...string) *kubeopenv1alpha1.Agent {
 func TestProjectReposAreInjectedIntoAttachedAgents(t *testing.T) {
 	scheme := kubeadpTestScheme(t)
 	agent := testProjectAgent("web")
-	agent.Spec.Contexts = []kubeopenv1alpha1.ContextItem{{Name: "own", Type: kubeopenv1alpha1.ContextTypeText, Text: "hi"}}
+	agent.Spec.Contexts = []kubeadpv1alpha1.ContextItem{{Name: "own", Type: kubeadpv1alpha1.ContextTypeText, Text: "hi"}}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent, testProject("web", "api", "ui")).Build()
 
 	cfg := ResolveAgentConfig(agent)
@@ -85,17 +85,17 @@ func TestProjectsWithTheSameRepoNameConflictOnOneAgent(t *testing.T) {
 func TestAgentShowsAMissingProject(t *testing.T) {
 	scheme := kubeadpTestScheme(t)
 	agent := testProjectAgent("ghost")
-	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeopenv1alpha1.Agent{}).WithObjects(agent).Build()
+	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Agent{}).WithObjects(agent).Build()
 	r := &AgentReconciler{Client: c, Scheme: scheme, Recorder: events.NewFakeRecorder(10)}
 	res, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: "ag", Namespace: "ns"}})
 	if err != nil || res.RequeueAfter <= 0 {
 		t.Fatalf("res=%+v err=%v", res, err)
 	}
-	var got kubeopenv1alpha1.Agent
+	var got kubeadpv1alpha1.Agent
 	if err := c.Get(context.Background(), types.NamespacedName{Name: "ag", Namespace: "ns"}, &got); err != nil {
 		t.Fatal(err)
 	}
-	cond := meta.FindStatusCondition(got.Status.Conditions, kubeopenv1alpha1.ConditionTypeConfigValid)
+	cond := meta.FindStatusCondition(got.Status.Conditions, kubeadpv1alpha1.ConditionTypeConfigValid)
 	if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != "InvalidProjects" || !strings.Contains(cond.Message, `"ghost" not found`) {
 		t.Fatalf("condition = %+v", cond)
 	}
@@ -105,13 +105,13 @@ func TestProjectStatusListsAttachedAgents(t *testing.T) {
 	scheme := kubeadpTestScheme(t)
 	other := testProjectAgent()
 	other.Name = "other"
-	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeopenv1alpha1.Project{}).
+	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Project{}).
 		WithObjects(testProjectAgent("web"), other, testProject("web", "api", "api")).Build()
 	r := &ProjectReconciler{Client: c, Scheme: scheme}
 	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: "web", Namespace: "ns"}}); err != nil {
 		t.Fatal(err)
 	}
-	var got kubeopenv1alpha1.Project
+	var got kubeadpv1alpha1.Project
 	if err := c.Get(context.Background(), types.NamespacedName{Name: "web", Namespace: "ns"}, &got); err != nil {
 		t.Fatal(err)
 	}
@@ -128,9 +128,9 @@ func TestProjectCredentialsAreAttachedBeforeTheAgentsOwn(t *testing.T) {
 	scheme := kubeadpTestScheme(t)
 	env := "TOKEN"
 	p := testProject("web")
-	p.Spec.Credentials = []kubeopenv1alpha1.Credential{{Name: "api", Env: &env, SecretRef: kubeopenv1alpha1.SecretReference{Name: "web-api", Key: ptrStr("t")}}}
+	p.Spec.Credentials = []kubeadpv1alpha1.Credential{{Name: "api", Env: &env, SecretRef: kubeadpv1alpha1.SecretReference{Name: "web-api", Key: ptrStr("t")}}}
 	agent := testProjectAgent("web")
-	agent.Spec.Credentials = []kubeopenv1alpha1.Credential{{Name: "own", SecretRef: kubeopenv1alpha1.SecretReference{Name: "own"}}}
+	agent.Spec.Credentials = []kubeadpv1alpha1.Credential{{Name: "own", SecretRef: kubeadpv1alpha1.SecretReference{Name: "own"}}}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent, p).Build()
 	cfg := ResolveAgentConfig(agent)
 	if err := applyProjects(context.Background(), c, agent, &cfg); err != nil {
@@ -151,7 +151,7 @@ func TestAgentWithoutProjectGetsTheDefaultProject(t *testing.T) {
 	if err := ensureDefaultProject(context.Background(), c, agent); err != nil {
 		t.Fatal(err)
 	}
-	var got kubeopenv1alpha1.Project
+	var got kubeadpv1alpha1.Project
 	if err := c.Get(context.Background(), types.NamespacedName{Name: "default", Namespace: "ns"}, &got); err != nil {
 		t.Fatal(err)
 	}
@@ -163,11 +163,11 @@ func TestAgentWithoutProjectGetsTheDefaultProject(t *testing.T) {
 
 func TestExternalSecretFromOpenBaoEntry(t *testing.T) {
 	p := testProject("web")
-	e := kubeopenv1alpha1.ProjectExternalSecret{
+	e := kubeadpv1alpha1.ProjectExternalSecret{
 		Name:     "keys",
-		StoreRef: kubeopenv1alpha1.ExternalSecretStoreRef{Name: "openbao-homelab"},
-		Data:     []kubeopenv1alpha1.ExternalSecretData{{SecretKey: "token", Key: "kubeadp/web", Property: "token"}},
-		DataFrom: []kubeopenv1alpha1.ExternalSecretExtract{{Key: "kubeadp/all"}},
+		StoreRef: kubeadpv1alpha1.ExternalSecretStoreRef{Name: "openbao-homelab"},
+		Data:     []kubeadpv1alpha1.ExternalSecretData{{SecretKey: "token", Key: "kubeadp/web", Property: "token"}},
+		DataFrom: []kubeadpv1alpha1.ExternalSecretExtract{{Key: "kubeadp/all"}},
 	}
 	u := buildExternalSecret(p, e)
 	if u.GetName() != "web-keys" || u.GetNamespace() != "ns" || u.GetKind() != "ExternalSecret" {
@@ -185,7 +185,7 @@ func TestExternalSecretFromOpenBaoEntry(t *testing.T) {
 	if tgt["name"] != "web-keys" {
 		t.Fatalf("target = %v", tgt)
 	}
-	p.Spec.ExternalSecrets = []kubeopenv1alpha1.ProjectExternalSecret{{Name: "empty", StoreRef: e.StoreRef}}
+	p.Spec.ExternalSecrets = []kubeadpv1alpha1.ProjectExternalSecret{{Name: "empty", StoreRef: e.StoreRef}}
 	if err := validateProject(p); err == nil {
 		t.Fatal("an entry without data must be invalid")
 	}
@@ -195,11 +195,11 @@ func TestProjectReconcileCreatesAndPrunesExternalSecrets(t *testing.T) {
 	scheme := kubeadpTestScheme(t)
 	p := testProject("web")
 	p.UID = "pu"
-	p.Spec.ExternalSecrets = []kubeopenv1alpha1.ProjectExternalSecret{{
-		Name: "keys", StoreRef: kubeopenv1alpha1.ExternalSecretStoreRef{Name: "bao"},
-		Data: []kubeopenv1alpha1.ExternalSecretData{{SecretKey: "t", Key: "k"}},
+	p.Spec.ExternalSecrets = []kubeadpv1alpha1.ProjectExternalSecret{{
+		Name: "keys", StoreRef: kubeadpv1alpha1.ExternalSecretStoreRef{Name: "bao"},
+		Data: []kubeadpv1alpha1.ExternalSecretData{{SecretKey: "t", Key: "k"}},
 	}}
-	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeopenv1alpha1.Project{}).WithObjects(p).Build()
+	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Project{}).WithObjects(p).Build()
 	r := &ProjectReconciler{Client: c, Scheme: scheme}
 	res, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: "web", Namespace: "ns"}})
 	if err != nil {
@@ -212,7 +212,7 @@ func TestProjectReconcileCreatesAndPrunesExternalSecrets(t *testing.T) {
 	if err := c.Get(context.Background(), types.NamespacedName{Name: "web-keys", Namespace: "ns"}, es); err != nil {
 		t.Fatalf("ExternalSecret not created: %v", err)
 	}
-	var got kubeopenv1alpha1.Project
+	var got kubeadpv1alpha1.Project
 	_ = c.Get(context.Background(), types.NamespacedName{Name: "web", Namespace: "ns"}, &got)
 	if len(got.Status.Secrets) != 1 || got.Status.Secrets[0].SecretName != "web-keys" || got.Status.Secrets[0].Ready {
 		t.Fatalf("status = %+v", got.Status.Secrets)

@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package main
 
@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -162,32 +162,32 @@ func TestOutputFormat_YAMLValid(t *testing.T) {
 
 func TestCountReferencingAgents(t *testing.T) {
 	s := runtime.NewScheme()
-	_ = kubeopenv1alpha1.AddToScheme(s)
+	_ = kubeadpv1alpha1.AddToScheme(s)
 
 	tests := []struct {
 		name      string
-		templates []kubeopenv1alpha1.AgentTemplate
-		agents    []kubeopenv1alpha1.Agent
+		templates []kubeadpv1alpha1.AgentTemplate
+		agents    []kubeadpv1alpha1.Agent
 		wantCount []int
 	}{
 		{
 			name: "no agents reference any template",
-			templates: []kubeopenv1alpha1.AgentTemplate{
+			templates: []kubeadpv1alpha1.AgentTemplate{
 				{ObjectMeta: metav1.ObjectMeta{Name: "tmpl-1", Namespace: "default"}},
 			},
-			agents:    []kubeopenv1alpha1.Agent{},
+			agents:    []kubeadpv1alpha1.Agent{},
 			wantCount: []int{0},
 		},
 		{
 			name: "one agent references one template",
-			templates: []kubeopenv1alpha1.AgentTemplate{
+			templates: []kubeadpv1alpha1.AgentTemplate{
 				{ObjectMeta: metav1.ObjectMeta{Name: "tmpl-1", Namespace: "default"}},
 			},
-			agents: []kubeopenv1alpha1.Agent{
+			agents: []kubeadpv1alpha1.Agent{
 				{
 					ObjectMeta: metav1.ObjectMeta{Name: "agent-1", Namespace: "default"},
-					Spec: kubeopenv1alpha1.AgentSpec{
-						TemplateRef:  &kubeopenv1alpha1.AgentTemplateReference{Name: "tmpl-1"},
+					Spec: kubeadpv1alpha1.AgentSpec{
+						TemplateRef:  &kubeadpv1alpha1.AgentTemplateReference{Name: "tmpl-1"},
 						WorkspaceDir: "/workspace",
 					},
 				},
@@ -196,21 +196,21 @@ func TestCountReferencingAgents(t *testing.T) {
 		},
 		{
 			name: "multiple agents reference same template",
-			templates: []kubeopenv1alpha1.AgentTemplate{
+			templates: []kubeadpv1alpha1.AgentTemplate{
 				{ObjectMeta: metav1.ObjectMeta{Name: "tmpl-1", Namespace: "default"}},
 			},
-			agents: []kubeopenv1alpha1.Agent{
+			agents: []kubeadpv1alpha1.Agent{
 				{
 					ObjectMeta: metav1.ObjectMeta{Name: "agent-1", Namespace: "default"},
-					Spec: kubeopenv1alpha1.AgentSpec{
-						TemplateRef:  &kubeopenv1alpha1.AgentTemplateReference{Name: "tmpl-1"},
+					Spec: kubeadpv1alpha1.AgentSpec{
+						TemplateRef:  &kubeadpv1alpha1.AgentTemplateReference{Name: "tmpl-1"},
 						WorkspaceDir: "/workspace",
 					},
 				},
 				{
 					ObjectMeta: metav1.ObjectMeta{Name: "agent-2", Namespace: "default"},
-					Spec: kubeopenv1alpha1.AgentSpec{
-						TemplateRef:  &kubeopenv1alpha1.AgentTemplateReference{Name: "tmpl-1"},
+					Spec: kubeadpv1alpha1.AgentSpec{
+						TemplateRef:  &kubeadpv1alpha1.AgentTemplateReference{Name: "tmpl-1"},
 						WorkspaceDir: "/workspace",
 					},
 				},
@@ -219,22 +219,22 @@ func TestCountReferencingAgents(t *testing.T) {
 		},
 		{
 			name: "agents in different namespaces do not cross-reference",
-			templates: []kubeopenv1alpha1.AgentTemplate{
+			templates: []kubeadpv1alpha1.AgentTemplate{
 				{ObjectMeta: metav1.ObjectMeta{Name: "tmpl-1", Namespace: "default"}},
 				{ObjectMeta: metav1.ObjectMeta{Name: "tmpl-1", Namespace: "production"}},
 			},
-			agents: []kubeopenv1alpha1.Agent{
+			agents: []kubeadpv1alpha1.Agent{
 				{
 					ObjectMeta: metav1.ObjectMeta{Name: "agent-1", Namespace: "default"},
-					Spec: kubeopenv1alpha1.AgentSpec{
-						TemplateRef:  &kubeopenv1alpha1.AgentTemplateReference{Name: "tmpl-1"},
+					Spec: kubeadpv1alpha1.AgentSpec{
+						TemplateRef:  &kubeadpv1alpha1.AgentTemplateReference{Name: "tmpl-1"},
 						WorkspaceDir: "/workspace",
 					},
 				},
 				{
 					ObjectMeta: metav1.ObjectMeta{Name: "agent-2", Namespace: "production"},
-					Spec: kubeopenv1alpha1.AgentSpec{
-						TemplateRef:  &kubeopenv1alpha1.AgentTemplateReference{Name: "tmpl-1"},
+					Spec: kubeadpv1alpha1.AgentSpec{
+						TemplateRef:  &kubeadpv1alpha1.AgentTemplateReference{Name: "tmpl-1"},
 						WorkspaceDir: "/workspace",
 					},
 				},
@@ -243,13 +243,13 @@ func TestCountReferencingAgents(t *testing.T) {
 		},
 		{
 			name: "agent without templateRef is not counted",
-			templates: []kubeopenv1alpha1.AgentTemplate{
+			templates: []kubeadpv1alpha1.AgentTemplate{
 				{ObjectMeta: metav1.ObjectMeta{Name: "tmpl-1", Namespace: "default"}},
 			},
-			agents: []kubeopenv1alpha1.Agent{
+			agents: []kubeadpv1alpha1.Agent{
 				{
 					ObjectMeta: metav1.ObjectMeta{Name: "agent-standalone", Namespace: "default"},
-					Spec: kubeopenv1alpha1.AgentSpec{
+					Spec: kubeadpv1alpha1.AgentSpec{
 						WorkspaceDir: "/workspace",
 					},
 				},

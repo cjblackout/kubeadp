@@ -10,7 +10,7 @@ Accepted — Supersedes [ADR 0011](0011-agent-server-mode.md)
 
 ## Context
 
-KubeOpenCode's Agent CRD currently operates in two modes:
+kubeadp's Agent CRD currently operates in two modes:
 
 1. **Pod mode** (default): `spec.serverConfig` is nil. Each Task creates a new ephemeral Pod that runs `opencode run` standalone. The Pod starts, executes the task, and terminates. The Agent CR itself doesn't create any running infrastructure.
 
@@ -63,7 +63,7 @@ Task spec gets a new field `templateRef` as an alternative to `agentRef`:
 
 ```yaml
 # Option 1: Send to a running Agent
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Task
 spec:
   agentRef:
@@ -71,7 +71,7 @@ spec:
   description: "Fix the bug"
 
 # Option 2: Run from a template (ephemeral)
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Task
 spec:
   templateRef:
@@ -93,7 +93,7 @@ This gives AgentTemplate a clear, distinct role:
 
 **Agent spec — `ServerConfig` removed, fields promoted:**
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 spec:
   # These were previously nested under serverConfig:

@@ -29,7 +29,7 @@ graph TB
 Create an executor image that extends devbox with code-server:
 
 ```dockerfile
-FROM ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest
+FROM ghcr.io/cjblackout/kubeadp-devbox:latest
 
 USER root
 
@@ -85,7 +85,7 @@ docker push your-registry/devbox-vscode:latest
 ## Agent Configuration
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: dev-agent
@@ -93,7 +93,7 @@ spec:
   profile: "Development agent with VS Code in browser"
   executorImage: your-registry/devbox-vscode:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
   port: 4096
   extraPorts:
     - name: vscode
@@ -107,7 +107,7 @@ spec:
 
 The `lifecycle.postStart` hook starts code-server automatically when the Pod starts, running in parallel with the OpenCode server. This eliminates the need to manually `kubectl exec` the startup script or wait for the first Job to trigger it via `bashrc`.
 
-> **Try it locally**: Ready-to-use examples are available in [`deploy/local-dev/`](https://github.com/kubeopencode/kubeopencode/tree/main/deploy/local-dev) — see [`Dockerfile.devbox-vscode`](https://github.com/kubeopencode/kubeopencode/blob/main/deploy/local-dev/Dockerfile.devbox-vscode) for the image and [`agent-vscode.yaml`](https://github.com/kubeopencode/kubeopencode/blob/main/deploy/local-dev/agent-vscode.yaml) for the Agent configuration. Follow the [Local Development Environment](https://github.com/kubeopencode/kubeopencode/blob/main/CONTRIBUTING.md#local-development-environment) section in CONTRIBUTING.md to set up a Kind cluster.
+> **Try it locally**: Ready-to-use examples are available in [`deploy/local-dev/`](https://github.com/cjblackout/kubeadp/tree/main/deploy/local-dev) — see [`Dockerfile.devbox-vscode`](https://github.com/cjblackout/kubeadp/blob/main/deploy/local-dev/Dockerfile.devbox-vscode) for the image and [`agent-vscode.yaml`](https://github.com/cjblackout/kubeadp/blob/main/deploy/local-dev/agent-vscode.yaml) for the Agent configuration. Follow the [Local Development Environment](https://github.com/cjblackout/kubeadp/blob/main/CONTRIBUTING.md#local-development-environment) section in CONTRIBUTING.md to set up a Kind cluster.
 
 ## Accessing VS Code
 

@@ -5,7 +5,7 @@ CronJob provides scheduled/recurring job execution — analogous to Kubernetes C
 ## Basic Usage
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: CronJob
 metadata:
   name: daily-vuln-scan
@@ -35,7 +35,7 @@ Controls behavior when a new schedule fires while a previous Job is still runnin
 
 ## maxRetainedJobs
 
-Safety valve that counts ALL child Jobs (active + finished). When the limit is reached, the controller **blocks new Job creation** (does NOT delete old Jobs). Deletion is handled by the global `KubeOpenCodeConfig.cleanup` mechanism.
+Safety valve that counts ALL child Jobs (active + finished). When the limit is reached, the controller **blocks new Job creation** (does NOT delete old Jobs). Deletion is handled by the global `KubeadpConfig.cleanup` mechanism.
 
 This clean separation ensures:
 - CronJob is responsible for **creating** Jobs (with a cap)
@@ -47,7 +47,7 @@ Trigger a CronJob to create a Job immediately:
 
 ```bash
 # Via annotation (kubectl)
-kubectl annotate cronjob daily-vuln-scan kubeopencode.io/trigger=true
+kubectl annotate cronjob daily-vuln-scan kubeadp.io/trigger=true
 
 # Via API (UI uses this)
 POST /api/v1/namespaces/{ns}/cronjobs/{name}/trigger
@@ -68,7 +68,7 @@ kubectl patch cronjob daily-vuln-scan --type merge -p '{"spec":{"suspend":false}
 Jobs created by CronJob follow the pattern: `{cronjob-name}-{unix-timestamp}`
 
 Each generated Job includes:
-- Label: `kubeopencode.io/cronjob={cronjob-name}`
+- Label: `kubeadp.io/cronjob={cronjob-name}`
 - OwnerReference pointing to the CronJob (for garbage collection)
 
 ## Spec Reference

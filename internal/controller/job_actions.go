@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package controller
 
@@ -13,14 +13,14 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
-	"github.com/kubeopencode/kubeopencode/internal/kubeadp"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/kubeadp"
 )
 
 // reconcileJobActions executes any pending declarative actionRequests (and the
-// kubeopencode.io/retry=<nonce> shortcut annotation) that have not yet been
+// kubeadp.io/retry=<nonce> shortcut annotation) that have not yet been
 // recorded in job.Status.Actions. Each action ID is executed at most once.
-func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeopenv1alpha1.Job) (bool, error) {
+func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1alpha1.Job) (bool, error) {
 	logger := log.FromContext(ctx)
 
 	if job.Status.JobID == "" {
@@ -34,14 +34,14 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeopenv1
 		}
 	}
 
-	var pending []kubeopenv1alpha1.JobActionRequest
-	if nonce := strings.TrimSpace(job.Annotations[kubeopenv1alpha1.AnnotationRetryNonce]); nonce != "" {
+	var pending []kubeadpv1alpha1.JobActionRequest
+	if nonce := strings.TrimSpace(job.Annotations[kubeadpv1alpha1.AnnotationRetryNonce]); nonce != "" {
 		id := "annotation-retry-" + nonce
 		if _, ok := executed[id]; !ok {
-			pending = append(pending, kubeopenv1alpha1.JobActionRequest{
+			pending = append(pending, kubeadpv1alpha1.JobActionRequest{
 				ID:     id,
 				Type:   "retry",
-				Prompt: job.Annotations[kubeopenv1alpha1.AnnotationRetryPrompt],
+				Prompt: job.Annotations[kubeadpv1alpha1.AnnotationRetryPrompt],
 				By:     "annotation",
 			})
 		}
@@ -70,7 +70,7 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeopenv1
 	changed := false
 	for _, req := range pending {
 		resultMsg, actionErr := executeWorkerAction(ctx, client, jobID, req)
-		rec := kubeopenv1alpha1.JobAction{
+		rec := kubeadpv1alpha1.JobAction{
 			ID:     req.ID,
 			Type:   req.Type,
 			By:     req.By,
@@ -82,7 +82,7 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeopenv1
 		}
 		job.Status.Actions = append(job.Status.Actions, rec)
 		if job.Status.Worker == nil {
-			job.Status.Worker = &kubeopenv1alpha1.WorkerJobStatus{}
+			job.Status.Worker = &kubeadpv1alpha1.WorkerJobStatus{}
 		}
 		job.Status.Worker.LastAction = &rec
 		executed[req.ID] = struct{}{}
@@ -104,8 +104,8 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeopenv1
 
 		if actionErr == nil && req.Type == "retry" {
 			job.Status.Worker.Status = "running"
-			if job.Status.Phase == kubeopenv1alpha1.JobPhaseCompleted || job.Status.Phase == kubeopenv1alpha1.JobPhaseFailed {
-				job.Status.Phase = kubeopenv1alpha1.JobPhaseRunning
+			if job.Status.Phase == kubeadpv1alpha1.JobPhaseCompleted || job.Status.Phase == kubeadpv1alpha1.JobPhaseFailed {
+				job.Status.Phase = kubeadpv1alpha1.JobPhaseRunning
 				job.Status.CompletionTime = nil
 			}
 		}
@@ -119,12 +119,12 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeopenv1
 	return changed, nil
 }
 
-func (r *JobReconciler) workerClientForJob(ctx context.Context, job *kubeopenv1alpha1.Job) (*kubeadp.Client, error) {
+func (r *JobReconciler) workerClientForJob(ctx context.Context, job *kubeadpv1alpha1.Job) (*kubeadp.Client, error) {
 	agentName := jobAgentName(job)
 	if agentName == "" {
 		return nil, fmt.Errorf("job has no agentRef")
 	}
-	agent := &kubeopenv1alpha1.Agent{}
+	agent := &kubeadpv1alpha1.Agent{}
 	if err := r.Get(ctx, types.NamespacedName{Name: agentName, Namespace: job.Namespace}, agent); err != nil {
 		return nil, err
 	}
@@ -140,7 +140,7 @@ func (r *JobReconciler) workerClientForJob(ctx context.Context, job *kubeopenv1a
 	return kubeadp.New(agent.Status.URL, token)
 }
 
-func executeWorkerAction(ctx context.Context, client *kubeadp.Client, jobID string, req kubeopenv1alpha1.JobActionRequest) (string, error) {
+func executeWorkerAction(ctx context.Context, client *kubeadp.Client, jobID string, req kubeadpv1alpha1.JobActionRequest) (string, error) {
 	switch req.Type {
 	case "retry":
 		return "retried", client.Retry(ctx, jobID, req.Prompt)
@@ -181,7 +181,7 @@ func executeWorkerAction(ctx context.Context, client *kubeadp.Client, jobID stri
 }
 
 // createForkedJob creates the Job bound to a worker job produced by a fork.
-func (r *JobReconciler) createForkedJob(ctx context.Context, parent *kubeopenv1alpha1.Job, forkID string) error {
+func (r *JobReconciler) createForkedJob(ctx context.Context, parent *kubeadpv1alpha1.Job, forkID string) error {
 	agentName := jobAgentName(parent)
 	if agentName == "" {
 		return fmt.Errorf("parent job has no agentRef")
@@ -195,15 +195,15 @@ func (r *JobReconciler) createForkedJob(ctx context.Context, parent *kubeopenv1a
 		name = name[len(name)-63:]
 		name = strings.TrimLeft(name, "-.")
 	}
-	fork := &kubeopenv1alpha1.Job{
+	fork := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      name,
 			Namespace: parent.Namespace,
-			Labels:    map[string]string{kubeopenv1alpha1.LabelForkedFrom: parent.Name},
+			Labels:    map[string]string{kubeadpv1alpha1.LabelForkedFrom: parent.Name},
 		},
-		Spec: kubeopenv1alpha1.JobSpec{
-			AgentRef: &kubeopenv1alpha1.AgentReference{Name: agentName},
-			Attach:   &kubeopenv1alpha1.JobAttach{JobID: forkID},
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef: &kubeadpv1alpha1.AgentReference{Name: agentName},
+			Attach:   &kubeadpv1alpha1.JobAttach{JobID: forkID},
 		},
 	}
 	if err := r.Create(ctx, fork); err != nil && !apierrors.IsAlreadyExists(err) {

@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package controller
 
@@ -16,7 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 const (
@@ -24,7 +24,7 @@ const (
 	// When ConfigMap content changes (e.g., skills.paths, config JSON, text contexts),
 	// the hash value changes, triggering a Deployment rolling update.
 	// This follows the same pattern as Helm's checksum/config annotation.
-	ContextHashAnnotationKey = "kubeopencode.io/context-hash"
+	ContextHashAnnotationKey = "kubeadp.io/context-hash"
 )
 
 // hashConfigMapData computes a deterministic SHA-256 hash of ConfigMap data.
@@ -59,26 +59,26 @@ type contextReader interface {
 
 // resolveContextItemFromReader resolves a ContextItem to its content, directory mount, or git mount.
 // This is a standalone function that can be used by both JobReconciler and AgentReconciler.
-func resolveContextItemFromReader(reader contextReader, ctx context.Context, item *kubeopenv1alpha1.ContextItem, namespace, workspaceDir string) (*resolvedContext, *dirMount, *gitMount, error) {
+func resolveContextItemFromReader(reader contextReader, ctx context.Context, item *kubeadpv1alpha1.ContextItem, namespace, workspaceDir string) (*resolvedContext, *dirMount, *gitMount, error) {
 	// Validate: Git context requires mountPath to be specified
-	if item.Type == kubeopenv1alpha1.ContextTypeGit && item.MountPath == "" {
+	if item.Type == kubeadpv1alpha1.ContextTypeGit && item.MountPath == "" {
 		return nil, nil, nil, fmt.Errorf("git context requires mountPath to be specified")
 	}
 
 	// Use a generated name for contexts
 	name := "context"
-	if item.Type == kubeopenv1alpha1.ContextTypeRuntime {
+	if item.Type == kubeadpv1alpha1.ContextTypeRuntime {
 		name = "runtime"
 	}
 	// A Git context keeps its own name: it is the repo-sync repository name, which is the worker
 	// project name Jobs use (Job.spec.project).
-	if item.Type == kubeopenv1alpha1.ContextTypeGit && item.Name != "" {
+	if item.Type == kubeadpv1alpha1.ContextTypeGit && item.Name != "" {
 		name = item.Name
 	}
 
 	// Resolve mountPath: relative paths are prefixed with workspaceDir
 	resolvedPath := resolveMountPath(item.MountPath, workspaceDir)
-	if item.Type == kubeopenv1alpha1.ContextTypeRuntime {
+	if item.Type == kubeadpv1alpha1.ContextTypeRuntime {
 		resolvedPath = "" // Force empty to ensure content is appended to context file
 	}
 
@@ -106,15 +106,15 @@ func resolveContextItemFromReader(reader contextReader, ctx context.Context, ite
 }
 
 // resolveContextContentFromReader resolves content from a ContextItem.
-func resolveContextContentFromReader(reader contextReader, ctx context.Context, namespace, name, workspaceDir string, item *kubeopenv1alpha1.ContextItem, mountPath string) (string, *dirMount, *gitMount, error) {
+func resolveContextContentFromReader(reader contextReader, ctx context.Context, namespace, name, workspaceDir string, item *kubeadpv1alpha1.ContextItem, mountPath string) (string, *dirMount, *gitMount, error) {
 	switch item.Type {
-	case kubeopenv1alpha1.ContextTypeText:
+	case kubeadpv1alpha1.ContextTypeText:
 		if item.Text == "" {
 			return "", nil, nil, nil
 		}
 		return item.Text, nil, nil, nil
 
-	case kubeopenv1alpha1.ContextTypeConfigMap:
+	case kubeadpv1alpha1.ContextTypeConfigMap:
 		if item.ConfigMap == nil {
 			return "", nil, nil, nil
 		}
@@ -140,7 +140,7 @@ func resolveContextContentFromReader(reader contextReader, ctx context.Context, 
 		content, err := getConfigMapAllKeysFromReader(reader, ctx, namespace, cm.Name, cm.Optional)
 		return content, nil, nil, err
 
-	case kubeopenv1alpha1.ContextTypeGit:
+	case kubeadpv1alpha1.ContextTypeGit:
 		if item.Git == nil {
 			return "", nil, nil, nil
 		}
@@ -182,7 +182,7 @@ func resolveContextContentFromReader(reader contextReader, ctx context.Context, 
 
 		return "", nil, gm, nil
 
-	case kubeopenv1alpha1.ContextTypeRuntime:
+	case kubeadpv1alpha1.ContextTypeRuntime:
 		return RuntimeSystemPrompt, nil, nil, nil
 
 	default:
@@ -237,7 +237,7 @@ func getConfigMapAllKeysFromReader(reader contextReader, ctx context.Context, na
 
 // processContextItems resolves a slice of ContextItems into resolved contexts, dir mounts, and git mounts.
 // This is used by both Job and Agent context processing.
-func processContextItems(reader contextReader, ctx context.Context, items []kubeopenv1alpha1.ContextItem, namespace, workspaceDir string) ([]resolvedContext, []dirMount, []gitMount, error) {
+func processContextItems(reader contextReader, ctx context.Context, items []kubeadpv1alpha1.ContextItem, namespace, workspaceDir string) ([]resolvedContext, []dirMount, []gitMount, error) {
 	var resolved []resolvedContext
 	var dirMounts []dirMount
 	var gitMounts []gitMount
@@ -262,7 +262,7 @@ func processContextItems(reader contextReader, ctx context.Context, items []kube
 
 // buildContextConfigMapData builds ConfigMap data from resolved contexts.
 // Returns the ConfigMap data map and file mounts for contexts that have explicit mount paths.
-// Contexts without mountPath are aggregated into .kubeopencode/context.md.
+// Contexts without mountPath are aggregated into .kubeadp/context.md.
 func buildContextConfigMapData(resolved []resolvedContext, workspaceDir string) (map[string]string, []fileMount) {
 	configMapData := make(map[string]string)
 	var fileMounts []fileMount
@@ -299,7 +299,7 @@ func ServerContextConfigMapName(agentName string) string {
 
 // BuildServerContextConfigMap creates a ConfigMap for a Server-mode Agent's contexts.
 // Returns nil if there are no contexts to store.
-func BuildServerContextConfigMap(agent *kubeopenv1alpha1.Agent, configMapData map[string]string) *corev1.ConfigMap {
+func BuildServerContextConfigMap(agent *kubeadpv1alpha1.Agent, configMapData map[string]string) *corev1.ConfigMap {
 	if len(configMapData) == 0 {
 		return nil
 	}
@@ -309,7 +309,7 @@ func BuildServerContextConfigMap(agent *kubeopenv1alpha1.Agent, configMapData ma
 			Name:      ServerContextConfigMapName(agent.Name),
 			Namespace: agent.Namespace,
 			Labels: map[string]string{
-				"app":                         "kubeopencode",
+				"app":                         "kubeadp",
 				"app.kubernetes.io/component": "server",
 				AgentLabelKey:                 agent.Name,
 			},

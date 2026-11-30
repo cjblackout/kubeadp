@@ -14,15 +14,15 @@ This Helm chart deploys kubeadp, a Kubernetes-native system for executing AI-pow
 
 ```bash
 # Create namespace
-kubectl create namespace kubeopencode-system
+kubectl create namespace kubeadp-system
 
 # Install from OCI registry
 helm install kubeadp oci://ghcr.io/cjblackout/helm-charts/kubeadp \
-  --namespace kubeopencode-system
+  --namespace kubeadp-system
 
 # Or install from local chart (for development)
 helm install kubeadp ./charts/kubeadp \
-  --namespace kubeopencode-system
+  --namespace kubeadp-system
 ```
 
 ### Production Installation
@@ -49,7 +49,7 @@ server:
     enabled: true
     className: nginx
     hosts:
-      - host: kubeopencode.example.com
+      - host: kubeadp.example.com
         paths:
           - path: /
             pathType: Prefix
@@ -57,7 +57,7 @@ EOF
 
 # Install the chart
 helm install kubeadp oci://ghcr.io/cjblackout/helm-charts/kubeadp \
-  --namespace kubeopencode-system \
+  --namespace kubeadp-system \
   --values my-values.yaml
 ```
 
@@ -75,7 +75,7 @@ server:
         - name: my-gateway
           namespace: gateway-system
       hostnames:
-        - kubeopencode.example.com
+        - kubeadp.example.com
 ```
 
 > **Note:** The agent proxy uses SSE (Server-Sent Events) for streaming. Depending on your
@@ -167,17 +167,17 @@ Agent images are configured in Agent CRDs, not in this Helm chart. The server co
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `kubeopencodeConfig.create` | Create default KubeOpenCodeConfig | `true` |
-| `kubeopencodeConfig.systemImage.image` | System image for init containers | `""` (uses controller image) |
-| `kubeopencodeConfig.systemImage.imagePullPolicy` | System image pull policy | `IfNotPresent` |
+| `kubeadpConfig.create` | Create default KubeadpConfig | `true` |
+| `kubeadpConfig.systemImage.image` | System image for init containers | `""` (uses controller image) |
+| `kubeadpConfig.systemImage.imagePullPolicy` | System image pull policy | `IfNotPresent` |
 
 ### Cleanup Configuration
 
-Job cleanup is configured via the `KubeOpenCodeConfig` resource (not Helm values):
+Job cleanup is configured via the `KubeadpConfig` resource (not Helm values):
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
-kind: KubeOpenCodeConfig
+apiVersion: kubeadp.io/v1alpha1
+kind: KubeadpConfig
 metadata:
   name: cluster
 spec:
@@ -191,15 +191,15 @@ spec:
 ### Creating an Agent
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: default
-  namespace: kubeopencode-system
+  namespace: kubeadp-system
 spec:
   executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
   credentials:
     - name: anthropic-key
       secretRef:
@@ -211,11 +211,11 @@ spec:
 ### Creating a Job
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Job
 metadata:
   name: update-deps
-  namespace: kubeopencode-system
+  namespace: kubeadp-system
 spec:
   agentRef:
     name: default
@@ -254,7 +254,7 @@ jobs:
 # templates/jobs.yaml
 {{- range .Values.jobs }}
 ---
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Job
 metadata:
   name: {{ .name }}
@@ -281,32 +281,32 @@ helm template my-jobs ./chart | kubectl apply -f -
 
 ```bash
 # Watch Job status
-kubectl get jobs -n kubeopencode-system -w
+kubectl get jobs -n kubeadp-system -w
 
 # View detailed status with events
-kubectl describe job update-deps -n kubeopencode-system
+kubectl describe job update-deps -n kubeadp-system
 
 # View job logs via CLI
-kubeoc job logs update-deps -n kubeopencode-system -f
+kubeoc job logs update-deps -n kubeadp-system -f
 
 # View job logs via kubectl
-kubectl logs $(kubectl get job update-deps -n kubeopencode-system -o jsonpath='{.status.podName}') -c agent -n kubeopencode-system
+kubectl logs $(kubectl get job update-deps -n kubeadp-system -o jsonpath='{.status.podName}') -c agent -n kubeadp-system
 
 # Access the UI (port 2746)
-kubectl port-forward -n kubeopencode-system svc/kubeadp-server 2746:2746
+kubectl port-forward -n kubeadp-system svc/kubeadp-server 2746:2746
 # Then open http://localhost:2746
 ```
 
 ## Uninstalling the Chart
 
 ```bash
-helm uninstall kubeopencode --namespace kubeopencode-system
+helm uninstall kubeadp --namespace kubeadp-system
 ```
 
 To also delete the namespace:
 
 ```bash
-kubectl delete namespace kubeopencode-system
+kubectl delete namespace kubeadp-system
 ```
 
 ## Security Considerations
@@ -331,39 +331,39 @@ kubectl delete namespace kubeopencode-system
 
 ```bash
 # Check controller logs
-kubectl logs -n kubeopencode-system deployment/kubeadp-controller
+kubectl logs -n kubeadp-system deployment/kubeadp-controller
 
 # Check RBAC permissions
-kubectl auth can-i create jobs --as=system:serviceaccount:kubeopencode-system:kubeadp-controller -n kubeopencode-system
+kubectl auth can-i create jobs --as=system:serviceaccount:kubeadp-system:kubeadp-controller -n kubeadp-system
 ```
 
 ### Jobs failing
 
 ```bash
 # List failed Jobs
-kubectl get jobs -n kubeopencode-system --field-selector status.phase=Failed
+kubectl get jobs -n kubeadp-system --field-selector status.phase=Failed
 
 # Check Job conditions for error details
-kubectl get job <job-name> -n kubeopencode-system -o jsonpath='{.status.conditions}' | jq .
+kubectl get job <job-name> -n kubeadp-system -o jsonpath='{.status.conditions}' | jq .
 
 # View Job pod logs
-kubeoc job logs <job-name> -n kubeopencode-system
+kubeoc job logs <job-name> -n kubeadp-system
 
 # Describe Job for events
-kubectl describe job <job-name> -n kubeopencode-system
+kubectl describe job <job-name> -n kubeadp-system
 ```
 
 ### Agent not ready
 
 ```bash
 # Check Agent status
-kubeoc get agents -n kubeopencode-system
+kubeoc get agents -n kubeadp-system
 
 # Check Deployment
-kubectl get deployment -n kubeopencode-system -l kubeopencode.io/agent
+kubectl get deployment -n kubeadp-system -l kubeadp.io/agent
 
 # View Deployment events
-kubectl describe deployment <agent-deployment> -n kubeopencode-system
+kubectl describe deployment <agent-deployment> -n kubeadp-system
 ```
 
 ## Contributing

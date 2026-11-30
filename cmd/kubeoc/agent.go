@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package main
 
@@ -21,8 +21,8 @@ import (
 	"k8s.io/client-go/tools/remotecommand"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
-	"github.com/kubeopencode/kubeopencode/internal/controller"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/controller"
 )
 
 func init() {
@@ -32,7 +32,7 @@ func init() {
 func newAgentCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "agent",
-		Short: "Interact with KubeOpenCode agents",
+		Short: "Interact with kubeadp agents",
 	}
 	cmd.AddCommand(newAgentAttachCmd())
 	cmd.AddCommand(newAgentSuspendCmd())
@@ -98,7 +98,7 @@ func setSuspendState(ctx context.Context, namespace, agentName string, suspend b
 		return fmt.Errorf("failed to create kubernetes client: %w", err)
 	}
 
-	var agent kubeopenv1alpha1.Agent
+	var agent kubeadpv1alpha1.Agent
 	if err := k8sClient.Get(ctx, types.NamespacedName{
 		Name:      agentName,
 		Namespace: namespace,
@@ -200,7 +200,7 @@ func runAgentShare(ctx context.Context, namespace, agentName, expiresIn string, 
 		return fmt.Errorf("failed to create kubernetes client: %w", err)
 	}
 
-	var agent kubeopenv1alpha1.Agent
+	var agent kubeadpv1alpha1.Agent
 	if err := k8sClient.Get(ctx, types.NamespacedName{
 		Name:      agentName,
 		Namespace: namespace,
@@ -214,7 +214,7 @@ func runAgentShare(ctx context.Context, namespace, agentName, expiresIn string, 
 	}
 
 	// Build share config
-	shareConfig := &kubeopenv1alpha1.ShareConfig{
+	shareConfig := &kubeadpv1alpha1.ShareConfig{
 		Enabled:    true,
 		AllowedIPs: allowedIPs,
 	}
@@ -255,7 +255,7 @@ func runAgentShare(ctx context.Context, namespace, agentName, expiresIn string, 
 	return nil
 }
 
-func showShareInfo(ctx context.Context, k8sClient client.Client, agent *kubeopenv1alpha1.Agent) error {
+func showShareInfo(ctx context.Context, k8sClient client.Client, agent *kubeadpv1alpha1.Agent) error {
 	if agent.Spec.Share == nil || !agent.Spec.Share.Enabled {
 		fmt.Printf("Share link is not enabled for agent %s/%s\n", agent.Namespace, agent.Name)
 		return nil
@@ -284,7 +284,7 @@ func showShareInfo(ctx context.Context, k8sClient client.Client, agent *kubeopen
 	if agent.Status.Share.URL != "" {
 		fmt.Printf("URL:    %s\n", agent.Status.Share.URL)
 	} else {
-		fmt.Println("\nNote: Full URL requires server.externalURL to be configured in KubeOpenCodeConfig.")
+		fmt.Println("\nNote: Full URL requires server.externalURL to be configured in KubeadpConfig.")
 		fmt.Printf("      Construct manually: https://<your-server>/s/%s\n", token)
 	}
 
@@ -302,7 +302,7 @@ func runAgentUnshare(ctx context.Context, namespace, agentName string) error {
 		return fmt.Errorf("failed to create kubernetes client: %w", err)
 	}
 
-	var agent kubeopenv1alpha1.Agent
+	var agent kubeadpv1alpha1.Agent
 	if err := k8sClient.Get(ctx, types.NamespacedName{
 		Name:      agentName,
 		Namespace: namespace,
@@ -337,7 +337,7 @@ kubeadp-agent worker, using your kubeconfig credentials for authentication.
 No port-forward or local proxy is needed.
 
 Kubeconfig resolution (in priority order):
-  1. KUBEOPENCODE_KUBECONFIG environment variable
+  1. KUBEADP_KUBECONFIG environment variable
   2. KUBECONFIG environment variable
   3. Default ~/.kube/config
 

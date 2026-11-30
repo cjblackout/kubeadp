@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 //go:build integration
 
@@ -12,7 +12,7 @@
 // Alternative approaches like placing tests in a separate directory (e.g., test/integration/)
 // would separate tests from the code they test, making maintenance harder.
 
-// Package controller implements Kubernetes controllers for KubeOpenCode resources
+// Package controller implements Kubernetes controllers for kubeadp resources
 package controller
 
 import (
@@ -36,7 +36,7 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 var (
@@ -80,7 +80,7 @@ var _ = BeforeSuite(func() {
 	Expect(cfg).NotTo(BeNil())
 
 	scheme = runtime.NewScheme()
-	err = kubeopenv1alpha1.AddToScheme(scheme)
+	err = kubeadpv1alpha1.AddToScheme(scheme)
 	Expect(err).NotTo(HaveOccurred())
 	err = corev1.AddToScheme(scheme)
 	Expect(err).NotTo(HaveOccurred())
@@ -134,12 +134,12 @@ var _ = BeforeSuite(func() {
 
 	// Create shared test Agent for tests that need an Agent
 	By("Creating shared test Agent")
-	testAgent := &kubeopenv1alpha1.Agent{
+	testAgent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      testAgentName,
 			Namespace: testAgentNamespace,
 		},
-		Spec: kubeopenv1alpha1.AgentSpec{
+		Spec: kubeadpv1alpha1.AgentSpec{
 			ServiceAccountName: "test-agent-sa",
 			WorkspaceDir:       "/workspace",
 			Command:            []string{"sh", "-c", "echo 'test agent'"},
@@ -158,7 +158,7 @@ var _ = AfterSuite(func() {
 // createReadyAgent creates an Agent and simulates its Deployment being ready.
 // In envtest no real pods run, so we must fake Deployment readiness to let the
 // Agent controller set status.ready = true.
-func createReadyAgent(ctx context.Context, agent *kubeopenv1alpha1.Agent) {
+func createReadyAgent(ctx context.Context, agent *kubeadpv1alpha1.Agent) {
 	ExpectWithOffset(1, k8sClient.Create(ctx, agent)).Should(Succeed())
 
 	// Wait for the Agent controller to create the Deployment
@@ -185,7 +185,7 @@ func createReadyAgent(ctx context.Context, agent *kubeopenv1alpha1.Agent) {
 	// Wait for Agent controller to pick up the ready Deployment and set status.ready
 	agentKey := types.NamespacedName{Name: agent.Name, Namespace: agent.Namespace}
 	Eventually(func() bool {
-		a := &kubeopenv1alpha1.Agent{}
+		a := &kubeadpv1alpha1.Agent{}
 		if err := k8sClient.Get(ctx, agentKey, a); err != nil {
 			return false
 		}

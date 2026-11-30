@@ -1,4 +1,4 @@
-# Copyright Contributors to the KubeOpenCode project
+# Copyright Contributors to the kubeadp project
 # DinD (Docker in Docker) executor image for local testing
 #
 # Extends devbox with Docker daemon and a lazy-init wrapper.

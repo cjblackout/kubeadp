@@ -6,7 +6,7 @@
 
 ## Context
 
-KubeOpenCode integrated the OpenCode Web UI (a SPA built with SolidJS) via a reverse proxy handler (`agent_web_handler.go`, 446 lines). This approach required:
+kubeadp integrated the OpenCode Web UI (a SPA built with SolidJS) via a reverse proxy handler (`agent_web_handler.go`, 446 lines). This approach required:
 
 - Downloading or building OpenCode's SPA assets and embedding them via `go:embed`
 - A `bun`-based Docker build stage (`oven/bun:1.3.6-alpine`) to compile the SPA from source
@@ -26,7 +26,7 @@ Replace the OpenCode Web UI proxy with a **web terminal** using:
 
 The architecture:
 ```
-Browser (xterm.js) --WebSocket--> KubeOpenCode Server --pod exec--> Agent Server Pod
+Browser (xterm.js) --WebSocket--> kubeadp Server --pod exec--> Agent Server Pod
                                                                      $ opencode attach
 ```
 

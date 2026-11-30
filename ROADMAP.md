@@ -11,7 +11,7 @@ A job runs in its own git worktree of a *project* on the Agent's persistent volu
 `kubeadp-agent` worker (not by the controller; the controller never needs `pods/exec`). Job spec fields select the
 project, git ref, model and effort, and the Hindsight bank (`spec.hindsight`); the worktree, diff, files and
 conversation are available through the Job (REST and UI) and are cleaned up when the Job is deleted (finalizer on
-the Job, `kubeopencode.io/retain-worker-job` keeps them). See [Job actions](website/docs/features/job-actions.md)
+the Job, `kubeadp.io/retain-worker-job` keeps them). See [Job actions](website/docs/features/job-actions.md)
 and [Architecture](website/docs/architecture.md).
 
 ### Supervisor (orchestrator) deployment and UI (was section 2)
@@ -36,7 +36,7 @@ Status: specified, not started. Estimated effort: 1-1.5 working days.
 #### 3.1 Goal
 
 The container runtime (Kubernetes `RuntimeClass`, for example `gvisor`, `kata`, `runc`)
-can be configured separately for the two kinds of pods KubeOpenCode creates, and on both
+can be configured separately for the two kinds of pods kubeadp creates, and on both
 CRDs:
 
 - the **Agent server pod** (the persistent opencode server, created from the Agent), and
@@ -126,10 +126,10 @@ of the Agent's runtime.
 
 ### 4. Vikunja integration: link, steer, write back
 
-Controller-side parts of the "Vikunja job events reach their assignees" design (the `vikunja-bridge` service may live here next to the supervisor chart; decision open). Vikunja is the work tracker; KubeOpenCode Jobs are the units of work it drives.
+Controller-side parts of the "Vikunja job events reach their assignees" design (the `vikunja-bridge` service may live here next to the supervisor chart; decision open). Vikunja is the work tracker; kubeadp Jobs are the units of work it drives.
 
 - **Link:** Job annotation `example.com/vikunja-job-id` (and optional `example.com/vikunja-project-id`). The controller keeps no Vikunja state; the bridge resolves job id to Job.
-- **Steer a running Job:** `kubeopencode steer <job> "<text>"` and the controller/bridge call `POST /session/<status.session.id>/prompt_async` on the agent server pod (port 4096). Verified on opencode 1.19.4: a message sent while the session is busy is queued and picked up at the next step; the run is not killed. If the session is idle the message starts a new turn; if the Job is finished, a new Job with the same description plus the update is created.
+- **Steer a running Job:** `kubeadp steer <job> "<text>"` and the controller/bridge call `POST /session/<status.session.id>/prompt_async` on the agent server pod (port 4096). Verified on opencode 1.19.4: a message sent while the session is busy is queued and picked up at the next step; the run is not killed. If the session is idle the message starts a new turn; if the Job is finished, a new Job with the same description plus the update is created.
 - **Create from assignment:** a Vikunja job assigned to an agent's bot user and without a live Job becomes a Job (agent chosen by the bot user, description = job description, annotation set). RBAC: create/get Jobs in the agents namespace only.
 - **Write back:** Job phase transitions (`Running`, `Completed`, `Failed`, stall) become a Vikunja comment plus a label (`in-progress`, `review`, `failed`) through the agent's own API token; the supervisor closes the job after verifying.
 - **Safety:** only allowlisted Vikunja authors can cause a delivery; Vikunja text is data, delivered as a plain labelled turn; events authored by the receiving bot are dropped.

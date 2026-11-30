@@ -161,7 +161,7 @@ def cmd_upload(args):
         sys.exit(1)
 
 def main():
-    parser = argparse.ArgumentParser(description="Slack CLI for KubeOpenCode Agents")
+    parser = argparse.ArgumentParser(description="Slack CLI for kubeadp Agents")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     # Command: send

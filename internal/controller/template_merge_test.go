@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package controller
 
@@ -9,7 +9,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 // rawExtPtr creates a *runtime.RawExtension from a JSON string for testing.
@@ -20,20 +20,20 @@ func rawExtPtr(s string) *runtime.RawExtension {
 func TestMergeAgentWithTemplate(t *testing.T) {
 	tests := []struct {
 		name     string
-		agent    *kubeopenv1alpha1.Agent
-		template *kubeopenv1alpha1.AgentTemplate
+		agent    *kubeadpv1alpha1.Agent
+		template *kubeadpv1alpha1.AgentTemplate
 		check    func(t *testing.T, cfg agentConfig)
 	}{
 		{
 			name: "agent inherits all template values when agent fields are empty",
-			agent: &kubeopenv1alpha1.Agent{
-				Spec: kubeopenv1alpha1.AgentSpec{
+			agent: &kubeadpv1alpha1.Agent{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "default-sa",
 				},
 			},
-			template: &kubeopenv1alpha1.AgentTemplate{
-				Spec: kubeopenv1alpha1.AgentTemplateSpec{
+			template: &kubeadpv1alpha1.AgentTemplate{
+				Spec: kubeadpv1alpha1.AgentTemplateSpec{
 					AgentImage:         "custom-agent:v1",
 					ExecutorImage:      "custom-executor:v1",
 					AttachImage:        "custom-attach:v1",
@@ -73,8 +73,8 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 		},
 		{
 			name: "agent overrides template scalar fields",
-			agent: &kubeopenv1alpha1.Agent{
-				Spec: kubeopenv1alpha1.AgentSpec{
+			agent: &kubeadpv1alpha1.Agent{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					AgentImage:         "my-agent:v2",
 					ExecutorImage:      "my-executor:v2",
 					WorkspaceDir:       "/my-workspace",
@@ -82,8 +82,8 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 					Config:             rawExtPtr(`{"model":"claude"}`),
 				},
 			},
-			template: &kubeopenv1alpha1.AgentTemplate{
-				Spec: kubeopenv1alpha1.AgentTemplateSpec{
+			template: &kubeadpv1alpha1.AgentTemplate{
+				Spec: kubeadpv1alpha1.AgentTemplateSpec{
 					AgentImage:         "tmpl-agent:v1",
 					ExecutorImage:      "tmpl-executor:v1",
 					WorkspaceDir:       "/tmpl-workspace",
@@ -108,22 +108,22 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 		},
 		{
 			name: "agent list fields replace template (contexts)",
-			agent: &kubeopenv1alpha1.Agent{
-				Spec: kubeopenv1alpha1.AgentSpec{
+			agent: &kubeadpv1alpha1.Agent{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "sa",
-					Contexts: []kubeopenv1alpha1.ContextItem{
-						{Name: "agent-ctx", Type: kubeopenv1alpha1.ContextTypeText, Text: "hello"},
+					Contexts: []kubeadpv1alpha1.ContextItem{
+						{Name: "agent-ctx", Type: kubeadpv1alpha1.ContextTypeText, Text: "hello"},
 					},
 				},
 			},
-			template: &kubeopenv1alpha1.AgentTemplate{
-				Spec: kubeopenv1alpha1.AgentTemplateSpec{
+			template: &kubeadpv1alpha1.AgentTemplate{
+				Spec: kubeadpv1alpha1.AgentTemplateSpec{
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "sa",
-					Contexts: []kubeopenv1alpha1.ContextItem{
-						{Name: "tmpl-ctx-1", Type: kubeopenv1alpha1.ContextTypeText, Text: "tmpl1"},
-						{Name: "tmpl-ctx-2", Type: kubeopenv1alpha1.ContextTypeText, Text: "tmpl2"},
+					Contexts: []kubeadpv1alpha1.ContextItem{
+						{Name: "tmpl-ctx-1", Type: kubeadpv1alpha1.ContextTypeText, Text: "tmpl1"},
+						{Name: "tmpl-ctx-2", Type: kubeadpv1alpha1.ContextTypeText, Text: "tmpl2"},
 					},
 				},
 			},
@@ -139,22 +139,22 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 		},
 		{
 			name: "nil agent list inherits template list",
-			agent: &kubeopenv1alpha1.Agent{
-				Spec: kubeopenv1alpha1.AgentSpec{
+			agent: &kubeadpv1alpha1.Agent{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "sa",
 					// Contexts is nil
 				},
 			},
-			template: &kubeopenv1alpha1.AgentTemplate{
-				Spec: kubeopenv1alpha1.AgentTemplateSpec{
+			template: &kubeadpv1alpha1.AgentTemplate{
+				Spec: kubeadpv1alpha1.AgentTemplateSpec{
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "sa",
-					Contexts: []kubeopenv1alpha1.ContextItem{
-						{Name: "tmpl-ctx", Type: kubeopenv1alpha1.ContextTypeText, Text: "tmpl"},
+					Contexts: []kubeadpv1alpha1.ContextItem{
+						{Name: "tmpl-ctx", Type: kubeadpv1alpha1.ContextTypeText, Text: "tmpl"},
 					},
-					Credentials: []kubeopenv1alpha1.Credential{
-						{Name: "tmpl-cred", SecretRef: kubeopenv1alpha1.SecretReference{Name: "secret"}},
+					Credentials: []kubeadpv1alpha1.Credential{
+						{Name: "tmpl-cred", SecretRef: kubeadpv1alpha1.SecretReference{Name: "secret"}},
 					},
 				},
 			},
@@ -169,14 +169,14 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 		},
 		{
 			name: "image defaults applied when both agent and template are empty",
-			agent: &kubeopenv1alpha1.Agent{
-				Spec: kubeopenv1alpha1.AgentSpec{
+			agent: &kubeadpv1alpha1.Agent{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "sa",
 				},
 			},
-			template: &kubeopenv1alpha1.AgentTemplate{
-				Spec: kubeopenv1alpha1.AgentTemplateSpec{
+			template: &kubeadpv1alpha1.AgentTemplate{
+				Spec: kubeadpv1alpha1.AgentTemplateSpec{
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "sa",
 				},
@@ -195,18 +195,18 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 		},
 		{
 			name: "maxConcurrentJobs and quota inherited from template",
-			agent: &kubeopenv1alpha1.Agent{
-				Spec: kubeopenv1alpha1.AgentSpec{
+			agent: &kubeadpv1alpha1.Agent{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "sa",
 				},
 			},
-			template: &kubeopenv1alpha1.AgentTemplate{
-				Spec: kubeopenv1alpha1.AgentTemplateSpec{
+			template: &kubeadpv1alpha1.AgentTemplate{
+				Spec: kubeadpv1alpha1.AgentTemplateSpec{
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "sa",
 					MaxConcurrentJobs:  int32Ptr(3),
-					Quota: &kubeopenv1alpha1.QuotaConfig{
+					Quota: &kubeadpv1alpha1.QuotaConfig{
 						MaxJobStarts:  20,
 						WindowSeconds: 3600,
 					},
@@ -223,23 +223,23 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 		},
 		{
 			name: "agent maxConcurrentJobs and quota override template",
-			agent: &kubeopenv1alpha1.Agent{
-				Spec: kubeopenv1alpha1.AgentSpec{
+			agent: &kubeadpv1alpha1.Agent{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "sa",
 					MaxConcurrentJobs:  int32Ptr(5),
-					Quota: &kubeopenv1alpha1.QuotaConfig{
+					Quota: &kubeadpv1alpha1.QuotaConfig{
 						MaxJobStarts:  10,
 						WindowSeconds: 3600,
 					},
 				},
 			},
-			template: &kubeopenv1alpha1.AgentTemplate{
-				Spec: kubeopenv1alpha1.AgentTemplateSpec{
+			template: &kubeadpv1alpha1.AgentTemplate{
+				Spec: kubeadpv1alpha1.AgentTemplateSpec{
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "sa",
 					MaxConcurrentJobs:  int32Ptr(3),
-					Quota: &kubeopenv1alpha1.QuotaConfig{
+					Quota: &kubeadpv1alpha1.QuotaConfig{
 						MaxJobStarts:  20,
 						WindowSeconds: 7200,
 					},
@@ -256,19 +256,19 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 		},
 		{
 			name: "port, persistence, and suspend are agent-only (not inherited from template)",
-			agent: &kubeopenv1alpha1.Agent{
-				Spec: kubeopenv1alpha1.AgentSpec{
+			agent: &kubeadpv1alpha1.Agent{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "sa",
 					Port:               9090,
-					Persistence: &kubeopenv1alpha1.PersistenceConfig{
-						Workspace: &kubeopenv1alpha1.VolumePersistence{Size: "10Gi"},
+					Persistence: &kubeadpv1alpha1.PersistenceConfig{
+						Workspace: &kubeadpv1alpha1.VolumePersistence{Size: "10Gi"},
 					},
 					Suspend: true,
 				},
 			},
-			template: &kubeopenv1alpha1.AgentTemplate{
-				Spec: kubeopenv1alpha1.AgentTemplateSpec{
+			template: &kubeadpv1alpha1.AgentTemplate{
+				Spec: kubeadpv1alpha1.AgentTemplateSpec{
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "sa",
 				},
@@ -287,8 +287,8 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 		},
 		{
 			name: "imagePullSecrets replaced by agent",
-			agent: &kubeopenv1alpha1.Agent{
-				Spec: kubeopenv1alpha1.AgentSpec{
+			agent: &kubeadpv1alpha1.Agent{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "sa",
 					ImagePullSecrets: []corev1.LocalObjectReference{
@@ -296,8 +296,8 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 					},
 				},
 			},
-			template: &kubeopenv1alpha1.AgentTemplate{
-				Spec: kubeopenv1alpha1.AgentTemplateSpec{
+			template: &kubeadpv1alpha1.AgentTemplate{
+				Spec: kubeadpv1alpha1.AgentTemplateSpec{
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "sa",
 					ImagePullSecrets: []corev1.LocalObjectReference{
@@ -314,22 +314,22 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 		},
 		{
 			name: "skills replaced by agent",
-			agent: &kubeopenv1alpha1.Agent{
-				Spec: kubeopenv1alpha1.AgentSpec{
+			agent: &kubeadpv1alpha1.Agent{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "sa",
-					Skills: []kubeopenv1alpha1.SkillSource{
-						{Name: "agent-skills", Git: &kubeopenv1alpha1.GitSkillSource{Repository: "https://github.com/org/agent-skills.git"}},
+					Skills: []kubeadpv1alpha1.SkillSource{
+						{Name: "agent-skills", Git: &kubeadpv1alpha1.GitSkillSource{Repository: "https://github.com/org/agent-skills.git"}},
 					},
 				},
 			},
-			template: &kubeopenv1alpha1.AgentTemplate{
-				Spec: kubeopenv1alpha1.AgentTemplateSpec{
+			template: &kubeadpv1alpha1.AgentTemplate{
+				Spec: kubeadpv1alpha1.AgentTemplateSpec{
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "sa",
-					Skills: []kubeopenv1alpha1.SkillSource{
-						{Name: "tmpl-skills-1", Git: &kubeopenv1alpha1.GitSkillSource{Repository: "https://github.com/org/tmpl1.git"}},
-						{Name: "tmpl-skills-2", Git: &kubeopenv1alpha1.GitSkillSource{Repository: "https://github.com/org/tmpl2.git"}},
+					Skills: []kubeadpv1alpha1.SkillSource{
+						{Name: "tmpl-skills-1", Git: &kubeadpv1alpha1.GitSkillSource{Repository: "https://github.com/org/tmpl1.git"}},
+						{Name: "tmpl-skills-2", Git: &kubeadpv1alpha1.GitSkillSource{Repository: "https://github.com/org/tmpl2.git"}},
 					},
 				},
 			},
@@ -341,18 +341,18 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 		},
 		{
 			name: "nil agent skills inherits template skills",
-			agent: &kubeopenv1alpha1.Agent{
-				Spec: kubeopenv1alpha1.AgentSpec{
+			agent: &kubeadpv1alpha1.Agent{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "sa",
 				},
 			},
-			template: &kubeopenv1alpha1.AgentTemplate{
-				Spec: kubeopenv1alpha1.AgentTemplateSpec{
+			template: &kubeadpv1alpha1.AgentTemplate{
+				Spec: kubeadpv1alpha1.AgentTemplateSpec{
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "sa",
-					Skills: []kubeopenv1alpha1.SkillSource{
-						{Name: "tmpl-skills", Git: &kubeopenv1alpha1.GitSkillSource{Repository: "https://github.com/org/tmpl.git"}},
+					Skills: []kubeadpv1alpha1.SkillSource{
+						{Name: "tmpl-skills", Git: &kubeadpv1alpha1.GitSkillSource{Repository: "https://github.com/org/tmpl.git"}},
 					},
 				},
 			},
@@ -364,20 +364,20 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 		},
 		{
 			name: "extraPorts replaced by agent",
-			agent: &kubeopenv1alpha1.Agent{
-				Spec: kubeopenv1alpha1.AgentSpec{
+			agent: &kubeadpv1alpha1.Agent{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "sa",
-					ExtraPorts: []kubeopenv1alpha1.ExtraPort{
+					ExtraPorts: []kubeadpv1alpha1.ExtraPort{
 						{Name: "webapp", Port: 3000},
 					},
 				},
 			},
-			template: &kubeopenv1alpha1.AgentTemplate{
-				Spec: kubeopenv1alpha1.AgentTemplateSpec{
+			template: &kubeadpv1alpha1.AgentTemplate{
+				Spec: kubeadpv1alpha1.AgentTemplateSpec{
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "sa",
-					ExtraPorts: []kubeopenv1alpha1.ExtraPort{
+					ExtraPorts: []kubeadpv1alpha1.ExtraPort{
 						{Name: "tmpl-port-1", Port: 8080},
 						{Name: "tmpl-port-2", Port: 9090},
 					},
@@ -391,11 +391,11 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 		},
 		{
 			name: "agent podSpec with lifecycle wins over template",
-			agent: &kubeopenv1alpha1.Agent{
-				Spec: kubeopenv1alpha1.AgentSpec{
+			agent: &kubeadpv1alpha1.Agent{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "sa",
-					PodSpec: &kubeopenv1alpha1.AgentPodSpec{
+					PodSpec: &kubeadpv1alpha1.AgentPodSpec{
 						Lifecycle: &corev1.Lifecycle{
 							PostStart: &corev1.LifecycleHandler{
 								Exec: &corev1.ExecAction{
@@ -406,11 +406,11 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 					},
 				},
 			},
-			template: &kubeopenv1alpha1.AgentTemplate{
-				Spec: kubeopenv1alpha1.AgentTemplateSpec{
+			template: &kubeadpv1alpha1.AgentTemplate{
+				Spec: kubeadpv1alpha1.AgentTemplateSpec{
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "sa",
-					PodSpec: &kubeopenv1alpha1.AgentPodSpec{
+					PodSpec: &kubeadpv1alpha1.AgentPodSpec{
 						Lifecycle: &corev1.Lifecycle{
 							PostStart: &corev1.LifecycleHandler{
 								Exec: &corev1.ExecAction{
@@ -433,17 +433,17 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 		},
 		{
 			name: "nil agent podSpec inherits template lifecycle",
-			agent: &kubeopenv1alpha1.Agent{
-				Spec: kubeopenv1alpha1.AgentSpec{
+			agent: &kubeadpv1alpha1.Agent{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "sa",
 				},
 			},
-			template: &kubeopenv1alpha1.AgentTemplate{
-				Spec: kubeopenv1alpha1.AgentTemplateSpec{
+			template: &kubeadpv1alpha1.AgentTemplate{
+				Spec: kubeadpv1alpha1.AgentTemplateSpec{
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "sa",
-					PodSpec: &kubeopenv1alpha1.AgentPodSpec{
+					PodSpec: &kubeadpv1alpha1.AgentPodSpec{
 						Lifecycle: &corev1.Lifecycle{
 							PostStart: &corev1.LifecycleHandler{
 								Exec: &corev1.ExecAction{
@@ -466,17 +466,17 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 		},
 		{
 			name: "nil agent extraPorts inherits template extraPorts",
-			agent: &kubeopenv1alpha1.Agent{
-				Spec: kubeopenv1alpha1.AgentSpec{
+			agent: &kubeadpv1alpha1.Agent{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "sa",
 				},
 			},
-			template: &kubeopenv1alpha1.AgentTemplate{
-				Spec: kubeopenv1alpha1.AgentTemplateSpec{
+			template: &kubeadpv1alpha1.AgentTemplate{
+				Spec: kubeadpv1alpha1.AgentTemplateSpec{
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "sa",
-					ExtraPorts: []kubeopenv1alpha1.ExtraPort{
+					ExtraPorts: []kubeadpv1alpha1.ExtraPort{
 						{Name: "tmpl-port", Port: 8080},
 					},
 				},
@@ -489,20 +489,20 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 		},
 		{
 			name: "plugins replaced by agent",
-			agent: &kubeopenv1alpha1.Agent{
-				Spec: kubeopenv1alpha1.AgentSpec{
+			agent: &kubeadpv1alpha1.Agent{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "sa",
-					Plugins: []kubeopenv1alpha1.PluginSpec{
+					Plugins: []kubeadpv1alpha1.PluginSpec{
 						{Name: "slack-plugin"},
 					},
 				},
 			},
-			template: &kubeopenv1alpha1.AgentTemplate{
-				Spec: kubeopenv1alpha1.AgentTemplateSpec{
+			template: &kubeadpv1alpha1.AgentTemplate{
+				Spec: kubeadpv1alpha1.AgentTemplateSpec{
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "sa",
-					Plugins: []kubeopenv1alpha1.PluginSpec{
+					Plugins: []kubeadpv1alpha1.PluginSpec{
 						{Name: "template-plugin-a"},
 						{Name: "template-plugin-b"},
 					},
@@ -516,17 +516,17 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 		},
 		{
 			name: "nil agent plugins inherits template plugins",
-			agent: &kubeopenv1alpha1.Agent{
-				Spec: kubeopenv1alpha1.AgentSpec{
+			agent: &kubeadpv1alpha1.Agent{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "sa",
 				},
 			},
-			template: &kubeopenv1alpha1.AgentTemplate{
-				Spec: kubeopenv1alpha1.AgentTemplateSpec{
+			template: &kubeadpv1alpha1.AgentTemplate{
+				Spec: kubeadpv1alpha1.AgentTemplateSpec{
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "sa",
-					Plugins: []kubeopenv1alpha1.PluginSpec{
+					Plugins: []kubeadpv1alpha1.PluginSpec{
 						{Name: "tmpl-plugin"},
 					},
 				},
@@ -563,9 +563,9 @@ func int32Ptr(i int32) *int32 {
 
 // Verify that MergeAgentWithTemplate with empty template behaves like ResolveAgentConfig
 func TestMergeWithEmptyTemplateMatchesResolveConfig(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"},
-		Spec: kubeopenv1alpha1.AgentSpec{
+		Spec: kubeadpv1alpha1.AgentSpec{
 			AgentImage:         "my-agent:v1",
 			ExecutorImage:      "my-executor:v1",
 			WorkspaceDir:       "/workspace",
@@ -573,9 +573,9 @@ func TestMergeWithEmptyTemplateMatchesResolveConfig(t *testing.T) {
 			MaxConcurrentJobs:  int32Ptr(3),
 		},
 	}
-	emptyTemplate := &kubeopenv1alpha1.AgentTemplate{
+	emptyTemplate := &kubeadpv1alpha1.AgentTemplate{
 		ObjectMeta: metav1.ObjectMeta{Name: "empty", Namespace: "default"},
-		Spec: kubeopenv1alpha1.AgentTemplateSpec{
+		Spec: kubeadpv1alpha1.AgentTemplateSpec{
 			WorkspaceDir:       "/tmpl-workspace",
 			ServiceAccountName: "tmpl-sa",
 		},
@@ -605,14 +605,14 @@ func TestMergeWithEmptyTemplateMatchesResolveConfig(t *testing.T) {
 func TestResolveTemplateToConfig(t *testing.T) {
 	tests := []struct {
 		name     string
-		template *kubeopenv1alpha1.AgentTemplate
+		template *kubeadpv1alpha1.AgentTemplate
 		check    func(t *testing.T, cfg agentConfig)
 	}{
 		{
 			name: "all fields populated from template",
-			template: &kubeopenv1alpha1.AgentTemplate{
+			template: &kubeadpv1alpha1.AgentTemplate{
 				ObjectMeta: metav1.ObjectMeta{Name: "full-template", Namespace: "default"},
-				Spec: kubeopenv1alpha1.AgentTemplateSpec{
+				Spec: kubeadpv1alpha1.AgentTemplateSpec{
 					AgentImage:         "custom-agent:v1",
 					ExecutorImage:      "custom-executor:v1",
 					AttachImage:        "custom-attach:v1",
@@ -621,15 +621,15 @@ func TestResolveTemplateToConfig(t *testing.T) {
 					Command:            []string{"sh", "-c", "run"},
 					Config:             rawExtPtr(`{"model":"gpt-4"}`),
 					MaxConcurrentJobs:  int32Ptr(5),
-					Quota: &kubeopenv1alpha1.QuotaConfig{
+					Quota: &kubeadpv1alpha1.QuotaConfig{
 						MaxJobStarts:  100,
 						WindowSeconds: 3600,
 					},
-					Contexts: []kubeopenv1alpha1.ContextItem{
-						{Name: "ctx1", Type: kubeopenv1alpha1.ContextTypeText, Text: "hello"},
+					Contexts: []kubeadpv1alpha1.ContextItem{
+						{Name: "ctx1", Type: kubeadpv1alpha1.ContextTypeText, Text: "hello"},
 					},
-					Credentials: []kubeopenv1alpha1.Credential{
-						{Name: "cred1", SecretRef: kubeopenv1alpha1.SecretReference{Name: "secret1"}},
+					Credentials: []kubeadpv1alpha1.Credential{
+						{Name: "cred1", SecretRef: kubeadpv1alpha1.SecretReference{Name: "secret1"}},
 					},
 					ImagePullSecrets: []corev1.LocalObjectReference{
 						{Name: "pull-secret"},
@@ -689,9 +689,9 @@ func TestResolveTemplateToConfig(t *testing.T) {
 		},
 		{
 			name: "empty template uses image defaults",
-			template: &kubeopenv1alpha1.AgentTemplate{
+			template: &kubeadpv1alpha1.AgentTemplate{
 				ObjectMeta: metav1.ObjectMeta{Name: "empty-template", Namespace: "default"},
-				Spec:       kubeopenv1alpha1.AgentTemplateSpec{},
+				Spec:       kubeadpv1alpha1.AgentTemplateSpec{},
 			},
 			check: func(t *testing.T, cfg agentConfig) {
 				if cfg.kubeadpImage != DefaultKubeadpImage {
@@ -724,11 +724,11 @@ func TestResolveTemplateToConfig(t *testing.T) {
 // from the template and the Agent are combined (not replaced). Agent wins on
 // name collision. See issue #282.
 func TestMergeAgentWithTemplate_ExtraEnv_DeepMerged(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
-		Spec: kubeopenv1alpha1.AgentSpec{
+	agent := &kubeadpv1alpha1.Agent{
+		Spec: kubeadpv1alpha1.AgentSpec{
 			WorkspaceDir:       "/workspace",
 			ServiceAccountName: "agent-sa",
-			PodSpec: &kubeopenv1alpha1.AgentPodSpec{
+			PodSpec: &kubeadpv1alpha1.AgentPodSpec{
 				ExtraEnv: []corev1.EnvVar{
 					{Name: "FROM_AGENT", Value: "yes"},
 					{Name: "SHARED", Value: "agent-wins"},
@@ -736,11 +736,11 @@ func TestMergeAgentWithTemplate_ExtraEnv_DeepMerged(t *testing.T) {
 			},
 		},
 	}
-	tmpl := &kubeopenv1alpha1.AgentTemplate{
-		Spec: kubeopenv1alpha1.AgentTemplateSpec{
+	tmpl := &kubeadpv1alpha1.AgentTemplate{
+		Spec: kubeadpv1alpha1.AgentTemplateSpec{
 			WorkspaceDir:       "/tmpl-workspace",
 			ServiceAccountName: "tmpl-sa",
-			PodSpec: &kubeopenv1alpha1.AgentPodSpec{
+			PodSpec: &kubeadpv1alpha1.AgentPodSpec{
 				ExtraEnv: []corev1.EnvVar{
 					{Name: "FROM_TEMPLATE", Value: "yes"},
 					{Name: "SHARED", Value: "template-value"},
@@ -768,23 +768,23 @@ func TestMergeAgentWithTemplate_ExtraEnv_DeepMerged(t *testing.T) {
 }
 
 func TestMergeAgentWithTemplate_ExtraEnv_TemplateInheritedWhenAgentHasNoPodSpec(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
-		Spec: kubeopenv1alpha1.AgentSpec{
+	agent := &kubeadpv1alpha1.Agent{
+		Spec: kubeadpv1alpha1.AgentSpec{
 			WorkspaceDir:       "/workspace",
 			ServiceAccountName: "agent-sa",
 			// No PodSpec — should inherit from template
 		},
 	}
-	tmpl := &kubeopenv1alpha1.AgentTemplate{
-		Spec: kubeopenv1alpha1.AgentTemplateSpec{
+	tmpl := &kubeadpv1alpha1.AgentTemplate{
+		Spec: kubeadpv1alpha1.AgentTemplateSpec{
 			WorkspaceDir:       "/tmpl-workspace",
 			ServiceAccountName: "tmpl-sa",
-			PodSpec: &kubeopenv1alpha1.AgentPodSpec{
+			PodSpec: &kubeadpv1alpha1.AgentPodSpec{
 				ExtraEnv: []corev1.EnvVar{
 					{Name: "FROM_TEMPLATE", Value: "inherited"},
 				},
-				SystemContainers: &kubeopenv1alpha1.SystemContainerOverrides{
-					GitInit: &kubeopenv1alpha1.InitContainerOverrides{
+				SystemContainers: &kubeadpv1alpha1.SystemContainerOverrides{
+					GitInit: &kubeadpv1alpha1.InitContainerOverrides{
 						ExtraEnv: []corev1.EnvVar{{Name: "HOME", Value: "/tmp"}},
 					},
 				},
@@ -826,13 +826,13 @@ func TestMergeAgentWithTemplate_ExtraEnv_TemplateInheritedWhenAgentHasNoPodSpec(
 // template and Agent (ExtraEnv combined, Agent wins on name collision).
 // See issue #282.
 func TestMergeAgentWithTemplate_SystemContainers_DeepMerged(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
-		Spec: kubeopenv1alpha1.AgentSpec{
+	agent := &kubeadpv1alpha1.Agent{
+		Spec: kubeadpv1alpha1.AgentSpec{
 			WorkspaceDir:       "/workspace",
 			ServiceAccountName: "agent-sa",
-			PodSpec: &kubeopenv1alpha1.AgentPodSpec{
-				SystemContainers: &kubeopenv1alpha1.SystemContainerOverrides{
-					GitInit: &kubeopenv1alpha1.InitContainerOverrides{
+			PodSpec: &kubeadpv1alpha1.AgentPodSpec{
+				SystemContainers: &kubeadpv1alpha1.SystemContainerOverrides{
+					GitInit: &kubeadpv1alpha1.InitContainerOverrides{
 						ExtraEnv: []corev1.EnvVar{
 							{Name: "FROM_AGENT_SC", Value: "agent"},
 							{Name: "SHARED_SC", Value: "agent-wins"},
@@ -842,13 +842,13 @@ func TestMergeAgentWithTemplate_SystemContainers_DeepMerged(t *testing.T) {
 			},
 		},
 	}
-	tmpl := &kubeopenv1alpha1.AgentTemplate{
-		Spec: kubeopenv1alpha1.AgentTemplateSpec{
+	tmpl := &kubeadpv1alpha1.AgentTemplate{
+		Spec: kubeadpv1alpha1.AgentTemplateSpec{
 			WorkspaceDir:       "/tmpl-workspace",
 			ServiceAccountName: "tmpl-sa",
-			PodSpec: &kubeopenv1alpha1.AgentPodSpec{
-				SystemContainers: &kubeopenv1alpha1.SystemContainerOverrides{
-					GitInit: &kubeopenv1alpha1.InitContainerOverrides{
+			PodSpec: &kubeadpv1alpha1.AgentPodSpec{
+				SystemContainers: &kubeadpv1alpha1.SystemContainerOverrides{
+					GitInit: &kubeadpv1alpha1.InitContainerOverrides{
 						ExtraEnv: []corev1.EnvVar{
 							{Name: "FROM_TMPL_SC", Value: "template"},
 							{Name: "SHARED_SC", Value: "template-value"},
@@ -888,7 +888,7 @@ func TestMergePodSpec_BothNil(t *testing.T) {
 }
 
 func TestMergePodSpec_AgentNilReturnsTemplate(t *testing.T) {
-	tmpl := &kubeopenv1alpha1.AgentPodSpec{Labels: map[string]string{"a": "b"}}
+	tmpl := &kubeadpv1alpha1.AgentPodSpec{Labels: map[string]string{"a": "b"}}
 	got := mergePodSpec(nil, tmpl)
 	if got != tmpl {
 		t.Errorf("mergePodSpec(nil, tmpl) should return template as-is, got %v", got)
@@ -896,7 +896,7 @@ func TestMergePodSpec_AgentNilReturnsTemplate(t *testing.T) {
 }
 
 func TestMergePodSpec_TemplateNilReturnsAgent(t *testing.T) {
-	agent := &kubeopenv1alpha1.AgentPodSpec{Labels: map[string]string{"a": "b"}}
+	agent := &kubeadpv1alpha1.AgentPodSpec{Labels: map[string]string{"a": "b"}}
 	got := mergePodSpec(agent, nil)
 	if got != agent {
 		t.Errorf("mergePodSpec(agent, nil) should return agent as-is, got %v", got)
@@ -904,11 +904,11 @@ func TestMergePodSpec_TemplateNilReturnsAgent(t *testing.T) {
 }
 
 func TestMergePodSpec_LabelsAndAnnotationsMerged(t *testing.T) {
-	agent := &kubeopenv1alpha1.AgentPodSpec{
+	agent := &kubeadpv1alpha1.AgentPodSpec{
 		Labels:      map[string]string{"agent-only": "a", "shared": "agent"},
 		Annotations: map[string]string{"agent-only-ann": "a", "shared-ann": "agent"},
 	}
-	tmpl := &kubeopenv1alpha1.AgentPodSpec{
+	tmpl := &kubeadpv1alpha1.AgentPodSpec{
 		Labels:      map[string]string{"tmpl-only": "t", "shared": "template"},
 		Annotations: map[string]string{"tmpl-only-ann": "t", "shared-ann": "template"},
 	}
@@ -935,13 +935,13 @@ func TestMergePodSpec_LabelsAndAnnotationsMerged(t *testing.T) {
 }
 
 func TestMergePodSpec_ExtraVolumesDedupByName(t *testing.T) {
-	agent := &kubeopenv1alpha1.AgentPodSpec{
+	agent := &kubeadpv1alpha1.AgentPodSpec{
 		ExtraVolumes: []corev1.Volume{
 			{Name: "agent-vol"},
 			{Name: "shared-vol", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{Medium: corev1.StorageMediumMemory}}},
 		},
 	}
-	tmpl := &kubeopenv1alpha1.AgentPodSpec{
+	tmpl := &kubeadpv1alpha1.AgentPodSpec{
 		ExtraVolumes: []corev1.Volume{
 			{Name: "tmpl-vol"},
 			{Name: "shared-vol", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{Medium: corev1.StorageMediumDefault}}},
@@ -969,13 +969,13 @@ func TestMergePodSpec_ExtraVolumesDedupByName(t *testing.T) {
 }
 
 func TestMergePodSpec_ExtraVolumeMountsDedupByName(t *testing.T) {
-	agent := &kubeopenv1alpha1.AgentPodSpec{
+	agent := &kubeadpv1alpha1.AgentPodSpec{
 		ExtraVolumeMounts: []corev1.VolumeMount{
 			{Name: "agent-mount", MountPath: "/agent"},
 			{Name: "shared-mount", MountPath: "/agent-path"},
 		},
 	}
-	tmpl := &kubeopenv1alpha1.AgentPodSpec{
+	tmpl := &kubeadpv1alpha1.AgentPodSpec{
 		ExtraVolumeMounts: []corev1.VolumeMount{
 			{Name: "tmpl-mount", MountPath: "/tmpl"},
 			{Name: "shared-mount", MountPath: "/tmpl-path"},
@@ -1004,15 +1004,15 @@ func TestMergePodSpec_ExtraVolumeMountsDedupByName(t *testing.T) {
 func TestMergePodSpec_SchedulingMerged(t *testing.T) {
 	agentAffinity := &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{}}
 	tmplAffinity := &corev1.Affinity{PodAffinity: &corev1.PodAffinity{}}
-	agent := &kubeopenv1alpha1.AgentPodSpec{
-		Scheduling: &kubeopenv1alpha1.PodScheduling{
+	agent := &kubeadpv1alpha1.AgentPodSpec{
+		Scheduling: &kubeadpv1alpha1.PodScheduling{
 			NodeSelector: map[string]string{"agent-only": "a", "shared": "agent"},
 			Tolerations:  []corev1.Toleration{{Key: "agent-taint", Effect: corev1.TaintEffectNoSchedule}},
 			Affinity:     agentAffinity,
 		},
 	}
-	tmpl := &kubeopenv1alpha1.AgentPodSpec{
-		Scheduling: &kubeopenv1alpha1.PodScheduling{
+	tmpl := &kubeadpv1alpha1.AgentPodSpec{
+		Scheduling: &kubeadpv1alpha1.PodScheduling{
 			NodeSelector: map[string]string{"tmpl-only": "t", "shared": "template"},
 			Tolerations:  []corev1.Toleration{{Key: "tmpl-taint", Effect: corev1.TaintEffectNoSchedule}},
 			Affinity:     tmplAffinity,
@@ -1039,11 +1039,11 @@ func TestMergePodSpec_SchedulingMerged(t *testing.T) {
 
 func TestMergePodSpec_SchedulingTemplateAffinityWhenAgentNil(t *testing.T) {
 	tmplAffinity := &corev1.Affinity{PodAffinity: &corev1.PodAffinity{}}
-	agent := &kubeopenv1alpha1.AgentPodSpec{
-		Scheduling: &kubeopenv1alpha1.PodScheduling{NodeSelector: map[string]string{"a": "b"}},
+	agent := &kubeadpv1alpha1.AgentPodSpec{
+		Scheduling: &kubeadpv1alpha1.PodScheduling{NodeSelector: map[string]string{"a": "b"}},
 	}
-	tmpl := &kubeopenv1alpha1.AgentPodSpec{
-		Scheduling: &kubeopenv1alpha1.PodScheduling{Affinity: tmplAffinity},
+	tmpl := &kubeadpv1alpha1.AgentPodSpec{
+		Scheduling: &kubeadpv1alpha1.PodScheduling{Affinity: tmplAffinity},
 	}
 	got := mergePodSpec(agent, tmpl)
 	if got.Scheduling.Affinity != tmplAffinity {
@@ -1057,7 +1057,7 @@ func TestMergePodSpec_ScalarPointersAgentWins(t *testing.T) {
 	agentSC := &corev1.SecurityContext{Privileged: boolPtr(true)}
 	agentPodSC := &corev1.PodSecurityContext{RunAsUser: int64Ptr(1000)}
 	agentLifecycle := &corev1.Lifecycle{}
-	agent := &kubeopenv1alpha1.AgentPodSpec{
+	agent := &kubeadpv1alpha1.AgentPodSpec{
 		RuntimeClassName:   &agentRuntime,
 		Resources:          &agentRes,
 		SecurityContext:    agentSC,
@@ -1069,7 +1069,7 @@ func TestMergePodSpec_ScalarPointersAgentWins(t *testing.T) {
 	tmplSC := &corev1.SecurityContext{Privileged: boolPtr(false)}
 	tmplPodSC := &corev1.PodSecurityContext{RunAsUser: int64Ptr(0)}
 	tmplLifecycle := &corev1.Lifecycle{}
-	tmpl := &kubeopenv1alpha1.AgentPodSpec{
+	tmpl := &kubeadpv1alpha1.AgentPodSpec{
 		RuntimeClassName:   &tmplRuntime,
 		Resources:          &tmplRes,
 		SecurityContext:    tmplSC,
@@ -1097,10 +1097,10 @@ func TestMergePodSpec_ScalarPointersAgentWins(t *testing.T) {
 
 func TestMergePodSpec_ScalarPointersInheritTemplateWhenAgentNil(t *testing.T) {
 	tmplRuntime := "kata"
-	tmpl := &kubeopenv1alpha1.AgentPodSpec{
+	tmpl := &kubeadpv1alpha1.AgentPodSpec{
 		RuntimeClassName: &tmplRuntime,
 	}
-	agent := &kubeopenv1alpha1.AgentPodSpec{
+	agent := &kubeadpv1alpha1.AgentPodSpec{
 		// RuntimeClassName nil
 		Labels: map[string]string{"a": "b"},
 	}
@@ -1113,10 +1113,10 @@ func TestMergePodSpec_ScalarPointersInheritTemplateWhenAgentNil(t *testing.T) {
 // --- More merge edge-case tests (nil branches, all systemContainer types) ---
 
 func TestMergePodSpec_SchedulingAgentNilInheritsTemplate(t *testing.T) {
-	tmpl := &kubeopenv1alpha1.AgentPodSpec{
-		Scheduling: &kubeopenv1alpha1.PodScheduling{NodeSelector: map[string]string{"t": "v"}},
+	tmpl := &kubeadpv1alpha1.AgentPodSpec{
+		Scheduling: &kubeadpv1alpha1.PodScheduling{NodeSelector: map[string]string{"t": "v"}},
 	}
-	agent := &kubeopenv1alpha1.AgentPodSpec{Labels: map[string]string{"a": "b"}}
+	agent := &kubeadpv1alpha1.AgentPodSpec{Labels: map[string]string{"a": "b"}}
 	got := mergePodSpec(agent, tmpl)
 	if got.Scheduling == nil || got.Scheduling.NodeSelector["t"] != "v" {
 		t.Errorf("expected template Scheduling inherited when Agent's is nil, got %v", got.Scheduling)
@@ -1124,10 +1124,10 @@ func TestMergePodSpec_SchedulingAgentNilInheritsTemplate(t *testing.T) {
 }
 
 func TestMergePodSpec_SchedulingTemplateNilUsesAgent(t *testing.T) {
-	agent := &kubeopenv1alpha1.AgentPodSpec{
-		Scheduling: &kubeopenv1alpha1.PodScheduling{NodeSelector: map[string]string{"a": "v"}},
+	agent := &kubeadpv1alpha1.AgentPodSpec{
+		Scheduling: &kubeadpv1alpha1.PodScheduling{NodeSelector: map[string]string{"a": "v"}},
 	}
-	tmpl := &kubeopenv1alpha1.AgentPodSpec{Labels: map[string]string{"t": "b"}}
+	tmpl := &kubeadpv1alpha1.AgentPodSpec{Labels: map[string]string{"t": "b"}}
 	got := mergePodSpec(agent, tmpl)
 	if got.Scheduling == nil || got.Scheduling.NodeSelector["a"] != "v" {
 		t.Errorf("expected agent Scheduling used when template's is nil, got %v", got.Scheduling)
@@ -1136,11 +1136,11 @@ func TestMergePodSpec_SchedulingTemplateNilUsesAgent(t *testing.T) {
 
 func TestMergePodSpec_TolerationsOneSideEmpty(t *testing.T) {
 	// Agent Tolerations empty -> inherit template's
-	agent := &kubeopenv1alpha1.AgentPodSpec{
-		Scheduling: &kubeopenv1alpha1.PodScheduling{Tolerations: nil},
+	agent := &kubeadpv1alpha1.AgentPodSpec{
+		Scheduling: &kubeadpv1alpha1.PodScheduling{Tolerations: nil},
 	}
-	tmpl := &kubeopenv1alpha1.AgentPodSpec{
-		Scheduling: &kubeopenv1alpha1.PodScheduling{
+	tmpl := &kubeadpv1alpha1.AgentPodSpec{
+		Scheduling: &kubeadpv1alpha1.PodScheduling{
 			Tolerations: []corev1.Toleration{{Key: "k1", Effect: corev1.TaintEffectNoSchedule}},
 		},
 	}
@@ -1150,13 +1150,13 @@ func TestMergePodSpec_TolerationsOneSideEmpty(t *testing.T) {
 	}
 
 	// Template Tolerations empty -> use agent's
-	agent2 := &kubeopenv1alpha1.AgentPodSpec{
-		Scheduling: &kubeopenv1alpha1.PodScheduling{
+	agent2 := &kubeadpv1alpha1.AgentPodSpec{
+		Scheduling: &kubeadpv1alpha1.PodScheduling{
 			Tolerations: []corev1.Toleration{{Key: "k2", Effect: corev1.TaintEffectNoSchedule}},
 		},
 	}
-	tmpl2 := &kubeopenv1alpha1.AgentPodSpec{
-		Scheduling: &kubeopenv1alpha1.PodScheduling{Tolerations: nil},
+	tmpl2 := &kubeadpv1alpha1.AgentPodSpec{
+		Scheduling: &kubeadpv1alpha1.PodScheduling{Tolerations: nil},
 	}
 	got2 := mergePodSpec(agent2, tmpl2)
 	if len(got2.Scheduling.Tolerations) != 1 || got2.Scheduling.Tolerations[0].Key != "k2" {
@@ -1165,28 +1165,28 @@ func TestMergePodSpec_TolerationsOneSideEmpty(t *testing.T) {
 }
 
 func TestMergePodSpec_SystemContainersAllTypesAndVolumeMountsMerged(t *testing.T) {
-	mkSC := func(prefix string) *kubeopenv1alpha1.SystemContainerOverrides {
-		return &kubeopenv1alpha1.SystemContainerOverrides{
-			OpenCodeInit: &kubeopenv1alpha1.InitContainerOverrides{
+	mkSC := func(prefix string) *kubeadpv1alpha1.SystemContainerOverrides {
+		return &kubeadpv1alpha1.SystemContainerOverrides{
+			OpenCodeInit: &kubeadpv1alpha1.InitContainerOverrides{
 				ExtraEnv:          []corev1.EnvVar{{Name: prefix + "-oci-env"}},
 				ExtraVolumeMounts: []corev1.VolumeMount{{Name: prefix + "-oci-vm", MountPath: "/" + prefix + "-oci"}},
 			},
-			ContextInit: &kubeopenv1alpha1.InitContainerOverrides{
+			ContextInit: &kubeadpv1alpha1.InitContainerOverrides{
 				ExtraEnv:          []corev1.EnvVar{{Name: prefix + "-ci-env"}},
 				ExtraVolumeMounts: []corev1.VolumeMount{{Name: prefix + "-ci-vm", MountPath: "/" + prefix + "-ci"}},
 			},
-			GitInit: &kubeopenv1alpha1.InitContainerOverrides{
+			GitInit: &kubeadpv1alpha1.InitContainerOverrides{
 				ExtraEnv:          []corev1.EnvVar{{Name: prefix + "-gi-env"}},
 				ExtraVolumeMounts: []corev1.VolumeMount{{Name: prefix + "-gi-vm", MountPath: "/" + prefix + "-gi"}},
 			},
-			PluginInit: &kubeopenv1alpha1.InitContainerOverrides{
+			PluginInit: &kubeadpv1alpha1.InitContainerOverrides{
 				ExtraEnv:          []corev1.EnvVar{{Name: prefix + "-pi-env"}},
 				ExtraVolumeMounts: []corev1.VolumeMount{{Name: prefix + "-pi-vm", MountPath: "/" + prefix + "-pi"}},
 			},
 		}
 	}
-	agent := &kubeopenv1alpha1.AgentPodSpec{SystemContainers: mkSC("agent")}
-	tmpl := &kubeopenv1alpha1.AgentPodSpec{SystemContainers: mkSC("tmpl")}
+	agent := &kubeadpv1alpha1.AgentPodSpec{SystemContainers: mkSC("agent")}
+	tmpl := &kubeadpv1alpha1.AgentPodSpec{SystemContainers: mkSC("tmpl")}
 	got := mergePodSpec(agent, tmpl)
 
 	if got.SystemContainers == nil {
@@ -1195,7 +1195,7 @@ func TestMergePodSpec_SystemContainersAllTypesAndVolumeMountsMerged(t *testing.T
 	checks := []struct {
 		name string
 		abbr string
-		sc   *kubeopenv1alpha1.InitContainerOverrides
+		sc   *kubeadpv1alpha1.InitContainerOverrides
 	}{
 		{"OpenCodeInit", "oci", got.SystemContainers.OpenCodeInit},
 		{"ContextInit", "ci", got.SystemContainers.ContextInit},
@@ -1225,23 +1225,23 @@ func TestMergePodSpec_SystemContainersAllTypesAndVolumeMountsMerged(t *testing.T
 }
 
 func TestMergePodSpec_SystemContainersOneSideNil(t *testing.T) {
-	tmplSC := &kubeopenv1alpha1.SystemContainerOverrides{
-		GitInit: &kubeopenv1alpha1.InitContainerOverrides{ExtraEnv: []corev1.EnvVar{{Name: "FROM_TMPL"}}},
+	tmplSC := &kubeadpv1alpha1.SystemContainerOverrides{
+		GitInit: &kubeadpv1alpha1.InitContainerOverrides{ExtraEnv: []corev1.EnvVar{{Name: "FROM_TMPL"}}},
 	}
 	// Agent SystemContainers nil -> inherit template's
-	agent := &kubeopenv1alpha1.AgentPodSpec{Labels: map[string]string{"a": "b"}}
-	tmpl := &kubeopenv1alpha1.AgentPodSpec{SystemContainers: tmplSC}
+	agent := &kubeadpv1alpha1.AgentPodSpec{Labels: map[string]string{"a": "b"}}
+	tmpl := &kubeadpv1alpha1.AgentPodSpec{SystemContainers: tmplSC}
 	got := mergePodSpec(agent, tmpl)
 	if got.SystemContainers != tmplSC {
 		t.Errorf("expected template SystemContainers inherited when Agent's is nil, got %v", got.SystemContainers)
 	}
 
 	// Agent SystemContainers set, template nil -> use agent's
-	agentSC := &kubeopenv1alpha1.SystemContainerOverrides{
-		GitInit: &kubeopenv1alpha1.InitContainerOverrides{ExtraEnv: []corev1.EnvVar{{Name: "FROM_AGENT"}}},
+	agentSC := &kubeadpv1alpha1.SystemContainerOverrides{
+		GitInit: &kubeadpv1alpha1.InitContainerOverrides{ExtraEnv: []corev1.EnvVar{{Name: "FROM_AGENT"}}},
 	}
-	agent2 := &kubeopenv1alpha1.AgentPodSpec{SystemContainers: agentSC}
-	tmpl2 := &kubeopenv1alpha1.AgentPodSpec{Labels: map[string]string{"t": "b"}}
+	agent2 := &kubeadpv1alpha1.AgentPodSpec{SystemContainers: agentSC}
+	tmpl2 := &kubeadpv1alpha1.AgentPodSpec{Labels: map[string]string{"t": "b"}}
 	got2 := mergePodSpec(agent2, tmpl2)
 	if got2.SystemContainers != agentSC {
 		t.Errorf("expected agent SystemContainers used when template's is nil, got %v", got2.SystemContainers)
@@ -1251,14 +1251,14 @@ func TestMergePodSpec_SystemContainersOneSideNil(t *testing.T) {
 func TestMergePodSpec_InitContainerOverrideOneSideNil(t *testing.T) {
 	// Agent defines GitInit only; template defines ContextInit only.
 	// Merged result should have both, each from the side that set it.
-	agent := &kubeopenv1alpha1.AgentPodSpec{
-		SystemContainers: &kubeopenv1alpha1.SystemContainerOverrides{
-			GitInit: &kubeopenv1alpha1.InitContainerOverrides{ExtraEnv: []corev1.EnvVar{{Name: "GIT_FROM_AGENT"}}},
+	agent := &kubeadpv1alpha1.AgentPodSpec{
+		SystemContainers: &kubeadpv1alpha1.SystemContainerOverrides{
+			GitInit: &kubeadpv1alpha1.InitContainerOverrides{ExtraEnv: []corev1.EnvVar{{Name: "GIT_FROM_AGENT"}}},
 		},
 	}
-	tmpl := &kubeopenv1alpha1.AgentPodSpec{
-		SystemContainers: &kubeopenv1alpha1.SystemContainerOverrides{
-			ContextInit: &kubeopenv1alpha1.InitContainerOverrides{ExtraEnv: []corev1.EnvVar{{Name: "CTX_FROM_TMPL"}}},
+	tmpl := &kubeadpv1alpha1.AgentPodSpec{
+		SystemContainers: &kubeadpv1alpha1.SystemContainerOverrides{
+			ContextInit: &kubeadpv1alpha1.InitContainerOverrides{ExtraEnv: []corev1.EnvVar{{Name: "CTX_FROM_TMPL"}}},
 		},
 	}
 	got := mergePodSpec(agent, tmpl)
@@ -1283,7 +1283,7 @@ func TestMergePodSpec_ScalarPointersInheritAllFromTemplate(t *testing.T) {
 	tmplSC := &corev1.SecurityContext{Privileged: boolPtr(false)}
 	tmplPodSC := &corev1.PodSecurityContext{RunAsUser: int64Ptr(1000)}
 	tmplLifecycle := &corev1.Lifecycle{}
-	tmpl := &kubeopenv1alpha1.AgentPodSpec{
+	tmpl := &kubeadpv1alpha1.AgentPodSpec{
 		RuntimeClassName:   &tmplRuntime,
 		Resources:          &tmplRes,
 		SecurityContext:    tmplSC,
@@ -1291,7 +1291,7 @@ func TestMergePodSpec_ScalarPointersInheritAllFromTemplate(t *testing.T) {
 		Lifecycle:          tmplLifecycle,
 	}
 	// Agent has podSpec but all scalar pointers nil
-	agent := &kubeopenv1alpha1.AgentPodSpec{Labels: map[string]string{"a": "b"}}
+	agent := &kubeadpv1alpha1.AgentPodSpec{Labels: map[string]string{"a": "b"}}
 	got := mergePodSpec(agent, tmpl)
 
 	if got.RuntimeClassName == nil || *got.RuntimeClassName != "kata" {
@@ -1314,11 +1314,11 @@ func TestMergePodSpec_ScalarPointersInheritAllFromTemplate(t *testing.T) {
 func TestMergePodSpec_ExtraVolumesAgentOnlyWhenTemplateHasNone(t *testing.T) {
 	// Template podSpec is non-nil (has Labels) but no ExtraVolumes; Agent has
 	// ExtraVolumes. Covers mergeNamedSlice's len(b)==0 -> return a passthrough.
-	agent := &kubeopenv1alpha1.AgentPodSpec{
+	agent := &kubeadpv1alpha1.AgentPodSpec{
 		Labels:       map[string]string{"a": "b"},
 		ExtraVolumes: []corev1.Volume{{Name: "agent-vol", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}},
 	}
-	tmpl := &kubeopenv1alpha1.AgentPodSpec{Labels: map[string]string{"t": "b"}}
+	tmpl := &kubeadpv1alpha1.AgentPodSpec{Labels: map[string]string{"t": "b"}}
 	got := mergePodSpec(agent, tmpl)
 	names := volumeNames(got.ExtraVolumes)
 	if len(names) != 1 || names[0] != "agent-vol" {
@@ -1349,13 +1349,13 @@ func TestMergeNamedSlice_EmptyNameAppended(t *testing.T) {
 func TestMergeNamedSlice_WithinTemplateDuplicateKeepsFirst(t *testing.T) {
 	// Two template volumes share a name; the first must survive (agentWins=false
 	// collision branch). Agent has no collision.
-	tmpl := &kubeopenv1alpha1.AgentPodSpec{
+	tmpl := &kubeadpv1alpha1.AgentPodSpec{
 		ExtraVolumes: []corev1.Volume{
 			{Name: "dup", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{Medium: corev1.StorageMediumDefault}}},
 			{Name: "dup", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{Medium: corev1.StorageMediumMemory}}},
 		},
 	}
-	agent := &kubeopenv1alpha1.AgentPodSpec{
+	agent := &kubeadpv1alpha1.AgentPodSpec{
 		ExtraVolumes: []corev1.Volume{{Name: "agent-vol"}},
 	}
 	got := mergePodSpec(agent, tmpl)

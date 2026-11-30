@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package handlers
 
@@ -17,8 +17,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
-	"github.com/kubeopencode/kubeopencode/internal/server/types"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
 func TestCronJobHandler_ListAll(t *testing.T) {
@@ -31,24 +31,24 @@ func TestCronJobHandler_ListAll(t *testing.T) {
 		{
 			name: "returns cronjobs across namespaces",
 			objects: []runtime.Object{
-				&kubeopenv1alpha1.CronJob{
+				&kubeadpv1alpha1.CronJob{
 					ObjectMeta: metav1.ObjectMeta{Name: "ct-1", Namespace: "default"},
-					Spec: kubeopenv1alpha1.CronJobSpec{
+					Spec: kubeadpv1alpha1.CronJobSpec{
 						Schedule: "*/5 * * * *",
-						JobTemplate: kubeopenv1alpha1.JobTemplateSpec{
-							Spec: kubeopenv1alpha1.JobSpec{
-								AgentRef: &kubeopenv1alpha1.AgentReference{Name: "a"},
+						JobTemplate: kubeadpv1alpha1.JobTemplateSpec{
+							Spec: kubeadpv1alpha1.JobSpec{
+								AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"},
 							},
 						},
 					},
 				},
-				&kubeopenv1alpha1.CronJob{
+				&kubeadpv1alpha1.CronJob{
 					ObjectMeta: metav1.ObjectMeta{Name: "ct-2", Namespace: "production"},
-					Spec: kubeopenv1alpha1.CronJobSpec{
+					Spec: kubeadpv1alpha1.CronJobSpec{
 						Schedule: "0 * * * *",
-						JobTemplate: kubeopenv1alpha1.JobTemplateSpec{
-							Spec: kubeopenv1alpha1.JobSpec{
-								AgentRef: &kubeopenv1alpha1.AgentReference{Name: "b"},
+						JobTemplate: kubeadpv1alpha1.JobTemplateSpec{
+							Spec: kubeadpv1alpha1.JobSpec{
+								AgentRef: &kubeadpv1alpha1.AgentReference{Name: "b"},
 							},
 						},
 					},
@@ -113,13 +113,13 @@ func TestCronJobHandler_Get(t *testing.T) {
 			namespace: "default",
 			ctName:    "my-ct",
 			objects: []runtime.Object{
-				&kubeopenv1alpha1.CronJob{
+				&kubeadpv1alpha1.CronJob{
 					ObjectMeta: metav1.ObjectMeta{Name: "my-ct", Namespace: "default"},
-					Spec: kubeopenv1alpha1.CronJobSpec{
+					Spec: kubeadpv1alpha1.CronJobSpec{
 						Schedule: "*/10 * * * *",
-						JobTemplate: kubeopenv1alpha1.JobTemplateSpec{
-							Spec: kubeopenv1alpha1.JobSpec{
-								AgentRef: &kubeopenv1alpha1.AgentReference{Name: "a"},
+						JobTemplate: kubeadpv1alpha1.JobTemplateSpec{
+							Spec: kubeadpv1alpha1.JobSpec{
+								AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"},
 							},
 						},
 					},
@@ -279,13 +279,13 @@ func TestCronJobHandler_Suspend(t *testing.T) {
 			name:   "suspends cronjob",
 			ctName: "my-ct",
 			objects: []runtime.Object{
-				&kubeopenv1alpha1.CronJob{
+				&kubeadpv1alpha1.CronJob{
 					ObjectMeta: metav1.ObjectMeta{Name: "my-ct", Namespace: "default"},
-					Spec: kubeopenv1alpha1.CronJobSpec{
+					Spec: kubeadpv1alpha1.CronJobSpec{
 						Schedule: "*/5 * * * *",
-						JobTemplate: kubeopenv1alpha1.JobTemplateSpec{
-							Spec: kubeopenv1alpha1.JobSpec{
-								AgentRef: &kubeopenv1alpha1.AgentReference{Name: "a"},
+						JobTemplate: kubeadpv1alpha1.JobTemplateSpec{
+							Spec: kubeadpv1alpha1.JobSpec{
+								AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"},
 							},
 						},
 					},
@@ -327,7 +327,7 @@ func TestCronJobHandler_Suspend(t *testing.T) {
 
 			if tt.wantStatus == http.StatusOK {
 				// Verify the cronjob spec was updated
-				var ct kubeopenv1alpha1.CronJob
+				var ct kubeadpv1alpha1.CronJob
 				if err := k8sClient.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: tt.ctName}, &ct); err != nil {
 					t.Fatalf("failed to get cronjob: %v", err)
 				}
@@ -353,14 +353,14 @@ func TestCronJobHandler_Resume(t *testing.T) {
 	k8sClient := fake.NewClientBuilder().
 		WithScheme(scheme).
 		WithRuntimeObjects(
-			&kubeopenv1alpha1.CronJob{
+			&kubeadpv1alpha1.CronJob{
 				ObjectMeta: metav1.ObjectMeta{Name: "my-ct", Namespace: "default"},
-				Spec: kubeopenv1alpha1.CronJobSpec{
+				Spec: kubeadpv1alpha1.CronJobSpec{
 					Schedule: "*/5 * * * *",
 					Suspend:  &suspended,
-					JobTemplate: kubeopenv1alpha1.JobTemplateSpec{
-						Spec: kubeopenv1alpha1.JobSpec{
-							AgentRef: &kubeopenv1alpha1.AgentReference{Name: "a"},
+					JobTemplate: kubeadpv1alpha1.JobTemplateSpec{
+						Spec: kubeadpv1alpha1.JobSpec{
+							AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"},
 						},
 					},
 				},
@@ -385,7 +385,7 @@ func TestCronJobHandler_Resume(t *testing.T) {
 	}
 
 	// Verify the cronjob spec was updated
-	var ct kubeopenv1alpha1.CronJob
+	var ct kubeadpv1alpha1.CronJob
 	if err := k8sClient.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "my-ct"}, &ct); err != nil {
 		t.Fatalf("failed to get cronjob: %v", err)
 	}
@@ -413,13 +413,13 @@ func TestCronJobHandler_Trigger(t *testing.T) {
 			name:   "triggers cronjob",
 			ctName: "my-ct",
 			objects: []runtime.Object{
-				&kubeopenv1alpha1.CronJob{
+				&kubeadpv1alpha1.CronJob{
 					ObjectMeta: metav1.ObjectMeta{Name: "my-ct", Namespace: "default"},
-					Spec: kubeopenv1alpha1.CronJobSpec{
+					Spec: kubeadpv1alpha1.CronJobSpec{
 						Schedule: "*/5 * * * *",
-						JobTemplate: kubeopenv1alpha1.JobTemplateSpec{
-							Spec: kubeopenv1alpha1.JobSpec{
-								AgentRef: &kubeopenv1alpha1.AgentReference{Name: "a"},
+						JobTemplate: kubeadpv1alpha1.JobTemplateSpec{
+							Spec: kubeadpv1alpha1.JobSpec{
+								AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"},
 							},
 						},
 					},
@@ -461,11 +461,11 @@ func TestCronJobHandler_Trigger(t *testing.T) {
 
 			if tt.wantStatus == http.StatusOK {
 				// Verify trigger annotation was set
-				var ct kubeopenv1alpha1.CronJob
+				var ct kubeadpv1alpha1.CronJob
 				if err := k8sClient.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: tt.ctName}, &ct); err != nil {
 					t.Fatalf("failed to get cronjob: %v", err)
 				}
-				if ct.Annotations[kubeopenv1alpha1.CronJobTriggerAnnotation] != "true" {
+				if ct.Annotations[kubeadpv1alpha1.CronJobTriggerAnnotation] != "true" {
 					t.Errorf("expected trigger annotation to be set, got annotations: %v", ct.Annotations)
 				}
 			}
