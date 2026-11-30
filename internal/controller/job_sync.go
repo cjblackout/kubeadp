@@ -33,9 +33,6 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeopenv1alpha1
 		return ctrl.Result{}, nil
 	}
 
-	if job.Status.Worker == nil {
-		job.Status.Worker = &kubeopenv1alpha1.WorkerJobStatus{}
-	}
 	jobID := job.Status.JobID
 	agentName := jobAgentName(job)
 	if agentName == "" {
@@ -74,6 +71,9 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeopenv1alpha1
 		// Check if unreachable
 		if apiErr, ok := err.(*kubeadp.APIError); ok && apiErr.Status == 404 {
 			// Job not found on worker -> lost
+			if job.Status.Worker == nil {
+				job.Status.Worker = &kubeopenv1alpha1.WorkerJobStatus{}
+			}
 			job.Status.Worker.Status = "lost"
 			job.Status.Phase = kubeopenv1alpha1.JobPhaseFailed
 			now := metav1.Now()
@@ -110,7 +110,10 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeopenv1alpha1
 		Message: "Worker API responded successfully",
 	})
 
-	// Update job status fields
+	// Update job status fields (the worker is known from here on: only now is a status written)
+	if job.Status.Worker == nil {
+		job.Status.Worker = &kubeopenv1alpha1.WorkerJobStatus{}
+	}
 	job.Status.Worker.Status = wjob.Status
 	if wjob.Engine != "" {
 		job.Status.Worker.Engine = wjob.Engine

@@ -5,10 +5,13 @@
 package controller
 
 import (
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
@@ -340,4 +343,52 @@ func TestGetPodFailureDetail(t *testing.T) {
 			t.Errorf("unexpected detail: %q", detail)
 		}
 	})
+}
+
+// A Pod that has not started must show on the Job why, instead of the Job sitting Running with no hint.
+func TestPodPendingConditionTellsWhy(t *testing.T) {
+	reasonRE := regexp.MustCompile(`^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$`)
+	job := &kubeopenv1alpha1.Job{}
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "j-pod"}, Status: corev1.PodStatus{Phase: corev1.PodPending}}
+
+	// nothing known yet
+	if !syncPodPendingCondition(job, pod) {
+		t.Fatal("a Pending pod must set the condition")
+	}
+	c := meta.FindStatusCondition(job.Status.Conditions, kubeopenv1alpha1.ConditionTypePodPending)
+	if c == nil || c.Status != metav1.ConditionTrue || c.Reason != "Pending" {
+		t.Fatalf("condition = %+v", c)
+	}
+	if syncPodPendingCondition(job, pod) {
+		t.Fatal("an unchanged condition must not trigger another status write")
+	}
+
+	// not schedulable
+	pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: "Unschedulable", Message: "0/6 nodes are available: 1 Insufficient memory"}}
+	syncPodPendingCondition(job, pod)
+	c = meta.FindStatusCondition(job.Status.Conditions, kubeopenv1alpha1.ConditionTypePodPending)
+	if c.Reason != "Unschedulable" || !strings.Contains(c.Message, "Insufficient memory") {
+		t.Fatalf("unschedulable: %+v", c)
+	}
+
+	// image cannot be pulled (wins over the scheduling condition)
+	pod.Status.InitContainerStatuses = []corev1.ContainerStatus{{Name: "kubeadp-init", State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ImagePullBackOff", Message: "back-off pulling image x"}}}}
+	syncPodPendingCondition(job, pod)
+	c = meta.FindStatusCondition(job.Status.Conditions, kubeopenv1alpha1.ConditionTypePodPending)
+	if c.Reason != "ImagePullBackOff" || !strings.Contains(c.Message, "kubeadp-init") || !reasonRE.MatchString(c.Reason) {
+		t.Fatalf("image pull: %+v", c)
+	}
+
+	// the pod starts: the condition turns False; a Job that never had it gets nothing
+	pod.Status.Phase = corev1.PodRunning
+	if !syncPodPendingCondition(job, pod) {
+		t.Fatal("a started pod must clear the condition")
+	}
+	c = meta.FindStatusCondition(job.Status.Conditions, kubeopenv1alpha1.ConditionTypePodPending)
+	if c.Status != metav1.ConditionFalse || c.Reason != "PodStarted" {
+		t.Fatalf("cleared condition = %+v", c)
+	}
+	if syncPodPendingCondition(&kubeopenv1alpha1.Job{}, pod) {
+		t.Fatal("no condition to clear")
+	}
 }

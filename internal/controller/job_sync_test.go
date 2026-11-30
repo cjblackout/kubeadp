@@ -10,11 +10,13 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
 	"github.com/kubeopencode/kubeopencode/internal/kubeadp"
@@ -359,5 +361,57 @@ func TestSyncWorkerJobRequeuesOnTransientProblems(t *testing.T) {
 				t.Fatalf("expected a requeue, got %+v", res)
 			}
 		})
+	}
+}
+
+// The first worker call can fail (the worker restarts, a rollout). The status written then must not
+// carry an empty worker.status: the CRD enum rejects it, the write fails on every retry and the Job
+// stays Running, holding its concurrency slot, until something touches it.
+func TestWorkerSyncNeverWritesAnEmptyWorkerStatus(t *testing.T) {
+	fw, scheme, objs := lifecycleFixture(t)
+	fw.AddJob(&kubeadp.Job{JobID: "w-1", Status: "running", Engine: "opencode"})
+	job := &kubeopenv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
+		Spec:       kubeopenv1alpha1.JobSpec{AgentRef: &kubeopenv1alpha1.AgentReference{Name: "a"}},
+		Status:     kubeopenv1alpha1.JobExecutionStatus{Phase: kubeopenv1alpha1.JobPhaseRunning, JobID: "w-1"},
+	}
+	enum := map[string]bool{"running": true, "done": true, "failed": true, "self-terminated": true, "killed": true, "incomplete": true, "quota-exhausted": true, "lost": true}
+	var written []*kubeopenv1alpha1.Job
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeopenv1alpha1.Job{}).
+		WithInterceptorFuncs(interceptor.Funcs{SubResourceUpdate: func(ctx context.Context, c client.Client, sub string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
+			if j, ok := obj.(*kubeopenv1alpha1.Job); ok {
+				written = append(written, j.DeepCopy())
+			}
+			return c.SubResource(sub).Update(ctx, obj, opts...)
+		}}).WithObjects(append(objs, job)...).Build()
+	r := &JobReconciler{Client: cl, Scheme: scheme}
+	key := types.NamespacedName{Name: "j", Namespace: "default"}
+	sync := func() {
+		var j kubeopenv1alpha1.Job
+		if err := cl.Get(context.Background(), key, &j); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.syncWorkerJob(context.Background(), &j); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	fw.Close() // the worker is unreachable on the first call
+	sync()
+	if len(written) == 0 {
+		t.Fatal("the WorkerReachable=False condition should have been written")
+	}
+	for _, j := range written {
+		if j.Status.Worker != nil && !enum[j.Status.Worker.Status] && j.Status.Worker.Status != "" {
+			t.Fatalf("invalid worker status written: %q", j.Status.Worker.Status)
+		}
+		if j.Status.Worker != nil && j.Status.Worker.Status == "" && j.Status.Worker.Engine == "" && j.Status.Worker.LastAction == nil {
+			t.Fatalf("an empty worker object was written: %+v", j.Status.Worker)
+		}
+	}
+	var got kubeopenv1alpha1.Job
+	_ = cl.Get(context.Background(), key, &got)
+	if c := meta.FindStatusCondition(got.Status.Conditions, kubeopenv1alpha1.ConditionTypeWorkerReachable); c == nil || c.Status != metav1.ConditionFalse {
+		t.Fatalf("WorkerReachable=False expected: %+v", got.Status.Conditions)
 	}
 }
