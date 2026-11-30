@@ -1098,6 +1098,13 @@ command verbatim; empty element = `.`; fallback
   messaging flow.
 - An agent may be a member of several jobsets at once. Two agents may exchange
   messages if and only if they share at least one jobset that has not ended.
+  The sender cannot tell from its own registry which of its jobsets a recipient
+  hosted by another pod belongs to, so a request (`send_message`, `get_task`)
+  presents its credentials in order until the recipient accepts one: a jobset
+  the sender knows the recipient in, then the jobsets of other agents (the
+  starter's), its own default jobset last. It moves on only when the recipient
+  refused the credential (`401`, or `403 no_shared_jobset`); a refused
+  credential is checked before and never charges the per-jobset budget.
 - Messages are direct: one sender, one explicitly named recipient agent id.
   There is no broadcast and no group addressing.
 - **Agent id**: the job id of a job, the session name of a session. Agent ids

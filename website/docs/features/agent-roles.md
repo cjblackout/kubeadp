@@ -96,6 +96,12 @@ The members of a namespace's `team` group share the Secret `kubeadp-group-team` 
 
 A session of the orchestrator then starts jobs on a worker with `agent-run --remote http://<worker>.<namespace>.svc:4096 start ...`. The sandbox hides the API token from the session by default; grant the token file read-only (`grants.roPaths: [/etc/kubeadp/api-token]`, mount path of the Agent's Secret) and pass `KUBEADP_API_TOKEN_FILE` (`grants.env`) to the session. Jobs on the workers send A2A messages to the orchestrator because both verify the same jobset keys.
 
+### Which jobset a job presents
+
+A job holds the jobsets of its credential file: its own default jobset and, when an agent started it, the starter's default jobset. A start that names a jobset (`--jobset`, `jobset_id`) needs the starter's creator proof, which `agent-run` inside a session sends from its own credential file; the API token alone is refused with `403 jobset_creator_required` and only makes the job a member of its own default jobset. So start jobs from a session without `--jobset`: the job joins the session's jobset automatically.
+
+When the job messages another agent, `mcp-a2a` presents one of its jobsets. A recipient on another pod cannot be recognised from the sender's own registry, so the credentials are tried in order until the peer accepts one: a jobset the sender knows the recipient in, then the starter's, then the job's own default. A refused credential is not counted against the recipient's message budget. A peer that answers `authentication required` for every jobset has a different root key (see peer groups above) or no row for the starter's jobset.
+
 ## From the dashboard
 
 The **Sessions** page lists and creates sessions; a session page shows its state, restarts, output ring log, lets you send a message into the session and start, stop or restart it. The Agent page shows an orchestrator's role, its settings and its sessions, and hides the worker-only tabs (jobs).
