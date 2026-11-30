@@ -661,60 +661,12 @@ impl SandboxPolicy {
     }
 }
 
-/// Expands a path to be hidden into all paths that could provide access to it:
-/// - The lexical path as given
-/// - The canonicalized target path (if it resolves through symlinks)
-/// - Any Kubernetes projected secret volume indirections (`..data`, `..data/<filename>`, and timestamp directories `..*`)
+/// The paths to hide for one configured secret file: the path as configured. (The gVisor and
+/// Landlock backends hide the file the path resolves to; an earlier variant that also added the
+/// Kubernetes secret-volume `..data` and timestamp directories made every job fail at sandbox
+/// setup, because the directory overmount hides the file below it before its own bind.)
 pub fn expand_hidden_path(path: &Path) -> Vec<PathBuf> {
-    let mut targets = Vec::new();
-    let lexical = path.to_path_buf();
-    targets.push(lexical.clone());
-
-    if let Ok(canon) = std::fs::canonicalize(path) {
-        if canon != lexical && !targets.contains(&canon) {
-            targets.push(canon.clone());
-        }
-    }
-
-    // Check Kubernetes secret volume layouts:
-    // Typically: /etc/kubeadp/api-token -> ..data/api-token
-    // where ..data -> ..2026_11_30_12_34_56.123456789
-    // and both ..data and the timestamp dir exist in the parent directory.
-    if let Some(parent) = path.parent() {
-        if let Some(file_name) = path.file_name() {
-            let dot_data_link = parent.join("..data");
-            let dot_data_file = dot_data_link.join(file_name);
-            if dot_data_file.exists() || dot_data_link.exists() {
-                if !targets.contains(&dot_data_file) {
-                    targets.push(dot_data_file);
-                }
-                // Also hide ..data if parent contains secrets
-                if !targets.contains(&dot_data_link) {
-                    targets.push(dot_data_link.clone());
-                }
-            }
-
-            // Check if parent has timestamp directories (..*)
-            if let Ok(entries) = std::fs::read_dir(parent) {
-                for entry in entries.flatten() {
-                    let entry_name = entry.file_name();
-                    let name_str = entry_name.to_string_lossy();
-                    if name_str.starts_with("..") && name_str != ".." && name_str != "..data" {
-                        let ts_dir = entry.path();
-                        let ts_file = ts_dir.join(file_name);
-                        if ts_file.exists() && !targets.contains(&ts_file) {
-                            targets.push(ts_file);
-                        }
-                        if !targets.contains(&ts_dir) {
-                            targets.push(ts_dir);
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    targets
+    vec![path.to_path_buf()]
 }
 
 /// Returns true if an environment variable name is strictly denied from being passed to sandboxed jobs.
@@ -1676,38 +1628,5 @@ mod tests {
         assert!(!with_wildcard.is_env_allowed("KUBEADP_API_TOKEN_FILE"));
         assert!(!with_wildcard.is_env_allowed("KUBEADP_GIT_CREDENTIALS"));
         assert!(!with_wildcard.is_env_allowed("FOO_TOKEN_FILE"));
-    }
-
-    #[test]
-    fn test_kubernetes_secret_volume_hide_expansion() {
-        let dir = tempfile::tempdir().unwrap();
-        let etc_secret = dir.path().join("etc/kubeadp");
-        let ts_dir = etc_secret.join("..2026_11_30_12_00_00.123456");
-        std::fs::create_dir_all(&ts_dir).unwrap();
-
-        let token_target = ts_dir.join("api-token");
-        std::fs::write(&token_target, "secret-token").unwrap();
-
-        let dot_data = etc_secret.join("..data");
-        std::os::unix::fs::symlink(&ts_dir, &dot_data).unwrap();
-
-        let token_symlink = etc_secret.join("api-token");
-        std::os::unix::fs::symlink(dot_data.join("api-token"), &token_symlink).unwrap();
-
-        let expanded = expand_hidden_path(&token_symlink);
-        assert!(
-            expanded.contains(&token_symlink),
-            "must contain lexical symlink"
-        );
-        let canon = std::fs::canonicalize(&token_symlink).unwrap();
-        assert!(expanded.contains(&canon), "must contain canonical target");
-        assert!(expanded.contains(&dot_data), "must contain ..data symlink");
-        assert!(expanded.contains(&ts_dir), "must contain timestamp dir");
-
-        let policy = SandboxPolicy::default().with_hidden_path(Some(&token_symlink));
-        assert!(policy.hide.contains(&token_symlink));
-        assert!(policy.hide.contains(&canon));
-        assert!(policy.hide.contains(&dot_data));
-        assert!(policy.hide.contains(&ts_dir));
     }
 }
