@@ -107,7 +107,10 @@ pub fn plugin_entry(home: &Path) -> String {
 /// subcommand (which prints the joined framed text and marks the messages
 /// injected once stdout is written) and appends that text to the last user
 /// part of the outgoing messages, so every queued message lands in the model's
-/// context at the turn boundary.
+/// context at the turn boundary. The text is also stored in the session as a
+/// user message without a reply (`noReply`): opencode re-reads the session for
+/// every step of a turn, so a text only appended to one call's messages would be
+/// gone at the next step and the model would never act on it.
 ///
 /// The `a2a-hook` subcommand is spawned as a child process (the plugin runs
 /// inside the opencode process and has no other way to reach the harness);
@@ -133,7 +136,29 @@ function drainInbox() {
   return out === "{}" ? "" : out;
 }
 
+// Stores the text as a user message of the session without starting a model turn (noReply). opencode
+// reads the messages of the session again for every step of a turn, so a text that is only appended to
+// the messages of one model call is gone at the next step; a stored message stays. Bounded, so a stuck
+// call can never hold a prompt back.
+async function persist(client, lastUser, framed) {
+  const sessionID = lastUser.info.sessionID;
+  if (!client || !client.session || !sessionID) return false;
+  const body = { noReply: true, parts: [{ type: "text", text: framed }] };
+  if (lastUser.info.model) body.model = lastUser.info.model;
+  if (lastUser.info.agent) body.agent = lastUser.info.agent;
+  try {
+    const res = await Promise.race([
+      client.session.prompt({ path: { id: sessionID }, body }),
+      new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 5000)),
+    ]);
+    return !(res && res.error);
+  } catch (e) {
+    return false;
+  }
+}
+
 export default async function kubeadpA2A(input, options) {
+  const client = input && input.client;
   return {
     "experimental.chat.messages.transform": async (input, output) => {
       const framed = drainInbox();
@@ -144,6 +169,9 @@ export default async function kubeadpA2A(input, options) {
       const lastUser = [...msgs].reverse().find((m) => m.info && m.info.role === "user");
       if (!lastUser) return;
       if (!Array.isArray(lastUser.parts)) lastUser.parts = [];
+      // This model call gets the text directly; the stored copy (when it could be written) is what the
+      // following steps of the turn read.
+      await persist(client, lastUser, framed);
       lastUser.parts.push({ type: "text", text: "\n" + framed });
     },
     // Placeholder for idle-driven turns (future phases); opencode's session
@@ -319,6 +347,8 @@ mod tests {
         let js = std::fs::read_to_string(&entry).unwrap();
         assert!(js.contains("a2a-hook"));
         assert!(js.contains("messages.transform"));
+        // The text is stored as a user message too: opencode re-reads the session at every step.
+        assert!(js.contains("noReply: true"));
 
         // The config file carries the plugin entry + the a2a MCP server.
         let config_path = config_file_for(&home);

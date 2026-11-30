@@ -207,7 +207,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
     return (
       <div className="px-6 py-5 space-y-4">
         <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">
-          Workspace Projects
+          Projects
         </h3>
         {loadingProjects ? (
           <p className="text-xs text-stone-400">Loading projects...</p>
@@ -406,7 +406,9 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
   }
 
   if (tab === 'capabilities') {
-    const matrices = caps?.capabilities ?? [];
+    // Only the engine of this agent (the worker reports every engine it knows).
+    const own = capabilitiesFor(caps, agent.engine);
+    const matrices = own ? [own] : [];
     return (
       <div className="px-6 py-5 space-y-4">
         <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">
@@ -421,9 +423,6 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
             <div key={m.engine} className="border border-stone-200 rounded-lg overflow-hidden bg-white">
               <div className="px-4 py-2 bg-stone-50 border-b border-stone-200 flex justify-between items-center text-xs font-mono">
                 <span className="font-semibold text-stone-800">Engine: {m.engine}</span>
-                {m.engine === capabilitiesFor(caps, agent.engine)?.engine && (
-                  <span className="text-[10px] uppercase text-primary-700">this agent</span>
-                )}
               </div>
               <div className="divide-y divide-stone-100">
                 {Object.entries(m.endpoints).map(([endpoint, support]) => (

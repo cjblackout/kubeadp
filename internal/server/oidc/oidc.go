@@ -204,10 +204,18 @@ func (p *Provider) ensure(ctx context.Context) error {
 	p.endSess = meta.EndSession
 	// The audience is checked in checkAudience (client id or an extra audience).
 	p.verifier = prov.Verifier(&gooidc.Config{SkipClientIDCheck: true, SupportedSigningAlgs: []string{"RS256", "RS384", "RS512", "ES256", "ES384", "ES512", "PS256", "PS384", "PS512"}})
+	// The client authentication style is fixed: auto-detection retries a failed code exchange with the
+	// other style, and a provider that consumed the single-use code on the first attempt then answers
+	// "Code not valid", hiding the real error (for example a refused offline_access).
+	ep := prov.Endpoint()
+	ep.AuthStyle = oauth2.AuthStyleInParams
+	if p.cfg.ClientSecret != "" {
+		ep.AuthStyle = oauth2.AuthStyleInHeader
+	}
 	p.oauth = &oauth2.Config{
 		ClientID:     p.cfg.ClientID,
 		ClientSecret: p.cfg.ClientSecret,
-		Endpoint:     prov.Endpoint(),
+		Endpoint:     ep,
 		RedirectURL:  p.cfg.RedirectURL,
 		Scopes:       scopes,
 	}

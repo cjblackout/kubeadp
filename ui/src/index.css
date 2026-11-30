@@ -209,3 +209,26 @@
   .text-primary-700 { color: rgb(255 154 148); }
   .text-primary-800 { color: rgb(255 198 194); }
 }
+
+@layer components {
+  /* Tab bars of the detail pages: pills in a quiet track, scrolling without a visible scrollbar. */
+  .tabbar {
+    @apply px-2 sm:px-6 py-2 border-b border-stone-100 bg-stone-50/50 overflow-x-auto;
+    scrollbar-width: none;
+  }
+  .tabbar::-webkit-scrollbar {
+    display: none;
+  }
+  .tabbar-nav {
+    @apply flex items-center gap-1 min-w-max;
+  }
+  .tab {
+    @apply flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors;
+  }
+  .tab-active {
+    @apply bg-white text-primary-700 shadow-sm ring-1 ring-stone-200;
+  }
+  .tab-idle {
+    @apply text-stone-500 hover:text-stone-700 hover:bg-stone-100;
+  }
+}

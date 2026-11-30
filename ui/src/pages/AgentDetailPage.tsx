@@ -389,7 +389,9 @@ const TABS: { id: TabId; label: string; icon: React.ReactNode }[] = [
     label: 'Models',
     icon: (
       <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" />
+        <rect x="4" y="4" width="16" height="16" rx="2" />
+        <rect x="9" y="9" width="6" height="6" />
+        <path d="M9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2" />
       </svg>
     ),
   },
@@ -622,8 +624,8 @@ function AgentDetailPage() {
         </div>
 
         {/* Tab Bar */}
-        <div className="px-2 sm:px-6 border-b border-stone-100 bg-stone-50/50 overflow-x-auto">
-          <nav className="flex space-x-1 -mb-px min-w-max" aria-label="Tabs">
+        <div className="tabbar">
+          <nav className="tabbar-nav" aria-label="Tabs">
             {TABS.filter((tab) => {
             const isOrchestrator = agent.role === 'orchestrator';
             if (tab.id === 'jobs' && isOrchestrator) return false;
@@ -639,10 +641,10 @@ function AgentDetailPage() {
                 <button
                   key={tab.id}
                   onClick={() => handleTabChange(tab.id)}
-                  className={`flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium border-b-2 transition-colors ${
+                  className={`tab ${
                     isActive
-                      ? 'border-primary-600 text-primary-700'
-                      : 'border-transparent text-stone-500 hover:text-stone-700 hover:border-stone-300'
+                      ? 'tab-active'
+                      : 'tab-idle'
                   }`}
                 >
                   <span className={isActive ? 'text-primary-600' : 'text-stone-400'}>{tab.icon}</span>
