@@ -23,6 +23,9 @@ import (
 
 // syncWorkerJob polls the worker for job status while status.jobId is known,
 // and updates job.Status.Worker accordingly.
+// workerSyncRetryDelay is how long a Job waits before the worker sync is retried after a transient problem.
+const workerSyncRetryDelay = 10 * time.Second
+
 func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeopenv1alpha1.Job) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
 
@@ -41,17 +44,19 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeopenv1alpha1
 
 	agent := &kubeopenv1alpha1.Agent{}
 	if err := r.Get(ctx, types.NamespacedName{Name: agentName, Namespace: job.Namespace}, agent); err != nil {
-		logger.V(1).Info("cannot sync job: agent not found", "agent", agentName, "error", err)
-		return ctrl.Result{}, nil
+		// Transient (informer lag, Agent being recreated): keep polling, or a finished worker job
+		// would leave the Job Running (holding its slot) until something touches it.
+		logger.V(1).Info("cannot sync job: agent not found, retrying", "agent", agentName, "error", err)
+		return ctrl.Result{RequeueAfter: workerSyncRetryDelay}, nil
 	}
 	if agent.Status.URL == "" {
-		logger.V(1).Info("cannot sync job: agent has no URL", "agent", agentName)
-		return ctrl.Result{}, nil
+		logger.V(1).Info("cannot sync job: agent has no URL, retrying", "agent", agentName)
+		return ctrl.Result{RequeueAfter: workerSyncRetryDelay}, nil
 	}
 
 	// Fetch token
 	secret := &corev1.Secret{}
-	secretKey := types.NamespacedName{Name: KubeadpSecretName(agentName), Namespace: job.Namespace}
+	secretKey := types.NamespacedName{Name: KubeadpSecretNameFor(agent), Namespace: job.Namespace}
 	token := ""
 	if err := r.Get(ctx, secretKey, secret); err == nil {
 		token = strings.TrimSpace(string(secret.Data[KubeadpAPITokenKey]))
@@ -60,7 +65,7 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeopenv1alpha1
 	client, err := kubeadp.New(agent.Status.URL, token)
 	if err != nil {
 		logger.Error(err, "invalid worker client URL", "url", agent.Status.URL)
-		return ctrl.Result{}, nil
+		return ctrl.Result{RequeueAfter: workerSyncRetryDelay}, nil
 	}
 
 	// Fetch job
@@ -200,8 +205,8 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeopenv1alpha1
 
 // mapWorkerStatusToJobOutcome maps terminal worker job status to Job Phase and Conditions:
 // done -> Completed
-// failed|incomplete|quota-exhausted -> Completed with condition Succeeded=False and reason = status
-// self-terminated|killed -> Completed with condition Stopped
+// failed|incomplete|quota-exhausted -> Completed with condition Succeeded=False and a CamelCase reason (Failed, Incomplete, QuotaExhausted)
+// self-terminated|killed -> Completed with condition Stopped (reason SelfTerminated, Killed)
 func mapWorkerStatusToJobOutcome(job *kubeopenv1alpha1.Job, status string) {
 	job.Status.ObservedGeneration = job.Generation
 	job.Status.Phase = kubeopenv1alpha1.JobPhaseCompleted
@@ -222,17 +227,56 @@ func mapWorkerStatusToJobOutcome(job *kubeopenv1alpha1.Job, status string) {
 		meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
 			Type:    kubeopenv1alpha1.ConditionTypeSucceeded,
 			Status:  metav1.ConditionFalse,
-			Reason:  status,
+			Reason:  workerStatusReason(status),
 			Message: fmt.Sprintf("Job finished with status %s", status),
 		})
 	case "self-terminated", "killed":
 		meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
 			Type:    kubeopenv1alpha1.ConditionTypeStopped,
 			Status:  metav1.ConditionTrue,
-			Reason:  status,
+			Reason:  workerStatusReason(status),
 			Message: fmt.Sprintf("Job stopped with status %s", status),
 		})
 	}
+}
+
+// workerStatusReason maps a terminal worker status to a condition reason the API server accepts
+// (see the Reason constants of the API). An unknown status becomes a sanitized CamelCase token rather
+// than being written verbatim: a rejected status write leaves the Job Running and holding its slot.
+func workerStatusReason(status string) string {
+	switch status {
+	case "failed":
+		return kubeopenv1alpha1.ReasonJobFailed
+	case "incomplete":
+		return kubeopenv1alpha1.ReasonJobIncomplete
+	case "quota-exhausted":
+		return kubeopenv1alpha1.ReasonJobQuotaExhausted
+	case "killed":
+		return kubeopenv1alpha1.ReasonJobKilled
+	case "self-terminated":
+		return kubeopenv1alpha1.ReasonJobSelfTerminated
+	}
+	var b strings.Builder
+	upper := true
+	for _, r := range status {
+		switch {
+		case r >= 'a' && r <= 'z':
+			if upper {
+				r -= 'a' - 'A'
+			}
+			b.WriteRune(r)
+			upper = false
+		case (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9' && b.Len() > 0):
+			b.WriteRune(r)
+			upper = false
+		default:
+			upper = true
+		}
+	}
+	if b.Len() == 0 {
+		return "Unknown"
+	}
+	return b.String()
 }
 
 // isTerminalJobStatus reports whether the job status is terminal.

@@ -347,7 +347,7 @@ func (h *AgentSessionHandler) getWorkerClientForSession(ctx context.Context, k8s
 	var token string
 	var secret corev1.Secret
 	// The worker token is read with the server's own identity (the caller was authorized for this route).
-	if err := h.defaultClient.Get(ctx, clientKey(namespace, controller.KubeadpSecretName(agent.Name)), &secret); err == nil {
+	if err := h.defaultClient.Get(ctx, clientKey(namespace, controller.KubeadpSecretNameFor(&agent)), &secret); err == nil {
 		if tok, ok := secret.Data[controller.KubeadpAPITokenKey]; ok {
 			token = strings.TrimSpace(string(tok))
 		}

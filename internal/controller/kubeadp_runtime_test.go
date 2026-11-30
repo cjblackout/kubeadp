@@ -454,3 +454,79 @@ func TestBuildServerDeployment_SandboxAllowsProxyAndConfiguredNames(t *testing.T
 		t.Errorf("allow-list %q repeats OPENCODE_*", allow)
 	}
 }
+
+// Agents of one peerGroup share one API token and one jobset root key: an orchestrator can then start
+// jobs on its workers and A2A credentials verify across the group. Without a group nothing is shared.
+func TestPeerGroupAgentsShareOneSecret(t *testing.T) {
+	scheme := kubeadpTestScheme(t)
+	mk := func(name, group string) *kubeopenv1alpha1.Agent {
+		return &kubeopenv1alpha1.Agent{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "ns", UID: types.UID("uid-" + name)},
+			Spec:       kubeopenv1alpha1.AgentSpec{PeerGroup: group},
+		}
+	}
+	orch, worker, loner := mk("orch", "team"), mk("worker", "team"), mk("loner", "")
+	// the worker had its own Secret before it joined the group
+	old := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "worker" + KubeadpSecretSuffix, Namespace: "ns"}}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(orch, worker, loner, old).Build()
+	r := &AgentReconciler{Client: c, Scheme: scheme}
+	ctx := context.Background()
+
+	for _, a := range []*kubeopenv1alpha1.Agent{orch, worker, loner} {
+		if err := r.reconcileKubeadpSecret(ctx, a); err != nil {
+			t.Fatalf("%s: %v", a.Name, err)
+		}
+	}
+	if KubeadpSecretNameFor(orch) != "kubeadp-group-team" || KubeadpSecretNameFor(worker) != "kubeadp-group-team" || KubeadpSecretNameFor(loner) != "loner"+KubeadpSecretSuffix {
+		t.Fatalf("secret names: %s %s %s", KubeadpSecretNameFor(orch), KubeadpSecretNameFor(worker), KubeadpSecretNameFor(loner))
+	}
+	var group corev1.Secret
+	if err := c.Get(ctx, types.NamespacedName{Namespace: "ns", Name: "kubeadp-group-team"}, &group); err != nil {
+		t.Fatalf("group secret missing: %v", err)
+	}
+	if len(group.Data[KubeadpAPITokenKey]) < 32 || len(group.Data[KubeadpJobsetRootKeyKey]) < 32 {
+		t.Fatal("group secret lacks token or root key")
+	}
+	owners := map[string]bool{}
+	for _, o := range group.OwnerReferences {
+		owners[o.Name] = true
+		if o.Controller != nil && *o.Controller {
+			t.Errorf("a shared Secret must have no controlling owner: %+v", o)
+		}
+	}
+	if !owners["orch"] || !owners["worker"] || len(owners) != 2 {
+		t.Fatalf("every member must own the group Secret (so it lives until the last one goes): %+v", group.OwnerReferences)
+	}
+	// the Secret the worker had before joining is gone; the Agent without a group keeps its own
+	if err := c.Get(ctx, types.NamespacedName{Namespace: "ns", Name: "worker" + KubeadpSecretSuffix}, &corev1.Secret{}); err == nil {
+		t.Error("the per-agent Secret of a group member must be deleted")
+	}
+	if err := c.Get(ctx, types.NamespacedName{Namespace: "ns", Name: "loner" + KubeadpSecretSuffix}, &corev1.Secret{}); err != nil {
+		t.Errorf("an Agent without a group keeps its own Secret: %v", err)
+	}
+	// reconciling again never rotates the shared key
+	before := string(group.Data[KubeadpJobsetRootKeyKey])
+	_ = r.reconcileKubeadpSecret(ctx, orch)
+	_ = c.Get(ctx, types.NamespacedName{Namespace: "ns", Name: "kubeadp-group-team"}, &group)
+	if string(group.Data[KubeadpJobsetRootKeyKey]) != before {
+		t.Error("the group key must not rotate")
+	}
+}
+
+// The Job's submit pod must present the token its Agent's worker accepts: the group Secret for a member.
+func TestSubmitPodUsesTheGroupSecret(t *testing.T) {
+	agent := &kubeopenv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "w", Namespace: "ns"},
+		Spec:       kubeopenv1alpha1.AgentSpec{PeerGroup: "team", WorkspaceDir: "/workspace", ServiceAccountName: "sa"},
+	}
+	cfg, err := ResolveAgentConfigFromTemplate(context.Background(), fake.NewClientBuilder().WithScheme(kubeadpTestScheme(t)).Build(), agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.kubeadpSecret("w"); got != "kubeadp-group-team" {
+		t.Fatalf("secret for the submit pod = %q", got)
+	}
+	if got := (agentConfig{}).kubeadpSecret("w"); got != "w"+KubeadpSecretSuffix {
+		t.Fatalf("fallback = %q", got)
+	}
+}

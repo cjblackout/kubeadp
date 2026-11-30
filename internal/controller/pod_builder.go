@@ -35,6 +35,7 @@ type agentConfig struct {
 	credentials           []kubeopenv1alpha1.Credential
 	podSpec               *kubeopenv1alpha1.AgentPodSpec
 	serviceAccountName    string
+	kubeadpSecretName     string // Secret with the Agent's API token and jobset root key (group Secret for a peerGroup)
 	maxConcurrentJobs     *int32
 	quota                 *kubeopenv1alpha1.QuotaConfig
 	caBundle              *kubeopenv1alpha1.CABundleConfig           // Custom CA bundle configuration (nil = no custom CA)
@@ -65,6 +66,7 @@ func ResolveAgentConfig(agent *kubeopenv1alpha1.Agent) agentConfig {
 		credentials:        agent.Spec.Credentials,
 		podSpec:            agent.Spec.PodSpec,
 		serviceAccountName: agent.Spec.ServiceAccountName,
+		kubeadpSecretName:  KubeadpSecretNameFor(agent),
 		maxConcurrentJobs:  agent.Spec.MaxConcurrentJobs,
 		quota:              agent.Spec.Quota,
 		caBundle:           agent.Spec.CABundle,
@@ -192,6 +194,15 @@ type gitMount struct {
 	// Sync fields (only effective for Agent contexts)
 	syncEnabled  bool          // Whether auto-sync is enabled
 	syncInterval time.Duration // Polling interval
+}
+
+// kubeadpSecret returns the Secret with the Agent's API token (the group Secret for a peerGroup);
+// agentName is the fallback for a config built without an Agent.
+func (c agentConfig) kubeadpSecret(agentName string) string {
+	if c.kubeadpSecretName != "" {
+		return c.kubeadpSecretName
+	}
+	return KubeadpSecretName(agentName)
 }
 
 // resolvedContext holds a resolved context with its content and metadata
@@ -1646,7 +1657,7 @@ func buildPod(job *kubeopenv1alpha1.Job, podName string, cfg agentConfig, contex
 			// termination message so the Job controller can resolve the session
 			// information after the Pod ends.
 			agentCommand = buildJobSubmitCommand(job, cfg, serverURL, jobProject(job, cfg.workspaceDir, gitMounts))
-			volumes = append(volumes, buildKubeadpClientVolume(jobAgentName(job)))
+			volumes = append(volumes, buildKubeadpClientVolume(cfg.kubeadpSecret(jobAgentName(job))))
 			volumeMounts = append(volumeMounts, corev1.VolumeMount{
 				Name:      KubeadpClientVolumeName,
 				MountPath: KubeadpClientMountPath,

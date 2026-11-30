@@ -155,3 +155,15 @@ func TestSetupCustomCA_ConcatenatesWithSystemCA(t *testing.T) {
 		t.Log("no system CA bundle found (e.g., macOS uses Keychain); bundle contains only custom CA")
 	}
 }
+
+func TestRepoSchemeFollowsTheRepositoryURL(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://github.com/o/r.git": "https",
+		"http://git.internal:8080/r": "http",
+		"git@github.com:o/r.git":     "https",
+	} {
+		if got := repoScheme(in); got != want {
+			t.Errorf("repoScheme(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

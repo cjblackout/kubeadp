@@ -499,8 +499,18 @@ func (c *Client) Diff(ctx context.Context, jobID string, stat bool) (string, err
 	return raw, nil
 }
 
-// Files lists files in the job's worktree.
-func (c *Client) Files(ctx context.Context, jobID string, pathFilter string, depth *uint32) ([]string, error) {
+// FileEntry is one entry of a worktree listing as the worker reports it.
+type FileEntry struct {
+	// Name is the path relative to the listed directory.
+	Name string `json:"name"`
+	// Type is "f" (file), "d" (directory) or "l" (symbolic link).
+	Type  string `json:"type"`
+	Size  int64  `json:"size"`
+	Mtime string `json:"mtime,omitempty"`
+}
+
+// Files lists the entries of a directory of the job's worktree (the root by default).
+func (c *Client) Files(ctx context.Context, jobID string, pathFilter string, depth *uint32) ([]FileEntry, error) {
 	path := fmt.Sprintf("/api/v1/jobs/%s/files", url.PathEscape(jobID))
 	q := make(url.Values)
 	if pathFilter != "" {
@@ -510,14 +520,14 @@ func (c *Client) Files(ctx context.Context, jobID string, pathFilter string, dep
 		q.Set("depth", strconv.FormatUint(uint64(*depth), 10))
 	}
 
+	// The worker answers with its command envelope: data = {path, entries: [{name,type,size,mtime}]}.
 	var wrapper struct {
-		Files []string `json:"files"`
+		Entries []FileEntry `json:"entries"`
 	}
-	_, err := c.do(ctx, http.MethodGet, path, q, nil, &wrapper)
-	if err != nil {
+	if _, err := c.do(ctx, http.MethodGet, path, q, nil, &wrapper); err != nil {
 		return nil, err
 	}
-	return wrapper.Files, nil
+	return wrapper.Entries, nil
 }
 
 // Cat reads a file from the job's worktree.
@@ -532,12 +542,20 @@ func (c *Client) Cat(ctx context.Context, jobID, filePath string, lines string, 
 		q.Set("max_bytes", strconv.FormatUint(*maxBytes, 10))
 	}
 
-	var out string
-	_, err := c.do(ctx, http.MethodGet, path, q, nil, &out)
-	if err != nil {
+	var raw string
+	if _, err := c.do(ctx, http.MethodGet, path, q, nil, &raw); err != nil {
 		return "", err
 	}
-	return out, nil
+	// The worker answers with its command envelope: data = {path, content, truncated}.
+	var env struct {
+		Data *struct {
+			Content string `json:"content"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(raw), &env); err == nil && env.Data != nil {
+		return env.Data.Content, nil
+	}
+	return raw, nil
 }
 
 // Wait waits for jobs to finish.

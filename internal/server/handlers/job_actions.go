@@ -92,7 +92,7 @@ func (h *JobActionHandler) resolveJobWorker(ctx context.Context, namespace, jobN
 	var secret corev1.Secret
 	// The worker token is read with the server's own identity: the caller was already authorized for this
 	// route, and read-only roles must not need access to Secrets.
-	if err := h.defaultClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: controller.KubeadpSecretName(agentName)}, &secret); err == nil {
+	if err := h.defaultClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: controller.KubeadpSecretNameFor(&agent)}, &secret); err == nil {
 		if tok, ok := secret.Data[controller.KubeadpAPITokenKey]; ok {
 			token = strings.TrimSpace(string(tok))
 		}
@@ -480,7 +480,7 @@ func (h *JobActionHandler) Files(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if fileList == nil {
-		fileList = []string{}
+		fileList = []kubeadp.FileEntry{}
 	}
 	writeJSON(w, http.StatusOK, fileList)
 }

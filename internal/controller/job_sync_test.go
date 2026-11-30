@@ -4,6 +4,7 @@ package controller
 
 import (
 	"context"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
@@ -291,5 +294,70 @@ func TestBuildJobSubmitCommandPerSpecField(t *testing.T) {
 		if !strings.Contains(joined, token) {
 			t.Errorf("command missing token %q\nFull command:\n%s", token, joined)
 		}
+	}
+}
+
+// The API server rejects a status write whose condition reason does not match the CRD pattern; a Job
+// whose terminal status write is rejected stays Running and keeps its concurrency slot. Every terminal
+// worker status (including quota-exhausted and self-terminated, which contain hyphens) must map to a
+// valid reason.
+func TestTerminalWorkerStatusesMapToReasonsTheCRDAccepts(t *testing.T) {
+	reasonRE := regexp.MustCompile(`^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$`)
+	for _, status := range []string{"done", "failed", "self-terminated", "incomplete", "quota-exhausted", "killed"} {
+		job := &kubeopenv1alpha1.Job{}
+		mapWorkerStatusToJobOutcome(job, status)
+		if len(job.Status.Conditions) == 0 {
+			t.Fatalf("%s: no condition set", status)
+		}
+		for _, c := range job.Status.Conditions {
+			if !reasonRE.MatchString(c.Reason) {
+				t.Errorf("%s: reason %q of condition %s is rejected by the API server", status, c.Reason, c.Type)
+			}
+		}
+	}
+	for in, want := range map[string]string{"quota-exhausted": "QuotaExhausted", "self-terminated": "SelfTerminated", "some-new_status": "SomeNewStatus", "9x": "X", "": "Unknown", "--": "Unknown"} {
+		if got := workerStatusReason(in); got != want || !reasonRE.MatchString(got) {
+			t.Errorf("workerStatusReason(%q) = %q, want %q", in, got, want)
+		}
+	}
+	for _, r := range []string{kubeopenv1alpha1.ReasonJobFailed, kubeopenv1alpha1.ReasonJobIncomplete, kubeopenv1alpha1.ReasonJobQuotaExhausted, kubeopenv1alpha1.ReasonJobKilled, kubeopenv1alpha1.ReasonJobSelfTerminated, kubeopenv1alpha1.ReasonJobLost} {
+		if !reasonRE.MatchString(r) {
+			t.Errorf("reason constant %q is not a valid condition reason", r)
+		}
+	}
+}
+
+// A transient problem in the worker sync (Agent not visible yet, no URL) must requeue: returning
+// without a requeue leaves a Job whose worker job has finished stuck Running until something touches it.
+func TestSyncWorkerJobRequeuesOnTransientProblems(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeopenv1alpha1.AddToScheme(scheme)
+	job := &kubeopenv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
+		Spec:       kubeopenv1alpha1.JobSpec{AgentRef: &kubeopenv1alpha1.AgentReference{Name: "a"}},
+		Status:     kubeopenv1alpha1.JobExecutionStatus{Phase: kubeopenv1alpha1.JobPhaseRunning, JobID: "w-1"},
+	}
+	for name, objs := range map[string][]client.Object{
+		"agent not found": {job},
+		"agent without URL": {job, &kubeopenv1alpha1.Agent{
+			ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).Build()
+			r := &JobReconciler{Client: cl, Scheme: scheme}
+			var got kubeopenv1alpha1.Job
+			if err := cl.Get(context.Background(), types.NamespacedName{Name: "j", Namespace: "default"}, &got); err != nil {
+				t.Fatal(err)
+			}
+			res, err := r.syncWorkerJob(context.Background(), &got)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.RequeueAfter <= 0 {
+				t.Fatalf("expected a requeue, got %+v", res)
+			}
+		})
 	}
 }

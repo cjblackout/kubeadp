@@ -831,6 +831,20 @@ spec:
                         type: integer
                     type: object
                 type: object
+              peerGroup:
+                description: |-
+                  PeerGroup puts the Agent into a group of Agents of its namespace that trust each other. The
+                  members share one API token and one jobset root key (Secret "kubeadp-group-<peerGroup>", created
+                  on first use and deleted with its last member), so an orchestrator can start and control jobs
+                  on the workers of its group and agent-to-agent messages are verified across the group. Without a
+                  peerGroup every Agent has its own token and key (Secret "<agent>-kubeadp") and no other Agent can
+                  call it.
+
+                  Every member can authenticate to every other member's API: only group Agents that should trust
+                  each other.
+                maxLength: 53
+                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                type: string
               persistence:
                 description: |-
                   Persistence configures persistent storage for the Agent.

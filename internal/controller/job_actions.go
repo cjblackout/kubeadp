@@ -132,7 +132,7 @@ func (r *JobReconciler) workerClientForJob(ctx context.Context, job *kubeopenv1a
 		return nil, fmt.Errorf("agent %s has no URL", agentName)
 	}
 	secret := &corev1.Secret{}
-	secretKey := types.NamespacedName{Name: KubeadpSecretName(agentName), Namespace: job.Namespace}
+	secretKey := types.NamespacedName{Name: KubeadpSecretNameFor(agent), Namespace: job.Namespace}
 	token := ""
 	if err := r.Get(ctx, secretKey, secret); err == nil {
 		token = strings.TrimSpace(string(secret.Data[KubeadpAPITokenKey]))

@@ -78,6 +78,7 @@ func MergeAgentWithTemplate(agent *kubeopenv1alpha1.Agent, tmpl *kubeopenv1alpha
 		// workspaceDir: Agent wins if non-empty; otherwise inherited from template
 		workspaceDir:       defaultString(agent.Spec.WorkspaceDir, tmpl.Spec.WorkspaceDir),
 		serviceAccountName: defaultString(agent.Spec.ServiceAccountName, tmpl.Spec.ServiceAccountName),
+		kubeadpSecretName:  KubeadpSecretNameFor(agent),
 
 		maxConcurrentJobs: firstNonNilPtr(agent.Spec.MaxConcurrentJobs, tmpl.Spec.MaxConcurrentJobs),
 		quota:             firstNonNilPtr(agent.Spec.Quota, tmpl.Spec.Quota),

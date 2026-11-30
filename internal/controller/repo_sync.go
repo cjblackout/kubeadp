@@ -36,9 +36,6 @@ const (
 	// RepoSyncContainerName is the name of the sidecar (and init) container.
 	RepoSyncContainerName = "repo-sync"
 
-	// RepoSyncTokenEnv is the env var holding the Git token on the repo-sync containers.
-	RepoSyncTokenEnv = "KUBEADP_REPO_SYNC_TOKEN"
-
 	// DefaultRepoSyncPeriodSeconds is the default sync period (sync.interval).
 	DefaultRepoSyncPeriodSeconds = 300
 
@@ -54,13 +51,14 @@ type repoSyncRepo struct {
 	name, url, ref, root, link string
 	periodSecs                 int64
 	depth                      int
+	tokenEnv                   string // env var with this repo's token (empty: anonymous)
 	gm                         gitMount
 }
 
 // repoSyncPlan is the repo-sync configuration derived from the Git contexts of an Agent.
 type repoSyncPlan struct {
-	repos      []repoSyncRepo
-	secretName string // the single Secret whose password key is the Git token
+	repos []repoSyncRepo
+	creds []gitCredential // one per Git host; each repo uses the token of its host
 }
 
 // RepoSyncConfigMapName returns the ConfigMap name of an Agent's repo-sync configuration.
@@ -72,6 +70,8 @@ func RepoSyncConfigMapName(agentName string) string {
 // reports what cannot be expressed.
 func planRepoSync(workspaceDir string, gms []gitMount) *repoSyncPlan {
 	plan := &repoSyncPlan{}
+	// An ambiguous host is reported by validateRepoSync; the plan keeps the first Secret of a host.
+	plan.creds, _ = planGitCredentials(gms)
 	seen := map[string]bool{}
 	for i, gm := range gms {
 		name := sanitizeRepoName(gm.contextName)
@@ -88,14 +88,17 @@ func planRepoSync(workspaceDir string, gms []gitMount) *repoSyncPlan {
 		if gm.syncEnabled {
 			period = max(int64(gm.syncInterval.Seconds()), MinRepoSyncPeriodSeconds)
 		}
-		plan.repos = append(plan.repos, repoSyncRepo{
+		repo := repoSyncRepo{
 			name: name, url: gm.repository, ref: gm.ref, link: link,
 			root:       path.Join(workspaceDir, ".roots", name),
 			periodSecs: period, depth: max(gm.depth, DefaultGitDepth), gm: gm,
-		})
-		if plan.secretName == "" {
-			plan.secretName = gm.secretName
 		}
+		if gm.secretName != "" {
+			if c, ok := credentialFor(plan.creds, gm.repository); ok {
+				repo.tokenEnv = c.tokenEnv()
+			}
+		}
+		plan.repos = append(plan.repos, repo)
 	}
 	return plan
 }
@@ -115,19 +118,15 @@ func sanitizeRepoName(s string) string {
 
 // validateRepoSync reports Git contexts repo-sync cannot serve.
 func validateRepoSync(workspaceDir string, gms []gitMount) error {
-	secret := ""
+	if _, err := planGitCredentials(gms); err != nil {
+		return err
+	}
 	for _, gm := range gms {
 		if filepath.Clean(gm.mountPath) == filepath.Clean(workspaceDir) {
 			return fmt.Errorf("git context %q: repo-sync cannot link the workspace root; use a subdirectory as mountPath", gm.contextName)
 		}
 		if path.Dir(path.Clean(gm.mountPath)) == "/" && !isUnderPath(gm.mountPath, workspaceDir) {
 			return fmt.Errorf("git context %q: mountPath %q must not be a direct child of /", gm.contextName, gm.mountPath)
-		}
-		if gm.secretName != "" {
-			if secret != "" && secret != gm.secretName {
-				return fmt.Errorf("git context %q: repo-sync supports one token per Agent, but Secrets %q and %q are used", gm.contextName, secret, gm.secretName)
-			}
-			secret = gm.secretName
 		}
 	}
 	return nil
@@ -137,13 +136,13 @@ func validateRepoSync(workspaceDir string, gms []gitMount) error {
 func (p *repoSyncPlan) renderConfig() string {
 	var b strings.Builder
 	b.WriteString("[repo_sync]\n")
-	if p.secretName != "" {
-		fmt.Fprintf(&b, "token_env = %s\n", strconv.Quote(RepoSyncTokenEnv))
-	}
 	for _, r := range p.repos {
 		fmt.Fprintf(&b, "\n[[repo_sync.repos]]\nname = %s\nurl = %s\nref = %s\nroot = %s\nlink = %s\nperiod_secs = %d\ndepth = %d\n",
 			strconv.Quote(r.name), strconv.Quote(r.url), strconv.Quote(r.ref),
 			strconv.Quote(r.root), strconv.Quote(r.link), r.periodSecs, r.depth)
+		if r.tokenEnv != "" {
+			fmt.Fprintf(&b, "token_env = %s\n", strconv.Quote(r.tokenEnv))
+		}
 	}
 	return b.String()
 }
@@ -222,11 +221,7 @@ func buildRepoSyncContainer(args, bin, image string, plan *repoSyncPlan, workspa
 		}, mounts...),
 		SecurityContext: defaultSecurityContext(),
 	}
-	if plan.secretName != "" {
-		c.Env = append(c.Env, corev1.EnvVar{Name: RepoSyncTokenEnv, ValueFrom: &corev1.EnvVarSource{
-			SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: plan.secretName}, Key: "password"},
-		}})
-	}
+	c.Env = append(c.Env, tokenEnvVars(plan.creds)...)
 	if args == "--loop" {
 		c.Resources = corev1.ResourceRequirements{
 			Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("10m"), corev1.ResourceMemory: resource.MustParse("64Mi")},

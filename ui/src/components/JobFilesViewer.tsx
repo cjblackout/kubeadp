@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import api, { retryUnlessClientError } from '../api/client';
+import api, { retryUnlessClientError, type JobFileEntry } from '../api/client';
 
 interface JobFilesViewerProps {
   namespace: string;
@@ -9,12 +9,21 @@ interface JobFilesViewerProps {
 
 export default function JobFilesViewer({ namespace, name }: JobFilesViewerProps) {
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
+  // The directory being listed, relative to the worktree root ('' is the root).
+  const [dir, setDir] = useState('');
 
   const { data: files, isLoading: filesLoading, error: filesError, refetch: refetchFiles } = useQuery({
     retry: retryUnlessClientError,
-    queryKey: ['jobFiles', namespace, name],
-    queryFn: () => api.getJobFiles(namespace, name),
+    queryKey: ['jobFiles', namespace, name, dir],
+    queryFn: () => api.getJobFiles(namespace, name, dir || undefined),
   });
+
+  const join = (entry: JobFileEntry) => (dir ? `${dir}/${entry.name}` : entry.name);
+  const parent = dir.includes('/') ? dir.slice(0, dir.lastIndexOf('/')) : '';
+  // Directories first, then files, each alphabetically.
+  const sorted = [...(files ?? [])].sort((a, b) =>
+    a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'd' ? -1 : b.type === 'd' ? 1 : 0,
+  );
 
   const { data: fileContent, isLoading: contentLoading } = useQuery({
     queryKey: ['jobCat', namespace, name, selectedFile],
@@ -27,6 +36,12 @@ export default function JobFilesViewer({ namespace, name }: JobFilesViewerProps)
       {/* File List */}
       <div className="w-full sm:w-1/3 max-h-40 sm:max-h-none border-b sm:border-b-0 sm:border-r border-stone-200 overflow-y-auto p-3 bg-stone-50">
         <h4 className="text-xs font-semibold text-stone-500 uppercase tracking-wider mb-2">Worktree Files</h4>
+        {dir && (
+          <div className="flex items-center gap-2 mb-2 text-xs font-mono text-stone-500">
+            <button onClick={() => setDir(parent)} className="underline" aria-label="Up one directory">..</button>
+            <span className="truncate" title={dir}>/{dir}</span>
+          </div>
+        )}
         {filesLoading && <div className="text-xs text-stone-400">Loading files...</div>}
         {!!filesError && (
           <div className="text-xs text-red-600">
@@ -36,21 +51,26 @@ export default function JobFilesViewer({ namespace, name }: JobFilesViewerProps)
         )}
         {files && files.length === 0 && <div className="text-xs text-stone-400">No files found</div>}
         <ul className="space-y-1">
-          {files?.map((file) => (
-            <li key={file}>
-              <button
-                onClick={() => setSelectedFile(file)}
-                className={`w-full text-left px-2 py-1.5 text-xs font-mono rounded-md truncate transition-colors ${
-                  selectedFile === file
-                    ? 'bg-primary-50 text-primary-700 font-semibold'
-                    : 'text-stone-700 hover:bg-stone-200/60'
-                }`}
-                title={file}
-              >
-                {file}
-              </button>
-            </li>
-          ))}
+          {sorted.map((entry) => {
+            const path = join(entry);
+            const isDir = entry.type === 'd';
+            return (
+              <li key={path}>
+                <button
+                  onClick={() => (isDir ? setDir(path) : setSelectedFile(path))}
+                  className={`w-full text-left px-2 py-1.5 text-xs font-mono rounded-md truncate transition-colors ${
+                    selectedFile === path
+                      ? 'bg-primary-50 text-primary-700 font-semibold'
+                      : 'text-stone-700 hover:bg-stone-200/60'
+                  }`}
+                  title={path}
+                >
+                  {entry.name}
+                  {isDir ? '/' : ''}
+                </button>
+              </li>
+            );
+          })}
         </ul>
       </div>
 

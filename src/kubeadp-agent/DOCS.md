@@ -620,10 +620,13 @@ Per-repository keys:
 | `link` | required | Absolute path of the symlink the pod reads through (e.g. `/workspace/<name>`). |
 | `period_secs` | `300` (minimum `30`) | Sync period for `--loop`. |
 | `depth` | `0` (full history) | Positive value makes the fetch shallow; an automatic `--unshallow` restores full history when depth drops back to `0`. |
+| `token_env` | file-level token | Name of the environment variable holding THIS repository's token; it overrides the file-level `token_env`/`token_file`, so repositories on different Git hosts use different tokens. An unset or empty variable is an error naming it (never an anonymous fetch of a private repository). |
 
 Unknown keys are a hard error. Environment overrides (environment always wins): `KUBEADP_REPO_SYNC_TOKEN_ENV`, `KUBEADP_REPO_SYNC_TOKEN_FILE`, `KUBEADP_REPO_SYNC_PERIOD_SECS`, `KUBEADP_REPO_SYNC_FETCH_TIMEOUT_SECS`, `KUBEADP_REPO_SYNC_MAX_FAILURES`.
 
 Secrets are never inline: the token comes only from `token_env` or `token_file`, is never printed, never placed in `argv`, and is fed to Git through `git credential approve` on stdin (`GIT_TERMINAL_PROMPT=0`, a private per-process git config).
+
+**Fetches of the worker itself.** `start` refreshes a project's private mirror (`<repos_root>/<project>.git`) from the project's `origin`. The worker's git ignores every config file (hardened git), so a private origin gets credentials only through `KUBEADP_GIT_CREDENTIALS`: a JSON array `[{"host":"github.com","username_env":"NAME","token_env":"NAME"}]` naming environment variables (never tokens). For a fetch from an `http(s)` URL whose host (with port, case-insensitive, userinfo ignored) matches an entry whose token variable is set, git gets `-c credential.https://<host>.helper=...` reading the token from that variable at run time; other hosts, ssh remotes and local paths get nothing. The variables are not on the sandbox env allow-list, so job processes never see them.
 
 ### 6.3 Synchronization Cycle
 

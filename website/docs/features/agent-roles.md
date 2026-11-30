@@ -77,6 +77,25 @@ The controller renders every AgentSession of the Agent into the orchestrator's s
 
 A session on a `worker` Agent is refused (condition `AgentReady=False`, reason `NotOrchestrator`).
 
+## Orchestrator and workers: `peerGroup`
+
+By default every Agent has its own API token and jobset root key (Secret `<agent>-kubeadp`), so no other Agent can call it: an orchestrator session that starts a job on a worker gets `401`, and agent-to-agent messages are refused because the two sides verify credentials under different keys.
+
+Put the Agents that should work together into one **peer group**:
+
+```yaml
+spec:
+  role: orchestrator     # on the orchestrator Agent
+  peerGroup: team
+---
+spec:
+  peerGroup: team        # on each worker Agent of the group
+```
+
+The members of a namespace's `team` group share the Secret `kubeadp-group-team` (API token and jobset root key). It is created by the first member, owned by all members and deleted with the last one. An Agent that joins a group drops its own `<agent>-kubeadp` Secret. Every member can authenticate to every other member, so group only Agents that trust each other.
+
+A session of the orchestrator then starts jobs on a worker with `agent-run --remote http://<worker>.<namespace>.svc:4096 start ...`. The sandbox hides the API token from the session by default; grant the token file read-only (`grants.roPaths: [/etc/kubeadp/api-token]`, mount path of the Agent's Secret) and pass `KUBEADP_API_TOKEN_FILE` (`grants.env`) to the session. Jobs on the workers send A2A messages to the orchestrator because both verify the same jobset keys.
+
 ## From the dashboard
 
 The **Sessions** page lists and creates sessions; a session page shows its state, restarts, output ring log, lets you send a message into the session and start, stop or restart it. The Agent page shows an orchestrator's role, its settings and its sessions, and hides the worker-only tabs (jobs).

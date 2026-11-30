@@ -50,13 +50,13 @@ func jobAgentName(job *kubeopenv1alpha1.Job) string {
 // token key is projected, world-readable (0444) because the submit container
 // runs as a non-root user that does not own the mount; the jobset root key
 // never leaves the server Pod.
-func buildKubeadpClientVolume(agentName string) corev1.Volume {
+func buildKubeadpClientVolume(secretName string) corev1.Volume {
 	mode := int32(0o444)
 	return corev1.Volume{
 		Name: KubeadpClientVolumeName,
 		VolumeSource: corev1.VolumeSource{
 			Secret: &corev1.SecretVolumeSource{
-				SecretName:  KubeadpSecretName(agentName),
+				SecretName:  secretName,
 				DefaultMode: &mode,
 				Items: []corev1.KeyToPath{
 					{Key: KubeadpAPITokenKey, Path: KubeadpAPITokenKey},
