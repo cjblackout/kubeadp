@@ -292,7 +292,7 @@ func setupAuth() error {
 		credFile := filepath.Join(home, ".git-credentials")
 		repo := os.Getenv(envRepo)
 		host := extractHost(repo)
-		credContent := fmt.Sprintf("https://%s:%s@%s\n", username, password, host)
+		credContent := fmt.Sprintf("%s://%s:%s@%s\n", repoScheme(repo), username, password, host)
 
 		if err := os.WriteFile(credFile, []byte(credContent), 0600); err != nil {
 			return fmt.Errorf("failed to write credentials file: %w", err)
@@ -420,6 +420,15 @@ func setupCustomCA() error {
 func gitConfig(key, value string) error {
 	cmd := exec.Command("git", "config", "--global", key, value)
 	return cmd.Run()
+}
+
+// repoScheme returns the scheme of the repository URL (http or https): the stored credential only
+// matches a URL with the same scheme, so an http:// repository needs an http:// entry.
+func repoScheme(repoURL string) string {
+	if strings.HasPrefix(repoURL, "http://") {
+		return "http"
+	}
+	return "https"
 }
 
 func extractHost(repoURL string) string {
