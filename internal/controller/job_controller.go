@@ -682,6 +682,13 @@ func (r *JobReconciler) updateJobStatusFromPod(ctx context.Context, job *kubeope
 		}
 	}
 
+	// Tell why a Pod that has not started yet has not (a Job would otherwise sit Running with no hint).
+	if changed := syncPodPendingCondition(job, pod); changed {
+		if err := r.Status().Update(ctx, job); err != nil {
+			return err
+		}
+	}
+
 	// Check Pod phase
 	switch pod.Status.Phase {
 	case corev1.PodSucceeded:
@@ -735,6 +742,48 @@ func (r *JobReconciler) updateJobStatusFromPod(ctx context.Context, job *kubeope
 	}
 
 	return nil
+}
+
+// podPendingReason says why a Pending Pod has not started: a container that cannot start (image pull,
+// bad config), else an unschedulable Pod, else just that it is Pending. The reason is always a token the
+// API server accepts as a condition reason.
+func podPendingReason(pod *corev1.Pod) (reason, message string) {
+	statuses := append(append([]corev1.ContainerStatus{}, pod.Status.InitContainerStatuses...), pod.Status.ContainerStatuses...)
+	for _, cs := range statuses {
+		if w := cs.State.Waiting; w != nil && w.Reason != "" && w.Reason != "PodInitializing" && w.Reason != "ContainerCreating" {
+			return w.Reason, fmt.Sprintf("container %s: %s", cs.Name, strings.TrimSpace(w.Message))
+		}
+	}
+	for _, c := range pod.Status.Conditions {
+		if c.Type == corev1.PodScheduled && c.Status == corev1.ConditionFalse && c.Reason != "" {
+			return c.Reason, c.Message
+		}
+	}
+	return "Pending", fmt.Sprintf("pod %s is Pending (not scheduled or not started yet)", pod.Name)
+}
+
+// syncPodPendingCondition sets PodPending=True with the reason while the Pod is Pending, and PodPending=False
+// once it is not (only if the condition was set before). It reports whether the Job changed.
+func syncPodPendingCondition(job *kubeopenv1alpha1.Job, pod *corev1.Pod) bool {
+	cur := meta.FindStatusCondition(job.Status.Conditions, kubeopenv1alpha1.ConditionTypePodPending)
+	if pod.Status.Phase == corev1.PodPending {
+		reason, message := podPendingReason(pod)
+		reason = workerStatusReason(reason) // a valid condition reason whatever the Pod reported
+		if cur != nil && cur.Status == metav1.ConditionTrue && cur.Reason == reason && cur.Message == message {
+			return false
+		}
+		meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
+			Type: kubeopenv1alpha1.ConditionTypePodPending, Status: metav1.ConditionTrue, Reason: reason, Message: message,
+		})
+		return true
+	}
+	if cur != nil && cur.Status == metav1.ConditionTrue {
+		meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
+			Type: kubeopenv1alpha1.ConditionTypePodPending, Status: metav1.ConditionFalse, Reason: "PodStarted", Message: "the Pod has started",
+		})
+		return true
+	}
+	return false
 }
 
 // getPodFailureDetail extracts a human-readable failure reason from a failed Pod.

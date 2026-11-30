@@ -40,6 +40,10 @@ const (
 	ConditionTypeSucceeded = "Succeeded"
 	// ConditionTypeWorkerReachable indicates whether the worker API was reachable
 	ConditionTypeWorkerReachable = "WorkerReachable"
+	// ConditionTypePodPending is True while the Job's submit Pod has not started (it cannot be
+	// scheduled, its image cannot be pulled, a quota refused its host Pod, ...), with the reason and
+	// message of the Pod. It turns False when the Pod runs.
+	ConditionTypePodPending = "PodPending"
 	// ConditionTypeConfigValid indicates whether the configuration is valid
 	ConditionTypeConfigValid = "ConfigValid"
 
@@ -482,9 +486,12 @@ type JobAttach struct {
 
 // WorkerJobStatus reflects the live state mirrored from the kubeadp-agent worker job.
 type WorkerJobStatus struct {
-	// Status of the job on the worker daemon.
+	// Status of the job on the worker daemon. It is unset until the controller has heard from the
+	// worker (a status written before that would be rejected by the enum below and block every
+	// later status update of the Job).
+	// +optional
 	// +kubebuilder:validation:Enum=running;done;failed;self-terminated;killed;incomplete;quota-exhausted;lost
-	Status string `json:"status"`
+	Status string `json:"status,omitempty"`
 
 	// Engine executing this job (e.g. opencode, agy, claude).
 	// +optional

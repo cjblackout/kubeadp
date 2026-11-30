@@ -878,7 +878,10 @@ spec:
                     format: date-time
                     type: string
                   status:
-                    description: Status of the job on the worker daemon.
+                    description: |-
+                      Status of the job on the worker daemon. It is unset until the controller has heard from the
+                      worker (a status written before that would be rejected by the enum below and block every
+                      later status update of the Job).
                     enum:
                     - running
                     - done
@@ -930,8 +933,6 @@ spec:
                   worktree:
                     description: Worktree directory path on the worker filesystem.
                     type: string
-                required:
-                - status
                 type: object
             type: object
         required:

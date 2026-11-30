@@ -175,6 +175,23 @@ spec:
             key: environment
 ```
 
+### Variables for the job process: `extraEnv` and `envAllow`
+
+An environment variable set with `podSpec.extraEnv` is in the **worker's** environment. A job runs in a sandbox that starts from a filtered environment, so the variable only reaches the job process when its name is on the sandbox allow-list as well. Set both:
+
+```yaml
+spec:
+  podSpec:
+    extraEnv:
+      - name: A2A_PEERS
+        value: orchestrator.team.svc
+  worker:
+    sandbox:
+      envAllow: [A2A_PEERS]      # names or trailing-star patterns such as MY_*
+```
+
+`OPENCODE_*`, the names of `credentials` with an `env` and the proxy variables of `spec.proxy` are allowed without listing them. Git tokens of Git contexts are never passed to jobs. The job's `HOME` is not the pod's: with `persistence.sessions` it is `/data/sessions/home` on the sessions volume and without it `/tmp` (ephemeral), so tools that read configuration from `$HOME` (or from a variable such as `VJA_CONFIGDIR`) need the variable above or a file in the project.
+
 ### Per-Container-Type Overrides
 
 `podSpec.systemContainers` provides fine-grained control over specific kubeadp-managed
