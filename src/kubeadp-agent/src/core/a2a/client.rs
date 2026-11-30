@@ -479,7 +479,7 @@ impl A2aClientCtx {
         // target fills it (so a reply to `<worker>/<job>` addresses that job).
         let task_id = task_id.or(suffix_task);
 
-        let mut message = self.build_send_message(text, context_id, task_id, incoming_hop)?;
+        let message = self.build_send_message(text, context_id, task_id, incoming_hop)?;
         // The outgoing hop the message carries (the sender's summary).
         let hop = message
             .metadata
