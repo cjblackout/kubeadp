@@ -953,16 +953,33 @@ func (r *AgentReconciler) findAgentsForTemplate(ctx context.Context, obj client.
 	return requests
 }
 
-// reconcileKubeadpSecret ensures the <agent>-kubeadp Secret exists with api-token and jobset-root-key.
+// reconcileKubeadpSecret ensures the Secret with the Agent's api-token and jobset-root-key exists: its
+// own "<agent>-kubeadp" Secret, or, for an Agent with a peerGroup, the Secret "kubeadp-group-<group>" that all
+// members of the group share (created by the first member, owned by every member so that it is deleted
+// with the last one).
 func (r *AgentReconciler) reconcileKubeadpSecret(ctx context.Context, agent *kubeopenv1alpha1.Agent) error {
 	logger := log.FromContext(ctx)
-	secretName := KubeadpSecretName(agent.Name)
+	secretName := KubeadpSecretNameFor(agent)
+	grouped := agent.Spec.PeerGroup != ""
 
 	var existing corev1.Secret
 	err := r.Get(ctx, client.ObjectKey{Namespace: agent.Namespace, Name: secretName}, &existing)
 	if err == nil {
-		// Secret already exists, do not overwrite keys
-		return nil
+		if !grouped {
+			// Secret already exists, do not overwrite keys
+			return nil
+		}
+		// A member joins an existing group Secret: make it an owner so the Secret outlives the others.
+		before := len(existing.OwnerReferences)
+		if err := controllerutil.SetOwnerReference(agent, &existing, r.Scheme); err != nil {
+			return fmt.Errorf("failed to add owner reference on group Secret: %w", err)
+		}
+		if len(existing.OwnerReferences) != before {
+			if err := r.Update(ctx, &existing); err != nil {
+				return fmt.Errorf("failed to update group Secret owners: %w", err)
+			}
+		}
+		return r.deleteIfExists(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName(agent.Name), Namespace: agent.Namespace}})
 	}
 	if !apierrors.IsNotFound(err) {
 		return fmt.Errorf("failed to get kubeadp Secret: %w", err)
@@ -988,19 +1005,25 @@ func (r *AgentReconciler) reconcileKubeadpSecret(ctx context.Context, agent *kub
 			KubeadpJobsetRootKeyKey: []byte(jobsetRootKey),
 		},
 	}
-
-	if err := controllerutil.SetControllerReference(agent, secret, r.Scheme); err != nil {
+	if grouped {
+		secret.Labels = map[string]string{"kubeopencode.io/peer-group": agent.Spec.PeerGroup}
+		if err := controllerutil.SetOwnerReference(agent, secret, r.Scheme); err != nil {
+			return fmt.Errorf("failed to set owner reference on group Secret: %w", err)
+		}
+	} else if err := controllerutil.SetControllerReference(agent, secret, r.Scheme); err != nil {
 		return fmt.Errorf("failed to set owner reference on kubeadp Secret: %w", err)
 	}
 
-	logger.Info("Creating kubeadp Secret for Agent", "secret", secretName)
+	logger.Info("Creating kubeadp Secret", "secret", secretName, "peerGroup", agent.Spec.PeerGroup)
 	if err := r.Create(ctx, secret); err != nil {
 		if apierrors.IsAlreadyExists(err) {
 			return nil
 		}
 		return fmt.Errorf("failed to create kubeadp Secret: %w", err)
 	}
-
+	if grouped {
+		return r.deleteIfExists(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName(agent.Name), Namespace: agent.Namespace}})
+	}
 	return nil
 }
 

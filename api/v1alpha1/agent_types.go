@@ -547,6 +547,21 @@ type AgentSpec struct {
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="role is immutable"
 	Role AgentRole `json:"role,omitempty"`
 
+	// PeerGroup puts the Agent into a group of Agents of its namespace that trust each other. The
+	// members share one API token and one jobset root key (Secret "kubeadp-group-<peerGroup>", created
+	// on first use and deleted with its last member), so an orchestrator can start and control jobs
+	// on the workers of its group and agent-to-agent messages are verified across the group. Without a
+	// peerGroup every Agent has its own token and key (Secret "<agent>-kubeadp") and no other Agent can
+	// call it.
+	//
+	// Every member can authenticate to every other member's API: only group Agents that should trust
+	// each other.
+	//
+	// +optional
+	// +kubebuilder:validation:MaxLength=53
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	PeerGroup string `json:"peerGroup,omitempty"`
+
 	// Orchestrator configures an orchestrator Agent; only allowed when role=orchestrator.
 	// +optional
 	Orchestrator *OrchestratorConfig `json:"orchestrator,omitempty"`

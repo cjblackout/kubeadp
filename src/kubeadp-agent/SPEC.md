@@ -1805,7 +1805,7 @@ checkouts via atomic worktrees + symlink flips. Config via
 `KUBEADP_REPO_SYNC_CONFIG` (default `/etc/kubeadp-agent/repo-sync.toml` if it
 exists; absent = env-only). Top-level: `repos` (required, non-empty),
 `token_env`, `token_file` (re-read per cycle), `max_failures` (0 = any failure
-exits; negative = retry forever). Per-repo: `name` (required, unique), `url`
+exits; negative = retry forever). Per-repo: `name` (required, unique), `token_env` (this repo's token variable; overrides the file-level token), `url`
 (embedded userinfo stripped), `ref` (`main`), `root`
 (`/workspace/.roots/<name>`; `~`/`{name}`/`{workspace_root}` expanded), `link`
 (required, absolute), `period_secs` (300, min 30), `depth` (0 = full; positive =

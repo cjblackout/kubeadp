@@ -93,6 +93,10 @@ pub struct RepoFile {
     pub period_secs: Option<u64>,
     #[serde(default)]
     pub depth: Option<u32>,
+    /// Name of the env var holding THIS repo's token (never a literal token); overrides the file-level
+    /// `token_env`/`token_file`, so repos on different Git hosts can use different tokens.
+    #[serde(default)]
+    pub token_env: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -107,6 +111,8 @@ pub struct Repo {
     pub depth: u32,
     /// Per-fetch command timeout (env `KUBEADP_REPO_SYNC_FETCH_TIMEOUT_SECS` always wins; default [`DEFAULT_FETCH_TIMEOUT_SECS`]).
     pub fetch_timeout: Duration,
+    /// Env var holding this repo's own token (see [`RepoFile::token_env`]); `None` uses the file-level token.
+    pub token_env: Option<String>,
 }
 
 impl Repo {
@@ -338,6 +344,12 @@ fn resolve_file_config(file: RepoSyncFile) -> Result<RepoSyncConfig> {
             period: Duration::from_secs(period_secs),
             depth,
             fetch_timeout: Duration::from_secs(DEFAULT_FETCH_TIMEOUT_SECS),
+            token_env: r
+                .token_env
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
         });
     }
     if repos.is_empty() {
@@ -429,6 +441,28 @@ fn load_config_impl(env: &HashMap<String, String>) -> Result<RepoSyncConfig> {
         );
     }
     Ok(cfg)
+}
+
+/// Resolves the credential of one repo: its own `token_env` when set (an unset or empty variable is an
+/// error naming the variable, never a silent anonymous fetch of a private repo), else the file-level
+/// token ([`refresh_token`]). Re-read every cycle.
+pub fn refresh_repo_token(cfg: &RepoSyncConfig, repo: &Repo) -> Result<Option<TokenCtx>> {
+    let Some(env_name) = repo.token_env.as_deref() else {
+        return refresh_token(cfg);
+    };
+    match std::env::var(env_name) {
+        Ok(v) if !v.trim().is_empty() => Ok(Some(TokenCtx {
+            value: v.trim().to_string(),
+        })),
+        Ok(_) => bail!(
+            "repo-sync: repo '{}' token_env '{env_name}' is empty",
+            repo.name
+        ),
+        Err(_) => bail!(
+            "repo-sync: repo '{}' token_env names environment variable '{env_name}' which is not set",
+            repo.name
+        ),
+    }
 }
 
 /// Resolves the credential (env var or token file, trimmed); re-read every cycle.
@@ -1331,8 +1365,8 @@ pub fn sync_one(repo: &Repo, token: Option<&TokenCtx>) -> Result<CycleOutcome> {
 /// Runs one cycle per repo; first failure exits (`repo-sync --once`).
 pub fn run_once(cfg: &RepoSyncConfig) -> Result<()> {
     setup_git_defaults()?;
-    let token = refresh_token(cfg)?;
     for repo in &cfg.repos {
+        let token = refresh_repo_token(cfg, repo)?;
         match sync_one(repo, token.as_ref()) {
             Ok(_) => cleanup(repo),
             Err(e) if e.downcast_ref::<AnotherInstance>().is_some() => {
@@ -1357,7 +1391,6 @@ pub fn run_loop(cfg: &RepoSyncConfig) -> Result<()> {
     let mut last_sync: HashMap<String, Instant> = HashMap::new();
     let mut fail_count: HashMap<String, u32> = HashMap::new();
     loop {
-        let token = refresh_token(cfg)?;
         let now = Instant::now();
         for repo in &cfg.repos {
             if last_sync
@@ -1367,7 +1400,7 @@ pub fn run_loop(cfg: &RepoSyncConfig) -> Result<()> {
             {
                 continue;
             }
-            match sync_one(repo, token.as_ref()) {
+            match refresh_repo_token(cfg, repo).and_then(|token| sync_one(repo, token.as_ref())) {
                 Ok(_) => {
                     fail_count.remove(&repo.name);
                     cleanup(repo);
@@ -1521,6 +1554,93 @@ mod tests {
     }
 
     #[test]
+    fn per_repo_token_env_is_parsed_and_overrides_the_file_level_token() {
+        let cfg = parse_config_document(
+            "test",
+            r#"
+[repo_sync]
+token_env = "FILE_LEVEL_TOKEN"
+
+[[repo_sync.repos]]
+name = "gh"
+url = "https://github.com/o/a.git"
+link = "/workspace/a"
+token_env = "KUBEADP_GIT_TOKEN_0"
+
+[[repo_sync.repos]]
+name = "gl"
+url = "https://gitlab.example.com/o/b.git"
+link = "/workspace/b"
+token_env = "KUBEADP_GIT_TOKEN_1"
+
+[[repo_sync.repos]]
+name = "plain"
+url = "https://example.com/o/c.git"
+link = "/workspace/c"
+"#,
+        )
+        .unwrap();
+        assert_eq!(
+            cfg.repos[0].token_env.as_deref(),
+            Some("KUBEADP_GIT_TOKEN_0")
+        );
+        assert_eq!(
+            cfg.repos[1].token_env.as_deref(),
+            Some("KUBEADP_GIT_TOKEN_1")
+        );
+        assert_eq!(cfg.repos[2].token_env, None);
+
+        let _lock = crate::core::lock_test_env();
+        std::env::set_var("KUBEADP_GIT_TOKEN_0", "github-token");
+        std::env::set_var("KUBEADP_GIT_TOKEN_1", "gitlab-token");
+        std::env::set_var("FILE_LEVEL_TOKEN", "fallback-token");
+        let tok = |i: usize| {
+            refresh_repo_token(&cfg, &cfg.repos[i])
+                .unwrap()
+                .expect("token")
+                .value
+        };
+        assert_eq!(tok(0), "github-token");
+        assert_eq!(tok(1), "gitlab-token");
+        assert_eq!(
+            tok(2),
+            "fallback-token",
+            "a repo without token_env uses the file-level token"
+        );
+        for v in [
+            "KUBEADP_GIT_TOKEN_0",
+            "KUBEADP_GIT_TOKEN_1",
+            "FILE_LEVEL_TOKEN",
+        ] {
+            std::env::remove_var(v);
+        }
+    }
+
+    #[test]
+    fn a_missing_per_repo_token_is_an_error_not_an_anonymous_fetch() {
+        let cfg = parse_config_document(
+            "test",
+            "[repo_sync]\n[[repo_sync.repos]]\nname = \"gh\"\nurl = \"https://github.com/o/a.git\"\nlink = \"/workspace/a\"\ntoken_env = \"KUBEADP_TEST_ONLY_MISSING_TOKEN\"\n",
+        )
+        .unwrap();
+        let _lock = crate::core::lock_test_env();
+        std::env::remove_var("KUBEADP_TEST_ONLY_MISSING_TOKEN");
+        let err = refresh_repo_token(&cfg, &cfg.repos[0])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("KUBEADP_TEST_ONLY_MISSING_TOKEN") && err.contains("not set"),
+            "{err}"
+        );
+        std::env::set_var("KUBEADP_TEST_ONLY_MISSING_TOKEN", "  ");
+        let err = refresh_repo_token(&cfg, &cfg.repos[0])
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("is empty"), "{err}");
+        std::env::remove_var("KUBEADP_TEST_ONLY_MISSING_TOKEN");
+    }
+
+    #[test]
     fn refresh_token_reads_from_env_var() {
         let _lock = crate::core::lock_test_env();
         std::env::set_var("KUBEADP_REPO_SYNC_TEST_ONLY_REFRESH_TOKEN", "env-secret");
@@ -1593,6 +1713,7 @@ mod tests {
                 period: Duration::from_secs(300),
                 depth: 0,
                 fetch_timeout: Duration::from_secs(DEFAULT_FETCH_TIMEOUT_SECS),
+                token_env: None,
             };
             init_repo(&repo).unwrap();
             assert!(root.join(".git").is_dir(), ".git must exist after init");
@@ -1628,6 +1749,7 @@ mod tests {
                 period: Duration::from_secs(300),
                 depth: 0,
                 fetch_timeout: Duration::from_secs(DEFAULT_FETCH_TIMEOUT_SECS),
+                token_env: None,
             };
             assert!(!sanity_check_repo(&repo), "garbage dir must fail sanity");
             init_repo(&repo).unwrap();
@@ -1740,6 +1862,7 @@ mod tests {
             period: Duration::from_secs(300),
             depth: 0,
             fetch_timeout: Duration::from_secs(5),
+            token_env: None,
         };
         // First publication is atomic too.
         publish_symlink(&repo, &Worktree(a.clone())).unwrap();

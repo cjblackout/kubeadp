@@ -171,7 +171,7 @@ func buildWorkerClientForAgent(ctx context.Context, c client.Client, agent *kube
 		return nil, fmt.Errorf("agent %q has no URL in status", agent.Name)
 	}
 	secret := &corev1.Secret{}
-	secretKey := client.ObjectKey{Name: KubeadpSecretName(agent.Name), Namespace: agent.Namespace}
+	secretKey := client.ObjectKey{Name: KubeadpSecretNameFor(agent), Namespace: agent.Namespace}
 	token := ""
 	if err := c.Get(ctx, secretKey, secret); err == nil {
 		token = strings.TrimSpace(string(secret.Data[KubeadpAPITokenKey]))

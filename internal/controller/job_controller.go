@@ -19,9 +19,12 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
+	"k8s.io/client-go/util/workqueue"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
 	"github.com/kubeopencode/kubeopencode/internal/kubeadp"
@@ -836,7 +839,7 @@ func (r *JobReconciler) resolveSessionInfo(ctx context.Context, job *kubeopenv1a
 	// The API bearer token lives in the Agent's kubeadp Secret. It is read here
 	// only to authenticate the request and is never logged.
 	secret := &corev1.Secret{}
-	secretKey := types.NamespacedName{Name: KubeadpSecretName(agentName), Namespace: job.Namespace}
+	secretKey := types.NamespacedName{Name: KubeadpSecretNameFor(agent), Namespace: job.Namespace}
 	if err := r.Get(ctx, secretKey, secret); err != nil {
 		log.V(1).Info("cannot read job usage: kubeadp secret unavailable", "secret", secretKey.Name, "error", err)
 		return
@@ -879,6 +882,12 @@ func (r *JobReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&kubeopenv1alpha1.Job{}).
 		Owns(&corev1.Pod{}).
+		WithOptions(controller.Options{
+			// A rejected or conflicting status write is retried with backoff. The default backoff grows to
+			// about 16 minutes, which makes a Job look stuck Running (holding its concurrency slot) long
+			// after the worker finished; cap it.
+			RateLimiter: workqueue.NewTypedItemExponentialFailureRateLimiter[reconcile.Request](time.Second, 30*time.Second),
+		}).
 		Complete(r)
 }
 

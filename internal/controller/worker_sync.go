@@ -30,7 +30,7 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeopenv1
 
 	// Read Secret token
 	secret := &corev1.Secret{}
-	secretKey := types.NamespacedName{Name: KubeadpSecretName(agent.Name), Namespace: agent.Namespace}
+	secretKey := types.NamespacedName{Name: KubeadpSecretNameFor(agent), Namespace: agent.Namespace}
 	token := ""
 	if err := r.Get(ctx, secretKey, secret); err == nil {
 		token = strings.TrimSpace(string(secret.Data[KubeadpAPITokenKey]))

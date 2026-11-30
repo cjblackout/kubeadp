@@ -72,16 +72,20 @@ const (
 	// ReasonTimeout is the reason when a job is stopped due to exceeding its timeout
 	ReasonTimeout = "Timeout"
 
+	// The reasons below are condition reasons, which the API server only accepts as
+	// CamelCase-like tokens (^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$): a worker status such
+	// as "quota-exhausted" must never be used as a reason verbatim, the write is rejected.
+
 	// ReasonJobFailed is set when the worker job status is failed
-	ReasonJobFailed = "failed"
+	ReasonJobFailed = "Failed"
 	// ReasonJobIncomplete is set when the worker job status is incomplete
-	ReasonJobIncomplete = "incomplete"
+	ReasonJobIncomplete = "Incomplete"
 	// ReasonJobQuotaExhausted is set when the worker job status is quota-exhausted
-	ReasonJobQuotaExhausted = "quota-exhausted"
+	ReasonJobQuotaExhausted = "QuotaExhausted"
 	// ReasonJobKilled is set when the worker job was killed
-	ReasonJobKilled = "killed"
+	ReasonJobKilled = "Killed"
 	// ReasonJobSelfTerminated is set when the worker job self-terminated
-	ReasonJobSelfTerminated = "self-terminated"
+	ReasonJobSelfTerminated = "SelfTerminated"
 	// ReasonJobLost is set when the worker job record was lost on the worker
 	ReasonJobLost = "lost"
 

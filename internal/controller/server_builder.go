@@ -144,9 +144,22 @@ func ServerURL(agentName, namespace string, port int32, clusterDomain string) st
 	return fmt.Sprintf("http://%s.%s.svc.%s:%d", agentName, namespace, clusterDomain, port)
 }
 
-// KubeadpSecretName returns the Secret name for an Agent's kubeadp auth token and jobset root key.
+// KubeadpSecretName returns the Secret name for the kubeadp auth token and jobset root key of an Agent
+// that is in no peer group. Use KubeadpSecretNameFor when the Agent is at hand.
 func KubeadpSecretName(agentName string) string {
 	return agentName + KubeadpSecretSuffix
+}
+
+// KubeadpGroupSecretPrefix prefixes the Secret shared by the Agents of a peer group.
+const KubeadpGroupSecretPrefix = "kubeadp-group-"
+
+// KubeadpSecretNameFor returns the Secret that holds the API token and jobset root key an Agent runs
+// with: the group's shared Secret when the Agent has a peerGroup, else its own.
+func KubeadpSecretNameFor(agent *kubeopenv1alpha1.Agent) string {
+	if agent.Spec.PeerGroup != "" {
+		return KubeadpGroupSecretPrefix + agent.Spec.PeerGroup
+	}
+	return KubeadpSecretName(agent.Name)
 }
 
 // ServerSessionPVCName returns the PVC name for session persistence.
@@ -412,6 +425,11 @@ func BuildServerDeployment(agent *kubeopenv1alpha1.Agent, agentCfg agentConfig, 
 		Value: strings.Join(uniqueStrings(sandboxAllowList), ","),
 	})
 
+	// Git credentials for the worker's own fetches of a project's source (private repositories). They
+	// are not in the sandbox allow-list, so job processes never see them.
+	gitCreds, _ := planGitCredentials(ctxGitMounts)
+	envVars = append(envVars, workerCredentialEnv(gitCreds)...)
+
 	// Set OPENCODE_PERMISSION only if the Agent config does not include custom permissions.
 	// When the config has a "permission" field, the user has explicitly configured
 	// permission behavior (e.g., "ask" mode for interactive sessions), so we must not override it.
@@ -520,7 +538,7 @@ func BuildServerDeployment(agent *kubeopenv1alpha1.Agent, agentCfg agentConfig, 
 		Name: KubeadpSecretVolumeName,
 		VolumeSource: corev1.VolumeSource{
 			Secret: &corev1.SecretVolumeSource{
-				SecretName: KubeadpSecretName(agent.Name),
+				SecretName: KubeadpSecretNameFor(agent),
 			},
 		},
 	}

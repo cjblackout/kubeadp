@@ -130,6 +130,7 @@ spec:
 | `command` | []string | `kubeadp-agent worker` (default) | Command to run in the worker container |
 | `port` | int32 | 4096 | OpenCode server port |
 | `serviceAccountName` | string | `default` | Kubernetes ServiceAccount for the Agent pod (the namespace's `default` ServiceAccount when neither the Agent nor its template names one) |
+| `peerGroup` | string | - | Agents of a namespace with the same `peerGroup` share one API token and jobset root key (Secret `kubeadp-group-<peerGroup>`), so an orchestrator can start jobs on its workers and A2A messages verify across them. See [Agent roles](agent-roles.md#orchestrator-and-workers-peergroup) |
 
 ### Context and Knowledge
 

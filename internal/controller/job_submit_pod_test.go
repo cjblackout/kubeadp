@@ -82,7 +82,7 @@ func TestBuildJobSubmitCommandTimeoutRoundsUpToOneSecond(t *testing.T) {
 }
 
 func TestBuildKubeadpClientVolumeProjectsOnlyTheToken(t *testing.T) {
-	v := buildKubeadpClientVolume("my-agent")
+	v := buildKubeadpClientVolume(KubeadpSecretName("my-agent"))
 	if v.Name != KubeadpClientVolumeName || v.Secret == nil {
 		t.Fatalf("unexpected volume: %+v", v)
 	}

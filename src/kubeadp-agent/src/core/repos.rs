@@ -100,7 +100,18 @@ impl Drop for RepoLock {
 /// Runs git in `repo_dir` with `args`, mapping failure to a context-
 /// carrying error. `quiet` suppresses stdout (stderr is always captured).
 fn git_run(repo_dir: &Path, args: &[&str], quiet: bool) -> Result<()> {
+    git_run_with_config(repo_dir, &[], args, quiet)
+}
+
+/// Like [`git_run`], with extra `-c key=value` arguments placed before the subcommand.
+fn git_run_with_config(
+    repo_dir: &Path,
+    config_args: &[String],
+    args: &[&str],
+    quiet: bool,
+) -> Result<()> {
     let mut cmd = crate::core::git::hardened_git();
+    cmd.args(config_args);
     cmd.args(["-C", &repo_dir.to_string_lossy()]);
     for a in args {
         cmd.arg(a);
@@ -156,6 +167,100 @@ fn ref_exists(repo_dir: &Path, ref_at: &str) -> bool {
         ],
     )
     .is_some()
+}
+
+/// Env var listing the Git hosts this worker may authenticate to when it fetches a project's source:
+/// a JSON array of `{"host": "github.com", "username_env": "NAME", "token_env": "NAME"}`. It holds
+/// env var NAMES only; the tokens themselves live in the named variables (from Secrets). The
+/// worker's git ignores every config file (see `core::git`), so this is the only way a fetch of a
+/// private repository gets credentials; they are handed to git as a per-host credential helper
+/// and are never passed to job processes (the sandbox filters the environment).
+pub const GIT_CREDENTIALS_ENV: &str = "KUBEADP_GIT_CREDENTIALS";
+
+/// The username sent when a credential names none (git hosts accept any user name with a token).
+const DEFAULT_GIT_USERNAME: &str = "git-sync";
+
+#[derive(Debug, serde::Deserialize)]
+struct GitCredential {
+    host: String,
+    #[serde(default)]
+    username_env: Option<String>,
+    token_env: String,
+}
+
+fn is_env_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        && !s.as_bytes()[0].is_ascii_digit()
+}
+
+/// The `host[:port]` of an http(s) URL (userinfo stripped), or `None` for other remotes.
+fn https_host(url: &str) -> Option<String> {
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))?;
+    let authority = rest.split('/').next()?;
+    let host = authority.rsplit('@').next()?;
+    if host.is_empty() {
+        None
+    } else {
+        Some(host.to_ascii_lowercase())
+    }
+}
+
+/// `-c` arguments that let a `git fetch` of `url` authenticate with the credential configured for its
+/// host, or nothing when none is (or the variable holding the token is unset: the fetch then fails
+/// with git's own error instead of sending an empty password).
+fn credential_config_args(url: &str) -> Vec<String> {
+    let Some(want) = https_host(url) else {
+        return Vec::new();
+    };
+    let Ok(raw) = std::env::var(GIT_CREDENTIALS_ENV) else {
+        return Vec::new();
+    };
+    let Ok(creds) = serde_json::from_str::<Vec<GitCredential>>(&raw) else {
+        return Vec::new();
+    };
+    for c in creds {
+        if c.host.to_ascii_lowercase() != want || !is_env_name(&c.token_env) {
+            continue;
+        }
+        if std::env::var(&c.token_env)
+            .map(|v| v.trim().is_empty())
+            .unwrap_or(true)
+        {
+            continue;
+        }
+        let user = match c.username_env.as_deref() {
+            Some(n) if is_env_name(n) => format!("${{{n}:-{DEFAULT_GIT_USERNAME}}}"),
+            _ => DEFAULT_GIT_USERNAME.to_string(),
+        };
+        // The helper only answers `get` and reads the token from the environment at run time.
+        let helper = format!(
+            "!f() {{ test \"$1\" = get || exit 0; printf 'username=%s\\npassword=%s\\n' \"{user}\" \"${}\"; }}; f",
+            c.token_env
+        );
+        return vec![
+            "-c".to_string(),
+            // Reset any inherited helper, then scope ours to this host.
+            "credential.helper=".to_string(),
+            "-c".to_string(),
+            format!(
+                "credential.{}://{want}.helper={helper}",
+                if url.starts_with("https://") {
+                    "https"
+                } else {
+                    "http"
+                }
+            ),
+        ];
+    }
+    Vec::new()
+}
+
+/// Runs a `git fetch` against `source` (the project's origin) with that host's credential, if any.
+fn git_fetch(repo_dir: &Path, source: &str, args: &[&str]) -> Result<()> {
+    git_run_with_config(repo_dir, &credential_config_args(source), args, true)
 }
 
 /// Strips embedded userinfo (`scheme://user:token@host...`) from a remote
@@ -284,9 +389,9 @@ pub fn ensure_private_repo(
         // against hosts (e.g. GitHub) that allow it.
         if !ref_exists(&repo, base_ref) {
             let mut first_error: Option<String> = None;
-            git_run(&repo, &fetch_args(&repo, &["origin", base_ref]), true).or_else(|e| {
+            git_fetch(&repo, &source, &fetch_args(&repo, &["origin", base_ref])).or_else(|e| {
                 first_error = Some(e.to_string());
-                git_run(&repo, &fetch_args(&repo, &[&source, base_ref]), true)
+                git_fetch(&repo, &source, &fetch_args(&repo, &[&source, base_ref]))
             })?;
             if !ref_exists(&repo, base_ref) {
                 bail!(
@@ -302,10 +407,10 @@ pub fn ensure_private_repo(
         // fetched tip so HEAD-based resolutions stay current.
         let target = if base_ref == "HEAD" { "HEAD" } else { base_ref };
         let mut first_error: Option<String> = None;
-        let fetch_result =
-            git_run(&repo, &fetch_args(&repo, &["origin", target]), true).or_else(|e| {
+        let fetch_result = git_fetch(&repo, &source, &fetch_args(&repo, &["origin", target]))
+            .or_else(|e| {
                 first_error = Some(e.to_string());
-                git_run(&repo, &fetch_args(&repo, &[&source, target]), true)
+                git_fetch(&repo, &source, &fetch_args(&repo, &[&source, target]))
             });
         let first_error_detail = first_error.clone().unwrap_or_else(|| {
             "the fetch reported success but the object is still missing".to_string()
@@ -1296,5 +1401,81 @@ mod tests {
         );
         assert!(wt.join("file.txt").exists());
         assert!(wt.join("artifact.bin").exists());
+    }
+
+    /// Runs the credential helper a fetch would use, as git does: `sh -c '<helper>' <name> get`.
+    fn run_helper(arg: &str) -> String {
+        let helper = arg
+            .split_once(".helper=")
+            .unwrap()
+            .1
+            .trim_start_matches('!');
+        let out = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(helper)
+            .arg("helper")
+            .arg("get")
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).to_string()
+    }
+
+    #[test]
+    fn fetch_credentials_are_chosen_per_host_and_never_embed_a_token() {
+        let _lock = crate::core::lock_test_env();
+        std::env::set_var(
+            GIT_CREDENTIALS_ENV,
+            r#"[{"host":"github.com","username_env":"KUBEADP_T_USER_0","token_env":"KUBEADP_T_TOKEN_0"},
+                {"host":"gitlab.example.com:8443","token_env":"KUBEADP_T_TOKEN_1"}]"#,
+        );
+        std::env::set_var("KUBEADP_T_TOKEN_0", "ghp_secret0");
+        std::env::set_var("KUBEADP_T_USER_0", "octo");
+        std::env::set_var("KUBEADP_T_TOKEN_1", "glpat_secret1");
+
+        let gh = credential_config_args("https://github.com/o/r.git");
+        assert_eq!(gh[0], "-c");
+        assert_eq!(gh[1], "credential.helper=");
+        assert!(
+            gh[3].starts_with("credential.https://github.com.helper=!"),
+            "{gh:?}"
+        );
+        assert!(
+            !gh.join(" ").contains("ghp_secret0"),
+            "the token must not be in argv: {gh:?}"
+        );
+        assert_eq!(run_helper(&gh[3]), "username=octo\npassword=ghp_secret0\n");
+
+        // userinfo in the URL does not change the host; the port is part of it; no username env -> default
+        let gl = credential_config_args("https://someone:x@GitLab.example.com:8443/g/p.git");
+        assert!(
+            gl[3].starts_with("credential.https://gitlab.example.com:8443.helper=!"),
+            "{gl:?}"
+        );
+        assert_eq!(
+            run_helper(&gl[3]),
+            "username=git-sync\npassword=glpat_secret1\n"
+        );
+
+        // other hosts, ssh remotes and local paths get nothing
+        assert!(credential_config_args("https://bitbucket.org/o/r.git").is_empty());
+        assert!(credential_config_args("git@github.com:o/r.git").is_empty());
+        assert!(credential_config_args("/workspace/x").is_empty());
+
+        // an unset token is not sent as an empty password
+        std::env::remove_var("KUBEADP_T_TOKEN_0");
+        assert!(credential_config_args("https://github.com/o/r.git").is_empty());
+
+        // garbage settings and unsafe variable names are ignored
+        std::env::set_var(GIT_CREDENTIALS_ENV, "not json");
+        assert!(credential_config_args("https://gitlab.example.com:8443/g/p.git").is_empty());
+        std::env::set_var(
+            GIT_CREDENTIALS_ENV,
+            r#"[{"host":"github.com","token_env":"X; rm -rf /"}]"#,
+        );
+        assert!(credential_config_args("https://github.com/o/r.git").is_empty());
+
+        for v in [GIT_CREDENTIALS_ENV, "KUBEADP_T_TOKEN_1", "KUBEADP_T_USER_0"] {
+            std::env::remove_var(v);
+        }
     }
 }
