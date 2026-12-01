@@ -851,14 +851,9 @@ fn classify_log_line(line: &str) -> LogPlane {
         return LogPlane::Data;
     }
 
-    // (c) agy `event:"result"` with a failing status
-    if val.get("event").and_then(|e| e.as_str()) == Some("result") {
-        let is_failing = val
-            .get("result")
-            .and_then(|r| r.get("status"))
-            .and_then(|s| s.as_str())
-            .is_some_and(|s| !s.eq_ignore_ascii_case("SUCCESS") && !s.eq_ignore_ascii_case("OK"));
-        return if is_failing {
+    // (c) agy `event:"result"` or legacy top-level `status` with a failing status
+    if let Some((status, _)) = structured_value(line) {
+        return if !status.eq_ignore_ascii_case("SUCCESS") && !status.eq_ignore_ascii_case("OK") {
             LogPlane::Control
         } else {
             LogPlane::Data
@@ -907,9 +902,9 @@ fn control_line_has_quota_signal(line: &str) -> bool {
         return false;
     }
 
-    // (c) agy failing `event:"result"`: inspect `result.error` only
-    if val.get("event").and_then(|e| e.as_str()) == Some("result") {
-        if let Some(err) = val.get("result").and_then(|r| r.get("error")) {
+    // (c) agy failing `event:"result"` or legacy top-level `status`: inspect `error` only
+    if let Some((_, inner)) = structured_value(line) {
+        if let Some(err) = inner.get("error") {
             return json_field_has_quota_signal(err);
         }
         return false;
