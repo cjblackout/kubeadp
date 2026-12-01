@@ -18,6 +18,31 @@ This document describes how to upgrade kubeadp on an existing cluster.
 
 The API group is `kubeadp.io` (`kubeadp.io/v1alpha1`). Resources that were created under a previous API group are different objects: the controller does not read them. Re-apply your manifests with `apiVersion: kubeadp.io/v1alpha1` and the `kubeadp.io/...` annotations and labels, check the new resources, and delete the CRDs of the previous group afterwards (deleting a CRD deletes every object of that kind). RBAC rules and GitOps manifests that name the group change with it.
 
+## Migrating from the kubeopencode.io releases (fork.14 to fork.21) to kubeadp.io (breaking)
+
+This release renames every public name from `kubeopencode` to `kubeadp`. The old and the new API group do not share objects: a cluster cannot be upgraded in place with `helm upgrade`. Run the two releases side by side and move the objects over.
+
+| Old | New |
+|-----|-----|
+| API group `kubeopencode.io` | `kubeadp.io` |
+| Kind `KubeOpenCodeConfig` (resource `kubeopencodeconfigs`) | `KubeadpConfig` (`kubeadpconfigs`) |
+| Namespace `kubeopencode-system`, release `kubeopencode` | `kubeadp-system`, release `kubeadp` |
+| Labels, annotations, finalizers `kubeopencode.io/...` (`stop`, `retry`, `retry-prompt`, `worker-job`, `retain-worker-job`) | `kubeadp.io/...` |
+| Images `ghcr.io/kubeopencode/kubeopencode`, `...-agent-devbox` | `ghcr.io/cjblackout/kubeadp`, `ghcr.io/cjblackout/kubeadp-devbox` (the agent image stays `ghcr.io/cjblackout/kubeadp-agent`) |
+| ClusterRoles `kubeopencode-*` | `kubeadp-*` (bind your users and OIDC groups again) |
+| Helm values `kubeopencodeConfig` | `kubeadpConfig` |
+
+Steps:
+
+1. **Back up** every object: `kubectl get agents,agenttemplates,jobs,cronjobs,agentsessions,registries -A -o yaml` for the group `kubeopencode.io`, and `kubeopencodeconfigs`.
+2. **Convert the manifests** you keep in Git: replace `kubeopencode.io` by `kubeadp.io`, `KubeOpenCodeConfig` by `KubeadpConfig`, `kubeopencode-system` by `kubeadp-system`. Finished Jobs are history and need no migration.
+3. **Install the new release next to the old one**: apply the CRDs of this release (`charts/kubeadp/crds`) and `helm install kubeadp charts/kubeadp -n kubeadp-system --create-namespace` with your values (rename the `kubeopencodeConfig` key; set `server.trustedProxyCIDRs` and the OIDC settings as before). Both controllers can run at the same time because they watch different groups.
+4. **Recreate the Agents first** (same names, so persistent volumes with the same names are reused), then AgentTemplates, Registries and CronJobs. Wait until the Agents are `Ready`; run a small Job on each to check.
+5. **Cut over**: stop running Jobs of the old group (annotate `kubeopencode.io/stop=true`; add `kubeopencode.io/retain-worker-job: "true"` to keep a worker job's results), delete the old Agents, uninstall the old release, then delete the old CRDs. Do not delete the old CRDs before the old Agents are gone: their finalizers need the old controller.
+6. Point the deployment repository (ArgoCD apps) at the new chart, CRDs and the agent image of this release, and rotate any Git token an Agent held on a release before the sandbox environment fix (see Security).
+
+Roll back by keeping the old release running until step 5; nothing in steps 1 to 4 changes the old objects.
+
 ## Notes for upgrades from fork.14 and fork.15
 
 - **System image pin.** The `job-submit` pod and the init containers use `KubeadpConfig.spec.systemImage` (the chart sets it from `kubeadpConfig.systemImage.image`; empty means the operator image). If it is pinned to an older release, new Job options fail inside the submit pod (for example `unknown flag: --model` from a fork.13 pin). Bump the pin together with the operator, or leave it empty.
