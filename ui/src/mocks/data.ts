@@ -350,6 +350,29 @@ export const mockJobs: Job[] = [
       'kubeadp.io/origin-session': 's1',
     },
   },
+  {
+    name: 'quota-held-job',
+    namespace: 'default',
+    phase: 'Pending',
+    description: 'Held by the agent quota check (warn mode) until overridden or re-applied',
+    agentRef: { name: 'opencode-agent' },
+    createdAt: '2026-12-01T00:00:00Z',
+    labels: { 'kubeadp.io/quota-warning': 'weekly' },
+    conditions: [
+      { type: 'QuotaExceeded', status: 'True', reason: 'WeeklyQuota', message: 'weekly window would exceed its cap' },
+    ],
+  },
+  {
+    name: 'quota-denied-job',
+    namespace: 'default',
+    phase: 'Failed',
+    description: 'Denied at submit because the agent quota is strict and exhausted',
+    agentRef: { name: 'opencode-agent' },
+    createdAt: '2026-12-01T00:00:00Z',
+    conditions: [
+      { type: 'QuotaDenied', status: 'True', reason: 'StrictQuota', message: 'can-use percent is 0 under strict enforcement' },
+    ],
+  },
 ];
 
 export const mockAgentSessions: AgentSession[] = [
@@ -379,29 +402,6 @@ export const mockAgentSessions: AgentSession[] = [
     paused: false,
     controlled: true,
     createdAt: '2026-03-30T09:00:00Z',
-  },
-  {
-    name: 'quota-held-job',
-    namespace: 'default',
-    phase: 'Pending',
-    description: 'Held by the agent quota check (warn mode) until overridden or re-applied',
-    agentRef: { name: 'opencode-agent' },
-    createdAt: '2026-12-01T00:00:00Z',
-    labels: { 'kubeadp.io/quota-warning': 'weekly' },
-    conditions: [
-      { type: 'QuotaExceeded', status: 'True', reason: 'WeeklyQuota', message: 'weekly window would exceed its cap' },
-    ],
-  },
-  {
-    name: 'quota-denied-job',
-    namespace: 'default',
-    phase: 'Failed',
-    description: 'Denied at submit because the agent quota is strict and exhausted',
-    agentRef: { name: 'opencode-agent' },
-    createdAt: '2026-12-01T00:00:00Z',
-    conditions: [
-      { type: 'QuotaDenied', status: 'True', reason: 'StrictQuota', message: 'can-use percent is 0 under strict enforcement' },
-    ],
   },
 ];
 
