@@ -90,7 +90,7 @@ func newSessionLsCmd() *cobra.Command {
 			for _, s := range list.Items {
 				uptime := ""
 				if s.Status.UptimeSecs > 0 {
-					uptime = fmt.Sprintf("%.0fs", s.Status.UptimeSecs)
+					uptime = fmt.Sprintf("%ds", s.Status.UptimeSecs)
 				}
 				engine := s.Status.Engine
 				if engine == "" {
@@ -140,7 +140,7 @@ func newSessionGetCmd() *cobra.Command {
 			}
 			uptime := ""
 			if s.Status.UptimeSecs > 0 {
-				uptime = fmt.Sprintf("%.0fs", s.Status.UptimeSecs)
+				uptime = fmt.Sprintf("%ds", s.Status.UptimeSecs)
 			}
 			fmt.Printf("Name:      %s\n", s.Name)
 			fmt.Printf("Namespace: %s\n", ns)
