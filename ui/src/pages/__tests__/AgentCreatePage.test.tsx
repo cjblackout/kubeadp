@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen } from '@testing-library/react';
+import { screen, fireEvent, waitFor } from '@testing-library/react';
 import { renderWithProviders } from '../../test/utils';
 import AgentCreatePage from '../AgentCreatePage';
+import api from '../../api/client';
 
 // Mock TimeAgo to avoid timing issues
 vi.mock('../../components/TimeAgo', () => ({
@@ -36,5 +37,107 @@ describe('AgentCreatePage', () => {
 
     const submitButton = screen.getByRole('button', { name: 'Create Agent' });
     expect(submitButton).toBeInTheDocument();
+  });
+
+  it('never sends worker when role switches to orchestrator after filling worker fields', async () => {
+    const createSpy = vi.spyOn(api, 'createAgent').mockResolvedValue({
+      name: 'orch-1',
+      namespace: 'default',
+      role: 'orchestrator',
+      contextsCount: 0,
+      credentialsCount: 0,
+      skillsCount: 0,
+      pluginsCount: 0,
+      createdAt: '2026-01-01T00:00:00Z',
+    });
+
+    renderWithProviders(<AgentCreatePage />, { initialEntries: ['/agents/create'] });
+
+    fireEvent.change(screen.getByLabelText(/Name/i), { target: { value: 'orch-1' } });
+    fireEvent.change(screen.getByLabelText(/Workspace Directory/i), { target: { value: '/workspace' } });
+    fireEvent.change(screen.getByLabelText(/Service Account/i), { target: { value: 'default' } });
+
+    // Fill worker fields while role is worker
+    fireEvent.change(screen.getByLabelText(/Max Parallel Jobs/i), { target: { value: '4' } });
+    fireEvent.change(screen.getByLabelText(/Default Model/i), { target: { value: 'claude-3-5-sonnet' } });
+
+    // Switch role to orchestrator
+    fireEvent.change(screen.getByLabelText(/^Role$/i), { target: { value: 'orchestrator' } });
+    expect(screen.queryByLabelText(/Max Parallel Jobs/i)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Create Agent' }));
+
+    await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
+    const payload = createSpy.mock.calls[0][1];
+    expect(payload.role).toBe('orchestrator');
+    expect(payload.worker).toBeUndefined();
+    createSpy.mockRestore();
+  });
+
+  it('sends worker fields when role is worker', async () => {
+    const createSpy = vi.spyOn(api, 'createAgent').mockResolvedValue({
+      name: 'worker-1',
+      namespace: 'default',
+      role: 'worker',
+      contextsCount: 0,
+      credentialsCount: 0,
+      skillsCount: 0,
+      pluginsCount: 0,
+      createdAt: '2026-01-01T00:00:00Z',
+    });
+
+    renderWithProviders(<AgentCreatePage />, { initialEntries: ['/agents/create'] });
+
+    fireEvent.change(screen.getByLabelText(/Name/i), { target: { value: 'worker-1' } });
+    fireEvent.change(screen.getByLabelText(/Workspace Directory/i), { target: { value: '/workspace' } });
+    fireEvent.change(screen.getByLabelText(/Service Account/i), { target: { value: 'default' } });
+    fireEvent.change(screen.getByLabelText(/Max Parallel Jobs/i), { target: { value: '6' } });
+    fireEvent.change(screen.getByLabelText(/Default Model/i), { target: { value: 'gpt-4o' } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Create Agent' }));
+
+    await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
+    const payload = createSpy.mock.calls[0][1];
+    expect(payload.role).toBe('worker');
+    expect(payload.worker).toEqual({ maxParallel: 6, defaultModel: 'gpt-4o' });
+    createSpy.mockRestore();
+  });
+
+  it('sends orchestrator section values when role is orchestrator', async () => {
+    const createSpy = vi.spyOn(api, 'createAgent').mockResolvedValue({
+      name: 'orch-2',
+      namespace: 'default',
+      role: 'orchestrator',
+      contextsCount: 0,
+      credentialsCount: 0,
+      skillsCount: 0,
+      pluginsCount: 0,
+      createdAt: '2026-01-01T00:00:00Z',
+    });
+
+    renderWithProviders(<AgentCreatePage />, { initialEntries: ['/agents/create'] });
+
+    fireEvent.change(screen.getByLabelText(/Name/i), { target: { value: 'orch-2' } });
+    fireEvent.change(screen.getByLabelText(/Workspace Directory/i), { target: { value: '/workspace' } });
+    fireEvent.change(screen.getByLabelText(/Service Account/i), { target: { value: 'default' } });
+    fireEvent.change(screen.getByLabelText(/^Role$/i), { target: { value: 'orchestrator' } });
+
+    fireEvent.click(screen.getByLabelText(/Web Terminal/i));
+    fireEvent.change(screen.getByPlaceholderText('8443'), { target: { value: '9000' } });
+    fireEvent.change(screen.getByLabelText(/Preview Port Start/i), { target: { value: '18060' } });
+    fireEvent.change(screen.getByLabelText(/Preview Port End/i), { target: { value: '18079' } });
+    fireEvent.change(screen.getByLabelText(/A2A Service Labels/i), { target: { value: 'a2a.example.com/agent=true' } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Create Agent' }));
+
+    await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
+    const payload = createSpy.mock.calls[0][1];
+    expect(payload.role).toBe('orchestrator');
+    expect(payload.orchestrator).toEqual({
+      webTerminal: { enabled: true, port: 9000 },
+      preview: { portStart: 18060, portEnd: 18079 },
+      a2a: { labels: { 'a2a.example.com/agent': 'true' } },
+    });
+    createSpy.mockRestore();
   });
 });

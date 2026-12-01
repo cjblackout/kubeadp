@@ -62,7 +62,7 @@ func (h *AgentHandler) ListAll(w http.ResponseWriter, r *http.Request) {
 	listOpts := BuildListOptions("", filterOpts) // empty namespace = all namespaces
 
 	if err := k8sClient.List(ctx, &agentList, listOpts...); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to list agents", err.Error())
+		writeK8sError(w, "Failed to list agents", err)
 		return
 	}
 
@@ -125,7 +125,7 @@ func (h *AgentHandler) List(w http.ResponseWriter, r *http.Request) {
 	listOpts := BuildListOptions(namespace, filterOpts)
 
 	if err := k8sClient.List(ctx, &agentList, listOpts...); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to list agents", err.Error())
+		writeK8sError(w, "Failed to list agents", err)
 		return
 	}
 
@@ -425,7 +425,7 @@ func (h *AgentHandler) Create(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, "Agent already exists", err.Error())
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "Failed to create agent", err.Error())
+		writeK8sError(w, "Failed to create agent", err)
 		return
 	}
 
@@ -445,12 +445,12 @@ func (h *AgentHandler) Delete(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "Agent not found", err.Error())
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "Failed to get agent", err.Error())
+		writeK8sError(w, "Failed to get agent", err)
 		return
 	}
 
 	if err := k8sClient.Delete(ctx, &agent); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to delete agent", err.Error())
+		writeK8sError(w, "Failed to delete agent", err)
 		return
 	}
 
@@ -483,13 +483,13 @@ func (h *AgentHandler) Update(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "Agent not found", err.Error())
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "Failed to get agent", err.Error())
+		writeK8sError(w, "Failed to get agent", err)
 		return
 	}
 
 	existing.Spec = submitted.Spec
 	if err := k8sClient.Update(ctx, &existing); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to update agent", err.Error())
+		writeK8sError(w, "Failed to update agent", err)
 		return
 	}
 
@@ -575,7 +575,7 @@ func (h *AgentHandler) UpdateShare(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "Agent not found", err.Error())
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "Failed to get agent", err.Error())
+		writeK8sError(w, "Failed to get agent", err)
 		return
 	}
 
@@ -596,7 +596,7 @@ func (h *AgentHandler) UpdateShare(w http.ResponseWriter, r *http.Request) {
 
 	agent.Spec.Share = shareConfig
 	if err := k8sClient.Update(ctx, &agent); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to update agent share config", err.Error())
+		writeK8sError(w, "Failed to update agent share config", err)
 		return
 	}
 
@@ -619,13 +619,13 @@ func (h *AgentHandler) DeleteShare(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "Agent not found", err.Error())
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "Failed to get agent", err.Error())
+		writeK8sError(w, "Failed to get agent", err)
 		return
 	}
 
 	agent.Spec.Share = nil
 	if err := k8sClient.Update(ctx, &agent); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to disable share", err.Error())
+		writeK8sError(w, "Failed to disable share", err)
 		return
 	}
 
@@ -644,7 +644,7 @@ func (h *AgentHandler) setSuspendState(w http.ResponseWriter, r *http.Request, s
 			writeError(w, http.StatusNotFound, "Agent not found", err.Error())
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "Failed to get Agent", err.Error())
+		writeK8sError(w, "Failed to get Agent", err)
 		return
 	}
 
@@ -655,7 +655,7 @@ func (h *AgentHandler) setSuspendState(w http.ResponseWriter, r *http.Request, s
 			client.InNamespace(namespace),
 			client.MatchingLabels{controller.AgentLabelKey: name},
 		); err != nil {
-			writeError(w, http.StatusInternalServerError, "Failed to list jobs", err.Error())
+			writeK8sError(w, "Failed to list jobs", err)
 			return
 		}
 		for i := range jobList.Items {
@@ -671,7 +671,7 @@ func (h *AgentHandler) setSuspendState(w http.ResponseWriter, r *http.Request, s
 
 	agent.Spec.Suspend = suspend
 	if err := k8sClient.Update(ctx, &agent); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to update Agent", err.Error())
+		writeK8sError(w, "Failed to update Agent", err)
 		return
 	}
 
