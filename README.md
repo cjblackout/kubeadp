@@ -108,6 +108,8 @@ kubeoc cronjob trigger nightly                       # Run a CronJob now
 kubeoc agent attach my-agent -n kubeopencode-system  # Open a shell in the agent's server pod
 ```
 
+`-n` defaults to the namespace of your active kubeconfig context (then `default`). `kubeoc get` also lists `agenttemplates`, `agentsessions` and `registries`; `kubeoc job logs -c <container>` picks a container; `kubeoc agent suspend` refuses while the Agent has active Jobs unless `--force` is given.
+
 ### Community
 
 - **Discussions**: [GitHub Discussions](https://github.com/kubeopencode/kubeopencode/discussions)
