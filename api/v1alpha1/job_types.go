@@ -93,6 +93,15 @@ const (
 	// ReasonJobLost is set when the worker job record was lost on the worker
 	ReasonJobLost = "lost"
 
+	// ReasonSubmitFailed is set when the submit Pod failed before reporting a Job ID
+	ReasonSubmitFailed = "SubmitFailed"
+	// ReasonPodNotFound is set when the submit Pod was not found while the Job was Running without a Job ID
+	ReasonPodNotFound = "PodNotFound"
+	// ReasonWorkerUnreachable is set when the worker API cannot be reached
+	ReasonWorkerUnreachable = "WorkerUnreachable"
+	// ConditionTypeJobLost indicates that the worker job record was lost
+	ConditionTypeJobLost = "JobLost"
+
 	// AnnotationModelFallback is the annotation fallback key for model
 	AnnotationModelFallback = "kubeopencode.io/model"
 	// AnnotationProjectFallback is the annotation fallback key for project

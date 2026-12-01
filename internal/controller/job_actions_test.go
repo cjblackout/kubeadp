@@ -178,7 +178,7 @@ func TestBuildJobSubmitCommand_AllFieldsPassed(t *testing.T) {
 		"--from-patch-content diff --git a/x b/x",
 		"--timeout 2700s",
 		"--jobset-id js-1",
-		"--hindsight=true",
+		"--hindsight=on",
 		"--hindsight-bank bank-1",
 		"--hindsight-query find context",
 	}
@@ -186,5 +186,130 @@ func TestBuildJobSubmitCommand_AllFieldsPassed(t *testing.T) {
 		if !strings.Contains(joined, f) {
 			t.Errorf("expected command %q to contain %q", joined, f)
 		}
+	}
+}
+
+func TestForkOfEngineSessionCreatesNoJob(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeopenv1alpha1.AddToScheme(scheme)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/fork") {
+			_, _ = w.Write([]byte(`{"run_id":"child-fork-12345"}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	agent := &kubeopenv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
+		Status:     kubeopenv1alpha1.AgentStatus{URL: srv.URL},
+	}
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "kubeadp-default-test-agent", Namespace: "default"},
+		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("token")},
+	}
+	job := &kubeopenv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "parent-job", Namespace: "default"},
+		Spec: kubeopenv1alpha1.JobSpec{
+			AgentRef: &kubeopenv1alpha1.AgentReference{Name: "test-agent"},
+			ActionRequests: []kubeopenv1alpha1.JobActionRequest{
+				{ID: "fork-1", Type: "fork"},
+			},
+		},
+		Status: kubeopenv1alpha1.JobExecutionStatus{
+			Phase: kubeopenv1alpha1.JobPhaseRunning,
+			JobID: "parent-w-job",
+		},
+	}
+
+	cl := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(agent, secret, job).
+		WithStatusSubresource(job).
+		Build()
+
+	reconciler := &JobReconciler{Client: cl, Scheme: scheme}
+	changed, err := reconciler.reconcileJobActions(context.Background(), job)
+	if err != nil {
+		t.Fatalf("reconcileJobActions failed: %v", err)
+	}
+	if !changed {
+		t.Fatalf("expected changed=true")
+	}
+
+	// The worker's fork returned a run id without a job record: no child Job, and the result says why.
+	childList := &kubeopenv1alpha1.JobList{}
+	if err := cl.List(context.Background(), childList); err != nil {
+		t.Fatalf("List jobs failed: %v", err)
+	}
+	for _, j := range childList.Items {
+		if j.Labels[kubeopenv1alpha1.LabelForkedFrom] != "" {
+			t.Fatalf("a Job was created for a fork that is no worker job: %s", j.Name)
+		}
+	}
+	if got := job.Status.Actions[len(job.Status.Actions)-1].Result; !strings.Contains(got, "child-fork-12345") || !strings.Contains(got, "no Job created") {
+		t.Fatalf("fork result = %q", got)
+	}
+}
+
+func TestActionErrorHasEmptyResult(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeopenv1alpha1.AddToScheme(scheme)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"code":"bad_request","message":"invalid file"}`))
+	}))
+	defer srv.Close()
+
+	agent := &kubeopenv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
+		Status:     kubeopenv1alpha1.AgentStatus{URL: srv.URL},
+	}
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "kubeadp-default-test-agent", Namespace: "default"},
+		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("token")},
+	}
+	job := &kubeopenv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "err-job", Namespace: "default"},
+		Spec: kubeopenv1alpha1.JobSpec{
+			AgentRef: &kubeopenv1alpha1.AgentReference{Name: "test-agent"},
+			ActionRequests: []kubeopenv1alpha1.JobActionRequest{
+				{ID: "discard-1", Type: "discard", Files: []string{"bad"}},
+			},
+		},
+		Status: kubeopenv1alpha1.JobExecutionStatus{
+			Phase: kubeopenv1alpha1.JobPhaseRunning,
+			JobID: "job-w1",
+		},
+	}
+
+	cl := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(agent, secret, job).
+		WithStatusSubresource(job).
+		Build()
+
+	reconciler := &JobReconciler{Client: cl, Scheme: scheme}
+	_, err := reconciler.reconcileJobActions(context.Background(), job)
+	if err != nil {
+		t.Fatalf("reconcileJobActions unexpected error: %v", err)
+	}
+
+	if len(job.Status.Actions) != 1 {
+		t.Fatalf("expected 1 action, got %d", len(job.Status.Actions))
+	}
+	action := job.Status.Actions[0]
+	if action.Error == "" {
+		t.Fatalf("expected action error to be set")
+	}
+	if action.Result != "" {
+		t.Fatalf("expected action Result to be empty on error, got %q", action.Result)
 	}
 }

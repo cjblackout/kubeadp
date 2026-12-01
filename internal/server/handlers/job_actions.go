@@ -201,7 +201,16 @@ func (h *JobActionHandler) respondWithActionResult(w http.ResponseWriter, r *htt
 					continue
 				}
 				if a.Error != "" {
-					writeError(w, http.StatusConflict, "ActionFailed", a.Error)
+					status := http.StatusConflict
+					errLower := strings.ToLower(a.Error)
+					if strings.Contains(errLower, "not found") || strings.Contains(errLower, "status 404") {
+						status = http.StatusNotFound
+					} else if strings.Contains(errLower, "status 409") || strings.Contains(errLower, "already") || strings.Contains(errLower, "conflict") {
+						status = http.StatusConflict
+					} else if strings.Contains(errLower, "invalid") || strings.Contains(errLower, "validation") || strings.Contains(errLower, "bad request") || strings.Contains(errLower, "status 400") {
+						status = http.StatusBadRequest
+					}
+					writeError(w, status, "ActionFailed", a.Error)
 					return
 				}
 				writeJSON(w, http.StatusOK, map[string]string{"status": statusResp, "actionId": id})

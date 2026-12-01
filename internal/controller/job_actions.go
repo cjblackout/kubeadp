@@ -12,7 +12,6 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
@@ -37,33 +36,15 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeopenv1
 	}
 
 	var pending []kubeopenv1alpha1.JobActionRequest
-	nonce := strings.TrimSpace(job.Annotations[kubeopenv1alpha1.AnnotationRetryNonce])
-	prompt := job.Annotations[kubeopenv1alpha1.AnnotationRetryPrompt]
-	if nonce != "" || strings.TrimSpace(prompt) != "" {
-		// The annotations are one-shot: they are removed before the action runs, so the same
-		// value (retry=true) can be used again for the next retry, and a retry-prompt alone is a
-		// follow-up. The id counts earlier uses of the nonce, so every use is executed once.
-		if nonce == "" {
-			nonce = "prompt"
-		}
-		prefix := "annotation-retry-" + nonce + "-"
-		n := 1
-		for id := range executed {
-			if strings.HasPrefix(id, prefix) {
-				n++
-			}
-		}
-		pending = append(pending, kubeopenv1alpha1.JobActionRequest{
-			ID:     fmt.Sprintf("%s%d", prefix, n),
-			Type:   "retry",
-			Prompt: prompt,
-			By:     "annotation",
-		})
-		base := job.DeepCopy()
-		delete(job.Annotations, kubeopenv1alpha1.AnnotationRetryNonce)
-		delete(job.Annotations, kubeopenv1alpha1.AnnotationRetryPrompt)
-		if err := r.Patch(ctx, job, client.MergeFrom(base)); err != nil {
-			return false, err
+	if nonce := strings.TrimSpace(job.Annotations[kubeopenv1alpha1.AnnotationRetryNonce]); nonce != "" {
+		id := "annotation-retry-" + nonce
+		if _, ok := executed[id]; !ok {
+			pending = append(pending, kubeopenv1alpha1.JobActionRequest{
+				ID:     id,
+				Type:   "retry",
+				Prompt: job.Annotations[kubeopenv1alpha1.AnnotationRetryPrompt],
+				By:     "annotation",
+			})
 		}
 	}
 	for _, req := range job.Spec.ActionRequests {
@@ -83,7 +64,7 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeopenv1
 	wc, err := r.workerClientForJob(ctx, job)
 	if err != nil {
 		logger.V(1).Info("cannot execute job actions: worker client unavailable", "error", err)
-		return false, nil
+		return false, err
 	}
 
 	jobID := job.Status.JobID
@@ -91,14 +72,16 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeopenv1
 	for _, req := range pending {
 		resultMsg, actionErr := executeWorkerAction(ctx, wc, jobID, req)
 		rec := kubeopenv1alpha1.JobAction{
-			ID:     req.ID,
-			Type:   req.Type,
-			By:     req.By,
-			Time:   metav1.Now(),
-			Result: resultMsg,
+			ID:   req.ID,
+			Type: req.Type,
+			By:   req.By,
+			Time: metav1.Now(),
 		}
 		if actionErr != nil {
 			rec.Error = actionErr.Error()
+			rec.Result = ""
+		} else {
+			rec.Result = resultMsg
 		}
 		job.Status.Actions = append(job.Status.Actions, rec)
 		if job.Status.Worker == nil {
@@ -111,10 +94,11 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeopenv1
 		if actionErr == nil && req.Type == "fork" {
 			// A fork is a new worker job: give it its own Job CR bound to it.
 			if forkID := strings.TrimPrefix(resultMsg, "forked: "); forkID != "" {
-				// Only a fork that is a real worker job gets a Job (some engines fork
-				// into a worktree copy that has no job record).
+				// Only a fork that is a real worker job gets a Job. The worker's fork of an engine
+				// session (opencode) returns a run id that has no job record: attaching a Job to it
+				// would only end lost, so the result says what was created instead.
 				if _, getErr := wc.Get(ctx, forkID); getErr != nil {
-					job.Status.Actions[len(job.Status.Actions)-1].Result = "forked: " + forkID + " (the worker has no job record for it, no Job created)"
+					job.Status.Actions[len(job.Status.Actions)-1].Result = "forked: " + forkID + " (an engine session fork, not a worker job: no Job created)"
 				} else if err := r.createForkedJob(ctx, job, forkID); err != nil {
 					logger.Error(err, "forked worker job has no Job CR", "forkedJobId", forkID)
 					job.Status.Actions[len(job.Status.Actions)-1].Error = "fork created worker job " + forkID + " but its Job could not be created: " + err.Error()
@@ -128,13 +112,13 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeopenv1
 		if actionErr != nil {
 			r.recordActionFailure(job, req, actionErr)
 		}
-	}
 
-	if changed {
+		// Persist status.actions after EACH executed action
 		if err := r.Status().Update(ctx, job); err != nil {
-			return false, err
+			return changed, err
 		}
 	}
+
 	return changed, nil
 }
 
@@ -156,6 +140,7 @@ func resetForRetry(job *kubeopenv1alpha1.Job) {
 	w.FinishedAt = nil
 	now := metav1.Now()
 	w.StartedAt = &now
+	job.Status.StartTime = &now
 	for _, t := range []string{kubeopenv1alpha1.ConditionTypeSucceeded, kubeopenv1alpha1.ConditionTypeStopped, kubeopenv1alpha1.ReasonJobLost} {
 		meta.RemoveStatusCondition(&job.Status.Conditions, t)
 	}

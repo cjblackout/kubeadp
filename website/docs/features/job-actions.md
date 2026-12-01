@@ -107,14 +107,13 @@ spec:
 
 Shortcut annotations:
 - `kubeopencode.io/stop: "true"` — stops a running Job.
-- `kubeopencode.io/retry: "<any value>"` (with optional `kubeopencode.io/retry-prompt`) — triggers one `retry` action. The controller removes both annotations when it takes them, so the same command works again for the next retry (`kubectl annotate job <name> kubeopencode.io/retry=true`).
-- `kubeopencode.io/retry-prompt: "<text>"` alone — a follow-up: retries with that prompt. A job that finished successfully is only retried with a prompt; without one the worker refuses and the refusal shows in `status.actions` (`error`) and as an `ActionFailed` event.
+- `kubeopencode.io/retry: "<nonce>"` (with optional `kubeopencode.io/retry-prompt`) — triggers a one-time `retry` action. Each nonce runs once: use a new value for the next retry. A job that finished successfully is only retried with a prompt; without one the worker refuses, and the refusal shows in `status.actions` (`error`) and as an `ActionFailed` event.
 
 A retry that the worker accepts starts a new run of the same worker job: the Job goes back to `Running` and `status.worker` (result, usage, cost, diff, finish time, outcome conditions) is cleared until the new run reports. A refused retry leaves the finished run untouched.
 
 ## Answers of the REST endpoints
 
-An action endpoint (`POST .../jobs/{name}/retry`, `.../kill`, ...) appends the request and waits a few seconds for the controller to execute it. It answers `200` with the result, `409` with the worker's own message when the worker refused (for example a retry of a job that finished successfully without a follow-up prompt), and `202` (`"status": "queued"`) when the result is not recorded yet; it then appears in `status.actions`.
+An action endpoint (`POST .../jobs/{name}/retry`, `.../kill`, ...) appends the request and waits a few seconds for the controller to execute it. It answers `200` with the result, maps worker errors to corresponding HTTP 4xx statuses (`409 Conflict` for state conflicts or refusals, `400 Bad Request` for invalid parameters, `404 Not Found` for missing targets) with the worker's own message, and `202` (`"status": "queued"`) when the result is not recorded yet; it then appears in `status.actions`. In `status.actions`, `result` is left empty when an action encounters an error.
 
 ## Action reference
 

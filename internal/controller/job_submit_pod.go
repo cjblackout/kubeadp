@@ -96,6 +96,20 @@ func jobProject(job *kubeopenv1alpha1.Job, workspaceDir string, gitMounts []gitM
 // buildJobSubmitCommand returns the command of the Job Pod container:
 // `kubeopencode job-submit` with the worker URL, the prompt file written by
 // the context init, the token file, the project and the Job timeout.
+// BuildDefaultAgentConfig returns an AgentConfigForTesting with default values for testing.
+func BuildDefaultAgentConfig(workspaceDir string) AgentConfigForTesting {
+	return AgentConfigForTesting{workspaceDir: workspaceDir}
+}
+
+// AgentConfigForTesting wraps agentConfig for cross-package testing.
+type AgentConfigForTesting = agentConfig
+
+// BuildJobSubmitCommand constructs the argv vector for the Job Pod's container.
+// It is exported for testing against cobra command flag registrations.
+func BuildJobSubmitCommand(job *kubeopenv1alpha1.Job, cfg AgentConfigForTesting, serverURL, project string) []string {
+	return buildJobSubmitCommand(job, cfg, serverURL, project)
+}
+
 func buildJobSubmitCommand(job *kubeopenv1alpha1.Job, cfg agentConfig, serverURL, project string) []string {
 	engine := "opencode"
 	if cfg.engine != nil && *cfg.engine != "" {
@@ -147,7 +161,11 @@ func buildJobSubmitCommand(job *kubeopenv1alpha1.Job, cfg agentConfig, serverURL
 	}
 	if job.Spec.Hindsight != nil {
 		if job.Spec.Hindsight.Enabled != nil {
-			cmd = append(cmd, "--hindsight="+strconv.FormatBool(*job.Spec.Hindsight.Enabled))
+			val := "off"
+			if *job.Spec.Hindsight.Enabled {
+				val = "on"
+			}
+			cmd = append(cmd, "--hindsight="+val)
 		}
 		if job.Spec.Hindsight.Bank != "" {
 			cmd = append(cmd, "--hindsight-bank", job.Spec.Hindsight.Bank)

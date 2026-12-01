@@ -6,6 +6,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -266,5 +267,161 @@ func TestStopAnnotationStopsRunningJobAndKillsWorkerJob(t *testing.T) {
 	}
 	if !killed {
 		t.Fatalf("the worker job was not killed; requests: %+v", fw.Requests())
+	}
+}
+
+func TestAttachedJobHonorsStopAnnotationAndTimeout(t *testing.T) {
+	fw, scheme, objs := lifecycleFixture(t)
+	fw.AddJob(&kubeadp.Job{JobID: "w-attached", Status: "running", Engine: "opencode"})
+
+	// 1. Attached job with stop annotation
+	job := &kubeopenv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "j-attached-stop", Namespace: "default",
+			Annotations: map[string]string{AnnotationStop: "true"},
+			Finalizers:  []string{kubeopenv1alpha1.WorkerJobFinalizer},
+		},
+		Spec: kubeopenv1alpha1.JobSpec{
+			AgentRef: &kubeopenv1alpha1.AgentReference{Name: "a"},
+			Attach:   &kubeopenv1alpha1.JobAttach{JobID: "w-attached"},
+		},
+		Status: kubeopenv1alpha1.JobExecutionStatus{
+			Phase:  kubeopenv1alpha1.JobPhaseRunning,
+			JobID:  "w-attached",
+			Worker: &kubeopenv1alpha1.WorkerJobStatus{Status: "running"},
+		},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeopenv1alpha1.Job{}).WithObjects(append(objs, job)...).Build()
+	r := &JobReconciler{Client: cl, Scheme: scheme, Recorder: events.NewFakeRecorder(10)}
+	key := types.NamespacedName{Name: "j-attached-stop", Namespace: "default"}
+
+	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: key}); err != nil {
+		t.Fatal(err)
+	}
+	var got kubeopenv1alpha1.Job
+	if err := cl.Get(context.Background(), key, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Status.Phase != kubeopenv1alpha1.JobPhaseCompleted {
+		t.Fatalf("expected attached stopped job Phase=Completed, got %s", got.Status.Phase)
+	}
+	if c := meta.FindStatusCondition(got.Status.Conditions, kubeopenv1alpha1.ConditionTypeStopped); c == nil || c.Reason != kubeopenv1alpha1.ReasonUserStopped {
+		t.Fatalf("expected ConditionTypeStopped with ReasonUserStopped, got %+v", got.Status.Conditions)
+	}
+
+	// 2. Attached job with expired timeout
+	past := metav1.NewTime(time.Now().Add(-10 * time.Minute))
+	jobTimeout := &kubeopenv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:       "j-attached-timeout",
+			Namespace:  "default",
+			Finalizers: []string{kubeopenv1alpha1.WorkerJobFinalizer},
+		},
+		Spec: kubeopenv1alpha1.JobSpec{
+			AgentRef: &kubeopenv1alpha1.AgentReference{Name: "a"},
+			Attach:   &kubeopenv1alpha1.JobAttach{JobID: "w-attached"},
+			Timeout:  &metav1.Duration{Duration: 5 * time.Minute},
+		},
+		Status: kubeopenv1alpha1.JobExecutionStatus{
+			Phase:     kubeopenv1alpha1.JobPhaseRunning,
+			JobID:     "w-attached",
+			StartTime: &past,
+			Worker:    &kubeopenv1alpha1.WorkerJobStatus{Status: "running", StartedAt: &past},
+		},
+	}
+	cl2 := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeopenv1alpha1.Job{}).WithObjects(append(objs, jobTimeout)...).Build()
+	r2 := &JobReconciler{Client: cl2, Scheme: scheme, Recorder: events.NewFakeRecorder(10)}
+	key2 := types.NamespacedName{Name: "j-attached-timeout", Namespace: "default"}
+
+	if _, err := r2.Reconcile(context.Background(), ctrl.Request{NamespacedName: key2}); err != nil {
+		t.Fatal(err)
+	}
+	var got2 kubeopenv1alpha1.Job
+	if err := cl2.Get(context.Background(), key2, &got2); err != nil {
+		t.Fatal(err)
+	}
+	if got2.Status.Phase != kubeopenv1alpha1.JobPhaseCompleted {
+		t.Fatalf("expected attached timed out job Phase=Completed, got %s", got2.Status.Phase)
+	}
+	if c := meta.FindStatusCondition(got2.Status.Conditions, kubeopenv1alpha1.ConditionTypeStopped); c == nil || c.Reason != kubeopenv1alpha1.ReasonTimeout {
+		t.Fatalf("expected ConditionTypeStopped with ReasonTimeout, got %+v", got2.Status.Conditions)
+	}
+}
+
+func TestSubmitPodNotFoundMarksJobFailed(t *testing.T) {
+	_, scheme, objs := lifecycleFixture(t)
+	job := &kubeopenv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "j-lost-pod", Namespace: "default"},
+		Spec:       kubeopenv1alpha1.JobSpec{AgentRef: &kubeopenv1alpha1.AgentReference{Name: "a"}},
+		Status: kubeopenv1alpha1.JobExecutionStatus{
+			Phase:   kubeopenv1alpha1.JobPhaseRunning,
+			PodName: "nonexistent-pod",
+		},
+	}
+
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeopenv1alpha1.Job{}).WithObjects(append(objs, job)...).Build()
+	r := &JobReconciler{Client: cl, Scheme: scheme, Recorder: events.NewFakeRecorder(10)}
+
+	var cur kubeopenv1alpha1.Job
+	_ = cl.Get(context.Background(), types.NamespacedName{Name: "j-lost-pod", Namespace: "default"}, &cur)
+	if err := r.updateJobStatusFromPod(context.Background(), &cur); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	var got kubeopenv1alpha1.Job
+	_ = cl.Get(context.Background(), types.NamespacedName{Name: "j-lost-pod", Namespace: "default"}, &got)
+	if got.Status.Phase != kubeopenv1alpha1.JobPhaseFailed {
+		t.Fatalf("expected Phase Failed, got %s", got.Status.Phase)
+	}
+	if c := meta.FindStatusCondition(got.Status.Conditions, kubeopenv1alpha1.ConditionTypeSucceeded); c == nil || c.Reason != kubeopenv1alpha1.ReasonPodNotFound {
+		t.Fatalf("expected Succeeded=False with ReasonPodNotFound, got %+v", got.Status.Conditions)
+	}
+}
+
+func TestSubmitPodFailedBeforeJobIDLearned(t *testing.T) {
+	_, scheme, objs := lifecycleFixture(t)
+	job := &kubeopenv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "j-submit-fail", Namespace: "default"},
+		Spec:       kubeopenv1alpha1.JobSpec{AgentRef: &kubeopenv1alpha1.AgentReference{Name: "a"}},
+		Status: kubeopenv1alpha1.JobExecutionStatus{
+			Phase:   kubeopenv1alpha1.JobPhaseRunning,
+			PodName: "failed-submit-pod",
+		},
+	}
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "failed-submit-pod", Namespace: "default"},
+		Status: corev1.PodStatus{
+			Phase: corev1.PodFailed,
+			ContainerStatuses: []corev1.ContainerStatus{
+				{
+					Name: jobSubmitContainerName,
+					State: corev1.ContainerState{
+						Terminated: &corev1.ContainerStateTerminated{
+							ExitCode: 1,
+							Reason:   "Error",
+							Message:  "fatal: connection refused",
+						},
+					},
+				},
+			},
+		},
+	}
+
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeopenv1alpha1.Job{}).WithObjects(append(objs, job, pod)...).Build()
+	r := &JobReconciler{Client: cl, Scheme: scheme, Recorder: events.NewFakeRecorder(10)}
+
+	var cur kubeopenv1alpha1.Job
+	_ = cl.Get(context.Background(), types.NamespacedName{Name: "j-submit-fail", Namespace: "default"}, &cur)
+	if err := r.updateJobStatusFromPod(context.Background(), &cur); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	var got kubeopenv1alpha1.Job
+	_ = cl.Get(context.Background(), types.NamespacedName{Name: "j-submit-fail", Namespace: "default"}, &got)
+	if got.Status.Phase != kubeopenv1alpha1.JobPhaseFailed {
+		t.Fatalf("expected Phase Failed, got %s", got.Status.Phase)
+	}
+	if c := meta.FindStatusCondition(got.Status.Conditions, kubeopenv1alpha1.ConditionTypeSucceeded); c == nil || c.Reason != kubeopenv1alpha1.ReasonSubmitFailed {
+		t.Fatalf("expected Succeeded=False with ReasonSubmitFailed, got %+v", got.Status.Conditions)
 	}
 }
