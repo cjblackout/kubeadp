@@ -42,6 +42,14 @@ Releases from `v0.2.0-fork.8` on rename the `Task` kind to `Job` and `CronTask` 
 5. **Agents.** The Agent server pod now runs `kubeadp-agent worker`; Git contexts are synced by the `repo-sync` sidecar (the `git-sync` container is gone, `podSpec.systemContainers.gitSync` became `repoSync`); `agentImage` and `attachImage` are ignored. **Enable `persistence` (`sessions` and `workspace`)** on Agents whose jobs must survive a pod restart: the worker keeps job records on the `sessions` volume, and without it a restart makes every Job `lost`.
 6. **Chart values.** The dashboard Service port and the server port are separate (`server.service.port`, `server.containerPort`); a server-only release is possible with `controller.enabled=false` and `server.service.name`; OIDC login is configured under `server.auth.oidc`; example ClusterRoles come with `rbac.examples.enabled`.
 
+## Notes for upgrades from fork.14 and fork.15
+
+- **System image pin.** The `job-submit` pod and the init containers use `KubeadpConfig.spec.systemImage` (the chart sets it from `kubeadpConfig.systemImage.image`; empty means the operator image). If it is pinned to an older release, new Job options fail inside the submit pod (for example `unknown flag: --model` from a fork.13 pin). Bump the pin together with the operator, or leave it empty.
+- **Client IP behind a proxy.** The server no longer trusts `X-Forwarded-For` / `True-Client-IP` from anyone. Set `server.trustedProxyCIDRs` (`--trusted-proxy-cidrs`) to the addresses of your ingress or gateway, otherwise every request, including share-link `allowedIPs` checks and rate limits, sees the proxy address.
+- **Pod hardening.** The controller and server containers now run with `readOnlyRootFilesystem: true` and the `RuntimeDefault` seccomp profile (override in `controller.securityContext`, `controller.podSecurityContext`, `server.securityContext`, `server.podSecurityContext`).
+- **RBAC.** `web-user` gains `jobs/resume` and `jobs/unrevert` and can only read the cluster configuration; the controller role no longer lists the legacy CRDs.
+- **Agent image.** Jobs no longer see the Git credentials or the secret file paths in their environment (see [Security](../security.md)); rotate Git tokens that were configured on Agents before this release.
+
 ## Upgrade Steps
 
 ### Step 1: Check Current Version

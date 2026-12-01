@@ -111,6 +111,7 @@ The following table lists the configurable parameters of the kubeadp chart and t
 | `server.service.port` | Service port (targets the container port) | `2746` |
 | `server.service.name` | Service name | `""` (`<release>-server`) |
 | `server.service.annotations` | Service annotations, for example `service.cilium.io/global: "true"` | `{}` |
+| `server.trustedProxyCIDRs` | CIDRs/IPs of the reverse proxies whose `X-Forwarded-For` is trusted for the client IP (share-link `allowedIPs`, rate limits); empty ignores forwarded headers | `[]` |
 | `server.auth.enabled` | Authenticate API calls (Kubernetes bearer token, TokenReview) | `true` |
 | `server.auth.allowAnonymous` | Allow unauthenticated requests (development only) | `false` |
 | `server.ingress.enabled` | Enable Ingress | `false` |

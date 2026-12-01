@@ -15,7 +15,7 @@ A kubeadp release produces the following artifacts:
 | Artifact | Registry | Example |
 |----------|----------|---------|
 | Controller image | `ghcr.io/kubeopencode/kubeopencode` | `:v0.1.0` |
-| kubeadp-agent server image | `ghcr.io/cjblackout/kubeadp-agent` | `:2026.11.71` |
+| kubeadp-agent server image | `ghcr.io/cjblackout/kubeadp-agent` | `:2026.11.72` |
 | Agent Devbox image | `ghcr.io/kubeopencode/kubeopencode-agent-devbox` | `:v0.1.0` |
 | Helm chart | `oci://ghcr.io/cjblackout/helm-charts/kubeadp` | `0.1.0` |
 | GitHub Release | github.com/kubeopencode/kubeopencode/releases | `v0.1.0` |
