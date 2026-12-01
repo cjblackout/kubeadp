@@ -229,7 +229,22 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
     // 2a. Enforce the max-parallel limit before creating any state.
     check_parallel_limit(config)?;
 
+    let quota_engine = config.default_engine.as_deref().unwrap_or("agy");
+    let quota_model = args.model.as_deref().or(config.default_model.as_deref());
+    let quota_decision = crate::core::quota::admit(config, quota_engine, quota_model);
+    if !quota_decision.allowed {
+        return Err(crate::core::error::AgentRunError::quota_denied(
+            quota_decision.reasons.join("; "),
+        )
+        .into());
+    }
+
     let mut output = CommandOutput::new(Value::Null);
+    if quota_decision.would_deny {
+        for reason in &quota_decision.reasons {
+            output.push_err(format!("Warning: quota policy: {reason}"));
+        }
+    }
 
     // 2b. --from-worktree: adopt an existing worktree of the same repository.
     let external_worktree_path = if let Some(wt) = &args.from_worktree {

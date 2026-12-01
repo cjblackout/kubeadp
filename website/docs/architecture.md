@@ -134,6 +134,23 @@ See [Job actions](features/job-actions.md) for the full list and the mapping to 
 
 `Agent.spec.role` selects the daemon of the Agent's server pod: `worker` (default) or `orchestrator` (immutable). An orchestrator is configured by `spec.orchestrator` (A2A, web terminal, preview ports, instruction ConfigMaps, supervisor options); the controller renders its supervisor configuration into a ConfigMap and manages its Service and repo-sync sidecar. `AgentSession` resources exist on orchestrator Agents only; each declares the session's engine, repository, sandbox and grants. See [Agent roles](features/agent-roles.md).
 
+### Control plane: the operator-daemon contract
+
+The controller talks to every `kubeadp-agent` daemon through one typed Go client (`internal/kubeadp`), shared by the controllers, the API server and the task-submit pods (ADR 0043). The control plane is layered: Kubernetes objects hold desired state, the daemon holds live state, and the operator keeps them in agreement.
+
+**Who writes what:**
+
+| Writer | Writes | Never writes |
+|--------|--------|--------------|
+| User (kubectl, dashboard) | Desired state: `Job`, `Agent`, `AgentSession` specs; annotations and labels | Live daemon state, worker API |
+| Controller (operator) | Object status (mirrors); daemon session state via `PUT`/`DELETE /api/v1/sessions/{name}`; rendered supervisor ConfigMaps (fallback path for old daemons) | Engine-internal state |
+| Daemon (`kubeadp-agent`) | Its own state store (jobs, sessions, quota snapshots); the `/api/v1` read surface | Kubernetes objects (it is not a client of the API server) |
+| Server (dashboard) | Nothing durable; proxies reads, actions and the session terminal to workers/orchestrators | Desired state (it applies changes as the user, after an RBAC check) |
+
+**Capabilities handshake.** Before using a daemon feature the controller checks `GET /api/v1/capabilities`. The response carries a top-level `features` array — `sessions.apply` (live session apply), `session.attach` (session terminal WebSocket), `quota.v2` (unified provider quota snapshot). One operator image therefore works against older daemons: a daemon without `sessions.apply` gets the ConfigMap + pod-roll path (ADR 0044), one without `quota.v2` is treated as having no provider quota data.
+
+**Status mirroring rules.** Status is mirrored, never authored: the daemon is the source of truth for live state (`GET /api/v1/jobs/{id}`, `GET /api/v1/sessions`), the controller copies what it observes into object status and does not invent values the daemon did not report. Mirroring is periodic plus event-driven; a field the daemon stops reporting is eventually dropped from status rather than frozen. The CRD spec remains the only place users declare intent.
+
 ### Access Control
 
 Every REST route has a rule in a default-deny table: the Kubernetes resource, verb and subresource it requires (for example `jobs/kill`, `agents/worker/models`). The server checks it with a SubjectAccessReview for the caller, so Kubernetes RBAC alone decides who may do what; the chart ships example ClusterRoles (`rbac.examples.enabled`). Callers authenticate with a Kubernetes bearer token, or with an ID token of an external OIDC provider that the server verifies itself. See [Security](security.md).

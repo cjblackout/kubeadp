@@ -35,6 +35,8 @@ Every REST API route is protected by a default-deny authorization table (`RouteA
 | Agent share & terminal | `kubeadp.io` `agents/share` (`get`, `update`), `agents/terminal` (`create`) | get, update, create | Share links, web terminal |
 | Agent worker proxy | `kubeadp.io` `agents/worker/info`, `capabilities`, `models`, `quota`, `projects`, `jobs`, `auth` (`get`); `auth`, `maintenance`, `jobs` (`update`) | get, update | Agent worker tabs |
 | Session logs & input | `kubeadp.io` `agentsessions/logs` (`get`), `agentsessions/input` (`update`) | get, update | AgentSession detail page |
+| Session terminal | `kubeadp.io` `agentsessions/terminal` | get (read-only attach), update (write attach) | AgentSession terminal |
+| Provider quota | `kubeadp.io` `agents/quota` (`get`), `jobs/quota-override` (`update`) | get, update | Quota panel, quota override |
 | View pods & logs | `""` `pods` (`get`, `list`), `pods/log` (`get`) | get, list | Pod status, log viewer |
 | Web terminal exec | `""` `pods/exec` | create | Terminal to agent server pods |
 
@@ -96,6 +98,7 @@ The `kubeoc` CLI communicates directly with the Kubernetes API using your kubeco
 | `kubeoc agent attach` | `""` pods, pods/exec | get, list, create | Opens a shell in the agent's server pod via exec (needs `pods` to resolve the pod, `pods/exec` to run the shell) |
 | `kubeoc agent suspend/resume` | `kubeadp.io` agents | get, update | |
 | `kubeoc job stop` | `kubeadp.io` jobs | get, update | Adds `kubeadp.io/stop` annotation |
+| `kubeoc session attach` | `kubeadp.io` agentsessions/terminal | get (read-only), update (write) | Attaches through the server's terminal route (SAR-checked) |
 | `kubeoc job logs` | `kubeadp.io` jobs, `""` pods, pods/log | get | |
 | `kubeoc cronjob trigger` | `kubeadp.io` cronjobs | get, patch | Adds `kubeadp.io/trigger` annotation |
 | `kubeoc cronjob suspend/resume` | `kubeadp.io` cronjobs | get, update | |
@@ -398,6 +401,8 @@ When authentication is enabled, every `/api/v1` endpoint enforces a Kubernetes `
 
 Job actions (`retry`, `kill`, `message`, `commit`, ...) append `actionRequests`; the server does this with its own client after the per-capability check, so a caller holding only `jobs/kill` can kill without holding `update` on `jobs`. The caller's identity is recorded in the request.
 
+The same pattern covers `jobs/quota-override`: the server patches the `kubeadp.io/quota-override="true"` annotation with its own client after the per-capability check, so a caller can release a quota-held Job without holding `update` on `jobs` itself. The session terminal is a WebSocket proxied to the orchestrator daemon at `/api/v1/namespaces/{namespace}/agentsessions/{name}/terminal`: `get` on `agentsessions/terminal` attaches read-only, `update` attaches with write (one writer per session). Every attach is audited with the `X-Kubeadp-Caller` header, which the proxy sets to the caller's identity. `agents/quota` gates reading the Agent's unified provider quota snapshot.
+
 | Method & Path | Resource | Verb | Subresource |
 | :--- | :--- | :--- | :--- |
 | `GET /api/v1/info` | `kubeadpconfigs` | `get` | — |
@@ -425,6 +430,7 @@ Job actions (`retry`, `kill`, `message`, `commit`, ...) append `actionRequests`;
 | `POST /api/v1/namespaces/{namespace}/jobs/{name}/compact` | `jobs` | `update` | `compact` |
 | `POST /api/v1/namespaces/{namespace}/jobs/{name}/fork` | `jobs` | `update` | `fork` |
 | `POST /api/v1/namespaces/{namespace}/jobs/{name}/revert` | `jobs` | `update` | `revert` |
+| `POST /api/v1/namespaces/{namespace}/jobs/{name}/quota-override` | `jobs` | `update` | `quota-override` |
 | `GET /api/v1/namespaces/{namespace}/jobs/{name}/export` | `jobs` | `get` | `export` |
 | `GET /api/v1/namespaces/{namespace}/jobs/{name}/diff` | `jobs` | `get` | `diff` |
 | `GET /api/v1/namespaces/{namespace}/jobs/{name}/files` | `jobs` | `get` | `files` |
@@ -459,6 +465,8 @@ Job actions (`retry`, `kill`, `message`, `commit`, ...) append `actionRequests`;
 | `POST /api/v1/namespaces/{namespace}/agentsessions/{name}/restart` | `agentsessions` | `update` | — |
 | `GET /api/v1/namespaces/{namespace}/agentsessions/{name}/log` | `agentsessions` | `get` | `logs` |
 | `POST /api/v1/namespaces/{namespace}/agentsessions/{name}/message` | `agentsessions` | `update` | `input` |
+| `GET /api/v1/namespaces/{namespace}/agentsessions/{name}/terminal` (read-only) | `agentsessions` | `get` | `terminal` |
+| `GET /api/v1/namespaces/{namespace}/agentsessions/{name}/terminal` (write) | `agentsessions` | `update` | `terminal` |
 | `GET /api/v1/config` | `kubeadpconfigs` | `get` | — |
 | `PUT /api/v1/config` | `kubeadpconfigs` | `update` | — |
 | `GET /api/v1/registries` | `registries` | `list` | — |
@@ -479,6 +487,7 @@ Job actions (`retry`, `kill`, `message`, `commit`, ...) append `actionRequests`;
 | `POST /api/v1/namespaces/{namespace}/agents/{name}/share` | `agents` | `update` | `share` |
 | `DELETE /api/v1/namespaces/{namespace}/agents/{name}/share` | `agents` | `update` | `share` |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/terminal` | `agents` | `create` | `terminal` |
+| `GET /api/v1/namespaces/{namespace}/agents/{name}/quota` | `agents` | `get` | `quota` |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/info` | `agents` | `get` | `worker/info` |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/capabilities` | `agents` | `get` | `worker/capabilities` |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/models` | `agents` | `get` | `worker/models` |

@@ -43,6 +43,14 @@ pub fn build_router(
     controls: SessionControlRegistry,
     session_logs: Arc<SessionLogs>,
 ) -> Result<Router> {
+    let api_state = SessionsApiState::new(state, controls, session_logs);
+    build_router_with_state(api_state)
+}
+
+pub fn build_router_with_state(api_state: Arc<SessionsApiState>) -> Result<Router> {
+    let state = api_state.supervisor_state.clone();
+    #[cfg(feature = "a2a")]
+    let controls = api_state.controls.clone();
     let core_config = crate::core::config::Config::load().unwrap_or_else(|e| {
         crate::orchestrate::logging::log_event(
             "supervisor",
@@ -119,7 +127,6 @@ pub fn build_router(
         )
     };
 
-    let api_state = SessionsApiState::new(state.clone(), controls.clone(), session_logs);
     let base = crate::server::router_with_sessions(base, Some(api_state.clone()));
     // The operator bearer token guards the WHOLE /api/v1 group (agent-run AND
     // sessions routes) plus, under `a2a`, the A2A routes. It is resolved once
@@ -260,6 +267,14 @@ pub fn spawn_http_server(
     session_logs: Arc<SessionLogs>,
     shutdown: Arc<AtomicBool>,
 ) -> Result<std::thread::JoinHandle<()>> {
+    let api_state = SessionsApiState::new(state, controls, session_logs);
+    spawn_http_server_with_state(api_state, shutdown)
+}
+
+pub fn spawn_http_server_with_state(
+    api_state: Arc<SessionsApiState>,
+    shutdown: Arc<AtomicBool>,
+) -> Result<std::thread::JoinHandle<()>> {
     let listen = listen_addr_from_env();
     let listen_log = listen.clone();
 
@@ -280,7 +295,7 @@ pub fn spawn_http_server(
                 }
             };
             rt.block_on(async move {
-                if let Err(e) = run_server(state, controls, session_logs, shutdown, &listen).await {
+                if let Err(e) = run_server_with_state(api_state, shutdown, &listen).await {
                     crate::orchestrate::logging::log_event(
                         "supervisor",
                         &format!("HTTP server error: {e:#}"),
@@ -297,14 +312,12 @@ pub fn spawn_http_server(
     Ok(thread)
 }
 
-async fn run_server(
-    state: Arc<std::sync::Mutex<SupervisorState>>,
-    controls: SessionControlRegistry,
-    session_logs: Arc<SessionLogs>,
+async fn run_server_with_state(
+    api_state: Arc<SessionsApiState>,
     shutdown: Arc<AtomicBool>,
     listen: &str,
 ) -> Result<()> {
-    let app = build_router(state, controls, session_logs)?;
+    let app = build_router_with_state(api_state)?;
 
     let listener = tokio::net::TcpListener::bind(listen)
         .await

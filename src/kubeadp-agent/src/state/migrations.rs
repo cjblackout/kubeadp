@@ -555,6 +555,49 @@ CREATE INDEX IF NOT EXISTS a2a_audit_timestamp_idx ON a2a_audit (timestamp) WHER
 CREATE INDEX IF NOT EXISTS a2a_audit_run_idx ON a2a_audit (run_id);
 ";
 
+fn applied_sessions_v8(conn: &Connection) -> Result<()> {
+    conn.execute_batch(APPLIED_SESSIONS_V8_SQL)
+        .context("Failed to initialize applied_sessions table")?;
+    Ok(())
+}
+
+const APPLIED_SESSIONS_V8_SQL: &str = "
+CREATE TABLE IF NOT EXISTS applied_sessions (
+    name TEXT PRIMARY KEY,
+    config_json TEXT NOT NULL,
+    config_hash TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+";
+
+fn quota_tables_v9(conn: &Connection) -> Result<()> {
+    conn.execute_batch(QUOTA_TABLES_V9_SQL)
+        .context("Failed to initialize quota_snapshots and usage_ledger tables")?;
+    Ok(())
+}
+
+const QUOTA_TABLES_V9_SQL: &str = "
+CREATE TABLE IF NOT EXISTS quota_snapshots (
+    engine TEXT NOT NULL,
+    account_key TEXT NOT NULL,
+    json TEXT NOT NULL,
+    fetched_at INTEGER NOT NULL,
+    PRIMARY KEY (engine, account_key)
+);
+CREATE TABLE IF NOT EXISTS usage_ledger (
+    id INTEGER PRIMARY KEY,
+    ts INTEGER NOT NULL,
+    engine TEXT NOT NULL,
+    model TEXT NOT NULL,
+    input_tokens INTEGER NOT NULL,
+    output_tokens INTEGER NOT NULL,
+    cost_usd REAL,
+    job_id TEXT
+);
+CREATE INDEX IF NOT EXISTS usage_ledger_ts_idx ON usage_ledger (ts);
+";
+
 /// Every declared migration, in application order. Append new migrations at
 /// the end (additive, ascending version); see the module docs.
 pub const MIGRATIONS: &[Migration] = &[
@@ -592,6 +635,16 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 7,
         name: "A2A audit table",
         apply: a2a_audit_v7,
+    },
+    Migration {
+        version: 8,
+        name: "applied_sessions table",
+        apply: applied_sessions_v8,
+    },
+    Migration {
+        version: 9,
+        name: "quota_snapshots and usage_ledger tables",
+        apply: quota_tables_v9,
     },
 ];
 
@@ -658,8 +711,8 @@ mod tests {
         }
         assert_eq!(
             MIGRATIONS.last().map(|m| m.version),
-            Some(7),
-            "the highest migration must be 7 (a2a_audit)"
+            Some(9),
+            "the highest migration must be 9 (quota tables)"
         );
     }
 

@@ -289,8 +289,18 @@ pub fn prepare_opencode_home(home: &Path) -> Result<(), String> {
     } else {
         serde_json::json!({})
     };
-    if let Some(updated) = merge_a2a_into_config(home, &mut doc) {
-        write_if_changed(&config_path, updated.as_bytes())?;
+    let mut changed = merge_a2a_into_config(home, &mut doc).is_some();
+    if let Some(tap_port) = crate::core::quota::tap::active_tap_port() {
+        let before = doc.clone();
+        crate::core::quota::tap::rewrite_opencode_base_urls(&mut doc, tap_port);
+        if doc != before {
+            changed = true;
+        }
+    }
+    if changed {
+        if let Ok(updated) = serde_json::to_string_pretty(&doc) {
+            write_if_changed(&config_path, updated.as_bytes())?;
+        }
     }
     Ok(())
 }

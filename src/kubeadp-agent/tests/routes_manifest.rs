@@ -36,44 +36,60 @@ fn scan_routes_in_dir(dir: &Path) -> BTreeSet<RouteEntry> {
 }
 
 fn extract_routes_from_source(content: &str, entries: &mut BTreeSet<RouteEntry>) {
-    for line in content.lines() {
-        let trimmed = line.trim();
-        // Look for .route("...", ...) lines
-        if let Some(route_idx) = trimmed.find(".route(") {
-            let rest = &trimmed[route_idx + 7..];
-            let Some(first_quote) = rest.find('"') else {
-                continue;
-            };
-            let path_part = &rest[first_quote + 1..];
-            let Some(second_quote) = path_part.find('"') else {
-                continue;
-            };
-            let mut route_path = path_part[..second_quote].to_string();
-            let after_quote = &path_part[second_quote + 1..];
-
-            // Normalize path to /api/v1 prefix
-            if !route_path.starts_with("/api/v1")
-                && !route_path.starts_with("/healthz")
-                && !route_path.starts_with("/readyz")
-                && !route_path.starts_with("/metrics")
-            {
-                route_path = format!("/api/v1{}", route_path);
-            }
-
-            // Only /api/v1 routes belong in the manifest
-            if !route_path.starts_with("/api/v1") {
-                continue;
-            }
-
-            // Scan for methods in chained handler definitions
-            for method in &["get", "post", "delete", "put", "patch"] {
-                let needle = format!("{}(", method);
-                if after_quote.contains(&needle) {
-                    entries.insert(RouteEntry {
-                        method: method.to_uppercase(),
-                        path: route_path.clone(),
-                    });
+    // A `.route(` call may span several lines after rustfmt: take the text up to its
+    // matching closing parenthesis and look for the path and the chained methods in it.
+    let mut search_from = 0usize;
+    while let Some(rel) = content[search_from..].find(".route(") {
+        let start = search_from + rel + 7;
+        search_from = start;
+        let mut depth = 1i32;
+        let mut end = content.len();
+        for (i, ch) in content[start..].char_indices() {
+            match ch {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = start + i;
+                        break;
+                    }
                 }
+                _ => {}
+            }
+        }
+        let rest = &content[start..end];
+        let Some(first_quote) = rest.find('"') else {
+            continue;
+        };
+        let path_part = &rest[first_quote + 1..];
+        let Some(second_quote) = path_part.find('"') else {
+            continue;
+        };
+        let mut route_path = path_part[..second_quote].to_string();
+        let after_quote = &path_part[second_quote + 1..];
+
+        // Normalize path to /api/v1 prefix
+        if !route_path.starts_with("/api/v1")
+            && !route_path.starts_with("/healthz")
+            && !route_path.starts_with("/readyz")
+            && !route_path.starts_with("/metrics")
+        {
+            route_path = format!("/api/v1{}", route_path);
+        }
+
+        // Only /api/v1 routes belong in the manifest
+        if !route_path.starts_with("/api/v1") {
+            continue;
+        }
+
+        // Scan for methods in chained handler definitions
+        for method in &["get", "post", "delete", "put", "patch"] {
+            let needle = format!("{}(", method);
+            if after_quote.contains(&needle) {
+                entries.insert(RouteEntry {
+                    method: method.to_uppercase(),
+                    path: route_path.clone(),
+                });
             }
         }
     }
