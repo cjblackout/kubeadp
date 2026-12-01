@@ -10,30 +10,45 @@
 //! works from the worker).
 
 use std::collections::HashMap;
+#[cfg(feature = "cli")]
 use std::io::Read;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, RwLock};
+#[cfg(feature = "cli")]
 use std::time::Duration;
 
+#[cfg(feature = "cli")]
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, Request, State};
-use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
+use axum::http::StatusCode;
+#[cfg(feature = "cli")]
+use axum::http::{HeaderMap, HeaderName, HeaderValue};
 use axum::response::{IntoResponse, Response};
 use axum::routing::any;
 use axum::Router;
+#[cfg(feature = "cli")]
 use chrono::Utc;
+#[cfg(feature = "cli")]
 use http_body_util::BodyExt;
 use serde_json::Value;
 use tokio::net::TcpListener;
+#[cfg(feature = "cli")]
 use tokio::sync::mpsc;
+#[cfg(feature = "cli")]
 use tokio_stream::wrappers::ReceiverStream;
 
+#[cfg(feature = "cli")]
 use crate::core::job::open_state_db;
+#[cfg(feature = "cli")]
 use crate::core::quota::ledger::upsert_snapshot;
+#[cfg(feature = "cli")]
 use crate::core::quota::model::QuotaVia;
+#[cfg(feature = "cli")]
 use crate::core::quota::providers::headers::parse_headers;
-use crate::core::quota::providers::opencode::{observation_to_snapshot, OpenCodeProviderEntry};
+#[cfg(feature = "cli")]
+use crate::core::quota::providers::opencode::observation_to_snapshot;
+use crate::core::quota::providers::opencode::OpenCodeProviderEntry;
 
 static ACTIVE_TAP_PORT: LazyLock<RwLock<Option<u16>>> = LazyLock::new(|| RwLock::new(None));
 
@@ -64,6 +79,7 @@ impl TapState {
     }
 }
 
+#[cfg(feature = "cli")]
 fn is_hop_by_hop(name: &str) -> bool {
     matches!(
         name.to_ascii_lowercase().as_str(),
