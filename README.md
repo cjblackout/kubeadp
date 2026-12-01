@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://opensource.org/licenses/MIT"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License"></a>
-  <a href="https://goreportcard.com/report/github.com/kubeopencode/kubeopencode"><img src="https://goreportcard.com/badge/github.com/kubeopencode/kubeopencode" alt="Go Report Card"></a>
+  <a href="https://goreportcard.com/report/github.com/cjblackout/kubeadp"><img src="https://goreportcard.com/badge/github.com/cjblackout/kubeadp" alt="Go Report Card"></a>
 </p>
 
 > **Note**: kubeadp builds on the excellent [OpenCode](https://opencode.ai) AI agent. OpenCode is great for individual developers — kubeadp makes it work for **teams and enterprises** by adding governance, shared agent configurations, scale, and enterprise infrastructure integration. This is an independent project, not affiliated with the OpenCode team.
@@ -30,29 +30,29 @@
 ### Installation
 
 ```bash
-kubectl create namespace kubeopencode-system
+kubectl create namespace kubeadp-system
 
 helm install kubeadp oci://ghcr.io/cjblackout/helm-charts/kubeadp \
-  --namespace kubeopencode-system \
+  --namespace kubeadp-system \
   --set server.enabled=true
 ```
 
-The chart installs the operator (controller) and the dashboard/REST server together in the release namespace; Agents and Jobs live in your own namespaces. The server authenticates callers with Kubernetes bearer tokens and, optionally, with an external OIDC provider (`server.auth.oidc.*`, see [Security](website/docs/security.md)). Open the dashboard with `kubectl port-forward -n kubeopencode-system svc/kubeadp-server 2746:2746` and sign in with a ServiceAccount token (`kubectl create token <sa> -n <ns>`).
+The chart installs the operator (controller) and the dashboard/REST server together in the release namespace; Agents and Jobs live in your own namespaces. The server authenticates callers with Kubernetes bearer tokens and, optionally, with an external OIDC provider (`server.auth.oidc.*`, see [Security](website/docs/security.md)). Open the dashboard with `kubectl port-forward -n kubeadp-system svc/kubeadp-server 2746:2746` and sign in with a ServiceAccount token (`kubectl create token <sa> -n <ns>`).
 
 > **Upgrading from Task/CronTask:** `Task` became `Job` and `CronTask` became `CronJob`; see [Upgrading](website/docs/operations/upgrading.md) before replacing the CRDs, because removing the old CRDs deletes their resources.
 
 ### Quick Example
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: default
-  namespace: kubeopencode-system
+  namespace: kubeadp-system
 spec:
   profile: "General-purpose development agent"
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
   persistence:            # keep worker jobs (sessions) and worktrees (workspace) across restarts
     sessions: {size: 5Gi}
     workspace: {size: 20Gi}
@@ -63,11 +63,11 @@ spec:
         key: api-key
       env: OPENCODE_API_KEY
 ---
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Job
 metadata:
   name: my-job
-  namespace: kubeopencode-system
+  namespace: kubeadp-system
 spec:
   agentRef:
     name: default
@@ -89,7 +89,7 @@ An **orchestrator** Agent (`spec.role: orchestrator`) supervises interactive ses
 
 ```bash
 # Open a shell in the agent's server pod from your terminal
-kubeoc agent attach default -n kubeopencode-system
+kubeoc agent attach default -n kubeadp-system
 ```
 
 ### Documentation
@@ -99,19 +99,19 @@ For full documentation, including getting started, architecture, features, secur
 ### CLI
 
 ```bash
-go install github.com/kubeopencode/kubeopencode/cmd/kubeoc@latest
+go install github.com/cjblackout/kubeadp/cmd/kubeoc@latest
 
 kubeoc get agents                                    # List agents
 kubeoc get jobs                                      # List jobs
 kubeoc job logs my-job                               # Follow a job's log
 kubeoc cronjob trigger nightly                       # Run a CronJob now
-kubeoc agent attach my-agent -n kubeopencode-system  # Open a shell in the agent's server pod
+kubeoc agent attach my-agent -n kubeadp-system  # Open a shell in the agent's server pod
 ```
 
 ### Community
 
-- **Discussions**: [GitHub Discussions](https://github.com/kubeopencode/kubeopencode/discussions)
-- **Issues**: [GitHub Issues](https://github.com/kubeopencode/kubeopencode/issues)
+- **Discussions**: [GitHub Discussions](https://github.com/cjblackout/kubeadp/discussions)
+- **Issues**: [GitHub Issues](https://github.com/cjblackout/kubeadp/issues)
 
 ### Contributing
 

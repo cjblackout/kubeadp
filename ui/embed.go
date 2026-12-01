@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 // Package ui provides embedded static files for the Web UI.
 package ui
@@ -29,7 +29,7 @@ func ShareHandler(_ string) http.HandlerFunc {
 }
 
 // Handler returns an http.Handler that serves the embedded UI files.
-// The baseURL parameter allows serving the UI from a subpath (e.g., "/kubeopencode").
+// The baseURL parameter allows serving the UI from a subpath (e.g., "/kubeadp").
 func Handler(baseURL string) http.Handler {
 	// Get the dist subdirectory
 	distFS, err := fs.Sub(staticFiles, "dist")

@@ -4,9 +4,9 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.16.5
-  name: jobs.kubeopencode.io
+  name: jobs.kubeadp.io
 spec:
-  group: kubeopencode.io
+  group: kubeadp.io
   names:
     kind: Job
     listKind: JobList
@@ -330,7 +330,7 @@ spec:
                     runtime:
                       description: |-
                         Runtime context (optional when Type == "Runtime")
-                        Enables KubeOpenCode platform awareness. The controller injects a system prompt
+                        Enables kubeadp platform awareness. The controller injects a system prompt
                         that explains the runtime environment to the agent.
                       type: object
                     text:
@@ -513,7 +513,7 @@ spec:
                 description: |-
                   Model specifies the LLM model to use for this job execution.
                   Maps to POST /api/v1/jobs model.
-                  Fallback annotation: kubeopencode.io/model.
+                  Fallback annotation: kubeadp.io/model.
                 type: string
               plan:
                 description: |-
@@ -529,7 +529,7 @@ spec:
                 description: |-
                   Project specifies the target project repository name for this job.
                   Maps to POST /api/v1/jobs project field.
-                  Fallback annotation: kubeopencode.io/project.
+                  Fallback annotation: kubeadp.io/project.
                 type: string
               proxy:
                 description: |-
@@ -766,7 +766,7 @@ spec:
                   title:
                     description: |-
                       Title is the session title used when creating the session.
-                      Format: "kubeopencode/<namespace>/<job-name>"
+                      Format: "kubeadp/<namespace>/<job-name>"
                     type: string
                 type: object
               startTime:

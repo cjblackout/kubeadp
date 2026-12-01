@@ -3,7 +3,7 @@
 Kubernetes-native agent platform. This repository holds two parts:
 
 - **The kubeadp operator** (Go, `api/`, `cmd/`, `internal/`, `charts/`): a fork of
-  [kubeopencode/kubeopencode](https://github.com/kubeopencode/kubeopencode) (MIT), the base of the platform. The
+  [kubeadp/kubeadp](https://github.com/cjblackout/kubeadp) (MIT), the base of the platform. The
   upstream project description is the [README](../README.md).
 - **kubeadp-agent** (Rust, [`src/kubeadp-agent`](../src/kubeadp-agent)): the agent runtime and orchestrator (job
   engine, sessions, authenticated agent-to-agent messaging, the `agent-run` CLI). Its normative specification is

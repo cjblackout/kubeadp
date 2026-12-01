@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package controller
 
@@ -8,13 +8,13 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
-	"github.com/kubeopencode/kubeopencode/internal/kubeadp"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/kubeadp"
 )
 
 func TestMirrorSessionStatus(t *testing.T) {
 	r := &AgentSessionReconciler{}
-	session := &kubeopenv1alpha1.AgentSession{
+	session := &kubeadpv1alpha1.AgentSession{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:       "test-session",
 			Namespace:  "default",
@@ -42,7 +42,7 @@ func TestMirrorSessionStatus(t *testing.T) {
 
 	r.mirrorSessionStatus(session, wSession)
 
-	if session.Status.Phase != kubeopenv1alpha1.AgentSessionPhaseRunning {
+	if session.Status.Phase != kubeadpv1alpha1.AgentSessionPhaseRunning {
 		t.Errorf("expected phase Running, got %s", session.Status.Phase)
 	}
 	if session.Status.PID == nil || *session.Status.PID != 1234 {

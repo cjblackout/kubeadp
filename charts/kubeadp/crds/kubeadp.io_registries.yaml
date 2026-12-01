@@ -4,9 +4,9 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.16.5
-  name: registries.kubeopencode.io
+  name: registries.kubeadp.io
 spec:
-  group: kubeopencode.io
+  group: kubeadp.io
   names:
     kind: Registry
     listKind: RegistryList

@@ -16,7 +16,7 @@ import Breadcrumbs from '../components/Breadcrumbs';
 type OutputKind = 'agent' | 'template';
 
 const DEFAULT_WORKSPACE_DIR = '/workspace';
-const DEFAULT_SERVICE_ACCOUNT = 'kubeopencode-agent';
+const DEFAULT_SERVICE_ACCOUNT = 'kubeadp-agent';
 
 function PhasePill({ phase }: { phase: string }) {
   const isReady = phase === 'Ready';

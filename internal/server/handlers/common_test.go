@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package handlers
 
@@ -26,7 +26,7 @@ func TestValidateServerURL(t *testing.T) {
 		},
 		{
 			name:          "valid URL with custom port",
-			url:           "http://agent.kubeopencode-system.svc.cluster.local:8080",
+			url:           "http://agent.kubeadp-system.svc.cluster.local:8080",
 			clusterDomain: "cluster.local",
 			wantErr:       false,
 		},

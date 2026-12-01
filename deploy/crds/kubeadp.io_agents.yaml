@@ -4,9 +4,9 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.16.5
-  name: agents.kubeopencode.io
+  name: agents.kubeadp.io
 spec:
-  group: kubeopencode.io
+  group: kubeadp.io
   names:
     kind: Agent
     listKind: AgentList
@@ -79,7 +79,7 @@ spec:
                   AttachImage specifies the lightweight image used for --attach Pods.
 
                   Deprecated: ignored. Job Pods submit jobs to the Agent's kubeadp-agent
-                  worker through kubeopencode job-submit from the system image; no
+                  worker through kubeadp job-submit from the system image; no
                   attach image is used any more. Kept for CRD compatibility.
                 type: string
               caBundle:
@@ -382,7 +382,7 @@ spec:
                     runtime:
                       description: |-
                         Runtime context (optional when Type == "Runtime")
-                        Enables KubeOpenCode platform awareness. The controller injects a system prompt
+                        Enables kubeadp platform awareness. The controller injects a system prompt
                         that explains the runtime environment to the agent.
                       type: object
                     text:
@@ -898,7 +898,7 @@ spec:
 
                   Example:
                     plugins:
-                      - name: "@kubeopencode/opencode-slack-plugin"
+                      - name: "@kubeadp/opencode-slack-plugin"
                       - name: "opencode-plugin-otel"
                         options:
                           endpoint: "http://otel-collector:4318"
@@ -4959,7 +4959,7 @@ spec:
                     type: object
                   systemContainers:
                     description: |-
-                      SystemContainers configures per-container-type overrides for KubeOpenCode-managed
+                      SystemContainers configures per-container-type overrides for kubeadp-managed
                       system containers (init containers and repo-sync sidecar).
                       Use this for fine-grained control when you need different env vars or volume mounts
                       on specific container types rather than all containers.
@@ -6298,7 +6298,7 @@ spec:
                   This is useful in enterprise environments where all outbound traffic must go
                   through a corporate proxy server.
 
-                  Agent-level proxy overrides cluster-level proxy from KubeOpenCodeConfig.
+                  Agent-level proxy overrides cluster-level proxy from KubeadpConfig.
 
                   Example:
                     proxy:
@@ -6384,7 +6384,7 @@ spec:
                 description: |-
                   Share configures a shareable terminal link for this Agent.
                   When enabled, the controller generates a cryptographic share token and stores it
-                  in a Secret. The KubeOpenCode server exposes a standalone terminal page at
+                  in a Secret. The kubeadp server exposes a standalone terminal page at
                   /s/{token} that requires no Kubernetes credentials.
 
                   This enables Agent developers to share terminal access with "Agent Consumers"
@@ -7125,7 +7125,7 @@ spec:
                   url:
                     description: |-
                       URL is the full shareable URL.
-                      Only set when the server's external URL is configured in KubeOpenCodeConfig.
+                      Only set when the server's external URL is configured in KubeadpConfig.
                     type: string
                 type: object
               suspended:

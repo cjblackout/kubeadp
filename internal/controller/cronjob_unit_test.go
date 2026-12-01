@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 //go:build !integration
 
@@ -11,7 +11,7 @@ import (
 	"github.com/robfig/cron/v3"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 func TestCronScheduleWithTZ(t *testing.T) {
@@ -63,7 +63,7 @@ func TestGetMostRecentScheduleTime(t *testing.T) {
 
 	t.Run("no schedule due yet", func(t *testing.T) {
 		sched, _ := parser.Parse("0 0 1 1 *") // Jan 1 midnight (far future)
-		cronJob := &kubeopenv1alpha1.CronJob{
+		cronJob := &kubeadpv1alpha1.CronJob{
 			ObjectMeta: metav1.ObjectMeta{
 				CreationTimestamp: metav1.NewTime(time.Now()),
 			},
@@ -81,7 +81,7 @@ func TestGetMostRecentScheduleTime(t *testing.T) {
 	t.Run("one missed schedule", func(t *testing.T) {
 		sched, _ := parser.Parse("* * * * *") // every minute
 		past := time.Now().Add(-2 * time.Minute)
-		cronJob := &kubeopenv1alpha1.CronJob{
+		cronJob := &kubeadpv1alpha1.CronJob{
 			ObjectMeta: metav1.ObjectMeta{
 				CreationTimestamp: metav1.NewTime(past),
 			},
@@ -100,11 +100,11 @@ func TestGetMostRecentScheduleTime(t *testing.T) {
 		sched, _ := parser.Parse("* * * * *") // every minute
 		creation := time.Now().Add(-10 * time.Minute)
 		lastSchedule := time.Now().Add(-1 * time.Minute)
-		cronJob := &kubeopenv1alpha1.CronJob{
+		cronJob := &kubeadpv1alpha1.CronJob{
 			ObjectMeta: metav1.ObjectMeta{
 				CreationTimestamp: metav1.NewTime(creation),
 			},
-			Status: kubeopenv1alpha1.CronJobStatus{
+			Status: kubeadpv1alpha1.CronJobStatus{
 				LastScheduleTime: &metav1.Time{Time: lastSchedule},
 			},
 		}
@@ -119,7 +119,7 @@ func TestGetMostRecentScheduleTime(t *testing.T) {
 	t.Run("too many missed schedules caps at 101", func(t *testing.T) {
 		sched, _ := parser.Parse("* * * * *") // every minute
 		longAgo := time.Now().Add(-200 * time.Minute)
-		cronJob := &kubeopenv1alpha1.CronJob{
+		cronJob := &kubeadpv1alpha1.CronJob{
 			ObjectMeta: metav1.ObjectMeta{
 				CreationTimestamp: metav1.NewTime(longAgo),
 			},
@@ -136,8 +136,8 @@ func TestIsAtRetainedLimit(t *testing.T) {
 	r := &CronJobReconciler{}
 
 	t.Run("nil maxRetainedJobs never limits", func(t *testing.T) {
-		cronJob := &kubeopenv1alpha1.CronJob{}
-		jobs := make([]kubeopenv1alpha1.Job, 100)
+		cronJob := &kubeadpv1alpha1.CronJob{}
+		jobs := make([]kubeadpv1alpha1.Job, 100)
 		if r.isAtRetainedLimit(cronJob, jobs) {
 			t.Error("expected no limit when maxRetainedJobs is nil")
 		}
@@ -145,10 +145,10 @@ func TestIsAtRetainedLimit(t *testing.T) {
 
 	t.Run("under limit", func(t *testing.T) {
 		max := int32(10)
-		cronJob := &kubeopenv1alpha1.CronJob{
-			Spec: kubeopenv1alpha1.CronJobSpec{MaxRetainedJobs: &max},
+		cronJob := &kubeadpv1alpha1.CronJob{
+			Spec: kubeadpv1alpha1.CronJobSpec{MaxRetainedJobs: &max},
 		}
-		jobs := make([]kubeopenv1alpha1.Job, 5)
+		jobs := make([]kubeadpv1alpha1.Job, 5)
 		if r.isAtRetainedLimit(cronJob, jobs) {
 			t.Error("expected not at limit with 5/10 jobs")
 		}
@@ -156,10 +156,10 @@ func TestIsAtRetainedLimit(t *testing.T) {
 
 	t.Run("at limit", func(t *testing.T) {
 		max := int32(10)
-		cronJob := &kubeopenv1alpha1.CronJob{
-			Spec: kubeopenv1alpha1.CronJobSpec{MaxRetainedJobs: &max},
+		cronJob := &kubeadpv1alpha1.CronJob{
+			Spec: kubeadpv1alpha1.CronJobSpec{MaxRetainedJobs: &max},
 		}
-		jobs := make([]kubeopenv1alpha1.Job, 10)
+		jobs := make([]kubeadpv1alpha1.Job, 10)
 		if !r.isAtRetainedLimit(cronJob, jobs) {
 			t.Error("expected at limit with 10/10 jobs")
 		}
@@ -167,10 +167,10 @@ func TestIsAtRetainedLimit(t *testing.T) {
 
 	t.Run("over limit", func(t *testing.T) {
 		max := int32(10)
-		cronJob := &kubeopenv1alpha1.CronJob{
-			Spec: kubeopenv1alpha1.CronJobSpec{MaxRetainedJobs: &max},
+		cronJob := &kubeadpv1alpha1.CronJob{
+			Spec: kubeadpv1alpha1.CronJobSpec{MaxRetainedJobs: &max},
 		}
-		jobs := make([]kubeopenv1alpha1.Job, 15)
+		jobs := make([]kubeadpv1alpha1.Job, 15)
 		if !r.isAtRetainedLimit(cronJob, jobs) {
 			t.Error("expected at limit with 15/10 jobs")
 		}

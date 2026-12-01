@@ -62,7 +62,7 @@ rbac:
 
 ```bash
 helm upgrade --install kubeadp ./charts/kubeadp \
-  --namespace kubeopencode-system --create-namespace \
+  --namespace kubeadp-system --create-namespace \
   --skip-crds -f values.yaml
 kubectl apply --server-side -f charts/kubeadp/crds/    # Helm does not upgrade CRDs
 ```
@@ -70,7 +70,7 @@ kubectl apply --server-side -f charts/kubeadp/crds/    # Helm does not upgrade C
 Verify controller and server pods are running:
 
 ```bash
-kubectl get pods -n kubeopencode-system
+kubectl get pods -n kubeadp-system
 ```
 
 The dashboard Service is `<release>-server` on port 2746 (`server.service.name`, `server.service.port`, `server.service.annotations` and `server.ingress` / `server.route` adapt it to your ingress or gateway). Agents and Jobs live in your own namespaces, separate from the operator.
@@ -80,7 +80,7 @@ The dashboard Service is `<release>-server` on port 2746 (`server.service.name`,
 ### 5.1 Agent with Multi-Engine Support
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: my-agent
@@ -119,7 +119,7 @@ kubectl get agent my-agent -n default -w
 ### 5.2 Executing a Job
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Job
 metadata:
   name: fix-bug-1
@@ -144,7 +144,7 @@ kubectl get jobs fix-bug-1 -n default -w     # JOB ID is the worker job; WORKER 
 An `AgentSession` needs an orchestrator Agent (`spec.role: orchestrator`); a session on a worker Agent is refused. See [Agent roles](../website/docs/features/agent-roles.md).
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: AgentSession
 metadata:
   name: interactive-dev
@@ -163,7 +163,7 @@ spec:
 To access the UI dashboard:
 
 ```bash
-kubectl port-forward -n kubeopencode-system svc/kubeadp-server 2746:2746
+kubectl port-forward -n kubeadp-system svc/kubeadp-server 2746:2746
 ```
 
 Open `http://localhost:2746` in your browser and sign in with a Kubernetes token (`kubectl create token <serviceaccount>`) or, if configured, your OIDC provider. You can inspect Jobs, diff outputs, file trees, Agent worker status, models, quota, and interactive Sessions directly from the UI.
@@ -176,7 +176,7 @@ Open `http://localhost:2746` in your browser and sign in with a Kubernetes token
 - [ ] Agent deployment becomes `Ready` (`GET /readyz` health check succeeds).
 - [ ] Submitting a test Job initiates a job worktree and logs progress in `status.worker`.
 - [ ] Job diff and file inspection endpoints respond with patch statistics.
-- [ ] Stopping a job (`kubectl annotate job <name> kubeopencode.io/stop=true`) gracefully aborts the worker job.
+- [ ] Stopping a job (`kubectl annotate job <name> kubeadp.io/stop=true`) gracefully aborts the worker job.
 - [ ] Session supervisor allows sending interactive messages and displays ring logs.
 
 ---

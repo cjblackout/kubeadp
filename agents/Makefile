@@ -1,4 +1,4 @@
-# Copyright Contributors to the KubeOpenCode project
+# Copyright Contributors to the kubeadp project
 SHELL := /bin/bash
 
 # Agent to build (devbox, echo, etc.)
@@ -18,13 +18,13 @@ OPENCODE_VERSION ?= 1.19.4
 
 # Image URL configuration
 IMG_REGISTRY ?= ghcr.io
-IMG_ORG ?= kubeopencode
-IMG_NAME ?= kubeopencode-agent-$(AGENT)
+IMG_ORG ?= kubeadp
+IMG_NAME ?= kubeadp-$(AGENT)
 VERSION ?= v0.2.0
 IMG ?= $(IMG_REGISTRY)/$(IMG_ORG)/$(IMG_NAME):$(VERSION)
 
 # Base image configuration
-BASE_IMG_NAME ?= kubeopencode-agent-base
+BASE_IMG_NAME ?= kubeadp-base
 BASE_IMG ?= $(IMG_REGISTRY)/$(IMG_ORG)/$(BASE_IMG_NAME):$(VERSION)
 
 # PLATFORMS defines the target platforms for multi-arch build
@@ -45,7 +45,7 @@ base-push: ## Push the base image to registry
 
 .PHONY: base-buildx
 base-buildx: ## Build and push base image for multiple architectures
-	@docker buildx use kubeopencode-builder 2>/dev/null || docker buildx create --use --name=kubeopencode-builder
+	@docker buildx use kubeadp-builder 2>/dev/null || docker buildx create --use --name=kubeadp-builder
 	docker buildx build \
 		$(NO_CACHE_FLAG) \
 		--platform=$(PLATFORMS) \
@@ -83,7 +83,7 @@ buildx: ## Build and push agent image for multiple architectures
 		echo "Use 'make base-buildx' to build the base image"; \
 		exit 1; \
 	fi
-	@docker buildx use kubeopencode-builder 2>/dev/null || docker buildx create --use --name=kubeopencode-builder
+	@docker buildx use kubeadp-builder 2>/dev/null || docker buildx create --use --name=kubeadp-builder
 	docker buildx build \
 		$(NO_CACHE_FLAG) \
 		--build-arg BASE_IMAGE=$(BASE_IMG) \

@@ -7,7 +7,7 @@
 #
 # Usage:
 #   # Read from kubectl logs
-#   kubectl logs <pod-name> -n kubeopencode-system | ./hack/opencode-stream-reader.sh
+#   kubectl logs <pod-name> -n kubeadp-system | ./hack/opencode-stream-reader.sh
 #
 #   # Read from a saved log file
 #   cat job-output.log | ./hack/opencode-stream-reader.sh

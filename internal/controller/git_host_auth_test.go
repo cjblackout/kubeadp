@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package controller
 
@@ -15,7 +15,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 func gm(name, repo, secret string) gitMount {
@@ -93,7 +93,7 @@ func TestRepoSyncUsesTheTokenOfEachReposHost(t *testing.T) {
 // The worker fetches a project's source itself; it needs the credentials too, and the job sandbox must
 // not (it is not on the allow-list).
 func TestWorkerGetsGitCredentialsButTheSandboxDoesNot(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "ag", Namespace: "ns"}, Spec: kubeopenv1alpha1.AgentSpec{Port: 4096}}
+	agent := &kubeadpv1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "ag", Namespace: "ns"}, Spec: kubeadpv1alpha1.AgentSpec{Port: 4096}}
 	cfg := agentConfig{kubeadpImage: "kubeadp:v1", workspaceDir: "/workspace"}
 	mounts := []gitMount{gm("gh", "https://github.com/o/a.git", "gh-token"), gm("gl", "https://gitlab.example.com/g/b.git", "gl-token")}
 	d := BuildServerDeployment(agent, cfg, defaultSystemConfig(), nil, nil, nil, mounts, nil)
@@ -130,19 +130,19 @@ func TestWorkerGetsGitCredentialsButTheSandboxDoesNot(t *testing.T) {
 // the controller log.
 func TestAgentShowsWhyItsContextsAreRejected(t *testing.T) {
 	scheme := kubeadpTestScheme(t)
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "ag", Namespace: "ns", UID: "u"},
-		Spec: kubeopenv1alpha1.AgentSpec{
+		Spec: kubeadpv1alpha1.AgentSpec{
 			WorkspaceDir: "/workspace", ServiceAccountName: "sa",
-			Contexts: []kubeopenv1alpha1.ContextItem{
-				{Name: "a", Type: kubeopenv1alpha1.ContextTypeGit, MountPath: "a", Git: &kubeopenv1alpha1.GitContext{
-					Repository: "https://github.com/o/a.git", SecretRef: &kubeopenv1alpha1.GitSecretReference{Name: "one"}}},
-				{Name: "b", Type: kubeopenv1alpha1.ContextTypeGit, MountPath: "b", Git: &kubeopenv1alpha1.GitContext{
-					Repository: "https://github.com/o/b.git", SecretRef: &kubeopenv1alpha1.GitSecretReference{Name: "two"}}},
+			Contexts: []kubeadpv1alpha1.ContextItem{
+				{Name: "a", Type: kubeadpv1alpha1.ContextTypeGit, MountPath: "a", Git: &kubeadpv1alpha1.GitContext{
+					Repository: "https://github.com/o/a.git", SecretRef: &kubeadpv1alpha1.GitSecretReference{Name: "one"}}},
+				{Name: "b", Type: kubeadpv1alpha1.ContextTypeGit, MountPath: "b", Git: &kubeadpv1alpha1.GitContext{
+					Repository: "https://github.com/o/b.git", SecretRef: &kubeadpv1alpha1.GitSecretReference{Name: "two"}}},
 			},
 		},
 	}
-	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeopenv1alpha1.Agent{}).WithObjects(agent).Build()
+	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Agent{}).WithObjects(agent).Build()
 	r := &AgentReconciler{Client: c, Scheme: scheme, Recorder: events.NewFakeRecorder(10)}
 	res, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: "ag", Namespace: "ns"}})
 	if err != nil {
@@ -151,11 +151,11 @@ func TestAgentShowsWhyItsContextsAreRejected(t *testing.T) {
 	if res.RequeueAfter <= 0 {
 		t.Fatalf("expected a slow requeue, got %+v", res)
 	}
-	var got kubeopenv1alpha1.Agent
+	var got kubeadpv1alpha1.Agent
 	if err := c.Get(context.Background(), types.NamespacedName{Name: "ag", Namespace: "ns"}, &got); err != nil {
 		t.Fatal(err)
 	}
-	cond := meta.FindStatusCondition(got.Status.Conditions, kubeopenv1alpha1.ConditionTypeConfigValid)
+	cond := meta.FindStatusCondition(got.Status.Conditions, kubeadpv1alpha1.ConditionTypeConfigValid)
 	if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != "InvalidContexts" || !strings.Contains(cond.Message, "one Secret per Git host") {
 		t.Fatalf("ConfigValid condition = %+v", cond)
 	}

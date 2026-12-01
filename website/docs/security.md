@@ -17,12 +17,12 @@ kubeadp follows the principle of least privilege:
 
 ### Web UI User Permissions
 
-The Helm chart includes a `kubeopencode-web-user` ClusterRole with all permissions needed to use the web dashboard. Bind it per namespace to grant team access:
+The Helm chart includes a `kubeadp-web-user` ClusterRole with all permissions needed to use the web dashboard. Bind it per namespace to grant team access:
 
 | Permission | Resource | Verbs | Used By |
 |-----------|----------|-------|---------|
-| View jobs and agents | `kubeopencode.io` jobs, agents | get, list, watch | Dashboard, job list |
-| Manage jobs | `kubeopencode.io` jobs | create, delete, patch | Job creation, stop, delete |
+| View jobs and agents | `kubeadp.io` jobs, agents | get, list, watch | Dashboard, job list |
+| Manage jobs | `kubeadp.io` jobs | create, delete, patch | Job creation, stop, delete |
 | View pods | `""` pods | get, list | Job detail (pod status) |
 | Stream logs | `""` pods/log | get | Log viewer |
 | Web terminal | `""` pods/exec | create | Terminal to agent server pods |
@@ -33,7 +33,7 @@ The Helm chart includes a `kubeopencode-web-user` ClusterRole with all permissio
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: team-a-kubeopencode-user
+  name: team-a-kubeadp-user
   namespace: team-a
 subjects:
   - kind: Group
@@ -41,7 +41,7 @@ subjects:
     apiGroup: rbac.authorization.k8s.io
 roleRef:
   kind: ClusterRole
-  name: kubeopencode-web-user
+  name: kubeadp-web-user
   apiGroup: rbac.authorization.k8s.io
 ```
 
@@ -53,9 +53,9 @@ Create a custom ClusterRole without `pods/exec`:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: kubeopencode-viewer
+  name: kubeadp-viewer
 rules:
-  - apiGroups: ["kubeopencode.io"]
+  - apiGroups: ["kubeadp.io"]
     resources: ["jobs", "agents"]
     verbs: ["get", "list", "watch"]
   - apiGroups: [""]
@@ -74,17 +74,17 @@ The `kubeoc` CLI communicates directly with the Kubernetes API using your kubeco
 
 | Command | Resource | Verbs | Notes |
 |---------|----------|-------|-------|
-| `kubeoc get agents` | `kubeopencode.io` agents | get, list | |
-| `kubeoc get jobs` | `kubeopencode.io` jobs | get, list | |
-| `kubeoc get cronjobs` | `kubeopencode.io` cronjobs | get, list | |
-| `kubeoc get agenttemplates` | `kubeopencode.io` agenttemplates, agents | get, list | Lists agents to count template references |
-| `kubeoc agent attach` | `kubeopencode.io` agents | get, **patch** | `patch` needed for connection heartbeat annotation |
+| `kubeoc get agents` | `kubeadp.io` agents | get, list | |
+| `kubeoc get jobs` | `kubeadp.io` jobs | get, list | |
+| `kubeoc get cronjobs` | `kubeadp.io` cronjobs | get, list | |
+| `kubeoc get agenttemplates` | `kubeadp.io` agenttemplates, agents | get, list | Lists agents to count template references |
+| `kubeoc agent attach` | `kubeadp.io` agents | get, **patch** | `patch` needed for connection heartbeat annotation |
 | `kubeoc agent attach` | `""` pods, pods/exec | get, list, create | Opens a shell in the agent's server pod via exec (needs `pods` to resolve the pod, `pods/exec` to run the shell) |
-| `kubeoc agent suspend/resume` | `kubeopencode.io` agents | get, update | |
-| `kubeoc job stop` | `kubeopencode.io` jobs | get, update | Adds `kubeopencode.io/stop` annotation |
-| `kubeoc job logs` | `kubeopencode.io` jobs, `""` pods, pods/log | get | |
-| `kubeoc cronjob trigger` | `kubeopencode.io` cronjobs | get, patch | Adds `kubeopencode.io/trigger` annotation |
-| `kubeoc cronjob suspend/resume` | `kubeopencode.io` cronjobs | get, update | |
+| `kubeoc agent suspend/resume` | `kubeadp.io` agents | get, update | |
+| `kubeoc job stop` | `kubeadp.io` jobs | get, update | Adds `kubeadp.io/stop` annotation |
+| `kubeoc job logs` | `kubeadp.io` jobs, `""` pods, pods/log | get | |
+| `kubeoc cronjob trigger` | `kubeadp.io` cronjobs | get, patch | Adds `kubeadp.io/trigger` annotation |
+| `kubeoc cronjob suspend/resume` | `kubeadp.io` cronjobs | get, update | |
 
 **Full CLI user ClusterRole:**
 
@@ -95,19 +95,19 @@ metadata:
   name: kubeoc-user
 rules:
 # View all kubeadp resources
-- apiGroups: ["kubeopencode.io"]
+- apiGroups: ["kubeadp.io"]
   resources: ["agents", "agenttemplates", "jobs", "cronjobs"]
   verbs: ["get", "list"]
 # Manage agents (suspend/resume, connection heartbeat during attach)
-- apiGroups: ["kubeopencode.io"]
+- apiGroups: ["kubeadp.io"]
   resources: ["agents"]
   verbs: ["update", "patch"]
 # Manage jobs (stop)
-- apiGroups: ["kubeopencode.io"]
+- apiGroups: ["kubeadp.io"]
   resources: ["jobs"]
   verbs: ["update"]
 # Manage cronjobs (trigger, suspend/resume)
-- apiGroups: ["kubeopencode.io"]
+- apiGroups: ["kubeadp.io"]
   resources: ["cronjobs"]
   verbs: ["update", "patch"]
 # View pod status and logs
@@ -120,9 +120,9 @@ rules:
   verbs: ["create"]
 ```
 
-> **Note:** `kubeoc agent attach` resolves the agent's server pod and execs into it in the agent's own namespace, using the user's own kubeconfig credentials. The user therefore needs `pods` (get, list) and `pods/exec` (create) in the agent's namespace — the `kubeopencode-web-user` ClusterRole shipped in the chart already grants these, as does the `kubeoc-user` ClusterRole above.
+> **Note:** `kubeoc agent attach` resolves the agent's server pod and execs into it in the agent's own namespace, using the user's own kubeconfig credentials. The user therefore needs `pods` (get, list) and `pods/exec` (create) in the agent's namespace — the `kubeadp-web-user` ClusterRole shipped in the chart already grants these, as does the `kubeoc-user` ClusterRole above.
 
-> **Note:** The web-user ClusterRole (`kubeopencode-web-user`) included in the Helm chart already covers all CLI permissions. If a user already has the web-user role, no additional role is needed for `kubeoc`.
+> **Note:** The web-user ClusterRole (`kubeadp-web-user`) included in the Helm chart already covers all CLI permissions. If a user already has the web-user role, no additional role is needed for `kubeoc`.
 
 ## Credential Management
 
@@ -251,14 +251,14 @@ When Jobs need to access private Git servers or internal HTTPS services that use
 ### Recommended: Custom CA Bundle
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: internal-agent
 spec:
-  executorImage: ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest
+  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
   caBundle:
     configMapRef:
       name: corporate-ca-bundle
@@ -309,14 +309,14 @@ For production deployments, consider additional isolation measures:
 ### Example: Enhanced Isolation
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: secure-agent
 spec:
-  executorImage: ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest
+  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
   podSpec:
     # Enhanced isolation with gVisor
     runtimeClassName: gvisor
@@ -346,7 +346,7 @@ See [Private Registry Authentication](features/enterprise.md#private-registry-au
 
 ## Network Proxy Configuration
 
-Enterprise environments often require outbound traffic to pass through a corporate proxy. kubeadp supports proxy configuration at both the Agent level and the cluster level via `KubeOpenCodeConfig`. Agent-level settings override cluster-level settings.
+Enterprise environments often require outbound traffic to pass through a corporate proxy. kubeadp supports proxy configuration at both the Agent level and the cluster level via `KubeadpConfig`. Agent-level settings override cluster-level settings.
 
 See [HTTP/HTTPS Proxy Configuration](features/enterprise.md#httphttps-proxy-configuration) for configuration examples.
 
@@ -383,7 +383,7 @@ See [Pod Configuration](features/pod-configuration.md) for detailed examples.
 
 The controller ClusterRole includes permissions for:
 
-- Jobs, Agents, AgentTemplates, CronJobs, KubeOpenCodeConfigs: full CRUD
+- Jobs, Agents, AgentTemplates, CronJobs, KubeadpConfigs: full CRUD
 - Pods, ConfigMaps, Secrets, Services, Deployments: managed by the controller
 
 When adding custom RBAC, ensure the controller has `agents/finalizers` permission to set owner references with `blockOwnerDeletion` (required on OpenShift).
@@ -401,19 +401,19 @@ The controller creates one Secret per Agent, `<agent>-kubeadp`, owned by the Age
 
 - The server Pod mounts both keys read-only at `/etc/kubeadp` (`KUBEADP_API_TOKEN_FILE`, `KUBEADP_JOBSET_ROOT_KEY_FILE`).
 - Job Pods mount only the `api-token` key, read-only with mode 0400, at `/etc/kubeadp-client`. The jobset root key never leaves the server Pod.
-- The controller and the KubeOpenCode server read the token from the Secret to query job results and to proxy requests to the worker. The server adds the bearer header itself; the token is never forwarded to the browser, written to logs, events or status.
+- The controller and the kubeadp server read the token from the Secret to query job results and to proxy requests to the worker. The server adds the bearer header itself; the token is never forwarded to the browser, written to logs, events or status.
 - Agents get no Kubernetes API rights, as before.
 - The sandbox of a worker job only passes through environment variables on its allow-list. The controller sets `KUBEADP_SANDBOX_ENV_ALLOW` to `OPENCODE_*` plus the environment variable names of the Agent's env-type credentials (names only, never values).
 
 ## REST API Authorization Matrix
 
-When authentication is enabled, every `/api/v1` endpoint enforces a Kubernetes `SubjectAccessReview` (SAR) in the `kubeopencode.io` API group, in the namespace of the request. A route without a rule is refused (default-deny). The table is generated from `internal/server/authz.go` (`RouteAuthzTable`), where each route lists the resource, verb and subresource it needs; grant a capability by granting that RBAC rule. Example ClusterRoles (`viewer`, `operator`, `admin`) are available in the Helm chart when `rbac.examples.enabled=true`.
+When authentication is enabled, every `/api/v1` endpoint enforces a Kubernetes `SubjectAccessReview` (SAR) in the `kubeadp.io` API group, in the namespace of the request. A route without a rule is refused (default-deny). The table is generated from `internal/server/authz.go` (`RouteAuthzTable`), where each route lists the resource, verb and subresource it needs; grant a capability by granting that RBAC rule. Example ClusterRoles (`viewer`, `operator`, `admin`) are available in the Helm chart when `rbac.examples.enabled=true`.
 
 Job actions (`retry`, `kill`, `message`, `commit`, ...) append `actionRequests`; the server does this with its own client after the per-capability check, so a caller holding only `jobs/kill` can kill without holding `update` on `jobs`. The caller's identity is recorded in the request.
 
 | Method & Path | Resource | Verb | Subresource |
 | :--- | :--- | :--- | :--- |
-| `GET /api/v1/info` | `kubeopencodeconfigs` | `get` | — |
+| `GET /api/v1/info` | `kubeadpconfigs` | `get` | — |
 | `GET /api/v1/namespaces` | `jobs` | `list` | — |
 | `GET /api/v1/jobs` | `jobs` | `list` | — |
 | `GET /api/v1/namespaces/{namespace}/jobs` | `jobs` | `list` | — |
@@ -472,8 +472,8 @@ Job actions (`retry`, `kill`, `message`, `commit`, ...) append `actionRequests`;
 | `POST /api/v1/namespaces/{namespace}/agentsessions/{name}/restart` | `agentsessions` | `update` | — |
 | `GET /api/v1/namespaces/{namespace}/agentsessions/{name}/log` | `agentsessions` | `get` | `logs` |
 | `POST /api/v1/namespaces/{namespace}/agentsessions/{name}/message` | `agentsessions` | `update` | `input` |
-| `GET /api/v1/config` | `kubeopencodeconfigs` | `get` | — |
-| `PUT /api/v1/config` | `kubeopencodeconfigs` | `update` | — |
+| `GET /api/v1/config` | `kubeadpconfigs` | `get` | — |
+| `PUT /api/v1/config` | `kubeadpconfigs` | `update` | — |
 | `GET /api/v1/registries` | `registries` | `list` | — |
 | `GET /api/v1/namespaces/{namespace}/registries` | `registries` | `list` | — |
 | `POST /api/v1/namespaces/{namespace}/registries` | `registries` | `create` | — |
@@ -573,4 +573,4 @@ subjects: [{kind: Group, name: "oidc:admins", apiGroup: rbac.authorization.k8s.i
 
 **Provider notes.** Keycloak: add a Group Membership mapper (full path off, add to ID token) or use `realm_access.roles`; allow `offline_access` for refresh (a user or client that may not have offline tokens is not locked out: when the provider refuses the scope, the server retries the login once without it and remembers that for the browser, so the session then lasts as long as the provider's SSO session); when the server reaches Keycloak on an in-cluster address set `discoveryUrl` (the document's issuer must still equal `issuer`). Authelia: scopes `openid profile email groups offline_access`. Entra ID and Okta: use the group/role claim your tenant emits (Entra sends group object IDs and may omit the claim for users in many groups). Google emits no groups claim; use `requiredClaims` such as `hd` and bind RBAC to users.
 
-**Flags** (`kubeopencode server`): `--oidc-issuer`, `--oidc-discovery-url`, `--oidc-client-id`, `--oidc-redirect-url`, `--oidc-scopes`, `--oidc-username-claim`, `--oidc-groups-claim`, `--oidc-username-prefix`, `--oidc-groups-prefix`, `--oidc-allowed-groups`, `--oidc-required-groups`, `--oidc-required-claim`, `--oidc-extra-audiences`, `--oidc-allow-unverified-email`, `--oidc-auth-param`, `--oidc-session-lifetime`, `--oidc-post-logout-redirect-url`, `--oidc-ca-file`; secrets from the environment: `KUBEADP_OIDC_COOKIE_SECRET`, `KUBEADP_OIDC_CLIENT_SECRET`.
+**Flags** (`kubeadp server`): `--oidc-issuer`, `--oidc-discovery-url`, `--oidc-client-id`, `--oidc-redirect-url`, `--oidc-scopes`, `--oidc-username-claim`, `--oidc-groups-claim`, `--oidc-username-prefix`, `--oidc-groups-prefix`, `--oidc-allowed-groups`, `--oidc-required-groups`, `--oidc-required-claim`, `--oidc-extra-audiences`, `--oidc-allow-unverified-email`, `--oidc-auth-param`, `--oidc-session-lifetime`, `--oidc-post-logout-redirect-url`, `--oidc-ca-file`; secrets from the environment: `KUBEADP_OIDC_COOKIE_SECRET`, `KUBEADP_OIDC_CLIENT_SECRET`.

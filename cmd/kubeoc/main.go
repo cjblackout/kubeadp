@@ -1,6 +1,6 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
-// KubeOpenCode CLI for interactive agent sessions.
+// kubeadp CLI for interactive agent sessions.
 package main
 
 import (
@@ -14,7 +14,7 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 // Version information set via ldflags at build time.
@@ -34,13 +34,13 @@ var (
 
 func init() {
 	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
-	utilruntime.Must(kubeopenv1alpha1.AddToScheme(scheme))
+	utilruntime.Must(kubeadpv1alpha1.AddToScheme(scheme))
 }
 
 var rootCmd = &cobra.Command{
 	Use:   "kubeoc",
-	Short: "KubeOpenCode CLI",
-	Long: `kubeoc is the KubeOpenCode CLI for managing agents and jobs.
+	Short: "kubeadp CLI",
+	Long: `kubeoc is the kubeadp CLI for managing agents and jobs.
 
 Commands:
   get agents|jobs|cronjobs|agenttemplates   List resources
@@ -52,7 +52,7 @@ Commands:
 
 Kubeconfig resolution (in priority order):
   1. --kubeconfig flag
-  2. KUBEOPENCODE_KUBECONFIG environment variable
+  2. KUBEADP_KUBECONFIG environment variable
   3. --context flag (selects context within kubeconfig)
   4. KUBECONFIG environment variable
   5. Default ~/.kube/config
@@ -141,14 +141,14 @@ PowerShell:
 
 // getKubeConfig returns a rest.Config with the following priority:
 //  1. --kubeconfig flag
-//  2. KUBEOPENCODE_KUBECONFIG env var (dedicated agent cluster config)
+//  2. KUBEADP_KUBECONFIG env var (dedicated agent cluster config)
 //  3. --context flag (selects context within kubeconfig)
 //  4. KUBECONFIG env var
 //  5. Default ~/.kube/config
 func getKubeConfig() (*rest.Config, error) {
 	kubeconfigPath := kubeconfigFlag
 	if kubeconfigPath == "" {
-		kubeconfigPath = os.Getenv("KUBEOPENCODE_KUBECONFIG")
+		kubeconfigPath = os.Getenv("KUBEADP_KUBECONFIG")
 	}
 
 	if kubeconfigPath != "" {

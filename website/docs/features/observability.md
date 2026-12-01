@@ -16,7 +16,7 @@ OpenCode's OTel support has three complementary layers:
 
 Layer 1 is the prerequisite — it creates the TracerProvider and wires exporters. Layer 3 is automatically active with Layer 1. Layer 2 is an additional opt-in that adds fine-grained LLM call detail.
 
-When you enable observability in KubeOpenCodeConfig, the controller:
+When you enable observability in KubeadpConfig, the controller:
 
 1. Injects `OTEL_EXPORTER_OTLP_ENDPOINT` into agent Pod specs (activates Layers 1 + 3)
 2. Optionally injects `experimental.openTelemetry: true` into the OpenCode config (activates Layer 2)
@@ -25,11 +25,11 @@ When you enable observability in KubeOpenCodeConfig, the controller:
 
 ## Configuration
 
-Observability is configured in the `KubeOpenCodeConfig` cluster-scoped singleton (must be named `cluster`):
+Observability is configured in the `KubeadpConfig` cluster-scoped singleton (must be named `cluster`):
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
-kind: KubeOpenCodeConfig
+apiVersion: kubeadp.io/v1alpha1
+kind: KubeadpConfig
 metadata:
   name: cluster
 spec:
@@ -52,13 +52,13 @@ spec:
       recordContent: false
       # Additional resource attributes on all spans
       resourceAttributes:
-        kubeopencode.cluster.name: "production"
+        kubeadp.cluster.name: "production"
 ```
 
 When using Helm, configure it in `values.yaml`:
 
 ```yaml
-kubeopencodeConfig:
+kubeadpConfig:
   observability:
     openTelemetry:
       enabled: true
@@ -149,10 +149,10 @@ Create the Secret in the controller namespace:
 ```bash
 kubectl create secret generic honeycomb-credentials \
   --from-literal=api-key=your-api-key \
-  -n kubeopencode-system
+  -n kubeadp-system
 ```
 
-When using `secretKeyRef`, the controller injects a helper environment variable that kubelet resolves from the Secret at container startup. The header value is never stored in the KubeOpenCodeConfig resource.
+When using `secretKeyRef`, the controller injects a helper environment variable that kubelet resolves from the Secret at container startup. The header value is never stored in the KubeadpConfig resource.
 
 ## Resource Attributes
 
@@ -160,9 +160,9 @@ The controller automatically injects these resource attributes on all spans:
 
 | Attribute | Source |
 |-----------|--------|
-| `kubeopencode.job.name` | Job resource name (Job Pods only) |
-| `kubeopencode.job.namespace` | Job/Agent namespace |
-| `kubeopencode.agent.name` | Agent or AgentTemplate name |
+| `kubeadp.job.name` | Job resource name (Job Pods only) |
+| `kubeadp.job.namespace` | Job/Agent namespace |
+| `kubeadp.agent.name` | Agent or AgentTemplate name |
 | `k8s.namespace.name` | Namespace |
 | `k8s.pod.name` | Pod name (Downward API for Deployments) |
 
@@ -170,7 +170,7 @@ You can add custom attributes via `resourceAttributes`:
 
 ```yaml
 resourceAttributes:
-  kubeopencode.cluster.name: "production"
+  kubeadp.cluster.name: "production"
   environment: "staging"
 ```
 
@@ -275,8 +275,8 @@ connectors:
     dimensions:
       - name: gen_ai.request.model
       - name: gen_ai.system
-      - name: kubeopencode.agent.name
-      - name: kubeopencode.job.namespace
+      - name: kubeadp.agent.name
+      - name: kubeadp.job.namespace
     metrics_flush_interval: 15s
 
 service:
@@ -301,8 +301,8 @@ make load-otel-images
 # Deploy OTel Collector + Jaeger
 kubectl apply -f deploy/local-dev/otel-observability.yaml
 
-# Enable observability in KubeOpenCodeConfig
-kubectl patch kubeopencodeconfig cluster --type=merge -p \
+# Enable observability in KubeadpConfig
+kubectl patch kubeadpconfig cluster --type=merge -p \
   '{"spec":{"observability":{"openTelemetry":{"enabled":true,"endpoint":"http://otel-collector.observability:4318","enableLLMTraces":true}}}}'
 
 # Port-forward Jaeger UI

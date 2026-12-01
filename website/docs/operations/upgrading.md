@@ -12,13 +12,13 @@ This document describes how to upgrade kubeadp on an existing cluster.
 
 - `helm` CLI installed
 - `kubectl` or `oc` CLI with cluster admin access
-- Access to the target cluster (`kubeopencode-system` namespace)
+- Access to the target cluster (`kubeadp-system` namespace)
 
 ## Migrating from Task and CronTask to Job and CronJob (breaking)
 
-Releases from `v0.2.0-fork.8` on rename the `Task` kind to `Job` and `CronTask` to `CronJob` (same API group, `kubeopencode.io/v1alpha1`). Plan this as a migration, not a routine upgrade:
+Releases from `v0.2.0-fork.8` on rename the `Task` kind to `Job` and `CronTask` to `CronJob` (same API group, `kubeadp.io/v1alpha1`). Plan this as a migration, not a routine upgrade:
 
-> **Installing the new CRDs does not touch your old Tasks, but deleting the old CRDs (`tasks.kubeopencode.io`, `crontasks.kubeopencode.io`) deletes every Task and CronTask.** The new controller does not watch the old kinds.
+> **Installing the new CRDs does not touch your old Tasks, but deleting the old CRDs (`tasks.kubeadp.io`, `crontasks.kubeadp.io`) deletes every Task and CronTask.** The new controller does not watch the old kinds.
 
 1. **Let running Tasks finish** and export what you need to keep: `kubectl get tasks,crontasks -A -o yaml > old-tasks.yaml`. A finished Task keeps its result only in its pod logs and its Agent's worker storage.
 2. **Convert your manifests** (GitOps repositories, Helm charts, instruction files that tell agents to submit Tasks):
@@ -29,16 +29,16 @@ Releases from `v0.2.0-fork.8` on rename the `Task` kind to `Job` and `CronTask` 
    | CronTask `spec.taskTemplate` | CronJob `spec.jobTemplate` |
    | Agent/Template `maxConcurrentTasks` | `maxConcurrentJobs` |
    | CronTask/Config `maxRetainedTasks`, quota `maxTaskStarts`, Config `taskDefaults` | `maxRetainedJobs`, `maxJobStarts`, `jobDefaults` |
-   | label `kubeopencode.io/crontask` | `kubeopencode.io/cronjob` |
+   | label `kubeadp.io/crontask` | `kubeadp.io/cronjob` |
    | short names `tk`, `ct` | `kj`, `kcj` (`kubeoc` keeps the alias `ct` for cronjobs) |
    | REST `/api/v1/.../tasks`, `/crontasks` | `/jobs`, `/cronjobs` |
    | RBAC resources `tasks`, `crontasks` (and `tasks/status`, `tasks/finalizers`) | `jobs`, `cronjobs`, ... plus per-capability subresources (`jobs/kill`, ...), see [Security](../security.md#rest-api-authorization-matrix) |
-   | Metrics `kubeopencode_tasks_total`, `kubeopencode_task_duration_seconds` | `kubeopencode_jobs_total`, `kubeopencode_job_duration_seconds` |
-   | `kubeopencode task-submit`, `/workspace/task.md` | `kubeopencode job-submit`, `/workspace/job.md` |
+   | Metrics `kubeadp_tasks_total`, `kubeadp_task_duration_seconds` | `kubeadp_jobs_total`, `kubeadp_job_duration_seconds` |
+   | `kubeadp task-submit`, `/workspace/task.md` | `kubeadp job-submit`, `/workspace/job.md` |
 
    Fields keep their meaning; `status.session` stays, and Jobs add `status.jobId` and `status.worker` (see [Job actions](../features/job-actions.md)).
 3. **Install the new release and its CRDs** (Step 3 and 4 below). Apply the CRDs with `kubectl apply --server-side -f charts/kubeadp/crds/`; the old CRDs stay in place until you delete them.
-4. **Apply the converted manifests**, check the new Jobs, then delete the old CRDs with `kubectl delete crd tasks.kubeopencode.io crontasks.kubeopencode.io`.
+4. **Apply the converted manifests**, check the new Jobs, then delete the old CRDs with `kubectl delete crd tasks.kubeadp.io crontasks.kubeadp.io`.
 5. **Agents.** The Agent server pod now runs `kubeadp-agent worker`; Git contexts are synced by the `repo-sync` sidecar (the `git-sync` container is gone, `podSpec.systemContainers.gitSync` became `repoSync`); `agentImage` and `attachImage` are ignored. **Enable `persistence` (`sessions` and `workspace`)** on Agents whose jobs must survive a pod restart: the worker keeps job records on the `sessions` volume, and without it a restart makes every Job `lost`.
 6. **Chart values.** The dashboard Service port and the server port are separate (`server.service.port`, `server.containerPort`); a server-only release is possible with `controller.enabled=false` and `server.service.name`; OIDC login is configured under `server.auth.oidc`; example ClusterRoles come with `rbac.examples.enabled`.
 
@@ -47,7 +47,7 @@ Releases from `v0.2.0-fork.8` on rename the `Task` kind to `Job` and `CronTask` 
 ### Step 1: Check Current Version
 
 ```bash
-helm list -n kubeopencode-system
+helm list -n kubeadp-system
 ```
 
 ### Step 2: Review Release Notes
@@ -65,7 +65,7 @@ gh release view NEW_VERSION
 ```bash
 helm upgrade kubeadp oci://ghcr.io/cjblackout/helm-charts/kubeadp \
   --version NEW_VERSION_BARE \
-  --namespace kubeopencode-system
+  --namespace kubeadp-system
 ```
 
 ### Step 4: Apply CRD Updates **(REQUIRED)**
@@ -86,29 +86,29 @@ kubectl apply -f charts/kubeadp/crds/
 ```bash
 helm pull oci://ghcr.io/cjblackout/helm-charts/kubeadp \
   --version NEW_VERSION_BARE --untar
-kubectl apply -f kubeopencode/crds/
-rm -rf kubeopencode/
+kubectl apply -f kubeadp/crds/
+rm -rf kubeadp/
 ```
 
 Verify CRDs are updated:
 
 ```bash
-kubectl get crd jobs.kubeopencode.io -o jsonpath='{.metadata.resourceVersion}'
-kubectl get crd agents.kubeopencode.io -o jsonpath='{.metadata.resourceVersion}'
+kubectl get crd jobs.kubeadp.io -o jsonpath='{.metadata.resourceVersion}'
+kubectl get crd agents.kubeadp.io -o jsonpath='{.metadata.resourceVersion}'
 ```
 
 ### Step 5: Verify Rollout
 
 ```bash
 # Check deployments are running
-kubectl rollout status deployment/kubeadp-controller -n kubeopencode-system
-kubectl rollout status deployment/kubeadp-server -n kubeopencode-system
+kubectl rollout status deployment/kubeadp-controller -n kubeadp-system
+kubectl rollout status deployment/kubeadp-server -n kubeadp-system
 
 # Verify pods are healthy
-kubectl get pods -n kubeopencode-system
+kubectl get pods -n kubeadp-system
 
 # Confirm version
-helm list -n kubeopencode-system
+helm list -n kubeadp-system
 ```
 
 ### Step 6: Validate
@@ -123,7 +123,7 @@ kubectl get agents -A
 kubectl get jobs -A
 
 # Check controller logs for errors
-kubectl logs -n kubeopencode-system deployment/kubeadp-controller --tail=50
+kubectl logs -n kubeadp-system deployment/kubeadp-controller --tail=50
 ```
 
 ## Rollback
@@ -131,7 +131,7 @@ kubectl logs -n kubeopencode-system deployment/kubeadp-controller --tail=50
 If something goes wrong, rollback to the previous version:
 
 ```bash
-helm rollback kubeopencode -n kubeopencode-system
+helm rollback kubeadp -n kubeadp-system
 ```
 
 > **Note**: Helm rollback does **not** rollback CRD changes. If you need to rollback CRDs, manually apply the CRDs from the previous version.

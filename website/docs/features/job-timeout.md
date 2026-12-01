@@ -5,7 +5,7 @@ Jobs support an optional `timeout` field that limits execution duration. When th
 ## Usage
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Job
 metadata:
   name: fix-bug
@@ -47,7 +47,7 @@ Status:
 The `timeout` field works naturally with CronJob since `JobSpec` is embedded in the job template:
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: CronJob
 metadata:
   name: daily-review

@@ -1,4 +1,4 @@
-FROM quay.io/kubeopencode/kubeopencode-agent-devbox:dev
+FROM quay.io/kubeadp/kubeadp-devbox:dev
 
 USER root
 

@@ -4,9 +4,9 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.16.5
-  name: agentsessions.kubeopencode.io
+  name: agentsessions.kubeadp.io
 spec:
-  group: kubeopencode.io
+  group: kubeadp.io
   names:
     kind: AgentSession
     listKind: AgentSessionList

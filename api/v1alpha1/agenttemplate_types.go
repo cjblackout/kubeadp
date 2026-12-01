@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package v1alpha1
 
@@ -70,7 +70,7 @@ type AgentTemplateSpec struct {
 	// AttachImage specifies the lightweight image used for --attach Pods.
 	//
 	// Deprecated: ignored. Job Pods submit jobs to the Agent's kubeadp-agent
-	// worker through kubeopencode job-submit from the system image; no
+	// worker through kubeadp job-submit from the system image; no
 	// attach image is used any more. Kept for CRD compatibility.
 	// +optional
 	AttachImage string `json:"attachImage,omitempty"`

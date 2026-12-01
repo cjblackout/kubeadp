@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package middleware
 
@@ -12,7 +12,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	kubetesting "k8s.io/client-go/testing"
 
-	"github.com/kubeopencode/kubeopencode/internal/server/oidc"
+	"github.com/cjblackout/kubeadp/internal/server/oidc"
 
 	"k8s.io/client-go/kubernetes/fake"
 )

@@ -1,4 +1,4 @@
-# golangci-lint configuration for KubeOpenCode
+# golangci-lint configuration for kubeadp
 # Version is auto-detected by ci/lint/run-lint.sh based on go.mod
 # Reference: https://golangci-lint.run/docs/usage/configuration/
 

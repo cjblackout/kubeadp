@@ -28,13 +28,13 @@ This is the most critical step. kubeadp runs [OpenCode](https://opencode.ai) und
 ### Minimal Configuration
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: my-agent
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
   config:
     $schema: https://opencode.ai/config.json
     model: anthropic/claude-sonnet-4-5
@@ -73,13 +73,13 @@ type: Opaque
 stringData:
   ANTHROPIC_API_KEY: "sk-ant-xxxxx"
 ---
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: my-agent
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
   config:
     $schema: https://opencode.ai/config.json
     model: anthropic/claude-sonnet-4-5
@@ -153,7 +153,7 @@ When configuring an Agent, the controller resolves images as follows:
 
 ### Deprecated Fields
 
-`agentImage` and `attachImage` are deprecated and **ignored**: Job Pods that reference an Agent run `kubeopencode job-submit` from the KubeOpenCode system image and submit a job to the Agent's kubeadp-agent worker. The fields are still accepted for compatibility.
+`agentImage` and `attachImage` are deprecated and **ignored**: Job Pods that reference an Agent run `kubeadp job-submit` from the kubeadp system image and submit a job to the Agent's kubeadp-agent worker. The fields are still accepted for compatibility.
 
 ### System Containers and Extra Environment Variables
 
@@ -201,7 +201,7 @@ See [Pod Configuration](features/pod-configuration.md) for detailed examples.
 The default `devbox` image includes Go, Node.js, and Python. If your project needs a different runtime (Rust, Java, Ruby, etc.), build a custom executor image:
 
 ```dockerfile
-FROM ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest
+FROM ghcr.io/cjblackout/kubeadp-devbox:latest
 
 # Add your language runtime
 RUN apt-get update && apt-get install -y \
@@ -241,7 +241,7 @@ make agent-buildx AGENT=opencode
 make agent-buildx AGENT=devbox
 ```
 
-For detailed guidance on building custom agent images, see the [Agent Developer Guide](https://github.com/kubeopencode/kubeopencode/tree/main/agents).
+For detailed guidance on building custom agent images, see the [Agent Developer Guide](https://github.com/cjblackout/kubeadp/tree/main/agents).
 
 ## Step 3: Set the Workspace Directory
 
@@ -327,7 +327,7 @@ spec:
         ref: main
       mountPath: code/         # Available at /workspace/code/
 
-    # Inline text context (written to .kubeopencode/context.md)
+    # Inline text context (written to .kubeadp/context.md)
     - name: coding-standards
       description: "Team coding guidelines"
       type: Text
@@ -426,7 +426,7 @@ type: Opaque
 stringData:
   ANTHROPIC_API_KEY: "sk-ant-xxxxx"
 ---
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: team-agent
@@ -449,11 +449,11 @@ spec:
 
   # Step 2: Images (optional — defaults work for most cases)
   # kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:2026.11.71
-  # executorImage: ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest
+  # executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
 
   # Step 3: Workspace
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
 
   # Step 4: Features
   persistence:
@@ -493,15 +493,15 @@ spec:
 If multiple Agents share common configuration (images, credentials, model), extract it into an AgentTemplate:
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: AgentTemplate
 metadata:
   name: team-base
   namespace: my-team
 spec:
-  executorImage: ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest
+  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
   config:
     $schema: https://opencode.ai/config.json
     model: anthropic/claude-sonnet-4-5
@@ -511,7 +511,7 @@ spec:
       secretRef:
         name: ai-credentials
 ---
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: frontend-agent
@@ -545,7 +545,7 @@ Once your Agent is running, submit Jobs to it:
 
 ```bash
 kubectl apply -n my-team -f - <<EOF
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Job
 metadata:
   name: fix-login-bug
@@ -561,7 +561,7 @@ kubectl get job -n my-team -w
 
 ## Further Reading: Repo-as-Agent Pattern
 
-The kubeadp team's own agent — [kubeopencode-agent](https://github.com/kubeopencode/kubeopencode-agent) — follows the **Repo-as-Agent** pattern: a dedicated Git repository that *is* the agent, containing its identity, cross-repo context, team knowledge, skills, and scheduled workflows. The Agent you configure with kubeadp is designed to work this way.
+The kubeadp team's own agent — [kubeadp-agent](https://github.com/cjblackout/kubeadp-agent) — follows the **Repo-as-Agent** pattern: a dedicated Git repository that *is* the agent, containing its identity, cross-repo context, team knowledge, skills, and scheduled workflows. The Agent you configure with kubeadp is designed to work this way.
 
 Read more about this pattern and how we built it: [Whatever You Want to Build, Build an Agent First](/blog/repo-as-agent).
 

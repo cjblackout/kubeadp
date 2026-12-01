@@ -52,7 +52,7 @@ describe('AgentDetailPage', () => {
 
     await waitFor(() => {
       expect(screen.getByText('Executor Image')).toBeInTheDocument();
-      expect(screen.getByText('ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest')).toBeInTheDocument();
+      expect(screen.getByText('ghcr.io/cjblackout/kubeadp-devbox:latest')).toBeInTheDocument();
     });
 
     expect(screen.getByText('KubeADP / Worker Image')).toBeInTheDocument();
@@ -171,7 +171,7 @@ describe('AgentDetailPage', () => {
 
     await waitFor(() => {
       expect(screen.getByText('Plugins (2)')).toBeInTheDocument();
-      expect(screen.getByText('@kubeopencode/opencode-slack-plugin')).toBeInTheDocument();
+      expect(screen.getByText('@kubeadp/opencode-slack-plugin')).toBeInTheDocument();
       expect(screen.getByText('opencode-plugin-otel')).toBeInTheDocument();
     });
 

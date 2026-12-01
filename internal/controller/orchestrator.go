@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package controller
 
@@ -16,7 +16,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 const (
@@ -27,9 +27,9 @@ const (
 	// OrchestratorConfigMountDir is where the supervisor configuration is mounted.
 	OrchestratorConfigMountDir = "/etc/agent-orchestrate"
 	// OrchestratorConfigHashAnnotationKey carries the supervisor configuration hash on the pod template.
-	OrchestratorConfigHashAnnotationKey = "kubeopencode.io/orchestrator-config-hash"
+	OrchestratorConfigHashAnnotationKey = "kubeadp.io/orchestrator-config-hash"
 	// InstructionsHashAnnotationKey carries the instruction files hash on the pod template.
-	InstructionsHashAnnotationKey = "kubeopencode.io/instructions-hash"
+	InstructionsHashAnnotationKey = "kubeadp.io/instructions-hash"
 	// InstructionsMountPath is where the instruction files are mounted read-only.
 	InstructionsMountPath = "/etc/kubeadp-agent/instructions"
 	// PreviewServiceSuffix is appended to the Agent name for the preview Service.
@@ -48,38 +48,38 @@ const (
 )
 
 // agentRole returns the role of an Agent (worker unless set otherwise).
-func agentRole(agent *kubeopenv1alpha1.Agent) kubeopenv1alpha1.AgentRole {
-	if agent.Spec.Role == kubeopenv1alpha1.AgentRoleOrchestrator {
-		return kubeopenv1alpha1.AgentRoleOrchestrator
+func agentRole(agent *kubeadpv1alpha1.Agent) kubeadpv1alpha1.AgentRole {
+	if agent.Spec.Role == kubeadpv1alpha1.AgentRoleOrchestrator {
+		return kubeadpv1alpha1.AgentRoleOrchestrator
 	}
-	return kubeopenv1alpha1.AgentRoleWorker
+	return kubeadpv1alpha1.AgentRoleWorker
 }
 
 // IsOrchestrator reports whether the Agent runs the orchestrator daemon.
-func IsOrchestrator(agent *kubeopenv1alpha1.Agent) bool {
-	return agentRole(agent) == kubeopenv1alpha1.AgentRoleOrchestrator
+func IsOrchestrator(agent *kubeadpv1alpha1.Agent) bool {
+	return agentRole(agent) == kubeadpv1alpha1.AgentRoleOrchestrator
 }
 
-func orchestratorSpec(agent *kubeopenv1alpha1.Agent) *kubeopenv1alpha1.OrchestratorConfig {
+func orchestratorSpec(agent *kubeadpv1alpha1.Agent) *kubeadpv1alpha1.OrchestratorConfig {
 	if agent.Spec.Orchestrator == nil {
-		return &kubeopenv1alpha1.OrchestratorConfig{}
+		return &kubeadpv1alpha1.OrchestratorConfig{}
 	}
 	return agent.Spec.Orchestrator
 }
 
-func a2aEnabled(o *kubeopenv1alpha1.OrchestratorConfig) bool {
+func a2aEnabled(o *kubeadpv1alpha1.OrchestratorConfig) bool {
 	return o.A2A == nil || o.A2A.Enabled == nil || *o.A2A.Enabled
 }
 
 // orchestratorPort is the listen port of the orchestrator API and A2A surface.
-func orchestratorPort(agent *kubeopenv1alpha1.Agent) int32 {
+func orchestratorPort(agent *kubeadpv1alpha1.Agent) int32 {
 	if a := orchestratorSpec(agent).A2A; a != nil && a.Port != 0 {
 		return a.Port
 	}
 	return DefaultA2APort
 }
 
-func webTerminalPort(o *kubeopenv1alpha1.OrchestratorConfig) int32 {
+func webTerminalPort(o *kubeadpv1alpha1.OrchestratorConfig) int32 {
 	if o.WebTerminal != nil && o.WebTerminal.Port != 0 {
 		return o.WebTerminal.Port
 	}
@@ -102,7 +102,7 @@ func SessionWorkDir(workspaceDir, session string) string {
 }
 
 // SessionID returns the session UUID: spec.sessionId or the UUIDv5 of the name.
-func SessionID(s *kubeopenv1alpha1.AgentSession) string {
+func SessionID(s *kubeadpv1alpha1.AgentSession) string {
 	if s.Spec.SessionID != "" {
 		return strings.ToLower(s.Spec.SessionID)
 	}
@@ -117,7 +117,7 @@ func SessionID(s *kubeopenv1alpha1.AgentSession) string {
 }
 
 // SessionRemoteName returns the remote-control name of a session.
-func SessionRemoteName(s *kubeopenv1alpha1.AgentSession) string {
+func SessionRemoteName(s *kubeadpv1alpha1.AgentSession) string {
 	if s.Spec.RemoteName != "" {
 		return s.Spec.RemoteName
 	}
@@ -159,7 +159,7 @@ type supervisorConfig struct {
 }
 
 // renderSupervisorSession renders one AgentSession as a supervisor session entry.
-func renderSupervisorSession(s *kubeopenv1alpha1.AgentSession, workspaceDir string) supervisorSession {
+func renderSupervisorSession(s *kubeadpv1alpha1.AgentSession, workspaceDir string) supervisorSession {
 	args := s.Spec.ClaudeArgs
 	if len(args) == 0 {
 		args = []string{defaultSessionArgs, "--remote-control", SessionRemoteName(s)}
@@ -184,20 +184,20 @@ func renderSupervisorSession(s *kubeopenv1alpha1.AgentSession, workspaceDir stri
 }
 
 // SessionConfigHash is the hash of the rendered supervisor entry of a session.
-func SessionConfigHash(s *kubeopenv1alpha1.AgentSession, workspaceDir string) string {
+func SessionConfigHash(s *kubeadpv1alpha1.AgentSession, workspaceDir string) string {
 	b, _ := json.Marshal(renderSupervisorSession(s, workspaceDir))
 	return fmt.Sprintf("%x", sha256.Sum256(b))[:16]
 }
 
 // sortedSessions returns the sessions ordered by name.
-func sortedSessions(sessions []kubeopenv1alpha1.AgentSession) []kubeopenv1alpha1.AgentSession {
-	out := append([]kubeopenv1alpha1.AgentSession(nil), sessions...)
+func sortedSessions(sessions []kubeadpv1alpha1.AgentSession) []kubeadpv1alpha1.AgentSession {
+	out := append([]kubeadpv1alpha1.AgentSession(nil), sessions...)
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
 }
 
 // RenderOrchestratorConfig renders the supervisor configuration (config.json).
-func RenderOrchestratorConfig(agent *kubeopenv1alpha1.Agent, sessions []kubeopenv1alpha1.AgentSession, workspaceDir string) []byte {
+func RenderOrchestratorConfig(agent *kubeadpv1alpha1.Agent, sessions []kubeadpv1alpha1.AgentSession, workspaceDir string) []byte {
 	cfg := supervisorConfig{Sessions: []supervisorSession{}}
 	if sv := orchestratorSpec(agent).Supervisor; sv != nil {
 		cfg.HeartbeatIntervalSecs, cfg.StaleHeartbeatSecs, cfg.ShutdownGraceSecs = sv.HeartbeatIntervalSecs, sv.StaleHeartbeatSecs, sv.ShutdownGraceSecs
@@ -211,7 +211,7 @@ func RenderOrchestratorConfig(agent *kubeopenv1alpha1.Agent, sessions []kubeopen
 }
 
 // BuildOrchestratorConfigMap creates the ConfigMap holding the supervisor configuration.
-func BuildOrchestratorConfigMap(agent *kubeopenv1alpha1.Agent, config []byte) *corev1.ConfigMap {
+func BuildOrchestratorConfigMap(agent *kubeadpv1alpha1.Agent, config []byte) *corev1.ConfigMap {
 	return &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{Name: OrchestratorConfigMapName(agent.Name), Namespace: agent.Namespace, Labels: getServerLabels(agent.Name)},
 		Data:       map[string]string{OrchestratorConfigKey: string(config)},
@@ -219,7 +219,7 @@ func BuildOrchestratorConfigMap(agent *kubeopenv1alpha1.Agent, config []byte) *c
 }
 
 // ValidateSessionGrants applies the supervisor grants rules (SPEC 6.4) that the CRD enforces with CEL.
-func ValidateSessionGrants(s *kubeopenv1alpha1.AgentSessionSpec) error {
+func ValidateSessionGrants(s *kubeadpv1alpha1.AgentSessionSpec) error {
 	if s.Grants == nil {
 		return nil
 	}
@@ -242,7 +242,7 @@ func ValidateSessionGrants(s *kubeopenv1alpha1.AgentSessionSpec) error {
 }
 
 // instructionSources returns the projected sources for the instruction files.
-func instructionSources(agent *kubeopenv1alpha1.Agent, sessions []kubeopenv1alpha1.AgentSession) []corev1.VolumeProjection {
+func instructionSources(agent *kubeadpv1alpha1.Agent, sessions []kubeadpv1alpha1.AgentSession) []corev1.VolumeProjection {
 	ins := orchestratorSpec(agent).Instructions
 	var out []corev1.VolumeProjection
 	src := func(name string, optional *bool, items ...corev1.KeyToPath) {
@@ -272,7 +272,7 @@ func instructionSources(agent *kubeopenv1alpha1.Agent, sessions []kubeopenv1alph
 // buildSessionCloneInit builds the init container cloning a session repository
 // into its workdir. Credentials reach git through a credential helper that reads
 // env vars, never through .git/config or the URL.
-func buildSessionCloneInit(s *kubeopenv1alpha1.AgentSession, image, workspaceDir string) corev1.Container {
+func buildSessionCloneInit(s *kubeadpv1alpha1.AgentSession, image, workspaceDir string) corev1.Container {
 	repo := s.Spec.Repo
 	env := []corev1.EnvVar{
 		{Name: "HOME", Value: DefaultHomeDir}, {Name: "GIT_TERMINAL_PROMPT", Value: "0"},
@@ -339,7 +339,7 @@ func setEnv(env []corev1.EnvVar, vars ...corev1.EnvVar) []corev1.EnvVar {
 // applyOrchestrator turns the worker Deployment built by BuildServerDeployment
 // into the Deployment of an orchestrator: supervisor configuration, instruction
 // files, session clones, A2A identity and the optional web terminal.
-func applyOrchestrator(dep *appsv1.Deployment, agent *kubeopenv1alpha1.Agent, agentCfg agentConfig, sessions []kubeopenv1alpha1.AgentSession, configHash, instructionsHash string) {
+func applyOrchestrator(dep *appsv1.Deployment, agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, sessions []kubeadpv1alpha1.AgentSession, configHash, instructionsHash string) {
 	o := orchestratorSpec(agent)
 	pod := &dep.Spec.Template.Spec
 	main := &pod.Containers[0]
@@ -415,7 +415,7 @@ func applyOrchestrator(dep *appsv1.Deployment, agent *kubeopenv1alpha1.Agent, ag
 }
 
 // orchestratorServiceExtras adds the orchestrator labels and ports to the Agent Service.
-func orchestratorServiceExtras(svc *corev1.Service, agent *kubeopenv1alpha1.Agent) {
+func orchestratorServiceExtras(svc *corev1.Service, agent *kubeadpv1alpha1.Agent) {
 	o := orchestratorSpec(agent)
 	if o.A2A != nil {
 		for k, v := range o.A2A.Labels {
@@ -429,7 +429,7 @@ func orchestratorServiceExtras(svc *corev1.Service, agent *kubeopenv1alpha1.Agen
 }
 
 // BuildPreviewService creates the Service exposing the preview port range, or nil.
-func BuildPreviewService(agent *kubeopenv1alpha1.Agent) *corev1.Service {
+func BuildPreviewService(agent *kubeadpv1alpha1.Agent) *corev1.Service {
 	p := orchestratorSpec(agent).Preview
 	if p == nil {
 		return nil

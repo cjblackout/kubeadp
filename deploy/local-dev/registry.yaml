@@ -1,4 +1,4 @@
-# Copyright Contributors to the KubeOpenCode project
+# Copyright Contributors to the kubeadp project
 # Registry for local testing
 #
 # A Registry is a namespace-scoped catalog of agent assets — executor images,
@@ -6,7 +6,7 @@
 # This sample exercises all three asset types so the UI can render images,
 # skills, plugins, conditions, and summary counts in local-dev.
 #
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Registry
 metadata:
   name: team-catalog
@@ -24,14 +24,14 @@ spec:
         tags: [general, multi-language]
         tools: [git, make, curl, jq, python, node, go]
         baseImage: "ubuntu:22.04"
-        maintainer: "kubeopencode-team"
+        maintainer: "kubeadp-team"
     - name: kubeadp-agent
       image: "ghcr.io/cjblackout/kubeadp-agent:latest"
       metadata:
         description: "kubeadp-agent worker with the bundled opencode CLI engine"
         category: agent
         tags: [worker, opencode]
-        maintainer: "kubeopencode-team"
+        maintainer: "kubeadp-team"
 
   # Skills — Git-hosted SKILL.md sources
   skills:
@@ -44,21 +44,21 @@ spec:
       metadata:
         description: "Anthropic-published reusable skills"
         tags: [anthropic, general]
-    - name: kubeopencode-skills
+    - name: kubeadp-skills
       git:
-        repository: "https://github.com/kubeopencode/skills.git"
+        repository: "https://github.com/kubeadp/skills.git"
         ref: main
-        path: kubeopencode/skills/
+        path: kubeadp/skills/
         names: [kubeoc]
       metadata:
-        description: "KubeOpenCode-specific skills"
-        tags: [kubeopencode]
+        description: "kubeadp-specific skills"
+        tags: [kubeadp]
 
   # Plugins — OpenCode plugins resolved via npm
   plugins:
     - name: slack-integration
       plugin:
-        name: "@kubeopencode/opencode-slack-plugin@^1.0.0"
+        name: "@kubeadp/opencode-slack-plugin@^1.0.0"
         target: server
       metadata:
         description: "Slack bot integration for OpenCode notifications and commands"

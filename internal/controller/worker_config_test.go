@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package controller
 
@@ -9,19 +9,19 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 func TestRenderWorkerConfigGolden(t *testing.T) {
 	ptrBool := func(b bool) *bool { return &b }
 	ptrInt32 := func(i int32) *int32 { return &i }
-	engAgy := kubeopenv1alpha1.AgentEngineAgy
-	engOpenCode := kubeopenv1alpha1.AgentEngineOpenCode
+	engAgy := kubeadpv1alpha1.AgentEngineAgy
+	engOpenCode := kubeadpv1alpha1.AgentEngineOpenCode
 	proxyVal := "http://proxy.corp.internal:8080"
 
-	clusterCfg := &kubeopenv1alpha1.KubeOpenCodeConfig{
-		Spec: kubeopenv1alpha1.KubeOpenCodeConfigSpec{
-			WorkerDefaults: &kubeopenv1alpha1.WorkerConfig{
+	clusterCfg := &kubeadpv1alpha1.KubeadpConfig{
+		Spec: kubeadpv1alpha1.KubeadpConfigSpec{
+			WorkerDefaults: &kubeadpv1alpha1.WorkerConfig{
 				MaxParallel:       ptrInt32(4),
 				GCMaxAgeDays:      ptrInt32(14),
 				DefaultModel:      "default-cluster-model",
@@ -31,48 +31,48 @@ func TestRenderWorkerConfigGolden(t *testing.T) {
 		},
 	}
 
-	tmpl := &kubeopenv1alpha1.AgentTemplate{
-		Spec: kubeopenv1alpha1.AgentTemplateSpec{
+	tmpl := &kubeadpv1alpha1.AgentTemplate{
+		Spec: kubeadpv1alpha1.AgentTemplateSpec{
 			Engine: &engAgy,
-			Worker: &kubeopenv1alpha1.WorkerConfig{
+			Worker: &kubeadpv1alpha1.WorkerConfig{
 				MaxParallel:  ptrInt32(8),
 				DefaultModel: "template-model",
 				StallMinutes: ptrInt32(20),
-				A2A: &kubeopenv1alpha1.WorkerA2AConfig{
+				A2A: &kubeadpv1alpha1.WorkerA2AConfig{
 					InterruptMinSecs: ptrInt32(15),
 					LiveStdin:        ptrBool(true),
 					Echo:             ptrBool(true),
 				},
-				Sandbox: &kubeopenv1alpha1.WorkerSandboxConfig{
+				Sandbox: &kubeadpv1alpha1.WorkerSandboxConfig{
 					ROPaths: []string{"/etc/global-instructions", "/workspace/shared"},
 				},
 			},
 		},
 	}
 
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-agent",
 			Namespace: "default",
 		},
-		Spec: kubeopenv1alpha1.AgentSpec{
+		Spec: kubeadpv1alpha1.AgentSpec{
 			Engine: &engAgy,
-			Worker: &kubeopenv1alpha1.WorkerConfig{
+			Worker: &kubeadpv1alpha1.WorkerConfig{
 				MaxParallel:       ptrInt32(16), // Overrides tmpl (8) and cluster (4)
 				LaunchTimeoutSecs: ptrInt32(25),
 				MaxRuntime:        "1h30m",
-				Proxy: &kubeopenv1alpha1.WorkerProxyConfig{
-					HTTP: &kubeopenv1alpha1.ValueOrSecretRef{
+				Proxy: &kubeadpv1alpha1.WorkerProxyConfig{
+					HTTP: &kubeadpv1alpha1.ValueOrSecretRef{
 						Value: &proxyVal,
 					},
-					HTTPS: &kubeopenv1alpha1.ValueOrSecretRef{
+					HTTPS: &kubeadpv1alpha1.ValueOrSecretRef{
 						SecretKeyRef: &corev1.SecretKeySelector{
 							LocalObjectReference: corev1.LocalObjectReference{Name: "proxy-secret"},
 							Key:                  "https_proxy",
 						},
 					},
 				},
-				Hindsight: &kubeopenv1alpha1.WorkerHindsightConfig{
+				Hindsight: &kubeadpv1alpha1.WorkerHindsightConfig{
 					Enabled:    ptrBool(true),
 					Bank:       "bank-42",
 					AutoRecall: ptrBool(true),
@@ -81,7 +81,7 @@ func TestRenderWorkerConfigGolden(t *testing.T) {
 						Key:                  "key",
 					},
 				},
-				RemoteControl: &kubeopenv1alpha1.WorkerRemoteControlConfig{
+				RemoteControl: &kubeadpv1alpha1.WorkerRemoteControlConfig{
 					Enabled:   ptrBool(true),
 					Autostart: ptrBool(true),
 					CheckSecs: ptrInt32(20),
@@ -151,21 +151,21 @@ func TestRenderWorkerConfigGolden(t *testing.T) {
 func TestRenderWorkerConfigValidationErrors(t *testing.T) {
 	ptrInt32 := func(i int32) *int32 { return &i }
 
-	agent := &kubeopenv1alpha1.Agent{
-		Spec: kubeopenv1alpha1.AgentSpec{
-			Worker: &kubeopenv1alpha1.WorkerConfig{
+	agent := &kubeadpv1alpha1.Agent{
+		Spec: kubeadpv1alpha1.AgentSpec{
+			Worker: &kubeadpv1alpha1.WorkerConfig{
 				MaxParallel:       ptrInt32(100), // Out of bounds (1-64)
 				GCMaxAgeDays:      ptrInt32(0),   // Must be >= 1
 				StallMinutes:      ptrInt32(-1),  // Must be >= 1
 				LaunchTimeoutSecs: ptrInt32(0),   // Must be >= 1
 				ShutdownGraceSecs: ptrInt32(0),   // Must be >= 1
-				RemoteControl: &kubeopenv1alpha1.WorkerRemoteControlConfig{
+				RemoteControl: &kubeadpv1alpha1.WorkerRemoteControlConfig{
 					CheckSecs: ptrInt32(5), // Minimum 10
 				},
-				A2A: &kubeopenv1alpha1.WorkerA2AConfig{
+				A2A: &kubeadpv1alpha1.WorkerA2AConfig{
 					InboxTTLDurationSecs: ptrInt32(3), // Minimum 10
 				},
-				Sandbox: &kubeopenv1alpha1.WorkerSandboxConfig{
+				Sandbox: &kubeadpv1alpha1.WorkerSandboxConfig{
 					ROPaths: []string{"relative/path", "/var/../etc"},
 				},
 			},

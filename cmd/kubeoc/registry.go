@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package main
 
@@ -10,7 +10,7 @@ import (
 	"github.com/spf13/cobra"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 func newGetRegistriesCmd() *cobra.Command {
@@ -48,7 +48,7 @@ Examples:
 				return fmt.Errorf("failed to create kubernetes client: %w", err)
 			}
 
-			var registries kubeopenv1alpha1.RegistryList
+			var registries kubeadpv1alpha1.RegistryList
 			listOpts := []client.ListOption{}
 			if namespace != "" {
 				listOpts = append(listOpts, client.InNamespace(namespace))

@@ -6,7 +6,7 @@ Accepted (Implemented)
 
 ## Context
 
-KubeOpenCode runs OpenCode CLI in Kubernetes Pods to execute AI-powered tasks. OpenCode has a permission system that prompts users for approval before executing certain operations (bash commands, file edits, external directory access, etc.).
+kubeadp runs OpenCode CLI in Kubernetes Pods to execute AI-powered tasks. OpenCode has a permission system that prompts users for approval before executing certain operations (bash commands, file edits, external directory access, etc.).
 
 ### The Problem
 
@@ -132,13 +132,13 @@ We chose environment variable because:
 If users want to restrict permissions for security, they can configure in `Agent.spec.config`:
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: restricted-agent
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
   config:
     permission:
       bash:
@@ -180,7 +180,7 @@ This config will **override** the default `OPENCODE_PERMISSION="allow"` for the 
 For production environments with sensitive data:
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: secure-agent
@@ -204,4 +204,4 @@ spec:
 - [OpenCode Config Schema](https://opencode.ai/config.json)
 - OpenCode source: `packages/opencode/src/config/config.ts`
 - OpenCode source: `packages/opencode/src/permission/next.ts`
-- KubeOpenCode implementation: `internal/controller/pod_builder.go`
+- kubeadp implementation: `internal/controller/pod_builder.go`

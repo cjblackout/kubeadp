@@ -18,7 +18,7 @@ kubeadp is in **early alpha** (v0.2.x). The API (`v1alpha1`) may introduce break
 - **Other IM platforms** — Microsoft Teams, Lark/Feishu, and other enterprise messaging tools
 - **ChatOps patterns** — Trigger jobs, check agent status, and review results without leaving your messaging app
 
-Plugin infrastructure ([ADR 0034](https://github.com/kubeopencode/kubeopencode/blob/main/docs/adr/0034-plugin-support-and-slack-integration.md) Part 1) is implemented. Slack integration (Part 2) is pending.
+Plugin infrastructure ([ADR 0034](https://github.com/cjblackout/kubeadp/blob/main/docs/adr/0034-plugin-support-and-slack-integration.md) Part 1) is implemented. Slack integration (Part 2) is pending.
 
 This direction focuses on **usability** — reducing the friction between "I need an AI agent to do something" and getting the result.
 
@@ -53,7 +53,7 @@ AI agents often need to run E2E tests against Kind clusters, build container ima
 
 kubeadp itself does not need code changes — the Agent `podSpec` already supports `runtimeClassName` passthrough. What's needed is **cluster configuration guidance**: documentation and best practices for administrators to enable DinD capabilities using approaches like Sysbox, Rootless Podman, or Kata Containers, depending on their security and platform requirements.
 
-See [ADR 0029](https://github.com/kubeopencode/kubeopencode/blob/main/docs/adr/0029-sysbox-dind-support.md) for the full evaluation of approaches and phased adoption strategy.
+See [ADR 0029](https://github.com/cjblackout/kubeadp/blob/main/docs/adr/0029-sysbox-dind-support.md) for the full evaluation of approaches and phased adoption strategy.
 
 ## Recently Added
 
@@ -83,7 +83,7 @@ These features have been implemented and are available in the current release:
 - **Public Registry** — Community-driven catalog of AgentTemplates, skills, and plugins
 - **Private Registry** — Enterprise registry for internal team templates and credentials
 
-See [ADR 0036](https://github.com/kubeopencode/kubeopencode/blob/main/docs/adr/0036-agent-registry.md) for the design.
+See [ADR 0036](https://github.com/cjblackout/kubeadp/blob/main/docs/adr/0036-agent-registry.md) for the design.
 
 ## Deferred
 
@@ -91,4 +91,4 @@ See [ADR 0036](https://github.com/kubeopencode/kubeopencode/blob/main/docs/adr/0
 
 **Status**: Waiting for upstream OpenCode support
 
-Track per-Job token consumption and estimated cost. Blocked on OpenCode lacking machine-readable output for token statistics. See [ADR 0013](https://github.com/kubeopencode/kubeopencode/blob/main/docs/adr/0013-defer-token-usage-tracking.md) for details.
+Track per-Job token consumption and estimated cost. Blocked on OpenCode lacking machine-readable output for token statistics. See [ADR 0013](https://github.com/cjblackout/kubeadp/blob/main/docs/adr/0013-defer-token-usage-tracking.md) for details.

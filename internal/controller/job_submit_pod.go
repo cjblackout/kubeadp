@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package controller
 
@@ -10,7 +10,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 const (
@@ -24,11 +24,11 @@ const (
 	// JobProjectAnnotation selects the project a Job runs in. The value is
 	// the name of a git repository directory directly under the Agent workspace
 	// directory (for example the mount directory of an Agent git context).
-	JobProjectAnnotation = "kubeopencode.io/project"
+	JobProjectAnnotation = "kubeadp.io/project"
 
 	// JobModelAnnotation selects the model (provider/model) a Job uses
 	// instead of the engine default from the Agent configuration.
-	JobModelAnnotation = "kubeopencode.io/model"
+	JobModelAnnotation = "kubeadp.io/model"
 
 	// DefaultJobProject is the project (git repository directory under the
 	// worker workspace root) a Job runs in when the Job does not select
@@ -38,7 +38,7 @@ const (
 
 // jobAgentName returns the name of the Agent a Job references, or "" for a
 // Job without agentRef.
-func jobAgentName(job *kubeopenv1alpha1.Job) string {
+func jobAgentName(job *kubeadpv1alpha1.Job) string {
 	if job.Spec.AgentRef == nil {
 		return ""
 	}
@@ -69,7 +69,7 @@ func buildKubeadpClientVolume(secretName string) corev1.Volume {
 // jobProject returns the project a Job runs in: explicit spec.project,
 // else the explicit annotation, else the first git mount below the workspace directory,
 // else the default project.
-func jobProject(job *kubeopenv1alpha1.Job, workspaceDir string, gitMounts []gitMount) string {
+func jobProject(job *kubeadpv1alpha1.Job, workspaceDir string, gitMounts []gitMount) string {
 	if job.Spec.Project != "" {
 		return path.Base(path.Clean(job.Spec.Project))
 	}
@@ -94,9 +94,9 @@ func jobProject(job *kubeopenv1alpha1.Job, workspaceDir string, gitMounts []gitM
 }
 
 // buildJobSubmitCommand returns the command of the Job Pod container:
-// `kubeopencode job-submit` with the worker URL, the prompt file written by
+// `kubeadp job-submit` with the worker URL, the prompt file written by
 // the context init, the token file, the project and the Job timeout.
-func buildJobSubmitCommand(job *kubeopenv1alpha1.Job, cfg agentConfig, serverURL, project string) []string {
+func buildJobSubmitCommand(job *kubeadpv1alpha1.Job, cfg agentConfig, serverURL, project string) []string {
 	engine := "opencode"
 	if cfg.engine != nil && *cfg.engine != "" {
 		engine = string(*cfg.engine)
@@ -105,7 +105,7 @@ func buildJobSubmitCommand(job *kubeopenv1alpha1.Job, cfg agentConfig, serverURL
 	}
 
 	cmd := []string{
-		"/kubeopencode", "job-submit",
+		"/kubeadp", "job-submit",
 		"--url", serverURL,
 		"--job-file", cfg.workspaceDir + "/job.md",
 		"--token-file", KubeadpClientMountPath + "/" + KubeadpAPITokenKey,
@@ -188,7 +188,7 @@ func buildJobSubmitCommand(job *kubeopenv1alpha1.Job, cfg agentConfig, serverURL
 func workspaceInitScript(workspaceDir, workerCommand string, homeDirs ...string) string {
 	repo := path.Join(workspaceDir, DefaultJobProject)
 	init := fmt.Sprintf(
-		`mkdir -p %[1]s && if [ ! -d %[1]s/.git ]; then git -C %[1]s init -q -b main && git -C %[1]s -c user.name=kubeopencode -c user.email=kubeopencode@localhost commit -q --allow-empty -m "kubeopencode: initial commit"; fi; %[2]s`,
+		`mkdir -p %[1]s && if [ ! -d %[1]s/.git ]; then git -C %[1]s init -q -b main && git -C %[1]s -c user.name=kubeadp -c user.email=kubeadp@localhost commit -q --allow-empty -m "kubeadp: initial commit"; fi; %[2]s`,
 		shellEscape(repo), workerCommand)
 	for _, home := range homeDirs {
 		init = "mkdir -p " + shellEscape(home) + " && " + init

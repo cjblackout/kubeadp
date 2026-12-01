@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package v1alpha1
 
@@ -238,7 +238,7 @@ type AgentSpec struct {
 	// AttachImage specifies the lightweight image used for --attach Pods.
 	//
 	// Deprecated: ignored. Job Pods submit jobs to the Agent's kubeadp-agent
-	// worker through kubeopencode job-submit from the system image; no
+	// worker through kubeadp job-submit from the system image; no
 	// attach image is used any more. Kept for CRD compatibility.
 	// +optional
 	AttachImage string `json:"attachImage,omitempty"`
@@ -305,7 +305,7 @@ type AgentSpec struct {
 	//
 	// Example:
 	//   plugins:
-	//     - name: "@kubeopencode/opencode-slack-plugin"
+	//     - name: "@kubeadp/opencode-slack-plugin"
 	//     - name: "opencode-plugin-otel"
 	//       options:
 	//         endpoint: "http://otel-collector:4318"
@@ -431,7 +431,7 @@ type AgentSpec struct {
 	// This is useful in enterprise environments where all outbound traffic must go
 	// through a corporate proxy server.
 	//
-	// Agent-level proxy overrides cluster-level proxy from KubeOpenCodeConfig.
+	// Agent-level proxy overrides cluster-level proxy from KubeadpConfig.
 	//
 	// Example:
 	//   proxy:
@@ -515,7 +515,7 @@ type AgentSpec struct {
 
 	// Share configures a shareable terminal link for this Agent.
 	// When enabled, the controller generates a cryptographic share token and stores it
-	// in a Secret. The KubeOpenCode server exposes a standalone terminal page at
+	// in a Secret. The kubeadp server exposes a standalone terminal page at
 	// /s/{token} that requires no Kubernetes credentials.
 	//
 	// This enables Agent developers to share terminal access with "Agent Consumers"
@@ -650,7 +650,7 @@ type StandbyConfig struct {
 
 // ShareConfig configures a shareable terminal link for an Agent.
 // When enabled, the controller generates a cryptographic token stored in a Secret,
-// and the KubeOpenCode server exposes a standalone terminal page at /s/{token}
+// and the kubeadp server exposes a standalone terminal page at /s/{token}
 // that requires no Kubernetes credentials.
 type ShareConfig struct {
 	// Enabled enables the share link feature.
@@ -682,7 +682,7 @@ type ShareStatus struct {
 	SecretName string `json:"secretName,omitempty"`
 
 	// URL is the full shareable URL.
-	// Only set when the server's external URL is configured in KubeOpenCodeConfig.
+	// Only set when the server's external URL is configured in KubeadpConfig.
 	// +optional
 	URL string `json:"url,omitempty"`
 
@@ -717,7 +717,7 @@ type ExtraPort struct {
 }
 
 // InitContainerOverrides allows injecting extra environment variables and
-// volume mounts into a specific KubeOpenCode-managed init or sidecar container.
+// volume mounts into a specific kubeadp-managed init or sidecar container.
 // This is useful for enterprise environments (e.g., OpenShift with SCC) that
 // require custom env vars such as HOME, or need to mount additional secrets
 // into specific system containers.
@@ -759,7 +759,7 @@ type InitContainerOverrides struct {
 }
 
 // SystemContainerOverrides configures per-container-type overrides for
-// KubeOpenCode-managed system containers (init containers and repo-sync sidecar).
+// kubeadp-managed system containers (init containers and repo-sync sidecar).
 // Use this when you need different env vars or volume mounts on specific
 // container types rather than all containers.
 //
@@ -992,7 +992,7 @@ type AgentPodSpec struct {
 	// +optional
 	ExtraEnv []corev1.EnvVar `json:"extraEnv,omitempty"`
 
-	// SystemContainers configures per-container-type overrides for KubeOpenCode-managed
+	// SystemContainers configures per-container-type overrides for kubeadp-managed
 	// system containers (init containers and repo-sync sidecar).
 	// Use this for fine-grained control when you need different env vars or volume mounts
 	// on specific container types rather than all containers.

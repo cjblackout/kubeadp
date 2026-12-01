@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package main
 
@@ -11,7 +11,7 @@ import (
 	"github.com/spf13/cobra"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 // newGetAgentTemplatesCmd creates the "get agenttemplates" subcommand.
@@ -47,7 +47,7 @@ Examples:
 				return fmt.Errorf("failed to create kubernetes client: %w", err)
 			}
 
-			var templates kubeopenv1alpha1.AgentTemplateList
+			var templates kubeadpv1alpha1.AgentTemplateList
 			listOpts := []client.ListOption{}
 			if namespace != "" {
 				listOpts = append(listOpts, client.InNamespace(namespace))
@@ -109,7 +109,7 @@ Examples:
 }
 
 // countReferencingAgents counts how many Agents reference each AgentTemplate.
-func countReferencingAgents(ctx context.Context, k8sClient client.Client, templates []kubeopenv1alpha1.AgentTemplate) []int {
+func countReferencingAgents(ctx context.Context, k8sClient client.Client, templates []kubeadpv1alpha1.AgentTemplate) []int {
 	counts := make([]int, len(templates))
 
 	type nsName struct {
@@ -120,7 +120,7 @@ func countReferencingAgents(ctx context.Context, k8sClient client.Client, templa
 		templateIndex[nsName{tmpl.Namespace, tmpl.Name}] = i
 	}
 
-	var agents kubeopenv1alpha1.AgentList
+	var agents kubeadpv1alpha1.AgentList
 	if err := k8sClient.List(ctx, &agents); err != nil {
 		return counts
 	}

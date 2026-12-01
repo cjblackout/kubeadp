@@ -1,4 +1,4 @@
-# Copyright Contributors to the KubeOpenCode project
+# Copyright Contributors to the kubeadp project
 #
 # Simple echo agent for E2E testing
 # This agent simply executes shell commands and echoes job content

@@ -1,7 +1,7 @@
 #!/bin/bash
-# Copyright Contributors to the KubeOpenCode project
+# Copyright Contributors to the kubeadp project
 
-# envtest environment setup script for KubeOpenCode
+# envtest environment setup script for kubeadp
 #
 # Installs setup-envtest and downloads the required envtest binaries
 # (kube-apiserver, etcd, kubectl). Outputs ONLY the KUBEBUILDER_ASSETS

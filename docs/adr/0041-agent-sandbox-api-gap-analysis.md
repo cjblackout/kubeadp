@@ -10,15 +10,15 @@ Research / Informational
 
 ## Context
 
-[Agent-Sandbox](https://github.com/kubernetes-sigs/agent-sandbox) (`kubernetes-sigs/agent-sandbox`) is a Kubernetes SIG Apps project that provides a `Sandbox` CRD for managing isolated, stateful, singleton workloads. It is designed for AI agent runtimes, development environments, and notebooks. Given its traction and capabilities, we evaluated whether KubeOpenCode could adopt Agent-Sandbox as its underlying runtime.
+[Agent-Sandbox](https://github.com/kubernetes-sigs/agent-sandbox) (`kubernetes-sigs/agent-sandbox`) is a Kubernetes SIG Apps project that provides a `Sandbox` CRD for managing isolated, stateful, singleton workloads. It is designed for AI agent runtimes, development environments, and notebooks. Given its traction and capabilities, we evaluated whether kubeadp could adopt Agent-Sandbox as its underlying runtime.
 
 This ADR provides an objective analysis from two angles:
-1. **What KubeOpenCode features can be implemented using Agent-Sandbox** (through direct mapping or adapter layer)
-2. **What KubeOpenCode features cannot be implemented** (architectural or API limitations)
+1. **What kubeadp features can be implemented using Agent-Sandbox** (through direct mapping or adapter layer)
+2. **What kubeadp features cannot be implemented** (architectural or API limitations)
 
-## KubeOpenCode Runtime Architecture
+## kubeadp Runtime Architecture
 
-KubeOpenCode currently manages two runtime patterns:
+kubeadp currently manages two runtime patterns:
 
 **1. Agent (Server Mode) — Long-running instance:**
 ```
@@ -69,25 +69,25 @@ Key capabilities:
 
 ### 1.1 Direct Equivalence Mapping (Minimal or No Changes)
 
-These features map almost 1:1 between KubeOpenCode and Agent-Sandbox:
+These features map almost 1:1 between kubeadp and Agent-Sandbox:
 
 #### a) Template Mode (Standalone Task Execution)
 
-| KubeOpenCode | Agent-Sandbox | Mapping |
+| kubeadp | Agent-Sandbox | Mapping |
 |--------------|---------------|---------|
 | `Task.spec.templateRef` | `SandboxClaim.spec.sandboxTemplateRef` | 1:1 |
 | `AgentTemplate` | `SandboxTemplate` | 1:1 |
 | Task lifecycle | SandboxClaim lifecycle | Equivalent |
 
-**Implementation**: KubeOpenCode controller translates Task CR to SandboxClaim CR. Agent-Sandbox handles Pod creation, PVC binding, and lifecycle management.
+**Implementation**: kubeadp controller translates Task CR to SandboxClaim CR. Agent-Sandbox handles Pod creation, PVC binding, and lifecycle management.
 
 **Additional benefits**:
-- SandboxClaim's `shutdownTime` and `TTLSecondsAfterFinished` provide richer lifecycle controls than KubeOpenCode's current Task timeout
+- SandboxClaim's `shutdownTime` and `TTLSecondsAfterFinished` provide richer lifecycle controls than kubeadp's current Task timeout
 - `shutdownPolicy` (Delete/DeleteForeground/Retain) offers flexible cleanup options
 
 #### b) Pod Lifecycle Management
 
-KubeOpenCode's controller currently creates/deletes/monitors Pods directly. Agent-Sandbox's Sandbox controller does the same, but with additional features:
+kubeadp's controller currently creates/deletes/monitors Pods directly. Agent-Sandbox's Sandbox controller does the same, but with additional features:
 - Automatic Pod recreation (when Pod is deleted)
 - Pod metadata drift reconciliation
 - Warm pool adoption for fast startup
@@ -96,7 +96,7 @@ KubeOpenCode's controller currently creates/deletes/monitors Pods directly. Agen
 
 #### c) Persistence (PVC)
 
-| KubeOpenCode | Agent-Sandbox | Mapping |
+| kubeadp | Agent-Sandbox | Mapping |
 |--------------|---------------|---------|
 | `Agent.spec.persistence.sessions` | `Sandbox.spec.volumeClaimTemplates` | 1:1 |
 | `Agent.spec.persistence.workspace` | `Sandbox.spec.volumeClaimTemplates` | 1:1 |
@@ -107,7 +107,7 @@ KubeOpenCode's controller currently creates/deletes/monitors Pods directly. Agen
 
 #### d) Suspend / Resume
 
-| KubeOpenCode | Agent-Sandbox | Mapping |
+| kubeadp | Agent-Sandbox | Mapping |
 |--------------|---------------|---------|
 | `Agent.spec.suspend` | `Sandbox.spec.operatingMode=Suspended` | 1:1 |
 | Deployment replicas=0 | Pod deletion + recreation | Equivalent behavior |
@@ -132,7 +132,7 @@ All standard Kubernetes Pod configurations are supported via `PodTemplate.spec`:
 
 Agent-Sandbox creates a headless Service (`ClusterIP: None`) when `sandbox.spec.service=true`.
 
-For KubeOpenCode's use case (cluster-internal communication between Task Pod and Agent):
+For kubeadp's use case (cluster-internal communication between Task Pod and Agent):
 - Headless Service DNS resolves to Pod IP: `{sandbox-name}.{namespace}.svc.{cluster-domain}`
 - This is functionally equivalent to ClusterIP for single-Pod access
 - Task Pods can connect via the same URL pattern
@@ -141,16 +141,16 @@ For KubeOpenCode's use case (cluster-internal communication between Task Pod and
 
 ### 1.2 Implementable via Adapter Layer
 
-These features are not natively in Agent-Sandbox, but can be implemented by KubeOpenCode controller generating the appropriate PodTemplate:
+These features are not natively in Agent-Sandbox, but can be implemented by kubeadp controller generating the appropriate PodTemplate:
 
 #### a) Multi-Container Init Chain
 
-KubeOpenCode's ordered init container chain:
+kubeadp's ordered init container chain:
 ```
 opencode-init → context-init → git-init-* → plugin-init → worker
 ```
 
-**Implementation**: KubeOpenCode controller generates all init containers and mounts into `PodTemplate.spec.initContainers` and `PodTemplate.spec.volumes`.
+**Implementation**: kubeadp controller generates all init containers and mounts into `PodTemplate.spec.initContainers` and `PodTemplate.spec.volumes`.
 
 - `opencode-init`: Copies binary to shared `/tools` emptyDir
 - `context-init`: Copies ConfigMap content to workspace emptyDir
@@ -161,19 +161,19 @@ All volume sharing contracts (emptyDir mounts, env vars) are expressed in PodTem
 
 #### b) Context Processing System
 
-KubeOpenCode resolves five context types (Text, ConfigMap, Git, Runtime, URL) at reconcile time.
+kubeadp resolves five context types (Text, ConfigMap, Git, Runtime, URL) at reconcile time.
 
 **Implementation**:
-1. KubeOpenCode controller resolves contexts (current logic unchanged)
+1. kubeadp controller resolves contexts (current logic unchanged)
 2. Generates a ConfigMap with aggregated content
 3. Injects ConfigMap volume mount into PodTemplate
 4. `context-init` container (in PodTemplate) copies ConfigMap data to workspace
 
-The context processing logic lives entirely in KubeOpenCode controller. Agent-Sandbox just runs the resulting Pod.
+The context processing logic lives entirely in kubeadp controller. Agent-Sandbox just runs the resulting Pod.
 
 #### c) Credentials Management
 
-KubeOpenCode's `Credential` abstraction supports:
+kubeadp's `Credential` abstraction supports:
 - Entire Secret as env vars or directory mount
 - Single key as env var or file
 - Custom fileMode
@@ -187,7 +187,7 @@ This is a straightforward translation layer (~100 lines of code).
 
 #### d) OpenCode Configuration Injection
 
-KubeOpenCode generates `opencode.json` by merging:
+kubeadp generates `opencode.json` by merging:
 - User-provided `Agent.spec.config`
 - Auto-discovered `skills.paths`
 - Resolved `plugin` array with `file:///plugins/node_modules/...` paths
@@ -228,7 +228,7 @@ KubeOpenCode generates `opencode.json` by merging:
 
 #### g) Task State Machine
 
-KubeOpenCode's Task phases (Pending → Queued → Running → Completed/Failed) are maintained by KubeOpenCode controller, not the runtime.
+kubeadp's Task phases (Pending → Queued → Running → Completed/Failed) are maintained by kubeadp controller, not the runtime.
 
 **Implementation**:
 - Controller creates SandboxClaim when Task enters Running phase
@@ -239,18 +239,18 @@ This is unchanged from current architecture — Task state machine is controller
 
 #### h) Connection-Aware Standby
 
-KubeOpenCode's standby uses annotation heartbeat to detect active connections.
+kubeadp's standby uses annotation heartbeat to detect active connections.
 
 **Implementation**:
 - Controller continues to monitor connection annotations (unchanged)
 - When idle timeout expires and no active connections, set `Sandbox.spec.operatingMode=Suspended`
 - When new Task arrives on suspended Agent, set `Sandbox.spec.operatingMode=Running`
 
-The standby logic lives in KubeOpenCode controller. Agent-Sandbox provides the primitive (`OperatingMode`).
+The standby logic lives in kubeadp controller. Agent-Sandbox provides the primitive (`OperatingMode`).
 
 #### i) Task Timeout
 
-KubeOpenCode supports relative timeout from Task start time.
+kubeadp supports relative timeout from Task start time.
 
 **Implementation options**:
 1. **Controller-managed**: Controller watches running Tasks, deletes SandboxClaim when timeout expires (current logic)
@@ -260,26 +260,26 @@ Both approaches work. Controller-managed is more flexible (can be stopped/extend
 
 #### j) Extra Ports
 
-KubeOpenCode exposes additional ports on Agent Service.
+kubeadp exposes additional ports on Agent Service.
 
 **Implementation**:
 - Define ports in `PodTemplate.spec.containers[*].ports`
 - Agent-Sandbox's headless Service exposes all container ports automatically
-- For ClusterIP behavior, KubeOpenCode controller can create an additional ClusterIP Service
+- For ClusterIP behavior, kubeadp controller can create an additional ClusterIP Service
 
 #### k) OTel Integration
 
-KubeOpenCode injects OpenTelemetry environment variables.
+kubeadp injects OpenTelemetry environment variables.
 
 **Implementation**: Add OTel env vars to `PodTemplate.spec.containers[*].env`. For server-mode Deployments, use Downward API for Pod name. For Sandbox (single Pod), Pod name is known at creation time.
 
 #### l) Context Hash Rollout Trigger
 
-KubeOpenCode uses ConfigMap content hash to trigger Pod restart when contexts change.
+kubeadp uses ConfigMap content hash to trigger Pod restart when contexts change.
 
 **Implementation**: Add context hash as `PodTemplate.metadata.annotations`. Agent-Sandbox updates Pod metadata when Sandbox spec changes, triggering Pod reconciliation. While not a rolling update, it achieves the same goal (Pod restart with new content).
 
-### 1.3 Agent-Sandbox Capabilities Not in KubeOpenCode
+### 1.3 Agent-Sandbox Capabilities Not in kubeadp
 
 Adopting Agent-Sandbox would bring new capabilities:
 
@@ -287,13 +287,13 @@ Adopting Agent-Sandbox would bring new capabilities:
 
 SandboxWarmPool pre-creates Sandboxes from a template. When a SandboxClaim is created, it can adopt a ready Sandbox instead of creating from scratch.
 
-**Benefit for KubeOpenCode**: Task cold start time reduced from seconds to sub-second (Pod already running, just needs adoption).
+**Benefit for kubeadp**: Task cold start time reduced from seconds to sub-second (Pod already running, just needs adoption).
 
 #### b) Automatic NetworkPolicy
 
 SandboxTemplate can automatically generate a default-deny NetworkPolicy with customizable ingress/egress rules.
 
-**Benefit for KubeOpenCode**: Enhanced security isolation out of the box, without manual NetworkPolicy configuration.
+**Benefit for kubeadp**: Enhanced security isolation out of the box, without manual NetworkPolicy configuration.
 
 #### c) Declarative Env Injection
 
@@ -306,13 +306,13 @@ spec:
       containerName: worker
 ```
 
-**Benefit for KubeOpenCode**: More granular env var control than current global `extraEnv`.
+**Benefit for kubeadp**: More granular env var control than current global `extraEnv`.
 
 #### d) HPA for WarmPool
 
 SandboxWarmPool supports `scale` subresource, enabling HorizontalPodAutoscaler integration.
 
-**Benefit for KubeOpenCode**: Auto-scaling warm pool size based on demand.
+**Benefit for kubeadp**: Auto-scaling warm pool size based on demand.
 
 ---
 
@@ -322,7 +322,7 @@ After thorough analysis, only **three fundamental limitations** exist that canno
 
 ### 2.1 Agent Mode: Multi-Task Shared Server Architecture
 
-**KubeOpenCode Design:**
+**kubeadp Design:**
 ```
 Agent (Deployment + ClusterIP Service)
   │
@@ -366,7 +366,7 @@ Agent (Sandbox) ──► Pod + headless Service
 **Why this works:**
 1. Agent-Sandbox creates a headless Service (`ClusterIP: None`) for each Sandbox
 2. For a single Pod, headless Service DNS resolves to the Pod IP — functionally equivalent to ClusterIP for cluster-internal access
-3. Task Pods (created by KubeOpenCode controller as regular Pods) can connect to `http://{sandbox-name}.{namespace}.svc.cluster.local:{port}`
+3. Task Pods (created by kubeadp controller as regular Pods) can connect to `http://{sandbox-name}.{namespace}.svc.cluster.local:{port}`
 4. The attach protocol (HTTP/WebSocket to opencode server) is unchanged
 
 **Implementation changes required:**
@@ -384,7 +384,7 @@ While the attach model itself works, the Agent (now a Sandbox) still suffers fro
 
 ### 2.2 Deployment-Grade Reliability: Automatic Pod Recreation
 
-**KubeOpenCode Design:**
+**kubeadp Design:**
 
 Agent uses a Deployment with ReplicaSet:
 - Pod crashes → ReplicaSet automatically creates new Pod
@@ -411,7 +411,7 @@ Sandbox controller manages a single Pod:
 
 ### 2.3 Rolling Update for Zero-Downtime Configuration Changes
 
-**KubeOpenCode Design:**
+**kubeadp Design:**
 
 Deployment supports rolling updates:
 1. New Pod created with updated config
@@ -568,11 +568,11 @@ As an active open-source project (2.7K+ stars, GKE integration, Python/Go SDKs),
 - **Observability integration**: Built-in Prometheus metrics, OpenTelemetry tracing
 - **Cost optimization**: Spot instance integration, hibernation for long-idle Sandboxes
 
-**Benefit for KubeOpenCode**: By building on Agent-Sandbox, we automatically inherit these capabilities without implementing them ourselves.
+**Benefit for kubeadp**: By building on Agent-Sandbox, we automatically inherit these capabilities without implementing them ourselves.
 
 ### 3. Reduced Controller Maintenance Burden
 
-KubeOpenCode's current controller manages:
+kubeadp's current controller manages:
 - Pod creation, deletion, status monitoring
 - PVC lifecycle (create, bind, resize, delete)
 - Service creation and endpoint management
@@ -583,11 +583,11 @@ KubeOpenCode's current controller manages:
 - All Pod/PVC/Service lifecycle is handled by the Sandbox controller
 - NetworkPolicy is auto-generated from SandboxTemplate
 - Suspend/resume is native via `OperatingMode`
-- **Result**: KubeOpenCode controller can focus on higher-level concerns (context processing, Task queueing, OpenCode integration) rather than reinventing Kubernetes workload primitives
+- **Result**: kubeadp controller can focus on higher-level concerns (context processing, Task queueing, OpenCode integration) rather than reinventing Kubernetes workload primitives
 
 ### 4. Security and Compliance Out-of-the-Box
 
-Agent-Sandbox provides security features that would require significant custom development in KubeOpenCode:
+Agent-Sandbox provides security features that would require significant custom development in kubeadp:
 
 - **Default-deny NetworkPolicy**: Every SandboxTemplate automatically generates a NetworkPolicy — no manual YAML needed
 - **Pod security standards**: Sandbox controller enforces security contexts, non-root containers, read-only root filesystems
@@ -613,7 +613,7 @@ Agent-Sandbox is designed as a **shared abstraction** for AI agent runtimes:
 - **Multi-tenant environments**: Sandbox's NetworkPolicy and resource isolation make it ideal for platforms serving multiple users
 - **CI/CD integration**: SandboxClaim can be used in GitHub Actions runners, Tekton tasks, or Argo Workflows
 
-**Benefit for KubeOpenCode**: Users can mix KubeOpenCode Tasks with other Sandbox-based tools in the same cluster, sharing warm pools and security policies.
+**Benefit for kubeadp**: Users can mix kubeadp Tasks with other Sandbox-based tools in the same cluster, sharing warm pools and security policies.
 
 ### 7. Simplified Operations and Debugging
 
@@ -623,7 +623,7 @@ Agent-Sandbox is designed as a **shared abstraction** for AI agent runtimes:
 - `kubectl logs sandbox/my-agent` — standard log access
 - Sandbox conditions clearly show: `Ready`, `Suspended`, `Finished`, `Failed`
 
-**vs. current KubeOpenCode debugging**:
+**vs. current kubeadp debugging**:
 - Agent status is spread across Deployment, Pod, Service, PVC resources
 - Need to correlate multiple resources to understand state
 - Custom conditions require `kubectl get agent` with custom output
@@ -638,9 +638,9 @@ Agent-Sandbox is designed as a **shared abstraction** for AI agent runtimes:
 | **Multi-runtime** | Not supported | gVisor/Kata on roadmap |
 | **Cluster portability** | Custom CRDs | Standard kubernetes-sigs CRD |
 | **Operations** | Multi-resource correlation | Single `Sandbox` resource |
-| **Feature velocity** | KubeOpenCode team implements all | Inherit from SIG Apps community |
+| **Feature velocity** | kubeadp team implements all | Inherit from SIG Apps community |
 
-The upfront investment in an adapter layer pays dividends as Agent-Sandbox evolves, allowing KubeOpenCode to focus on its core value: **AI agent orchestration and OpenCode integration**, rather than low-level Kubernetes workload management.
+The upfront investment in an adapter layer pays dividends as Agent-Sandbox evolves, allowing kubeadp to focus on its core value: **AI agent orchestration and OpenCode integration**, rather than low-level Kubernetes workload management.
 
 ---
 
@@ -769,10 +769,10 @@ Continue using Deployment + Service + PVC for all workloads.
 ## References
 
 - [Agent-Sandbox Repository](https://github.com/kubernetes-sigs/agent-sandbox) — `kubernetes-sigs/agent-sandbox`
-- KubeOpenCode `internal/controller/pod_builder.go` — Pod construction logic
-- KubeOpenCode `internal/controller/server_builder.go` — Server Deployment construction
-- KubeOpenCode `internal/controller/agent_controller.go` — Agent lifecycle management
-- KubeOpenCode `internal/controller/task_controller.go` — Task state machine and queueing
+- kubeadp `internal/controller/pod_builder.go` — Pod construction logic
+- kubeadp `internal/controller/server_builder.go` — Server Deployment construction
+- kubeadp `internal/controller/agent_controller.go` — Agent lifecycle management
+- kubeadp `internal/controller/task_controller.go` — Task state machine and queueing
 - Agent-Sandbox `api/v1beta1/sandbox_types.go` — Sandbox CRD specification
 - Agent-Sandbox `extensions/api/v1beta1/sandboxclaim_types.go` — SandboxClaim CRD specification
 - Agent-Sandbox `extensions/api/v1beta1/sandboxtemplate_types.go` — SandboxTemplate CRD specification
