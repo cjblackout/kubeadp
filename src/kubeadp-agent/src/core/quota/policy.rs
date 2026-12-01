@@ -64,7 +64,7 @@ impl OnStale {
 }
 
 /// Quota policy settings (from `[quota]` in config file and `KUBEADP_QUOTA_*` env).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QuotaPolicyConfig {
     pub mode: QuotaMode,
     pub five_hour_min_remaining_percent: f64,

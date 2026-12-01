@@ -221,7 +221,7 @@ pub struct QuotaConfigFile {
 /// Fully resolved, layered runtime configuration for the agent-run engine.
 ///
 /// Precedence: environment variables (`AGENT_RUN_*`) > TOML config file > built-in defaults.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Config {
     pub config_path: Option<PathBuf>,
     pub workspace_root: PathBuf,
@@ -342,6 +342,7 @@ pub struct Config {
     /// everywhere; the full framed text stays in the model channel either way.
     pub a2a_echo: bool,
     /// Quota policy and enforcement settings (`[quota]` / `KUBEADP_QUOTA_*`).
+    #[serde(default)]
     pub quota: crate::core::quota::QuotaPolicyConfig,
 }
 

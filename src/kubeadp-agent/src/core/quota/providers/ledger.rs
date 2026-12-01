@@ -10,7 +10,7 @@ use crate::core::quota::model::{
 };
 
 /// Optional token and cost budgets for sliding 5-hour and 7-day windows.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct LedgerBudgets {
     pub five_hour_tokens: Option<u64>,
     pub five_hour_cost_usd: Option<f64>,

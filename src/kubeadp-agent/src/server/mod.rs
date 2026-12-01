@@ -24,8 +24,8 @@ pub use reject::{ApiJson, ApiPath, ApiQuery};
 
 use crate::core::args::{
     CatArgs, CleanArgs, CommitArgs, DiffArgs, DiscardArgs, ExportArgs, FilesArgs, GcArgs,
-    HindsightFlag, InfoArgs, InitArgs, JobIdArg, ListArgs, ModelsArgs, ProjectsArgs, QuotaArgs,
-    RepairArgs, ResultArgs, RetryArgs, ReviewArgs, StartArgs, WaitArgs,
+    HindsightFlag, InfoArgs, InitArgs, JobIdArg, ListArgs, ModelsArgs, ProjectsArgs, RepairArgs,
+    ResultArgs, RetryArgs, ReviewArgs, StartArgs, WaitArgs,
 };
 use crate::core::auth::{server_credentials_valid, AuthManager, AuthStart};
 use crate::core::commands;
@@ -929,9 +929,9 @@ struct QuotaRefreshBody {
     account_key: Option<String>,
 }
 
-static QUOTA_REFRESH_LIMITER: std::sync::Mutex<
-    std::collections::HashMap<(String, String), std::time::Instant>,
-> = std::sync::Mutex::new(std::collections::HashMap::new());
+static QUOTA_REFRESH_LIMITER: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<(String, String), std::time::Instant>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
 
 /// `POST /api/v1/quota/refresh` -- refresh provider quota snapshots (rate-limited 1/5s per account_key).
 async fn quota_refresh(
