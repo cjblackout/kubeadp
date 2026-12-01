@@ -31,8 +31,8 @@ const (
 	// SessionReasonApplyFailed indicates applying the session configuration to the daemon failed.
 	SessionReasonApplyFailed = "ApplyFailed"
 
-	sessionMinBackoff    = 5 * time.Second
-	sessionMaxBackoff    = 2 * time.Minute
+	sessionMinBackoff = 5 * time.Second
+	sessionMaxBackoff = 2 * time.Minute
 )
 
 var sessionDeleteTimeout = 2 * time.Minute
