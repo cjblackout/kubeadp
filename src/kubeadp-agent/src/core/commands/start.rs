@@ -917,9 +917,11 @@ mod tests {
         let state_dir = dir.path().join("state");
         std::fs::create_dir_all(&state_dir).unwrap();
 
-        let mut config = Config::default();
-        config.state_root = state_dir.clone();
-        config.max_parallel = 1;
+        let config = Config {
+            state_root: state_dir.clone(),
+            max_parallel: 1,
+            ..Config::default()
+        };
 
         let barrier = std::sync::Arc::new(std::sync::Barrier::new(4));
         let handles: Vec<_> = (0..4)
