@@ -6,9 +6,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"net/http/httputil"
-	"net/url"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
@@ -21,9 +18,6 @@ import (
 )
 
 var sessionLog = ctrl.Log.WithName("job-session")
-
-// sessionProxyTimeout is the timeout for proxying session requests to the Agent's OpenCode server.
-const sessionProxyTimeout = 30 * time.Second
 
 // JobSessionHandler handles proxying session-related requests from a Job
 // to the corresponding Agent's kubeadp-agent worker (the Job session ID is the job ID).
@@ -162,38 +156,4 @@ func (h *JobSessionHandler) GetSessionMessages(w http.ResponseWriter, r *http.Re
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(logText))
-}
-
-// proxyToSession creates a reverse proxy to the Agent's OpenCode server
-// targeting the given path and query string.
-func (h *JobSessionHandler) proxyToSession(w http.ResponseWriter, r *http.Request, serverURL, targetPath, queryString, token string) {
-	target, err := url.Parse(serverURL)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "Invalid server URL", err.Error())
-		return
-	}
-
-	// Use a bounded timeout instead of detaching completely from chi's context.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), sessionProxyTimeout)
-	defer cancel()
-
-	proxy := &httputil.ReverseProxy{
-		Director: func(req *http.Request) {
-			req.URL.Scheme = target.Scheme
-			req.URL.Host = target.Host
-			req.URL.Path = targetPath
-			req.URL.RawQuery = queryString
-			req.Host = target.Host
-			// Never forward the caller's credentials; authenticate to the worker instead.
-			setUpstreamAuth(req.Header, token)
-		},
-		FlushInterval: -1,
-		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			sessionLog.Error(err, "Session proxy error", "path", targetPath)
-			writeError(w, http.StatusBadGateway, "Session proxy error", err.Error())
-		},
-	}
-
-	sessionLog.V(1).Info("Proxying session request", "serverURL", serverURL, "path", targetPath)
-	proxy.ServeHTTP(w, r.WithContext(ctx))
 }

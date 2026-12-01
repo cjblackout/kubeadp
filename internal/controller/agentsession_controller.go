@@ -102,17 +102,39 @@ func (r *AgentSessionReconciler) Reconcile(ctx context.Context, req ctrl.Request
 			"The supervisor does not report this session; a new session reaches it when the orchestrator pod restarts with the updated configuration", 10*time.Second)
 	}
 
+	var suspendErr error
+	var suspendAction string
 	if session.Spec.Suspended && !wSession.Paused && wSession.Status != "stopped" {
-		if resp, err := workerClient.SessionStop(ctx, session.Name); err == nil && resp != nil {
+		suspendAction = "Stop"
+		if resp, err := workerClient.SessionStop(ctx, session.Name); err != nil {
+			suspendErr = err
+		} else if resp != nil {
 			wSession = resp
 		}
 	} else if !session.Spec.Suspended && (wSession.Paused || wSession.Status == "stopped") {
-		if resp, err := workerClient.SessionStart(ctx, session.Name); err == nil && resp != nil {
+		suspendAction = "Start"
+		if resp, err := workerClient.SessionStart(ctx, session.Name); err != nil {
+			suspendErr = err
+		} else if resp != nil {
 			wSession = resp
 		}
 	}
 
 	r.mirrorSessionStatus(&session, wSession)
+	if suspendErr != nil {
+		logger.Error(suspendErr, "Failed to apply session suspend state", "session", session.Name, "action", suspendAction)
+		if r.Recorder != nil {
+			r.Recorder.Eventf(&session, nil, corev1.EventTypeWarning, "Session"+suspendAction+"Failed", suspendAction,
+				"Failed to %s session on supervisor: %v", strings.ToLower(suspendAction), suspendErr)
+		}
+		meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{
+			Type:               SessionConditionSupervised,
+			Status:             metav1.ConditionFalse,
+			Reason:             "Session" + suspendAction + "Failed",
+			Message:            suspendErr.Error(),
+			ObservedGeneration: session.Generation,
+		})
+	}
 	if err := r.Status().Update(ctx, &session); err != nil {
 		logger.Error(err, "Failed to update AgentSession status")
 		return ctrl.Result{}, err

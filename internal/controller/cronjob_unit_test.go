@@ -5,11 +5,17 @@
 package controller
 
 import (
+	"context"
 	"testing"
 	"time"
 
 	"github.com/robfig/cron/v3"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/events"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
 )
@@ -173,6 +179,82 @@ func TestIsAtRetainedLimit(t *testing.T) {
 		jobs := make([]kubeopenv1alpha1.Job, 15)
 		if !r.isAtRetainedLimit(cronJob, jobs) {
 			t.Error("expected at limit with 15/10 jobs")
+		}
+	})
+}
+
+func TestCronJobReconcileTooManyMissedResetsLastScheduleTime(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := kubeopenv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("failed to add scheme: %v", err)
+	}
+
+	longAgo := time.Now().Add(-200 * time.Minute)
+	cj := &kubeopenv1alpha1.CronJob{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              "test-cj",
+			Namespace:         "default",
+			CreationTimestamp: metav1.NewTime(longAgo),
+		},
+		Spec: kubeopenv1alpha1.CronJobSpec{
+			Schedule: "* * * * *",
+		},
+	}
+
+	c := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(cj).
+		WithStatusSubresource(cj).
+		Build()
+
+	r := &CronJobReconciler{
+		Client:   c,
+		Scheme:   scheme,
+		Recorder: events.NewFakeRecorder(10),
+	}
+
+	before := time.Now()
+	_, err := r.Reconcile(context.Background(), ctrl.Request{
+		NamespacedName: types.NamespacedName{Name: "test-cj", Namespace: "default"},
+	})
+	if err != nil {
+		t.Fatalf("Reconcile returned error: %v", err)
+	}
+
+	var updated kubeopenv1alpha1.CronJob
+	if err := c.Get(context.Background(), types.NamespacedName{Name: "test-cj", Namespace: "default"}, &updated); err != nil {
+		t.Fatalf("failed to get updated CronJob: %v", err)
+	}
+	if updated.Status.LastScheduleTime == nil {
+		t.Fatal("expected LastScheduleTime to be set after TooManyMissed reset, got nil")
+	}
+	if updated.Status.LastScheduleTime.Time.Before(before.Add(-time.Second)) {
+		t.Errorf("expected LastScheduleTime >= %v, got %v", before, updated.Status.LastScheduleTime.Time)
+	}
+}
+
+func TestUpdateLastSuccessfulTime(t *testing.T) {
+	r := &CronJobReconciler{}
+	t1 := metav1.NewTime(time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC))
+	t2 := metav1.NewTime(time.Date(2026, 1, 1, 11, 0, 0, 0, time.UTC))
+
+	t.Run("ignores failed/stopped completed jobs", func(t *testing.T) {
+		cj := &kubeopenv1alpha1.CronJob{}
+		j1 := &kubeopenv1alpha1.Job{ObjectMeta: metav1.ObjectMeta{Name: "job-succeeded"}}
+		j1.Status.Phase = kubeopenv1alpha1.JobPhaseCompleted
+		j1.Status.CompletionTime = &t1
+		j1.Status.Conditions = []metav1.Condition{
+			{Type: kubeopenv1alpha1.ConditionTypeSucceeded, Status: metav1.ConditionTrue},
+		}
+		j2 := &kubeopenv1alpha1.Job{ObjectMeta: metav1.ObjectMeta{Name: "job-failed"}}
+		j2.Status.Phase = kubeopenv1alpha1.JobPhaseCompleted
+		j2.Status.CompletionTime = &t2
+		j2.Status.Conditions = []metav1.Condition{
+			{Type: kubeopenv1alpha1.ConditionTypeSucceeded, Status: metav1.ConditionFalse},
+		}
+		r.updateLastSuccessfulTime(cj, []*kubeopenv1alpha1.Job{j1, j2})
+		if cj.Status.LastSuccessfulTime == nil || !cj.Status.LastSuccessfulTime.Equal(&t1) {
+			t.Fatalf("expected LastSuccessfulTime=%v, got %v", t1, cj.Status.LastSuccessfulTime)
 		}
 	})
 }

@@ -15,9 +15,11 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
@@ -269,28 +271,37 @@ func (h *JobHandler) Stop(w http.ResponseWriter, r *http.Request) {
 	namespace := chi.URLParam(r, "namespace")
 	name := chi.URLParam(r, "name")
 	ctx := r.Context()
-	k8sClient := h.getClient(ctx)
+	// Authorized via jobs/stop subresource by authzMiddleware; use server client
+	// so callers with only jobs/stop do not need full update on jobs.
+	k8sClient := h.defaultClient
 
 	var job kubeopenv1alpha1.Job
-	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &job); err != nil {
-		writeError(w, http.StatusNotFound, "Job not found", err.Error())
-		return
-	}
-
-	// Check if job is running
-	if job.Status.Phase != kubeopenv1alpha1.JobPhaseRunning {
-		writeError(w, http.StatusBadRequest, "Job is not running", fmt.Sprintf("Job phase is %s", job.Status.Phase))
-		return
-	}
-
-	// Add stop annotation
-	if job.Annotations == nil {
-		job.Annotations = make(map[string]string)
-	}
-	job.Annotations["kubeopencode.io/stop"] = "true"
-
-	if err := k8sClient.Update(ctx, &job); err != nil {
+	var notRunningPhase kubeopenv1alpha1.JobPhase
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		notRunningPhase = ""
+		if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &job); err != nil {
+			return err
+		}
+		if job.Status.Phase != kubeopenv1alpha1.JobPhaseRunning {
+			notRunningPhase = job.Status.Phase
+			return nil
+		}
+		if job.Annotations == nil {
+			job.Annotations = make(map[string]string)
+		}
+		job.Annotations["kubeopencode.io/stop"] = "true"
+		return k8sClient.Update(ctx, &job)
+	})
+	if err != nil {
+		if apierrors.IsNotFound(err) {
+			writeError(w, http.StatusNotFound, "Job not found", err.Error())
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "Failed to stop job", err.Error())
+		return
+	}
+	if notRunningPhase != "" {
+		writeError(w, http.StatusBadRequest, "Job is not running", fmt.Sprintf("Job phase is %s", notRunningPhase))
 		return
 	}
 

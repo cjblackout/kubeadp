@@ -14,9 +14,9 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/tools/record"
+	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -33,7 +33,6 @@ type JobActionHandler struct {
 	defaultClient    client.Client
 	defaultClientset kubernetes.Interface
 	clusterDomain    string
-	recorder         record.EventRecorder
 }
 
 // NewJobActionHandler creates a new JobActionHandler.
@@ -106,47 +105,6 @@ func (h *JobActionHandler) resolveJobWorker(ctx context.Context, namespace, jobN
 	return adpClient, &job, jobID, nil
 }
 
-func (h *JobActionHandler) recordAction(ctx context.Context, job *kubeopenv1alpha1.Job, action string, message string) {
-	k8sClient := clientFromContext(ctx, h.defaultClient)
-	clientset := clientsetFromContext(ctx, h.defaultClientset)
-
-	now := metav1.Now()
-	// Update lastAction in job status if possible
-	if job.Status.Worker == nil {
-		job.Status.Worker = &kubeopenv1alpha1.WorkerJobStatus{}
-	}
-	job.Status.Worker.LastAction = &kubeopenv1alpha1.JobAction{
-		Type:   action,
-		Time:   now,
-		Result: message,
-	}
-	_ = k8sClient.Status().Update(ctx, job)
-
-	// Also record Kubernetes Event
-	if clientset != nil {
-		event := &corev1.Event{
-			ObjectMeta: metav1.ObjectMeta{
-				GenerateName: job.Name + "-",
-				Namespace:    job.Namespace,
-			},
-			InvolvedObject: corev1.ObjectReference{
-				Kind:       "Job",
-				Namespace:  job.Namespace,
-				Name:       job.Name,
-				UID:        job.UID,
-				APIVersion: "kubeopencode.io/v1alpha1",
-			},
-			Reason:         "JobAction" + strings.Title(action),
-			Message:        message,
-			Type:           corev1.EventTypeNormal,
-			FirstTimestamp: now,
-			LastTimestamp:  now,
-			Count:          1,
-		}
-		_, _ = clientset.CoreV1().Events(job.Namespace).Create(ctx, event, metav1.CreateOptions{})
-	}
-}
-
 // callerIdentity returns the authenticated Kubernetes user of the request.
 // Request headers are never trusted for it.
 func callerIdentity(r *http.Request) string {
@@ -162,19 +120,25 @@ func (h *JobActionHandler) appendActionRequest(w http.ResponseWriter, r *http.Re
 	// a caller holding only that capability does not also need update on jobs.
 	// The caller's identity is recorded in the request.
 	k8sClient := h.defaultClient
-	var job kubeopenv1alpha1.Job
-	if err := k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: jobName}, &job); err != nil {
-		writeError(w, http.StatusNotFound, "NotFound", fmt.Sprintf("job not found: %v", err))
-		return
-	}
 	if req.ID == "" {
 		req.ID = fmt.Sprintf("%s-%d", req.Type, time.Now().UnixNano())
 	}
 	if req.By == "" {
 		req.By = callerIdentity(r)
 	}
-	job.Spec.ActionRequests = append(job.Spec.ActionRequests, req)
-	if err := k8sClient.Update(r.Context(), &job); err != nil {
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		var job kubeopenv1alpha1.Job
+		if err := k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: jobName}, &job); err != nil {
+			return err
+		}
+		job.Spec.ActionRequests = append(job.Spec.ActionRequests, req)
+		return k8sClient.Update(r.Context(), &job)
+	})
+	if err != nil {
+		if apierrors.IsNotFound(err) {
+			writeError(w, http.StatusNotFound, "NotFound", fmt.Sprintf("job not found: %v", err))
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "UpdateError", fmt.Sprintf("failed to append actionRequest: %v", err))
 		return
 	}
@@ -231,6 +195,22 @@ func (h *JobActionHandler) respondWithActionResult(w http.ResponseWriter, r *htt
 	writeJSON(w, http.StatusAccepted, map[string]string{"status": "queued", "actionId": id})
 }
 
+const maxActionBodyBytes = 1 << 20
+
+// decodeOptionalJSON decodes an optional JSON request body with a 1 MiB size limit.
+// Empty bodies (io.EOF) are allowed; malformed or oversized bodies write 400 and return false.
+func decodeOptionalJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	if r.Body == nil {
+		return true
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxActionBodyBytes)
+	if err := json.NewDecoder(r.Body).Decode(dst); err != nil && err != io.EOF {
+		writeError(w, http.StatusBadRequest, "BadRequest", fmt.Sprintf("invalid JSON body: %v", err))
+		return false
+	}
+	return true
+}
+
 // Retry handles POST .../jobs/{name}/retry
 func (h *JobActionHandler) Retry(w http.ResponseWriter, r *http.Request) {
 	namespace := chi.URLParam(r, "namespace")
@@ -240,7 +220,9 @@ func (h *JobActionHandler) Retry(w http.ResponseWriter, r *http.Request) {
 		Prompt string `json:"prompt"`
 		Model  string `json:"model"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	if !decodeOptionalJSON(w, r, &req) {
+		return
+	}
 
 	h.appendActionRequest(w, r, namespace, jobName, kubeopenv1alpha1.JobActionRequest{
 		Type:   "retry",
@@ -269,7 +251,9 @@ func (h *JobActionHandler) Commit(w http.ResponseWriter, r *http.Request) {
 		Only    []string `json:"only"`
 		Exclude []string `json:"exclude"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	if !decodeOptionalJSON(w, r, &req) {
+		return
+	}
 
 	h.appendActionRequest(w, r, namespace, jobName, kubeopenv1alpha1.JobActionRequest{
 		Type: "commit", Prompt: req.Message, Only: req.Only, Exclude: req.Exclude,
@@ -284,7 +268,9 @@ func (h *JobActionHandler) Discard(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Files []string `json:"files"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	if !decodeOptionalJSON(w, r, &req) {
+		return
+	}
 	if len(req.Files) == 0 {
 		writeError(w, http.StatusBadRequest, "BadRequest", "files is required: the untracked files to delete")
 		return
@@ -311,7 +297,9 @@ func (h *JobActionHandler) Review(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ReviewerModel string `json:"reviewer_model"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	if !decodeOptionalJSON(w, r, &req) {
+		return
+	}
 
 	h.appendActionRequest(w, r, namespace, jobName, kubeopenv1alpha1.JobActionRequest{
 		Type: "review", Model: req.ReviewerModel,
@@ -326,7 +314,9 @@ func (h *JobActionHandler) Message(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Text string `json:"text"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	if !decodeOptionalJSON(w, r, &req) {
+		return
+	}
 	if strings.TrimSpace(req.Text) == "" {
 		writeError(w, http.StatusBadRequest, "BadRequest", "text is required")
 		return
@@ -353,7 +343,9 @@ func (h *JobActionHandler) Pause(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Paused bool `json:"paused"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	if !decodeOptionalJSON(w, r, &req) {
+		return
+	}
 
 	typ, resp := "resume", "resumed"
 	if req.Paused {
@@ -387,7 +379,9 @@ func (h *JobActionHandler) Revert(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Commit string `json:"commit"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	if !decodeOptionalJSON(w, r, &req) {
+		return
+	}
 
 	h.appendActionRequest(w, r, namespace, jobName, kubeopenv1alpha1.JobActionRequest{
 		Type: "revert", Prompt: req.Commit,
@@ -402,7 +396,9 @@ func (h *JobActionHandler) Resume(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Prompt string `json:"prompt"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	if !decodeOptionalJSON(w, r, &req) {
+		return
+	}
 
 	h.appendActionRequest(w, r, namespace, jobName, kubeopenv1alpha1.JobActionRequest{Type: "resume", Prompt: req.Prompt}, "resumed")
 }
