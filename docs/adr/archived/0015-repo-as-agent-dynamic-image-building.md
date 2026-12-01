@@ -6,7 +6,7 @@ Proposed
 
 ## Context
 
-KubeOpenCode currently requires pre-built container images (`agentImage` + `executorImage`) pushed to a registry before an Agent can be used. The typical workflow is:
+kubeadp currently requires pre-built container images (`agentImage` + `executorImage`) pushed to a registry before an Agent can be used. The typical workflow is:
 
 1. Write a Dockerfile for the agent environment
 2. Build the image locally or in CI
@@ -15,7 +15,7 @@ KubeOpenCode currently requires pre-built container images (`agentImage` + `exec
 
 ### The Problem
 
-1. **Manual Build-Push Cycle**: Every agent environment change requires building and pushing images outside KubeOpenCode. This creates friction, especially for teams without established CI/CD pipelines for agent images.
+1. **Manual Build-Push Cycle**: Every agent environment change requires building and pushing images outside kubeadp. This creates friction, especially for teams without established CI/CD pipelines for agent images.
 
 2. **Environment Diversity**: Different companies, teams, and use cases require different agent environments (Python ML stack, Node.js frontend tools, Java enterprise tooling, etc.). Pre-building every variant is impractical.
 
@@ -31,7 +31,7 @@ A typical scenario driving this decision:
 
 ### Vision: "Repo as Agent"
 
-A Git repository IS the agent definition. The repo contains a Dockerfile (or build instructions), and KubeOpenCode dynamically builds the image. This eliminates the manual build-push cycle and makes agents truly declarative and GitOps-friendly.
+A Git repository IS the agent definition. The repo contains a Dockerfile (or build instructions), and kubeadp dynamically builds the image. This eliminates the manual build-push cycle and makes agents truly declarative and GitOps-friendly.
 
 ### Current Architecture
 
@@ -66,20 +66,20 @@ We choose **Zot** as the in-cluster registry:
 
 ### Both Are Optional
 
-BuildKit and Zot are deployed as optional Helm sub-charts (`build.enabled: false` by default). This preserves KubeOpenCode's "no external dependencies" philosophy. Users who want dynamic builds opt in explicitly.
+BuildKit and Zot are deployed as optional Helm sub-charts (`build.enabled: false` by default). This preserves kubeadp's "no external dependencies" philosophy. Users who want dynamic builds opt in explicitly.
 
 ### API Design
 
 #### New Types on Agent Spec
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: ml-agent
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
 
   # NEW: Build executor image from source
   build:
@@ -109,7 +109,7 @@ When `build` is set, `executorImage` is ignored — the controller builds the im
 status:
   buildStatus:
     # Resolved image reference with digest
-    image: registry.internal.svc.cluster.local:5000/kubeopencode/ml-agent@sha256:abc123...
+    image: registry.internal.svc.cluster.local:5000/kubeadp/ml-agent@sha256:abc123...
     # When the image was last built
     lastBuildTime: "2026-03-23T10:30:00Z"
     # Source commit that was built
@@ -164,7 +164,7 @@ status:
 
 ### Positive
 
-1. **Eliminates manual build-push cycle** — users define a Dockerfile in Git, KubeOpenCode handles the rest
+1. **Eliminates manual build-push cycle** — users define a Dockerfile in Git, kubeadp handles the rest
 2. **True GitOps for agent environments** — version control, PR review, and audit trail for agent environments come for free
 3. **Lower barrier to entry** — new users start with a Dockerfile instead of understanding registries and tagging
 4. **Reuses existing Git infrastructure** — `GitContext` secret management, shallow clone, and submodule support are reusable
@@ -210,7 +210,7 @@ status:
    - `ResolveAgentConfig()` checks `buildStatus.image` when `build` is configured
    - If image not ready, queue Task with reason `ImageBuilding`
 
-4. **Infrastructure** (`charts/kubeopencode/`)
+4. **Infrastructure** (`charts/kubeadp/`)
    - Optional BuildKit Deployment sub-chart
    - Optional Zot registry Deployment sub-chart
    - `build.enabled: false` by default
@@ -239,7 +239,7 @@ Document how to use GitHub Actions, Tekton, or ArgoCD to build agent images. No 
 
 ### Alternative 2: CLI Tool for Local Builds
 
-Provide `kubeopencode agent build --from-repo <url>` that builds locally and pushes.
+Provide `kubeadp agent build --from-repo <url>` that builds locally and pushes.
 
 **Rejected because**: Requires local Docker/BuildKit installation. Not GitOps-friendly. Manual step in the workflow.
 
@@ -263,4 +263,4 @@ Add kaniko as an init container that builds the image before the agent container
 - [Zot Registry](https://github.com/project-zot/zot)
 - [Zot Kubernetes Installation](https://zotregistry.dev/v2.1.0/install-guides/install-guide-k8s/)
 - [Kaniko Archived (June 2025)](https://thehapyone.com/the-end-of-an-era-kaniko-has-been-archived/)
-- Existing KubeOpenCode patterns: `agent_controller.go` (Server mode), `context_types.go` (Git context)
+- Existing kubeadp patterns: `agent_controller.go` (Server mode), `context_types.go` (Git context)

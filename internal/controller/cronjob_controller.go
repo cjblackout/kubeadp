@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package controller
 
@@ -19,7 +19,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 const (
@@ -35,10 +35,10 @@ type CronJobReconciler struct {
 	Recorder events.EventRecorder
 }
 
-// +kubebuilder:rbac:groups=kubeopencode.io,resources=cronjobs,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=kubeopencode.io,resources=cronjobs/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=kubeopencode.io,resources=cronjobs/finalizers,verbs=update
-// +kubebuilder:rbac:groups=kubeopencode.io,resources=jobs,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=kubeadp.io,resources=cronjobs,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=kubeadp.io,resources=cronjobs/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=kubeadp.io,resources=cronjobs/finalizers,verbs=update
+// +kubebuilder:rbac:groups=kubeadp.io,resources=jobs,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
 
 // Reconcile is part of the main kubernetes reconciliation loop
@@ -46,7 +46,7 @@ func (r *CronJobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	log := log.FromContext(ctx)
 
 	// Get CronJob
-	cronJob := &kubeopenv1alpha1.CronJob{}
+	cronJob := &kubeadpv1alpha1.CronJob{}
 	if err := r.Get(ctx, req.NamespacedName, cronJob); err != nil {
 		if errors.IsNotFound(err) {
 			return ctrl.Result{}, nil
@@ -72,7 +72,7 @@ func (r *CronJobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	}
 
 	// Categorize child Jobs
-	var activeJobs, finishedJobs []*kubeopenv1alpha1.Job
+	var activeJobs, finishedJobs []*kubeadpv1alpha1.Job
 	for i := range childJobs {
 		t := &childJobs[i]
 		if isJobFinished(t.Status.Phase) {
@@ -114,12 +114,12 @@ func (r *CronJobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	}
 
 	// Handle manual trigger annotation
-	if cronJob.Annotations != nil && cronJob.Annotations[kubeopenv1alpha1.CronJobTriggerAnnotation] == "true" {
+	if cronJob.Annotations != nil && cronJob.Annotations[kubeadpv1alpha1.CronJobTriggerAnnotation] == "true" {
 		log.Info("manual trigger detected")
 
 		// Remove trigger annotation first using patch to avoid race with status updates
 		patch := client.MergeFrom(cronJob.DeepCopy())
-		delete(cronJob.Annotations, kubeopenv1alpha1.CronJobTriggerAnnotation)
+		delete(cronJob.Annotations, kubeadpv1alpha1.CronJobTriggerAnnotation)
 		if err := r.Patch(ctx, cronJob, patch); err != nil {
 			return ctrl.Result{}, err
 		}
@@ -204,7 +204,7 @@ func (r *CronJobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	// Check ConcurrencyPolicy
 	if len(activeJobs) > 0 {
 		switch cronJob.Spec.ConcurrencyPolicy {
-		case kubeopenv1alpha1.ForbidConcurrent:
+		case kubeadpv1alpha1.ForbidConcurrent:
 			log.V(1).Info("concurrency policy Forbid: active Job exists, skipping")
 			r.Recorder.Eventf(cronJob, nil, corev1.EventTypeNormal, "JobStillActive", "Schedule",
 				"Skipping scheduled Job creation: %d active Job(s) (concurrencyPolicy: Forbid)", len(activeJobs))
@@ -214,7 +214,7 @@ func (r *CronJobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 			}
 			return ctrl.Result{RequeueAfter: time.Until(nextScheduleTime)}, nil
 
-		case kubeopenv1alpha1.ReplaceConcurrent:
+		case kubeadpv1alpha1.ReplaceConcurrent:
 			log.Info("concurrency policy Replace: stopping active Jobs")
 			for _, activeJob := range activeJobs {
 				if err := r.stopJob(ctx, activeJob); err != nil {
@@ -225,7 +225,7 @@ func (r *CronJobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 			r.Recorder.Eventf(cronJob, nil, corev1.EventTypeNormal, "ReplacedJobs", "Schedule",
 				"Stopped %d active Job(s) for replacement (concurrencyPolicy: Replace)", len(activeJobs))
 
-		case kubeopenv1alpha1.AllowConcurrent:
+		case kubeadpv1alpha1.AllowConcurrent:
 			// Allow: proceed to create new Job
 		}
 	}
@@ -251,7 +251,7 @@ func (r *CronJobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 }
 
 // parseSchedule parses the cron schedule with optional timezone.
-func (r *CronJobReconciler) parseSchedule(cronJob *kubeopenv1alpha1.CronJob) (cron.Schedule, error) {
+func (r *CronJobReconciler) parseSchedule(cronJob *kubeadpv1alpha1.CronJob) (cron.Schedule, error) {
 	parser := cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
 
 	if cronJob.Spec.TimeZone != nil && *cronJob.Spec.TimeZone != "" {
@@ -280,11 +280,11 @@ func (s *cronScheduleWithTZ) Next(t time.Time) time.Time {
 }
 
 // listChildJobs returns all Jobs owned by this CronJob.
-func (r *CronJobReconciler) listChildJobs(ctx context.Context, cronJob *kubeopenv1alpha1.CronJob) ([]kubeopenv1alpha1.Job, error) {
-	jobList := &kubeopenv1alpha1.JobList{}
+func (r *CronJobReconciler) listChildJobs(ctx context.Context, cronJob *kubeadpv1alpha1.CronJob) ([]kubeadpv1alpha1.Job, error) {
+	jobList := &kubeadpv1alpha1.JobList{}
 	if err := r.List(ctx, jobList,
 		client.InNamespace(cronJob.Namespace),
-		client.MatchingLabels{kubeopenv1alpha1.CronJobLabelKey: cronJob.Name},
+		client.MatchingLabels{kubeadpv1alpha1.CronJobLabelKey: cronJob.Name},
 	); err != nil {
 		return nil, fmt.Errorf("failed to list child Jobs: %w", err)
 	}
@@ -292,7 +292,7 @@ func (r *CronJobReconciler) listChildJobs(ctx context.Context, cronJob *kubeopen
 }
 
 // isAtRetainedLimit checks if the number of child Jobs has reached maxRetainedJobs.
-func (r *CronJobReconciler) isAtRetainedLimit(cronJob *kubeopenv1alpha1.CronJob, childJobs []kubeopenv1alpha1.Job) bool {
+func (r *CronJobReconciler) isAtRetainedLimit(cronJob *kubeadpv1alpha1.CronJob, childJobs []kubeadpv1alpha1.Job) bool {
 	if cronJob.Spec.MaxRetainedJobs == nil {
 		return false
 	}
@@ -302,7 +302,7 @@ func (r *CronJobReconciler) isAtRetainedLimit(cronJob *kubeopenv1alpha1.CronJob,
 // getMostRecentScheduleTime returns the most recent unmet schedule time and how many were missed.
 // Returns nil if no schedule is due yet.
 func (r *CronJobReconciler) getMostRecentScheduleTime(
-	cronJob *kubeopenv1alpha1.CronJob, sched cron.Schedule, now time.Time,
+	cronJob *kubeadpv1alpha1.CronJob, sched cron.Schedule, now time.Time,
 ) (*time.Time, int64) {
 	// Use the later of: creation time or last schedule time
 	earliestTime := cronJob.CreationTimestamp.Time
@@ -331,7 +331,7 @@ func (r *CronJobReconciler) getMostRecentScheduleTime(
 
 // createJob creates a new Job from the CronJob's jobTemplate.
 // Returns true if a new Job was created, false if it already existed.
-func (r *CronJobReconciler) createJob(ctx context.Context, cronJob *kubeopenv1alpha1.CronJob, scheduledTime time.Time) (bool, error) {
+func (r *CronJobReconciler) createJob(ctx context.Context, cronJob *kubeadpv1alpha1.CronJob, scheduledTime time.Time) (bool, error) {
 	log := log.FromContext(ctx)
 
 	jobName := fmt.Sprintf("%s-%d", cronJob.Name, scheduledTime.Unix())
@@ -341,7 +341,7 @@ func (r *CronJobReconciler) createJob(ctx context.Context, cronJob *kubeopenv1al
 	for k, v := range cronJob.Spec.JobTemplate.Metadata.Labels {
 		labels[k] = v
 	}
-	labels[kubeopenv1alpha1.CronJobLabelKey] = cronJob.Name
+	labels[kubeadpv1alpha1.CronJobLabelKey] = cronJob.Name
 
 	// Build annotations from template
 	annotations := make(map[string]string)
@@ -349,14 +349,14 @@ func (r *CronJobReconciler) createJob(ctx context.Context, cronJob *kubeopenv1al
 		annotations[k] = v
 	}
 
-	job := &kubeopenv1alpha1.Job{
+	job := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:        jobName,
 			Namespace:   cronJob.Namespace,
 			Labels:      labels,
 			Annotations: annotations,
 			OwnerReferences: []metav1.OwnerReference{
-				*metav1.NewControllerRef(cronJob, kubeopenv1alpha1.GroupVersion.WithKind("CronJob")),
+				*metav1.NewControllerRef(cronJob, kubeadpv1alpha1.GroupVersion.WithKind("CronJob")),
 			},
 		},
 		Spec: *cronJob.Spec.JobTemplate.Spec.DeepCopy(),
@@ -379,7 +379,7 @@ func (r *CronJobReconciler) createJob(ctx context.Context, cronJob *kubeopenv1al
 }
 
 // stopJob stops a Job by adding the stop annotation.
-func (r *CronJobReconciler) stopJob(ctx context.Context, job *kubeopenv1alpha1.Job) error {
+func (r *CronJobReconciler) stopJob(ctx context.Context, job *kubeadpv1alpha1.Job) error {
 	if job.Annotations == nil {
 		job.Annotations = make(map[string]string)
 	}
@@ -388,7 +388,7 @@ func (r *CronJobReconciler) stopJob(ctx context.Context, job *kubeopenv1alpha1.J
 }
 
 // updateLastSuccessfulTime updates lastSuccessfulTime from completed child Jobs.
-func (r *CronJobReconciler) updateLastSuccessfulTime(cronJob *kubeopenv1alpha1.CronJob, finishedJobs []*kubeopenv1alpha1.Job) {
+func (r *CronJobReconciler) updateLastSuccessfulTime(cronJob *kubeadpv1alpha1.CronJob, finishedJobs []*kubeadpv1alpha1.Job) {
 	// Sort by completion time descending
 	sort.Slice(finishedJobs, func(i, j int) bool {
 		ti := finishedJobs[i].Status.CompletionTime
@@ -403,8 +403,8 @@ func (r *CronJobReconciler) updateLastSuccessfulTime(cronJob *kubeopenv1alpha1.C
 	})
 
 	for _, t := range finishedJobs {
-		if t.Status.Phase == kubeopenv1alpha1.JobPhaseCompleted &&
-			meta.IsStatusConditionTrue(t.Status.Conditions, kubeopenv1alpha1.ConditionTypeSucceeded) &&
+		if t.Status.Phase == kubeadpv1alpha1.JobPhaseCompleted &&
+			meta.IsStatusConditionTrue(t.Status.Conditions, kubeadpv1alpha1.ConditionTypeSucceeded) &&
 			t.Status.CompletionTime != nil {
 			cronJob.Status.LastSuccessfulTime = t.Status.CompletionTime
 			break
@@ -413,7 +413,7 @@ func (r *CronJobReconciler) updateLastSuccessfulTime(cronJob *kubeopenv1alpha1.C
 }
 
 // setCondition sets a condition on the CronJob status.
-func (r *CronJobReconciler) setCondition(cronJob *kubeopenv1alpha1.CronJob, condType string, status metav1.ConditionStatus, reason, message string) {
+func (r *CronJobReconciler) setCondition(cronJob *kubeadpv1alpha1.CronJob, condType string, status metav1.ConditionStatus, reason, message string) {
 	meta.SetStatusCondition(&cronJob.Status.Conditions, metav1.Condition{
 		Type:               condType,
 		Status:             status,
@@ -426,7 +426,7 @@ func (r *CronJobReconciler) setCondition(cronJob *kubeopenv1alpha1.CronJob, cond
 // SetupWithManager sets up the controller with the Manager.
 func (r *CronJobReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&kubeopenv1alpha1.CronJob{}).
-		Owns(&kubeopenv1alpha1.Job{}).
+		For(&kubeadpv1alpha1.CronJob{}).
+		Owns(&kubeadpv1alpha1.Job{}).
 		Complete(r)
 }

@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package controller
 
@@ -10,7 +10,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 // ResolveAgentConfigFromTemplate fetches the referenced AgentTemplate (if any)
@@ -19,12 +19,12 @@ import (
 // DefaultServiceAccountName is used when neither the Agent nor its template names a ServiceAccount.
 const DefaultServiceAccountName = "default"
 
-func ResolveAgentConfigFromTemplate(ctx context.Context, reader client.Reader, agent *kubeopenv1alpha1.Agent) (agentConfig, error) {
+func ResolveAgentConfigFromTemplate(ctx context.Context, reader client.Reader, agent *kubeadpv1alpha1.Agent) (agentConfig, error) {
 	var cfg agentConfig
 	if agent.Spec.TemplateRef == nil {
 		cfg = ResolveAgentConfig(agent)
 	} else {
-		tmpl := &kubeopenv1alpha1.AgentTemplate{}
+		tmpl := &kubeadpv1alpha1.AgentTemplate{}
 		tmplKey := types.NamespacedName{
 			Name:      agent.Spec.TemplateRef.Name,
 			Namespace: agent.Namespace,
@@ -65,7 +65,7 @@ func ResolveAgentConfigFromTemplate(ctx context.Context, reader client.Reader, a
 //     instance-specific values. See issue #282.
 //
 // The returned agentConfig has image defaults applied (same as ResolveAgentConfig).
-func MergeAgentWithTemplate(agent *kubeopenv1alpha1.Agent, tmpl *kubeopenv1alpha1.AgentTemplate) agentConfig {
+func MergeAgentWithTemplate(agent *kubeadpv1alpha1.Agent, tmpl *kubeadpv1alpha1.AgentTemplate) agentConfig {
 	// podSpec is deep-merged so a template can contribute common volumes/env/labels
 	// and the Agent can extend (not replace) them. When only one side defines a
 	// podSpec, it is used as-is. See issue #282.
@@ -100,7 +100,7 @@ func MergeAgentWithTemplate(agent *kubeopenv1alpha1.Agent, tmpl *kubeopenv1alpha
 		suspend:          agent.Spec.Suspend,
 		serverReady:      agent.Status.Ready,
 		engine:           firstNonNilPtr(agent.Spec.Engine, tmpl.Spec.Engine),
-		worker: func() *kubeopenv1alpha1.WorkerConfig {
+		worker: func() *kubeadpv1alpha1.WorkerConfig {
 			m := MergeWorkerConfigs(agent.Spec.Worker, tmpl.Spec.Worker, nil)
 			return &m
 		}(),
@@ -162,14 +162,14 @@ func firstNonNilPtr[T any](a, b *T) *T {
 //
 // When only one side is non-nil, it is returned as-is (no allocation). When both
 // are nil, nil is returned. See issue #282.
-func mergePodSpec(agentPS, tmplPS *kubeopenv1alpha1.AgentPodSpec) *kubeopenv1alpha1.AgentPodSpec {
+func mergePodSpec(agentPS, tmplPS *kubeadpv1alpha1.AgentPodSpec) *kubeadpv1alpha1.AgentPodSpec {
 	if agentPS == nil {
 		return tmplPS
 	}
 	if tmplPS == nil {
 		return agentPS
 	}
-	return &kubeopenv1alpha1.AgentPodSpec{
+	return &kubeadpv1alpha1.AgentPodSpec{
 		Labels:             mergeStringMap(agentPS.Labels, tmplPS.Labels),
 		Annotations:        mergeStringMap(agentPS.Annotations, tmplPS.Annotations),
 		Scheduling:         mergeScheduling(agentPS.Scheduling, tmplPS.Scheduling),
@@ -255,14 +255,14 @@ func mergeEnvVars(a, b []corev1.EnvVar) []corev1.EnvVar {
 // mergeScheduling deep-merges two PodScheduling pointers. Agent (a) wins for
 // scalar pointer fields; NodeSelector maps are combined (Agent wins); Tolerations
 // are appended (template first, then Agent).
-func mergeScheduling(a, b *kubeopenv1alpha1.PodScheduling) *kubeopenv1alpha1.PodScheduling {
+func mergeScheduling(a, b *kubeadpv1alpha1.PodScheduling) *kubeadpv1alpha1.PodScheduling {
 	if a == nil {
 		return b
 	}
 	if b == nil {
 		return a
 	}
-	return &kubeopenv1alpha1.PodScheduling{
+	return &kubeadpv1alpha1.PodScheduling{
 		NodeSelector: mergeStringMap(a.NodeSelector, b.NodeSelector),
 		Tolerations:  mergeTolerations(a.Tolerations, b.Tolerations),
 		Affinity:     firstNonNilPtr(a.Affinity, b.Affinity),
@@ -286,14 +286,14 @@ func mergeTolerations(a, b []corev1.Toleration) []corev1.Toleration {
 
 // mergeSystemContainers deep-merges per-container-type overrides. Each
 // container-type override is merged independently; Agent (a) wins for nil-or-not.
-func mergeSystemContainers(a, b *kubeopenv1alpha1.SystemContainerOverrides) *kubeopenv1alpha1.SystemContainerOverrides {
+func mergeSystemContainers(a, b *kubeadpv1alpha1.SystemContainerOverrides) *kubeadpv1alpha1.SystemContainerOverrides {
 	if a == nil {
 		return b
 	}
 	if b == nil {
 		return a
 	}
-	return &kubeopenv1alpha1.SystemContainerOverrides{
+	return &kubeadpv1alpha1.SystemContainerOverrides{
 		OpenCodeInit: mergeInitContainerOverrides(a.OpenCodeInit, b.OpenCodeInit),
 		ContextInit:  mergeInitContainerOverrides(a.ContextInit, b.ContextInit),
 		GitInit:      mergeInitContainerOverrides(a.GitInit, b.GitInit),
@@ -304,28 +304,28 @@ func mergeSystemContainers(a, b *kubeopenv1alpha1.SystemContainerOverrides) *kub
 
 // mergeInitContainerOverrides combines ExtraEnv and ExtraVolumeMounts from both
 // overrides, deduped by Name with Agent (a) winning on collision.
-func mergeInitContainerOverrides(a, b *kubeopenv1alpha1.InitContainerOverrides) *kubeopenv1alpha1.InitContainerOverrides {
+func mergeInitContainerOverrides(a, b *kubeadpv1alpha1.InitContainerOverrides) *kubeadpv1alpha1.InitContainerOverrides {
 	if a == nil {
 		return b
 	}
 	if b == nil {
 		return a
 	}
-	return &kubeopenv1alpha1.InitContainerOverrides{
+	return &kubeadpv1alpha1.InitContainerOverrides{
 		ExtraEnv:          mergeEnvVars(a.ExtraEnv, b.ExtraEnv),
 		ExtraVolumeMounts: mergeVolumeMounts(a.ExtraVolumeMounts, b.ExtraVolumeMounts),
 	}
 }
 
 // MergeOrchestrator merges orchestrator settings block by block; the Agent wins.
-func MergeOrchestrator(a, t *kubeopenv1alpha1.OrchestratorConfig) *kubeopenv1alpha1.OrchestratorConfig {
+func MergeOrchestrator(a, t *kubeadpv1alpha1.OrchestratorConfig) *kubeadpv1alpha1.OrchestratorConfig {
 	if a == nil {
 		return t
 	}
 	if t == nil {
 		return a
 	}
-	return &kubeopenv1alpha1.OrchestratorConfig{
+	return &kubeadpv1alpha1.OrchestratorConfig{
 		A2A:          firstNonNilPtr(a.A2A, t.A2A),
 		WebTerminal:  firstNonNilPtr(a.WebTerminal, t.WebTerminal),
 		Preview:      firstNonNilPtr(a.Preview, t.Preview),

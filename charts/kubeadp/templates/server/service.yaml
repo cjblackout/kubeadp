@@ -2,10 +2,10 @@
 apiVersion: v1
 kind: Service
 metadata:
-  name: {{ include "kubeopencode.server.serviceName" . }}
-  namespace: {{ include "kubeopencode.namespace" . }}
+  name: {{ include "kubeadp.server.serviceName" . }}
+  namespace: {{ include "kubeadp.namespace" . }}
   labels:
-    {{- include "kubeopencode.server.labels" . | nindent 4 }}
+    {{- include "kubeadp.server.labels" . | nindent 4 }}
   {{- $annotations := merge (dict) (default (dict) .Values.server.service.annotations) (default (dict) .Values.commonAnnotations) }}
   {{- with $annotations }}
   annotations:
@@ -19,5 +19,5 @@ spec:
     protocol: TCP
     name: http
   selector:
-    {{- include "kubeopencode.server.selectorLabels" . | nindent 4 }}
+    {{- include "kubeadp.server.selectorLabels" . | nindent 4 }}
 {{- end }}

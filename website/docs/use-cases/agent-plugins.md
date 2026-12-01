@@ -25,13 +25,13 @@ It understands shell wrappers (`bash -c '...'`), sudo, piped commands, and more.
 ### Agent Configuration
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: safe-agent
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
 
   plugins:
     - name: "cc-safety-net"
@@ -81,13 +81,13 @@ TUI plugins are loaded when users interact with the Agent via an interactive ses
 ### Agent Configuration
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: interactive-agent
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
 
   plugins:
     - name: "plugin-gentleman"
@@ -111,13 +111,13 @@ And sets `OPENCODE_TUI_CONFIG=/tools/tui.json` on the Agent container.
 The real power is combining both targets on a single Agent:
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: production-agent
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
 
   plugins:
     # Server plugins — always running in opencode serve
@@ -145,17 +145,17 @@ This produces:
 Define standard plugins in an AgentTemplate so all derived Agents inherit them:
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: AgentTemplate
 metadata:
   name: secure-base
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
   plugins:
     - name: "cc-safety-net"
 ---
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: team-agent
@@ -163,7 +163,7 @@ spec:
   templateRef:
     name: secure-base
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
   # Inherits cc-safety-net from template
   # Can add more plugins (but replaces template list if specified)
 ```
@@ -175,7 +175,7 @@ spec:
 To verify a server plugin like `cc-safety-net` is loaded and working, create a Job that asks the agent to execute a command the plugin should block:
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Job
 metadata:
   name: test-safety-net

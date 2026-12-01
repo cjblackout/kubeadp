@@ -12,13 +12,13 @@ Plugins are semantically different from Skills and Contexts:
 ## Basic Usage
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: my-agent
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
   plugins:
     - name: "cc-safety-net"
     - name: "@nicholasgriffintn/opencode-plugin-otel"
@@ -62,15 +62,15 @@ plugin:
 Plugins that need credentials (API keys, tokens) should use `spec.credentials` to inject them as environment variables:
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: slack-agent
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
   plugins:
-    - name: "@kubeopencode/opencode-slack-plugin"
+    - name: "@kubeadp/opencode-slack-plugin"
   credentials:
     - name: slack-bot-token
       secretRef:
@@ -104,13 +104,13 @@ spec:
 Plugins can be defined in AgentTemplates and inherited by Agents. Agent-level plugins replace template-level plugins (same merge strategy as contexts and skills):
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: AgentTemplate
 metadata:
   name: base-template
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
   plugins:
     - name: "@nicholasgriffintn/opencode-plugin-otel"
       options:
@@ -159,4 +159,4 @@ OpenCode has 60+ community plugins. Some popular ones for kubeadp:
 | Memory | `@anthropics/agent-memory` | Persistent memory across sessions |
 | Context Pruning | `opencode-dcp` | Optimize token consumption |
 
-See the [OpenCode Ecosystem Research](https://github.com/kubeopencode/kubeopencode/blob/main/docs/opencode-ecosystem-research.md) for a full catalog.
+See the [OpenCode Ecosystem Research](https://github.com/cjblackout/kubeadp/blob/main/docs/opencode-ecosystem-research.md) for a full catalog.

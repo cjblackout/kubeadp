@@ -12,7 +12,7 @@ A worker executes work that Jobs describe. An orchestrator keeps people-facing s
 ## Orchestrator Agent
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata: {name: orchestrator, namespace: agents}
 spec:
@@ -57,7 +57,7 @@ The controller manages the pieces of the orchestrator and keeps them in step wit
 An `AgentSession` declares one session on an orchestrator Agent:
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: AgentSession
 metadata: {name: homepage, namespace: agents}
 spec:

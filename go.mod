@@ -1,4 +1,4 @@
-module github.com/kubeopencode/kubeopencode
+module github.com/cjblackout/kubeadp
 
 go 1.26.0
 

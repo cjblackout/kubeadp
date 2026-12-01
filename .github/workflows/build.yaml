@@ -159,7 +159,7 @@ jobs:
           set -euo pipefail
           C=charts/kubeadp
           sed -i -E "s/^version:.*/version: ${SEMVER}/; s/^appVersion:.*/appVersion: \"${VERSION}\"/" $C/Chart.yaml
-          sed -i "s#ghcr.io/kubeopencode/kubeopencode#ghcr.io/cjblackout/kubeadp#g" $C/values.yaml
+          sed -i "s#ghcr.io/cjblackout/kubeadp#ghcr.io/cjblackout/kubeadp#g" $C/values.yaml
           mkdir -p dist
           helm package $C -d dist/
       - name: Push the chart

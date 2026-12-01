@@ -1,4 +1,4 @@
-# Default values for kubeopencode
+# Default values for kubeadp
 # This is a YAML-formatted file.
 # Declare variables to be passed into your templates.
 
@@ -6,7 +6,7 @@
 controller:
   # Set to false for a server-only release (an extra dashboard next to the controller of another release).
   enabled: true
-  # Container image for kubeopencode (unified image with controller, git-init)
+  # Container image for kubeadp (unified image with controller, git-init)
   image:
     repository: ghcr.io/cjblackout/kubeadp
     pullPolicy: IfNotPresent
@@ -175,14 +175,14 @@ server:
     # and increase timeouts.
     annotations: {}
     hosts:
-      - host: kubeopencode.local
+      - host: kubeadp.local
         paths:
           - path: /
             pathType: Prefix
     tls: []
-    #  - secretName: kubeopencode-tls
+    #  - secretName: kubeadp-tls
     #    hosts:
-    #      - kubeopencode.local
+    #      - kubeadp.local
 
   ## route (map) allows configuration of HTTPRoute resources
   ## Requires Gateway API resources and suitable controller installed within the cluster
@@ -277,7 +277,7 @@ server:
 
   # Port-forward RBAC configuration
   # Creates a Role/RoleBinding to allow specific subjects to port-forward
-  # the UI server (kubectl port-forward svc/kubeopencode-server).
+  # the UI server (kubectl port-forward svc/kubeadp-server).
   portForward:
     enabled: false
     # Subjects to grant port-forward access to
@@ -290,10 +290,10 @@ server:
     #       name: developer@example.com
     subjects: []
 
-# KubeOpenCodeConfig - system-level configuration
-# This creates a default KubeOpenCodeConfig in the release namespace
-kubeopencodeConfig:
-  # Whether to create the default KubeOpenCodeConfig
+# KubeadpConfig - system-level configuration
+# This creates a default KubeadpConfig in the release namespace
+kubeadpConfig:
+  # Whether to create the default KubeadpConfig
   create: true
   # Cluster domain name (e.g., "cluster.local")
   # This is used for constructing in-cluster service URLs.
@@ -308,7 +308,7 @@ kubeopencodeConfig:
   # OpenTelemetry observability configuration
   # When enabled, the controller injects OTLP environment variables into agent Pods
   # so that OpenCode's built-in OTel support is activated automatically.
-  # KubeOpenCode produces OTLP data; the user's Collector collects, processes, and stores it.
+  # kubeadp produces OTLP data; the user's Collector collects, processes, and stores it.
   observability:
     openTelemetry:
       # Enable OpenTelemetry telemetry for agent Pods
@@ -331,8 +331,8 @@ kubeopencodeConfig:
       # Default false; set true only in trusted environments.
       recordContent: false
       # Additional resource attributes for all spans.
-      # The controller also automatically injects: kubeopencode.job.name,
-      # kubeopencode.job.namespace, kubeopencode.agent.name, k8s.namespace.name, k8s.pod.name.
+      # The controller also automatically injects: kubeadp.job.name,
+      # kubeadp.job.namespace, kubeadp.agent.name, k8s.namespace.name, k8s.pod.name.
       resourceAttributes: {}
 
 rbac:

@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package controller
 
@@ -18,25 +18,25 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
-	"github.com/kubeopencode/kubeopencode/internal/kubeadp"
-	fakeWorker "github.com/kubeopencode/kubeopencode/internal/kubeadp/fake"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/kubeadp"
+	fakeWorker "github.com/cjblackout/kubeadp/internal/kubeadp/fake"
 )
 
 func TestJobSyncTransitions(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = corev1.AddToScheme(scheme)
-	_ = kubeopenv1alpha1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
 
 	fw := fakeWorker.New("token-xyz")
 	defer fw.Close()
 
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-agent",
 			Namespace: "default",
 		},
-		Status: kubeopenv1alpha1.AgentStatus{
+		Status: kubeadpv1alpha1.AgentStatus{
 			URL:   fw.URL(),
 			Ready: true,
 		},
@@ -63,24 +63,24 @@ func TestJobSyncTransitions(t *testing.T) {
 		{Content: "Implement sync", Status: "in_progress"},
 	})
 
-	job := &kubeopenv1alpha1.Job{
+	job := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "job-1",
 			Namespace: "default",
 		},
-		Spec: kubeopenv1alpha1.JobSpec{
-			AgentRef: &kubeopenv1alpha1.AgentReference{Name: "test-agent"},
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "test-agent"},
 		},
-		Status: kubeopenv1alpha1.JobExecutionStatus{
-			Phase: kubeopenv1alpha1.JobPhaseRunning,
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase: kubeadpv1alpha1.JobPhaseRunning,
 			JobID: jobID,
-			Worker: &kubeopenv1alpha1.WorkerJobStatus{
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{
 				Status: "running",
 			},
 		},
 	}
 
-	client := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeopenv1alpha1.Job{}).WithObjects(agent, secret, job).Build()
+	client := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).WithObjects(agent, secret, job).Build()
 	reconciler := &JobReconciler{
 		Client: client,
 		Scheme: scheme,
@@ -117,18 +117,18 @@ func TestJobSyncTransitions(t *testing.T) {
 	})
 	fw.SetDiff(jobIDDone, "2 files changed, 10 insertions(+), 2 deletions(-)")
 
-	jobDone := &kubeopenv1alpha1.Job{
+	jobDone := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "job-done",
 			Namespace: "default",
 		},
-		Spec: kubeopenv1alpha1.JobSpec{
-			AgentRef: &kubeopenv1alpha1.AgentReference{Name: "test-agent"},
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "test-agent"},
 		},
-		Status: kubeopenv1alpha1.JobExecutionStatus{
-			Phase: kubeopenv1alpha1.JobPhaseRunning,
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase: kubeadpv1alpha1.JobPhaseRunning,
 			JobID: jobIDDone,
-			Worker: &kubeopenv1alpha1.WorkerJobStatus{
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{
 				Status: "running",
 			},
 		},
@@ -142,7 +142,7 @@ func TestJobSyncTransitions(t *testing.T) {
 	if res.RequeueAfter != 0 {
 		t.Errorf("expected no requeue for terminal job, got %v", res.RequeueAfter)
 	}
-	if jobDone.Status.Phase != kubeopenv1alpha1.JobPhaseCompleted {
+	if jobDone.Status.Phase != kubeadpv1alpha1.JobPhaseCompleted {
 		t.Errorf("expected phase Completed, got %s", jobDone.Status.Phase)
 	}
 	if jobDone.Status.Worker.Diff == nil || jobDone.Status.Worker.Diff.Files != 2 || jobDone.Status.Worker.Diff.Additions != 10 {
@@ -153,18 +153,18 @@ func TestJobSyncTransitions(t *testing.T) {
 	}
 
 	// Test 3: Lost job (404 from worker)
-	jobLost := &kubeopenv1alpha1.Job{
+	jobLost := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "job-lost",
 			Namespace: "default",
 		},
-		Spec: kubeopenv1alpha1.JobSpec{
-			AgentRef: &kubeopenv1alpha1.AgentReference{Name: "test-agent"},
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "test-agent"},
 		},
-		Status: kubeopenv1alpha1.JobExecutionStatus{
-			Phase: kubeopenv1alpha1.JobPhaseRunning,
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase: kubeadpv1alpha1.JobPhaseRunning,
 			JobID: "nonexistent-job-404",
-			Worker: &kubeopenv1alpha1.WorkerJobStatus{
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{
 				Status: "running",
 			},
 		},
@@ -180,30 +180,30 @@ func TestJobSyncTransitions(t *testing.T) {
 	}
 
 	// Test 4: Unreachable worker sets WorkerReachable=False and does not fail job
-	agentBroken := &kubeopenv1alpha1.Agent{
+	agentBroken := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "broken-agent",
 			Namespace: "default",
 		},
-		Status: kubeopenv1alpha1.AgentStatus{
+		Status: kubeadpv1alpha1.AgentStatus{
 			URL:   "http://127.0.0.1:59999", // closed port
 			Ready: true,
 		},
 	}
 	_ = client.Create(context.Background(), agentBroken)
 
-	jobUnreach := &kubeopenv1alpha1.Job{
+	jobUnreach := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "job-unreach",
 			Namespace: "default",
 		},
-		Spec: kubeopenv1alpha1.JobSpec{
-			AgentRef: &kubeopenv1alpha1.AgentReference{Name: "broken-agent"},
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "broken-agent"},
 		},
-		Status: kubeopenv1alpha1.JobExecutionStatus{
-			Phase: kubeopenv1alpha1.JobPhaseRunning,
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase: kubeadpv1alpha1.JobPhaseRunning,
 			JobID: "some-job",
-			Worker: &kubeopenv1alpha1.WorkerJobStatus{
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{
 				Status: "running",
 			},
 		},
@@ -219,14 +219,14 @@ func TestJobSyncTransitions(t *testing.T) {
 	}
 	foundWorkerReachableFalse := false
 	for _, c := range jobUnreach.Status.Conditions {
-		if c.Type == kubeopenv1alpha1.ConditionTypeWorkerReachable && c.Status == metav1.ConditionFalse {
+		if c.Type == kubeadpv1alpha1.ConditionTypeWorkerReachable && c.Status == metav1.ConditionFalse {
 			foundWorkerReachableFalse = true
 		}
 	}
 	if !foundWorkerReachableFalse {
 		t.Errorf("expected WorkerReachable=False condition on unreachable worker, got: %+v", jobUnreach.Status.Conditions)
 	}
-	if jobUnreach.Status.Phase != kubeopenv1alpha1.JobPhaseRunning {
+	if jobUnreach.Status.Phase != kubeadpv1alpha1.JobPhaseRunning {
 		t.Errorf("job phase must not change on unreachable worker, got: %s", jobUnreach.Status.Phase)
 	}
 }
@@ -235,10 +235,10 @@ func TestBuildJobSubmitCommandPerSpecField(t *testing.T) {
 	ptrBool := func(b bool) *bool { return &b }
 	dur := metav1.Duration{Duration: 45 * time.Minute}
 	printDur := metav1.Duration{Duration: 15 * time.Second}
-	eng := kubeopenv1alpha1.AgentEngineAgy
+	eng := kubeadpv1alpha1.AgentEngineAgy
 
-	job := &kubeopenv1alpha1.Job{
-		Spec: kubeopenv1alpha1.JobSpec{
+	job := &kubeadpv1alpha1.Job{
+		Spec: kubeadpv1alpha1.JobSpec{
 			Project:      "backend-service",
 			GitRef:       "feature/v2",
 			Model:        "claude-3-7-sonnet",
@@ -249,12 +249,12 @@ func TestBuildJobSubmitCommandPerSpecField(t *testing.T) {
 			PrintTimeout: &printDur,
 			Proxy:        "http://proxy.internal:3128",
 			Jobset:       "jobset-team-a",
-			Hindsight: &kubeopenv1alpha1.JobHindsight{
+			Hindsight: &kubeadpv1alpha1.JobHindsight{
 				Enabled: ptrBool(true),
 				Bank:    "memory-bank-1",
 				Query:   "api conventions",
 			},
-			FromPatch: &kubeopenv1alpha1.FromPatchSource{
+			FromPatch: &kubeadpv1alpha1.FromPatchSource{
 				Text: "patch-content",
 			},
 			Timeout: &dur,
@@ -270,7 +270,7 @@ func TestBuildJobSubmitCommandPerSpecField(t *testing.T) {
 	joined := strings.Join(cmd, " ")
 
 	expectedTokens := []string{
-		"/kubeopencode job-submit",
+		"/kubeadp job-submit",
 		"--url http://server:4096",
 		"--job-file /workspace/job.md",
 		"--project backend-service",
@@ -306,7 +306,7 @@ func TestBuildJobSubmitCommandPerSpecField(t *testing.T) {
 func TestTerminalWorkerStatusesMapToReasonsTheCRDAccepts(t *testing.T) {
 	reasonRE := regexp.MustCompile(`^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$`)
 	for _, status := range []string{"done", "failed", "self-terminated", "incomplete", "quota-exhausted", "killed"} {
-		job := &kubeopenv1alpha1.Job{}
+		job := &kubeadpv1alpha1.Job{}
 		mapWorkerStatusToJobOutcome(job, status)
 		if len(job.Status.Conditions) == 0 {
 			t.Fatalf("%s: no condition set", status)
@@ -322,7 +322,7 @@ func TestTerminalWorkerStatusesMapToReasonsTheCRDAccepts(t *testing.T) {
 			t.Errorf("workerStatusReason(%q) = %q, want %q", in, got, want)
 		}
 	}
-	for _, r := range []string{kubeopenv1alpha1.ReasonJobFailed, kubeopenv1alpha1.ReasonJobIncomplete, kubeopenv1alpha1.ReasonJobQuotaExhausted, kubeopenv1alpha1.ReasonJobKilled, kubeopenv1alpha1.ReasonJobSelfTerminated, kubeopenv1alpha1.ReasonJobLost} {
+	for _, r := range []string{kubeadpv1alpha1.ReasonJobFailed, kubeadpv1alpha1.ReasonJobIncomplete, kubeadpv1alpha1.ReasonJobQuotaExhausted, kubeadpv1alpha1.ReasonJobKilled, kubeadpv1alpha1.ReasonJobSelfTerminated, kubeadpv1alpha1.ReasonJobLost} {
 		if !reasonRE.MatchString(r) {
 			t.Errorf("reason constant %q is not a valid condition reason", r)
 		}
@@ -334,22 +334,22 @@ func TestTerminalWorkerStatusesMapToReasonsTheCRDAccepts(t *testing.T) {
 func TestSyncWorkerJobRequeuesOnTransientProblems(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = corev1.AddToScheme(scheme)
-	_ = kubeopenv1alpha1.AddToScheme(scheme)
-	job := &kubeopenv1alpha1.Job{
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+	job := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
-		Spec:       kubeopenv1alpha1.JobSpec{AgentRef: &kubeopenv1alpha1.AgentReference{Name: "a"}},
-		Status:     kubeopenv1alpha1.JobExecutionStatus{Phase: kubeopenv1alpha1.JobPhaseRunning, JobID: "w-1"},
+		Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+		Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "w-1"},
 	}
 	for name, objs := range map[string][]client.Object{
 		"agent not found": {job},
-		"agent without URL": {job, &kubeopenv1alpha1.Agent{
+		"agent without URL": {job, &kubeadpv1alpha1.Agent{
 			ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).Build()
 			r := &JobReconciler{Client: cl, Scheme: scheme}
-			var got kubeopenv1alpha1.Job
+			var got kubeadpv1alpha1.Job
 			if err := cl.Get(context.Background(), types.NamespacedName{Name: "j", Namespace: "default"}, &got); err != nil {
 				t.Fatal(err)
 			}
@@ -370,16 +370,16 @@ func TestSyncWorkerJobRequeuesOnTransientProblems(t *testing.T) {
 func TestWorkerSyncNeverWritesAnEmptyWorkerStatus(t *testing.T) {
 	fw, scheme, objs := lifecycleFixture(t)
 	fw.AddJob(&kubeadp.Job{JobID: "w-1", Status: "running", Engine: "opencode"})
-	job := &kubeopenv1alpha1.Job{
+	job := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
-		Spec:       kubeopenv1alpha1.JobSpec{AgentRef: &kubeopenv1alpha1.AgentReference{Name: "a"}},
-		Status:     kubeopenv1alpha1.JobExecutionStatus{Phase: kubeopenv1alpha1.JobPhaseRunning, JobID: "w-1"},
+		Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+		Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "w-1"},
 	}
 	enum := map[string]bool{"running": true, "done": true, "failed": true, "self-terminated": true, "killed": true, "incomplete": true, "quota-exhausted": true, "lost": true}
-	var written []*kubeopenv1alpha1.Job
-	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeopenv1alpha1.Job{}).
+	var written []*kubeadpv1alpha1.Job
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).
 		WithInterceptorFuncs(interceptor.Funcs{SubResourceUpdate: func(ctx context.Context, c client.Client, sub string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
-			if j, ok := obj.(*kubeopenv1alpha1.Job); ok {
+			if j, ok := obj.(*kubeadpv1alpha1.Job); ok {
 				written = append(written, j.DeepCopy())
 			}
 			return c.SubResource(sub).Update(ctx, obj, opts...)
@@ -387,7 +387,7 @@ func TestWorkerSyncNeverWritesAnEmptyWorkerStatus(t *testing.T) {
 	r := &JobReconciler{Client: cl, Scheme: scheme}
 	key := types.NamespacedName{Name: "j", Namespace: "default"}
 	sync := func() {
-		var j kubeopenv1alpha1.Job
+		var j kubeadpv1alpha1.Job
 		if err := cl.Get(context.Background(), key, &j); err != nil {
 			t.Fatal(err)
 		}
@@ -409,9 +409,9 @@ func TestWorkerSyncNeverWritesAnEmptyWorkerStatus(t *testing.T) {
 			t.Fatalf("an empty worker object was written: %+v", j.Status.Worker)
 		}
 	}
-	var got kubeopenv1alpha1.Job
+	var got kubeadpv1alpha1.Job
 	_ = cl.Get(context.Background(), key, &got)
-	if c := meta.FindStatusCondition(got.Status.Conditions, kubeopenv1alpha1.ConditionTypeWorkerReachable); c == nil || c.Status != metav1.ConditionFalse {
+	if c := meta.FindStatusCondition(got.Status.Conditions, kubeadpv1alpha1.ConditionTypeWorkerReachable); c == nil || c.Status != metav1.ConditionFalse {
 		t.Fatalf("WorkerReachable=False expected: %+v", got.Status.Conditions)
 	}
 }
@@ -441,47 +441,47 @@ func TestParseDiffStatVariants(t *testing.T) {
 
 func TestUnreachableWorkerBeyondGraceMarksJobLostWhenPersistenceOff(t *testing.T) {
 	fw, scheme, objs := lifecycleFixture(t)
-	agent := objs[0].(*kubeopenv1alpha1.Agent)
+	agent := objs[0].(*kubeadpv1alpha1.Agent)
 	agent.Status.Ready = false   // Agent not ready
 	agent.Spec.Persistence = nil // No persistence
 
-	job := &kubeopenv1alpha1.Job{
+	job := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: "j-unreach", Namespace: "default"},
-		Spec:       kubeopenv1alpha1.JobSpec{AgentRef: &kubeopenv1alpha1.AgentReference{Name: "a"}},
-		Status: kubeopenv1alpha1.JobExecutionStatus{
-			Phase: kubeopenv1alpha1.JobPhaseRunning,
+		Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase: kubeadpv1alpha1.JobPhaseRunning,
 			JobID: "w-1",
 			Conditions: []metav1.Condition{
 				{
-					Type:               kubeopenv1alpha1.ConditionTypeWorkerReachable,
+					Type:               kubeadpv1alpha1.ConditionTypeWorkerReachable,
 					Status:             metav1.ConditionFalse,
-					Reason:             kubeopenv1alpha1.ReasonWorkerUnreachable,
+					Reason:             kubeadpv1alpha1.ReasonWorkerUnreachable,
 					LastTransitionTime: metav1.NewTime(time.Now().Add(-3 * time.Minute)), // 3 mins ago (> 2m grace)
 				},
 			},
 		},
 	}
 
-	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeopenv1alpha1.Job{}).WithObjects(append(objs, job)...).Build()
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).WithObjects(append(objs, job)...).Build()
 	r := &JobReconciler{Client: cl, Scheme: scheme}
 	fw.Close()
 
-	var j kubeopenv1alpha1.Job
+	var j kubeadpv1alpha1.Job
 	_ = cl.Get(context.Background(), types.NamespacedName{Name: "j-unreach", Namespace: "default"}, &j)
 	_, err := r.syncWorkerJob(context.Background(), &j)
 	if err != nil {
 		t.Fatalf("syncWorkerJob error: %v", err)
 	}
 
-	var got kubeopenv1alpha1.Job
+	var got kubeadpv1alpha1.Job
 	_ = cl.Get(context.Background(), types.NamespacedName{Name: "j-unreach", Namespace: "default"}, &got)
-	if got.Status.Phase != kubeopenv1alpha1.JobPhaseFailed {
+	if got.Status.Phase != kubeadpv1alpha1.JobPhaseFailed {
 		t.Fatalf("expected phase Failed, got %s", got.Status.Phase)
 	}
 	if got.Status.Worker == nil || got.Status.Worker.Status != "lost" {
 		t.Fatalf("expected worker status lost, got %+v", got.Status.Worker)
 	}
-	if c := meta.FindStatusCondition(got.Status.Conditions, kubeopenv1alpha1.ConditionTypeJobLost); c == nil || c.Status != metav1.ConditionTrue {
+	if c := meta.FindStatusCondition(got.Status.Conditions, kubeadpv1alpha1.ConditionTypeJobLost); c == nil || c.Status != metav1.ConditionTrue {
 		t.Fatalf("expected JobLost condition, got %+v", got.Status.Conditions)
 	}
 }

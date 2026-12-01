@@ -129,16 +129,16 @@ This section describes how to set up a local development environment using Kind 
 
 ### One-Command Setup (Recommended)
 
-> **CRITICAL — Verify your kubectl context first.** `make local-dev-setup` runs `helm upgrade` and `kubectl apply` against your **current** kubectl context. If your context points at any other cluster (e.g. `k3s-prod`, a remote staging cluster, or `kind-kubeopencode-e2e`), the setup will modify that cluster instead of the local Kind cluster. Symptoms include `ErrImageNeverPull` (because `:dev` images were loaded into the Kind node but the real target cluster has never seen them) and silent overwrites of unrelated deployments.
+> **CRITICAL — Verify your kubectl context first.** `make local-dev-setup` runs `helm upgrade` and `kubectl apply` against your **current** kubectl context. If your context points at any other cluster (e.g. `k3s-prod`, a remote staging cluster, or `kind-kubeadp-e2e`), the setup will modify that cluster instead of the local Kind cluster. Symptoms include `ErrImageNeverPull` (because `:dev` images were loaded into the Kind node but the real target cluster has never seen them) and silent overwrites of unrelated deployments.
 >
 > Always run these two checks before `make local-dev-setup`:
 >
 > ```bash
 > kubectl config current-context
-> # Expected: kind-kubeopencode  (NOT k3s-prod, NOT kind-kubeopencode-e2e, NOT any remote cluster)
+> # Expected: kind-kubeadp  (NOT k3s-prod, NOT kind-kubeadp-e2e, NOT any remote cluster)
 >
 > # If the context is wrong, switch:
-> kubectl config use-context kind-kubeopencode
+> kubectl config use-context kind-kubeadp
 > ```
 
 The fastest way to get a local environment running:
@@ -148,7 +148,7 @@ make local-dev-setup
 ```
 
 This single command performs all of the steps below automatically:
-1. Creates a Kind cluster named `kubeopencode`
+1. Creates a Kind cluster named `kubeadp`
 2. Builds the controller image and all agent images
 3. Tags and loads all images into Kind with the `:dev` tag
 4. Installs via Helm with correct image tags and pull policies
@@ -177,14 +177,14 @@ kind get clusters
 If you have an existing cluster, you can use it. Otherwise, create one:
 
 ```bash
-kind create cluster --name kubeopencode
+kind create cluster --name kubeadp
 ```
 
-**IMPORTANT:** Local-dev MUST use the `kubeopencode` Kind cluster, NOT `kubeopencode-e2e` (which is reserved for E2E tests). Always verify your current context:
+**IMPORTANT:** Local-dev MUST use the `kubeadp` Kind cluster, NOT `kubeadp-e2e` (which is reserved for E2E tests). Always verify your current context:
 
 ```bash
 kubectl config current-context
-# Expected: kind-kubeopencode (NOT kind-kubeopencode-e2e)
+# Expected: kind-kubeadp (NOT kind-kubeadp-e2e)
 ```
 
 #### 2. Build Images
@@ -211,12 +211,12 @@ make agent-build AGENT=attach      # Attach image (required for agentRef Jobs)
 
 ```bash
 # Load controller image (use :dev tag, not :latest, to avoid PullAlways in Kind)
-kind load docker-image ghcr.io/kubeopencode/kubeopencode:dev --name kubeopencode
+kind load docker-image ghcr.io/cjblackout/kubeadp:dev --name kubeadp
 
 # Tag and load all agent images with :dev tag
 for img in opencode devbox attach; do
-  docker tag ghcr.io/kubeopencode/kubeopencode-agent-${img}:$(make -s print-version) ghcr.io/kubeopencode/kubeopencode-agent-${img}:dev
-  kind load docker-image ghcr.io/kubeopencode/kubeopencode-agent-${img}:dev --name kubeopencode
+  docker tag ghcr.io/cjblackout/kubeadp-agent-${img}:$(make -s print-version) ghcr.io/cjblackout/kubeadp-agent-${img}:dev
+  kind load docker-image ghcr.io/cjblackout/kubeadp-agent-${img}:dev --name kubeadp
 done
 ```
 
@@ -225,8 +225,8 @@ done
 #### 4. Deploy with Helm
 
 ```bash
-helm upgrade --install kubeopencode ./charts/kubeadp \
-  --namespace kubeopencode-system \
+helm upgrade --install kubeadp ./charts/kubeadp \
+  --namespace kubeadp-system \
   --create-namespace \
   --set controller.image.tag=dev \
   --set controller.image.pullPolicy=Never \
@@ -234,8 +234,8 @@ helm upgrade --install kubeopencode ./charts/kubeadp \
   --set server.enabled=true \
   --set server.image.tag=dev \
   --set server.image.pullPolicy=Never \
-  --set kubeopencodeConfig.systemImage.image=ghcr.io/kubeopencode/kubeopencode:dev \
-  --set kubeopencodeConfig.systemImage.imagePullPolicy=Never
+  --set kubeadpConfig.systemImage.image=ghcr.io/cjblackout/kubeadp:dev \
+  --set kubeadpConfig.systemImage.imagePullPolicy=Never
 ```
 
 > **Important:** All images in Kind must use the `:dev` tag with `imagePullPolicy=Never`. The `systemImage` override ensures init containers (git-init, context-init) also use the local `:dev` image instead of the default `:latest`.
@@ -250,7 +250,7 @@ kubectl apply -k deploy/local-dev/
 
 ```bash
 # Controller and UI server
-kubectl get pods -n kubeopencode-system
+kubectl get pods -n kubeadp-system
 
 # Agents in test namespace
 kubectl get agent -n test
@@ -259,7 +259,7 @@ kubectl get agent -n test
 ### Access the Web UI
 
 ```bash
-kubectl port-forward -n kubeopencode-system svc/kubeopencode-server 2746:2746
+kubectl port-forward -n kubeadp-system svc/kubeadp-server 2746:2746
 ```
 
 Open http://localhost:2746. See `website/docs/getting-started.md` for UI features overview.
@@ -323,21 +323,21 @@ This removes test resources, uninstalls Helm, and deletes the Kind cluster.
 
 If you see `ErrImagePull` or `ImagePullBackOff`:
 
-1. Verify images are loaded: `docker exec kubeopencode-control-plane crictl images | grep kubeopencode`
+1. Verify images are loaded: `docker exec kubeadp-control-plane crictl images | grep kubeadp`
 2. Check `imagePullPolicy` is `Never` in Helm values
 3. Ensure the `attach` image is loaded (required for `agentRef` Jobs)
 
 #### Controller Not Starting
 
 ```bash
-kubectl logs -n kubeopencode-system deployment/kubeopencode-controller
-kubectl get events -n kubeopencode-system --sort-by='.lastTimestamp'
+kubectl logs -n kubeadp-system deployment/kubeadp-controller
+kubectl get events -n kubeadp-system --sort-by='.lastTimestamp'
 ```
 
 #### CRDs Not Found
 
 ```bash
-kubectl get crds | grep kubeopencode
+kubectl get crds | grep kubeadp
 # If missing:
 kubectl apply -f deploy/crds/
 ```
@@ -383,7 +383,7 @@ When reporting issues:
 
 - Review existing documentation in `docs/`
 - Check [Troubleshooting Guide](docs/troubleshooting.md)
-- Open a [GitHub Discussion](https://github.com/kubeopencode/kubeopencode/discussions)
+- Open a [GitHub Discussion](https://github.com/cjblackout/kubeadp/discussions)
 - Review existing issues and PRs
 
 ## License

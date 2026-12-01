@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package kubeadp_test
 
@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kubeopencode/kubeopencode/internal/kubeadp"
+	"github.com/cjblackout/kubeadp/internal/kubeadp"
 )
 
 // TestLiveWorkerContract runs the client against a REAL kubeadp-agent worker and asserts that what it

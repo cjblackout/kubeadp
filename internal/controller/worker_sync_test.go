@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package controller
 
@@ -14,8 +14,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
-	fakekubeadp "github.com/kubeopencode/kubeopencode/internal/kubeadp/fake"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	fakekubeadp "github.com/cjblackout/kubeadp/internal/kubeadp/fake"
 )
 
 func TestSyncAgentWorker_Success(t *testing.T) {
@@ -24,14 +24,14 @@ func TestSyncAgentWorker_Success(t *testing.T) {
 
 	scheme := runtime.NewScheme()
 	_ = corev1.AddToScheme(scheme)
-	_ = kubeopenv1alpha1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
 
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-agent",
 			Namespace: "default",
 		},
-		Status: kubeopenv1alpha1.AgentStatus{
+		Status: kubeadpv1alpha1.AgentStatus{
 			URL: fw.URL(),
 		},
 	}
@@ -76,7 +76,7 @@ func TestSyncAgentWorker_Success(t *testing.T) {
 	cond := agent.Status.Conditions
 	foundReachable := false
 	for _, c := range cond {
-		if c.Type == kubeopenv1alpha1.ConditionTypeWorkerReachable && c.Status == metav1.ConditionTrue {
+		if c.Type == kubeadpv1alpha1.ConditionTypeWorkerReachable && c.Status == metav1.ConditionTrue {
 			foundReachable = true
 			break
 		}
@@ -89,7 +89,7 @@ func TestSyncAgentWorker_Success(t *testing.T) {
 func TestSyncAgentWorker_Unreachable(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = corev1.AddToScheme(scheme)
-	_ = kubeopenv1alpha1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
 
 	// Create server and close it immediately
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -97,12 +97,12 @@ func TestSyncAgentWorker_Unreachable(t *testing.T) {
 	}))
 	ts.Close()
 
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "unreachable-agent",
 			Namespace: "default",
 		},
-		Status: kubeopenv1alpha1.AgentStatus{
+		Status: kubeadpv1alpha1.AgentStatus{
 			URL: ts.URL,
 		},
 	}
@@ -128,7 +128,7 @@ func TestSyncAgentWorker_Unreachable(t *testing.T) {
 
 	foundReachableFalse := false
 	for _, c := range agent.Status.Conditions {
-		if c.Type == kubeopenv1alpha1.ConditionTypeWorkerReachable && c.Status == metav1.ConditionFalse {
+		if c.Type == kubeadpv1alpha1.ConditionTypeWorkerReachable && c.Status == metav1.ConditionFalse {
 			foundReachableFalse = true
 			break
 		}

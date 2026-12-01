@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package handlers
 
@@ -13,15 +13,15 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
-	"github.com/kubeopencode/kubeopencode/internal/controller"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/controller"
 )
 
-// newTestScheme creates a runtime.Scheme with core and kubeopencode types registered.
+// newTestScheme creates a runtime.Scheme with core and kubeadp types registered.
 func newTestScheme() *runtime.Scheme {
 	s := runtime.NewScheme()
 	_ = corev1.AddToScheme(s)
-	_ = kubeopenv1alpha1.AddToScheme(s)
+	_ = kubeadpv1alpha1.AddToScheme(s)
 	return s
 }
 
@@ -46,17 +46,17 @@ func testShareSecret(name, namespace, agentName, agentNamespace, token string) *
 }
 
 // testAgent creates an Agent for testing with share enabled and ready status.
-func testAgent(name, namespace string, share *kubeopenv1alpha1.ShareConfig, ready, suspended bool) *kubeopenv1alpha1.Agent {
-	return &kubeopenv1alpha1.Agent{
+func testAgent(name, namespace string, share *kubeadpv1alpha1.ShareConfig, ready, suspended bool) *kubeadpv1alpha1.Agent {
+	return &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      name,
 			Namespace: namespace,
 		},
-		Spec: kubeopenv1alpha1.AgentSpec{
+		Spec: kubeadpv1alpha1.AgentSpec{
 			Share:        share,
 			WorkspaceDir: "/workspace",
 		},
-		Status: kubeopenv1alpha1.AgentStatus{
+		Status: kubeadpv1alpha1.AgentStatus{
 			Ready:     ready,
 			Suspended: suspended,
 		},
@@ -85,7 +85,7 @@ func TestResolveShareToken(t *testing.T) {
 			token: validToken,
 			objects: []runtime.Object{
 				testShareSecret(secretName, agentNamespace, agentName, agentNamespace, validToken),
-				testAgent(agentName, agentNamespace, &kubeopenv1alpha1.ShareConfig{Enabled: true}, true, false),
+				testAgent(agentName, agentNamespace, &kubeadpv1alpha1.ShareConfig{Enabled: true}, true, false),
 			},
 		},
 		{
@@ -93,7 +93,7 @@ func TestResolveShareToken(t *testing.T) {
 			token: validToken,
 			objects: []runtime.Object{
 				testShareSecret(secretName, agentNamespace, agentName, agentNamespace, validToken),
-				testAgent(agentName, agentNamespace, &kubeopenv1alpha1.ShareConfig{Enabled: true, ExpiresAt: &futureTime}, true, false),
+				testAgent(agentName, agentNamespace, &kubeadpv1alpha1.ShareConfig{Enabled: true, ExpiresAt: &futureTime}, true, false),
 			},
 		},
 		{
@@ -101,7 +101,7 @@ func TestResolveShareToken(t *testing.T) {
 			token: "wrong-token",
 			objects: []runtime.Object{
 				testShareSecret(secretName, agentNamespace, agentName, agentNamespace, validToken),
-				testAgent(agentName, agentNamespace, &kubeopenv1alpha1.ShareConfig{Enabled: true}, true, false),
+				testAgent(agentName, agentNamespace, &kubeadpv1alpha1.ShareConfig{Enabled: true}, true, false),
 			},
 			wantErr: "invalid share token",
 		},
@@ -116,7 +116,7 @@ func TestResolveShareToken(t *testing.T) {
 			token: validToken,
 			objects: []runtime.Object{
 				testShareSecret(secretName, agentNamespace, agentName, agentNamespace, validToken),
-				testAgent(agentName, agentNamespace, &kubeopenv1alpha1.ShareConfig{Enabled: false}, true, false),
+				testAgent(agentName, agentNamespace, &kubeadpv1alpha1.ShareConfig{Enabled: false}, true, false),
 			},
 			wantErr: "share link is disabled",
 		},
@@ -134,7 +134,7 @@ func TestResolveShareToken(t *testing.T) {
 			token: validToken,
 			objects: []runtime.Object{
 				testShareSecret(secretName, agentNamespace, agentName, agentNamespace, validToken),
-				testAgent(agentName, agentNamespace, &kubeopenv1alpha1.ShareConfig{Enabled: true, ExpiresAt: &pastTime}, true, false),
+				testAgent(agentName, agentNamespace, &kubeadpv1alpha1.ShareConfig{Enabled: true, ExpiresAt: &pastTime}, true, false),
 			},
 			wantErr: "has expired",
 		},
@@ -143,7 +143,7 @@ func TestResolveShareToken(t *testing.T) {
 			token: validToken,
 			objects: []runtime.Object{
 				testShareSecret(secretName, agentNamespace, agentName, agentNamespace, validToken),
-				testAgent(agentName, agentNamespace, &kubeopenv1alpha1.ShareConfig{Enabled: true}, false, false),
+				testAgent(agentName, agentNamespace, &kubeadpv1alpha1.ShareConfig{Enabled: true}, false, false),
 			},
 			wantErr: "is not ready",
 		},
@@ -152,7 +152,7 @@ func TestResolveShareToken(t *testing.T) {
 			token: validToken,
 			objects: []runtime.Object{
 				testShareSecret(secretName, agentNamespace, agentName, agentNamespace, validToken),
-				testAgent(agentName, agentNamespace, &kubeopenv1alpha1.ShareConfig{Enabled: true}, true, true),
+				testAgent(agentName, agentNamespace, &kubeadpv1alpha1.ShareConfig{Enabled: true}, true, true),
 			},
 			wantErr: "is suspended",
 		},
@@ -185,7 +185,7 @@ func TestResolveShareToken(t *testing.T) {
 			k8sClient := fake.NewClientBuilder().
 				WithScheme(scheme).
 				WithRuntimeObjects(tt.objects...).
-				WithStatusSubresource(&kubeopenv1alpha1.Agent{}).
+				WithStatusSubresource(&kubeadpv1alpha1.Agent{}).
 				Build()
 
 			h := &ShareHandler{k8sClient: k8sClient}

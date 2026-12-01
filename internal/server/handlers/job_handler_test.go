@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package handlers
 
@@ -18,8 +18,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
-	"github.com/kubeopencode/kubeopencode/internal/server/types"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
 func TestJobHandler_List(t *testing.T) {
@@ -35,24 +35,24 @@ func TestJobHandler_List(t *testing.T) {
 			name:      "returns jobs with pagination",
 			namespace: "default",
 			objects: []runtime.Object{
-				&kubeopenv1alpha1.Job{
+				&kubeadpv1alpha1.Job{
 					ObjectMeta: metav1.ObjectMeta{
 						Name:              "job-1",
 						Namespace:         "default",
 						CreationTimestamp: metav1.Now(),
 					},
-					Spec: kubeopenv1alpha1.JobSpec{
-						AgentRef: &kubeopenv1alpha1.AgentReference{Name: "my-agent"},
+					Spec: kubeadpv1alpha1.JobSpec{
+						AgentRef: &kubeadpv1alpha1.AgentReference{Name: "my-agent"},
 					},
 				},
-				&kubeopenv1alpha1.Job{
+				&kubeadpv1alpha1.Job{
 					ObjectMeta: metav1.ObjectMeta{
 						Name:              "job-2",
 						Namespace:         "default",
 						CreationTimestamp: metav1.Now(),
 					},
-					Spec: kubeopenv1alpha1.JobSpec{
-						AgentRef: &kubeopenv1alpha1.AgentReference{Name: "my-agent"},
+					Spec: kubeadpv1alpha1.JobSpec{
+						AgentRef: &kubeadpv1alpha1.AgentReference{Name: "my-agent"},
 					},
 				},
 			},
@@ -64,13 +64,13 @@ func TestJobHandler_List(t *testing.T) {
 			namespace: "default",
 			query:     "name=job-1",
 			objects: []runtime.Object{
-				&kubeopenv1alpha1.Job{
+				&kubeadpv1alpha1.Job{
 					ObjectMeta: metav1.ObjectMeta{Name: "job-1", Namespace: "default"},
-					Spec:       kubeopenv1alpha1.JobSpec{AgentRef: &kubeopenv1alpha1.AgentReference{Name: "a"}},
+					Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
 				},
-				&kubeopenv1alpha1.Job{
+				&kubeadpv1alpha1.Job{
 					ObjectMeta: metav1.ObjectMeta{Name: "job-2", Namespace: "default"},
-					Spec:       kubeopenv1alpha1.JobSpec{AgentRef: &kubeopenv1alpha1.AgentReference{Name: "a"}},
+					Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
 				},
 			},
 			wantTotal:  1,
@@ -81,15 +81,15 @@ func TestJobHandler_List(t *testing.T) {
 			namespace: "default",
 			query:     "phase=Running",
 			objects: []runtime.Object{
-				&kubeopenv1alpha1.Job{
+				&kubeadpv1alpha1.Job{
 					ObjectMeta: metav1.ObjectMeta{Name: "job-running", Namespace: "default"},
-					Spec:       kubeopenv1alpha1.JobSpec{AgentRef: &kubeopenv1alpha1.AgentReference{Name: "a"}},
-					Status:     kubeopenv1alpha1.JobExecutionStatus{Phase: kubeopenv1alpha1.JobPhaseRunning},
+					Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+					Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning},
 				},
-				&kubeopenv1alpha1.Job{
+				&kubeadpv1alpha1.Job{
 					ObjectMeta: metav1.ObjectMeta{Name: "job-completed", Namespace: "default"},
-					Spec:       kubeopenv1alpha1.JobSpec{AgentRef: &kubeopenv1alpha1.AgentReference{Name: "a"}},
-					Status:     kubeopenv1alpha1.JobExecutionStatus{Phase: kubeopenv1alpha1.JobPhaseCompleted},
+					Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+					Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseCompleted},
 				},
 			},
 			wantTotal:  1,
@@ -152,10 +152,10 @@ func TestJobHandler_Get(t *testing.T) {
 			namespace: "default",
 			jobName:   "my-job",
 			objects: []runtime.Object{
-				&kubeopenv1alpha1.Job{
+				&kubeadpv1alpha1.Job{
 					ObjectMeta: metav1.ObjectMeta{Name: "my-job", Namespace: "default"},
-					Spec: kubeopenv1alpha1.JobSpec{
-						AgentRef:    &kubeopenv1alpha1.AgentReference{Name: "my-agent"},
+					Spec: kubeadpv1alpha1.JobSpec{
+						AgentRef:    &kubeadpv1alpha1.AgentReference{Name: "my-agent"},
 						Description: ptr.To("do something"),
 					},
 				},
@@ -311,10 +311,10 @@ func TestJobHandler_Delete(t *testing.T) {
 			name:    "deletes job",
 			jobName: "my-job",
 			objects: []runtime.Object{
-				&kubeopenv1alpha1.Job{
+				&kubeadpv1alpha1.Job{
 					ObjectMeta: metav1.ObjectMeta{Name: "my-job", Namespace: "default"},
-					Spec: kubeopenv1alpha1.JobSpec{
-						AgentRef: &kubeopenv1alpha1.AgentReference{Name: "a"},
+					Spec: kubeadpv1alpha1.JobSpec{
+						AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"},
 					},
 				},
 			},
@@ -354,7 +354,7 @@ func TestJobHandler_Delete(t *testing.T) {
 
 			// Verify deletion
 			if tt.wantStatus == http.StatusNoContent {
-				var job kubeopenv1alpha1.Job
+				var job kubeadpv1alpha1.Job
 				err := k8sClient.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: tt.jobName}, &job)
 				if err == nil {
 					t.Error("expected job to be deleted")
@@ -375,13 +375,13 @@ func TestJobHandler_Stop(t *testing.T) {
 			name:    "stops running job",
 			jobName: "running-job",
 			objects: []runtime.Object{
-				&kubeopenv1alpha1.Job{
+				&kubeadpv1alpha1.Job{
 					ObjectMeta: metav1.ObjectMeta{Name: "running-job", Namespace: "default"},
-					Spec: kubeopenv1alpha1.JobSpec{
-						AgentRef: &kubeopenv1alpha1.AgentReference{Name: "a"},
+					Spec: kubeadpv1alpha1.JobSpec{
+						AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"},
 					},
-					Status: kubeopenv1alpha1.JobExecutionStatus{
-						Phase: kubeopenv1alpha1.JobPhaseRunning,
+					Status: kubeadpv1alpha1.JobExecutionStatus{
+						Phase: kubeadpv1alpha1.JobPhaseRunning,
 					},
 				},
 			},
@@ -391,13 +391,13 @@ func TestJobHandler_Stop(t *testing.T) {
 			name:    "rejects non-running job",
 			jobName: "completed-job",
 			objects: []runtime.Object{
-				&kubeopenv1alpha1.Job{
+				&kubeadpv1alpha1.Job{
 					ObjectMeta: metav1.ObjectMeta{Name: "completed-job", Namespace: "default"},
-					Spec: kubeopenv1alpha1.JobSpec{
-						AgentRef: &kubeopenv1alpha1.AgentReference{Name: "a"},
+					Spec: kubeadpv1alpha1.JobSpec{
+						AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"},
 					},
-					Status: kubeopenv1alpha1.JobExecutionStatus{
-						Phase: kubeopenv1alpha1.JobPhaseCompleted,
+					Status: kubeadpv1alpha1.JobExecutionStatus{
+						Phase: kubeadpv1alpha1.JobPhaseCompleted,
 					},
 				},
 			},
@@ -417,7 +417,7 @@ func TestJobHandler_Stop(t *testing.T) {
 			k8sClient := fake.NewClientBuilder().
 				WithScheme(scheme).
 				WithRuntimeObjects(tt.objects...).
-				WithStatusSubresource(&kubeopenv1alpha1.Job{}).
+				WithStatusSubresource(&kubeadpv1alpha1.Job{}).
 				Build()
 			handler := NewJobHandler(k8sClient, nil, nil)
 
@@ -438,11 +438,11 @@ func TestJobHandler_Stop(t *testing.T) {
 
 			// Verify annotation was added
 			if tt.wantStatus == http.StatusOK {
-				var job kubeopenv1alpha1.Job
+				var job kubeadpv1alpha1.Job
 				if err := k8sClient.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: tt.jobName}, &job); err != nil {
 					t.Fatalf("failed to get job: %v", err)
 				}
-				if job.Annotations["kubeopencode.io/stop"] != "true" {
+				if job.Annotations["kubeadp.io/stop"] != "true" {
 					t.Errorf("expected stop annotation to be set, got annotations: %v", job.Annotations)
 				}
 			}

@@ -6,9 +6,9 @@
 
 ## Context
 
-KubeOpenCode's web terminal (ADR 0018) provides browser-based shell access to agent server pods via `opencode attach`. These pods may contain credentials (API keys, tokens, SSH keys) mounted as environment variables or files through the Agent's `credentials` spec.
+kubeadp's web terminal (ADR 0018) provides browser-based shell access to agent server pods via `opencode attach`. These pods may contain credentials (API keys, tokens, SSH keys) mounted as environment variables or files through the Agent's `credentials` spec.
 
-**Security concern:** A user with terminal access can read any credential visible to the shell process — `echo $API_KEY`, `cat /run/secrets/token`, or `cat /proc/self/environ`. This is not a bug in KubeOpenCode; it is a fundamental property of how operating systems work.
+**Security concern:** A user with terminal access can read any credential visible to the shell process — `echo $API_KEY`, `cat /run/secrets/token`, or `cat /proc/self/environ`. This is not a bug in kubeadp; it is a fundamental property of how operating systems work.
 
 **Industry survey:** No Kubernetes web terminal product prevents in-shell credential reading:
 
@@ -43,14 +43,14 @@ Administrators grant web UI access per namespace using a ClusterRole + RoleBindi
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: kubeopencode-web-user
+  name: kubeadp-web-user
 rules:
   # View tasks and agents
-  - apiGroups: ["kubeopencode.io"]
+  - apiGroups: ["kubeadp.io"]
     resources: ["tasks", "agents"]
     verbs: ["get", "list", "watch"]
   # Create and manage tasks
-  - apiGroups: ["kubeopencode.io"]
+  - apiGroups: ["kubeadp.io"]
     resources: ["tasks"]
     verbs: ["create", "delete", "patch"]
   # View pod status
@@ -72,7 +72,7 @@ Bind per namespace:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: team-a-kubeopencode-user
+  name: team-a-kubeadp-user
   namespace: team-a
 subjects:
   - kind: Group
@@ -80,7 +80,7 @@ subjects:
     apiGroup: rbac.authorization.k8s.io
 roleRef:
   kind: ClusterRole
-  name: kubeopencode-web-user
+  name: kubeadp-web-user
   apiGroup: rbac.authorization.k8s.io
 ```
 
@@ -88,7 +88,7 @@ roleRef:
 
 #### Why Credential Hiding Is Impossible
 
-A fundamental constraint exists: **if a process needs a credential to function, the process owner can read it.** This is not a KubeOpenCode limitation — it is an operating system property that no Kubernetes product has solved.
+A fundamental constraint exists: **if a process needs a credential to function, the process owner can read it.** This is not a kubeadp limitation — it is an operating system property that no Kubernetes product has solved.
 
 Consider the AI agent's toolchain:
 - `gh pr list` → checks `GITHUB_TOKEN` env var **before** making any HTTP request

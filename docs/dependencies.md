@@ -9,8 +9,8 @@ All Dockerfiles pin base images to specific versions to avoid non-reproducible b
 | Image | Pinned Version | Used In | Purpose |
 |-------|---------------|---------|---------|
 | `oven/bun` | `1.3.6-alpine` | `Dockerfile` (Stage 1) | Build OpenCode Web UI from source |
-| `golang` | `1.26.2-alpine3.23` | `Dockerfile` (Stage 2) | Build kubeopencode Go binary |
-| `alpine` | `3.23` | `Dockerfile` (Stage 3) | Runtime image for kubeopencode controller |
+| `golang` | `1.26.2-alpine3.23` | `Dockerfile` (Stage 2) | Build kubeadp Go binary |
+| `alpine` | `3.23` | `Dockerfile` (Stage 3) | Runtime image for kubeadp controller |
 | `debian` | `bookworm-20260316-slim` | `agents/opencode/Dockerfile` | OpenCode CLI init container |
 | `debian` | `bookworm-20260316-slim` | `agents/devbox/Dockerfile` | Universal development environment |
 | `debian` | `bookworm-20260316-slim` | `agents/attach/Dockerfile` | Lightweight Server-mode attach Pod |

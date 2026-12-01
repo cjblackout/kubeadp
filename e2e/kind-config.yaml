@@ -1,4 +1,4 @@
-# Copyright Contributors to the KubeOpenCode project
+# Copyright Contributors to the kubeadp project
 # Kind cluster configuration for E2E testing
 # Exposes NodePort 30082 for webhook server access
 kind: Cluster

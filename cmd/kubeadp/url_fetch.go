@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package main
 
@@ -66,7 +66,7 @@ Example:
   URL_SOURCE='https://api.example.com/openapi.yaml' \
   URL_TARGET='/workspace/specs/openapi.yaml' \
   URL_TIMEOUT='60' \
-  /kubeopencode url-fetch`,
+  /kubeadp url-fetch`,
 	RunE: runURLFetch,
 }
 

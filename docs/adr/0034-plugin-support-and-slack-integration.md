@@ -10,15 +10,15 @@ Accepted (Part 1 — `spec.plugins` implemented; Part 2 — Slack plugin pending
 
 ## Context
 
-KubeOpenCode currently leverages only OpenCode's basic `run` and `serve` capabilities. OpenCode's **Plugin System** — one of its five major extension mechanisms — is entirely untapped (see `docs/opencode-ecosystem-research.md`).
+kubeadp currently leverages only OpenCode's basic `run` and `serve` capabilities. OpenCode's **Plugin System** — one of its five major extension mechanisms — is entirely untapped (see `docs/opencode-ecosystem-research.md`).
 
 OpenCode plugins are async TypeScript functions that receive a `PluginInput` (including a full SDK client and project context) and return a `Hooks` object with 17+ extension points: custom tools, auth providers, message/tool interception, event subscriptions, system prompt transformation, and more. Plugins are loaded from local files via `file://` paths, configured via the `plugin` array in `opencode.json`.
 
-### Why Plugins Matter for KubeOpenCode
+### Why Plugins Matter for kubeadp
 
 The plugin system is a core reason for choosing OpenCode as our Agent Engine. It enables:
 
-1. **Team-level customization** — Each team can develop domain-specific plugins (Slack bot, Jira integration, custom guardrails) without modifying KubeOpenCode or OpenCode itself
+1. **Team-level customization** — Each team can develop domain-specific plugins (Slack bot, Jira integration, custom guardrails) without modifying kubeadp or OpenCode itself
 2. **Enterprise integration** — Observability (OTel), safety nets, token quota, custom auth providers
 3. **Ecosystem leverage** — 60+ community plugins available (see ecosystem research)
 
@@ -45,7 +45,7 @@ This has significant UX problems:
 Our roadmap explicitly lists "Instant Messaging Integration" as Direction 1 (see `website/docs/roadmap.md`). The specific need is:
 
 - Team members `@mention` a Slack bot in a channel or send DMs
-- The bot creates/resumes an OpenCode session on a KubeOpenCode Agent
+- The bot creates/resumes an OpenCode session on a kubeadp Agent
 - Responses and tool execution status stream back to the Slack thread
 - Each thread maintains its own session context
 
@@ -62,7 +62,7 @@ The design went through three iterations:
 The final approach is superior because:
 - npm packages contain compiled/built artifacts (not source code)
 - `npm install` resolves the full dependency tree in one step
-- The kubeopencode image already includes Node.js/npm (needed for the init container)
+- The kubeadp image already includes Node.js/npm (needed for the init container)
 - The executor container only needs read access to `/plugins/node_modules/`
 
 ### Related ADRs and Research
@@ -168,11 +168,11 @@ Example output (`/tools/opencode.json`):
 {
   "model": "anthropic/claude-sonnet-4-20250514",
   "plugin": [
-    "file:///plugins/node_modules/@kubeopencode/opencode-slack-plugin",
+    "file:///plugins/node_modules/@kubeadp/opencode-slack-plugin",
     ["file:///plugins/node_modules/@nicholasgriffintn/opencode-plugin-otel", { "endpoint": "http://otel-collector:4318" }]
   ],
   "skills": {
-    "paths": ["/workspace/.kubeopencode/skills/devops"]
+    "paths": ["/workspace/.kubeadp/skills/devops"]
   }
 }
 ```
@@ -183,7 +183,7 @@ Consistent with all list fields: **Agent replaces template** if Agent specifies 
 
 #### Plugin Installation
 
-The controller creates a **plugin-init** init container (using the kubeopencode system image, which includes Node.js and npm) that:
+The controller creates a **plugin-init** init container (using the kubeadp system image, which includes Node.js and npm) that:
 
 1. Reads the `PLUGIN_PACKAGES` environment variable (JSON array of npm specifiers)
 2. Runs `npm install --production --no-audit --no-fund` in the `/plugins` directory
@@ -193,11 +193,11 @@ The plugins volume is an emptyDir shared between:
 - **plugin-init** container (read-write) — installs packages
 - **executor** container (read-only) — OpenCode loads plugins via `file://` paths
 
-This approach ensures the executor container does not need npm installed. The kubeopencode system image includes Node.js + npm specifically for the plugin-init container.
+This approach ensures the executor container does not need npm installed. The kubeadp system image includes Node.js + npm specifically for the plugin-init container.
 
 Init container execution order: `opencode-init` → `context-init` → `plugin-init`
 
-### Part 2: Slack Plugin (`@kubeopencode/opencode-slack-plugin`)
+### Part 2: Slack Plugin (`@kubeadp/opencode-slack-plugin`)
 
 An OpenCode server plugin that bridges Slack and the Agent's OpenCode sessions.
 
@@ -228,10 +228,10 @@ Slack Cloud (api.slack.com)
 | Client access | Direct (`input.client`) | HTTP via localhost |
 | Configuration | `opencode.json` plugin array | Container spec changes |
 | Lifecycle | Tied to OpenCode server | Independent |
-| KubeOpenCode changes | Config merge only | pod_builder changes |
+| kubeadp changes | Config merge only | pod_builder changes |
 | Event access | `event` hook (bus subscription) | SSE subscription |
 
-The plugin approach minimizes KubeOpenCode controller changes — all Slack logic lives in the TypeScript plugin.
+The plugin approach minimizes kubeadp controller changes — all Slack logic lives in the TypeScript plugin.
 
 #### Plugin Behavior
 
@@ -291,7 +291,7 @@ stringData:
   signing-secret: "..."
   app-token: "xapp-..."
 ---
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: slack-agent
@@ -300,7 +300,7 @@ spec:
   workspaceDir: /workspace
   
   plugins:
-    - name: "@kubeopencode/opencode-slack-plugin"
+    - name: "@kubeadp/opencode-slack-plugin"
   
   credentials:
     - name: slack-bot-token
@@ -355,7 +355,7 @@ spec:
 2. **In-memory session mapping** — Slack thread ↔ OpenCode session mapping is lost on pod restart. Acceptable for MVP; can be improved via session metadata persistence
 3. **No shutdown hook** — OpenCode plugin API lacks an explicit cleanup lifecycle hook. We rely on the `server.instance.disposed` event, which is less deterministic
 4. **Network dependency** — Socket Mode requires outbound WebSocket to Slack. Enterprise firewalls may block this (requires allowlisting `wss://wss-primary.slack.com`)
-5. **Image size** — Adding Node.js + npm to the kubeopencode alpine image increases image size (~60MB compressed). Acceptable tradeoff for plugin support.
+5. **Image size** — Adding Node.js + npm to the kubeadp alpine image increases image size (~60MB compressed). Acceptable tradeoff for plugin support.
 
 ### Risks
 
@@ -364,11 +364,11 @@ spec:
 
 ## Implementation Plan
 
-### Step 1: `spec.plugins` Support (KubeOpenCode, Go) — DONE
+### Step 1: `spec.plugins` Support (kubeadp, Go) — DONE
 
 1. Add `PluginSpec` type and `Plugins` field to `agent_types.go` and `agenttemplate_types.go`
 2. Run `make update` (deepcopy + CRD generation)
-3. Add `kubeopencode plugin-init` subcommand (reads `PLUGIN_PACKAGES`, runs `npm install`)
+3. Add `kubeadp plugin-init` subcommand (reads `PLUGIN_PACKAGES`, runs `npm install`)
 4. Add Node.js + npm to Dockerfile
 5. Update config merge logic in `skill_processor.go` (`resolvePluginPaths`, `injectPluginsIntoConfig`, `splitPluginsByTarget`)
 6. Update `pod_builder.go` (`buildPluginInitContainer`, plugins volume)
@@ -379,7 +379,7 @@ spec:
 
 ### Step 2: Slack Plugin (TypeScript) — PENDING
 
-1. Create npm package `@kubeopencode/opencode-slack-plugin`
+1. Create npm package `@kubeadp/opencode-slack-plugin`
 2. Implement core logic (Slack connection, session management, event streaming)
 3. Test locally with `opencode serve` + Slack test workspace
 4. Publish to npm registry
@@ -389,7 +389,7 @@ spec:
 ### Future Enhancements (Out of Scope)
 
 - **Session recovery** — Persist thread↔session mapping in session metadata for pod restart recovery
-- **Slash commands** — `/kubeopencode` for creating tasks, checking status
+- **Slash commands** — `/kubeadp` for creating tasks, checking status
 - **Multi-Agent routing** — Route different channels to different Agents (1:N)
 - **Lark/Feishu plugin** — Same pattern, different messaging SDK
 - **Plugin status in AgentStatus** — Report loaded plugins and their health

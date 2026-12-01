@@ -6,13 +6,13 @@ Accepted (Implemented)
 
 ## Context
 
-KubeOpenCode's init containers (`git-init`, `url-fetch`) perform HTTPS operations (git clone, URL fetch) but have no mechanism to trust custom Certificate Authorities. Enterprise environments commonly use private CAs for internal Git servers, artifact registries, and API endpoints. Without custom CA support, users must either:
+kubeadp's init containers (`git-init`, `url-fetch`) perform HTTPS operations (git clone, URL fetch) but have no mechanism to trust custom Certificate Authorities. Enterprise environments commonly use private CAs for internal Git servers, artifact registries, and API endpoints. Without custom CA support, users must either:
 
 1. Disable TLS verification (`InsecureSkipTLSVerify`) — insecure and not recommended
 2. Bake custom CAs into container images — fragile, not portable, breaks image reuse
 3. Use the existing `credentials` mechanism to manually mount CAs — works but has no automatic integration with git/curl/Go HTTP
 
-This was reported in [#105](https://github.com/kubeopencode/kubeopencode/issues/105) by a user whose private Git server uses a custom CA from trust-manager.
+This was reported in [#105](https://github.com/cjblackout/kubeadp/issues/105) by a user whose private Git server uses a custom CA from trust-manager.
 
 ## Decision
 
@@ -23,7 +23,7 @@ We add a single `caBundle` field (not a list) to `AgentSpec`. The field referenc
 **Why single, not `[]CABundleConfig`?**
 
 - PEM format natively supports multiple certificates in a single file. Users concatenate multiple CAs into one bundle — this is standard practice.
-- cert-manager's trust-manager `Bundle` resource already handles multi-source CA aggregation and outputs a single ConfigMap. KubeOpenCode's default key (`ca-bundle.crt`) matches trust-manager's convention.
+- cert-manager's trust-manager `Bundle` resource already handles multi-source CA aggregation and outputs a single ConfigMap. kubeadp's default key (`ca-bundle.crt`) matches trust-manager's convention.
 - A list would add API complexity, require merging logic in the controller, and create ordering/precedence questions — all for a problem already solved by PEM concatenation.
 
 ### System CA preservation (concatenation, not replacement)
@@ -44,7 +44,7 @@ The CA volume is mounted into **all** init containers and the worker container, 
 
 ### Agent-level only (not cluster-wide, for now)
 
-The `caBundle` field is on `AgentSpec`, not on `KubeOpenCodeConfig`. This means each Agent must configure its own CA bundle. Cluster-wide CA configuration (via `KubeOpenCodeConfig`) is a natural future extension but was deferred to keep the initial implementation simple. Users who need the same CA on multiple Agents can use Helm values or Kustomize overlays.
+The `caBundle` field is on `AgentSpec`, not on `KubeadpConfig`. This means each Agent must configure its own CA bundle. Cluster-wide CA configuration (via `KubeadpConfig`) is a natural future extension but was deferred to keep the initial implementation simple. Users who need the same CA on multiple Agents can use Helm values or Kustomize overlays.
 
 ## Consequences
 
@@ -63,5 +63,5 @@ The `caBundle` field is on `AgentSpec`, not on `KubeOpenCodeConfig`. This means 
 
 ### Future Considerations
 
-- Add `caBundle` to `KubeOpenCodeConfig` for cluster-wide default, with Agent-level override
+- Add `caBundle` to `KubeadpConfig` for cluster-wide default, with Agent-level override
 - Consider `caBundle` on `TaskSpec` for per-task CA configuration

@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package v1alpha1
 
@@ -19,7 +19,7 @@ func TestJobJSONRoundTrip(t *testing.T) {
 	dur := metav1.Duration{Duration: 10 * time.Minute}
 	job := Job{
 		TypeMeta: metav1.TypeMeta{
-			APIVersion: "kubeopencode.io/v1alpha1",
+			APIVersion: "kubeadp.io/v1alpha1",
 			Kind:       "Job",
 		},
 		ObjectMeta: metav1.ObjectMeta{
@@ -104,7 +104,7 @@ func TestAgentWorkerConfigJSONRoundTrip(t *testing.T) {
 
 	agent := Agent{
 		TypeMeta: metav1.TypeMeta{
-			APIVersion: "kubeopencode.io/v1alpha1",
+			APIVersion: "kubeadp.io/v1alpha1",
 			Kind:       "Agent",
 		},
 		ObjectMeta: metav1.ObjectMeta{
@@ -228,14 +228,14 @@ func TestAgentWorkerConfigJSONRoundTrip(t *testing.T) {
 
 func TestCRDYAMLsContainCELRulesAndEnums(t *testing.T) {
 	crdFiles := []string{
-		"deploy/crds/kubeopencode.io_jobs.yaml",
-		"deploy/crds/kubeopencode.io_agents.yaml",
-		"deploy/crds/kubeopencode.io_agenttemplates.yaml",
-		"deploy/crds/kubeopencode.io_kubeopencodeconfigs.yaml",
-		"charts/kubeadp/crds/kubeopencode.io_jobs.yaml",
-		"charts/kubeadp/crds/kubeopencode.io_agents.yaml",
-		"charts/kubeadp/crds/kubeopencode.io_agenttemplates.yaml",
-		"charts/kubeadp/crds/kubeopencode.io_kubeopencodeconfigs.yaml",
+		"deploy/crds/kubeadp.io_jobs.yaml",
+		"deploy/crds/kubeadp.io_agents.yaml",
+		"deploy/crds/kubeadp.io_agenttemplates.yaml",
+		"deploy/crds/kubeadp.io_kubeadpconfigs.yaml",
+		"charts/kubeadp/crds/kubeadp.io_jobs.yaml",
+		"charts/kubeadp/crds/kubeadp.io_agents.yaml",
+		"charts/kubeadp/crds/kubeadp.io_agenttemplates.yaml",
+		"charts/kubeadp/crds/kubeadp.io_kubeadpconfigs.yaml",
 	}
 
 	for _, rel := range crdFiles {
@@ -252,7 +252,7 @@ func TestCRDYAMLsContainCELRulesAndEnums(t *testing.T) {
 
 		content := string(data)
 		switch {
-		case filepath.Base(rel) == "kubeopencode.io_jobs.yaml":
+		case filepath.Base(rel) == "kubeadp.io_jobs.yaml":
 			// Assert CEL rules and enum values exist
 			for _, exp := range []string{
 				"either agentRef or templateRef must be specified",
@@ -263,7 +263,7 @@ func TestCRDYAMLsContainCELRulesAndEnums(t *testing.T) {
 					t.Errorf("%s missing expected token %q", rel, exp)
 				}
 			}
-		case filepath.Base(rel) == "kubeopencode.io_agents.yaml":
+		case filepath.Base(rel) == "kubeadp.io_agents.yaml":
 			for _, exp := range []string{
 				"spec.engine must match spec.worker.defaultEngine when both are",
 				"opencode",

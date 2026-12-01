@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package main
 
@@ -12,7 +12,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 func init() {
@@ -22,7 +22,7 @@ func init() {
 func newGetCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "get",
-		Short: "Display KubeOpenCode resources",
+		Short: "Display kubeadp resources",
 	}
 	cmd.AddCommand(newGetAgentsCmd())
 	cmd.AddCommand(newGetAgentTemplatesCmd())
@@ -54,7 +54,7 @@ func newGetAgentSessionsCmd() *cobra.Command {
 				return fmt.Errorf("failed to create kubernetes client: %w", err)
 			}
 
-			var list kubeopenv1alpha1.AgentSessionList
+			var list kubeadpv1alpha1.AgentSessionList
 			var opts []client.ListOption
 			if namespace != "" {
 				opts = append(opts, client.InNamespace(namespace))
@@ -147,7 +147,7 @@ Examples:
 				return fmt.Errorf("failed to create kubernetes client: %w", err)
 			}
 
-			var agents kubeopenv1alpha1.AgentList
+			var agents kubeadpv1alpha1.AgentList
 			listOpts := []client.ListOption{}
 			if namespace != "" {
 				listOpts = append(listOpts, client.InNamespace(namespace))

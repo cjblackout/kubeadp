@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 //go:build !integration
 
@@ -14,21 +14,21 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 func TestIsJobFinished(t *testing.T) {
 	tests := []struct {
 		name     string
-		phase    kubeopenv1alpha1.JobPhase
+		phase    kubeadpv1alpha1.JobPhase
 		expected bool
 	}{
 		{"empty phase", "", false},
-		{"pending", kubeopenv1alpha1.JobPhasePending, false},
-		{"running", kubeopenv1alpha1.JobPhaseRunning, false},
-		{"queued", kubeopenv1alpha1.JobPhaseQueued, false},
-		{"completed", kubeopenv1alpha1.JobPhaseCompleted, true},
-		{"failed", kubeopenv1alpha1.JobPhaseFailed, true},
+		{"pending", kubeadpv1alpha1.JobPhasePending, false},
+		{"running", kubeadpv1alpha1.JobPhaseRunning, false},
+		{"queued", kubeadpv1alpha1.JobPhaseQueued, false},
+		{"completed", kubeadpv1alpha1.JobPhaseCompleted, true},
+		{"failed", kubeadpv1alpha1.JobPhaseFailed, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -41,14 +41,14 @@ func TestIsJobFinished(t *testing.T) {
 
 func TestIsJobStoppedByUser(t *testing.T) {
 	t.Run("nil annotations", func(t *testing.T) {
-		job := &kubeopenv1alpha1.Job{}
+		job := &kubeadpv1alpha1.Job{}
 		if isJobStoppedByUser(job) {
 			t.Error("expected false when annotations are nil")
 		}
 	})
 
 	t.Run("no stop annotation", func(t *testing.T) {
-		job := &kubeopenv1alpha1.Job{
+		job := &kubeadpv1alpha1.Job{
 			ObjectMeta: metav1.ObjectMeta{
 				Annotations: map[string]string{"other": "value"},
 			},
@@ -59,7 +59,7 @@ func TestIsJobStoppedByUser(t *testing.T) {
 	})
 
 	t.Run("stop annotation set to true", func(t *testing.T) {
-		job := &kubeopenv1alpha1.Job{
+		job := &kubeadpv1alpha1.Job{
 			ObjectMeta: metav1.ObjectMeta{
 				Annotations: map[string]string{AnnotationStop: "true"},
 			},
@@ -70,7 +70,7 @@ func TestIsJobStoppedByUser(t *testing.T) {
 	})
 
 	t.Run("stop annotation set to false", func(t *testing.T) {
-		job := &kubeopenv1alpha1.Job{
+		job := &kubeadpv1alpha1.Job{
 			ObjectMeta: metav1.ObjectMeta{
 				Annotations: map[string]string{AnnotationStop: "false"},
 			},
@@ -81,7 +81,7 @@ func TestIsJobStoppedByUser(t *testing.T) {
 	})
 
 	t.Run("stop annotation empty", func(t *testing.T) {
-		job := &kubeopenv1alpha1.Job{
+		job := &kubeadpv1alpha1.Job{
 			ObjectMeta: metav1.ObjectMeta{
 				Annotations: map[string]string{AnnotationStop: ""},
 			},
@@ -94,8 +94,8 @@ func TestIsJobStoppedByUser(t *testing.T) {
 
 func TestIsJobTimedOut(t *testing.T) {
 	t.Run("no timeout configured", func(t *testing.T) {
-		job := &kubeopenv1alpha1.Job{
-			Status: kubeopenv1alpha1.JobExecutionStatus{
+		job := &kubeadpv1alpha1.Job{
+			Status: kubeadpv1alpha1.JobExecutionStatus{
 				StartTime: &metav1.Time{Time: time.Now().Add(-1 * time.Hour)},
 			},
 		}
@@ -105,8 +105,8 @@ func TestIsJobTimedOut(t *testing.T) {
 	})
 
 	t.Run("no start time", func(t *testing.T) {
-		job := &kubeopenv1alpha1.Job{
-			Spec: kubeopenv1alpha1.JobSpec{
+		job := &kubeadpv1alpha1.Job{
+			Spec: kubeadpv1alpha1.JobSpec{
 				Timeout: &metav1.Duration{Duration: 30 * time.Minute},
 			},
 		}
@@ -116,18 +116,18 @@ func TestIsJobTimedOut(t *testing.T) {
 	})
 
 	t.Run("both nil", func(t *testing.T) {
-		job := &kubeopenv1alpha1.Job{}
+		job := &kubeadpv1alpha1.Job{}
 		if isJobTimedOut(job) {
 			t.Error("expected false when both timeout and start time are nil")
 		}
 	})
 
 	t.Run("within timeout window", func(t *testing.T) {
-		job := &kubeopenv1alpha1.Job{
-			Spec: kubeopenv1alpha1.JobSpec{
+		job := &kubeadpv1alpha1.Job{
+			Spec: kubeadpv1alpha1.JobSpec{
 				Timeout: &metav1.Duration{Duration: 30 * time.Minute},
 			},
-			Status: kubeopenv1alpha1.JobExecutionStatus{
+			Status: kubeadpv1alpha1.JobExecutionStatus{
 				StartTime: &metav1.Time{Time: time.Now().Add(-10 * time.Minute)},
 			},
 		}
@@ -137,11 +137,11 @@ func TestIsJobTimedOut(t *testing.T) {
 	})
 
 	t.Run("exactly at timeout boundary", func(t *testing.T) {
-		job := &kubeopenv1alpha1.Job{
-			Spec: kubeopenv1alpha1.JobSpec{
+		job := &kubeadpv1alpha1.Job{
+			Spec: kubeadpv1alpha1.JobSpec{
 				Timeout: &metav1.Duration{Duration: 30 * time.Minute},
 			},
-			Status: kubeopenv1alpha1.JobExecutionStatus{
+			Status: kubeadpv1alpha1.JobExecutionStatus{
 				// Start time is exactly 30 minutes ago; elapsed >= timeout → timed out
 				StartTime: &metav1.Time{Time: time.Now().Add(-30 * time.Minute)},
 			},
@@ -152,11 +152,11 @@ func TestIsJobTimedOut(t *testing.T) {
 	})
 
 	t.Run("exceeded timeout", func(t *testing.T) {
-		job := &kubeopenv1alpha1.Job{
-			Spec: kubeopenv1alpha1.JobSpec{
+		job := &kubeadpv1alpha1.Job{
+			Spec: kubeadpv1alpha1.JobSpec{
 				Timeout: &metav1.Duration{Duration: 30 * time.Minute},
 			},
-			Status: kubeopenv1alpha1.JobExecutionStatus{
+			Status: kubeadpv1alpha1.JobExecutionStatus{
 				StartTime: &metav1.Time{Time: time.Now().Add(-1 * time.Hour)},
 			},
 		}
@@ -169,14 +169,14 @@ func TestIsJobTimedOut(t *testing.T) {
 		// Job was created 2 hours ago but started 10 minutes ago.
 		// Timeout is 30 minutes. Should NOT be timed out because
 		// timeout is measured from startTime, not creation time.
-		job := &kubeopenv1alpha1.Job{
+		job := &kubeadpv1alpha1.Job{
 			ObjectMeta: metav1.ObjectMeta{
 				CreationTimestamp: metav1.NewTime(time.Now().Add(-2 * time.Hour)),
 			},
-			Spec: kubeopenv1alpha1.JobSpec{
+			Spec: kubeadpv1alpha1.JobSpec{
 				Timeout: &metav1.Duration{Duration: 30 * time.Minute},
 			},
-			Status: kubeopenv1alpha1.JobExecutionStatus{
+			Status: kubeadpv1alpha1.JobExecutionStatus{
 				StartTime: &metav1.Time{Time: time.Now().Add(-10 * time.Minute)},
 			},
 		}
@@ -186,11 +186,11 @@ func TestIsJobTimedOut(t *testing.T) {
 	})
 
 	t.Run("very short timeout", func(t *testing.T) {
-		job := &kubeopenv1alpha1.Job{
-			Spec: kubeopenv1alpha1.JobSpec{
+		job := &kubeadpv1alpha1.Job{
+			Spec: kubeadpv1alpha1.JobSpec{
 				Timeout: &metav1.Duration{Duration: 1 * time.Second},
 			},
-			Status: kubeopenv1alpha1.JobExecutionStatus{
+			Status: kubeadpv1alpha1.JobExecutionStatus{
 				StartTime: &metav1.Time{Time: time.Now().Add(-2 * time.Second)},
 			},
 		}
@@ -200,11 +200,11 @@ func TestIsJobTimedOut(t *testing.T) {
 	})
 
 	t.Run("zero timeout immediately expires", func(t *testing.T) {
-		job := &kubeopenv1alpha1.Job{
-			Spec: kubeopenv1alpha1.JobSpec{
+		job := &kubeadpv1alpha1.Job{
+			Spec: kubeadpv1alpha1.JobSpec{
 				Timeout: &metav1.Duration{Duration: 0},
 			},
-			Status: kubeopenv1alpha1.JobExecutionStatus{
+			Status: kubeadpv1alpha1.JobExecutionStatus{
 				StartTime: &metav1.Time{Time: time.Now()},
 			},
 		}
@@ -348,14 +348,14 @@ func TestGetPodFailureDetail(t *testing.T) {
 // A Pod that has not started must show on the Job why, instead of the Job sitting Running with no hint.
 func TestPodPendingConditionTellsWhy(t *testing.T) {
 	reasonRE := regexp.MustCompile(`^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$`)
-	job := &kubeopenv1alpha1.Job{}
+	job := &kubeadpv1alpha1.Job{}
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "j-pod"}, Status: corev1.PodStatus{Phase: corev1.PodPending}}
 
 	// nothing known yet
 	if !syncPodPendingCondition(job, pod) {
 		t.Fatal("a Pending pod must set the condition")
 	}
-	c := meta.FindStatusCondition(job.Status.Conditions, kubeopenv1alpha1.ConditionTypePodPending)
+	c := meta.FindStatusCondition(job.Status.Conditions, kubeadpv1alpha1.ConditionTypePodPending)
 	if c == nil || c.Status != metav1.ConditionTrue || c.Reason != "Pending" {
 		t.Fatalf("condition = %+v", c)
 	}
@@ -366,7 +366,7 @@ func TestPodPendingConditionTellsWhy(t *testing.T) {
 	// not schedulable
 	pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: "Unschedulable", Message: "0/6 nodes are available: 1 Insufficient memory"}}
 	syncPodPendingCondition(job, pod)
-	c = meta.FindStatusCondition(job.Status.Conditions, kubeopenv1alpha1.ConditionTypePodPending)
+	c = meta.FindStatusCondition(job.Status.Conditions, kubeadpv1alpha1.ConditionTypePodPending)
 	if c.Reason != "Unschedulable" || !strings.Contains(c.Message, "Insufficient memory") {
 		t.Fatalf("unschedulable: %+v", c)
 	}
@@ -374,7 +374,7 @@ func TestPodPendingConditionTellsWhy(t *testing.T) {
 	// image cannot be pulled (wins over the scheduling condition)
 	pod.Status.InitContainerStatuses = []corev1.ContainerStatus{{Name: "kubeadp-init", State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ImagePullBackOff", Message: "back-off pulling image x"}}}}
 	syncPodPendingCondition(job, pod)
-	c = meta.FindStatusCondition(job.Status.Conditions, kubeopenv1alpha1.ConditionTypePodPending)
+	c = meta.FindStatusCondition(job.Status.Conditions, kubeadpv1alpha1.ConditionTypePodPending)
 	if c.Reason != "ImagePullBackOff" || !strings.Contains(c.Message, "kubeadp-init") || !reasonRE.MatchString(c.Reason) {
 		t.Fatalf("image pull: %+v", c)
 	}
@@ -384,11 +384,11 @@ func TestPodPendingConditionTellsWhy(t *testing.T) {
 	if !syncPodPendingCondition(job, pod) {
 		t.Fatal("a started pod must clear the condition")
 	}
-	c = meta.FindStatusCondition(job.Status.Conditions, kubeopenv1alpha1.ConditionTypePodPending)
+	c = meta.FindStatusCondition(job.Status.Conditions, kubeadpv1alpha1.ConditionTypePodPending)
 	if c.Status != metav1.ConditionFalse || c.Reason != "PodStarted" {
 		t.Fatalf("cleared condition = %+v", c)
 	}
-	if syncPodPendingCondition(&kubeopenv1alpha1.Job{}, pod) {
+	if syncPodPendingCondition(&kubeadpv1alpha1.Job{}, pod) {
 		t.Fatal("no condition to clear")
 	}
 }

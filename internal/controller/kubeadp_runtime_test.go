@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 //go:build !integration
 
@@ -19,7 +19,7 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 func kubeadpTestScheme(t *testing.T) *runtime.Scheme {
@@ -28,7 +28,7 @@ func kubeadpTestScheme(t *testing.T) *runtime.Scheme {
 	if err := corev1.AddToScheme(s); err != nil {
 		t.Fatal(err)
 	}
-	if err := kubeopenv1alpha1.AddToScheme(s); err != nil {
+	if err := kubeadpv1alpha1.AddToScheme(s); err != nil {
 		t.Fatal(err)
 	}
 	return s
@@ -44,16 +44,16 @@ func envValue(envs []corev1.EnvVar, name string) (string, bool) {
 }
 
 func TestBuildServerDeployment_RunsKubeadpWorker(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "ag", Namespace: "ns"},
-		Spec:       kubeopenv1alpha1.AgentSpec{Port: 4096},
+		Spec:       kubeadpv1alpha1.AgentSpec{Port: 4096},
 	}
 	cfg := agentConfig{
 		kubeadpImage: "kubeadp:v1",
 		workspaceDir: "/workspace",
-		credentials: []kubeopenv1alpha1.Credential{
-			{Name: "key", SecretRef: kubeopenv1alpha1.SecretReference{Name: "s", Key: ptr.To("k")}, Env: ptr.To("MY_API_KEY")},
-			{Name: "file", SecretRef: kubeopenv1alpha1.SecretReference{Name: "s2"}, MountPath: ptr.To("/etc/x")},
+		credentials: []kubeadpv1alpha1.Credential{
+			{Name: "key", SecretRef: kubeadpv1alpha1.SecretReference{Name: "s", Key: ptr.To("k")}, Env: ptr.To("MY_API_KEY")},
+			{Name: "file", SecretRef: kubeadpv1alpha1.SecretReference{Name: "s2"}, MountPath: ptr.To("/etc/x")},
 		},
 	}
 	d := BuildServerDeployment(agent, cfg, defaultSystemConfig(), nil, nil, nil, nil, nil)
@@ -147,9 +147,9 @@ func TestBuildServerDeployment_RunsKubeadpWorker(t *testing.T) {
 }
 
 func TestBuildServerDeployment_ExplicitExecutorUsesKubeadpInit(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "ag", Namespace: "ns"},
-		Spec:       kubeopenv1alpha1.AgentSpec{Port: 4096},
+		Spec:       kubeadpv1alpha1.AgentSpec{Port: 4096},
 	}
 	cfg := agentConfig{
 		kubeadpImage:          "kubeadp:v1",
@@ -197,12 +197,12 @@ func TestBuildServerDeployment_ExplicitExecutorUsesKubeadpInit(t *testing.T) {
 }
 
 func TestBuildServerDeployment_SessionPersistencePointsHomeAtSessionVolume(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "ag", Namespace: "ns"},
-		Spec: kubeopenv1alpha1.AgentSpec{
+		Spec: kubeadpv1alpha1.AgentSpec{
 			Port: 4096,
-			Persistence: &kubeopenv1alpha1.PersistenceConfig{
-				Sessions: &kubeopenv1alpha1.VolumePersistence{Size: "1Gi"},
+			Persistence: &kubeadpv1alpha1.PersistenceConfig{
+				Sessions: &kubeadpv1alpha1.VolumePersistence{Size: "1Gi"},
 			},
 		},
 	}
@@ -285,9 +285,9 @@ func TestBuildServerDeployment_SessionPersistencePointsHomeAtSessionVolume(t *te
 }
 
 func TestBuildServerDeployment_NoPersistenceKeepsTempHome(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "ag", Namespace: "ns"},
-		Spec:       kubeopenv1alpha1.AgentSpec{Port: 4096},
+		Spec:       kubeadpv1alpha1.AgentSpec{Port: 4096},
 	}
 	cfg := agentConfig{
 		kubeadpImage:  "kubeadp:v1",
@@ -316,7 +316,7 @@ func TestBuildServerDeployment_NoPersistenceKeepsTempHome(t *testing.T) {
 
 func TestReconcileKubeadpSecretCreatesOnceAndNeverRotates(t *testing.T) {
 	scheme := kubeadpTestScheme(t)
-	agent := &kubeopenv1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "ag", Namespace: "ns", UID: "uid-1"}}
+	agent := &kubeadpv1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "ag", Namespace: "ns", UID: "uid-1"}}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent).Build()
 	r := &AgentReconciler{Client: c, Scheme: scheme}
 	ctx := context.Background()
@@ -358,19 +358,19 @@ func TestResolveSessionInfoFillsJobIDAndUsage(t *testing.T) {
 	defer srv.Close()
 
 	scheme := kubeadpTestScheme(t)
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "ag", Namespace: "ns"},
-		Status:     kubeopenv1alpha1.AgentStatus{URL: srv.URL},
+		Status:     kubeadpv1alpha1.AgentStatus{URL: srv.URL},
 	}
 	secret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: "ag" + KubeadpSecretSuffix, Namespace: "ns"},
 		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("tok\n")},
 	}
-	job := &kubeopenv1alpha1.Job{
+	job := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: "t", Namespace: "ns"},
-		Status: kubeopenv1alpha1.JobExecutionStatus{
-			AgentRef: &kubeopenv1alpha1.AgentReference{Name: "ag"},
-			Session:  &kubeopenv1alpha1.SessionInfo{Title: "kubeopencode/ns/t"},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "ag"},
+			Session:  &kubeadpv1alpha1.SessionInfo{Title: "kubeadp/ns/t"},
 		},
 	}
 	pod := &corev1.Pod{Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{
@@ -399,11 +399,11 @@ func TestResolveSessionInfoFillsJobIDAndUsage(t *testing.T) {
 
 func TestResolveSessionInfoKeepsJobIDWhenUsageUnavailable(t *testing.T) {
 	scheme := kubeadpTestScheme(t)
-	job := &kubeopenv1alpha1.Job{
+	job := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: "t", Namespace: "ns"},
-		Status: kubeopenv1alpha1.JobExecutionStatus{
-			AgentRef: &kubeopenv1alpha1.AgentReference{Name: "ag"},
-			Session:  &kubeopenv1alpha1.SessionInfo{Title: "kubeopencode/ns/t"},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "ag"},
+			Session:  &kubeadpv1alpha1.SessionInfo{Title: "kubeadp/ns/t"},
 		},
 	}
 	pod := &corev1.Pod{Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{
@@ -428,16 +428,16 @@ func TestResolveSessionInfoKeepsJobIDWhenUsageUnavailable(t *testing.T) {
 // spec.proxy and worker.sandbox.envAllow must reach the job sandbox: they are part of the allow-list the
 // worker reads (the environment variable wins over the worker config file).
 func TestBuildServerDeployment_SandboxAllowsProxyAndConfiguredNames(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "ag", Namespace: "ns"},
-		Spec:       kubeopenv1alpha1.AgentSpec{Port: 4096},
+		Spec:       kubeadpv1alpha1.AgentSpec{Port: 4096},
 	}
 	cfg := agentConfig{
 		kubeadpImage: "kubeadp:v1",
 		workspaceDir: "/workspace",
-		proxy:        &kubeopenv1alpha1.ProxyConfig{HttpProxy: "http://proxy:3128", HttpsProxy: "http://proxy:3128"},
-		worker: &kubeopenv1alpha1.WorkerConfig{
-			Sandbox: &kubeopenv1alpha1.WorkerSandboxConfig{EnvAllow: []string{"MY_TOKEN", "OPENCODE_*"}},
+		proxy:        &kubeadpv1alpha1.ProxyConfig{HttpProxy: "http://proxy:3128", HttpsProxy: "http://proxy:3128"},
+		worker: &kubeadpv1alpha1.WorkerConfig{
+			Sandbox: &kubeadpv1alpha1.WorkerSandboxConfig{EnvAllow: []string{"MY_TOKEN", "OPENCODE_*"}},
 		},
 	}
 	d := BuildServerDeployment(agent, cfg, defaultSystemConfig(), nil, nil, nil, nil, nil)
@@ -459,10 +459,10 @@ func TestBuildServerDeployment_SandboxAllowsProxyAndConfiguredNames(t *testing.T
 // jobs on its workers and A2A credentials verify across the group. Without a group nothing is shared.
 func TestPeerGroupAgentsShareOneSecret(t *testing.T) {
 	scheme := kubeadpTestScheme(t)
-	mk := func(name, group string) *kubeopenv1alpha1.Agent {
-		return &kubeopenv1alpha1.Agent{
+	mk := func(name, group string) *kubeadpv1alpha1.Agent {
+		return &kubeadpv1alpha1.Agent{
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "ns", UID: types.UID("uid-" + name)},
-			Spec:       kubeopenv1alpha1.AgentSpec{PeerGroup: group},
+			Spec:       kubeadpv1alpha1.AgentSpec{PeerGroup: group},
 		}
 	}
 	orch, worker, loner := mk("orch", "team"), mk("worker", "team"), mk("loner", "")
@@ -472,7 +472,7 @@ func TestPeerGroupAgentsShareOneSecret(t *testing.T) {
 	r := &AgentReconciler{Client: c, Scheme: scheme}
 	ctx := context.Background()
 
-	for _, a := range []*kubeopenv1alpha1.Agent{orch, worker, loner} {
+	for _, a := range []*kubeadpv1alpha1.Agent{orch, worker, loner} {
 		if err := r.reconcileKubeadpSecret(ctx, a); err != nil {
 			t.Fatalf("%s: %v", a.Name, err)
 		}
@@ -515,9 +515,9 @@ func TestPeerGroupAgentsShareOneSecret(t *testing.T) {
 
 // The Job's submit pod must present the token its Agent's worker accepts: the group Secret for a member.
 func TestSubmitPodUsesTheGroupSecret(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "w", Namespace: "ns"},
-		Spec:       kubeopenv1alpha1.AgentSpec{PeerGroup: "team", WorkspaceDir: "/workspace", ServiceAccountName: "sa"},
+		Spec:       kubeadpv1alpha1.AgentSpec{PeerGroup: "team", WorkspaceDir: "/workspace", ServiceAccountName: "sa"},
 	}
 	cfg, err := ResolveAgentConfigFromTemplate(context.Background(), fake.NewClientBuilder().WithScheme(kubeadpTestScheme(t)).Build(), agent)
 	if err != nil {

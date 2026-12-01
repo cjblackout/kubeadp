@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 // OpenCode E2E tests use real OpenCode with free models (opencode/big-pickle).
 // These tests validate actual AI job execution, not just Kubernetes resource creation.
@@ -21,8 +21,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
-	"github.com/kubeopencode/kubeopencode/internal/controller"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/controller"
 )
 
 // opencodeConfig returns an OpenCode config object using the free big-pickle model.
@@ -54,12 +54,12 @@ var _ = Describe("OpenCode E2E Tests", Label(LabelOpenCode), func() {
 			}
 
 			By("Creating Agent with OpenCode free model")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      opencodeImage, // OpenCode image has deps needed by opencode serve
 					ServiceAccountName: testServiceAccount,
@@ -81,7 +81,7 @@ var _ = Describe("OpenCode E2E Tests", Label(LabelOpenCode), func() {
 
 			By("Waiting for Agent status to be populated")
 			Eventually(func() bool {
-				a := &kubeopenv1alpha1.Agent{}
+				a := &kubeadpv1alpha1.Agent{}
 				if err := k8sClient.Get(ctx, agentKey, a); err != nil {
 					return false
 				}
@@ -91,7 +91,7 @@ var _ = Describe("OpenCode E2E Tests", Label(LabelOpenCode), func() {
 
 		AfterEach(func() {
 			By("Cleaning up Agent")
-			agent := &kubeopenv1alpha1.Agent{}
+			agent := &kubeadpv1alpha1.Agent{}
 			if err := k8sClient.Get(ctx, agentKey, agent); err == nil {
 				Expect(k8sClient.Delete(ctx, agent)).Should(Succeed())
 			}
@@ -125,13 +125,13 @@ var _ = Describe("OpenCode E2E Tests", Label(LabelOpenCode), func() {
 			description := "What is 2 + 2? Reply with just the number, nothing else."
 
 			By("Creating Job")
-			job := &kubeopenv1alpha1.Job{
+			job := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 					Description: &description,
 				},
 			}
@@ -154,12 +154,12 @@ var _ = Describe("OpenCode E2E Tests", Label(LabelOpenCode), func() {
 			By("Waiting for Job to complete (with extended timeout for AI execution)")
 			jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
 			Eventually(func() string {
-				t := &kubeopenv1alpha1.Job{}
+				t := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, jobKey, t); err != nil {
 					return ""
 				}
 				return string(t.Status.Phase)
-			}, serverTimeout, interval).Should(Equal(string(kubeopenv1alpha1.JobPhaseCompleted)),
+			}, serverTimeout, interval).Should(Equal(string(kubeadpv1alpha1.JobPhaseCompleted)),
 				"Job should complete successfully with free model")
 
 			By("Verifying Job Pod logs contain OpenCode output")
@@ -171,7 +171,7 @@ var _ = Describe("OpenCode E2E Tests", Label(LabelOpenCode), func() {
 			}
 
 			By("Cleaning up Job")
-			Expect(k8sClient.Delete(ctx, &kubeopenv1alpha1.Job{
+			Expect(k8sClient.Delete(ctx, &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{Name: jobName, Namespace: testNS},
 			})).Should(Succeed())
 		})
@@ -188,13 +188,13 @@ var _ = Describe("OpenCode E2E Tests", Label(LabelOpenCode), func() {
 			for _, tc := range jobs {
 				By(fmt.Sprintf("Creating Job %s", tc.name))
 				desc := tc.description
-				job := &kubeopenv1alpha1.Job{
+				job := &kubeadpv1alpha1.Job{
 					ObjectMeta: metav1.ObjectMeta{
 						Name:      tc.name,
 						Namespace: testNS,
 					},
-					Spec: kubeopenv1alpha1.JobSpec{
-						AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+					Spec: kubeadpv1alpha1.JobSpec{
+						AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 						Description: &desc,
 					},
 				}
@@ -203,12 +203,12 @@ var _ = Describe("OpenCode E2E Tests", Label(LabelOpenCode), func() {
 				By(fmt.Sprintf("Waiting for Job %s to complete", tc.name))
 				jobKey := types.NamespacedName{Name: tc.name, Namespace: testNS}
 				Eventually(func() bool {
-					t := &kubeopenv1alpha1.Job{}
+					t := &kubeadpv1alpha1.Job{}
 					if err := k8sClient.Get(ctx, jobKey, t); err != nil {
 						return false
 					}
-					return t.Status.Phase == kubeopenv1alpha1.JobPhaseCompleted ||
-						t.Status.Phase == kubeopenv1alpha1.JobPhaseFailed
+					return t.Status.Phase == kubeadpv1alpha1.JobPhaseCompleted ||
+						t.Status.Phase == kubeadpv1alpha1.JobPhaseFailed
 				}, serverTimeout, interval).Should(BeTrue(),
 					fmt.Sprintf("Job %s should reach terminal state", tc.name))
 

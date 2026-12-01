@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package handlers
 
@@ -23,8 +23,8 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/kubeopencode/kubeopencode/internal/controller"
-	authmiddleware "github.com/kubeopencode/kubeopencode/internal/server/middleware"
+	"github.com/cjblackout/kubeadp/internal/controller"
+	authmiddleware "github.com/cjblackout/kubeadp/internal/server/middleware"
 )
 
 // terminalIdleTimeout is the duration after which an idle terminal session is closed.

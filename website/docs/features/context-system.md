@@ -21,12 +21,12 @@ All context types support these optional fields:
 | `name` | string | - | Identifier for logging, XML tags, and deduplication |
 | `description` | string | - | Human-readable documentation (no functional effect) |
 | `type` | string | (required) | Context type: `Text`, `ConfigMap`, `Git`, `Runtime`, or `URL` |
-| `mountPath` | string | - | Destination path (relative to workspaceDir). Empty = write to `.kubeopencode/context.md` |
+| `mountPath` | string | - | Destination path (relative to workspaceDir). Empty = write to `.kubeadp/context.md` |
 | `fileMode` | *int32 | - | File permission mode (e.g., `493` for `0755` to make scripts executable) |
 
 ## Content Aggregation
 
-Contexts without `mountPath` are written to `.kubeopencode/context.md` with XML tags. OpenCode loads this via `OPENCODE_CONFIG_CONTENT`, preserving any existing `AGENTS.md` in the repository.
+Contexts without `mountPath` are written to `.kubeadp/context.md` with XML tags. OpenCode loads this via `OPENCODE_CONFIG_CONTENT`, preserving any existing `AGENTS.md` in the repository.
 
 Contexts **with** `mountPath` are written as files at the specified path relative to workspaceDir. Absolute paths are used as-is.
 
@@ -34,7 +34,7 @@ Contexts **with** `mountPath` are written as files at the specified path relativ
 
 ### Text Context
 
-Inline text content, written to `.kubeopencode/context.md` by default:
+Inline text content, written to `.kubeadp/context.md` by default:
 
 ```yaml
 contexts:

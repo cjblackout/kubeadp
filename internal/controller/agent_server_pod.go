@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package controller
 
@@ -9,7 +9,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 // ServerPodRef identifies the running server pod of an Agent and the container
@@ -26,7 +26,7 @@ type ServerPodRef struct {
 // both resolve the exec target the same way. The Agent must exist, not be
 // suspended, and be ready; otherwise a descriptive error is returned.
 func ResolveAgentServerPod(ctx context.Context, c client.Client, namespace, agentName string) (*ServerPodRef, error) {
-	var agent kubeopenv1alpha1.Agent
+	var agent kubeadpv1alpha1.Agent
 	if err := c.Get(ctx, client.ObjectKey{Namespace: namespace, Name: agentName}, &agent); err != nil {
 		return nil, fmt.Errorf("agent %q not found in namespace %q: %w", agentName, namespace, err)
 	}

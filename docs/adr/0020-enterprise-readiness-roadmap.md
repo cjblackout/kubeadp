@@ -6,9 +6,9 @@ Proposed (Partially Implemented: CA Certificates via ADR 0021, Prometheus Metric
 
 ## Context
 
-KubeOpenCode is designed as a Kubernetes-native AI agent platform, but its current feature set primarily addresses the "happy path" — a single team, trusted network, no compliance requirements. As adoption grows, enterprise environments expose fundamental gaps that block production deployment.
+kubeadp is designed as a Kubernetes-native AI agent platform, but its current feature set primarily addresses the "happy path" — a single team, trusted network, no compliance requirements. As adoption grows, enterprise environments expose fundamental gaps that block production deployment.
 
-[Issue #105](https://github.com/kubeopencode/kubeopencode/issues/105) is a concrete example: a user cannot clone a Git repository from an internal server with a custom CA certificate. This single issue represents a broader class of enterprise infrastructure challenges — firewalls, proxies, private registries, multi-tenant isolation, audit requirements — that KubeOpenCode does not yet address.
+[Issue #105](https://github.com/cjblackout/kubeadp/issues/105) is a concrete example: a user cannot clone a Git repository from an internal server with a custom CA certificate. This single issue represents a broader class of enterprise infrastructure challenges — firewalls, proxies, private registries, multi-tenant isolation, audit requirements — that kubeadp does not yet address.
 
 This ADR catalogs the enterprise readiness gaps, proposes solutions organized into workstreams, and establishes priorities to guide the roadmap from v0.1 to v1.0.
 
@@ -18,7 +18,7 @@ This ADR catalogs the enterprise readiness gaps, proposes solutions organized in
 |------|--------------|----------------------|
 | Network | Assumes direct internet access | Custom CAs, HTTP proxies, air-gapped environments |
 | Observability | `kubectl logs` + Task status conditions | Structured logs, Prometheus metrics, OpenTelemetry traces |
-| Multi-tenancy | Single cluster-scoped KubeOpenCodeConfig | Per-namespace config, ResourceQuota integration, tenant isolation |
+| Multi-tenancy | Single cluster-scoped KubeadpConfig | Per-namespace config, ResourceQuota integration, tenant isolation |
 | Security | Basic ServiceAccount, no pod security enforcement | Pod Security Standards, non-root, read-only rootfs, secret rotation |
 | Reliability | No timeout, no retry, no priority | Configurable timeouts, retry policies, priority queuing |
 | Compliance | No audit trail, no cost tracking | Full audit log, token usage tracking, data sovereignty |
@@ -35,16 +35,16 @@ We will address enterprise readiness through **seven workstreams**, each indepen
 
 **Trigger:** Issue #105 — custom CA certificates in init containers.
 
-Enterprise networks are characterized by: self-signed CA certificates, mandatory HTTP/HTTPS proxies, private container registries, and network segmentation. KubeOpenCode must work within these constraints without requiring users to build custom images.
+Enterprise networks are characterized by: self-signed CA certificates, mandatory HTTP/HTTPS proxies, private container registries, and network segmentation. kubeadp must work within these constraints without requiring users to build custom images.
 
 #### 1.1 Custom CA Certificates
 
-Add a `caBundle` field to Agent and KubeOpenCodeConfig that mounts CA certificates into all containers (init containers and worker containers).
+Add a `caBundle` field to Agent and KubeadpConfig that mounts CA certificates into all containers (init containers and worker containers).
 
 **Agent-level (per-agent override):**
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: my-agent
@@ -55,22 +55,22 @@ spec:
       key: ca-bundle.crt           # Optional: specific key (default: ca-bundle.crt)
 ```
 
-**Cluster-level (global default via KubeOpenCodeConfig):**
+**Cluster-level (global default via KubeadpConfig):**
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
-kind: KubeOpenCodeConfig
+apiVersion: kubeadp.io/v1alpha1
+kind: KubeadpConfig
 metadata:
   name: cluster
 spec:
   caBundle:
     configMapRef:
       name: corporate-ca-bundle
-      namespace: kubeopencode-system  # Cluster-scoped, so namespace is required
+      namespace: kubeadp-system  # Cluster-scoped, so namespace is required
 ```
 
 **Implementation:**
-- Mount the ConfigMap as a volume at `/etc/ssl/certs/kubeopencode/`
+- Mount the ConfigMap as a volume at `/etc/ssl/certs/kubeadp/`
 - Set `SSL_CERT_DIR` (or `SSL_CERT_FILE`) and `GIT_SSL_CAINFO` env vars in all containers
 - Agent-level `caBundle` overrides cluster-level if both are set
 - Works with trust-manager (cert-manager) which populates ConfigMaps with CA bundles
@@ -83,13 +83,13 @@ spec:
 
 #### 1.2 HTTP/HTTPS Proxy Configuration
 
-Add `proxy` configuration to KubeOpenCodeConfig and Agent.
+Add `proxy` configuration to KubeadpConfig and Agent.
 
 **Cluster-level:**
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
-kind: KubeOpenCodeConfig
+apiVersion: kubeadp.io/v1alpha1
+kind: KubeadpConfig
 metadata:
   name: cluster
 spec:
@@ -106,10 +106,10 @@ spec:
 
 #### 1.3 Private Registry Authentication
 
-Add `imagePullSecrets` to KubeOpenCodeConfig and Agent so that agent images can be pulled from private registries without modifying the default ServiceAccount.
+Add `imagePullSecrets` to KubeadpConfig and Agent so that agent images can be pulled from private registries without modifying the default ServiceAccount.
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: my-agent
@@ -137,25 +137,25 @@ Expose controller metrics via `/metrics` endpoint (controller-runtime already pr
 
 | Metric | Type | Labels | Description |
 |--------|------|--------|-------------|
-| `kubeopencode_tasks_total` | Counter | `namespace`, `agent`, `phase` | Total Tasks by final phase |
-| `kubeopencode_task_duration_seconds` | Histogram | `namespace`, `agent`, `phase` | Task execution duration |
-| `kubeopencode_tasks_active` | Gauge | `namespace`, `agent`, `phase` | Currently active Tasks by phase |
-| `kubeopencode_task_queue_depth` | Gauge | `namespace`, `agent` | Tasks in `Queued` phase |
+| `kubeadp_tasks_total` | Counter | `namespace`, `agent`, `phase` | Total Tasks by final phase |
+| `kubeadp_task_duration_seconds` | Histogram | `namespace`, `agent`, `phase` | Task execution duration |
+| `kubeadp_tasks_active` | Gauge | `namespace`, `agent`, `phase` | Currently active Tasks by phase |
+| `kubeadp_task_queue_depth` | Gauge | `namespace`, `agent` | Tasks in `Queued` phase |
 
 **Agent metrics:**
 
 | Metric | Type | Labels | Description |
 |--------|------|--------|-------------|
-| `kubeopencode_agent_concurrent_tasks` | Gauge | `namespace`, `agent` | Current concurrent running Tasks |
-| `kubeopencode_agent_concurrent_limit` | Gauge | `namespace`, `agent` | maxConcurrentTasks limit |
-| `kubeopencode_agent_quota_remaining` | Gauge | `namespace`, `agent` | Remaining quota in current window |
+| `kubeadp_agent_concurrent_tasks` | Gauge | `namespace`, `agent` | Current concurrent running Tasks |
+| `kubeadp_agent_concurrent_limit` | Gauge | `namespace`, `agent` | maxConcurrentTasks limit |
+| `kubeadp_agent_quota_remaining` | Gauge | `namespace`, `agent` | Remaining quota in current window |
 
 **Controller health metrics:**
 
 | Metric | Type | Description |
 |--------|------|-------------|
-| `kubeopencode_reconcile_errors_total` | Counter | Reconciliation errors |
-| `kubeopencode_reconcile_duration_seconds` | Histogram | Reconciliation latency |
+| `kubeadp_reconcile_errors_total` | Counter | Reconciliation errors |
+| `kubeadp_reconcile_duration_seconds` | Histogram | Reconciliation latency |
 
 **Implementation:**
 - Use `controller-runtime/pkg/metrics` to register custom metrics
@@ -213,7 +213,7 @@ Support PVC or S3-compatible storage for large outputs. This requires significan
 
 ### Workstream 3: Security Hardening (P0)
 
-Enterprise security teams will audit KubeOpenCode's Pod specs before approving deployment. Current defaults are too permissive.
+Enterprise security teams will audit kubeadp's Pod specs before approving deployment. Current defaults are too permissive.
 
 #### 3.1 Pod Security Standards
 
@@ -259,11 +259,11 @@ Provide optional NetworkPolicy templates in Helm chart to restrict Agent Pod net
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: kubeopencode-agent-egress
+  name: kubeadp-egress
 spec:
   podSelector:
     matchLabels:
-      kubeopencode.io/component: task-pod
+      kubeadp.io/component: task-pod
   policyTypes: ["Egress"]
   egress:
     - to:
@@ -286,19 +286,19 @@ This should be opt-in via Helm values, not enforced by default — network requi
 
 ### Workstream 4: Multi-Tenancy (P1)
 
-When multiple teams share a KubeOpenCode installation, they need isolation, quotas, and independent configuration.
+When multiple teams share a kubeadp installation, they need isolation, quotas, and independent configuration.
 
 #### 4.1 Namespace-Scoped Configuration
 
-Current `KubeOpenCodeConfig` is cluster-scoped. Add a namespace-scoped resource for per-team settings.
+Current `KubeadpConfig` is cluster-scoped. Add a namespace-scoped resource for per-team settings.
 
-**Option A: Namespace-scoped KubeOpenCodeConfig**
+**Option A: Namespace-scoped KubeadpConfig**
 
-Introduce a new resource `KubeOpenCodeNamespaceConfig` (namespace-scoped) that overrides cluster-level settings:
+Introduce a new resource `KubeadpNamespaceConfig` (namespace-scoped) that overrides cluster-level settings:
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
-kind: KubeOpenCodeNamespaceConfig
+apiVersion: kubeadp.io/v1alpha1
+kind: KubeadpNamespaceConfig
 metadata:
   name: config
   namespace: team-alpha
@@ -311,7 +311,7 @@ spec:
     taskTimeout: 30m  # Team-specific default timeout
 ```
 
-**Resolution order:** Agent field > KubeOpenCodeNamespaceConfig > KubeOpenCodeConfig > built-in defaults.
+**Resolution order:** Agent field > KubeadpNamespaceConfig > KubeadpConfig > built-in defaults.
 
 **Option B: Annotations on Namespace**
 
@@ -321,9 +321,9 @@ Use annotations on the Namespace resource itself. Simpler but less structured.
 
 #### 4.2 Resource Quotas and Limits
 
-Integrate with Kubernetes ResourceQuota naturally — since KubeOpenCode creates Pods, existing quota enforcement applies. Document this clearly rather than building custom quota logic.
+Integrate with Kubernetes ResourceQuota naturally — since kubeadp creates Pods, existing quota enforcement applies. Document this clearly rather than building custom quota logic.
 
-Additionally, add KubeOpenCode-specific quotas to `KubeOpenCodeNamespaceConfig`:
+Additionally, add kubeadp-specific quotas to `KubeadpNamespaceConfig`:
 
 ```yaml
 spec:
@@ -341,8 +341,8 @@ Document recommended ClusterRole/Role bindings for common personas:
 | Persona | Resources | Verbs |
 |---------|-----------|-------|
 | Task Creator | tasks | create, get, list, watch, delete |
-| Agent Admin | agents, kubeopencodenamespaceco nfigs | create, get, list, watch, update, delete |
-| Platform Admin | kubeopencode configs, agents (all ns) | * |
+| Agent Admin | agents, kubeadpnamespaceco nfigs | create, get, list, watch, update, delete |
+| Platform Admin | kubeadp configs, agents (all ns) | * |
 | Viewer | tasks, agents | get, list, watch |
 
 Provide these as Helm templates with opt-in via `rbac.createDefaultRoles: true`.
@@ -361,7 +361,7 @@ Add `timeout` field to Task spec and Agent spec (as default):
 
 ```yaml
 # Task-level timeout
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Task
 metadata:
   name: fix-bug
@@ -372,7 +372,7 @@ spec:
 
 ---
 # Agent-level default timeout
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: my-agent
@@ -380,10 +380,10 @@ spec:
   timeout: 1h  # Default for all Tasks using this Agent
 ```
 
-**Resolution order:** Task `timeout` > Agent `timeout` > KubeOpenCodeConfig default > no timeout (backward compatible).
+**Resolution order:** Task `timeout` > Agent `timeout` > KubeadpConfig default > no timeout (backward compatible).
 
 **Behavior when timeout is reached:**
-- Controller annotates the Task with `kubeopencode.io/stop=true` (reuses existing stop mechanism)
+- Controller annotates the Task with `kubeadp.io/stop=true` (reuses existing stop mechanism)
 - Task transitions to `Completed` with condition `Stopped`, reason `Timeout`
 - This is consistent with the existing stop flow — no new Pod deletion logic needed
 
@@ -395,7 +395,7 @@ if task.Status.Phase == TaskPhaseRunning && task.Status.StartTime != nil {
     timeout := resolveTimeout(task, agent, config)
     if timeout > 0 && time.Since(task.Status.StartTime.Time) > timeout {
         // Trigger stop via annotation
-        task.Annotations["kubeopencode.io/stop"] = "true"
+        task.Annotations["kubeadp.io/stop"] = "true"
     }
 }
 ```
@@ -470,7 +470,7 @@ Emit Kubernetes Events for all significant Task lifecycle transitions:
 
 These events are queryable via `kubectl get events` and can be forwarded to SIEM systems (Splunk, Elastic) via standard Kubernetes event exporters.
 
-For deeper audit (who created what Task with what instruction), integrate with Kubernetes audit logging (API server level) — this requires no KubeOpenCode changes, just cluster configuration guidance.
+For deeper audit (who created what Task with what instruction), integrate with Kubernetes audit logging (API server level) — this requires no kubeadp changes, just cluster configuration guidance.
 
 #### 6.2 Token Usage Tracking
 
@@ -485,7 +485,7 @@ For regulated industries, ensure AI data does not leave specific regions:
 
 - **Pod scheduling constraints:** Document how to use `nodeSelector`, `affinity`, and `tolerations` in `podSpec` to constrain Task execution to specific nodes/zones
 - **AI endpoint control:** The Agent's `config` field already controls which AI model/endpoint is used — document how to point to region-specific endpoints
-- No KubeOpenCode-specific features needed — leverage Kubernetes primitives
+- No kubeadp-specific features needed — leverage Kubernetes primitives
 
 ---
 
@@ -533,7 +533,7 @@ For regulated industries (finance, healthcare), log all Task instructions and AI
 - AI output persistence requires Workstream 2.4 (Task Result Persistence)
 - Combined with Kubernetes audit logging, this provides a complete prompt-to-output audit trail
 
-No new KubeOpenCode features needed — document how to configure Kubernetes audit logging to capture Task CR create/update events with request bodies.
+No new kubeadp features needed — document how to configure Kubernetes audit logging to capture Task CR create/update events with request bodies.
 
 ---
 
@@ -562,7 +562,7 @@ No new KubeOpenCode features needed — document how to configure Kubernetes aud
 
 ### Negative
 
-1. **API surface growth**: New fields in Agent, Task, KubeOpenCodeConfig, and a new KubeOpenCodeNamespaceConfig CRD increase API complexity
+1. **API surface growth**: New fields in Agent, Task, KubeadpConfig, and a new KubeadpNamespaceConfig CRD increase API complexity
 2. **Configuration hierarchy complexity**: Four-level resolution (Task > Agent > NamespaceConfig > ClusterConfig > default) can be confusing — requires clear documentation and `kubectl describe` output
 3. **Maintenance burden**: More features mean more code to maintain, test, and document
 4. **Scope creep risk**: Enterprise features can expand indefinitely — strict prioritization and "document, don't build" for Kubernetes-native solutions is essential
@@ -579,7 +579,7 @@ No new KubeOpenCode features needed — document how to configure Kubernetes aud
 
 ## References
 
-- [Issue #105: Custom CA cert in init-containers](https://github.com/kubeopencode/kubeopencode/issues/105)
+- [Issue #105: Custom CA cert in init-containers](https://github.com/cjblackout/kubeadp/issues/105)
 - ADR 0013: Defer Token Usage Tracking (`docs/adr/archived/0013-defer-token-usage-tracking.md`)
 - ADR 0016: Human-in-the-Loop Design (`docs/adr/0016-human-in-the-loop-design.md`)
 - [Kubernetes Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/)

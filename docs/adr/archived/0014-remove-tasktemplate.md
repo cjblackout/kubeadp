@@ -8,7 +8,7 @@ Accepted (Implemented)
 
 ## Context
 
-KubeOpenCode had three layers of API abstraction: **Task** (what to do) -> **TaskTemplate** (reusable template) -> **Agent** (how to execute). The design philosophy evolved toward "Task should be simple, Agent should be complex", making TaskTemplate redundant as a middle layer.
+kubeadp had three layers of API abstraction: **Task** (what to do) -> **TaskTemplate** (reusable template) -> **Agent** (how to execute). The design philosophy evolved toward "Task should be simple, Agent should be complex", making TaskTemplate redundant as a middle layer.
 
 Key observations:
 - TaskTemplate's capabilities (contexts, agentRef, description) can all live directly in Agent

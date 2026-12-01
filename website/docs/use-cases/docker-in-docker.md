@@ -151,7 +151,7 @@ kubectl get runtimeclass sysbox-runc
 ### Agent Configuration
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: dind-agent
@@ -159,7 +159,7 @@ spec:
   profile: "Agent with Docker-in-Docker support via Sysbox"
   executorImage: your-registry/devbox-dind:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
   podSpec:
     runtimeClassName: sysbox-runc
     resources:
@@ -176,7 +176,7 @@ spec:
 Create a Job to verify DinD is working:
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Job
 metadata:
   name: test-dind
@@ -199,7 +199,7 @@ This is the simplest approach — run `dockerd` inside a privileged container wi
 ### Agent Configuration
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: dind-privileged-agent
@@ -207,7 +207,7 @@ spec:
   profile: "Agent with privileged DinD (dev/test only)"
   executorImage: your-registry/devbox-dind:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
   podSpec:
     securityContext:
       privileged: true
@@ -273,7 +273,7 @@ The rootless lazy-init wrapper (`docker-lazy-init-rootless.sh`) is similar but s
 ### Agent Configuration
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: dind-rootless-agent
@@ -281,7 +281,7 @@ spec:
   profile: "Agent with rootless DinD"
   executorImage: your-registry/devbox-dind-rootless:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
   podSpec:
     securityContext:
       capabilities:

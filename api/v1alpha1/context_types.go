@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package v1alpha1
 
@@ -20,7 +20,7 @@ const (
 	// ContextTypeGit represents content from a Git repository
 	ContextTypeGit ContextType = "Git"
 
-	// ContextTypeRuntime represents KubeOpenCode platform awareness context.
+	// ContextTypeRuntime represents kubeadp platform awareness context.
 	// When enabled, the controller injects a system prompt that explains
 	// the runtime environment to the agent.
 	ContextTypeRuntime ContextType = "Runtime"
@@ -148,9 +148,9 @@ type GitSecretReference struct {
 	Name string `json:"name"`
 }
 
-// RuntimeContext enables KubeOpenCode platform awareness for agents.
+// RuntimeContext enables kubeadp platform awareness for agents.
 // When enabled, the controller injects a system prompt that explains:
-//   - The agent is running in a Kubernetes environment as a KubeOpenCode Job
+//   - The agent is running in a Kubernetes environment as a kubeadp Job
 //   - Available environment variables (JOB_NAME, JOB_NAMESPACE, WORKSPACE_DIR)
 //   - How to query Job/Workflow information via kubectl
 //   - Understanding of job.md structure and context mounting
@@ -270,7 +270,7 @@ type ContextItem struct {
 	Git *GitContext `json:"git,omitempty"`
 
 	// Runtime context (optional when Type == "Runtime")
-	// Enables KubeOpenCode platform awareness. The controller injects a system prompt
+	// Enables kubeadp platform awareness. The controller injects a system prompt
 	// that explains the runtime environment to the agent.
 	// +optional
 	Runtime *RuntimeContext `json:"runtime,omitempty"`

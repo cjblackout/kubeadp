@@ -2105,7 +2105,7 @@ Implemented: the sandbox (§6.1–§6.9 including the per-agent delivery socket)
 
 ## Operator requirements (Task CRD parity)
 
-The KubeOpenCode `Task` CRD (`api/v1alpha1/task_types.go`), the typed client (`internal/kubeadp/jobs.go`) and the controller (`internal/controller/task_actions.go`, `job_sync.go`) use the job API as follows; no worker change is required for the action types:
+The kubeadp `Task` CRD (`api/v1alpha1/task_types.go`), the typed client (`internal/kubeadp/jobs.go`) and the controller (`internal/controller/task_actions.go`, `job_sync.go`) use the job API as follows; no worker change is required for the action types:
 
 - `actionRequests` `resume` calls `POST /api/v1/jobs/{id}/pause` with `{"paused": false}`; `unrevert` calls `POST /api/v1/jobs/{id}/revert` with an empty `commit`; `retry` calls `POST /api/v1/jobs/{id}/retry`.
 - Start options sent by `task-submit` in `POST /api/v1/jobs`: `project`, `prompt`, `engine`, `model`, `effort`, `git_ref`, `sandbox`, `plan`, `print_timeout`, `proxy`, `jobset_id`, `add_dirs`, `hindsight`, `hindsight_bank`, `hindsight_query`, `from_worktree`, `from_patch_content`, `max_runtime`. The job API has no `mode`.

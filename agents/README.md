@@ -1,10 +1,10 @@
-# KubeOpenCode Agent Developer Guide
+# kubeadp Agent Developer Guide
 
-This guide explains how to build custom executor images for KubeOpenCode.
+This guide explains how to build custom executor images for kubeadp.
 
 ## Overview
 
-KubeOpenCode uses a **single-server pattern** for executing AI-powered jobs:
+kubeadp uses a **single-server pattern** for executing AI-powered jobs:
 
 1. **Server Image** (`kubeadp-agent`): Runs the agent's persistent worker (`kubeadp-agent worker`) and bundles the `opencode` CLI engine under `/usr/local/bin`. This is the default server container for an Agent.
 2. **Kubeadp Init Container** (`kubeadpImage`, only when an explicit `executorImage` is set): Copies `kubeadp-agent`, `agent-run` and `opencode` to the shared `/tools` volume.
@@ -126,20 +126,20 @@ docker build -f docker/kubeadp-agent/Dockerfile --build-arg BUILD_SHA=$(git rev-
 
 ### Image Naming
 
-Default: `ghcr.io/kubeopencode/kubeopencode-agent-<name>:latest`
+Default: `ghcr.io/cjblackout/kubeadp-agent-<name>:latest`
 
 Customize with variables:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `IMG_REGISTRY` | `ghcr.io` | Container registry |
-| `IMG_ORG` | `kubeopencode` | Registry organization |
+| `IMG_ORG` | `kubeadp` | Registry organization |
 | `VERSION` | `latest` | Image tag |
 
 Example:
 ```bash
 make AGENT=devbox build IMG_REGISTRY=docker.io IMG_ORG=myorg VERSION=v1.0.0
-# Builds: docker.io/myorg/kubeopencode-agent-devbox:v1.0.0
+# Builds: docker.io/myorg/kubeadp-devbox:v1.0.0
 ```
 
 ## Creating a Custom Executor
@@ -193,7 +193,7 @@ docker run --rm \
   -v /tmp/tools:/tools \
   -v /tmp/job.md:/workspace/job.md:ro \
   -e PATH="/tools:$PATH" \
-  ghcr.io/kubeopencode/kubeopencode-agent-my-executor:latest \
+  ghcr.io/cjblackout/kubeadp-agent-my-executor:latest \
   /tools/opencode run "$(cat /workspace/job.md)"
 ```
 
@@ -230,7 +230,7 @@ Every executor image should follow these conventions:
 Configure via the Agent `credentials` field:
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: my-agent

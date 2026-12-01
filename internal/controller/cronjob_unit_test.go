@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 //go:build !integration
 
@@ -17,7 +17,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 func TestCronScheduleWithTZ(t *testing.T) {
@@ -69,7 +69,7 @@ func TestGetMostRecentScheduleTime(t *testing.T) {
 
 	t.Run("no schedule due yet", func(t *testing.T) {
 		sched, _ := parser.Parse("0 0 1 1 *") // Jan 1 midnight (far future)
-		cronJob := &kubeopenv1alpha1.CronJob{
+		cronJob := &kubeadpv1alpha1.CronJob{
 			ObjectMeta: metav1.ObjectMeta{
 				CreationTimestamp: metav1.NewTime(time.Now()),
 			},
@@ -87,7 +87,7 @@ func TestGetMostRecentScheduleTime(t *testing.T) {
 	t.Run("one missed schedule", func(t *testing.T) {
 		sched, _ := parser.Parse("* * * * *") // every minute
 		past := time.Now().Add(-2 * time.Minute)
-		cronJob := &kubeopenv1alpha1.CronJob{
+		cronJob := &kubeadpv1alpha1.CronJob{
 			ObjectMeta: metav1.ObjectMeta{
 				CreationTimestamp: metav1.NewTime(past),
 			},
@@ -106,11 +106,11 @@ func TestGetMostRecentScheduleTime(t *testing.T) {
 		sched, _ := parser.Parse("* * * * *") // every minute
 		creation := time.Now().Add(-10 * time.Minute)
 		lastSchedule := time.Now().Add(-1 * time.Minute)
-		cronJob := &kubeopenv1alpha1.CronJob{
+		cronJob := &kubeadpv1alpha1.CronJob{
 			ObjectMeta: metav1.ObjectMeta{
 				CreationTimestamp: metav1.NewTime(creation),
 			},
-			Status: kubeopenv1alpha1.CronJobStatus{
+			Status: kubeadpv1alpha1.CronJobStatus{
 				LastScheduleTime: &metav1.Time{Time: lastSchedule},
 			},
 		}
@@ -125,7 +125,7 @@ func TestGetMostRecentScheduleTime(t *testing.T) {
 	t.Run("too many missed schedules caps at 101", func(t *testing.T) {
 		sched, _ := parser.Parse("* * * * *") // every minute
 		longAgo := time.Now().Add(-200 * time.Minute)
-		cronJob := &kubeopenv1alpha1.CronJob{
+		cronJob := &kubeadpv1alpha1.CronJob{
 			ObjectMeta: metav1.ObjectMeta{
 				CreationTimestamp: metav1.NewTime(longAgo),
 			},
@@ -142,8 +142,8 @@ func TestIsAtRetainedLimit(t *testing.T) {
 	r := &CronJobReconciler{}
 
 	t.Run("nil maxRetainedJobs never limits", func(t *testing.T) {
-		cronJob := &kubeopenv1alpha1.CronJob{}
-		jobs := make([]kubeopenv1alpha1.Job, 100)
+		cronJob := &kubeadpv1alpha1.CronJob{}
+		jobs := make([]kubeadpv1alpha1.Job, 100)
 		if r.isAtRetainedLimit(cronJob, jobs) {
 			t.Error("expected no limit when maxRetainedJobs is nil")
 		}
@@ -151,10 +151,10 @@ func TestIsAtRetainedLimit(t *testing.T) {
 
 	t.Run("under limit", func(t *testing.T) {
 		max := int32(10)
-		cronJob := &kubeopenv1alpha1.CronJob{
-			Spec: kubeopenv1alpha1.CronJobSpec{MaxRetainedJobs: &max},
+		cronJob := &kubeadpv1alpha1.CronJob{
+			Spec: kubeadpv1alpha1.CronJobSpec{MaxRetainedJobs: &max},
 		}
-		jobs := make([]kubeopenv1alpha1.Job, 5)
+		jobs := make([]kubeadpv1alpha1.Job, 5)
 		if r.isAtRetainedLimit(cronJob, jobs) {
 			t.Error("expected not at limit with 5/10 jobs")
 		}
@@ -162,10 +162,10 @@ func TestIsAtRetainedLimit(t *testing.T) {
 
 	t.Run("at limit", func(t *testing.T) {
 		max := int32(10)
-		cronJob := &kubeopenv1alpha1.CronJob{
-			Spec: kubeopenv1alpha1.CronJobSpec{MaxRetainedJobs: &max},
+		cronJob := &kubeadpv1alpha1.CronJob{
+			Spec: kubeadpv1alpha1.CronJobSpec{MaxRetainedJobs: &max},
 		}
-		jobs := make([]kubeopenv1alpha1.Job, 10)
+		jobs := make([]kubeadpv1alpha1.Job, 10)
 		if !r.isAtRetainedLimit(cronJob, jobs) {
 			t.Error("expected at limit with 10/10 jobs")
 		}
@@ -173,10 +173,10 @@ func TestIsAtRetainedLimit(t *testing.T) {
 
 	t.Run("over limit", func(t *testing.T) {
 		max := int32(10)
-		cronJob := &kubeopenv1alpha1.CronJob{
-			Spec: kubeopenv1alpha1.CronJobSpec{MaxRetainedJobs: &max},
+		cronJob := &kubeadpv1alpha1.CronJob{
+			Spec: kubeadpv1alpha1.CronJobSpec{MaxRetainedJobs: &max},
 		}
-		jobs := make([]kubeopenv1alpha1.Job, 15)
+		jobs := make([]kubeadpv1alpha1.Job, 15)
 		if !r.isAtRetainedLimit(cronJob, jobs) {
 			t.Error("expected at limit with 15/10 jobs")
 		}
@@ -185,18 +185,18 @@ func TestIsAtRetainedLimit(t *testing.T) {
 
 func TestCronJobReconcileTooManyMissedResetsLastScheduleTime(t *testing.T) {
 	scheme := runtime.NewScheme()
-	if err := kubeopenv1alpha1.AddToScheme(scheme); err != nil {
+	if err := kubeadpv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("failed to add scheme: %v", err)
 	}
 
 	longAgo := time.Now().Add(-200 * time.Minute)
-	cj := &kubeopenv1alpha1.CronJob{
+	cj := &kubeadpv1alpha1.CronJob{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:              "test-cj",
 			Namespace:         "default",
 			CreationTimestamp: metav1.NewTime(longAgo),
 		},
-		Spec: kubeopenv1alpha1.CronJobSpec{
+		Spec: kubeadpv1alpha1.CronJobSpec{
 			Schedule: "* * * * *",
 		},
 	}
@@ -221,7 +221,7 @@ func TestCronJobReconcileTooManyMissedResetsLastScheduleTime(t *testing.T) {
 		t.Fatalf("Reconcile returned error: %v", err)
 	}
 
-	var updated kubeopenv1alpha1.CronJob
+	var updated kubeadpv1alpha1.CronJob
 	if err := c.Get(context.Background(), types.NamespacedName{Name: "test-cj", Namespace: "default"}, &updated); err != nil {
 		t.Fatalf("failed to get updated CronJob: %v", err)
 	}
@@ -239,20 +239,20 @@ func TestUpdateLastSuccessfulTime(t *testing.T) {
 	t2 := metav1.NewTime(time.Date(2026, 1, 1, 11, 0, 0, 0, time.UTC))
 
 	t.Run("ignores failed/stopped completed jobs", func(t *testing.T) {
-		cj := &kubeopenv1alpha1.CronJob{}
-		j1 := &kubeopenv1alpha1.Job{ObjectMeta: metav1.ObjectMeta{Name: "job-succeeded"}}
-		j1.Status.Phase = kubeopenv1alpha1.JobPhaseCompleted
+		cj := &kubeadpv1alpha1.CronJob{}
+		j1 := &kubeadpv1alpha1.Job{ObjectMeta: metav1.ObjectMeta{Name: "job-succeeded"}}
+		j1.Status.Phase = kubeadpv1alpha1.JobPhaseCompleted
 		j1.Status.CompletionTime = &t1
 		j1.Status.Conditions = []metav1.Condition{
-			{Type: kubeopenv1alpha1.ConditionTypeSucceeded, Status: metav1.ConditionTrue},
+			{Type: kubeadpv1alpha1.ConditionTypeSucceeded, Status: metav1.ConditionTrue},
 		}
-		j2 := &kubeopenv1alpha1.Job{ObjectMeta: metav1.ObjectMeta{Name: "job-failed"}}
-		j2.Status.Phase = kubeopenv1alpha1.JobPhaseCompleted
+		j2 := &kubeadpv1alpha1.Job{ObjectMeta: metav1.ObjectMeta{Name: "job-failed"}}
+		j2.Status.Phase = kubeadpv1alpha1.JobPhaseCompleted
 		j2.Status.CompletionTime = &t2
 		j2.Status.Conditions = []metav1.Condition{
-			{Type: kubeopenv1alpha1.ConditionTypeSucceeded, Status: metav1.ConditionFalse},
+			{Type: kubeadpv1alpha1.ConditionTypeSucceeded, Status: metav1.ConditionFalse},
 		}
-		r.updateLastSuccessfulTime(cj, []*kubeopenv1alpha1.Job{j1, j2})
+		r.updateLastSuccessfulTime(cj, []*kubeadpv1alpha1.Job{j1, j2})
 		if cj.Status.LastSuccessfulTime == nil || !cj.Status.LastSuccessfulTime.Equal(&t1) {
 			t.Fatalf("expected LastSuccessfulTime=%v, got %v", t1, cj.Status.LastSuccessfulTime)
 		}

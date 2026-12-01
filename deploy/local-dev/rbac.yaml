@@ -1,45 +1,45 @@
-# Copyright Contributors to the KubeOpenCode project
+# Copyright Contributors to the kubeadp project
 # Minimal RBAC for Agent ServiceAccount
 #
 # Note: Most Kubernetes API permissions are NOT needed because:
 # - ConfigMaps/Secrets are mounted as volumes (not read via API)
-# - Agent/KubeOpenCodeConfig are read by Controller before Pod creation
+# - Agent/KubeadpConfig are read by Controller before Pod creation
 # - Job status is updated by Controller, not Agent
 # - Init containers (git-init, context-init, url-fetch) only do file I/O
 ---
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: kubeopencode-agent
+  name: kubeadp-agent
   labels:
-    app.kubernetes.io/name: kubeopencode
+    app.kubernetes.io/name: kubeadp
     app.kubernetes.io/component: agent
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: kubeopencode-agent
+  name: kubeadp-agent
   labels:
-    app.kubernetes.io/name: kubeopencode
+    app.kubernetes.io/name: kubeadp
     app.kubernetes.io/component: agent
 rules:
   # Optional: Only needed if agent uses kubectl to query its own Job
   # Can be removed if agent doesn't need to read Job spec/status
-  - apiGroups: ["kubeopencode.io"]
+  - apiGroups: ["kubeadp.io"]
     resources: ["jobs"]
     verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: kubeopencode-agent
+  name: kubeadp-agent
   labels:
-    app.kubernetes.io/name: kubeopencode
+    app.kubernetes.io/name: kubeadp
     app.kubernetes.io/component: agent
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: kubeopencode-agent
+  name: kubeadp-agent
 subjects:
   - kind: ServiceAccount
-    name: kubeopencode-agent
+    name: kubeadp-agent
