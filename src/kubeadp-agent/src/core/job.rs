@@ -741,17 +741,21 @@ const QUOTA_MARKERS: &[&str] = &[
 
 /// Returns true when `log` contains a quota/rate-limit exhaustion signal.
 ///
-/// Lines that are stream-json `step_update` events are EXCLUDED from the scan:
-/// they carry the agent's own free text (`text_delta`, tool output), which can
-/// legitimately contain words like "rate limit" (for example when the agent
-/// reads or quotes documentation about rate limiting) without the upstream
-/// provider actually having rejected the request. Every other line -- plain
-/// text, `event:"result"` lines (including their `error` text), and stderr
-/// output captured in the log -- keeps matching exactly as before, so logs
-/// without any `event` lines behave identically to the old whole-text scan.
+/// Lines that are non-error stream events are EXCLUDED from the scan:
+/// - agy stream-json `step_update` events (`{"event":"step_update",...}`)
+/// - opencode NDJSON events whose top-level `type` is not `error` (and not
+///   claude `result`/`system` events), such as `tool_use`, `text`, `reasoning`,
+///   `step_start`, `step_finish`, `snapshot`, `patch`, `file`, `agent`
+///
+/// Those lines carry the agent's own free text (tool inputs/outputs, model
+/// prose, file contents), which can legitimately contain words like "rate
+/// limit" or "quota exceeded" without the upstream provider having rejected
+/// the request. Every other line -- plain text / stderr output, opencode
+/// `{"type":"error",...}` events, claude `result`/`system` events, and agy
+/// `event:"result"` lines -- keeps matching as before.
 pub fn has_quota_exhaustion_signal(log: &str) -> bool {
     for line in log.lines() {
-        if is_stream_step_update(line) {
+        if is_excluded_quota_event(line) {
             continue;
         }
         let lower = line.to_ascii_lowercase();
@@ -835,15 +839,23 @@ pub(crate) fn structured_value(line: &str) -> Option<(String, serde_json::Value)
     Some((status.to_string(), val))
 }
 
-/// True when `line` is a stream-json `step_update` event line
-/// (`{"event":"step_update",...}`). Those lines carry the agent's own free
-/// text (`text_delta`, tool output) and are excluded from the
-/// quota/rate-limit scan (see `has_quota_exhaustion_signal`).
-fn is_stream_step_update(line: &str) -> bool {
+/// True when `line` is a non-error stream event whose free text must be
+/// excluded from the quota/rate-limit scan (see `has_quota_exhaustion_signal`).
+///
+/// Matches agy `{"event":"step_update",...}` lines and opencode NDJSON event
+/// lines whose top-level `type` is not `error` (keeping `result` and `system`
+/// for claude error lines).
+fn is_excluded_quota_event(line: &str) -> bool {
     let Some(val) = json_object_line(line) else {
         return false;
     };
-    val.get("event").and_then(|e| e.as_str()) == Some("step_update")
+    if val.get("event").and_then(|e| e.as_str()) == Some("step_update") {
+        return true;
+    }
+    match val.get("type").and_then(|t| t.as_str()) {
+        Some("error" | "result" | "system") | None => false,
+        Some(_) => true,
+    }
 }
 
 /// Returns true when `log` contains agy's own exit message for terminating
@@ -4328,6 +4340,40 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             determine_status_from_opencode(Some(1), &quota_log),
             JobStatus::QuotaExhausted
         );
+    }
+
+    #[test]
+    fn test_opencode_non_error_events_with_quota_prose_are_not_quota_exhausted() {
+        let tool_with_quota = r#"{"type":"tool_use","timestamp":2,"sessionID":"ses_oc","part":{"type":"tool","tool":"read","state":{"status":"completed","output":"The dashboard shows quota exceeded and rate limit warnings"}}}"#;
+        let text_with_quota = r#"{"type":"text","timestamp":3,"sessionID":"ses_oc","part":{"type":"text","text":"I verified the rate limit and quota exceeded banners."}}"#;
+        let clean_log = join_oc(&[
+            OPENCODE_STEP_START,
+            tool_with_quota,
+            text_with_quota,
+            OPENCODE_STEP_FINISH_STOP,
+        ]);
+        assert!(!has_quota_exhaustion_signal(&clean_log));
+        assert_eq!(
+            determine_status_from_opencode(Some(0), &clean_log),
+            JobStatus::Done
+        );
+
+        // Appending an opencode error event with a rate limit message triggers QuotaExhausted.
+        let error_event = r#"{"type":"error","timestamp":9,"sessionID":"ses_oc","error":{"name":"APIError","data":{"message":"429 rate limit exceeded"}}}"#;
+        let err_log = join_oc(&[
+            OPENCODE_STEP_START,
+            tool_with_quota,
+            text_with_quota,
+            error_event,
+        ]);
+        assert!(has_quota_exhaustion_signal(&err_log));
+        assert_eq!(
+            determine_status_from_opencode(Some(1), &err_log),
+            JobStatus::QuotaExhausted
+        );
+
+        // Plain stderr text still triggers the quota signal.
+        assert!(has_quota_exhaustion_signal("429 Too Many Requests"));
     }
 
     #[test]

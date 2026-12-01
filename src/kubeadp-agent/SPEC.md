@@ -80,7 +80,9 @@ A job has exactly one status (serde `kebab-case`): `running`, `done`, `failed`,
 - `killed`: killed through the kill/control path.
 - `incomplete`: process exited cleanly but produced no structured `SUCCESS` with
   non-empty response text.
-- `quota-exhausted`: log shows an upstream quota/rate-limit signal; classified
+- `quota-exhausted`: log shows an upstream quota/rate-limit signal (plain
+  stderr text, agy `result` events, claude `result`/`system` events, or
+  opencode `error` events, excluding non-error stream events); classified
   early instead of waiting for the print timeout.
 
 Terminal statuses: `done`, `failed`, `self-terminated`, `killed`, `incomplete`,
