@@ -3,6 +3,7 @@ import { useParams, Link, useNavigate, useLocation } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../api/client';
 import StatusBadge from '../components/StatusBadge';
+import OriginChip from '../components/OriginChip';
 import Labels from '../components/Labels';
 import LogViewer from '../components/LogViewer';
 import SessionPanel from '../components/SessionPanel';
@@ -134,6 +135,17 @@ function JobDetailPage() {
     },
   });
 
+  const quotaOverrideMutation = useMutation({
+    mutationFn: () => api.overrideJobQuota(namespace!, name!),
+    onSuccess: () => {
+      addToast(`Job "${name}" quota hold overridden — it will start`, 'success');
+      queryClient.invalidateQueries({ queryKey: ['job', namespace, name] });
+    },
+    onError: (err: Error) => {
+      addToast(`Failed to override quota: ${err.message}`, 'error');
+    },
+  });
+
   if (isLoading) {
     return <DetailSkeleton />;
   }
@@ -172,6 +184,15 @@ function JobDetailPage() {
 
   const hasLogs = job.phase === 'Running' || job.phase === 'Completed' || job.phase === 'Failed';
 
+  const quotaWarningLabel = job.labels?.['kubeadp.io/quota-warning'];
+  const quotaDeniedCondition = job.conditions?.find((c) => c.type === 'QuotaDenied' && c.status === 'True');
+  const quotaHoldCondition = job.conditions?.find(
+    (c) => (c.type === 'QuotaExceeded' || c.type === 'WaitingForQuota' || c.type === 'QuotaExhausted') && c.status === 'True',
+  );
+  const quotaHoldMessage =
+    quotaHoldCondition?.message || quotaWarningLabel || 'The job exceeds the agent provider quota.';
+  const quotaDeniedMessage = quotaDeniedCondition?.message || quotaDeniedCondition?.reason || 'The agent provider quota is exhausted.';
+
   return (
     <div className="animate-fade-in">
       <Breadcrumbs items={[
@@ -188,6 +209,7 @@ function JobDetailPage() {
               <div className="flex items-center gap-2.5">
                 <h2 className="font-display text-xl font-bold text-stone-900">{job.name}</h2>
                 <StatusBadge phase={job.phase || 'Pending'} />
+                <OriginChip job={job} />
               </div>
               <p className="text-sm text-stone-400 mt-0.5 font-mono text-xs">{job.namespace}</p>
             </div>
@@ -245,6 +267,33 @@ function JobDetailPage() {
         {/* Overview Tab */}
         {activeTab === 'overview' && (
           <div className="px-6 py-5 space-y-5">
+            {quotaDeniedCondition && (
+              <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3">
+                <p className="text-sm font-medium text-red-800">
+                  Denied by quota (strict): {quotaDeniedMessage}
+                </p>
+              </div>
+            )}
+            {!quotaDeniedCondition && quotaWarningLabel && (
+              <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3">
+                <div className="flex items-start justify-between gap-4">
+                  <p className="text-sm text-amber-800">
+                    <span className="font-semibold">Held for quota:</span> {quotaHoldMessage}{' '}
+                    It will not start until you override or re-apply it.
+                  </p>
+                  <button
+                    onClick={() => quotaOverrideMutation.mutate()}
+                    disabled={quotaOverrideMutation.isPending}
+                    className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-amber-600 rounded-lg hover:bg-amber-700 transition-colors disabled:opacity-60"
+                  >
+                    {quotaOverrideMutation.isPending && (
+                      <span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-white/40 border-t-white"></span>
+                    )}
+                    Start anyway
+                  </button>
+                </div>
+              </div>
+            )}
             {/* Job Action Bar */}
             <JobActionBar
               namespace={namespace!}

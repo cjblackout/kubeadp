@@ -18,6 +18,10 @@ rules:
 - apiGroups: ["kubeadp.io"]
   resources: ["jobs"]
   verbs: ["create", "update", "delete", "patch"]
+# Quota-override subresource (server adds the override annotation after authorization)
+- apiGroups: ["kubeadp.io"]
+  resources: ["jobs/quota-override"]
+  verbs: ["update"]
 # Write access to CronJobs (create, update, delete, patch for trigger/suspend)
 - apiGroups: ["kubeadp.io"]
   resources: ["cronjobs"]

@@ -411,6 +411,39 @@ func (h *JobActionHandler) Unrevert(w http.ResponseWriter, r *http.Request) {
 	h.appendActionRequest(w, r, namespace, jobName, kubeadpv1alpha1.JobActionRequest{Type: "unrevert"}, "unreverted")
 }
 
+// QuotaOverride handles POST .../jobs/{name}/quota-override. A Job held by a
+// quota check (label kubeadp.io/quota-warning) will not start on its own until
+// it is re-applied; this route annotates the Job so the controller lets it
+// start anyway. The annotation is written with the server's own client after
+// the caller has been authorized for the jobs/quota-override subresource.
+func (h *JobActionHandler) QuotaOverride(w http.ResponseWriter, r *http.Request) {
+	namespace := chi.URLParam(r, "namespace")
+	jobName := chi.URLParam(r, "name")
+
+	k8sClient := h.defaultClient
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		var job kubeadpv1alpha1.Job
+		if err := k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: jobName}, &job); err != nil {
+			return err
+		}
+		if job.Annotations == nil {
+			job.Annotations = make(map[string]string)
+		}
+		job.Annotations["kubeadp.io/quota-override"] = "true"
+		return k8sClient.Update(r.Context(), &job)
+	})
+	if err != nil {
+		if apierrors.IsNotFound(err) {
+			writeError(w, http.StatusNotFound, "NotFound", fmt.Sprintf("job not found: %v", err))
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "UpdateError", fmt.Sprintf("failed to override quota hold: %v", err))
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]bool{"overridden": true})
+}
+
 // Export handles GET .../jobs/{name}/export
 func (h *JobActionHandler) Export(w http.ResponseWriter, r *http.Request) {
 	namespace := chi.URLParam(r, "namespace")

@@ -91,6 +91,10 @@ rules:
 - apiGroups: ["kubeadp.io"]
   resources: ["cronjobs/trigger"]
   verbs: ["create"]
+# View teams (computed from agents, sessions and jobs)
+- apiGroups: ["kubeadp.io"]
+  resources: ["agents/teams"]
+  verbs: ["get", "list"]
 # Agent subresources (share, terminal, worker proxy)
 - apiGroups: ["kubeadp.io"]
   resources: ["agents/share"]

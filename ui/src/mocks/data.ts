@@ -1,10 +1,10 @@
 // Mock data fixtures for tests and development mode
 
 import type {
-  Job, Agent, AgentTemplate, CronJob, Registry,
+  Job, Agent, AgentTemplate, CronJob, Registry, AgentSession,
   JobListResponse, AgentListResponse, AgentTemplateListResponse,
   CronJobListResponse, RegistryListResponse,
-  ConfigResponse,
+  ConfigResponse, AgentQuota,
 } from '../api/client';
 
 export const mockNamespaces = {
@@ -34,6 +34,55 @@ export const mockNamespaces = {
     'team-alpha-dev-environment',
     'team-beta-staging-environment',
   ],
+};
+
+// Fixed quota snapshot so the dashboard/tests are deterministic (the panel
+// renders age/countdowns from this fetched_at against a caller-supplied `now`).
+export const mockAgentQuota: AgentQuota = {
+  enforcement: 'Warn',
+  snapshots: [
+    {
+      engine: 'opencode',
+      account_key: 'default/opencode-agent',
+      provider: 'openai',
+      source: 'native',
+      via: 'passive',
+      fetched_at: '2026-12-01T00:00:00Z',
+      windows: [
+        { name: 'five_hour', group: '5h', used_percent: 62, remaining_percent: 38, resets_at: '2026-12-01T05:00:00Z', provider_status: 'allowed' },
+        { name: 'weekly', group: 'weekly', used_percent: 45, remaining_percent: 55, resets_at: '2026-12-06T00:00:00Z', provider_status: 'allowed' },
+        { name: 'requests_per_minute', group: 'rpm', used_percent: 80, remaining_percent: 20, resets_at: '2026-12-01T00:01:00Z', provider_status: 'rejected' },
+        { name: 'tokens_per_minute', group: 'tpm', used_percent: 30, remaining_percent: 70, resets_at: '2026-12-01T00:01:00Z', provider_status: 'unknown' },
+        { name: 'budget', group: 'budget', used_percent: 55, remaining_percent: 45, resets_at: '2026-12-31T00:00:00Z', provider_status: 'allowed' },
+      ],
+    },
+    {
+      engine: 'agy',
+      account_key: 'default/opencode-agent',
+      source: 'none',
+      via: 'passive',
+      fetched_at: '2026-12-01T00:00:00Z',
+      note: 'no upstream limit reported',
+      windows: [],
+    },
+  ],
+  decision: {
+    mode: 'Warn',
+    allowed: false,
+    would_deny: true,
+    reasons: ['weekly window would exceed its cap'],
+    can_use_percent: 0,
+    stale: false,
+    refreshed: false,
+  },
+  status: {
+    canUsePercent: 0,
+    lastDecision: { time: '2026-12-01T00:00:00Z', allowed: false, wouldDeny: true, reason: 'weekly window would exceed its cap' },
+    auditWouldDenyCount: 3,
+    denyCount: 0,
+    holdCount: 2,
+    fetchedAt: '2026-12-01T00:00:00Z',
+  },
 };
 
 export const mockJobs: Job[] = [
@@ -273,6 +322,87 @@ export const mockJobs: Job[] = [
     duration: '1h 5m',
     labels: { feature: 'caching' },
   },
+  {
+    name: 'gen-api-docs',
+    namespace: 'test',
+    phase: 'Running',
+    description: 'Generate API documentation from OpenAPI spec (adopted from session s1)',
+    agentRef: { name: 'pod-agent' },
+    podName: 'gen-api-docs-pod',
+    startTime: '2026-03-31T08:30:00Z',
+    createdAt: '2026-03-31T08:25:00Z',
+    duration: '12m',
+    labels: {
+      'kubeadp.io/origin': 'session',
+      'kubeadp.io/team': 'dev-team',
+      'kubeadp.io/origin-session': 's1',
+    },
+  },
+  {
+    name: 'run-e2e-sweep',
+    namespace: 'test',
+    phase: 'Queued',
+    description: 'Run end-to-end test sweep (adopted from session s1)',
+    agentRef: { name: 'pod-agent' },
+    createdAt: '2026-03-31T08:35:00Z',
+    labels: {
+      'kubeadp.io/origin': 'external',
+      'kubeadp.io/origin-session': 's1',
+    },
+  },
+];
+
+export const mockAgentSessions: AgentSession[] = [
+  {
+    name: 's1',
+    namespace: 'test',
+    agentName: 'server-agent',
+    engine: 'opencode',
+    phase: 'Running',
+    pid: 4242,
+    startTime: '2026-03-31T08:00:00Z',
+    uptimeSecs: 3600,
+    restartCount: 1,
+    paused: false,
+    controlled: true,
+    engineReady: true,
+    createdAt: '2026-03-31T07:55:00Z',
+  },
+  {
+    name: 's2',
+    namespace: 'test',
+    agentName: 'server-agent',
+    engine: 'claude',
+    phase: 'Stopped',
+    uptimeSecs: 0,
+    restartCount: 0,
+    paused: false,
+    controlled: true,
+    createdAt: '2026-03-30T09:00:00Z',
+  },
+  {
+    name: 'quota-held-job',
+    namespace: 'default',
+    phase: 'Pending',
+    description: 'Held by the agent quota check (warn mode) until overridden or re-applied',
+    agentRef: { name: 'opencode-agent' },
+    createdAt: '2026-12-01T00:00:00Z',
+    labels: { 'kubeadp.io/quota-warning': 'weekly' },
+    conditions: [
+      { type: 'QuotaExceeded', status: 'True', reason: 'WeeklyQuota', message: 'weekly window would exceed its cap' },
+    ],
+  },
+  {
+    name: 'quota-denied-job',
+    namespace: 'default',
+    phase: 'Failed',
+    description: 'Denied at submit because the agent quota is strict and exhausted',
+    agentRef: { name: 'opencode-agent' },
+    createdAt: '2026-12-01T00:00:00Z',
+    conditions: [
+      { type: 'QuotaDenied', status: 'True', reason: 'StrictQuota', message: 'can-use percent is 0 under strict enforcement' },
+    ],
+  },
 ];
 
 export const mockAgents: Agent[] = [
@@ -288,6 +418,7 @@ export const mockAgents: Agent[] = [
     contextsCount: 3,
     credentialsCount: 2,
     maxConcurrentJobs: 5,
+    quotaStatus: { enforcement: 'Warn', canUsePercent: 0, violation: true },
     createdAt: '2026-02-01T00:00:00Z',
     serverStatus: {
       deploymentName: 'opencode-agent-server',
@@ -372,6 +503,7 @@ export const mockAgents: Agent[] = [
     pluginsCount: 0,
     maxConcurrentJobs: 1,
     quota: { maxJobStarts: 10, windowSeconds: 3600 },
+    quotaStatus: { enforcement: 'Strict', canUsePercent: 0, violation: true },
     createdAt: '2026-02-15T00:00:00Z',
     serverStatus: {
       deploymentName: 'prod-agent-server',
@@ -393,6 +525,8 @@ export const mockAgents: Agent[] = [
   {
     name: 'server-agent',
     namespace: 'test',
+    role: 'orchestrator',
+    peerGroup: 'dev-team',
     profile: 'Persistent server-mode agent with session and workspace persistence for iterative development',
     templateRef: { name: 'local-dev-base' },
     executorImage: 'ghcr.io/cjblackout/kubeadp-devbox:latest',
@@ -428,6 +562,8 @@ export const mockAgents: Agent[] = [
   {
     name: 'pod-agent',
     namespace: 'test',
+    role: 'worker',
+    peerGroup: 'dev-team',
     profile: 'Ephemeral agent for one-off jobs',
     templateRef: { name: 'local-dev-base' },
     executorImage: 'ghcr.io/cjblackout/kubeadp-devbox:latest',
@@ -455,6 +591,8 @@ export const mockAgents: Agent[] = [
   {
     name: 'suspended-agent',
     namespace: 'test',
+    role: 'worker',
+    peerGroup: 'dev-team',
     profile: 'Agent currently suspended to save compute resources',
     executorImage: 'ghcr.io/cjblackout/kubeadp-devbox:latest',
     kubeadpImage: 'ghcr.io/cjblackout/kubeadp-agent:2026.11.64',
@@ -549,6 +687,32 @@ export const mockAgents: Agent[] = [
       { name: 'runbooks', type: 'ConfigMap', description: 'Operational runbooks' },
     ],
     labels: { team: 'platform', tier: 'core' },
+  },
+  {
+    name: 'audit-agent',
+    namespace: 'default',
+    profile: 'Agent with quota enforcement in audit mode (records decisions, never blocks)',
+    templateRef: { name: 'standard-base' },
+    executorImage: 'ghcr.io/cjblackout/kubeadp-devbox:latest',
+    kubeadpImage: 'ghcr.io/cjblackout/kubeadp-agent:2026.11.64',
+    agentImage: 'ghcr.io/cjblackout/kubeadp-agent:2026.11.64',
+    workspaceDir: '/workspace',
+    contextsCount: 1,
+    credentialsCount: 1,
+    skillsCount: 0,
+    pluginsCount: 0,
+    maxConcurrentJobs: 2,
+    quotaStatus: { enforcement: 'Audit', canUsePercent: 40 },
+    createdAt: '2026-03-01T00:00:00Z',
+    serverStatus: {
+      deploymentName: 'audit-agent-server',
+      serviceName: 'audit-agent',
+      url: 'http://audit-agent.default.svc.cluster.local:4096',
+      ready: true,
+      port: 4096,
+      suspended: false,
+    },
+    labels: { team: 'platform', tier: 'audit' },
   },
 ];
 

@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"strings"
@@ -38,6 +39,7 @@ func newAgentCmd() *cobra.Command {
 	cmd.AddCommand(newAgentAttachCmd())
 	cmd.AddCommand(newAgentSuspendCmd())
 	cmd.AddCommand(newAgentResumeCmd())
+	cmd.AddCommand(newAgentQuotaCmd())
 	cmd.AddCommand(newAgentShareCmd())
 	cmd.AddCommand(newAgentUnshareCmd())
 	return cmd
@@ -91,6 +93,141 @@ Examples:
 
 	cmd.Flags().StringVarP(&namespace, "namespace", "n", "", "Agent namespace (defaults to current kubeconfig context)")
 	return cmd
+}
+
+func newAgentQuotaCmd() *cobra.Command {
+	var (
+		namespace string
+		refresh   bool
+	)
+
+	cmd := &cobra.Command{
+		Use:   "quota <agent-name>",
+		Short: "Show an agent's quota (start-rate window and usage)",
+		Long: `Show an agent's quota: the configured Job start-rate window and how many
+starts are inside the current window, based on the Agent object.
+
+Example:
+  kubeoc agent quota my-agent -n test
+  kubeoc agent quota my-agent -n test --refresh
+
+Provider windows (five-hour, weekly, requests/tokens per minute, budget)
+are not part of the Agent object; see the agent Quota tab in the dashboard
+or the REST API for those.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, err := getKubeConfig()
+			if err != nil {
+				return fmt.Errorf("cannot connect to cluster: %w", err)
+			}
+			k8sClient, err := client.New(cfg, client.Options{Scheme: scheme})
+			if err != nil {
+				return fmt.Errorf("failed to create kubernetes client: %w", err)
+			}
+			return printAgentQuota(cmd.Context(), k8sClient, resolveNamespace(namespace), args[0], refresh, cmd.OutOrStdout())
+		},
+	}
+
+	cmd.Flags().StringVarP(&namespace, "namespace", "n", "", "Agent namespace (defaults to current kubeconfig context)")
+	cmd.Flags().BoolVar(&refresh, "refresh", false, "Re-read the agent (provider windows refresh server-side)")
+	return cmd
+}
+
+func printAgentQuota(ctx context.Context, k8sClient client.Client, namespace, agentName string, refresh bool, out io.Writer) error {
+	key := types.NamespacedName{Name: agentName, Namespace: namespace}
+	var agent kubeadpv1alpha1.Agent
+	if err := k8sClient.Get(ctx, key, &agent); err != nil {
+		return fmt.Errorf("agent %q not found in namespace %q: %w", agentName, namespace, err)
+	}
+
+	if refresh {
+		if err := k8sClient.Get(ctx, key, &agent); err != nil {
+			return fmt.Errorf("failed to re-read agent %q: %w", agentName, err)
+		}
+	}
+
+	fmt.Fprintf(out, "Agent: %s/%s\n", namespace, agentName)
+
+	q := agent.Spec.Quota
+	if q == nil {
+		fmt.Fprintln(out, "No Job start-rate quota configured on this agent.")
+		fmt.Fprintln(out, "Provider windows (five-hour, weekly, per-minute, budget) are shown in the dashboard agent Quota tab or via the REST API.")
+		return nil
+	}
+
+	// Count Job starts whose recorded start time is inside the sliding window.
+	window := time.Duration(q.WindowSeconds) * time.Second
+	now := time.Now()
+	inWindow := 0
+	for _, rec := range agent.Status.JobStartHistory {
+		if now.Sub(rec.StartTime.Time) < window {
+			inWindow++
+		}
+	}
+	remaining := int(q.MaxJobStarts) - inWindow
+	if remaining < 0 {
+		remaining = 0
+	}
+	percent := 0
+	if q.MaxJobStarts > 0 {
+		percent = int(float64(inWindow) * 100 / float64(q.MaxJobStarts))
+	}
+	if percent > 100 {
+		percent = 100
+	}
+
+	w := newTableWriter()
+	w.writerow("Window", "Used", "Limit", "Remaining", "Used%")
+	w.writerow(
+		fmt.Sprintf("job starts / %ds", q.WindowSeconds),
+		fmt.Sprintf("%d", inWindow),
+		fmt.Sprintf("%d", q.MaxJobStarts),
+		fmt.Sprintf("%d", remaining),
+		fmt.Sprintf("%d%%", percent),
+	)
+	w.print(out)
+
+	fmt.Fprintln(out, "")
+	fmt.Fprintln(out, "Provider windows (five-hour, weekly, per-minute, budget) are not part of the Agent object; see the dashboard agent Quota tab or the REST API.")
+	return nil
+}
+
+// tableWriter renders aligned, tab-separated columns.
+type tableWriter struct {
+	rows [][]string
+}
+
+func newTableWriter() *tableWriter {
+	return &tableWriter{}
+}
+
+func (t *tableWriter) writerow(cells ...string) {
+	t.rows = append(t.rows, cells)
+}
+
+// print renders all rows aligned, one tab between columns.
+func (t *tableWriter) print(out io.Writer) {
+	widths := make([]int, 0)
+	for _, row := range t.rows {
+		for i, c := range row {
+			if i >= len(widths) {
+				widths = append(widths, 0)
+			}
+			if len(c) > widths[i] {
+				widths[i] = len(c)
+			}
+		}
+	}
+	for _, row := range t.rows {
+		for i, c := range row {
+			if i == len(row)-1 {
+				fmt.Fprint(out, c)
+			} else {
+				fmt.Fprintf(out, "%-*s\t", widths[i], c)
+			}
+		}
+		fmt.Fprintln(out)
+	}
 }
 
 func checkActiveJobsForSuspend(ctx context.Context, k8sClient client.Client, namespace, agentName string) error {

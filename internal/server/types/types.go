@@ -36,6 +36,54 @@ type AgentSessionListResponse struct {
 	Pagination *Pagination            `json:"pagination,omitempty"`
 }
 
+// TeamSessionResponse is one session of an orchestrator team member.
+type TeamSessionResponse struct {
+	Name     string            `json:"name"`
+	Phase    string            `json:"phase"`
+	Engine   string            `json:"engine,omitempty"`
+	Restarts int               `json:"restarts,omitempty"`
+	Jobs     []TeamJobResponse `json:"jobs,omitempty"`
+}
+
+// TeamJobResponse is one job of a team, listed under its session or worker.
+type TeamJobResponse struct {
+	Name  string `json:"name"`
+	State string `json:"state"`
+}
+
+// TeamMemberResponse is one Agent of a team.
+type TeamMemberResponse struct {
+	Name       string                `json:"name"`
+	Role       string                `json:"role"`
+	Ready      bool                  `json:"ready"`
+	Suspended  bool                  `json:"suspended"`
+	ActiveJobs int                   `json:"activeJobs"`
+	Sessions   []TeamSessionResponse `json:"sessions,omitempty"`
+}
+
+// TeamJobCountsResponse aggregates the jobs that belong to a team.
+type TeamJobCountsResponse struct {
+	Running int `json:"running"`
+	Queued  int `json:"queued"`
+	Adopted int `json:"adopted"`
+}
+
+// TeamResponse is the computed view of one peer group of a namespace.
+type TeamResponse struct {
+	Group      string                `json:"group"`
+	SecretName string                `json:"secretName"`
+	Valid      bool                  `json:"valid"`
+	Members    []TeamMemberResponse  `json:"members"`
+	Jobs       TeamJobCountsResponse `json:"jobs"`
+	Conditions []Condition           `json:"conditions,omitempty"`
+}
+
+// TeamListResponse represents a list of teams.
+type TeamListResponse struct {
+	Teams []TeamResponse `json:"teams"`
+	Total int            `json:"total"`
+}
+
 // CreateAgentSessionRequest represents a request to create an AgentSession.
 type CreateAgentSessionRequest struct {
 	Name             string `json:"name"`

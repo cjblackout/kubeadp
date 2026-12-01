@@ -427,6 +427,76 @@ export interface QuotaResponse {
   groups?: Record<string, QuotaEntry>;
 }
 
+export type QuotaEnforcement = 'Off' | 'Audit' | 'Warn' | 'Strict';
+
+export type QuotaWindowName = 'five_hour' | 'weekly' | 'requests_per_minute' | 'tokens_per_minute' | 'budget';
+
+export type QuotaSource = 'native' | 'ledger' | 'none';
+
+export type QuotaVia = 'probe' | 'passive' | 'ledger';
+
+export type QuotaProviderStatus = 'allowed' | 'rejected' | 'unknown';
+
+export interface QuotaWindow {
+  name: QuotaWindowName;
+  group: string;
+  used_percent: number;
+  remaining_percent: number;
+  resets_at: string;
+  provider_status: QuotaProviderStatus;
+}
+
+export interface QuotaSnapshot {
+  engine: string;
+  account_key: string;
+  provider?: string;
+  source: QuotaSource;
+  via: QuotaVia;
+  fetched_at: string;
+  note?: string;
+  windows: QuotaWindow[];
+}
+
+export interface QuotaDecision {
+  mode: QuotaEnforcement;
+  allowed: boolean;
+  would_deny: boolean;
+  reasons: string[];
+  can_use_percent: number;
+  stale: boolean;
+  refreshed: boolean;
+}
+
+export interface QuotaLastDecision {
+  time: string;
+  allowed: boolean;
+  wouldDeny: boolean;
+  reason?: string;
+}
+
+export interface QuotaAgentStatus {
+  canUsePercent: number;
+  lastDecision?: QuotaLastDecision;
+  auditWouldDenyCount: number;
+  denyCount: number;
+  holdCount: number;
+  fetchedAt: string;
+}
+
+export interface AgentQuota {
+  enforcement: QuotaEnforcement;
+  snapshots: QuotaSnapshot[];
+  decision: QuotaDecision;
+  status: QuotaAgentStatus;
+}
+
+/** Compact quota view the server attaches to Agent list/detail items (no extra request). */
+export interface AgentQuotaSummary {
+  enforcement?: QuotaEnforcement;
+  canUsePercent?: number;
+  violation?: boolean;
+}
+
 export interface ProjectEntry {
   id: string;
   name: string;
@@ -512,6 +582,7 @@ export interface Agent {
   name: string;
   namespace: string;
   role?: AgentRole;
+  peerGroup?: string;
   profile?: string;
   engine?: 'opencode' | 'agy' | 'claude';
   worker?: WorkerConfigInput;
@@ -529,6 +600,7 @@ export interface Agent {
   pluginsCount: number;
   maxConcurrentJobs?: number;
   quota?: QuotaInfo;
+  quotaStatus?: AgentQuotaSummary;
   credentials?: CredentialInfo[];
   contexts?: ContextItem[];
   skills?: SkillInfo[];
@@ -592,6 +664,48 @@ export interface AgentSessionListResponse {
   sessions: AgentSession[];
   total: number;
   pagination?: Pagination;
+}
+
+export interface TeamJob {
+  name: string;
+  state: string;
+}
+
+export interface TeamSession {
+  name: string;
+  phase: string;
+  engine?: string;
+  restarts?: number;
+  jobs?: TeamJob[];
+}
+
+export interface TeamMember {
+  name: string;
+  role: AgentRole;
+  ready: boolean;
+  suspended: boolean;
+  activeJobs: number;
+  sessions?: TeamSession[];
+}
+
+export interface TeamJobCounts {
+  running: number;
+  queued: number;
+  adopted: number;
+}
+
+export interface Team {
+  group: string;
+  secretName: string;
+  valid: boolean;
+  members: TeamMember[];
+  jobs: TeamJobCounts;
+  conditions?: Condition[];
+}
+
+export interface TeamListResponse {
+  teams: Team[];
+  total: number;
 }
 
 export interface CreateAgentSessionRequest {
@@ -1094,6 +1208,30 @@ export const api = {
   deleteAgent: (namespace: string, name: string) =>
     request<void>(`/namespaces/${namespace}/agents/${name}`, { method: 'DELETE' }),
 
+  // Agent Quota (provider enforcement snapshot)
+  getAgentQuota: (namespace: string, name: string) =>
+    request<AgentQuota>(`/namespaces/${namespace}/agents/${name}/quota`),
+
+  refreshAgentQuota: async (namespace: string, name: string): Promise<AgentQuota> => {
+    const response = await fetch(`${API_BASE}/namespaces/${namespace}/agents/${name}/quota/refresh`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+    });
+    if (!response.ok) {
+      const err = (await httpError(response)) as Error & { retryAfter?: number };
+      const retryAfter = response.headers.get('Retry-After');
+      if (retryAfter) {
+        const secs = Number(retryAfter);
+        if (Number.isFinite(secs)) err.retryAfter = secs;
+      }
+      throw err;
+    }
+    return response.json();
+  },
+
+  overrideJobQuota: (namespace: string, name: string) =>
+    request<{ overridden: boolean }>(`/namespaces/${namespace}/jobs/${name}/quota-override`, { method: 'POST' }),
+
   // Agent Share
   getAgentShare: (namespace: string, name: string) =>
     request<ShareTokenResponse>(`/namespaces/${namespace}/agents/${name}/share`),
@@ -1164,6 +1302,19 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ text }),
     }),
+
+  // Teams (computed from agents, sessions and jobs)
+  listTeams: (namespace: string, params?: FilterParams) => {
+    const searchParams = new URLSearchParams();
+    if (params?.name) searchParams.set('name', params.name);
+    if (params?.limit) searchParams.set('limit', params.limit.toString());
+    if (params?.offset !== undefined) searchParams.set('offset', params.offset.toString());
+    const queryString = searchParams.toString();
+    return request<TeamListResponse>(`/namespaces/${namespace}/teams${queryString ? `?${queryString}` : ''}`);
+  },
+
+  getTeam: (namespace: string, group: string) =>
+    request<Team>(`/namespaces/${namespace}/teams/${encodeURIComponent(group)}`),
 
   // Agent Templates
   listAllAgentTemplates: (params?: FilterParams) => {

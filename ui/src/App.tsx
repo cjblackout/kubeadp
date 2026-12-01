@@ -15,6 +15,8 @@ import AgentTemplateCreatePage from './pages/AgentTemplateCreatePage';
 import AgentSessionsPage from './pages/AgentSessionsPage';
 import AgentSessionDetailPage from './pages/AgentSessionDetailPage';
 import AgentSessionCreatePage from './pages/AgentSessionCreatePage';
+import TeamsPage from './pages/TeamsPage';
+import TeamDetailPage from './pages/TeamDetailPage';
 import RegistriesPage from './pages/RegistriesPage';
 import RegistryDetailPage from './pages/RegistryDetailPage';
 import RegistryAssemblePage from './pages/RegistryAssemblePage';
@@ -52,6 +54,8 @@ function App() {
           <Route path="agents" element={<AgentsPage />} />
           <Route path="agents/create" element={<AgentCreatePage />} />
           <Route path="agents/:namespace/:name" element={<AgentDetailPage />} />
+          <Route path="teams" element={<TeamsPage />} />
+          <Route path="teams/:namespace/:group" element={<TeamDetailPage />} />
           <Route path="templates" element={<AgentTemplatesPage />} />
           <Route path="templates/create" element={<AgentTemplateCreatePage />} />
           <Route path="templates/:namespace/:name" element={<AgentTemplateDetailPage />} />

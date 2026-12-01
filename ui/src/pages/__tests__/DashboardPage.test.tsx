@@ -29,6 +29,37 @@ describe('DashboardPage', () => {
     expect(screen.getByText('Failed')).toBeInTheDocument();
   });
 
+  it('shows a teams summary when teams exist', async () => {
+    // All-namespaces mode: teams are computed per namespace; the mock data has
+    // a "dev-team" in the "test" namespace.
+    renderWithProviders(<DashboardPage />, { initialEntries: ['/'] });
+
+    await waitFor(() => {
+      expect(screen.getByText('Teams')).toBeInTheDocument();
+    });
+
+    // The summary links to the Teams page and reports running jobs
+    expect(screen.getByText('running jobs')).toBeInTheDocument();
+    const viewAll = screen.getAllByText('View all');
+    expect(viewAll.length).toBeGreaterThan(0);
+  });
+
+  it('hides the teams summary when no teams exist', async () => {
+    server.use(
+      http.get('/api/v1/namespaces/:namespace/teams', () =>
+        HttpResponse.json({ teams: [], total: 0 })
+      )
+    );
+
+    renderWithProviders(<DashboardPage />, { initialEntries: ['/'] });
+
+    // Wait for the per-namespace teams queries to settle (the summary is hidden
+    // both while loading and when empty, so confirm the loading phase has ended).
+    await new Promise((r) => setTimeout(r, 300));
+
+    expect(screen.queryByText('running jobs')).not.toBeInTheDocument();
+  });
+
   it('shows stat values once loaded', async () => {
     renderWithProviders(<DashboardPage />, { initialEntries: ['/'] });
 

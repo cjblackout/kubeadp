@@ -5,6 +5,7 @@ import api from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import { useNamespace } from '../contexts/NamespaceContext';
 import Breadcrumbs from '../components/Breadcrumbs';
+import QuotaCreateWarning from '../components/QuotaCreateWarning';
 
 function AgentSessionCreatePage() {
   const navigate = useNavigate();
@@ -44,6 +45,8 @@ function AgentSessionCreatePage() {
     if (!name || !selectedAgent) return;
     createMutation.mutate();
   };
+
+  const selectedAgentObj = (agentsData?.agents || []).find((ag) => ag.name === selectedAgent);
 
   return (
     <div className="space-y-6 animate-fade-in max-w-2xl">
@@ -125,6 +128,13 @@ function AgentSessionCreatePage() {
               Run in isolated sandbox container environment
             </label>
           </div>
+
+          {selectedAgentObj && (
+            <QuotaCreateWarning
+              quotaStatus={selectedAgentObj.quotaStatus}
+              agentLabel={selectedAgentObj.name}
+            />
+          )}
 
           <div className="pt-4 flex justify-end gap-3 border-t border-stone-100">
             <button

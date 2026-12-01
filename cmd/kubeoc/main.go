@@ -44,9 +44,11 @@ var rootCmd = &cobra.Command{
 
 Commands:
   get agents|jobs|cronjobs|agenttemplates|agentsessions|registries   List resources
-  agent attach|suspend|resume|share|unshare   Interact with agents
+  agent attach|suspend|resume|share|unshare|quota   Interact with agents
   job stop|logs                               Manage jobs
   cronjob trigger|suspend|resume             Manage CronJobs
+  team ls|describe                            Inspect agent teams
+  session ls|get|start|stop|restart|logs      Manage agent sessions
   completion bash|zsh|fish|powershell         Generate shell completion
   version                                      Print version information
 
@@ -61,8 +63,11 @@ Examples:
   kubeoc get agents
   kubeoc get jobs -n production -o json
   kubeoc agent attach my-agent -n test
+  kubeoc agent quota my-agent -n test
   kubeoc job logs my-job -n test -f
-  kubeoc cronjob trigger daily-scan -n production`,
+  kubeoc cronjob trigger daily-scan -n production
+  kubeoc team ls -n production
+  kubeoc session logs my-session -n production --tail 100`,
 	SilenceUsage: true,
 }
 

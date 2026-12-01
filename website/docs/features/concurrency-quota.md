@@ -61,3 +61,46 @@ A `retry` of a finished Job starts execution again, so it needs a slot like a ne
 | Use case | Limit resource usage | API rate limiting |
 
 Both can be used together for comprehensive control. When quota is exceeded, new Jobs enter `Queued` phase with reason `QuotaExceeded`.
+
+## Provider enforcement modes
+
+On top of the start-rate `quota` above, an Agent can carry provider-side usage limits (five-hour and weekly token windows, requests/tokens per minute, budget). These are tracked per provider window and enforced through `Agent.spec.quota.provider.enforcement`:
+
+```yaml
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: rate-limited-agent
+spec:
+  quota:
+    maxJobStarts: 10
+    windowSeconds: 3600
+    provider:
+      enforcement: Warn   # Off | Audit | Warn (default) | Strict
+```
+
+| Mode | Behavior when a provider limit is exceeded |
+|------|--------------------------------------------|
+| `Off` | No provider enforcement; usage is not acted on |
+| `Audit` | Jobs start; a would-be denial is recorded for later review |
+| `Warn` (default) | The Job is held (labelled) and will not start until it is overridden or re-applied |
+| `Strict` | The Job is denied and will not start |
+
+Under `Warn` and `Strict`, a held or denied Job can be started regardless by overriding it: `POST /api/v1/namespaces/{ns}/jobs/{name}/quota-override` (or the **Start anyway** button in the dashboard), which records `kubeadp.io/quota-override` on the Job. This requires `update` on the `jobs/quota-override` subresource, which the `operator` and `admin` cluster roles have (the `viewer` and `web-user` roles do not).
+
+## Dashboard
+
+The agent **Quota** tab and the agent detail header show provider quota usage:
+
+- **Windows** — `five_hour` and `weekly` are horizontal bars with the used percentage, a can-use marker (what may still be used now) and, for the weekly window, a pace marker. The `requests_per_minute`, `tokens_per_minute` and `budget` windows are listed under *Provider limits*.
+- **Source & age** — each snapshot is labelled by source (native / ledger / not measurable, plus via passive / probe) and shows *as of \<time\> (\<age\>)*. A warning appears when the snapshot is older than 6 hours.
+- **Enforcement** — a badge for the mode with a one-line explanation, plus the last decision and the counters (audit would-deny, held, denied).
+- **Refresh** — the panel loads once and only updates after the **Refresh** button is clicked (a `POST .../quota/refresh`). It never polls or refetches on window focus. Repeated refreshes within 5 s return `429` with a `Retry-After`.
+
+Related surfaces:
+
+- **Job detail** shows a banner when a Job is held (`kubeadp.io/quota-warning` label, with a **Start anyway** button) or denied (`QuotaDenied=True`); the Jobs list shows a small held/denied badge.
+- **Create pages** (Job, CronJob, Session) show a warning before submit when the selected Agent's quota will deny, hold, or merely record the new Job.
+- **Agent list** cards show a compact can-use % chip when quota data is present.
+
+From the CLI, `kubeoc agent quota <name> -n <ns> [--refresh]` prints the start-rate window (used / limit / remaining / used %). Provider windows are shown in the dashboard or via the REST API.

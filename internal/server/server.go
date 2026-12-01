@@ -291,6 +291,7 @@ func (s *Server) setupRoutes() *chi.Mux {
 			r.With(s.authzMiddleware).Post("/{name}/revert", jobActionHandler.Revert)
 			r.With(s.authzMiddleware).Post("/{name}/resume", jobActionHandler.Resume)
 			r.With(s.authzMiddleware).Post("/{name}/unrevert", jobActionHandler.Unrevert)
+			r.With(s.authzMiddleware).Post("/{name}/quota-override", jobActionHandler.QuotaOverride)
 
 			// Job streams and inspections
 			r.With(s.authzMiddleware).Get("/{name}/export", jobActionHandler.Export)
@@ -342,6 +343,13 @@ func (s *Server) setupRoutes() *chi.Mux {
 			r.With(s.authzMiddleware).Post("/{name}/restart", agentSessionHandler.Restart)
 			r.With(s.authzMiddleware).Get("/{name}/log", agentSessionHandler.Log)
 			r.With(s.authzMiddleware).Post("/{name}/message", agentSessionHandler.Message)
+		})
+
+		// Team endpoints (computed from Agents, AgentSessions and Jobs)
+		teamHandler := handlers.NewTeamHandler(s.k8sClient)
+		r.Route("/namespaces/{namespace}/teams", func(r chi.Router) {
+			r.With(s.authzMiddleware).Get("/", teamHandler.List)
+			r.With(s.authzMiddleware).Get("/{group}", teamHandler.Get)
 		})
 
 		// Config endpoint (cluster-scoped singleton)

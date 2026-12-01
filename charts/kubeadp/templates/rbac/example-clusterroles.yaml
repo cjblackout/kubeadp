@@ -84,6 +84,7 @@ rules:
     - "jobs/compact"
     - "jobs/fork"
     - "jobs/revert"
+    - "jobs/quota-override"
     - "agentsessions/input"
   verbs: ["update"]
 - apiGroups: ["kubeadp.io"]

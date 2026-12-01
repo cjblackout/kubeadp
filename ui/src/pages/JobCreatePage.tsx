@@ -7,6 +7,7 @@ import { useToast } from '../contexts/ToastContext';
 import { useNamespace } from '../contexts/NamespaceContext';
 import Breadcrumbs from '../components/Breadcrumbs';
 import SearchableSelect from '../components/SearchableSelect';
+import QuotaCreateWarning from '../components/QuotaCreateWarning';
 
 type SourceType = 'agent' | 'template';
 
@@ -104,6 +105,11 @@ function JobCreatePage() {
     if (!agentsData?.agents) return [];
     return agentsData.agents.filter((agent) => agent.namespace === namespace);
   }, [agentsData?.agents, namespace]);
+
+  const selectedAgentObj = useMemo(() => {
+    if (sourceType !== 'agent' || !selectedAgent) return undefined;
+    return agentsData?.agents.find((a) => `${a.namespace}/${a.name}` === selectedAgent);
+  }, [sourceType, selectedAgent, agentsData?.agents]);
 
   const availableTemplates = useMemo(() => {
     if (!templatesData?.templates) return [];
@@ -422,6 +428,13 @@ function JobCreatePage() {
                 {(createMutation.error as Error).message}
               </p>
             </div>
+          )}
+
+          {selectedAgentObj && (
+            <QuotaCreateWarning
+              quotaStatus={selectedAgentObj.quotaStatus}
+              agentLabel={selectedAgentObj.name}
+            />
           )}
 
           <div className="flex justify-end space-x-3 pt-2">

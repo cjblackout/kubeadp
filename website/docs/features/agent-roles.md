@@ -96,6 +96,33 @@ The members of a namespace's `team` group share the Secret `kubeadp-group-team` 
 
 A session of the orchestrator then starts jobs on a worker with `agent-run --remote http://<worker>.<namespace>.svc:4096 start ...`. The sandbox hides the API token from the session by default; grant the token file read-only (`grants.roPaths: [/etc/kubeadp/api-token]`, mount path of the Agent's Secret) and pass `KUBEADP_API_TOKEN_FILE` (`grants.env`) to the session. Jobs on the workers send A2A messages to the orchestrator because both verify the same jobset keys.
 
+## Teams
+
+A **team** is the set of Agents in one namespace that share a `spec.peerGroup` — one shared Secret, one trust domain — typically a single orchestrator (sessions, A2A) and the workers it dispatches to. A team is not a resource: it is computed on demand from the Agents, AgentSessions and Jobs of the namespace, so there is no `Team` object to create or update.
+
+The operator adopts jobs that an orchestrator session starts as ordinary `Job` resources, labelled so their origin survives after the session is gone:
+
+- `kubeadp.io/origin` — `session` (started by an orchestrator session) or `external` (started from outside a session but attributed to the team),
+- `kubeadp.io/team` — the `peerGroup` the job belongs to,
+- `kubeadp.io/origin-session` — the name of the `AgentSession` that started it.
+
+The **Teams** page lists the teams of the namespace (or all namespaces) and each team's detail page renders the topology: orchestrators with their sessions (phase, restarts) and the jobs those sessions adopted, then the workers with their readiness and active jobs. Every node links to its own page, and every job that carries an origin label shows an origin chip (session / external / direct) that links to the originating session. The **Agents** page shows a team panel on the detail of every member, and the dashboard home carries a small teams summary.
+
+From the REST API, teams are read-only and live under the `agents` subresource `teams`:
+
+```
+GET /api/v1/namespaces/{ns}/teams          # list the teams of a namespace
+GET /api/v1/namespaces/{ns}/teams/{group}  # one team (its members, sessions, jobs, health)
+```
+
+From the CLI:
+
+```
+kubeoc team ls [-n ns]                 # list teams
+kubeoc team describe <group> [-n ns]   # members, sessions, jobs and health of one team
+kubeoc session ls|get|start|stop|restart|logs <name> [-n ns]   # manage an AgentSession
+```
+
 ## From the dashboard
 
 The **Sessions** page lists and creates sessions; a session page shows its state, restarts, output ring log, lets you send a message into the session and start, stop or restart it. The Agent page shows an orchestrator's role, its settings and its sessions, and hides the worker-only tabs (jobs). When creating an Agent or AgentTemplate with `role: orchestrator`, worker-only settings (`spec.worker`) do not apply and are hidden in the form; orchestrator-specific settings (`spec.orchestrator`) are shown instead.

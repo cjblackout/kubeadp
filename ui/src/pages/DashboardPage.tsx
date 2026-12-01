@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueries } from '@tanstack/react-query';
 import api from '../api/client';
 import StatusBadge from '../components/StatusBadge';
 import AgentStatusBadge from '../components/AgentStatusBadge';
@@ -39,6 +39,44 @@ function DashboardPage() {
 
   const jobs = jobsData?.jobs || [];
   const agents = agentsData?.agents || [];
+
+  // Teams summary: teams are computed from agents/sessions/jobs, so in
+  // all-namespaces mode we fetch each namespace's teams and flatten them.
+  const teamNamespacesQuery = useQuery({
+    queryKey: ['namespaces'],
+    queryFn: () => api.getNamespaces(),
+    enabled: isAllNamespaces,
+  });
+  const teamNsList = teamNamespacesQuery.data?.namespaces || [];
+  const perNsTeams = useQueries({
+    queries: teamNsList.map((ns) => ({
+      queryKey: ['teams', ns],
+      queryFn: () => api.listTeams(ns, { limit: 100 }),
+    })),
+  });
+  const singleTeams = useQuery({
+    queryKey: ['teams', namespace],
+    queryFn: () => api.listTeams(namespace, { limit: 100 }),
+    enabled: !isAllNamespaces,
+  });
+
+  const allTeams = useMemo(() => {
+    if (isAllNamespaces) {
+      return perNsTeams.flatMap((q) => q.data?.teams || []);
+    }
+    return singleTeams.data?.teams || [];
+  }, [isAllNamespaces, perNsTeams, singleTeams.data]);
+
+  const teamsLoading = isAllNamespaces
+    ? teamNamespacesQuery.isLoading || perNsTeams.some((q) => q.isLoading)
+    : singleTeams.isLoading;
+
+  const teamsSummary = useMemo(() => {
+    const total = allTeams.length;
+    const healthy = allTeams.filter((t) => t.valid).length;
+    const running = allTeams.reduce((n, t) => n + (t.jobs?.running || 0), 0);
+    return { total, healthy, running };
+  }, [allTeams]);
 
   const jobStats = {
     total: jobsData?.total || 0,
@@ -113,6 +151,41 @@ function DashboardPage() {
           </div>
         ))}
       </div>
+
+      {/* Teams Summary */}
+      {!teamsLoading && allTeams.length > 0 && (
+        <Link
+          to="/teams"
+          className="block bg-white rounded-xl border-0 shadow-card p-4 hover:shadow-md transition-all focus:outline-none focus:ring-2 focus:ring-primary-500"
+        >
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <span
+                className={`inline-block w-2.5 h-2.5 rounded-full ${teamsSummary.healthy === teamsSummary.total ? 'bg-emerald-500' : 'bg-amber-500'}`}
+                title={teamsSummary.healthy === teamsSummary.total ? 'All teams ready' : 'Some teams not ready'}
+              />
+              <p className="text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider">Teams</p>
+            </div>
+            <span className="text-xs text-stone-500 hover:text-primary-600 transition-colors font-medium">View all</span>
+          </div>
+          <div className="mt-2 flex items-end gap-x-6 gap-y-1">
+            <div>
+              <p className="text-2xl font-display font-bold text-stone-900">{teamsSummary.total}</p>
+              <p className="text-xs text-stone-400">teams</p>
+            </div>
+            <div>
+              <p className={`text-2xl font-display font-bold ${teamsSummary.healthy === teamsSummary.total ? 'text-emerald-600' : 'text-amber-600'}`}>
+                {teamsSummary.healthy}
+              </p>
+              <p className="text-xs text-stone-400">ready</p>
+            </div>
+            <div>
+              <p className="text-2xl font-display font-bold text-primary-600">{teamsSummary.running}</p>
+              <p className="text-xs text-stone-400">running jobs</p>
+            </div>
+          </div>
+        </Link>
+      )}
 
       {/* Activity Overview */}
       {!isLoading && jobStats.total > 0 && (

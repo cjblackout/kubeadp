@@ -6,15 +6,20 @@ import {
   mockJobs,
   mockAgents,
   mockAgentTemplates,
+  mockAgentSessions,
   mockCronJobs,
   mockCronJobHistory,
   mockRegistries,
   mockConfig,
+  mockAgentQuota,
   paginateList,
 } from './data';
-import type { Job, Agent, AgentTemplate, CronJob, Registry } from '../api/client';
+import type { Job, Agent, AgentTemplate, CronJob, Registry, Team } from '../api/client';
 
 const API_BASE = '/api/v1';
+
+// Tracks the last agent-quota refresh to enforce the 5s rate limit in the mock.
+let lastAgentQuotaRefresh = 0;
 
 function filterByName<T extends { name: string }>(items: T[], name?: string | null): T[] {
   if (!name) return items;
@@ -111,6 +116,86 @@ function buildRegistryListResponse(registries: Registry[], url: URL) {
   return { registries: items, total: filtered.length, pagination };
 }
 
+// computeTeams derives the team view for a namespace from the mock Agents,
+// AgentSessions and Jobs, mirroring the server's internal/teams computation.
+function computeTeams(namespace: string): Team[] {
+  const agents = filterByNamespace(mockAgents, namespace);
+  const groups = new Map<string, Agent[]>();
+  for (const a of agents) {
+    if (!a.peerGroup) continue;
+    const list = groups.get(a.peerGroup) || [];
+    list.push(a);
+    groups.set(a.peerGroup, list);
+  }
+
+  const sessions = filterByNamespace(mockAgentSessions, namespace);
+  const jobs = filterByNamespace(mockJobs, namespace);
+
+  const teams: Team[] = [];
+  for (const [group, members] of groups) {
+    const memberNames = new Set(members.map((m) => m.name));
+    const memberSessions = sessions.filter((s) => memberNames.has(s.agentName));
+    const sessionNames = new Set(memberSessions.map((s) => s.name));
+
+    const isAdopted = (j: Job) => {
+      const origin = j.labels?.['kubeadp.io/origin'];
+      if (origin !== 'session' && origin !== 'external') return false;
+      if (j.labels?.['kubeadp.io/team'] === group) return true;
+      const os = j.labels?.['kubeadp.io/origin-session'];
+      return !!os && sessionNames.has(os);
+    };
+
+    const memberJobs = jobs.filter((j) => j.agentRef && memberNames.has(j.agentRef.name));
+    const adopted = memberJobs.filter(isAdopted).length;
+    const running = memberJobs.filter((j) => j.phase === 'Running').length;
+    const queued = memberJobs.filter((j) => j.phase === 'Pending' || j.phase === 'Queued').length;
+
+    const membersView = members
+      .map((m) => {
+        const mJobs = memberJobs.filter((j) => j.agentRef?.name === m.name);
+        const active = mJobs.filter((j) => j.phase === 'Running' || j.phase === 'Pending' || j.phase === 'Queued').length;
+        const mSessions = memberSessions
+          .filter((s) => s.agentName === m.name)
+          .map((s) => ({
+            name: s.name,
+            phase: s.phase,
+            engine: s.engine,
+            restarts: s.restartCount ?? 0,
+            jobs: memberJobs
+              .filter((j) => isAdopted(j) && j.labels?.['kubeadp.io/origin-session'] === s.name)
+              .map((j) => ({ name: j.name, state: j.phase })),
+          }));
+        return {
+          name: m.name,
+          role: (m.role || 'worker') as 'worker' | 'orchestrator',
+          ready: !!m.serverStatus?.ready,
+          suspended: !!m.serverStatus?.suspended,
+          activeJobs: active,
+          sessions: mSessions.length ? mSessions : undefined,
+        };
+      })
+      .sort((a, b) => a.name.localeCompare(b.name));
+
+    const valid = membersView.every((m) => m.ready);
+    teams.push({
+      group,
+      secretName: `kubeadp-group-${group}`,
+      valid,
+      members: membersView,
+      jobs: { running, queued, adopted },
+      conditions: [
+        {
+          type: 'TeamValid',
+          status: valid ? 'True' : 'False',
+          reason: valid ? 'AllMembersReady' : 'SomeMembersNotReady',
+          message: valid ? 'All team members are ready' : 'One or more team members are not ready',
+        },
+      ],
+    });
+  }
+  return teams.sort((a, b) => a.group.localeCompare(b.group));
+}
+
 export const handlers = [
   // === Server info ===
   http.get(`${API_BASE}/info`, () => {
@@ -196,6 +281,15 @@ export const handlers = [
       return HttpResponse.json({ error: 'job not found' }, { status: 404 });
     }
     return HttpResponse.json({ ...job, phase: 'Completed' });
+  }),
+
+  http.post(`${API_BASE}/namespaces/:namespace/jobs/:name/quota-override`, ({ params }) => {
+    const { namespace, name } = params;
+    const job = mockJobs.find((t) => t.namespace === namespace && t.name === name);
+    if (!job) {
+      return HttpResponse.json({ error: 'job not found' }, { status: 404 });
+    }
+    return HttpResponse.json({ overridden: true });
   }),
 
   // Job logs - SSE stream
@@ -313,6 +407,34 @@ export const handlers = [
     return new HttpResponse(body, { headers: { 'Content-Type': 'text/plain' } });
   }),
 
+  // Agent quota snapshot (GET is the initial, cached read; the panel never polls)
+  http.get(`${API_BASE}/namespaces/:namespace/agents/:name/quota`, ({ params }) => {
+    const { namespace, name } = params;
+    const agent = mockAgents.find((a) => a.namespace === namespace && a.name === name);
+    if (!agent) {
+      return HttpResponse.json({ error: 'agent not found' }, { status: 404 });
+    }
+    return HttpResponse.json(mockAgentQuota);
+  }),
+
+  // Explicit refresh: POST then replace. Rate-limited to one per 5s (429 + Retry-After).
+  http.post(`${API_BASE}/namespaces/:namespace/agents/:name/quota/refresh`, ({ params }) => {
+    const { namespace, name } = params;
+    const agent = mockAgents.find((a) => a.namespace === namespace && a.name === name);
+    if (!agent) {
+      return HttpResponse.json({ error: 'agent not found' }, { status: 404 });
+    }
+    const now = Date.now();
+    if (now - lastAgentQuotaRefresh < 5000) {
+      return new HttpResponse(JSON.stringify({ error: 'quota refresh rate limited' }), {
+        status: 429,
+        headers: { 'Content-Type': 'application/json', 'Retry-After': '5' },
+      });
+    }
+    lastAgentQuotaRefresh = now;
+    return HttpResponse.json(mockAgentQuota);
+  }),
+
   http.get(`${API_BASE}/namespaces/:namespace/agents/:name/share`, ({ params }) => {
     const { namespace, name } = params;
     const agent = mockAgents.find((a) => a.namespace === namespace && a.name === name);
@@ -371,6 +493,23 @@ export const handlers = [
       ...agent,
       serverStatus: { ...agent.serverStatus, suspended: false, ready: true },
     });
+  }),
+
+  // === Teams (computed from agents, sessions and jobs) ===
+  http.get(`${API_BASE}/namespaces/:namespace/teams`, ({ params }) => {
+    const ns = params.namespace as string;
+    const teams = computeTeams(ns);
+    return HttpResponse.json({ teams, total: teams.length });
+  }),
+
+  http.get(`${API_BASE}/namespaces/:namespace/teams/:group`, ({ params }) => {
+    const ns = params.namespace as string;
+    const group = params.group as string;
+    const team = computeTeams(ns).find((t) => t.group === group);
+    if (!team) {
+      return HttpResponse.json({ error: 'Team not found' }, { status: 404 });
+    }
+    return HttpResponse.json(team);
   }),
 
   // === CronJobs ===

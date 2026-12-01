@@ -347,3 +347,59 @@ func TestActionAnswerCarriesTheControllersResult(t *testing.T) {
 		t.Fatalf("an action nobody executed in time must be 202 queued, got %d %s", w.Code, w.Body.String())
 	}
 }
+
+func TestQuotaOverride(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "held-job",
+			Namespace: "default",
+			Labels:    map[string]string{"kubeadp.io/quota-warning": "weekly"},
+		},
+		Spec: kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).WithObjects(job).Build()
+	h := NewJobActionHandler(cl, nil, "cluster.local")
+
+	r := chi.NewRouter()
+	r.Post("/namespaces/{namespace}/jobs/{name}/quota-override", h.QuotaOverride)
+
+	req := httptest.NewRequest(http.MethodPost, "/namespaces/default/jobs/held-job/quota-override", nil)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), `"overridden":true`) {
+		t.Fatalf("expected overridden:true in body, got %s", w.Body.String())
+	}
+
+	var updated kubeadpv1alpha1.Job
+	if err := cl.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "held-job"}, &updated); err != nil {
+		t.Fatalf("failed to re-get job: %v", err)
+	}
+	if got := updated.Annotations["kubeadp.io/quota-override"]; got != "true" {
+		t.Fatalf("expected quota-override annotation set to true, got %q", got)
+	}
+}
+
+func TestQuotaOverrideNotFound(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).Build()
+	h := NewJobActionHandler(cl, nil, "cluster.local")
+
+	r := chi.NewRouter()
+	r.Post("/namespaces/{namespace}/jobs/{name}/quota-override", h.QuotaOverride)
+
+	req := httptest.NewRequest(http.MethodPost, "/namespaces/default/jobs/absent/quota-override", nil)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for a missing job, got %d %s", w.Code, w.Body.String())
+	}
+}

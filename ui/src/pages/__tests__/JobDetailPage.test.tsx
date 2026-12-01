@@ -235,4 +235,59 @@ describe('JobDetailPage', () => {
       expect(breadcrumbNav.textContent).toContain('Jobs');
     });
   });
+
+  it('shows a held-for-quota banner with a Start anyway action', async () => {
+    renderJobDetailPage('default', 'quota-held-job');
+
+    await waitFor(() => {
+      const banner = screen.getByRole('alert');
+      expect(banner).toHaveTextContent(/Held for quota:/);
+      expect(banner).toHaveTextContent(/will not start until you override or re-apply/);
+    });
+    expect(screen.getByRole('button', { name: 'Start anyway' })).toBeInTheDocument();
+    expect(screen.queryByText(/Denied by quota/)).not.toBeInTheDocument();
+  });
+
+  it('posts quota-override when Start anyway is clicked', async () => {
+    const user = userEvent.setup();
+    let overrideCalled = false;
+    server.use(
+      http.post('/api/v1/namespaces/default/jobs/quota-held-job/quota-override', () => {
+        overrideCalled = true;
+        return HttpResponse.json({ overridden: true });
+      })
+    );
+
+    renderJobDetailPage('default', 'quota-held-job');
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start anyway' })).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Start anyway' }));
+
+    await waitFor(() => {
+      expect(overrideCalled).toBe(true);
+    });
+  });
+
+  it('shows a denied-by-quota banner without the override action', async () => {
+    renderJobDetailPage('default', 'quota-denied-job');
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(/Denied by quota \(strict\):/);
+    });
+    expect(screen.queryByRole('button', { name: 'Start anyway' })).not.toBeInTheDocument();
+  });
+
+  it('shows no quota banner for a normal job', async () => {
+    renderJobDetailPage('default', 'fix-auth-bug');
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'fix-auth-bug' })).toBeInTheDocument();
+    });
+
+    expect(screen.queryByText(/Held for quota:/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Denied by quota/)).not.toBeInTheDocument();
+  });
 });

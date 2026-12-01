@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api, { Agent, WorkerJob, ProjectEntry, QuotaResponse, AuthStatusResponse, CapabilitiesResponse, RemoteControlStatusResponse, capabilitiesFor } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
+import { AgentQuotaPanel } from './QuotaPanel';
 
 interface Props {
   agent: Agent;
@@ -50,11 +51,13 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
     enabled: tab === 'models',
   });
 
-  // Quota Query
-  const { data: quota, isLoading: loadingQuota, error: quotaError, refetch: refetchQuota } = useQuery({
+  // Legacy worker quota buckets — only used as a fallback when the agent has
+  // no provider snapshot. Not polled; loaded once when the tab is open.
+  const { data: quota, isLoading: loadingQuota } = useQuery({
     queryKey: ['agent-quota', agent.namespace, agent.name],
     queryFn: () => api.getAgentWorkerQuota(agent.namespace, agent.name, true),
     enabled: tab === 'quota',
+    refetchOnWindowFocus: false,
   });
 
   // Projects Query
@@ -196,45 +199,15 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
   }
 
   if (tab === 'quota') {
+    // The provider quota panel is the primary view. The legacy worker buckets
+    // are still fetched so they can be shown as a fallback when the agent has
+    // no provider snapshot. The panel loads once and refreshes only on click.
     return (
-      <div className="px-6 py-5 space-y-4">
-        <div className="flex items-center justify-between gap-3">
-          <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">
-            Worker Quota & Rate Limits
-          </h3>
-          <button
-            onClick={() => refetchQuota()}
-            className="px-2.5 py-1 text-xs text-stone-600 bg-stone-100 hover:bg-stone-200 rounded font-medium transition-colors"
-          >
-            Refresh
-          </button>
-        </div>
-        {loadingQuota ? (
-          <p className="text-xs text-stone-400">Loading quota...</p>
-        ) : quotaError ? (
-          <WorkerErrorBanner error={quotaError} agent={agent} onRetry={() => refetchQuota()} />
-        ) : !quota?.groups || Object.keys(quota.groups).length === 0 ? (
-          <p className="text-xs text-stone-400 font-mono">No active quota limits or groups reported.</p>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {Object.entries(quota.groups).map(([grp, entry]) => (
-              <div key={grp} className="bg-stone-50 border border-stone-200 rounded-lg p-3">
-                <div className="flex items-center justify-between gap-3 mb-1">
-                  <span className="text-xs font-medium text-stone-800 font-mono">{grp}</span>
-                  {entry.remaining !== undefined && entry.limit !== undefined && (
-                    <span className="text-xs font-mono text-stone-600 font-semibold">
-                      {entry.remaining} / {entry.limit}
-                    </span>
-                  )}
-                </div>
-                {entry.reset && (
-                  <p className="text-[11px] text-stone-400">Resets: {new Date(entry.reset).toLocaleString()}</p>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+      <AgentQuotaPanel
+        agent={agent}
+        legacyQuota={quota}
+        legacyLoading={loadingQuota}
+      />
     );
   }
 

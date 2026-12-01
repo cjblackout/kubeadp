@@ -58,6 +58,7 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}/compact", Resource: "jobs", Verb: "update", Subresource: "compact"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}/fork", Resource: "jobs", Verb: "update", Subresource: "fork"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}/revert", Resource: "jobs", Verb: "update", Subresource: "revert"},
+	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}/quota-override", Resource: "jobs", Verb: "update", Subresource: "quota-override"},
 
 	// Job inspections
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}/export", Resource: "jobs", Verb: "get", Subresource: "export"},
@@ -100,6 +101,10 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agentsessions/{name}/restart", Resource: "agentsessions", Verb: "update"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agentsessions/{name}/log", Resource: "agentsessions", Verb: "get", Subresource: "logs"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agentsessions/{name}/message", Resource: "agentsessions", Verb: "update", Subresource: "input"},
+
+	// Team endpoints (computed from Agents, AgentSessions and Jobs)
+	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/teams/", Resource: "agents", Verb: "list", Subresource: "teams"},
+	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/teams/{group}", Resource: "agents", Verb: "get", Subresource: "teams"},
 
 	// Config endpoints
 	{Method: http.MethodGet, Pattern: "/api/v1/config", Resource: "kubeadpconfigs", Verb: "get"},
