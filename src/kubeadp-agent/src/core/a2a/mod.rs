@@ -1137,7 +1137,11 @@ mod jobset_router_tests {
         }
 
         let sink = RecordingSink::new();
-        let cred = cred_with_members(&[("t1", "js-1", "secret-1")]);
+        let root_key: &[u8] = b"0123456789abcdef0123456789abcdef";
+        let secret = crate::core::jobset::derive_jobset_secret(root_key, "js-1", 0);
+        let proof = crate::core::jobset::derive_member_proof(root_key, "js-1", 0, "sender-1");
+        let cred = cred_with_members(&[("t1", "js-1", &secret), ("sender-1", "js-1", &secret)]);
+        cred.registry.set_root_key(Some(Arc::from(root_key)));
         let app = a2a_router_with_jobset_only(
             model(),
             FakeBackend::with(vec![task("t1")]),
@@ -1148,7 +1152,7 @@ mod jobset_router_tests {
         let token = crate::core::a2a::ingress::HopGuard::new().issue(
             0,
             "m-int-js-only",
-            b"secret-1",
+            secret.as_bytes(),
             crate::core::a2a::inbox::now_unix(),
         );
         let mut metadata = HashMap::new();
@@ -1157,12 +1161,14 @@ mod jobset_router_tests {
             serde_json::json!(token),
         );
         metadata.insert("a2a.interrupt".to_string(), serde_json::json!(true));
+        let headers = [
+            (crate::core::jobset::JOBSET_ID_HEADER, "js-1"),
+            (crate::core::jobset::JOBSET_SECRET_HEADER, secret.as_str()),
+            (crate::core::jobset::AGENT_ID_HEADER, "sender-1"),
+            (crate::core::jobset::AGENT_PROOF_HEADER, proof.as_str()),
+        ];
         let res = app
-            .oneshot(send_req(
-                "/message:send",
-                send_body_for(metadata),
-                &jobset_headers(),
-            ))
+            .oneshot(send_req("/message:send", send_body_for(metadata), &headers))
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
