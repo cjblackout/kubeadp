@@ -20,14 +20,13 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::json;
 
 use crate::engine::opencode::serve;
-use crate::orchestrate::config::default_state_root;
 use crate::orchestrate::logging::log_event;
 use crate::orchestrate::pty::{
-    kill_process_group_with_grace, poll_and_read_pty, read_proc_start_time, spawn_in_pty, Pty,
-    PtyInput, PTY_WRITE_TOTAL_DEADLINE,
+    kill_process_group_with_grace, poll_and_read_pty, spawn_in_pty, Pty, PtyInput,
+    PTY_WRITE_TOTAL_DEADLINE,
 };
 use crate::orchestrate::session_control::{
     PtyBroadcaster, PtySubscriberRx, SessionControl, MAX_ATTACHMENTS_PER_SESSION,
@@ -211,7 +210,7 @@ fn state_frame_json(
     if let Some(sess) = st.sessions.get(name) {
         json!({
             "type": "state",
-            "status": sess.status.as_str(),
+            "status": sess.status.to_string(),
             "pid": sess.pid,
             "restart_count": sess.restart_count,
             "last_exit_reason": sess.last_exit_reason,
@@ -270,7 +269,7 @@ pub async fn attach_session(
         );
     };
 
-    let engine = control.config.engine.as_str();
+    let engine = control.config.engine.as_deref().unwrap_or("");
     let is_claude = engine.is_empty() || engine == "claude";
     let is_opencode = engine == "opencode";
     if !is_claude && !is_opencode {
@@ -296,16 +295,15 @@ pub async fn attach_session(
     }
 
     let opencode_plan = if is_opencode {
-        let state_file = serve::state_path(&default_state_root(), &name);
+        let state_root = crate::core::config::Config::load()
+            .map(|c| c.state_root)
+            .unwrap_or_default();
+        let state_file = serve::state_path(&state_root, &name);
         let serve_state = serve::read_state(&state_file);
         match serve_state {
             Some(s) if s.ready && s.session_id.is_some() => {
                 let password = std::env::var("OPENCODE_SERVER_PASSWORD").ok();
-                let workdir = control
-                    .config
-                    .workdir
-                    .clone()
-                    .unwrap_or_else(|| PathBuf::from("/workspace"));
+                let workdir = control.config.workdir.clone();
                 Some(build_opencode_attach_plan(
                     s.port,
                     s.session_id.as_deref().unwrap_or_default(),
@@ -384,7 +382,12 @@ struct OpencodeChildGuard {
 
 impl Drop for OpencodeChildGuard {
     fn drop(&mut self) {
-        let _ = kill_process_group_with_grace(self.pid, self.start_time, Duration::from_secs(2));
+        let _ = kill_process_group_with_grace(
+            self.pid,
+            self.start_time,
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+        );
     }
 }
 
@@ -434,14 +437,11 @@ async fn handle_ws(
             }
         };
         let _ = pty.set_master_nonblocking();
-        let child = match spawn_in_pty(
-            &pty,
-            &plan.program,
-            &plan.args,
-            &plan.workdir,
-            &plan.env,
-            plan.sandbox,
-        ) {
+        let mut cmd = std::process::Command::new(&plan.program);
+        cmd.args(&plan.args)
+            .current_dir(&plan.workdir)
+            .envs(&plan.env);
+        let child = match spawn_in_pty(cmd, &pty, None) {
             Ok(c) => c,
             Err(e) => {
                 let _ = socket
@@ -457,7 +457,7 @@ async fn handle_ws(
             }
         };
         let pid = child.id();
-        let start_time = read_proc_start_time(pid);
+        let start_time = crate::core::job::get_process_start_time(pid);
         let child_pty_input = Arc::new(Mutex::new(PtyInput::new(pty.master)));
         let broadcaster = Arc::new(PtyBroadcaster::default());
         let rx = broadcaster.subscribe();
