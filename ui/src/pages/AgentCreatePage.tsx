@@ -333,7 +333,7 @@ function AgentCreatePage() {
                 id="kubeadpImage"
                 value={kubeadpImage}
                 onChange={(e) => setKubeadpImage(e.target.value)}
-                placeholder={hasTemplate && (templateDetail?.kubeadpImage || templateDetail?.agentImage) ? (templateDetail.kubeadpImage || templateDetail.agentImage) : 'ghcr.io/cjblackout/kubeadp-agent:2026.11.71'}
+                placeholder={hasTemplate && (templateDetail?.kubeadpImage || templateDetail?.agentImage) ? (templateDetail.kubeadpImage || templateDetail.agentImage) : 'ghcr.io/cjblackout/kubeadp-agent:2026.11.72'}
                 className={monoInputClass}
               />
             </div>
@@ -515,7 +515,7 @@ function AgentCreatePage() {
 
             {/* Persistence */}
             <div className="space-y-3">
-              <div className="flex items-center justify-between bg-stone-50 rounded-lg p-3 border border-stone-100">
+              <div className="flex items-center justify-between gap-3 bg-stone-50 rounded-lg p-3 border border-stone-100">
                 <div>
                   <label className="text-sm font-medium text-stone-700 cursor-pointer">
                     <input
@@ -539,7 +539,7 @@ function AgentCreatePage() {
                 )}
               </div>
 
-              <div className="flex items-center justify-between bg-stone-50 rounded-lg p-3 border border-stone-100">
+              <div className="flex items-center justify-between gap-3 bg-stone-50 rounded-lg p-3 border border-stone-100">
                 <div>
                   <label className="text-sm font-medium text-stone-700 cursor-pointer">
                     <input

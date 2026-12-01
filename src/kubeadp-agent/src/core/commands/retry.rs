@@ -427,14 +427,16 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
         conv_id
     ));
 
-    // Enforce the same max-parallel limit `start` applies before
-    // launching the background retry process.
-    check_parallel_limit(config)?;
-
-    // Atomically claim the next attempt now that every non-mutating check has
-    // passed, so a refused retry does not bump retry_count or leave the row
-    // marked running with no process behind.
-    claim_retry_attempt(&config.state_root, &meta.job_id, expected_retry_count)?;
+    // Enforce the same max-parallel limit `start` applies and reserve the slot
+    // atomically with claiming + persisting the `Running` row (with cleared
+    // pid/exit_code and fresh `started_at`) so concurrent `start`/`retry`
+    // requests cannot oversubscribe `max_parallel`.
+    {
+        let _slot_guard = crate::core::commands::start::parallel_slot_lock();
+        check_parallel_limit(config)?;
+        claim_retry_attempt(&config.state_root, &meta.job_id, expected_retry_count)?;
+        meta.save(&config.state_root)?;
+    }
 
     // Append retry delimiter to log file. The prefix `====================
     // RETRY AT` is part of the status classification contract (`last_attempt_log`

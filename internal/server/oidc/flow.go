@@ -378,15 +378,12 @@ func (p *Provider) rateLimit() func(http.Handler) http.Handler {
 	var mu sync.Mutex
 	perClient := map[string]*bucket{}
 	global := &bucket{reset: time.Now().Add(time.Minute)}
-	const perClientMax, globalMax = 30, 1000
+	const perClientMax, globalMax, maxTrackedClients = 30, 1000, 4096
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			key := r.RemoteAddr
 			if h, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
 				key = h
-			}
-			if xf := r.Header.Get("X-Forwarded-For"); xf != "" {
-				key = strings.TrimSpace(strings.Split(xf, ",")[0])
 			}
 			now := time.Now()
 			mu.Lock()
@@ -398,14 +395,28 @@ func (p *Provider) rateLimit() func(http.Handler) http.Handler {
 					}
 				}
 			}
+			if global.n >= globalMax {
+				mu.Unlock()
+				w.Header().Set("Retry-After", "60")
+				http.Error(w, "too many requests", http.StatusTooManyRequests)
+				return
+			}
 			b := perClient[key]
-			if b == nil || now.After(b.reset) {
+			if b == nil {
+				if len(perClient) >= maxTrackedClients {
+					mu.Unlock()
+					w.Header().Set("Retry-After", "60")
+					http.Error(w, "too many requests", http.StatusTooManyRequests)
+					return
+				}
 				b = &bucket{reset: now.Add(time.Minute)}
 				perClient[key] = b
+			} else if now.After(b.reset) {
+				b.n, b.reset = 0, now.Add(time.Minute)
 			}
 			b.n++
 			global.n++
-			limited := b.n > perClientMax || global.n > globalMax
+			limited := b.n > perClientMax
 			mu.Unlock()
 			if limited {
 				w.Header().Set("Retry-After", "60")

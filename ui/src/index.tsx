@@ -3,7 +3,6 @@ import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ToastProvider } from './contexts/ToastContext';
 import App from './App';
-import AuthGate from './components/AuthGate';
 import { consumeFragmentToken, installAuthFetch, loadSession } from './auth';
 import './index.css';
 
@@ -20,9 +19,10 @@ const queryClient = new QueryClient({
 
 consumeFragmentToken();
 installAuthFetch();
-void loadSession();
 
-async function startApp() {
+export async function startApp() {
+  await loadSession();
+
   // Start MSW browser mock when MOCK_API is enabled (set via webpack DefinePlugin)
   if (typeof MOCK_API !== 'undefined' && MOCK_API) {
     const { worker } = await import('./mocks/browser');
@@ -38,13 +38,13 @@ async function startApp() {
     <React.StrictMode>
       <QueryClientProvider client={queryClient}>
         <ToastProvider>
-          <AuthGate>
-            <App />
-          </AuthGate>
+          <App />
         </ToastProvider>
       </QueryClientProvider>
     </React.StrictMode>
   );
 }
 
-startApp();
+if (document.getElementById('root')) {
+  void startApp();
+}

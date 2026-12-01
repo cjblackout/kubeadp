@@ -592,7 +592,7 @@ pub fn compute_status(meta: &JobMetadata, state_root: &Path) -> JobStatus {
     if meta.pid.is_none()
         && meta.exit_code.is_none()
         && meta.status == Some(JobStatus::Running)
-        && Utc::now() - meta.created_at < Duration::minutes(2)
+        && Utc::now() - meta.started_at.unwrap_or(meta.created_at) < Duration::minutes(2)
     {
         return JobStatus::Running;
     }
@@ -603,23 +603,51 @@ pub fn compute_status(meta: &JobMetadata, state_root: &Path) -> JobStatus {
     // banners and diagnostics) and is not guaranteed to be valid UTF-8: a
     // single stray byte (e.g. from a crashed tool inside the job) must not
     // make the whole read fail and the log come back EMPTY, which would
-    // classify a cleanly-finished job as Incomplete. Decode lossily instead.
+    // classify a cleanly-finished job as Incomplete. Decode lossily instead,
+    // and bound the read to the tail so large logs do not blow up memory on
+    // repeated status checks.
     let log_path = JobMetadata::log_path(state_root, &meta.job_id);
-    let log_content = match fs::read(&log_path) {
-        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
-        Err(_) => String::new(),
-    };
+    let log_content = read_log_tail(&log_path, COMPUTE_STATUS_LOG_TAIL_BYTES);
 
     // 3b. Engine-aware classification. The recorded `engine` selects the
     //     status taxonomy whose stream the log carries, resolved through the
     //     Engine trait so no engine names are branched on directly.
-    let core_config = crate::core::config::Config::load().unwrap_or_default();
-    let registry = crate::engine::EngineRegistry::with_builtin(&core_config);
+    let registry = cached_status_engine_registry();
     if let Ok(engine) = registry.for_job(meta) {
         engine.classify_status(meta.exit_code, &log_content)
     } else {
         determine_status_from_signals(meta.exit_code, &log_content)
     }
+}
+
+/// Maximum number of trailing bytes read from a job log during `compute_status`.
+const COMPUTE_STATUS_LOG_TAIL_BYTES: u64 = 256 * 1024;
+
+/// Reads at most the last `max_bytes` of `path`, decoding lossily as UTF-8.
+fn read_log_tail(path: &Path, max_bytes: u64) -> String {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut file) = fs::File::open(path) else {
+        return String::new();
+    };
+    let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+    if len > max_bytes {
+        let _ = file.seek(SeekFrom::End(-(max_bytes as i64)));
+    }
+    let mut buf = Vec::with_capacity(len.min(max_bytes) as usize);
+    if file.read_to_end(&mut buf).is_err() {
+        return String::new();
+    }
+    String::from_utf8_lossy(&buf).into_owned()
+}
+
+/// Cached builtin `EngineRegistry` used by `compute_status` so repeated status
+/// checks do not reload `Config` from disk/env on every job.
+fn cached_status_engine_registry() -> &'static crate::engine::EngineRegistry {
+    static REGISTRY: std::sync::OnceLock<crate::engine::EngineRegistry> =
+        std::sync::OnceLock::new();
+    REGISTRY.get_or_init(|| {
+        crate::engine::EngineRegistry::with_builtin(&crate::core::config::Config::default())
+    })
 }
 
 /// Status classification from structured agy JSON output.
@@ -4379,5 +4407,38 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
 
     fn join_oc(lines: &[&str]) -> String {
         lines.join("\n")
+    }
+
+    #[test]
+    fn test_compute_status_retried_job_older_than_2_min_stays_running_during_launch_gap() {
+        let dir = tempfile::tempdir().unwrap();
+        let state_root = dir.path();
+        let job_id = "retry-gap-1";
+        let log_path = JobMetadata::log_path(state_root, job_id);
+        fs::create_dir_all(log_path.parent().unwrap()).unwrap();
+        // Previous attempt left a terminal log on disk.
+        fs::write(&log_path, "{\"status\":\"DONE\",\"response\":\"old\"}\n").unwrap();
+
+        let mut meta = make_test_metadata(job_id, "project-a", 0);
+        meta.created_at = Utc::now() - Duration::minutes(10);
+        meta.started_at = Some(Utc::now());
+        meta.status = Some(JobStatus::Running);
+        meta.pid = None;
+        meta.exit_code = None;
+
+        assert_eq!(compute_status(&meta, state_root), JobStatus::Running);
+    }
+
+    #[test]
+    fn test_read_log_tail_bounds_large_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("big.log");
+        let prefix = "A".repeat(1024);
+        let suffix = "TAIL-MARKER\n";
+        fs::write(&path, format!("{prefix}{suffix}")).unwrap();
+
+        let tail = read_log_tail(&path, 64);
+        assert_eq!(tail.len(), 64);
+        assert!(tail.ends_with(suffix));
     }
 }

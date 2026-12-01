@@ -53,10 +53,10 @@ rules:
 - apiGroups: ["kubeadp.io"]
   resources: ["agentsessions"]
   verbs: ["create", "update", "delete", "patch"]
-# View and update cluster config
+# View cluster config
 - apiGroups: ["kubeadp.io"]
   resources: ["kubeadpconfigs"]
-  verbs: ["get", "list", "watch", "update"]
+  verbs: ["get"]
 # Job subresources (actions and inspections)
 - apiGroups: ["kubeadp.io"]
   resources:
@@ -81,9 +81,11 @@ rules:
     - "jobs/message"
     - "jobs/interrupt"
     - "jobs/pause"
+    - "jobs/resume"
     - "jobs/compact"
     - "jobs/fork"
     - "jobs/revert"
+    - "jobs/unrevert"
   verbs: ["update"]
 # CronJob trigger
 - apiGroups: ["kubeadp.io"]

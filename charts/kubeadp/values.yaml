@@ -37,9 +37,12 @@ controller:
   podSecurityContext:
     runAsNonRoot: true
     # runAsUser: 65532
+    seccompProfile:
+      type: RuntimeDefault
 
   securityContext:
     allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
     capabilities:
       drop:
       - ALL
@@ -93,6 +96,11 @@ server:
 
   # Number of server replicas
   replicas: 1
+
+  # CIDRs (or IPs) of the reverse proxies / gateways in front of the server. Only for a request whose direct peer is in
+  # this list is X-Forwarded-For used as the client IP (share-link allowedIPs, rate limits); empty ignores forwarded headers,
+  # so behind a proxy every client then appears with the proxy address.
+  trustedProxyCIDRs: []
 
   # Service configuration
   # Port the server listens on inside the Pod (unprivileged).
@@ -248,9 +256,12 @@ server:
   # Security context for server pods
   podSecurityContext:
     runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
 
   securityContext:
     allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
     capabilities:
       drop:
       - ALL

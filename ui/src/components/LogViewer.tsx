@@ -29,68 +29,99 @@ function LogViewer({ namespace, jobName, podName, isRunning }: LogViewerProps) {
       return;
     }
 
-    if (eventSourceRef.current) {
-      eventSourceRef.current.close();
-    }
+    let cancelled = false;
+    let completed = false;
+    let attempt = 0;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     hasConnectedRef.current = false;
 
     const url = api.getJobLogsUrl(namespace, jobName);
-    const eventSource = new AuthEventSource(url);
-    eventSourceRef.current = eventSource;
 
-    eventSource.onopen = () => {
-      setIsConnected(true);
-      hasConnectedRef.current = true;
-      setError(null);
-      setStatus('Connected');
-    };
+    const connect = () => {
+      if (cancelled || completed) return;
 
-    eventSource.onmessage = (event) => {
-      try {
-        const data: LogEvent = JSON.parse(event.data);
-
-        switch (data.type) {
-          case 'status':
-            setStatus(`Pod: ${data.podPhase || data.phase}`);
-            break;
-          case 'log':
-            if (data.content) {
-              setLogs((prev) => [...prev, data.content!]);
-            }
-            break;
-          case 'info':
-            setStatus(data.message || 'Initializing...');
-            break;
-          case 'error':
-            setError(data.message || 'Unknown error');
-            break;
-          case 'complete':
-            setStatus(`Completed (${data.phase})`);
-            setIsConnected(false);
-            eventSource.close();
-            break;
-        }
-      } catch (e) {
-        console.error('Failed to parse log event:', e);
+      if (eventSourceRef.current) {
+        eventSourceRef.current.close();
       }
-    };
 
-    eventSource.onerror = () => {
-      setIsConnected(false);
-      if (isRunning) {
-        if (hasConnectedRef.current) {
-          setStatus('Connection lost, reconnecting...');
-        } else {
-          setStatus('Waiting for log stream...');
+      const eventSource = new AuthEventSource(url);
+      eventSourceRef.current = eventSource;
+
+      eventSource.onopen = () => {
+        if (cancelled) return;
+        attempt = 0;
+        setIsConnected(true);
+        hasConnectedRef.current = true;
+        setError(null);
+        setStatus('Connected');
+      };
+
+      eventSource.onmessage = (event) => {
+        if (cancelled) return;
+        try {
+          const data: LogEvent = JSON.parse(event.data);
+
+          switch (data.type) {
+            case 'status':
+              setStatus(`Pod: ${data.podPhase || data.phase}`);
+              break;
+            case 'log':
+              if (data.content) {
+                setLogs((prev) => [...prev, data.content!]);
+              }
+              break;
+            case 'info':
+              setStatus(data.message || 'Initializing...');
+              break;
+            case 'error':
+              setError(data.message || 'Unknown error');
+              break;
+            case 'complete':
+              completed = true;
+              setStatus(`Completed (${data.phase})`);
+              setIsConnected(false);
+              eventSource.close();
+              break;
+          }
+        } catch (e) {
+          console.error('Failed to parse log event:', e);
         }
-      } else {
-        setStatus('Stream ended');
+      };
+
+      eventSource.onerror = () => {
+        if (cancelled || completed) return;
+        setIsConnected(false);
         eventSource.close();
-      }
+        if (isRunning) {
+          if (hasConnectedRef.current) {
+            setStatus('Connection lost, reconnecting...');
+          } else {
+            setStatus('Waiting for log stream...');
+          }
+          const delayMs = Math.min(1000 * 2 ** attempt, 30000);
+          attempt += 1;
+          reconnectTimer = setTimeout(() => {
+            if (!cancelled && !completed) {
+              connect();
+            }
+          }, delayMs);
+        } else {
+          setStatus('Stream ended');
+        }
+      };
     };
+
+    connect();
 
     return () => {
-      eventSource.close();
+      cancelled = true;
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+      }
+      if (eventSourceRef.current) {
+        eventSourceRef.current.close();
+        eventSourceRef.current = null;
+      }
     };
   }, [namespace, jobName, podName, isRunning]);
 
@@ -158,7 +189,7 @@ function LogViewer({ namespace, jobName, podName, isRunning }: LogViewerProps) {
   return (
     <div className={containerClass}>
       {/* Header */}
-      <div className="px-4 py-2.5 bg-stone-900 flex items-center justify-between flex-shrink-0 border-b border-stone-800">
+      <div className="px-4 py-2.5 bg-stone-900 flex items-center justify-between gap-3 flex-shrink-0 border-b border-stone-800">
         <div className="flex items-center space-x-2.5">
           <span className="text-xs font-display font-medium text-stone-400 uppercase tracking-wider">Logs</span>
           <span
@@ -263,7 +294,7 @@ function LogViewer({ namespace, jobName, podName, isRunning }: LogViewerProps) {
       </div>
 
       {/* Footer */}
-      <div className="px-4 py-2 bg-stone-900 flex items-center justify-between flex-shrink-0 border-t border-stone-800">
+      <div className="px-4 py-2 bg-stone-900 flex items-center justify-between gap-3 flex-shrink-0 border-t border-stone-800">
         <span className="text-[11px] text-stone-600 font-mono">{logs.length} lines</span>
         <div className="flex items-center space-x-3">
           {!autoScroll && (

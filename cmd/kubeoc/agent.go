@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -43,7 +44,10 @@ func newAgentCmd() *cobra.Command {
 }
 
 func newAgentSuspendCmd() *cobra.Command {
-	var namespace string
+	var (
+		namespace string
+		force     bool
+	)
 
 	cmd := &cobra.Command{
 		Use:   "suspend <agent-name>",
@@ -54,14 +58,16 @@ PVCs and Service are retained, so the agent can be resumed without data loss.
 Jobs targeting a suspended agent enter Queued phase until the agent is resumed.
 
 Examples:
-  kubeoc agent suspend my-agent -n test`,
+  kubeoc agent suspend my-agent -n test
+  kubeoc agent suspend my-agent -n test --force`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return setSuspendState(cmd.Context(), namespace, args[0], true)
+			return setSuspendState(cmd.Context(), resolveNamespace(namespace), args[0], true, force)
 		},
 	}
 
-	cmd.Flags().StringVarP(&namespace, "namespace", "n", "default", "Agent namespace")
+	cmd.Flags().StringVarP(&namespace, "namespace", "n", "", "Agent namespace (defaults to current kubeconfig context)")
+	cmd.Flags().BoolVar(&force, "force", false, "Suspend even if the agent has active jobs")
 	return cmd
 }
 
@@ -79,15 +85,35 @@ Examples:
   kubeoc agent resume my-agent -n test`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return setSuspendState(cmd.Context(), namespace, args[0], false)
+			return setSuspendState(cmd.Context(), resolveNamespace(namespace), args[0], false, false)
 		},
 	}
 
-	cmd.Flags().StringVarP(&namespace, "namespace", "n", "default", "Agent namespace")
+	cmd.Flags().StringVarP(&namespace, "namespace", "n", "", "Agent namespace (defaults to current kubeconfig context)")
 	return cmd
 }
 
-func setSuspendState(ctx context.Context, namespace, agentName string, suspend bool) error {
+func checkActiveJobsForSuspend(ctx context.Context, k8sClient client.Client, namespace, agentName string) error {
+	var jobs kubeadpv1alpha1.JobList
+	if err := k8sClient.List(ctx, &jobs, client.InNamespace(namespace)); err != nil {
+		return fmt.Errorf("failed to check active jobs for agent %q: %w", agentName, err)
+	}
+	var active []string
+	for _, j := range jobs.Items {
+		if j.Spec.AgentRef != nil && j.Spec.AgentRef.Name == agentName {
+			if j.Status.Phase == kubeadpv1alpha1.JobPhaseRunning || j.Status.Phase == kubeadpv1alpha1.JobPhasePending {
+				active = append(active, j.Name)
+			}
+		}
+	}
+	if len(active) > 0 {
+		return fmt.Errorf("agent %s/%s has %d active job(s) (%s); use --force to suspend anyway",
+			namespace, agentName, len(active), strings.Join(active, ", "))
+	}
+	return nil
+}
+
+func setSuspendState(ctx context.Context, namespace, agentName string, suspend, force bool) error {
 	cfg, err := getKubeConfig()
 	if err != nil {
 		return fmt.Errorf("cannot connect to cluster: %w", err)
@@ -113,6 +139,12 @@ func setSuspendState(ctx context.Context, namespace, agentName string, suspend b
 			fmt.Printf("Agent %s/%s is already running\n", namespace, agentName)
 		}
 		return nil
+	}
+
+	if suspend && !force {
+		if err := checkActiveJobsForSuspend(ctx, k8sClient, namespace, agentName); err != nil {
+			return err
+		}
 	}
 
 	agent.Spec.Suspend = suspend
@@ -156,11 +188,11 @@ Examples:
   kubeoc agent share my-agent --show`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runAgentShare(cmd.Context(), namespace, args[0], expiresIn, allowedIPs, show)
+			return runAgentShare(cmd.Context(), resolveNamespace(namespace), args[0], expiresIn, allowedIPs, show)
 		},
 	}
 
-	cmd.Flags().StringVarP(&namespace, "namespace", "n", "default", "Agent namespace")
+	cmd.Flags().StringVarP(&namespace, "namespace", "n", "", "Agent namespace (defaults to current kubeconfig context)")
 	cmd.Flags().StringVar(&expiresIn, "expires-in", "", "Expiry duration (e.g., 1h, 24h, 168h)")
 	cmd.Flags().StringSliceVar(&allowedIPs, "allowed-ips", nil, "Comma-separated CIDR ranges for IP allowlist")
 	cmd.Flags().BoolVar(&show, "show", false, "Show existing share link info without modifying")
@@ -181,11 +213,11 @@ Examples:
   kubeoc agent unshare my-agent -n test`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runAgentUnshare(cmd.Context(), namespace, args[0])
+			return runAgentUnshare(cmd.Context(), resolveNamespace(namespace), args[0])
 		},
 	}
 
-	cmd.Flags().StringVarP(&namespace, "namespace", "n", "default", "Agent namespace")
+	cmd.Flags().StringVarP(&namespace, "namespace", "n", "", "Agent namespace (defaults to current kubeconfig context)")
 	return cmd
 }
 

@@ -426,7 +426,7 @@ function CronJobDetailPage() {
                 <dd className="space-y-2">
                   {cronJob.conditions.map((condition, idx) => (
                     <div key={idx} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-3">
                         <span className="font-medium text-sm text-stone-800">{condition.type}</span>
                         <span
                           className={`text-[11px] px-2 py-0.5 rounded-md border font-medium ${

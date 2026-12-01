@@ -57,6 +57,10 @@ type Options struct {
 	// OIDC, when set, enables login with an external OIDC provider (the server
 	// verifies the provider's ID tokens itself). Requires AuthEnabled.
 	OIDC *oidc.Provider
+	// TrustedProxyCIDRs is a list of CIDR ranges (or IPs) of trusted reverse proxies
+	// whose X-Forwarded-For header may be used to determine the client IP.
+	// Empty means forwarded headers are ignored.
+	TrustedProxyCIDRs []string
 }
 
 // Server is the kubeadp UI server
@@ -150,16 +154,40 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 }
 
+// isStreamingPath reports whether path is a long-lived streaming endpoint (SSE, export, or WebSocket terminal)
+// that must not be terminated by the global request timeout middleware.
+func isStreamingPath(p string) bool {
+	return strings.HasSuffix(p, "/logs") ||
+		strings.HasSuffix(p, "/events") ||
+		strings.HasSuffix(p, "/export") ||
+		strings.HasSuffix(p, "/terminal")
+}
+
+// timeoutUnlessStreaming applies chi's Timeout middleware to all routes except streaming endpoints.
+func timeoutUnlessStreaming(d time.Duration) func(http.Handler) http.Handler {
+	timeoutMW := chimiddleware.Timeout(d)
+	return func(next http.Handler) http.Handler {
+		withTimeout := timeoutMW(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if isStreamingPath(r.URL.Path) {
+				next.ServeHTTP(w, r)
+				return
+			}
+			withTimeout.ServeHTTP(w, r)
+		})
+	}
+}
+
 // setupRoutes configures the HTTP router
 func (s *Server) setupRoutes() *chi.Mux {
 	r := chi.NewRouter()
 
 	// Middleware
 	r.Use(chimiddleware.RequestID)
-	r.Use(chimiddleware.RealIP)
+	r.Use(trustedRealIPMiddleware(parseTrustedProxyCIDRs(s.opts.TrustedProxyCIDRs)))
 	r.Use(structuredLogger)
 	r.Use(chimiddleware.Recoverer)
-	r.Use(chimiddleware.Timeout(60 * time.Second))
+	r.Use(timeoutUnlessStreaming(60 * time.Second))
 
 	// CORS middleware
 	if len(s.opts.CORSAllowedOrigins) > 0 {

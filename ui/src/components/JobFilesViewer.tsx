@@ -76,7 +76,7 @@ export default function JobFilesViewer({ namespace, name }: JobFilesViewerProps)
 
       {/* File Viewer */}
       <div className="always-dark w-full sm:w-2/3 flex flex-col flex-1 min-h-0 sm:h-full bg-stone-900 text-stone-100 overflow-hidden">
-        <div className="px-4 py-2 bg-stone-950 border-b border-stone-800 text-xs font-mono text-stone-400 flex items-center justify-between">
+        <div className="px-4 py-2 bg-stone-950 border-b border-stone-800 text-xs font-mono text-stone-400 flex items-center justify-between gap-3">
           <span>{selectedFile || 'Select a file to view'}</span>
         </div>
         <div className="flex-1 overflow-auto p-4 font-mono text-xs leading-relaxed">

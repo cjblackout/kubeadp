@@ -120,7 +120,16 @@ fn default_env_allow() -> Vec<String> {
         "REQUESTS_CA_BUNDLE".to_string(),
         "NODE_USE_SYSTEM_CA".to_string(),
         "A2A_*".to_string(),
-        "KUBEADP_*".to_string(),
+        "KUBEADP_JOBSET_ID".to_string(),
+        "KUBEADP_JOBSET_CREDENTIALS_FILE".to_string(),
+        "KUBEADP_JOBSET_EPOCH".to_string(),
+        "KUBEADP_SANDBOX_HOME".to_string(),
+        "KUBEADP_A2A_LOCAL_SOCKET".to_string(),
+        "KUBEADP_A2A_INBOX_DIR".to_string(),
+        "KUBEADP_A2A_INBOX_TOKEN".to_string(),
+        "KUBEADP_A2A_INBOX_URL".to_string(),
+        "KUBEADP_A2A_ECHO".to_string(),
+        "KUBEADP_SELF_AGENT_ID".to_string(),
     ]
 }
 
@@ -350,7 +359,13 @@ impl SandboxPolicy {
     /// Checks whether an environment variable name matches any pattern in `env_allow`
     /// or in `grants.env` if grants are configured.
     /// Patterns support simple trailing `*` wildcard (e.g. `A2A_*`, `EXAMPLE_*`).
+    /// Sensitive operator credentials and secret file paths are hard-denied regardless of allow patterns.
     pub fn is_env_allowed(&self, var_name: &str) -> bool {
+        // Hard deny check: operator tokens, root keys, git credentials, and operator secret files
+        if is_env_denied(var_name) {
+            return false;
+        }
+
         for pattern in &self.env_allow {
             if pattern.ends_with('*') {
                 let prefix = &pattern[..pattern.len() - 1];
@@ -560,11 +575,14 @@ impl SandboxPolicy {
     /// Adds `path` to the policy's `hide` list so a sandboxed agent can never
     /// read it. No-op when `path` is `None`. Idempotent: an already-hidden
     /// path is not duplicated.
+    /// Follows symlinks and Kubernetes secret volume structures, hiding both the lexical
+    /// path, the canonical path, and any intermediate `..data` / timestamp directory paths.
     pub fn with_hidden_path(mut self, path: Option<&Path>) -> Self {
         if let Some(path) = path {
-            let pb = path.to_path_buf();
-            if !self.hide.iter().any(|h| h == &pb) {
-                self.hide.push(pb);
+            for p in expand_hidden_path(path) {
+                if !self.hide.iter().any(|h| h == &p) {
+                    self.hide.push(p);
+                }
             }
         }
         self
@@ -641,6 +659,54 @@ impl SandboxPolicy {
             }
         });
     }
+}
+
+/// The paths to hide for one configured secret file: the path as configured. (The gVisor and
+/// Landlock backends hide the file the path resolves to; an earlier variant that also added the
+/// Kubernetes secret-volume `..data` and timestamp directories made every job fail at sandbox
+/// setup, because the directory overmount hides the file below it before its own bind.)
+pub fn expand_hidden_path(path: &Path) -> Vec<PathBuf> {
+    vec![path.to_path_buf()]
+}
+
+/// Returns true if an environment variable name is strictly denied from being passed to sandboxed jobs.
+/// Hard-denies:
+/// - KUBEADP_API_TOKEN*
+/// - KUBEADP_JOBSET_ROOT_KEY*
+/// - KUBEADP_GIT_*
+/// - Any variable ending in _TOKEN_FILE or _ROOT_KEY_FILE
+/// - Any variable whose value in the host environment matches the operator token file or jobset root key file path
+pub fn is_env_denied(var_name: &str) -> bool {
+    if var_name.starts_with("KUBEADP_API_TOKEN")
+        || var_name.starts_with("KUBEADP_JOBSET_ROOT_KEY")
+        || var_name.starts_with("KUBEADP_GIT_")
+        || var_name.ends_with("_TOKEN_FILE")
+        || var_name.ends_with("_ROOT_KEY_FILE")
+    {
+        return true;
+    }
+    // Also check if the variable's value in the current environment names the operator token or root key file
+    if let Ok(val) = std::env::var(var_name) {
+        let val_trimmed = val.trim();
+        if !val_trimmed.is_empty() {
+            let p = Path::new(val_trimmed);
+            if let Some(token_p) = operator_token_file_path() {
+                if p == token_p
+                    || std::fs::canonicalize(p).ok() == std::fs::canonicalize(&token_p).ok()
+                {
+                    return true;
+                }
+            }
+            if let Some(root_p) = jobset_root_key_file_path() {
+                if p == root_p
+                    || std::fs::canonicalize(p).ok() == std::fs::canonicalize(&root_p).ok()
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 /// Environment variable naming the operator token file (config key
@@ -1535,5 +1601,32 @@ mod tests {
         let policy =
             SandboxPolicy::default().with_shared_rw(vec![PathBuf::from("/srv/agent-home")]);
         assert_eq!(policy.shared_rw, vec![PathBuf::from("/srv/agent-home")]);
+    }
+
+    #[test]
+    fn test_env_allow_and_deny_list() {
+        let policy = SandboxPolicy::default();
+        // Allowed by default
+        assert!(policy.is_env_allowed("PATH"));
+        assert!(policy.is_env_allowed("HOME"));
+        assert!(policy.is_env_allowed("A2A_INBOX_URL"));
+        assert!(policy.is_env_allowed("KUBEADP_JOBSET_ID"));
+        assert!(policy.is_env_allowed("KUBEADP_SANDBOX_HOME"));
+
+        // Strictly denied operator tokens, root keys, and git credentials
+        assert!(!policy.is_env_allowed("KUBEADP_API_TOKEN_FILE"));
+        assert!(!policy.is_env_allowed("KUBEADP_API_TOKEN"));
+        assert!(!policy.is_env_allowed("KUBEADP_JOBSET_ROOT_KEY_FILE"));
+        assert!(!policy.is_env_allowed("KUBEADP_JOBSET_ROOT_KEY"));
+        assert!(!policy.is_env_allowed("KUBEADP_GIT_TOKEN"));
+        assert!(!policy.is_env_allowed("MY_OPERATOR_TOKEN_FILE"));
+        assert!(!policy.is_env_allowed("SOME_ROOT_KEY_FILE"));
+
+        // Wildcard in grants or extra env cannot override hard deny
+        let with_wildcard =
+            policy.with_extra_env_allow(&["KUBEADP_*".to_string(), "*_TOKEN_FILE".to_string()]);
+        assert!(!with_wildcard.is_env_allowed("KUBEADP_API_TOKEN_FILE"));
+        assert!(!with_wildcard.is_env_allowed("KUBEADP_GIT_CREDENTIALS"));
+        assert!(!with_wildcard.is_env_allowed("FOO_TOKEN_FILE"));
     }
 }

@@ -84,7 +84,7 @@ function SearchableSelect({
         id={id}
         onClick={() => setOpen(!open)}
         className={`
-          flex items-center justify-between w-full rounded-lg border bg-white shadow-sm text-sm text-left px-3 py-2 transition-colors
+          flex items-center justify-between gap-3 w-full rounded-lg border bg-white shadow-sm text-sm text-left px-3 py-2 transition-colors
           ${open
             ? 'border-primary-500 ring-1 ring-primary-200'
             : 'border-stone-200 hover:border-stone-300'

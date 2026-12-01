@@ -85,6 +85,7 @@ func init() {
 	jobSubmitCmd.Flags().StringVar(&jobSubmitTokenFile, "token-file", "", "Path to the bearer token file")
 	jobSubmitCmd.Flags().StringVar(&jobSubmitProject, "project", "workspace", "Project (git repository directory under the worker workspace root) the job runs in")
 	jobSubmitCmd.Flags().StringVar(&jobSubmitEngine, "engine", "opencode", "Engine for job execution (opencode, agy, claude)")
+	jobSubmitCmd.Flags().StringVar(&jobSubmitModel, "model", "", "Model for job execution")
 	jobSubmitCmd.Flags().StringVar(&jobSubmitEffort, "effort", "", "Effort level")
 	jobSubmitCmd.Flags().StringVar(&jobSubmitGitRef, "git-ref", "", "Git ref to checkout")
 	jobSubmitCmd.Flags().BoolVar(&jobSubmitSandbox, "sandbox", false, "Sandbox mode toggle")
@@ -156,7 +157,7 @@ func (d *jobData) status() string {
 // isTerminalJobStatus reports whether the job can no longer change status.
 func isTerminalJobStatus(s string) bool {
 	switch s {
-	case "done", "failed", "self-terminated", "incomplete", "quota-exhausted", "killed":
+	case "done", "failed", "self-terminated", "incomplete", "quota-exhausted", "killed", "lost":
 		return true
 	}
 	return false
@@ -455,6 +456,13 @@ func runJobSubmit(cmd *cobra.Command, args []string) error {
 
 	waitForWorker(ctx, client, workerReadyTimeout, 2*time.Second)
 
+	hindsight := jobSubmitHindsight
+	if hindsight == "true" {
+		hindsight = "on"
+	} else if hindsight == "false" {
+		hindsight = "off"
+	}
+
 	jobID, err := client.submit(ctx, jobCreateRequest{
 		Project:          project,
 		Prompt:           prompt,
@@ -468,7 +476,7 @@ func runJobSubmit(cmd *cobra.Command, args []string) error {
 		Proxy:            jobSubmitProxy,
 		JobsetID:         jobSubmitJobsetID,
 		AddDirs:          jobSubmitAddDirs,
-		Hindsight:        jobSubmitHindsight,
+		Hindsight:        hindsight,
 		HindsightBank:    jobSubmitHindsightBank,
 		HindsightQuery:   jobSubmitHindsightQuery,
 		FromWorktree:     jobSubmitFromWorktree,

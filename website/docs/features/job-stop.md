@@ -21,6 +21,10 @@ When this annotation is detected:
 - Job status is set to `Phase=Completed` with a `Stopped` condition
 - The `Stopped` condition has reason `UserStopped`
 
+### Attached Jobs
+
+Jobs attached to an existing worker job via `spec.attach` also honor the `kubeadp.io/stop=true` annotation and `spec.timeout`. When stopped or timed out, the attached worker job is killed and the Job transitions to `Phase=Completed` with condition `Stopped`.
+
 ## Checking Stopped Job Status
 
 ```bash

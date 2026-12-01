@@ -272,16 +272,20 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		return ctrl.Result{}, err
 	}
 
-	// Worker sync: sync info, capabilities, models, quota, projects, auth status, remote-control status
-	workerSyncInterval, syncErr := r.syncAgentWorker(ctx, &agent)
-	if syncErr != nil {
-		logger.Error(syncErr, "Worker sync failed")
-	}
+	var workerSyncInterval time.Duration
+	if !agent.Spec.Suspend {
+		// Worker sync: sync info, capabilities, models, quota, projects, auth status, remote-control status
+		var syncErr error
+		workerSyncInterval, syncErr = r.syncAgentWorker(ctx, &agent)
+		if syncErr != nil {
+			logger.Error(syncErr, "Worker sync failed")
+		}
 
-	// If worker sync updated conditions or ready state, update Agent status again
-	if err := r.updateAgentStatus(ctx, &agent); err != nil {
-		logger.Error(err, "Failed to update Agent status after worker sync")
-		return ctrl.Result{}, err
+		// If worker sync updated conditions or ready state, update Agent status again
+		if err := r.updateAgentStatus(ctx, &agent); err != nil {
+			logger.Error(err, "Failed to update Agent status after worker sync")
+			return ctrl.Result{}, err
+		}
 	}
 
 	// Reconcile share token Secret (after status update to check Ready).
@@ -1029,7 +1033,24 @@ func (r *AgentReconciler) reconcileKubeadpSecret(ctx context.Context, agent *kub
 	logger.Info("Creating kubeadp Secret", "secret", secretName, "peerGroup", agent.Spec.PeerGroup)
 	if err := r.Create(ctx, secret); err != nil {
 		if apierrors.IsAlreadyExists(err) {
-			return nil
+			if !grouped {
+				return nil
+			}
+			// Another member created the group Secret concurrently; re-fetch and attach our OwnerReference.
+			var existing corev1.Secret
+			if getErr := r.Get(ctx, client.ObjectKey{Namespace: agent.Namespace, Name: secretName}, &existing); getErr != nil {
+				return fmt.Errorf("failed to re-fetch group Secret after conflict: %w", getErr)
+			}
+			before := len(existing.OwnerReferences)
+			if ownerErr := controllerutil.SetOwnerReference(agent, &existing, r.Scheme); ownerErr != nil {
+				return fmt.Errorf("failed to add owner reference on group Secret: %w", ownerErr)
+			}
+			if len(existing.OwnerReferences) != before {
+				if updErr := r.Update(ctx, &existing); updErr != nil {
+					return fmt.Errorf("failed to update group Secret owners: %w", updErr)
+				}
+			}
+			return r.deleteIfExists(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName(agent.Name), Namespace: agent.Namespace}})
 		}
 		return fmt.Errorf("failed to create kubeadp Secret: %w", err)
 	}

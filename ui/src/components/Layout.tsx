@@ -65,15 +65,17 @@ function Layout() {
   const sidebarContent = (
     <div className="flex flex-col h-full">
       {/* Logo / Brand */}
-      <div className="flex items-center justify-between px-4 h-14 shadow-[0_1px_0_0_rgba(0,0,0,0.06)] flex-shrink-0">
+      <div className="flex items-center justify-between gap-3 px-4 h-14 shadow-[0_1px_0_0_rgba(0,0,0,0.06)] flex-shrink-0">
         <NavLink to="/" className="flex items-center gap-2.5 group">
-          <img src={logoImg} alt="kubeadp" className="w-7 h-7 rounded-lg" />
+          <img src={logoImg} alt="kubeadp" className="w-7 h-7 rounded-lg hue-rotate-[145deg]" />
           <span className="font-display font-semibold text-sm text-sidebar-text tracking-tight">
             kubeadp
           </span>
         </NavLink>
         <button
           onClick={() => setSidebarOpen(!sidebarOpen)}
+          aria-label="Collapse sidebar"
+          title="Collapse sidebar"
           className="hidden lg:flex items-center justify-center w-6 h-6 rounded text-sidebar-muted hover:text-sidebar-text hover:bg-sidebar-hover transition-colors"
         >
           <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -288,7 +290,7 @@ function Layout() {
           <div className="hidden lg:flex flex-col items-center py-3 gap-2 h-full shadow-[1px_0_0_0_rgba(0,0,0,0.06)]">
             {/* Collapsed sidebar */}
             <NavLink to="/" className="w-9 h-9 rounded-lg flex items-center justify-center mb-2">
-              <img src={logoImg} alt="kubeadp" className="w-7 h-7 rounded-lg" />
+              <img src={logoImg} alt="kubeadp" className="w-7 h-7 rounded-lg hue-rotate-[145deg]" />
             </NavLink>
             <button
               onClick={() => setSidebarOpen(true)}
@@ -386,6 +388,19 @@ function Layout() {
               </svg>
             </NavLink>
             <NavLink
+              to="/sessions"
+              className={({ isActive }) =>
+                `w-9 h-9 rounded-lg flex items-center justify-center transition-colors ${
+                  isActive ? 'text-primary-700 bg-primary-50' : 'text-sidebar-muted hover:text-sidebar-text hover:bg-sidebar-hover'
+                }`
+              }
+              title="Sessions"
+            >
+              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M4 17l6-6-6-6M12 19h8" />
+              </svg>
+            </NavLink>
+            <NavLink
               to="/registries"
               className={({ isActive }) =>
                 `w-9 h-9 rounded-lg flex items-center justify-center transition-colors ${
@@ -422,9 +437,11 @@ function Layout() {
       {/* Main content area */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top bar - mobile only + breadcrumb area */}
-        <header className="h-14 flex items-center justify-between px-4 lg:px-6 shadow-[0_1px_0_0_rgba(0,0,0,0.06)] bg-white/60 backdrop-blur-sm flex-shrink-0 relative z-20">
+        <header className="h-14 flex items-center justify-between gap-3 px-4 lg:px-6 shadow-[0_1px_0_0_rgba(0,0,0,0.06)] bg-white/60 backdrop-blur-sm flex-shrink-0 relative z-20">
           <button
             onClick={() => setMobileSidebarOpen(true)}
+            aria-label="Open navigation menu"
+            title="Open navigation menu"
             className="lg:hidden flex items-center justify-center w-8 h-8 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors"
           >
             <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">

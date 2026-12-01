@@ -94,7 +94,9 @@ function JobDetailPage() {
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
 
   const hashTab = location.hash.replace('#', '') as JobTabId;
-  const initialTab: JobTabId = ['overview', 'logs', 'yaml'].includes(hashTab) ? hashTab : 'overview';
+  const initialTab: JobTabId = ['overview', 'logs', 'yaml', 'diff', 'files', 'todo'].includes(hashTab)
+    ? hashTab
+    : 'overview';
   const [activeTab, setActiveTab] = useState<JobTabId>(initialTab);
 
   const handleTabChange = (tab: JobTabId) => {
@@ -181,7 +183,7 @@ function JobDetailPage() {
       <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card">
         {/* Header */}
         <div className="px-6 py-5 border-b border-stone-100">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-3">
             <div>
               <div className="flex items-center gap-2.5">
                 <h2 className="font-display text-xl font-bold text-stone-900">{job.name}</h2>
@@ -248,6 +250,7 @@ function JobDetailPage() {
               namespace={namespace!}
               name={name!}
               agentName={job.agentRef?.name}
+              jobId={job.jobId}
               engine={job.worker?.engine}
               workerStatus={job.worker?.status}
               isCompleted={job.phase === 'Completed' || job.phase === 'Failed'}
@@ -360,7 +363,7 @@ function JobDetailPage() {
                 <dd className="space-y-2">
                   {job.conditions.map((condition, idx) => (
                     <div key={idx} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-3">
                         <span className="font-medium text-sm text-stone-800">{condition.type}</span>
                         <span
                           className={`text-[11px] px-2 py-0.5 rounded-md border font-medium ${

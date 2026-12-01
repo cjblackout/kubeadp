@@ -47,6 +47,7 @@ var (
 	serverAuthAllowAnon  bool
 	serverCORSAllowedOri []string
 	serverAPIRateLimit   int
+	serverTrustedProxies []string
 
 	oidcIssuer          string
 	oidcDiscoveryURL    string
@@ -79,6 +80,7 @@ func init() {
 		"Allow anonymous requests when auth is enabled (for development)")
 	serverCmd.Flags().StringSliceVar(&serverCORSAllowedOri, "cors-allowed-origins", nil,
 		"Comma-separated list of allowed CORS origins (e.g., 'http://localhost:3000,https://dashboard.example.com')")
+	serverCmd.Flags().StringSliceVar(&serverTrustedProxies, "trusted-proxy-cidrs", nil, "CIDRs (or IPs) of reverse proxies whose X-Forwarded-For is trusted for the client IP (share-link allowedIPs, rate limits); empty ignores forwarded headers")
 	serverCmd.Flags().IntVar(&serverAPIRateLimit, "api-rate-limit", 0,
 		"Maximum number of concurrent API requests (0 = unlimited)")
 
@@ -123,6 +125,7 @@ func runServer(cmd *cobra.Command, args []string) error {
 		AuthAllowAnonymous: serverAuthAllowAnon,
 		CORSAllowedOrigins: serverCORSAllowedOri,
 		APIRateLimit:       serverAPIRateLimit,
+		TrustedProxyCIDRs:  serverTrustedProxies,
 	}
 
 	if oidcIssuer != "" {

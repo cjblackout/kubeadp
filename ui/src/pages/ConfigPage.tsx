@@ -82,7 +82,7 @@ function ConfigPage() {
           </p>
           {isNotFound && (
             <div className="mt-4">
-              <div className="flex items-center justify-between mb-2">
+              <div className="flex items-center justify-between gap-3 mb-2">
                 <p className="text-xs font-medium text-amber-700">Apply this YAML to get started:</p>
                 <CopyButton text={CONFIG_TEMPLATE} label="Copy YAML template" />
               </div>
@@ -106,7 +106,7 @@ function ConfigPage() {
       <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card">
         {/* Header */}
         <div className="px-6 py-5 border-b border-stone-100">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-3">
             <div>
               <h2 className="font-display text-xl font-bold text-stone-900">Cluster Configuration</h2>
               <p className="text-xs text-stone-400 mt-0.5">System-wide settings for kubeadp</p>

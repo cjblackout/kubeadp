@@ -4,6 +4,8 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -68,8 +70,8 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 	// Fetch job
 	wjob, err := client.Get(ctx, jobID)
 	if err != nil {
-		// Check if unreachable
-		if apiErr, ok := err.(*kubeadp.APIError); ok && apiErr.Status == 404 {
+		var apiErr *kubeadp.APIError
+		if kubeadp.IsNotFound(err) || (stderrors.As(err, &apiErr) && apiErr.Status == 404) {
 			// Job not found on worker -> lost
 			if job.Status.Worker == nil {
 				job.Status.Worker = &kubeadpv1alpha1.WorkerJobStatus{}
@@ -81,24 +83,62 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 				job.Status.CompletionTime = &now
 			}
 			meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
-				Type:    kubeadpv1alpha1.ReasonJobLost,
+				Type:    kubeadpv1alpha1.ConditionTypeJobLost,
 				Status:  metav1.ConditionTrue,
 				Reason:  kubeadpv1alpha1.ReasonJobLost,
 				Message: fmt.Sprintf("job %s was lost on worker", jobID),
 			})
-			_ = r.Status().Update(ctx, job)
+			if err := r.Status().Update(ctx, job); err != nil {
+				return ctrl.Result{}, err
+			}
 			return ctrl.Result{}, nil
 		}
 
-		// Failure to reach worker sets WorkerReachable=False, never fails the Job
+		// Failure to reach worker sets WorkerReachable=False, never fails the Job unless unreachable past grace
 		logger.V(1).Info("worker unreachable during job sync", "error", err)
+		reachableCond := meta.FindStatusCondition(job.Status.Conditions, kubeadpv1alpha1.ConditionTypeWorkerReachable)
+		unreachableDuration := time.Duration(0)
+		if reachableCond != nil && reachableCond.Status == metav1.ConditionFalse {
+			unreachableDuration = time.Since(reachableCond.LastTransitionTime.Time)
+		}
+
 		meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
 			Type:    kubeadpv1alpha1.ConditionTypeWorkerReachable,
 			Status:  metav1.ConditionFalse,
-			Reason:  "WorkerUnreachable",
+			Reason:  kubeadpv1alpha1.ReasonWorkerUnreachable,
 			Message: err.Error(),
 		})
-		_ = r.Status().Update(ctx, job)
+
+		// Unreachable worker for > grace (default 2m) after Agent became not ready:
+		// If Agent pod restarted or changed UID with persistence off -> mark lost
+		const workerUnreachableGrace = 2 * time.Minute
+		persistenceOff := agent.Spec.Persistence == nil || (agent.Spec.Persistence.Sessions == nil && agent.Spec.Persistence.Workspace == nil)
+		if unreachableDuration > workerUnreachableGrace && (!agent.Status.Ready || agent.Status.Worker == nil || !agent.Status.Worker.Ready) && persistenceOff {
+			logger.Info("worker unreachable beyond grace period with persistence off, marking job lost", "job", job.Name, "jobID", jobID)
+			if job.Status.Worker == nil {
+				job.Status.Worker = &kubeadpv1alpha1.WorkerJobStatus{}
+			}
+			job.Status.Worker.Status = "lost"
+			job.Status.Phase = kubeadpv1alpha1.JobPhaseFailed
+			now := metav1.Now()
+			if job.Status.CompletionTime == nil {
+				job.Status.CompletionTime = &now
+			}
+			meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
+				Type:    kubeadpv1alpha1.ConditionTypeJobLost,
+				Status:  metav1.ConditionTrue,
+				Reason:  kubeadpv1alpha1.ReasonJobLost,
+				Message: fmt.Sprintf("job %s was lost on worker due to unreachable agent restart without persistence", jobID),
+			})
+			if err := r.Status().Update(ctx, job); err != nil {
+				return ctrl.Result{}, err
+			}
+			return ctrl.Result{}, nil
+		}
+
+		if err := r.Status().Update(ctx, job); err != nil {
+			return ctrl.Result{}, err
+		}
 		return ctrl.Result{RequeueAfter: 10 * time.Second}, nil
 	}
 
@@ -131,7 +171,7 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 		}
 	}
 
-	// Query todo and permissions while running if supported
+	// Query todo, permissions, and diff stat while running if supported
 	if wjob.Status == "running" {
 		if todoList, err := client.Todo(ctx, jobID); err == nil {
 			var items []kubeadpv1alpha1.TodoItemStatus
@@ -145,6 +185,9 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 		}
 		if perms, err := client.Permissions(ctx, jobID); err == nil {
 			job.Status.Worker.PendingPermissions = int32(len(perms))
+		}
+		if diffStr, err := client.Diff(ctx, jobID, true); err == nil && diffStr != "" {
+			job.Status.Worker.Diff = parseDiffStat(diffStr)
 		}
 	}
 
@@ -240,6 +283,14 @@ func mapWorkerStatusToJobOutcome(job *kubeadpv1alpha1.Job, status string) {
 			Reason:  workerStatusReason(status),
 			Message: fmt.Sprintf("Job stopped with status %s", status),
 		})
+	case "lost":
+		job.Status.Phase = kubeadpv1alpha1.JobPhaseFailed
+		meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
+			Type:    kubeadpv1alpha1.ConditionTypeJobLost,
+			Status:  metav1.ConditionTrue,
+			Reason:  workerStatusReason(status),
+			Message: fmt.Sprintf("Job lost on worker with status %s", status),
+		})
 	}
 }
 
@@ -258,6 +309,8 @@ func workerStatusReason(status string) string {
 		return kubeadpv1alpha1.ReasonJobKilled
 	case "self-terminated":
 		return kubeadpv1alpha1.ReasonJobSelfTerminated
+	case "lost":
+		return kubeadpv1alpha1.ReasonJobLost
 	}
 	var b strings.Builder
 	upper := true
@@ -291,35 +344,86 @@ func isTerminalJobStatus(s string) bool {
 	return false
 }
 
-// parseDiffStat parses summary line of git diff --stat (e.g., "3 files changed, 25 insertions(+), 5 deletions(-)")
+// parseDiffStat parses diff stat output. It supports:
+// 1. JSON payload: {"files":[{"status":"M","size":10,"path":"foo.go"},...]}
+// 2. Worker text stat columns: "STATUS  SIZE  PATH" (e.g., "M  10  foo.go")
+// 3. Git diff --stat summary: "3 files changed, 25 insertions(+), 5 deletions(-)"
 func parseDiffStat(diff string) *kubeadpv1alpha1.DiffStat {
-	lines := strings.Split(strings.TrimSpace(diff), "\n")
+	trimmed := strings.TrimSpace(diff)
+	if trimmed == "" {
+		return nil
+	}
+
+	// 1. Try parsing JSON format
+	var wrapper struct {
+		Files []struct {
+			Status string `json:"status"`
+			Size   int64  `json:"size"`
+			Path   string `json:"path"`
+		} `json:"files"`
+	}
+	if err := json.Unmarshal([]byte(trimmed), &wrapper); err == nil && len(wrapper.Files) > 0 {
+		return &kubeadpv1alpha1.DiffStat{
+			Files: int32(len(wrapper.Files)),
+		}
+	}
+
+	lines := strings.Split(trimmed, "\n")
 	if len(lines) == 0 {
 		return nil
 	}
-	lastLine := strings.TrimSpace(lines[len(lines)-1])
-	parts := strings.Split(lastLine, ",")
 
-	var files, adds, dels int32
-	for _, p := range parts {
-		p = strings.TrimSpace(p)
-		fields := strings.Fields(p)
-		if len(fields) > 0 {
-			if v, err := strconv.ParseInt(fields[0], 10, 32); err == nil {
-				if strings.Contains(p, "file") {
-					files = int32(v)
-				} else if strings.Contains(p, "insertion") {
-					adds = int32(v)
-				} else if strings.Contains(p, "deletion") {
-					dels = int32(v)
+	// 2. Try git summary line on the last line (e.g. "3 files changed, 25 insertions(+), 5 deletions(-)")
+	lastLine := strings.TrimSpace(lines[len(lines)-1])
+	if strings.Contains(lastLine, "changed") {
+		parts := strings.Split(lastLine, ",")
+		var files, adds, dels int32
+		for _, p := range parts {
+			p = strings.TrimSpace(p)
+			fields := strings.Fields(p)
+			if len(fields) > 0 {
+				if v, err := strconv.ParseInt(fields[0], 10, 32); err == nil {
+					if strings.Contains(p, "file") {
+						files = int32(v)
+					} else if strings.Contains(p, "insertion") {
+						adds = int32(v)
+					} else if strings.Contains(p, "deletion") {
+						dels = int32(v)
+					}
 				}
+			}
+		}
+		if files > 0 || adds > 0 || dels > 0 {
+			return &kubeadpv1alpha1.DiffStat{
+				Files:     files,
+				Additions: adds,
+				Deletions: dels,
 			}
 		}
 	}
 
-	return &kubeadpv1alpha1.DiffStat{
-		Files:     files,
-		Additions: adds,
-		Deletions: dels,
+	// 3. Try STATUS  SIZE  PATH format line by line
+	// e.g. "M  10  path/to/file.go" or "A   5  new.txt"
+	var fileCount int32
+	for _, l := range lines {
+		l = strings.TrimSpace(l)
+		if l == "" {
+			continue
+		}
+		fields := strings.Fields(l)
+		if len(fields) >= 3 {
+			// fields[0] is status like "M", "A", "D", "R"
+			// fields[1] is numeric size
+			if _, err := strconv.ParseInt(fields[1], 10, 64); err == nil {
+				fileCount++
+			}
+		}
 	}
+	if fileCount > 0 {
+		return &kubeadpv1alpha1.DiffStat{
+			Files: fileCount,
+		}
+	}
+
+	return &kubeadpv1alpha1.DiffStat{}
 }

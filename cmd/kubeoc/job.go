@@ -51,6 +51,7 @@ Examples:
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			jobName := args[0]
+			namespace = resolveNamespace(namespace)
 
 			cfg, err := getKubeConfig()
 			if err != nil {
@@ -91,13 +92,14 @@ Examples:
 		},
 	}
 
-	cmd.Flags().StringVarP(&namespace, "namespace", "n", "default", "Job namespace")
+	cmd.Flags().StringVarP(&namespace, "namespace", "n", "", "Job namespace (defaults to current kubeconfig context)")
 	return cmd
 }
 
 func newJobLogsCmd() *cobra.Command {
 	var (
 		namespace string
+		container string
 		follow    bool
 	)
 
@@ -112,6 +114,7 @@ Examples:
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			jobName := args[0]
+			namespace = resolveNamespace(namespace)
 
 			cfg, err := getKubeConfig()
 			if err != nil {
@@ -142,7 +145,7 @@ Examples:
 			}
 
 			opts := &corev1.PodLogOptions{
-				Container: "agent",
+				Container: container,
 				Follow:    follow,
 			}
 
@@ -161,7 +164,8 @@ Examples:
 		},
 	}
 
-	cmd.Flags().StringVarP(&namespace, "namespace", "n", "default", "Job namespace")
+	cmd.Flags().StringVarP(&namespace, "namespace", "n", "", "Job namespace (defaults to current kubeconfig context)")
+	cmd.Flags().StringVarP(&container, "container", "c", "", "Container name (optional, defaults to pod default container)")
 	cmd.Flags().BoolVarP(&follow, "follow", "f", false, "Follow log output")
 	return cmd
 }

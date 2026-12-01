@@ -20,8 +20,9 @@ The `timeout` field accepts Go duration strings: `"30m"`, `"1h"`, `"2h30m"`, etc
 
 ## Behavior
 
-- **Clock starts at Running phase**: The timeout is measured from `status.startTime`, not creation time. Queue time (Pending/Queued phases) is excluded.
+- **Clock starts at Running phase**: The timeout is measured from `status.startTime`, not creation time. Queue time (Pending/Queued phases) is excluded; the submit Pod and Agent cold start are included, so leave room for them. A retry starts the clock again.
 - **When timeout is exceeded**: The controller deletes the Pod (SIGTERM), and the Job transitions to `Completed` with condition `Stopped`, reason `Timeout`.
+- **Attached Jobs**: Jobs attached via `spec.attach` honor `spec.timeout` in the same way.
 - **No timeout by default**: If `timeout` is not set, the Job runs indefinitely (backward compatible).
 
 ## Checking timeout status
