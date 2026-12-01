@@ -177,6 +177,7 @@ func (r *CronJobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		log.Info("too many missed schedules, resetting", "missed", missedCount)
 		r.Recorder.Eventf(cronJob, nil, corev1.EventTypeWarning, "TooManyMissed", "Schedule",
 			"Missed %d schedules, resetting to next future schedule", missedCount)
+		cronJob.Status.LastScheduleTime = &metav1.Time{Time: now}
 		r.setCondition(cronJob, ConditionReady, metav1.ConditionTrue, "Scheduled", "Reset after too many missed schedules")
 		if statusErr := r.Status().Update(ctx, cronJob); statusErr != nil {
 			return ctrl.Result{}, statusErr
@@ -402,7 +403,9 @@ func (r *CronJobReconciler) updateLastSuccessfulTime(cronJob *kubeopenv1alpha1.C
 	})
 
 	for _, t := range finishedJobs {
-		if t.Status.Phase == kubeopenv1alpha1.JobPhaseCompleted && t.Status.CompletionTime != nil {
+		if t.Status.Phase == kubeopenv1alpha1.JobPhaseCompleted &&
+			meta.IsStatusConditionTrue(t.Status.Conditions, kubeopenv1alpha1.ConditionTypeSucceeded) &&
+			t.Status.CompletionTime != nil {
 			cronJob.Status.LastSuccessfulTime = t.Status.CompletionTime
 			break
 		}

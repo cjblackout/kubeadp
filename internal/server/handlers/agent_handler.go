@@ -559,7 +559,9 @@ func (h *AgentHandler) UpdateShare(w http.ResponseWriter, r *http.Request) {
 	namespace := chi.URLParam(r, "namespace")
 	name := chi.URLParam(r, "name")
 	ctx := r.Context()
-	k8sClient := h.getClient(ctx)
+	// Authorized via agents/share subresource by authzMiddleware; use server client
+	// so callers with only agents/share do not need full update on agents.
+	k8sClient := h.defaultClient
 
 	var req types.UpdateShareRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -607,7 +609,9 @@ func (h *AgentHandler) DeleteShare(w http.ResponseWriter, r *http.Request) {
 	namespace := chi.URLParam(r, "namespace")
 	name := chi.URLParam(r, "name")
 	ctx := r.Context()
-	k8sClient := h.getClient(ctx)
+	// Authorized via agents/share subresource by authzMiddleware; use server client
+	// so callers with only agents/share do not need full update on agents.
+	k8sClient := h.defaultClient
 
 	var agent kubeopenv1alpha1.Agent
 	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &agent); err != nil {

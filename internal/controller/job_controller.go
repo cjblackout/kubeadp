@@ -415,7 +415,7 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeopenv1alpha1
 				return ctrl.Result{}, err
 			}
 
-			hasQuota, requeueDelay, err := r.checkAgentQuota(ctx, agent)
+			hasQuota, requeueDelay, err := r.checkAgentQuota(ctx, agent, cfg.quota)
 			if err != nil {
 				log.Error(err, "unable to check agent quota")
 				return ctrl.Result{}, err
@@ -575,7 +575,7 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeopenv1alpha1
 			return r.updateJobFailed(ctx, job, kubeopenv1alpha1.ReasonAgentError, fmt.Errorf("failed to get Agent for quota: %v", err))
 		}
 
-		if err := r.recordJobStart(ctx, quotaAgent, job); err != nil {
+		if err := r.recordJobStart(ctx, quotaAgent, job, cfg.quota); err != nil {
 			log.Error(err, "failed to record job start for quota")
 
 			// Refresh job to get latest version before updating status
@@ -595,7 +595,7 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeopenv1alpha1
 
 		// Rollback quota record if it was recorded
 		if quotaAgent != nil {
-			if rollbackErr := r.removeJobStart(ctx, quotaAgent, job); rollbackErr != nil {
+			if rollbackErr := r.removeJobStart(ctx, quotaAgent, job, cfg.quota); rollbackErr != nil {
 				log.Error(rollbackErr, "failed to rollback quota record after Pod creation failure")
 			} else {
 				log.V(1).Info("rolled back quota record", "job", job.Name, "agent", refName)
@@ -1435,7 +1435,7 @@ func (r *JobReconciler) handleQueuedJob(ctx context.Context, job *kubeopenv1alph
 			return ctrl.Result{}, err
 		}
 
-		hasQuota, requeueDelay, err := r.checkAgentQuota(ctx, agent)
+		hasQuota, requeueDelay, err := r.checkAgentQuota(ctx, agent, agentCfg.quota)
 		if err != nil {
 			log.Error(err, "unable to check agent quota")
 			return ctrl.Result{}, err
@@ -1865,14 +1865,13 @@ func calculateQuotaRequeueDelay(history []kubeopenv1alpha1.JobStartRecord, windo
 // Returns (hasQuota, requeueAfter, error):
 //   - hasQuota=true: Job can start immediately
 //   - hasQuota=false: Job should be queued, requeueAfter is the suggested delay
-func (r *JobReconciler) checkAgentQuota(ctx context.Context, agent *kubeopenv1alpha1.Agent) (bool, time.Duration, error) {
+func (r *JobReconciler) checkAgentQuota(ctx context.Context, agent *kubeopenv1alpha1.Agent, quota *kubeopenv1alpha1.QuotaConfig) (bool, time.Duration, error) {
 	log := log.FromContext(ctx)
 
-	if agent.Spec.Quota == nil {
+	if quota == nil {
 		return true, 0, nil
 	}
 
-	quota := agent.Spec.Quota
 	activeRecords := pruneJobStartHistory(agent.Status.JobStartHistory, quota.WindowSeconds)
 	currentCount := int32(len(activeRecords)) //nolint:gosec // len() is always non-negative and bounded by slice capacity
 
@@ -1892,10 +1891,10 @@ func (r *JobReconciler) checkAgentQuota(ctx context.Context, agent *kubeopenv1al
 
 // recordJobStart adds a JobStartRecord to the Agent's status.
 // Uses retry logic for optimistic concurrency conflicts in HA mode.
-func (r *JobReconciler) recordJobStart(ctx context.Context, agent *kubeopenv1alpha1.Agent, job *kubeopenv1alpha1.Job) error {
+func (r *JobReconciler) recordJobStart(ctx context.Context, agent *kubeopenv1alpha1.Agent, job *kubeopenv1alpha1.Job, quota *kubeopenv1alpha1.QuotaConfig) error {
 	log := log.FromContext(ctx)
 
-	if agent.Spec.Quota == nil {
+	if quota == nil {
 		return nil
 	}
 
@@ -1906,15 +1905,10 @@ func (r *JobReconciler) recordJobStart(ctx context.Context, agent *kubeopenv1alp
 			return err
 		}
 
-		// Check if quota is still configured (could be removed between retries)
-		if freshAgent.Spec.Quota == nil {
-			return nil
-		}
-
 		// Prune old records and add new one
 		freshAgent.Status.JobStartHistory = pruneJobStartHistory(
 			freshAgent.Status.JobStartHistory,
-			freshAgent.Spec.Quota.WindowSeconds,
+			quota.WindowSeconds,
 		)
 		freshAgent.Status.JobStartHistory = append(freshAgent.Status.JobStartHistory, kubeopenv1alpha1.JobStartRecord{
 			JobName:      job.Name,
@@ -1943,10 +1937,10 @@ func (r *JobReconciler) recordJobStart(ctx context.Context, agent *kubeopenv1alp
 
 // removeJobStart removes a job start record from Agent status.
 // This is used to rollback quota recording when Pod creation fails.
-func (r *JobReconciler) removeJobStart(ctx context.Context, agent *kubeopenv1alpha1.Agent, job *kubeopenv1alpha1.Job) error {
+func (r *JobReconciler) removeJobStart(ctx context.Context, agent *kubeopenv1alpha1.Agent, job *kubeopenv1alpha1.Job, quota *kubeopenv1alpha1.QuotaConfig) error {
 	log := log.FromContext(ctx)
 
-	if agent.Spec.Quota == nil {
+	if quota == nil {
 		return nil
 	}
 

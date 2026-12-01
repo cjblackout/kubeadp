@@ -363,7 +363,7 @@ When [Agent Share Links](features/share-link.md) are enabled, the controller gen
 - **Token**: 32-byte random value, base64url-encoded (no padding)
 - **Storage**: Secret `{agent-name}-share` in the Agent's namespace
 - **Authentication**: Token-based, no Kubernetes credentials required
-- **Authorization**: Optional CIDR allowlist (`allowedIPs`) and expiry (`expiresAt`)
+- **Authorization**: Optional CIDR allowlist (`allowedIPs`) and expiry (`expiresAt`). The client IP is the direct peer address; behind a reverse proxy or gateway set `server.trustedProxyCIDRs` (chart) / `--trusted-proxy-cidrs` to the proxy addresses so `X-Forwarded-For` is honoured for requests from them (otherwise every client appears with the proxy address and a forged header is never trusted)
 - **Audit**: All share link access is logged in the server access log
 - **Cleanup**: Secret and corresponding Deployment volume are removed when `share.enabled` is set to `false`
 

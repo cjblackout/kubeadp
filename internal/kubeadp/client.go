@@ -154,6 +154,22 @@ func New(baseURL, token string, opts ...Option) (*Client, error) {
 	return client, nil
 }
 
+// streamingHTTPClient returns a shallow copy of c.HTTP with Timeout disabled
+// so long-lived streaming responses (SSE Events, Export) are bounded by ctx
+// cancellation rather than the per-request HTTP client timeout.
+func (c *Client) streamingHTTPClient() *http.Client {
+	if c.HTTP == nil {
+		return &http.Client{
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
+	}
+	clone := *c.HTTP
+	clone.Timeout = 0
+	return &clone
+}
+
 // CommandEnvelope is the standard envelope returned by many kubeadp-agent worker endpoints.
 type CommandEnvelope struct {
 	StdoutLines []string        `json:"stdout_lines,omitempty"`

@@ -1,0 +1,106 @@
+// Copyright Contributors to the KubeOpenCode project
+
+//go:build !integration
+
+package controller
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/events"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+)
+
+func TestAgentSessionReconcileRecordsSessionStopError(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatalf("add corev1: %v", err)
+	}
+	if err := kubeopenv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("add kubeopenv1alpha1: %v", err)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/sessions/sess-1"):
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"name":"sess-1","status":"running","paused":false}`))
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/sessions/sess-1/stop"):
+			http.Error(w, `{"error":"supervisor refused stop"}`, http.StatusInternalServerError)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	agent := &kubeopenv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "orch-1",
+			Namespace: "default",
+		},
+		Spec: kubeopenv1alpha1.AgentSpec{
+			Role: kubeopenv1alpha1.AgentRoleOrchestrator,
+		},
+		Status: kubeopenv1alpha1.AgentStatus{
+			URL: srv.URL,
+		},
+	}
+	session := &kubeopenv1alpha1.AgentSession{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "sess-1",
+			Namespace: "default",
+		},
+		Spec: kubeopenv1alpha1.AgentSessionSpec{
+			AgentRef:  kubeopenv1alpha1.LocalAgentReference{Name: "orch-1"},
+			Suspended: true,
+		},
+	}
+
+	c := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(agent, session).
+		WithStatusSubresource(agent, session).
+		Build()
+
+	recorder := events.NewFakeRecorder(10)
+	r := &AgentSessionReconciler{
+		Client:   c,
+		Scheme:   scheme,
+		Recorder: recorder,
+	}
+
+	if _, err := r.Reconcile(context.Background(), ctrl.Request{
+		NamespacedName: types.NamespacedName{Name: session.Name, Namespace: session.Namespace},
+	}); err != nil {
+		t.Fatalf("Reconcile returned error: %v", err)
+	}
+
+	var updated kubeopenv1alpha1.AgentSession
+	if err := c.Get(context.Background(), types.NamespacedName{Name: session.Name, Namespace: session.Namespace}, &updated); err != nil {
+		t.Fatalf("get session failed: %v", err)
+	}
+	cond := meta.FindStatusCondition(updated.Status.Conditions, SessionConditionSupervised)
+	if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != "SessionStopFailed" {
+		t.Fatalf("expected Supervised=False with reason SessionStopFailed, got %+v", cond)
+	}
+	select {
+	case ev := <-recorder.Events:
+		if !strings.Contains(ev, "SessionStopFailed") {
+			t.Errorf("expected SessionStopFailed warning event, got %q", ev)
+		}
+	default:
+		t.Error("expected a Warning event to be recorded")
+	}
+}

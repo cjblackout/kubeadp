@@ -306,7 +306,6 @@ func (h *AgentSessionHandler) forwardSessionAction(w http.ResponseWriter, r *htt
 		return
 	}
 
-	var s *kubeopenv1alpha1.AgentSession
 	var actErr error
 	switch action {
 	case "start":
@@ -326,7 +325,6 @@ func (h *AgentSessionHandler) forwardSessionAction(w http.ResponseWriter, r *htt
 	var session kubeopenv1alpha1.AgentSession
 	_ = k8sClient.Get(ctx, clientKey(namespace, name), &session)
 	writeJSON(w, http.StatusOK, h.toResponse(&session))
-	_ = s
 }
 
 func (h *AgentSessionHandler) getWorkerClientForSession(ctx context.Context, k8sClient client.Client, namespace, name string) (*kubeadp.Client, error) {
