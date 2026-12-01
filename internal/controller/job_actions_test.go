@@ -18,6 +18,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/kubeadp"
+	fakekubeadp "github.com/cjblackout/kubeadp/internal/kubeadp/fake"
 )
 
 func TestReconcileJobActions_AllTypesAndIdempotence(t *testing.T) {
@@ -311,5 +313,69 @@ func TestActionErrorHasEmptyResult(t *testing.T) {
 	}
 	if action.Result != "" {
 		t.Fatalf("expected action Result to be empty on error, got %q", action.Result)
+	}
+}
+
+func TestExecuteWorkerActionEmitsNewFields(t *testing.T) {
+	f := fakekubeadp.New("token")
+	defer f.Close()
+	f.AddJob(&kubeadp.Job{JobID: "job-1", Status: "running"})
+
+	cases := []struct {
+		name         string
+		req          kubeadpv1alpha1.JobActionRequest
+		wantMethod   string
+		bodyContains []string
+	}{
+		{
+			name:         "retry hindsight",
+			req:          kubeadpv1alpha1.JobActionRequest{Type: "retry", Prompt: "p", Hindsight: "on", HindsightQuery: "q"},
+			wantMethod:   http.MethodPost,
+			bodyContains: []string{`"hindsight":"on"`, `"hindsight_query":"q"`, `"prompt":"p"`},
+		},
+		{
+			name:         "clean force purge",
+			req:          kubeadpv1alpha1.JobActionRequest{Type: "clean", Force: true, PurgeLog: true},
+			wantMethod:   http.MethodDelete,
+			bodyContains: nil,
+		},
+		{
+			name:         "revert commit",
+			req:          kubeadpv1alpha1.JobActionRequest{Type: "revert", Commit: "abc"},
+			wantMethod:   http.MethodPost,
+			bodyContains: []string{`"commit":"abc"`},
+		},
+		{
+			name:         "revert prompt fallback",
+			req:          kubeadpv1alpha1.JobActionRequest{Type: "revert", Prompt: "old"},
+			wantMethod:   http.MethodPost,
+			bodyContains: []string{`"commit":"old"`},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := fakekubeadp.New("token")
+			defer f.Close()
+			f.AddJob(&kubeadp.Job{JobID: "job-1", Status: "running"})
+			client, err := kubeadp.New(f.URL(), "token")
+			if err != nil {
+				t.Fatalf("kubeadp.New failed: %v", err)
+			}
+			_, err = executeWorkerAction(context.Background(), client, "job-1", tc.req)
+			if err != nil {
+				t.Fatalf("executeWorkerAction failed: %v", err)
+			}
+			reqs := f.Requests()
+			last := reqs[len(reqs)-1]
+			if last.Method != tc.wantMethod {
+				t.Fatalf("expected %s, got %s to %s", tc.wantMethod, last.Method, last.Path)
+			}
+			for _, c := range tc.bodyContains {
+				if !strings.Contains(string(last.Body), c) {
+					t.Errorf("request body %s missing %q", string(last.Body), c)
+				}
+			}
+		})
 	}
 }

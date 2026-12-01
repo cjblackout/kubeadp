@@ -217,17 +217,21 @@ func (h *JobActionHandler) Retry(w http.ResponseWriter, r *http.Request) {
 	jobName := chi.URLParam(r, "name")
 
 	var req struct {
-		Prompt string `json:"prompt"`
-		Model  string `json:"model"`
+		Prompt         string `json:"prompt"`
+		Model          string `json:"model"`
+		Hindsight      string `json:"hindsight"`
+		HindsightQuery string `json:"hindsight_query"`
 	}
 	if !decodeOptionalJSON(w, r, &req) {
 		return
 	}
 
 	h.appendActionRequest(w, r, namespace, jobName, kubeadpv1alpha1.JobActionRequest{
-		Type:   "retry",
-		Prompt: req.Prompt,
-		Model:  req.Model,
+		Type:           "retry",
+		Prompt:         req.Prompt,
+		Model:          req.Model,
+		Hindsight:      req.Hindsight,
+		HindsightQuery: req.HindsightQuery,
 	}, "retried")
 }
 
@@ -286,7 +290,17 @@ func (h *JobActionHandler) Clean(w http.ResponseWriter, r *http.Request) {
 	namespace := chi.URLParam(r, "namespace")
 	jobName := chi.URLParam(r, "name")
 
-	h.appendActionRequest(w, r, namespace, jobName, kubeadpv1alpha1.JobActionRequest{Type: "clean"}, "cleaned")
+	var req struct {
+		Force    bool `json:"force"`
+		PurgeLog bool `json:"purge_log"`
+	}
+	if !decodeOptionalJSON(w, r, &req) {
+		return
+	}
+
+	h.appendActionRequest(w, r, namespace, jobName, kubeadpv1alpha1.JobActionRequest{
+		Type: "clean", Force: req.Force, PurgeLog: req.PurgeLog,
+	}, "cleaned")
 }
 
 // Review handles POST .../jobs/{name}/review
@@ -384,7 +398,7 @@ func (h *JobActionHandler) Revert(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.appendActionRequest(w, r, namespace, jobName, kubeadpv1alpha1.JobActionRequest{
-		Type: "revert", Prompt: req.Commit,
+		Type: "revert", Commit: req.Commit,
 	}, "reverted")
 }
 

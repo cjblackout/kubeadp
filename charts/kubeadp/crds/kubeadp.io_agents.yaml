@@ -699,6 +699,24 @@ spec:
                         minimum: 1
                         type: integer
                     type: object
+                  adoption:
+                    description: |-
+                      Adoption configures the adoption of jobs started on workers by the orchestrator
+                      (agent-run start, jobset identity) that have no Job CR yet.
+                    properties:
+                      enabled:
+                        description: Enabled turns job adoption on or off for the
+                          peer group. Default true.
+                        type: boolean
+                      maxActiveJobs:
+                        description: |-
+                          MaxActiveJobs caps how many adopted Jobs the peer group's workers may have in
+                          aggregate at once. Beyond it, new adoptions pause and the orchestrator Agents
+                          report the AdoptionCapped condition. Default 200.
+                        format: int32
+                        minimum: 0
+                        type: integer
+                    type: object
                   instructions:
                     description: Instructions mounts the global and per-session instruction
                       files.
@@ -7158,6 +7176,49 @@ spec:
                   When true, Ready is always false. Use this to distinguish "suspended"
                   from "not ready due to an issue".
                 type: boolean
+              team:
+                description: |-
+                  Team reports the peer group (spec.peerGroup) this Agent belongs to and its members.
+                  Populated for every Agent with a peerGroup.
+                properties:
+                  group:
+                    description: Group is the peer group name (spec.peerGroup).
+                    type: string
+                  members:
+                    description: Members lists the Agents of the namespace that share
+                      the same peerGroup.
+                    items:
+                      description: TeamMember describes one member of a peer group.
+                      properties:
+                        name:
+                          description: Name is the Agent name.
+                          type: string
+                        ready:
+                          description: Ready indicates whether the member's server
+                            Deployment is ready.
+                          type: boolean
+                        role:
+                          description: Role is the member's role (worker or orchestrator).
+                          enum:
+                          - worker
+                          - orchestrator
+                          type: string
+                      required:
+                      - name
+                      type: object
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  secretName:
+                    description: |-
+                      SecretName is the name of the group Secret shared by all members
+                      (kubeadp-group-<group>). Members mount it and trust each other.
+                    type: string
+                  tokenEpoch:
+                    description: |-
+                      TokenEpoch is a fingerprint of the current shared api-token. It changes
+                      when the group Secret is rotated (delete kubeadp-group-<group>).
+                    type: string
+                type: object
               url:
                 description: |-
                   URL is the in-cluster URL to reach the Agent's OpenCode server.

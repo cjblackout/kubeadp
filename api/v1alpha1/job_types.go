@@ -127,6 +127,16 @@ const (
 	// LabelForkedFrom names the Job a forked Job was created from.
 	LabelForkedFrom = "kubeadp.io/forked-from"
 
+	// LabelAdopted marks a Job created by the adoption reconciler from a worker
+	// job that was started outside of a Job CR (e.g. by an orchestrator session).
+	LabelAdopted = "kubeadp.io/adopted"
+	// AnnotationAdoptedFrom is set on an adopted Job with the jobset id the
+	// worker reports for the job, when it reports one.
+	AnnotationAdoptedFrom = "kubeadp.io/adopted-from"
+	// AnnotationAdoptedPrompt is set on an adopted Job with the first line of
+	// the worker job's prompt.
+	AnnotationAdoptedPrompt = "kubeadp.io/adopted-prompt"
+
 	// AnnotationRetryNonce is the annotation key to trigger a declarative retry
 	AnnotationRetryNonce = "kubeadp.io/retry"
 	// AnnotationRetryPrompt is the optional follow-up prompt for a retry annotation
@@ -449,9 +459,36 @@ type JobActionRequest struct {
 	// +kubebuilder:validation:Enum=retry;kill;interrupt;pause;resume;message;compact;fork;revert;unrevert;commit;discard;review;clean
 	Type string `json:"type"`
 
-	// Prompt is an optional prompt or message (used by retry, message, fork, commit).
+	// Prompt is an optional prompt or message (used by retry, message, fork, commit, revert).
+	// For revert it is kept as a fallback for manifests that predate the commit field and is
+	// deprecated there.
 	// +optional
 	Prompt string `json:"prompt,omitempty"`
+
+	// Hindsight toggles hindsight for a retry (on|off). off disables hindsight even if the
+	// worker has it enabled.
+	// +kubebuilder:validation:Enum=on;off
+	// +optional
+	Hindsight string `json:"hindsight,omitempty"`
+
+	// HindsightQuery is a hindsight search query for a retry.
+	// +kubebuilder:validation:MaxLength=2000
+	// +optional
+	HindsightQuery string `json:"hindsightQuery,omitempty"`
+
+	// Force forces a clean even when the worker job is still running.
+	// +optional
+	Force bool `json:"force,omitempty"`
+
+	// PurgeLog also purges the worker job's log on clean.
+	// +optional
+	PurgeLog bool `json:"purgeLog,omitempty"`
+
+	// Commit is the checkpoint to revert to. Empty reverts to the latest committed
+	// checkpoint and is the same as the unrevert action.
+	// +kubebuilder:validation:MaxLength=2000
+	// +optional
+	Commit string `json:"commit,omitempty"`
 
 	// Only restricts commit to these file paths.
 	// +optional

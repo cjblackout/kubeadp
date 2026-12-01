@@ -77,6 +77,12 @@ spec:
                     by:
                       description: By records the identity that requested this action.
                       type: string
+                    commit:
+                      description: |-
+                        Commit is the checkpoint to revert to. Empty reverts to the latest committed
+                        checkpoint and is the same as the unrevert action.
+                      maxLength: 2000
+                      type: string
                     exclude:
                       description: Exclude excludes these file paths from commit.
                       items:
@@ -87,6 +93,23 @@ spec:
                       items:
                         type: string
                       type: array
+                    force:
+                      description: Force forces a clean even when the worker job is
+                        still running.
+                      type: boolean
+                    hindsight:
+                      description: |-
+                        Hindsight toggles hindsight for a retry (on|off). off disables hindsight even if the
+                        worker has it enabled.
+                      enum:
+                      - "on"
+                      - "off"
+                      type: string
+                    hindsightQuery:
+                      description: HindsightQuery is a hindsight search query for
+                        a retry.
+                      maxLength: 2000
+                      type: string
                     id:
                       description: |-
                         ID is a unique identifier for this action request (e.g. UUID or nonce).
@@ -104,9 +127,14 @@ spec:
                         type: string
                       type: array
                     prompt:
-                      description: Prompt is an optional prompt or message (used by
-                        retry, message, fork, commit).
+                      description: |-
+                        Prompt is an optional prompt or message (used by retry, message, fork, commit, revert).
+                        For revert it is kept as a fallback for manifests that predate the commit field and is
+                        deprecated there.
                       type: string
+                    purgeLog:
+                      description: PurgeLog also purges the worker job's log on clean.
+                      type: boolean
                     type:
                       description: Type is the action to perform on the worker job.
                       enum:

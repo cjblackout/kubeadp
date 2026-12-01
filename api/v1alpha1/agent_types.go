@@ -648,6 +648,48 @@ type AgentStatus struct {
 	// Orchestrator reports the operator-managed components of an orchestrator Agent.
 	// +optional
 	Orchestrator *OrchestratorStatus `json:"orchestrator,omitempty"`
+
+	// Team reports the peer group (spec.peerGroup) this Agent belongs to and its members.
+	// Populated for every Agent with a peerGroup.
+	// +optional
+	Team *TeamStatus `json:"team,omitempty"`
+}
+
+// TeamStatus reports the peer group of an Agent.
+type TeamStatus struct {
+	// Group is the peer group name (spec.peerGroup).
+	// +optional
+	Group string `json:"group,omitempty"`
+
+	// SecretName is the name of the group Secret shared by all members
+	// (kubeadp-group-<group>). Members mount it and trust each other.
+	// +optional
+	SecretName string `json:"secretName,omitempty"`
+
+	// TokenEpoch is a fingerprint of the current shared api-token. It changes
+	// when the group Secret is rotated (delete kubeadp-group-<group>).
+	// +optional
+	TokenEpoch string `json:"tokenEpoch,omitempty"`
+
+	// Members lists the Agents of the namespace that share the same peerGroup.
+	// +optional
+	// +listType=atomic
+	Members []TeamMember `json:"members,omitempty"`
+}
+
+// TeamMember describes one member of a peer group.
+type TeamMember struct {
+	// Name is the Agent name.
+	// +required
+	Name string `json:"name"`
+
+	// Role is the member's role (worker or orchestrator).
+	// +optional
+	Role AgentRole `json:"role,omitempty"`
+
+	// Ready indicates whether the member's server Deployment is ready.
+	// +optional
+	Ready bool `json:"ready,omitempty"`
 }
 
 // StandbyConfig configures automatic suspend/resume lifecycle management for an Agent.

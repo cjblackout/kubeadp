@@ -596,6 +596,24 @@ spec:
                         minimum: 1
                         type: integer
                     type: object
+                  adoption:
+                    description: |-
+                      Adoption configures the adoption of jobs started on workers by the orchestrator
+                      (agent-run start, jobset identity) that have no Job CR yet.
+                    properties:
+                      enabled:
+                        description: Enabled turns job adoption on or off for the
+                          peer group. Default true.
+                        type: boolean
+                      maxActiveJobs:
+                        description: |-
+                          MaxActiveJobs caps how many adopted Jobs the peer group's workers may have in
+                          aggregate at once. Beyond it, new adoptions pause and the orchestrator Agents
+                          report the AdoptionCapped condition. Default 200.
+                        format: int32
+                        minimum: 0
+                        type: integer
+                    type: object
                   instructions:
                     description: Instructions mounts the global and per-session instruction
                       files.

@@ -92,7 +92,7 @@ func (r *AgentSessionReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	}
 	workspaceDir := agentCfg.workspaceDir
 	session.Status.SessionID, session.Status.RemoteName = SessionID(&session), SessionRemoteName(&session)
-	session.Status.WorkDir, session.Status.ConfigHash = SessionWorkDir(workspaceDir, session.Name), SessionConfigHash(&session, workspaceDir)
+	session.Status.WorkDir, session.Status.ConfigHash = SessionWorkDir(workspaceDir, session.Name), SessionConfigHash(&agent, &session, workspaceDir)
 
 	workerClient, err := buildWorkerClientForAgent(ctx, r.Client, &agent)
 	if err != nil {
