@@ -98,7 +98,9 @@ A session of the orchestrator then starts jobs on a worker with `agent-run --rem
 
 ## From the dashboard
 
-The **Sessions** page lists and creates sessions; a session page shows its state, restarts, output ring log, lets you send a message into the session and start, stop or restart it. The Agent page shows an orchestrator's role, its settings and its sessions, and hides the worker-only tabs (jobs).
+The **Sessions** page lists and creates sessions; a session page shows its state, restarts, output ring log, lets you send a message into the session and start, stop or restart it. The Agent page shows an orchestrator's role, its settings and its sessions, and hides the worker-only tabs (jobs). When creating an Agent or AgentTemplate with `role: orchestrator`, worker-only settings (`spec.worker`) do not apply and are hidden in the form; orchestrator-specific settings (`spec.orchestrator`) are shown instead.
+
+The REST API maps Kubernetes API status errors to standard HTTP status codes (`422` for validation/Invalid errors, `409` for AlreadyExists/Conflict, `404` for NotFound, `400` for BadRequest, `403` for Forbidden, `429` for TooManyRequests).
 
 ## Access control
 

@@ -48,7 +48,7 @@ func (h *AgentTemplateHandler) ListAll(w http.ResponseWriter, r *http.Request) {
 	listOpts := BuildListOptions("", filterOpts)
 
 	if err := k8sClient.List(ctx, &tmplList, listOpts...); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to list agent templates", err.Error())
+		writeK8sError(w, "Failed to list agent templates", err)
 		return
 	}
 
@@ -116,7 +116,7 @@ func (h *AgentTemplateHandler) List(w http.ResponseWriter, r *http.Request) {
 	listOpts := BuildListOptions(namespace, filterOpts)
 
 	if err := k8sClient.List(ctx, &tmplList, listOpts...); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to list agent templates", err.Error())
+		writeK8sError(w, "Failed to list agent templates", err)
 		return
 	}
 
@@ -241,7 +241,7 @@ func (h *AgentTemplateHandler) Create(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, "AgentTemplate already exists", err.Error())
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "Failed to create agent template", err.Error())
+		writeK8sError(w, "Failed to create agent template", err)
 		return
 	}
 
@@ -261,12 +261,12 @@ func (h *AgentTemplateHandler) Delete(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "AgentTemplate not found", err.Error())
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "Failed to get agent template", err.Error())
+		writeK8sError(w, "Failed to get agent template", err)
 		return
 	}
 
 	if err := k8sClient.Delete(ctx, &tmpl); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to delete agent template", err.Error())
+		writeK8sError(w, "Failed to delete agent template", err)
 		return
 	}
 
@@ -299,13 +299,13 @@ func (h *AgentTemplateHandler) Update(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "AgentTemplate not found", err.Error())
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "Failed to get agent template", err.Error())
+		writeK8sError(w, "Failed to get agent template", err)
 		return
 	}
 
 	existing.Spec = submitted.Spec
 	if err := k8sClient.Update(ctx, &existing); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to update agent template", err.Error())
+		writeK8sError(w, "Failed to update agent template", err)
 		return
 	}
 

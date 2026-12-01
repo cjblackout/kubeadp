@@ -73,7 +73,7 @@ func (h *JobHandler) listJobs(w http.ResponseWriter, r *http.Request, namespace 
 	listOpts := BuildListOptions(namespace, filterOpts)
 
 	if err := k8sClient.List(ctx, &jobList, listOpts...); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to list jobs", err.Error())
+		writeK8sError(w, "Failed to list jobs", err)
 		return
 	}
 
@@ -238,7 +238,7 @@ func (h *JobHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := k8sClient.Create(ctx, job); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to create job", err.Error())
+		writeK8sError(w, "Failed to create job", err)
 		return
 	}
 
@@ -259,7 +259,7 @@ func (h *JobHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := k8sClient.Delete(ctx, &job); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to delete job", err.Error())
+		writeK8sError(w, "Failed to delete job", err)
 		return
 	}
 
@@ -297,7 +297,7 @@ func (h *JobHandler) Stop(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "Job not found", err.Error())
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "Failed to stop job", err.Error())
+		writeK8sError(w, "Failed to stop job", err)
 		return
 	}
 	if notRunningPhase != "" {

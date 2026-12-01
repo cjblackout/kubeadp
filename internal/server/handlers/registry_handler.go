@@ -47,7 +47,7 @@ func (h *RegistryHandler) ListAll(w http.ResponseWriter, r *http.Request) {
 	listOpts := BuildListOptions("", filterOpts)
 
 	if err := k8sClient.List(ctx, &registryList, listOpts...); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to list registries", err.Error())
+		writeK8sError(w, "Failed to list registries", err)
 		return
 	}
 
@@ -110,7 +110,7 @@ func (h *RegistryHandler) List(w http.ResponseWriter, r *http.Request) {
 	listOpts := BuildListOptions(namespace, filterOpts)
 
 	if err := k8sClient.List(ctx, &registryList, listOpts...); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to list registries", err.Error())
+		writeK8sError(w, "Failed to list registries", err)
 		return
 	}
 
@@ -170,7 +170,7 @@ func (h *RegistryHandler) Get(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "Registry not found", err.Error())
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "Failed to get registry", err.Error())
+		writeK8sError(w, "Failed to get registry", err)
 		return
 	}
 
@@ -218,7 +218,7 @@ func (h *RegistryHandler) Create(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusUnprocessableEntity, "Invalid Registry", err.Error())
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "Failed to create registry", err.Error())
+		writeK8sError(w, "Failed to create registry", err)
 		return
 	}
 
@@ -251,7 +251,7 @@ func (h *RegistryHandler) Update(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "Registry not found", err.Error())
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "Failed to get registry", err.Error())
+		writeK8sError(w, "Failed to get registry", err)
 		return
 	}
 
@@ -261,7 +261,7 @@ func (h *RegistryHandler) Update(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusUnprocessableEntity, "Invalid Registry", err.Error())
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "Failed to update registry", err.Error())
+		writeK8sError(w, "Failed to update registry", err)
 		return
 	}
 
@@ -281,12 +281,12 @@ func (h *RegistryHandler) Delete(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "Registry not found", err.Error())
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "Failed to get registry", err.Error())
+		writeK8sError(w, "Failed to get registry", err)
 		return
 	}
 
 	if err := k8sClient.Delete(ctx, &reg); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to delete registry", err.Error())
+		writeK8sError(w, "Failed to delete registry", err)
 		return
 	}
 

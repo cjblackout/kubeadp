@@ -68,7 +68,7 @@ func (h *AgentSessionHandler) listSessions(w http.ResponseWriter, r *http.Reques
 	var sessionList kubeopenv1alpha1.AgentSessionList
 	listOpts := BuildListOptions(namespace, filterOpts)
 	if err := k8sClient.List(ctx, &sessionList, listOpts...); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to list sessions", err.Error())
+		writeK8sError(w, "Failed to list sessions", err)
 		return
 	}
 
@@ -122,7 +122,7 @@ func (h *AgentSessionHandler) Get(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "AgentSession not found", "")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "Failed to get session", err.Error())
+		writeK8sError(w, "Failed to get session", err)
 		return
 	}
 
@@ -130,7 +130,7 @@ func (h *AgentSessionHandler) Get(w http.ResponseWriter, r *http.Request) {
 		session.SetManagedFields(nil)
 		yamlBytes, err := yaml.Marshal(session)
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, "Failed to marshal YAML", err.Error())
+			writeK8sError(w, "Failed to marshal YAML", err)
 			return
 		}
 		w.Header().Set("Content-Type", "application/x-yaml")
@@ -184,7 +184,7 @@ func (h *AgentSessionHandler) Create(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, "Session already exists", err.Error())
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "Failed to create session", err.Error())
+		writeK8sError(w, "Failed to create session", err)
 		return
 	}
 
@@ -207,7 +207,7 @@ func (h *AgentSessionHandler) Delete(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "Session not found", "")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "Failed to delete session", err.Error())
+		writeK8sError(w, "Failed to delete session", err)
 		return
 	}
 
@@ -251,7 +251,7 @@ func (h *AgentSessionHandler) Log(w http.ResponseWriter, r *http.Request) {
 
 	logData, err := client.SessionLog(ctx, name, tail)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to read session log", err.Error())
+		writeK8sError(w, "Failed to read session log", err)
 		return
 	}
 

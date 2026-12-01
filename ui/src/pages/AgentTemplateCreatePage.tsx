@@ -57,7 +57,7 @@ function AgentTemplateCreatePage() {
     if (serviceAccountName) data.serviceAccountName = serviceAccountName;
     if (kubeadpImage) data.kubeadpImage = kubeadpImage;
     if (executorImage) data.executorImage = executorImage;
-    if (defaultModel || maxParallel) {
+    if (role === 'worker' && (defaultModel || maxParallel)) {
       data.worker = {
         defaultModel: defaultModel || undefined,
         maxParallel: maxParallel ? parseInt(maxParallel, 10) : undefined,
@@ -131,7 +131,14 @@ function AgentTemplateCreatePage() {
               <select
                 id="role"
                 value={role}
-                onChange={(e) => setRole(e.target.value as 'worker' | 'orchestrator')}
+                onChange={(e) => {
+                  const nextRole = e.target.value as 'worker' | 'orchestrator';
+                  setRole(nextRole);
+                  if (nextRole === 'orchestrator') {
+                    setDefaultModel('');
+                    setMaxParallel('');
+                  }
+                }}
                 className={inputClass}
               >
                 <option value="worker">worker</option>
@@ -221,6 +228,7 @@ function AgentTemplateCreatePage() {
           </div>
 
           {/* Worker Defaults */}
+          {role === 'worker' && (
           <div className="grid grid-cols-2 gap-4">
             <div>
               <label htmlFor="defaultModel" className={labelClass}>
@@ -252,6 +260,7 @@ function AgentTemplateCreatePage() {
               />
             </div>
           </div>
+          )}
 
           <p className="text-xs text-stone-400">
             Additional configuration (contexts, credentials, skills) can be added later via YAML editing.
