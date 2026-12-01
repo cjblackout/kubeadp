@@ -1,4 +1,4 @@
-# Copyright Contributors to the KubeOpenCode project
+# Copyright Contributors to the kubeadp project
 repos:
   - repo: https://github.com/gitleaks/gitleaks
     rev: v8.21.2

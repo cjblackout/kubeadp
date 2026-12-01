@@ -1,8 +1,8 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
-// Package v1alpha1 contains API Schema definitions for the kubeopencode v1alpha1 API group
+// Package v1alpha1 contains API Schema definitions for the kubeadp v1alpha1 API group
 // +kubebuilder:object:generate=true
-// +groupName=kubeopencode.io
+// +groupName=kubeadp.io
 package v1alpha1
 
 import (
@@ -12,8 +12,8 @@ import (
 )
 
 var (
-	// GroupName is the group name for the kubeopencode API
-	GroupName = "kubeopencode.io"
+	// GroupName is the group name for the kubeadp API
+	GroupName = "kubeadp.io"
 	// GroupVersion is group version used to register these objects
 	GroupVersion  = schema.GroupVersion{Group: GroupName, Version: "v1alpha1"}
 	schemeBuilder = runtime.NewSchemeBuilder(addKnownTypes)
@@ -47,8 +47,8 @@ func addKnownTypes(scheme *runtime.Scheme) error {
 		&AgentTemplateList{},
 		&AgentSession{},
 		&AgentSessionList{},
-		&KubeOpenCodeConfig{},
-		&KubeOpenCodeConfigList{},
+		&KubeadpConfig{},
+		&KubeadpConfigList{},
 		&Registry{},
 		&RegistryList{},
 	)

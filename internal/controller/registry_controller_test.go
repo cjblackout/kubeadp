@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 //go:build integration
 
@@ -12,7 +12,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 var _ = Describe("RegistryController", func() {
@@ -26,12 +26,12 @@ var _ = Describe("RegistryController", func() {
 		It("Should set Ready condition with Empty reason", func() {
 			registryName := "test-registry-empty"
 
-			registry := &kubeopenv1alpha1.Registry{
+			registry := &kubeadpv1alpha1.Registry{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      registryName,
 					Namespace: registryNamespace,
 				},
-				Spec: kubeopenv1alpha1.RegistrySpec{},
+				Spec: kubeadpv1alpha1.RegistrySpec{},
 			}
 
 			Expect(k8sClient.Create(ctx, registry)).Should(Succeed())
@@ -39,7 +39,7 @@ var _ = Describe("RegistryController", func() {
 			// Wait for controller to reconcile and set status
 			registryKey := types.NamespacedName{Name: registryName, Namespace: registryNamespace}
 			Eventually(func() bool {
-				r := &kubeopenv1alpha1.Registry{}
+				r := &kubeadpv1alpha1.Registry{}
 				if err := k8sClient.Get(ctx, registryKey, r); err != nil {
 					return false
 				}
@@ -47,7 +47,7 @@ var _ = Describe("RegistryController", func() {
 			}, registryTimeout, registryInterval).Should(BeTrue())
 
 			// Verify status
-			r := &kubeopenv1alpha1.Registry{}
+			r := &kubeadpv1alpha1.Registry{}
 			Expect(k8sClient.Get(ctx, registryKey, r)).Should(Succeed())
 			Expect(r.Status.Summary.TotalCount).To(Equal(0))
 			Expect(r.Status.Summary.ReadyCount).To(Equal(0))
@@ -74,17 +74,17 @@ var _ = Describe("RegistryController", func() {
 		It("Should set image statuses and update summary", func() {
 			registryName := "test-registry-images"
 
-			registry := &kubeopenv1alpha1.Registry{
+			registry := &kubeadpv1alpha1.Registry{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      registryName,
 					Namespace: registryNamespace,
 				},
-				Spec: kubeopenv1alpha1.RegistrySpec{
-					Images: []kubeopenv1alpha1.RegistryImage{
+				Spec: kubeadpv1alpha1.RegistrySpec{
+					Images: []kubeadpv1alpha1.RegistryImage{
 						{
 							Name:  "go-dev",
 							Image: "ghcr.io/cjblackout/test-image:latest",
-							Metadata: kubeopenv1alpha1.ImageMetadata{
+							Metadata: kubeadpv1alpha1.ImageMetadata{
 								Description: "Go development image",
 								Category:    "backend",
 								Tags:        []string{"golang"},
@@ -104,7 +104,7 @@ var _ = Describe("RegistryController", func() {
 			// Wait for controller to reconcile
 			registryKey := types.NamespacedName{Name: registryName, Namespace: registryNamespace}
 			Eventually(func() int {
-				r := &kubeopenv1alpha1.Registry{}
+				r := &kubeadpv1alpha1.Registry{}
 				if err := k8sClient.Get(ctx, registryKey, r); err != nil {
 					return -1
 				}
@@ -112,14 +112,14 @@ var _ = Describe("RegistryController", func() {
 			}, registryTimeout, registryInterval).Should(Equal(2))
 
 			// Verify statuses
-			r := &kubeopenv1alpha1.Registry{}
+			r := &kubeadpv1alpha1.Registry{}
 			Expect(k8sClient.Get(ctx, registryKey, r)).Should(Succeed())
 			Expect(r.Status.Summary.Images).To(Equal(2))
 			Expect(r.Status.Images).To(HaveLen(2))
 
 			// The valid image should be Ready (basic format check passes)
-			var goDevStatus *kubeopenv1alpha1.ImageStatus
-			var invalidStatus *kubeopenv1alpha1.ImageStatus
+			var goDevStatus *kubeadpv1alpha1.ImageStatus
+			var invalidStatus *kubeadpv1alpha1.ImageStatus
 			for i := range r.Status.Images {
 				switch r.Status.Images[i].Name {
 				case "go-dev":
@@ -129,9 +129,9 @@ var _ = Describe("RegistryController", func() {
 				}
 			}
 			Expect(goDevStatus).NotTo(BeNil())
-			Expect(goDevStatus.Phase).To(Equal(kubeopenv1alpha1.AssetPhaseReady))
+			Expect(goDevStatus.Phase).To(Equal(kubeadpv1alpha1.AssetPhaseReady))
 			Expect(invalidStatus).NotTo(BeNil())
-			Expect(invalidStatus.Phase).To(Equal(kubeopenv1alpha1.AssetPhaseUnavailable))
+			Expect(invalidStatus.Phase).To(Equal(kubeadpv1alpha1.AssetPhaseUnavailable))
 
 			// Cleanup
 			Expect(k8sClient.Delete(ctx, registry)).Should(Succeed())
@@ -142,19 +142,19 @@ var _ = Describe("RegistryController", func() {
 		It("Should validate skill Git URLs", func() {
 			registryName := "test-registry-skills"
 
-			registry := &kubeopenv1alpha1.Registry{
+			registry := &kubeadpv1alpha1.Registry{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      registryName,
 					Namespace: registryNamespace,
 				},
-				Spec: kubeopenv1alpha1.RegistrySpec{
-					Skills: []kubeopenv1alpha1.RegistrySkill{
+				Spec: kubeadpv1alpha1.RegistrySpec{
+					Skills: []kubeadpv1alpha1.RegistrySkill{
 						{
 							Name: "valid-skill",
-							Git: &kubeopenv1alpha1.GitSkillSource{
+							Git: &kubeadpv1alpha1.GitSkillSource{
 								Repository: "https://github.com/company/skills.git",
 							},
-							Metadata: kubeopenv1alpha1.AssetMetadata{
+							Metadata: kubeadpv1alpha1.AssetMetadata{
 								Description: "Test skill",
 								Tags:        []string{"test"},
 							},
@@ -172,7 +172,7 @@ var _ = Describe("RegistryController", func() {
 			// Wait for controller to reconcile
 			registryKey := types.NamespacedName{Name: registryName, Namespace: registryNamespace}
 			Eventually(func() int {
-				r := &kubeopenv1alpha1.Registry{}
+				r := &kubeadpv1alpha1.Registry{}
 				if err := k8sClient.Get(ctx, registryKey, r); err != nil {
 					return -1
 				}
@@ -180,14 +180,14 @@ var _ = Describe("RegistryController", func() {
 			}, registryTimeout, registryInterval).Should(Equal(2))
 
 			// Verify
-			r := &kubeopenv1alpha1.Registry{}
+			r := &kubeadpv1alpha1.Registry{}
 			Expect(k8sClient.Get(ctx, registryKey, r)).Should(Succeed())
 			Expect(r.Status.Summary.Skills).To(Equal(2))
 			Expect(r.Status.Skills).To(HaveLen(2))
 
 			// Valid skill should be Ready (URL format is valid)
-			var validSkill *kubeopenv1alpha1.SkillStatus
-			var invalidSkill *kubeopenv1alpha1.SkillStatus
+			var validSkill *kubeadpv1alpha1.SkillStatus
+			var invalidSkill *kubeadpv1alpha1.SkillStatus
 			for i := range r.Status.Skills {
 				switch r.Status.Skills[i].Name {
 				case "valid-skill":
@@ -197,9 +197,9 @@ var _ = Describe("RegistryController", func() {
 				}
 			}
 			Expect(validSkill).NotTo(BeNil())
-			Expect(validSkill.Phase).To(Equal(kubeopenv1alpha1.AssetPhaseReady))
+			Expect(validSkill.Phase).To(Equal(kubeadpv1alpha1.AssetPhaseReady))
 			Expect(invalidSkill).NotTo(BeNil())
-			Expect(invalidSkill.Phase).To(Equal(kubeopenv1alpha1.AssetPhaseUnavailable))
+			Expect(invalidSkill.Phase).To(Equal(kubeadpv1alpha1.AssetPhaseUnavailable))
 
 			// Cleanup
 			Expect(k8sClient.Delete(ctx, registry)).Should(Succeed())
@@ -209,20 +209,20 @@ var _ = Describe("RegistryController", func() {
 	Context("When creating a Registry with plugins", func() {
 		It("Should set plugin statuses", func() {
 			registryName := "test-registry-plugins"
-			registry := &kubeopenv1alpha1.Registry{
+			registry := &kubeadpv1alpha1.Registry{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      registryName,
 					Namespace: registryNamespace,
 				},
-				Spec: kubeopenv1alpha1.RegistrySpec{
-					Plugins: []kubeopenv1alpha1.RegistryPlugin{
+				Spec: kubeadpv1alpha1.RegistrySpec{
+					Plugins: []kubeadpv1alpha1.RegistryPlugin{
 						{
 							Name:   "valid-plugin",
-							Plugin: kubeopenv1alpha1.PluginSpec{Name: "lodash@4.17.21"},
+							Plugin: kubeadpv1alpha1.PluginSpec{Name: "lodash@4.17.21"},
 						},
 						{
 							Name:   "empty-plugin",
-							Plugin: kubeopenv1alpha1.PluginSpec{Name: " "},
+							Plugin: kubeadpv1alpha1.PluginSpec{Name: " "},
 						},
 					},
 				},
@@ -231,27 +231,27 @@ var _ = Describe("RegistryController", func() {
 
 			registryKey := types.NamespacedName{Name: registryName, Namespace: registryNamespace}
 			Eventually(func() int {
-				r := &kubeopenv1alpha1.Registry{}
+				r := &kubeadpv1alpha1.Registry{}
 				if err := k8sClient.Get(ctx, registryKey, r); err != nil {
 					return -1
 				}
 				return r.Status.Summary.TotalCount
 			}, registryTimeout, registryInterval).Should(Equal(2))
 
-			r := &kubeopenv1alpha1.Registry{}
+			r := &kubeadpv1alpha1.Registry{}
 			Expect(k8sClient.Get(ctx, registryKey, r)).Should(Succeed())
 			Expect(r.Status.Summary.Plugins).To(Equal(2))
 			Expect(r.Status.Plugins).To(HaveLen(2))
 
 			// Empty name plugin should be Unavailable
-			var emptyPlugin *kubeopenv1alpha1.PluginStatus
+			var emptyPlugin *kubeadpv1alpha1.PluginStatus
 			for i := range r.Status.Plugins {
 				if r.Status.Plugins[i].Name == "empty-plugin" {
 					emptyPlugin = &r.Status.Plugins[i]
 				}
 			}
 			Expect(emptyPlugin).NotTo(BeNil())
-			Expect(emptyPlugin.Phase).To(Equal(kubeopenv1alpha1.AssetPhaseUnavailable))
+			Expect(emptyPlugin.Phase).To(Equal(kubeadpv1alpha1.AssetPhaseUnavailable))
 			Expect(emptyPlugin.Message).To(ContainSubstring("empty"))
 
 			// Cleanup
@@ -262,13 +262,13 @@ var _ = Describe("RegistryController", func() {
 	Context("When creating a Registry with mixed assets", func() {
 		It("Should set correct summary counts and Ready=False", func() {
 			registryName := "test-registry-mixed"
-			registry := &kubeopenv1alpha1.Registry{
+			registry := &kubeadpv1alpha1.Registry{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      registryName,
 					Namespace: registryNamespace,
 				},
-				Spec: kubeopenv1alpha1.RegistrySpec{
-					Images: []kubeopenv1alpha1.RegistryImage{
+				Spec: kubeadpv1alpha1.RegistrySpec{
+					Images: []kubeadpv1alpha1.RegistryImage{
 						{
 							Name:  "valid-image",
 							Image: "ghcr.io/cjblackout/test:latest",
@@ -278,10 +278,10 @@ var _ = Describe("RegistryController", func() {
 							Image: " ",
 						},
 					},
-					Skills: []kubeopenv1alpha1.RegistrySkill{
+					Skills: []kubeadpv1alpha1.RegistrySkill{
 						{
 							Name: "valid-skill",
-							Git: &kubeopenv1alpha1.GitSkillSource{
+							Git: &kubeadpv1alpha1.GitSkillSource{
 								Repository: "https://github.com/company/skills.git",
 							},
 						},
@@ -292,14 +292,14 @@ var _ = Describe("RegistryController", func() {
 
 			registryKey := types.NamespacedName{Name: registryName, Namespace: registryNamespace}
 			Eventually(func() int {
-				r := &kubeopenv1alpha1.Registry{}
+				r := &kubeadpv1alpha1.Registry{}
 				if err := k8sClient.Get(ctx, registryKey, r); err != nil {
 					return -1
 				}
 				return r.Status.Summary.TotalCount
 			}, registryTimeout, registryInterval).Should(Equal(3))
 
-			r := &kubeopenv1alpha1.Registry{}
+			r := &kubeadpv1alpha1.Registry{}
 			Expect(k8sClient.Get(ctx, registryKey, r)).Should(Succeed())
 			Expect(r.Status.Summary.TotalCount).To(Equal(3))
 			Expect(r.Status.Summary.ReadyCount).To(Equal(2))
@@ -326,22 +326,22 @@ var _ = Describe("RegistryController", func() {
 	Context("When creating a Registry with all valid assets", func() {
 		It("Should set Ready=True with reason AllAssetsReady", func() {
 			registryName := "test-registry-all-valid"
-			registry := &kubeopenv1alpha1.Registry{
+			registry := &kubeadpv1alpha1.Registry{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      registryName,
 					Namespace: registryNamespace,
 				},
-				Spec: kubeopenv1alpha1.RegistrySpec{
-					Images: []kubeopenv1alpha1.RegistryImage{
+				Spec: kubeadpv1alpha1.RegistrySpec{
+					Images: []kubeadpv1alpha1.RegistryImage{
 						{
 							Name:  "valid-image",
 							Image: "ghcr.io/cjblackout/test:latest",
 						},
 					},
-					Skills: []kubeopenv1alpha1.RegistrySkill{
+					Skills: []kubeadpv1alpha1.RegistrySkill{
 						{
 							Name: "valid-skill",
-							Git: &kubeopenv1alpha1.GitSkillSource{
+							Git: &kubeadpv1alpha1.GitSkillSource{
 								Repository: "https://github.com/company/skills.git",
 							},
 						},
@@ -352,14 +352,14 @@ var _ = Describe("RegistryController", func() {
 
 			registryKey := types.NamespacedName{Name: registryName, Namespace: registryNamespace}
 			Eventually(func() int {
-				r := &kubeopenv1alpha1.Registry{}
+				r := &kubeadpv1alpha1.Registry{}
 				if err := k8sClient.Get(ctx, registryKey, r); err != nil {
 					return -1
 				}
 				return r.Status.Summary.TotalCount
 			}, registryTimeout, registryInterval).Should(Equal(2))
 
-			r := &kubeopenv1alpha1.Registry{}
+			r := &kubeadpv1alpha1.Registry{}
 			Expect(k8sClient.Get(ctx, registryKey, r)).Should(Succeed())
 			Expect(r.Status.Summary.TotalCount).To(Equal(2))
 			Expect(r.Status.Summary.ReadyCount).To(Equal(2))

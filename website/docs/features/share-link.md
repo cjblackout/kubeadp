@@ -20,7 +20,7 @@ Share links provide a standalone terminal page at `/s/{token}` — no admin UI, 
 Enable sharing on any Agent:
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: team-agent
@@ -54,7 +54,7 @@ The consumer opens `https://<your-server>/s/<generated-token>` in a browser and 
 ### Full Example
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: team-agent

@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package controller
 
@@ -12,7 +12,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 // DefaultOpenCodeConfigMapKey is the default ConfigMap key for OpenCode config JSON.
@@ -26,7 +26,7 @@ const DefaultOpenCodeSecretKey = "opencode.json"
 // without error (caller should handle nil as "no config").
 // The ConfigMap must exist in the given namespace and contain the specified key
 // (or the default key if Key is empty). The value must be valid JSON.
-func resolveConfigMapRef(ctx context.Context, reader client.Reader, namespace string, ref *kubeopenv1alpha1.OpenCodeConfigMapReference) (*runtime.RawExtension, error) {
+func resolveConfigMapRef(ctx context.Context, reader client.Reader, namespace string, ref *kubeadpv1alpha1.OpenCodeConfigMapReference) (*runtime.RawExtension, error) {
 	if ref == nil {
 		return nil, nil
 	}
@@ -63,7 +63,7 @@ func resolveConfigMapRef(ctx context.Context, reader client.Reader, namespace st
 // returns the config content as a RawExtension. If ref is nil, returns nil
 // without error. The Secret must exist in the given namespace and contain the
 // specified key (or the default key if Key is empty). The value must be valid JSON.
-func resolveSecretRef(ctx context.Context, reader client.Reader, namespace string, ref *kubeopenv1alpha1.OpenCodeConfigSecretReference) (*runtime.RawExtension, error) {
+func resolveSecretRef(ctx context.Context, reader client.Reader, namespace string, ref *kubeadpv1alpha1.OpenCodeConfigSecretReference) (*runtime.RawExtension, error) {
 	if ref == nil {
 		return nil, nil
 	}
@@ -132,7 +132,7 @@ func resolveAgentConfigRef(ctx context.Context, reader client.Reader, namespace 
 
 // resolveConfigSource reads the ConfigMap or Secret referenced by OpenCodeConfigSource
 // and returns the config content as a RawExtension.
-func resolveConfigSource(ctx context.Context, reader client.Reader, namespace string, src *kubeopenv1alpha1.OpenCodeConfigSource) (*runtime.RawExtension, error) {
+func resolveConfigSource(ctx context.Context, reader client.Reader, namespace string, src *kubeadpv1alpha1.OpenCodeConfigSource) (*runtime.RawExtension, error) {
 	if src.ConfigMapRef != nil {
 		return resolveConfigMapRef(ctx, reader, namespace, src.ConfigMapRef)
 	}

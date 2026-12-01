@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package server
 
@@ -16,8 +16,8 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 	ctrlfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
-	authmiddleware "github.com/kubeopencode/kubeopencode/internal/server/middleware"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	authmiddleware "github.com/cjblackout/kubeadp/internal/server/middleware"
 )
 
 func newTestServerWithSAR(allowedFn func(ra *authzv1.ResourceAttributes) bool) *Server {
@@ -31,7 +31,7 @@ func newTestServerWithSAR(allowedFn func(ra *authzv1.ResourceAttributes) bool) *
 	})
 
 	s := runtime.NewScheme()
-	_ = kubeopenv1alpha1.AddToScheme(s)
+	_ = kubeadpv1alpha1.AddToScheme(s)
 	k8sClient := ctrlfake.NewClientBuilder().WithScheme(s).Build()
 
 	return &Server{
@@ -81,7 +81,7 @@ func TestRequireSubjectAccess_AllowedAndDenied(t *testing.T) {
 			clientset.PrependReactor("create", "subjectaccessreviews", func(action k8stesting.Action) (bool, runtime.Object, error) {
 				sar := action.(k8stesting.CreateAction).GetObject().(*authzv1.SubjectAccessReview)
 				ra := sar.Spec.ResourceAttributes
-				sar.Status.Allowed = ra.Group == "kubeopencode.io" &&
+				sar.Status.Allowed = ra.Group == "kubeadp.io" &&
 					ra.Resource == rule.Resource &&
 					ra.Verb == rule.Verb &&
 					ra.Subresource == rule.Subresource

@@ -131,7 +131,7 @@ export const handlers = [
     const url = new URL(request.url);
     if (url.searchParams.get('output') === 'yaml') {
       return new HttpResponse(
-        `apiVersion: kubeopencode.io/v1alpha1\nkind: KubeOpenCodeConfig\nmetadata:\n  name: cluster\nspec:\n  cleanup:\n    ttlSecondsAfterFinished: 86400\n    maxRetainedJobs: 100`,
+        `apiVersion: kubeadp.io/v1alpha1\nkind: KubeadpConfig\nmetadata:\n  name: cluster\nspec:\n  cleanup:\n    ttlSecondsAfterFinished: 86400\n    maxRetainedJobs: 100`,
         { headers: { 'Content-Type': 'text/plain' } },
       );
     }
@@ -159,7 +159,7 @@ export const handlers = [
     }
     if (url.searchParams.get('output') === 'yaml') {
       return new HttpResponse(
-        `apiVersion: kubeopencode.io/v1alpha1\nkind: Job\nmetadata:\n  name: ${name}\n  namespace: ${namespace}\nspec:\n  agentRef:\n    name: ${job.agentRef?.name || 'unknown'}\n  description: "${job.description || ''}"`,
+        `apiVersion: kubeadp.io/v1alpha1\nkind: Job\nmetadata:\n  name: ${name}\n  namespace: ${namespace}\nspec:\n  agentRef:\n    name: ${job.agentRef?.name || 'unknown'}\n  description: "${job.description || ''}"`,
         { headers: { 'Content-Type': 'text/plain' } },
       );
     }
@@ -261,7 +261,7 @@ export const handlers = [
     }
     if (url.searchParams.get('output') === 'yaml') {
       return new HttpResponse(
-        `apiVersion: kubeopencode.io/v1alpha1\nkind: Agent\nmetadata:\n  name: ${name}\n  namespace: ${namespace}\nspec:\n  executorImage: ${agent.executorImage || ''}\n  agentImage: ${agent.agentImage || ''}\n  workspaceDir: ${agent.workspaceDir || '/workspace'}`,
+        `apiVersion: kubeadp.io/v1alpha1\nkind: Agent\nmetadata:\n  name: ${name}\n  namespace: ${namespace}\nspec:\n  executorImage: ${agent.executorImage || ''}\n  agentImage: ${agent.agentImage || ''}\n  workspaceDir: ${agent.workspaceDir || '/workspace'}`,
         { headers: { 'Content-Type': 'text/plain' } },
       );
     }
@@ -394,7 +394,7 @@ export const handlers = [
     }
     if (url.searchParams.get('output') === 'yaml') {
       return new HttpResponse(
-        `apiVersion: kubeopencode.io/v1alpha1\nkind: CronJob\nmetadata:\n  name: ${name}\n  namespace: ${namespace}\nspec:\n  schedule: "${cronJob.schedule}"\n  concurrencyPolicy: ${cronJob.concurrencyPolicy}\n  maxRetainedJobs: ${cronJob.maxRetainedJobs || 10}\n  jobTemplate:\n    spec:\n      agentRef:\n        name: ${cronJob.jobTemplate.agentRef?.name || 'unknown'}\n      description: "${cronJob.jobTemplate.description || ''}"`,
+        `apiVersion: kubeadp.io/v1alpha1\nkind: CronJob\nmetadata:\n  name: ${name}\n  namespace: ${namespace}\nspec:\n  schedule: "${cronJob.schedule}"\n  concurrencyPolicy: ${cronJob.concurrencyPolicy}\n  maxRetainedJobs: ${cronJob.maxRetainedJobs || 10}\n  jobTemplate:\n    spec:\n      agentRef:\n        name: ${cronJob.jobTemplate.agentRef?.name || 'unknown'}\n      description: "${cronJob.jobTemplate.description || ''}"`,
         { headers: { 'Content-Type': 'text/plain' } },
       );
     }
@@ -484,7 +484,7 @@ export const handlers = [
     const { name } = params;
     const url = new URL(request.url);
     const historyJobs = mockCronJobHistory.filter(
-      (t) => t.labels?.['kubeopencode.io/cronjob'] === name,
+      (t) => t.labels?.['kubeadp.io/cronjob'] === name,
     );
     return HttpResponse.json(buildJobListResponse(historyJobs.length > 0 ? historyJobs : mockCronJobHistory, url));
   }),
@@ -549,7 +549,7 @@ export const handlers = [
     }
     if (url.searchParams.get('output') === 'yaml') {
       return new HttpResponse(
-        `apiVersion: kubeopencode.io/v1alpha1\nkind: AgentTemplate\nmetadata:\n  name: ${name}\n  namespace: ${namespace}\nspec:\n  executorImage: ${template.executorImage || ''}\n  agentImage: ${template.agentImage || ''}\n  workspaceDir: ${template.workspaceDir || '/workspace'}`,
+        `apiVersion: kubeadp.io/v1alpha1\nkind: AgentTemplate\nmetadata:\n  name: ${name}\n  namespace: ${namespace}\nspec:\n  executorImage: ${template.executorImage || ''}\n  agentImage: ${template.agentImage || ''}\n  workspaceDir: ${template.workspaceDir || '/workspace'}`,
         { headers: { 'Content-Type': 'text/plain' } },
       );
     }
@@ -577,7 +577,7 @@ export const handlers = [
     }
     if (url.searchParams.get('output') === 'yaml') {
       return new HttpResponse(
-        `apiVersion: kubeopencode.io/v1alpha1\nkind: Registry\nmetadata:\n  name: ${name}\n  namespace: ${namespace}\nspec:\n  images:\n  - name: example\n    image: ghcr.io/kubeopencode/example:latest`,
+        `apiVersion: kubeadp.io/v1alpha1\nkind: Registry\nmetadata:\n  name: ${name}\n  namespace: ${namespace}\nspec:\n  images:\n  - name: example\n    image: ghcr.io/kubeadp/example:latest`,
         { headers: { 'Content-Type': 'text/plain' } },
       );
     }

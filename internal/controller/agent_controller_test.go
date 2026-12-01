@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 //go:build integration
 
@@ -14,7 +14,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 var _ = Describe("AgentController", func() {
@@ -27,12 +27,12 @@ var _ = Describe("AgentController", func() {
 			agentName := "test-server-agent"
 
 			By("Creating an Agent")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: agentNamespace,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "test-agent",
@@ -63,7 +63,7 @@ var _ = Describe("AgentController", func() {
 
 			By("Expecting Agent status to be updated with DeploymentName")
 			Eventually(func() bool {
-				var updatedAgent kubeopenv1alpha1.Agent
+				var updatedAgent kubeadpv1alpha1.Agent
 				if err := k8sClient.Get(ctx, types.NamespacedName{
 					Name:      agentName,
 					Namespace: agentNamespace,
@@ -79,8 +79,8 @@ var _ = Describe("AgentController", func() {
 				Name:      deploymentName,
 				Namespace: agentNamespace,
 			}, &deployment)).Should(Succeed())
-			Expect(deployment.Labels["kubeopencode.io/agent"]).To(Equal(agentName))
-			Expect(deployment.Spec.Selector.MatchLabels["kubeopencode.io/agent"]).To(Equal(agentName))
+			Expect(deployment.Labels["kubeadp.io/agent"]).To(Equal(agentName))
+			Expect(deployment.Spec.Selector.MatchLabels["kubeadp.io/agent"]).To(Equal(agentName))
 
 			By("Verifying Service has correct selector")
 			var service corev1.Service
@@ -88,7 +88,7 @@ var _ = Describe("AgentController", func() {
 				Name:      serviceName,
 				Namespace: agentNamespace,
 			}, &service)).Should(Succeed())
-			Expect(service.Spec.Selector["kubeopencode.io/agent"]).To(Equal(agentName))
+			Expect(service.Spec.Selector["kubeadp.io/agent"]).To(Equal(agentName))
 			Expect(service.Spec.Ports[0].Port).To(Equal(int32(4096)))
 
 			By("Cleaning up the Agent")
@@ -101,12 +101,12 @@ var _ = Describe("AgentController", func() {
 			agentName := "test-update-agent"
 
 			By("Creating an Agent with initial port")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: agentNamespace,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "test-agent",
@@ -126,7 +126,7 @@ var _ = Describe("AgentController", func() {
 			}, timeout, interval).Should(Succeed())
 
 			By("Updating the Agent with a new port")
-			var updatedAgent kubeopenv1alpha1.Agent
+			var updatedAgent kubeadpv1alpha1.Agent
 			Expect(k8sClient.Get(ctx, types.NamespacedName{
 				Name:      agentName,
 				Namespace: agentNamespace,
@@ -164,17 +164,17 @@ var _ = Describe("AgentController", func() {
 		It("Should create Deployment and Service with extra ports", func() {
 			agentName := "test-extra-ports-agent"
 
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: agentNamespace,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "test-agent",
 					Port:               4096,
-					ExtraPorts: []kubeopenv1alpha1.ExtraPort{
+					ExtraPorts: []kubeadpv1alpha1.ExtraPort{
 						{Name: "webapp", Port: 3000},
 						{Name: "vscode", Port: 8080, Protocol: corev1.ProtocolTCP},
 					},
@@ -220,12 +220,12 @@ var _ = Describe("AgentController", func() {
 			agentName := "test-update-extra-ports"
 
 			By("Creating an Agent without ExtraPorts")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: agentNamespace,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "test-agent",
@@ -251,12 +251,12 @@ var _ = Describe("AgentController", func() {
 			}, timeout, interval).Should(Equal(1))
 
 			By("Updating the Agent to add ExtraPorts")
-			var updatedAgent kubeopenv1alpha1.Agent
+			var updatedAgent kubeadpv1alpha1.Agent
 			Expect(k8sClient.Get(ctx, types.NamespacedName{
 				Name:      agentName,
 				Namespace: agentNamespace,
 			}, &updatedAgent)).Should(Succeed())
-			updatedAgent.Spec.ExtraPorts = []kubeopenv1alpha1.ExtraPort{
+			updatedAgent.Spec.ExtraPorts = []kubeadpv1alpha1.ExtraPort{
 				{Name: "webapp", Port: 3000},
 			}
 			Expect(k8sClient.Update(ctx, &updatedAgent)).Should(Succeed())
@@ -301,19 +301,19 @@ var _ = Describe("AgentController", func() {
 		It("Should update the Deployment pod template hash annotation", func() {
 			agentName := "test-context-hash-agent"
 
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: agentNamespace,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "test-agent",
 					Port:               4096,
-					Contexts: []kubeopenv1alpha1.ContextItem{
+					Contexts: []kubeadpv1alpha1.ContextItem{
 						{
-							Type: kubeopenv1alpha1.ContextTypeText,
+							Type: kubeadpv1alpha1.ContextTypeText,
 							Text: "initial system prompt",
 						},
 					},
@@ -339,7 +339,7 @@ var _ = Describe("AgentController", func() {
 			}, timeout, interval).ShouldNot(BeEmpty())
 
 			By("Updating context content should change the hash")
-			var updatedAgent kubeopenv1alpha1.Agent
+			var updatedAgent kubeadpv1alpha1.Agent
 			Expect(k8sClient.Get(ctx, types.NamespacedName{
 				Name:      agentName,
 				Namespace: agentNamespace,
@@ -373,18 +373,18 @@ var _ = Describe("AgentController", func() {
 		It("Should create a session PVC via reconciler", func() {
 			agentName := "test-session-persist-agent"
 
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: agentNamespace,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "test-agent",
 					Port:               4096,
-					Persistence: &kubeopenv1alpha1.PersistenceConfig{
-						Sessions: &kubeopenv1alpha1.VolumePersistence{
+					Persistence: &kubeadpv1alpha1.PersistenceConfig{
+						Sessions: &kubeadpv1alpha1.VolumePersistence{
 							Size: "2Gi",
 						},
 					},
@@ -419,12 +419,12 @@ var _ = Describe("AgentController", func() {
 		It("Should NOT create a PVC", func() {
 			agentName := "test-no-persist-agent"
 
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: agentNamespace,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "test-agent",
@@ -451,12 +451,12 @@ var _ = Describe("AgentController", func() {
 			agentName := "test-suspend-agent"
 
 			By("Creating an Agent")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: agentNamespace,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "test-agent",
@@ -476,7 +476,7 @@ var _ = Describe("AgentController", func() {
 			}, timeout, interval).Should(Succeed())
 
 			By("Suspending the Agent")
-			var updatedAgent kubeopenv1alpha1.Agent
+			var updatedAgent kubeadpv1alpha1.Agent
 			Expect(k8sClient.Get(ctx, types.NamespacedName{
 				Name:      agentName,
 				Namespace: agentNamespace,
@@ -501,7 +501,7 @@ var _ = Describe("AgentController", func() {
 
 			By("Expecting Agent status to show Suspended")
 			Eventually(func() bool {
-				var a kubeopenv1alpha1.Agent
+				var a kubeadpv1alpha1.Agent
 				if err := k8sClient.Get(ctx, types.NamespacedName{
 					Name:      agentName,
 					Namespace: agentNamespace,
@@ -536,7 +536,7 @@ var _ = Describe("AgentController", func() {
 
 			By("Expecting Agent status to show not Suspended")
 			Eventually(func() bool {
-				var a kubeopenv1alpha1.Agent
+				var a kubeadpv1alpha1.Agent
 				if err := k8sClient.Get(ctx, types.NamespacedName{
 					Name:      agentName,
 					Namespace: agentNamespace,
@@ -560,17 +560,17 @@ var _ = Describe("AgentController", func() {
 			agentName := "test-standby-agent"
 
 			By("Creating an Agent with standby")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: agentNamespace,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "test-agent",
 					Port:               4096,
-					Standby: &kubeopenv1alpha1.StandbyConfig{
+					Standby: &kubeadpv1alpha1.StandbyConfig{
 						IdleTimeout: metav1.Duration{Duration: 1 * time.Second},
 					},
 				},
@@ -589,7 +589,7 @@ var _ = Describe("AgentController", func() {
 
 			By("Expecting controller to auto-suspend after idle timeout")
 			Eventually(func() bool {
-				var a kubeopenv1alpha1.Agent
+				var a kubeadpv1alpha1.Agent
 				if err := k8sClient.Get(ctx, types.NamespacedName{
 					Name:      agentName,
 					Namespace: agentNamespace,
@@ -615,20 +615,20 @@ var _ = Describe("AgentController", func() {
 			}, standbyTimeout, interval).Should(Equal(int32(0)))
 
 			By("Creating a Job targeting the suspended Agent to trigger auto-resume")
-			job := &kubeopenv1alpha1.Job{
+			job := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      "test-standby-resume-job",
 					Namespace: agentNamespace,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef: &kubeopenv1alpha1.AgentReference{Name: agentName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef: &kubeadpv1alpha1.AgentReference{Name: agentName},
 				},
 			}
 			Expect(k8sClient.Create(ctx, job)).Should(Succeed())
 
 			By("Expecting controller to auto-resume (spec.suspend=false)")
 			Eventually(func() bool {
-				var a kubeopenv1alpha1.Agent
+				var a kubeadpv1alpha1.Agent
 				if err := k8sClient.Get(ctx, types.NamespacedName{
 					Name:      agentName,
 					Namespace: agentNamespace,
@@ -662,7 +662,7 @@ var _ = Describe("AgentController", func() {
 			agentName := "test-standby-heartbeat-agent"
 
 			By("Creating an Agent with standby (idle timeout longer than heartbeat staleness)")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: agentNamespace,
@@ -670,12 +670,12 @@ var _ = Describe("AgentController", func() {
 						AnnotationLastConnectionActive: time.Now().UTC().Format(time.RFC3339),
 					},
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "test-agent",
 					Port:               4096,
-					Standby: &kubeopenv1alpha1.StandbyConfig{
+					Standby: &kubeadpv1alpha1.StandbyConfig{
 						// Use 5 minutes so staleness stays at default (2 minutes),
 						// avoiding the degradation path. The test only runs for a few seconds,
 						// so the annotation stays well within the staleness window.
@@ -698,7 +698,7 @@ var _ = Describe("AgentController", func() {
 			By("Keeping the heartbeat fresh by updating annotation periodically")
 			// Update the annotation to ensure it stays fresh during the test
 			Eventually(func() error {
-				var a kubeopenv1alpha1.Agent
+				var a kubeadpv1alpha1.Agent
 				if err := k8sClient.Get(ctx, types.NamespacedName{
 					Name:      agentName,
 					Namespace: agentNamespace,
@@ -717,7 +717,7 @@ var _ = Describe("AgentController", func() {
 			// The annotation was set at creation time and refreshed above,
 			// so it stays within the 2-minute staleness window during this check.
 			Consistently(func() bool {
-				var a kubeopenv1alpha1.Agent
+				var a kubeadpv1alpha1.Agent
 				if err := k8sClient.Get(ctx, types.NamespacedName{
 					Name:      agentName,
 					Namespace: agentNamespace,
@@ -739,17 +739,17 @@ var _ = Describe("AgentController", func() {
 			agentName := "test-standby-short-timeout-agent"
 
 			By("Creating an Agent with very short idle timeout")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: agentNamespace,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "test-agent",
 					Port:               4096,
-					Standby: &kubeopenv1alpha1.StandbyConfig{
+					Standby: &kubeadpv1alpha1.StandbyConfig{
 						IdleTimeout: metav1.Duration{Duration: 30 * time.Second},
 					},
 				},
@@ -758,7 +758,7 @@ var _ = Describe("AgentController", func() {
 
 			By("Expecting StandbyConfigWarning condition to be set")
 			Eventually(func() bool {
-				var a kubeopenv1alpha1.Agent
+				var a kubeadpv1alpha1.Agent
 				if err := k8sClient.Get(ctx, types.NamespacedName{
 					Name:      agentName,
 					Namespace: agentNamespace,
@@ -785,18 +785,18 @@ var _ = Describe("AgentController", func() {
 		It("Should create a workspace PVC via reconciler", func() {
 			agentName := "test-workspace-persist-agent"
 
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: agentNamespace,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "test-agent",
 					Port:               4096,
-					Persistence: &kubeopenv1alpha1.PersistenceConfig{
-						Workspace: &kubeopenv1alpha1.VolumePersistence{
+					Persistence: &kubeadpv1alpha1.PersistenceConfig{
+						Workspace: &kubeadpv1alpha1.VolumePersistence{
 							Size: "10Gi",
 						},
 					},
@@ -820,16 +820,16 @@ var _ = Describe("AgentController", func() {
 	Context("GetServerPort helper function", func() {
 		It("Should return configured port or default", func() {
 			By("Agent with configured port")
-			agentWithPort := &kubeopenv1alpha1.Agent{
-				Spec: kubeopenv1alpha1.AgentSpec{
+			agentWithPort := &kubeadpv1alpha1.Agent{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					Port: 9090,
 				},
 			}
 			Expect(GetServerPort(agentWithPort)).To(Equal(int32(9090)))
 
 			By("Agent with zero port (should use default)")
-			agentWithZeroPort := &kubeopenv1alpha1.Agent{
-				Spec: kubeopenv1alpha1.AgentSpec{
+			agentWithZeroPort := &kubeadpv1alpha1.Agent{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					Port: 0,
 				},
 			}
@@ -860,17 +860,17 @@ var _ = Describe("AgentController", func() {
 			agentName := "test-share-agent"
 
 			By("Creating an Agent with share enabled")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: agentNamespace,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "test-agent",
 					Port:               4096,
-					Share: &kubeopenv1alpha1.ShareConfig{
+					Share: &kubeadpv1alpha1.ShareConfig{
 						Enabled: true,
 					},
 				},
@@ -907,7 +907,7 @@ var _ = Describe("AgentController", func() {
 
 			By("Verifying the Agent status has share info")
 			Eventually(func() bool {
-				var updatedAgent kubeopenv1alpha1.Agent
+				var updatedAgent kubeadpv1alpha1.Agent
 				if err := k8sClient.Get(ctx, types.NamespacedName{
 					Name:      agentName,
 					Namespace: agentNamespace,
@@ -922,17 +922,17 @@ var _ = Describe("AgentController", func() {
 			agentName := "test-share-disable-agent"
 
 			By("Creating an Agent with share enabled")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: agentNamespace,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "test-agent",
 					Port:               4096,
-					Share: &kubeopenv1alpha1.ShareConfig{
+					Share: &kubeadpv1alpha1.ShareConfig{
 						Enabled: true,
 					},
 				},
@@ -950,7 +950,7 @@ var _ = Describe("AgentController", func() {
 			}, timeout, interval).Should(Succeed())
 
 			By("Disabling share")
-			var updatedAgent kubeopenv1alpha1.Agent
+			var updatedAgent kubeadpv1alpha1.Agent
 			Expect(k8sClient.Get(ctx, types.NamespacedName{
 				Name:      agentName,
 				Namespace: agentNamespace,
@@ -971,7 +971,7 @@ var _ = Describe("AgentController", func() {
 
 			By("Verifying the Agent status has no share info")
 			Eventually(func() bool {
-				var a kubeopenv1alpha1.Agent
+				var a kubeadpv1alpha1.Agent
 				if err := k8sClient.Get(ctx, types.NamespacedName{
 					Name:      agentName,
 					Namespace: agentNamespace,
@@ -987,17 +987,17 @@ var _ = Describe("AgentController", func() {
 
 			By("Creating an Agent with expired share link")
 			pastTime := metav1.NewTime(time.Now().Add(-1 * time.Hour))
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: agentNamespace,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "test-agent",
 					Port:               4096,
-					Share: &kubeopenv1alpha1.ShareConfig{
+					Share: &kubeadpv1alpha1.ShareConfig{
 						Enabled:   true,
 						ExpiresAt: &pastTime,
 					},
@@ -1007,7 +1007,7 @@ var _ = Describe("AgentController", func() {
 
 			By("Verifying the share status shows inactive (expired)")
 			Eventually(func() bool {
-				var a kubeopenv1alpha1.Agent
+				var a kubeadpv1alpha1.Agent
 				if err := k8sClient.Get(ctx, types.NamespacedName{
 					Name:      agentName,
 					Namespace: agentNamespace,
@@ -1024,18 +1024,18 @@ var _ = Describe("AgentController", func() {
 			agentName := "test-plugin-agent"
 
 			By("Creating an Agent with plugins")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: agentNamespace,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "test-agent",
 					Port:               4096,
-					Plugins: []kubeopenv1alpha1.PluginSpec{
-						{Name: "@kubeopencode/plugin-test", Target: "server"},
+					Plugins: []kubeadpv1alpha1.PluginSpec{
+						{Name: "@kubeadp/plugin-test", Target: "server"},
 					},
 				},
 			}
@@ -1085,27 +1085,27 @@ var _ = Describe("AgentController", func() {
 			agentName := "test-gitsync-agent"
 
 			By("Creating an Agent with git context using sync HotReload")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: agentNamespace,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "test-agent",
 					Port:               4096,
-					Contexts: []kubeopenv1alpha1.ContextItem{
+					Contexts: []kubeadpv1alpha1.ContextItem{
 						{
 							Name:      "code-repo",
-							Type:      kubeopenv1alpha1.ContextTypeGit,
+							Type:      kubeadpv1alpha1.ContextTypeGit,
 							MountPath: "/workspace/code",
-							Git: &kubeopenv1alpha1.GitContext{
+							Git: &kubeadpv1alpha1.GitContext{
 								Repository: "https://github.com/example/repo.git",
 								Ref:        "main",
-								Sync: &kubeopenv1alpha1.GitSync{
+								Sync: &kubeadpv1alpha1.GitSync{
 									Enabled: true,
-									Policy:  kubeopenv1alpha1.GitSyncPolicyHotReload,
+									Policy:  kubeadpv1alpha1.GitSyncPolicyHotReload,
 								},
 							},
 						},

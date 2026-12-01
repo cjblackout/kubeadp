@@ -31,13 +31,13 @@ OpenCode already has native, production-ready MCP support. MCP servers are confi
 }
 ```
 
-Currently, KubeOpenCode users must manually embed MCP configuration inside the `spec.config` JSON field. This approach has several problems:
+Currently, kubeadp users must manually embed MCP configuration inside the `spec.config` JSON field. This approach has several problems:
 
 1. **Not secure** — Credentials (API keys, tokens) must be written as plaintext in the JSON string. There is no way to leverage Kubernetes Secrets.
 2. **Not Kubernetes-native** — No schema validation, no kubectl visibility, no support for AgentTemplate inheritance.
 3. **Poor user experience** — Users must understand OpenCode's internal config schema and manually construct JSON.
 
-MCP is a critical capability for AI agents — it determines what external tools and data sources the agent can access. It deserves first-class API support in KubeOpenCode, just like `contexts`, `credentials`, and `skills`.
+MCP is a critical capability for AI agents — it determines what external tools and data sources the agent can access. It deserves first-class API support in kubeadp, just like `contexts`, `credentials`, and `skills`.
 
 ## Decision
 
@@ -167,7 +167,7 @@ The same field is added to `AgentTemplateSpec`.
 #### In-Cluster MCP Server (Kubernetes Service)
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: dev-agent
@@ -212,7 +212,7 @@ spec:
 #### AgentTemplate with Shared MCP Config
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: AgentTemplate
 metadata:
   name: team-base
@@ -231,7 +231,7 @@ spec:
       credentialRef:
         name: shared-sentry-token
 ---
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: my-agent

@@ -12,12 +12,12 @@ Proposed (supersedes [ADR 0015](archived/0015-repo-as-agent-dynamic-image-buildi
 
 ### The Assembly Problem
 
-Building a useful KubeOpenCode Agent today requires manually assembling multiple independent pieces:
+Building a useful kubeadp Agent today requires manually assembling multiple independent pieces:
 
 ```yaml
 spec:
-  agentImage: "ghcr.io/kubeopencode/kubeopencode-agent-opencode:latest"    # Where to find alternatives?
-  executorImage: "ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest"   # One size fits all?
+  agentImage: "ghcr.io/cjblackout/kubeadp-agent-opencode:latest"    # Where to find alternatives?
+  executorImage: "ghcr.io/cjblackout/kubeadp-devbox:latest"   # One size fits all?
   skills:
     - name: my-skills
       git:
@@ -35,7 +35,7 @@ In enterprise environments, teams need visibility into what agent assets (images
 
 ### Design Principle: Reuse, Don't Reinvent
 
-KubeOpenCode already has well-defined types for skills (`SkillSource` with `GitSkillSource`) and plugins (`PluginSpec` with npm packages). These work. The problem is not storage or format — it is **discovery, management, and assembly**. The Registry should be a **catalog layer on top of existing types**, not a new storage system.
+kubeadp already has well-defined types for skills (`SkillSource` with `GitSkillSource`) and plugins (`PluginSpec` with npm packages). These work. The problem is not storage or format — it is **discovery, management, and assembly**. The Registry should be a **catalog layer on top of existing types**, not a new storage system.
 
 All three asset types follow the same principle — **index only, never store, never build**:
 
@@ -60,7 +60,7 @@ The Registry is like building blocks — each piece (image, skill, plugin) alrea
 The **Registry** is a new **namespace-scoped CRD** that serves as a catalog of agent assets. It is a pure index — it does not store or build anything. Skills reference Git repos, plugins reference npm, and images reference already-built container images in external registries.
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Registry
 metadata:
   name: team-alpha
@@ -73,7 +73,7 @@ spec:
   images:
     - name: go-dev
       # Full image reference (required) — must already exist in an external registry
-      image: "harbor.company.com/kubeopencode/go-dev:1.23"
+      image: "harbor.company.com/kubeadp/go-dev:1.23"
       # Optional: credentials for pulling from private registries (for status checks)
       secretRef:
         name: harbor-pull-credentials
@@ -86,7 +86,7 @@ spec:
         maintainer: "platform-team@company.com"
 
     - name: node-dev
-      image: "harbor.company.com/kubeopencode/node-dev:22"
+      image: "harbor.company.com/kubeadp/node-dev:22"
       metadata:
         description: "Node.js 22 with TypeScript, React, and testing tools"
         category: frontend
@@ -104,8 +104,8 @@ spec:
         baseImage: "nvidia/cuda:12.4-runtime-ubuntu24.04"
 
     - name: devbox-default
-      # The default KubeOpenCode devbox image — no secretRef needed for public images
-      image: "ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest"
+      # The default kubeadp devbox image — no secretRef needed for public images
+      image: "ghcr.io/cjblackout/kubeadp-devbox:latest"
       metadata:
         description: "General-purpose development environment (default)"
         category: general
@@ -144,7 +144,7 @@ spec:
   plugins:
     - name: slack-integration
       plugin:
-        name: "@kubeopencode/opencode-slack-plugin@0.8.2"
+        name: "@kubeadp/opencode-slack-plugin@0.8.2"
         target: server
       metadata:
         description: "Slack bot integration"
@@ -155,7 +155,7 @@ spec:
 
     - name: otel-observability
       plugin:
-        name: "@kubeopencode/opencode-otel-plugin@1.0.0"
+        name: "@kubeadp/opencode-otel-plugin@1.0.0"
         target: server
       metadata:
         description: "OpenTelemetry tracing for agent operations"
@@ -169,7 +169,7 @@ status:
   images:
     - name: go-dev
       phase: Ready           # Ready | Unavailable
-      image: "harbor.company.com/kubeopencode/go-dev:1.23"
+      image: "harbor.company.com/kubeadp/go-dev:1.23"
       digest: "sha256:abc123..."
       lastChecked: "2026-05-07T10:05:00Z"
     - name: python-ml
@@ -309,22 +309,22 @@ Only assets with **Ready** status can be selected for assembly. The status indic
 
 ### Helm Integration
 
-The Registry components are part of the unified KubeOpenCode Helm chart. Since Registry requires no infrastructure (no in-cluster registry, no build daemons), it only needs:
+The Registry components are part of the unified kubeadp Helm chart. Since Registry requires no infrastructure (no in-cluster registry, no build daemons), it only needs:
 
 ```yaml
-# charts/kubeopencode/values.yaml (additions)
+# charts/kubeadp/values.yaml (additions)
 registry:
   enabled: false          # Set to true to enable Registry CRD reconciler
 ```
 
-When `registry.enabled: false` (default), the Registry reconciler is not started. No additional Deployments, PVCs, or Services are created. KubeOpenCode works exactly as today.
+When `registry.enabled: false` (default), the Registry reconciler is not started. No additional Deployments, PVCs, or Services are created. kubeadp works exactly as today.
 
 When `registry.enabled: true`, the only new component is the Registry reconciler running inside the existing Controller process. No additional Pods, Jobs, or infrastructure are created.
 
 ### Architecture
 
 ```
-KubeOpenCode Helm Chart (kubeopencode-system namespace)
+kubeadp Helm Chart (kubeadp-system namespace)
 ┌────────────────────────────────────────────────────────┐
 │  Core components (always deployed):                     │
 │  ┌──────────────────────────────────────────────┐      │
@@ -743,7 +743,7 @@ Deploy Verdaccio as an in-cluster npm registry for air-gapped plugin support.
 
 **Deferred because:**
 - Adds operational complexity (another Deployment + PVC to manage)
-- Air-gapped npm is an infrastructure concern, not a KubeOpenCode concern
+- Air-gapped npm is an infrastructure concern, not a kubeadp concern
 - Corporate npm proxies (Nexus, Artifactory, Verdaccio managed externally) already serve this purpose
 - Can be added later if demand emerges
 

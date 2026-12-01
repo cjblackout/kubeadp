@@ -1,20 +1,20 @@
 ---
 sidebar_position: 13
 title: Job Cleanup
-description: Automatic cleanup of finished Jobs via KubeOpenCodeConfig
+description: Automatic cleanup of finished Jobs via KubeadpConfig
 ---
 
 # Job Cleanup
 
-KubeOpenCodeConfig provides cluster-wide Job cleanup policies to prevent finished Jobs from accumulating indefinitely.
+KubeadpConfig provides cluster-wide Job cleanup policies to prevent finished Jobs from accumulating indefinitely.
 
 ## Configuration
 
-Job cleanup is configured via the `KubeOpenCodeConfig` resource (cluster-scoped singleton named `cluster`):
+Job cleanup is configured via the `KubeadpConfig` resource (cluster-scoped singleton named `cluster`):
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
-kind: KubeOpenCodeConfig
+apiVersion: kubeadp.io/v1alpha1
+kind: KubeadpConfig
 metadata:
   name: cluster
 spec:
@@ -52,7 +52,7 @@ Deleting a Job automatically deletes its associated Pod and ConfigMap (via Owner
 
 ### Default Behavior
 
-Cleanup is **disabled by default**. Without a `KubeOpenCodeConfig` resource (or without the `cleanup` section), finished Jobs persist indefinitely.
+Cleanup is **disabled by default**. Without a `KubeadpConfig` resource (or without the `cleanup` section), finished Jobs persist indefinitely.
 
 :::tip
 For production clusters, set `maxRetainedJobs` to prevent namespace clutter. For development, you may want a shorter TTL (e.g., `ttlSecondsAfterFinished: 3600`).
@@ -63,6 +63,6 @@ For production clusters, set `maxRetainedJobs` to prevent namespace clutter. For
 CronJob has its own `maxRetainedJobs` field that blocks creation of new Jobs when the limit is reached. This is separate from the global cleanup policy:
 
 - **CronJob `maxRetainedJobs`**: Blocks creation, does NOT delete old Jobs
-- **KubeOpenCodeConfig `cleanup.maxRetainedJobs`**: Deletes old completed Jobs
+- **KubeadpConfig `cleanup.maxRetainedJobs`**: Deletes old completed Jobs
 
 Both can be used together — CronJob prevents over-creation, while global cleanup removes old Jobs.

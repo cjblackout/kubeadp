@@ -35,7 +35,7 @@ vi.mock('@codemirror/view', () => ({
   },
 }));
 
-const sampleYaml = `apiVersion: kubeopencode.io/v1alpha1
+const sampleYaml = `apiVersion: kubeadp.io/v1alpha1
 kind: Job
 metadata:
   name: test-job
@@ -75,7 +75,7 @@ describe('YamlViewer', () => {
     await waitFor(() => {
       const pre = screen.getByTestId('codemirror-readonly');
       expect(pre).toBeInTheDocument();
-      expect(pre.textContent).toContain('apiVersion: kubeopencode.io/v1alpha1');
+      expect(pre.textContent).toContain('apiVersion: kubeadp.io/v1alpha1');
       expect(pre.textContent).toContain('kind: Job');
     });
   });

@@ -1,4 +1,4 @@
-# ADR 0016: Human-in-the-Loop (HITL) Design for KubeOpenCode
+# ADR 0016: Human-in-the-Loop (HITL) Design for kubeadp
 
 > **Status: Partially Implemented.** A simplified model was adopted: Tasks are always
 > non-interactive (all permissions auto-allowed), and HITL is handled via Web Terminal
@@ -12,7 +12,7 @@ Accepted (Simplified model implemented; Phase 2 HITL UI superseded by ADR 0018; 
 
 ## Context
 
-KubeOpenCode currently operates in a "fire-and-forget" model: users create a Task, the controller
+kubeadp currently operates in a "fire-and-forget" model: users create a Task, the controller
 creates a Pod, and the agent runs to completion without human interaction. There is no mechanism for
 humans to:
 
@@ -20,7 +20,7 @@ humans to:
 - Answer agent questions during execution
 - Send follow-up messages mid-task
 - Observe agent progress in real-time
-- Interrupt execution gracefully (finer than the `kubeopencode.io/stop` annotation)
+- Interrupt execution gracefully (finer than the `kubeadp.io/stop` annotation)
 
 This ADR proposes a phased approach to add Human-in-the-Loop (HITL) capabilities, building on
 OpenCode's existing server HTTP API and the Agent Server Mode (ADR 0011).
@@ -102,7 +102,7 @@ user value without waiting for the next:
 
 ```
 Phase 1: Direct OpenCode TUI access via port-forward (zero development)
-Phase 2: SSE Proxy + Web UI + CLI (native KubeOpenCode experience)
+Phase 2: SSE Proxy + Web UI + CLI (native kubeadp experience)
 Phase 3: AG-UI translation layer + multi-framework support
 ```
 
@@ -149,7 +149,7 @@ User's Machine                          Kubernetes Cluster
 ```bash
 # Step 1: Create a Task (as usual)
 kubectl apply -f - <<EOF
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Task
 metadata:
   name: fix-bug-123
@@ -159,7 +159,7 @@ spec:
 EOF
 
 # Step 2: Port-forward to the Agent's OpenCode server
-kubectl port-forward svc/my-agent -n kubeopencode-system 4096:4096
+kubectl port-forward svc/my-agent -n kubeadp-system 4096:4096
 
 # Step 3: Connect with OpenCode TUI
 opencode --attach http://localhost:4096
@@ -242,9 +242,9 @@ migrate-db     Running   <none>
 #### Rationale
 
 Phase 1 validates the HITL workflow but has friction (port-forward, requires `kubectl`, single
-user). Phase 2 builds a native KubeOpenCode experience by adding:
+user). Phase 2 builds a native kubeadp experience by adding:
 
-1. An SSE proxy in `kubeopencode-server` (so no port-forward needed)
+1. An SSE proxy in `kubeadp-server` (so no port-forward needed)
 2. A Web UI for browser-based interaction
 3. A CLI for terminal-based interaction
 
@@ -264,7 +264,7 @@ External Client (Browser / CLI)
     │
     ▼
 ┌─────────────────────────────────────────────┐
-│         kubeopencode-server (Go)             │
+│         kubeadp-server (Go)             │
 │  ┌───────────────────────────────────────┐  │
 │  │          SSE Broker                    │  │
 │  │  - Per-task client channels            │  │
@@ -338,7 +338,7 @@ w.Header().Set("X-Accel-Buffering", "no")  // disable nginx/ingress buffering
 2. Client sends POST /api/v1/namespaces/ns/tasks/my-task/permission/P1
    Body: { "reply": "once" | "always" | "reject" }
 
-3. kubeopencode-server:
+3. kubeadp-server:
    a. Validate user RBAC (SubjectAccessReview on Task resource, verb: "update")
    b. Resolve OpenCode server URL from Task's agentRef → Agent.status.serverStatus.url
    c. Forward to OpenCode: POST {serverURL}/permission/P1/reply
@@ -389,7 +389,7 @@ The Timeout Manager tracks pending requests and auto-replies on timeout:
 
 #### Client Interfaces
 
-**Web UI** (primary) — embedded in kubeopencode-server (like ArgoCD's built-in UI):
+**Web UI** (primary) — embedded in kubeadp-server (like ArgoCD's built-in UI):
 
 ```
 /ui/                                   → Static SPA (React or Solid)
@@ -410,10 +410,10 @@ The UI renders:
 
 ```bash
 # Stream events in terminal (read-only)
-kocctl task watch fix-bug-123 -n kubeopencode-system
+kocctl task watch fix-bug-123 -n kubeadp-system
 
 # Interactive HITL session (TUI with Bubble Tea)
-kocctl task interact fix-bug-123 -n kubeopencode-system
+kocctl task interact fix-bug-123 -n kubeadp-system
 ```
 
 **OpenCode TUI** (fallback, same as Phase 1) — always available via port-forward.
@@ -427,7 +427,7 @@ kocctl task interact fix-bug-123 -n kubeopencode-system
    - JWT session tokens for SSE connections
 3. **Timeout Manager** (`internal/server/hitl/`)
    - Track pending permission/question requests; auto-reply on timeout
-4. **Web UI** — React/Solid SPA embedded in kubeopencode-server
+4. **Web UI** — React/Solid SPA embedded in kubeadp-server
 5. **CLI** — `kocctl task watch` and `kocctl task interact` commands
    - Built with [Bubble Tea](https://github.com/charmbracelet/bubbletea) for TUI
 6. **Agent `hitlConfig` field** (`api/v1alpha1/types.go`)
@@ -442,13 +442,13 @@ kocctl task interact fix-bug-123 -n kubeopencode-system
 #### Rationale
 
 When AG-UI's HITL/interrupt spec stabilizes (currently draft), add a translation layer so
-KubeOpenCode can serve standardized AG-UI events to any compatible frontend (CopilotKit, custom
+kubeadp can serve standardized AG-UI events to any compatible frontend (CopilotKit, custom
 dashboards, etc.), and support non-OpenCode agent frameworks natively.
 
 #### Architecture
 
 ```
-OpenCode SSE Events  →  KubeOpenCode Translator  →  AG-UI Events
+OpenCode SSE Events  →  kubeadp Translator  →  AG-UI Events
                                                           ↓
                                                     Any AG-UI Client
                                                     (CopilotKit, custom)
@@ -470,7 +470,7 @@ OpenCode SSE Events  →  KubeOpenCode Translator  →  AG-UI Events
 This translation layer also enables future support for non-OpenCode agent frameworks:
 
 ```
-Agent Framework         Protocol       KubeOpenCode API
+Agent Framework         Protocol       kubeadp API
 ─────────────────────────────────────────────────────────
 OpenCode serve      →   OpenCode SSE   →  Translation → AG-UI
 LangGraph           →   AG-UI native   →  Pass-through
@@ -602,12 +602,12 @@ Monitor closely; adopt as translation target, not hard dependency.
 
 ## Appendix D: Comparison with Ambient Code Platform
 
-| Aspect | KubeOpenCode (proposed) | Ambient Code Platform |
+| Aspect | kubeadp (proposed) | Ambient Code Platform |
 |--------|------------------------|----------------------|
 | Agent runtime | OpenCode (TypeScript/Bun) | Claude Agent SDK (Python) |
 | HITL protocol | OpenCode native SSE | AG-UI over SSE |
 | Phase 1 interaction | OpenCode TUI via port-forward | Next.js Web UI |
-| Phase 2 proxy | kubeopencode-server (Go) | Backend API (Go/Gin) |
+| Phase 2 proxy | kubeadp-server (Go) | Backend API (Go/Gin) |
 | Event persistence | Ring buffer (Phase 2) | JSONL on disk |
 | Auth | K8s RBAC + JWT tokens (Phase 2) | K8s user tokens (SSAR) |
 | Multi-user | Phase 2 | Per-user credentials |
@@ -690,18 +690,18 @@ endpoints, HITLPanel component) was implemented but is secondary to the TUI-base
 
 **Frontend (Web UI):**
 - `HITLPanel.tsx` — SSE event streaming, permission/question UI, message input
-- `AgentDetailPage.tsx` — Quick Connect section with KubeOpenCode CLI, manual steps, shell alias tips
+- `AgentDetailPage.tsx` — Quick Connect section with kubeadp CLI, manual steps, shell alias tips
 - `TaskCreatePage.tsx` — Server-mode agent context limitation note
 - `TaskDetailPage.tsx` — HITLPanel integration for running tasks
 
 **CLI:**
-- `cmd/cli/` — Independent `kubeopencode` CLI binary
-- `kubeopencode agent attach` — One-click server agent attach (port-forward + opencode attach)
-- `kubeopencode session watch/attach` — Task event streaming and HITL interaction
+- `cmd/cli/` — Independent `kubeadp` CLI binary
+- `kubeadp agent attach` — One-click server agent attach (port-forward + opencode attach)
+- `kubeadp session watch/attach` — Task event streaming and HITL interaction
 
 ### Architecture Decision: task-submit vs opencode run --attach
 
-We implemented `kubeopencode task-submit` as a HITL-compatible task submitter that uses the
+We implemented `kubeadp task-submit` as a HITL-compatible task submitter that uses the
 OpenCode HTTP API directly (create session → submit prompt → poll status). Unlike
 `opencode run --attach`, it does NOT auto-reject permissions.
 

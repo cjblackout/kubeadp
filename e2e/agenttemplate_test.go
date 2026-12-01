@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package e2e
 
@@ -11,7 +11,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 const LabelAgentTemplate = "agenttemplate"
@@ -23,12 +23,12 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 			tmplName := uniqueName("tmpl-lifecycle")
 
 			By("Creating AgentTemplate")
-			tmpl := &kubeopenv1alpha1.AgentTemplate{
+			tmpl := &kubeadpv1alpha1.AgentTemplate{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      tmplName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentTemplateSpec{
+				Spec: kubeadpv1alpha1.AgentTemplateSpec{
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
@@ -40,7 +40,7 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 			By("Verifying ObservedGeneration is set")
 			tmplKey := types.NamespacedName{Name: tmplName, Namespace: testNS}
 			Eventually(func() int64 {
-				t := &kubeopenv1alpha1.AgentTemplate{}
+				t := &kubeadpv1alpha1.AgentTemplate{}
 				if err := k8sClient.Get(ctx, tmplKey, t); err != nil {
 					return 0
 				}
@@ -49,7 +49,7 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 
 			By("Verifying Ready condition is True")
 			Eventually(func() string {
-				t := &kubeopenv1alpha1.AgentTemplate{}
+				t := &kubeadpv1alpha1.AgentTemplate{}
 				if err := k8sClient.Get(ctx, tmplKey, t); err != nil {
 					return ""
 				}
@@ -73,21 +73,21 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 			jobName := uniqueName("job-inherit")
 
 			By("Creating AgentTemplate with specific executor image and command")
-			tmpl := &kubeopenv1alpha1.AgentTemplate{
+			tmpl := &kubeadpv1alpha1.AgentTemplate{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      tmplName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentTemplateSpec{
+				Spec: kubeadpv1alpha1.AgentTemplateSpec{
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Command:            []string{"sh", "-c", "echo 'TEMPLATE_INHERITED' && cat ${WORKSPACE_DIR}/job.md && echo '=== Job Completed ==='"},
-					Contexts: []kubeopenv1alpha1.ContextItem{
+					Contexts: []kubeadpv1alpha1.ContextItem{
 						{
 							Name: "template-context",
-							Type: kubeopenv1alpha1.ContextTypeText,
+							Type: kubeadpv1alpha1.ContextTypeText,
 							Text: "Context from template",
 						},
 					},
@@ -96,13 +96,13 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 			Expect(k8sClient.Create(ctx, tmpl)).Should(Succeed())
 
 			By("Creating Agent referencing the template")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
-					TemplateRef:        &kubeopenv1alpha1.AgentTemplateReference{Name: tmplName},
+				Spec: kubeadpv1alpha1.AgentSpec{
+					TemplateRef:        &kubeadpv1alpha1.AgentTemplateReference{Name: tmplName},
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
@@ -114,22 +114,22 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 			By("Verifying agent-template label is set on Agent")
 			agentKey := types.NamespacedName{Name: agentName, Namespace: testNS}
 			Eventually(func() string {
-				a := &kubeopenv1alpha1.Agent{}
+				a := &kubeadpv1alpha1.Agent{}
 				if err := k8sClient.Get(ctx, agentKey, a); err != nil {
 					return ""
 				}
-				return a.Labels["kubeopencode.io/agent-template"]
+				return a.Labels["kubeadp.io/agent-template"]
 			}, timeout, interval).Should(Equal(tmplName))
 
 			By("Creating Job to verify template command is inherited")
 			jobContent := "Test job content"
-			job := &kubeopenv1alpha1.Job{
+			job := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 					Description: &jobContent,
 				},
 			}
@@ -137,13 +137,13 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 
 			By("Waiting for Job to complete")
 			jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
-			Eventually(func() kubeopenv1alpha1.JobPhase {
-				t := &kubeopenv1alpha1.Job{}
+			Eventually(func() kubeadpv1alpha1.JobPhase {
+				t := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, jobKey, t); err != nil {
 					return ""
 				}
 				return t.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseCompleted))
+			}, timeout, interval).Should(Equal(kubeadpv1alpha1.JobPhaseCompleted))
 
 			By("Verifying Pod used the template command (TEMPLATE_INHERITED in logs)")
 			pod, err := getPodForJob(ctx, testNS, jobName)
@@ -167,12 +167,12 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 			jobName := uniqueName("job-override")
 
 			By("Creating AgentTemplate with a command")
-			tmpl := &kubeopenv1alpha1.AgentTemplate{
+			tmpl := &kubeadpv1alpha1.AgentTemplate{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      tmplName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentTemplateSpec{
+				Spec: kubeadpv1alpha1.AgentTemplateSpec{
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
@@ -183,13 +183,13 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 			Expect(k8sClient.Create(ctx, tmpl)).Should(Succeed())
 
 			By("Creating Agent with its own command (overrides template)")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
-					TemplateRef:        &kubeopenv1alpha1.AgentTemplateReference{Name: tmplName},
+				Spec: kubeadpv1alpha1.AgentSpec{
+					TemplateRef:        &kubeadpv1alpha1.AgentTemplateReference{Name: tmplName},
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
@@ -201,13 +201,13 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 
 			By("Creating Job")
 			jobContent := "Override test"
-			job := &kubeopenv1alpha1.Job{
+			job := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 					Description: &jobContent,
 				},
 			}
@@ -215,13 +215,13 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 
 			By("Waiting for Job to complete")
 			jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
-			Eventually(func() kubeopenv1alpha1.JobPhase {
-				t := &kubeopenv1alpha1.Job{}
+			Eventually(func() kubeadpv1alpha1.JobPhase {
+				t := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, jobKey, t); err != nil {
 					return ""
 				}
 				return t.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseCompleted))
+			}, timeout, interval).Should(Equal(kubeadpv1alpha1.JobPhaseCompleted))
 
 			By("Verifying Pod used Agent's command (FROM_AGENT), not template's")
 			pod, err := getPodForJob(ctx, testNS, jobName)
@@ -251,12 +251,12 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 			agent2Name := uniqueName("agent-multi-2")
 
 			By("Creating AgentTemplate")
-			tmpl := &kubeopenv1alpha1.AgentTemplate{
+			tmpl := &kubeadpv1alpha1.AgentTemplate{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      tmplName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentTemplateSpec{
+				Spec: kubeadpv1alpha1.AgentTemplateSpec{
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
@@ -268,13 +268,13 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 
 			By("Creating two Agents referencing the same template")
 			for _, name := range []string{agent1Name, agent2Name} {
-				agent := &kubeopenv1alpha1.Agent{
+				agent := &kubeadpv1alpha1.Agent{
 					ObjectMeta: metav1.ObjectMeta{
 						Name:      name,
 						Namespace: testNS,
 					},
-					Spec: kubeopenv1alpha1.AgentSpec{
-						TemplateRef:        &kubeopenv1alpha1.AgentTemplateReference{Name: tmplName},
+					Spec: kubeadpv1alpha1.AgentSpec{
+						TemplateRef:        &kubeadpv1alpha1.AgentTemplateReference{Name: tmplName},
 						KubeadpImage:       kubeadpImage,
 						ExecutorImage:      echoImage,
 						ServiceAccountName: testServiceAccount,
@@ -289,25 +289,25 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 			for _, name := range []string{agent1Name, agent2Name} {
 				agentKey := types.NamespacedName{Name: name, Namespace: testNS}
 				Eventually(func() string {
-					a := &kubeopenv1alpha1.Agent{}
+					a := &kubeadpv1alpha1.Agent{}
 					if err := k8sClient.Get(ctx, agentKey, a); err != nil {
 						return ""
 					}
-					return a.Labels["kubeopencode.io/agent-template"]
+					return a.Labels["kubeadp.io/agent-template"]
 				}, timeout, interval).Should(Equal(tmplName))
 			}
 
 			By("Verifying agents can be listed by template label")
-			var agentList kubeopenv1alpha1.AgentList
+			var agentList kubeadpv1alpha1.AgentList
 			Expect(k8sClient.List(ctx, &agentList,
 				client.InNamespace(testNS),
-				client.MatchingLabels{"kubeopencode.io/agent-template": tmplName},
+				client.MatchingLabels{"kubeadp.io/agent-template": tmplName},
 			)).Should(Succeed())
 			Expect(agentList.Items).Should(HaveLen(2))
 
 			By("Cleaning up")
 			for _, name := range []string{agent1Name, agent2Name} {
-				agent := &kubeopenv1alpha1.Agent{}
+				agent := &kubeadpv1alpha1.Agent{}
 				agent.Name = name
 				agent.Namespace = testNS
 				Expect(k8sClient.Delete(ctx, agent)).Should(Succeed())
@@ -322,13 +322,13 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 			jobName := uniqueName("job-notmpl")
 
 			By("Creating Agent referencing a non-existent template")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
-					TemplateRef:        &kubeopenv1alpha1.AgentTemplateReference{Name: "nonexistent-template"},
+				Spec: kubeadpv1alpha1.AgentSpec{
+					TemplateRef:        &kubeadpv1alpha1.AgentTemplateReference{Name: "nonexistent-template"},
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
@@ -339,13 +339,13 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 
 			By("Creating Job")
 			jobContent := "Should fail"
-			job := &kubeopenv1alpha1.Job{
+			job := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 					Description: &jobContent,
 				},
 			}
@@ -353,13 +353,13 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 
 			By("Verifying Job fails with template not found error")
 			jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
-			Eventually(func() kubeopenv1alpha1.JobPhase {
-				t := &kubeopenv1alpha1.Job{}
+			Eventually(func() kubeadpv1alpha1.JobPhase {
+				t := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, jobKey, t); err != nil {
 					return ""
 				}
 				return t.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseFailed))
+			}, timeout, interval).Should(Equal(kubeadpv1alpha1.JobPhaseFailed))
 
 			By("Cleaning up")
 			Expect(k8sClient.Delete(ctx, job)).Should(Succeed())
@@ -373,12 +373,12 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 			agentName := uniqueName("agent-cleanup")
 
 			By("Creating AgentTemplate")
-			tmpl := &kubeopenv1alpha1.AgentTemplate{
+			tmpl := &kubeadpv1alpha1.AgentTemplate{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      tmplName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentTemplateSpec{
+				Spec: kubeadpv1alpha1.AgentTemplateSpec{
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
@@ -388,13 +388,13 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 			Expect(k8sClient.Create(ctx, tmpl)).Should(Succeed())
 
 			By("Creating Agent with templateRef")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
-					TemplateRef:        &kubeopenv1alpha1.AgentTemplateReference{Name: tmplName},
+				Spec: kubeadpv1alpha1.AgentSpec{
+					TemplateRef:        &kubeadpv1alpha1.AgentTemplateReference{Name: tmplName},
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
@@ -406,16 +406,16 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 			By("Verifying template label is set")
 			agentKey := types.NamespacedName{Name: agentName, Namespace: testNS}
 			Eventually(func() string {
-				a := &kubeopenv1alpha1.Agent{}
+				a := &kubeadpv1alpha1.Agent{}
 				if err := k8sClient.Get(ctx, agentKey, a); err != nil {
 					return ""
 				}
-				return a.Labels["kubeopencode.io/agent-template"]
+				return a.Labels["kubeadp.io/agent-template"]
 			}, timeout, interval).Should(Equal(tmplName))
 
 			By("Removing templateRef from Agent")
 			Eventually(func() error {
-				a := &kubeopenv1alpha1.Agent{}
+				a := &kubeadpv1alpha1.Agent{}
 				if err := k8sClient.Get(ctx, agentKey, a); err != nil {
 					return err
 				}
@@ -425,16 +425,16 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 
 			By("Verifying template label is removed")
 			Eventually(func() bool {
-				a := &kubeopenv1alpha1.Agent{}
+				a := &kubeadpv1alpha1.Agent{}
 				if err := k8sClient.Get(ctx, agentKey, a); err != nil {
 					return false
 				}
-				_, hasLabel := a.Labels["kubeopencode.io/agent-template"]
+				_, hasLabel := a.Labels["kubeadp.io/agent-template"]
 				return !hasLabel
 			}, timeout, interval).Should(BeTrue())
 
 			By("Cleaning up")
-			Expect(k8sClient.Delete(ctx, &kubeopenv1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: agentName, Namespace: testNS}})).Should(Succeed())
+			Expect(k8sClient.Delete(ctx, &kubeadpv1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: agentName, Namespace: testNS}})).Should(Succeed())
 			Expect(k8sClient.Delete(ctx, tmpl)).Should(Succeed())
 		})
 	})

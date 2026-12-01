@@ -20,16 +20,16 @@ The developer sets up an agent with the project codebase, enables sharing, and p
 ### Agent Configuration
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: qa-review-agent
   namespace: qa
 spec:
   profile: "QA review agent for feature-xyz"
-  executorImage: ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest
+  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
   contexts:
     - name: codebase
       type: Git
@@ -58,7 +58,7 @@ kubeoc agent share qa-review-agent -n qa --expires-in 168h
 # Path:   /s/abc123...
 ```
 
-Post in Slack: *"QA review agent for feature-xyz is ready: https://kubeopencode.example.com/s/abc123..."*
+Post in Slack: *"QA review agent for feature-xyz is ready: https://kubeadp.example.com/s/abc123..."*
 
 ### After QA is done
 
@@ -88,16 +88,16 @@ For teams using GitOps (Argo CD, Flux), the share configuration is declarative a
 
 ```yaml
 # team-agent.yaml (in your GitOps repo)
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: team-agent
   namespace: platform
 spec:
   profile: "Platform team shared agent"
-  executorImage: ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest
+  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
   share:
     enabled: true
     # No expiry — always available
@@ -123,7 +123,7 @@ kubeoc agent share team-agent -n platform --show
 
 - The share URL must be reachable by the consumer — ensure your Ingress, HTTPRoute, or LoadBalancer exposes the kubeadp server
 - The server port is `2746` by default
-- For local testing: `kubectl port-forward -n kubeopencode-system svc/kubeadp-server 2746:2746`
+- For local testing: `kubectl port-forward -n kubeadp-system svc/kubeadp-server 2746:2746`
 
 ### Monitoring
 

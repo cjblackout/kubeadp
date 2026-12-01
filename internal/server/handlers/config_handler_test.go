@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package handlers
 
@@ -14,8 +14,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
-	"github.com/kubeopencode/kubeopencode/internal/server/types"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
 func TestConfigHandler_Get(t *testing.T) {
@@ -28,12 +28,12 @@ func TestConfigHandler_Get(t *testing.T) {
 		{
 			name: "returns config response",
 			objects: []runtime.Object{
-				&kubeopenv1alpha1.KubeOpenCodeConfig{
+				&kubeadpv1alpha1.KubeadpConfig{
 					ObjectMeta: metav1.ObjectMeta{
 						Name: "cluster",
 					},
-					Spec: kubeopenv1alpha1.KubeOpenCodeConfigSpec{
-						Cleanup: &kubeopenv1alpha1.CleanupConfig{
+					Spec: kubeadpv1alpha1.KubeadpConfigSpec{
+						Cleanup: &kubeadpv1alpha1.CleanupConfig{
 							TTLSecondsAfterFinished: int32Ptr(3600),
 						},
 					},
@@ -97,11 +97,11 @@ func TestConfigHandler_Update(t *testing.T) {
 		{
 			name: "updates config spec",
 			objects: []runtime.Object{
-				&kubeopenv1alpha1.KubeOpenCodeConfig{
+				&kubeadpv1alpha1.KubeadpConfig{
 					ObjectMeta: metav1.ObjectMeta{
 						Name: "cluster",
 					},
-					Spec: kubeopenv1alpha1.KubeOpenCodeConfigSpec{},
+					Spec: kubeadpv1alpha1.KubeadpConfigSpec{},
 				},
 			},
 			body:       `{"spec":{"cleanup":{"ttlSecondsAfterFinished":7200}}}`,
@@ -116,11 +116,11 @@ func TestConfigHandler_Update(t *testing.T) {
 		{
 			name: "handles invalid YAML",
 			objects: []runtime.Object{
-				&kubeopenv1alpha1.KubeOpenCodeConfig{
+				&kubeadpv1alpha1.KubeadpConfig{
 					ObjectMeta: metav1.ObjectMeta{
 						Name: "cluster",
 					},
-					Spec: kubeopenv1alpha1.KubeOpenCodeConfigSpec{},
+					Spec: kubeadpv1alpha1.KubeadpConfigSpec{},
 				},
 			},
 			body:       `{not valid yaml or json`,

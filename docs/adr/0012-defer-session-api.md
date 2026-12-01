@@ -6,11 +6,11 @@ Accepted
 
 ## Context
 
-A design document was proposed to introduce a new `Session` CRD for KubeOpenCode, aiming to provide interactive, persistent OpenCode environments with Web Terminal access. The proposed `Session` API would:
+A design document was proposed to introduce a new `Session` CRD for kubeadp, aiming to provide interactive, persistent OpenCode environments with Web Terminal access. The proposed `Session` API would:
 
-1. Define a new CRD `Session` (`session.kubeopencode.io`)
+1. Define a new CRD `Session` (`session.kubeadp.io`)
 2. Create a per-session Deployment + Service running `opencode serve`
-3. Expose a WebSocket-based Web Terminal via PTY proxy in `kubeopencode-server`
+3. Expose a WebSocket-based Web Terminal via PTY proxy in `kubeadp-server`
 4. Allow users to interactively connect to long-running OpenCode environments
 
 We conducted a thorough analysis of the design against the existing codebase, covering architecture, API design, security, scalability, and project maturity.
@@ -29,7 +29,7 @@ We conducted a thorough analysis of the design against the existing codebase, co
 
 **Controller:** A new `SessionReconciler` that creates and manages Deployment + Service per Session.
 
-**Web Terminal:** WebSocket proxy in `kubeopencode-server` forwarding to OpenCode's PTY API (`POST /pty`, `GET /pty/:ptyID/connect`).
+**Web Terminal:** WebSocket proxy in `kubeadp-server` forwarding to OpenCode's PTY API (`POST /pty`, `GET /pty/:ptyID/connect`).
 
 ## Decision
 
@@ -52,8 +52,8 @@ This creates two parallel infrastructure management paths:
 The `server_builder.go` functions are tightly coupled to the Agent type:
 
 ```go
-func BuildServerDeployment(agent *kubeopenv1alpha1.Agent, ...) *appsv1.Deployment
-func BuildServerService(agent *kubeopenv1alpha1.Agent) *corev1.Service
+func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, ...) *appsv1.Deployment
+func BuildServerService(agent *kubeadpv1alpha1.Agent) *corev1.Service
 ```
 
 Reusing them for Session would require either significant refactoring or code duplication. Additionally, if a Session references an Agent that already has `serverConfig`, the AgentReconciler has already created the Deployment/Service — creating a naming conflict and OwnerReference ambiguity.
@@ -90,7 +90,7 @@ Shipping Web Terminal without a security model would create an unacceptable atta
 
 ### Reason 4: Project Maturity
 
-KubeOpenCode is at v0.1.0 with a v1alpha1 API. The core value proposition — Task-based AI agent execution — needs production validation before expanding the API surface. Specifically:
+kubeadp is at v0.1.0 with a v1alpha1 API. The core value proposition — Task-based AI agent execution — needs production validation before expanding the API surface. Specifically:
 
 - **Agent Server Mode** (ADR 0011) is newly implemented and not yet battle-tested in production
 - **Core Task workflow** (context resolution, credential mounting, cross-namespace) needs user feedback
@@ -104,7 +104,7 @@ The proposed design has several inconsistencies with the existing codebase:
 1. **Phase design mismatch**: Task uses `Pending/Queued/Running/Completed/Failed`; Session proposes `Pending/Running/Failed/Terminating` — missing `Completed`, adding `Terminating` (Task uses a `Stopped` condition instead)
 2. **Incomplete API**: Only List/Get/Exec endpoints; missing Create/Delete/Update — users would need `kubectl` for lifecycle management, degrading the UI experience
 3. **Build system references**: Design references `make generate` and `make manifests` which don't exist; the project uses `make update` and `make verify`
-4. **Missing finalizer design**: Task uses `kubeopencode.io/task-cleanup` finalizer; Session design relies solely on OwnerReference without considering cleanup of OpenCode server state
+4. **Missing finalizer design**: Task uses `kubeadp.io/task-cleanup` finalizer; Session design relies solely on OwnerReference without considering cleanup of OpenCode server state
 
 ## Consequences
 

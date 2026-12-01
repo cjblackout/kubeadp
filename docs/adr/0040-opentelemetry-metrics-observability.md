@@ -104,7 +104,7 @@ The AI SDK then emits spans using its own `ai.*` attribute namespace. **Contrary
 - `otel.scope.name=opencode` — identifies the OpenCode tracer
 - No GenAI-specific attributes (purely an orchestration wrapper)
 
-**GenAI Semantic Conventions compatibility**: The AI SDK uses its own `ai.*` namespace exclusively. The `gen_ai.*` attributes described in earlier versions of this ADR were based on source-code analysis and AI SDK documentation claims, but **actual Jaeger validation shows no `gen_ai.*` attributes are emitted**. The AI SDK tracks GenAI semconv compatibility in [GitHub issue #2590](https://github.com/vercel/ai/issues/2590). When the AI SDK adds `gen_ai.*` support in a future version, those attributes will automatically appear without any KubeOpenCode changes, since KubeOpenCode only configures the activation flag (`experimental.openTelemetry: true`).
+**GenAI Semantic Conventions compatibility**: The AI SDK uses its own `ai.*` namespace exclusively. The `gen_ai.*` attributes described in earlier versions of this ADR were based on source-code analysis and AI SDK documentation claims, but **actual Jaeger validation shows no `gen_ai.*` attributes are emitted**. The AI SDK tracks GenAI semconv compatibility in [GitHub issue #2590](https://github.com/vercel/ai/issues/2590). When the AI SDK adds `gen_ai.*` support in a future version, those attributes will automatically appear without any kubeadp changes, since kubeadp only configures the activation flag (`experimental.openTelemetry: true`).
 
 **Practical impact**: Although the span attributes use `ai.*` rather than `gen_ai.*`, the data is functionally equivalent for observability purposes:
 - Token counts are available (input, output, cached, reasoning) — sufficient for cost attribution
@@ -197,18 +197,18 @@ The [OpenTelemetry GenAI Semantic Conventions](https://opentelemetry.io/docs/spe
 - `k8s.pod.name`, `k8s.namespace.name`, `k8s.node.name`
 - Auto-enriched by OTel Collector's k8s attributes processor
 
-### KubeOpenCode Current State
+### kubeadp Current State
 
 **Existing Prometheus metrics** (`internal/controller/metrics.go`):
-- `kubeopencode_tasks_total` (gauge, by namespace/phase)
-- `kubeopencode_task_duration_seconds` (histogram, by namespace/agent)
-- `kubeopencode_agent_capacity` (gauge, remaining capacity)
-- `kubeopencode_agent_queue_length` (gauge, queued tasks)
+- `kubeadp_tasks_total` (gauge, by namespace/phase)
+- `kubeadp_task_duration_seconds` (histogram, by namespace/agent)
+- `kubeadp_agent_capacity` (gauge, remaining capacity)
+- `kubeadp_agent_queue_length` (gauge, queued tasks)
 
 **Existing ADR 0031** proposed a 3-phase approach but was based on the assumption that OpenCode only supports `experimental.openTelemetry` in config. The actual implementation is richer — OpenCode has native OTLP export built in, requiring only `OTEL_EXPORTER_OTLP_ENDPOINT`.
 
 **What's missing**:
-1. No way to activate OpenCode's OTel from KubeOpenCode (env vars not injected)
+1. No way to activate OpenCode's OTel from kubeadp (env vars not injected)
 2. No controller-side tracing (Task lifecycle spans)
 3. No documentation for recommended Collector configuration examples
 
@@ -223,7 +223,7 @@ The most important finding from this investigation is that **OpenCode has built-
 
 **The two configurations are not interchangeable alternatives** — they are a layered activation where Layer 2 is additive to Layer 1+3. Setting `experimental.openTelemetry: true` without `OTEL_EXPORTER_OTLP_ENDPOINT` has no effect because there is no TracerProvider for the AI SDK to create tracers from.
 
-This means **Phase 1 is primarily a KubeOpenCode-side change** — inject the `OTEL_EXPORTER_OTLP_ENDPOINT` env var into Pod specs (activating Layers 1+3), and conditionally inject `experimental.openTelemetry: true` into the OpenCode config (activating Layer 2). OpenCode does the rest automatically.
+This means **Phase 1 is primarily a kubeadp-side change** — inject the `OTEL_EXPORTER_OTLP_ENDPOINT` env var into Pod specs (activating Layers 1+3), and conditionally inject `experimental.openTelemetry: true` into the OpenCode config (activating Layer 2). OpenCode does the rest automatically.
 
 The AI SDK's `experimental_telemetry` flag produces spans with `ai.*` private attributes (not `gen_ai.*` standard attributes — see Layer 2 description for details from Phase 1 validation). This includes:
 - Per-LLM-call spans (`ai.streamText`, `ai.toolCall`) with model, token counts (including cached/reasoning breakdown), and latency
@@ -234,20 +234,20 @@ These Layer 2 spans nest within Layer 3's `RunInteractive.turn` span, producing 
 
 ## Decision
 
-Adopt a **2-phase approach** that leverages OpenCode's built-in OTel capabilities progressively. Phase 1 exposes OpenCode's existing OTel data; Phase 2 adds KubeOpenCode controller-side observability after Phase 1 is validated. KubeOpenCode's responsibility boundary is clear: produce standardized OTLP data and expose an `endpoint` config; Collector deployment, processing, storage, and visualization are the user's responsibility.
+Adopt a **2-phase approach** that leverages OpenCode's built-in OTel capabilities progressively. Phase 1 exposes OpenCode's existing OTel data; Phase 2 adds kubeadp controller-side observability after Phase 1 is validated. kubeadp's responsibility boundary is clear: produce standardized OTLP data and expose an `endpoint` config; Collector deployment, processing, storage, and visualization are the user's responsibility.
 
 ### Phase 1: Enable OpenCode Built-in OTel (Zero code changes in OpenCode)
 
-**Goal**: Surface LLM-level traces and logs for every Task with minimal KubeOpenCode changes.
+**Goal**: Surface LLM-level traces and logs for every Task with minimal kubeadp changes.
 
-**How**: OpenCode already exports OTLP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set (activating Layers 1+3). KubeOpenCode just needs to inject this env var into Agent Pods, and conditionally inject `experimental.openTelemetry: true` to additionally activate Layer 2 (LLM call detail).
+**How**: OpenCode already exports OTLP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set (activating Layers 1+3). kubeadp just needs to inject this env var into Agent Pods, and conditionally inject `experimental.openTelemetry: true` to additionally activate Layer 2 (LLM call detail).
 
-**Changes in KubeOpenCode**:
+**Changes in kubeadp**:
 
-1. **Add `observability` to `KubeOpenCodeConfig`** (cluster-scoped):
+1. **Add `observability` to `KubeadpConfig`** (cluster-scoped):
    ```yaml
-   apiVersion: kubeopencode.io/v1alpha1
-   kind: KubeOpenCodeConfig
+   apiVersion: kubeadp.io/v1alpha1
+   kind: KubeadpConfig
    metadata:
      name: cluster
    spec:
@@ -256,7 +256,7 @@ Adopt a **2-phase approach** that leverages OpenCode's built-in OTel capabilitie
          enabled: true
          # OTLP/HTTP endpoint for the user's Collector. Required when enabled.
          # This is the user's existing observability infrastructure —
-         # KubeOpenCode does NOT deploy or manage Collectors.
+         # kubeadp does NOT deploy or manage Collectors.
          # Examples:
          #   Gateway mode:  http://otel-collector.observability:4318
          #   Sidecar mode:  http://localhost:4318
@@ -269,21 +269,21 @@ Adopt a **2-phase approach** that leverages OpenCode's built-in OTel capabilitie
          enableLLMTraces: true
          # Resource attributes to add to all spans
          resourceAttributes:
-           kubeopencode.cluster.name: "production"
+           kubeadp.cluster.name: "production"
    ```
 
 2. **Inject OTel env vars in `pod_builder.go`** — When observability is enabled, the controller injects these environment variables into the executor container:
    ```
    OTEL_EXPORTER_OTLP_ENDPOINT=<from config>
    OTEL_EXPORTER_OTLP_HEADERS=<from config, if set>
-   OTEL_RESOURCE_ATTRIBUTES=kubeopencode.task.name=<task>,kubeopencode.task.namespace=<ns>,kubeopencode.agent.name=<agent>,k8s.namespace.name=<ns>,k8s.pod.name=<pod>
+   OTEL_RESOURCE_ATTRIBUTES=kubeadp.task.name=<task>,kubeadp.task.namespace=<ns>,kubeadp.agent.name=<agent>,k8s.namespace.name=<ns>,k8s.pod.name=<pod>
    ```
 
 3. **Inject `experimental.openTelemetry: true` into OpenCode config** — When `enableLLMTraces: true`, the controller merges this into the OpenCode config JSON during Pod construction. This activates AI SDK's `experimental_telemetry` which produces `ai.streamText` and `ai.toolCall` spans for every LLM call with token counts, model info, and session identity. Note: the AI SDK uses its own `ai.*` attribute namespace, not OTel GenAI `gen_ai.*` semantic conventions (see Layer 2 description for details).
 
 4. **Update `api/v1alpha1/config_types.go`** — Add `ObservabilitySpec` struct with `OpenTelemetryConfig` nested type.
 
-5. **Update Helm chart RBAC** — Controller needs to read `KubeOpenCodeConfig` for observability config.
+5. **Update Helm chart RBAC** — Controller needs to read `KubeadpConfig` for observability config.
 
 **What users get**: Every LLM call in every Task produces OTel spans with AI SDK telemetry attributes (model, token usage with cached/reasoning breakdown, latency, finish reason, tool calls) visible in Jaeger/Tempo/Grafana. Logs flow to the same OTLP endpoint. Zero code changes in OpenCode required.
 
@@ -301,7 +301,7 @@ Adopt a **2-phase approach** that leverages OpenCode's built-in OTel capabilitie
 
 Starting Phase 2 before Phase 1 is validated risks building parent spans on top of unstable child spans.
 
-**Goal**: Add KubeOpenCode controller-side telemetry to create end-to-end trace correlation and expose controller-level metrics via OTel.
+**Goal**: Add kubeadp controller-side telemetry to create end-to-end trace correlation and expose controller-level metrics via OTel.
 
 **Changes**:
 
@@ -332,21 +332,21 @@ Starting Phase 2 before Phase 1 is validated risks building parent spans on top 
    ```yaml
    # Controller deployment gets OTel env vars
    OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector.observability:4318"
-   OTEL_SERVICE_NAME: "kubeopencode-controller"
+   OTEL_SERVICE_NAME: "kubeadp-controller"
    ```
 
-5. **CronTask correlation** — Each Task created by a CronTask gets `kubeopencode.crontask.name` as a span attribute and an OTel Span Link (`go.opentelemetry.io/otel/trace`.Link) to the previous successful Task's root span when available. This enables both attribute-based queries ('show all traces for CronTask X') and graph-based navigation across recurring runs.
+5. **CronTask correlation** — Each Task created by a CronTask gets `kubeadp.crontask.name` as a span attribute and an OTel Span Link (`go.opentelemetry.io/otel/trace`.Link) to the previous successful Task's root span when available. This enables both attribute-based queries ('show all traces for CronTask X') and graph-based navigation across recurring runs.
 
 6. **Add OTel Metrics in controller** — Register OTel `Meter` for controller-side operations not covered by span-derived metrics:
    ```go
-   meter := otel.GetMeterProvider().Meter("kubeopencode/controller")
+   meter := otel.GetMeterProvider().Meter("kubeadp/controller")
 
    taskReconcileDuration, _ := meter.Float64Histogram(
-       "kubeopencode.task.reconcile.duration",
+       "kubeadp.task.reconcile.duration",
        metric.WithDescription("Time spent in task reconciliation"),
    )
    ```
-   Additionally, expose **existing Prometheus metrics via OTel** by using the OTel Prometheus bridge (`go.opentelemetry.io/otel/exporters/prometheus`), making all existing `kubeopencode_*` metrics available in both Prometheus and OTLP formats. This allows gradual migration without breaking existing dashboards.
+   Additionally, expose **existing Prometheus metrics via OTel** by using the OTel Prometheus bridge (`go.opentelemetry.io/otel/exporters/prometheus`), making all existing `kubeadp_*` metrics available in both Prometheus and OTLP formats. This allows gradual migration without breaking existing dashboards.
 
 **What users get**: A single trace view from Task creation → Pod scheduling → Init containers → LLM call chain → Tool execution → Completion. Controller-level metrics available in both Prometheus and OTLP formats.
 
@@ -354,20 +354,20 @@ Starting Phase 2 before Phase 1 is validated risks building parent spans on top 
 
 ### What We Explicitly Do NOT Build
 
-- **Custom observability UI** — Users already have Grafana, Jaeger, SigNoz, Datadog, or other dashboards. KubeOpenCode produces OTLP data that flows into these tools natively; building our own UI is redundant and would compete with the user's existing investment in their observability platform.
-- **Built-in OTel Collector** — The Collector is the user's observability infrastructure. KubeOpenCode only produces data and exposes an `endpoint` config.
-- **Mandatory dependency** — OTel is opt-in; KubeOpenCode works without it.
+- **Custom observability UI** — Users already have Grafana, Jaeger, SigNoz, Datadog, or other dashboards. kubeadp produces OTLP data that flows into these tools natively; building our own UI is redundant and would compete with the user's existing investment in their observability platform.
+- **Built-in OTel Collector** — The Collector is the user's observability infrastructure. kubeadp only produces data and exposes an `endpoint` config.
+- **Mandatory dependency** — OTel is opt-in; kubeadp works without it.
 - **Log aggregation** — Out of scope; handled by standard K8s logging stacks.
 - **Our own OTel SDK for OpenCode** — OpenCode already has native support.
-- **Metrics backend query proxy** — KubeOpenCode does NOT query Prometheus/Mimir on behalf of a UI. Users view metrics directly in their own dashboards.
+- **Metrics backend query proxy** — kubeadp does NOT query Prometheus/Mimir on behalf of a UI. Users view metrics directly in their own dashboards.
 
 ### Security & Privacy Considerations
 
-GenAI telemetry can expose sensitive data. KubeOpenCode must apply the following guardrails:
+GenAI telemetry can expose sensitive data. kubeadp must apply the following guardrails:
 
 **Prompt and response content**:
 - The OTel GenAI semantic conventions define `gen_ai.input.messages` and `gen_ai.output.messages` attributes that capture full prompts and LLM responses. These may contain API keys, PII, customer data, or proprietary code.
-- **Default**: KubeOpenCode injects `experimental.openTelemetry: true` but does NOT enable content recording. The AI SDK's `recordInputs`/`recordOutputs` flags stay off unless the user explicitly opts in via:
+- **Default**: kubeadp injects `experimental.openTelemetry: true` but does NOT enable content recording. The AI SDK's `recordInputs`/`recordOutputs` flags stay off unless the user explicitly opts in via:
   ```yaml
   spec:
     observability:
@@ -381,7 +381,7 @@ GenAI telemetry can expose sensitive data. KubeOpenCode must apply the following
 - The controller only sets identity attributes (Task/Agent/namespace names), never credential material.
 
 **Transport security**:
-- The `endpoint` field accepts `https://` URLs for external/SaaS backends. TLS verification is enforced by the underlying OTel SDK (no `insecure` flag exposed in KubeOpenCodeConfig).
+- The `endpoint` field accepts `https://` URLs for external/SaaS backends. TLS verification is enforced by the underlying OTel SDK (no `insecure` flag exposed in KubeadpConfig).
 - For mutual TLS to in-cluster Collectors, users should rely on service mesh (Istio/Linkerd) or front the Collector with a TLS-terminating proxy.
 
 **Headers and auth tokens**:
@@ -401,39 +401,39 @@ GenAI telemetry can expose sensitive data. KubeOpenCode must apply the following
 **Sampling for sensitive workloads**:
 - For regulated workloads, configure tail-sampling in the OTel Collector to drop spans containing prompts before they leave the cluster boundary.
 
-## KubeOpenCode's Observability Responsibility Boundary
+## kubeadp's Observability Responsibility Boundary
 
-A core design principle of this ADR is that **KubeOpenCode produces standardized telemetry; the user's observability infrastructure collects, processes, and stores it.** The OTel Collector belongs to the user's infrastructure, not to KubeOpenCode.
+A core design principle of this ADR is that **kubeadp produces standardized telemetry; the user's observability infrastructure collects, processes, and stores it.** The OTel Collector belongs to the user's infrastructure, not to kubeadp.
 
 This follows the established pattern in the Kubernetes ecosystem (cert-manager, Argo CD, Flux, etc.): the product exposes an OTLP endpoint configuration, produces well-attributed data, and documents what it emits. The user decides how to deploy, configure, and route their Collectors.
 
-### What KubeOpenCode Does
+### What kubeadp Does
 
 - **Produces** OTLP-compliant traces, metrics, and logs via standard OTel SDKs
-- **Exposes** a single `endpoint` config in `KubeOpenCodeConfig` — the user fills in their Collector address
+- **Exposes** a single `endpoint` config in `KubeadpConfig` — the user fills in their Collector address
 - **Injects** K8s semantic convention resource attributes (`k8s.pod.name`, `k8s.namespace.name`) so that the user's Collector `k8sattributes` processor can correlate spans with Pods
 - **Ships** optional `PodMonitor`/`ServiceMonitor` manifests in the Helm chart (gated by `metrics.serviceMonitor.enabled: true`) for existing Prometheus Operator integrations
 - **Documents** what telemetry is produced, which semantic conventions are used, and recommended Collector configuration examples
 
-### What KubeOpenCode Does NOT Do
+### What kubeadp Does NOT Do
 
 - **Does NOT deploy or manage Collectors** — No Collector CRs, no Collector containers, no Collector configs in the Helm chart
-- **Does NOT prescribe Collector deployment topology** — DaemonSet, Gateway, or Sidecar is the user's architecture decision; KubeOpenCode only needs an `endpoint` URL
+- **Does NOT prescribe Collector deployment topology** — DaemonSet, Gateway, or Sidecar is the user's architecture decision; kubeadp only needs an `endpoint` URL
 - **Does NOT inject sidecar annotations** — If users want OTel Operator sidecar injection, they add `sidecar.opentelemetry.io/inject` annotations themselves (via `podSpec` on Agent, or via namespace-level defaults)
 - **Does NOT handle Collector configuration** — Sampling rates, processors, exporters, and backend routing are the user's operational concern
 - **Does NOT bundle vendor-specific exporters** — The Collector's exporter config is the user's choice
 
 ### Why This Boundary Matters
 
-1. **No conflict with existing infrastructure** — Users likely already have Collectors (DaemonSet, Grafana Alloy, Datadog Agent, cloud-vendor variants). KubeOpenCode must not introduce a competing Collector.
-2. **No forced architecture decisions** — Collector topology (sidecar vs. DaemonSet vs. gateway) is a cluster-level decision that depends on scale, isolation needs, and team structure. KubeOpenCode must not prescribe one.
-3. **Clear maintenance responsibility** — Collector config (backends, sampling, label enrichment) is environment-specific and evolves independently of KubeOpenCode releases.
+1. **No conflict with existing infrastructure** — Users likely already have Collectors (DaemonSet, Grafana Alloy, Datadog Agent, cloud-vendor variants). kubeadp must not introduce a competing Collector.
+2. **No forced architecture decisions** — Collector topology (sidecar vs. DaemonSet vs. gateway) is a cluster-level decision that depends on scale, isolation needs, and team structure. kubeadp must not prescribe one.
+3. **Clear maintenance responsibility** — Collector config (backends, sampling, label enrichment) is environment-specific and evolves independently of kubeadp releases.
 
 ### Data Flow
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│                    KubeOpenCode Components                       │
+│                    kubeadp Components                       │
 │                                                                  │
 │  ┌──────────────┐    ┌──────────────┐    ┌──────────────┐       │
 │  │  Controller  │    │  Agent Pod   │    │  Server/UI   │       │
@@ -453,17 +453,17 @@ This follows the established pattern in the Kubernetes ecosystem (cert-manager, 
               └─────────────────────────────────┘
 ```
 
-KubeOpenCode commits to producing **standard, well-attributed OTLP data**. Everything to the right of the `│` boundary is the user's responsibility.
+kubeadp commits to producing **standard, well-attributed OTLP data**. Everything to the right of the `│` boundary is the user's responsibility.
 
 ### Protocol Note
 
-OpenCode uses OTLP/HTTP (port 4318), not gRPC (port 4317). The configured `endpoint` MUST point to an OTLP/HTTP receiver. If the user's Collector exposes only gRPC, they can enable the HTTP receiver or front it with the HTTP-to-gRPC bridge — this is a Collector-side configuration, not a KubeOpenCode concern.
+OpenCode uses OTLP/HTTP (port 4318), not gRPC (port 4317). The configured `endpoint` MUST point to an OTLP/HTTP receiver. If the user's Collector exposes only gRPC, they can enable the HTTP receiver or front it with the HTTP-to-gRPC bridge — this is a Collector-side configuration, not a kubeadp concern.
 
 ### Recommended Collector Configuration (Documentation Scope)
 
-The following are **not ADR decisions** — they are examples that will live in `website/docs/observability.md` to help users integrate KubeOpenCode with their existing Collectors:
+The following are **not ADR decisions** — they are examples that will live in `website/docs/observability.md` to help users integrate kubeadp with their existing Collectors:
 
-- **k8sattributes processor** — Recommended to auto-enrich spans with K8s metadata. KubeOpenCode already sets `k8s.pod.name` and `k8s.namespace.name` resource attributes for correlation.
+- **k8sattributes processor** — Recommended to auto-enrich spans with K8s metadata. kubeadp already sets `k8s.pod.name` and `k8s.namespace.name` resource attributes for correlation.
 - **spanmetrics connector** — Can derive metrics from LLM spans, but requires attribute mapping because the AI SDK emits `ai.*` attributes instead of `gen_ai.*`. Users should configure the Collector's `transform` processor to rename attributes before the `spanmetrics` connector, or wait for AI SDK upstream `gen_ai.*` support. Example with attribute renaming:
   ```yaml
   processors:
@@ -484,17 +484,17 @@ The following are **not ADR decisions** — they are examples that will live in 
       dimensions:
         - name: gen_ai.request.model
         - name: gen_ai.system
-        - name: kubeopencode.agent.name
-        - name: kubeopencode.task.namespace
+        - name: kubeadp.agent.name
+        - name: kubeadp.task.namespace
       metrics_flush_interval: 15s
   ```
-- **Prometheus receiver** — Can scrape existing `/metrics` endpoints to bridge KubeOpenCode's Prometheus metrics into OTLP.
+- **Prometheus receiver** — Can scrape existing `/metrics` endpoints to bridge kubeadp's Prometheus metrics into OTLP.
 - **OTel Operator sidecar injection** — Users who want per-Pod Collectors can add `sidecar.opentelemetry.io/inject` annotations via `Agent.spec.podSpec` and set `endpoint: http://localhost:4318`.
-- **Service mesh integration** — When running under Istio/Linkerd, KubeOpenCode's OTel spans carry `traceparent` (Phase 2) so mesh traces merge with application traces.
+- **Service mesh integration** — When running under Istio/Linkerd, kubeadp's OTel spans carry `traceparent` (Phase 2) so mesh traces merge with application traces.
 
 ### Backend Compatibility
 
-KubeOpenCode produces OTLP-compliant data. Any OTLP-capable backend can receive it through the user's Collector:
+kubeadp produces OTLP-compliant data. Any OTLP-capable backend can receive it through the user's Collector:
 
 | Backend | Notes |
 |---------|-------|
@@ -504,13 +504,13 @@ KubeOpenCode produces OTLP-compliant data. Any OTLP-capable backend can receive 
 | **SigNoz** | Native OTLP; [tested with OpenCode](https://signoz.io/docs/opencode-observability/) |
 | **Datadog, New Relic, Honeycomb, Elastic, Splunk, Dynatrace** | All support OTLP via vendor or standard exporters |
 
-### KubeOpenCodeConfig Schema
+### KubeadpConfig Schema
 
 To support the above, the schema becomes:
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
-kind: KubeOpenCodeConfig
+apiVersion: kubeadp.io/v1alpha1
+kind: KubeadpConfig
 metadata:
   name: cluster
 spec:
@@ -519,7 +519,7 @@ spec:
       enabled: true
 
       # Where to send telemetry. The user's Collector address.
-      # KubeOpenCode does NOT deploy or manage Collectors.
+      # kubeadp does NOT deploy or manage Collectors.
       # Examples:
       # - In-cluster: http://otel-collector.observability:4318
       # - Sidecar:    http://localhost:4318
@@ -528,7 +528,7 @@ spec:
 
       # Optional headers (e.g., for SaaS backends). Values can be inline or
       # resolved from a Secret via valueFrom.secretKeyRef to avoid leaking
-      # API keys in the KubeOpenCodeConfig.
+      # API keys in the KubeadpConfig.
       headers:
         x-honeycomb-team:
           valueFrom:
@@ -547,28 +547,28 @@ spec:
 
       # Additional resource attributes for all spans
       resourceAttributes:
-        kubeopencode.cluster.name: "production"
+        kubeadp.cluster.name: "production"
 ```
 
-This schema is intentionally **declarative and backend-agnostic**. KubeOpenCode produces OTLP data and sends it to the user-configured `endpoint`. Everything beyond that — Collector deployment, processing, storage, visualization — is the user's responsibility.
+This schema is intentionally **declarative and backend-agnostic**. kubeadp produces OTLP data and sends it to the user-configured `endpoint`. Everything beyond that — Collector deployment, processing, storage, visualization — is the user's responsibility.
 
 ## Consequences
 
 ### Positive
 
 - **Phase 1 is extremely low effort** — OpenCode already implements OTel; we just wire it up
-- **Zero-dependency for basic use** — OTel is opt-in via `KubeOpenCodeConfig`
+- **Zero-dependency for basic use** — OTel is opt-in via `KubeadpConfig`
 - **Leverages existing ecosystem** — Users bring their own Collectors and dashboards; no custom infrastructure required
 - **Enterprise value** — Cost visibility, debugging, and audit trails are top enterprise requirements
 - **Standards-aligned** — OpenCode produces OTLP-compliant data; AI SDK attributes (`ai.*`) provide functional equivalence to GenAI semantic conventions (`gen_ai.*`) for token counts, model identification, and latency. Full `gen_ai.*` support awaits upstream AI SDK adoption.
 - **Incremental** — Each phase delivers standalone value; no big-bang rollout
 - **No OpenCode fork required** — All integration points are env vars and config injection
-- **Backward compatible** — Existing `kubeopencode_*` Prometheus metrics are preserved; OTel metrics are additive. Users can adopt OTel incrementally without breaking existing Prometheus/Grafana dashboards.
-- **Clear responsibility boundary** — KubeOpenCode produces data, users' infrastructure collects and visualizes it. No redundant UI or Collector.
+- **Backward compatible** — Existing `kubeadp_*` Prometheus metrics are preserved; OTel metrics are additive. Users can adopt OTel incrementally without breaking existing Prometheus/Grafana dashboards.
+- **Clear responsibility boundary** — kubeadp produces data, users' infrastructure collects and visualizes it. No redundant UI or Collector.
 
 ### Negative
 
-- **OTel Operator dependency for sidecar injection** — If users want sidecar Collectors, they need the OTel Operator (but this is purely a user-side choice, not a KubeOpenCode requirement)
+- **OTel Operator dependency for sidecar injection** — If users want sidecar Collectors, they need the OTel Operator (but this is purely a user-side choice, not a kubeadp requirement)
 - **Experimental flag risk** — AI SDK's `experimental_telemetry` is technically experimental, though OTel GenAI semconv are maturing rapidly (GA as of May 2026)
 - **Phase 2 adds Go dependencies** — `go.opentelemetry.io/otel` and related packages increase binary size
 

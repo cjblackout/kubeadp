@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package handlers
 
@@ -21,7 +21,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
-	"github.com/kubeopencode/kubeopencode/internal/server/types"
+	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
 func TestInfoHandler_GetInfo(t *testing.T) {

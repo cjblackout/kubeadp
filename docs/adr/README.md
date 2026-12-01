@@ -1,6 +1,6 @@
 # Architecture Decision Records
 
-This directory contains **active** Architecture Decision Records (ADRs) for the KubeOpenCode project.
+This directory contains **active** Architecture Decision Records (ADRs) for the kubeadp project.
 ADRs document significant architectural and design decisions along with their context and consequences.
 
 > **For AI agents**: Only ADRs in this directory are relevant for current development.

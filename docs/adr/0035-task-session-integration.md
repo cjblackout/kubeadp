@@ -29,7 +29,7 @@ This creates several problems:
 
 1. **Debugging**: When a Task fails, operators must `kubectl exec` into the Agent Pod and use OpenCode's TUI `/session` command to find and inspect the relevant session. There is no way to correlate a Task to its session from Kubernetes.
 2. **Observability**: Token usage, cost, and message count are invisible at the Kubernetes layer. Cluster admins cannot answer "how many tokens did this Task consume?" without accessing the Agent's internal database.
-3. **UI integration**: The KubeOpenCode UI shows Task lifecycle (phase, duration) but cannot display conversation details. Users must open the web terminal and navigate OpenCode's TUI to browse session history.
+3. **UI integration**: The kubeadp UI shows Task lifecycle (phase, duration) but cannot display conversation details. Users must open the web terminal and navigate OpenCode's TUI to browse session history.
 
 ### How OpenCode Sessions Work
 
@@ -70,7 +70,7 @@ type SessionInfo struct {
     ID string `json:"id,omitempty"`
 
     // Title is the session title used when creating the session.
-    // Format: "kubeopencode/<namespace>/<task-name>"
+    // Format: "kubeadp/<namespace>/<task-name>"
     // +optional
     Title string `json:"title,omitempty"`
 }
@@ -112,19 +112,19 @@ This is simpler (no Pod RBAC changes) but has timing issues (session may not exi
 
 This adds Pod complexity but cleanly separates concerns.
 
-**Option D: OpenCode plugin**. Create an OpenCode plugin that fires on session creation and reports the session ID back to the KubeOpenCode controller via an API call or Pod annotation.
+**Option D: OpenCode plugin**. Create an OpenCode plugin that fires on session creation and reports the session ID back to the kubeadp controller via an API call or Pod annotation.
 
 This is the most elegant but adds a dependency on the plugin system.
 
-**Recommended: Option B (Controller polls Agent API)** for initial implementation due to simplicity. The controller already knows the Agent's server URL and can query sessions. Title-based matching is made reliable by using a unique title format that includes the Task UID prefix (e.g., `"kubeopencode/<namespace>/<task-name>/<uid-prefix>"`) and adding a `--title` flag that is always set.
+**Recommended: Option B (Controller polls Agent API)** for initial implementation due to simplicity. The controller already knows the Agent's server URL and can query sessions. Title-based matching is made reliable by using a unique title format that includes the Task UID prefix (e.g., `"kubeadp/<namespace>/<task-name>/<uid-prefix>"`) and adding a `--title` flag that is always set.
 
-> **Note (2026-04-26):** The original implementation used `"kubeopencode/<namespace>/<task-name>"` as the session title, which caused incorrect session matching when a Task was deleted and recreated with the same name (multiple sessions shared the same title). This was fixed by:
+> **Note (2026-04-26):** The original implementation used `"kubeadp/<namespace>/<task-name>"` as the session title, which caused incorrect session matching when a Task was deleted and recreated with the same name (multiple sessions shared the same title). This was fixed by:
 > 1. Appending the first 8 characters of `task.metadata.uid` to the session title, making it unique per Task object.
 > 2. Changing `FindSessionByTitle` to return the most recently created session (by `Time.Created`) when multiple sessions match, as a defense-in-depth measure.
 
-### Phase 2: Session Proxy API in KubeOpenCode Server
+### Phase 2: Session Proxy API in kubeadp Server
 
-Add proxy endpoints to the KubeOpenCode API server that forward requests to the Agent's OpenCode session API:
+Add proxy endpoints to the kubeadp API server that forward requests to the Agent's OpenCode session API:
 
 ```
 GET /api/v1/namespaces/{ns}/tasks/{name}/session           → Agent's GET /session/{id}
@@ -132,8 +132,8 @@ GET /api/v1/namespaces/{ns}/tasks/{name}/session/messages   → Agent's GET /ses
 ```
 
 This enables:
-- KubeOpenCode UI to display conversation history without requiring direct Agent access
-- Users to browse Task conversations through the KubeOpenCode dashboard
+- kubeadp UI to display conversation history without requiring direct Agent access
+- Users to browse Task conversations through the kubeadp dashboard
 - Read-only debugging without opening a web terminal
 
 ### Phase 3: Session Summary in Task Status (Future)
@@ -189,7 +189,7 @@ type TokenUsage struct {
 ### Positive
 
 - Tasks become self-describing: `kubectl get task <name> -o jsonpath='{.status.session.id}'` returns the session ID
-- KubeOpenCode UI can display conversation history via the proxy API without embedding OpenCode's TUI
+- kubeadp UI can display conversation history via the proxy API without embedding OpenCode's TUI
 - Cluster admins gain visibility into token usage and cost at the Kubernetes layer
 - Debugging workflow simplified: Task → Session ID → conversation details, all through `kubectl` or UI
 - No new CRD required — session data is either in Task status (summary) or proxied from Agent (details)
@@ -199,12 +199,12 @@ type TokenUsage struct {
 - Controller-to-Agent API dependency: Task controller must be able to reach the Agent's OpenCode HTTP API (already true for server readiness checks)
 - Title-based session matching (Option B) requires a strict naming convention; must handle edge cases (duplicate titles, session not yet created)
 - Session data is ephemeral: if the Agent Pod is deleted (no persistence), session data is lost. Task status summary would be the only surviving record
-- Proxy API adds a new responsibility to the KubeOpenCode server
+- Proxy API adds a new responsibility to the kubeadp server
 
 ### Risks
 
 - **OpenCode API stability**: The session API is part of OpenCode's internal server, not a public API contract. Breaking changes could affect the integration.
-- **Performance**: Proxying large conversation histories (hundreds of messages) through the KubeOpenCode server could be slow. Pagination is essential.
+- **Performance**: Proxying large conversation histories (hundreds of messages) through the kubeadp server could be slow. Pagination is essential.
 - **templateRef Tasks**: Template-based Tasks create ephemeral Pods with standalone OpenCode instances. Session data is lost when the Pod terminates unless we add persistence or extract session summary before Pod deletion.
 
 ## Alternatives Considered
@@ -214,12 +214,12 @@ type TokenUsage struct {
 Create a `Session` CRD that mirrors OpenCode's session data in Kubernetes:
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Session
 metadata:
   name: ses-ff34a1b2c3d4
   labels:
-    kubeopencode.io/task: my-task
+    kubeadp.io/task: my-task
 spec: {}
 status:
   messages: [...]
@@ -243,6 +243,6 @@ Replace the Task CRD with a Session CRD to align terminology with OpenCode.
 
 ### Alternative 3: Custom GUI Replacing OpenCode TUI
 
-Build a fully custom chat GUI in KubeOpenCode UI, bypassing OpenCode's TUI entirely.
+Build a fully custom chat GUI in kubeadp UI, bypassing OpenCode's TUI entirely.
 
 **Deferred** — requires significantly more effort and may involve switching to a lighter agent base. Will be reconsidered if user feedback shows the TUI-based approach is insufficient. See future ADR if needed.

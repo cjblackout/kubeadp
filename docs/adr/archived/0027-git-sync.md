@@ -10,26 +10,26 @@ Accepted
 
 ## Context
 
-Currently, Git contexts in KubeOpenCode are **clone-once**: the `git-init` init container clones the repository at Pod startup, and the content is never updated afterwards. If the remote repository changes (e.g., new commits pushed to the tracked branch), the Agent continues using the stale content until the Pod is manually restarted.
+Currently, Git contexts in kubeadp are **clone-once**: the `git-init` init container clones the repository at Pod startup, and the content is never updated afterwards. If the remote repository changes (e.g., new commits pushed to the tracked branch), the Agent continues using the stale content until the Pod is manually restarted.
 
 This creates friction for GitOps workflows where teams manage prompts, context files, SKILL.md, or configuration in Git repositories and expect Agents to automatically pick up changes when commits are pushed.
 
 ### Requirements
 
 1. Agent should detect remote Git changes and update local content automatically
-2. No external image dependencies — the sync functionality must be built into the `kubeopencode` binary
+2. No external image dependencies — the sync functionality must be built into the `kubeadp` binary
 3. Minimize disruption to running Tasks
 4. Opt-in per Git context (not all Git contexts need auto-sync)
 
 ### Constraints
 
-- KubeOpenCode's architecture delegates event-driven triggers to Argo Events — we should NOT build webhook receivers
-- The `kubeopencode` binary already has `git-init` subcommand; extending it is natural
+- kubeadp's architecture delegates event-driven triggers to Argo Events — we should NOT build webhook receivers
+- The `kubeadp` binary already has `git-init` subcommand; extending it is natural
 - Agent always runs as a Deployment, so sidecar and rollout patterns both apply
 
 ## Decision
 
-We add a `sync` field to `GitContext` and a new `kubeopencode git-sync` subcommand. Users choose between two sync policies — `HotReload` (sidecar in-place update) and `Rollout` (controller-driven Pod restart) — both delivered in a single implementation.
+We add a `sync` field to `GitContext` and a new `kubeadp git-sync` subcommand. Users choose between two sync policies — `HotReload` (sidecar in-place update) and `Rollout` (controller-driven Pod restart) — both delivered in a single implementation.
 
 ### API Changes
 
@@ -81,7 +81,7 @@ type GitContext struct {
 #### HotReload — sidecar pulls changes, no restart
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: my-agent
@@ -102,7 +102,7 @@ spec:
 #### Rollout — controller triggers Pod restart on change
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: my-agent
@@ -122,7 +122,7 @@ spec:
 
 ### Implementation
 
-#### 1. `kubeopencode git-sync` Subcommand
+#### 1. `kubeadp git-sync` Subcommand
 
 A new long-lived subcommand that runs as a sidecar container, serving the **HotReload** policy.
 
@@ -181,7 +181,7 @@ When `sync.enabled == true && sync.policy == Rollout`:
 **Controller loop:**
 1. During reconcile, for each Git context with `sync.policy == Rollout`:
    - Run `git ls-remote <repo> <ref>` to get the latest remote commit hash
-   - Compare with the hash stored in a Pod template annotation: `kubeopencode.io/git-hash-<context-name>`
+   - Compare with the hash stored in a Pod template annotation: `kubeadp.io/git-hash-<context-name>`
 2. If the hash differs:
    - Check for running Tasks (Task protection — see below)
    - If safe to proceed, update the annotation on the Deployment's Pod template
@@ -231,7 +231,7 @@ type GitSyncStatus struct {
 
 #### 4. Controller Git Execution
 
-The controller needs to execute `git ls-remote` for the Rollout policy. Since the `kubeopencode` image already includes `git` (used by `git-init`), we shell out to `git ls-remote` directly. This keeps the approach consistent and avoids adding a Go Git library dependency.
+The controller needs to execute `git ls-remote` for the Rollout policy. Since the `kubeadp` image already includes `git` (used by `git-init`), we shell out to `git ls-remote` directly. This keeps the approach consistent and avoids adding a Go Git library dependency.
 
 For authenticated repos, the controller must have access to the referenced Secret. This is already handled by the existing RBAC (controller has read access to Secrets in managed namespaces).
 
@@ -256,7 +256,7 @@ For authenticated repos, the controller must have access to the referenced Secre
 ### Positive
 
 - Enables GitOps workflow: push to Git → Agent automatically updates
-- Built into `kubeopencode` binary — no external image dependencies
+- Built into `kubeadp` binary — no external image dependencies
 - Opt-in per context — existing behavior unchanged by default
 - Two policies cover all use cases: hot reload for speed, rollout for correctness
 - Consistent with existing patterns (`git-init` subcommand, env var config, Pod builder)
@@ -280,21 +280,21 @@ For authenticated repos, the controller must have access to the referenced Secre
 ### Use `registry.k8s.io/git-sync/git-sync` Image
 
 The Kubernetes community maintains a mature `git-sync` sidecar image. However:
-- Adds an external image dependency, conflicting with KubeOpenCode's single-binary philosophy
+- Adds an external image dependency, conflicting with kubeadp's single-binary philosophy
 - Less control over behavior and logging format
 - Credential handling differs from our `git-init` pattern
 
-**Rejected**: prefer building into `kubeopencode` binary for consistency and zero external dependencies.
+**Rejected**: prefer building into `kubeadp` binary for consistency and zero external dependencies.
 
 ### Webhook Receiver
 
-Build a webhook endpoint in the kubeopencode server to receive GitHub/GitLab push events.
+Build a webhook endpoint in the kubeadp server to receive GitHub/GitLab push events.
 
-**Rejected**: KubeOpenCode's architecture explicitly delegates event-driven triggers to Argo Events. Building webhook receivers would duplicate that responsibility and require handling multiple Git platform APIs.
+**Rejected**: kubeadp's architecture explicitly delegates event-driven triggers to Argo Events. Building webhook receivers would duplicate that responsibility and require handling multiple Git platform APIs.
 
 ### Annotation-Based Manual Trigger Only
 
-Require users to manually annotate Agents (e.g., `kubeopencode.io/git-refresh=true`) or use Argo Events to do so.
+Require users to manually annotate Agents (e.g., `kubeadp.io/git-refresh=true`) or use Argo Events to do so.
 
 **Not rejected but insufficient alone**: this is a valid escape hatch and should work alongside auto-sync. However, requiring external tooling for basic "pull latest" is too much friction for the common case.
 
@@ -324,5 +324,5 @@ They cannot be fully automated in unit tests because they depend on real `git pu
 4. Wait for one sync interval
 5. **Verify**: `GitSyncPending` condition becomes `True` with message "Waiting for N active task(s)..."
 6. **Verify**: Pod is NOT restarted (annotation keeps old hash)
-7. Stop the Task (`kubectl annotate task <name> kubeopencode.io/stop=true`)
+7. Stop the Task (`kubectl annotate task <name> kubeadp.io/stop=true`)
 8. **Verify**: within seconds, `GitSyncPending` becomes `False`, hash updates, rollout executes

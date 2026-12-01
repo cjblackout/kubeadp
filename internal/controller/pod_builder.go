@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package controller
 
@@ -17,7 +17,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 // agentConfig holds the resolved configuration from Agent or AgentTemplate
@@ -27,33 +27,33 @@ type agentConfig struct {
 	executorImageExplicit bool     // True when executorImage was explicitly set (Agent or template), false when defaulted
 	command               []string // Command for agent container (optional, has default)
 	workspaceDir          string
-	contexts              []kubeopenv1alpha1.ContextItem
-	skills                []kubeopenv1alpha1.SkillSource
-	plugins               []kubeopenv1alpha1.PluginSpec          // OpenCode plugins to load
-	config                *runtime.RawExtension                  // OpenCode config (inline JSON object, resolved from configRef if set)
-	configRef             *kubeopenv1alpha1.OpenCodeConfigSource // OpenCode config from external source (resolved into config by reconciler)
-	credentials           []kubeopenv1alpha1.Credential
-	podSpec               *kubeopenv1alpha1.AgentPodSpec
+	contexts              []kubeadpv1alpha1.ContextItem
+	skills                []kubeadpv1alpha1.SkillSource
+	plugins               []kubeadpv1alpha1.PluginSpec          // OpenCode plugins to load
+	config                *runtime.RawExtension                 // OpenCode config (inline JSON object, resolved from configRef if set)
+	configRef             *kubeadpv1alpha1.OpenCodeConfigSource // OpenCode config from external source (resolved into config by reconciler)
+	credentials           []kubeadpv1alpha1.Credential
+	podSpec               *kubeadpv1alpha1.AgentPodSpec
 	serviceAccountName    string
 	kubeadpSecretName     string // Secret with the Agent's API token and jobset root key (group Secret for a peerGroup)
 	maxConcurrentJobs     *int32
-	quota                 *kubeopenv1alpha1.QuotaConfig
-	caBundle              *kubeopenv1alpha1.CABundleConfig           // Custom CA bundle configuration (nil = no custom CA)
-	proxy                 *kubeopenv1alpha1.ProxyConfig              // HTTP/HTTPS proxy configuration (nil = no proxy)
-	imagePullSecrets      []corev1.LocalObjectReference              // Image pull secrets for private registries
-	port                  int32                                      // Server port (default 4096)
-	extraPorts            []kubeopenv1alpha1.ExtraPort               // Additional ports to expose on Service/Deployment
-	persistence           *kubeopenv1alpha1.PersistenceConfig        // Persistence configuration
-	suspend               bool                                       // Whether Agent is suspended
-	serverReady           bool                                       // Whether Agent server is ready (from status)
-	extraEnv              []corev1.EnvVar                            // Extra env vars injected into ALL containers
-	systemContainers      *kubeopenv1alpha1.SystemContainerOverrides // Per-container-type env/mount overrides
-	engine                *kubeopenv1alpha1.AgentEngine              // Execution engine (opencode, agy, claude)
-	worker                *kubeopenv1alpha1.WorkerConfig             // Typed worker config
+	quota                 *kubeadpv1alpha1.QuotaConfig
+	caBundle              *kubeadpv1alpha1.CABundleConfig           // Custom CA bundle configuration (nil = no custom CA)
+	proxy                 *kubeadpv1alpha1.ProxyConfig              // HTTP/HTTPS proxy configuration (nil = no proxy)
+	imagePullSecrets      []corev1.LocalObjectReference             // Image pull secrets for private registries
+	port                  int32                                     // Server port (default 4096)
+	extraPorts            []kubeadpv1alpha1.ExtraPort               // Additional ports to expose on Service/Deployment
+	persistence           *kubeadpv1alpha1.PersistenceConfig        // Persistence configuration
+	suspend               bool                                      // Whether Agent is suspended
+	serverReady           bool                                      // Whether Agent server is ready (from status)
+	extraEnv              []corev1.EnvVar                           // Extra env vars injected into ALL containers
+	systemContainers      *kubeadpv1alpha1.SystemContainerOverrides // Per-container-type env/mount overrides
+	engine                *kubeadpv1alpha1.AgentEngine              // Execution engine (opencode, agy, claude)
+	worker                *kubeadpv1alpha1.WorkerConfig             // Typed worker config
 }
 
 // ResolveAgentConfig extracts configuration from the Agent spec.
-func ResolveAgentConfig(agent *kubeopenv1alpha1.Agent) agentConfig {
+func ResolveAgentConfig(agent *kubeadpv1alpha1.Agent) agentConfig {
 	cfg := agentConfig{
 		kubeadpImage:       defaultString(agent.Spec.KubeadpImage, DefaultKubeadpImage),
 		command:            agent.Spec.Command,
@@ -99,7 +99,7 @@ func ResolveAgentConfig(agent *kubeopenv1alpha1.Agent) agentConfig {
 // Note: maxConcurrentJobs and quota are intentionally NOT populated because
 // templateRef jobs have no persistent Agent to enforce limits against.
 // port, persistence, and suspend are also not applicable for ephemeral Pods.
-func ResolveTemplateToConfig(tmpl *kubeopenv1alpha1.AgentTemplate) agentConfig {
+func ResolveTemplateToConfig(tmpl *kubeadpv1alpha1.AgentTemplate) agentConfig {
 	cfg := agentConfig{
 		kubeadpImage:       defaultString(tmpl.Spec.KubeadpImage, DefaultKubeadpImage),
 		command:            tmpl.Spec.Command,
@@ -131,29 +131,29 @@ func ResolveTemplateToConfig(tmpl *kubeopenv1alpha1.AgentTemplate) agentConfig {
 	return cfg
 }
 
-// systemConfig holds resolved system-level configuration from KubeOpenCodeConfig.
-// This configures internal KubeOpenCode components (git-init, context-init).
+// systemConfig holds resolved system-level configuration from KubeadpConfig.
+// This configures internal kubeadp components (git-init, context-init).
 type systemConfig struct {
-	// systemImage is the container image for internal KubeOpenCode components.
-	// Defaults to DefaultKubeOpenCodeImage if not specified.
+	// systemImage is the container image for internal kubeadp components.
+	// Defaults to DefaultOperatorImage if not specified.
 	systemImage string
 	// systemImagePullPolicy is the image pull policy for system containers.
 	// Defaults to IfNotPresent if not specified.
 	systemImagePullPolicy corev1.PullPolicy
-	// proxy is the cluster-wide proxy configuration from KubeOpenCodeConfig.
+	// proxy is the cluster-wide proxy configuration from KubeadpConfig.
 	// Agent-level proxy takes precedence over this.
-	proxy *kubeopenv1alpha1.ProxyConfig
+	proxy *kubeadpv1alpha1.ProxyConfig
 	// clusterDomain is the cluster domain name (e.g., "cluster.local")
-	// Defaults to "cluster.local" if not specified in KubeOpenCodeConfig
+	// Defaults to "cluster.local" if not specified in KubeadpConfig
 	clusterDomain string
-	// observability is the cluster-wide observability configuration from KubeOpenCodeConfig.
+	// observability is the cluster-wide observability configuration from KubeadpConfig.
 	// When set and enabled, OTel env vars are injected into agent Pods.
-	observability *kubeopenv1alpha1.ObservabilitySpec
-	// clusterConfig is the cluster-wide KubeOpenCodeConfig singleton.
-	clusterConfig *kubeopenv1alpha1.KubeOpenCodeConfig
+	observability *kubeadpv1alpha1.ObservabilitySpec
+	// clusterConfig is the cluster-wide KubeadpConfig singleton.
+	clusterConfig *kubeadpv1alpha1.KubeadpConfig
 }
 
-// applySystemDefaults merges cluster-level configuration from KubeOpenCodeConfig
+// applySystemDefaults merges cluster-level configuration from KubeadpConfig
 // into the agent config where the Agent doesn't specify its own values.
 // Agent-level settings always take precedence over cluster-level.
 func (c *agentConfig) applySystemDefaults(sys systemConfig) {
@@ -284,9 +284,9 @@ const (
 	// This is the development environment where jobs actually run.
 	DefaultExecutorImage = "ghcr.io/cjblackout/kubeadp-devbox:latest"
 
-	// DefaultKubeOpenCodeImage is the default kubeopencode container image.
+	// DefaultOperatorImage is the default kubeadp container image.
 	// This unified image provides: controller, git-init (Git clone), etc.
-	DefaultKubeOpenCodeImage = "ghcr.io/cjblackout/kubeadp:latest"
+	DefaultOperatorImage = "ghcr.io/cjblackout/kubeadp:latest"
 
 	// ToolsVolumeName is the volume name for sharing OpenCode binary between containers
 	ToolsVolumeName = "tools"
@@ -345,10 +345,10 @@ const (
 	// For restricted permissions, users should configure them in Agent.spec.config's permission field.
 	DefaultOpenCodePermission = `{"*":"allow"}`
 
-	// ContextFileRelPath is the relative path (from workspaceDir) for KubeOpenCode context file.
+	// ContextFileRelPath is the relative path (from workspaceDir) for kubeadp context file.
 	// This path is chosen to avoid conflicts with repository's AGENTS.md files.
 	// OpenCode loads this file via the instructions config injected through OPENCODE_CONFIG_CONTENT.
-	ContextFileRelPath = ".kubeopencode/context.md"
+	ContextFileRelPath = ".kubeadp/context.md"
 
 	// DefaultMemoryLimit is the default memory limit for agent containers.
 	// AI coding agents can consume unbounded memory during execution,
@@ -493,7 +493,7 @@ func buildGitInitContainer(gm gitMount, volumeName string, index int, sysCfg sys
 		Name:            fmt.Sprintf("git-init-%d", index),
 		Image:           sysCfg.systemImage,
 		ImagePullPolicy: sysCfg.systemImagePullPolicy,
-		Command:         []string{"/kubeopencode", "git-init"},
+		Command:         []string{"/kubeadp", "git-init"},
 		Env:             envVars,
 		VolumeMounts:    volumeMounts,
 	}
@@ -568,7 +568,7 @@ func buildGitCredentialEnvVars(secretName string) []corev1.EnvVar {
 }
 
 // contextInitFileMapping represents a mapping from ConfigMap key to target file path.
-// This mirrors the FileMapping struct in cmd/kubeopencode/context_init.go.
+// This mirrors the FileMapping struct in cmd/kubeadp/context_init.go.
 type contextInitFileMapping struct {
 	Key        string `json:"key"`
 	TargetPath string `json:"targetPath"`
@@ -576,7 +576,7 @@ type contextInitFileMapping struct {
 }
 
 // contextInitDirMapping represents a mapping from source directory to target directory.
-// This mirrors the DirMapping struct in cmd/kubeopencode/context_init.go.
+// This mirrors the DirMapping struct in cmd/kubeadp/context_init.go.
 type contextInitDirMapping struct {
 	SourcePath string `json:"sourcePath"`
 	TargetPath string `json:"targetPath"`
@@ -584,7 +584,7 @@ type contextInitDirMapping struct {
 
 // buildContextInitContainer creates an init container that copies ConfigMap content to the writable workspace.
 // This enables agents to create files in the workspace directory, which is not possible with direct ConfigMap mounts.
-// The init container uses /kubeopencode context-init command which reads configuration from environment variables.
+// The init container uses /kubeadp context-init command which reads configuration from environment variables.
 func buildContextInitContainer(workspaceDir string, fileMounts []fileMount, dirMounts []dirMount, sysCfg systemConfig) corev1.Container {
 	// HOME and SHELL are set for SCC (Security Context Constraints) compatibility.
 	// See buildGitInitContainer comment and ADR 0006/0038 for details.
@@ -632,7 +632,7 @@ func buildContextInitContainer(workspaceDir string, fileMounts []fileMount, dirM
 		Name:            "context-init",
 		Image:           sysCfg.systemImage,
 		ImagePullPolicy: sysCfg.systemImagePullPolicy,
-		Command:         []string{"/kubeopencode", "context-init"},
+		Command:         []string{"/kubeadp", "context-init"},
 		Env:             envVars,
 		// VolumeMounts will be added by the caller
 	}
@@ -641,7 +641,7 @@ func buildContextInitContainer(workspaceDir string, fileMounts []fileMount, dirM
 // buildPluginInitContainer creates an init container that installs OpenCode plugins
 // via npm into the shared /plugins volume. The executor container then loads plugins
 // from file:///plugins/node_modules/<package> without needing npm itself.
-func buildPluginInitContainer(plugins []kubeopenv1alpha1.PluginSpec, sysCfg systemConfig) corev1.Container {
+func buildPluginInitContainer(plugins []kubeadpv1alpha1.PluginSpec, sysCfg systemConfig) corev1.Container {
 	// Collect npm package specifiers (with versions)
 	packages := make([]string, 0, len(plugins))
 	seen := make(map[string]bool)
@@ -660,7 +660,7 @@ func buildPluginInitContainer(plugins []kubeopenv1alpha1.PluginSpec, sysCfg syst
 		Name:            "plugin-init",
 		Image:           sysCfg.systemImage,
 		ImagePullPolicy: sysCfg.systemImagePullPolicy,
-		Command:         []string{"/kubeopencode", "plugin-init"},
+		Command:         []string{"/kubeadp", "plugin-init"},
 		// HOME and SHELL are set for SCC compatibility — npm install may write to ~/.npmrc.
 		// See buildGitInitContainer comment and ADR 0006/0038 for details.
 		Env: []corev1.EnvVar{
@@ -680,7 +680,7 @@ func buildPluginInitContainer(plugins []kubeopenv1alpha1.PluginSpec, sysCfg syst
 }
 
 // buildCredentials resolves credentials into volumes, volume mounts, and environment variables.
-func buildCredentials(credentials []kubeopenv1alpha1.Credential) ([]corev1.Volume, []corev1.VolumeMount, []corev1.EnvVar, []corev1.EnvFromSource) {
+func buildCredentials(credentials []kubeadpv1alpha1.Credential) ([]corev1.Volume, []corev1.VolumeMount, []corev1.EnvVar, []corev1.EnvFromSource) {
 	var volumes []corev1.Volume
 	var volumeMounts []corev1.VolumeMount
 	var envVars []corev1.EnvVar
@@ -783,7 +783,7 @@ func buildCredentials(credentials []kubeopenv1alpha1.Credential) ([]corev1.Volum
 // buildCABundleVolumeMountEnv creates the Volume, VolumeMount, and EnvVar for custom CA bundle.
 // It supports both ConfigMap and Secret sources, using the specified key or a default
 // based on the source type. The CA certificate is projected to CABundleFileName inside the volume.
-func buildCABundleVolumeMountEnv(caBundle *kubeopenv1alpha1.CABundleConfig) (corev1.Volume, corev1.VolumeMount, corev1.EnvVar) {
+func buildCABundleVolumeMountEnv(caBundle *kubeadpv1alpha1.CABundleConfig) (corev1.Volume, corev1.VolumeMount, corev1.EnvVar) {
 	var volume corev1.Volume
 
 	if caBundle.ConfigMapRef != nil {
@@ -840,7 +840,7 @@ func buildCABundleVolumeMountEnv(caBundle *kubeopenv1alpha1.CABundleConfig) (cor
 // Both uppercase and lowercase variants are set for maximum compatibility.
 // ".svc" and ".cluster.local" are always appended to NO_PROXY to prevent proxying
 // in-cluster Kubernetes traffic.
-func buildProxyEnvVars(proxy *kubeopenv1alpha1.ProxyConfig, clusterDomain string) []corev1.EnvVar {
+func buildProxyEnvVars(proxy *kubeadpv1alpha1.ProxyConfig, clusterDomain string) []corev1.EnvVar {
 	if proxy == nil {
 		return nil
 	}
@@ -912,7 +912,7 @@ type otelResourceIDs struct {
 // otelEnabled returns true if OpenTelemetry is configured and ready to use.
 // This checks the full nil/Enabled/Endpoint chain in one place,
 // avoiding duplication of this guard condition across callers.
-func otelEnabled(o *kubeopenv1alpha1.ObservabilitySpec) bool {
+func otelEnabled(o *kubeadpv1alpha1.ObservabilitySpec) bool {
 	return o != nil && o.OpenTelemetry != nil && o.OpenTelemetry.Enabled && o.OpenTelemetry.Endpoint != ""
 }
 
@@ -920,7 +920,7 @@ func otelEnabled(o *kubeopenv1alpha1.ObservabilitySpec) bool {
 // When observability is enabled with a valid endpoint, it injects:
 // - OTEL_EXPORTER_OTLP_ENDPOINT: the user's Collector address
 // - OTEL_EXPORTER_OTLP_HEADERS: optional headers (inline or from Secrets)
-// - OTEL_RESOURCE_ATTRIBUTES: standard K8s + KubeOpenCode + user-defined attributes
+// - OTEL_RESOURCE_ATTRIBUTES: standard K8s + kubeadp + user-defined attributes
 // - OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT: if recordContent is true
 //
 // Headers with secretKeyRef are resolved at container startup by kubelet,
@@ -930,7 +930,7 @@ func otelEnabled(o *kubeopenv1alpha1.ObservabilitySpec) bool {
 // construction time), the k8s.pod.name attribute uses a Downward API env var
 // reference $(OTEL_POD_NAME) that Kubernetes resolves at container startup.
 // The caller must also inject the OTEL_POD_NAME env var with fieldRef: metadata.name.
-func buildOTelEnvVars(observability *kubeopenv1alpha1.ObservabilitySpec, ids otelResourceIDs) []corev1.EnvVar {
+func buildOTelEnvVars(observability *kubeadpv1alpha1.ObservabilitySpec, ids otelResourceIDs) []corev1.EnvVar {
 	if !otelEnabled(observability) {
 		return nil
 	}
@@ -988,16 +988,16 @@ func buildOTelEnvVars(observability *kubeopenv1alpha1.ObservabilitySpec, ids ote
 		}
 	}
 
-	// OTEL_RESOURCE_ATTRIBUTES: standard K8s + KubeOpenCode + user-defined
+	// OTEL_RESOURCE_ATTRIBUTES: standard K8s + kubeadp + user-defined
 	// Sort user-defined attributes for deterministic output (see headers comment above).
 	var attrParts []string
 	// Job name is only applicable for Job Pods, not for server-mode Deployments.
 	if ids.JobName != "" {
-		attrParts = append(attrParts, fmt.Sprintf("kubeopencode.job.name=%s", ids.JobName))
+		attrParts = append(attrParts, fmt.Sprintf("kubeadp.job.name=%s", ids.JobName))
 	}
 	attrParts = append(attrParts,
-		fmt.Sprintf("kubeopencode.job.namespace=%s", ids.JobNamespace),
-		fmt.Sprintf("kubeopencode.agent.name=%s", ids.AgentName),
+		fmt.Sprintf("kubeadp.job.namespace=%s", ids.JobNamespace),
+		fmt.Sprintf("kubeadp.agent.name=%s", ids.AgentName),
 		fmt.Sprintf("k8s.namespace.name=%s", ids.JobNamespace),
 	)
 	// For k8s.pod.name: use the literal value when known (Job Pods),
@@ -1047,7 +1047,7 @@ func buildOTelConfigContent(enableLLMTraces bool) string {
 
 // agentNameFromJob extracts the agent name from a Job for OTel resource attributes.
 // For agentRef jobs, it returns the Agent name. For templateRef jobs, it returns the template name.
-func agentNameFromJob(job *kubeopenv1alpha1.Job) string {
+func agentNameFromJob(job *kubeadpv1alpha1.Job) string {
 	if job.Status.AgentRef != nil {
 		return job.Status.AgentRef.Name
 	}
@@ -1110,7 +1110,7 @@ func upsertOpenCodeConfigContent(envVars *[]corev1.EnvVar, additionalContent str
 // When ids.PodName is empty (server-mode), the caller should also inject the
 // OTEL_POD_NAME env var via Downward API (fieldRef: metadata.name) before calling
 // this function, so that $(OTEL_POD_NAME) in OTEL_RESOURCE_ATTRIBUTES resolves.
-func injectOTelEnv(observability *kubeopenv1alpha1.ObservabilitySpec, ids otelResourceIDs, initContainers []corev1.Container, envVars *[]corev1.EnvVar) {
+func injectOTelEnv(observability *kubeadpv1alpha1.ObservabilitySpec, ids otelResourceIDs, initContainers []corev1.Container, envVars *[]corev1.EnvVar) {
 	if !otelEnabled(observability) {
 		return
 	}
@@ -1190,7 +1190,7 @@ func defaultSecurityContext() *corev1.SecurityContext {
 // InitContainerOverrides to a container. It is a no-op when overrides is nil.
 // Overrides are appended after controller-managed values so users can override
 // controller defaults (e.g., HOME, SHELL) when needed.
-func applyInitContainerOverrides(c *corev1.Container, overrides *kubeopenv1alpha1.InitContainerOverrides) {
+func applyInitContainerOverrides(c *corev1.Container, overrides *kubeadpv1alpha1.InitContainerOverrides) {
 	if overrides == nil {
 		return
 	}
@@ -1242,9 +1242,9 @@ func applyExtraEnvAndSystemOverrides(initContainers []corev1.Container, executor
 // buildPod creates a Pod object for the job with context mounts.
 // The Pod is created in the same namespace as the Job.
 // The serverURL parameter is used for Server-mode Agents: when non-empty, the Pod runs
-// `kubeopencode job-submit` to submit the job as a job to the Agent's kubeadp-agent
+// `kubeadp job-submit` to submit the job as a job to the Agent's kubeadp-agent
 // worker instead of running a standalone opencode instance.
-func buildPod(job *kubeopenv1alpha1.Job, podName string, cfg agentConfig, contextConfigMap *corev1.ConfigMap, fileMounts []fileMount, dirMounts []dirMount, gitMounts []gitMount, sysCfg systemConfig, serverURL string) *corev1.Pod {
+func buildPod(job *kubeadpv1alpha1.Job, podName string, cfg agentConfig, contextConfigMap *corev1.ConfigMap, fileMounts []fileMount, dirMounts []dirMount, gitMounts []gitMount, sysCfg systemConfig, serverURL string) *corev1.Pod {
 	var volumes []corev1.Volume
 	var volumeMounts []corev1.VolumeMount
 	var envVars []corev1.EnvVar
@@ -1329,7 +1329,7 @@ func buildPod(job *kubeopenv1alpha1.Job, podName string, cfg agentConfig, contex
 	}
 
 	// Check if context file is being mounted and inject OPENCODE_CONFIG_CONTENT.
-	// This allows OpenCode to load KubeOpenCode's context file without conflicting
+	// This allows OpenCode to load kubeadp's context file without conflicting
 	// with repository's AGENTS.md. The context file path is relative to workspaceDir.
 	contextFilePath := cfg.workspaceDir + "/" + ContextFileRelPath
 	for _, fm := range fileMounts {
@@ -1617,7 +1617,7 @@ func buildPod(job *kubeopenv1alpha1.Job, podName string, cfg agentConfig, contex
 
 	// Build pod labels - start with base labels
 	podLabels := map[string]string{
-		"app":       "kubeopencode",
+		"app":       "kubeadp",
 		JobLabelKey: job.Name,
 	}
 
@@ -1676,16 +1676,16 @@ func buildPod(job *kubeopenv1alpha1.Job, podName string, cfg agentConfig, contex
 		}
 	}
 	// Determine executor image: for agentRef Jobs using the default command,
-	// the Pod only runs `kubeopencode job-submit`, a small HTTP client of the
-	// Agent's kubeadp-agent worker, so the lightweight unified KubeOpenCode
+	// the Pod only runs `kubeadp job-submit`, a small HTTP client of the
+	// Agent's kubeadp-agent worker, so the lightweight unified kubeadp
 	// system image is used. When a custom command is provided, keep the
 	// executor image since the command may need its tools.
 	executorImage := cfg.executorImage
 	imagePullPolicy := inferImagePullPolicy(executorImage)
 	if serverURL != "" && len(cfg.command) == 0 {
-		// agentRef with the default command: the Pod only runs `kubeopencode
+		// agentRef with the default command: the Pod only runs `kubeadp
 		// job-submit`, a small HTTP client of the Agent's kubeadp-agent worker.
-		// The unified KubeOpenCode system image carries that binary; the actual
+		// The unified kubeadp system image carries that binary; the actual
 		// execution happens in the persistent server's environment.
 		executorImage = sysCfg.systemImage
 		imagePullPolicy = sysCfg.systemImagePullPolicy
@@ -1788,7 +1788,7 @@ func buildPod(job *kubeopenv1alpha1.Job, podName string, cfg agentConfig, contex
 			Labels:      podLabels,
 			Annotations: podAnnotations,
 			OwnerReferences: []metav1.OwnerReference{
-				*metav1.NewControllerRef(job, kubeopenv1alpha1.SchemeGroupVersion.WithKind("Job")),
+				*metav1.NewControllerRef(job, kubeadpv1alpha1.SchemeGroupVersion.WithKind("Job")),
 			},
 		},
 		Spec: podSpec,
@@ -1819,17 +1819,17 @@ func configHasPermission(config *runtime.RawExtension) bool {
 }
 
 // sessionTitle generates a unique session title for the OpenCode session.
-// Format: "kubeopencode/<namespace>/<job-name>/<uid-prefix>"
+// Format: "kubeadp/<namespace>/<job-name>/<uid-prefix>"
 // The UID prefix ensures uniqueness when a Job is deleted and recreated with
 // the same name (each new Job object gets a new UID from Kubernetes).
 // This enables the Job controller to look up the correct session by title
 // via the OpenCode API (GET /session?search=<title>).
-func sessionTitle(job *kubeopenv1alpha1.Job) string {
+func sessionTitle(job *kubeadpv1alpha1.Job) string {
 	uid := string(job.UID)
 	if len(uid) > 8 {
 		uid = uid[:8]
 	}
-	return fmt.Sprintf("kubeopencode/%s/%s/%s", job.Namespace, job.Name, uid)
+	return fmt.Sprintf("kubeadp/%s/%s/%s", job.Namespace, job.Name, uid)
 }
 
 // shellEscape wraps a string in single quotes for safe use in shell commands.

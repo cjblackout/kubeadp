@@ -6,7 +6,7 @@ Superseded by [ADR 0022: Agent Always Running](0022-agent-always-running.md)
 
 ## Context
 
-KubeOpenCode currently operates in "Pod mode" where each Task creates a new Pod that runs to completion. This ephemeral approach has several limitations for certain use cases:
+kubeadp currently operates in "Pod mode" where each Task creates a new Pod that runs to completion. This ephemeral approach has several limitations for certain use cases:
 
 ### The Problem
 
@@ -51,12 +51,12 @@ We extend the existing Agent API with an optional `serverConfig` field. The pres
 - **Has `serverConfig`** → Server mode (persistent OpenCode server)
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: slack-agent
 spec:
-  executorImage: ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest
+  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
   workspaceDir: /workspace
   serverConfig:
     port: 4096  # OpenCode server port (default: 4096)
@@ -202,7 +202,7 @@ Both modes use the same Pod lifecycle, with the difference being the `--attach` 
 - `api/v1alpha1/agent_types.go` — Added `ServerConfig`, `ServerStatus`
 - `internal/controller/pod_builder.go` — Added `serverURL` parameter for `--attach` command
 - `internal/controller/task_controller.go` — Unified Pod-based execution for both modes
-- `cmd/kubeopencode/controller.go` — Register Agent controller
+- `cmd/kubeadp/controller.go` — Register Agent controller
 
 ## Future Considerations
 

@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package main
 
@@ -16,8 +16,8 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
-	"github.com/kubeopencode/kubeopencode/internal/controller"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/controller"
 )
 
 // startEnvelope is the real shape of POST /api/v1/jobs answers.
@@ -286,7 +286,7 @@ func TestWaitForWorkerGivesUpAfterTheTimeout(t *testing.T) {
 
 func TestJobSubmitCommandParsesAllSpecOptions(t *testing.T) {
 	boolTrue := true
-	job := &kubeopenv1alpha1.Job{
+	job := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-job",
 			Namespace: "default",
@@ -294,7 +294,7 @@ func TestJobSubmitCommandParsesAllSpecOptions(t *testing.T) {
 				controller.JobModelAnnotation: "annotated/model",
 			},
 		},
-		Spec: kubeopenv1alpha1.JobSpec{
+		Spec: kubeadpv1alpha1.JobSpec{
 			Model:   "spec/model",
 			Effort:  "high",
 			GitRef:  "main",
@@ -306,13 +306,13 @@ func TestJobSubmitCommandParsesAllSpecOptions(t *testing.T) {
 			PrintTimeout: &metav1.Duration{
 				Duration: 15 * time.Second,
 			},
-			Hindsight: &kubeopenv1alpha1.JobHindsight{
+			Hindsight: &kubeadpv1alpha1.JobHindsight{
 				Enabled: &boolTrue,
 				Bank:    "test-bank",
 				Query:   "test-query",
 			},
 			FromWorktree: "/work/wt",
-			FromPatch: &kubeopenv1alpha1.FromPatchSource{
+			FromPatch: &kubeadpv1alpha1.FromPatchSource{
 				Text: "diff --git ...",
 			},
 			Timeout: &metav1.Duration{
@@ -324,8 +324,8 @@ func TestJobSubmitCommandParsesAllSpecOptions(t *testing.T) {
 	cfg := controller.BuildDefaultAgentConfig("/workspace")
 	args := controller.BuildJobSubmitCommand(job, cfg, "http://worker:4096", "my-project")
 
-	// args starts with ["/kubeopencode", "job-submit", ...]
-	if len(args) < 2 || args[0] != "/kubeopencode" || args[1] != "job-submit" {
+	// args starts with ["/kubeadp", "job-submit", ...]
+	if len(args) < 2 || args[0] != "/kubeadp" || args[1] != "job-submit" {
 		t.Fatalf("unexpected command prefix: %v", args)
 	}
 	flagArgs := args[2:]

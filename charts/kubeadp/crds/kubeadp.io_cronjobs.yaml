@@ -4,9 +4,9 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.16.5
-  name: cronjobs.kubeopencode.io
+  name: cronjobs.kubeadp.io
 spec:
-  group: kubeopencode.io
+  group: kubeadp.io
   names:
     kind: CronJob
     listKind: CronJobList
@@ -371,7 +371,7 @@ spec:
                             runtime:
                               description: |-
                                 Runtime context (optional when Type == "Runtime")
-                                Enables KubeOpenCode platform awareness. The controller injects a system prompt
+                                Enables kubeadp platform awareness. The controller injects a system prompt
                                 that explains the runtime environment to the agent.
                               type: object
                             text:
@@ -557,7 +557,7 @@ spec:
                         description: |-
                           Model specifies the LLM model to use for this job execution.
                           Maps to POST /api/v1/jobs model.
-                          Fallback annotation: kubeopencode.io/model.
+                          Fallback annotation: kubeadp.io/model.
                         type: string
                       plan:
                         description: |-
@@ -573,7 +573,7 @@ spec:
                         description: |-
                           Project specifies the target project repository name for this job.
                           Maps to POST /api/v1/jobs project field.
-                          Fallback annotation: kubeopencode.io/project.
+                          Fallback annotation: kubeadp.io/project.
                         type: string
                       proxy:
                         description: |-
@@ -628,7 +628,7 @@ spec:
                   MaxRetainedJobs is the maximum number of child Jobs (in any state)
                   that can exist for this CronJob. When the limit is reached, new
                   scheduled Jobs are skipped until existing Jobs are cleaned up
-                  (by global KubeOpenCodeConfig cleanup or manual deletion).
+                  (by global KubeadpConfig cleanup or manual deletion).
 
                   This acts as a safety valve to prevent unbounded Job accumulation.
                   Defaults to 10.

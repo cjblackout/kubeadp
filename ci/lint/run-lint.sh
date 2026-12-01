@@ -1,10 +1,10 @@
 #!/bin/bash
-# Copyright Contributors to the KubeOpenCode project
+# Copyright Contributors to the kubeadp project
 
 set -e
 
 # ============================================================================
-# run-lint.sh - One-command golangci-lint runner for KubeOpenCode
+# run-lint.sh - One-command golangci-lint runner for kubeadp
 #
 # Automatically detects Go version from go.mod and selects a compatible
 # golangci-lint version. Installs to LOCALBIN (default: ./bin) if needed.

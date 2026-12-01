@@ -53,5 +53,5 @@ helm pull oci://ghcr.io/<owner>/helm-charts/kubeadp --version <version>
 
 # Install from OCI
 helm install kubeadp oci://ghcr.io/<owner>/helm-charts/kubeadp \
-  --namespace kubeopencode-system --create-namespace
+  --namespace kubeadp-system --create-namespace
 ```

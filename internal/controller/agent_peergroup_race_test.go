@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 //go:build !integration
 
@@ -18,7 +18,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 func TestReconcileKubeadpSecretPeerGroupAlreadyExistsAttachesOwnerRef(t *testing.T) {
@@ -26,25 +26,25 @@ func TestReconcileKubeadpSecretPeerGroupAlreadyExistsAttachesOwnerRef(t *testing
 	if err := corev1.AddToScheme(scheme); err != nil {
 		t.Fatalf("add corev1: %v", err)
 	}
-	if err := kubeopenv1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("add kubeopenv1alpha1: %v", err)
+	if err := kubeadpv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("add kubeadpv1alpha1: %v", err)
 	}
 
-	agentA := &kubeopenv1alpha1.Agent{
+	agentA := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "agent-a",
 			Namespace: "default",
 			UID:       types.UID("uid-a"),
 		},
-		Spec: kubeopenv1alpha1.AgentSpec{PeerGroup: "team"},
+		Spec: kubeadpv1alpha1.AgentSpec{PeerGroup: "team"},
 	}
-	agentB := &kubeopenv1alpha1.Agent{
+	agentB := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "agent-b",
 			Namespace: "default",
 			UID:       types.UID("uid-b"),
 		},
-		Spec: kubeopenv1alpha1.AgentSpec{PeerGroup: "team"},
+		Spec: kubeadpv1alpha1.AgentSpec{PeerGroup: "team"},
 	}
 
 	secretName := KubeadpSecretNameFor(agentB)
@@ -72,7 +72,7 @@ func TestReconcileKubeadpSecretPeerGroupAlreadyExistsAttachesOwnerRef(t *testing
 							Namespace: "default",
 							OwnerReferences: []metav1.OwnerReference{
 								{
-									APIVersion: kubeopenv1alpha1.GroupVersion.String(),
+									APIVersion: kubeadpv1alpha1.GroupVersion.String(),
 									Kind:       "Agent",
 									Name:       agentA.Name,
 									UID:        agentA.UID,

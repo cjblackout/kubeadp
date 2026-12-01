@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package main
 
@@ -55,7 +55,7 @@ Environment variables:
 Example:
   FILE_MAPPINGS='[{"key":"workspace-job.md","targetPath":"/workspace/job.md"}]'
   DIR_MAPPINGS='[{"sourcePath":"/configmap-dir-0","targetPath":"/workspace/guides"}]'
-  /kubeopencode context-init`,
+  /kubeadp context-init`,
 	RunE: runContextInit,
 }
 

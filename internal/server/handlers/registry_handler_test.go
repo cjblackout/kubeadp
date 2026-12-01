@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package handlers
 
@@ -17,8 +17,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
-	"github.com/kubeopencode/kubeopencode/internal/server/types"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
 func TestRegistryHandler_ListAll(t *testing.T) {
@@ -31,13 +31,13 @@ func TestRegistryHandler_ListAll(t *testing.T) {
 		{
 			name: "returns registries across namespaces",
 			objects: []runtime.Object{
-				&kubeopenv1alpha1.Registry{
+				&kubeadpv1alpha1.Registry{
 					ObjectMeta: metav1.ObjectMeta{Name: "reg-1", Namespace: "default"},
-					Spec:       kubeopenv1alpha1.RegistrySpec{},
+					Spec:       kubeadpv1alpha1.RegistrySpec{},
 				},
-				&kubeopenv1alpha1.Registry{
+				&kubeadpv1alpha1.Registry{
 					ObjectMeta: metav1.ObjectMeta{Name: "reg-2", Namespace: "production"},
-					Spec:       kubeopenv1alpha1.RegistrySpec{},
+					Spec:       kubeadpv1alpha1.RegistrySpec{},
 				},
 			},
 			wantTotal:  2,
@@ -99,41 +99,41 @@ func TestRegistryHandler_Get(t *testing.T) {
 			namespace: "default",
 			regName:   "my-reg",
 			objects: []runtime.Object{
-				&kubeopenv1alpha1.Registry{
+				&kubeadpv1alpha1.Registry{
 					ObjectMeta: metav1.ObjectMeta{Name: "my-reg", Namespace: "default"},
-					Spec: kubeopenv1alpha1.RegistrySpec{
-						Images: []kubeopenv1alpha1.RegistryImage{
+					Spec: kubeadpv1alpha1.RegistrySpec{
+						Images: []kubeadpv1alpha1.RegistryImage{
 							{Name: "go-dev", Image: "harbor.company.com/team/go-dev:1.23"},
 						},
-						Skills: []kubeopenv1alpha1.RegistrySkill{
+						Skills: []kubeadpv1alpha1.RegistrySkill{
 							{
 								Name: "computer-use",
-								Git:  &kubeopenv1alpha1.GitSkillSource{Repository: "https://github.com/anthropics/skills.git"},
+								Git:  &kubeadpv1alpha1.GitSkillSource{Repository: "https://github.com/anthropics/skills.git"},
 							},
 						},
-						Plugins: []kubeopenv1alpha1.RegistryPlugin{
+						Plugins: []kubeadpv1alpha1.RegistryPlugin{
 							{
 								Name:   "safety-net",
-								Plugin: kubeopenv1alpha1.PluginSpec{Name: "cc-safety-net"},
+								Plugin: kubeadpv1alpha1.PluginSpec{Name: "cc-safety-net"},
 							},
 						},
 					},
-					Status: kubeopenv1alpha1.RegistryStatus{
-						Summary: kubeopenv1alpha1.StatusSummary{
+					Status: kubeadpv1alpha1.RegistryStatus{
+						Summary: kubeadpv1alpha1.StatusSummary{
 							Images:     1,
 							Skills:     1,
 							Plugins:    1,
 							ReadyCount: 3,
 							TotalCount: 3,
 						},
-						Images: []kubeopenv1alpha1.ImageStatus{
-							{Name: "go-dev", Phase: kubeopenv1alpha1.AssetPhaseReady, Image: "harbor.company.com/team/go-dev:1.23"},
+						Images: []kubeadpv1alpha1.ImageStatus{
+							{Name: "go-dev", Phase: kubeadpv1alpha1.AssetPhaseReady, Image: "harbor.company.com/team/go-dev:1.23"},
 						},
-						Skills: []kubeopenv1alpha1.SkillStatus{
-							{Name: "computer-use", Phase: kubeopenv1alpha1.AssetPhaseReady},
+						Skills: []kubeadpv1alpha1.SkillStatus{
+							{Name: "computer-use", Phase: kubeadpv1alpha1.AssetPhaseReady},
 						},
-						Plugins: []kubeopenv1alpha1.PluginStatus{
-							{Name: "safety-net", Phase: kubeopenv1alpha1.AssetPhaseReady, ResolvedVersion: "0.8.2"},
+						Plugins: []kubeadpv1alpha1.PluginStatus{
+							{Name: "safety-net", Phase: kubeadpv1alpha1.AssetPhaseReady, ResolvedVersion: "0.8.2"},
 						},
 					},
 				},
@@ -287,9 +287,9 @@ func TestRegistryHandler_Delete(t *testing.T) {
 			name:    "deletes registry",
 			regName: "my-reg",
 			objects: []runtime.Object{
-				&kubeopenv1alpha1.Registry{
+				&kubeadpv1alpha1.Registry{
 					ObjectMeta: metav1.ObjectMeta{Name: "my-reg", Namespace: "default"},
-					Spec:       kubeopenv1alpha1.RegistrySpec{},
+					Spec:       kubeadpv1alpha1.RegistrySpec{},
 				},
 			},
 			wantStatus: http.StatusNoContent,
@@ -328,7 +328,7 @@ func TestRegistryHandler_Delete(t *testing.T) {
 
 			// Verify deletion
 			if tt.wantStatus == http.StatusNoContent {
-				var reg kubeopenv1alpha1.Registry
+				var reg kubeadpv1alpha1.Registry
 				err := k8sClient.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: tt.regName}, &reg)
 				if err == nil {
 					t.Error("expected registry to be deleted")

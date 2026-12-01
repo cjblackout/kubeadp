@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package main
 
@@ -17,7 +17,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 func init() {
@@ -27,7 +27,7 @@ func init() {
 func newJobCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "job",
-		Short: "Manage KubeOpenCode jobs",
+		Short: "Manage kubeadp jobs",
 	}
 	cmd.AddCommand(newJobStopCmd())
 	cmd.AddCommand(newJobLogsCmd())
@@ -40,7 +40,7 @@ func newJobStopCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "stop <job-name>",
 		Short: "Stop a running job",
-		Long: `Stop a running Job by setting the kubeopencode.io/stop=true annotation.
+		Long: `Stop a running Job by setting the kubeadp.io/stop=true annotation.
 
 The controller will gracefully terminate the Job's Pod and mark the Job
 as Completed with a Stopped condition.
@@ -63,7 +63,7 @@ Examples:
 				return fmt.Errorf("failed to create kubernetes client: %w", err)
 			}
 
-			var job kubeopenv1alpha1.Job
+			var job kubeadpv1alpha1.Job
 			if err := k8sClient.Get(cmd.Context(), types.NamespacedName{
 				Name:      jobName,
 				Namespace: namespace,
@@ -73,7 +73,7 @@ Examples:
 
 			// Check if already stopped or completed
 			phase := job.Status.Phase
-			if phase == kubeopenv1alpha1.JobPhaseCompleted || phase == kubeopenv1alpha1.JobPhaseFailed {
+			if phase == kubeadpv1alpha1.JobPhaseCompleted || phase == kubeadpv1alpha1.JobPhaseFailed {
 				return fmt.Errorf("job %q is already in %s phase", jobName, phase)
 			}
 
@@ -81,7 +81,7 @@ Examples:
 			if job.Annotations == nil {
 				job.Annotations = make(map[string]string)
 			}
-			job.Annotations["kubeopencode.io/stop"] = "true"
+			job.Annotations["kubeadp.io/stop"] = "true"
 
 			if err := k8sClient.Update(cmd.Context(), &job); err != nil {
 				return fmt.Errorf("failed to stop job %q: %w", jobName, err)
@@ -126,7 +126,7 @@ Examples:
 				return fmt.Errorf("failed to create kubernetes client: %w", err)
 			}
 
-			var job kubeopenv1alpha1.Job
+			var job kubeadpv1alpha1.Job
 			if err := k8sClient.Get(cmd.Context(), types.NamespacedName{
 				Name:      jobName,
 				Namespace: namespace,
@@ -202,7 +202,7 @@ Examples:
 				return fmt.Errorf("failed to create kubernetes client: %w", err)
 			}
 
-			var jobs kubeopenv1alpha1.JobList
+			var jobs kubeadpv1alpha1.JobList
 			listOpts := []client.ListOption{}
 			if namespace != "" {
 				listOpts = append(listOpts, client.InNamespace(namespace))

@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package handlers
 
@@ -15,9 +15,9 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
-	"github.com/kubeopencode/kubeopencode/internal/controller"
-	"github.com/kubeopencode/kubeopencode/internal/kubeadp"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/controller"
+	"github.com/cjblackout/kubeadp/internal/kubeadp"
 )
 
 var agentWorkerLog = ctrl.Log.WithName("agent-worker")
@@ -36,10 +36,10 @@ func NewAgentWorkerHandler(c client.Client, clusterDomain string) *AgentWorkerHa
 	}
 }
 
-func (h *AgentWorkerHandler) resolveAgentClient(ctx context.Context, namespace, agentName string) (*kubeadp.Client, *kubeopenv1alpha1.Agent, error) {
+func (h *AgentWorkerHandler) resolveAgentClient(ctx context.Context, namespace, agentName string) (*kubeadp.Client, *kubeadpv1alpha1.Agent, error) {
 	k8sClient := clientFromContext(ctx, h.defaultClient)
 
-	var agent kubeopenv1alpha1.Agent
+	var agent kubeadpv1alpha1.Agent
 	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: agentName}, &agent); err != nil {
 		return nil, nil, fmt.Errorf("agent %q not found: %w", agentName, err)
 	}
@@ -74,8 +74,8 @@ func (h *AgentWorkerHandler) resolveAgentClient(ctx context.Context, namespace, 
 const agyQueryTimeout = 20 * time.Second
 
 // usesAgy reports whether the Agent's engine is agy.
-func usesAgy(agent *kubeopenv1alpha1.Agent) bool {
-	return agent != nil && agent.Spec.Engine != nil && *agent.Spec.Engine == kubeopenv1alpha1.AgentEngineAgy
+func usesAgy(agent *kubeadpv1alpha1.Agent) bool {
+	return agent != nil && agent.Spec.Engine != nil && *agent.Spec.Engine == kubeadpv1alpha1.AgentEngineAgy
 }
 
 // Info handles GET .../agents/{name}/worker/info

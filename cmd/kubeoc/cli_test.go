@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package main
 
@@ -12,7 +12,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 func TestJobLogsContainerFlag(t *testing.T) {
@@ -30,19 +30,19 @@ func TestJobLogsContainerFlag(t *testing.T) {
 }
 
 func TestCheckActiveJobsForSuspend(t *testing.T) {
-	runningJob := &kubeopenv1alpha1.Job{
+	runningJob := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: "job-running", Namespace: "prod"},
-		Spec: kubeopenv1alpha1.JobSpec{
-			AgentRef: &kubeopenv1alpha1.AgentReference{Name: "dev-agent"},
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "dev-agent"},
 		},
-		Status: kubeopenv1alpha1.JobExecutionStatus{Phase: kubeopenv1alpha1.JobPhaseRunning},
+		Status: kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning},
 	}
-	completedJob := &kubeopenv1alpha1.Job{
+	completedJob := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: "job-done", Namespace: "prod"},
-		Spec: kubeopenv1alpha1.JobSpec{
-			AgentRef: &kubeopenv1alpha1.AgentReference{Name: "dev-agent"},
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "dev-agent"},
 		},
-		Status: kubeopenv1alpha1.JobExecutionStatus{Phase: kubeopenv1alpha1.JobPhaseCompleted},
+		Status: kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseCompleted},
 	}
 
 	cWithActive := fake.NewClientBuilder().WithScheme(scheme).WithObjects(runningJob, completedJob).Build()

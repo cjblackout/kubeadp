@@ -4,7 +4,7 @@
 Accepted
 
 ## Context
-KubeOpenCode has migrated its worker container model to `kubeadp-agent` (a native, secure multi-engine worker daemon). The worker daemon exposes a comprehensive REST/SSE API (`/api/v1`) for job execution, lifecycle management, live status mirroring, capabilities, models, authentication, and remote control across three engines: OpenCode, Antigravity (`agy`), and Claude Code.
+kubeadp has migrated its worker container model to `kubeadp-agent` (a native, secure multi-engine worker daemon). The worker daemon exposes a comprehensive REST/SSE API (`/api/v1`) for job execution, lifecycle management, live status mirroring, capabilities, models, authentication, and remote control across three engines: OpenCode, Antigravity (`agy`), and Claude Code.
 
 Previously, many operator features relied on ad-hoc HTTP proxies, direct OpenCode-specific protocols, or lacked representation in Kubernetes Custom Resource Definitions (CRDs) and user interfaces.
 

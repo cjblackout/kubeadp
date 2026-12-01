@@ -8,7 +8,7 @@ Accepted
 
 The AI agent ecosystem has standardized on SKILL.md as the format for defining reusable agent capabilities. Skills are organized as one-folder-per-skill in Git repositories (e.g., `anthropics/skills`). OpenCode already supports discovering skills from local directories via the `skills.paths` configuration in `opencode.json`.
 
-KubeOpenCode needs to enable Agents to reference external skills from Git repositories, allowing teams to share and reuse skills across projects and organizations.
+kubeadp needs to enable Agents to reference external skills from Git repositories, allowing teams to share and reuse skills across projects and organizations.
 
 ## Decision
 

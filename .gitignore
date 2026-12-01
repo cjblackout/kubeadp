@@ -15,7 +15,7 @@ bin/
 cover.out
 
 # Built binaries
-/kubeopencode
+/kubeadp
 /kubeoc
 
 # Helm

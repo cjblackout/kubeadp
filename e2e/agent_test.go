@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package e2e
 
@@ -17,12 +17,12 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 const (
 	// contextHashAnnotationKey mirrors the controller constant for e2e test assertions.
-	contextHashAnnotationKey = "kubeopencode.io/context-hash"
+	contextHashAnnotationKey = "kubeadp.io/context-hash"
 )
 
 var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
@@ -34,18 +34,18 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 			content := "# Labels Test"
 
 			By("Creating Agent with podSpec.labels")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Command:            []string{"sh", "-c", "echo '=== Job Content ===' && find ${WORKSPACE_DIR} -type f -print0 2>/dev/null | sort -z | xargs -0 -I {} sh -c 'echo \"--- File: {} ---\" && cat \"{}\" && echo' && echo '=== Job Completed ==='"},
-					PodSpec: &kubeopenv1alpha1.AgentPodSpec{
+					PodSpec: &kubeadpv1alpha1.AgentPodSpec{
 						Labels: map[string]string{
 							"custom-label":   "custom-value",
 							"network-policy": "restricted",
@@ -57,13 +57,13 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
 
 			By("Creating Job using Agent")
-			job := &kubeopenv1alpha1.Job{
+			job := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 					Description: &content,
 				},
 			}
@@ -71,20 +71,20 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 
 			By("Waiting for Job to start running")
 			jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
-			Eventually(func() kubeopenv1alpha1.JobPhase {
-				t := &kubeopenv1alpha1.Job{}
+			Eventually(func() kubeadpv1alpha1.JobPhase {
+				t := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, jobKey, t); err != nil {
 					return ""
 				}
 				return t.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseRunning))
+			}, timeout, interval).Should(Equal(kubeadpv1alpha1.JobPhaseRunning))
 
 			By("Verifying Pod has custom labels")
 			Eventually(func() map[string]string {
 				pods := &corev1.PodList{}
 				if err := k8sClient.List(ctx, pods,
 					client.InNamespace(testNS),
-					client.MatchingLabels{"kubeopencode.io/job": jobName}); err != nil || len(pods.Items) == 0 {
+					client.MatchingLabels{"kubeadp.io/job": jobName}); err != nil || len(pods.Items) == 0 {
 					return nil
 				}
 				return pods.Items[0].Labels
@@ -107,19 +107,19 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 			content := "# Scheduling Test"
 
 			By("Creating Agent with podSpec.scheduling")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Command:            []string{"sh", "-c", "echo '=== Job Content ===' && find ${WORKSPACE_DIR} -type f -print0 2>/dev/null | sort -z | xargs -0 -I {} sh -c 'echo \"--- File: {} ---\" && cat \"{}\" && echo' && echo '=== Job Completed ==='"},
-					PodSpec: &kubeopenv1alpha1.AgentPodSpec{
-						Scheduling: &kubeopenv1alpha1.PodScheduling{
+					PodSpec: &kubeadpv1alpha1.AgentPodSpec{
+						Scheduling: &kubeadpv1alpha1.PodScheduling{
 							NodeSelector: map[string]string{
 								"kubernetes.io/os": "linux",
 							},
@@ -130,13 +130,13 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
 
 			By("Creating Job")
-			job := &kubeopenv1alpha1.Job{
+			job := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 					Description: &content,
 				},
 			}
@@ -144,13 +144,13 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 
 			By("Waiting for Job to complete")
 			jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
-			Eventually(func() kubeopenv1alpha1.JobPhase {
-				t := &kubeopenv1alpha1.Job{}
+			Eventually(func() kubeadpv1alpha1.JobPhase {
+				t := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, jobKey, t); err != nil {
 					return ""
 				}
 				return t.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseCompleted))
+			}, timeout, interval).Should(Equal(kubeadpv1alpha1.JobPhaseCompleted))
 
 			By("Verifying Pod was scheduled successfully with nodeSelector")
 			// If the Pod completed successfully, the scheduling was applied correctly
@@ -184,21 +184,21 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 
 			envName := "TEST_API_KEY"
 			By("Creating Agent with credentials")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Command:            []string{"sh", "-c", "echo '=== Job Content ===' && find ${WORKSPACE_DIR} -type f -print0 2>/dev/null | sort -z | xargs -0 -I {} sh -c 'echo \"--- File: {} ---\" && cat \"{}\" && echo' && echo '=== Job Completed ==='"},
-					Credentials: []kubeopenv1alpha1.Credential{
+					Credentials: []kubeadpv1alpha1.Credential{
 						{
 							Name: "test-api-key",
-							SecretRef: kubeopenv1alpha1.SecretReference{
+							SecretRef: kubeadpv1alpha1.SecretReference{
 								Name: secretName,
 								Key:  ptr.To("api-key"),
 							},
@@ -210,13 +210,13 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
 
 			By("Creating Job")
-			job := &kubeopenv1alpha1.Job{
+			job := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 					Description: &content,
 				},
 			}
@@ -224,13 +224,13 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 
 			By("Waiting for Job to complete")
 			jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
-			Eventually(func() kubeopenv1alpha1.JobPhase {
-				t := &kubeopenv1alpha1.Job{}
+			Eventually(func() kubeadpv1alpha1.JobPhase {
+				t := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, jobKey, t); err != nil {
 					return ""
 				}
 				return t.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseCompleted))
+			}, timeout, interval).Should(Equal(kubeadpv1alpha1.JobPhaseCompleted))
 
 			By("Cleaning up")
 			Expect(k8sClient.Delete(ctx, job)).Should(Succeed())
@@ -245,12 +245,12 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 			content := "# No Agent Test"
 
 			By("Creating Job without AgentRef - should be rejected by API server")
-			job := &kubeopenv1alpha1.Job{
+			job := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
+				Spec: kubeadpv1alpha1.JobSpec{
 					// AgentRef is NOT specified - CRD validation requires it
 					Description: &content,
 				},
@@ -267,12 +267,12 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 			maxConcurrent := int32(1)
 
 			By("Creating Agent with maxConcurrentJobs=1")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
@@ -290,13 +290,13 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 			content2 := "# Job 2"
 
 			By("Creating first Job")
-			job1 := &kubeopenv1alpha1.Job{
+			job1 := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      job1Name,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 					Description: &content1,
 				},
 			}
@@ -304,22 +304,22 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 
 			By("Waiting for first Job to be Running")
 			job1Key := types.NamespacedName{Name: job1Name, Namespace: testNS}
-			Eventually(func() kubeopenv1alpha1.JobPhase {
-				t := &kubeopenv1alpha1.Job{}
+			Eventually(func() kubeadpv1alpha1.JobPhase {
+				t := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, job1Key, t); err != nil {
 					return ""
 				}
 				return t.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseRunning))
+			}, timeout, interval).Should(Equal(kubeadpv1alpha1.JobPhaseRunning))
 
 			By("Creating second Job while first is still running")
-			job2 := &kubeopenv1alpha1.Job{
+			job2 := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      job2Name,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 					Description: &content2,
 				},
 			}
@@ -327,45 +327,45 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 
 			By("Verifying second Job enters Queued phase")
 			job2Key := types.NamespacedName{Name: job2Name, Namespace: testNS}
-			Eventually(func() kubeopenv1alpha1.JobPhase {
-				t := &kubeopenv1alpha1.Job{}
+			Eventually(func() kubeadpv1alpha1.JobPhase {
+				t := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, job2Key, t); err != nil {
 					return ""
 				}
 				return t.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseQueued))
+			}, timeout, interval).Should(Equal(kubeadpv1alpha1.JobPhaseQueued))
 
 			By("Verifying Job has agent label")
-			job2Obj := &kubeopenv1alpha1.Job{}
+			job2Obj := &kubeadpv1alpha1.Job{}
 			Expect(k8sClient.Get(ctx, job2Key, job2Obj)).Should(Succeed())
-			Expect(job2Obj.Labels["kubeopencode.io/agent"]).Should(Equal(agentName))
+			Expect(job2Obj.Labels["kubeadp.io/agent"]).Should(Equal(agentName))
 
 			By("Waiting for first Job to complete")
-			Eventually(func() kubeopenv1alpha1.JobPhase {
-				t := &kubeopenv1alpha1.Job{}
+			Eventually(func() kubeadpv1alpha1.JobPhase {
+				t := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, job1Key, t); err != nil {
 					return ""
 				}
 				return t.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseCompleted))
+			}, timeout, interval).Should(Equal(kubeadpv1alpha1.JobPhaseCompleted))
 
 			By("Verifying second Job transitions to Running after first completes")
-			Eventually(func() kubeopenv1alpha1.JobPhase {
-				t := &kubeopenv1alpha1.Job{}
+			Eventually(func() kubeadpv1alpha1.JobPhase {
+				t := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, job2Key, t); err != nil {
 					return ""
 				}
 				return t.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseRunning))
+			}, timeout, interval).Should(Equal(kubeadpv1alpha1.JobPhaseRunning))
 
 			By("Waiting for second Job to complete")
-			Eventually(func() kubeopenv1alpha1.JobPhase {
-				t := &kubeopenv1alpha1.Job{}
+			Eventually(func() kubeadpv1alpha1.JobPhase {
+				t := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, job2Key, t); err != nil {
 					return ""
 				}
 				return t.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseCompleted))
+			}, timeout, interval).Should(Equal(kubeadpv1alpha1.JobPhaseCompleted))
 
 			By("Cleaning up")
 			Expect(k8sClient.Delete(ctx, job1)).Should(Succeed())
@@ -398,21 +398,21 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 			// Use 0444 (world readable) since the container runs as non-root user
 			fileMode := int32(0444)
 			By("Creating Agent with credential mounted as file")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Command:            []string{"sh", "-c", fmt.Sprintf("echo '=== Checking SSH Key ===' && ls -la %s && cat %s | head -1 && echo '=== Done ==='", sshKeyPath, sshKeyPath)},
-					Credentials: []kubeopenv1alpha1.Credential{
+					Credentials: []kubeadpv1alpha1.Credential{
 						{
 							Name: "ssh-key",
-							SecretRef: kubeopenv1alpha1.SecretReference{
+							SecretRef: kubeadpv1alpha1.SecretReference{
 								Name: secretName,
 								Key:  &keyName,
 							},
@@ -425,13 +425,13 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
 
 			By("Creating Job")
-			job := &kubeopenv1alpha1.Job{
+			job := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 					Description: &content,
 				},
 			}
@@ -439,13 +439,13 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 
 			By("Waiting for Job to complete")
 			jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
-			Eventually(func() kubeopenv1alpha1.JobPhase {
-				t := &kubeopenv1alpha1.Job{}
+			Eventually(func() kubeadpv1alpha1.JobPhase {
+				t := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, jobKey, t); err != nil {
 					return ""
 				}
 				return t.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseCompleted))
+			}, timeout, interval).Should(Equal(kubeadpv1alpha1.JobPhaseCompleted))
 
 			By("Verifying SSH key was mounted correctly")
 			logs := getPodLogs(ctx, testNS, fmt.Sprintf("%s-pod", jobName))
@@ -464,18 +464,18 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 			agentName := uniqueName("ws-quota")
 
 			By("Creating Agent with quota limiting")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Command:            []string{"sh", "-c", "echo 'Quick job' && sleep 1"},
-					Quota: &kubeopenv1alpha1.QuotaConfig{
+					Quota: &kubeadpv1alpha1.QuotaConfig{
 						MaxJobStarts:  2,
 						WindowSeconds: 120, // 2 minutes window
 					},
@@ -492,13 +492,13 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 
 			By("Creating 3 Jobs rapidly")
 			for _, jobName := range jobNames {
-				job := &kubeopenv1alpha1.Job{
+				job := &kubeadpv1alpha1.Job{
 					ObjectMeta: metav1.ObjectMeta{
 						Name:      jobName,
 						Namespace: testNS,
 					},
-					Spec: kubeopenv1alpha1.JobSpec{
-						AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+					Spec: kubeadpv1alpha1.JobSpec{
+						AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 						Description: &content,
 					},
 				}
@@ -512,44 +512,44 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 
 			// Wait for first job to at least start
 			Eventually(func() bool {
-				t := &kubeopenv1alpha1.Job{}
+				t := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, job1Key, t); err != nil {
 					return false
 				}
-				return t.Status.Phase == kubeopenv1alpha1.JobPhaseRunning ||
-					t.Status.Phase == kubeopenv1alpha1.JobPhaseCompleted
+				return t.Status.Phase == kubeadpv1alpha1.JobPhaseRunning ||
+					t.Status.Phase == kubeadpv1alpha1.JobPhaseCompleted
 			}, timeout, interval).Should(BeTrue())
 
 			// Third job should be queued with QuotaExceeded reason
 			Eventually(func() string {
-				t := &kubeopenv1alpha1.Job{}
+				t := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, job3Key, t); err != nil {
 					return ""
 				}
-				if t.Status.Phase == kubeopenv1alpha1.JobPhaseQueued {
+				if t.Status.Phase == kubeadpv1alpha1.JobPhaseQueued {
 					cond := getJobCondition(t, "Queued")
 					if cond != nil {
 						return cond.Reason
 					}
 				}
 				return string(t.Status.Phase)
-			}, timeout, interval).Should(Or(Equal("QuotaExceeded"), Equal(string(kubeopenv1alpha1.JobPhaseRunning)), Equal(string(kubeopenv1alpha1.JobPhaseCompleted))))
+			}, timeout, interval).Should(Or(Equal("QuotaExceeded"), Equal(string(kubeadpv1alpha1.JobPhaseRunning)), Equal(string(kubeadpv1alpha1.JobPhaseCompleted))))
 
 			By("Waiting for all Jobs to complete")
 			for _, jobName := range jobNames {
 				jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
-				Eventually(func() kubeopenv1alpha1.JobPhase {
-					t := &kubeopenv1alpha1.Job{}
+				Eventually(func() kubeadpv1alpha1.JobPhase {
+					t := &kubeadpv1alpha1.Job{}
 					if err := k8sClient.Get(ctx, jobKey, t); err != nil {
 						return ""
 					}
 					return t.Status.Phase
-				}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseCompleted))
+				}, timeout, interval).Should(Equal(kubeadpv1alpha1.JobPhaseCompleted))
 			}
 
 			By("Cleaning up")
 			for _, jobName := range jobNames {
-				job := &kubeopenv1alpha1.Job{}
+				job := &kubeadpv1alpha1.Job{}
 				jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
 				if err := k8sClient.Get(ctx, jobKey, job); err == nil {
 					Expect(k8sClient.Delete(ctx, job)).Should(Succeed())
@@ -559,7 +559,7 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 
 			// Wait for agent's job history to clear
 			Eventually(func() bool {
-				a := &kubeopenv1alpha1.Agent{}
+				a := &kubeadpv1alpha1.Agent{}
 				return k8sClient.Get(ctx, types.NamespacedName{Name: agentName, Namespace: testNS}, a) != nil
 			}, timeout, interval).Should(BeTrue())
 		})
@@ -574,12 +574,12 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 			configJSON := `{"$schema":"https://opencode.ai/config.json","model":"test-model"}`
 
 			By("Creating Agent with config")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
@@ -591,20 +591,20 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
 
 			By("Creating Job")
-			job := &kubeopenv1alpha1.Job{
+			job := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 					Description: &content,
 				},
 			}
 			Expect(k8sClient.Create(ctx, job)).Should(Succeed())
 
 			By("Waiting for Job to complete")
-			waitForJobPhase(testNS, jobName, kubeopenv1alpha1.JobPhaseCompleted)
+			waitForJobPhase(testNS, jobName, kubeadpv1alpha1.JobPhaseCompleted)
 
 			By("Verifying config file path is set in OPENCODE_CONFIG env var")
 			logs := getPodLogs(ctx, testNS, fmt.Sprintf("%s-pod", jobName))
@@ -627,19 +627,19 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 			content := "# Tolerations Test"
 
 			By("Creating Agent with tolerations")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Command:            []string{"sh", "-c", "echo 'Tolerations test passed'"},
-					PodSpec: &kubeopenv1alpha1.AgentPodSpec{
-						Scheduling: &kubeopenv1alpha1.PodScheduling{
+					PodSpec: &kubeadpv1alpha1.AgentPodSpec{
+						Scheduling: &kubeadpv1alpha1.PodScheduling{
 							Tolerations: []corev1.Toleration{
 								{
 									Key:      "dedicated",
@@ -655,13 +655,13 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
 
 			By("Creating Job")
-			job := &kubeopenv1alpha1.Job{
+			job := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 					Description: &content,
 				},
 			}
@@ -686,7 +686,7 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 			))
 
 			By("Waiting for Job to complete")
-			waitForJobPhase(testNS, jobName, kubeopenv1alpha1.JobPhaseCompleted)
+			waitForJobPhase(testNS, jobName, kubeadpv1alpha1.JobPhaseCompleted)
 
 			By("Cleaning up")
 			Expect(k8sClient.Delete(ctx, job)).Should(Succeed())
@@ -701,19 +701,19 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 			content := "# Affinity Test"
 
 			By("Creating Agent with node affinity")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Command:            []string{"sh", "-c", "echo 'Affinity test passed'"},
-					PodSpec: &kubeopenv1alpha1.AgentPodSpec{
-						Scheduling: &kubeopenv1alpha1.PodScheduling{
+					PodSpec: &kubeadpv1alpha1.AgentPodSpec{
+						Scheduling: &kubeadpv1alpha1.PodScheduling{
 							Affinity: &corev1.Affinity{
 								NodeAffinity: &corev1.NodeAffinity{
 									PreferredDuringSchedulingIgnoredDuringExecution: []corev1.PreferredSchedulingTerm{
@@ -739,13 +739,13 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
 
 			By("Creating Job")
-			job := &kubeopenv1alpha1.Job{
+			job := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 					Description: &content,
 				},
 			}
@@ -764,7 +764,7 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 			Expect(pod.Spec.Affinity.NodeAffinity).ShouldNot(BeNil())
 
 			By("Waiting for Job to complete")
-			waitForJobPhase(testNS, jobName, kubeopenv1alpha1.JobPhaseCompleted)
+			waitForJobPhase(testNS, jobName, kubeadpv1alpha1.JobPhaseCompleted)
 
 			By("Cleaning up")
 			Expect(k8sClient.Delete(ctx, job)).Should(Succeed())
@@ -779,18 +779,18 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 			content := "# Resources Test"
 
 			By("Creating Agent with resource requirements")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Command:            []string{"sh", "-c", "echo 'Resources test passed'"},
-					PodSpec: &kubeopenv1alpha1.AgentPodSpec{
+					PodSpec: &kubeadpv1alpha1.AgentPodSpec{
 						Resources: &corev1.ResourceRequirements{
 							Requests: corev1.ResourceList{
 								corev1.ResourceMemory: resource.MustParse("128Mi"),
@@ -807,13 +807,13 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
 
 			By("Creating Job")
-			job := &kubeopenv1alpha1.Job{
+			job := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 					Description: &content,
 				},
 			}
@@ -841,7 +841,7 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 			Expect(agentContainer.Resources.Limits.Memory().String()).Should(Equal("512Mi"))
 
 			By("Waiting for Job to complete")
-			waitForJobPhase(testNS, jobName, kubeopenv1alpha1.JobPhaseCompleted)
+			waitForJobPhase(testNS, jobName, kubeadpv1alpha1.JobPhaseCompleted)
 
 			By("Cleaning up")
 			Expect(k8sClient.Delete(ctx, job)).Should(Succeed())
@@ -861,18 +861,18 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 			runtimeClassName := "test-runtime-class"
 
 			By("Creating Agent with runtimeClassName")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Command:            []string{"sh", "-c", "echo 'RuntimeClass test'"},
-					PodSpec: &kubeopenv1alpha1.AgentPodSpec{
+					PodSpec: &kubeadpv1alpha1.AgentPodSpec{
 						RuntimeClassName: &runtimeClassName,
 					},
 				},
@@ -880,13 +880,13 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
 
 			By("Creating Job")
-			job := &kubeopenv1alpha1.Job{
+			job := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 					Description: &content,
 				},
 			}
@@ -937,21 +937,21 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 			Expect(k8sClient.Create(ctx, secret)).Should(Succeed())
 
 			By("Creating Agent with credential referencing entire Secret (no key specified)")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Command:            []string{"sh", "-c", "echo '=== Env Vars ===' && env | grep API_ | sort && echo '=== Done ==='"},
-					Credentials: []kubeopenv1alpha1.Credential{
+					Credentials: []kubeadpv1alpha1.Credential{
 						{
 							Name: "api-credentials",
-							SecretRef: kubeopenv1alpha1.SecretReference{
+							SecretRef: kubeadpv1alpha1.SecretReference{
 								Name: secretName,
 								// No Key specified - entire secret becomes env vars
 							},
@@ -962,13 +962,13 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
 
 			By("Creating Job")
-			job := &kubeopenv1alpha1.Job{
+			job := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 					Description: &content,
 				},
 			}
@@ -976,13 +976,13 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 
 			By("Waiting for Job to complete")
 			jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
-			Eventually(func() kubeopenv1alpha1.JobPhase {
-				t := &kubeopenv1alpha1.Job{}
+			Eventually(func() kubeadpv1alpha1.JobPhase {
+				t := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, jobKey, t); err != nil {
 					return ""
 				}
 				return t.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseCompleted))
+			}, timeout, interval).Should(Equal(kubeadpv1alpha1.JobPhaseCompleted))
 
 			By("Verifying all Secret keys are available as env vars")
 			logs := getPodLogs(ctx, testNS, fmt.Sprintf("%s-pod", jobName))
@@ -1002,20 +1002,20 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 			agentName := uniqueName("ctx-hash")
 
 			By("Creating Agent with a text context")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Command:            []string{"sh", "-c", "echo 'running' && sleep 3600"},
-					Contexts: []kubeopenv1alpha1.ContextItem{
+					Contexts: []kubeadpv1alpha1.ContextItem{
 						{
-							Type: kubeopenv1alpha1.ContextTypeText,
+							Type: kubeadpv1alpha1.ContextTypeText,
 							Text: "initial system prompt for testing",
 						},
 					},
@@ -1040,7 +1040,7 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 			}, timeout, interval).ShouldNot(BeEmpty(), "Deployment should have context-hash annotation")
 
 			By("Updating the Agent text context content")
-			var updatedAgent kubeopenv1alpha1.Agent
+			var updatedAgent kubeadpv1alpha1.Agent
 			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: agentName, Namespace: testNS}, &updatedAgent)).Should(Succeed())
 			updatedAgent.Spec.Contexts[0].Text = "completely different system prompt with new instructions"
 			Expect(k8sClient.Update(ctx, &updatedAgent)).Should(Succeed())
@@ -1065,21 +1065,21 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 			agentName := uniqueName("cfg-hash")
 
 			By("Creating Agent with config and a text context")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Command:            []string{"sh", "-c", "echo 'running' && sleep 3600"},
 					Config:             &runtime.RawExtension{Raw: []byte(`{"model":"test-model-a"}`)},
-					Contexts: []kubeopenv1alpha1.ContextItem{
+					Contexts: []kubeadpv1alpha1.ContextItem{
 						{
-							Type: kubeopenv1alpha1.ContextTypeText,
+							Type: kubeadpv1alpha1.ContextTypeText,
 							Text: "some context",
 						},
 					},
@@ -1104,7 +1104,7 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 			}, timeout, interval).ShouldNot(BeEmpty())
 
 			By("Updating only the config content (not adding/removing contexts)")
-			var updatedAgent kubeopenv1alpha1.Agent
+			var updatedAgent kubeadpv1alpha1.Agent
 			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: agentName, Namespace: testNS}, &updatedAgent)).Should(Succeed())
 			updatedAgent.Spec.Config = &runtime.RawExtension{Raw: []byte(`{"model":"test-model-b"}`)}
 			Expect(k8sClient.Update(ctx, &updatedAgent)).Should(Succeed())
@@ -1151,21 +1151,21 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 			mountPath := "/etc/certs"
 			// Use 0644 to allow non-root user to read the files
 			fileMode := int32(420) // 0644 in decimal
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Command:            []string{"sh", "-c", fmt.Sprintf("echo '=== Config Files ===' && ls -la %s && echo '=== Content ===' && head -1 %s/config.yaml && echo '=== Done ==='", mountPath, mountPath)},
-					Credentials: []kubeopenv1alpha1.Credential{
+					Credentials: []kubeadpv1alpha1.Credential{
 						{
 							Name: "certs",
-							SecretRef: kubeopenv1alpha1.SecretReference{
+							SecretRef: kubeadpv1alpha1.SecretReference{
 								Name: secretName,
 								// No Key specified - entire secret as directory
 							},
@@ -1178,13 +1178,13 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
 
 			By("Creating Job")
-			job := &kubeopenv1alpha1.Job{
+			job := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 					Description: &content,
 				},
 			}
@@ -1192,13 +1192,13 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 
 			By("Waiting for Job to complete")
 			jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
-			Eventually(func() kubeopenv1alpha1.JobPhase {
-				t := &kubeopenv1alpha1.Job{}
+			Eventually(func() kubeadpv1alpha1.JobPhase {
+				t := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, jobKey, t); err != nil {
 					return ""
 				}
 				return t.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseCompleted))
+			}, timeout, interval).Should(Equal(kubeadpv1alpha1.JobPhaseCompleted))
 
 			By("Verifying all Secret files are mounted")
 			logs := getPodLogs(ctx, testNS, fmt.Sprintf("%s-pod", jobName))
@@ -1219,18 +1219,18 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 			agentName := uniqueName("ws-extra-ports")
 
 			By("Creating Agent with ExtraPorts")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Port:               4096,
-					ExtraPorts: []kubeopenv1alpha1.ExtraPort{
+					ExtraPorts: []kubeadpv1alpha1.ExtraPort{
 						{Name: "webapp", Port: 3000},
 						{Name: "vscode", Port: 8080, Protocol: corev1.ProtocolTCP},
 					},

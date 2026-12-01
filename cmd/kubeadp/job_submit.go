@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package main
 
@@ -19,7 +19,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/kubeopencode/kubeopencode/internal/kubeadp"
+	"github.com/cjblackout/kubeadp/internal/kubeadp"
 )
 
 const (
@@ -51,7 +51,7 @@ The job ID is written to the container termination message (JSON, key "jobId")
 so the Job controller can resolve the session information after the Pod ends.
 On SIGTERM or SIGINT (Job stop, timeout) the job is killed on the worker.
 
-This is used internally by KubeOpenCode for Job Pods that reference an Agent.`,
+This is used internally by kubeadp for Job Pods that reference an Agent.`,
 	RunE: runJobSubmit,
 }
 

@@ -467,7 +467,7 @@ function CronJobDetailPage() {
                     Max retained jobs limit reached ({cronJob.maxRetainedJobs})
                   </p>
                   <p className="text-xs text-amber-600 mt-0.5">
-                    New jobs cannot be created. Delete old jobs or configure global cleanup (KubeOpenCodeConfig) to free space.
+                    New jobs cannot be created. Delete old jobs or configure global cleanup (KubeadpConfig) to free space.
                   </p>
                 </div>
               </div>

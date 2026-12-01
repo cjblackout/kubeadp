@@ -1,13 +1,13 @@
-# Copyright Contributors to the KubeOpenCode project
+# Copyright Contributors to the kubeadp project
 #
 # OpenTelemetry Collector + Jaeger for local-dev OTel observability testing.
 #
 # This deploys a lightweight observability stack that receives OTLP/HTTP traces
-# from KubeOpenCode agent Pods and visualizes them in Jaeger UI.
+# from kubeadp agent Pods and visualizes them in Jaeger UI.
 #
 # Prerequisites:
 #   - Images must be loaded into Kind: make load-otel-images
-#   - KubeOpenCodeConfig must have observability.openTelemetry enabled
+#   - KubeadpConfig must have observability.openTelemetry enabled
 #
 # Usage:
 #   kubectl apply -f deploy/local-dev/otel-observability.yaml
@@ -29,7 +29,7 @@ kind: Namespace
 metadata:
   name: observability
   labels:
-    app.kubernetes.io/name: kubeopencode-observability
+    app.kubernetes.io/name: kubeadp-observability
     app.kubernetes.io/component: local-test
 ---
 apiVersion: v1
