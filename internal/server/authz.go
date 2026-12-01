@@ -132,6 +132,10 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodDelete, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/share", Resource: "agents", Verb: "update", Subresource: "share"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/terminal", Resource: "agents", Verb: "create", Subresource: "terminal"},
 
+	// Agent provider quota v2 endpoints (subresource quota)
+	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/quota", Resource: "agents", Verb: "get", Subresource: "quota"},
+	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/quota/refresh", Resource: "agents", Verb: "update", Subresource: "quota"},
+
 	// Agent worker proxy endpoints (reads)
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/worker/info", Resource: "agents", Verb: "get", Subresource: "worker/info"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/worker/capabilities", Resource: "agents", Verb: "get", Subresource: "worker/capabilities"},

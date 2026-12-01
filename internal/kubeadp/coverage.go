@@ -23,6 +23,8 @@ var Implemented = map[string]string{
 	"GET /api/v1/models":                    "Models",
 	"GET /api/v1/projects":                  "Projects",
 	"GET /api/v1/quota":                     "Quota",
+	"GET /api/v1/quota/decisions":           "QuotaDecisions",
+	"POST /api/v1/quota/refresh":            "RefreshQuota",
 	"GET /api/v1/remote-control/status":     "RemoteControlStatus",
 	"GET /api/v1/runs/{run_id}/permissions": "Permissions",
 	"GET /api/v1/runs/{run_id}/todo":        "Todo",

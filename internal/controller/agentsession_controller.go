@@ -28,6 +28,7 @@ type AgentSessionReconciler struct {
 	client.Client
 	Scheme   *runtime.Scheme
 	Recorder events.EventRecorder
+	Gate     *QuotaGate
 }
 
 // +kubebuilder:rbac:groups=kubeadp.io,resources=agentsessions,verbs=get;list;watch;create;update;patch;delete
@@ -126,6 +127,29 @@ func (r *AgentSessionReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		}
 	} else if !session.Spec.Suspended && (wSession.Paused || wSession.Status == "stopped") {
 		suspendAction = "Start"
+		if agentCfg.quota != nil && agentCfg.quota.Provider != nil && r.Gate != nil {
+			dec, err := r.Gate.Check(ctx, workerClient, &agent, agentCfg.quota.Provider, QuotaKindSession, r.Recorder)
+			if err != nil {
+				logger.V(1).Info("cannot evaluate provider quota for session start, allowing", "session", session.Name, "error", err)
+			} else if !dec.Allowed {
+				if r.Recorder != nil {
+					r.Recorder.Eventf(&session, nil, corev1.EventTypeWarning, "QuotaDenied", "ProviderQuotaDenied",
+						"Provider quota denied starting session %q (can use %d%%): %s", session.Name, dec.CanUsePercent, strings.Join(dec.Reasons, "; "))
+				}
+				meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{
+					Type:               kubeadpv1alpha1.ConditionTypeQuotaDenied,
+					Status:             metav1.ConditionTrue,
+					Reason:             kubeadpv1alpha1.ReasonProviderQuotaDenied,
+					Message:            fmt.Sprintf("Provider quota denied starting session (can use %d%%): %s", dec.CanUsePercent, strings.Join(dec.Reasons, "; ")),
+					ObservedGeneration: session.Generation,
+				})
+				session.Status.Phase = kubeadpv1alpha1.AgentSessionPhasePending
+				if err := r.Status().Update(ctx, &session); err != nil {
+					return ctrl.Result{}, err
+				}
+				return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
+			}
+		}
 		if resp, err := workerClient.SessionStart(ctx, session.Name); err != nil {
 			suspendErr = err
 		} else if resp != nil {

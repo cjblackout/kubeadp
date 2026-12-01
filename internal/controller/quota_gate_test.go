@@ -1,0 +1,268 @@
+// Copyright Contributors to the kubeadp project
+
+//go:build !integration
+
+package controller
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/kubeadp"
+	"github.com/cjblackout/kubeadp/internal/kubeadp/fake"
+)
+
+func quotaWindow(name kubeadp.QuotaWindowName, group string, used, remaining float64, resetsAt string, status kubeadp.QuotaProviderStatus) kubeadp.QuotaWindow {
+	return kubeadp.QuotaWindow{
+		Name:             string(name),
+		Group:            group,
+		UsedPercent:      used,
+		RemainingPercent: remaining,
+		ResetsAt:         resetsAt,
+		ProviderStatus:   status,
+	}
+}
+
+func quotaFiveHour(name kubeadp.QuotaWindowName) *kubeadpv1alpha1.QuotaWindow {
+	return &kubeadpv1alpha1.QuotaWindow{
+		MinRemainingPercent: 10,
+		ReservePercent:      0,
+	}
+}
+
+func TestEvaluateQuota_Table(t *testing.T) {
+	now := time.Date(2026, 2, 10, 12, 0, 0, 0, time.UTC)
+	weeklyResets := now.Add(7 * 24 * time.Hour) // window began 7d ago (resets_at - 7d = now)
+
+	provider := func(five, weekly *kubeadpv1alpha1.QuotaWindow) *kubeadpv1alpha1.QuotaProvider {
+		return &kubeadpv1alpha1.QuotaProvider{
+			Windows: &kubeadpv1alpha1.QuotaWindows{FiveHour: five, Weekly: weekly},
+		}
+	}
+	snapshot := func(windows ...kubeadp.QuotaWindow) *kubeadp.QuotaSnapshot {
+		return &kubeadp.QuotaSnapshot{Windows: windows}
+	}
+
+	tests := []struct {
+		name       string
+		provider   *kubeadpv1alpha1.QuotaProvider
+		snapshot   *kubeadp.QuotaSnapshot
+		wantCanUse int32
+		wantVios   []string
+	}{
+		{
+			name:       "no windows no violation",
+			provider:   provider(quotaFiveHour(kubeadp.QuotaWindowFiveHour), nil),
+			snapshot:   snapshot(),
+			wantCanUse: 0,
+		},
+		{
+			name:       "five_hour room, can use remaining",
+			provider:   provider(quotaFiveHour(kubeadp.QuotaWindowFiveHour), nil),
+			snapshot:   snapshot(quotaWindow(kubeadp.QuotaWindowFiveHour, "g", 40, 60, "", kubeadp.QuotaProviderStatusAllowed)),
+			wantCanUse: 60,
+		},
+		{
+			name:       "five_hour below minimum violates",
+			provider:   provider(quotaFiveHour(kubeadp.QuotaWindowFiveHour), nil),
+			snapshot:   snapshot(quotaWindow(kubeadp.QuotaWindowFiveHour, "g", 95, 5, "", kubeadp.QuotaProviderStatusAllowed)),
+			wantCanUse: 5,
+			wantVios:   []string{"five_hour remaining 5% below minimum 10%"},
+		},
+		{
+			name:       "five_hour rejected violates regardless of remaining",
+			provider:   provider(quotaFiveHour(kubeadp.QuotaWindowFiveHour), nil),
+			snapshot:   snapshot(quotaWindow(kubeadp.QuotaWindowFiveHour, "g", 10, 90, "", kubeadp.QuotaProviderStatusRejected)),
+			wantCanUse: 90,
+			wantVios:   []string{"five_hour provider reports quota rejected"},
+		},
+		{
+			name: "weekly pacing room equals headroom",
+			provider: provider(nil, &kubeadpv1alpha1.QuotaWindow{
+				MinRemainingPercent: 5,
+				Pacing:              true,
+			}),
+			// resets_at now, window began 7d ago -> n=8 days? Actually whole days since (resets-7d)=0d -> n=1, allowed=14%.
+			// used=0 -> headroom 14.
+			snapshot:   snapshot(quotaWindow(kubeadp.QuotaWindowWeekly, "g", 0, 100, weeklyResets.Format(time.RFC3339), kubeadp.QuotaProviderStatusAllowed)),
+			wantCanUse: 14,
+		},
+		{
+			name: "weekly pacing exhausted (used over allowed)",
+			provider: provider(nil, &kubeadpv1alpha1.QuotaWindow{
+				MinRemainingPercent: 5,
+				Pacing:              true,
+			}),
+			snapshot:   snapshot(quotaWindow(kubeadp.QuotaWindowWeekly, "g", 50, 50, weeklyResets.Format(time.RFC3339), kubeadp.QuotaProviderStatusAllowed)),
+			wantCanUse: 0,
+			wantVios:   []string{"weekly pacing headroom exhausted"},
+		},
+		{
+			name: "weekly without pacing uses remaining and can use",
+			provider: provider(nil, &kubeadpv1alpha1.QuotaWindow{
+				MinRemainingPercent: 5,
+				Pacing:              false,
+			}),
+			snapshot:   snapshot(quotaWindow(kubeadp.QuotaWindowWeekly, "g", 30, 70, weeklyResets.Format(time.RFC3339), kubeadp.QuotaProviderStatusAllowed)),
+			wantCanUse: 70,
+		},
+		{
+			name: "reserve percent reduces can use",
+			provider: provider(&kubeadpv1alpha1.QuotaWindow{
+				MinRemainingPercent: 10,
+				ReservePercent:      20,
+			}, nil),
+			snapshot:   snapshot(quotaWindow(kubeadp.QuotaWindowFiveHour, "g", 40, 60, "", kubeadp.QuotaProviderStatusAllowed)),
+			wantCanUse: 40,
+		},
+		{
+			name: "combined five_hour and weekly take the min",
+			provider: provider(&kubeadpv1alpha1.QuotaWindow{
+				MinRemainingPercent: 10,
+			}, &kubeadpv1alpha1.QuotaWindow{
+				MinRemainingPercent: 5,
+				Pacing:              true,
+			}),
+			snapshot: snapshot(
+				quotaWindow(kubeadp.QuotaWindowFiveHour, "g", 40, 60, "", kubeadp.QuotaProviderStatusAllowed),
+				quotaWindow(kubeadp.QuotaWindowWeekly, "g", 0, 100, weeklyResets.Format(time.RFC3339), kubeadp.QuotaProviderStatusAllowed),
+			),
+			// five_hour usable 60, weekly headroom 14 -> min = 14
+			wantCanUse: 14,
+		},
+		{
+			name:     "ignore non-fivehour weekly windows",
+			provider: provider(quotaFiveHour(kubeadp.QuotaWindowFiveHour), nil),
+			snapshot: snapshot(
+				quotaWindow(kubeadp.QuotaWindowFiveHour, "g", 40, 60, "", kubeadp.QuotaProviderStatusAllowed),
+				quotaWindow(kubeadp.QuotaWindowTokensPerMinute, "g", 99, 1, "", kubeadp.QuotaProviderStatusRejected),
+			),
+			wantCanUse: 60,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			evals, canUse, vios := EvaluateQuota(tt.provider, tt.snapshot, now)
+			if canUse != tt.wantCanUse {
+				t.Fatalf("canUse = %d, want %d (evals=%+v)", canUse, tt.wantCanUse, evals)
+			}
+			if len(vios) != len(tt.wantVios) {
+				t.Fatalf("violations = %v, want %v", vios, tt.wantVios)
+			}
+			for i := range tt.wantVios {
+				if vios[i] != tt.wantVios[i] {
+					t.Fatalf("violation %d = %q, want %q", i, vios[i], tt.wantVios[i])
+				}
+			}
+		})
+	}
+}
+
+// gateTestCase builds an agent + fake worker snapshot and exercises quotaGate.Check
+// across enforcement modes x staleness x provider status.
+func TestQuotaGateCheck_ModesStaleSource(t *testing.T) {
+	now := time.Now()
+	freshFetched := now.Add(-time.Minute).Format(time.RFC3339)
+	staleFetched := now.Add(-7 * 24 * time.Hour).Format(time.RFC3339)
+
+	enforcements := []kubeadpv1alpha1.QuotaEnforcement{
+		kubeadpv1alpha1.QuotaEnforcementOff,
+		kubeadpv1alpha1.QuotaEnforcementAudit,
+		kubeadpv1alpha1.QuotaEnforcementWarn,
+		kubeadpv1alpha1.QuotaEnforcementStrict,
+	}
+	stales := []bool{false, true}
+	sources := []kubeadp.QuotaProviderStatus{
+		kubeadp.QuotaProviderStatusAllowed,
+		kubeadp.QuotaProviderStatusRejected,
+	}
+
+	for _, mode := range enforcements {
+		for _, stale := range stales {
+			for _, source := range sources {
+				name := string(mode) + "/stale=" + boolToStr(stale) + "/src=" + string(source)
+				t.Run(name, func(t *testing.T) {
+					fetched := freshFetched
+					if stale {
+						fetched = staleFetched
+					}
+					used := 40.0
+					remaining := 60.0
+					fw := fake.New("token-abc")
+					defer fw.Close()
+					fw.SetQuotaV2([]kubeadp.QuotaSnapshot{
+						{
+							Engine:    "opencode",
+							FetchedAt: fetched,
+							Windows: []kubeadp.QuotaWindow{
+								quotaWindow(kubeadp.QuotaWindowFiveHour, "g", used, remaining, "", source),
+							},
+						},
+					}, &kubeadp.QuotaDecision{
+						Mode:          string(mode),
+						Allowed:       true,
+						WouldDeny:     false,
+						CanUsePercent: 60,
+					})
+
+					worker, err := kubeadp.New(fw.URL(), "token-abc")
+					if err != nil {
+						t.Fatalf("kubeadp.New: %v", err)
+					}
+					agent := &kubeadpv1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"}}
+					provider := &kubeadpv1alpha1.QuotaProvider{
+						Enforcement: mode,
+						Windows: &kubeadpv1alpha1.QuotaWindows{
+							FiveHour: &kubeadpv1alpha1.QuotaWindow{MinRemainingPercent: 10},
+						},
+						StaleAfter: metav1.Duration{Duration: 6 * time.Hour},
+						OnStale:    kubeadpv1alpha1.QuotaOnStaleAllow,
+					}
+
+					gate := NewQuotaGate()
+					dec, err := gate.Check(context.Background(), worker, agent, provider, QuotaKindRetry, nil)
+					if err != nil {
+						t.Fatalf("Check: %v", err)
+					}
+
+					wantDenied := mode == kubeadpv1alpha1.QuotaEnforcementStrict && source == kubeadp.QuotaProviderStatusRejected
+					if dec.Allowed == wantDenied {
+						t.Fatalf("Allowed = %v, want %v (dec=%+v)", dec.Allowed, !wantDenied, dec)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestQuotaGateCheck_NoDataAllows(t *testing.T) {
+	fw := fake.New("token-abc")
+	defer fw.Close()
+	worker, err := kubeadp.New(fw.URL(), "token-abc")
+	if err != nil {
+		t.Fatalf("kubeadp.New: %v", err)
+	}
+	agent := &kubeadpv1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"}}
+	gate := NewQuotaGate()
+	dec, err := gate.Check(context.Background(), worker, agent, &kubeadpv1alpha1.QuotaProvider{Enforcement: kubeadpv1alpha1.QuotaEnforcementStrict}, QuotaKindJob, nil)
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if !dec.Allowed {
+		t.Fatalf("expected Allowed with no snapshot, got %+v", dec)
+	}
+	if !dec.Stale {
+		t.Fatalf("expected stale with no snapshot, got %+v", dec)
+	}
+}
+
+func boolToStr(b bool) string {
+	if b {
+		return "true"
+	}
+	return "false"
+}

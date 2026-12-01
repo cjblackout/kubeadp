@@ -53,6 +53,14 @@ type QuotaConfig struct {
 	// +kubebuilder:validation:Maximum=86400
 	// +required
 	WindowSeconds int32 `json:"windowSeconds"`
+
+	// Provider configures provider-backed quota enforcement for this Agent.
+	// When set, the worker's normalised provider snapshot is consulted before
+	// Jobs are started and sessions are applied. This is separate from the
+	// start-rate limit above: the provider quota is a spending quota, enforced
+	// by the operator according to provider.enforcement.
+	// +optional
+	Provider *QuotaProvider `json:"provider,omitempty"`
 }
 
 // JobStartRecord represents a record of a Job start for quota tracking.
@@ -640,6 +648,12 @@ type AgentStatus struct {
 	// Mirrored from the worker API.
 	// +optional
 	Worker *WorkerStatus `json:"worker,omitempty"`
+
+	// Quota contains the observed provider quota state of the Agent,
+	// mirrored from the worker's /quota response. This is only populated when
+	// spec.quota.provider is configured.
+	// +optional
+	Quota *QuotaStatus `json:"quota,omitempty"`
 
 	// Role mirrors spec.role.
 	// +optional

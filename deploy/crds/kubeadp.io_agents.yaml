@@ -6387,6 +6387,148 @@ spec:
                     format: int32
                     minimum: 1
                     type: integer
+                  provider:
+                    description: |-
+                      Provider configures provider-backed quota enforcement for this Agent.
+                      When set, the worker's normalised provider snapshot is consulted before
+                      Jobs are started and sessions are applied. This is separate from the
+                      start-rate limit above: the provider quota is a spending quota, enforced
+                      by the operator according to provider.enforcement.
+                    properties:
+                      accountKey:
+                        description: |-
+                          AccountKey identifies the provider account (e.g. an API key name or project id)
+                          in the refresh request. When empty, the worker uses its default account.
+                        maxLength: 512
+                        type: string
+                      budgets:
+                        description: |-
+                          Budgets is the optional ledger budget configuration. Budgets describe the
+                          spending limits the provider would enforce; they are informational for the
+                          operator's calculation but are reflected in the snapshot.
+                        properties:
+                          costUSD:
+                            description: CostUSD is the optional total cost budget
+                              in US dollars.
+                            type: string
+                          fiveHour:
+                            description: FiveHour is the token budget for the five-hour
+                              window.
+                            properties:
+                              costUSD:
+                                description: CostUSD is the cost budget in US dollars.
+                                type: string
+                              tokens:
+                                description: Tokens is the token budget for the window.
+                                format: int64
+                                minimum: 0
+                                type: integer
+                            type: object
+                          weekly:
+                            description: Weekly is the token budget for the weekly
+                              window.
+                            properties:
+                              costUSD:
+                                description: CostUSD is the cost budget in US dollars.
+                                type: string
+                              tokens:
+                                description: Tokens is the token budget for the window.
+                                format: int64
+                                minimum: 0
+                                type: integer
+                            type: object
+                        type: object
+                      enforcement:
+                        default: Warn
+                        description: |-
+                          Enforcement is how the operator treats a would-deny decision.
+                          Defaults to "Warn".
+                        enum:
+                        - "Off"
+                        - Audit
+                        - Warn
+                        - Strict
+                        type: string
+                      minRefreshInterval:
+                        default: 60s
+                        description: |-
+                          MinRefreshInterval is the minimum interval between automatic refresh
+                          probes per account. Defaults to 60s. A refresh is only issued when
+                          more than this much time has passed since the last one.
+                        type: string
+                      onStale:
+                        default: Allow
+                        description: |-
+                          OnStale decides whether a Job is admitted when the snapshot is stale
+                          and a refresh could not obtain a fresh one. Defaults to "Allow".
+                        enum:
+                        - Allow
+                        - Deny
+                        type: string
+                      staleAfter:
+                        default: 6h
+                        description: |-
+                          StaleAfter is how old a snapshot may be before it is considered stale.
+                          Defaults to 6h.
+                        type: string
+                      windows:
+                        description: Windows configures per-window thresholds used
+                          by the operator's calculation.
+                        properties:
+                          fiveHour:
+                            description: FiveHour configures the five-hour provider
+                              window.
+                            properties:
+                              minRemainingPercent:
+                                description: |-
+                                  MinRemainingPercent is the minimum remaining percentage below which the
+                                  window is considered exhausted. Defaults to 10 for five_hour and 5 for weekly.
+                                format: int32
+                                maximum: 100
+                                minimum: 0
+                                type: integer
+                              pacing:
+                                description: |-
+                                  Pacing (weekly only) enables weekly pacing: the window is usable when the
+                                  weekly used amount is at or below the pace for the amount of week elapsed.
+                                type: boolean
+                              reservePercent:
+                                description: |-
+                                  ReservePercent is subtracted from the usable percentage when computing
+                                  can_use_percent. Defaults to 0.
+                                format: int32
+                                maximum: 100
+                                minimum: 0
+                                type: integer
+                            type: object
+                          weekly:
+                            description: Weekly configures the calendar-week provider
+                              window.
+                            properties:
+                              minRemainingPercent:
+                                description: |-
+                                  MinRemainingPercent is the minimum remaining percentage below which the
+                                  window is considered exhausted. Defaults to 10 for five_hour and 5 for weekly.
+                                format: int32
+                                maximum: 100
+                                minimum: 0
+                                type: integer
+                              pacing:
+                                description: |-
+                                  Pacing (weekly only) enables weekly pacing: the window is usable when the
+                                  weekly used amount is at or below the pace for the amount of week elapsed.
+                                type: boolean
+                              reservePercent:
+                                description: |-
+                                  ReservePercent is subtracted from the usable percentage when computing
+                                  can_use_percent. Defaults to 0.
+                                format: int32
+                                maximum: 100
+                                minimum: 0
+                                type: integer
+                            type: object
+                        type: object
+                    type: object
                   windowSeconds:
                     description: |-
                       WindowSeconds defines the sliding window duration in seconds.
@@ -7135,6 +7277,145 @@ spec:
                       into the supervisor configuration.
                     format: int32
                     type: integer
+                type: object
+              quota:
+                description: |-
+                  Quota contains the observed provider quota state of the Agent,
+                  mirrored from the worker's /quota response. This is only populated when
+                  spec.quota.provider is configured.
+                properties:
+                  auditWouldDenyCount:
+                    description: AuditWouldDenyCount is how many times enforcement=Audit
+                      recorded a would-deny.
+                    format: int32
+                    type: integer
+                  canUsePercent:
+                    description: |-
+                      CanUsePercent is the operator's computed can-use percentage (0-100) from the
+                      latest decision. 100 means fully usable.
+                    format: int32
+                    maximum: 100
+                    minimum: 0
+                    type: integer
+                  denyCount:
+                    description: DenyCount is how many times enforcement=Strict refused
+                      a start.
+                    format: int32
+                    type: integer
+                  enforcement:
+                    description: Enforcement is the effective enforcement mode.
+                    type: string
+                  fetchedAt:
+                    description: FetchedAt is when the snapshots were last fetched
+                      from the worker.
+                    format: date-time
+                    type: string
+                  holdCount:
+                    description: HoldCount is how many times enforcement=Warn held
+                      a Job.
+                    format: int32
+                    type: integer
+                  lastDecision:
+                    description: LastDecision is the last decision the operator made.
+                    properties:
+                      allowed:
+                        description: Allowed is whether the Job/session was admitted.
+                        type: boolean
+                      reason:
+                        description: Reason is a human-readable summary of the decision.
+                        type: string
+                      time:
+                        description: Time is when the decision was made.
+                        format: date-time
+                        type: string
+                      wouldDeny:
+                        description: WouldDeny is whether the provider would have
+                          denied without enforcement.
+                        type: boolean
+                    type: object
+                  snapshots:
+                    description: Snapshots are the last mirrored provider snapshots,
+                      one per engine/account.
+                    items:
+                      description: QuotaSnapshotStatus is one mirrored provider snapshot.
+                      properties:
+                        accountKey:
+                          description: AccountKey is the provider account the snapshot
+                            belongs to.
+                          type: string
+                        engine:
+                          description: Engine is the worker engine the snapshot belongs
+                            to.
+                          type: string
+                        fetchedAt:
+                          description: FetchedAt is when the snapshot was fetched.
+                          format: date-time
+                          type: string
+                        note:
+                          description: Note is an optional provider note.
+                          type: string
+                        provider:
+                          description: Provider is the provider the snapshot was obtained
+                            from.
+                          type: string
+                        source:
+                          description: 'Source is how the snapshot was obtained: native,
+                            ledger or none.'
+                          type: string
+                        via:
+                          description: 'Via is the mechanism that produced the snapshot:
+                            probe, passive or ledger.'
+                          type: string
+                        windows:
+                          description: Windows are the normalised quota windows.
+                          items:
+                            description: QuotaWindowStatus is one normalised quota
+                              window in a snapshot.
+                            properties:
+                              group:
+                                description: Group is the provider group the window
+                                  belongs to.
+                                type: string
+                              name:
+                                description: Name is the window name.
+                                enum:
+                                - five_hour
+                                - weekly
+                                - requests_per_minute
+                                - tokens_per_minute
+                                - budget
+                                type: string
+                              providerStatus:
+                                description: ProviderStatus is the provider's reported
+                                  status for the window.
+                                enum:
+                                - allowed
+                                - rejected
+                                - unknown
+                                type: string
+                              remainingPercent:
+                                description: RemainingPercent is the remaining percentage
+                                  (0-100).
+                                format: int32
+                                maximum: 100
+                                minimum: 0
+                                type: integer
+                              resetsAt:
+                                description: ResetsAt is when the window resets.
+                                format: date-time
+                                type: string
+                              usedPercent:
+                                description: UsedPercent is the used percentage (0-100).
+                                format: int32
+                                maximum: 100
+                                minimum: 0
+                                type: integer
+                            type: object
+                          type: array
+                          x-kubernetes-list-type: atomic
+                      type: object
+                    type: array
+                    x-kubernetes-list-type: atomic
                 type: object
               ready:
                 description: Ready indicates whether the Agent's Deployment is ready

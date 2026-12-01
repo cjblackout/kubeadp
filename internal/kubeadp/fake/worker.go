@@ -64,10 +64,20 @@ type Worker struct {
 	projects     []kubeadp.ProjectEntry
 	capabilities *kubeadp.CapabilitiesResponse
 	quota        *kubeadp.QuotaResponse
+	quotaV2      kubeadpQuotaState
 	serverInfo   *kubeadp.ServerInfo
 	rcStatus     kubeadp.RemoteControlStatus
 	authStatus   kubeadp.AuthStatusResponse
 	jobsetEpochs map[string]uint64
+}
+
+// kubeadpQuotaState holds the quota.v2 snapshot/decision/decisions for the fake worker.
+type kubeadpQuotaState struct {
+	snapshots    []kubeadp.QuotaSnapshot
+	decision     *kubeadp.QuotaDecision
+	decisions    []kubeadp.QuotaDecision
+	refreshCount int
+	lastRefresh  time.Time
 }
 
 // New creates and starts a new in-memory fake Worker.
@@ -155,6 +165,38 @@ func (w *Worker) SetQuota(q *kubeadp.QuotaResponse) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.quota = q
+}
+
+// SetQuotaV2 sets the provider quota snapshot and decision returned by GET /api/v1/quota
+// and POST /api/v1/quota/refresh. When set, GET /quota also reports them alongside the
+// legacy buckets.
+func (w *Worker) SetQuotaV2(snapshots []kubeadp.QuotaSnapshot, decision *kubeadp.QuotaDecision) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.quotaV2.snapshots = snapshots
+	w.quotaV2.decision = decision
+}
+
+// SetQuotaDecision sets the decision returned by GET /api/v1/quota/decisions and the
+// decision embedded in GET /api/v1/quota.
+func (w *Worker) SetQuotaDecision(d *kubeadp.QuotaDecision) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.quotaV2.decision = d
+}
+
+// SetQuotaDecisions sets the decision history returned by GET /api/v1/quota/decisions.
+func (w *Worker) SetQuotaDecisions(list []kubeadp.QuotaDecision) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.quotaV2.decisions = list
+}
+
+// QuotaRefreshCount returns how many times POST /api/v1/quota/refresh has been called.
+func (w *Worker) QuotaRefreshCount() int {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return w.quotaV2.refreshCount
 }
 
 // SetServerInfo sets the info snapshot on the worker.
@@ -357,10 +399,11 @@ func (w *Worker) handleHTTP(rw http.ResponseWriter, req *http.Request) {
 		w.mu.RUnlock()
 		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"models": mods}})
 	case m == http.MethodGet && p == "/api/v1/quota":
-		w.mu.RLock()
-		q := w.quota
-		w.mu.RUnlock()
-		w.writeJSON(rw, http.StatusOK, map[string]any{"data": q})
+		w.handleQuota(rw)
+	case m == http.MethodPost && p == "/api/v1/quota/refresh":
+		w.handleQuotaRefresh(rw)
+	case m == http.MethodGet && p == "/api/v1/quota/decisions":
+		w.handleQuotaDecisions(rw)
 	case m == http.MethodGet && p == "/api/v1/projects":
 		w.mu.RLock()
 		projs := w.projects
@@ -922,4 +965,57 @@ func (w *Worker) ClearFileSession(name string) {
 	if s, ok := w.sessions[name]; ok && s.Source == "file" {
 		delete(w.sessions, name)
 	}
+
+// handleQuota serves GET /api/v1/quota: the legacy bucket list plus, when set,
+// the provider snapshot list and decision.
+func (w *Worker) handleQuota(rw http.ResponseWriter) {
+	w.mu.RLock()
+	q := w.quota
+	snaps := w.quotaV2.snapshots
+	dec := w.quotaV2.decision
+	w.mu.RUnlock()
+
+	if q == nil {
+		q = &kubeadp.QuotaResponse{}
+	}
+	q.Snapshots = snaps
+	q.Decision = dec
+	w.writeJSON(rw, http.StatusOK, map[string]any{"data": q})
+}
+
+// handleQuotaRefresh serves POST /api/v1/quota/refresh: it reports the stored
+// snapshots/decision and rate-limits a probe repeated within five seconds with a
+// 429 and Retry-After header.
+func (w *Worker) handleQuotaRefresh(rw http.ResponseWriter) {
+	w.mu.Lock()
+	now := time.Now()
+	if !w.quotaV2.lastRefresh.IsZero() && now.Sub(w.quotaV2.lastRefresh) < 5*time.Second {
+		rw.Header().Set("Retry-After", "5")
+		w.mu.Unlock()
+		w.writeError(rw, http.StatusTooManyRequests, "rate_limited", "quota refresh rate limited")
+		return
+	}
+	w.quotaV2.refreshCount++
+	w.quotaV2.lastRefresh = now
+	snaps := append([]kubeadp.QuotaSnapshot(nil), w.quotaV2.snapshots...)
+	dec := w.quotaV2.decision
+	w.mu.Unlock()
+
+	w.writeJSON(rw, http.StatusOK, map[string]any{"data": kubeadp.QuotaRefreshResponse{
+		Snapshots: snaps,
+		Decision:  dec,
+	}})
+}
+
+// handleQuotaDecisions serves GET /api/v1/quota/decisions.
+func (w *Worker) handleQuotaDecisions(rw http.ResponseWriter) {
+	w.mu.RLock()
+	list := append([]kubeadp.QuotaDecision(nil), w.quotaV2.decisions...)
+	w.mu.RUnlock()
+	if len(list) > 100 {
+		list = list[len(list)-100:]
+	}
+	w.writeJSON(rw, http.StatusOK, map[string]any{"data": kubeadp.QuotaDecisionsResponse{
+		Decisions: list,
+	}})
 }

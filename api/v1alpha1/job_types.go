@@ -115,7 +115,6 @@ const (
 	ReasonWorkerUnreachable = "WorkerUnreachable"
 	// ConditionTypeJobLost indicates that the worker job record was lost
 	ConditionTypeJobLost = "JobLost"
-
 	// AnnotationModelFallback is the annotation fallback key for model
 	AnnotationModelFallback = "kubeadp.io/model"
 	// AnnotationProjectFallback is the annotation fallback key for project
@@ -141,6 +140,26 @@ const (
 	AnnotationRetryNonce = "kubeadp.io/retry"
 	// AnnotationRetryPrompt is the optional follow-up prompt for a retry annotation
 	AnnotationRetryPrompt = "kubeadp.io/retry-prompt"
+
+	// ConditionTypeQuotaWarning is True while a Job is held because an enforcement
+	// of Warn would have been denied by provider quota. The Job stays in phase
+	// Pending with reason HeldForQuota until a user overrides it or re-applies it.
+	ConditionTypeQuotaWarning = "QuotaWarning"
+	// ConditionTypeQuotaDenied is True when provider quota refused a Job start
+	// under enforcement of Strict.
+	ConditionTypeQuotaDenied = "QuotaDenied"
+	// ReasonHeldForQuota is the reason for a Job held by enforcement of Warn.
+	ReasonHeldForQuota = "HeldForQuota"
+	// ReasonProviderQuotaDenied is the reason for a Job refused by enforcement of Strict.
+	ReasonProviderQuotaDenied = "ProviderQuotaDenied"
+
+	// AnnotationQuotaAudit records the would-deny reason on a Job that was admitted
+	// under enforcement of Audit.
+	AnnotationQuotaAudit = "kubeadp.io/quota-audit"
+	// AnnotationQuotaOverride ("true") releases a held Job after the annotation is set.
+	AnnotationQuotaOverride = "kubeadp.io/quota-override"
+	// LabelQuotaWarning names the window that triggered a Warn hold.
+	LabelQuotaWarning = "kubeadp.io/quota-warning"
 )
 
 // +genclient

@@ -22,18 +22,25 @@ const (
 
 // Sentinel errors for errors.Is matching.
 var (
-	ErrNotFound     = errors.New("not found")
-	ErrConflict     = errors.New("conflict")
-	ErrUnsupported  = errors.New("unsupported")
-	ErrUnauthorized = errors.New("unauthorized")
+	ErrNotFound            = errors.New("not found")
+	ErrConflict            = errors.New("conflict")
+	ErrUnsupported         = errors.New("unsupported")
+	ErrUnauthorized        = errors.New("unauthorized")
+	ErrProviderQuotaDenied = errors.New("provider quota denied")
+	ErrRateLimited         = errors.New("rate limited")
 )
 
 // APIError represents an error returned by the kubeadp-agent HTTP API.
 // It never includes the client bearer token in its string representation.
 type APIError struct {
-	Status  int    `json:"-"`
-	Code    string `json:"code,omitempty"`
+	Status int `json:"-"`
+	// Code is the machine-readable error code returned by the worker.
+	Code string `json:"code,omitempty"`
+	// Message is the human-readable error message.
 	Message string `json:"error,omitempty"`
+	// RetryAfter mirrors the Retry-After response header when the error is a 429.
+	// Never serialized; populated by RefreshQuota.
+	RetryAfter string `json:"-"`
 }
 
 func (e *APIError) Error() string {
@@ -54,6 +61,10 @@ func (e *APIError) Is(target error) bool {
 		return e.Status == http.StatusNotImplemented || e.Code == "unsupported"
 	case ErrUnauthorized:
 		return e.Status == http.StatusUnauthorized || e.Code == "unauthorized" || e.Code == "invalid_jobset_secret"
+	case ErrProviderQuotaDenied:
+		return e.Code == "provider_quota_denied"
+	case ErrRateLimited:
+		return e.Status == http.StatusTooManyRequests || e.Code == "rate_limited"
 	default:
 		return false
 	}
