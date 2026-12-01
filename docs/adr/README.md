@@ -14,6 +14,9 @@ ADRs document significant architectural and design decisions along with their co
 | # | Title | Notes |
 |---|-------|-------|
 | 0029 | [Container-in-Container (DinD) Support for Agent Workloads](0029-sysbox-dind-support.md) | |
+| 0044 | [Declarative Sessions and the Operator-Daemon Control Plane](0044-declarative-sessions-operator-daemon-control-plane.md) | |
+| 0045 | [Session Terminal](0045-session-terminal.md) | |
+| 0046 | [Unified Provider Quota](0046-unified-provider-quota.md) | |
 
 ### Partially Implemented
 

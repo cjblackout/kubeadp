@@ -61,3 +61,100 @@ A `retry` of a finished Job starts execution again, so it needs a slot like a ne
 | Use case | Limit resource usage | API rate limiting |
 
 Both can be used together for comprehensive control. When quota is exceeded, new Jobs enter `Queued` phase with reason `QuotaExceeded`.
+
+## Provider Quota (Unified)
+
+The start-rate quota above answers "may another Job start now". **Provider quota** answers a
+different question: "does this Agent still have provider capacity to spend?" It normalises
+provider usage across engines into one snapshot model and enforces it at Job start
+(see [ADR 0046](../../../docs/adr/0046-unified-provider-quota.md)). Configure it under
+`spec.quota.provider`:
+
+```yaml
+spec:
+  quota:
+    maxJobStarts: 10        # start-rate quota, unchanged and independent
+    windowSeconds: 3600
+    provider:
+      mode: Warn            # Off | Audit | Warn | Strict (Warn is the default)
+      minRefreshInterval: 60s
+      reserve: 10           # percent of every window held back
+```
+
+The **ledger** (opt-in) adds locally enforced budgets:
+
+```yaml
+spec:
+  quota:
+    provider:
+      mode: Audit
+      ledger:
+        budgets:
+          - window: weekly
+            limit: 50000000 # tokens per week, accounted locally
+```
+
+### Modes
+
+| Mode | Behaviour |
+|------|-----------|
+| `Off` | No provider quota evaluation. |
+| `Audit` | Schedules and records quota evaluations (like the agent-run CLI). Nothing is held or failed; decisions are recorded. |
+| `Warn` (default) | A violating start is **held**: the Job CR is created with the label `kubeadp.io/quota-warning` and waits. |
+| `Strict` | A violating start **fails the Job at once** (reason `QuotaDenied`). |
+
+### How Warn and the override work
+
+1. A Job is created; before it reaches the worker the operator evaluates the provider
+   snapshot (refreshing it first, but at most once per `minRefreshInterval`).
+2. The evaluation violates a window, so the Job is created with the label
+   `kubeadp.io/quota-warning` and waits instead of starting.
+3. A human decides:
+   - **Override** — patch the override annotation; the Job proceeds:
+     ```bash
+     kubectl annotate job my-job kubeadp.io/quota-override="true"
+     ```
+     (In the dashboard this is the override button, which calls the
+     `jobs/quota-override` API — see [Security](../security.md).)
+   - **Re-apply** — apply the Job again; the new generation is re-evaluated and starts if
+     capacity has recovered.
+4. If nothing is done, the Job stays held; `kubectl get jobs -l kubeadp.io/quota-warning`
+   lists the held Jobs.
+
+In `Strict` mode there is no step 3: a violating start fails immediately with reason
+`QuotaDenied`.
+
+### The calculation
+
+Every provider reports usage normalised into **windows** (`five_hour`, `weekly`,
+`requests_per_minute`, `tokens_per_minute`, `budget`), each as used/remaining percentages:
+
+- **Weekly pace**: after `n` days of the weekly period, the allowed weekly consumption is
+  `allowed_used = min(100, n * 100 / 7)` percent; the **pace headroom** is
+  `allowed_used - used`.
+- **can-use%**: the minimum remaining percentage **over all windows**, **minus the
+  reserve**.
+- **Violations**: a window with remaining ≤ 0 is exhausted; the weekly window is also
+  violated when used exceeds the pace allowance; `can-use% ≤ 0` means a start may not
+  proceed.
+
+Worked example (reserve 10, day 3 of the weekly period):
+
+| Window | Used % | Remaining % | Pace |
+|--------|--------|-------------|------|
+| `five_hour` | 60 | 40 | — |
+| `weekly` | 20 | 80 | `allowed_used = min(100, 3*100/7) = 42.9`; pace headroom `42.9 - 20 = 22.9` |
+
+`can-use% = min(40, 80) - 10 = 30` — positive, so the Job starts. If the `five_hour` window
+were used to 95%, `can-use%` would be `min(5, 80) - 10 = -5` and the start would be held
+(`Warn`) or denied (`Strict`).
+
+### Refresh, staleness, and the dashboard
+
+- The snapshot refreshes **before every start decision**, at most once per
+  `minRefreshInterval`.
+- **The dashboard never refreshes by itself**: the quota panel renders the last recorded
+  snapshot with its age (`staleAfter`/`onStale` decide when data counts as stale; the exact
+  `onStale` options are planned).
+- Defence in depth: beyond the operator decision, the worker API independently refuses
+  starts with HTTP 429 `provider_quota_denied` when provider quota is exhausted.
