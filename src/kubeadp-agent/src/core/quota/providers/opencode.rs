@@ -338,8 +338,10 @@ mod tests {
         assert_eq!(snap.provider.as_deref(), Some("chat-hydra"));
         assert_eq!(snap.note.as_deref(), Some("no upstream limit reported"));
 
-        let mut policy = QuotaPolicyConfig::default();
-        policy.mode = QuotaMode::Strict;
+        let policy = QuotaPolicyConfig {
+            mode: QuotaMode::Strict,
+            ..Default::default()
+        };
         let decision = evaluate_snapshots(&policy, "opencode", None, &[snap], false, now);
         assert!(decision.allowed);
         assert!(!decision.would_deny);
