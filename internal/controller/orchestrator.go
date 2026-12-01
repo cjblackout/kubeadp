@@ -161,7 +161,9 @@ type supervisorConfig struct {
 }
 
 // renderSupervisorSession renders one AgentSession as a supervisor session entry.
-func renderSupervisorSession(s *kubeadpv1alpha1.AgentSession, workspaceDir string) supervisorSession {
+// agent is the orchestrator Agent the session belongs to; it is used to resolve the
+// peer-group api-token file when the session grants team access.
+func renderSupervisorSession(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.AgentSession, workspaceDir string) supervisorSession {
 	args := s.Spec.ClaudeArgs
 	if len(args) == 0 {
 		args = []string{defaultSessionArgs, "--remote-control", SessionRemoteName(s)}
@@ -181,18 +183,28 @@ func renderSupervisorSession(s *kubeadpv1alpha1.AgentSession, workspaceDir strin
 	}
 	if g := s.Spec.Grants; g != nil {
 		out.Grants = &supervisorGrants{ServiceAccount: g.ServiceAccount, ROPaths: g.ROPaths, RWPaths: g.RWPaths, Env: g.Env}
+		if g.Team {
+			if agent.Spec.PeerGroup != "" {
+				// The session acts as a member of the peer group: it may read the shared
+				// api-token file (the mount path of the group Secret, never the jobset
+				// root key file) and receives KUBEADP_API_TOKEN_FILE.
+				tokenFile := KubeadpSecretMountPath + "/" + KubeadpAPITokenKey
+				out.Grants.ROPaths = append(out.Grants.ROPaths, tokenFile)
+				out.Grants.Env = append(out.Grants.Env, "KUBEADP_API_TOKEN_FILE")
+			}
+		}
 	}
 	return out
 }
 
 // RenderSupervisorSession renders the supervisor configuration entry for a single AgentSession.
-func RenderSupervisorSession(s *kubeadpv1alpha1.AgentSession, workspaceDir string) any {
-	return renderSupervisorSession(s, workspaceDir)
+func RenderSupervisorSession(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.AgentSession, workspaceDir string) any {
+	return renderSupervisorSession(agent, s, workspaceDir)
 }
 
 // SessionConfigHash is the sha256 hex of the canonical JSON (sorted keys) of the rendered supervisor entry of a session.
-func SessionConfigHash(s *kubeadpv1alpha1.AgentSession, workspaceDir string) string {
-	b, _ := json.Marshal(renderSupervisorSession(s, workspaceDir))
+func SessionConfigHash(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.AgentSession, workspaceDir string) string {
+	b, _ := json.Marshal(renderSupervisorSession(agent, s, workspaceDir))
 	var raw any
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return fmt.Sprintf("%x", sha256.Sum256(b))
@@ -249,7 +261,7 @@ func RenderOrchestratorConfig(agent *kubeadpv1alpha1.Agent, sessions []kubeadpv1
 	}
 	if !AgentHasFeature(agent, kubeadp.FeatureSessionsApply) {
 		for _, s := range sortedSessions(sessions) {
-			cfg.Sessions = append(cfg.Sessions, renderSupervisorSession(&s, workspaceDir))
+			cfg.Sessions = append(cfg.Sessions, renderSupervisorSession(agent, &s, workspaceDir))
 		}
 	}
 	b, _ := json.MarshalIndent(cfg, "", "  ")

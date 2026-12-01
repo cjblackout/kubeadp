@@ -159,7 +159,18 @@ func TestJobActionHandlersAppendActionRequests(t *testing.T) {
 					t.Fatalf("discard files not carried: %+v", r)
 				}
 			}},
-		{"clean", func(h *JobActionHandler) http.HandlerFunc { return h.Clean }, "clean", `{}`, "clean", nil},
+		{"clean", func(h *JobActionHandler) http.HandlerFunc { return h.Clean }, "clean", `{"force":true,"purge_log":true}`, "clean",
+			func(t *testing.T, r kubeadpv1alpha1.JobActionRequest) {
+				if !r.Force || !r.PurgeLog {
+					t.Fatalf("clean fields not carried: %+v", r)
+				}
+			}},
+		{"retry", func(h *JobActionHandler) http.HandlerFunc { return h.Retry }, "retry", `{"prompt":"p","hindsight":"on","hindsight_query":"find x"}`, "retry",
+			func(t *testing.T, r kubeadpv1alpha1.JobActionRequest) {
+				if r.Prompt != "p" || r.Hindsight != "on" || r.HindsightQuery != "find x" {
+					t.Fatalf("retry fields not carried: %+v", r)
+				}
+			}},
 		{"review", func(h *JobActionHandler) http.HandlerFunc { return h.Review }, "review", `{"reviewer_model":"m1"}`, "review",
 			func(t *testing.T, r kubeadpv1alpha1.JobActionRequest) {
 				if r.Model != "m1" {
@@ -180,7 +191,7 @@ func TestJobActionHandlersAppendActionRequests(t *testing.T) {
 		{"compact", func(h *JobActionHandler) http.HandlerFunc { return h.Compact }, "compact", ``, "compact", nil},
 		{"revert", func(h *JobActionHandler) http.HandlerFunc { return h.Revert }, "revert", `{"commit":"abc"}`, "revert",
 			func(t *testing.T, r kubeadpv1alpha1.JobActionRequest) {
-				if r.Prompt != "abc" {
+				if r.Commit != "abc" {
 					t.Fatalf("revert commit not carried: %+v", r)
 				}
 			}},

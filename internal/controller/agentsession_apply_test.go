@@ -35,11 +35,11 @@ func TestSessionConfigHashCanonical(t *testing.T) {
 			MaxCrashes: ptr.To(int32(3)),
 		},
 	}
-	h := SessionConfigHash(s, "/workspace")
+	h := SessionConfigHash(nil, s, "/workspace")
 	if len(h) != 64 {
 		t.Fatalf("expected 64-char sha256 hex, got len %d (%q)", len(h), h)
 	}
-	if h != SessionConfigHash(s, "/workspace") {
+	if h != SessionConfigHash(nil, s, "/workspace") {
 		t.Fatalf("SessionConfigHash is not deterministic")
 	}
 }

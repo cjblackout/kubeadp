@@ -67,6 +67,7 @@ spec:
   sandbox: true
   grants:                             # what a sandboxed session may still use
     serviceAccount: true              # a read-only ServiceAccount token
+    team: true                        # the peer-group API token file + KUBEADP_API_TOKEN_FILE
     roPaths: [/etc/kubeadp-agent/api-token]
     rwPaths: [/workspace, /home/agent]
     env: [GH_TOKEN, EXAMPLE_*]
@@ -94,7 +95,91 @@ spec:
 
 The members of a namespace's `team` group share the Secret `kubeadp-group-team` (API token and jobset root key). It is created by the first member, owned by all members and deleted with the last one. An Agent that joins a group drops its own `<agent>-kubeadp` Secret. Every member can authenticate to every other member, so group only Agents that trust each other.
 
-A session of the orchestrator then starts jobs on a worker with `agent-run --remote http://<worker>.<namespace>.svc:4096 start ...`. The sandbox hides the API token from the session by default; grant the token file read-only (`grants.roPaths: [/etc/kubeadp/api-token]`, mount path of the Agent's Secret) and pass `KUBEADP_API_TOKEN_FILE` (`grants.env`) to the session. Jobs on the workers send A2A messages to the orchestrator because both verify the same jobset keys.
+A session of the orchestrator then starts jobs on a worker with `agent-run --remote http://<worker>.<namespace>.svc:4096 start ...`. The sandbox hides the API token from the session by default; grant it team access with `grants.team: true` (see below), which adds the read-only API token file (`/etc/kubeadp/api-token`, the mount path of the Agent's Secret — never the jobset root key file) to `roPaths` and passes `KUBEADP_API_TOKEN_FILE` in `env`. Jobs on the workers send A2A messages to the orchestrator because both verify the same jobset keys.
+
+### Team status
+
+Every Agent with a `peerGroup` gets a refreshed team status. `status.team` reports the peer group:
+
+```yaml
+status:
+  team:
+    group: team
+    secretName: kubeadp-group-team
+    tokenEpoch: 0f9e2a1c        # changes when the group Secret is rotated
+    members:
+      - {name: orchestrator, role: orchestrator, ready: true}
+      - {name: worker, role: worker, ready: true}
+```
+
+The Agent controller recomputes `status.team` from the Agents of the namespace that share the same `peerGroup` (from the informer cache, every reconcile). It is informational only and never blocks. A `TeamValid` condition accompanies it:
+
+| Condition | Status | Reason | Meaning |
+|-----------|--------|--------|---------|
+| `TeamValid` | `True` | `Valid` | at least one orchestrator and one worker in the group |
+| `TeamValid` | `False` | `NoOrchestrator` | group has workers but no orchestrator |
+| `TeamValid` | `False` | `NoWorker` | group has orchestrators but no workers |
+| `TeamValid` | `False` | `SingleMember` | group has a single member |
+| `TeamValid` | `False` | `NoTeam` | the Agent has no `peerGroup` |
+
+### Team access grant
+
+Instead of hand-writing the `roPaths`/`env` recipe, opt a session into the team token:
+
+```yaml
+spec:
+  sandbox: true
+  grants:
+    team: true          # read the shared API token: roPath /etc/kubeadp/api-token + env KUBEADP_API_TOKEN_FILE
+```
+
+When `grants.team: true` and the orchestrator Agent has a `peerGroup`, the rendered supervisor grants add the read-only API token file (the mount path of the Agent's Secret, `KubeadpSecretMountPath/api-token`) to `roPaths` and `KUBEADP_API_TOKEN_FILE` to `env`. The jobset root key file is never granted. The grant is ignored when the Agent has no `peerGroup`; the other grants validations (`sandbox: true` required, absolute paths, no `/proc`/`/dev`, env name pattern) still apply, and a session granted team access can impersonate the group, so only grant it to sessions you trust.
+
+### Rotating the team Secret
+
+To rotate the shared API token and jobset root key of a peer group, delete the group Secret:
+
+```bash
+kubectl delete secret kubeadp-group-team
+```
+
+The controller recreates it with fresh credentials the next reconcile, kicks the members' pods to pick up the new keys (the orchestrator and session pods roll when the Secret they mount changes), and `status.team.tokenEpoch` on every member changes to the fingerprint of the new token. Members keep the ability to call each other because they all read the same recreated Secret; any long-lived session holding the old token loses access and must be restarted. Because every member shares the group Secret, **each member trusts every other member** of the group.
+
+### Adopted jobs
+
+Jobs that an orchestrator session starts on a worker (via `agent-run --remote ... start`) live only in the worker's state, invisible to the dashboard, quota, retention, `kubectl` and RBAC. For every worker Agent whose peer group contains an orchestrator, the controller lists the worker's jobs every 30 seconds and creates a `Job` for each one that has no `Job` yet:
+
+```yaml
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: adopted-worker-4f2a1c09   # adopted-<agent>-<jobid>
+  labels:
+    kubeadp.io/agent: worker
+    kubeadp.io/adopted: "true"
+    origin: session
+    team: team
+spec:
+  agentRef: {name: worker}
+  attach: {jobId: 4f2a1c09}       # the worker's job id
+```
+
+Adoption is idempotent per `(agent, jobId)`: a job that already has a `Job` (matched through `status.jobId`/`attach.jobId`) is never adopted again. A finished worker job older than the worker's retention (or older than 24 h) is not adopted; a still-running one is. Jobs created in the last 24 h are always candidates. `origin` is `session` when the worker reports the job came from an orchestrator session, `external` otherwise; the `adopted-from` annotation carries the worker's reported jobset id when it provides one, and an annotation holds the first line of the job prompt.
+
+Deleting an adopted `Job` removes it from the dashboard without re-adoption: the deletion handler records the worker job id in the tombstone ConfigMap `<agent>-adoption-tombstones` (bounded, oldest ids dropped), and the adoption loop skips tombstoned ids while the worker job still exists.
+
+The per-team cap is `spec.orchestrator.adoption`:
+
+```yaml
+spec:
+  orchestrator:
+    adoption:
+      enabled: true        # default
+      maxActiveJobs: 200   # default; adopted worker jobs per peer group
+```
+
+Beyond the cap new adoptions pause and the orchestrator Agent reports condition `AdoptionCapped=True` (reason `CapReached`), staying informational.<br>
+Only adopt the jobs you meant to: adoption surfaces every external worker job, including unfinished experiments, in the cluster.
 
 ## From the dashboard
 

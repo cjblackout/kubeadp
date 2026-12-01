@@ -161,6 +161,14 @@ spec:
                     description: ServiceAccount re-exposes the read-only ServiceAccount
                       token.
                     type: boolean
+                  team:
+                    description: |-
+                      Team grants the session read access to the Agent's shared Secret api-token file and
+                      the KUBEADP_API_TOKEN_FILE environment variable, so it can act as a member of the
+                      peer group (start jobs on workers via agent-run). Requires the Agent to belong to a
+                      peer group. Equivalent to adding the token file to roPaths and KUBEADP_API_TOKEN_FILE
+                      to env by hand.
+                    type: boolean
                 type: object
               hangTimeoutSecs:
                 description: HangTimeoutSecs specifies silent-PTY seconds before kill+restart

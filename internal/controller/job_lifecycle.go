@@ -5,11 +5,14 @@ package controller
 import (
 	"context"
 	"errors"
+	"sort"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
@@ -64,10 +67,87 @@ func (r *JobReconciler) handleJobDeletion(ctx context.Context, job *kubeadpv1alp
 	}
 
 	controllerutil.RemoveFinalizer(job, kubeadpv1alpha1.WorkerJobFinalizer)
+	// An adopted Job the user deletes must not be re-adopted while the worker
+	// job still exists. Record the tombstone before the finalizer is released.
+	r.recordAdoptionTombstone(ctx, job)
 	if err := r.Update(ctx, job); err != nil {
 		return ctrl.Result{}, err
 	}
 	return ctrl.Result{}, nil
+}
+
+// recordAdoptionTombstone records a deleted adopted Job's worker job id so the
+// adoption reconciler does not re-adopt it while the worker job still exists.
+// It is called only for Jobs created by the adoption reconciler (label
+// kubeadp.io/adopted) and never on its own blocks the deletion.
+func (r *JobReconciler) recordAdoptionTombstone(ctx context.Context, job *kubeadpv1alpha1.Job) {
+	if job.Labels[AdoptionLabelApp] != "true" {
+		return
+	}
+	id := job.Status.JobID
+	if id == "" && job.Spec.Attach != nil {
+		id = job.Spec.Attach.JobID
+	}
+	if id == "" {
+		return
+	}
+	if job.Spec.AgentRef == nil {
+		return
+	}
+	agentName := job.Spec.AgentRef.Name
+	name := adoptionTombstoneName(agentName)
+
+	cm := &corev1.ConfigMap{}
+	key := client.ObjectKey{Name: name, Namespace: job.Namespace}
+	if err := r.Get(ctx, key, cm); err != nil {
+		if !apierrors.IsNotFound(err) {
+			return
+		}
+		cm = &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      name,
+				Namespace: job.Namespace,
+				Labels:    map[string]string{AgentLabelKey: agentName},
+			},
+			Data: map[string]string{},
+		}
+		// Set the agent as owner so a deleted Agent cleans up its tombstones.
+		agent := &kubeadpv1alpha1.Agent{}
+		if err := r.Get(ctx, client.ObjectKey{Name: agentName, Namespace: job.Namespace}, agent); err == nil {
+			if err := controllerutil.SetControllerReference(agent, cm, r.Scheme); err == nil {
+				_ = err
+			}
+		}
+		if err := r.Create(ctx, cm); err != nil && !apierrors.IsAlreadyExists(err) {
+			return
+		}
+	}
+	if cm.Data == nil {
+		cm.Data = map[string]string{}
+	}
+	if _, ok := cm.Data[id]; ok {
+		return
+	}
+
+	// Bounded set: drop the oldest entries (deterministic order by key) when at
+	// the limit.
+	if len(cm.Data) >= AdoptionMaxTombstones {
+		keys := make([]string, 0, len(cm.Data))
+		for k := range cm.Data {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		drop := len(cm.Data) - AdoptionMaxTombstones + 1
+		for i := 0; i < drop && i < len(keys); i++ {
+			delete(cm.Data, keys[i])
+		}
+	}
+	cm.Data[id] = job.CreationTimestamp.UTC().Format(time.RFC3339)
+
+	if err := r.Update(ctx, cm); err != nil {
+		// Best effort: a lost tombstone only risks a future re-adoption.
+		log.FromContext(ctx).Info("recording adoption tombstone failed", "agent", agentName, "jobId", id, "error", err.Error())
+	}
 }
 
 // killWorkerJob stops the worker job bound to the Job, best effort: a stopped or timed-out Job must not

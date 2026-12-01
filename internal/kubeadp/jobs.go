@@ -48,6 +48,8 @@ type Job struct {
 	CompletedAt string          `json:"completed_at,omitempty"`
 	ExitCode    *int            `json:"exit_code,omitempty"`
 	Error       string          `json:"error,omitempty"`
+	JobsetID    string          `json:"jobset_id,omitempty"`
+	Origin      string          `json:"origin,omitempty"`
 	Raw         json.RawMessage `json:"-"`
 }
 
@@ -66,6 +68,8 @@ func (j *Job) UnmarshalJSON(b []byte) error {
 			CompletedAt string `json:"completed_at"`
 			ExitCode    *int   `json:"exit_code"`
 			Error       string `json:"error"`
+			JobsetID    string `json:"jobset_id"`
+			Origin      string `json:"origin"`
 		} `json:"job"`
 		JobID       string `json:"job_id"`
 		Status      string `json:"status"`
@@ -77,6 +81,8 @@ func (j *Job) UnmarshalJSON(b []byte) error {
 		CompletedAt string `json:"completed_at"`
 		ExitCode    *int   `json:"exit_code"`
 		Error       string `json:"error"`
+		JobsetID    string `json:"jobset_id"`
+		Origin      string `json:"origin"`
 	}
 	if err := json.Unmarshal(b, &wrapper); err != nil {
 		return err
@@ -92,6 +98,8 @@ func (j *Job) UnmarshalJSON(b []byte) error {
 		j.CompletedAt = wrapper.Job.CompletedAt
 		j.ExitCode = wrapper.Job.ExitCode
 		j.Error = wrapper.Job.Error
+		j.JobsetID = wrapper.Job.JobsetID
+		j.Origin = wrapper.Job.Origin
 	} else {
 		j.JobID = wrapper.JobID
 		j.Status = wrapper.Status
@@ -103,6 +111,8 @@ func (j *Job) UnmarshalJSON(b []byte) error {
 		j.CompletedAt = wrapper.CompletedAt
 		j.ExitCode = wrapper.ExitCode
 		j.Error = wrapper.Error
+		j.JobsetID = wrapper.JobsetID
+		j.Origin = wrapper.Origin
 	}
 	return nil
 }
@@ -363,12 +373,31 @@ func (c *Client) Kill(ctx context.Context, jobID string) error {
 	return err
 }
 
+// RetryOptions carries the optional fields of a retry request.
+type RetryOptions struct {
+	// Hindsight toggles hindsight for the retry (on|off).
+	Hindsight string
+	// HindsightQuery is a hindsight search query for the retry.
+	HindsightQuery string
+}
+
 // Retry retries a job with an optional follow-up prompt.
 func (c *Client) Retry(ctx context.Context, jobID string, prompt string) error {
+	return c.RetryWithOptions(ctx, jobID, prompt, RetryOptions{})
+}
+
+// RetryWithOptions retries a job with an optional follow-up prompt and hindsight options.
+func (c *Client) RetryWithOptions(ctx context.Context, jobID string, prompt string, opts RetryOptions) error {
 	path := fmt.Sprintf("/api/v1/jobs/%s/retry", url.PathEscape(jobID))
 	body := map[string]any{}
 	if prompt != "" {
 		body["prompt"] = prompt
+	}
+	if opts.Hindsight != "" {
+		body["hindsight"] = opts.Hindsight
+	}
+	if opts.HindsightQuery != "" {
+		body["hindsight_query"] = opts.HindsightQuery
 	}
 	_, err := c.do(ctx, http.MethodPost, path, nil, body, nil)
 	return err

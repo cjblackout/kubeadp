@@ -445,6 +445,11 @@ func (r *AgentReconciler) updateAgentStatus(ctx context.Context, agent *kubeadpv
 	agent.Status.URL = ServerURL(agent.Name, agent.Namespace, GetServerPort(agent), sysCfg.clusterDomain)
 	agent.Status.Role = agentRole(agent)
 
+	// Refresh the peer-group team status (informational only, never blocks).
+	if _, err := r.reconcileTeamStatus(ctx, agent); err != nil {
+		log.FromContext(ctx).Error(err, "Failed to reconcile team status", "agent", agent.Name)
+	}
+
 	// Capture previous state for event emission
 	wasSuspended := agent.Status.Suspended
 	wasReady := agent.Status.Ready

@@ -71,6 +71,14 @@ type SessionGrants struct {
 	// +kubebuilder:validation:items:MaxLength=128
 	// +kubebuilder:validation:items:Pattern=`^[A-Za-z_][A-Za-z0-9_]*\*?$`
 	Env []string `json:"env,omitempty"`
+
+	// Team grants the session read access to the Agent's shared Secret api-token file and
+	// the KUBEADP_API_TOKEN_FILE environment variable, so it can act as a member of the
+	// peer group (start jobs on workers via agent-run). Requires the Agent to belong to a
+	// peer group. Equivalent to adding the token file to roPaths and KUBEADP_API_TOKEN_FILE
+	// to env by hand.
+	// +optional
+	Team bool `json:"team,omitempty"`
 }
 
 // AgentSessionSpec defines the desired state of an AgentSession.

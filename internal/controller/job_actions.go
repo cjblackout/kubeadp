@@ -256,7 +256,10 @@ func (r *JobReconciler) workerClientForJob(ctx context.Context, job *kubeadpv1al
 func executeWorkerAction(ctx context.Context, wc *kubeadp.Client, jobID string, req kubeadpv1alpha1.JobActionRequest) (string, error) {
 	switch req.Type {
 	case "retry":
-		return "retried", wc.Retry(ctx, jobID, req.Prompt)
+		return "retried", wc.RetryWithOptions(ctx, jobID, req.Prompt, kubeadp.RetryOptions{
+			Hindsight:      req.Hindsight,
+			HindsightQuery: req.HindsightQuery,
+		})
 	case "kill":
 		return "killed", wc.Kill(ctx, jobID)
 	case "interrupt":
@@ -276,7 +279,12 @@ func executeWorkerAction(ctx context.Context, wc *kubeadp.Client, jobID string, 
 		}
 		return "forked: " + forkedID, nil
 	case "revert":
-		return "reverted", wc.Revert(ctx, jobID, req.Prompt)
+		commit := req.Commit
+		if commit == "" {
+			// Prompt was historical for revert; keep it as a fallback for existing manifests.
+			commit = req.Prompt
+		}
+		return "reverted", wc.Revert(ctx, jobID, commit)
 	case "unrevert":
 		// The worker unreverts through revert with an empty commit.
 		return "unreverted", wc.Revert(ctx, jobID, "")
@@ -287,7 +295,7 @@ func executeWorkerAction(ctx context.Context, wc *kubeadp.Client, jobID string, 
 	case "review":
 		return "review requested", wc.Review(ctx, jobID, req.Model)
 	case "clean":
-		return "cleaned", wc.Clean(ctx, jobID, false, false)
+		return "cleaned", wc.Clean(ctx, jobID, req.Force, req.PurgeLog)
 	default:
 		return "", fmt.Errorf("unsupported action type %q", req.Type)
 	}
