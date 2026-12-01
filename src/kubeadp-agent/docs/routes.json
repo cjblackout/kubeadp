@@ -101,6 +101,10 @@
   },
   {
     "method": "GET",
+    "path": "/api/v1/sessions/{name}/attach"
+  },
+  {
+    "method": "GET",
     "path": "/api/v1/sessions/{name}/log"
   },
   {
