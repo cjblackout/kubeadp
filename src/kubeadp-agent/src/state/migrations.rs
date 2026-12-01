@@ -555,6 +555,22 @@ CREATE INDEX IF NOT EXISTS a2a_audit_timestamp_idx ON a2a_audit (timestamp) WHER
 CREATE INDEX IF NOT EXISTS a2a_audit_run_idx ON a2a_audit (run_id);
 ";
 
+fn applied_sessions_v8(conn: &Connection) -> Result<()> {
+    conn.execute_batch(APPLIED_SESSIONS_V8_SQL)
+        .context("Failed to initialize applied_sessions table")?;
+    Ok(())
+}
+
+const APPLIED_SESSIONS_V8_SQL: &str = "
+CREATE TABLE IF NOT EXISTS applied_sessions (
+    name TEXT PRIMARY KEY,
+    config_json TEXT NOT NULL,
+    config_hash TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+";
+
 /// Every declared migration, in application order. Append new migrations at
 /// the end (additive, ascending version); see the module docs.
 pub const MIGRATIONS: &[Migration] = &[
@@ -592,6 +608,11 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 7,
         name: "A2A audit table",
         apply: a2a_audit_v7,
+    },
+    Migration {
+        version: 8,
+        name: "applied_sessions table",
+        apply: applied_sessions_v8,
     },
 ];
 

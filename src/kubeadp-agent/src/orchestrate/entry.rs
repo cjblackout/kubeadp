@@ -317,14 +317,14 @@ fn spawn_session_thread(
     config: &SupervisorConfig,
     state_root: &Path,
     state: &Arc<Mutex<SupervisorState>>,
-    shutdown_flag: &Arc<AtomicBool>,
+    _shutdown_flag: &Arc<AtomicBool>,
     control: &SessionControl,
     stdout_writer: &StdoutWriter,
 ) -> Option<thread::JoinHandle<()>> {
     let cfg_clone = config.clone();
     let state_root_clone = state_root.to_path_buf();
     let state_clone = Arc::clone(state);
-    let shut_clone = Arc::clone(shutdown_flag);
+    let shut_clone = Arc::clone(&control.stop_requested);
     let paused_flag = control.paused.clone();
     let pty_input = control.pty_input.clone();
     let child_start_tracker = control.child_start_tracker.clone();
@@ -357,6 +357,95 @@ fn spawn_session_thread(
             );
             None
         }
+    }
+}
+
+struct SupervisorDynamicManager {
+    config: SupervisorConfig,
+    state_root: PathBuf,
+    state: Arc<Mutex<SupervisorState>>,
+    shutdown_flag: Arc<AtomicBool>,
+    controls: SessionControlRegistry,
+    stdout_writer: Arc<StdoutWriter>,
+    handles: Arc<Mutex<HashMap<String, thread::JoinHandle<()>>>>,
+}
+
+impl SupervisorDynamicManager {
+    fn stop_and_join(&self, name: &str, timeout: Duration) {
+        if let Some(old) = self.controls.get(name) {
+            old.stop_requested.store(true, Ordering::SeqCst);
+            old.paused.store(true, Ordering::SeqCst);
+        }
+        let handle = self.handles.lock().unwrap().remove(name);
+        if let Some(h) = handle {
+            let deadline = Instant::now() + timeout;
+            while !h.is_finished() && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(20));
+            }
+            if h.is_finished() {
+                let _ = h.join();
+            } else {
+                log_event(
+                    name,
+                    "Timed out waiting for session thread to exit during dynamic update",
+                );
+            }
+        }
+    }
+}
+
+impl crate::server::sessions::DynamicSessionManager for SupervisorDynamicManager {
+    fn apply_session(
+        &self,
+        name: &str,
+        session_cfg: crate::orchestrate::config::SessionConfig,
+    ) -> Result<(), String> {
+        let timeout = Duration::from_secs_f64(
+            (session_cfg.kill_wait_secs + session_cfg.kill_grace_secs + 2.0).max(5.0),
+        );
+        self.stop_and_join(name, timeout);
+
+        let ctrl = Arc::new(SessionControl::with_source(
+            session_cfg.clone(),
+            crate::orchestrate::session_control::SessionSource::Api,
+        ));
+        self.controls.insert(ctrl.clone());
+        {
+            let mut st = self.state.lock().unwrap();
+            st.sessions
+                .entry(name.to_string())
+                .or_insert_with(|| crate::orchestrate::state::SessionState::new(name.to_string()));
+        }
+
+        if let Some(h) = spawn_session_thread(
+            name,
+            session_cfg,
+            &self.config,
+            &self.state_root,
+            &self.state,
+            &self.shutdown_flag,
+            &ctrl,
+            &self.stdout_writer,
+        ) {
+            self.handles.lock().unwrap().insert(name.to_string(), h);
+        }
+        Ok(())
+    }
+
+    fn remove_session(&self, name: &str) -> Result<(), String> {
+        let timeout = self
+            .controls
+            .get(name)
+            .map(|c| {
+                Duration::from_secs_f64(
+                    (c.config.kill_wait_secs + c.config.kill_grace_secs + 2.0).max(5.0),
+                )
+            })
+            .unwrap_or(Duration::from_secs(5));
+        self.stop_and_join(name, timeout);
+        self.controls.remove(name);
+        self.state.lock().unwrap().sessions.remove(name);
+        Ok(())
     }
 }
 
@@ -496,6 +585,65 @@ fn run_supervisor(config_path: Option<PathBuf>) {
         controls.insert(Arc::new(SessionControl::new(session.clone())));
     }
 
+    // Load persisted API-applied sessions; file-defined sessions take precedence.
+    let session_store = crate::state::StateDb::open(&state_root)
+        .map(|db| Arc::new(crate::state::sessions::SessionStore::new(db)))
+        .map_err(|e| {
+            log_event(
+                "supervisor",
+                &format!("Failed to open session store: {e:#}"),
+            );
+            e
+        })
+        .ok();
+    let mut shadowed_sessions: Vec<String> = Vec::new();
+    if let Some(ref store) = session_store {
+        match store.list_applied_sessions() {
+            Ok(rows) => {
+                for row in rows {
+                    if controls.contains_key(&row.name) {
+                        log_event(
+                        "supervisor",
+                        &format!(
+                            "API-applied session '{}' is shadowed by a file-defined session; ignoring",
+                            row.name
+                        ),
+                    );
+                        shadowed_sessions.push(row.name);
+                        continue;
+                    }
+                    match serde_json::from_str::<crate::orchestrate::config::SessionConfig>(
+                        &row.config_json,
+                    ) {
+                        Ok(cfg) => {
+                            controls.insert(Arc::new(
+                                crate::orchestrate::session_control::SessionControl::with_source(
+                                    cfg,
+                                    crate::orchestrate::session_control::SessionSource::Api,
+                                ),
+                            ));
+                        }
+                        Err(e) => {
+                            log_event(
+                                "supervisor",
+                                &format!(
+                                    "Failed to deserialize persisted session '{}': {}; skipping",
+                                    row.name, e
+                                ),
+                            );
+                        }
+                    }
+                }
+            }
+            Err(e) => {
+                log_event(
+                    "supervisor",
+                    &format!("Failed to load persisted applied_sessions: {e}"),
+                );
+            }
+        }
+    }
+
     // Jobsets: the root key and the membership store must be ready BEFORE the
     // first session registers itself. Otherwise the session gets a random
     // secret that the shared root key cannot derive, and no worker job of its
@@ -506,32 +654,54 @@ fn run_supervisor(config_path: Option<PathBuf>) {
     }
 
     // Live session threads, keyed by name.
-    let mut handles: HashMap<String, thread::JoinHandle<()>> = HashMap::new();
+    let handles: Arc<Mutex<HashMap<String, thread::JoinHandle<()>>>> =
+        Arc::new(Mutex::new(HashMap::new()));
 
-    // Spawn the initial thread for each session.
-    for session in &config.sessions {
+    let stdout_writer = Arc::new(stdout_writer);
+
+    // Spawn the initial thread for each session (file + persisted API).
+    for ctrl in controls.all() {
+        let name = ctrl.config.name.clone();
         let handle = spawn_session_thread(
-            &session.name,
-            session.clone(),
+            &name,
+            ctrl.config.clone(),
             &config,
             &state_root,
             &state,
             &shutdown_flag,
-            &controls.get(&session.name).expect("control just seeded"),
+            &ctrl,
             &stdout_writer,
         );
         if let Some(h) = handle {
-            handles.insert(session.name.clone(), h);
+            handles.lock().unwrap().insert(name, h);
         }
     }
+
+    let dynamic_manager: Arc<dyn crate::server::sessions::DynamicSessionManager> =
+        Arc::new(SupervisorDynamicManager {
+            config: config.clone(),
+            state_root: state_root.clone(),
+            state: state.clone(),
+            shutdown_flag: shutdown_flag.clone(),
+            controls: controls.clone(),
+            stdout_writer: stdout_writer.clone(),
+            handles: handles.clone(),
+        });
+
+    let api_state = crate::server::sessions::SessionsApiState::with_dynamic(
+        state.clone(),
+        controls.clone(),
+        session_logs,
+        session_store,
+        Some(dynamic_manager),
+        shadowed_sessions,
+    );
 
     // Start the HTTP API: the copied agent-run router plus the sessions group,
     // on its own tokio runtime in a background thread.
     let http_shutdown = Arc::new(AtomicBool::new(false));
-    let _http_thread = match crate::orchestrate::http_server::spawn_http_server(
-        state.clone(),
-        controls.clone(),
-        session_logs,
+    let _http_thread = match crate::orchestrate::http_server::spawn_http_server_with_state(
+        api_state,
         http_shutdown.clone(),
     ) {
         Ok(t) => Some(t),
@@ -557,7 +727,11 @@ fn run_supervisor(config_path: Option<PathBuf>) {
             // Thread completion: the handle is the source of truth. The session
             // loop never exits on a crash (it self-heals with backoff), so a
             // finished thread means STOP or shutdown.
-            let finished = handles.get(&name).is_some_and(|h| h.is_finished());
+            let finished = handles
+                .lock()
+                .unwrap()
+                .get(&name)
+                .is_some_and(|h| h.is_finished());
             if finished {
                 let st_snapshot = {
                     let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
@@ -583,16 +757,16 @@ fn run_supervisor(config_path: Option<PathBuf>) {
                 if let Some(st) = st_snapshot {
                     let _ = save_supervisor_state(&state_root, &st);
                 }
-                handles.remove(&name);
+                handles.lock().unwrap().remove(&name);
                 control.running.store(false, Ordering::SeqCst);
             }
 
             // Explicit restart request (START after a stop, or RESTART).
-            if take_restart(&control) && !handles.contains_key(&name) {
+            if take_restart(&control) && !handles.lock().unwrap().contains_key(&name) {
                 log_event(&name, "Restart requested; spawning fresh session thread.");
                 // Fresh control: the paused flag is an Arc that cannot be
                 // swapped in place, so the fresh thread gets its own.
-                let fresh = SessionControl::new(control.config.clone());
+                let fresh = SessionControl::with_source(control.config.clone(), control.source);
                 if let Some(h) = spawn_session_thread(
                     &name,
                     control.config.clone(),
@@ -604,7 +778,7 @@ fn run_supervisor(config_path: Option<PathBuf>) {
                     &stdout_writer,
                 ) {
                     controls.insert(Arc::new(fresh));
-                    handles.insert(name.clone(), h);
+                    handles.lock().unwrap().insert(name.clone(), h);
                 } else {
                     log_event(&name, "Failed to spawn fresh session thread (spawn error).");
                 }
@@ -669,7 +843,11 @@ fn run_supervisor(config_path: Option<PathBuf>) {
     let grace_start = Instant::now();
     let shutdown_grace = Duration::from_secs_f64(config.shutdown_grace_secs);
 
-    let mut remaining_handles: Vec<thread::JoinHandle<()>> = handles.into_values().collect();
+    for ctrl in controls.all() {
+        ctrl.stop_requested.store(true, Ordering::SeqCst);
+    }
+    let mut remaining_handles: Vec<thread::JoinHandle<()>> =
+        handles.lock().unwrap().drain().map(|(_, h)| h).collect();
     while grace_start.elapsed() < shutdown_grace {
         remaining_handles.retain(|h| !h.is_finished());
         if remaining_handles.is_empty() {

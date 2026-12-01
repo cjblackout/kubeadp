@@ -28,16 +28,49 @@ use crate::engine::EngineRegistry;
 /// engine (unique per engine+transport). Deterministic: registry ids are
 /// returned sorted and each engine's table is a `BTreeMap`.
 pub fn capabilities_json(registry: &EngineRegistry) -> Value {
+    capabilities_json_with_features(registry, &[])
+}
+
+/// Same as [`capabilities_json`], adding `"features"` when `features` is non-empty.
+pub fn capabilities_json_with_features(registry: &EngineRegistry, features: &[&str]) -> Value {
     let tables: Vec<CapabilityTable> = registry
         .enabled_ids()
         .iter()
         .filter_map(|id| registry.capability_table(id))
         .collect();
-    json!({ "capabilities": tables })
+    if features.is_empty() {
+        json!({ "capabilities": tables })
+    } else {
+        json!({ "capabilities": tables, "features": features })
+    }
 }
 
 /// `GET /api/v1/capabilities` handler (engine-gated: the route is registered
 /// only when the crate builds with the `engine` feature).
-pub async fn capabilities_handler(Extension(registry): Extension<Arc<EngineRegistry>>) -> Response {
-    Json(capabilities_json(&registry)).into_response()
+pub async fn capabilities_handler(
+    Extension(registry): Extension<Arc<EngineRegistry>>,
+    sessions: Option<Extension<Arc<crate::server::sessions::SessionsApiState>>>,
+) -> Response {
+    let features: &[&str] = if sessions.is_some() {
+        &["sessions.apply"]
+    } else {
+        &[]
+    };
+    Json(capabilities_json_with_features(&registry, features)).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn features_included_only_when_non_empty() {
+        let reg = EngineRegistry::new();
+        let worker_val = capabilities_json_with_features(&reg, &[]);
+        assert!(worker_val.get("features").is_none());
+
+        let orch_val = capabilities_json_with_features(&reg, &["sessions.apply"]);
+        let features = orch_val["features"].as_array().unwrap();
+        assert!(features.iter().any(|v| v == "sessions.apply"));
+    }
 }

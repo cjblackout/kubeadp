@@ -150,6 +150,7 @@ file; the exceptions are listed at the end of this section.
 | 2 | `supervisor_state` (one row), `session_state` (one row per session) | session supervisor | legacy JSON state file (imported once, renamed `*.migrated`) |
 | 3 | `a2a_message`, `a2a_expiry` | the A2A sink and delivery ladder of the hosting pod | the per-run inbox directories of the earlier phases; the `<state_root>/a2a-inbox/<run>/` directory survives only as the run key |
 | 7 | `a2a_audit`; relax `a2a_message.framed` to nullable | the A2A audit store + the inbox purge | the `NOT NULL` on `a2a_message.framed` (SQLite cannot relax it in place, so migration 7 rebuilds the table idempotently once) |
+| 8 | `applied_sessions` | the sessions API (`PUT`/`DELETE /api/v1/sessions/{name}`) | — |
 
 Version 6 is reserved for the stream-3 step C1 `jobset`/`jobset_member`
 tables (a parallel patch); this step appends 7 so both additive migrations can
@@ -181,6 +182,9 @@ a2a_audit(run_id TEXT NOT NULL, message_id TEXT NOT NULL,
        timestamp INTEGER NOT NULL, PRIMARY KEY (run_id, message_id, outcome))
 run_meta(run_id TEXT PRIMARY KEY, kind TEXT NOT NULL, paused INTEGER NOT NULL DEFAULT 0,
        compact_summary TEXT, compacted_at INTEGER, forked_from TEXT,
+       updated_at INTEGER NOT NULL)
+applied_sessions(name TEXT PRIMARY KEY, config_json TEXT NOT NULL,
+       config_hash TEXT NOT NULL, created_at INTEGER NOT NULL,
        updated_at INTEGER NOT NULL)
 ```
 `jobset`/`jobset_member` are planned (§13.1); `run_meta` is implemented. The per-run A2A
@@ -593,19 +597,41 @@ died, `3` supervisor state unreadable / no state in the database,
 
 ### 4.5 Sessions API
 ```
-GET  /api/v1/sessions
-GET  /api/v1/sessions/{name}
-POST /api/v1/sessions/{name}/start
-POST /api/v1/sessions/{name}/stop
-POST /api/v1/sessions/{name}/restart
-GET  /api/v1/sessions/{name}/log?tail=<n>
-POST /api/v1/sessions/{name}/message
+GET    /api/v1/sessions
+GET    /api/v1/sessions/{name}
+PUT    /api/v1/sessions/{name}
+DELETE /api/v1/sessions/{name}
+POST   /api/v1/sessions/{name}/start
+POST   /api/v1/sessions/{name}/stop
+POST   /api/v1/sessions/{name}/restart
+GET    /api/v1/sessions/{name}/log?tail=<n>
+POST   /api/v1/sessions/{name}/message
 ```
 Session state JSON: `{name,status,pid,start_time,start_time_epoch,uptime_secs,
-restart_count,last_exit_reason,last_health_result,paused,controlled,engine}`;
+restart_count,last_exit_reason,last_health_result,paused,controlled,engine,
+config_hash,source}`; `source` is `"file"` or `"api"`, and `config_hash` is
+the SHA-256 hex digest of the canonicalized (sorted-keys) session config JSON.
 `engine_ready` (a boolean) is additionally present for engines with a warm-up
 (opencode) and absent otherwise. Unknown session →
 `404 {"error":"no session named '<name>'","code":"session_not_found"}`.
+
+- `PUT /api/v1/sessions/{name}`: declaratively creates or hot-replaces a
+  dynamic session (body = per-session JSON object of §4.2, max 64 KiB;
+  name validated as lowercase RFC1123-like 1..=63 chars and not an 8-hex job id;
+  at most 256 API-applied sessions; rate-limited to 60/min per caller with
+  `429 rate_limited` + `Retry-After`). File-defined sessions are immutable
+  through the API (`409 session_defined_in_file`). Returns `201` (created) or
+  `200` (replaced or unchanged) with session state JSON plus `config_hash` and
+  `applied: "created"|"replaced"|"unchanged"`.
+- `DELETE /api/v1/sessions/{name}`: gracefully stops and removes an
+  API-applied session from supervision and `applied_sessions` while keeping its
+  workdir and transcripts on disk (`204`; `404 session_not_found`; `409
+  session_defined_in_file`).
+- On startup, `applied_sessions` are loaded after file sessions; any name
+  present in both is shadowed by the file session, logged, and reported in
+  `GET /api/v1/sessions` under `"shadowed"`.
+- `GET /api/v1/capabilities` includes `"features": ["sessions.apply"]` for
+  the orchestrator role (omitted for workers).
 
 - `stop`: marks paused; status reports `stopped` (unless already `failed`).
 - `start`: unpauses a live thread or respawns a dead one. `restart`: restarts the
@@ -2062,7 +2088,7 @@ code. Rows are removed when they reach `implemented` and nothing else in the
 section is outstanding.
 
 ### 13.1 State store (§2.3)
-Implemented: migrations 1–7 (`jobs`, supervisor and session state, heartbeat in milliseconds, `jobset`/`jobset_member` with the one-time import of `jobsets.json`, `a2a_message`/`a2a_expiry`, `run_meta`, `a2a_audit`), WAL with busy timeout, refusal of a newer `user_version`, the run registry as a view. Nothing outstanding.
+Implemented: migrations 1–8 (`jobs`, supervisor and session state, heartbeat in milliseconds, `jobset`/`jobset_member` with the one-time import of `jobsets.json`, `a2a_message`/`a2a_expiry`, `run_meta`, `a2a_audit`, `applied_sessions`), WAL with busy timeout, refusal of a newer `user_version`, the run registry as a view. Nothing outstanding.
 
 ### 13.2 Engines (§3, §5.4, §5.5)
 | Item | Status | Note |

@@ -25,7 +25,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use crate::server::reject::{ApiPath, ApiQuery};
-use axum::http::StatusCode;
+use axum::body::Bytes;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
@@ -38,6 +39,18 @@ use crate::orchestrate::session_control::{set_paused, SessionControl, SessionCon
 use crate::orchestrate::session_log::SessionLogs;
 use crate::orchestrate::state::{SessionStatus, SupervisorState};
 
+/// Dynamic session lifecycle hook implemented by the orchestrator supervisor.
+pub trait DynamicSessionManager: Send + Sync {
+    /// Spawns or hot-replaces a dynamic session supervision thread.
+    fn apply_session(
+        &self,
+        name: &str,
+        config: crate::orchestrate::config::SessionConfig,
+    ) -> Result<(), String>;
+    /// Stops and removes a dynamic session supervision thread.
+    fn remove_session(&self, name: &str) -> Result<(), String>;
+}
+
 /// Shared runtime state handed to the sessions API handlers as an Extension.
 #[derive(Clone)]
 pub struct SessionsApiState {
@@ -49,6 +62,14 @@ pub struct SessionsApiState {
     pub session_logs: Arc<SessionLogs>,
     /// Per-session sliding-window rate limiter for injected messages.
     pub message_limits: Arc<Mutex<MessageRateLimiter>>,
+    /// Per-caller sliding-window rate limiter for apply/delete endpoints (60/min).
+    pub apply_limits: Arc<Mutex<ApplyRateLimiter>>,
+    /// Optional SQLite session store for persisting API-applied sessions.
+    pub session_store: Option<Arc<crate::state::sessions::SessionStore>>,
+    /// Optional dynamic session manager for spawning/stopping sessions at runtime.
+    pub dynamic_manager: Option<Arc<dyn DynamicSessionManager>>,
+    /// Names of API-applied sessions shadowed by file-defined sessions at startup.
+    pub shadowed_sessions: Arc<Mutex<Vec<String>>>,
 }
 
 impl std::fmt::Debug for SessionsApiState {
@@ -73,6 +94,31 @@ impl SessionsApiState {
             controls,
             session_logs,
             message_limits: Arc::new(Mutex::new(MessageRateLimiter::new())),
+            apply_limits: Arc::new(Mutex::new(ApplyRateLimiter::new())),
+            session_store: None,
+            dynamic_manager: None,
+            shadowed_sessions: Arc::new(Mutex::new(Vec::new())),
+        })
+    }
+
+    /// Builds API state with persistence and dynamic session management wired.
+    pub fn with_dynamic(
+        supervisor_state: Arc<Mutex<SupervisorState>>,
+        controls: SessionControlRegistry,
+        session_logs: Arc<SessionLogs>,
+        session_store: Option<Arc<crate::state::sessions::SessionStore>>,
+        dynamic_manager: Option<Arc<dyn DynamicSessionManager>>,
+        shadowed_sessions: Vec<String>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            supervisor_state,
+            controls,
+            session_logs,
+            message_limits: Arc::new(Mutex::new(MessageRateLimiter::new())),
+            apply_limits: Arc::new(Mutex::new(ApplyRateLimiter::new())),
+            session_store,
+            dynamic_manager,
+            shadowed_sessions: Arc::new(Mutex::new(shadowed_sessions)),
         })
     }
 }
@@ -86,7 +132,10 @@ impl SessionsApiState {
 pub fn router(state: Arc<SessionsApiState>) -> Router<()> {
     Router::new()
         .route("/api/v1/sessions", get(list_sessions))
-        .route("/api/v1/sessions/{name}", get(get_session))
+        .route(
+            "/api/v1/sessions/{name}",
+            get(get_session).put(apply_session).delete(delete_session),
+        )
         .route("/api/v1/sessions/{name}/start", post(start_session))
         .route("/api/v1/sessions/{name}/stop", post(stop_session))
         .route("/api/v1/sessions/{name}/restart", post(restart_session))
@@ -184,10 +233,21 @@ async fn list_sessions(Extension(state): Extension<Arc<SessionsApiState>>) -> Re
     let mut sessions: Vec<Value> = Vec::with_capacity(names.len());
     for name in names {
         if let Some((sess, paused, running, engine_ready)) = session_state_snapshot(&state, &name) {
-            sessions.push(session_json(&name, &sess, paused, running, engine_ready));
+            let mut obj = session_json(&name, &sess, paused, running, engine_ready);
+            attach_session_meta(&state, &name, &mut obj);
+            sessions.push(obj);
         }
     }
-    Json(json!({ "sessions": sessions })).into_response()
+    let shadowed: Vec<String> = state
+        .shadowed_sessions
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    if shadowed.is_empty() {
+        Json(json!({ "sessions": sessions })).into_response()
+    } else {
+        Json(json!({ "sessions": sessions, "shadowed": shadowed })).into_response()
+    }
 }
 
 async fn get_session(
@@ -196,7 +256,9 @@ async fn get_session(
 ) -> Response {
     match session_state_snapshot(&state, &name) {
         Some((sess, paused, running, engine_ready)) => {
-            Json(session_json(&name, &sess, paused, running, engine_ready)).into_response()
+            let mut obj = session_json(&name, &sess, paused, running, engine_ready);
+            attach_session_meta(&state, &name, &mut obj);
+            Json(obj).into_response()
         }
         None => (
             StatusCode::NOT_FOUND,
@@ -204,6 +266,306 @@ async fn get_session(
         )
             .into_response(),
     }
+}
+
+fn attach_session_meta(state: &SessionsApiState, name: &str, obj: &mut Value) {
+    if let (Some(ctrl), Some(map)) = (state.controls.get(name), obj.as_object_mut()) {
+        map.insert(
+            "config_hash".to_string(),
+            Value::String(ctrl.config_hash.clone()),
+        );
+        map.insert(
+            "source".to_string(),
+            Value::String(ctrl.source.as_str().to_string()),
+        );
+    }
+}
+
+/// Maximum number of API-applied sessions allowed concurrently.
+pub const MAX_APPLIED_SESSIONS: usize = 256;
+/// Maximum request body size for `PUT /api/v1/sessions/{name}` (64 KiB).
+pub const APPLY_MAX_BODY_BYTES: usize = 65_536;
+/// Maximum apply/delete requests per caller per 60 s window.
+pub const APPLY_RATE_MAX: usize = 60;
+const APPLY_RATE_WINDOW: Duration = Duration::from_secs(60);
+
+/// Sliding-window rate limiter for `PUT`/`DELETE /api/v1/sessions/{name}`.
+#[derive(Debug, Default)]
+pub struct ApplyRateLimiter {
+    windows: HashMap<String, Vec<Instant>>,
+}
+
+impl ApplyRateLimiter {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Checks and records one request for `caller`. Returns `Ok(())` or
+    /// `Err(retry_after_secs)`.
+    pub fn check_and_record(&mut self, caller: &str) -> Result<(), u64> {
+        let now = Instant::now();
+        let cutoff = now.checked_sub(APPLY_RATE_WINDOW).unwrap_or(now);
+        let entry = self.windows.entry(caller.to_string()).or_default();
+        entry.retain(|&t| t > cutoff);
+        if entry.len() >= APPLY_RATE_MAX {
+            let oldest = entry[0];
+            let wait = oldest
+                .checked_add(APPLY_RATE_WINDOW)
+                .and_then(|end| end.checked_duration_since(now))
+                .map(|d| d.as_secs().max(1))
+                .unwrap_or(1);
+            return Err(wait);
+        }
+        entry.push(now);
+        Ok(())
+    }
+}
+
+fn caller_key(headers: &HeaderMap) -> String {
+    headers
+        .get("x-agent-id")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("operator")
+        .to_string()
+}
+
+fn rate_limit_response(retry_after: u64) -> Response {
+    (
+        StatusCode::TOO_MANY_REQUESTS,
+        [("Retry-After", retry_after.to_string())],
+        Json(json!({
+            "error": "rate limit exceeded (60/min)",
+            "code": "rate_limited"
+        })),
+    )
+        .into_response()
+}
+
+fn api_error(status: StatusCode, code: &str, message: impl Into<String>) -> Response {
+    (
+        status,
+        Json(json!({ "error": message.into(), "code": code })),
+    )
+        .into_response()
+}
+
+async fn apply_session(
+    ApiPath(name): ApiPath<String>,
+    Extension(state): Extension<Arc<SessionsApiState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let caller = caller_key(&headers);
+    if let Err(retry_after) = state
+        .apply_limits
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .check_and_record(&caller)
+    {
+        return rate_limit_response(retry_after);
+    }
+
+    if let Err(msg) = crate::orchestrate::config::validate_api_session_name(&name) {
+        return api_error(StatusCode::BAD_REQUEST, "invalid_name", msg);
+    }
+
+    if body.len() > APPLY_MAX_BODY_BYTES {
+        return api_error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "too_large",
+            format!("request body exceeds {} bytes", APPLY_MAX_BODY_BYTES),
+        );
+    }
+
+    let cfg: crate::orchestrate::config::SessionConfig = match serde_json::from_slice(&body) {
+        Ok(c) => c,
+        Err(e) => {
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                "invalid_body",
+                format!("invalid session JSON: {}", e),
+            );
+        }
+    };
+
+    if cfg.name != name {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "invalid_config",
+            format!(
+                "session name in body '{}' does not match path '{}'",
+                cfg.name, name
+            ),
+        );
+    }
+
+    if let Err(msg) = cfg.validate_durations() {
+        return api_error(StatusCode::BAD_REQUEST, "invalid_config", msg);
+    }
+
+    if let Some(existing) = state.controls.get(&name) {
+        if existing.source == crate::orchestrate::session_control::SessionSource::File {
+            return api_error(
+                StatusCode::CONFLICT,
+                "session_defined_in_file",
+                format!("session '{}' is defined in the config file", name),
+            );
+        }
+    }
+
+    let (canonical_json, config_hash) = match cfg.canonical_json_and_hash() {
+        Ok(v) => v,
+        Err(e) => {
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal",
+                format!("failed to canonicalize config: {}", e),
+            );
+        }
+    };
+
+    let existing = state.controls.get(&name);
+    if let Some(ref ctrl) = existing {
+        if ctrl.config_hash == config_hash {
+            let mut obj = session_state_snapshot(&state, &name)
+                .map(|(s, p, r, er)| session_json(&name, &s, p, r, er))
+                .unwrap_or_else(|| json!({ "name": name }));
+            attach_session_meta(&state, &name, &mut obj);
+            if let Some(map) = obj.as_object_mut() {
+                map.insert(
+                    "applied".to_string(),
+                    Value::String("unchanged".to_string()),
+                );
+            }
+            return (StatusCode::OK, Json(obj)).into_response();
+        }
+    } else {
+        let api_count = state
+            .controls
+            .all()
+            .into_iter()
+            .filter(|c| c.source == crate::orchestrate::session_control::SessionSource::Api)
+            .count();
+        if api_count >= MAX_APPLIED_SESSIONS {
+            return api_error(
+                StatusCode::CONFLICT,
+                "too_many_sessions",
+                format!(
+                    "maximum number of API-applied sessions ({}) reached",
+                    MAX_APPLIED_SESSIONS
+                ),
+            );
+        }
+    }
+
+    if let Some(ref store) = state.session_store {
+        if let Err(e) = store.upsert_applied_session(&name, &canonical_json, &config_hash) {
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, "internal", e);
+        }
+    }
+
+    if let Some(ref mgr) = state.dynamic_manager {
+        if let Err(e) = mgr.apply_session(&name, cfg) {
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, "internal", e);
+        }
+    } else {
+        let ctrl = Arc::new(SessionControl::with_source(
+            cfg,
+            crate::orchestrate::session_control::SessionSource::Api,
+        ));
+        state.controls.insert(ctrl);
+        let mut st = state
+            .supervisor_state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        st.sessions
+            .entry(name.clone())
+            .or_insert_with(|| crate::orchestrate::state::SessionState::new(name.clone()));
+    }
+
+    let applied_label = if existing.is_some() {
+        "replaced"
+    } else {
+        "created"
+    };
+    let status = if existing.is_some() {
+        StatusCode::OK
+    } else {
+        StatusCode::CREATED
+    };
+
+    let mut obj = session_state_snapshot(&state, &name)
+        .map(|(s, p, r, er)| session_json(&name, &s, p, r, er))
+        .unwrap_or_else(|| json!({ "name": name }));
+    attach_session_meta(&state, &name, &mut obj);
+    if let Some(map) = obj.as_object_mut() {
+        map.insert(
+            "applied".to_string(),
+            Value::String(applied_label.to_string()),
+        );
+    }
+    (status, Json(obj)).into_response()
+}
+
+async fn delete_session(
+    ApiPath(name): ApiPath<String>,
+    Extension(state): Extension<Arc<SessionsApiState>>,
+    headers: HeaderMap,
+) -> Response {
+    let caller = caller_key(&headers);
+    if let Err(retry_after) = state
+        .apply_limits
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .check_and_record(&caller)
+    {
+        return rate_limit_response(retry_after);
+    }
+
+    if let Err(msg) = crate::orchestrate::config::validate_api_session_name(&name) {
+        return api_error(StatusCode::BAD_REQUEST, "invalid_name", msg);
+    }
+
+    match state.controls.get(&name) {
+        None => {
+            return api_error(
+                StatusCode::NOT_FOUND,
+                "session_not_found",
+                format!("no session named '{}'", name),
+            );
+        }
+        Some(c) if c.source == crate::orchestrate::session_control::SessionSource::File => {
+            return api_error(
+                StatusCode::CONFLICT,
+                "session_defined_in_file",
+                format!("session '{}' is defined in the config file", name),
+            );
+        }
+        Some(_) => {}
+    }
+
+    if let Some(ref mgr) = state.dynamic_manager {
+        if let Err(e) = mgr.remove_session(&name) {
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, "internal", e);
+        }
+    } else {
+        state.controls.remove(&name);
+        let mut st = state
+            .supervisor_state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        st.sessions.remove(&name);
+    }
+
+    if let Some(ref store) = state.session_store {
+        if let Err(e) = store.delete_applied_session(&name) {
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, "internal", e);
+        }
+    }
+
+    StatusCode::NO_CONTENT.into_response()
 }
 
 /// Finds a control or returns a 404 response.

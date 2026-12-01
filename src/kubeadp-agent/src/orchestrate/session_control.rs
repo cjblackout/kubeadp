@@ -15,13 +15,38 @@ use std::sync::{Arc, Mutex};
 use crate::orchestrate::config::SessionConfig;
 use crate::orchestrate::pty::PtyInput;
 
+/// Origin of a supervised session configuration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionSource {
+    /// Defined in the supervisor's static configuration file (or generated workspaces).
+    File,
+    /// Applied dynamically via the sessions API and persisted in `applied_sessions`.
+    Api,
+}
+
+impl SessionSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SessionSource::File => "file",
+            SessionSource::Api => "api",
+        }
+    }
+}
+
 /// Live control handles for one supervised session.
 pub struct SessionControl {
     /// The configuration used to (re)spawn this session's thread.
     pub config: SessionConfig,
+    /// Origin of this session (`file` or `api`).
+    pub source: SessionSource,
+    /// Canonical SHA-256 hex digest of `config`.
+    pub config_hash: String,
     /// Pauses the currently running supervision thread (if any). Set by
     /// `stop`; cleared by `start`. Swapped for a fresh flag on respawn.
     pub paused: Arc<AtomicBool>,
+    /// Per-session shutdown flag set when removing or hot-replacing this session.
+    /// Cancels any pending restart backoff and terminates the supervision thread.
+    pub stop_requested: Arc<AtomicBool>,
     /// Set when the session thread is running (cleared by the heartbeat loop
     /// once the handle is observed finished).
     pub running: Arc<AtomicBool>,
@@ -39,9 +64,17 @@ pub struct SessionControl {
 
 impl SessionControl {
     pub fn new(config: SessionConfig) -> Self {
+        Self::with_source(config, SessionSource::File)
+    }
+
+    pub fn with_source(config: SessionConfig, source: SessionSource) -> Self {
+        let config_hash = config.config_hash().unwrap_or_default();
         Self {
             config,
+            source,
+            config_hash,
             paused: Arc::new(AtomicBool::new(false)),
+            stop_requested: Arc::new(AtomicBool::new(false)),
             running: Arc::new(AtomicBool::new(false)),
             restart: Arc::new(AtomicBool::new(false)),
             pty_input: Arc::new(Mutex::new(PtyInput::new(-1))),
@@ -73,6 +106,13 @@ impl SessionControlRegistry {
             .unwrap_or_else(|e| e.into_inner())
             .get(name)
             .cloned()
+    }
+
+    pub fn remove(&self, name: &str) -> Option<Arc<SessionControl>> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(name)
     }
 
     pub fn contains_key(&self, name: &str) -> bool {
