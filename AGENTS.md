@@ -230,7 +230,7 @@ make docker-buildx  # Multi-arch build+push (recommended for remote clusters)
 The UI server listens on port **2746** (not 8080). To access:
 
 ```bash
-kubectl port-forward -n kubeopencode-system svc/kubeopencode-server 2746:2746
+kubectl port-forward -n kubeopencode-system svc/kubeadp-server 2746:2746
 # Then open http://localhost:2746
 ```
 

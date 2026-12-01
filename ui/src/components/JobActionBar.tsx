@@ -9,13 +9,14 @@ interface JobActionBarProps {
   namespace: string;
   name: string;
   agentName?: string;
+  jobId?: string;
   engine?: string;
   isCompleted?: boolean;
   /** Worker status of the bound job (a job that finished successfully can only be retried with a follow-up prompt). */
   workerStatus?: string;
 }
 
-export default function JobActionBar({ namespace, name, agentName, engine, isCompleted, workerStatus }: JobActionBarProps) {
+export default function JobActionBar({ namespace, name, agentName, jobId, engine, isCompleted, workerStatus }: JobActionBarProps) {
   const queryClient = useQueryClient();
   const { addToast } = useToast();
 
@@ -117,6 +118,15 @@ export default function JobActionBar({ namespace, name, agentName, engine, isCom
     onError: (err: any) => addToast(`Action Failed: ${err.message}`, 'error'),
   });
 
+  const pauseMut = useMutation({
+    mutationFn: () => api.pauseJob(namespace, name, true),
+    onSuccess: () => {
+      addToast('Job Paused: Action succeeded', 'success');
+      queryClient.invalidateQueries({ queryKey: ['job', namespace, name] });
+    },
+    onError: (err: any) => addToast(`Action Failed: ${err.message}`, 'error'),
+  });
+
   const resumeMut = useMutation({
     mutationFn: () => api.resumeJob(namespace, name),
     onSuccess: () => {
@@ -159,6 +169,22 @@ export default function JobActionBar({ namespace, name, agentName, engine, isCom
   };
 
   const isEmulated = (endpoint: string) => caps && endpoints[capabilityKey[endpoint] ?? endpoint] === 'emulated';
+
+  if (workerStatus === 'lost') {
+    return (
+      <div role="alert" className="p-3 bg-amber-50 border border-amber-200 rounded-xl my-4 text-xs text-amber-800">
+        Worker job record was lost. Enable Agent persistence to keep jobs across restarts.
+      </div>
+    );
+  }
+
+  if (!jobId && !workerStatus) {
+    return (
+      <div className="p-3 bg-stone-50 border border-stone-200 rounded-xl my-4 text-xs text-stone-500">
+        Worker actions will be available once this Job is bound to a worker job.
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-wrap items-center gap-2 p-3 bg-stone-50 border border-stone-200 rounded-xl my-4">
@@ -256,8 +282,19 @@ export default function JobActionBar({ namespace, name, agentName, engine, isCom
         </button>
       )}
 
+      {/* Pause */}
+      {isSupported('pause') && !isCompleted && workerStatus !== 'paused' && (
+        <button
+          onClick={() => pauseMut.mutate()}
+          disabled={pauseMut.isPending}
+          className="px-2.5 py-1 text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 transition-colors"
+        >
+          Pause {isEmulated('pause') && <span className="text-[10px] text-amber-600">(emulated)</span>}
+        </button>
+      )}
+
       {/* Resume */}
-      {isSupported('resume') && (
+      {isSupported('resume') && workerStatus === 'paused' && (
         <button
           onClick={() => resumeMut.mutate()}
           disabled={resumeMut.isPending}

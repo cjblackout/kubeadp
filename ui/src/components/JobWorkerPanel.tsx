@@ -26,7 +26,17 @@ export function JobWorkerPanel({ job }: { job: Job }) {
   if (w.cost) rows.push(['Cost', w.cost]);
   return (
     <div data-testid="job-worker-panel">
-      <dt className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-2">Worker Job</dt>
+      <dt className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-2 flex items-center gap-2">
+        <span>Worker Job</span>
+        {w.pendingPermissions != null && w.pendingPermissions > 0 && (
+          <span
+            role="status"
+            className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-100 text-amber-800 normal-case tracking-normal"
+          >
+            {w.pendingPermissions} pending permission{w.pendingPermissions === 1 ? '' : 's'}
+          </span>
+        )}
+      </dt>
       <dd className="bg-stone-50 rounded-lg p-4 border border-stone-100">
         <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-sm text-stone-700">
           {rows.map(([k, v]) => (

@@ -99,7 +99,7 @@ For full documentation, including getting started, architecture, features, secur
 ### CLI
 
 ```bash
-go install github.com/kubeopencode/kubeopencode/cmd/kubeoc@latest
+git clone https://github.com/cjblackout/kubeopencode.git && cd kubeopencode && go install ./cmd/kubeoc
 
 kubeoc get agents                                    # List agents
 kubeoc get jobs                                      # List jobs

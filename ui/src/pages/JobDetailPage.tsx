@@ -94,7 +94,9 @@ function JobDetailPage() {
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
 
   const hashTab = location.hash.replace('#', '') as JobTabId;
-  const initialTab: JobTabId = ['overview', 'logs', 'yaml'].includes(hashTab) ? hashTab : 'overview';
+  const initialTab: JobTabId = ['overview', 'logs', 'yaml', 'diff', 'files', 'todo'].includes(hashTab)
+    ? hashTab
+    : 'overview';
   const [activeTab, setActiveTab] = useState<JobTabId>(initialTab);
 
   const handleTabChange = (tab: JobTabId) => {
@@ -248,6 +250,7 @@ function JobDetailPage() {
               namespace={namespace!}
               name={name!}
               agentName={job.agentRef?.name}
+              jobId={job.jobId}
               engine={job.worker?.engine}
               workerStatus={job.worker?.status}
               isCompleted={job.phase === 'Completed' || job.phase === 'Failed'}
