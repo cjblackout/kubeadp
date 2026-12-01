@@ -77,7 +77,7 @@ pub const MIN_REMOTE_CONTROL_CHECK_SECS: u64 = 10;
 ///
 /// Lives on the agent-run-api server (default `<state_root>/config.toml`, overridable via
 /// `AGENT_RUN_CONFIG`). Managed via `agent-run init` / env vars on the deployment.
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct ConfigFile {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub workspace_root: Option<String>,
@@ -181,6 +181,41 @@ pub struct ConfigFile {
     /// turns the echo off.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub a2a_echo: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quota: Option<QuotaConfigFile>,
+}
+
+/// `[quota]` section in `config.toml`.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct QuotaConfigFile {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub five_hour_min_remaining_percent: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weekly_min_remaining_percent: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weekly_pacing: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub five_hour_reserve_percent: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weekly_reserve_percent: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub five_hour_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub five_hour_cost_usd: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weekly_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weekly_cost_usd: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account_key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_refresh_interval_secs: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stale_after_secs: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub on_stale: Option<String>,
 }
 
 /// Fully resolved, layered runtime configuration for the agent-run engine.
@@ -306,6 +341,8 @@ pub struct Config {
     /// (see [`DEFAULT_A2A_ECHO`]). `false` turns the echo off
     /// everywhere; the full framed text stays in the model channel either way.
     pub a2a_echo: bool,
+    /// Quota policy and enforcement settings (`[quota]` / `KUBEADP_QUOTA_*`).
+    pub quota: crate::core::quota::QuotaPolicyConfig,
 }
 
 impl Default for Config {
@@ -358,6 +395,7 @@ impl Default for Config {
             a2a_force_secs: DEFAULT_A2A_FORCE_SECS,
             a2a_inbox_ttl_secs: DEFAULT_A2A_INBOX_TTL_SECS,
             a2a_echo: DEFAULT_A2A_ECHO,
+            quota: crate::core::quota::QuotaPolicyConfig::default(),
         }
     }
 }
@@ -1072,8 +1110,160 @@ impl Config {
             a2a_force_secs,
             a2a_inbox_ttl_secs,
             a2a_echo,
+            quota: resolve_quota_policy(file_cfg.quota.as_ref(), &env_vars),
         })
     }
+}
+
+fn resolve_quota_policy(
+    file: Option<&QuotaConfigFile>,
+    env_vars: &HashMap<String, String>,
+) -> crate::core::quota::QuotaPolicyConfig {
+    let mut p = crate::core::quota::QuotaPolicyConfig::default();
+    if let Some(f) = file {
+        if let Some(m) = f
+            .mode
+            .as_deref()
+            .and_then(crate::core::quota::QuotaMode::from_str_lossy)
+        {
+            p.mode = m;
+        }
+        if let Some(v) = f.five_hour_min_remaining_percent {
+            p.five_hour_min_remaining_percent = v;
+        }
+        if let Some(v) = f.weekly_min_remaining_percent {
+            p.weekly_min_remaining_percent = v;
+        }
+        if let Some(v) = f.weekly_pacing {
+            p.weekly_pacing = v;
+        }
+        if let Some(v) = f.five_hour_reserve_percent {
+            p.five_hour_reserve_percent = v;
+        }
+        if let Some(v) = f.weekly_reserve_percent {
+            p.weekly_reserve_percent = v;
+        }
+        if let Some(v) = f.five_hour_tokens {
+            p.budgets.five_hour_tokens = Some(v);
+        }
+        if let Some(v) = f.five_hour_cost_usd {
+            p.budgets.five_hour_cost_usd = Some(v);
+        }
+        if let Some(v) = f.weekly_tokens {
+            p.budgets.weekly_tokens = Some(v);
+        }
+        if let Some(v) = f.weekly_cost_usd {
+            p.budgets.weekly_cost_usd = Some(v);
+        }
+        if let Some(v) = f
+            .account_key
+            .as_ref()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+        {
+            p.account_key = v.to_string();
+        }
+        if let Some(v) = f.min_refresh_interval_secs {
+            p.min_refresh_interval_secs = v;
+        }
+        if let Some(v) = f.stale_after_secs {
+            p.stale_after_secs = v;
+        }
+        if let Some(s) = f
+            .on_stale
+            .as_deref()
+            .and_then(crate::core::quota::OnStale::from_str_lossy)
+        {
+            p.on_stale = s;
+        }
+    }
+
+    if let Some(m) = env_vars
+        .get("KUBEADP_QUOTA_MODE")
+        .and_then(|s| crate::core::quota::QuotaMode::from_str_lossy(s))
+    {
+        p.mode = m;
+    }
+    if let Some(v) = env_vars
+        .get("KUBEADP_QUOTA_FIVE_HOUR_MIN_REMAINING_PERCENT")
+        .and_then(|s| s.trim().parse::<f64>().ok())
+    {
+        p.five_hour_min_remaining_percent = v;
+    }
+    if let Some(v) = env_vars
+        .get("KUBEADP_QUOTA_WEEKLY_MIN_REMAINING_PERCENT")
+        .and_then(|s| s.trim().parse::<f64>().ok())
+    {
+        p.weekly_min_remaining_percent = v;
+    }
+    if let Some(v) = env_vars
+        .get("KUBEADP_QUOTA_WEEKLY_PACING")
+        .and_then(|s| s.trim().parse::<bool>().ok())
+    {
+        p.weekly_pacing = v;
+    }
+    if let Some(v) = env_vars
+        .get("KUBEADP_QUOTA_FIVE_HOUR_RESERVE_PERCENT")
+        .and_then(|s| s.trim().parse::<f64>().ok())
+    {
+        p.five_hour_reserve_percent = v;
+    }
+    if let Some(v) = env_vars
+        .get("KUBEADP_QUOTA_WEEKLY_RESERVE_PERCENT")
+        .and_then(|s| s.trim().parse::<f64>().ok())
+    {
+        p.weekly_reserve_percent = v;
+    }
+    if let Some(v) = env_vars
+        .get("KUBEADP_QUOTA_FIVE_HOUR_TOKENS")
+        .and_then(|s| s.trim().parse::<u64>().ok())
+    {
+        p.budgets.five_hour_tokens = Some(v);
+    }
+    if let Some(v) = env_vars
+        .get("KUBEADP_QUOTA_FIVE_HOUR_COST_USD")
+        .and_then(|s| s.trim().parse::<f64>().ok())
+    {
+        p.budgets.five_hour_cost_usd = Some(v);
+    }
+    if let Some(v) = env_vars
+        .get("KUBEADP_QUOTA_WEEKLY_TOKENS")
+        .and_then(|s| s.trim().parse::<u64>().ok())
+    {
+        p.budgets.weekly_tokens = Some(v);
+    }
+    if let Some(v) = env_vars
+        .get("KUBEADP_QUOTA_WEEKLY_COST_USD")
+        .and_then(|s| s.trim().parse::<f64>().ok())
+    {
+        p.budgets.weekly_cost_usd = Some(v);
+    }
+    if let Some(v) = env_vars
+        .get("KUBEADP_QUOTA_ACCOUNT_KEY")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+    {
+        p.account_key = v.to_string();
+    }
+    if let Some(v) = env_vars
+        .get("KUBEADP_QUOTA_MIN_REFRESH_INTERVAL_SECS")
+        .and_then(|s| s.trim().parse::<u64>().ok())
+    {
+        p.min_refresh_interval_secs = v;
+    }
+    if let Some(v) = env_vars
+        .get("KUBEADP_QUOTA_STALE_AFTER_SECS")
+        .and_then(|s| s.trim().parse::<u64>().ok())
+    {
+        p.stale_after_secs = v;
+    }
+    if let Some(s) = env_vars
+        .get("KUBEADP_QUOTA_ON_STALE")
+        .and_then(|s| crate::core::quota::OnStale::from_str_lossy(s))
+    {
+        p.on_stale = s;
+    }
+    p
 }
 
 /// Atomically writes content to a target file via a temporary file and rename.

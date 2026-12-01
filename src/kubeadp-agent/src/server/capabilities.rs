@@ -38,11 +38,11 @@ pub fn capabilities_json_with_features(registry: &EngineRegistry, features: &[&s
         .iter()
         .filter_map(|id| registry.capability_table(id))
         .collect();
-    if features.is_empty() {
-        json!({ "capabilities": tables })
-    } else {
-        json!({ "capabilities": tables, "features": features })
+    let mut all: Vec<&str> = features.to_vec();
+    if !all.contains(&"quota.v2") {
+        all.push("quota.v2");
     }
+    json!({ "capabilities": tables, "features": all })
 }
 
 /// `GET /api/v1/capabilities` handler (engine-gated: the route is registered

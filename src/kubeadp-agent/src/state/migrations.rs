@@ -571,6 +571,33 @@ CREATE TABLE IF NOT EXISTS applied_sessions (
 );
 ";
 
+fn quota_tables_v9(conn: &Connection) -> Result<()> {
+    conn.execute_batch(QUOTA_TABLES_V9_SQL)
+        .context("Failed to initialize quota_snapshots and usage_ledger tables")?;
+    Ok(())
+}
+
+const QUOTA_TABLES_V9_SQL: &str = "
+CREATE TABLE IF NOT EXISTS quota_snapshots (
+    engine TEXT NOT NULL,
+    account_key TEXT NOT NULL,
+    json TEXT NOT NULL,
+    fetched_at INTEGER NOT NULL,
+    PRIMARY KEY (engine, account_key)
+);
+CREATE TABLE IF NOT EXISTS usage_ledger (
+    id INTEGER PRIMARY KEY,
+    ts INTEGER NOT NULL,
+    engine TEXT NOT NULL,
+    model TEXT NOT NULL,
+    input_tokens INTEGER NOT NULL,
+    output_tokens INTEGER NOT NULL,
+    cost_usd REAL,
+    job_id TEXT
+);
+CREATE INDEX IF NOT EXISTS usage_ledger_ts_idx ON usage_ledger (ts);
+";
+
 /// Every declared migration, in application order. Append new migrations at
 /// the end (additive, ascending version); see the module docs.
 pub const MIGRATIONS: &[Migration] = &[
@@ -613,6 +640,11 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 8,
         name: "applied_sessions table",
         apply: applied_sessions_v8,
+    },
+    Migration {
+        version: 9,
+        name: "quota_snapshots and usage_ledger tables",
+        apply: quota_tables_v9,
     },
 ];
 
@@ -679,8 +711,8 @@ mod tests {
         }
         assert_eq!(
             MIGRATIONS.last().map(|m| m.version),
-            Some(8),
-            "the highest migration must be 8 (applied_sessions)"
+            Some(9),
+            "the highest migration must be 9 (quota tables)"
         );
     }
 

@@ -129,6 +129,8 @@ pub fn router_with_rc(
         .route("/info", get(info_cmd))
         .route("/models", get(models_cmd))
         .route("/quota", get(quota_cmd))
+        .route("/quota/refresh", post(quota_refresh))
+        .route("/quota/decisions", get(quota_decisions))
         .route("/remote-control/enable", post(remote_control_enable))
         .route("/remote-control/disable", post(remote_control_disable))
         .route("/remote-control/status", get(remote_control_status))
@@ -226,6 +228,8 @@ pub fn router_with_engines_and_runs(
         .route("/info", get(info_cmd))
         .route("/models", get(models_cmd))
         .route("/quota", get(quota_cmd))
+        .route("/quota/refresh", post(quota_refresh))
+        .route("/quota/decisions", get(quota_decisions))
         .route("/remote-control/enable", post(remote_control_enable))
         .route("/remote-control/disable", post(remote_control_disable))
         .route("/remote-control/status", get(remote_control_status))
@@ -908,16 +912,133 @@ async fn models_cmd(State(config): State<AppState>) -> Response {
     }
 }
 
-/// `GET /api/v1/quota?fresh=true|false` -- show the agy quota.
-async fn quota_cmd(
-    State(config): State<AppState>,
-    ApiQuery(args): ApiQuery<QuotaArgs>,
-) -> Response {
+/// `GET /api/v1/quota` -- read-only cached quota (never calls a provider).
+async fn quota_cmd(State(config): State<AppState>) -> Response {
     let config = Arc::clone(&config);
-    match run_blocking(move || commands::quota::run(&config, &args)).await {
-        Ok(output) => Json(output).into_response(),
+    match run_blocking(move || quota_cached_response(&config)).await {
+        Ok(val) => Json(val).into_response(),
         Err(err) => error_to_response(err),
     }
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct QuotaRefreshBody {
+    #[serde(default)]
+    engine: Option<String>,
+    #[serde(default)]
+    account_key: Option<String>,
+}
+
+static QUOTA_REFRESH_LIMITER: std::sync::Mutex<
+    std::collections::HashMap<(String, String), std::time::Instant>,
+> = std::sync::Mutex::new(std::collections::HashMap::new());
+
+/// `POST /api/v1/quota/refresh` -- refresh provider quota snapshots (rate-limited 1/5s per account_key).
+async fn quota_refresh(
+    State(config): State<AppState>,
+    body: Option<Json<QuotaRefreshBody>>,
+) -> Response {
+    let req = body.map(|b| b.0).unwrap_or_default();
+    let engine = req.engine.unwrap_or_else(|| {
+        config
+            .default_engine
+            .clone()
+            .unwrap_or_else(|| "agy".to_string())
+    });
+    let account_key = req
+        .account_key
+        .unwrap_or_else(|| config.quota.account_key.clone());
+
+    {
+        let mut guard = QUOTA_REFRESH_LIMITER
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let key = (engine.clone(), account_key.clone());
+        let now = std::time::Instant::now();
+        if let Some(last) = guard.get(&key) {
+            let elapsed = now.saturating_duration_since(*last);
+            if elapsed < std::time::Duration::from_secs(5) {
+                let retry_after = (5 - elapsed.as_secs()).max(1);
+                return (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    [("Retry-After", retry_after.to_string())],
+                    Json(serde_json::json!({
+                        "error": {
+                            "code": "rate_limited",
+                            "message": format!("quota refresh rate-limited; retry after {retry_after}s"),
+                        }
+                    })),
+                )
+                    .into_response();
+            }
+        }
+        guard.insert(key, now);
+    }
+
+    let config = Arc::clone(&config);
+    match run_blocking(move || quota_refresh_sync(&config, &engine, &account_key)).await {
+        Ok(snaps) => Json(serde_json::json!({ "snapshots": snaps })).into_response(),
+        Err(err) => error_to_response(err),
+    }
+}
+
+/// `GET /api/v1/quota/decisions` -- return the last 100 quota admission decisions.
+async fn quota_decisions() -> Response {
+    Json(serde_json::json!({
+        "decisions": crate::core::quota::recent_decisions(),
+    }))
+    .into_response()
+}
+
+fn quota_cached_response(config: &Config) -> anyhow::Result<serde_json::Value> {
+    let snapshots = match crate::core::job::open_state_db(&config.state_root) {
+        Ok(conn) => crate::core::quota::ledger::load_all_snapshots(&conn).unwrap_or_default(),
+        Err(_) => Vec::new(),
+    };
+    let engine = config.default_engine.as_deref().unwrap_or("agy");
+    let decision = crate::core::quota::policy::evaluate_snapshots(
+        &config.quota,
+        engine,
+        config.default_model.as_deref(),
+        &snapshots,
+        false,
+        chrono::Utc::now(),
+    );
+    Ok(serde_json::json!({
+        "buckets": [],
+        "fetched_at": serde_json::Value::Null,
+        "pacing": [],
+        "snapshots": snapshots,
+        "decision": decision,
+    }))
+}
+
+fn quota_refresh_sync(
+    config: &Config,
+    engine: &str,
+    account_key: &str,
+) -> anyhow::Result<Vec<crate::core::quota::model::QuotaSnapshot>> {
+    let conn = crate::core::job::open_state_db(&config.state_root)?;
+    let now = chrono::Utc::now();
+    let now_ts = now.timestamp();
+    let snaps = match engine {
+        "agy" => crate::core::quota::providers::agy::refresh_agy(config, account_key)?,
+        "claude" => vec![crate::core::quota::providers::claude::refresh_claude(
+            config,
+            account_key,
+        )?],
+        _ => vec![crate::core::quota::providers::ledger::snapshot_from_ledger(
+            &conn,
+            engine,
+            account_key,
+            &config.quota.budgets,
+            now,
+        )?],
+    };
+    for s in &snaps {
+        let _ = crate::core::quota::ledger::upsert_snapshot(&conn, s, now_ts);
+    }
+    Ok(snaps)
 }
 
 /// `POST /api/v1/remote-control/enable` -- enable and start the remote-control daemon.

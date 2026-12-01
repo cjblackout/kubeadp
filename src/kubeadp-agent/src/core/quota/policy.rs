@@ -1,0 +1,424 @@
+//! Quota policy configuration, admission evaluation, and decision history ring.
+
+use std::collections::VecDeque;
+use std::sync::Mutex;
+
+use chrono::{DateTime, SecondsFormat, Utc};
+use rusqlite::Connection;
+use serde::{Deserialize, Serialize};
+
+use crate::core::config::Config;
+use crate::core::job::open_state_db;
+
+use super::ledger::{load_all_snapshots, load_snapshot, upsert_snapshot};
+use super::model::{QuotaSnapshot, QuotaSource, WindowName};
+use super::pacing::evaluate_window;
+use super::providers::agy::{model_to_group, refresh_agy};
+use super::providers::claude::refresh_claude;
+use super::providers::ledger::{snapshot_from_ledger, LedgerBudgets};
+
+const DECISION_RING_CAP: usize = 100;
+
+static DECISION_RING: Mutex<VecDeque<QuotaDecision>> = Mutex::new(VecDeque::new());
+
+/// Enforcement mode for quota admission.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QuotaMode {
+    #[default]
+    Off,
+    Audit,
+    Warn,
+    Strict,
+}
+
+impl QuotaMode {
+    pub fn from_str_lossy(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "off" => Some(Self::Off),
+            "audit" => Some(Self::Audit),
+            "warn" => Some(Self::Warn),
+            "strict" => Some(Self::Strict),
+            _ => None,
+        }
+    }
+}
+
+/// Behaviour when the evaluated quota snapshot is older than `stale_after_secs`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OnStale {
+    #[default]
+    Allow,
+    Deny,
+}
+
+impl OnStale {
+    pub fn from_str_lossy(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "allow" => Some(Self::Allow),
+            "deny" => Some(Self::Deny),
+            _ => None,
+        }
+    }
+}
+
+/// Quota policy settings (from `[quota]` in config file and `KUBEADP_QUOTA_*` env).
+#[derive(Debug, Clone, PartialEq)]
+pub struct QuotaPolicyConfig {
+    pub mode: QuotaMode,
+    pub five_hour_min_remaining_percent: f64,
+    pub weekly_min_remaining_percent: f64,
+    pub weekly_pacing: bool,
+    pub five_hour_reserve_percent: f64,
+    pub weekly_reserve_percent: f64,
+    pub budgets: LedgerBudgets,
+    pub account_key: String,
+    pub min_refresh_interval_secs: u64,
+    pub stale_after_secs: u64,
+    pub on_stale: OnStale,
+}
+
+impl Default for QuotaPolicyConfig {
+    fn default() -> Self {
+        Self {
+            mode: QuotaMode::Off,
+            five_hour_min_remaining_percent: 10.0,
+            weekly_min_remaining_percent: 5.0,
+            weekly_pacing: false,
+            five_hour_reserve_percent: 0.0,
+            weekly_reserve_percent: 0.0,
+            budgets: LedgerBudgets::default(),
+            account_key: "default".to_string(),
+            min_refresh_interval_secs: 60,
+            stale_after_secs: 21_600,
+            on_stale: OnStale::Allow,
+        }
+    }
+}
+
+/// Result of evaluating quota admission for an `(engine, model)` request.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct QuotaDecision {
+    pub mode: QuotaMode,
+    pub allowed: bool,
+    pub would_deny: bool,
+    pub reasons: Vec<String>,
+    pub can_use_percent: f64,
+    pub stale: bool,
+    pub refreshed: bool,
+    pub engine: String,
+    pub decided_at: String,
+}
+
+fn push_decision(decision: &QuotaDecision) {
+    let mut guard = DECISION_RING.lock().unwrap_or_else(|p| p.into_inner());
+    if guard.len() >= DECISION_RING_CAP {
+        guard.pop_front();
+    }
+    guard.push_back(decision.clone());
+}
+
+/// Returns up to the last 100 [`QuotaDecision`]s (oldest first).
+pub fn recent_decisions() -> Vec<QuotaDecision> {
+    let guard = DECISION_RING.lock().unwrap_or_else(|p| p.into_inner());
+    guard.iter().cloned().collect()
+}
+
+fn is_stale(fetched_at_str: &str, now: DateTime<Utc>, threshold_secs: u64) -> bool {
+    let Ok(dt) = DateTime::parse_from_rfc3339(fetched_at_str) else {
+        return true;
+    };
+    let age = now
+        .signed_duration_since(dt.with_timezone(&Utc))
+        .num_seconds();
+    age < 0 || age as u64 > threshold_secs
+}
+
+/// Pure evaluation of `snapshots` against `policy` at `now`.
+pub fn evaluate_snapshots(
+    policy: &QuotaPolicyConfig,
+    engine: &str,
+    model: Option<&str>,
+    snapshots: &[QuotaSnapshot],
+    refreshed: bool,
+    now: DateTime<Utc>,
+) -> QuotaDecision {
+    let decided_at = now.to_rfc3339_opts(SecondsFormat::Secs, true);
+    if policy.mode == QuotaMode::Off {
+        return QuotaDecision {
+            mode: policy.mode,
+            allowed: true,
+            would_deny: false,
+            reasons: Vec::new(),
+            can_use_percent: 100.0,
+            stale: false,
+            refreshed,
+            engine: engine.to_string(),
+            decided_at,
+        };
+    }
+
+    let relevant: Vec<&QuotaSnapshot> = if engine == "agy" {
+        let agy_snaps: Vec<&QuotaSnapshot> =
+            snapshots.iter().filter(|s| s.engine == "agy").collect();
+        let owned: Vec<QuotaSnapshot> = agy_snaps.iter().map(|s| (*s).clone()).collect();
+        if let Some(group) = model_to_group(model, &owned) {
+            agy_snaps
+                .into_iter()
+                .filter(|s| s.windows.iter().any(|w| w.group == group))
+                .collect()
+        } else {
+            agy_snaps
+        }
+    } else {
+        snapshots.iter().filter(|s| s.engine == engine).collect()
+    };
+
+    if relevant.is_empty()
+        || relevant
+            .iter()
+            .all(|s| s.source == QuotaSource::None || s.windows.is_empty())
+    {
+        return QuotaDecision {
+            mode: policy.mode,
+            allowed: true,
+            would_deny: false,
+            reasons: Vec::new(),
+            can_use_percent: 100.0,
+            stale: false,
+            refreshed,
+            engine: engine.to_string(),
+            decided_at,
+        };
+    }
+
+    let mut reasons = Vec::new();
+    let mut min_can_use = f64::INFINITY;
+    let mut any_stale = false;
+
+    for snap in &relevant {
+        if is_stale(&snap.fetched_at, now, policy.stale_after_secs) {
+            any_stale = true;
+        }
+        for w in &snap.windows {
+            let (min_rem, reserve) = match w.name {
+                WindowName::FiveHour => (
+                    policy.five_hour_min_remaining_percent,
+                    policy.five_hour_reserve_percent,
+                ),
+                WindowName::Weekly => (
+                    policy.weekly_min_remaining_percent,
+                    policy.weekly_reserve_percent,
+                ),
+            };
+            let eval = evaluate_window(w, min_rem, reserve, policy.weekly_pacing, now);
+            min_can_use = min_can_use.min(eval.can_use_percent);
+            if let Some(r) = eval.reason {
+                reasons.push(r);
+            }
+        }
+    }
+
+    if any_stale && policy.on_stale == OnStale::Deny {
+        reasons.push(format!(
+            "quota snapshot for {engine} is stale (> {}s)",
+            policy.stale_after_secs
+        ));
+    }
+
+    let can_use_percent = if min_can_use.is_finite() {
+        min_can_use.max(0.0)
+    } else {
+        100.0
+    };
+    let would_deny = !reasons.is_empty();
+    let allowed = match policy.mode {
+        QuotaMode::Off | QuotaMode::Audit | QuotaMode::Warn => true,
+        QuotaMode::Strict => !would_deny,
+    };
+
+    QuotaDecision {
+        mode: policy.mode,
+        allowed,
+        would_deny,
+        reasons,
+        can_use_percent,
+        stale: any_stale,
+        refreshed,
+        engine: engine.to_string(),
+        decided_at,
+    }
+}
+
+fn load_cached_for_engine(conn: &Connection, engine: &str) -> Vec<(QuotaSnapshot, i64)> {
+    let all = load_all_snapshots(conn).unwrap_or_default();
+    let now_ts = Utc::now().timestamp();
+    all.into_iter()
+        .filter(|s| s.engine == engine)
+        .map(|s| {
+            let ts = DateTime::parse_from_rfc3339(&s.fetched_at)
+                .map(|d| d.timestamp())
+                .unwrap_or(now_ts);
+            (s, ts)
+        })
+        .collect()
+}
+
+/// Evaluates quota admission for `(engine, model)` using `config.quota`.
+///
+/// When `mode != Off`, refreshes the provider snapshot if the cached one is
+/// missing or older than `min_refresh_interval_secs`. A failed refresh falls
+/// back to the cache and never blocks admission.
+pub fn admit(config: &Config, engine: &str, model: Option<&str>) -> QuotaDecision {
+    let policy = &config.quota;
+    let now = Utc::now();
+    if policy.mode == QuotaMode::Off {
+        let decision = evaluate_snapshots(policy, engine, model, &[], false, now);
+        push_decision(&decision);
+        return decision;
+    }
+
+    let conn = match open_state_db(&config.state_root) {
+        Ok(c) => c,
+        Err(_) => {
+            let decision = evaluate_snapshots(policy, engine, model, &[], false, now);
+            push_decision(&decision);
+            return decision;
+        }
+    };
+
+    let mut refreshed = false;
+    let now_ts = now.timestamp();
+    let cached = load_cached_for_engine(&conn, engine);
+    let needs_refresh = cached.is_empty()
+        || cached
+            .iter()
+            .any(|(_, ts)| now_ts.saturating_sub(*ts) as u64 >= policy.min_refresh_interval_secs);
+
+    let snapshots: Vec<QuotaSnapshot> = if needs_refresh {
+        match engine {
+            "agy" => match refresh_agy(config, &policy.account_key) {
+                Ok(snaps) => {
+                    refreshed = true;
+                    for s in &snaps {
+                        let _ = upsert_snapshot(&conn, s, now_ts);
+                    }
+                    snaps
+                }
+                Err(_) => cached.into_iter().map(|(s, _)| s).collect(),
+            },
+            "claude" => match refresh_claude(config, &policy.account_key) {
+                Ok(snap) => {
+                    refreshed = true;
+                    let _ = upsert_snapshot(&conn, &snap, now_ts);
+                    vec![snap]
+                }
+                Err(_) => cached.into_iter().map(|(s, _)| s).collect(),
+            },
+            _ => {
+                match snapshot_from_ledger(&conn, engine, &policy.account_key, &policy.budgets, now)
+                {
+                    Ok(snap) => {
+                        let _ = upsert_snapshot(&conn, &snap, now_ts);
+                        vec![snap]
+                    }
+                    Err(_) => cached.into_iter().map(|(s, _)| s).collect(),
+                }
+            }
+        }
+    } else {
+        cached.into_iter().map(|(s, _)| s).collect()
+    };
+
+    // Also include single-key lookup if needed
+    let _ = load_snapshot(&conn, engine, &policy.account_key);
+
+    let decision = evaluate_snapshots(policy, engine, model, &snapshots, refreshed, now);
+    push_decision(&decision);
+    decision
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::quota::model::{ProviderStatus, QuotaVia, QuotaWindow};
+
+    fn dt(s: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
+    }
+
+    fn sample_snap(engine: &str, rem_5h: f64, fetched_at: &str) -> QuotaSnapshot {
+        QuotaSnapshot {
+            engine: engine.to_string(),
+            account_key: "default".to_string(),
+            source: QuotaSource::Native,
+            via: QuotaVia::Probe,
+            fetched_at: fetched_at.to_string(),
+            windows: vec![QuotaWindow {
+                name: WindowName::FiveHour,
+                group: "account".to_string(),
+                used_percent: 100.0 - rem_5h,
+                remaining_percent: rem_5h,
+                resets_at: "2026-10-01T17:00:00Z".to_string(),
+                provider_status: ProviderStatus::Allowed,
+            }],
+        }
+    }
+
+    #[test]
+    fn evaluate_snapshots_matrix() {
+        let now = dt("2026-10-01T12:00:00Z");
+        let fresh = "2026-10-01T11:55:00Z";
+        let old = "2026-10-01T00:00:00Z";
+
+        // Off mode always allows
+        let mut p = QuotaPolicyConfig::default();
+        let d_off = evaluate_snapshots(
+            &p,
+            "claude",
+            None,
+            &[sample_snap("claude", 0.0, fresh)],
+            false,
+            now,
+        );
+        assert!(d_off.allowed && !d_off.would_deny);
+
+        // Strict mode denies when below min_remaining_percent (10%)
+        p.mode = QuotaMode::Strict;
+        let d_strict = evaluate_snapshots(
+            &p,
+            "claude",
+            None,
+            &[sample_snap("claude", 5.0, fresh)],
+            false,
+            now,
+        );
+        assert!(!d_strict.allowed && d_strict.would_deny);
+
+        // Warn mode allows even when would_deny is true
+        p.mode = QuotaMode::Warn;
+        let d_warn = evaluate_snapshots(
+            &p,
+            "claude",
+            None,
+            &[sample_snap("claude", 5.0, fresh)],
+            false,
+            now,
+        );
+        assert!(d_warn.allowed && d_warn.would_deny);
+
+        // Stale + on_stale=deny in strict mode denies
+        p.mode = QuotaMode::Strict;
+        p.on_stale = OnStale::Deny;
+        let d_stale = evaluate_snapshots(
+            &p,
+            "claude",
+            None,
+            &[sample_snap("claude", 50.0, old)],
+            false,
+            now,
+        );
+        assert!(d_stale.stale && !d_stale.allowed && d_stale.would_deny);
+    }
+}

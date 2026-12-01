@@ -18,6 +18,7 @@ pub enum ErrorKind {
     Invalid,
     Internal,
     Forbidden,
+    TooManyRequests,
 }
 
 impl ErrorKind {
@@ -29,6 +30,7 @@ impl ErrorKind {
             ErrorKind::Invalid => 400,
             ErrorKind::Internal => 500,
             ErrorKind::Forbidden => 403,
+            ErrorKind::TooManyRequests => 429,
         }
     }
 }
@@ -58,6 +60,10 @@ impl AgentRunError {
             code,
             message: message.into(),
         }
+    }
+
+    pub fn quota_denied(message: impl Into<String>) -> Self {
+        Self::new(ErrorKind::TooManyRequests, "provider_quota_denied", message)
     }
 
     /// Unknown job / missing log / no in-progress auth flow (HTTP 404).
