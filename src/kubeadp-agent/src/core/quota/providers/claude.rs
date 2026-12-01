@@ -47,6 +47,7 @@ fn build_window(name: WindowName, obj: &Value) -> Option<QuotaWindow> {
         remaining_percent: remaining,
         resets_at,
         provider_status,
+        enforced: true,
     })
 }
 
@@ -101,6 +102,7 @@ pub fn parse_rate_limit_event_line(
             remaining_percent: remaining,
             resets_at,
             provider_status: status,
+            enforced: true,
         });
     }
 
@@ -111,6 +113,8 @@ pub fn parse_rate_limit_event_line(
         via,
         fetched_at: now.to_rfc3339_opts(SecondsFormat::Secs, true),
         windows,
+        provider: None,
+        note: None,
     })
 }
 

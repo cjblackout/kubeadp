@@ -216,6 +216,10 @@ pub struct QuotaConfigFile {
     pub stale_after_secs: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub on_stale: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opencode_tap: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub probe_opencode: Option<bool>,
 }
 
 /// Fully resolved, layered runtime configuration for the agent-run engine.
@@ -1177,6 +1181,12 @@ fn resolve_quota_policy(
         {
             p.on_stale = s;
         }
+        if let Some(v) = f.opencode_tap {
+            p.opencode_tap = v;
+        }
+        if let Some(v) = f.probe_opencode {
+            p.probe_opencode = v;
+        }
     }
 
     if let Some(m) = env_vars
@@ -1263,6 +1273,18 @@ fn resolve_quota_policy(
         .and_then(|s| crate::core::quota::OnStale::from_str_lossy(s))
     {
         p.on_stale = s;
+    }
+    if let Some(v) = env_vars
+        .get("KUBEADP_QUOTA_OPENCODE_TAP")
+        .and_then(|s| s.trim().parse::<bool>().ok())
+    {
+        p.opencode_tap = v;
+    }
+    if let Some(v) = env_vars
+        .get("KUBEADP_QUOTA_PROBE_OPENCODE")
+        .and_then(|s| s.trim().parse::<bool>().ok())
+    {
+        p.probe_opencode = v;
     }
     p
 }

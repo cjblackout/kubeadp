@@ -1027,6 +1027,13 @@ fn quota_refresh_sync(
             config,
             account_key,
         )?],
+        "opencode" => {
+            if config.quota.probe_opencode {
+                crate::core::quota::providers::opencode::refresh_opencode(config, account_key)?
+            } else {
+                Vec::new()
+            }
+        }
         _ => vec![crate::core::quota::providers::ledger::snapshot_from_ledger(
             &conn,
             engine,

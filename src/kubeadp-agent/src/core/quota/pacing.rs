@@ -160,6 +160,7 @@ mod tests {
             remaining_percent: 90.0,
             resets_at: "2026-10-08T00:00:00Z".to_string(),
             provider_status: ProviderStatus::Allowed,
+            enforced: true,
         };
         let eval_paced = evaluate_window(&w, 5.0, 2.0, true, now);
         assert!(!eval_paced.violated);

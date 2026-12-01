@@ -16,6 +16,7 @@ use super::pacing::evaluate_window;
 use super::providers::agy::{model_to_group, refresh_agy};
 use super::providers::claude::refresh_claude;
 use super::providers::ledger::{snapshot_from_ledger, LedgerBudgets};
+use super::providers::opencode::refresh_opencode;
 
 const DECISION_RING_CAP: usize = 100;
 
@@ -77,6 +78,8 @@ pub struct QuotaPolicyConfig {
     pub min_refresh_interval_secs: u64,
     pub stale_after_secs: u64,
     pub on_stale: OnStale,
+    pub opencode_tap: bool,
+    pub probe_opencode: bool,
 }
 
 impl Default for QuotaPolicyConfig {
@@ -93,6 +96,8 @@ impl Default for QuotaPolicyConfig {
             min_refresh_interval_secs: 60,
             stale_after_secs: 21_600,
             on_stale: OnStale::Allow,
+            opencode_tap: true,
+            probe_opencode: true,
         }
     }
 }
@@ -202,6 +207,9 @@ pub fn evaluate_snapshots(
             any_stale = true;
         }
         for w in &snap.windows {
+            if !w.enforced {
+                continue;
+            }
             let (min_rem, reserve) = match w.name {
                 WindowName::FiveHour => (
                     policy.five_hour_min_remaining_percent,
@@ -211,6 +219,11 @@ pub fn evaluate_snapshots(
                     policy.weekly_min_remaining_percent,
                     policy.weekly_reserve_percent,
                 ),
+                WindowName::RequestsPerMinute
+                | WindowName::TokensPerMinute
+                | WindowName::Budget => {
+                    continue;
+                }
             };
             let eval = evaluate_window(w, min_rem, reserve, policy.weekly_pacing, now);
             min_can_use = min_can_use.min(eval.can_use_percent);
@@ -316,6 +329,22 @@ pub fn admit(config: &Config, engine: &str, model: Option<&str>) -> QuotaDecisio
                 }
                 Err(_) => cached.into_iter().map(|(s, _)| s).collect(),
             },
+            "opencode" => {
+                if policy.probe_opencode {
+                    match refresh_opencode(config, &policy.account_key) {
+                        Ok(snaps) => {
+                            refreshed = true;
+                            for s in &snaps {
+                                let _ = upsert_snapshot(&conn, s, now_ts);
+                            }
+                            snaps
+                        }
+                        Err(_) => cached.into_iter().map(|(s, _)| s).collect(),
+                    }
+                } else {
+                    cached.into_iter().map(|(s, _)| s).collect()
+                }
+            }
             _ => {
                 match snapshot_from_ledger(&conn, engine, &policy.account_key, &policy.budgets, now)
                 {
@@ -362,7 +391,10 @@ mod tests {
                 remaining_percent: rem_5h,
                 resets_at: "2026-10-01T17:00:00Z".to_string(),
                 provider_status: ProviderStatus::Allowed,
+                enforced: true,
             }],
+            provider: None,
+            note: None,
         }
     }
 

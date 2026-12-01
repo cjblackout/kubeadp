@@ -1765,6 +1765,12 @@ sections; they are the separate trusted config of §4.2.
 | `agy_path` | `AGENT_RUN_AGY_PATH` | `/usr/local/libexec/agy` |
 | `claude_path` | `AGENT_RUN_CLAUDE_PATH` | `claude`; binary for claude jobs |
 | `opencode_path` | `AGENT_RUN_OPENCODE_PATH` | `opencode`; binary for opencode jobs |
+
+`[quota]`:
+| Key | Env | Default / Notes |
+|---|---|---|
+| `opencode_tap` | `KUBEADP_QUOTA_OPENCODE_TAP` | `true`; loopback reverse proxy harvesting opencode provider response headers (`via = passive`, `source = native`). Bypassed in sandbox `net: relay` mode (explicit probe still works). |
+| `probe_opencode` | `KUBEADP_QUOTA_PROBE_OPENCODE` | `true`; explicit provider probe on `POST /api/v1/quota/refresh` and `admit()` (10s timeout; 401/403/404 skipped for 6h per provider+endpoint). |
 | `default_model` | `AGENT_RUN_DEFAULT_MODEL` | passed to jobs |
 | `default_effort` | `AGENT_RUN_DEFAULT_EFFORT` | reasoning effort |
 | `default_base_branch` | `AGENT_RUN_DEFAULT_BASE_BRANCH` | `main` |
