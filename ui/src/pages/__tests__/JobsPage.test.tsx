@@ -97,12 +97,11 @@ describe('JobsPage', () => {
       expect(screen.getByText('gen-api-docs')).toBeInTheDocument();
     });
 
-    // Both adopted jobs name session s1 in their chip; each is a link to it
-    const s1Chips = screen.getAllByText('s1');
-    expect(s1Chips.length).toBeGreaterThan(0);
-    for (const chip of s1Chips) {
-      expect(chip.closest('a')).toHaveAttribute('href', '/sessions/test/s1');
-    }
+    // Both adopted jobs render an origin chip that links to their session
+    const sessionLinks = screen
+      .getAllByRole('link')
+      .filter((a) => a.getAttribute('href') === '/sessions/test/s1');
+    expect(sessionLinks.length).toBe(2);
 
     // Direct job (no origin label): plain "direct" text, not a link
     const direct = screen.getByText('direct');

@@ -562,9 +562,8 @@ function TeamPanel({ agent }: { agent: Agent }) {
           </ul>
           <p className="text-xs text-stone-500 leading-relaxed">
             Agents join a team by setting <span className="font-mono">spec.peerGroup</span> and leave by clearing
-            it. Every member authenticates under the shared Secret{' '}
-            <span className="font-mono">{team.secretName}</span>, so an orchestrator can start jobs on the workers
-            of its group.
+            it. Every member authenticates under the shared Secret shown above, so an orchestrator can start jobs
+            on the workers of its group.
           </p>
         </div>
       )}

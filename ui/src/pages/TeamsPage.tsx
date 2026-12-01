@@ -157,8 +157,8 @@ function TeamsPage() {
         </EmptyState>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {filtered.map(({ team, ns }) => (
-            <TeamCard key={`${ns}/${team.group}`} team={team} namespace={ns} />
+          {filtered.map(({ team, namespace }) => (
+            <TeamCard key={`${namespace}/${team.group}`} team={team} namespace={namespace} />
           ))}
         </div>
       )}
