@@ -679,8 +679,8 @@ mod tests {
         }
         assert_eq!(
             MIGRATIONS.last().map(|m| m.version),
-            Some(7),
-            "the highest migration must be 7 (a2a_audit)"
+            Some(8),
+            "the highest migration must be 8 (applied_sessions)"
         );
     }
 
