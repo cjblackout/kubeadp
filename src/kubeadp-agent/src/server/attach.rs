@@ -593,7 +593,6 @@ async fn handle_ws(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::orchestrate::session_control::MAX_SUBSCRIBER_QUEUE_BYTES;
 
     #[test]
     fn clamp_winsize_bounds() {
@@ -659,16 +658,21 @@ mod tests {
     async fn broadcaster_drops_slow_subscriber_without_blocking() {
         let b = PtyBroadcaster::default();
         let mut fast = b.subscribe();
-        let _slow = b.subscribe();
+        let mut slow = b.subscribe();
 
         let big_chunk = vec![b'a'; 512 * 1024];
         b.broadcast(&big_chunk);
-        b.broadcast(&big_chunk);
-        // Third chunk exceeds 1 MiB for _slow (which hasn't drained)
-        b.broadcast(b"third");
+        assert_eq!(fast.recv().await.unwrap().len(), 512 * 1024);
 
+        b.broadcast(&big_chunk);
         assert_eq!(fast.recv().await.unwrap().len(), 512 * 1024);
-        assert_eq!(fast.recv().await.unwrap().len(), 512 * 1024);
+
+        // Third chunk exceeds 1 MiB for `slow` (which hasn't drained), dropping it.
+        b.broadcast(b"third");
         assert_eq!(fast.recv().await.unwrap(), b"third");
+
+        assert_eq!(slow.recv().await.unwrap().len(), 512 * 1024);
+        assert_eq!(slow.recv().await.unwrap().len(), 512 * 1024);
+        assert!(slow.recv().await.is_none());
     }
 }
