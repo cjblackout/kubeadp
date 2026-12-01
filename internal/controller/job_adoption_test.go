@@ -17,7 +17,12 @@ import (
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
 	fakekubeadp "github.com/cjblackout/kubeadp/internal/kubeadp/fake"
+	ctrl "sigs.k8s.io/controller-runtime"
 )
+
+func ctrlRequest(name, namespace string) ctrl.Request {
+	return ctrl.Request{NamespacedName: types.NamespacedName{Name: name, Namespace: namespace}}
+}
 
 func adoptionTestScheme(t *testing.T) *runtime.Scheme {
 	t.Helper()
@@ -32,8 +37,8 @@ func adoptionTestScheme(t *testing.T) *runtime.Scheme {
 }
 
 // adoptionFixtures builds an orchestrator + a grouped worker whose status URL
-// points at the fake worker, plus the group Secret and group tombstone ConfigMap.
-func adoptionFixtures(t *testing.T, jobs ...*kubeadp.Job) (*JobAdoptionReconciler, *fakekubeadp.Worker, []client.Object, func()) {
+// points at the fake worker, plus the group Secret.
+func adoptionFixtures(t *testing.T, jobs ...*kubeadp.Job) (*fakekubeadp.Worker, []client.Object) {
 	t.Helper()
 	workerSrv := fakekubeadp.New("team-token")
 	t.Cleanup(workerSrv.Close)
@@ -63,7 +68,7 @@ func adoptionFixtures(t *testing.T, jobs ...*kubeadp.Job) (*JobAdoptionReconcile
 		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("team-token")},
 	}
 
-	return &JobAdoptionReconciler{}, workerSrv, []client.Object{orch, worker, secret}, func() {}
+	return workerSrv, []client.Object{orch, worker, secret}
 }
 
 func newAdoptionReconciler(t *testing.T, objs ...client.Object) *JobAdoptionReconciler {
@@ -84,7 +89,7 @@ func TestAdoptionCreatesJobCR(t *testing.T) {
 		JobsetID:  "jobset-1",
 		Origin:    "session",
 	}
-	_, workerSrv, _, _ := adoptionFixtures(t, workerJob)
+	workerSrv, _ := adoptionFixtures(t, workerJob)
 
 	orch := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "orch", Namespace: "default", UID: "uid-orch"},
@@ -140,7 +145,7 @@ func TestAdoptionCreatesJobCR(t *testing.T) {
 
 func TestAdoptionIdempotent(t *testing.T) {
 	workerJob := &kubeadp.Job{JobID: "abc12345", Status: "running", CreatedAt: time.Now().UTC().Format(time.RFC3339)}
-	_, workerSrv, _, _ := adoptionFixtures(t, workerJob)
+	workerSrv, _ := adoptionFixtures(t, workerJob)
 
 	orch := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "orch", Namespace: "default", UID: "uid-orch"},
@@ -180,7 +185,7 @@ func TestAdoptionIdempotent(t *testing.T) {
 
 func TestAdoptionSkipsTombstoned(t *testing.T) {
 	workerJob := &kubeadp.Job{JobID: "deadbeef", Status: "running", CreatedAt: time.Now().UTC().Format(time.RFC3339)}
-	_, workerSrv, _, _ := adoptionFixtures(t, workerJob)
+	workerSrv, _ := adoptionFixtures(t, workerJob)
 
 	orch := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "orch", Namespace: "default", UID: "uid-orch"},
@@ -224,7 +229,7 @@ func TestAdoptionCapPausesAndSetsCondition(t *testing.T) {
 	// Two worker jobs pending adoption; cap of 1 -> one adopted, condition set.
 	w1 := &kubeadp.Job{JobID: "aaa11111", Status: "running", CreatedAt: time.Now().UTC().Format(time.RFC3339)}
 	w2 := &kubeadp.Job{JobID: "bbb22222", Status: "running", CreatedAt: time.Now().UTC().Format(time.RFC3339)}
-	_, workerSrv, _, _ := adoptionFixtures(t, w1, w2)
+	workerSrv, _ := adoptionFixtures(t, w1, w2)
 
 	orch := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "orch", Namespace: "default", UID: "uid-orch"},
@@ -262,7 +267,7 @@ func TestAdoptionCapPausesAndSetsCondition(t *testing.T) {
 	if err := r.Get(ctx, types.NamespacedName{Name: "orch", Namespace: "default"}, gotOrch); err != nil {
 		t.Fatalf("get orch: %v", err)
 	}
-	cond := findConditionForTest(gotOrch.Status.Conditions, AdoptionConditionAdoptionCapped)
+	cond := findCondition(gotOrch.Status.Conditions, AdoptionConditionAdoptionCapped)
 	if cond == nil || cond.Status != metav1.ConditionTrue || cond.Reason != AdoptionReasonCapReached {
 		t.Fatalf("expected AdoptionCapped True/CapReached, got %+v", cond)
 	}
@@ -271,7 +276,7 @@ func TestAdoptionCapPausesAndSetsCondition(t *testing.T) {
 func TestAdoptionSkipsFinishedOlderThanLookback(t *testing.T) {
 	old := time.Now().Add(-48 * time.Hour).UTC().Format(time.RFC3339)
 	workerJob := &kubeadp.Job{JobID: "old99999", Status: "done", CreatedAt: old}
-	_, workerSrv, _, _ := adoptionFixtures(t, workerJob)
+	workerSrv, _ := adoptionFixtures(t, workerJob)
 
 	orch := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "orch", Namespace: "default", UID: "uid-orch"},
@@ -309,7 +314,7 @@ func TestAdoptionSkipsFinishedOlderThanLookback(t *testing.T) {
 
 func TestAdoptionDisabled(t *testing.T) {
 	workerJob := &kubeadp.Job{JobID: "ccc33333", Status: "running", CreatedAt: time.Now().UTC().Format(time.RFC3339)}
-	_, workerSrv, _, _ := adoptionFixtures(t, workerJob)
+	workerSrv, _ := adoptionFixtures(t, workerJob)
 
 	orch := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "orch", Namespace: "default", UID: "uid-orch"},

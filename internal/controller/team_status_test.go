@@ -77,8 +77,14 @@ func TestReconcileTeamStatus_Reasons(t *testing.T) {
 		agents []*kubeadpv1alpha1.Agent
 		reason string
 	}{
-		{"orchestrator only", []*kubeadpv1alpha1.Agent{teamAgent("o", kubeadpv1alpha1.AgentRoleOrchestrator, true)}, TeamReasonNoWorker},
-		{"worker only", []*kubeadpv1alpha1.Agent{teamAgent("w", kubeadpv1alpha1.AgentRoleWorker, true)}, TeamReasonNoOrchestrator},
+		{"orchestrator only", []*kubeadpv1alpha1.Agent{
+			teamAgent("o1", kubeadpv1alpha1.AgentRoleOrchestrator, true),
+			teamAgent("o2", kubeadpv1alpha1.AgentRoleOrchestrator, true),
+		}, TeamReasonNoWorker},
+		{"worker only", []*kubeadpv1alpha1.Agent{
+			teamAgent("w1", kubeadpv1alpha1.AgentRoleWorker, true),
+			teamAgent("w2", kubeadpv1alpha1.AgentRoleWorker, true),
+		}, TeamReasonNoOrchestrator},
 		{"single member", []*kubeadpv1alpha1.Agent{teamAgent("s", kubeadpv1alpha1.AgentRoleOrchestrator, true)}, TeamReasonSingleMember},
 	}
 	for _, tc := range cases {
