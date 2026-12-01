@@ -1036,7 +1036,7 @@ pub(crate) fn structured_value(line: &str) -> Option<(String, serde_json::Value)
 /// matching exactly as before.
 pub fn has_pending_background_task_signal(log: &str) -> bool {
     log.lines().any(|line| {
-        if classify_log_line(line) != LogPlane::Control {
+        if json_object_line(line).is_some() || classify_log_line(line) != LogPlane::Control {
             return false;
         }
         let lower = line.to_ascii_lowercase();
