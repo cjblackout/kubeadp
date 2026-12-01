@@ -3,7 +3,6 @@
 package handlers
 
 import (
-	"context"
 	"net/http"
 	"sort"
 
@@ -25,10 +24,6 @@ type InfoHandler struct {
 // NewInfoHandler creates a new InfoHandler
 func NewInfoHandler(c client.Client) *InfoHandler {
 	return &InfoHandler{defaultClient: c}
-}
-
-func (h *InfoHandler) getClient(ctx context.Context) client.Client {
-	return clientFromContext(ctx, h.defaultClient)
 }
 
 // GetInfo returns server information

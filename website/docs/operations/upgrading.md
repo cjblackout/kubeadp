@@ -18,6 +18,14 @@ This document describes how to upgrade kubeadp on an existing cluster.
 
 The API group is `kubeadp.io` (`kubeadp.io/v1alpha1`). Resources that were created under a previous API group are different objects: the controller does not read them. Re-apply your manifests with `apiVersion: kubeadp.io/v1alpha1` and the `kubeadp.io/...` annotations and labels, check the new resources, and delete the CRDs of the previous group afterwards (deleting a CRD deletes every object of that kind). RBAC rules and GitOps manifests that name the group change with it.
 
+## Notes for upgrades from fork.14 and fork.15
+
+- **System image pin.** The `job-submit` pod and the init containers use `KubeadpConfig.spec.systemImage` (the chart sets it from `kubeadpConfig.systemImage.image`; empty means the operator image). If it is pinned to an older release, new Job options fail inside the submit pod (for example `unknown flag: --model` from a fork.13 pin). Bump the pin together with the operator, or leave it empty.
+- **Client IP behind a proxy.** The server no longer trusts `X-Forwarded-For` / `True-Client-IP` from anyone. Set `server.trustedProxyCIDRs` (`--trusted-proxy-cidrs`) to the addresses of your ingress or gateway, otherwise every request, including share-link `allowedIPs` checks and rate limits, sees the proxy address.
+- **Pod hardening.** The controller and server containers now run with `readOnlyRootFilesystem: true` and the `RuntimeDefault` seccomp profile (override in `controller.securityContext`, `controller.podSecurityContext`, `server.securityContext`, `server.podSecurityContext`).
+- **RBAC.** `web-user` gains `jobs/resume` and `jobs/unrevert` and can only read the cluster configuration; the controller role no longer lists the legacy CRDs.
+- **Agent image.** Jobs no longer see the Git credentials or the secret file paths in their environment (see [Security](../security.md)); rotate Git tokens that were configured on Agents before this release.
+
 ## Upgrade Steps
 
 ### Step 1: Check Current Version

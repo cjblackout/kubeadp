@@ -13,16 +13,11 @@ rules:
   - agents
   - agenttemplates
   - agentsessions
-  - contexts
-  - cronworkflows
   - cronjobs
   - kubeadpconfigs
   - registries
   - projects
   - jobs
-  - webhooktriggers
-  - workflows
-  - workflowruns
   verbs:
   - get
   - list
@@ -51,16 +46,11 @@ rules:
   - agents/status
   - agenttemplates/status
   - agentsessions/status
-  - contexts/status
-  - cronworkflows/status
   - cronjobs/status
   - kubeadpconfigs/status
   - registries/status
   - projects/status
   - jobs/status
-  - webhooktriggers/status
-  - workflows/status
-  - workflowruns/status
   verbs:
   - get
   - update

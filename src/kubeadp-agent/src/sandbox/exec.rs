@@ -11,7 +11,41 @@
 //! 125).
 
 use std::ffi::CString;
+use std::fs::File;
+use std::io::Read;
 use std::path::{Path, PathBuf};
+
+use super::policy::SandboxPolicy;
+
+/// Post-condition check run immediately before execve:
+/// Verifies that every path in `policy.hide` (both lexical and canonicalized if it existed)
+/// cannot be read (> 0 bytes). If any hidden file is successfully opened and read returns > 0 bytes,
+/// aborts immediately with exit code 125.
+pub fn verify_hidden_paths(policy: &SandboxPolicy) {
+    for p in &policy.hide {
+        check_path_unreadable(p);
+        if let Ok(canon) = std::fs::canonicalize(p) {
+            if &canon != p {
+                check_path_unreadable(&canon);
+            }
+        }
+    }
+}
+
+fn check_path_unreadable(p: &Path) {
+    if let Ok(mut f) = File::open(p) {
+        let mut buf = [0u8; 1];
+        if let Ok(n) = f.read(&mut buf) {
+            if n > 0 {
+                eprintln!(
+                    "hidden file still readable: {}; refusing to start",
+                    p.display()
+                );
+                unsafe { libc::_exit(125) };
+            }
+        }
+    }
+}
 
 /// Default PATH used when the filtered environment carries no PATH (mirrors
 /// execvp's POSIX fallback).
@@ -166,5 +200,20 @@ mod tests {
         assert_eq!(exec_errno_code(libc::EACCES), 126);
         assert_eq!(exec_errno_code(libc::EIO), 125);
         assert_eq!(exec_errno_code(0), 125);
+    }
+
+    #[test]
+    fn test_verify_hidden_paths_passes_when_hidden_file_unreadable_or_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let unreadable_or_missing = dir.path().join("missing-secret");
+        let empty_file = dir.path().join("empty-secret");
+        std::fs::write(&empty_file, b"").unwrap();
+
+        let policy = SandboxPolicy {
+            hide: vec![unreadable_or_missing, empty_file],
+            ..Default::default()
+        };
+        // Should not exit or fail
+        verify_hidden_paths(&policy);
     }
 }

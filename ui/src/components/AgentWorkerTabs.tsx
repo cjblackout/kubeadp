@@ -8,26 +8,57 @@ interface Props {
   tab: string;
 }
 
+interface WorkerErrorBannerProps {
+  error: unknown;
+  agent: Agent;
+  onRetry: () => void;
+}
+
+const WorkerErrorBanner: React.FC<WorkerErrorBannerProps> = ({ error, agent, onRetry }) => {
+  const message = error instanceof Error ? error.message : String(error);
+  const suspended = Boolean(agent.serverStatus?.suspended);
+  const notReady = suspended || (agent.serverStatus != null && !agent.serverStatus.ready);
+  return (
+    <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-xs text-red-700 flex items-start justify-between gap-3">
+      <div className="space-y-1">
+        <p className="font-medium">Failed to query worker: {message}</p>
+        {notReady && (
+          <p className="text-red-600">
+            This Agent is currently {suspended ? 'suspended' : 'not ready'}. Resume or wait for it to become ready and retry.
+          </p>
+        )}
+      </div>
+      <button
+        type="button"
+        onClick={onRetry}
+        className="px-2.5 py-1 text-xs font-medium text-red-700 bg-white border border-red-200 rounded hover:bg-red-100 flex-shrink-0"
+      >
+        Retry
+      </button>
+    </div>
+  );
+};
+
 export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
   const { addToast } = useToast();
   const queryClient = useQueryClient();
 
   // Models Query
-  const { data: models, isLoading: loadingModels } = useQuery({
+  const { data: models, isLoading: loadingModels, error: modelsError, refetch: refetchModels } = useQuery({
     queryKey: ['agent-models', agent.namespace, agent.name],
     queryFn: () => api.getAgentWorkerModels(agent.namespace, agent.name),
     enabled: tab === 'models',
   });
 
   // Quota Query
-  const { data: quota, isLoading: loadingQuota, refetch: refetchQuota } = useQuery({
+  const { data: quota, isLoading: loadingQuota, error: quotaError, refetch: refetchQuota } = useQuery({
     queryKey: ['agent-quota', agent.namespace, agent.name],
     queryFn: () => api.getAgentWorkerQuota(agent.namespace, agent.name, true),
     enabled: tab === 'quota',
   });
 
   // Projects Query
-  const { data: projects, isLoading: loadingProjects } = useQuery({
+  const { data: projects, isLoading: loadingProjects, error: projectsError, refetch: refetchProjects } = useQuery({
     queryKey: ['agent-projects', agent.namespace, agent.name],
     queryFn: () => api.getAgentWorkerProjects(agent.namespace, agent.name),
     enabled: tab === 'projects',
@@ -36,7 +67,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
   // Jobs Query
   const [jobEngineFilter, setJobEngineFilter] = useState('');
   const [jobStatusFilter, setJobStatusFilter] = useState('');
-  const { data: jobs, isLoading: loadingJobs, refetch: refetchJobs } = useQuery({
+  const { data: jobs, isLoading: loadingJobs, error: jobsError, refetch: refetchJobs } = useQuery({
     queryKey: ['agent-jobs', agent.namespace, agent.name, jobEngineFilter, jobStatusFilter],
     queryFn: () => api.getAgentWorkerJobs(agent.namespace, agent.name, {
       engine: jobEngineFilter || undefined,
@@ -46,7 +77,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
   });
 
   // Auth Query & Mutations
-  const { data: authStatus, isLoading: loadingAuth, refetch: refetchAuth } = useQuery({
+  const { data: authStatus, isLoading: loadingAuth, error: authError, refetch: refetchAuth } = useQuery({
     queryKey: ['agent-auth', agent.namespace, agent.name],
     queryFn: () => api.getAgentWorkerAuthStatus(agent.namespace, agent.name),
     enabled: tab === 'auth',
@@ -85,14 +116,14 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
   });
 
   // Capabilities Query
-  const { data: caps, isLoading: loadingCaps } = useQuery({
+  const { data: caps, isLoading: loadingCaps, error: capsError, refetch: refetchCaps } = useQuery({
     queryKey: ['agent-caps', agent.namespace, agent.name],
     queryFn: () => api.getAgentWorkerCapabilities(agent.namespace, agent.name),
     enabled: tab === 'capabilities',
   });
 
   // Remote Control Query & Mutations
-  const { data: rcStatus, isLoading: loadingRC, refetch: refetchRC } = useQuery({
+  const { data: rcStatus, isLoading: loadingRC, error: rcError, refetch: refetchRC } = useQuery({
     queryKey: ['agent-rc', agent.namespace, agent.name],
     queryFn: () => api.getAgentWorkerRemoteControlStatus(agent.namespace, agent.name),
     enabled: tab === 'maintenance',
@@ -142,12 +173,14 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
         </h3>
         {loadingModels ? (
           <p className="text-xs text-stone-400">Loading models...</p>
+        ) : modelsError ? (
+          <WorkerErrorBanner error={modelsError} agent={agent} onRetry={() => refetchModels()} />
         ) : !models || models.length === 0 ? (
           <p className="text-xs text-stone-400 font-mono">No models reported by worker.</p>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
             {models.map((m, idx) => (
-              <div key={idx} className="bg-stone-50 border border-stone-200/80 rounded-lg px-3 py-2 text-xs font-mono text-stone-700 flex items-center justify-between">
+              <div key={idx} className="bg-stone-50 border border-stone-200/80 rounded-lg px-3 py-2 text-xs font-mono text-stone-700 flex items-center justify-between gap-3">
                 <span className="truncate">{m.id}</span>
                 {m.provider && (
                   <span className="text-[10px] px-1.5 py-0.5 rounded bg-stone-200/60 text-stone-500 ml-2">
@@ -165,7 +198,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
   if (tab === 'quota') {
     return (
       <div className="px-6 py-5 space-y-4">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-3">
           <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">
             Worker Quota & Rate Limits
           </h3>
@@ -178,13 +211,15 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
         </div>
         {loadingQuota ? (
           <p className="text-xs text-stone-400">Loading quota...</p>
+        ) : quotaError ? (
+          <WorkerErrorBanner error={quotaError} agent={agent} onRetry={() => refetchQuota()} />
         ) : !quota?.groups || Object.keys(quota.groups).length === 0 ? (
           <p className="text-xs text-stone-400 font-mono">No active quota limits or groups reported.</p>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {Object.entries(quota.groups).map(([grp, entry]) => (
               <div key={grp} className="bg-stone-50 border border-stone-200 rounded-lg p-3">
-                <div className="flex items-center justify-between mb-1">
+                <div className="flex items-center justify-between gap-3 mb-1">
                   <span className="text-xs font-medium text-stone-800 font-mono">{grp}</span>
                   {entry.remaining !== undefined && entry.limit !== undefined && (
                     <span className="text-xs font-mono text-stone-600 font-semibold">
@@ -211,12 +246,14 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
         </h3>
         {loadingProjects ? (
           <p className="text-xs text-stone-400">Loading projects...</p>
+        ) : projectsError ? (
+          <WorkerErrorBanner error={projectsError} agent={agent} onRetry={() => refetchProjects()} />
         ) : !projects || projects.length === 0 ? (
           <p className="text-xs text-stone-400 font-mono">No tracked projects found on worker.</p>
         ) : (
           <div className="space-y-2">
             {projects.map((proj) => (
-              <div key={proj.id} className="bg-stone-50 border border-stone-200 rounded-lg p-3 flex items-center justify-between">
+              <div key={proj.id} className="bg-stone-50 border border-stone-200 rounded-lg p-3 flex items-center justify-between gap-3">
                 <div>
                   <h4 className="text-xs font-semibold text-stone-800 font-mono">{proj.name || proj.id}</h4>
                   {proj.path && <p className="text-[11px] text-stone-400 font-mono mt-0.5">{proj.path}</p>}
@@ -271,6 +308,8 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
 
         {loadingJobs ? (
           <p className="text-xs text-stone-400">Loading jobs...</p>
+        ) : jobsError ? (
+          <WorkerErrorBanner error={jobsError} agent={agent} onRetry={() => refetchJobs()} />
         ) : !jobs || jobs.length === 0 ? (
           <p className="text-xs text-stone-400 font-mono">No jobs found on worker storage.</p>
         ) : (
@@ -323,10 +362,12 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
 
         {loadingAuth ? (
           <p className="text-xs text-stone-400">Loading auth state...</p>
+        ) : authError ? (
+          <WorkerErrorBanner error={authError} agent={agent} onRetry={() => refetchAuth()} />
         ) : (
           <div className="space-y-4">
             <div className="bg-stone-50 border border-stone-200 rounded-lg p-4">
-              <div className="flex items-center justify-between mb-2">
+              <div className="flex items-center justify-between gap-3 mb-2">
                 <span className="text-xs font-medium text-stone-700">Overall Status:</span>
                 <span className={`text-xs font-semibold px-2 py-0.5 rounded ${
                   authStatus?.authenticated ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'
@@ -416,6 +457,8 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
         </h3>
         {loadingCaps ? (
           <p className="text-xs text-stone-400">Loading capabilities...</p>
+        ) : capsError ? (
+          <WorkerErrorBanner error={capsError} agent={agent} onRetry={() => refetchCaps()} />
         ) : matrices.length === 0 ? (
           <p className="text-xs text-stone-400 font-mono">No capabilities reported.</p>
         ) : (
@@ -426,7 +469,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
               </div>
               <div className="divide-y divide-stone-100">
                 {Object.entries(m.endpoints).map(([endpoint, support]) => (
-                  <div key={endpoint} className="px-4 py-2 flex items-center justify-between text-xs font-mono">
+                  <div key={endpoint} className="px-4 py-2 flex items-center justify-between gap-3 text-xs font-mono">
                     <span className="text-stone-700">{endpoint}</span>
                     <span className={`px-2 py-0.5 rounded text-[10px] font-semibold uppercase ${
                       support === 'native' ? 'bg-emerald-100 text-emerald-800' :
@@ -452,7 +495,12 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
           <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">
             Remote Control Daemon
           </h3>
-          <div className="bg-stone-50 border border-stone-200 rounded-lg p-4 flex items-center justify-between">
+          {rcError ? (
+            <WorkerErrorBanner error={rcError} agent={agent} onRetry={() => refetchRC()} />
+          ) : loadingRC ? (
+            <p className="text-xs text-stone-400">Loading remote control status...</p>
+          ) : (
+          <div className="bg-stone-50 border border-stone-200 rounded-lg p-4 flex items-center justify-between gap-3">
             <div>
               <p className="text-xs font-medium text-stone-800">
                 Daemon State: <span className="font-mono font-semibold">{rcStatus?.enabled ? 'Active / Enabled' : 'Disabled'}</span>
@@ -479,6 +527,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
               )}
             </div>
           </div>
+          )}
         </div>
 
         <div>

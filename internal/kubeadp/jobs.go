@@ -268,7 +268,7 @@ func (c *Client) Events(ctx context.Context, jobID string) (<-chan Event, error)
 	}
 	req.Header.Set("Accept", "text/event-stream")
 
-	resp, err := c.HTTP.Do(req)
+	resp, err := c.streamingHTTPClient().Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("connecting sse: %w", err)
 	}
@@ -452,7 +452,7 @@ func (c *Client) Export(ctx context.Context, jobID string) (io.ReadCloser, error
 		req.Header.Set("Authorization", "Bearer "+c.Token)
 	}
 
-	resp, err := c.HTTP.Do(req)
+	resp, err := c.streamingHTTPClient().Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("executing export request: %w", err)
 	}

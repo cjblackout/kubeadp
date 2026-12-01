@@ -43,7 +43,7 @@ var rootCmd = &cobra.Command{
 	Long: `kubeoc is the kubeadp CLI for managing agents and jobs.
 
 Commands:
-  get agents|jobs|cronjobs|agenttemplates   List resources
+  get agents|jobs|cronjobs|agenttemplates|agentsessions|registries   List resources
   agent attach|suspend|resume|share|unshare   Interact with agents
   job stop|logs                               Manage jobs
   cronjob trigger|suspend|resume             Manage CronJobs
@@ -139,6 +139,38 @@ PowerShell:
 	return cmd
 }
 
+func getClientConfig() clientcmd.ClientConfig {
+	kubeconfigPath := kubeconfigFlag
+	if kubeconfigPath == "" {
+		kubeconfigPath = os.Getenv("KUBEADP_KUBECONFIG")
+	}
+
+	var loadingRules *clientcmd.ClientConfigLoadingRules
+	if kubeconfigPath != "" {
+		loadingRules = &clientcmd.ClientConfigLoadingRules{ExplicitPath: kubeconfigPath}
+	} else {
+		loadingRules = clientcmd.NewDefaultClientConfigLoadingRules()
+	}
+
+	configOverrides := &clientcmd.ConfigOverrides{}
+	if contextFlag != "" {
+		configOverrides.CurrentContext = contextFlag
+	}
+	return clientcmd.NewNonInteractiveDeferredLoadingClientConfig(loadingRules, configOverrides)
+}
+
+// resolveNamespace returns flagValue when explicitly provided, otherwise falls
+// back to the active kubeconfig context namespace, and finally "default".
+func resolveNamespace(flagValue string) string {
+	if flagValue != "" {
+		return flagValue
+	}
+	if ns, _, err := getClientConfig().Namespace(); err == nil && ns != "" {
+		return ns
+	}
+	return "default"
+}
+
 // getKubeConfig returns a rest.Config with the following priority:
 //  1. --kubeconfig flag
 //  2. KUBEADP_KUBECONFIG env var (dedicated agent cluster config)
@@ -146,27 +178,7 @@ PowerShell:
 //  4. KUBECONFIG env var
 //  5. Default ~/.kube/config
 func getKubeConfig() (*rest.Config, error) {
-	kubeconfigPath := kubeconfigFlag
-	if kubeconfigPath == "" {
-		kubeconfigPath = os.Getenv("KUBEADP_KUBECONFIG")
-	}
-
-	if kubeconfigPath != "" {
-		if contextFlag != "" {
-			loadingRules := &clientcmd.ClientConfigLoadingRules{ExplicitPath: kubeconfigPath}
-			configOverrides := &clientcmd.ConfigOverrides{CurrentContext: contextFlag}
-			return clientcmd.NewNonInteractiveDeferredLoadingClientConfig(loadingRules, configOverrides).ClientConfig()
-		}
-		return clientcmd.BuildConfigFromFlags("", kubeconfigPath)
-	}
-
-	// Falls back to KUBECONFIG env var, then default path
-	loadingRules := clientcmd.NewDefaultClientConfigLoadingRules()
-	configOverrides := &clientcmd.ConfigOverrides{}
-	if contextFlag != "" {
-		configOverrides.CurrentContext = contextFlag
-	}
-	return clientcmd.NewNonInteractiveDeferredLoadingClientConfig(loadingRules, configOverrides).ClientConfig()
+	return getClientConfig().ClientConfig()
 }
 
 func main() {

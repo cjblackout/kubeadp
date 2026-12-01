@@ -133,7 +133,7 @@ func (r *JobReconciler) admitRetry(ctx context.Context, job *kubeadpv1alpha1.Job
 		if err != nil {
 			return admission{}, err
 		}
-		hasQuota, delay, err := r.checkAgentQuota(ctx, agent)
+		hasQuota, delay, err := r.checkAgentQuota(ctx, agent, cfg.quota)
 		if err != nil {
 			return admission{}, err
 		}

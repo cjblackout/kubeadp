@@ -4,6 +4,7 @@ import { useQuery, useMutation } from '@tanstack/react-query';
 import api from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import Breadcrumbs from '../components/Breadcrumbs';
+import ConfirmDialog from '../components/ConfirmDialog';
 import TimeAgo from '../components/TimeAgo';
 
 function AgentSessionDetailPage() {
@@ -11,6 +12,7 @@ function AgentSessionDetailPage() {
   const navigate = useNavigate();
   const { addToast } = useToast();
   const [inputText, setInputText] = useState('');
+  const [showDeleteDialog, setShowDeleteDialog] = useState(false);
 
   const { data: session, isLoading, error, refetch } = useQuery({
     queryKey: ['agentsession', namespace, name],
@@ -68,7 +70,20 @@ function AgentSessionDetailPage() {
   }
 
   if (error || !session) {
-    return <div className="p-8 text-center text-red-500">Error loading session</div>;
+    return (
+      <div className="p-8 text-center space-y-3">
+        <p className="text-red-600 font-medium">Error loading session</p>
+        <p className="text-xs text-stone-500">
+          {error instanceof Error ? error.message : 'Session not found'}
+        </p>
+        <Link
+          to="/sessions"
+          className="inline-block px-3 py-1.5 text-xs font-medium text-primary-600 hover:underline"
+        >
+          Back to Sessions
+        </Link>
+      </div>
+    );
   }
 
   return (
@@ -124,7 +139,7 @@ function AgentSessionDetailPage() {
               Restart Process
             </button>
             <button
-              onClick={() => deleteMutation.mutate()}
+              onClick={() => setShowDeleteDialog(true)}
               disabled={deleteMutation.isPending}
               className="px-3 py-1.5 text-xs font-medium text-rose-600 bg-rose-50 border border-rose-200 hover:bg-rose-100 rounded-lg disabled:opacity-50"
             >
@@ -181,7 +196,7 @@ function AgentSessionDetailPage() {
           </div>
 
           <div>
-            <div className="flex items-center justify-between mb-2">
+            <div className="flex items-center justify-between gap-3 mb-2">
               <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">
                 Session Output Ring Log
               </h3>
@@ -198,6 +213,19 @@ function AgentSessionDetailPage() {
           </div>
         </div>
       </div>
+
+      <ConfirmDialog
+        open={showDeleteDialog}
+        title="Delete Session"
+        message={`Are you sure you want to delete session "${session.name}"? This action cannot be undone.`}
+        confirmLabel="Delete"
+        variant="danger"
+        onConfirm={() => {
+          setShowDeleteDialog(false);
+          deleteMutation.mutate();
+        }}
+        onCancel={() => setShowDeleteDialog(false)}
+      />
     </div>
   );
 }

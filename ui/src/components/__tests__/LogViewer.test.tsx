@@ -306,4 +306,50 @@ describe('LogViewer', () => {
     render(<LogViewer {...defaultProps} podName={undefined} />);
     expect(MockEventSource.instances.length).toBe(0);
   });
+
+  it('reconnects with exponential backoff on SSE error while running', () => {
+    vi.useFakeTimers();
+    try {
+      const { unmount } = render(<LogViewer {...defaultProps} isRunning={true} />);
+      expect(MockEventSource.instances.length).toBe(1);
+
+      act(() => {
+        MockEventSource.instances[0].simulateOpen();
+        MockEventSource.instances[0].simulateError();
+      });
+
+      expect(screen.getByText('Connection lost, reconnecting...')).toBeInTheDocument();
+      expect(MockEventSource.instances.length).toBe(1);
+
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(MockEventSource.instances.length).toBe(2);
+
+      // Second error backs off to 2000ms
+      act(() => {
+        MockEventSource.instances[1].simulateError();
+      });
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(MockEventSource.instances.length).toBe(2);
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(MockEventSource.instances.length).toBe(3);
+
+      // Unmount cancels pending reconnect timer
+      act(() => {
+        MockEventSource.instances[2].simulateError();
+      });
+      unmount();
+      act(() => {
+        vi.advanceTimersByTime(10000);
+      });
+      expect(MockEventSource.instances.length).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

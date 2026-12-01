@@ -36,9 +36,11 @@ function TerminalPanel({ namespace, agentName, defaultMode = 'collapsed' }: Term
     setConnected(false);
   }, []);
 
+  const isOpen = mode !== 'collapsed';
+
   // Initialize terminal when expanded/maximized
   useEffect(() => {
-    if (mode === 'collapsed' || !termRef.current) {
+    if (!isOpen || !termRef.current) {
       return;
     }
 
@@ -118,7 +120,7 @@ function TerminalPanel({ namespace, agentName, defaultMode = 'collapsed' }: Term
     });
 
     return cleanup;
-  }, [mode, namespace, agentName, cleanup]);
+  }, [isOpen, namespace, agentName, cleanup]);
 
   // Re-fit terminal when mode changes between expanded/maximized
   useEffect(() => {
@@ -166,7 +168,7 @@ function TerminalPanel({ namespace, agentName, defaultMode = 'collapsed' }: Term
             backgroundImage: 'linear-gradient(rgba(255,255,255,.1) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.1) 1px, transparent 1px)',
             backgroundSize: '20px 20px'
           }} />
-          <div className="relative px-5 py-4 flex items-center justify-between">
+          <div className="relative px-5 py-4 flex items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <div className="w-9 h-9 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center group-hover:bg-emerald-500/20 transition-colors">
                 <svg className="w-4.5 h-4.5 text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
@@ -208,7 +210,7 @@ function TerminalPanel({ namespace, agentName, defaultMode = 'collapsed' }: Term
         style={isMaximized ? { animation: 'panel-maximize 0.2s cubic-bezier(0.16, 1, 0.3, 1)' } : undefined}
       >
         {/* Header bar */}
-        <div className="px-4 py-2 bg-stone-900/80 flex items-center justify-between flex-shrink-0 border-b border-stone-800/60">
+        <div className="px-4 py-2 bg-stone-900/80 flex items-center justify-between gap-3 flex-shrink-0 border-b border-stone-800/60">
           <div className="flex items-center space-x-2.5">
             <span className={`inline-block w-1.5 h-1.5 rounded-full ${connected ? 'bg-emerald-400' : 'bg-stone-600 animate-pulse'}`} />
             <span className="text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider">Terminal</span>

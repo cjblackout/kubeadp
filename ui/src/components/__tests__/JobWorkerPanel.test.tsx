@@ -23,6 +23,15 @@ describe('JobWorkerPanel', () => {
     expect(screen.getByText('all good')).toBeTruthy();
     expect(screen.getByText('3 in / 4 out')).toBeTruthy();
   });
+
+  it('displays a pendingPermissions badge when greater than zero', () => {
+    render(
+      <JobWorkerPanel
+        job={{ ...base, jobId: 'j1', worker: { status: 'running', pendingPermissions: 2 } }}
+      />,
+    );
+    expect(screen.getByRole('status')).toHaveTextContent('2 pending permissions');
+  });
 });
 
 describe('JobActionsPanel', () => {

@@ -73,7 +73,7 @@ function SuspendResumeButton({ namespace, name, suspended, onSuccess }: { namesp
 
 function ServerConnectCommands({ namespace, agentName }: { namespace: string; agentName: string }) {
   const kocCmd = `kubeoc agent attach ${agentName} -n ${namespace}`;
-  const goInstallCmd = 'go install github.com/cjblackout/kubeadp/cmd/kubeoc@latest';
+  const goInstallCmd = 'git clone https://github.com/cjblackout/kubeadp.git && cd kubeadp && go install ./cmd/kubeoc';
 
   return (
     <div>
@@ -215,7 +215,7 @@ function ShareLinkSection({ namespace, name, shareStatus }: {
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-3">
+      <div className="flex items-center justify-between gap-3 mb-3">
         <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">Share Link</h3>
         <button
           onClick={handleToggle}
@@ -873,7 +873,7 @@ function AgentDetailPage() {
                 <div className="space-y-2">
                   {agent.serverStatus.gitSyncStatuses.map((gs, idx) => (
                     <div key={idx} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-3">
                         <span className="font-medium text-sm text-stone-800">{gs.name}</span>
                         {gs.commitHash && (
                           <span className="text-[11px] font-mono text-stone-500 bg-stone-100 px-2 py-0.5 rounded">
@@ -918,7 +918,7 @@ function AgentDetailPage() {
                 <div className="space-y-2">
                   {agent.conditions.map((condition, idx) => (
                     <div key={idx} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-3">
                         <span className="font-medium text-sm text-stone-800">{condition.type}</span>
                         <span className={`text-[11px] px-2 py-0.5 rounded-md border font-medium ${
                           condition.status === 'True'
@@ -949,7 +949,7 @@ function AgentDetailPage() {
                 <div className="space-y-2">
                   {agent.credentials!.map((cred, idx) => (
                     <div key={idx} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-3">
                         <span className="font-medium text-sm text-stone-800">{cred.name}</span>
                         <span className="text-xs text-stone-400 font-mono">{cred.secretRef}</span>
                       </div>
@@ -974,7 +974,7 @@ function AgentDetailPage() {
                 <div className="space-y-2">
                   {agent.skills!.map((skill, idx) => (
                     <div key={idx} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-3">
                         <span className="font-medium text-sm text-stone-800">
                           {skill.name}
                         </span>
@@ -1013,7 +1013,7 @@ function AgentDetailPage() {
                 <div className="space-y-2">
                   {agent.plugins!.map((plugin, idx) => (
                     <div key={idx} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-3">
                         <span className="font-medium text-sm text-stone-800 font-mono">
                           {plugin.name}
                         </span>
@@ -1059,7 +1059,7 @@ function AgentDetailPage() {
                 <div className="space-y-2">
                   {agent.contexts!.map((ctx, idx) => (
                     <div key={idx} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-3">
                         <span className="font-medium text-sm text-stone-800">
                           {ctx.name || `Context ${idx + 1}`}
                         </span>
@@ -1120,7 +1120,7 @@ function AgentDetailPage() {
 
         {activeTab === 'sessions' && agent.role === 'orchestrator' && (
           <div className="px-6 py-5 space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-3">
               <h3 className="text-sm font-medium text-stone-200">Orchestrator Sessions</h3>
               <Link
                 to="/agentsessions"

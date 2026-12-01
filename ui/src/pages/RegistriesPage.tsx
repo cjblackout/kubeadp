@@ -70,7 +70,7 @@ function RegistriesPage() {
           <p className="text-red-700 text-sm">Error loading registries: {(error as Error).message}</p>
           <button
             onClick={() => refetch()}
-            className="mt-2 text-sm text-red-600 hover:text-red-800 font-medium"
+            className="mt-3 text-sm text-red-600 hover:text-red-800 font-medium"
           >
             Retry
           </button>
@@ -148,7 +148,7 @@ function RegistriesPage() {
 
         {/* Pagination */}
         {data?.pagination && data.pagination.totalCount > 0 && (
-          <div className="mt-6 flex items-center justify-between">
+          <div className="mt-6 flex items-center justify-between gap-3">
             <p className="text-xs text-stone-400">
               <span className="font-medium text-stone-600">{data.pagination.offset + 1}</span>
               {' '}-{' '}

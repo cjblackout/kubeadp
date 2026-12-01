@@ -17,15 +17,26 @@ kubeadp follows the principle of least privilege:
 
 ### Web UI User Permissions
 
-The Helm chart includes a `kubeadp-web-user` ClusterRole with all permissions needed to use the web dashboard. Bind it per namespace to grant team access:
+Every REST API route is protected by a default-deny authorization table (`RouteAuthzTable`) checked via Kubernetes `SubjectAccessReview`. The Helm chart includes a `<release>-web-user` ClusterRole (for example `kubeadp-web-user`) with all permissions needed to use the web dashboard. Bind it per namespace to grant team access, or enable the chart's example viewer/operator/admin ClusterRoles with `--set rbac.examples.enabled=true`:
 
 | Permission | Resource | Verbs | Used By |
 |-----------|----------|-------|---------|
-| View jobs and agents | `kubeadp.io` jobs, agents | get, list, watch | Dashboard, job list |
-| Manage jobs | `kubeadp.io` jobs | create, delete, patch | Job creation, stop, delete |
-| View pods | `""` pods | get, list | Job detail (pod status) |
-| Stream logs | `""` pods/log | get | Log viewer |
-| Web terminal | `""` pods/exec | create | Terminal to agent server pods |
+| View resources | `kubeadp.io` `jobs`, `cronjobs`, `agents`, `agenttemplates`, `agentsessions`, `registries` | get, list, watch | Dashboard, list/detail views |
+| Manage jobs | `kubeadp.io` `jobs` | create, delete, patch | Job creation, stop, delete |
+| Manage cronjobs | `kubeadp.io` `cronjobs` | create, update, delete, patch | CronJob management |
+| Manage agents | `kubeadp.io` `agents` | create, update, patch, delete | Agent management, suspend/resume, heartbeat |
+| Manage templates | `kubeadp.io` `agenttemplates` | create, update, delete | AgentTemplate management |
+| Manage sessions | `kubeadp.io` `agentsessions` | create, update, delete, patch | Orchestrator AgentSession management |
+| Manage registries | `kubeadp.io` `registries` | create, update, delete | Registry catalog management |
+| Cluster config | `kubeadp.io` `kubeadpconfigs` | get, list, watch, update | Cluster config page |
+| Inspect jobs | `kubeadp.io` `jobs/logs`, `jobs/session`, `jobs/export`, `jobs/diff`, `jobs/files`, `jobs/events`, `jobs/todo`, `jobs/permissions` | get | Job detail tabs, export |
+| Job actions | `kubeadp.io` `jobs/stop`, `jobs/retry`, `jobs/kill`, `jobs/commit`, `jobs/discard`, `jobs/clean`, `jobs/review`, `jobs/message`, `jobs/interrupt`, `jobs/pause`, `jobs/compact`, `jobs/fork`, `jobs/revert` | update | Job action bar |
+| Trigger cronjobs | `kubeadp.io` `cronjobs/trigger` | create | Manual CronJob trigger |
+| Agent share & terminal | `kubeadp.io` `agents/share` (`get`, `update`), `agents/terminal` (`create`) | get, update, create | Share links, web terminal |
+| Agent worker proxy | `kubeadp.io` `agents/worker/info`, `capabilities`, `models`, `quota`, `projects`, `jobs`, `auth` (`get`); `auth`, `maintenance`, `jobs` (`update`) | get, update | Agent worker tabs |
+| Session logs & input | `kubeadp.io` `agentsessions/logs` (`get`), `agentsessions/input` (`update`) | get, update | AgentSession detail page |
+| View pods & logs | `""` `pods` (`get`, `list`), `pods/log` (`get`) | get, list | Pod status, log viewer |
+| Web terminal exec | `""` `pods/exec` | create | Terminal to agent server pods |
 
 **Example: Grant access to a team in their namespace**
 
@@ -45,9 +56,9 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 ```
 
-**Restricted access (no terminal, logs only):**
+**Restricted access (read-only viewer, no terminal or mutations):**
 
-Create a custom ClusterRole without `pods/exec`:
+Create a custom ClusterRole with only read verbs and read subresources (or enable `rbac.examples.enabled=true` in the Helm chart to install pre-built viewer/operator/admin ClusterRoles):
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -56,8 +67,11 @@ metadata:
   name: kubeadp-viewer
 rules:
   - apiGroups: ["kubeadp.io"]
-    resources: ["jobs", "agents"]
+    resources: ["jobs", "cronjobs", "agents", "agenttemplates", "agentsessions", "registries"]
     verbs: ["get", "list", "watch"]
+  - apiGroups: ["kubeadp.io"]
+    resources: ["jobs/logs", "jobs/diff", "jobs/files", "jobs/events", "jobs/todo", "agentsessions/logs"]
+    verbs: ["get"]
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["get", "list"]
@@ -66,7 +80,7 @@ rules:
     verbs: ["get"]
 ```
 
-> **Note:** The web UI server enforces RBAC by impersonating the authenticated user for all Kubernetes API calls. Users will only see resources and actions they have permission for.
+> **Note:** The web UI server enforces RBAC by impersonating the authenticated user for all Kubernetes API calls and checking fine-grained subresources via `SubjectAccessReview`. Users will only see resources and actions they have permission for.
 
 ### CLI (`kubeoc`) Permissions
 
@@ -122,13 +136,13 @@ rules:
 
 > **Note:** `kubeoc agent attach` resolves the agent's server pod and execs into it in the agent's own namespace, using the user's own kubeconfig credentials. The user therefore needs `pods` (get, list) and `pods/exec` (create) in the agent's namespace — the `kubeadp-web-user` ClusterRole shipped in the chart already grants these, as does the `kubeoc-user` ClusterRole above.
 
-> **Note:** The web-user ClusterRole (`kubeadp-web-user`) included in the Helm chart already covers all CLI permissions. If a user already has the web-user role, no additional role is needed for `kubeoc`.
+> **Note:** The web-user ClusterRole (`<release>-web-user`) included in the Helm chart already covers all CLI permissions. If a user already has the web-user role, no additional role is needed for `kubeoc`.
 
 ## Credential Management
 
 - Secrets mounted with restrictive file permissions (default `0600`)
 - Supports both environment variable and file-based credential mounting
-- Git authentication via SecretRef (HTTPS or SSH)
+- Git authentication via SecretRef (HTTPS)
 
 ### Git Authentication for Private Repositories
 
@@ -185,34 +199,6 @@ contexts:
         name: github-git-credentials
     mountPath: source
 ```
-
-#### SSH Key Authentication
-
-For SSH-based authentication, create a Secret with an `ssh-privatekey` key
-and optionally an `ssh-known-hosts` key:
-
-```bash
-kubectl create secret generic git-ssh-credentials \
-  --from-file=ssh-privatekey=$HOME/.ssh/id_rsa \
-  --from-file=ssh-known-hosts=$HOME/.ssh/known_hosts
-```
-
-Then use an SSH repository URL:
-
-```yaml
-contexts:
-  - name: private-source
-    type: Git
-    git:
-      repository: git@github.com:org/private-repo.git
-      ref: main
-      secretRef:
-        name: git-ssh-credentials
-    mountPath: source
-```
-
-> **Security note:** If `ssh-known-hosts` is not provided, SSH host key verification is disabled.
-> Always provide `ssh-known-hosts` in production environments to prevent MITM attacks.
 
 #### Provider Username Reference
 
@@ -363,7 +349,7 @@ When [Agent Share Links](features/share-link.md) are enabled, the controller gen
 - **Token**: 32-byte random value, base64url-encoded (no padding)
 - **Storage**: Secret `{agent-name}-share` in the Agent's namespace
 - **Authentication**: Token-based, no Kubernetes credentials required
-- **Authorization**: Optional CIDR allowlist (`allowedIPs`) and expiry (`expiresAt`)
+- **Authorization**: Optional CIDR allowlist (`allowedIPs`) and expiry (`expiresAt`). The client IP is the direct peer address; behind a reverse proxy or gateway set `server.trustedProxyCIDRs` (chart) / `--trusted-proxy-cidrs` to the proxy addresses so `X-Forwarded-For` is honoured for requests from them (otherwise every client appears with the proxy address and a forged header is never trusted)
 - **Audit**: All share link access is logged in the server access log
 - **Cleanup**: Secret and corresponding Deployment volume are removed when `share.enabled` is set to `false`
 
@@ -403,7 +389,8 @@ The controller creates one Secret per Agent, `<agent>-kubeadp`, owned by the Age
 - Job Pods mount only the `api-token` key, read-only with mode 0400, at `/etc/kubeadp-client`. The jobset root key never leaves the server Pod.
 - The controller and the kubeadp server read the token from the Secret to query job results and to proxy requests to the worker. The server adds the bearer header itself; the token is never forwarded to the browser, written to logs, events or status.
 - Agents get no Kubernetes API rights, as before.
-- The sandbox of a worker job only passes through environment variables on its allow-list. The controller sets `KUBEADP_SANDBOX_ENV_ALLOW` to `OPENCODE_*` plus the environment variable names of the Agent's env-type credentials (names only, never values).
+- The sandbox of a worker job only passes through environment variables on its allow-list (`default_env_allow`: for example `PATH`, `HOME`, `A2A_*`, `KUBEADP_JOBSET_ID`, `KUBEADP_JOBSET_CREDENTIALS_FILE`, `KUBEADP_SANDBOX_HOME`; extra names come from `worker.sandbox.envAllow`). The operator secret variables (`KUBEADP_API_TOKEN*`, `KUBEADP_JOBSET_ROOT_KEY*`, `KUBEADP_GIT_*`, `*_TOKEN_FILE`, `*_ROOT_KEY_FILE`, and any variable whose value is the path of the token or root key file) are hard-denied regardless of wildcard patterns or extra entries. Git host credentials (`KUBEADP_GIT_TOKEN_<n>`, `KUBEADP_GIT_USERNAME_<n>`, `KUBEADP_GIT_CREDENTIALS`) therefore never reach a job; they exist once per Git host in the worker and repo-sync only. Before the fork release that introduced the deny-list the wildcard `KUBEADP_*` passed them to jobs: rotate any Git token an Agent held at that time.
+- A secret file that the policy hides (the API token and the jobset root key) is replaced inside the job's sandbox by `/dev/null` (gVisor and Kata/runc backends alike): `ls` shows a character device (1, 3), `test -r` says readable, and a read returns 0 bytes. That is the masking working, not an exposure; check the size or read the content to tell. Right before the job process starts, the sandbox verifies that no hidden file still returns data and refuses to start (exit 125) otherwise, so an unsupported runtime fails closed instead of running unprotected.
 
 ## REST API Authorization Matrix
 

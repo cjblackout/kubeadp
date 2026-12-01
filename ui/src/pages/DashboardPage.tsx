@@ -83,7 +83,7 @@ function DashboardPage() {
 
   return (
     <div className="space-y-8 animate-fade-in">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-3">
         <div>
           <h1 className="font-display text-2xl font-bold text-stone-900 tracking-tight">Dashboard</h1>
           <p className="text-sm text-stone-500 mt-1">Overview of your AI agent jobs</p>
@@ -180,7 +180,7 @@ function DashboardPage() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Recent Jobs */}
         <div className="lg:col-span-2 bg-white rounded-xl border-0 overflow-hidden shadow-card">
-          <div className="px-5 py-4 border-b border-stone-100 flex items-center justify-between">
+          <div className="px-5 py-4 border-b border-stone-100 flex items-center justify-between gap-3">
             <h2 className="font-display text-sm font-semibold text-stone-900">Recent Jobs</h2>
             <Link to="/jobs" className="text-xs text-stone-500 hover:text-primary-600 transition-colors font-medium">
               View all
@@ -222,7 +222,7 @@ function DashboardPage() {
                     to={`/jobs/${job.namespace}/${job.name}`}
                     className="block px-5 py-3 hover:bg-stone-50/80 transition-colors"
                   >
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-3">
                       <div className="min-w-0 flex-1">
                         <p className="text-sm font-medium text-stone-800 truncate">
                           {job.name}
@@ -245,7 +245,7 @@ function DashboardPage() {
 
         {/* Agents */}
         <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card">
-          <div className="px-5 py-4 border-b border-stone-100 flex items-center justify-between">
+          <div className="px-5 py-4 border-b border-stone-100 flex items-center justify-between gap-3">
             <h2 className="font-display text-sm font-semibold text-stone-900">Agents</h2>
             <Link to="/agents" className="text-xs text-stone-500 hover:text-primary-600 transition-colors font-medium">
               View all
@@ -280,7 +280,7 @@ function DashboardPage() {
                     to={`/agents/${agent.namespace}/${agent.name}`}
                     className="block px-5 py-3 hover:bg-stone-50/80 transition-colors"
                   >
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-3">
                       <div className="min-w-0 flex-1">
                         <p className="text-sm font-medium text-stone-800 truncate">
                           {agent.name}

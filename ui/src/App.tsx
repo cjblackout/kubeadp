@@ -1,4 +1,5 @@
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import AuthGate from './components/AuthGate';
 import Layout from './components/Layout';
 import { NamespaceProvider } from './contexts/NamespaceContext';
 import DashboardPage from './pages/DashboardPage';
@@ -32,8 +33,15 @@ function App() {
         {/* Share terminal — standalone page, no admin Layout */}
         <Route path="s/:token" element={<ShareTerminalPage />} />
 
-        {/* Admin UI — full Layout with sidebar */}
-        <Route path="/" element={<Layout />}>
+        {/* Admin UI — full Layout with sidebar, protected by AuthGate */}
+        <Route
+          path="/"
+          element={
+            <AuthGate>
+              <Layout />
+            </AuthGate>
+          }
+        >
           <Route index element={<DashboardPage />} />
           <Route path="jobs" element={<JobsPage />} />
           <Route path="jobs/create" element={<JobCreatePage />} />

@@ -38,7 +38,7 @@ function AgentTemplatesPage() {
 
   return (
     <div className="animate-fade-in">
-      <div className="sm:flex sm:items-center sm:justify-between mb-6">
+      <div className="sm:flex sm:items-center sm:justify-between gap-4 mb-6 [&>a:last-child]:mt-4 sm:[&>a:last-child]:mt-0">
         <div>
           <h2 className="font-display text-2xl font-bold text-stone-900 tracking-tight">Agent Templates</h2>
           <p className="mt-1 text-sm text-stone-500">
@@ -81,7 +81,7 @@ function AgentTemplatesPage() {
           <p className="text-red-700 text-sm">Error loading templates: {(error as Error).message}</p>
           <button
             onClick={() => refetch()}
-            className="mt-2 text-sm text-red-600 hover:text-red-800 font-medium"
+            className="mt-3 text-sm text-red-600 hover:text-red-800 font-medium"
           >
             Retry
           </button>
@@ -149,7 +149,7 @@ function AgentTemplatesPage() {
 
         {/* Pagination */}
         {data?.pagination && data.pagination.totalCount > 0 && (
-          <div className="mt-6 flex items-center justify-between">
+          <div className="mt-6 flex items-center justify-between gap-3">
             <p className="text-xs text-stone-400">
               <span className="font-medium text-stone-600">{data.pagination.offset + 1}</span>
               {' '}-{' '}

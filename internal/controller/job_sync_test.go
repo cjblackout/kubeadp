@@ -285,7 +285,7 @@ func TestBuildJobSubmitCommandPerSpecField(t *testing.T) {
 		"--add-dir /shared/schemas",
 		"--add-dir /shared/docs",
 		"--print-timeout 15s",
-		"--hindsight=true",
+		"--hindsight=on",
 		"--hindsight-bank memory-bank-1",
 		"--hindsight-query api conventions",
 		"--from-patch-content patch-content",
@@ -413,5 +413,75 @@ func TestWorkerSyncNeverWritesAnEmptyWorkerStatus(t *testing.T) {
 	_ = cl.Get(context.Background(), key, &got)
 	if c := meta.FindStatusCondition(got.Status.Conditions, kubeadpv1alpha1.ConditionTypeWorkerReachable); c == nil || c.Status != metav1.ConditionFalse {
 		t.Fatalf("WorkerReachable=False expected: %+v", got.Status.Conditions)
+	}
+}
+
+func TestParseDiffStatVariants(t *testing.T) {
+	// 1. JSON
+	jsonPayload := `{"files":[{"status":"M","size":123,"path":"pkg/main.go"},{"status":"A","size":45,"path":"pkg/util.go"}]}`
+	st1 := parseDiffStat(jsonPayload)
+	if st1 == nil || st1.Files != 2 {
+		t.Fatalf("expected 2 files from JSON diff stat, got %+v", st1)
+	}
+
+	// 2. STATUS  SIZE  PATH text
+	textPayload := "M   123  pkg/main.go\nA    45  pkg/util.go\nD     0  old.go\n"
+	st2 := parseDiffStat(textPayload)
+	if st2 == nil || st2.Files != 3 {
+		t.Fatalf("expected 3 files from STATUS SIZE PATH, got %+v", st2)
+	}
+
+	// 3. Git diff summary
+	gitSummary := "3 files changed, 25 insertions(+), 5 deletions(-)"
+	st3 := parseDiffStat(gitSummary)
+	if st3 == nil || st3.Files != 3 || st3.Additions != 25 || st3.Deletions != 5 {
+		t.Fatalf("expected 3 files, 25 adds, 5 dels from git summary, got %+v", st3)
+	}
+}
+
+func TestUnreachableWorkerBeyondGraceMarksJobLostWhenPersistenceOff(t *testing.T) {
+	fw, scheme, objs := lifecycleFixture(t)
+	agent := objs[0].(*kubeadpv1alpha1.Agent)
+	agent.Status.Ready = false   // Agent not ready
+	agent.Spec.Persistence = nil // No persistence
+
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "j-unreach", Namespace: "default"},
+		Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase: kubeadpv1alpha1.JobPhaseRunning,
+			JobID: "w-1",
+			Conditions: []metav1.Condition{
+				{
+					Type:               kubeadpv1alpha1.ConditionTypeWorkerReachable,
+					Status:             metav1.ConditionFalse,
+					Reason:             kubeadpv1alpha1.ReasonWorkerUnreachable,
+					LastTransitionTime: metav1.NewTime(time.Now().Add(-3 * time.Minute)), // 3 mins ago (> 2m grace)
+				},
+			},
+		},
+	}
+
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).WithObjects(append(objs, job)...).Build()
+	r := &JobReconciler{Client: cl, Scheme: scheme}
+	fw.Close()
+
+	var j kubeadpv1alpha1.Job
+	_ = cl.Get(context.Background(), types.NamespacedName{Name: "j-unreach", Namespace: "default"}, &j)
+	_, err := r.syncWorkerJob(context.Background(), &j)
+	if err != nil {
+		t.Fatalf("syncWorkerJob error: %v", err)
+	}
+
+	var got kubeadpv1alpha1.Job
+	_ = cl.Get(context.Background(), types.NamespacedName{Name: "j-unreach", Namespace: "default"}, &got)
+	if got.Status.Phase != kubeadpv1alpha1.JobPhaseFailed {
+		t.Fatalf("expected phase Failed, got %s", got.Status.Phase)
+	}
+	if got.Status.Worker == nil || got.Status.Worker.Status != "lost" {
+		t.Fatalf("expected worker status lost, got %+v", got.Status.Worker)
+	}
+	if c := meta.FindStatusCondition(got.Status.Conditions, kubeadpv1alpha1.ConditionTypeJobLost); c == nil || c.Status != metav1.ConditionTrue {
+		t.Fatalf("expected JobLost condition, got %+v", got.Status.Conditions)
 	}
 }

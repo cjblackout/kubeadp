@@ -222,7 +222,7 @@ function ShareTerminalPage() {
   return (
     <div className="always-dark min-h-screen bg-stone-950 flex flex-col">
       {/* Header */}
-      <div className="px-4 py-2.5 bg-stone-900/80 flex items-center justify-between flex-shrink-0 border-b border-stone-800/60">
+      <div className="px-4 py-2.5 bg-stone-900/80 flex items-center justify-between gap-3 flex-shrink-0 border-b border-stone-800/60">
         <div className="flex items-center space-x-3">
           <div className="flex items-center space-x-2">
             <span className={`inline-block w-1.5 h-1.5 rounded-full ${statusDot}`} />
@@ -274,7 +274,7 @@ function ShareTerminalPage() {
       <div ref={termRef} className="flex-1 min-h-0" />
 
       {/* Footer */}
-      <div className="px-4 py-1.5 bg-stone-900/50 border-t border-stone-800/40 flex items-center justify-between flex-shrink-0">
+      <div className="px-4 py-1.5 bg-stone-900/50 border-t border-stone-800/40 flex items-center justify-between gap-3 flex-shrink-0">
         <span className="text-[10px] text-stone-700">Powered by kubeadp</span>
         {shareInfo.profile && (
           <span className="text-[10px] text-stone-600 truncate max-w-xs">{shareInfo.profile}</span>

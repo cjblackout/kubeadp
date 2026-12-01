@@ -232,7 +232,7 @@ function CronScheduleEditor({ value, onChange, timeZone }: CronScheduleEditorPro
           </p>
           <div className="space-y-1">
             {nextRuns.map((date, idx) => (
-              <div key={idx} className="flex items-center justify-between text-xs">
+              <div key={idx} className="flex items-center justify-between gap-3 text-xs">
                 <span className="text-stone-500 font-mono text-[11px]">
                   {date.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}
                 </span>
