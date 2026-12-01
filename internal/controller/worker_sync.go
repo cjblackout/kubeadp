@@ -117,6 +117,7 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 			})
 		}
 		agent.Status.Worker.Capabilities = list
+		agent.Status.Worker.Features = caps.Features
 	}
 
 	// 3. Models (capped at 200)

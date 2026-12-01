@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path"
+	"reflect"
 	"sort"
 	"strings"
 
@@ -17,6 +18,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/kubeadp"
 )
 
 const (
@@ -183,10 +185,52 @@ func renderSupervisorSession(s *kubeadpv1alpha1.AgentSession, workspaceDir strin
 	return out
 }
 
-// SessionConfigHash is the hash of the rendered supervisor entry of a session.
+// RenderSupervisorSession renders the supervisor configuration entry for a single AgentSession.
+func RenderSupervisorSession(s *kubeadpv1alpha1.AgentSession, workspaceDir string) any {
+	return renderSupervisorSession(s, workspaceDir)
+}
+
+// SessionConfigHash is the sha256 hex of the canonical JSON (sorted keys) of the rendered supervisor entry of a session.
 func SessionConfigHash(s *kubeadpv1alpha1.AgentSession, workspaceDir string) string {
 	b, _ := json.Marshal(renderSupervisorSession(s, workspaceDir))
-	return fmt.Sprintf("%x", sha256.Sum256(b))[:16]
+	var raw any
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return fmt.Sprintf("%x", sha256.Sum256(b))
+	}
+	canonical, _ := json.Marshal(raw)
+	return fmt.Sprintf("%x", sha256.Sum256(canonical))
+}
+
+// AgentHasFeature reports whether the Agent's worker status advertises the given feature flag.
+func AgentHasFeature(agent *kubeadpv1alpha1.Agent, feature string) bool {
+	if agent == nil || agent.Status.Worker == nil {
+		return false
+	}
+	for _, f := range agent.Status.Worker.Features {
+		if f == feature {
+			return true
+		}
+	}
+	return false
+}
+
+// SessionChangeClass classifies a change between two AgentSession specs.
+type SessionChangeClass struct {
+	Live            bool
+	RequiresPodRoll bool
+}
+
+// ClassifySessionChange determines whether a change between old and new AgentSession
+// can be applied live via the daemon API or requires an orchestrator pod roll.
+func ClassifySessionChange(oldSess, newSess *kubeadpv1alpha1.AgentSession) SessionChangeClass {
+	if oldSess == nil || newSess == nil {
+		return SessionChangeClass{Live: true}
+	}
+	if !reflect.DeepEqual(oldSess.Spec.Repo, newSess.Spec.Repo) ||
+		!reflect.DeepEqual(oldSess.Spec.Instructions, newSess.Spec.Instructions) {
+		return SessionChangeClass{RequiresPodRoll: true}
+	}
+	return SessionChangeClass{Live: true}
 }
 
 // sortedSessions returns the sessions ordered by name.
@@ -203,8 +247,10 @@ func RenderOrchestratorConfig(agent *kubeadpv1alpha1.Agent, sessions []kubeadpv1
 		cfg.HeartbeatIntervalSecs, cfg.StaleHeartbeatSecs, cfg.ShutdownGraceSecs = sv.HeartbeatIntervalSecs, sv.StaleHeartbeatSecs, sv.ShutdownGraceSecs
 		cfg.DefaultSandbox, cfg.ClaudeConfigDir = sv.DefaultSandbox, sv.ClaudeConfigDir
 	}
-	for _, s := range sortedSessions(sessions) {
-		cfg.Sessions = append(cfg.Sessions, renderSupervisorSession(&s, workspaceDir))
+	if !AgentHasFeature(agent, kubeadp.FeatureSessionsApply) {
+		for _, s := range sortedSessions(sessions) {
+			cfg.Sessions = append(cfg.Sessions, renderSupervisorSession(&s, workspaceDir))
+		}
 	}
 	b, _ := json.MarshalIndent(cfg, "", "  ")
 	return append(b, '\n')

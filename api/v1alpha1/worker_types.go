@@ -425,6 +425,11 @@ type WorkerStatus struct {
 	// +optional
 	Capabilities []WorkerCapability `json:"capabilities,omitempty"`
 
+	// Features advertised by the daemon on GET /api/v1/capabilities.
+	// +optional
+	// +listType=set
+	Features []string `json:"features,omitempty"`
+
 	// Models available on the worker, capped at 200 entries.
 	// +optional
 	// +kubebuilder:validation:MaxItems=200
