@@ -18,6 +18,7 @@ pub enum ErrorKind {
     Invalid,
     Internal,
     Forbidden,
+    TooManyRequests,
 }
 
 impl ErrorKind {
@@ -29,6 +30,7 @@ impl ErrorKind {
             ErrorKind::Invalid => 400,
             ErrorKind::Internal => 500,
             ErrorKind::Forbidden => 403,
+            ErrorKind::TooManyRequests => 429,
         }
     }
 }
@@ -58,6 +60,10 @@ impl AgentRunError {
             code,
             message: message.into(),
         }
+    }
+
+    pub fn quota_denied(message: impl Into<String>) -> Self {
+        Self::new(ErrorKind::TooManyRequests, "provider_quota_denied", message)
     }
 
     /// Unknown job / missing log / no in-progress auth flow (HTTP 404).
@@ -113,6 +119,7 @@ mod tests {
         assert_eq!(ErrorKind::Invalid.status_code(), 400);
         assert_eq!(ErrorKind::Internal.status_code(), 500);
         assert_eq!(ErrorKind::Forbidden.status_code(), 403);
+        assert_eq!(ErrorKind::TooManyRequests.status_code(), 429);
     }
 
     #[test]
@@ -124,6 +131,10 @@ mod tests {
         assert_eq!(
             AgentRunError::forbidden("a", "m").kind,
             ErrorKind::Forbidden
+        );
+        assert_eq!(
+            AgentRunError::quota_denied("m").kind,
+            ErrorKind::TooManyRequests
         );
         assert_eq!(AgentRunError::not_found("a", "m").code, "a");
         assert_eq!(AgentRunError::forbidden("a", "m").code, "a");

@@ -118,6 +118,48 @@ pub fn validate_session_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Validates a session name supplied via the sessions API (lowercase RFC1123-like,
+/// 1..=63 chars, `[a-z0-9-]`, starting and ending with `[a-z0-9]`, and not an
+/// 8-char hex job id).
+pub fn validate_api_session_name(name: &str) -> Result<(), String> {
+    if name.is_empty() || name.len() > 63 {
+        return Err(format!(
+            "invalid session name '{}': must be 1..=63 characters",
+            name
+        ));
+    }
+    let bytes = name.as_bytes();
+    let is_alnum = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
+    if !is_alnum(bytes[0])
+        || !is_alnum(bytes[bytes.len() - 1])
+        || !bytes.iter().all(|&b| is_alnum(b) || b == b'-')
+    {
+        return Err(format!(
+            "invalid session name '{}': must match lowercase RFC1123 label ([a-z0-9-])",
+            name
+        ));
+    }
+    validate_session_name(name)
+}
+
+/// Recursively canonicalizes a `serde_json::Value` so object keys are sorted
+/// in lexicographical (`BTreeMap`) order.
+pub fn canonical_json_value(val: serde_json::Value) -> serde_json::Value {
+    match val {
+        serde_json::Value::Object(map) => {
+            let mut sorted = std::collections::BTreeMap::new();
+            for (k, v) in map {
+                sorted.insert(k, canonical_json_value(v));
+            }
+            serde_json::Value::Object(sorted.into_iter().collect())
+        }
+        serde_json::Value::Array(arr) => {
+            serde_json::Value::Array(arr.into_iter().map(canonical_json_value).collect())
+        }
+        other => other,
+    }
+}
+
 /// Validates a single f64 duration field.
 /// Returns `Err(message)` if the value is negative, non-finite, or > 30 days.
 pub fn validate_duration_field(
@@ -481,6 +523,24 @@ impl SessionConfig {
             .or_else(|| default_session_engine.filter(|s| !s.trim().is_empty()))
             .unwrap_or("claude")
             .to_string()
+    }
+
+    /// Computes the canonical JSON string (sorted keys) and its SHA-256 hex digest.
+    pub fn canonical_json_and_hash(&self) -> Result<(String, String), serde_json::Error> {
+        let val = canonical_json_value(serde_json::to_value(self)?);
+        let canonical = serde_json::to_string(&val)?;
+        let digest = ring::digest::digest(&ring::digest::SHA256, canonical.as_bytes());
+        let mut hex = String::with_capacity(digest.as_ref().len() * 2);
+        for b in digest.as_ref() {
+            use std::fmt::Write;
+            let _ = write!(&mut hex, "{:02x}", b);
+        }
+        Ok((canonical, hex))
+    }
+
+    /// Computes the stable SHA-256 hex digest of the canonicalized config.
+    pub fn config_hash(&self) -> Result<String, serde_json::Error> {
+        self.canonical_json_and_hash().map(|(_, h)| h)
     }
 
     /// Validates all f64 duration fields.  Returns `Err` with a human-readable
@@ -1529,5 +1589,39 @@ mod sandbox_flag_tests {
         );
         let warnings = s.grants.as_mut().unwrap().sanitize("sess-dir");
         assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    #[test]
+    fn api_session_name_validation() {
+        assert!(validate_api_session_name("alpha-1").is_ok());
+        assert!(validate_api_session_name("a").is_ok());
+        assert!(validate_api_session_name("").is_err());
+        assert!(validate_api_session_name(&"a".repeat(64)).is_err());
+        assert!(validate_api_session_name("Upper-1").is_err());
+        assert!(validate_api_session_name("-bad").is_err());
+        assert!(validate_api_session_name("bad-").is_err());
+        assert!(validate_api_session_name("bad_name").is_err());
+        assert!(validate_api_session_name("0c99f41a").is_err());
+    }
+
+    #[test]
+    fn config_hash_is_stable_and_key_order_independent() {
+        let mut s1: SessionConfig = serde_json::from_value(serde_json::json!({
+            "name": "alpha",
+            "workdir": "/tmp/alpha",
+            "session_id": "sess-alpha",
+            "env": { "B": "2", "A": "1" }
+        }))
+        .unwrap();
+        let s2: SessionConfig = serde_json::from_value(serde_json::json!({
+            "session_id": "sess-alpha",
+            "env": { "A": "1", "B": "2" },
+            "workdir": "/tmp/alpha",
+            "name": "alpha"
+        }))
+        .unwrap();
+        assert_eq!(s1.config_hash().unwrap(), s2.config_hash().unwrap());
+        s1.sandbox = false;
+        assert_ne!(s1.config_hash().unwrap(), s2.config_hash().unwrap());
     }
 }

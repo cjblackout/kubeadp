@@ -1114,7 +1114,9 @@ fn run_session_iteration(
     struct PtySlotGuard<'a>(&'a Mutex<crate::orchestrate::pty::PtyInput>);
     impl Drop for PtySlotGuard<'_> {
         fn drop(&mut self) {
-            self.0.lock().unwrap_or_else(|e| e.into_inner()).take();
+            let mut guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            guard.take();
+            guard.notify_state_change();
         }
     }
     pty_input
@@ -1171,6 +1173,14 @@ fn run_session_iteration(
     let mut captured_status = None;
     let mut child_is_unkillable = false;
     let mut buf = [0u8; 1024];
+    let broadcaster = pty_input
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .broadcaster();
+    pty_input
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .notify_state_change();
 
     while !shutdown.load(Ordering::SeqCst) && !paused.load(Ordering::SeqCst) {
         match poll_and_read_pty(pty.master, &mut buf, 100) {
@@ -1180,6 +1190,9 @@ fn run_session_iteration(
             }
             Ok(Some(n)) => {
                 last_pty_output = Instant::now();
+                if let Some(ref b) = broadcaster {
+                    b.broadcast(&buf[..n]);
+                }
                 if session.prefix_output {
                     for &byte in &buf[..n] {
                         line_buf.push(byte);

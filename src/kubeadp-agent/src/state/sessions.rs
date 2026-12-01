@@ -309,6 +309,126 @@ impl SessionStore {
         })?;
         Ok(())
     }
+
+    /// Inserts or updates an API-applied session configuration in `applied_sessions`.
+    #[cfg(feature = "server")]
+    pub fn upsert_applied_session(
+        &self,
+        name: &str,
+        config_json: &str,
+        config_hash: &str,
+    ) -> Result<(), String> {
+        let db_path = StateDb::db_path(self.db.state_root());
+        let conn = self.db.connection().map_err(|e| {
+            format!(
+                "Failed to open state database {}: {:#}",
+                db_path.display(),
+                e
+            )
+        })?;
+        let now = now_epoch() as i64;
+        let tx = conn.unchecked_transaction().map_err(|e| {
+            format!(
+                "Failed to begin transaction on {}: {}",
+                db_path.display(),
+                e
+            )
+        })?;
+        tx.execute(
+            "INSERT INTO applied_sessions (name, config_json, config_hash, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?4)
+             ON CONFLICT(name) DO UPDATE SET
+                 config_json = excluded.config_json,
+                 config_hash = excluded.config_hash,
+                 updated_at = excluded.updated_at",
+            params![name, config_json, config_hash, now],
+        )
+        .map_err(|e| format!("Failed to upsert applied session '{}': {}", name, e))?;
+        tx.commit()
+            .map_err(|e| format!("Failed to commit applied session '{}': {}", name, e))?;
+        Ok(())
+    }
+
+    /// Removes an API-applied session from `applied_sessions`. Returns `true` if a row was deleted.
+    #[cfg(feature = "server")]
+    pub fn delete_applied_session(&self, name: &str) -> Result<bool, String> {
+        let db_path = StateDb::db_path(self.db.state_root());
+        let conn = self.db.connection().map_err(|e| {
+            format!(
+                "Failed to open state database {}: {:#}",
+                db_path.display(),
+                e
+            )
+        })?;
+        let tx = conn.unchecked_transaction().map_err(|e| {
+            format!(
+                "Failed to begin transaction on {}: {}",
+                db_path.display(),
+                e
+            )
+        })?;
+        let deleted = tx
+            .execute(
+                "DELETE FROM applied_sessions WHERE name = ?1",
+                params![name],
+            )
+            .map_err(|e| format!("Failed to delete applied session '{}': {}", name, e))?;
+        tx.commit()
+            .map_err(|e| format!("Failed to commit delete of '{}': {}", name, e))?;
+        Ok(deleted > 0)
+    }
+
+    /// Lists all persisted API-applied sessions ordered by name.
+    #[cfg(feature = "server")]
+    pub fn list_applied_sessions(&self) -> Result<Vec<AppliedSessionRow>, String> {
+        let db_path = StateDb::db_path(self.db.state_root());
+        if !db_path.exists() {
+            return Ok(Vec::new());
+        }
+        let conn = Connection::open_with_flags(&db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|e| {
+                format!(
+                    "Failed to open state database {} read-only: {}",
+                    db_path.display(),
+                    e
+                )
+            })?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))
+            .map_err(|e| format!("Failed to set busy timeout on {}: {}", db_path.display(), e))?;
+        let mut stmt = match conn.prepare(
+            "SELECT name, config_json, config_hash, created_at, updated_at FROM applied_sessions ORDER BY name ASC",
+        ) {
+            Ok(s) => s,
+            Err(e) if e.to_string().contains("no such table") => return Ok(Vec::new()),
+            Err(e) => return Err(format!("Failed to query applied_sessions: {}", e)),
+        };
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(AppliedSessionRow {
+                    name: row.get(0)?,
+                    config_json: row.get(1)?,
+                    config_hash: row.get(2)?,
+                    created_at: row.get(3)?,
+                    updated_at: row.get(4)?,
+                })
+            })
+            .map_err(|e| format!("Failed to read applied_sessions: {}", e))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|e| format!("Failed to decode applied_sessions row: {}", e))?);
+        }
+        Ok(out)
+    }
+}
+
+/// Persisted row from `applied_sessions`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppliedSessionRow {
+    pub name: String,
+    pub config_json: String,
+    pub config_hash: String,
+    pub created_at: i64,
+    pub updated_at: i64,
 }
 
 #[cfg(feature = "server")]

@@ -4,6 +4,10 @@
     "path": "/api/v1/jobs/{job_id}/clean"
   },
   {
+    "method": "DELETE",
+    "path": "/api/v1/sessions/{name}"
+  },
+  {
     "method": "GET",
     "path": "/api/v1/auth/status"
   },
@@ -73,6 +77,10 @@
   },
   {
     "method": "GET",
+    "path": "/api/v1/quota/decisions"
+  },
+  {
+    "method": "GET",
     "path": "/api/v1/remote-control/status"
   },
   {
@@ -90,6 +98,10 @@
   {
     "method": "GET",
     "path": "/api/v1/sessions/{name}"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/sessions/{name}/attach"
   },
   {
     "method": "GET",
@@ -181,6 +193,10 @@
   },
   {
     "method": "POST",
+    "path": "/api/v1/quota/refresh"
+  },
+  {
+    "method": "POST",
     "path": "/api/v1/remote-control/disable"
   },
   {
@@ -222,5 +238,9 @@
   {
     "method": "POST",
     "path": "/api/v1/sessions/{name}/stop"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/sessions/{name}"
   }
 ]

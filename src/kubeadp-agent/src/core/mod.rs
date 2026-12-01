@@ -35,6 +35,7 @@ pub mod max_runtime;
 pub mod migrations;
 pub mod output;
 pub mod proxy;
+pub mod quota;
 pub mod reaper;
 pub mod repos;
 pub mod reposync;
