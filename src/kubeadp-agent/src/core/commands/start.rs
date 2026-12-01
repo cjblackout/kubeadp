@@ -973,7 +973,8 @@ mod tests {
 
         let successes = handles
             .into_iter()
-            .filter(|h| h.join().unwrap().is_ok())
+            .map(|h| h.join().unwrap())
+            .filter(|r| r.is_ok())
             .count();
         assert_eq!(
             successes, 1,
