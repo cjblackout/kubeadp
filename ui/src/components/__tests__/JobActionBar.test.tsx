@@ -31,4 +31,49 @@ describe('JobActionBar retry', () => {
     fireEvent.click(screen.getByText('Retry'));
     expect((screen.getByText('Submit') as HTMLButtonElement).disabled).toBe(false);
   });
+
+  it('hides worker actions when unbound or lost', () => {
+    window.fetch = vi.fn(async () => new Response('{}', { status: 200 })) as unknown as typeof fetch;
+    const { rerender } = render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ToastProvider>
+          <JobActionBar namespace="ns" name="j" />
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+    expect(screen.queryByText('Retry')).toBeNull();
+
+    rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <ToastProvider>
+          <JobActionBar namespace="ns" name="j" jobId="j1" workerStatus="lost" />
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent(/lost/i);
+    expect(screen.queryByText('Retry')).toBeNull();
+  });
+
+  it('gates Pause and Resume by worker status', () => {
+    window.fetch = vi.fn(async () => new Response('{}', { status: 200 })) as unknown as typeof fetch;
+    const { rerender } = render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ToastProvider>
+          <JobActionBar namespace="ns" name="j" jobId="j1" workerStatus="running" />
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText('Pause')).toBeInTheDocument();
+    expect(screen.queryByText('Resume')).toBeNull();
+
+    rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <ToastProvider>
+          <JobActionBar namespace="ns" name="j" jobId="j1" workerStatus="paused" />
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText('Resume')).toBeInTheDocument();
+    expect(screen.queryByText('Pause')).toBeNull();
+  });
 });

@@ -36,9 +36,11 @@ function TerminalPanel({ namespace, agentName, defaultMode = 'collapsed' }: Term
     setConnected(false);
   }, []);
 
+  const isOpen = mode !== 'collapsed';
+
   // Initialize terminal when expanded/maximized
   useEffect(() => {
-    if (mode === 'collapsed' || !termRef.current) {
+    if (!isOpen || !termRef.current) {
       return;
     }
 
@@ -118,7 +120,7 @@ function TerminalPanel({ namespace, agentName, defaultMode = 'collapsed' }: Term
     });
 
     return cleanup;
-  }, [mode, namespace, agentName, cleanup]);
+  }, [isOpen, namespace, agentName, cleanup]);
 
   // Re-fit terminal when mode changes between expanded/maximized
   useEffect(() => {

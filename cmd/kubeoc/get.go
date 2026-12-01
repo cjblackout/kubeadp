@@ -26,9 +26,67 @@ func newGetCmd() *cobra.Command {
 	}
 	cmd.AddCommand(newGetAgentsCmd())
 	cmd.AddCommand(newGetAgentTemplatesCmd())
+	cmd.AddCommand(newGetAgentSessionsCmd())
 	cmd.AddCommand(newGetJobsCmd())
 	cmd.AddCommand(newGetCronJobsCmd())
 	cmd.AddCommand(newGetRegistriesCmd())
+	return cmd
+}
+
+func newGetAgentSessionsCmd() *cobra.Command {
+	var (
+		namespace string
+		output    string
+	)
+
+	cmd := &cobra.Command{
+		Use:     "agentsessions",
+		Aliases: []string{"agentsession", "sessions", "session"},
+		Short:   "List agent sessions",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, err := getKubeConfig()
+			if err != nil {
+				return fmt.Errorf("cannot connect to cluster: %w", err)
+			}
+
+			k8sClient, err := client.New(cfg, client.Options{Scheme: scheme})
+			if err != nil {
+				return fmt.Errorf("failed to create kubernetes client: %w", err)
+			}
+
+			var list kubeopenv1alpha1.AgentSessionList
+			var opts []client.ListOption
+			if namespace != "" {
+				opts = append(opts, client.InNamespace(namespace))
+			}
+			if err := k8sClient.List(cmd.Context(), &list, opts...); err != nil {
+				return fmt.Errorf("failed to list agent sessions: %w", err)
+			}
+
+			if handled, err := outputFormat(output, list.Items); handled {
+				return err
+			}
+
+			if len(list.Items) == 0 {
+				fmt.Println("No agent sessions found.")
+				return nil
+			}
+
+			w := tabwriter.NewWriter(os.Stdout, 0, 4, 3, ' ', 0)
+			_, _ = fmt.Fprintln(w, "NAMESPACE\tNAME\tAGENT\tPHASE")
+			for _, s := range list.Items {
+				phase := string(s.Status.Phase)
+				if phase == "" {
+					phase = "Unknown"
+				}
+				_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", s.Namespace, s.Name, s.Spec.AgentRef.Name, phase)
+			}
+			return w.Flush()
+		},
+	}
+
+	cmd.Flags().StringVarP(&namespace, "namespace", "n", "", "Filter by namespace (default: all namespaces)")
+	cmd.Flags().StringVarP(&output, "output", "o", "", "Output format: json, yaml")
 	return cmd
 }
 

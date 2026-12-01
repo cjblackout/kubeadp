@@ -73,7 +73,7 @@ function SuspendResumeButton({ namespace, name, suspended, onSuccess }: { namesp
 
 function ServerConnectCommands({ namespace, agentName }: { namespace: string; agentName: string }) {
   const kocCmd = `kubeoc agent attach ${agentName} -n ${namespace}`;
-  const goInstallCmd = 'go install github.com/kubeopencode/kubeopencode/cmd/kubeoc@latest';
+  const goInstallCmd = 'git clone https://github.com/cjblackout/kubeopencode.git && cd kubeopencode && go install ./cmd/kubeoc';
 
   return (
     <div>
