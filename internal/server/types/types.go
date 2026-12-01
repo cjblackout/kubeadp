@@ -44,8 +44,15 @@ type CreateAgentSessionRequest struct {
 	InstructionsFile string `json:"instructionsFile,omitempty"`
 	Sandbox          *bool  `json:"sandbox,omitempty"`
 }
+
+// ServerAuthInfo describes the authentication mode of the server
+type ServerAuthInfo struct {
+	Mode string `json:"mode"`
+}
+
 type ServerInfo struct {
-	Version string `json:"version"`
+	Version string         `json:"version"`
+	Auth    ServerAuthInfo `json:"auth"`
 }
 
 // NamespaceList represents a list of namespaces

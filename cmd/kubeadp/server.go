@@ -161,6 +161,10 @@ func runServer(cmd *cobra.Command, args []string) error {
 		log.Info("OIDC login enabled", "issuer", oidcIssuer, "clientId", oidcClientID)
 	}
 
+	if mode := server.AuthMode(serverOpts); mode == "disabled" || mode == "anonymous" {
+		log.Info("WARNING: login is disabled: every client that can reach this server acts with the server's permissions", "authMode", mode)
+	}
+
 	// Create the server
 	srv, err := server.New(serverOpts)
 	if err != nil {

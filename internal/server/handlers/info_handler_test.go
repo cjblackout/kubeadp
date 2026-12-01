@@ -27,7 +27,7 @@ import (
 func TestInfoHandler_GetInfo(t *testing.T) {
 	scheme := newTestScheme()
 	k8sClient := fake.NewClientBuilder().WithScheme(scheme).Build()
-	handler := NewInfoHandler(k8sClient)
+	handler := NewInfoHandler(k8sClient, "token")
 
 	// Override Version for deterministic test
 	oldVersion := Version
@@ -51,6 +51,9 @@ func TestInfoHandler_GetInfo(t *testing.T) {
 
 	if resp.Version != "v0.0.1-test" {
 		t.Errorf("expected version %q, got %q", "v0.0.1-test", resp.Version)
+	}
+	if resp.Auth.Mode != "token" {
+		t.Errorf("expected auth mode %q, got %q", "token", resp.Auth.Mode)
 	}
 }
 
@@ -99,7 +102,7 @@ func TestInfoHandler_ListNamespaces(t *testing.T) {
 				WithScheme(scheme).
 				WithRuntimeObjects(tt.objects...).
 				Build()
-			handler := NewInfoHandler(k8sClient)
+			handler := NewInfoHandler(k8sClient, "token")
 
 			w := httptest.NewRecorder()
 			r := httptest.NewRequest(http.MethodGet, "/api/v1/namespaces", nil)
@@ -144,7 +147,7 @@ func TestInfoHandler_ListNamespacesDoesNotNeedCallerAccessToNamespaces(t *testin
 	r := httptest.NewRequest(http.MethodGet, "/api/v1/namespaces", nil)
 	r = r.WithContext(context.WithValue(r.Context(), ClientContextKey{}, client.Client(caller)))
 	w := httptest.NewRecorder()
-	NewInfoHandler(server).ListNamespaces(w, r)
+	NewInfoHandler(server, "token").ListNamespaces(w, r)
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "team-a") {
 		t.Fatalf("expected 200 with team-a, got %d %s", w.Code, w.Body.String())
 	}

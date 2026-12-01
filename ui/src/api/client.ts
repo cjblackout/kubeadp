@@ -706,8 +706,13 @@ export interface CreateCronJobRequest {
   contexts?: ContextItem[];
 }
 
+export type AuthMode = 'token' | 'oidc' | 'anonymous' | 'disabled';
+
 export interface ServerInfo {
   version: string;
+  auth?: {
+    mode: AuthMode;
+  };
 }
 
 export interface NamespaceList {

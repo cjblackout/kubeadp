@@ -561,3 +561,17 @@ subjects: [{kind: Group, name: "oidc:admins", apiGroup: rbac.authorization.k8s.i
 **Provider notes.** Keycloak: add a Group Membership mapper (full path off, add to ID token) or use `realm_access.roles`; allow `offline_access` for refresh (a user or client that may not have offline tokens is not locked out: when the provider refuses the scope, the server retries the login once without it and remembers that for the browser, so the session then lasts as long as the provider's SSO session); when the server reaches Keycloak on an in-cluster address set `discoveryUrl` (the document's issuer must still equal `issuer`). Authelia: scopes `openid profile email groups offline_access`. Entra ID and Okta: use the group/role claim your tenant emits (Entra sends group object IDs and may omit the claim for users in many groups). Google emits no groups claim; use `requiredClaims` such as `hd` and bind RBAC to users.
 
 **Flags** (`kubeadp server`): `--oidc-issuer`, `--oidc-discovery-url`, `--oidc-client-id`, `--oidc-redirect-url`, `--oidc-scopes`, `--oidc-username-claim`, `--oidc-groups-claim`, `--oidc-username-prefix`, `--oidc-groups-prefix`, `--oidc-allowed-groups`, `--oidc-required-groups`, `--oidc-required-claim`, `--oidc-extra-audiences`, `--oidc-allow-unverified-email`, `--oidc-auth-param`, `--oidc-session-lifetime`, `--oidc-post-logout-redirect-url`, `--oidc-ca-file`; secrets from the environment: `KUBEADP_OIDC_COOKIE_SECRET`, `KUBEADP_OIDC_CLIENT_SECRET`.
+
+## Turning login off
+
+Dashboard and API authentication is enabled by default (`server.auth.enabled: true` in the Helm chart). To turn login off completely:
+
+```yaml
+server:
+  auth:
+    enabled: false
+```
+
+When `server.auth.enabled` is `false` (or `server.auth.allowAnonymous` is `true`), the server skips token/OIDC verification and `SubjectAccessReview` checks, and every handler executes using the server ServiceAccount's own permissions. The dashboard hides the sign-in screen and the Sign out button, and displays a non-dismissible warning banner.
+
+> **WARNING:** Every client that can reach the server acts with the server ServiceAccount's full permissions. Only disable login when the dashboard is protected by your own access control, such as a VPN, Tailscale/WireGuard, or an authenticating reverse proxy (for example OAuth2 Proxy or Authelia forward-auth).

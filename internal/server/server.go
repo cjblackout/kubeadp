@@ -63,6 +63,20 @@ type Options struct {
 	TrustedProxyCIDRs []string
 }
 
+// AuthMode returns the effective authentication mode for the given server options.
+func AuthMode(opts Options) string {
+	if !opts.AuthEnabled {
+		return "disabled"
+	}
+	if opts.AuthAllowAnonymous {
+		return "anonymous"
+	}
+	if opts.OIDC != nil {
+		return "oidc"
+	}
+	return "token"
+}
+
 // Server is the kubeadp UI server
 type Server struct {
 	opts          Options
@@ -235,7 +249,7 @@ func (s *Server) setupRoutes() *chi.Mux {
 		// Create handlers with impersonation support
 		jobHandler := handlers.NewJobHandler(s.k8sClient, s.clientset, s.restConfig)
 		agentHandler := handlers.NewAgentHandler(s.k8sClient)
-		infoHandler := handlers.NewInfoHandler(s.k8sClient)
+		infoHandler := handlers.NewInfoHandler(s.k8sClient, AuthMode(s.opts))
 
 		// Register impersonation middleware that creates per-request clients
 		r.Use(s.impersonationMiddleware)
