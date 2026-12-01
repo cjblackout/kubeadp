@@ -1,26 +1,34 @@
 //! OpenCode provider adapter: config discovery, explicit probe, and snapshot mapping.
 
+#[cfg(any(feature = "cli", test))]
 use std::collections::HashMap;
 use std::path::PathBuf;
+#[cfg(any(feature = "cli", test))]
 use std::sync::{LazyLock, Mutex};
+#[cfg(feature = "cli")]
 use std::time::Duration;
 
 use anyhow::Result;
+#[cfg(feature = "cli")]
 use axum::http::{HeaderMap, HeaderName, HeaderValue};
 use chrono::{DateTime, SecondsFormat, Utc};
-use serde_json::{json, Value};
+#[cfg(feature = "cli")]
+use serde_json::json;
+use serde_json::Value;
 
 use crate::core::config::Config;
 use crate::core::quota::model::{QuotaSnapshot, QuotaSource, QuotaVia};
 
-use super::headers::{
-    detect_provider_kind, parse_headers, parse_openrouter_key_json, ProviderKind,
-    ProviderObservation,
-};
+use super::headers::{detect_provider_kind, ProviderKind, ProviderObservation};
+#[cfg(feature = "cli")]
+use super::headers::{parse_headers, parse_openrouter_key_json};
 
+#[cfg(feature = "cli")]
 const PROBE_TIMEOUT_SECS: u64 = 10;
+#[cfg(any(feature = "cli", test))]
 const PROBE_SKIP_TTL_SECS: i64 = 21_600; // 6 hours
 
+#[cfg(any(feature = "cli", test))]
 static PROBE_SKIP_CACHE: LazyLock<Mutex<HashMap<String, i64>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -118,6 +126,7 @@ pub fn parse_opencode_providers(config_json: &Value) -> Vec<OpenCodeProviderEntr
     out
 }
 
+#[cfg(any(feature = "cli", test))]
 pub fn should_skip_probe(cache_key: &str, now_ts: i64) -> bool {
     let mut guard = PROBE_SKIP_CACHE.lock().unwrap_or_else(|p| p.into_inner());
     if let Some(&until_ts) = guard.get(cache_key) {
@@ -129,6 +138,7 @@ pub fn should_skip_probe(cache_key: &str, now_ts: i64) -> bool {
     false
 }
 
+#[cfg(any(feature = "cli", test))]
 pub fn record_probe_failure(cache_key: &str, now_ts: i64) {
     let mut guard = PROBE_SKIP_CACHE.lock().unwrap_or_else(|p| p.into_inner());
     guard.insert(cache_key.to_string(), now_ts + PROBE_SKIP_TTL_SECS);
@@ -140,6 +150,7 @@ pub fn clear_probe_skip_cache() {
     guard.clear();
 }
 
+#[cfg(feature = "cli")]
 fn probe_endpoint_for(entry: &OpenCodeProviderEntry) -> (String, &'static str) {
     match entry.kind {
         ProviderKind::OpenRouter => {
@@ -338,8 +349,10 @@ mod tests {
         assert_eq!(snap.provider.as_deref(), Some("chat-hydra"));
         assert_eq!(snap.note.as_deref(), Some("no upstream limit reported"));
 
-        let mut policy = QuotaPolicyConfig::default();
-        policy.mode = QuotaMode::Strict;
+        let policy = QuotaPolicyConfig {
+            mode: QuotaMode::Strict,
+            ..Default::default()
+        };
         let decision = evaluate_snapshots(&policy, "opencode", None, &[snap], false, now);
         assert!(decision.allowed);
         assert!(!decision.would_deny);

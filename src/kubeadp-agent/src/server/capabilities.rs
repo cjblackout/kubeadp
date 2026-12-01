@@ -67,10 +67,13 @@ mod tests {
     fn features_included_only_when_non_empty() {
         let reg = EngineRegistry::new();
         let worker_val = capabilities_json_with_features(&reg, &[]);
-        assert!(worker_val.get("features").is_none());
+        let worker_features = worker_val["features"].as_array().unwrap();
+        assert!(worker_features.iter().any(|v| v == "quota.v2"));
+        assert!(!worker_features.iter().any(|v| v == "sessions.apply"));
 
         let orch_val = capabilities_json_with_features(&reg, &["sessions.apply"]);
         let features = orch_val["features"].as_array().unwrap();
+        assert!(features.iter().any(|v| v == "quota.v2"));
         assert!(features.iter().any(|v| v == "sessions.apply"));
     }
 }

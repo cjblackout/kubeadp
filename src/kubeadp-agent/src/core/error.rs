@@ -119,6 +119,7 @@ mod tests {
         assert_eq!(ErrorKind::Invalid.status_code(), 400);
         assert_eq!(ErrorKind::Internal.status_code(), 500);
         assert_eq!(ErrorKind::Forbidden.status_code(), 403);
+        assert_eq!(ErrorKind::TooManyRequests.status_code(), 429);
     }
 
     #[test]
@@ -130,6 +131,10 @@ mod tests {
         assert_eq!(
             AgentRunError::forbidden("a", "m").kind,
             ErrorKind::Forbidden
+        );
+        assert_eq!(
+            AgentRunError::quota_denied("m").kind,
+            ErrorKind::TooManyRequests
         );
         assert_eq!(AgentRunError::not_found("a", "m").code, "a");
         assert_eq!(AgentRunError::forbidden("a", "m").code, "a");
