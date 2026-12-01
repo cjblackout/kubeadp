@@ -157,8 +157,8 @@ func TestPrintAgentQuota(t *testing.T) {
 		Status: kubeadpv1alpha1.AgentStatus{
 			JobStartHistory: []kubeadpv1alpha1.JobStartRecord{
 				{JobName: "fresh", StartTime: metav1.Time{Time: now}},
+				{JobName: "thirty-minutes-ago", StartTime: metav1.Time{Time: now.Add(-30 * time.Minute)}},
 				{JobName: "two-hours-ago", StartTime: metav1.Time{Time: now.Add(-2 * time.Hour)}},
-				{JobName: "three-hours-ago", StartTime: metav1.Time{Time: now.Add(-3 * time.Hour)}},
 			},
 		},
 	}
