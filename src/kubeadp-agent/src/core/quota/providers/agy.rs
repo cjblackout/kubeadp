@@ -43,6 +43,7 @@ pub fn buckets_to_snapshots(
                 remaining_percent: remaining,
                 resets_at: b.resets_at.clone(),
                 provider_status,
+                enforced: true,
             });
     }
 
@@ -55,6 +56,8 @@ pub fn buckets_to_snapshots(
             via: QuotaVia::Probe,
             fetched_at: fetched_at_str.clone(),
             windows,
+            provider: None,
+            note: None,
         })
         .collect()
 }

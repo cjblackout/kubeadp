@@ -52,7 +52,7 @@ pub async fn capabilities_handler(
     sessions: Option<Extension<Arc<crate::server::sessions::SessionsApiState>>>,
 ) -> Response {
     let features: &[&str] = if sessions.is_some() {
-        &["sessions.apply"]
+        &["sessions.apply", "session.attach"]
     } else {
         &[]
     };

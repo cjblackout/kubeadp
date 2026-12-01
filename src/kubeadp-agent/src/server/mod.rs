@@ -9,8 +9,9 @@
 //! `log?offset=` additionally sends the `Agent-Run-Log-Offset` response
 //! header so the remote client's tail loop can resume.
 
-pub mod auth;
 #[cfg(feature = "engine")]
+pub mod attach;
+pub mod auth;
 pub mod capabilities;
 mod events;
 pub mod obs;
@@ -1027,6 +1028,13 @@ fn quota_refresh_sync(
             config,
             account_key,
         )?],
+        "opencode" => {
+            if config.quota.probe_opencode {
+                crate::core::quota::providers::opencode::refresh_opencode(config, account_key)?
+            } else {
+                Vec::new()
+            }
+        }
         _ => vec![crate::core::quota::providers::ledger::snapshot_from_ledger(
             &conn,
             engine,

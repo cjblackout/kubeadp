@@ -26,6 +26,13 @@ pub enum QuotaVia {
 pub enum WindowName {
     FiveHour,
     Weekly,
+    RequestsPerMinute,
+    TokensPerMinute,
+    Budget,
+}
+
+fn default_enforced() -> bool {
+    true
 }
 
 /// Provider-reported status for a window.
@@ -46,6 +53,8 @@ pub struct QuotaWindow {
     pub remaining_percent: f64,
     pub resets_at: String,
     pub provider_status: ProviderStatus,
+    #[serde(default = "default_enforced")]
+    pub enforced: bool,
 }
 
 /// Normalised quota snapshot for an `(engine, account_key)` pair.
@@ -57,6 +66,10 @@ pub struct QuotaSnapshot {
     pub via: QuotaVia,
     pub fetched_at: String,
     pub windows: Vec<QuotaWindow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 #[cfg(test)]
@@ -79,6 +92,7 @@ mod tests {
                     remaining_percent: 78.0,
                     resets_at: "2026-10-01T17:00:00Z".to_string(),
                     provider_status: ProviderStatus::Allowed,
+                    enforced: true,
                 },
                 QuotaWindow {
                     name: WindowName::Weekly,
@@ -87,8 +101,11 @@ mod tests {
                     remaining_percent: 0.0,
                     resets_at: "2026-10-07T00:00:00Z".to_string(),
                     provider_status: ProviderStatus::Rejected,
+                    enforced: true,
                 },
             ],
+            provider: None,
+            note: None,
         };
         let v = serde_json::to_value(&snap).unwrap();
         assert_eq!(v["source"], "native");

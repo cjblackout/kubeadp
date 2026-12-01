@@ -324,6 +324,8 @@ pub async fn run() -> Result<()> {
     // job monitor threads then persist the final status themselves; the drain
     // only waits for the agy processes plus a short monitor tail. Never
     // SIGKILL -- the pod's own termination grace period does that if needed.
+    let _tap_port = crate::core::quota::tap::spawn_opencode_tap_if_enabled(&state).await;
+
     axum::serve(listener, app)
         .with_graceful_shutdown(async {
             #[cfg(unix)]

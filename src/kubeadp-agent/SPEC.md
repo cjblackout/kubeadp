@@ -606,6 +606,7 @@ POST   /api/v1/sessions/{name}/stop
 POST   /api/v1/sessions/{name}/restart
 GET    /api/v1/sessions/{name}/log?tail=<n>
 POST   /api/v1/sessions/{name}/message
+GET    /api/v1/sessions/{name}/attach?mode=ro|rw   (WebSocket)
 ```
 Session state JSON: `{name,status,pid,start_time,start_time_epoch,uptime_secs,
 restart_count,last_exit_reason,last_health_result,paused,controlled,engine,
@@ -630,7 +631,7 @@ the SHA-256 hex digest of the canonicalized (sorted-keys) session config JSON.
 - On startup, `applied_sessions` are loaded after file sessions; any name
   present in both is shadowed by the file session, logged, and reported in
   `GET /api/v1/sessions` under `"shadowed"`.
-- `GET /api/v1/capabilities` includes `"features": ["sessions.apply"]` for
+- `GET /api/v1/capabilities` includes `"features": ["sessions.apply", "session.attach"]` for
   the orchestrator role (omitted for workers).
 
 - `stop`: marks paused; status reports `stopped` (unless already `failed`).
@@ -639,6 +640,16 @@ the SHA-256 hex digest of the canonicalized (sorted-keys) session config JSON.
 - `log`: sanitized ring-buffer lines with secret redaction; `tail` defaults 5000,
   clamped `1..4_000_000`; ring bounded (default `session_log_ring_bytes` 500 000).
   Injected message text must never appear in the log endpoint.
+- `attach` (`GET /api/v1/sessions/{name}/attach?mode=ro|rw`, WebSocket, bearer auth only):
+  replays up to 64 KiB of the redacted ring buffer, then streams live redacted PTY
+  output as BINARY frames and `{"type":"state",...}` / `{"type":"error",...}` TEXT
+  frames. Client BINARY = raw input (`rw` only, 1 MiB/s limit), TEXT
+  `{"type":"resize","cols":N,"rows":M}` (clamped `1..=500`, `rw` only). Max 4
+  attachments per session (`429 too_many_attachments`), max 1 `rw` (`409
+  writer_busy`), max client frame 64 KiB (close `1009`), idle timeout 30 min (close
+  `1001`), slow reader >1 MiB behind disconnected. `claude`: attaches to supervised
+  PTY master; `opencode`: spawns `opencode attach` in a fresh PTY (`503 not_ready`
+  during warm-up); other engines: `409 not_attachable`.
 - `message` body `{"text"}`: trim; reject empty/>`MESSAGE_MAX_BYTES` (8192);
   PASTE `ESC[200~ payload ESC[201~` + one `\r`; sanitize (embedded `ESC[201~`
   removed wholesale, controls stripped, `\r`→`\n`); per-(session,sender) budget
@@ -1765,6 +1776,12 @@ sections; they are the separate trusted config of §4.2.
 | `agy_path` | `AGENT_RUN_AGY_PATH` | `/usr/local/libexec/agy` |
 | `claude_path` | `AGENT_RUN_CLAUDE_PATH` | `claude`; binary for claude jobs |
 | `opencode_path` | `AGENT_RUN_OPENCODE_PATH` | `opencode`; binary for opencode jobs |
+
+`[quota]`:
+| Key | Env | Default / Notes |
+|---|---|---|
+| `opencode_tap` | `KUBEADP_QUOTA_OPENCODE_TAP` | `true`; loopback reverse proxy harvesting opencode provider response headers (`via = passive`, `source = native`). Bypassed in sandbox `net: relay` mode (explicit probe still works). |
+| `probe_opencode` | `KUBEADP_QUOTA_PROBE_OPENCODE` | `true`; explicit provider probe on `POST /api/v1/quota/refresh` and `admit()` (10s timeout; 401/403/404 skipped for 6h per provider+endpoint). |
 | `default_model` | `AGENT_RUN_DEFAULT_MODEL` | passed to jobs |
 | `default_effort` | `AGENT_RUN_DEFAULT_EFFORT` | reasoning effort |
 | `default_base_branch` | `AGENT_RUN_DEFAULT_BASE_BRANCH` | `main` |

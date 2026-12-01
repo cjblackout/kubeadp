@@ -67,6 +67,8 @@ pub fn snapshot_from_ledger(
             via: QuotaVia::Ledger,
             fetched_at,
             windows: Vec::new(),
+            provider: None,
+            note: None,
         });
     }
 
@@ -92,6 +94,7 @@ pub fn snapshot_from_ledger(
             } else {
                 ProviderStatus::Allowed
             },
+            enforced: true,
         });
     }
 
@@ -114,6 +117,7 @@ pub fn snapshot_from_ledger(
             } else {
                 ProviderStatus::Allowed
             },
+            enforced: true,
         });
     }
 
@@ -124,6 +128,8 @@ pub fn snapshot_from_ledger(
         via: QuotaVia::Ledger,
         fetched_at,
         windows,
+        provider: None,
+        note: None,
     })
 }
 

@@ -141,6 +141,10 @@ pub fn router(state: Arc<SessionsApiState>) -> Router<()> {
         .route("/api/v1/sessions/{name}/restart", post(restart_session))
         .route("/api/v1/sessions/{name}/log", get(get_session_log))
         .route("/api/v1/sessions/{name}/message", post(inject_message))
+        .route(
+            "/api/v1/sessions/{name}/attach",
+            get(crate::server::attach::attach_session),
+        )
         .with_state(())
         .layer(Extension(state))
 }
