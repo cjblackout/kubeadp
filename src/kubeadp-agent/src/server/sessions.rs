@@ -943,6 +943,7 @@ fn message_response(name: &str, outcome: DeliverOutcome) -> Response {
         )
             .into_response(),
         DeliverOutcome::NotRunning => (StatusCode::CONFLICT, Json(json!({ "code": "not_running" }))).into_response(),
+        DeliverOutcome::InteractiveAttached => (StatusCode::CONFLICT, Json(json!({ "code": "interactive_tui_attached" }))).into_response(),
     }
 }
 
@@ -991,6 +992,10 @@ pub enum DeliverOutcome {
     /// server-backed engine is dead/missing. The sessions API answers
     /// `409 not_running`.
     NotRunning,
+    /// An interactive TUI attachment (`rw`) is currently driving this `agy`
+    /// conversation; `stream-json` message injection is refused (`409
+    /// interactive_tui_attached`).
+    InteractiveAttached,
 }
 
 /// Shared message-delivery core behind both `POST /api/v1/sessions/{name}/message`
@@ -1044,6 +1049,9 @@ pub fn deliver_message(
             .and_then(|s| s.engine.clone())
             .unwrap_or_else(|| control.config.effective_engine(None))
     };
+    if engine == "agy" && control.rw_attached.load(Ordering::SeqCst) {
+        return DeliverOutcome::InteractiveAttached;
+    }
     let write_ok = {
         let mut slot = control.pty_input.lock().unwrap_or_else(|e| e.into_inner());
         if !slot.taken() {
@@ -1830,6 +1838,8 @@ mod tests {
 
         let res = message_response("sess-a", DeliverOutcome::NotRunning);
         assert_eq!(res.status(), StatusCode::CONFLICT);
+        let res_attached = message_response("sess-a", DeliverOutcome::InteractiveAttached);
+        assert_eq!(res_attached.status(), StatusCode::CONFLICT);
         let body = body_string(res.into_body()).await;
         assert!(body.contains("not_running"), "body: {body}");
     }

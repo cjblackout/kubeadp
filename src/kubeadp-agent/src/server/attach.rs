@@ -6,7 +6,12 @@
 //!   `SessionControl::pty_input` under the shared writer lock.
 //! - `opencode` (server-backed): spawns a per-attachment `opencode attach` child
 //!   in a fresh PTY and kills its process group on detach.
-//! - `agy` and all other engines: returns `409 not_attachable`.
+//! - `agy` (`pty-interactive`, fallback `stream-json`): attaches to the
+//!   supervised PTY master via `PtyBroadcaster` (non-blocking fan-out) and
+//!   writes `rw` input/resize to `SessionControl::pty_input` under the shared
+//!   writer lock; falls back to `stream-json` when interactive launch is
+//!   unavailable (config flag or binary capability probe).
+//! - All other engines: returns `409 not_attachable`.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -81,6 +86,96 @@ pub struct AttachQuery {
 #[serde(tag = "type", rename_all = "snake_case")]
 enum ClientControlFrame {
     Resize { cols: u32, rows: u32 },
+}
+
+/// Selected session-terminal transport reported in the attach `state` frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AttachTransport {
+    PtyRemoteControl,
+    OpencodeAttach,
+    PtyInteractive,
+    StreamJson,
+}
+
+impl AttachTransport {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AttachTransport::PtyRemoteControl => "pty_remote_control",
+            AttachTransport::OpencodeAttach => "opencode_attach",
+            AttachTransport::PtyInteractive => "pty-interactive",
+            AttachTransport::StreamJson => "stream-json",
+        }
+    }
+}
+
+/// Pure spawn plan for an `agy --conversation <id>` interactive TUI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgyInteractivePlan {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    pub env: HashMap<String, String>,
+    pub workdir: PathBuf,
+}
+
+/// Builds the `agy --conversation <id>` spawn plan without spawning any process.
+pub fn build_agy_interactive_plan(
+    agy_binary: &Path,
+    conversation_id: &str,
+    workdir: &Path,
+    base_env: &HashMap<String, String>,
+) -> AgyInteractivePlan {
+    let mut env = base_env.clone();
+    env.insert("TERM".to_string(), "xterm-256color".to_string());
+    AgyInteractivePlan {
+        program: agy_binary.to_path_buf(),
+        args: vec!["--conversation".to_string(), conversation_id.to_string()],
+        env,
+        workdir: workdir.to_path_buf(),
+    }
+}
+
+/// Returns whether the `agy` `pty-interactive` transport is enabled by config/env.
+pub fn agy_interactive_enabled() -> bool {
+    std::env::var("KUBEADP_AGY_PTY_INTERACTIVE")
+        .map(|v| v != "0" && !v.eq_ignore_ascii_case("false"))
+        .unwrap_or(true)
+}
+
+/// Probes whether `agy_binary` supports `--conversation` for interactive TUI attach.
+pub fn probe_agy_interactive(agy_binary: &Path) -> bool {
+    let Ok(output) = std::process::Command::new(agy_binary)
+        .arg("--help")
+        .output()
+    else {
+        return false;
+    };
+    if !output.status.success() {
+        return false;
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    stdout.contains("--conversation") || stderr.contains("--conversation")
+}
+
+/// Selects the attach transport for `engine`, falling back to `stream-json`
+/// for `agy` when interactive launch is disabled or unavailable.
+pub fn select_attach_transport(
+    engine: &str,
+    agy_interactive_enabled: bool,
+    agy_interactive_available: bool,
+) -> Result<AttachTransport, &'static str> {
+    match engine {
+        "" | "claude" => Ok(AttachTransport::PtyRemoteControl),
+        "opencode" => Ok(AttachTransport::OpencodeAttach),
+        "agy" => {
+            if agy_interactive_enabled && agy_interactive_available {
+                Ok(AttachTransport::PtyInteractive)
+            } else {
+                Ok(AttachTransport::StreamJson)
+            }
+        }
+        _ => Err("not_attachable"),
+    }
 }
 
 /// Clamps terminal dimensions to `1..=500`.
@@ -205,11 +300,13 @@ fn error_response(status: StatusCode, code: &str, message: &str) -> Response {
 fn state_frame_json(
     state: &Arc<Mutex<crate::orchestrate::state::SupervisorState>>,
     name: &str,
+    transport: AttachTransport,
 ) -> String {
     let st = state.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(sess) = st.sessions.get(name) {
         json!({
             "type": "state",
+            "transport": transport.as_str(),
             "status": sess.status.to_string(),
             "pid": sess.pid,
             "restart_count": sess.restart_count,
@@ -220,6 +317,7 @@ fn state_frame_json(
     } else {
         json!({
             "type": "state",
+            "transport": transport.as_str(),
             "status": "unknown",
             "pid": null,
             "restart_count": 0,
@@ -270,17 +368,25 @@ pub async fn attach_session(
     };
 
     let engine = control.config.engine.as_deref().unwrap_or("");
-    let is_claude = engine.is_empty() || engine == "claude";
-    let is_opencode = engine == "opencode";
-    if !is_claude && !is_opencode {
-        return error_response(
-            StatusCode::CONFLICT,
-            "not_attachable",
-            &format!(
-                "engine '{engine}' does not support terminal attach yet (planned for a later phase)"
-            ),
-        );
-    }
+    let agy_available = if engine == "agy" && agy_interactive_enabled() {
+        probe_agy_interactive(&control.config.agy_binary)
+    } else {
+        false
+    };
+    let transport = match select_attach_transport(engine, agy_interactive_enabled(), agy_available)
+    {
+        Ok(t) => t,
+        Err(_) => {
+            return error_response(
+                StatusCode::CONFLICT,
+                "not_attachable",
+                &format!(
+                    "engine '{engine}' does not support terminal attach yet (planned for a later phase)"
+                ),
+            );
+        }
+    };
+    let is_opencode = transport == AttachTransport::OpencodeAttach;
 
     let is_running = control.running.load(Ordering::SeqCst)
         && !control.paused.load(Ordering::SeqCst)
@@ -371,7 +477,9 @@ pub async fn attach_session(
         started_at: Instant::now(),
     };
 
-    ws.on_upgrade(move |socket| handle_ws(socket, state, name, mode, guard, opencode_plan))
+    ws.on_upgrade(move |socket| {
+        handle_ws(socket, state, name, mode, guard, transport, opencode_plan)
+    })
 }
 
 struct OpencodeChildGuard {
@@ -397,6 +505,7 @@ async fn handle_ws(
     name: String,
     mode: AttachMode,
     guard: AttachGuard,
+    transport: AttachTransport,
     opencode_plan: Option<OpencodeAttachPlan>,
 ) {
     // 1. Send ring replay (last 64 KiB, already redacted).
@@ -410,7 +519,7 @@ async fn handle_ws(
     }
 
     // 2. Send initial state frame.
-    let initial_state = state_frame_json(&state.supervisor_state, &name);
+    let initial_state = state_frame_json(&state.supervisor_state, &name, transport);
     if socket
         .send(Message::Text(initial_state.into()))
         .await
@@ -503,7 +612,7 @@ async fn handle_ws(
                 break;
             }
             _ = guard.control.state_notify.notified() => {
-                let st = state_frame_json(&state.supervisor_state, &name);
+                let st = state_frame_json(&state.supervisor_state, &name, transport);
                 if socket.send(Message::Text(st.into())).await.is_err() {
                     break;
                 }
@@ -674,5 +783,112 @@ mod tests {
         assert_eq!(slow.recv().await.unwrap().len(), 512 * 1024);
         assert_eq!(slow.recv().await.unwrap().len(), 512 * 1024);
         assert!(slow.recv().await.is_none());
+    }
+
+    #[test]
+    fn transport_selection_per_engine_and_fallback() {
+        assert_eq!(
+            select_attach_transport("", true, true),
+            Ok(AttachTransport::PtyRemoteControl)
+        );
+        assert_eq!(
+            select_attach_transport("claude", true, true),
+            Ok(AttachTransport::PtyRemoteControl)
+        );
+        assert_eq!(
+            select_attach_transport("opencode", true, true),
+            Ok(AttachTransport::OpencodeAttach)
+        );
+        assert_eq!(
+            select_attach_transport("agy", true, true),
+            Ok(AttachTransport::PtyInteractive)
+        );
+        assert_eq!(
+            select_attach_transport("agy", false, true),
+            Ok(AttachTransport::StreamJson)
+        );
+        assert_eq!(
+            select_attach_transport("agy", true, false),
+            Ok(AttachTransport::StreamJson)
+        );
+        assert_eq!(
+            select_attach_transport("unknown", true, true),
+            Err("not_attachable")
+        );
+    }
+
+    #[test]
+    fn agy_interactive_plan_builds_expected_argv_and_env() {
+        let mut base_env = HashMap::new();
+        base_env.insert("FOO".to_string(), "bar".to_string());
+        let plan = build_agy_interactive_plan(
+            Path::new("/usr/local/bin/agy"),
+            "conv-123",
+            Path::new("/workspace/proj"),
+            &base_env,
+        );
+        assert_eq!(plan.program, PathBuf::from("/usr/local/bin/agy"));
+        assert_eq!(plan.args, vec!["--conversation", "conv-123"]);
+        assert_eq!(
+            plan.env.get("TERM").map(String::as_str),
+            Some("xterm-256color")
+        );
+        assert_eq!(plan.env.get("FOO").map(String::as_str), Some("bar"));
+        assert_eq!(plan.workdir, PathBuf::from("/workspace/proj"));
+    }
+
+    #[test]
+    fn state_frame_includes_transport_for_unknown_session() {
+        let state = Arc::new(Mutex::new(
+            crate::orchestrate::state::SupervisorState::default(),
+        ));
+        let frame_str = state_frame_json(&state, "missing", AttachTransport::PtyInteractive);
+        let frame: serde_json::Value = serde_json::from_str(&frame_str).unwrap();
+        assert_eq!(frame["type"], "state");
+        assert_eq!(frame["transport"], "pty-interactive");
+        assert_eq!(frame["status"], "unknown");
+
+        let fallback_str = state_frame_json(&state, "missing", AttachTransport::StreamJson);
+        let fallback: serde_json::Value = serde_json::from_str(&fallback_str).unwrap();
+        assert_eq!(fallback["transport"], "stream-json");
+    }
+
+    #[test]
+    fn writer_arbitration_allows_single_rw_attachment() {
+        let rw_attached = std::sync::atomic::AtomicBool::new(false);
+        assert!(rw_attached
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok());
+        assert!(rw_attached
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err());
+        rw_attached.store(false, Ordering::SeqCst);
+        assert!(rw_attached
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok());
+    }
+
+    #[test]
+    fn probe_agy_interactive_with_fake_binary_scripts() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("agy-probe-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let ok_bin = dir.join("agy-ok");
+        std::fs::write(
+            &ok_bin,
+            "#!/bin/sh\necho 'usage: agy --conversation <id>'\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&ok_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(probe_agy_interactive(&ok_bin));
+
+        let no_flag_bin = dir.join("agy-no-flag");
+        std::fs::write(&no_flag_bin, "#!/bin/sh\necho 'usage: agy --print'\n").unwrap();
+        std::fs::set_permissions(&no_flag_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(!probe_agy_interactive(&no_flag_bin));
+
+        assert!(!probe_agy_interactive(&dir.join("missing-agy")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

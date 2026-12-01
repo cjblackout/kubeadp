@@ -657,7 +657,12 @@ the SHA-256 hex digest of the canonicalized (sorted-keys) session config JSON.
   writer_busy`), max client frame 64 KiB (close `1009`), idle timeout 30 min (close
   `1001`), slow reader >1 MiB behind disconnected. `claude`: attaches to supervised
   PTY master; `opencode`: spawns `opencode attach` in a fresh PTY (`503 not_ready`
-  during warm-up); other engines: `409 not_attachable`.
+  during warm-up); `agy`: `AgyEngine::session_command` launches `agy --conversation <id>`
+  in the session's supervised PTY (sharing `SessionControl::pty_broadcaster` / `pty_input`),
+  falling back to `stream-json` when disabled via `KUBEADP_AGY_PTY_INTERACTIVE=false`/`0`
+  or unavailable via `--help` probe, with the chosen `transport` reported in the `state`
+  frame; `POST /message` on an `agy` session with an active `rw` attachment is refused
+  with `409 interactive_tui_attached`; other engines: `409 not_attachable`.
 - `message` body `{"text"}`: trim; reject empty/>`MESSAGE_MAX_BYTES` (8192);
   PASTE `ESC[200~ payload ESC[201~` + one `\r`; sanitize (embedded `ESC[201~`
   removed wholesale, controls stripped, `\r`→`\n`); per-(session,sender) budget
