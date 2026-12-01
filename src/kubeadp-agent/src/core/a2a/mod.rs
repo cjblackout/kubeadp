@@ -1123,6 +1123,57 @@ mod jobset_router_tests {
     }
 
     #[tokio::test]
+    async fn jobset_only_router_strips_interrupt_on_send() {
+        // N6 on the production jobset-only router (`a2a_router_with_jobset_only`):
+        // a jobset member's `a2a.interrupt: true` must be stripped while the
+        // message itself is still delivered.
+        #[derive(Debug)]
+        struct NoopNotifier;
+        #[async_trait::async_trait]
+        impl jobset_routes::PeerEndNotifier for NoopNotifier {
+            async fn notify(&self, _jobset_id: &str, _headers: &HeaderMap) -> usize {
+                0
+            }
+        }
+
+        let sink = RecordingSink::new();
+        let cred = cred_with_members(&[("t1", "js-1", "secret-1")]);
+        let app = a2a_router_with_jobset_only(
+            model(),
+            FakeBackend::with(vec![task("t1")]),
+            Some(sink.clone()),
+            cred,
+            Arc::new(NoopNotifier),
+        );
+        let token = crate::core::a2a::ingress::HopGuard::new().issue(
+            0,
+            "m-int-js-only",
+            b"secret-1",
+            crate::core::a2a::inbox::now_unix(),
+        );
+        let mut metadata = HashMap::new();
+        metadata.insert(
+            crate::core::a2a::ingress::META_HOP_TOKEN.to_string(),
+            serde_json::json!(token),
+        );
+        metadata.insert("a2a.interrupt".to_string(), serde_json::json!(true));
+        let res = app
+            .oneshot(send_req(
+                "/message:send",
+                send_body_for(metadata),
+                &jobset_headers(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let meta = sink.single();
+        assert!(
+            !meta.interrupt,
+            "a2a.interrupt must be stripped on the jobset-only router"
+        );
+    }
+
+    #[tokio::test]
     async fn guarded_send_charges_a_per_jobset_budget_with_429() {
         // The guarded path's per-jobset budget: a member that pushes past the
         // per-minute window is answered 429 with Retry-After.

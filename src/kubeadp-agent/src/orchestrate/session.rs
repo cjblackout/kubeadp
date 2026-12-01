@@ -958,11 +958,25 @@ fn run_session_iteration(
             for (k, v) in crate::core::jobset::build_jobset_env(cred, &private_tmp) {
                 sandboxed_cmd.env(k, v);
             }
-            session_secret_fd = Some(crate::orchestrate::pty::secret_memfd(
-                &crate::core::jobset::agent_credential_file_json(&session.name).unwrap_or_else(
-                    || crate::core::jobset::credential_file_json(&session.name, cred),
-                ),
-            ));
+            let secret_json = crate::core::jobset::agent_credential_file_json(&session.name)
+                .unwrap_or_else(|| crate::core::jobset::credential_file_json(&session.name, cred));
+            match crate::orchestrate::pty::secret_memfd(&secret_json) {
+                Ok(fd) => session_secret_fd = Some(fd),
+                Err(e) => {
+                    log_event(
+                        &session.name,
+                        &format!("failed to create session secret memfd: {}", e),
+                    );
+                    handle_spawn_error(
+                        &ctx,
+                        swb,
+                        crash_tracker,
+                        restart_count,
+                        format!("secret-memfd-error: {}", e),
+                    );
+                    return true;
+                }
+            }
         }
 
         // Pass through granted environment variables from the supervisor's process environment

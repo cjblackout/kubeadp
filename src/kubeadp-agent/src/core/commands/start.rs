@@ -29,6 +29,17 @@ pub fn resolve_base_ref(git_ref: Option<&str>) -> String {
     }
 }
 
+/// Process-wide mutex serializing `max_parallel` slot checks with the SQLite
+/// insert/update that marks a job `Running`, preventing concurrent `start` /
+/// `retry` requests from oversubscribing `max_parallel` (TOCTOU).
+static PARALLEL_SLOT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Acquires the process-wide parallel slot reservation lock (recovering from
+/// poison so a panic in one request cannot wedge subsequent job launches).
+pub fn parallel_slot_lock() -> std::sync::MutexGuard<'static, ()> {
+    PARALLEL_SLOT_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Rejects a new job when the number of currently running jobs already
 /// reaches `config.max_parallel`.
 pub fn check_parallel_limit(config: &Config) -> Result<()> {
@@ -551,7 +562,7 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
         pid: None,
         pid_start_time: None,
         exit_code: None,
-        status: None,
+        status: Some(JobStatus::Running),
         hindsight: Some(hindsight_enabled),
         auto_recall: Some(auto_recall),
         auto_retain: Some(auto_retain),
@@ -570,23 +581,31 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
         engine: args.engine.clone(),
     };
 
-    // 9a. Create the job row with a plain INSERT that hard-fails on an id
-    //     collision instead of upserting over an existing job. The first row
-    //     write otherwise happens in the shared launch path
-    //     (`launch_background_job_with_timeout` -> `save`, an upsert) which is
-    //     also used by `retry` (which legitimately re-saves an existing row),
-    //     so that shared `save` is left untouched: this `insert_new` runs only
-    //     for brand-new jobs (`start`), and the later `save` remains a plain
-    //     upsert for every subsequent write, including retries. If the insert
-    //     itself fails, `insert_new_or_cleanup` tears down the worktree and
-    //     branch this start created before returning the error.
-    insert_new_or_cleanup(
-        config,
-        &crate::core::repos::project_git_repo(config, &args.project),
-        &meta,
-        &worktree_path,
-        is_external_worktree,
-    )?;
+    // 9a. Reserve a `max_parallel` slot atomically with inserting the new
+    //     `Running` row so concurrent `start` / `retry` requests cannot race
+    //     past `check_parallel_limit` during worktree creation or Hindsight
+    //     recall. If the limit was reached in the meantime, tear down the
+    //     worktree we created before returning the error.
+    {
+        let _slot_guard = parallel_slot_lock();
+        if let Err(err) = check_parallel_limit(config) {
+            if !is_external_worktree {
+                cleanup_failed_start_worktree(
+                    &crate::core::repos::project_git_repo(config, &args.project),
+                    &worktree_path,
+                    &meta.branch,
+                );
+            }
+            return Err(err);
+        }
+        insert_new_or_cleanup(
+            config,
+            &crate::core::repos::project_git_repo(config, &args.project),
+            &meta,
+            &worktree_path,
+            is_external_worktree,
+        )?;
+    }
 
     // 10. Launch detached in background
     // Register the new agent in the process-wide jobset registry before the
@@ -890,6 +909,76 @@ mod tests {
         done.exit_code = Some(0);
         done.save(&state_dir).unwrap();
         check_parallel_limit(&config).unwrap();
+    }
+
+    #[test]
+    fn test_parallel_slot_lock_serializes_concurrent_reservations() {
+        let dir = tempfile::tempdir().unwrap();
+        let state_dir = dir.path().join("state");
+        std::fs::create_dir_all(&state_dir).unwrap();
+
+        let mut config = Config::default();
+        config.state_root = state_dir.clone();
+        config.max_parallel = 1;
+
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(4));
+        let handles: Vec<_> = (0..4)
+            .map(|i| {
+                let cfg = config.clone();
+                let b = std::sync::Arc::clone(&barrier);
+                std::thread::spawn(move || {
+                    b.wait();
+                    let _guard = parallel_slot_lock();
+                    check_parallel_limit(&cfg)?;
+                    let meta = JobMetadata {
+                        job_id: format!("race-job-{i}"),
+                        project: "project-a".to_string(),
+                        prompt: "p".to_string(),
+                        resolved_prompt: "p".to_string(),
+                        model: None,
+                        effort: None,
+                        sandbox: false,
+                        mode: "default".to_string(),
+                        add_dirs: vec![],
+                        print_timeout: None,
+                        created_at: Utc::now(),
+                        worktree_path: std::path::PathBuf::from("/tmp/wt"),
+                        branch: format!("agent-run/race-job-{i}"),
+                        base_ref: "HEAD".to_string(),
+                        conversation_id: None,
+                        retry_count: 0,
+                        pid: None,
+                        pid_start_time: None,
+                        exit_code: None,
+                        status: Some(JobStatus::Running),
+                        hindsight: None,
+                        auto_recall: None,
+                        auto_retain: None,
+                        hindsight_bank: None,
+                        retry_prompt: None,
+                        read_only: false,
+                        external_worktree: false,
+                        proxy: None,
+                        max_runtime: None,
+                        started_at: Some(Utc::now()),
+                        hindsight_query: None,
+                        sandbox_info: None,
+                        engine: None,
+                    };
+                    meta.insert_new(&cfg.state_root)?;
+                    Ok::<(), anyhow::Error>(())
+                })
+            })
+            .collect();
+
+        let successes = handles
+            .into_iter()
+            .filter(|h| h.join().unwrap().is_ok())
+            .count();
+        assert_eq!(
+            successes, 1,
+            "exactly one concurrent reservation must succeed when max_parallel=1"
+        );
     }
 
     /// Initializes an empty git repo with one initial commit (same convention as

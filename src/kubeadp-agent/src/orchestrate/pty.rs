@@ -173,18 +173,16 @@ pub fn spawn_in_pty(
 /// the owning `OwnedFd`. The caller hands it to [`spawn_in_pty`], which dups it
 /// onto fd 3 in the child's `pre_exec` before exec (the sandbox `secret`
 /// channel). The secret never appears in argv or the environment.
-pub fn secret_memfd(secret: &str) -> std::os::fd::OwnedFd {
+pub fn secret_memfd(secret: &str) -> std::io::Result<std::os::fd::OwnedFd> {
     use std::ffi::CString;
     use std::os::fd::FromRawFd;
     let bytes = secret.as_bytes();
     let name = CString::new("kubeadp-agent-jobset-secret").expect("static, no NUL");
     let fd = unsafe { libc::memfd_create(name.as_ptr(), libc::MFD_CLOEXEC) };
     if fd < 0 {
-        panic!(
-            "jobset secret memfd_create failed: {}",
-            std::io::Error::last_os_error()
-        );
+        return Err(std::io::Error::last_os_error());
     }
+    let owned = unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) };
     let mut off = 0usize;
     while off < bytes.len() {
         let n = unsafe {
@@ -195,11 +193,7 @@ pub fn secret_memfd(secret: &str) -> std::os::fd::OwnedFd {
             )
         };
         if n < 0 {
-            let _ = unsafe { libc::close(fd) };
-            panic!(
-                "jobset secret memfd write failed: {}",
-                std::io::Error::last_os_error()
-            );
+            return Err(std::io::Error::last_os_error());
         }
         off += n as usize;
     }
@@ -207,13 +201,10 @@ pub fn secret_memfd(secret: &str) -> std::os::fd::OwnedFd {
     // (a dup of this memfd — dup shares the open file description, including
     // its offset) via `read_secret_fd`, which reads from the current offset
     // to EOF. Without the rewind the child sees an empty file.
-    assert_eq!(
-        unsafe { libc::lseek(fd, 0, libc::SEEK_SET) },
-        0,
-        "jobset secret memfd lseek failed: {}",
-        std::io::Error::last_os_error()
-    );
-    unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) }
+    if unsafe { libc::lseek(fd, 0, libc::SEEK_SET) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(owned)
 }
 
 /// A session-wide reference to the live child PTY master, shared so the REST
@@ -654,7 +645,7 @@ mod tests {
     #[test]
     fn test_secret_memfd_rewinds_offset_for_child_read() {
         let secret = "jobset-secret-0123456789abcdef";
-        let fd = secret_memfd(secret);
+        let fd = secret_memfd(secret).expect("secret_memfd should succeed");
         let raw = fd.as_raw_fd();
         assert!(raw >= 0);
 
