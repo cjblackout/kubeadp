@@ -406,6 +406,13 @@ where
                 if let Some(retry_after) = sender_recipient_allow(&rate, &sender, &recipient) {
                     return Ok(rate_limited_response(retry_after));
                 }
+                // N6: the explicit `interrupt` escalation is honoured only for
+                // the operator credential; strip it from every jobset-only send.
+                if strip_interrupt_from_send_body(&mut text) {
+                    eprintln!(
+                        "a2a auth: stripped a2a.interrupt from a jobset-only send (message delivered, no interrupt)"
+                    );
+                }
                 // N1: the receiver-authoritative hop guard (signed hop token,
                 // replay protection, jobset budget); the VERIFIED jobset is
                 // the presented one (step 2 bound sender to it).

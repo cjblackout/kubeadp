@@ -1123,6 +1123,63 @@ mod jobset_router_tests {
     }
 
     #[tokio::test]
+    async fn jobset_only_router_strips_interrupt_on_send() {
+        // N6 on the production jobset-only router (`a2a_router_with_jobset_only`):
+        // a jobset member's `a2a.interrupt: true` must be stripped while the
+        // message itself is still delivered.
+        #[derive(Debug)]
+        struct NoopNotifier;
+        #[async_trait::async_trait]
+        impl jobset_routes::PeerEndNotifier for NoopNotifier {
+            async fn notify(&self, _jobset_id: &str, _headers: &HeaderMap) -> usize {
+                0
+            }
+        }
+
+        let sink = RecordingSink::new();
+        let root_key: &[u8] = b"0123456789abcdef0123456789abcdef";
+        let secret = crate::core::jobset::derive_jobset_secret(root_key, "js-1", 0);
+        let proof = crate::core::jobset::derive_member_proof(root_key, "js-1", 0, "sender-1");
+        let cred = cred_with_members(&[("t1", "js-1", &secret), ("sender-1", "js-1", &secret)]);
+        cred.registry.set_root_key(Some(Arc::from(root_key)));
+        let app = a2a_router_with_jobset_only(
+            model(),
+            FakeBackend::with(vec![task("t1")]),
+            Some(sink.clone()),
+            cred,
+            Arc::new(NoopNotifier),
+        );
+        let token = crate::core::a2a::ingress::HopGuard::new().issue(
+            0,
+            "m-int-js-only",
+            secret.as_bytes(),
+            crate::core::a2a::inbox::now_unix(),
+        );
+        let mut metadata = HashMap::new();
+        metadata.insert(
+            crate::core::a2a::ingress::META_HOP_TOKEN.to_string(),
+            serde_json::json!(token),
+        );
+        metadata.insert("a2a.interrupt".to_string(), serde_json::json!(true));
+        let headers = [
+            (crate::core::jobset::JOBSET_ID_HEADER, "js-1"),
+            (crate::core::jobset::JOBSET_SECRET_HEADER, secret.as_str()),
+            (crate::core::jobset::AGENT_ID_HEADER, "sender-1"),
+            (crate::core::jobset::AGENT_PROOF_HEADER, proof.as_str()),
+        ];
+        let res = app
+            .oneshot(send_req("/message:send", send_body_for(metadata), &headers))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let meta = sink.single();
+        assert!(
+            !meta.interrupt,
+            "a2a.interrupt must be stripped on the jobset-only router"
+        );
+    }
+
+    #[tokio::test]
     async fn guarded_send_charges_a_per_jobset_budget_with_429() {
         // The guarded path's per-jobset budget: a member that pushes past the
         // per-minute window is answered 429 with Retry-After.

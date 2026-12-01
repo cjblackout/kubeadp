@@ -539,9 +539,16 @@ impl EmulatingEngine {
                         Err(e) => Err(EngineError::Internal(e.to_string())),
                     }
                 } else {
-                    revert::revert(run)
-                        .map(|_| ())
-                        .map_err(|e| EngineError::Internal(e.to_string()))
+                    revert::revert(run).map(|_| ()).map_err(|e| {
+                        // No checkpoint to go back to is a refusal of the request (state
+                        // conflict, 409), not an engine failure (500).
+                        let msg = e.to_string();
+                        if msg.starts_with("no engine checkpoint exists") {
+                            EngineError::Conflict(msg)
+                        } else {
+                            EngineError::Internal(msg)
+                        }
+                    })
                 }
             }
             RunKind::Session => Err(EngineError::unsupported(self.inner.id(), "revert")),
