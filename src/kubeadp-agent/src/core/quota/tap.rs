@@ -231,16 +231,19 @@ async fn proxy_inner(state: TapState, provider_id: String, rest: String, req: Re
             current: Bytes::new(),
             pos: 0,
         };
-        ureq_req.send(reader)
+        ureq_req.send(reader).map_err(Box::new)
     })
     .await;
 
     let resp = match upstream_res {
         Ok(Ok(r)) => r,
-        Ok(Err(ureq::Error::Status(_, r))) => r,
-        Ok(Err(e)) => {
-            return (StatusCode::BAD_GATEWAY, format!("upstream error: {e}")).into_response();
-        }
+        Ok(Err(e)) => match *e {
+            ureq::Error::Status(_, r) => r,
+            other => {
+                return (StatusCode::BAD_GATEWAY, format!("upstream error: {other}"))
+                    .into_response();
+            }
+        },
         Err(e) => {
             return (StatusCode::BAD_GATEWAY, format!("tap join error: {e}")).into_response();
         }

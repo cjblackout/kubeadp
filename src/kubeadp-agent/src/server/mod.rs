@@ -2759,6 +2759,9 @@ mod tests {
             crate::core::error::ErrorKind::Forbidden => {
                 crate::core::error::AgentRunError::forbidden(code, msg).into()
             }
+            crate::core::error::ErrorKind::TooManyRequests => {
+                crate::core::error::AgentRunError::quota_denied(msg).into()
+            }
         };
         let res = error_to_response(err);
         assert_eq!(res.status().as_u16(), status, "status for '{code}'");
