@@ -839,9 +839,9 @@ mod tests {
 
     #[test]
     fn state_frame_includes_transport_for_unknown_session() {
-        let state = Arc::new(Mutex::new(
-            crate::orchestrate::state::SupervisorState::default(),
-        ));
+        let state = Arc::new(Mutex::new(crate::orchestrate::state::SupervisorState::new(
+            0,
+        )));
         let frame_str = state_frame_json(&state, "missing", AttachTransport::PtyInteractive);
         let frame: serde_json::Value = serde_json::from_str(&frame_str).unwrap();
         assert_eq!(frame["type"], "state");
