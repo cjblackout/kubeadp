@@ -1111,7 +1111,7 @@ impl Config {
             a2a_force_secs,
             a2a_inbox_ttl_secs,
             a2a_echo,
-            quota: resolve_quota_policy(file_cfg.quota.as_ref(), &env_vars),
+            quota: resolve_quota_policy(file_cfg.quota.as_ref(), env_vars),
         })
     }
 }
