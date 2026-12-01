@@ -59,7 +59,7 @@ func (h *CronJobHandler) listCronJobs(w http.ResponseWriter, r *http.Request, na
 	listOpts := BuildListOptions(namespace, filterOpts)
 
 	if err := k8sClient.List(ctx, &cronJobList, listOpts...); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to list CronJobs", err.Error())
+		writeK8sError(w, "Failed to list CronJobs", err)
 		return
 	}
 
@@ -220,7 +220,7 @@ func (h *CronJobHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := k8sClient.Create(r.Context(), cronJob); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to create CronJob", err.Error())
+		writeK8sError(w, "Failed to create CronJob", err)
 		return
 	}
 
@@ -258,7 +258,7 @@ func (h *CronJobHandler) Update(w http.ResponseWriter, r *http.Request) {
 
 		existing.Spec = submitted.Spec
 		if err := k8sClient.Update(r.Context(), &existing); err != nil {
-			writeError(w, http.StatusInternalServerError, "Failed to update CronJob", err.Error())
+			writeK8sError(w, "Failed to update CronJob", err)
 			return
 		}
 
@@ -296,7 +296,7 @@ func (h *CronJobHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := k8sClient.Update(r.Context(), &existing); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to update CronJob", err.Error())
+		writeK8sError(w, "Failed to update CronJob", err)
 		return
 	}
 
@@ -316,7 +316,7 @@ func (h *CronJobHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := k8sClient.Delete(r.Context(), &cronJob); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to delete CronJob", err.Error())
+		writeK8sError(w, "Failed to delete CronJob", err)
 		return
 	}
 
@@ -346,7 +346,7 @@ func (h *CronJobHandler) setSuspendState(w http.ResponseWriter, r *http.Request,
 
 	cronJob.Spec.Suspend = &suspend
 	if err := k8sClient.Update(r.Context(), &cronJob); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to update CronJob", err.Error())
+		writeK8sError(w, "Failed to update CronJob", err)
 		return
 	}
 
@@ -371,7 +371,7 @@ func (h *CronJobHandler) Trigger(w http.ResponseWriter, r *http.Request) {
 	cronJob.Annotations[kubeadpv1alpha1.CronJobTriggerAnnotation] = "true"
 
 	if err := k8sClient.Update(r.Context(), &cronJob); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to trigger CronJob", err.Error())
+		writeK8sError(w, "Failed to trigger CronJob", err)
 		return
 	}
 
@@ -397,7 +397,7 @@ func (h *CronJobHandler) History(w http.ResponseWriter, r *http.Request) {
 		client.InNamespace(namespace),
 		client.MatchingLabels{kubeadpv1alpha1.CronJobLabelKey: name},
 	); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to list child Jobs", err.Error())
+		writeK8sError(w, "Failed to list child Jobs", err)
 		return
 	}
 

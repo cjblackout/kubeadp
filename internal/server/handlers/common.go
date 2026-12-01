@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strings"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -36,6 +37,28 @@ func writeError(w http.ResponseWriter, status int, err string, message string) {
 		Message: message,
 		Code:    status,
 	})
+}
+
+// writeK8sError maps Kubernetes API status errors to the appropriate HTTP status
+// code instead of returning 500 for every failure, and strips "<nil>: " noise.
+func writeK8sError(w http.ResponseWriter, title string, err error) {
+	status := http.StatusInternalServerError
+	switch {
+	case apierrors.IsInvalid(err):
+		status = http.StatusUnprocessableEntity
+	case apierrors.IsAlreadyExists(err), apierrors.IsConflict(err):
+		status = http.StatusConflict
+	case apierrors.IsNotFound(err):
+		status = http.StatusNotFound
+	case apierrors.IsBadRequest(err):
+		status = http.StatusBadRequest
+	case apierrors.IsForbidden(err):
+		status = http.StatusForbidden
+	case apierrors.IsTooManyRequests(err):
+		status = http.StatusTooManyRequests
+	}
+	msg := strings.ReplaceAll(err.Error(), "<nil>: ", "")
+	writeError(w, status, title, msg)
 }
 
 // writeWorkerError reports a kubeadp-agent worker failure. A 4xx answer from

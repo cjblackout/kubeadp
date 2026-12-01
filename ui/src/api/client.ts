@@ -281,6 +281,7 @@ export interface CreateAgentRequest {
   profile?: string;
   engine?: 'opencode' | 'agy' | 'claude';
   worker?: WorkerConfigInput;
+  orchestrator?: OrchestratorConfig;
   templateRef?: AgentReference;
   workspaceDir?: string;
   serviceAccountName?: string;
@@ -469,6 +470,7 @@ export type AgentRole = 'worker' | 'orchestrator';
 export interface OrchestratorA2AConfig {
   enabled?: boolean;
   port?: number;
+  labels?: Record<string, string>;
 }
 
 export interface OrchestratorWebTerminalConfig {
@@ -486,9 +488,15 @@ export interface OrchestratorPersistenceConfig {
   storageClassName?: string;
 }
 
+export interface OrchestratorPreviewConfig {
+  portStart: number;
+  portEnd: number;
+}
+
 export interface OrchestratorConfig {
   a2a?: OrchestratorA2AConfig;
   webTerminal?: OrchestratorWebTerminalConfig;
+  preview?: OrchestratorPreviewConfig;
   repoSync?: OrchestratorRepoSyncConfig;
   persistence?: OrchestratorPersistenceConfig;
 }
