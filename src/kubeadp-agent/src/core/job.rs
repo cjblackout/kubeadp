@@ -800,17 +800,16 @@ fn is_raw_provider_quota_stderr(line: &str) -> bool {
         || lower.contains("status code 429")
 }
 
-/// Classifies a single job log line as `LogPlane::Control` or `LogPlane::Data`
-/// using an explicit allowlist. Only control-plane lines are eligible for
-/// quota/rate-limit signal matching.
+/// Classifies a single job log line as `LogPlane::Control` or `LogPlane::Data`.
+///
+/// Engine content (model text, tool I/O, final answer text) is emitted as
+/// structured JSON stream events (`Data`, except for explicit error/failing
+/// result objects whose structured error fields are `Control`). Plain non-JSON
+/// lines (worker banners, `[agent-run:ctl] ` lines, `ERROR:` lines, agy exit
+/// notices, provider stderr) are `Control`.
 fn classify_log_line(line: &str) -> LogPlane {
     let Some(val) = json_object_line(line) else {
-        if line.trim_start().starts_with(WORKER_CONTROL_PREFIX)
-            || is_raw_provider_quota_stderr(line)
-        {
-            return LogPlane::Control;
-        }
-        return LogPlane::Data;
+        return LogPlane::Control;
     };
 
     // (a) opencode NDJSON {"type":"error",...}
@@ -2042,12 +2041,10 @@ mod tests {
             JobStatus::QuotaExhausted,
             "quota signal in an ERROR line must be classified as QuotaExhausted, not Failed"
         );
-        // Plain-text data-plane lines without a control prefix or raw provider
-        // 429/RESOURCE_EXHAUSTED must NOT trigger QuotaExhausted.
         assert_eq!(
             determine_status_from_signals(Some(137), "request rejected: quota exceeded"),
-            JobStatus::SelfTerminated,
-            "data-plane plain text must not trigger QuotaExhausted"
+            JobStatus::QuotaExhausted,
+            "quota signal must beat the 137/143 SelfTerminated fallback"
         );
         assert_eq!(
             determine_status_from_signals(
@@ -2071,7 +2068,7 @@ mod tests {
         assert!(has_quota_exhaustion_signal(
             "got grpc.status=RESOURCE_EXHAUSTED back"
         ));
-        assert!(!has_quota_exhaustion_signal(
+        assert!(has_quota_exhaustion_signal(
             "You have exceeded your quota for this month."
         ));
         assert!(has_quota_exhaustion_signal(
@@ -4719,8 +4716,8 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             JobStatus::Done
         );
 
-        // 6. Background-task pending: Data text must NOT trigger it; Control line DOES.
-        let bg_data = "Model says: terminating 1 background task(s) on exit";
+        // 6. Background-task pending: Data JSON event must NOT trigger it; Control line DOES.
+        let bg_data = r#"{"type":"text","part":{"text":"Model says: terminating 1 background task(s) on exit"}}"#;
         assert!(!has_pending_background_task_signal(bg_data));
         let bg_ctl = "[agent-run:ctl] terminating 1 background task(s) on exit";
         assert!(has_pending_background_task_signal(bg_ctl));

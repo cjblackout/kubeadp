@@ -95,6 +95,14 @@ retained; (3) a freshly created row with no PID younger than two minutes stays
 `running`; (4) otherwise the exit code and the (lossily decoded) log determine
 the status.
 
+#### Log Planes (Data vs. Control)
+Job logs mix two planes; status and signal detection (`determine_status_from_signals`, `has_quota_exhaustion_signal`, `has_pending_background_task_signal`) uses an explicit allowlist (`classify_log_line`) so **only Control-plane lines** are scanned, never Data-plane text:
+
+| Plane | Meaning | Examples |
+|---|---|---|
+| **Data** | Engine/model content (never scanned for status signals) | Model text, tool inputs/outputs, file contents, final answer `response`/`result` text, plain stdout, non-error stream events (`step_update`, `tool_use`, `text`, `assistant`, `result` with `is_error: false`) |
+| **Control** | Worker/engine state & provider errors (only structured error/status fields scanned) | opencode `{"type":"error",...}` (error fields only), claude `result` (`is_error: true` or error subtype; error fields only) & `system` (`api_retry`/`rate_limit_event` rejected/exhausted), agy failing `event:"result"` (`result.error` only), worker-prefixed `[agent-run:ctl] ` lines, raw provider `429` / `RESOURCE_EXHAUSTED` stderr lines |
+
 The kill/control path signals only after a PID sanity check: the process must
 be alive, its documented start time must match, and its `/proc` command line or
 executable must look like a launch target of the job's engine (`agy`, the
