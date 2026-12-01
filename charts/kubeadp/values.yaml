@@ -119,6 +119,11 @@ server:
   # Enable when exposing the server externally (via Ingress or HTTPRoute) for agent proxy access.
   # Uses Kubernetes TokenReview to validate Bearer tokens from kubeconfig.
   auth:
+    # Enable dashboard and API login (ON by default).
+    # Set to false to turn login OFF completely.
+    # WARNING: When false, every client that can reach the server acts with the
+    # server ServiceAccount's permissions. Only disable login behind your own
+    # access control (such as a VPN or authenticating reverse proxy).
     enabled: true
     # Allow unauthenticated requests (for development only)
     allowAnonymous: false

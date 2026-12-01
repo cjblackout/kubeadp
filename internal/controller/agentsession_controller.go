@@ -55,6 +55,9 @@ func (r *AgentSessionReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	if err := r.Get(ctx, req.NamespacedName, &session); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
+	if !session.DeletionTimestamp.IsZero() {
+		return r.reconcileSessionDeletion(ctx, &session)
+	}
 
 	pending := func(cond string, status metav1.ConditionStatus, reason, msg string, requeue time.Duration) (ctrl.Result, error) {
 		meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{Type: cond, Status: status, Reason: reason, Message: msg, ObservedGeneration: session.Generation})
@@ -95,11 +98,21 @@ func (r *AgentSessionReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	if err != nil {
 		return pending(SessionConditionSupervised, metav1.ConditionFalse, "ClientBuildFailed", err.Error(), 10*time.Second)
 	}
-	wSession, err := workerClient.SessionGet(ctx, session.Name)
-	if err != nil {
-		logger.V(1).Info("Supervisor does not report the session yet", "session", session.Name, "error", err)
-		return pending(SessionConditionSupervised, metav1.ConditionFalse, "NotReported",
-			"The supervisor does not report this session; a new session reaches it when the orchestrator pod restarts with the updated configuration", 10*time.Second)
+	var wSession *kubeadp.Session
+	if AgentHasFeature(&agent, kubeadp.FeatureSessionsApply) {
+		var res ctrl.Result
+		var handled bool
+		wSession, res, handled, err = r.reconcileSessionLiveApply(ctx, &session, &agent, workerClient, workspaceDir)
+		if handled {
+			return res, err
+		}
+	} else {
+		wSession, err = workerClient.SessionGet(ctx, session.Name)
+		if err != nil {
+			logger.V(1).Info("Supervisor does not report the session yet", "session", session.Name, "error", err)
+			return pending(SessionConditionSupervised, metav1.ConditionFalse, "NotReported",
+				"The supervisor does not report this session; a new session reaches it when the orchestrator pod restarts with the updated configuration", 10*time.Second)
+		}
 	}
 
 	var suspendErr error

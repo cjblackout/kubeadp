@@ -3,6 +3,7 @@
 package fake
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -731,6 +732,63 @@ func (w *Worker) handleSessionRoutes(rw http.ResponseWriter, req *http.Request, 
 	}
 
 	switch {
+	case m == http.MethodPut && action == "":
+		var raw any
+		if err := json.Unmarshal(body, &raw); err != nil {
+			w.writeJSON(rw, http.StatusBadRequest, map[string]string{"code": "invalid_body", "error": err.Error()})
+			return
+		}
+		canonical, _ := json.Marshal(raw)
+		hash := fmt.Sprintf("%x", sha256.Sum256(canonical))
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		if existing, ok := w.sessions[name]; ok {
+			if existing.Source == "file" {
+				w.writeJSON(rw, http.StatusConflict, map[string]string{"code": "session_defined_in_file", "error": "session is defined in config file"})
+				return
+			}
+			applied := kubeadp.SessionAppliedReplaced
+			if existing.ConfigHash == hash {
+				applied = kubeadp.SessionAppliedUnchanged
+			}
+			existing.ConfigHash = hash
+			existing.Source = "api"
+			w.writeJSON(rw, http.StatusOK, kubeadp.ApplySessionResult{
+				Session:    *existing,
+				ConfigHash: hash,
+				Applied:    applied,
+			})
+			return
+		}
+		pid := 1234
+		created := &kubeadp.Session{
+			Name:       name,
+			Status:     "running",
+			PID:        &pid,
+			Controlled: true,
+			ConfigHash: hash,
+			Source:     "api",
+		}
+		w.sessions[name] = created
+		w.writeJSON(rw, http.StatusCreated, kubeadp.ApplySessionResult{
+			Session:    *created,
+			ConfigHash: hash,
+			Applied:    kubeadp.SessionAppliedCreated,
+		})
+	case m == http.MethodDelete && action == "":
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		existing, ok := w.sessions[name]
+		if !ok {
+			w.writeJSON(rw, http.StatusNotFound, map[string]string{"code": "session_not_found", "error": "session not found"})
+			return
+		}
+		if existing.Source == "file" {
+			w.writeJSON(rw, http.StatusConflict, map[string]string{"code": "session_defined_in_file", "error": "session is defined in config file"})
+			return
+		}
+		delete(w.sessions, name)
+		rw.WriteHeader(http.StatusNoContent)
 	case m == http.MethodGet && action == "":
 		w.writeJSON(rw, http.StatusOK, sess)
 	case m == http.MethodPost && action == "start":
@@ -833,4 +891,35 @@ func (w *Worker) writeError(rw http.ResponseWriter, status int, code, msg string
 		"code":  code,
 		"error": msg,
 	})
+}
+
+// SetFeatures configures the feature flags returned by GET /api/v1/capabilities.
+func (w *Worker) SetFeatures(features []string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.capabilities.Features = append([]string(nil), features...)
+}
+
+// SetFileSession registers a file-defined session on the fake worker.
+func (w *Worker) SetFileSession(name, configHash string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	pid := 1234
+	w.sessions[name] = &kubeadp.Session{
+		Name:       name,
+		Status:     "running",
+		PID:        &pid,
+		Controlled: true,
+		ConfigHash: configHash,
+		Source:     "file",
+	}
+}
+
+// ClearFileSession removes a file-defined session from the fake worker (e.g. after pod roll).
+func (w *Worker) ClearFileSession(name string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if s, ok := w.sessions[name]; ok && s.Source == "file" {
+		delete(w.sessions, name)
+	}
 }

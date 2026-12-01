@@ -726,6 +726,17 @@ pub fn extract_final_response(log: &str) -> Option<String> {
     scan_final_structured(last_attempt_log(log)).map(|(_, response)| response)
 }
 
+/// Prefix for worker-written control-plane lines in the job log.
+pub const WORKER_CONTROL_PREFIX: &str = "[agent-run:ctl] ";
+
+/// Classification of a single job log line into data plane (engine/model
+/// output) or control plane (worker/provider status and error signals).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LogPlane {
+    Data,
+    Control,
+}
+
 /// Case-insensitive markers that indicate the upstream model provider rejected
 /// the request because of quota or rate limiting.
 const QUOTA_MARKERS: &[&str] = &[
@@ -739,27 +750,180 @@ const QUOTA_MARKERS: &[&str] = &[
     "too many requests",
 ];
 
+fn text_has_quota_marker(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    QUOTA_MARKERS.iter().any(|m| lower.contains(m))
+}
+
+fn value_has_429(val: &serde_json::Value) -> bool {
+    match val {
+        serde_json::Value::Number(n) => n.as_u64() == Some(429) || n.as_i64() == Some(429),
+        serde_json::Value::String(s) => s.trim() == "429" || text_has_quota_marker(s),
+        _ => false,
+    }
+}
+
+fn json_field_has_quota_signal(val: &serde_json::Value) -> bool {
+    match val {
+        serde_json::Value::String(s) => text_has_quota_marker(s),
+        serde_json::Value::Number(n) => n.as_u64() == Some(429) || n.as_i64() == Some(429),
+        serde_json::Value::Array(arr) => arr.iter().any(json_field_has_quota_signal),
+        serde_json::Value::Object(map) => {
+            for (k, v) in map {
+                if matches!(k.as_str(), "statusCode" | "status_code" | "status" | "code")
+                    && value_has_429(v)
+                {
+                    return true;
+                }
+                if json_field_has_quota_signal(v) {
+                    return true;
+                }
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+fn is_raw_provider_quota_stderr(line: &str) -> bool {
+    if line.contains("RESOURCE_EXHAUSTED") || line.contains("ResourceExhausted") {
+        return true;
+    }
+    let lower = line.to_ascii_lowercase();
+    lower.contains("429 too many requests")
+        || lower.contains("http/1.1 429")
+        || lower.contains("http/2 429")
+        || lower.contains("http 429")
+        || lower.contains("status 429")
+        || lower.contains("status: 429")
+        || lower.contains("status=429")
+        || lower.contains("status code 429")
+}
+
+/// Classifies a single job log line as `LogPlane::Control` or `LogPlane::Data`.
+///
+/// Engine content (model text, tool I/O, final answer text) is emitted as
+/// structured JSON stream events (`Data`, except for explicit error/failing
+/// result objects whose structured error fields are `Control`). Plain non-JSON
+/// lines (worker banners, `[agent-run:ctl] ` lines, `ERROR:` lines, agy exit
+/// notices, provider stderr) are `Control`.
+fn classify_log_line(line: &str) -> LogPlane {
+    let Some(val) = json_object_line(line) else {
+        return LogPlane::Control;
+    };
+
+    // (a) opencode NDJSON {"type":"error",...}
+    if val.get("type").and_then(|t| t.as_str()) == Some("error") {
+        return LogPlane::Control;
+    }
+
+    // (b) claude stream-json `result` (only when is_error is true or subtype is error*)
+    if val.get("type").and_then(|t| t.as_str()) == Some("result") {
+        let is_err = val.get("is_error").and_then(|b| b.as_bool()) == Some(true);
+        let err_subtype = val
+            .get("subtype")
+            .and_then(|s| s.as_str())
+            .is_some_and(|s| s.starts_with("error"));
+        return if is_err || err_subtype {
+            LogPlane::Control
+        } else {
+            LogPlane::Data
+        };
+    }
+
+    // (b2) claude `system` api_retry / rate_limit_event with rejected/exhausted status
+    if val.get("type").and_then(|t| t.as_str()) == Some("system") {
+        let subtype = val.get("subtype").and_then(|s| s.as_str());
+        if matches!(subtype, Some("api_retry" | "rate_limit_event")) {
+            let status_rejected = val
+                .get("status")
+                .and_then(|s| s.as_str())
+                .is_some_and(|s| matches!(s, "rejected" | "exhausted" | "error"));
+            let info_rejected = val
+                .get("rate_limit_info")
+                .and_then(|r| r.get("status"))
+                .and_then(|s| s.as_str())
+                .is_some_and(|s| matches!(s, "rejected" | "exhausted" | "error"));
+            if status_rejected || info_rejected || subtype == Some("api_retry") {
+                return LogPlane::Control;
+            }
+        }
+        return LogPlane::Data;
+    }
+
+    // (c) agy `event:"result"` or legacy top-level `status` with a failing status
+    if let Some((status, _)) = structured_value(line) {
+        return if !status.eq_ignore_ascii_case("SUCCESS") && !status.eq_ignore_ascii_case("OK") {
+            LogPlane::Control
+        } else {
+            LogPlane::Data
+        };
+    }
+
+    LogPlane::Data
+}
+
+fn control_line_has_quota_signal(line: &str) -> bool {
+    let Some(val) = json_object_line(line) else {
+        return text_has_quota_marker(line) || is_raw_provider_quota_stderr(line);
+    };
+
+    // (a) opencode error event: inspect structured error fields only
+    if val.get("type").and_then(|t| t.as_str()) == Some("error") {
+        for key in ["error", "message", "name", "code", "statusCode", "status"] {
+            if let Some(field) = val.get(key) {
+                if json_field_has_quota_signal(field) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    // (b) claude error result / system event: inspect error fields, never `result`
+    if val.get("type").and_then(|t| t.as_str()) == Some("result") {
+        for key in ["error", "errors", "message", "subtype"] {
+            if let Some(field) = val.get(key) {
+                if json_field_has_quota_signal(field) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+    if val.get("type").and_then(|t| t.as_str()) == Some("system") {
+        for key in ["error", "message", "subtype", "status", "rate_limit_info"] {
+            if let Some(field) = val.get(key) {
+                if json_field_has_quota_signal(field) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    // (c) agy failing `event:"result"` or legacy top-level `status`: inspect `error` only
+    if let Some((_, inner)) = structured_value(line) {
+        if let Some(err) = inner.get("error") {
+            return json_field_has_quota_signal(err);
+        }
+        return false;
+    }
+
+    false
+}
+
 /// Returns true when `log` contains a quota/rate-limit exhaustion signal.
 ///
-/// Lines that are non-error stream events are EXCLUDED from the scan:
-/// - agy stream-json `step_update` events (`{"event":"step_update",...}`)
-/// - opencode NDJSON events whose top-level `type` is not `error` (and not
-///   claude `result`/`system` events), such as `tool_use`, `text`, `reasoning`,
-///   `step_start`, `step_finish`, `snapshot`, `patch`, `file`, `agent`
-///
-/// Those lines carry the agent's own free text (tool inputs/outputs, model
-/// prose, file contents), which can legitimately contain words like "rate
-/// limit" or "quota exceeded" without the upstream provider having rejected
-/// the request. Every other line -- plain text / stderr output, opencode
-/// `{"type":"error",...}` events, claude `result`/`system` events, and agy
-/// `event:"result"` lines -- keeps matching as before.
+/// Uses an allowlist (`classify_log_line`) so only control-plane lines
+/// (opencode `type:"error"` events, claude error `result` / `system` events,
+/// agy failing `event:"result"` lines, worker-prefixed `[agent-run:ctl] `
+/// lines, and raw provider 429/`RESOURCE_EXHAUSTED` stderr lines) are scanned.
+/// Data-plane lines (model text, tool inputs/outputs, file contents, final
+/// answers, plain stdout) are never scanned.
 pub fn has_quota_exhaustion_signal(log: &str) -> bool {
     for line in log.lines() {
-        if is_excluded_quota_event(line) {
-            continue;
-        }
-        let lower = line.to_ascii_lowercase();
-        if QUOTA_MARKERS.iter().any(|m| lower.contains(m)) {
+        if classify_log_line(line) == LogPlane::Control && control_line_has_quota_signal(line) {
             return true;
         }
     }
@@ -839,25 +1003,6 @@ pub(crate) fn structured_value(line: &str) -> Option<(String, serde_json::Value)
     Some((status.to_string(), val))
 }
 
-/// True when `line` is a non-error stream event whose free text must be
-/// excluded from the quota/rate-limit scan (see `has_quota_exhaustion_signal`).
-///
-/// Matches agy `{"event":"step_update",...}` lines and opencode NDJSON event
-/// lines whose top-level `type` is not `error` (keeping `result` and `system`
-/// for claude error lines).
-fn is_excluded_quota_event(line: &str) -> bool {
-    let Some(val) = json_object_line(line) else {
-        return false;
-    };
-    if val.get("event").and_then(|e| e.as_str()) == Some("step_update") {
-        return true;
-    }
-    match val.get("type").and_then(|t| t.as_str()) {
-        Some("error" | "result" | "system") | None => false,
-        Some(_) => true,
-    }
-}
-
 /// Returns true when `log` contains agy's own exit message for terminating
 /// still-pending background tasks (e.g. "terminating 1 background task(s) on
 /// exit"). agy prints this when it deliberately ends a turn while background
@@ -890,12 +1035,12 @@ fn is_excluded_quota_event(line: &str) -> bool {
 /// inside ANY JSON line from triggering the signal; plain-text lines keep
 /// matching exactly as before.
 pub fn has_pending_background_task_signal(log: &str) -> bool {
-    let lower = log.to_ascii_lowercase();
-    lower.lines().any(|line| {
-        json_object_line(line).is_none()
-            && line.contains("background task")
-            && line.contains("terminat")
-            && line.contains("on exit")
+    log.lines().any(|line| {
+        if json_object_line(line).is_some() || classify_log_line(line) != LogPlane::Control {
+            return false;
+        }
+        let lower = line.to_ascii_lowercase();
+        lower.contains("background task") && lower.contains("terminat") && lower.contains("on exit")
     })
 }
 
@@ -1896,11 +2041,19 @@ mod tests {
             JobStatus::QuotaExhausted,
             "quota signal must beat the 137/143 SelfTerminated fallback"
         );
+        assert_eq!(
+            determine_status_from_signals(
+                Some(137),
+                "[agent-run:ctl] request rejected: quota exceeded"
+            ),
+            JobStatus::QuotaExhausted,
+            "control-plane quota signal must beat the 137/143 SelfTerminated fallback"
+        );
 
         // A complete SUCCESS with response text wins over quota text elsewhere
         // in the log (e.g. quota error hit earlier in the run, retried fine).
         let recovered =
-            "upstream: rate limit exceeded, retrying...\n{\"status\":\"SUCCESS\",\"response\":\"done ok\"}";
+            "[agent-run:ctl] upstream: rate limit exceeded, retrying...\n{\"status\":\"SUCCESS\",\"response\":\"done ok\"}";
         assert_eq!(
             determine_status_from_signals(Some(0), recovered),
             JobStatus::Done
@@ -1912,6 +2065,9 @@ mod tests {
         ));
         assert!(has_quota_exhaustion_signal(
             "You have exceeded your quota for this month."
+        ));
+        assert!(has_quota_exhaustion_signal(
+            "[agent-run:ctl] You have exceeded your quota for this month."
         ));
         assert!(!has_quota_exhaustion_signal(
             "All tests passed. No problems found."
@@ -4486,5 +4642,79 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
         let tail = read_log_tail(&path, 64);
         assert_eq!(tail.len(), 64);
         assert!(tail.ends_with(suffix));
+    }
+
+    #[test]
+    fn test_two_plane_control_vs_data_allowlist() {
+        // 1. opencode, claude, agy data-plane lines containing quota/rate-limit
+        //    words in tool output, model text, and final answer => NOT QuotaExhausted.
+        let opencode_data = concat!(
+            r#"{"type":"tool_use","part":{"tool":"bash","state":{"output":"quota exceeded; rate limit; too many requests"}}}"#,
+            "\n",
+            r#"{"type":"text","part":{"text":"We saw quota exceeded and rate limit in docs."}}"#,
+            "\n",
+            r#"{"status":"SUCCESS","response":"Handled quota exceeded and too many requests."}"#,
+        );
+        assert!(!has_quota_exhaustion_signal(opencode_data));
+        assert_eq!(
+            determine_status_from_signals(Some(0), opencode_data),
+            JobStatus::Done
+        );
+
+        let claude_data = concat!(
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"rate limit and quota exceeded"}]}}"#,
+            "\n",
+            r#"{"type":"result","is_error":false,"result":"All good; discussed too many requests and quota exceeded."}"#,
+        );
+        assert!(!has_quota_exhaustion_signal(claude_data));
+
+        let agy_data = concat!(
+            r#"{"event":"step_update","text_delta":"rate limit / too many requests / quota exceeded"}"#,
+            "\n",
+            r#"{"event":"result","result":{"status":"SUCCESS","response":"Explained quota exceeded."}}"#,
+        );
+        assert!(!has_quota_exhaustion_signal(agy_data));
+        assert_eq!(
+            determine_status_from_signals(Some(0), agy_data),
+            JobStatus::Done
+        );
+
+        // 2. Real opencode error event with 429 / "exceeded your quota" => QuotaExhausted.
+        let opencode_err = r#"{"type":"error","error":{"name":"APIError","data":{"message":"You exceeded your quota","statusCode":429}}}"#;
+        assert!(has_quota_exhaustion_signal(opencode_err));
+        assert_eq!(
+            determine_status_from_signals(Some(1), opencode_err),
+            JobStatus::QuotaExhausted
+        );
+
+        // 3. Claude result: is_error=true => QuotaExhausted; is_error=false => NOT.
+        let claude_err = r#"{"type":"result","is_error":true,"error":"429 rate limit exceeded","result":"ignored"}"#;
+        assert!(has_quota_exhaustion_signal(claude_err));
+        let claude_ok = r#"{"type":"result","is_error":false,"result":"rate limit exceeded"}"#;
+        assert!(!has_quota_exhaustion_signal(claude_ok));
+
+        // 4. Worker control line with [agent-run:ctl] prefix => QuotaExhausted.
+        let worker_ctl = "[agent-run:ctl] provider returned 429 Too Many Requests";
+        assert!(has_quota_exhaustion_signal(worker_ctl));
+        assert_eq!(
+            determine_status_from_signals(Some(1), worker_ctl),
+            JobStatus::QuotaExhausted
+        );
+
+        // 5. Recovered-then-success case => Done.
+        let recovered = concat!(
+            "[agent-run:ctl] rate limit hit, retrying...\n",
+            r#"{"event":"result","result":{"status":"SUCCESS","response":"finished"}}"#
+        );
+        assert_eq!(
+            determine_status_from_signals(Some(0), recovered),
+            JobStatus::Done
+        );
+
+        // 6. Background-task pending: Data JSON event must NOT trigger it; Control line DOES.
+        let bg_data = r#"{"type":"text","part":{"text":"Model says: terminating 1 background task(s) on exit"}}"#;
+        assert!(!has_pending_background_task_signal(bg_data));
+        let bg_ctl = "[agent-run:ctl] terminating 1 background task(s) on exit";
+        assert!(has_pending_background_task_signal(bg_ctl));
     }
 }

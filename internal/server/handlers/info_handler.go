@@ -19,17 +19,21 @@ var Version = "dev"
 // InfoHandler handles info-related HTTP requests
 type InfoHandler struct {
 	defaultClient client.Client
+	authMode      string
 }
 
 // NewInfoHandler creates a new InfoHandler
-func NewInfoHandler(c client.Client) *InfoHandler {
-	return &InfoHandler{defaultClient: c}
+func NewInfoHandler(c client.Client, authMode string) *InfoHandler {
+	return &InfoHandler{defaultClient: c, authMode: authMode}
 }
 
 // GetInfo returns server information
 func (h *InfoHandler) GetInfo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, types.ServerInfo{
 		Version: Version,
+		Auth: types.ServerAuthInfo{
+			Mode: h.authMode,
+		},
 	})
 }
 

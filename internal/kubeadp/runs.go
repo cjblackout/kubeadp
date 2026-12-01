@@ -15,6 +15,7 @@ type CapabilitiesResponse struct {
 	Capabilities []CapabilityTable `json:"capabilities,omitempty"`
 	Engines      []CapabilityTable `json:"engines,omitempty"`
 	Defaults     map[string]string `json:"defaults,omitempty"`
+	Features     []string          `json:"features,omitempty"`
 }
 
 // CapabilityTable describes an engine's supported capabilities and channels.

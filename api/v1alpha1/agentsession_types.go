@@ -167,6 +167,9 @@ type LocalAgentReference struct {
 	Name string `json:"name"`
 }
 
+// AgentSessionFinalizer keeps an AgentSession until its live daemon session is deleted.
+const AgentSessionFinalizer = "kubeadp.io/agent-session"
+
 // AgentSessionStatus defines the observed state of an AgentSession.
 type AgentSessionStatus struct {
 	// Phase is the high-level lifecycle status of the session.
@@ -212,6 +215,14 @@ type AgentSessionStatus struct {
 	// EngineReady is reported for server-backed engines requiring warm-up.
 	// +optional
 	EngineReady *bool `json:"engineReady,omitempty"`
+
+	// AppliedAt is the timestamp when the session configuration was last applied live to the daemon.
+	// +optional
+	AppliedAt *metav1.Time `json:"appliedAt,omitempty"`
+
+	// Source indicates where the daemon loaded the session from ("file" or "api").
+	// +optional
+	Source string `json:"source,omitempty"`
 
 	// SessionID is the resolved session UUID.
 	// +optional

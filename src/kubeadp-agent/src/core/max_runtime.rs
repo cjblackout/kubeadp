@@ -272,7 +272,7 @@ where
                 crate::core::hindsight::append_to_log_file(
                     &job.log_path,
                     &format!(
-                        "max runtime exceeded ({})",
+                        "[agent-run:ctl] max runtime exceeded ({})",
                         crate::core::job::format_max_runtime(&job.limit)
                     ),
                 );

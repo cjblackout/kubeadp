@@ -61,7 +61,7 @@ kubectl get crds | grep kubeadp
 kubectl port-forward -n kubeadp-system svc/kubeadp-server 2746:2746
 ```
 
-Open [http://localhost:2746](http://localhost:2746). The server authenticates every API call, so the UI shows a sign-in screen first. Sign in with a Kubernetes bearer token. For a quick start create a ServiceAccount and bind it to a role (an administrator binding is only for trying things out; see [Security](security.md) for least-privilege roles, and for login with an external OIDC provider such as Keycloak or Authelia):
+Open [http://localhost:2746](http://localhost:2746). The server authenticates every API call by default, so the UI shows a sign-in screen first (to turn login off completely behind your own access control, set `server.auth.enabled=false` — see [Turning login off](security.md#turning-login-off)). Sign in with a Kubernetes bearer token. For a quick start create a ServiceAccount and bind it to a role (an administrator binding is only for trying things out; see [Security](security.md) for least-privilege roles, and for login with an external OIDC provider such as Keycloak or Authelia):
 
 ```bash
 kubectl create serviceaccount dashboard-admin -n kubeadp-system

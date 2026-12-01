@@ -268,6 +268,11 @@ spec:
           status:
             description: AgentSessionStatus defines the observed state of an AgentSession.
             properties:
+              appliedAt:
+                description: AppliedAt is the timestamp when the session configuration
+                  was last applied live to the daemon.
+                format: date-time
+                type: string
               conditions:
                 description: Conditions represent the latest available observations
                   of the session's state.
@@ -372,6 +377,10 @@ spec:
                 type: integer
               sessionId:
                 description: SessionID is the resolved session UUID.
+                type: string
+              source:
+                description: Source indicates where the daemon loaded the session
+                  from ("file" or "api").
                 type: string
               startTime:
                 description: StartTime is RFC3339 timestamp when the session started.

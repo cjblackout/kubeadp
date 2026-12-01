@@ -56,4 +56,26 @@ describe('AuthGate', () => {
     await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/not allowed/i));
     expect(window.location.search).toBe('');
   });
+
+  it('never shows login when auth mode is disabled', async () => {
+    const qc = new QueryClient();
+    window.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/info') {
+        return new Response(JSON.stringify({ version: 'dev', auth: { mode: 'disabled' } }), { status: 200 });
+      }
+      return new Response('{}', { status: 200 });
+    }) as unknown as typeof fetch;
+    render(
+      <QueryClientProvider client={qc}>
+        <AuthGate>
+          <div>application data</div>
+        </AuthGate>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(screen.getByText('application data')).toBeTruthy());
+    window.dispatchEvent(new Event(AUTH_REQUIRED_EVENT));
+    expect(screen.getByText('application data')).toBeTruthy();
+    expect(screen.queryByText('Sign in with SSO')).toBeNull();
+  });
 });
