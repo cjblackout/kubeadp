@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package handlers
 
@@ -10,7 +10,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/kubeopencode/kubeopencode/internal/server/types"
+	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
 // Version is set at build time

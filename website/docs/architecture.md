@@ -29,7 +29,7 @@ kubeadp focuses on the core Job/Agent abstraction. For advanced features, integr
 | Event-driven triggers | [Argo Events](https://argoproj.github.io/argo-events/) |
 | Scheduled execution | [CronJob](features/cronjob.md) (built-in) |
 
-See the [kubeopencode/dogfooding](https://github.com/kubeopencode/dogfooding) repository for examples of GitHub webhook integration using Argo Events that creates kubeadp Jobs.
+See the [kubeadp/dogfooding](https://github.com/kubeadp/dogfooding) repository for examples of GitHub webhook integration using Argo Events that creates kubeadp Jobs.
 
 ---
 
@@ -40,7 +40,7 @@ graph TB
     subgraph K8s["Kubernetes Cluster"]
         API["Kubernetes API Server<br/><i>CRDs · RBAC · Events</i>"]
 
-        subgraph CP["Control Plane (kubeopencode-system)"]
+        subgraph CP["Control Plane (kubeadp-system)"]
             Controller["kubeadp Controller<br/><i>Watch CRs · Reconcile · Manage Pods</i>"]
             Server["kubeadp Server<br/><i>REST API · Embedded React UI</i>"]
         end
@@ -48,7 +48,7 @@ graph TB
         subgraph DP["Data Plane"]
             Agent["Agent Deployment<br/><i>kubeadp-agent worker (persistent)</i>"]
             AgentSvc["Agent Service<br/><i>ClusterIP</i>"]
-            JobPod1["Job Pod (agentRef)<br/><i>kubeopencode job-submit</i>"]
+            JobPod1["Job Pod (agentRef)<br/><i>kubeadp job-submit</i>"]
             JobPod2["Job Pod (templateRef)<br/><i>opencode run (standalone)</i>"]
         end
 
@@ -109,7 +109,7 @@ Agent Deployments run the `kubeadp-agent` image by default (which bundles `kubea
 flowchart LR
     Created["Job Created"] --> Check{agentRef or<br/>templateRef?}
     Check -- attach --> Bind["Bind to existing<br/>worker job"]
-    Check -- agentRef --> Attach["Create Pod<br/>kubeopencode job-submit"]
+    Check -- agentRef --> Attach["Create Pod<br/>kubeadp job-submit"]
     Check -- templateRef --> Standalone["Create Pod<br/>opencode run"]
     Attach --> Started["Worker job started<br/>status.jobId"]
     Started --> Running["Phase: Running"]
@@ -125,7 +125,7 @@ For Jobs that reference an Agent, the Job and the job on the Agent's worker are 
 - **Identity.** The worker assigns the job id; the controller stores it in `status.jobId` (a `kubectl get jobs` column) and mirrors the worker's state (status, engine, model, times, branch, commit, diff, todo, usage, result) into `status.worker`. The id is learned from the `job-submit` pod's log while the job runs, so a Job is bound before it finishes.
 - **Attach.** `spec.attach.jobId` binds a Job to a job that already exists on the worker; nothing is started.
 - **Control.** `spec.actionRequests` carries declarative actions (retry, kill, message, commit, fork, ...). The controller executes each request once, in order, and records the outcome in `status.actions`. The REST API and the UI write the same requests, so `kubectl` and the dashboard behave identically. A fork becomes its own Job when the worker has a job record for it.
-- **Deletion.** A finalizer (`kubeopencode.io/worker-job`) kills the worker job if it is running and cleans it up; the annotation `kubeopencode.io/retain-worker-job: "true"` keeps it.
+- **Deletion.** A finalizer (`kubeadp.io/worker-job`) kills the worker job if it is running and cleans it up; the annotation `kubeadp.io/retain-worker-job: "true"` keeps it.
 - **Loss.** If the worker no longer knows the job (for example a pod restart without persistence), the Job fails with worker status `lost`. Enable Agent persistence (`sessions` for the job records, `workspace` for worktrees) to keep jobs across restarts.
 
 See [Job actions](features/job-actions.md) for the full list and the mapping to the worker API.
@@ -151,7 +151,7 @@ Every REST route has a rule in a default-deny table: the Kubernetes resource, ve
 | **Agent** | Running AI agent instance (Deployment + Service) | Stable |
 | **AgentTemplate** | Reusable blueprint for Agents and ephemeral Jobs | Stable |
 | **AgentSession** | Supervised interactive session on an orchestrator Agent | Alpha |
-| **KubeOpenCodeConfig** | Cluster-scoped system-level configuration (singleton named `cluster`) | Stable |
+| **KubeadpConfig** | Cluster-scoped system-level configuration (singleton named `cluster`) | Stable |
 | **Registry** | Enterprise agent catalog and marketplace (Alpha) | Alpha |
 
 ### Key Design Decisions
@@ -160,7 +160,7 @@ Every REST route has a rule in a default-deny table: the Kubernetes resource, ve
 
 Simple, focused API for single job execution. For batch operations, use Helm/Kustomize to create multiple Jobs.
 
-#### 2. Agent (not KubeOpenCodeConfig)
+#### 2. Agent (not KubeadpConfig)
 
 - **Stable**: Independent of project name — won't change even if project renames
 - **Semantic**: "Agent = AI + permissions + tools"
@@ -245,8 +245,8 @@ CronJob (scheduled/recurring job execution)
     ├── maxRetainedJobs: *int32     (default: 10)
     └── jobTemplate: JobTemplateSpec
 
-KubeOpenCodeConfig (system configuration, cluster-scoped singleton named "cluster")
-└── KubeOpenCodeConfigSpec
+KubeadpConfig (system configuration, cluster-scoped singleton named "cluster")
+└── KubeadpConfigSpec
     ├── systemImage: *SystemImageConfig
     ├── cleanup: *CleanupConfig
     ├── proxy: *ProxyConfig
@@ -296,7 +296,7 @@ type ContextItem struct {
     Name        string            // Optional identifier for logging, XML tags, deduplication
     Description string            // Human-readable documentation (no functional effect)
     Type        ContextType       // Text, ConfigMap, Git, Runtime, or URL
-    MountPath   string            // Empty = write to .kubeopencode/context.md (ignored for Runtime)
+    MountPath   string            // Empty = write to .kubeadp/context.md (ignored for Runtime)
     FileMode    *int32            // Optional file permission mode (e.g., 0755 for executable)
     Text        string            // Content when Type is Text
     ConfigMap   *ConfigMapContext // ConfigMap when Type is ConfigMap
@@ -522,12 +522,12 @@ type JobStartRecord struct {
     StartTime *metav1.Time // When the Job started
 }
 
-// KubeOpenCodeConfig defines system-level configuration
-type KubeOpenCodeConfig struct {
-    Spec KubeOpenCodeConfigSpec
+// KubeadpConfig defines system-level configuration
+type KubeadpConfig struct {
+    Spec KubeadpConfigSpec
 }
 
-type KubeOpenCodeConfigSpec struct {
+type KubeadpConfigSpec struct {
     ClusterDomain string             // Cluster domain for in-cluster URLs (default: "cluster.local")
     SystemImage   *SystemImageConfig
     Cleanup       *CleanupConfig
@@ -543,21 +543,21 @@ type CleanupConfig struct {
 
 ---
 
-## KubeOpenCodeConfig (System Configuration)
+## KubeadpConfig (System Configuration)
 
-KubeOpenCodeConfig provides **cluster-wide** settings for container image configuration and Job cleanup policies.
+KubeadpConfig provides **cluster-wide** settings for container image configuration and Job cleanup policies.
 
-> **Note**: KubeOpenCodeConfig is a **cluster-scoped singleton** resource. Following OpenShift convention, it must be named `cluster`.
+> **Note**: KubeadpConfig is a **cluster-scoped singleton** resource. Following OpenShift convention, it must be named `cluster`.
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
-kind: KubeOpenCodeConfig
+apiVersion: kubeadp.io/v1alpha1
+kind: KubeadpConfig
 metadata:
   name: cluster  # Required singleton name
 spec:
   # System image for internal components (git-init, context-init)
   systemImage:
-    image: ghcr.io/kubeopencode/kubeopencode:latest
+    image: ghcr.io/cjblackout/kubeadp:latest
     imagePullPolicy: Always  # Always/Never/IfNotPresent (default: IfNotPresent)
 
   # Job cleanup (optional)
@@ -606,14 +606,14 @@ kubeadp includes a web-based UI for managing Jobs, Agents, and CronJobs.
 graph LR
     Users["Users"] --> UI["Embedded React UI<br/><i>TypeScript + React</i>"]
     Users --> CLI["kubeoc CLI"]
-    UI --> API["REST API<br/><i>kubeopencode server</i>"]
+    UI --> API["REST API<br/><i>kubeadp server</i>"]
     CLI --> K8sAPI["Kubernetes API"]
     API --> K8sAPI
     K8sAPI --> CRs["Jobs · Agents<br/>Pods · Namespaces"]
 ```
 
 **Key Design:**
-- Single server binary (`kubeopencode server` subcommand)
+- Single server binary (`kubeadp server` subcommand)
 - React UI embedded in Go binary via `embed` package
 - Kubernetes bearer-token authentication (TokenReview) and, optionally, login with an external OIDC provider; every route is authorized per capability by a SubjectAccessReview (see [Security](security.md))
 - No external dependencies (no database)
@@ -655,7 +655,7 @@ A server-only release next to the controller of another release is possible with
 Access via port-forward:
 
 ```bash
-kubectl port-forward -n kubeopencode-system svc/kubeadp-server 2746:2746
+kubectl port-forward -n kubeadp-system svc/kubeadp-server 2746:2746
 ```
 
 ---
@@ -665,19 +665,19 @@ kubectl port-forward -n kubeopencode-system svc/kubeadp-server 2746:2746
 ```bash
 # Job operations
 kubectl apply -f job.yaml
-kubectl get jobs -n kubeopencode-system
+kubectl get jobs -n kubeadp-system
 kubectl get job update-service-a -w
 kubectl logs $(kubectl get job update-service-a -o jsonpath='{.status.podName}')
-kubectl annotate job my-job kubeopencode.io/stop=true
+kubectl annotate job my-job kubeadp.io/stop=true
 
 # Agent operations
-kubectl get agents -n kubeopencode-system
+kubectl get agents -n kubeadp-system
 kubectl apply -f agent.yaml
 kubectl get agent my-agent -o yaml
 
 # CronJob operations
-kubectl get cronjobs -n kubeopencode-system
-kubectl annotate cronjob daily-scan kubeopencode.io/trigger=true
+kubectl get cronjobs -n kubeadp-system
+kubectl annotate cronjob daily-scan kubeadp.io/trigger=true
 
 # Batch operations with Helm
 helm template my-jobs ./chart | kubectl apply -f -

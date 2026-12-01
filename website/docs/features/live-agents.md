@@ -24,15 +24,15 @@ Every Agent in kubeadp is a persistent, running service on Kubernetes — availa
 Creating an Agent automatically creates a persistent Deployment + Service:
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: team-agent
 spec:
   profile: "Team development agent"
-  executorImage: ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest
+  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
   port: 4096                      # OpenCode server port (default: 4096)
   persistence:
     sessions:
@@ -54,14 +54,14 @@ spec:
 
 The controller automatically creates:
 - A **Deployment** running `kubeadp-agent worker` (a persistent server that starts the engine harness, `opencode serve` for the opencode engine, and runs the Agent's jobs)
-- A **Service** for in-cluster access to the worker API (e.g., `http://team-agent.kubeopencode-system.svc.cluster.local:4096`)
+- A **Service** for in-cluster access to the worker API (e.g., `http://team-agent.kubeadp-system.svc.cluster.local:4096`)
 
 ## Interacting with Live Agents
 
 **CLI attach** (opens an interactive shell in the agent's server pod via a kube-apiserver exec — no Ingress or port-forward needed):
 
 ```bash
-kubeoc agent attach team-agent -n kubeopencode-system
+kubeoc agent attach team-agent -n kubeadp-system
 ```
 
 **Web Terminal**: Access the agent's OpenCode TUI directly from the kubeadp dashboard at `http://localhost:2746`.
@@ -99,7 +99,7 @@ The Agent status includes deployment details:
 status:
   deploymentName: team-agent-server
   serviceName: team-agent
-  url: http://team-agent.kubeopencode-system.svc.cluster.local:4096
+  url: http://team-agent.kubeadp-system.svc.cluster.local:4096
   ready: true
   conditions:
     - type: ServerReady

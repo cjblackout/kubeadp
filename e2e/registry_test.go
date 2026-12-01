@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package e2e
 
@@ -8,7 +8,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 const LabelRegistry = "registry"
@@ -20,17 +20,17 @@ var _ = Describe("Registry E2E Tests", Label(LabelRegistry), func() {
 			regName := uniqueName("reg-lifecycle")
 
 			By("Creating Registry with an image")
-			reg := &kubeopenv1alpha1.Registry{
+			reg := &kubeadpv1alpha1.Registry{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      regName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.RegistrySpec{
-					Images: []kubeopenv1alpha1.RegistryImage{
+				Spec: kubeadpv1alpha1.RegistrySpec{
+					Images: []kubeadpv1alpha1.RegistryImage{
 						{
 							Name:  "test-image",
 							Image: "ghcr.io/cjblackout/kubeadp-devbox:dev",
-							Metadata: kubeopenv1alpha1.ImageMetadata{
+							Metadata: kubeadpv1alpha1.ImageMetadata{
 								Description: "E2E test image",
 								Category:    "test",
 							},
@@ -43,7 +43,7 @@ var _ = Describe("Registry E2E Tests", Label(LabelRegistry), func() {
 			By("Verifying ObservedGeneration is set")
 			regKey := types.NamespacedName{Name: regName, Namespace: testNS}
 			Eventually(func() int64 {
-				r := &kubeopenv1alpha1.Registry{}
+				r := &kubeadpv1alpha1.Registry{}
 				if err := k8sClient.Get(ctx, regKey, r); err != nil {
 					return 0
 				}
@@ -52,7 +52,7 @@ var _ = Describe("Registry E2E Tests", Label(LabelRegistry), func() {
 
 			By("Verifying Ready condition is True (image format validation passes)")
 			Eventually(func() string {
-				r := &kubeopenv1alpha1.Registry{}
+				r := &kubeadpv1alpha1.Registry{}
 				if err := k8sClient.Get(ctx, regKey, r); err != nil {
 					return ""
 				}
@@ -65,7 +65,7 @@ var _ = Describe("Registry E2E Tests", Label(LabelRegistry), func() {
 			}, timeout, interval).Should(Equal("True"))
 
 			By("Verifying summary counts")
-			r := &kubeopenv1alpha1.Registry{}
+			r := &kubeadpv1alpha1.Registry{}
 			Expect(k8sClient.Get(ctx, regKey, r)).Should(Succeed())
 			Expect(r.Status.Summary.Images).To(Equal(1))
 			Expect(r.Status.Summary.TotalCount).To(Equal(1))
@@ -79,19 +79,19 @@ var _ = Describe("Registry E2E Tests", Label(LabelRegistry), func() {
 	Context("Registry deletion", func() {
 		It("should delete cleanly", func() {
 			regName := uniqueName("reg-delete")
-			reg := &kubeopenv1alpha1.Registry{
+			reg := &kubeadpv1alpha1.Registry{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      regName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.RegistrySpec{},
+				Spec: kubeadpv1alpha1.RegistrySpec{},
 			}
 			Expect(k8sClient.Create(ctx, reg)).Should(Succeed())
 
 			// Wait for reconcile
 			regKey := types.NamespacedName{Name: regName, Namespace: testNS}
 			Eventually(func() int64 {
-				r := &kubeopenv1alpha1.Registry{}
+				r := &kubeadpv1alpha1.Registry{}
 				if err := k8sClient.Get(ctx, regKey, r); err != nil {
 					return 0
 				}
@@ -102,7 +102,7 @@ var _ = Describe("Registry E2E Tests", Label(LabelRegistry), func() {
 
 			// Verify it's gone
 			Eventually(func() bool {
-				r := &kubeopenv1alpha1.Registry{}
+				r := &kubeadpv1alpha1.Registry{}
 				err := k8sClient.Get(ctx, regKey, r)
 				return err != nil
 			}, timeout, interval).Should(BeTrue())

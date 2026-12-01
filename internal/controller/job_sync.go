@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package controller
 
@@ -19,8 +19,8 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
-	"github.com/kubeopencode/kubeopencode/internal/kubeadp"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/kubeadp"
 )
 
 // syncWorkerJob polls the worker for job status while status.jobId is known,
@@ -28,7 +28,7 @@ import (
 // workerSyncRetryDelay is how long a Job waits before the worker sync is retried after a transient problem.
 const workerSyncRetryDelay = 10 * time.Second
 
-func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeopenv1alpha1.Job) (ctrl.Result, error) {
+func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.Job) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
 
 	if job.Status.JobID == "" {
@@ -41,7 +41,7 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeopenv1alpha1
 		return ctrl.Result{}, nil
 	}
 
-	agent := &kubeopenv1alpha1.Agent{}
+	agent := &kubeadpv1alpha1.Agent{}
 	if err := r.Get(ctx, types.NamespacedName{Name: agentName, Namespace: job.Namespace}, agent); err != nil {
 		// Transient (informer lag, Agent being recreated): keep polling, or a finished worker job
 		// would leave the Job Running (holding its slot) until something touches it.
@@ -74,18 +74,18 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeopenv1alpha1
 		if kubeadp.IsNotFound(err) || (stderrors.As(err, &apiErr) && apiErr.Status == 404) {
 			// Job not found on worker -> lost
 			if job.Status.Worker == nil {
-				job.Status.Worker = &kubeopenv1alpha1.WorkerJobStatus{}
+				job.Status.Worker = &kubeadpv1alpha1.WorkerJobStatus{}
 			}
 			job.Status.Worker.Status = "lost"
-			job.Status.Phase = kubeopenv1alpha1.JobPhaseFailed
+			job.Status.Phase = kubeadpv1alpha1.JobPhaseFailed
 			now := metav1.Now()
 			if job.Status.CompletionTime == nil {
 				job.Status.CompletionTime = &now
 			}
 			meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
-				Type:    kubeopenv1alpha1.ConditionTypeJobLost,
+				Type:    kubeadpv1alpha1.ConditionTypeJobLost,
 				Status:  metav1.ConditionTrue,
-				Reason:  kubeopenv1alpha1.ReasonJobLost,
+				Reason:  kubeadpv1alpha1.ReasonJobLost,
 				Message: fmt.Sprintf("job %s was lost on worker", jobID),
 			})
 			if err := r.Status().Update(ctx, job); err != nil {
@@ -96,16 +96,16 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeopenv1alpha1
 
 		// Failure to reach worker sets WorkerReachable=False, never fails the Job unless unreachable past grace
 		logger.V(1).Info("worker unreachable during job sync", "error", err)
-		reachableCond := meta.FindStatusCondition(job.Status.Conditions, kubeopenv1alpha1.ConditionTypeWorkerReachable)
+		reachableCond := meta.FindStatusCondition(job.Status.Conditions, kubeadpv1alpha1.ConditionTypeWorkerReachable)
 		unreachableDuration := time.Duration(0)
 		if reachableCond != nil && reachableCond.Status == metav1.ConditionFalse {
 			unreachableDuration = time.Since(reachableCond.LastTransitionTime.Time)
 		}
 
 		meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
-			Type:    kubeopenv1alpha1.ConditionTypeWorkerReachable,
+			Type:    kubeadpv1alpha1.ConditionTypeWorkerReachable,
 			Status:  metav1.ConditionFalse,
-			Reason:  kubeopenv1alpha1.ReasonWorkerUnreachable,
+			Reason:  kubeadpv1alpha1.ReasonWorkerUnreachable,
 			Message: err.Error(),
 		})
 
@@ -116,18 +116,18 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeopenv1alpha1
 		if unreachableDuration > workerUnreachableGrace && (!agent.Status.Ready || agent.Status.Worker == nil || !agent.Status.Worker.Ready) && persistenceOff {
 			logger.Info("worker unreachable beyond grace period with persistence off, marking job lost", "job", job.Name, "jobID", jobID)
 			if job.Status.Worker == nil {
-				job.Status.Worker = &kubeopenv1alpha1.WorkerJobStatus{}
+				job.Status.Worker = &kubeadpv1alpha1.WorkerJobStatus{}
 			}
 			job.Status.Worker.Status = "lost"
-			job.Status.Phase = kubeopenv1alpha1.JobPhaseFailed
+			job.Status.Phase = kubeadpv1alpha1.JobPhaseFailed
 			now := metav1.Now()
 			if job.Status.CompletionTime == nil {
 				job.Status.CompletionTime = &now
 			}
 			meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
-				Type:    kubeopenv1alpha1.ConditionTypeJobLost,
+				Type:    kubeadpv1alpha1.ConditionTypeJobLost,
 				Status:  metav1.ConditionTrue,
-				Reason:  kubeopenv1alpha1.ReasonJobLost,
+				Reason:  kubeadpv1alpha1.ReasonJobLost,
 				Message: fmt.Sprintf("job %s was lost on worker due to unreachable agent restart without persistence", jobID),
 			})
 			if err := r.Status().Update(ctx, job); err != nil {
@@ -144,7 +144,7 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeopenv1alpha1
 
 	// Worker is reachable
 	meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
-		Type:    kubeopenv1alpha1.ConditionTypeWorkerReachable,
+		Type:    kubeadpv1alpha1.ConditionTypeWorkerReachable,
 		Status:  metav1.ConditionTrue,
 		Reason:  "WorkerReachable",
 		Message: "Worker API responded successfully",
@@ -152,7 +152,7 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeopenv1alpha1
 
 	// Update job status fields (the worker is known from here on: only now is a status written)
 	if job.Status.Worker == nil {
-		job.Status.Worker = &kubeopenv1alpha1.WorkerJobStatus{}
+		job.Status.Worker = &kubeadpv1alpha1.WorkerJobStatus{}
 	}
 	job.Status.Worker.Status = wjob.Status
 	if wjob.Engine != "" {
@@ -174,9 +174,9 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeopenv1alpha1
 	// Query todo, permissions, and diff stat while running if supported
 	if wjob.Status == "running" {
 		if todoList, err := client.Todo(ctx, jobID); err == nil {
-			var items []kubeopenv1alpha1.TodoItemStatus
+			var items []kubeadpv1alpha1.TodoItemStatus
 			for _, item := range todoList {
-				items = append(items, kubeopenv1alpha1.TodoItemStatus{
+				items = append(items, kubeadpv1alpha1.TodoItemStatus{
 					Content: item.Content,
 					Status:  item.Status,
 				})
@@ -204,7 +204,7 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeopenv1alpha1
 				}
 			}
 			if res.Usage != nil {
-				usage := &kubeopenv1alpha1.TokenUsage{
+				usage := &kubeadpv1alpha1.TokenUsage{
 					Input:     res.Usage.InputTokens,
 					Output:    res.Usage.OutputTokens,
 					Reasoning: res.Usage.ReasoningTokens,
@@ -214,9 +214,9 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeopenv1alpha1
 				job.Status.Worker.Usage = usage
 				job.Status.Worker.Cost = costStr
 				if job.Status.Session == nil {
-					job.Status.Session = &kubeopenv1alpha1.SessionInfo{}
+					job.Status.Session = &kubeadpv1alpha1.SessionInfo{}
 				}
-				job.Status.Session.Summary = &kubeopenv1alpha1.SessionSummary{
+				job.Status.Session.Summary = &kubeadpv1alpha1.SessionSummary{
 					Cost:       costStr,
 					TokenUsage: usage,
 				}
@@ -253,9 +253,9 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeopenv1alpha1
 // done -> Completed
 // failed|incomplete|quota-exhausted -> Completed with condition Succeeded=False and a CamelCase reason (Failed, Incomplete, QuotaExhausted)
 // self-terminated|killed -> Completed with condition Stopped (reason SelfTerminated, Killed)
-func mapWorkerStatusToJobOutcome(job *kubeopenv1alpha1.Job, status string) {
+func mapWorkerStatusToJobOutcome(job *kubeadpv1alpha1.Job, status string) {
 	job.Status.ObservedGeneration = job.Generation
-	job.Status.Phase = kubeopenv1alpha1.JobPhaseCompleted
+	job.Status.Phase = kubeadpv1alpha1.JobPhaseCompleted
 	if job.Status.CompletionTime == nil {
 		now := metav1.Now()
 		job.Status.CompletionTime = &now
@@ -264,29 +264,29 @@ func mapWorkerStatusToJobOutcome(job *kubeopenv1alpha1.Job, status string) {
 	switch status {
 	case "done":
 		meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
-			Type:    kubeopenv1alpha1.ConditionTypeSucceeded,
+			Type:    kubeadpv1alpha1.ConditionTypeSucceeded,
 			Status:  metav1.ConditionTrue,
 			Reason:  "Completed",
 			Message: "Job completed successfully",
 		})
 	case "failed", "incomplete", "quota-exhausted":
 		meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
-			Type:    kubeopenv1alpha1.ConditionTypeSucceeded,
+			Type:    kubeadpv1alpha1.ConditionTypeSucceeded,
 			Status:  metav1.ConditionFalse,
 			Reason:  workerStatusReason(status),
 			Message: fmt.Sprintf("Job finished with status %s", status),
 		})
 	case "self-terminated", "killed":
 		meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
-			Type:    kubeopenv1alpha1.ConditionTypeStopped,
+			Type:    kubeadpv1alpha1.ConditionTypeStopped,
 			Status:  metav1.ConditionTrue,
 			Reason:  workerStatusReason(status),
 			Message: fmt.Sprintf("Job stopped with status %s", status),
 		})
 	case "lost":
-		job.Status.Phase = kubeopenv1alpha1.JobPhaseFailed
+		job.Status.Phase = kubeadpv1alpha1.JobPhaseFailed
 		meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
-			Type:    kubeopenv1alpha1.ConditionTypeJobLost,
+			Type:    kubeadpv1alpha1.ConditionTypeJobLost,
 			Status:  metav1.ConditionTrue,
 			Reason:  workerStatusReason(status),
 			Message: fmt.Sprintf("Job lost on worker with status %s", status),
@@ -300,17 +300,17 @@ func mapWorkerStatusToJobOutcome(job *kubeopenv1alpha1.Job, status string) {
 func workerStatusReason(status string) string {
 	switch status {
 	case "failed":
-		return kubeopenv1alpha1.ReasonJobFailed
+		return kubeadpv1alpha1.ReasonJobFailed
 	case "incomplete":
-		return kubeopenv1alpha1.ReasonJobIncomplete
+		return kubeadpv1alpha1.ReasonJobIncomplete
 	case "quota-exhausted":
-		return kubeopenv1alpha1.ReasonJobQuotaExhausted
+		return kubeadpv1alpha1.ReasonJobQuotaExhausted
 	case "killed":
-		return kubeopenv1alpha1.ReasonJobKilled
+		return kubeadpv1alpha1.ReasonJobKilled
 	case "self-terminated":
-		return kubeopenv1alpha1.ReasonJobSelfTerminated
+		return kubeadpv1alpha1.ReasonJobSelfTerminated
 	case "lost":
-		return kubeopenv1alpha1.ReasonJobLost
+		return kubeadpv1alpha1.ReasonJobLost
 	}
 	var b strings.Builder
 	upper := true
@@ -348,7 +348,7 @@ func isTerminalJobStatus(s string) bool {
 // 1. JSON payload: {"files":[{"status":"M","size":10,"path":"foo.go"},...]}
 // 2. Worker text stat columns: "STATUS  SIZE  PATH" (e.g., "M  10  foo.go")
 // 3. Git diff --stat summary: "3 files changed, 25 insertions(+), 5 deletions(-)"
-func parseDiffStat(diff string) *kubeopenv1alpha1.DiffStat {
+func parseDiffStat(diff string) *kubeadpv1alpha1.DiffStat {
 	trimmed := strings.TrimSpace(diff)
 	if trimmed == "" {
 		return nil
@@ -363,7 +363,7 @@ func parseDiffStat(diff string) *kubeopenv1alpha1.DiffStat {
 		} `json:"files"`
 	}
 	if err := json.Unmarshal([]byte(trimmed), &wrapper); err == nil && len(wrapper.Files) > 0 {
-		return &kubeopenv1alpha1.DiffStat{
+		return &kubeadpv1alpha1.DiffStat{
 			Files: int32(len(wrapper.Files)),
 		}
 	}
@@ -394,7 +394,7 @@ func parseDiffStat(diff string) *kubeopenv1alpha1.DiffStat {
 			}
 		}
 		if files > 0 || adds > 0 || dels > 0 {
-			return &kubeopenv1alpha1.DiffStat{
+			return &kubeadpv1alpha1.DiffStat{
 				Files:     files,
 				Additions: adds,
 				Deletions: dels,
@@ -420,10 +420,10 @@ func parseDiffStat(diff string) *kubeopenv1alpha1.DiffStat {
 		}
 	}
 	if fileCount > 0 {
-		return &kubeopenv1alpha1.DiffStat{
+		return &kubeadpv1alpha1.DiffStat{
 			Files: fileCount,
 		}
 	}
 
-	return &kubeopenv1alpha1.DiffStat{}
+	return &kubeadpv1alpha1.DiffStat{}
 }

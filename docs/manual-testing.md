@@ -17,7 +17,7 @@ These tests verify that standby auto-suspend is deferred while users have active
 ```bash
 # 1. Create Agent
 kubectl apply -f - <<EOF
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: test-heartbeat
@@ -34,11 +34,11 @@ EOF
 kubectl wait agent test-heartbeat --for=jsonpath='{.status.ready}'=true --timeout=120s
 
 # 3. Attach via CLI (keep open)
-KUBEOPENCODE_KUBECONFIG=/tmp/kind-kubeopencode-kubeconfig.yaml \
+KUBEADP_KUBECONFIG=/tmp/kind-kubeadp-kubeconfig.yaml \
   go run ./cmd/kubeoc/ agent attach test-heartbeat -n default
 
 # 4. In another terminal, monitor:
-watch -n10 'kubectl get agent test-heartbeat -o jsonpath="heartbeat={.metadata.annotations.kubeopencode\.io/last-connection-active} suspend={.spec.suspend} idleSince={.status.idleSince}" && echo'
+watch -n10 'kubectl get agent test-heartbeat -o jsonpath="heartbeat={.metadata.annotations.kubeadp\.io/last-connection-active} suspend={.spec.suspend} idleSince={.status.idleSince}" && echo'
 ```
 
 **Verify (while attached)**:
@@ -53,11 +53,11 @@ watch -n10 'kubectl get agent test-heartbeat -o jsonpath="heartbeat={.metadata.a
 
 ### Test 2: Web Terminal Prevents Auto-Suspend
 
-**Precondition**: Same Agent as Test 1, kubeopencode-server accessible.
+**Precondition**: Same Agent as Test 1, kubeadp-server accessible.
 
 ```bash
 # 1. Port-forward to server
-kubectl port-forward -n kubeopencode-system svc/kubeopencode-server 2746:2746
+kubectl port-forward -n kubeadp-system svc/kubeadp-server 2746:2746
 
 # 2. Open browser: http://localhost:2746
 #    Navigate to Agent "test-heartbeat" → Terminal tab
@@ -91,7 +91,7 @@ metadata:
   name: test-limited-access
   namespace: default
 rules:
-- apiGroups: ["kubeopencode.io"]
+- apiGroups: ["kubeadp.io"]
   resources: ["agents"]
   verbs: ["get", "list", "watch"]
 ---
@@ -122,10 +122,10 @@ clusters:
 - cluster:
     certificate-authority-data: ${CLUSTER_CA}
     server: ${CLUSTER_SERVER}
-  name: kind-kubeopencode
+  name: kind-kubeadp
 contexts:
 - context:
-    cluster: kind-kubeopencode
+    cluster: kind-kubeadp
     user: test-limited-user
     namespace: default
   name: limited
@@ -137,7 +137,7 @@ users:
 KUBEEOF
 
 # 3. Attach with limited kubeconfig
-KUBEOPENCODE_KUBECONFIG=/tmp/test-limited-kubeconfig.yaml \
+KUBEADP_KUBECONFIG=/tmp/test-limited-kubeconfig.yaml \
   go run ./cmd/kubeoc/ agent attach test-heartbeat -n default 2>&1
 ```
 
@@ -148,7 +148,7 @@ KUBEOPENCODE_KUBECONFIG=/tmp/test-limited-kubeconfig.yaml \
 ```bash
 # Create Agent with idleTimeout < 2 minutes
 kubectl apply -f - <<EOF
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: test-short-timeout
@@ -195,7 +195,7 @@ These tests require a real Git repository that you can push to.
 4. Wait for one sync interval
 5. **Verify**: `GitSyncPending` condition becomes `True` with message "Waiting for N active job(s)..."
 6. **Verify**: Pod is NOT restarted (annotation keeps old hash)
-7. Stop the Job (`kubectl annotate job <name> kubeopencode.io/stop=true`)
+7. Stop the Job (`kubectl annotate job <name> kubeadp.io/stop=true`)
 8. **Verify**: within seconds, `GitSyncPending` becomes `False`, hash updates, rollout executes
 
 ---

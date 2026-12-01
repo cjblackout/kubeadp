@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 //go:build !integration
 
@@ -20,7 +20,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 func TestAgentSessionReconcileRecordsSessionStopError(t *testing.T) {
@@ -28,8 +28,8 @@ func TestAgentSessionReconcileRecordsSessionStopError(t *testing.T) {
 	if err := corev1.AddToScheme(scheme); err != nil {
 		t.Fatalf("add corev1: %v", err)
 	}
-	if err := kubeopenv1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("add kubeopenv1alpha1: %v", err)
+	if err := kubeadpv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("add kubeadpv1alpha1: %v", err)
 	}
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -45,25 +45,25 @@ func TestAgentSessionReconcileRecordsSessionStopError(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "orch-1",
 			Namespace: "default",
 		},
-		Spec: kubeopenv1alpha1.AgentSpec{
-			Role: kubeopenv1alpha1.AgentRoleOrchestrator,
+		Spec: kubeadpv1alpha1.AgentSpec{
+			Role: kubeadpv1alpha1.AgentRoleOrchestrator,
 		},
-		Status: kubeopenv1alpha1.AgentStatus{
+		Status: kubeadpv1alpha1.AgentStatus{
 			URL: srv.URL,
 		},
 	}
-	session := &kubeopenv1alpha1.AgentSession{
+	session := &kubeadpv1alpha1.AgentSession{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "sess-1",
 			Namespace: "default",
 		},
-		Spec: kubeopenv1alpha1.AgentSessionSpec{
-			AgentRef:  kubeopenv1alpha1.LocalAgentReference{Name: "orch-1"},
+		Spec: kubeadpv1alpha1.AgentSessionSpec{
+			AgentRef:  kubeadpv1alpha1.LocalAgentReference{Name: "orch-1"},
 			Suspended: true,
 		},
 	}
@@ -87,7 +87,7 @@ func TestAgentSessionReconcileRecordsSessionStopError(t *testing.T) {
 		t.Fatalf("Reconcile returned error: %v", err)
 	}
 
-	var updated kubeopenv1alpha1.AgentSession
+	var updated kubeadpv1alpha1.AgentSession
 	if err := c.Get(context.Background(), types.NamespacedName{Name: session.Name, Namespace: session.Namespace}, &updated); err != nil {
 		t.Fatalf("get session failed: %v", err)
 	}

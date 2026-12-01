@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package e2e
 
@@ -11,7 +11,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 const testCACertPEM = `-----BEGIN CERTIFICATE-----
@@ -45,19 +45,19 @@ var _ = Describe("CA Bundle E2E Tests", Label(LabelAgent), func() {
 			Expect(k8sClient.Create(ctx, cm)).Should(Succeed())
 
 			By("Creating Agent with caBundle.configMapRef and a command that prints the CA file")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Command:            []string{"sh", "-c", "cat $CUSTOM_CA_CERT_PATH && echo CA_BUNDLE_VERIFIED"},
-					CABundle: &kubeopenv1alpha1.CABundleConfig{
-						ConfigMapRef: &kubeopenv1alpha1.CABundleReference{
+					CABundle: &kubeadpv1alpha1.CABundleConfig{
+						ConfigMapRef: &kubeadpv1alpha1.CABundleReference{
 							Name: configMapName,
 						},
 					},
@@ -66,13 +66,13 @@ var _ = Describe("CA Bundle E2E Tests", Label(LabelAgent), func() {
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
 
 			By("Creating Job using the Agent")
-			job := &kubeopenv1alpha1.Job{
+			job := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 					Description: &content,
 				},
 			}
@@ -80,13 +80,13 @@ var _ = Describe("CA Bundle E2E Tests", Label(LabelAgent), func() {
 
 			By("Waiting for Job to complete")
 			jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
-			Eventually(func() kubeopenv1alpha1.JobPhase {
-				t := &kubeopenv1alpha1.Job{}
+			Eventually(func() kubeadpv1alpha1.JobPhase {
+				t := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, jobKey, t); err != nil {
 					return ""
 				}
 				return t.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseCompleted))
+			}, timeout, interval).Should(Equal(kubeadpv1alpha1.JobPhaseCompleted))
 
 			By("Verifying pod logs contain the CA certificate content and verification marker")
 			podName := fmt.Sprintf("%s-pod", jobName)
@@ -123,19 +123,19 @@ var _ = Describe("CA Bundle E2E Tests", Label(LabelAgent), func() {
 			Expect(k8sClient.Create(ctx, cm)).Should(Succeed())
 
 			By("Creating Agent with caBundle.configMapRef that prints the env var value")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Command:            []string{"sh", "-c", "echo CUSTOM_CA_PATH=$CUSTOM_CA_CERT_PATH"},
-					CABundle: &kubeopenv1alpha1.CABundleConfig{
-						ConfigMapRef: &kubeopenv1alpha1.CABundleReference{
+					CABundle: &kubeadpv1alpha1.CABundleConfig{
+						ConfigMapRef: &kubeadpv1alpha1.CABundleReference{
 							Name: configMapName,
 						},
 					},
@@ -144,13 +144,13 @@ var _ = Describe("CA Bundle E2E Tests", Label(LabelAgent), func() {
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
 
 			By("Creating Job using the Agent")
-			job := &kubeopenv1alpha1.Job{
+			job := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 					Description: &content,
 				},
 			}
@@ -158,13 +158,13 @@ var _ = Describe("CA Bundle E2E Tests", Label(LabelAgent), func() {
 
 			By("Waiting for Job to complete")
 			jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
-			Eventually(func() kubeopenv1alpha1.JobPhase {
-				t := &kubeopenv1alpha1.Job{}
+			Eventually(func() kubeadpv1alpha1.JobPhase {
+				t := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, jobKey, t); err != nil {
 					return ""
 				}
 				return t.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseCompleted))
+			}, timeout, interval).Should(Equal(kubeadpv1alpha1.JobPhaseCompleted))
 
 			By("Verifying pod logs contain the expected CUSTOM_CA_CERT_PATH value")
 			podName := fmt.Sprintf("%s-pod", jobName)
@@ -185,12 +185,12 @@ var _ = Describe("CA Bundle E2E Tests", Label(LabelAgent), func() {
 			content := "# No CA Bundle Baseline Test"
 
 			By("Creating Agent without caBundle")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
@@ -201,13 +201,13 @@ var _ = Describe("CA Bundle E2E Tests", Label(LabelAgent), func() {
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
 
 			By("Creating Job using the Agent")
-			job := &kubeopenv1alpha1.Job{
+			job := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 					Description: &content,
 				},
 			}
@@ -215,13 +215,13 @@ var _ = Describe("CA Bundle E2E Tests", Label(LabelAgent), func() {
 
 			By("Waiting for Job to complete")
 			jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
-			Eventually(func() kubeopenv1alpha1.JobPhase {
-				t := &kubeopenv1alpha1.Job{}
+			Eventually(func() kubeadpv1alpha1.JobPhase {
+				t := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, jobKey, t); err != nil {
 					return ""
 				}
 				return t.Status.Phase
-			}, timeout, interval).Should(Equal(kubeopenv1alpha1.JobPhaseCompleted))
+			}, timeout, interval).Should(Equal(kubeadpv1alpha1.JobPhaseCompleted))
 
 			By("Verifying pod logs confirm normal execution without CA bundle")
 			podName := fmt.Sprintf("%s-pod", jobName)

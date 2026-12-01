@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package handlers
 
@@ -20,10 +20,10 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
-	"github.com/kubeopencode/kubeopencode/internal/controller"
-	"github.com/kubeopencode/kubeopencode/internal/kubeadp"
-	authmiddleware "github.com/kubeopencode/kubeopencode/internal/server/middleware"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/controller"
+	"github.com/cjblackout/kubeadp/internal/kubeadp"
+	authmiddleware "github.com/cjblackout/kubeadp/internal/server/middleware"
 )
 
 var actionLog = ctrl.Log.WithName("job-actions")
@@ -46,10 +46,10 @@ func NewJobActionHandler(c client.Client, cs kubernetes.Interface, clusterDomain
 
 // resolveJobWorker looks up a Job, resolves its Agent, creates an internal/kubeadp client,
 // and returns the client along with the worker job ID.
-func (h *JobActionHandler) resolveJobWorker(ctx context.Context, namespace, jobName string) (*kubeadp.Client, *kubeopenv1alpha1.Job, string, error) {
+func (h *JobActionHandler) resolveJobWorker(ctx context.Context, namespace, jobName string) (*kubeadp.Client, *kubeadpv1alpha1.Job, string, error) {
 	k8sClient := clientFromContext(ctx, h.defaultClient)
 
-	var job kubeopenv1alpha1.Job
+	var job kubeadpv1alpha1.Job
 	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: jobName}, &job); err != nil {
 		return nil, nil, "", fmt.Errorf("job not found: %w", err)
 	}
@@ -74,7 +74,7 @@ func (h *JobActionHandler) resolveJobWorker(ctx context.Context, namespace, jobN
 		return nil, nil, "", fmt.Errorf("job %q has no agent reference", jobName)
 	}
 
-	var agent kubeopenv1alpha1.Agent
+	var agent kubeadpv1alpha1.Agent
 	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: agentName}, &agent); err != nil {
 		return nil, nil, "", fmt.Errorf("agent %q not found: %w", agentName, err)
 	}
@@ -114,7 +114,7 @@ func callerIdentity(r *http.Request) string {
 	return "anonymous"
 }
 
-func (h *JobActionHandler) appendActionRequest(w http.ResponseWriter, r *http.Request, namespace, jobName string, req kubeopenv1alpha1.JobActionRequest, statusResp string) {
+func (h *JobActionHandler) appendActionRequest(w http.ResponseWriter, r *http.Request, namespace, jobName string, req kubeadpv1alpha1.JobActionRequest, statusResp string) {
 	// The route was authorized per capability (jobs/<action>) by the authz
 	// middleware; the append itself is done with the server's own client so that
 	// a caller holding only that capability does not also need update on jobs.
@@ -127,7 +127,7 @@ func (h *JobActionHandler) appendActionRequest(w http.ResponseWriter, r *http.Re
 		req.By = callerIdentity(r)
 	}
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		var job kubeopenv1alpha1.Job
+		var job kubeadpv1alpha1.Job
 		if err := k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: jobName}, &job); err != nil {
 			return err
 		}
@@ -158,7 +158,7 @@ func (h *JobActionHandler) respondWithActionResult(w http.ResponseWriter, r *htt
 	}
 	deadline := time.Now().Add(actionResultWait)
 	for {
-		var job kubeopenv1alpha1.Job
+		var job kubeadpv1alpha1.Job
 		if err := h.defaultClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: jobName}, &job); err == nil {
 			for _, a := range job.Status.Actions {
 				if a.ID != id {
@@ -224,7 +224,7 @@ func (h *JobActionHandler) Retry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.appendActionRequest(w, r, namespace, jobName, kubeopenv1alpha1.JobActionRequest{
+	h.appendActionRequest(w, r, namespace, jobName, kubeadpv1alpha1.JobActionRequest{
 		Type:   "retry",
 		Prompt: req.Prompt,
 		Model:  req.Model,
@@ -236,7 +236,7 @@ func (h *JobActionHandler) Kill(w http.ResponseWriter, r *http.Request) {
 	namespace := chi.URLParam(r, "namespace")
 	jobName := chi.URLParam(r, "name")
 
-	h.appendActionRequest(w, r, namespace, jobName, kubeopenv1alpha1.JobActionRequest{
+	h.appendActionRequest(w, r, namespace, jobName, kubeadpv1alpha1.JobActionRequest{
 		Type: "kill",
 	}, "killed")
 }
@@ -255,7 +255,7 @@ func (h *JobActionHandler) Commit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.appendActionRequest(w, r, namespace, jobName, kubeopenv1alpha1.JobActionRequest{
+	h.appendActionRequest(w, r, namespace, jobName, kubeadpv1alpha1.JobActionRequest{
 		Type: "commit", Prompt: req.Message, Only: req.Only, Exclude: req.Exclude,
 	}, "committed")
 }
@@ -276,7 +276,7 @@ func (h *JobActionHandler) Discard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.appendActionRequest(w, r, namespace, jobName, kubeopenv1alpha1.JobActionRequest{
+	h.appendActionRequest(w, r, namespace, jobName, kubeadpv1alpha1.JobActionRequest{
 		Type: "discard", Files: req.Files,
 	}, "discarded")
 }
@@ -286,7 +286,7 @@ func (h *JobActionHandler) Clean(w http.ResponseWriter, r *http.Request) {
 	namespace := chi.URLParam(r, "namespace")
 	jobName := chi.URLParam(r, "name")
 
-	h.appendActionRequest(w, r, namespace, jobName, kubeopenv1alpha1.JobActionRequest{Type: "clean"}, "cleaned")
+	h.appendActionRequest(w, r, namespace, jobName, kubeadpv1alpha1.JobActionRequest{Type: "clean"}, "cleaned")
 }
 
 // Review handles POST .../jobs/{name}/review
@@ -301,7 +301,7 @@ func (h *JobActionHandler) Review(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.appendActionRequest(w, r, namespace, jobName, kubeopenv1alpha1.JobActionRequest{
+	h.appendActionRequest(w, r, namespace, jobName, kubeadpv1alpha1.JobActionRequest{
 		Type: "review", Model: req.ReviewerModel,
 	}, "reviewed")
 }
@@ -322,7 +322,7 @@ func (h *JobActionHandler) Message(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.appendActionRequest(w, r, namespace, jobName, kubeopenv1alpha1.JobActionRequest{
+	h.appendActionRequest(w, r, namespace, jobName, kubeadpv1alpha1.JobActionRequest{
 		Type: "message", Prompt: req.Text,
 	}, "sent")
 }
@@ -332,7 +332,7 @@ func (h *JobActionHandler) Interrupt(w http.ResponseWriter, r *http.Request) {
 	namespace := chi.URLParam(r, "namespace")
 	jobName := chi.URLParam(r, "name")
 
-	h.appendActionRequest(w, r, namespace, jobName, kubeopenv1alpha1.JobActionRequest{Type: "interrupt"}, "interrupted")
+	h.appendActionRequest(w, r, namespace, jobName, kubeadpv1alpha1.JobActionRequest{Type: "interrupt"}, "interrupted")
 }
 
 // Pause handles POST .../jobs/{name}/pause
@@ -351,7 +351,7 @@ func (h *JobActionHandler) Pause(w http.ResponseWriter, r *http.Request) {
 	if req.Paused {
 		typ, resp = "pause", "paused"
 	}
-	h.appendActionRequest(w, r, namespace, jobName, kubeopenv1alpha1.JobActionRequest{Type: typ}, resp)
+	h.appendActionRequest(w, r, namespace, jobName, kubeadpv1alpha1.JobActionRequest{Type: typ}, resp)
 }
 
 // Compact handles POST .../jobs/{name}/compact
@@ -359,7 +359,7 @@ func (h *JobActionHandler) Compact(w http.ResponseWriter, r *http.Request) {
 	namespace := chi.URLParam(r, "namespace")
 	jobName := chi.URLParam(r, "name")
 
-	h.appendActionRequest(w, r, namespace, jobName, kubeopenv1alpha1.JobActionRequest{Type: "compact"}, "compacted")
+	h.appendActionRequest(w, r, namespace, jobName, kubeadpv1alpha1.JobActionRequest{Type: "compact"}, "compacted")
 }
 
 // Fork handles POST .../jobs/{name}/fork. The fork is executed by the controller,
@@ -368,7 +368,7 @@ func (h *JobActionHandler) Fork(w http.ResponseWriter, r *http.Request) {
 	namespace := chi.URLParam(r, "namespace")
 	jobName := chi.URLParam(r, "name")
 
-	h.appendActionRequest(w, r, namespace, jobName, kubeopenv1alpha1.JobActionRequest{Type: "fork"}, "fork requested")
+	h.appendActionRequest(w, r, namespace, jobName, kubeadpv1alpha1.JobActionRequest{Type: "fork"}, "fork requested")
 }
 
 // Revert handles POST .../jobs/{name}/revert
@@ -383,7 +383,7 @@ func (h *JobActionHandler) Revert(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.appendActionRequest(w, r, namespace, jobName, kubeopenv1alpha1.JobActionRequest{
+	h.appendActionRequest(w, r, namespace, jobName, kubeadpv1alpha1.JobActionRequest{
 		Type: "revert", Prompt: req.Commit,
 	}, "reverted")
 }
@@ -400,7 +400,7 @@ func (h *JobActionHandler) Resume(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.appendActionRequest(w, r, namespace, jobName, kubeopenv1alpha1.JobActionRequest{Type: "resume", Prompt: req.Prompt}, "resumed")
+	h.appendActionRequest(w, r, namespace, jobName, kubeadpv1alpha1.JobActionRequest{Type: "resume", Prompt: req.Prompt}, "resumed")
 }
 
 // Unrevert handles POST .../jobs/{name}/unrevert
@@ -408,7 +408,7 @@ func (h *JobActionHandler) Unrevert(w http.ResponseWriter, r *http.Request) {
 	namespace := chi.URLParam(r, "namespace")
 	jobName := chi.URLParam(r, "name")
 
-	h.appendActionRequest(w, r, namespace, jobName, kubeopenv1alpha1.JobActionRequest{Type: "unrevert"}, "unreverted")
+	h.appendActionRequest(w, r, namespace, jobName, kubeadpv1alpha1.JobActionRequest{Type: "unrevert"}, "unreverted")
 }
 
 // Export handles GET .../jobs/{name}/export

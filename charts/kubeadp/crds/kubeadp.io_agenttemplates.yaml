@@ -4,9 +4,9 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.16.5
-  name: agenttemplates.kubeopencode.io
+  name: agenttemplates.kubeadp.io
 spec:
-  group: kubeopencode.io
+  group: kubeadp.io
   names:
     kind: AgentTemplate
     listKind: AgentTemplateList
@@ -73,7 +73,7 @@ spec:
                   AttachImage specifies the lightweight image used for --attach Pods.
 
                   Deprecated: ignored. Job Pods submit jobs to the Agent's kubeadp-agent
-                  worker through kubeopencode job-submit from the system image; no
+                  worker through kubeadp job-submit from the system image; no
                   attach image is used any more. Kept for CRD compatibility.
                 type: string
               caBundle:
@@ -322,7 +322,7 @@ spec:
                     runtime:
                       description: |-
                         Runtime context (optional when Type == "Runtime")
-                        Enables KubeOpenCode platform awareness. The controller injects a system prompt
+                        Enables kubeadp platform awareness. The controller injects a system prompt
                         that explains the runtime environment to the agent.
                       type: object
                     text:
@@ -4788,7 +4788,7 @@ spec:
                     type: object
                   systemContainers:
                     description: |-
-                      SystemContainers configures per-container-type overrides for KubeOpenCode-managed
+                      SystemContainers configures per-container-type overrides for kubeadp-managed
                       system containers (init containers and repo-sync sidecar).
                       Use this for fine-grained control when you need different env vars or volume mounts
                       on specific container types rather than all containers.

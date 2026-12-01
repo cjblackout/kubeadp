@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package handlers
 
@@ -17,8 +17,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
-	"github.com/kubeopencode/kubeopencode/internal/server/types"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
 func TestAgentTemplateHandler_ListAll(t *testing.T) {
@@ -31,15 +31,15 @@ func TestAgentTemplateHandler_ListAll(t *testing.T) {
 		{
 			name: "returns templates across namespaces",
 			objects: []runtime.Object{
-				&kubeopenv1alpha1.AgentTemplate{
+				&kubeadpv1alpha1.AgentTemplate{
 					ObjectMeta: metav1.ObjectMeta{Name: "tmpl-1", Namespace: "default"},
-					Spec: kubeopenv1alpha1.AgentTemplateSpec{
+					Spec: kubeadpv1alpha1.AgentTemplateSpec{
 						WorkspaceDir: "/workspace",
 					},
 				},
-				&kubeopenv1alpha1.AgentTemplate{
+				&kubeadpv1alpha1.AgentTemplate{
 					ObjectMeta: metav1.ObjectMeta{Name: "tmpl-2", Namespace: "production"},
-					Spec: kubeopenv1alpha1.AgentTemplateSpec{
+					Spec: kubeadpv1alpha1.AgentTemplateSpec{
 						WorkspaceDir: "/workspace",
 					},
 				},
@@ -103,9 +103,9 @@ func TestAgentTemplateHandler_Get(t *testing.T) {
 			namespace: "default",
 			tmplName:  "my-tmpl",
 			objects: []runtime.Object{
-				&kubeopenv1alpha1.AgentTemplate{
+				&kubeadpv1alpha1.AgentTemplate{
 					ObjectMeta: metav1.ObjectMeta{Name: "my-tmpl", Namespace: "default"},
-					Spec: kubeopenv1alpha1.AgentTemplateSpec{
+					Spec: kubeadpv1alpha1.AgentTemplateSpec{
 						WorkspaceDir:       "/workspace",
 						ServiceAccountName: "sa",
 					},
@@ -236,9 +236,9 @@ func TestAgentTemplateHandler_Delete(t *testing.T) {
 			name:     "deletes template",
 			tmplName: "my-tmpl",
 			objects: []runtime.Object{
-				&kubeopenv1alpha1.AgentTemplate{
+				&kubeadpv1alpha1.AgentTemplate{
 					ObjectMeta: metav1.ObjectMeta{Name: "my-tmpl", Namespace: "default"},
-					Spec: kubeopenv1alpha1.AgentTemplateSpec{
+					Spec: kubeadpv1alpha1.AgentTemplateSpec{
 						WorkspaceDir: "/workspace",
 					},
 				},
@@ -279,7 +279,7 @@ func TestAgentTemplateHandler_Delete(t *testing.T) {
 
 			// Verify deletion
 			if tt.wantStatus == http.StatusNoContent {
-				var tmpl kubeopenv1alpha1.AgentTemplate
+				var tmpl kubeadpv1alpha1.AgentTemplate
 				err := k8sClient.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: tt.tmplName}, &tmpl)
 				if err == nil {
 					t.Error("expected template to be deleted")

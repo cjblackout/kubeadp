@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 //go:build !integration
 
@@ -15,7 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/utils/ptr"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 func TestConfigHasPermission(t *testing.T) {
@@ -67,12 +67,12 @@ func TestConfigHasPermission(t *testing.T) {
 }
 
 func TestBuildServerDeployment_WithCredentials(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-agent",
 			Namespace: "default",
 		},
-		Spec: kubeopenv1alpha1.AgentSpec{
+		Spec: kubeadpv1alpha1.AgentSpec{
 			Port: 4096,
 		},
 	}
@@ -83,10 +83,10 @@ func TestBuildServerDeployment_WithCredentials(t *testing.T) {
 	cfg := agentConfig{
 		executorImage: "test-executor:v1.0.0",
 		workspaceDir:  "/workspace",
-		credentials: []kubeopenv1alpha1.Credential{
+		credentials: []kubeadpv1alpha1.Credential{
 			{
 				Name: "github-token",
-				SecretRef: kubeopenv1alpha1.SecretReference{
+				SecretRef: kubeadpv1alpha1.SecretReference{
 					Name: "github-secret",
 					Key:  ptr.To("token"),
 				},
@@ -94,7 +94,7 @@ func TestBuildServerDeployment_WithCredentials(t *testing.T) {
 			},
 			{
 				Name: "ssh-key",
-				SecretRef: kubeopenv1alpha1.SecretReference{
+				SecretRef: kubeadpv1alpha1.SecretReference{
 					Name: "ssh-secret",
 					Key:  ptr.To("private-key"),
 				},
@@ -156,12 +156,12 @@ func TestBuildServerDeployment_WithCredentials(t *testing.T) {
 }
 
 func TestBuildServerDeployment_WithEntireSecretCredential(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-agent",
 			Namespace: "default",
 		},
-		Spec: kubeopenv1alpha1.AgentSpec{
+		Spec: kubeadpv1alpha1.AgentSpec{
 			Port: 4096,
 		},
 	}
@@ -169,11 +169,11 @@ func TestBuildServerDeployment_WithEntireSecretCredential(t *testing.T) {
 	cfg := agentConfig{
 		executorImage: "test-executor:v1.0.0",
 		workspaceDir:  "/workspace",
-		credentials: []kubeopenv1alpha1.Credential{
+		credentials: []kubeadpv1alpha1.Credential{
 			{
 				// No Key specified - mount entire secret as env vars
 				Name: "api-keys",
-				SecretRef: kubeopenv1alpha1.SecretReference{
+				SecretRef: kubeadpv1alpha1.SecretReference{
 					Name: "api-credentials",
 				},
 			},
@@ -202,12 +202,12 @@ func TestBuildServerDeployment_WithEntireSecretCredential(t *testing.T) {
 }
 
 func TestBuildServerDeployment_WithHOMEAndSHELLEnvVars(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-agent",
 			Namespace: "default",
 		},
-		Spec: kubeopenv1alpha1.AgentSpec{
+		Spec: kubeadpv1alpha1.AgentSpec{
 			Port: 4096,
 		},
 	}
@@ -255,12 +255,12 @@ func TestBuildServerDeployment_WithHOMEAndSHELLEnvVars(t *testing.T) {
 }
 
 func TestBuildServerDeployment_WithTextContext(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-agent",
 			Namespace: "default",
 		},
-		Spec: kubeopenv1alpha1.AgentSpec{
+		Spec: kubeadpv1alpha1.AgentSpec{
 			Port: 4096,
 		},
 	}
@@ -276,12 +276,12 @@ func TestBuildServerDeployment_WithTextContext(t *testing.T) {
 			Namespace: "default",
 		},
 		Data: map[string]string{
-			"workspace-.kubeopencode-context.md": "<context>test content</context>",
+			"workspace-.kubeadp-context.md": "<context>test content</context>",
 		},
 	}
 
 	fileMounts := []fileMount{
-		{filePath: "/workspace/.kubeopencode/context.md"},
+		{filePath: "/workspace/.kubeadp/context.md"},
 	}
 
 	deployment := BuildServerDeployment(agent, cfg, defaultSystemConfig(), contextConfigMap, fileMounts, nil, nil, nil)
@@ -333,12 +333,12 @@ func TestBuildServerDeployment_WithTextContext(t *testing.T) {
 }
 
 func TestBuildServerDeployment_WithConfigMapContext(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-agent",
 			Namespace: "default",
 		},
-		Spec: kubeopenv1alpha1.AgentSpec{
+		Spec: kubeadpv1alpha1.AgentSpec{
 			Port: 4096,
 		},
 	}
@@ -431,21 +431,21 @@ func serverHasToolsVolumeMount(c *corev1.Container) bool {
 // /tools volume mount so it can write the injected opencode.json.
 // Regression guard for PR #193 / PR #242.
 func TestBuildServerDeployment_SkillsOnly_MountsToolsVolume(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-agent",
 			Namespace: "default",
 		},
-		Spec: kubeopenv1alpha1.AgentSpec{Port: 4096},
+		Spec: kubeadpv1alpha1.AgentSpec{Port: 4096},
 	}
 
 	cfg := agentConfig{
 		executorImage: "test-executor:v1.0.0",
 		workspaceDir:  "/workspace",
-		skills: []kubeopenv1alpha1.SkillSource{
+		skills: []kubeadpv1alpha1.SkillSource{
 			{
 				Name: "demo-skill",
-				Git: &kubeopenv1alpha1.GitSkillSource{
+				Git: &kubeadpv1alpha1.GitSkillSource{
 					Repository: "https://example.com/skills.git",
 				},
 			},
@@ -493,19 +493,19 @@ func TestBuildServerDeployment_SkillsOnly_MountsToolsVolume(t *testing.T) {
 // receives the /tools volume mount.
 // Regression guard for PR #193 / PR #242.
 func TestBuildServerDeployment_ServerPluginsOnly_MountsToolsVolume(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-agent",
 			Namespace: "default",
 		},
-		Spec: kubeopenv1alpha1.AgentSpec{Port: 4096},
+		Spec: kubeadpv1alpha1.AgentSpec{Port: 4096},
 	}
 
 	cfg := agentConfig{
 		executorImage: "test-executor:v1.0.0",
 		workspaceDir:  "/workspace",
-		plugins: []kubeopenv1alpha1.PluginSpec{
-			{Name: "cc-safety-net", Target: kubeopenv1alpha1.PluginTargetServer},
+		plugins: []kubeadpv1alpha1.PluginSpec{
+			{Name: "cc-safety-net", Target: kubeadpv1alpha1.PluginTargetServer},
 		},
 	}
 
@@ -549,19 +549,19 @@ func TestBuildServerDeployment_ServerPluginsOnly_MountsToolsVolume(t *testing.T)
 // the /tools volume is NOT mounted into context-init, because TUI plugins
 // do not require opencode.json to be materialized at /tools/opencode.json.
 func TestBuildServerDeployment_TUIPluginsOnly_NoToolsMount(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-agent",
 			Namespace: "default",
 		},
-		Spec: kubeopenv1alpha1.AgentSpec{Port: 4096},
+		Spec: kubeadpv1alpha1.AgentSpec{Port: 4096},
 	}
 
 	cfg := agentConfig{
 		executorImage: "test-executor:v1.0.0",
 		workspaceDir:  "/workspace",
-		plugins: []kubeopenv1alpha1.PluginSpec{
-			{Name: "tui-theme", Target: kubeopenv1alpha1.PluginTargetTUI},
+		plugins: []kubeadpv1alpha1.PluginSpec{
+			{Name: "tui-theme", Target: kubeadpv1alpha1.PluginTargetTUI},
 		},
 	}
 
@@ -592,12 +592,12 @@ func TestBuildServerDeployment_TUIPluginsOnly_NoToolsMount(t *testing.T) {
 }
 
 func TestBuildServerDeployment_SkipsOPENCODE_PERMISSIONWhenConfigHasPermission(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-agent",
 			Namespace: "default",
 		},
-		Spec: kubeopenv1alpha1.AgentSpec{
+		Spec: kubeadpv1alpha1.AgentSpec{
 			Port: 4096,
 		},
 	}
@@ -625,12 +625,12 @@ func TestBuildServerDeployment_SkipsOPENCODE_PERMISSIONWhenConfigHasPermission(t
 }
 
 func TestBuildServerDeployment_SetsOPENCODE_PERMISSIONWhenConfigHasNoPermission(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-agent",
 			Namespace: "default",
 		},
-		Spec: kubeopenv1alpha1.AgentSpec{
+		Spec: kubeadpv1alpha1.AgentSpec{
 			Port: 4096,
 		},
 	}
@@ -665,12 +665,12 @@ func TestBuildServerDeployment_SetsOPENCODE_PERMISSIONWhenConfigHasNoPermission(
 }
 
 func TestBuildServerDeploymentWithProxy(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-agent",
 			Namespace: "default",
 		},
-		Spec: kubeopenv1alpha1.AgentSpec{
+		Spec: kubeadpv1alpha1.AgentSpec{
 			Port: 4096,
 		},
 	}
@@ -678,7 +678,7 @@ func TestBuildServerDeploymentWithProxy(t *testing.T) {
 	cfg := agentConfig{
 		executorImage: "test-executor:v1.0.0",
 		workspaceDir:  "/workspace",
-		proxy: &kubeopenv1alpha1.ProxyConfig{
+		proxy: &kubeadpv1alpha1.ProxyConfig{
 			HttpProxy:  "http://proxy:8080",
 			HttpsProxy: "http://proxy:8443",
 			NoProxy:    "localhost,127.0.0.1",
@@ -753,12 +753,12 @@ func TestBuildServerDeploymentWithImagePullSecrets(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      "test-agent",
 					Namespace: "default",
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					Port: 4096,
 				},
 			}
@@ -799,12 +799,12 @@ func TestBuildServerDeploymentWithImagePullSecrets(t *testing.T) {
 
 func TestBuildServerDeploymentWithSecurityContext(t *testing.T) {
 	t.Run("default security context applied", func(t *testing.T) {
-		agent := &kubeopenv1alpha1.Agent{
+		agent := &kubeadpv1alpha1.Agent{
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      "test-agent",
 				Namespace: "default",
 			},
-			Spec: kubeopenv1alpha1.AgentSpec{
+			Spec: kubeadpv1alpha1.AgentSpec{
 				Port: 4096,
 			},
 		}
@@ -844,12 +844,12 @@ func TestBuildServerDeploymentWithSecurityContext(t *testing.T) {
 	})
 
 	t.Run("custom security context on server container", func(t *testing.T) {
-		agent := &kubeopenv1alpha1.Agent{
+		agent := &kubeadpv1alpha1.Agent{
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      "test-agent",
 				Namespace: "default",
 			},
-			Spec: kubeopenv1alpha1.AgentSpec{
+			Spec: kubeadpv1alpha1.AgentSpec{
 				Port: 4096,
 			},
 		}
@@ -858,7 +858,7 @@ func TestBuildServerDeploymentWithSecurityContext(t *testing.T) {
 		cfg := agentConfig{
 			executorImage: "test-executor:v1.0.0",
 			workspaceDir:  "/workspace",
-			podSpec: &kubeopenv1alpha1.AgentPodSpec{
+			podSpec: &kubeadpv1alpha1.AgentPodSpec{
 				SecurityContext: &corev1.SecurityContext{
 					RunAsNonRoot: &runAsNonRoot,
 				},
@@ -893,12 +893,12 @@ func TestBuildServerDeploymentWithSecurityContext(t *testing.T) {
 }
 
 func TestBuildServerDeploymentWithCABundle(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-agent",
 			Namespace: "default",
 		},
-		Spec: kubeopenv1alpha1.AgentSpec{
+		Spec: kubeadpv1alpha1.AgentSpec{
 			Port: 4096,
 		},
 	}
@@ -906,8 +906,8 @@ func TestBuildServerDeploymentWithCABundle(t *testing.T) {
 	cfg := agentConfig{
 		executorImage: "test-executor:v1.0.0",
 		workspaceDir:  "/workspace",
-		caBundle: &kubeopenv1alpha1.CABundleConfig{
-			ConfigMapRef: &kubeopenv1alpha1.CABundleReference{
+		caBundle: &kubeadpv1alpha1.CABundleConfig{
+			ConfigMapRef: &kubeadpv1alpha1.CABundleReference{
 				Name: "corp-ca-bundle",
 				Key:  "ca-bundle.crt",
 			},
@@ -988,7 +988,7 @@ func TestBuildServerSessionPVC(t *testing.T) {
 
 	tests := []struct {
 		name             string
-		persistence      *kubeopenv1alpha1.PersistenceConfig
+		persistence      *kubeadpv1alpha1.PersistenceConfig
 		wantNil          bool
 		wantSize         string
 		wantStorageClass *string
@@ -1000,21 +1000,21 @@ func TestBuildServerSessionPVC(t *testing.T) {
 		},
 		{
 			name:        "persistence with nil sessions",
-			persistence: &kubeopenv1alpha1.PersistenceConfig{},
+			persistence: &kubeadpv1alpha1.PersistenceConfig{},
 			wantNil:     true,
 		},
 		{
 			name: "sessions with defaults",
-			persistence: &kubeopenv1alpha1.PersistenceConfig{
-				Sessions: &kubeopenv1alpha1.VolumePersistence{},
+			persistence: &kubeadpv1alpha1.PersistenceConfig{
+				Sessions: &kubeadpv1alpha1.VolumePersistence{},
 			},
 			wantNil:  false,
 			wantSize: DefaultSessionPVCSize,
 		},
 		{
 			name: "sessions with custom size and storage class",
-			persistence: &kubeopenv1alpha1.PersistenceConfig{
-				Sessions: &kubeopenv1alpha1.VolumePersistence{
+			persistence: &kubeadpv1alpha1.PersistenceConfig{
+				Sessions: &kubeadpv1alpha1.VolumePersistence{
 					Size:             "5Gi",
 					StorageClassName: &storageClass,
 				},
@@ -1027,15 +1027,15 @@ func TestBuildServerSessionPVC(t *testing.T) {
 
 	// Test invalid size returns error instead of panicking
 	t.Run("invalid size returns error", func(t *testing.T) {
-		agent := &kubeopenv1alpha1.Agent{
+		agent := &kubeadpv1alpha1.Agent{
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      "test-agent",
 				Namespace: "default",
 			},
-			Spec: kubeopenv1alpha1.AgentSpec{
+			Spec: kubeadpv1alpha1.AgentSpec{
 				Port: 4096,
-				Persistence: &kubeopenv1alpha1.PersistenceConfig{
-					Sessions: &kubeopenv1alpha1.VolumePersistence{
+				Persistence: &kubeadpv1alpha1.PersistenceConfig{
+					Sessions: &kubeadpv1alpha1.VolumePersistence{
 						Size: "invalid-size",
 					},
 				},
@@ -1052,12 +1052,12 @@ func TestBuildServerSessionPVC(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      "test-agent",
 					Namespace: "default",
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					Port:        4096,
 					Persistence: tt.persistence,
 				},
@@ -1121,15 +1121,15 @@ func TestBuildServerSessionPVC(t *testing.T) {
 }
 
 func TestBuildServerDeployment_WithSessionPersistence(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-agent",
 			Namespace: "default",
 		},
-		Spec: kubeopenv1alpha1.AgentSpec{
+		Spec: kubeadpv1alpha1.AgentSpec{
 			Port: 4096,
-			Persistence: &kubeopenv1alpha1.PersistenceConfig{
-				Sessions: &kubeopenv1alpha1.VolumePersistence{
+			Persistence: &kubeadpv1alpha1.PersistenceConfig{
+				Sessions: &kubeadpv1alpha1.VolumePersistence{
 					Size: "2Gi",
 				},
 			},
@@ -1193,12 +1193,12 @@ func TestBuildServerDeployment_WithSessionPersistence(t *testing.T) {
 }
 
 func TestBuildServerDeployment_WithoutSessionPersistence(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-agent",
 			Namespace: "default",
 		},
-		Spec: kubeopenv1alpha1.AgentSpec{
+		Spec: kubeadpv1alpha1.AgentSpec{
 			Port: 4096,
 		},
 	}
@@ -1238,7 +1238,7 @@ func TestBuildServerWorkspacePVC(t *testing.T) {
 
 	tests := []struct {
 		name             string
-		persistence      *kubeopenv1alpha1.PersistenceConfig
+		persistence      *kubeadpv1alpha1.PersistenceConfig
 		wantNil          bool
 		wantSize         string
 		wantStorageClass *string
@@ -1250,21 +1250,21 @@ func TestBuildServerWorkspacePVC(t *testing.T) {
 		},
 		{
 			name:        "persistence with nil workspace",
-			persistence: &kubeopenv1alpha1.PersistenceConfig{},
+			persistence: &kubeadpv1alpha1.PersistenceConfig{},
 			wantNil:     true,
 		},
 		{
 			name: "workspace with defaults",
-			persistence: &kubeopenv1alpha1.PersistenceConfig{
-				Workspace: &kubeopenv1alpha1.VolumePersistence{},
+			persistence: &kubeadpv1alpha1.PersistenceConfig{
+				Workspace: &kubeadpv1alpha1.VolumePersistence{},
 			},
 			wantNil:  false,
 			wantSize: DefaultWorkspacePVCSize,
 		},
 		{
 			name: "workspace with custom size and storage class",
-			persistence: &kubeopenv1alpha1.PersistenceConfig{
-				Workspace: &kubeopenv1alpha1.VolumePersistence{
+			persistence: &kubeadpv1alpha1.PersistenceConfig{
+				Workspace: &kubeadpv1alpha1.VolumePersistence{
 					Size:             "50Gi",
 					StorageClassName: &storageClass,
 				},
@@ -1276,12 +1276,12 @@ func TestBuildServerWorkspacePVC(t *testing.T) {
 	}
 
 	t.Run("invalid size returns error", func(t *testing.T) {
-		agent := &kubeopenv1alpha1.Agent{
+		agent := &kubeadpv1alpha1.Agent{
 			ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
-			Spec: kubeopenv1alpha1.AgentSpec{
+			Spec: kubeadpv1alpha1.AgentSpec{
 				Port: 4096,
-				Persistence: &kubeopenv1alpha1.PersistenceConfig{
-					Workspace: &kubeopenv1alpha1.VolumePersistence{Size: "invalid"},
+				Persistence: &kubeadpv1alpha1.PersistenceConfig{
+					Workspace: &kubeadpv1alpha1.VolumePersistence{Size: "invalid"},
 				},
 			},
 		}
@@ -1296,9 +1296,9 @@ func TestBuildServerWorkspacePVC(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					Port:        4096,
 					Persistence: tt.persistence,
 				},
@@ -1339,12 +1339,12 @@ func TestBuildServerWorkspacePVC(t *testing.T) {
 }
 
 func TestBuildServerDeployment_WithWorkspacePersistence(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
-		Spec: kubeopenv1alpha1.AgentSpec{
+		Spec: kubeadpv1alpha1.AgentSpec{
 			Port: 4096,
-			Persistence: &kubeopenv1alpha1.PersistenceConfig{
-				Workspace: &kubeopenv1alpha1.VolumePersistence{Size: "20Gi"},
+			Persistence: &kubeadpv1alpha1.PersistenceConfig{
+				Workspace: &kubeadpv1alpha1.VolumePersistence{Size: "20Gi"},
 			},
 		},
 	}
@@ -1376,9 +1376,9 @@ func TestBuildServerDeployment_WithWorkspacePersistence(t *testing.T) {
 }
 
 func TestBuildServerDeployment_SuspendedAgentStillBuildsDeployment(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
-		Spec: kubeopenv1alpha1.AgentSpec{
+		Spec: kubeadpv1alpha1.AgentSpec{
 			Port:    4096,
 			Suspend: true,
 		},
@@ -1399,9 +1399,9 @@ func TestBuildServerDeployment_SuspendedAgentStillBuildsDeployment(t *testing.T)
 }
 
 func TestBuildServerDeployment_WithoutWorkspacePersistence(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
-		Spec: kubeopenv1alpha1.AgentSpec{
+		Spec: kubeadpv1alpha1.AgentSpec{
 			Port: 4096,
 		},
 	}
@@ -1434,17 +1434,17 @@ func TestBuildServerDeployment_WithoutWorkspacePersistence(t *testing.T) {
 // podSpec.annotations are applied to the Deployment pod template and merged
 // with controller-managed (git-hash) annotations. See issue #280.
 func TestBuildServerDeployment_WithPodSpecAnnotations(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "annot-agent",
 			Namespace: "default",
 		},
-		Spec: kubeopenv1alpha1.AgentSpec{Port: 4096},
+		Spec: kubeadpv1alpha1.AgentSpec{Port: 4096},
 	}
 	cfg := agentConfig{
 		executorImage: "test-executor",
 		workspaceDir:  "/workspace",
-		podSpec: &kubeopenv1alpha1.AgentPodSpec{
+		podSpec: &kubeadpv1alpha1.AgentPodSpec{
 			Annotations: map[string]string{
 				"checksum/config": "deadbeef",
 			},
@@ -1463,7 +1463,7 @@ func TestBuildServerDeployment_WithPodSpecAnnotations(t *testing.T) {
 		},
 	}
 	gitHashAnnotations := map[string]string{
-		"kubeopencode.io/git-hash-agent-config": "abc123def456",
+		"kubeadp.io/git-hash-agent-config": "abc123def456",
 	}
 
 	deployment := BuildServerDeployment(agent, cfg, defaultSystemConfig(), nil, nil, nil, gitMounts, gitHashAnnotations)
@@ -1476,8 +1476,8 @@ func TestBuildServerDeployment_WithPodSpecAnnotations(t *testing.T) {
 		t.Fatal("expected pod template annotations, got nil")
 	}
 	// Controller-managed annotation preserved
-	if ann["kubeopencode.io/git-hash-agent-config"] != "abc123def456" {
-		t.Errorf("git hash annotation = %q, want %q", ann["kubeopencode.io/git-hash-agent-config"], "abc123def456")
+	if ann["kubeadp.io/git-hash-agent-config"] != "abc123def456" {
+		t.Errorf("git hash annotation = %q, want %q", ann["kubeadp.io/git-hash-agent-config"], "abc123def456")
 	}
 	// User annotation present
 	if ann["checksum/config"] != "deadbeef" {
@@ -1488,17 +1488,17 @@ func TestBuildServerDeployment_WithPodSpecAnnotations(t *testing.T) {
 // TestBuildServerDeployment_PodSpecAnnotationsNoGitHash verifies user
 // annotations are applied even when there are no controller-managed annotations.
 func TestBuildServerDeployment_PodSpecAnnotationsNoGitHash(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "annot-agent-2",
 			Namespace: "default",
 		},
-		Spec: kubeopenv1alpha1.AgentSpec{Port: 4096},
+		Spec: kubeadpv1alpha1.AgentSpec{Port: 4096},
 	}
 	cfg := agentConfig{
 		executorImage: "test-executor",
 		workspaceDir:  "/workspace",
-		podSpec: &kubeopenv1alpha1.AgentPodSpec{
+		podSpec: &kubeadpv1alpha1.AgentPodSpec{
 			Annotations: map[string]string{
 				"owner": "team-ai",
 			},
@@ -1525,12 +1525,12 @@ func TestBuildServerDeployment_PodSpecAnnotationsNoGitHash(t *testing.T) {
 // becoming an empty map, so the change does not needlessly churn the pod
 // template on upgrade.
 func TestBuildServerDeployment_NoAnnotationsStaysNil(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "no-annot-agent",
 			Namespace: "default",
 		},
-		Spec: kubeopenv1alpha1.AgentSpec{Port: 4096},
+		Spec: kubeadpv1alpha1.AgentSpec{Port: 4096},
 	}
 	cfg := agentConfig{
 		executorImage: "test-executor",
@@ -1636,12 +1636,12 @@ func TestHashConfigMapData(t *testing.T) {
 }
 
 func TestBuildServerDeployment_ContextHashAnnotation(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-ctx-hash",
 			Namespace: "default",
 		},
-		Spec: kubeopenv1alpha1.AgentSpec{
+		Spec: kubeadpv1alpha1.AgentSpec{
 			Port: 4096,
 		},
 	}
@@ -1700,14 +1700,14 @@ func TestBuildServerDeployment_ContextHashAnnotation(t *testing.T) {
 }
 
 func TestBuildServerService_WithExtraPorts(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "dind-agent",
 			Namespace: "default",
 		},
-		Spec: kubeopenv1alpha1.AgentSpec{
+		Spec: kubeadpv1alpha1.AgentSpec{
 			Port: 4096,
-			ExtraPorts: []kubeopenv1alpha1.ExtraPort{
+			ExtraPorts: []kubeadpv1alpha1.ExtraPort{
 				{Name: "webapp", Port: 3000},
 				{Name: "vscode", Port: 8080, Protocol: corev1.ProtocolTCP},
 			},
@@ -1747,12 +1747,12 @@ func TestBuildServerService_WithExtraPorts(t *testing.T) {
 }
 
 func TestBuildServerService_WithoutExtraPorts(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "simple-agent",
 			Namespace: "default",
 		},
-		Spec: kubeopenv1alpha1.AgentSpec{
+		Spec: kubeadpv1alpha1.AgentSpec{
 			Port: 4096,
 		},
 	}
@@ -1767,14 +1767,14 @@ func TestBuildServerService_WithoutExtraPorts(t *testing.T) {
 }
 
 func TestBuildServerService_ExtraPortDefaultProtocol(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "proto-agent",
 			Namespace: "default",
 		},
-		Spec: kubeopenv1alpha1.AgentSpec{
+		Spec: kubeadpv1alpha1.AgentSpec{
 			Port: 4096,
-			ExtraPorts: []kubeopenv1alpha1.ExtraPort{
+			ExtraPorts: []kubeadpv1alpha1.ExtraPort{
 				{Name: "no-proto", Port: 9090},                               // no protocol specified
 				{Name: "udp-port", Port: 5353, Protocol: corev1.ProtocolUDP}, // explicit UDP
 			},
@@ -1798,14 +1798,14 @@ func TestBuildServerService_ExtraPortDefaultProtocol(t *testing.T) {
 }
 
 func TestBuildServerDeployment_WithExtraPorts(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "dind-agent",
 			Namespace: "default",
 		},
-		Spec: kubeopenv1alpha1.AgentSpec{
+		Spec: kubeadpv1alpha1.AgentSpec{
 			Port: 4096,
-			ExtraPorts: []kubeopenv1alpha1.ExtraPort{
+			ExtraPorts: []kubeadpv1alpha1.ExtraPort{
 				{Name: "webapp", Port: 3000},
 				{Name: "vscode", Port: 8080, Protocol: corev1.ProtocolTCP},
 				{Name: "metrics", Port: 9090, Protocol: corev1.ProtocolTCP},
@@ -1862,12 +1862,12 @@ func TestBuildServerDeployment_WithExtraPorts(t *testing.T) {
 }
 
 func TestBuildServerDeployment_WithoutExtraPorts(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "simple-agent",
 			Namespace: "default",
 		},
-		Spec: kubeopenv1alpha1.AgentSpec{
+		Spec: kubeadpv1alpha1.AgentSpec{
 			Port: 4096,
 		},
 	}
@@ -1890,14 +1890,14 @@ func TestBuildServerDeployment_WithoutExtraPorts(t *testing.T) {
 }
 
 func TestBuildServerDeployment_WithLifecycle(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "vscode-agent",
 			Namespace: "default",
 		},
-		Spec: kubeopenv1alpha1.AgentSpec{
+		Spec: kubeadpv1alpha1.AgentSpec{
 			Port: 4096,
-			PodSpec: &kubeopenv1alpha1.AgentPodSpec{
+			PodSpec: &kubeadpv1alpha1.AgentPodSpec{
 				Lifecycle: &corev1.Lifecycle{
 					PostStart: &corev1.LifecycleHandler{
 						Exec: &corev1.ExecAction{
@@ -1937,12 +1937,12 @@ func TestBuildServerDeployment_WithLifecycle(t *testing.T) {
 }
 
 func TestBuildServerDeployment_WithoutLifecycle(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "simple-agent",
 			Namespace: "default",
 		},
-		Spec: kubeopenv1alpha1.AgentSpec{
+		Spec: kubeadpv1alpha1.AgentSpec{
 			Port: 4096,
 		},
 	}
@@ -1961,12 +1961,12 @@ func TestBuildServerDeployment_WithoutLifecycle(t *testing.T) {
 }
 
 func TestBuildServerDeployment_WithExtraVolumesAndMounts(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-agent",
 			Namespace: "default",
 		},
-		Spec: kubeopenv1alpha1.AgentSpec{
+		Spec: kubeadpv1alpha1.AgentSpec{
 			Port: 4096,
 		},
 	}
@@ -1974,7 +1974,7 @@ func TestBuildServerDeployment_WithExtraVolumesAndMounts(t *testing.T) {
 	cfg := agentConfig{
 		executorImage: "test-executor:v1.0.0",
 		workspaceDir:  "/workspace",
-		podSpec: &kubeopenv1alpha1.AgentPodSpec{
+		podSpec: &kubeadpv1alpha1.AgentPodSpec{
 			ExtraVolumes: []corev1.Volume{
 				{
 					Name: "shared-skills",
@@ -2035,12 +2035,12 @@ func TestBuildServerDeployment_WithExtraVolumesAndMounts(t *testing.T) {
 }
 
 func TestBuildServerDeployment_WithoutExtraVolumes(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-agent",
 			Namespace: "default",
 		},
-		Spec: kubeopenv1alpha1.AgentSpec{
+		Spec: kubeadpv1alpha1.AgentSpec{
 			Port: 4096,
 		},
 	}
@@ -2060,12 +2060,12 @@ func TestBuildServerDeployment_WithoutExtraVolumes(t *testing.T) {
 }
 
 func TestBuildServerDeployment_WithPlugins(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-agent",
 			Namespace: "default",
 		},
-		Spec: kubeopenv1alpha1.AgentSpec{
+		Spec: kubeadpv1alpha1.AgentSpec{
 			Port: 4096,
 		},
 	}
@@ -2073,7 +2073,7 @@ func TestBuildServerDeployment_WithPlugins(t *testing.T) {
 	cfg := agentConfig{
 		executorImage: "test-executor:v1.0.0",
 		workspaceDir:  "/workspace",
-		plugins: []kubeopenv1alpha1.PluginSpec{
+		plugins: []kubeadpv1alpha1.PluginSpec{
 			{Name: "@example/my-plugin", Target: "server"},
 		},
 	}
@@ -2120,12 +2120,12 @@ func TestBuildServerDeployment_WithPlugins(t *testing.T) {
 }
 
 func TestBuildServerDeployment_WithTUIPlugins(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-agent",
 			Namespace: "default",
 		},
-		Spec: kubeopenv1alpha1.AgentSpec{
+		Spec: kubeadpv1alpha1.AgentSpec{
 			Port: 4096,
 		},
 	}
@@ -2134,7 +2134,7 @@ func TestBuildServerDeployment_WithTUIPlugins(t *testing.T) {
 		cfg := agentConfig{
 			executorImage: "test-executor:v1.0.0",
 			workspaceDir:  "/workspace",
-			plugins: []kubeopenv1alpha1.PluginSpec{
+			plugins: []kubeadpv1alpha1.PluginSpec{
 				{Name: "@example/tui-plugin", Target: "tui"},
 			},
 		}
@@ -2158,7 +2158,7 @@ func TestBuildServerDeployment_WithTUIPlugins(t *testing.T) {
 		cfg := agentConfig{
 			executorImage: "test-executor:v1.0.0",
 			workspaceDir:  "/workspace",
-			plugins: []kubeopenv1alpha1.PluginSpec{
+			plugins: []kubeadpv1alpha1.PluginSpec{
 				{Name: "@example/server-plugin", Target: "server"},
 			},
 		}
@@ -2175,9 +2175,9 @@ func TestBuildServerDeployment_WithTUIPlugins(t *testing.T) {
 // --- Tests for extraEnv and systemContainers ---
 
 func TestBuildServerDeployment_ExtraEnvAllContainers(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
-		Spec:       kubeopenv1alpha1.AgentSpec{Port: 4096},
+		Spec:       kubeadpv1alpha1.AgentSpec{Port: 4096},
 	}
 	cfg := agentConfig{
 		executorImage: "test-executor:v1.0.0",
@@ -2205,12 +2205,12 @@ func TestBuildServerDeployment_ExtraEnvAllContainers(t *testing.T) {
 }
 
 func TestBuildServerDeployment_DefaultPort(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-default-port-agent",
 			Namespace: "default",
 		},
-		Spec: kubeopenv1alpha1.AgentSpec{
+		Spec: kubeadpv1alpha1.AgentSpec{
 			// Port not specified — should use DefaultServerPort
 		},
 	}
@@ -2230,12 +2230,12 @@ func TestBuildServerDeployment_DefaultPort(t *testing.T) {
 }
 
 func TestBuildServerDeployment_OTelEnabled(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-agent",
 			Namespace: "myns",
 		},
-		Spec: kubeopenv1alpha1.AgentSpec{},
+		Spec: kubeadpv1alpha1.AgentSpec{},
 	}
 	cfg := agentConfig{
 		executorImage: "test-executor:v1.0.0",
@@ -2243,14 +2243,14 @@ func TestBuildServerDeployment_OTelEnabled(t *testing.T) {
 	}
 
 	sysCfg := systemConfig{
-		systemImage:           DefaultKubeOpenCodeImage,
+		systemImage:           DefaultOperatorImage,
 		systemImagePullPolicy: corev1.PullIfNotPresent,
-		observability: &kubeopenv1alpha1.ObservabilitySpec{
-			OpenTelemetry: &kubeopenv1alpha1.OpenTelemetryConfig{
+		observability: &kubeadpv1alpha1.ObservabilitySpec{
+			OpenTelemetry: &kubeadpv1alpha1.OpenTelemetryConfig{
 				Enabled:  true,
 				Endpoint: "http://otel-collector.observability:4318",
 				ResourceAttributes: map[string]string{
-					"kubeopencode.cluster.name": "production",
+					"kubeadp.cluster.name": "production",
 				},
 			},
 		},
@@ -2283,18 +2283,18 @@ func TestBuildServerDeployment_OTelEnabled(t *testing.T) {
 		if env.Name == OtelResourceAttributesEnvVar {
 			foundAttrs = true
 			for _, expected := range []string{
-				"kubeopencode.agent.name=test-agent",
+				"kubeadp.agent.name=test-agent",
 				"k8s.namespace.name=myns",
-				"kubeopencode.cluster.name=production",
+				"kubeadp.cluster.name=production",
 				"k8s.pod.name=$(OTEL_POD_NAME)",
 			} {
 				if !strings.Contains(env.Value, expected) {
 					t.Errorf("expected OTEL_RESOURCE_ATTRIBUTES to contain %q, got %q", expected, env.Value)
 				}
 			}
-			// Server-mode should NOT have kubeopencode.job.name
-			if strings.Contains(env.Value, "kubeopencode.job.name=") {
-				t.Errorf("OTEL_RESOURCE_ATTRIBUTES should not contain kubeopencode.job.name for server-mode, got: %s", env.Value)
+			// Server-mode should NOT have kubeadp.job.name
+			if strings.Contains(env.Value, "kubeadp.job.name=") {
+				t.Errorf("OTEL_RESOURCE_ATTRIBUTES should not contain kubeadp.job.name for server-mode, got: %s", env.Value)
 			}
 		}
 	}
@@ -2321,12 +2321,12 @@ func TestBuildServerDeployment_OTelEnabled(t *testing.T) {
 }
 
 func TestBuildServerDeployment_OTelEnableLLMTraces(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-agent",
 			Namespace: "default",
 		},
-		Spec: kubeopenv1alpha1.AgentSpec{},
+		Spec: kubeadpv1alpha1.AgentSpec{},
 	}
 	cfg := agentConfig{
 		executorImage: "test-executor:v1.0.0",
@@ -2334,10 +2334,10 @@ func TestBuildServerDeployment_OTelEnableLLMTraces(t *testing.T) {
 	}
 
 	sysCfg := systemConfig{
-		systemImage:           DefaultKubeOpenCodeImage,
+		systemImage:           DefaultOperatorImage,
 		systemImagePullPolicy: corev1.PullIfNotPresent,
-		observability: &kubeopenv1alpha1.ObservabilitySpec{
-			OpenTelemetry: &kubeopenv1alpha1.OpenTelemetryConfig{
+		observability: &kubeadpv1alpha1.ObservabilitySpec{
+			OpenTelemetry: &kubeadpv1alpha1.OpenTelemetryConfig{
 				Enabled:         true,
 				Endpoint:        "http://otel-collector.observability:4318",
 				EnableLLMTraces: true,
@@ -2364,19 +2364,19 @@ func TestBuildServerDeployment_OTelEnableLLMTraces(t *testing.T) {
 }
 
 func TestBuildServerDeployment_Orchestrator(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "orch-agent",
 			Namespace: "default",
 		},
-		Spec: kubeopenv1alpha1.AgentSpec{
-			Role:         kubeopenv1alpha1.AgentRoleOrchestrator,
+		Spec: kubeadpv1alpha1.AgentSpec{
+			Role:         kubeadpv1alpha1.AgentRoleOrchestrator,
 			WorkspaceDir: "/workspace",
-			Contexts: []kubeopenv1alpha1.ContextItem{
+			Contexts: []kubeadpv1alpha1.ContextItem{
 				{
-					Type:      kubeopenv1alpha1.ContextTypeGit,
+					Type:      kubeadpv1alpha1.ContextTypeGit,
 					MountPath: "repo",
-					Git: &kubeopenv1alpha1.GitContext{
+					Git: &kubeadpv1alpha1.GitContext{
 						Repository: "https://github.com/example/repo.git",
 					},
 				},
@@ -2435,20 +2435,20 @@ func TestBuildServerDeployment_Orchestrator(t *testing.T) {
 }
 
 func TestBuildServerDeployment_NoGitSyncOrGitInit(t *testing.T) {
-	for _, role := range []kubeopenv1alpha1.AgentRole{kubeopenv1alpha1.AgentRoleWorker, kubeopenv1alpha1.AgentRoleOrchestrator} {
-		agent := &kubeopenv1alpha1.Agent{
+	for _, role := range []kubeadpv1alpha1.AgentRole{kubeadpv1alpha1.AgentRoleWorker, kubeadpv1alpha1.AgentRoleOrchestrator} {
+		agent := &kubeadpv1alpha1.Agent{
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      "agent-" + string(role),
 				Namespace: "default",
 			},
-			Spec: kubeopenv1alpha1.AgentSpec{
+			Spec: kubeadpv1alpha1.AgentSpec{
 				Role:         role,
 				WorkspaceDir: "/workspace",
-				Contexts: []kubeopenv1alpha1.ContextItem{
+				Contexts: []kubeadpv1alpha1.ContextItem{
 					{
-						Type:      kubeopenv1alpha1.ContextTypeGit,
+						Type:      kubeadpv1alpha1.ContextTypeGit,
 						MountPath: "repo",
-						Git: &kubeopenv1alpha1.GitContext{
+						Git: &kubeadpv1alpha1.GitContext{
 							Repository: "https://github.com/example/repo.git",
 						},
 					},

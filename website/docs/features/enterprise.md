@@ -9,15 +9,15 @@ When accessing private Git servers or internal HTTPS services that use self-sign
 If you use [cert-manager trust-manager](https://cert-manager.io/docs/trust/trust-manager/), it can automatically populate a ConfigMap with your organization's CA bundle. kubeadp's default key (`ca-bundle.crt`) matches trust-manager's convention.
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: internal-agent
 spec:
   profile: "Agent with custom CA for internal services"
-  executorImage: ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest
+  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
   caBundle:
     configMapRef:
       name: custom-ca-bundle       # ConfigMap containing the CA certificate
@@ -27,15 +27,15 @@ spec:
 ### Secret Example
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: internal-agent
 spec:
   profile: "Agent with custom CA from Secret"
-  executorImage: ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest
+  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
   caBundle:
     secretRef:
       name: custom-ca-secret       # Secret containing the CA certificate
@@ -86,22 +86,22 @@ spec:
 
 ## HTTP/HTTPS Proxy Configuration
 
-Enterprise networks often require all outbound traffic to pass through a corporate proxy server. kubeadp supports proxy configuration at both the Agent level and the cluster level via `KubeOpenCodeConfig`.
+Enterprise networks often require all outbound traffic to pass through a corporate proxy server. kubeadp supports proxy configuration at both the Agent level and the cluster level via `KubeadpConfig`.
 
 ### Agent-Level Proxy
 
 Configure proxy settings directly on an Agent. These settings are injected as environment variables into all init containers and the worker container.
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: enterprise-agent
 spec:
   profile: "Agent with corporate proxy configuration"
-  executorImage: ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest
+  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
   proxy:
     httpProxy: "http://proxy.corp.example.com:8080"
     httpsProxy: "http://proxy.corp.example.com:8080"
@@ -110,11 +110,11 @@ spec:
 
 ### Cluster-Level Proxy
 
-For organizations where all agents should use the same proxy, configure it once in `KubeOpenCodeConfig`:
+For organizations where all agents should use the same proxy, configure it once in `KubeadpConfig`:
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
-kind: KubeOpenCodeConfig
+apiVersion: kubeadp.io/v1alpha1
+kind: KubeadpConfig
 metadata:
   name: cluster
 spec:
@@ -128,7 +128,7 @@ spec:
 
 - Both uppercase and lowercase environment variables are set: `HTTP_PROXY`/`http_proxy`, `HTTPS_PROXY`/`https_proxy`, `NO_PROXY`/`no_proxy`
 - The `.svc` and `.cluster.local` suffixes are always appended automatically to `noProxy` to prevent proxying in-cluster traffic
-- **Agent-level proxy overrides cluster-level proxy**: If an Agent has `proxy` configured, it takes precedence over the `KubeOpenCodeConfig` proxy settings
+- **Agent-level proxy overrides cluster-level proxy**: If an Agent has `proxy` configured, it takes precedence over the `KubeadpConfig` proxy settings
 - Proxy environment variables are injected into all containers (init containers and the worker container)
 
 ## Private Registry Authentication
@@ -136,15 +136,15 @@ spec:
 When using container images from private registries (e.g., Harbor, AWS ECR, GCR), configure `imagePullSecrets` on the Agent to provide registry authentication credentials.
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: private-registry-agent
 spec:
   profile: "Agent using images from private registries"
-  executorImage: registry.corp.example.com/kubeopencode/agent-devbox:latest
+  executorImage: registry.corp.example.com/kubeadp/agent-devbox:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
   imagePullSecrets:
     - name: harbor-registry-secret
     - name: gcr-secret
@@ -162,7 +162,7 @@ kubectl create secret docker-registry harbor-registry-secret \
   --docker-server=registry.corp.example.com \
   --docker-username=myuser \
   --docker-password=mypassword \
-  -n kubeopencode-system
+  -n kubeadp-system
 ```
 
 The `imagePullSecrets` are added to the Pod spec of all generated Pods, enabling Kubernetes to authenticate when pulling `executorImage` or `kubeadpImage` from private registries.

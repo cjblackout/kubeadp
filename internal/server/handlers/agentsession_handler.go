@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package handlers
 
@@ -20,10 +20,10 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
-	"github.com/kubeopencode/kubeopencode/internal/controller"
-	"github.com/kubeopencode/kubeopencode/internal/kubeadp"
-	"github.com/kubeopencode/kubeopencode/internal/server/types"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/controller"
+	"github.com/cjblackout/kubeadp/internal/kubeadp"
+	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
 // AgentSessionHandler handles AgentSession-related HTTP requests
@@ -65,14 +65,14 @@ func (h *AgentSessionHandler) listSessions(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	var sessionList kubeopenv1alpha1.AgentSessionList
+	var sessionList kubeadpv1alpha1.AgentSessionList
 	listOpts := BuildListOptions(namespace, filterOpts)
 	if err := k8sClient.List(ctx, &sessionList, listOpts...); err != nil {
 		writeError(w, http.StatusInternalServerError, "Failed to list sessions", err.Error())
 		return
 	}
 
-	var filteredItems []kubeopenv1alpha1.AgentSession
+	var filteredItems []kubeadpv1alpha1.AgentSession
 	for _, s := range sessionList.Items {
 		if !MatchesNameFilter(s.Name, filterOpts.Name) {
 			continue
@@ -116,7 +116,7 @@ func (h *AgentSessionHandler) Get(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	k8sClient := h.getClient(r)
 
-	var session kubeopenv1alpha1.AgentSession
+	var session kubeadpv1alpha1.AgentSession
 	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &session); err != nil {
 		if apierrors.IsNotFound(err) {
 			writeError(w, http.StatusNotFound, "AgentSession not found", "")
@@ -159,19 +159,19 @@ func (h *AgentSessionHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var engine *kubeopenv1alpha1.AgentEngine
+	var engine *kubeadpv1alpha1.AgentEngine
 	if req.Engine != "" {
-		eng := kubeopenv1alpha1.AgentEngine(req.Engine)
+		eng := kubeadpv1alpha1.AgentEngine(req.Engine)
 		engine = &eng
 	}
 
-	session := &kubeopenv1alpha1.AgentSession{
+	session := &kubeadpv1alpha1.AgentSession{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      req.Name,
 			Namespace: namespace,
 		},
-		Spec: kubeopenv1alpha1.AgentSessionSpec{
-			AgentRef: kubeopenv1alpha1.LocalAgentReference{
+		Spec: kubeadpv1alpha1.AgentSessionSpec{
+			AgentRef: kubeadpv1alpha1.LocalAgentReference{
 				Name: req.AgentName,
 			},
 			Engine:  engine,
@@ -198,7 +198,7 @@ func (h *AgentSessionHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	k8sClient := h.getClient(r)
 
-	var session kubeopenv1alpha1.AgentSession
+	var session kubeadpv1alpha1.AgentSession
 	session.Namespace = namespace
 	session.Name = name
 
@@ -322,17 +322,17 @@ func (h *AgentSessionHandler) forwardSessionAction(w http.ResponseWriter, r *htt
 	}
 
 	// Re-fetch CRD and return
-	var session kubeopenv1alpha1.AgentSession
+	var session kubeadpv1alpha1.AgentSession
 	_ = k8sClient.Get(ctx, clientKey(namespace, name), &session)
 	writeJSON(w, http.StatusOK, h.toResponse(&session))
 }
 
 func (h *AgentSessionHandler) getWorkerClientForSession(ctx context.Context, k8sClient client.Client, namespace, name string) (*kubeadp.Client, error) {
-	var session kubeopenv1alpha1.AgentSession
+	var session kubeadpv1alpha1.AgentSession
 	if err := k8sClient.Get(ctx, clientKey(namespace, name), &session); err != nil {
 		return nil, err
 	}
-	var agent kubeopenv1alpha1.Agent
+	var agent kubeadpv1alpha1.Agent
 	if err := k8sClient.Get(ctx, clientKey(namespace, session.Spec.AgentRef.Name), &agent); err != nil {
 		return nil, err
 	}
@@ -357,7 +357,7 @@ func clientKey(namespace, name string) client.ObjectKey {
 	return client.ObjectKey{Namespace: namespace, Name: name}
 }
 
-func (h *AgentSessionHandler) toResponse(s *kubeopenv1alpha1.AgentSession) types.AgentSessionResponse {
+func (h *AgentSessionHandler) toResponse(s *kubeadpv1alpha1.AgentSession) types.AgentSessionResponse {
 	var st *time.Time
 	if s.Status.StartTime != nil {
 		st = &s.Status.StartTime.Time

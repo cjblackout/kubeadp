@@ -1,6 +1,6 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
-// Package handlers implements HTTP handlers for the KubeOpenCode server.
+// Package handlers implements HTTP handlers for the kubeadp server.
 package handlers
 
 import (
@@ -17,9 +17,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
-	"github.com/kubeopencode/kubeopencode/internal/kubeadp"
-	"github.com/kubeopencode/kubeopencode/internal/server/types"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/kubeadp"
+	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
 // writeJSON writes a JSON response
@@ -120,7 +120,7 @@ func writeResourceOutput(w http.ResponseWriter, r *http.Request, statusCode int,
 }
 
 // credentialsToInfo converts CRD credentials to API response format (without exposing secrets).
-func credentialsToInfo(creds []kubeopenv1alpha1.Credential) []types.CredentialInfo {
+func credentialsToInfo(creds []kubeadpv1alpha1.Credential) []types.CredentialInfo {
 	if len(creds) == 0 {
 		return nil
 	}
@@ -142,7 +142,7 @@ func credentialsToInfo(creds []kubeopenv1alpha1.Credential) []types.CredentialIn
 }
 
 // contextsToItems converts CRD context items to API response format.
-func contextsToItems(ctxs []kubeopenv1alpha1.ContextItem) []types.ContextItem {
+func contextsToItems(ctxs []kubeadpv1alpha1.ContextItem) []types.ContextItem {
 	if len(ctxs) == 0 {
 		return nil
 	}
@@ -169,7 +169,7 @@ func contextsToItems(ctxs []kubeopenv1alpha1.ContextItem) []types.ContextItem {
 }
 
 // skillsToInfo converts CRD skill sources to API response format.
-func skillsToInfo(skills []kubeopenv1alpha1.SkillSource) []types.SkillInfo {
+func skillsToInfo(skills []kubeadpv1alpha1.SkillSource) []types.SkillInfo {
 	if len(skills) == 0 {
 		return nil
 	}
@@ -207,7 +207,7 @@ func conditionsToResponse(conds []metav1.Condition) []types.Condition {
 }
 
 // roleOrNil returns a pointer to the role, or nil when it is unset.
-func roleOrNil(r kubeopenv1alpha1.AgentRole) *kubeopenv1alpha1.AgentRole {
+func roleOrNil(r kubeadpv1alpha1.AgentRole) *kubeadpv1alpha1.AgentRole {
 	if r == "" {
 		return nil
 	}

@@ -11,11 +11,11 @@ const config: Config = {
     v4: true,
   },
 
-  url: 'https://kubeopencode.github.io',
-  baseUrl: '/kubeopencode/',
+  url: 'https://kubeadp.github.io',
+  baseUrl: '/kubeadp/',
 
-  organizationName: 'kubeopencode',
-  projectName: 'kubeopencode',
+  organizationName: 'kubeadp',
+  projectName: 'kubeadp',
 
   onBrokenLinks: 'warn',
   onBrokenAnchors: 'warn',
@@ -41,7 +41,7 @@ const config: Config = {
         docs: {
           sidebarPath: './sidebars.ts',
           editUrl:
-            'https://github.com/kubeopencode/kubeopencode/tree/main/website/',
+            'https://github.com/cjblackout/kubeadp/tree/main/website/',
         },
         blog: {
           showReadingTime: true,
@@ -50,7 +50,7 @@ const config: Config = {
             xslt: true,
           },
           editUrl:
-            'https://github.com/kubeopencode/kubeopencode/tree/main/website/',
+            'https://github.com/cjblackout/kubeadp/tree/main/website/',
           onInlineTags: 'warn',
           onInlineAuthors: 'warn',
           onUntruncatedBlogPosts: 'warn',
@@ -82,7 +82,7 @@ const config: Config = {
         },
         {to: '/blog', label: 'Blog', position: 'left'},
         {
-          href: 'https://github.com/kubeopencode/kubeopencode',
+          href: 'https://github.com/cjblackout/kubeadp',
           label: 'GitHub',
           position: 'right',
         },
@@ -113,11 +113,11 @@ const config: Config = {
           items: [
             {
               label: 'GitHub Discussions',
-              href: 'https://github.com/kubeopencode/kubeopencode/discussions',
+              href: 'https://github.com/cjblackout/kubeadp/discussions',
             },
             {
               label: 'GitHub Issues',
-              href: 'https://github.com/kubeopencode/kubeopencode/issues',
+              href: 'https://github.com/cjblackout/kubeadp/issues',
             },
           ],
         },
@@ -130,12 +130,12 @@ const config: Config = {
             },
             {
               label: 'GitHub',
-              href: 'https://github.com/kubeopencode/kubeopencode',
+              href: 'https://github.com/cjblackout/kubeadp',
             },
           ],
         },
       ],
-      copyright: `Copyright © ${new Date().getFullYear()} KubeOpenCode Contributors. MIT License.`,
+      copyright: `Copyright © ${new Date().getFullYear()} kubeadp Contributors. MIT License.`,
     },
     prism: {
       theme: prismThemes.github,

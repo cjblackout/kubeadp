@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package controller
 
@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
@@ -23,10 +23,10 @@ func TestProcessSkills(t *testing.T) {
 
 	t.Run("single skill without names filter", func(t *testing.T) {
 		depth := 1
-		skills := []kubeopenv1alpha1.SkillSource{
+		skills := []kubeadpv1alpha1.SkillSource{
 			{
 				Name: "my-skills",
-				Git: &kubeopenv1alpha1.GitSkillSource{
+				Git: &kubeadpv1alpha1.GitSkillSource{
 					Repository: "https://github.com/anthropics/skills.git",
 					Ref:        "main",
 					Path:       "skills/",
@@ -69,10 +69,10 @@ func TestProcessSkills(t *testing.T) {
 	})
 
 	t.Run("skill with names filter", func(t *testing.T) {
-		skills := []kubeopenv1alpha1.SkillSource{
+		skills := []kubeadpv1alpha1.SkillSource{
 			{
 				Name: "official",
-				Git: &kubeopenv1alpha1.GitSkillSource{
+				Git: &kubeadpv1alpha1.GitSkillSource{
 					Repository: "https://github.com/anthropics/skills.git",
 					Path:       "skills/",
 					Names:      []string{"frontend-design", "webapp-testing"},
@@ -107,16 +107,16 @@ func TestProcessSkills(t *testing.T) {
 	})
 
 	t.Run("multiple skills", func(t *testing.T) {
-		skills := []kubeopenv1alpha1.SkillSource{
+		skills := []kubeadpv1alpha1.SkillSource{
 			{
 				Name: "source-a",
-				Git: &kubeopenv1alpha1.GitSkillSource{
+				Git: &kubeadpv1alpha1.GitSkillSource{
 					Repository: "https://github.com/org/skills-a.git",
 				},
 			},
 			{
 				Name: "source-b",
-				Git: &kubeopenv1alpha1.GitSkillSource{
+				Git: &kubeadpv1alpha1.GitSkillSource{
 					Repository: "https://github.com/org/skills-b.git",
 					Names:      []string{"skill-x"},
 				},
@@ -140,12 +140,12 @@ func TestProcessSkills(t *testing.T) {
 	})
 
 	t.Run("skill with secretRef", func(t *testing.T) {
-		skills := []kubeopenv1alpha1.SkillSource{
+		skills := []kubeadpv1alpha1.SkillSource{
 			{
 				Name: "private",
-				Git: &kubeopenv1alpha1.GitSkillSource{
+				Git: &kubeadpv1alpha1.GitSkillSource{
 					Repository: "https://github.com/org/private-skills.git",
-					SecretRef:  &kubeopenv1alpha1.GitSecretReference{Name: "git-creds"},
+					SecretRef:  &kubeadpv1alpha1.GitSecretReference{Name: "git-creds"},
 				},
 			},
 		}
@@ -161,7 +161,7 @@ func TestProcessSkills(t *testing.T) {
 	})
 
 	t.Run("skill with nil git is skipped", func(t *testing.T) {
-		skills := []kubeopenv1alpha1.SkillSource{
+		skills := []kubeadpv1alpha1.SkillSource{
 			{Name: "empty"},
 		}
 
@@ -176,10 +176,10 @@ func TestProcessSkills(t *testing.T) {
 	})
 
 	t.Run("default ref is HEAD", func(t *testing.T) {
-		skills := []kubeopenv1alpha1.SkillSource{
+		skills := []kubeadpv1alpha1.SkillSource{
 			{
 				Name: "test",
-				Git: &kubeopenv1alpha1.GitSkillSource{
+				Git: &kubeadpv1alpha1.GitSkillSource{
 					Repository: "https://github.com/org/repo.git",
 				},
 			},
@@ -332,8 +332,8 @@ func TestInjectSkillsIntoConfig(t *testing.T) {
 
 func TestInjectPluginsIntoConfig(t *testing.T) {
 	t.Run("nil config creates new config with plugins", func(t *testing.T) {
-		plugins := []kubeopenv1alpha1.PluginSpec{
-			{Name: "@kubeopencode/opencode-slack-plugin"},
+		plugins := []kubeadpv1alpha1.PluginSpec{
+			{Name: "@kubeadp/opencode-slack-plugin"},
 		}
 		result, err := injectPluginsIntoConfig(nil, plugins)
 		if err != nil {
@@ -350,14 +350,14 @@ func TestInjectPluginsIntoConfig(t *testing.T) {
 		if len(pluginArr) != 1 {
 			t.Fatalf("expected 1 plugin, got %d", len(pluginArr))
 		}
-		if pluginArr[0] != "@kubeopencode/opencode-slack-plugin" {
+		if pluginArr[0] != "@kubeadp/opencode-slack-plugin" {
 			t.Errorf("expected plugin name, got %v", pluginArr[0])
 		}
 	})
 
 	t.Run("empty config creates new config", func(t *testing.T) {
 		empty := &runtime.RawExtension{Raw: []byte("")}
-		plugins := []kubeopenv1alpha1.PluginSpec{
+		plugins := []kubeadpv1alpha1.PluginSpec{
 			{Name: "opencode-plugin-otel"},
 		}
 		result, err := injectPluginsIntoConfig(empty, plugins)
@@ -376,7 +376,7 @@ func TestInjectPluginsIntoConfig(t *testing.T) {
 
 	t.Run("preserves existing config fields", func(t *testing.T) {
 		existing := &runtime.RawExtension{Raw: []byte(`{"model":"claude-sonnet","provider":{"anthropic":{}}}`)}
-		plugins := []kubeopenv1alpha1.PluginSpec{
+		plugins := []kubeadpv1alpha1.PluginSpec{
 			{Name: "@org/my-plugin"},
 		}
 		result, err := injectPluginsIntoConfig(existing, plugins)
@@ -401,7 +401,7 @@ func TestInjectPluginsIntoConfig(t *testing.T) {
 
 	t.Run("appends to existing plugins", func(t *testing.T) {
 		existing := &runtime.RawExtension{Raw: []byte(`{"plugin":["existing-plugin"]}`)}
-		plugins := []kubeopenv1alpha1.PluginSpec{
+		plugins := []kubeadpv1alpha1.PluginSpec{
 			{Name: "new-plugin"},
 		}
 		result, err := injectPluginsIntoConfig(existing, plugins)
@@ -426,7 +426,7 @@ func TestInjectPluginsIntoConfig(t *testing.T) {
 
 	t.Run("deduplicates by name", func(t *testing.T) {
 		existing := &runtime.RawExtension{Raw: []byte(`{"plugin":["@org/plugin-a"]}`)}
-		plugins := []kubeopenv1alpha1.PluginSpec{
+		plugins := []kubeadpv1alpha1.PluginSpec{
 			{Name: "@org/plugin-a"}, // duplicate
 			{Name: "@org/plugin-b"}, // new
 		}
@@ -446,7 +446,7 @@ func TestInjectPluginsIntoConfig(t *testing.T) {
 
 	t.Run("deduplicates tuple format existing plugins", func(t *testing.T) {
 		existing := &runtime.RawExtension{Raw: []byte(`{"plugin":[["@org/plugin-a",{"key":"val"}]]}`)}
-		plugins := []kubeopenv1alpha1.PluginSpec{
+		plugins := []kubeadpv1alpha1.PluginSpec{
 			{Name: "@org/plugin-a"}, // duplicate (existing is tuple)
 		}
 		result, err := injectPluginsIntoConfig(existing, plugins)
@@ -460,7 +460,7 @@ func TestInjectPluginsIntoConfig(t *testing.T) {
 	})
 
 	t.Run("plugin with options creates tuple format", func(t *testing.T) {
-		plugins := []kubeopenv1alpha1.PluginSpec{
+		plugins := []kubeadpv1alpha1.PluginSpec{
 			{
 				Name:    "opencode-plugin-otel",
 				Options: &runtime.RawExtension{Raw: []byte(`{"endpoint":"http://collector:4318","verbose":true}`)},
@@ -499,8 +499,8 @@ func TestInjectPluginsIntoConfig(t *testing.T) {
 	})
 
 	t.Run("mixed plugins with and without options", func(t *testing.T) {
-		plugins := []kubeopenv1alpha1.PluginSpec{
-			{Name: "@kubeopencode/opencode-slack-plugin"},
+		plugins := []kubeadpv1alpha1.PluginSpec{
+			{Name: "@kubeadp/opencode-slack-plugin"},
 			{
 				Name:    "opencode-plugin-otel",
 				Options: &runtime.RawExtension{Raw: []byte(`{"endpoint":"http://collector:4318"}`)},
@@ -519,7 +519,7 @@ func TestInjectPluginsIntoConfig(t *testing.T) {
 			t.Fatalf("expected 2 plugins, got %d", len(pluginArr))
 		}
 		// First should be string
-		if pluginArr[0] != "@kubeopencode/opencode-slack-plugin" {
+		if pluginArr[0] != "@kubeadp/opencode-slack-plugin" {
 			t.Errorf("first plugin should be string, got %v", pluginArr[0])
 		}
 		// Second should be tuple
@@ -545,7 +545,7 @@ func TestInjectPluginsIntoConfig(t *testing.T) {
 
 	t.Run("invalid JSON returns error", func(t *testing.T) {
 		invalid := &runtime.RawExtension{Raw: []byte(`{invalid`)}
-		_, err := injectPluginsIntoConfig(invalid, []kubeopenv1alpha1.PluginSpec{
+		_, err := injectPluginsIntoConfig(invalid, []kubeadpv1alpha1.PluginSpec{
 			{Name: "test-plugin"},
 		})
 		if err == nil {
@@ -554,7 +554,7 @@ func TestInjectPluginsIntoConfig(t *testing.T) {
 	})
 
 	t.Run("invalid plugin options JSON returns error", func(t *testing.T) {
-		plugins := []kubeopenv1alpha1.PluginSpec{
+		plugins := []kubeadpv1alpha1.PluginSpec{
 			{
 				Name:    "test-plugin",
 				Options: &runtime.RawExtension{Raw: []byte(`{invalid}`)},
@@ -576,9 +576,9 @@ func TestSplitPluginsByTarget(t *testing.T) {
 	})
 
 	t.Run("all server plugins (default target)", func(t *testing.T) {
-		plugins := []kubeopenv1alpha1.PluginSpec{
+		plugins := []kubeadpv1alpha1.PluginSpec{
 			{Name: "plugin-a"},
-			{Name: "plugin-b", Target: kubeopenv1alpha1.PluginTargetServer},
+			{Name: "plugin-b", Target: kubeadpv1alpha1.PluginTargetServer},
 		}
 		server, tui := splitPluginsByTarget(plugins)
 		if len(server) != 2 {
@@ -590,9 +590,9 @@ func TestSplitPluginsByTarget(t *testing.T) {
 	})
 
 	t.Run("all TUI plugins", func(t *testing.T) {
-		plugins := []kubeopenv1alpha1.PluginSpec{
-			{Name: "tui-plugin-a", Target: kubeopenv1alpha1.PluginTargetTUI},
-			{Name: "tui-plugin-b", Target: kubeopenv1alpha1.PluginTargetTUI},
+		plugins := []kubeadpv1alpha1.PluginSpec{
+			{Name: "tui-plugin-a", Target: kubeadpv1alpha1.PluginTargetTUI},
+			{Name: "tui-plugin-b", Target: kubeadpv1alpha1.PluginTargetTUI},
 		}
 		server, tui := splitPluginsByTarget(plugins)
 		if server != nil {
@@ -604,11 +604,11 @@ func TestSplitPluginsByTarget(t *testing.T) {
 	})
 
 	t.Run("mixed server and TUI plugins", func(t *testing.T) {
-		plugins := []kubeopenv1alpha1.PluginSpec{
-			{Name: "server-plugin", Target: kubeopenv1alpha1.PluginTargetServer},
-			{Name: "tui-theme", Target: kubeopenv1alpha1.PluginTargetTUI},
+		plugins := []kubeadpv1alpha1.PluginSpec{
+			{Name: "server-plugin", Target: kubeadpv1alpha1.PluginTargetServer},
+			{Name: "tui-theme", Target: kubeadpv1alpha1.PluginTargetTUI},
 			{Name: "default-plugin"}, // empty target defaults to server
-			{Name: "tui-commands", Target: kubeopenv1alpha1.PluginTargetTUI},
+			{Name: "tui-commands", Target: kubeadpv1alpha1.PluginTargetTUI},
 		}
 		server, tui := splitPluginsByTarget(plugins)
 		if len(server) != 2 {
@@ -630,13 +630,13 @@ func TestHasServerPlugins(t *testing.T) {
 	if hasServerPlugins(nil) {
 		t.Error("nil plugins should return false")
 	}
-	if !hasServerPlugins([]kubeopenv1alpha1.PluginSpec{{Name: "a"}}) {
+	if !hasServerPlugins([]kubeadpv1alpha1.PluginSpec{{Name: "a"}}) {
 		t.Error("default target plugin should count as server")
 	}
-	if !hasServerPlugins([]kubeopenv1alpha1.PluginSpec{{Name: "a", Target: kubeopenv1alpha1.PluginTargetServer}}) {
+	if !hasServerPlugins([]kubeadpv1alpha1.PluginSpec{{Name: "a", Target: kubeadpv1alpha1.PluginTargetServer}}) {
 		t.Error("explicit server target should count")
 	}
-	if hasServerPlugins([]kubeopenv1alpha1.PluginSpec{{Name: "a", Target: kubeopenv1alpha1.PluginTargetTUI}}) {
+	if hasServerPlugins([]kubeadpv1alpha1.PluginSpec{{Name: "a", Target: kubeadpv1alpha1.PluginTargetTUI}}) {
 		t.Error("only TUI plugins should return false")
 	}
 }
@@ -645,10 +645,10 @@ func TestHasTUIPlugins(t *testing.T) {
 	if hasTUIPlugins(nil) {
 		t.Error("nil plugins should return false")
 	}
-	if hasTUIPlugins([]kubeopenv1alpha1.PluginSpec{{Name: "a"}}) {
+	if hasTUIPlugins([]kubeadpv1alpha1.PluginSpec{{Name: "a"}}) {
 		t.Error("default target plugin should not count as TUI")
 	}
-	if !hasTUIPlugins([]kubeopenv1alpha1.PluginSpec{{Name: "a", Target: kubeopenv1alpha1.PluginTargetTUI}}) {
+	if !hasTUIPlugins([]kubeadpv1alpha1.PluginSpec{{Name: "a", Target: kubeadpv1alpha1.PluginTargetTUI}}) {
 		t.Error("TUI target plugin should count")
 	}
 }
@@ -662,7 +662,7 @@ func TestResolvePluginPaths(t *testing.T) {
 	})
 
 	t.Run("unscoped package rewrites to file path", func(t *testing.T) {
-		plugins := []kubeopenv1alpha1.PluginSpec{
+		plugins := []kubeadpv1alpha1.PluginSpec{
 			{Name: "cc-safety-net"},
 		}
 		resolved := resolvePluginPaths(plugins)
@@ -675,7 +675,7 @@ func TestResolvePluginPaths(t *testing.T) {
 	})
 
 	t.Run("scoped package preserves scope in path", func(t *testing.T) {
-		plugins := []kubeopenv1alpha1.PluginSpec{
+		plugins := []kubeadpv1alpha1.PluginSpec{
 			{Name: "@aexol/opencode-tui"},
 		}
 		resolved := resolvePluginPaths(plugins)
@@ -685,7 +685,7 @@ func TestResolvePluginPaths(t *testing.T) {
 	})
 
 	t.Run("version specifier stripped from path", func(t *testing.T) {
-		plugins := []kubeopenv1alpha1.PluginSpec{
+		plugins := []kubeadpv1alpha1.PluginSpec{
 			{Name: "cc-safety-net@0.8.2"},
 		}
 		resolved := resolvePluginPaths(plugins)
@@ -695,7 +695,7 @@ func TestResolvePluginPaths(t *testing.T) {
 	})
 
 	t.Run("scoped package with version", func(t *testing.T) {
-		plugins := []kubeopenv1alpha1.PluginSpec{
+		plugins := []kubeadpv1alpha1.PluginSpec{
 			{Name: "@org/plugin@^1.0.0"},
 		}
 		resolved := resolvePluginPaths(plugins)
@@ -705,7 +705,7 @@ func TestResolvePluginPaths(t *testing.T) {
 	})
 
 	t.Run("duplicates deduplicated by package name", func(t *testing.T) {
-		plugins := []kubeopenv1alpha1.PluginSpec{
+		plugins := []kubeadpv1alpha1.PluginSpec{
 			{Name: "cc-safety-net@0.8.2"},
 			{Name: "cc-safety-net@0.9.0"}, // same package, different version
 		}
@@ -716,25 +716,25 @@ func TestResolvePluginPaths(t *testing.T) {
 	})
 
 	t.Run("target preserved", func(t *testing.T) {
-		plugins := []kubeopenv1alpha1.PluginSpec{
-			{Name: "server-plugin", Target: kubeopenv1alpha1.PluginTargetServer},
-			{Name: "@org/tui-plugin", Target: kubeopenv1alpha1.PluginTargetTUI},
+		plugins := []kubeadpv1alpha1.PluginSpec{
+			{Name: "server-plugin", Target: kubeadpv1alpha1.PluginTargetServer},
+			{Name: "@org/tui-plugin", Target: kubeadpv1alpha1.PluginTargetTUI},
 		}
 		resolved := resolvePluginPaths(plugins)
 		if len(resolved) != 2 {
 			t.Fatalf("expected 2, got %d", len(resolved))
 		}
-		if resolved[0].Target != kubeopenv1alpha1.PluginTargetServer {
+		if resolved[0].Target != kubeadpv1alpha1.PluginTargetServer {
 			t.Errorf("server target not preserved")
 		}
-		if resolved[1].Target != kubeopenv1alpha1.PluginTargetTUI {
+		if resolved[1].Target != kubeadpv1alpha1.PluginTargetTUI {
 			t.Errorf("tui target not preserved")
 		}
 	})
 
 	t.Run("options preserved", func(t *testing.T) {
 		opts := &runtime.RawExtension{Raw: []byte(`{"key":"value"}`)}
-		plugins := []kubeopenv1alpha1.PluginSpec{
+		plugins := []kubeadpv1alpha1.PluginSpec{
 			{Name: "my-plugin", Options: opts},
 		}
 		resolved := resolvePluginPaths(plugins)

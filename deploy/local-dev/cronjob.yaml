@@ -1,4 +1,4 @@
-# Copyright Contributors to the KubeOpenCode project
+# Copyright Contributors to the kubeadp project
 # CronJob example — daily workspace health report
 #
 # Analyzes workspace files and generates a summary report every morning.
@@ -7,10 +7,10 @@
 # Usage:
 #   kubectl apply -f deploy/local-dev/cronjob.yaml
 #   kubectl get cronjobs -n test
-#   kubectl annotate cronjob workspace-report kubeopencode.io/trigger=true -n test  # Manual trigger
+#   kubectl annotate cronjob workspace-report kubeadp.io/trigger=true -n test  # Manual trigger
 #   kubectl patch cronjob workspace-report -n test --type merge -p '{"spec":{"suspend":true}}'  # Suspend
 #
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: CronJob
 metadata:
   name: workspace-report

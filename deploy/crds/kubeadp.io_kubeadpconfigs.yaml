@@ -4,16 +4,16 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.16.5
-  name: kubeopencodeconfigs.kubeopencode.io
+  name: kubeadpconfigs.kubeadp.io
 spec:
-  group: kubeopencode.io
+  group: kubeadp.io
   names:
-    kind: KubeOpenCodeConfig
-    listKind: KubeOpenCodeConfigList
-    plural: kubeopencodeconfigs
+    kind: KubeadpConfig
+    listKind: KubeadpConfigList
+    plural: kubeadpconfigs
     shortNames:
     - ktc
-    singular: kubeopencodeconfig
+    singular: kubeadpconfig
   scope: Cluster
   versions:
   - additionalPrinterColumns:
@@ -24,8 +24,8 @@ spec:
     schema:
       openAPIV3Schema:
         description: |-
-          KubeOpenCodeConfig defines system-level configuration for KubeOpenCode.
-          This CRD provides cluster-wide settings for the KubeOpenCode system.
+          KubeadpConfig defines system-level configuration for kubeadp.
+          This CRD provides cluster-wide settings for the kubeadp system.
           It is a cluster-scoped singleton resource that must be named "cluster".
           Following the OpenShift convention for cluster-wide configuration resources.
         properties:
@@ -47,7 +47,7 @@ spec:
           metadata:
             type: object
           spec:
-            description: Spec defines the KubeOpenCode configuration
+            description: Spec defines the kubeadp configuration
             properties:
               cleanup:
                 description: |-
@@ -154,7 +154,7 @@ spec:
                         description: |-
                           Endpoint is the OTLP/HTTP endpoint for the user's OpenTelemetry Collector.
                           This is the user's existing observability infrastructure —
-                          KubeOpenCode does NOT deploy or manage Collectors.
+                          kubeadp does NOT deploy or manage Collectors.
                           Required when enabled is true.
                           Examples:
                             - Gateway mode:  http://otel-collector.observability:4318
@@ -179,13 +179,13 @@ spec:
                             valueFrom:
                               description: |-
                                 ValueFrom specifies the source for the header value.
-                                Use this for sensitive values like SaaS API keys to avoid leaking them in the KubeOpenCodeConfig.
+                                Use this for sensitive values like SaaS API keys to avoid leaking them in the KubeadpConfig.
                               properties:
                                 secretKeyRef:
                                   description: |-
                                     SecretKeyRef references a key in a Secret containing the header value.
-                                    The Secret must be in the same namespace as the KubeOpenCodeConfig controller
-                                    (kubeopencode-system by default).
+                                    The Secret must be in the same namespace as the KubeadpConfig controller
+                                    (kubeadp-system by default).
                                   properties:
                                     key:
                                       description: The key of the secret to select
@@ -218,7 +218,7 @@ spec:
                         description: |-
                           Headers specifies optional headers for collector authentication (e.g., SaaS API keys).
                           Values can be inline or resolved from a Secret via valueFrom.secretKeyRef
-                          to avoid leaking API keys in the KubeOpenCodeConfig.
+                          to avoid leaking API keys in the KubeadpConfig.
                         type: object
                       recordContent:
                         description: |-
@@ -233,7 +233,7 @@ spec:
                         description: |-
                           ResourceAttributes specifies additional resource attributes to add to all spans.
                           The controller also automatically injects standard attributes:
-                          kubeopencode.job.name, kubeopencode.job.namespace, kubeopencode.agent.name,
+                          kubeadp.job.name, kubeadp.job.namespace, kubeadp.agent.name,
                           k8s.namespace.name, k8s.pod.name.
                         type: object
                     required:
@@ -271,15 +271,15 @@ spec:
                 type: object
               systemImage:
                 description: |-
-                  SystemImage configures the KubeOpenCode system image used for internal components
+                  SystemImage configures the kubeadp system image used for internal components
                   such as git-init and context-init containers.
                   If not specified, uses the built-in default image with IfNotPresent policy.
                 properties:
                   image:
                     description: |-
-                      Image specifies the system image to use for internal KubeOpenCode components.
-                      If not specified, defaults to the built-in DefaultKubeOpenCodeImage.
-                      Example: "ghcr.io/kubeopencode/kubeopencode:v0.2.0"
+                      Image specifies the system image to use for internal kubeadp components.
+                      If not specified, defaults to the built-in DefaultOperatorImage.
+                      Example: "ghcr.io/cjblackout/kubeadp:v0.2.0"
                     type: string
                   imagePullPolicy:
                     description: |-
@@ -670,7 +670,7 @@ spec:
         - spec
         type: object
         x-kubernetes-validations:
-        - message: KubeOpenCodeConfig must be named 'cluster'
+        - message: KubeadpConfig must be named 'cluster'
           rule: self.metadata.name == 'cluster'
     served: true
     storage: true

@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package controller
 
@@ -10,7 +10,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 // RunConnectionHeartbeat periodically patches the connection heartbeat annotation
@@ -24,7 +24,7 @@ import (
 // this to log or warn as appropriate for their context.
 func RunConnectionHeartbeat(ctx context.Context, k8sClient client.Client, namespace, agentName string, onError func(error)) {
 	patchOnce := func() {
-		agent := &kubeopenv1alpha1.Agent{}
+		agent := &kubeadpv1alpha1.Agent{}
 		agent.Name = agentName
 		agent.Namespace = namespace
 		patchData := fmt.Sprintf(`{"metadata":{"annotations":{"%s":"%s"}}}`,

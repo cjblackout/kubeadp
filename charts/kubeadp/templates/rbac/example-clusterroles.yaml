@@ -3,15 +3,15 @@
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: {{ include "kubeopencode.fullname" . }}-viewer
+  name: {{ include "kubeadp.fullname" . }}-viewer
   labels:
-    {{- include "kubeopencode.labels" . | nindent 4 }}
+    {{- include "kubeadp.labels" . | nindent 4 }}
     app.kubernetes.io/component: rbac-example
 rules:
-- apiGroups: ["kubeopencode.io"]
-  resources: ["jobs", "cronjobs", "agents", "agenttemplates", "agentsessions", "registries", "kubeopencodeconfigs"]
+- apiGroups: ["kubeadp.io"]
+  resources: ["jobs", "cronjobs", "agents", "agenttemplates", "agentsessions", "registries", "kubeadpconfigs"]
   verbs: ["get", "list", "watch"]
-- apiGroups: ["kubeopencode.io"]
+- apiGroups: ["kubeadp.io"]
   resources:
     - "jobs/logs"
     - "jobs/session"
@@ -38,18 +38,18 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: {{ include "kubeopencode.fullname" . }}-operator
+  name: {{ include "kubeadp.fullname" . }}-operator
   labels:
-    {{- include "kubeopencode.labels" . | nindent 4 }}
+    {{- include "kubeadp.labels" . | nindent 4 }}
     app.kubernetes.io/component: rbac-example
 rules:
-- apiGroups: ["kubeopencode.io"]
-  resources: ["jobs", "cronjobs", "agents", "agenttemplates", "agentsessions", "registries", "kubeopencodeconfigs"]
+- apiGroups: ["kubeadp.io"]
+  resources: ["jobs", "cronjobs", "agents", "agenttemplates", "agentsessions", "registries", "kubeadpconfigs"]
   verbs: ["get", "list", "watch"]
-- apiGroups: ["kubeopencode.io"]
+- apiGroups: ["kubeadp.io"]
   resources: ["jobs", "agentsessions"]
   verbs: ["create", "update", "patch", "delete"]
-- apiGroups: ["kubeopencode.io"]
+- apiGroups: ["kubeadp.io"]
   resources:
     - "jobs/logs"
     - "jobs/session"
@@ -69,7 +69,7 @@ rules:
     - "agents/worker/auth"
     - "agentsessions/logs"
   verbs: ["get"]
-- apiGroups: ["kubeopencode.io"]
+- apiGroups: ["kubeadp.io"]
   resources:
     - "jobs/stop"
     - "jobs/retry"
@@ -86,10 +86,10 @@ rules:
     - "jobs/revert"
     - "agentsessions/input"
   verbs: ["update"]
-- apiGroups: ["kubeopencode.io"]
+- apiGroups: ["kubeadp.io"]
   resources: ["cronjobs/trigger"]
   verbs: ["create"]
-- apiGroups: ["kubeopencode.io"]
+- apiGroups: ["kubeadp.io"]
   resources: ["agents/terminal"]
   verbs: ["create"]
 - apiGroups: [""]
@@ -102,12 +102,12 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: {{ include "kubeopencode.fullname" . }}-admin
+  name: {{ include "kubeadp.fullname" . }}-admin
   labels:
-    {{- include "kubeopencode.labels" . | nindent 4 }}
+    {{- include "kubeadp.labels" . | nindent 4 }}
     app.kubernetes.io/component: rbac-example
 rules:
-- apiGroups: ["kubeopencode.io"]
+- apiGroups: ["kubeadp.io"]
   resources: ["*"]
   verbs: ["*"]
 - apiGroups: [""]

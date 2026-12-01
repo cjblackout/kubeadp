@@ -1,6 +1,6 @@
 // Cookie utility functions for persisting user preferences
 
-const NAMESPACE_COOKIE_KEY = 'kubeopencode_namespace';
+const NAMESPACE_COOKIE_KEY = 'kubeadp_namespace';
 const COOKIE_MAX_AGE = 30 * 24 * 60 * 60; // 30 days
 
 /**

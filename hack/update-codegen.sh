@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Copyright Contributors to the KubeOpenCode project
+# Copyright Contributors to the kubeadp project
 
 set -o errexit
 set -o nounset

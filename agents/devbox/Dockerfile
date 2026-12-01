@@ -1,4 +1,4 @@
-# KubeOpenCode Universal Agent Base Image
+# kubeadp Universal Agent Base Image
 #
 # This base image provides a comprehensive development environment similar to
 # GitHub Actions runners and devcontainer images. It includes:

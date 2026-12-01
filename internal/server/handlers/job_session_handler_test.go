@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package handlers
 
@@ -10,7 +10,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 func TestResolveJobSessionURL(t *testing.T) {
@@ -36,13 +36,13 @@ func TestResolveJobSessionURL(t *testing.T) {
 			namespace: "default",
 			jobName:   "my-job",
 			objects: []runtime.Object{
-				&kubeopenv1alpha1.Job{
+				&kubeadpv1alpha1.Job{
 					ObjectMeta: metav1.ObjectMeta{Name: "my-job", Namespace: "default"},
-					Spec: kubeopenv1alpha1.JobSpec{
-						AgentRef: &kubeopenv1alpha1.AgentReference{Name: "my-agent"},
+					Spec: kubeadpv1alpha1.JobSpec{
+						AgentRef: &kubeadpv1alpha1.AgentReference{Name: "my-agent"},
 					},
-					Status: kubeopenv1alpha1.JobExecutionStatus{
-						Phase: kubeopenv1alpha1.JobPhaseRunning,
+					Status: kubeadpv1alpha1.JobExecutionStatus{
+						Phase: kubeadpv1alpha1.JobPhaseRunning,
 						// No Session field
 					},
 				},
@@ -54,12 +54,12 @@ func TestResolveJobSessionURL(t *testing.T) {
 			namespace: "default",
 			jobName:   "my-job",
 			objects: []runtime.Object{
-				&kubeopenv1alpha1.Job{
+				&kubeadpv1alpha1.Job{
 					ObjectMeta: metav1.ObjectMeta{Name: "my-job", Namespace: "default"},
-					Spec:       kubeopenv1alpha1.JobSpec{},
-					Status: kubeopenv1alpha1.JobExecutionStatus{
-						Phase: kubeopenv1alpha1.JobPhaseCompleted,
-						Session: &kubeopenv1alpha1.SessionInfo{
+					Spec:       kubeadpv1alpha1.JobSpec{},
+					Status: kubeadpv1alpha1.JobExecutionStatus{
+						Phase: kubeadpv1alpha1.JobPhaseCompleted,
+						Session: &kubeadpv1alpha1.SessionInfo{
 							ID: "session-123",
 						},
 						// No AgentRef in status
@@ -73,17 +73,17 @@ func TestResolveJobSessionURL(t *testing.T) {
 			namespace: "default",
 			jobName:   "my-job",
 			objects: []runtime.Object{
-				&kubeopenv1alpha1.Job{
+				&kubeadpv1alpha1.Job{
 					ObjectMeta: metav1.ObjectMeta{Name: "my-job", Namespace: "default"},
-					Spec: kubeopenv1alpha1.JobSpec{
-						AgentRef: &kubeopenv1alpha1.AgentReference{Name: "my-agent"},
+					Spec: kubeadpv1alpha1.JobSpec{
+						AgentRef: &kubeadpv1alpha1.AgentReference{Name: "my-agent"},
 					},
-					Status: kubeopenv1alpha1.JobExecutionStatus{
-						Phase: kubeopenv1alpha1.JobPhaseCompleted,
-						Session: &kubeopenv1alpha1.SessionInfo{
+					Status: kubeadpv1alpha1.JobExecutionStatus{
+						Phase: kubeadpv1alpha1.JobPhaseCompleted,
+						Session: &kubeadpv1alpha1.SessionInfo{
 							ID: "session-123",
 						},
-						AgentRef: &kubeopenv1alpha1.AgentReference{Name: "my-agent"},
+						AgentRef: &kubeadpv1alpha1.AgentReference{Name: "my-agent"},
 					},
 				},
 			},
@@ -94,23 +94,23 @@ func TestResolveJobSessionURL(t *testing.T) {
 			namespace: "default",
 			jobName:   "my-job",
 			objects: []runtime.Object{
-				&kubeopenv1alpha1.Job{
+				&kubeadpv1alpha1.Job{
 					ObjectMeta: metav1.ObjectMeta{Name: "my-job", Namespace: "default"},
-					Spec: kubeopenv1alpha1.JobSpec{
-						AgentRef: &kubeopenv1alpha1.AgentReference{Name: "my-agent"},
+					Spec: kubeadpv1alpha1.JobSpec{
+						AgentRef: &kubeadpv1alpha1.AgentReference{Name: "my-agent"},
 					},
-					Status: kubeopenv1alpha1.JobExecutionStatus{
-						Phase: kubeopenv1alpha1.JobPhaseCompleted,
-						Session: &kubeopenv1alpha1.SessionInfo{
+					Status: kubeadpv1alpha1.JobExecutionStatus{
+						Phase: kubeadpv1alpha1.JobPhaseCompleted,
+						Session: &kubeadpv1alpha1.SessionInfo{
 							ID: "session-123",
 						},
-						AgentRef: &kubeopenv1alpha1.AgentReference{Name: "my-agent"},
+						AgentRef: &kubeadpv1alpha1.AgentReference{Name: "my-agent"},
 					},
 				},
-				&kubeopenv1alpha1.Agent{
+				&kubeadpv1alpha1.Agent{
 					ObjectMeta: metav1.ObjectMeta{Name: "my-agent", Namespace: "default"},
-					Spec:       kubeopenv1alpha1.AgentSpec{WorkspaceDir: "/workspace"},
-					Status: kubeopenv1alpha1.AgentStatus{
+					Spec:       kubeadpv1alpha1.AgentSpec{WorkspaceDir: "/workspace"},
+					Status: kubeadpv1alpha1.AgentStatus{
 						Ready: true,
 						URL:   "", // No URL
 					},
@@ -123,20 +123,20 @@ func TestResolveJobSessionURL(t *testing.T) {
 			namespace: "default",
 			jobName:   "my-job",
 			objects: []runtime.Object{
-				&kubeopenv1alpha1.Job{
+				&kubeadpv1alpha1.Job{
 					ObjectMeta: metav1.ObjectMeta{Name: "my-job", Namespace: "default"},
-					Spec: kubeopenv1alpha1.JobSpec{
-						AgentRef: &kubeopenv1alpha1.AgentReference{Name: "my-agent"},
+					Spec: kubeadpv1alpha1.JobSpec{
+						AgentRef: &kubeadpv1alpha1.AgentReference{Name: "my-agent"},
 					},
-					Status: kubeopenv1alpha1.JobExecutionStatus{
-						Phase: kubeopenv1alpha1.JobPhaseCompleted,
+					Status: kubeadpv1alpha1.JobExecutionStatus{
+						Phase: kubeadpv1alpha1.JobPhaseCompleted,
 						JobID: "abcd1234",
 					},
 				},
-				&kubeopenv1alpha1.Agent{
+				&kubeadpv1alpha1.Agent{
 					ObjectMeta: metav1.ObjectMeta{Name: "my-agent", Namespace: "default"},
-					Spec:       kubeopenv1alpha1.AgentSpec{WorkspaceDir: "/workspace"},
-					Status: kubeopenv1alpha1.AgentStatus{
+					Spec:       kubeadpv1alpha1.AgentSpec{WorkspaceDir: "/workspace"},
+					Status: kubeadpv1alpha1.AgentStatus{
 						Ready: true,
 						URL:   "http://my-agent-server.default.svc.cluster.local:4096",
 					},
@@ -149,23 +149,23 @@ func TestResolveJobSessionURL(t *testing.T) {
 			namespace: "default",
 			jobName:   "my-job",
 			objects: []runtime.Object{
-				&kubeopenv1alpha1.Job{
+				&kubeadpv1alpha1.Job{
 					ObjectMeta: metav1.ObjectMeta{Name: "my-job", Namespace: "default"},
-					Spec: kubeopenv1alpha1.JobSpec{
-						AgentRef: &kubeopenv1alpha1.AgentReference{Name: "my-agent"},
+					Spec: kubeadpv1alpha1.JobSpec{
+						AgentRef: &kubeadpv1alpha1.AgentReference{Name: "my-agent"},
 					},
-					Status: kubeopenv1alpha1.JobExecutionStatus{
-						Phase: kubeopenv1alpha1.JobPhaseCompleted,
-						Session: &kubeopenv1alpha1.SessionInfo{
+					Status: kubeadpv1alpha1.JobExecutionStatus{
+						Phase: kubeadpv1alpha1.JobPhaseCompleted,
+						Session: &kubeadpv1alpha1.SessionInfo{
 							ID: "session-456",
 						},
-						AgentRef: &kubeopenv1alpha1.AgentReference{Name: "my-agent"},
+						AgentRef: &kubeadpv1alpha1.AgentReference{Name: "my-agent"},
 					},
 				},
-				&kubeopenv1alpha1.Agent{
+				&kubeadpv1alpha1.Agent{
 					ObjectMeta: metav1.ObjectMeta{Name: "my-agent", Namespace: "default"},
-					Spec:       kubeopenv1alpha1.AgentSpec{WorkspaceDir: "/workspace"},
-					Status: kubeopenv1alpha1.AgentStatus{
+					Spec:       kubeadpv1alpha1.AgentSpec{WorkspaceDir: "/workspace"},
+					Status: kubeadpv1alpha1.AgentStatus{
 						Ready: true,
 						URL:   "http://my-agent-server.default.svc.cluster.local:4096",
 					},
@@ -178,23 +178,23 @@ func TestResolveJobSessionURL(t *testing.T) {
 			namespace: "default",
 			jobName:   "my-job",
 			objects: []runtime.Object{
-				&kubeopenv1alpha1.Job{
+				&kubeadpv1alpha1.Job{
 					ObjectMeta: metav1.ObjectMeta{Name: "my-job", Namespace: "default"},
-					Spec: kubeopenv1alpha1.JobSpec{
-						AgentRef: &kubeopenv1alpha1.AgentReference{Name: "my-agent"},
+					Spec: kubeadpv1alpha1.JobSpec{
+						AgentRef: &kubeadpv1alpha1.AgentReference{Name: "my-agent"},
 					},
-					Status: kubeopenv1alpha1.JobExecutionStatus{
-						Phase: kubeopenv1alpha1.JobPhaseCompleted,
-						Session: &kubeopenv1alpha1.SessionInfo{
+					Status: kubeadpv1alpha1.JobExecutionStatus{
+						Phase: kubeadpv1alpha1.JobPhaseCompleted,
+						Session: &kubeadpv1alpha1.SessionInfo{
 							ID: "session-789",
 						},
-						AgentRef: &kubeopenv1alpha1.AgentReference{Name: "my-agent"},
+						AgentRef: &kubeadpv1alpha1.AgentReference{Name: "my-agent"},
 					},
 				},
-				&kubeopenv1alpha1.Agent{
+				&kubeadpv1alpha1.Agent{
 					ObjectMeta: metav1.ObjectMeta{Name: "my-agent", Namespace: "default"},
-					Spec:       kubeopenv1alpha1.AgentSpec{WorkspaceDir: "/workspace", Suspend: true},
-					Status: kubeopenv1alpha1.AgentStatus{
+					Spec:       kubeadpv1alpha1.AgentSpec{WorkspaceDir: "/workspace", Suspend: true},
+					Status: kubeadpv1alpha1.AgentStatus{
 						Ready:     false,
 						Suspended: true,
 						URL:       "http://my-agent-server.default.svc.cluster.local:4096",
@@ -211,7 +211,7 @@ func TestResolveJobSessionURL(t *testing.T) {
 			k8sClient := fake.NewClientBuilder().
 				WithScheme(scheme).
 				WithRuntimeObjects(tt.objects...).
-				WithStatusSubresource(&kubeopenv1alpha1.Job{}, &kubeopenv1alpha1.Agent{}).
+				WithStatusSubresource(&kubeadpv1alpha1.Job{}, &kubeadpv1alpha1.Agent{}).
 				Build()
 
 			handler := NewJobSessionHandler(k8sClient, clusterDomain)

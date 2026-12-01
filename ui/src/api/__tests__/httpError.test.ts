@@ -6,10 +6,10 @@ afterEach(() => vi.restoreAllMocks());
 describe('error messages of failed requests', () => {
   it('uses the plain-text body of an authorization refusal', async () => {
     window.fetch = vi.fn(async () =>
-      new Response('Forbidden: missing permission list on jobs (kubeopencode.io)', { status: 403 }),
+      new Response('Forbidden: missing permission list on jobs (kubeadp.io)', { status: 403 }),
     ) as unknown as typeof fetch;
     await expect(api.getNamespaces()).rejects.toMatchObject({
-      message: 'Forbidden: missing permission list on jobs (kubeopencode.io)',
+      message: 'Forbidden: missing permission list on jobs (kubeadp.io)',
       status: 403,
     });
   });

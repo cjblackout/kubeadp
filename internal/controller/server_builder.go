@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package controller
 
@@ -16,7 +16,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 const (
@@ -54,7 +54,7 @@ const (
 	KubeadpWorkerConfigMountPath = "/etc/kubeadp-agent"
 
 	// WorkerConfigHashAnnotationKey is the annotation key for the rendered config hash.
-	WorkerConfigHashAnnotationKey = "kubeopencode.io/worker-config-hash"
+	WorkerConfigHashAnnotationKey = "kubeadp.io/worker-config-hash"
 
 	// KubeadpAPITokenKey is the key in the secret containing the API Bearer token.
 	KubeadpAPITokenKey = "api-token"
@@ -115,7 +115,7 @@ func ServerWorkerConfigMapName(agentName string) string {
 }
 
 // BuildServerWorkerConfigMap creates a ConfigMap for an Agent's worker config.toml.
-func BuildServerWorkerConfigMap(agent *kubeopenv1alpha1.Agent, configTOML []byte) *corev1.ConfigMap {
+func BuildServerWorkerConfigMap(agent *kubeadpv1alpha1.Agent, configTOML []byte) *corev1.ConfigMap {
 	return &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      ServerWorkerConfigMapName(agent.Name),
@@ -155,7 +155,7 @@ const KubeadpGroupSecretPrefix = "kubeadp-group-"
 
 // KubeadpSecretNameFor returns the Secret that holds the API token and jobset root key an Agent runs
 // with: the group's shared Secret when the Agent has a peerGroup, else its own.
-func KubeadpSecretNameFor(agent *kubeopenv1alpha1.Agent) string {
+func KubeadpSecretNameFor(agent *kubeadpv1alpha1.Agent) string {
 	if agent.Spec.PeerGroup != "" {
 		return KubeadpGroupSecretPrefix + agent.Spec.PeerGroup
 	}
@@ -174,7 +174,7 @@ func ServerWorkspacePVCName(agentName string) string {
 
 // BuildServerWorkspacePVC creates a PersistentVolumeClaim for workspace persistence.
 // Returns (nil, nil) if workspace persistence is not configured.
-func BuildServerWorkspacePVC(agent *kubeopenv1alpha1.Agent) (*corev1.PersistentVolumeClaim, error) {
+func BuildServerWorkspacePVC(agent *kubeadpv1alpha1.Agent) (*corev1.PersistentVolumeClaim, error) {
 	if agent.Spec.Persistence == nil ||
 		agent.Spec.Persistence.Workspace == nil {
 		return nil, nil
@@ -185,7 +185,7 @@ func BuildServerWorkspacePVC(agent *kubeopenv1alpha1.Agent) (*corev1.PersistentV
 
 // BuildServerSessionPVC creates a PersistentVolumeClaim for session data persistence.
 // Returns (nil, nil) if session persistence is not configured.
-func BuildServerSessionPVC(agent *kubeopenv1alpha1.Agent) (*corev1.PersistentVolumeClaim, error) {
+func BuildServerSessionPVC(agent *kubeadpv1alpha1.Agent) (*corev1.PersistentVolumeClaim, error) {
 	if agent.Spec.Persistence == nil ||
 		agent.Spec.Persistence.Sessions == nil {
 		return nil, nil
@@ -195,7 +195,7 @@ func BuildServerSessionPVC(agent *kubeopenv1alpha1.Agent) (*corev1.PersistentVol
 }
 
 // buildServerPVC creates a PVC with the given configuration.
-func buildServerPVC(agent *kubeopenv1alpha1.Agent, vol *kubeopenv1alpha1.VolumePersistence, pvcName, defaultSize, label string) (*corev1.PersistentVolumeClaim, error) {
+func buildServerPVC(agent *kubeadpv1alpha1.Agent, vol *kubeadpv1alpha1.VolumePersistence, pvcName, defaultSize, label string) (*corev1.PersistentVolumeClaim, error) {
 	size := vol.Size
 	if size == "" {
 		size = defaultSize
@@ -234,10 +234,10 @@ func buildServerPVC(agent *kubeopenv1alpha1.Agent, vol *kubeopenv1alpha1.VolumeP
 // getServerLabels returns the common labels used by Server-mode resources.
 func getServerLabels(agentName string) map[string]string {
 	return map[string]string{
-		"app.kubernetes.io/name":       "kubeopencode-server",
+		"app.kubernetes.io/name":       "kubeadp-server",
 		"app.kubernetes.io/instance":   agentName,
 		"app.kubernetes.io/component":  "server",
-		"app.kubernetes.io/managed-by": "kubeopencode",
+		"app.kubernetes.io/managed-by": "kubeadp",
 		AgentLabelKey:                  agentName,
 	}
 }
@@ -246,7 +246,7 @@ func getServerLabels(agentName string) map[string]string {
 // The Deployment runs OpenCode in serve mode with a single replica.
 // Context parameters (contextConfigMap, fileMounts, dirMounts, gitMounts) enable
 // Agent-level contexts to be loaded via init containers.
-func BuildServerDeployment(agent *kubeopenv1alpha1.Agent, agentCfg agentConfig, sysCfg systemConfig, contextConfigMap *corev1.ConfigMap, ctxFileMounts []fileMount, ctxDirMounts []dirMount, ctxGitMounts []gitMount, gitHashAnnotations map[string]string) *appsv1.Deployment {
+func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, sysCfg systemConfig, contextConfigMap *corev1.ConfigMap, ctxFileMounts []fileMount, ctxDirMounts []dirMount, ctxGitMounts []gitMount, gitHashAnnotations map[string]string) *appsv1.Deployment {
 	port := GetServerPort(agent)
 
 	// Build labels for selector and pod template
@@ -347,7 +347,7 @@ func BuildServerDeployment(agent *kubeopenv1alpha1.Agent, agentCfg agentConfig, 
 		Value: defaultEngine,
 	})
 
-	// Sandbox RO Paths: default includes context mount paths, .kubeopencode, skills, plugins, config dir
+	// Sandbox RO Paths: default includes context mount paths, .kubeadp, skills, plugins, config dir
 	roPathsMap := make(map[string]bool)
 	for _, fm := range ctxFileMounts {
 		if filepath.IsAbs(fm.filePath) {
@@ -363,7 +363,7 @@ func BuildServerDeployment(agent *kubeopenv1alpha1.Agent, agentCfg agentConfig, 
 			roPathsMap[filepath.Join(agentCfg.workspaceDir, dm.dirPath)] = true
 		}
 	}
-	roPathsMap[filepath.Join(agentCfg.workspaceDir, ".kubeopencode")] = true
+	roPathsMap[filepath.Join(agentCfg.workspaceDir, ".kubeadp")] = true
 	roPathsMap[DefaultSkillsMountBase] = true
 	roPathsMap[DefaultPluginsMountBase] = true
 	roPathsMap[filepath.Dir(OpenCodeConfigPath)] = true
@@ -1001,7 +1001,7 @@ func BuildServerDeployment(agent *kubeopenv1alpha1.Agent, agentCfg agentConfig, 
 }
 
 // BuildServerService creates a Service for an Agent.
-func BuildServerService(agent *kubeopenv1alpha1.Agent) *corev1.Service {
+func BuildServerService(agent *kubeadpv1alpha1.Agent) *corev1.Service {
 	port := GetServerPort(agent)
 
 	labels := getServerLabels(agent.Name)
@@ -1028,7 +1028,7 @@ func BuildServerService(agent *kubeopenv1alpha1.Agent) *corev1.Service {
 
 // buildContainerPorts constructs the container port list for an Agent Deployment.
 // It always includes the main OpenCode server port and appends any extra ports.
-func buildContainerPorts(serverPort int32, extraPorts []kubeopenv1alpha1.ExtraPort) []corev1.ContainerPort {
+func buildContainerPorts(serverPort int32, extraPorts []kubeadpv1alpha1.ExtraPort) []corev1.ContainerPort {
 	ports := []corev1.ContainerPort{
 		{
 			Name:          "http",
@@ -1052,7 +1052,7 @@ func buildContainerPorts(serverPort int32, extraPorts []kubeopenv1alpha1.ExtraPo
 
 // buildServicePorts constructs the service port list for an Agent Service.
 // It always includes the main OpenCode server port and appends any extra ports.
-func buildServicePorts(serverPort int32, extraPorts []kubeopenv1alpha1.ExtraPort) []corev1.ServicePort {
+func buildServicePorts(serverPort int32, extraPorts []kubeadpv1alpha1.ExtraPort) []corev1.ServicePort {
 	ports := []corev1.ServicePort{
 		{
 			Name:       "http",
@@ -1077,7 +1077,7 @@ func buildServicePorts(serverPort int32, extraPorts []kubeopenv1alpha1.ExtraPort
 }
 
 // GetServerPort returns the configured port or default.
-func GetServerPort(agent *kubeopenv1alpha1.Agent) int32 {
+func GetServerPort(agent *kubeadpv1alpha1.Agent) int32 {
 	if IsOrchestrator(agent) {
 		return orchestratorPort(agent)
 	}

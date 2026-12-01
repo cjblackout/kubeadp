@@ -10,7 +10,7 @@ Accepted
 
 ## Context
 
-KubeOpenCode previously operated Agent Deployments using OpenCode's built-in server (`/tools/opencode serve`). While functional, this coupled agent lifecycle and execution to OpenCode's proprietary session model and internal server protocol.
+kubeadp previously operated Agent Deployments using OpenCode's built-in server (`/tools/opencode serve`). While functional, this coupled agent lifecycle and execution to OpenCode's proprietary session model and internal server protocol.
 
 With the evolution of the `kubeadp-agent` architecture, Agent instances transition from running `opencode serve` to hosting `kubeadp-agent worker`. The `kubeadp-agent worker` provides a robust, sandbox-aware REST and SSE API for agent execution across supported engines (including OpenCode, Claude, and Gemini engines).
 
@@ -44,12 +44,12 @@ We update the Agent runtime architecture according to the following decisions:
      - `AGENT_RUN_API_LISTEN=0.0.0.0:<port>`
 
 4. **Task Execution via task-submit (D4)**:
-   - Tasks targeting an Agent (`agentRef`) invoke `kubeopencode task-submit`:
+   - Tasks targeting an Agent (`agentRef`) invoke `kubeadp task-submit`:
      - Submits job prompt via `POST /api/v1/jobs` with `{"project": project, "prompt": prompt, "engine": "opencode", "sandbox": false}`.
      - Streams real-time progress via `GET /api/v1/jobs/{id}/events` SSE stream.
      - Polls `/api/v1/jobs/{id}/result` until terminal status.
      - Maps terminal status (`done` -> exit 0; non-zero on failure/error).
-     - Records job identifier to `/workspace/.kubeopencode/job-id`.
+     - Records job identifier to `/workspace/.kubeadp/job-id`.
 
 5. **Project Layout (D5)**:
    - Target project is derived from the first Git context name or defaults to `workspace`.

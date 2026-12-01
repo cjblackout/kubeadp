@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package controller
 
@@ -13,7 +13,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 // AgentTemplateReconciler reconciles AgentTemplate resources.
@@ -25,14 +25,14 @@ type AgentTemplateReconciler struct {
 	Scheme *runtime.Scheme
 }
 
-// +kubebuilder:rbac:groups=kubeopencode.io,resources=agenttemplates,verbs=get;list;watch;update;patch
-// +kubebuilder:rbac:groups=kubeopencode.io,resources=agenttemplates/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=kubeadp.io,resources=agenttemplates,verbs=get;list;watch;update;patch
+// +kubebuilder:rbac:groups=kubeadp.io,resources=agenttemplates/status,verbs=get;update;patch
 
 // Reconcile handles AgentTemplate reconciliation.
 func (r *AgentTemplateReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
 
-	var tmpl kubeopenv1alpha1.AgentTemplate
+	var tmpl kubeadpv1alpha1.AgentTemplate
 	if err := r.Get(ctx, req.NamespacedName, &tmpl); err != nil {
 		if apierrors.IsNotFound(err) {
 			return ctrl.Result{}, nil
@@ -66,6 +66,6 @@ func (r *AgentTemplateReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 // SetupWithManager sets up the controller with the Manager.
 func (r *AgentTemplateReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&kubeopenv1alpha1.AgentTemplate{}).
+		For(&kubeadpv1alpha1.AgentTemplate{}).
 		Complete(r)
 }

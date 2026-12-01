@@ -1,4 +1,4 @@
-# Stage 1: Build the kubeopencode unified binary
+# Stage 1: Build the kubeadp unified binary
 FROM golang:1.26-alpine AS builder
 ARG TARGETOS
 ARG TARGETARCH
@@ -20,13 +20,13 @@ COPY vendor/ vendor/
 COPY ui/ ui/
 
 # Build using vendor directory (faster, no download needed)
-# Build the unified kubeopencode binary with all subcommands
+# Build the unified kubeadp binary with all subcommands
 RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build \
     -mod=vendor \
     -ldflags="-s -w -X main.Version=${VERSION} -X main.GitCommit=${GIT_COMMIT} -X main.BuildDate=${BUILD_TIME}" \
     -a \
-    -o kubeopencode \
-    ./cmd/kubeopencode/
+    -o kubeadp \
+    ./cmd/kubeadp/
 
 # Runtime stage - use alpine for git and ssh (required for git-init)
 FROM alpine:3.24
@@ -49,18 +49,18 @@ RUN apk add --no-cache \
 # Add labels for traceability
 LABEL org.opencontainers.image.revision="${GIT_COMMIT}" \
       org.opencontainers.image.created="${BUILD_TIME}" \
-      org.opencontainers.image.source="https://github.com/kubeopencode/kubeopencode" \
-      org.opencontainers.image.title="kubeopencode" \
-      org.opencontainers.image.description="KubeOpenCode - Kubernetes-native AI job execution"
+      org.opencontainers.image.source="https://github.com/cjblackout/kubeadp" \
+      org.opencontainers.image.title="kubeadp" \
+      org.opencontainers.image.description="kubeadp - Kubernetes-native AI job execution"
 
 # Copy the binary from builder
-COPY --from=builder /workspace/kubeopencode /kubeopencode
+COPY --from=builder /workspace/kubeadp /kubeadp
 
 # Create the default directories for git-init and save-session
 RUN mkdir -p /git /pvc /signal && chmod 777 /git /pvc /signal
 
 # Run as non-root user for security
-RUN adduser -D -u 65532 kubeopencode
+RUN adduser -D -u 65532 kubeadp
 USER 65532
 
-ENTRYPOINT ["/kubeopencode"]
+ENTRYPOINT ["/kubeadp"]

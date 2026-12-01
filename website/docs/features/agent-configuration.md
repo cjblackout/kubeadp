@@ -3,17 +3,17 @@
 Agent centralizes execution environment configuration:
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: default
 spec:
   profile: "Default development agent with org standards and GitHub access"
-  executorImage: ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest
+  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
   workspaceDir: /workspace
   command: ["opencode", "serve"]
   port: 4096
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
 
   # Additional ports (DinD, VS Code, etc.)
   extraPorts:
@@ -190,15 +190,15 @@ spec:
 The `config` field allows you to provide OpenCode configuration as an inline YAML object:
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: opencode-agent
 spec:
   profile: "OpenCode agent with custom model configuration"
-  executorImage: ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest
+  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
   config:
     $schema: https://opencode.ai/config.json
     model: anthropic/claude-sonnet-4-5
@@ -214,15 +214,15 @@ Alternatively, you can reference a ConfigMap or Secret containing the OpenCode c
 **From a ConfigMap:**
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: opencode-agent
 spec:
   profile: "OpenCode agent with ConfigMap-based config"
-  executorImage: ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest
+  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
   configRef:
     configMapRef:
       name: my-opencode-config
@@ -244,15 +244,15 @@ data:
 **From a Secret** (useful when the config contains sensitive values like API keys):
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: opencode-agent
 spec:
   profile: "OpenCode agent with Secret-based config"
-  executorImage: ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest
+  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
   configRef:
     secretRef:
       name: my-opencode-config-secret

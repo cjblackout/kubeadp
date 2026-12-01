@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 //go:build !integration
 
@@ -15,7 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 // fakeReader implements contextReader for testing.
@@ -119,21 +119,21 @@ func TestResolveContextContentFromReader_Text(t *testing.T) {
 
 	tests := []struct {
 		name        string
-		item        *kubeopenv1alpha1.ContextItem
+		item        *kubeadpv1alpha1.ContextItem
 		wantContent string
 	}{
 		{
 			name: "text context returns content",
-			item: &kubeopenv1alpha1.ContextItem{
-				Type: kubeopenv1alpha1.ContextTypeText,
+			item: &kubeadpv1alpha1.ContextItem{
+				Type: kubeadpv1alpha1.ContextTypeText,
 				Text: "hello world",
 			},
 			wantContent: "hello world",
 		},
 		{
 			name: "empty text returns empty",
-			item: &kubeopenv1alpha1.ContextItem{
-				Type: kubeopenv1alpha1.ContextTypeText,
+			item: &kubeadpv1alpha1.ContextItem{
+				Type: kubeadpv1alpha1.ContextTypeText,
 				Text: "",
 			},
 			wantContent: "",
@@ -165,9 +165,9 @@ func TestResolveContextContentFromReader_ConfigMap(t *testing.T) {
 
 	t.Run("configMap with specific key", func(t *testing.T) {
 		key := "key1"
-		item := &kubeopenv1alpha1.ContextItem{
-			Type: kubeopenv1alpha1.ContextTypeConfigMap,
-			ConfigMap: &kubeopenv1alpha1.ConfigMapContext{
+		item := &kubeadpv1alpha1.ContextItem{
+			Type: kubeadpv1alpha1.ContextTypeConfigMap,
+			ConfigMap: &kubeadpv1alpha1.ConfigMapContext{
 				Name: "my-cm",
 				Key:  key,
 			},
@@ -185,9 +185,9 @@ func TestResolveContextContentFromReader_ConfigMap(t *testing.T) {
 	})
 
 	t.Run("configMap with mountPath returns dirMount", func(t *testing.T) {
-		item := &kubeopenv1alpha1.ContextItem{
-			Type: kubeopenv1alpha1.ContextTypeConfigMap,
-			ConfigMap: &kubeopenv1alpha1.ConfigMapContext{
+		item := &kubeadpv1alpha1.ContextItem{
+			Type: kubeadpv1alpha1.ContextTypeConfigMap,
+			ConfigMap: &kubeadpv1alpha1.ConfigMapContext{
 				Name: "my-cm",
 			},
 		}
@@ -210,9 +210,9 @@ func TestResolveContextContentFromReader_ConfigMap(t *testing.T) {
 	})
 
 	t.Run("configMap all keys without mountPath", func(t *testing.T) {
-		item := &kubeopenv1alpha1.ContextItem{
-			Type: kubeopenv1alpha1.ContextTypeConfigMap,
-			ConfigMap: &kubeopenv1alpha1.ConfigMapContext{
+		item := &kubeadpv1alpha1.ContextItem{
+			Type: kubeadpv1alpha1.ContextTypeConfigMap,
+			ConfigMap: &kubeadpv1alpha1.ConfigMapContext{
 				Name: "my-cm",
 			},
 		}
@@ -236,9 +236,9 @@ func TestResolveContextContentFromReader_ConfigMap(t *testing.T) {
 	})
 
 	t.Run("configMap missing key returns error", func(t *testing.T) {
-		item := &kubeopenv1alpha1.ContextItem{
-			Type: kubeopenv1alpha1.ContextTypeConfigMap,
-			ConfigMap: &kubeopenv1alpha1.ConfigMapContext{
+		item := &kubeadpv1alpha1.ContextItem{
+			Type: kubeadpv1alpha1.ContextTypeConfigMap,
+			ConfigMap: &kubeadpv1alpha1.ConfigMapContext{
 				Name: "my-cm",
 				Key:  "nonexistent",
 			},
@@ -251,9 +251,9 @@ func TestResolveContextContentFromReader_ConfigMap(t *testing.T) {
 
 	t.Run("configMap missing with optional=true returns empty", func(t *testing.T) {
 		optional := true
-		item := &kubeopenv1alpha1.ContextItem{
-			Type: kubeopenv1alpha1.ContextTypeConfigMap,
-			ConfigMap: &kubeopenv1alpha1.ConfigMapContext{
+		item := &kubeadpv1alpha1.ContextItem{
+			Type: kubeadpv1alpha1.ContextTypeConfigMap,
+			ConfigMap: &kubeadpv1alpha1.ConfigMapContext{
 				Name:     "nonexistent-cm",
 				Key:      "key",
 				Optional: &optional,
@@ -269,8 +269,8 @@ func TestResolveContextContentFromReader_ConfigMap(t *testing.T) {
 	})
 
 	t.Run("nil configMap returns empty", func(t *testing.T) {
-		item := &kubeopenv1alpha1.ContextItem{
-			Type:      kubeopenv1alpha1.ContextTypeConfigMap,
+		item := &kubeadpv1alpha1.ContextItem{
+			Type:      kubeadpv1alpha1.ContextTypeConfigMap,
 			ConfigMap: nil,
 		}
 		content, dm, gm, err := resolveContextContentFromReader(reader, ctx, "default", "context", "/workspace", item, "")
@@ -292,14 +292,14 @@ func TestResolveContextContentFromReader_Git(t *testing.T) {
 
 	t.Run("git context returns gitMount", func(t *testing.T) {
 		depth := 2
-		item := &kubeopenv1alpha1.ContextItem{
-			Type: kubeopenv1alpha1.ContextTypeGit,
-			Git: &kubeopenv1alpha1.GitContext{
+		item := &kubeadpv1alpha1.ContextItem{
+			Type: kubeadpv1alpha1.ContextTypeGit,
+			Git: &kubeadpv1alpha1.GitContext{
 				Repository: "https://github.com/example/repo.git",
 				Ref:        "main",
 				Path:       "docs",
 				Depth:      &depth,
-				SecretRef:  &kubeopenv1alpha1.GitSecretReference{Name: "git-secret"},
+				SecretRef:  &kubeadpv1alpha1.GitSecretReference{Name: "git-secret"},
 			},
 		}
 		_, dm, gm, err := resolveContextContentFromReader(reader, ctx, "default", "context", "/workspace", item, "/workspace/repo")
@@ -333,9 +333,9 @@ func TestResolveContextContentFromReader_Git(t *testing.T) {
 	})
 
 	t.Run("git context with defaults", func(t *testing.T) {
-		item := &kubeopenv1alpha1.ContextItem{
-			Type: kubeopenv1alpha1.ContextTypeGit,
-			Git: &kubeopenv1alpha1.GitContext{
+		item := &kubeadpv1alpha1.ContextItem{
+			Type: kubeadpv1alpha1.ContextTypeGit,
+			Git: &kubeadpv1alpha1.GitContext{
 				Repository: "https://github.com/example/repo.git",
 			},
 		}
@@ -352,13 +352,13 @@ func TestResolveContextContentFromReader_Git(t *testing.T) {
 	})
 
 	t.Run("git context with sync HotReload", func(t *testing.T) {
-		item := &kubeopenv1alpha1.ContextItem{
-			Type: kubeopenv1alpha1.ContextTypeGit,
-			Git: &kubeopenv1alpha1.GitContext{
+		item := &kubeadpv1alpha1.ContextItem{
+			Type: kubeadpv1alpha1.ContextTypeGit,
+			Git: &kubeadpv1alpha1.GitContext{
 				Repository: "https://github.com/example/repo.git",
-				Sync: &kubeopenv1alpha1.GitSync{
+				Sync: &kubeadpv1alpha1.GitSync{
 					Enabled:  true,
-					Policy:   kubeopenv1alpha1.GitSyncPolicyHotReload,
+					Policy:   kubeadpv1alpha1.GitSyncPolicyHotReload,
 					Interval: metav1.Duration{Duration: 10 * time.Minute},
 				},
 			},
@@ -376,11 +376,11 @@ func TestResolveContextContentFromReader_Git(t *testing.T) {
 	})
 
 	t.Run("git context sync defaults", func(t *testing.T) {
-		item := &kubeopenv1alpha1.ContextItem{
-			Type: kubeopenv1alpha1.ContextTypeGit,
-			Git: &kubeopenv1alpha1.GitContext{
+		item := &kubeadpv1alpha1.ContextItem{
+			Type: kubeadpv1alpha1.ContextTypeGit,
+			Git: &kubeadpv1alpha1.GitContext{
 				Repository: "https://github.com/example/repo.git",
-				Sync: &kubeopenv1alpha1.GitSync{
+				Sync: &kubeadpv1alpha1.GitSync{
 					Enabled: true,
 				},
 			},
@@ -395,9 +395,9 @@ func TestResolveContextContentFromReader_Git(t *testing.T) {
 	})
 
 	t.Run("git context with recurseSubmodules", func(t *testing.T) {
-		item := &kubeopenv1alpha1.ContextItem{
-			Type: kubeopenv1alpha1.ContextTypeGit,
-			Git: &kubeopenv1alpha1.GitContext{
+		item := &kubeadpv1alpha1.ContextItem{
+			Type: kubeadpv1alpha1.ContextTypeGit,
+			Git: &kubeadpv1alpha1.GitContext{
 				Repository:        "https://github.com/example/repo.git",
 				RecurseSubmodules: true,
 			},
@@ -412,8 +412,8 @@ func TestResolveContextContentFromReader_Git(t *testing.T) {
 	})
 
 	t.Run("nil git returns empty", func(t *testing.T) {
-		item := &kubeopenv1alpha1.ContextItem{
-			Type: kubeopenv1alpha1.ContextTypeGit,
+		item := &kubeadpv1alpha1.ContextItem{
+			Type: kubeadpv1alpha1.ContextTypeGit,
 			Git:  nil,
 		}
 		content, dm, gm, err := resolveContextContentFromReader(reader, ctx, "default", "context", "/workspace", item, "/workspace/repo")
@@ -433,8 +433,8 @@ func TestResolveContextContentFromReader_Runtime(t *testing.T) {
 	reader := newFakeReader()
 	ctx := context.Background()
 
-	item := &kubeopenv1alpha1.ContextItem{
-		Type: kubeopenv1alpha1.ContextTypeRuntime,
+	item := &kubeadpv1alpha1.ContextItem{
+		Type: kubeadpv1alpha1.ContextTypeRuntime,
 	}
 	content, dm, gm, err := resolveContextContentFromReader(reader, ctx, "default", "runtime", "/workspace", item, "")
 	if err != nil {
@@ -452,7 +452,7 @@ func TestResolveContextContentFromReader_UnknownType(t *testing.T) {
 	reader := newFakeReader()
 	ctx := context.Background()
 
-	item := &kubeopenv1alpha1.ContextItem{
+	item := &kubeadpv1alpha1.ContextItem{
 		Type: "UnknownType",
 	}
 	_, _, _, err := resolveContextContentFromReader(reader, ctx, "default", "context", "/workspace", item, "")
@@ -466,9 +466,9 @@ func TestResolveContextItemFromReader(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("git context without mountPath fails", func(t *testing.T) {
-		item := &kubeopenv1alpha1.ContextItem{
-			Type: kubeopenv1alpha1.ContextTypeGit,
-			Git: &kubeopenv1alpha1.GitContext{
+		item := &kubeadpv1alpha1.ContextItem{
+			Type: kubeadpv1alpha1.ContextTypeGit,
+			Git: &kubeadpv1alpha1.GitContext{
 				Repository: "https://github.com/example/repo.git",
 			},
 		}
@@ -479,8 +479,8 @@ func TestResolveContextItemFromReader(t *testing.T) {
 	})
 
 	t.Run("text context with mountPath resolves path", func(t *testing.T) {
-		item := &kubeopenv1alpha1.ContextItem{
-			Type:      kubeopenv1alpha1.ContextTypeText,
+		item := &kubeadpv1alpha1.ContextItem{
+			Type:      kubeadpv1alpha1.ContextTypeText,
 			Text:      "hello",
 			MountPath: "config.md",
 		}
@@ -494,14 +494,14 @@ func TestResolveContextItemFromReader(t *testing.T) {
 		if rc.mountPath != "/workspace/config.md" {
 			t.Errorf("mountPath = %q, want %q", rc.mountPath, "/workspace/config.md")
 		}
-		if rc.ctxType != string(kubeopenv1alpha1.ContextTypeText) {
-			t.Errorf("ctxType = %q, want %q", rc.ctxType, kubeopenv1alpha1.ContextTypeText)
+		if rc.ctxType != string(kubeadpv1alpha1.ContextTypeText) {
+			t.Errorf("ctxType = %q, want %q", rc.ctxType, kubeadpv1alpha1.ContextTypeText)
 		}
 	})
 
 	t.Run("runtime context forces empty mountPath", func(t *testing.T) {
-		item := &kubeopenv1alpha1.ContextItem{
-			Type:      kubeopenv1alpha1.ContextTypeRuntime,
+		item := &kubeadpv1alpha1.ContextItem{
+			Type:      kubeadpv1alpha1.ContextTypeRuntime,
 			MountPath: "should-be-ignored",
 		}
 		rc, _, _, err := resolveContextItemFromReader(reader, ctx, item, "default", "/workspace")
@@ -518,8 +518,8 @@ func TestResolveContextItemFromReader(t *testing.T) {
 
 	t.Run("text context with fileMode", func(t *testing.T) {
 		mode := int32(0755)
-		item := &kubeopenv1alpha1.ContextItem{
-			Type:      kubeopenv1alpha1.ContextTypeText,
+		item := &kubeadpv1alpha1.ContextItem{
+			Type:      kubeadpv1alpha1.ContextTypeText,
 			Text:      "#!/bin/bash\necho hello",
 			MountPath: "script.sh",
 			FileMode:  &mode,
@@ -552,21 +552,21 @@ func TestProcessContextItems(t *testing.T) {
 	})
 
 	t.Run("mixed context types", func(t *testing.T) {
-		items := []kubeopenv1alpha1.ContextItem{
+		items := []kubeadpv1alpha1.ContextItem{
 			{
-				Type: kubeopenv1alpha1.ContextTypeText,
+				Type: kubeadpv1alpha1.ContextTypeText,
 				Text: "text content",
 			},
 			{
-				Type: kubeopenv1alpha1.ContextTypeConfigMap,
-				ConfigMap: &kubeopenv1alpha1.ConfigMapContext{
+				Type: kubeadpv1alpha1.ContextTypeConfigMap,
+				ConfigMap: &kubeadpv1alpha1.ConfigMapContext{
 					Name: "test-cm",
 				},
 				MountPath: "/workspace/configs",
 			},
 			{
-				Type: kubeopenv1alpha1.ContextTypeGit,
-				Git: &kubeopenv1alpha1.GitContext{
+				Type: kubeadpv1alpha1.ContextTypeGit,
+				Git: &kubeadpv1alpha1.GitContext{
 					Repository: "https://github.com/example/repo.git",
 				},
 				MountPath: "/workspace/repo",
@@ -588,7 +588,7 @@ func TestProcessContextItems(t *testing.T) {
 	})
 
 	t.Run("error propagation", func(t *testing.T) {
-		items := []kubeopenv1alpha1.ContextItem{
+		items := []kubeadpv1alpha1.ContextItem{
 			{
 				Type: "InvalidType",
 			},
@@ -705,7 +705,7 @@ func TestServerContextConfigMapName(t *testing.T) {
 }
 
 func TestBuildServerContextConfigMap(t *testing.T) {
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-agent",
 			Namespace: "default",
@@ -738,8 +738,8 @@ func TestBuildServerContextConfigMap(t *testing.T) {
 		if cm.Namespace != "default" {
 			t.Errorf("namespace = %q, want %q", cm.Namespace, "default")
 		}
-		if cm.Labels["app"] != "kubeopencode" {
-			t.Errorf("label app = %q, want kubeopencode", cm.Labels["app"])
+		if cm.Labels["app"] != "kubeadp" {
+			t.Errorf("label app = %q, want kubeadp", cm.Labels["app"])
 		}
 		if cm.Labels[AgentLabelKey] != "test-agent" {
 			t.Errorf("label agent = %q, want test-agent", cm.Labels[AgentLabelKey])

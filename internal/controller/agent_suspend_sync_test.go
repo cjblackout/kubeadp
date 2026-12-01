@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 //go:build !integration
 
@@ -20,7 +20,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 func TestSuspendedAgentSkipsWorkerSync(t *testing.T) {
@@ -31,8 +31,8 @@ func TestSuspendedAgentSkipsWorkerSync(t *testing.T) {
 	if err := appsv1.AddToScheme(scheme); err != nil {
 		t.Fatalf("add appsv1: %v", err)
 	}
-	if err := kubeopenv1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("add kubeopenv1alpha1: %v", err)
+	if err := kubeadpv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("add kubeadpv1alpha1: %v", err)
 	}
 
 	var hits atomic.Int32
@@ -42,16 +42,16 @@ func TestSuspendedAgentSkipsWorkerSync(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "suspended-agent",
 			Namespace: "default",
 		},
-		Spec: kubeopenv1alpha1.AgentSpec{
+		Spec: kubeadpv1alpha1.AgentSpec{
 			WorkspaceDir: "/workspace",
 			Suspend:      true,
 		},
-		Status: kubeopenv1alpha1.AgentStatus{
+		Status: kubeadpv1alpha1.AgentStatus{
 			URL: srv.URL,
 		},
 	}

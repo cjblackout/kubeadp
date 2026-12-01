@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package handlers
 
@@ -17,8 +17,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
-	"github.com/kubeopencode/kubeopencode/internal/server/types"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
 func TestAgentHandler_ListAll(t *testing.T) {
@@ -31,13 +31,13 @@ func TestAgentHandler_ListAll(t *testing.T) {
 		{
 			name: "returns agents across namespaces",
 			objects: []runtime.Object{
-				&kubeopenv1alpha1.Agent{
+				&kubeadpv1alpha1.Agent{
 					ObjectMeta: metav1.ObjectMeta{Name: "agent-1", Namespace: "default"},
-					Spec:       kubeopenv1alpha1.AgentSpec{WorkspaceDir: "/workspace"},
+					Spec:       kubeadpv1alpha1.AgentSpec{WorkspaceDir: "/workspace"},
 				},
-				&kubeopenv1alpha1.Agent{
+				&kubeadpv1alpha1.Agent{
 					ObjectMeta: metav1.ObjectMeta{Name: "agent-2", Namespace: "production"},
-					Spec:       kubeopenv1alpha1.AgentSpec{WorkspaceDir: "/workspace"},
+					Spec:       kubeadpv1alpha1.AgentSpec{WorkspaceDir: "/workspace"},
 				},
 			},
 			wantTotal:  2,
@@ -99,9 +99,9 @@ func TestAgentHandler_Get(t *testing.T) {
 			namespace: "default",
 			agentName: "my-agent",
 			objects: []runtime.Object{
-				&kubeopenv1alpha1.Agent{
+				&kubeadpv1alpha1.Agent{
 					ObjectMeta: metav1.ObjectMeta{Name: "my-agent", Namespace: "default"},
-					Spec: kubeopenv1alpha1.AgentSpec{
+					Spec: kubeadpv1alpha1.AgentSpec{
 						WorkspaceDir:       "/workspace",
 						ServiceAccountName: "sa",
 					},
@@ -257,9 +257,9 @@ func TestAgentHandler_Suspend(t *testing.T) {
 			name:      "suspends agent",
 			agentName: "my-agent",
 			objects: []runtime.Object{
-				&kubeopenv1alpha1.Agent{
+				&kubeadpv1alpha1.Agent{
 					ObjectMeta: metav1.ObjectMeta{Name: "my-agent", Namespace: "default"},
-					Spec: kubeopenv1alpha1.AgentSpec{
+					Spec: kubeadpv1alpha1.AgentSpec{
 						WorkspaceDir: "/workspace",
 						Suspend:      false,
 					},
@@ -301,7 +301,7 @@ func TestAgentHandler_Suspend(t *testing.T) {
 
 			if tt.wantStatus == http.StatusOK {
 				// Verify the agent spec was updated
-				var agent kubeopenv1alpha1.Agent
+				var agent kubeadpv1alpha1.Agent
 				if err := k8sClient.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: tt.agentName}, &agent); err != nil {
 					t.Fatalf("failed to get agent: %v", err)
 				}
@@ -336,13 +336,13 @@ func TestAgentHandler_Resume(t *testing.T) {
 			name:      "resumes agent",
 			agentName: "my-agent",
 			objects: []runtime.Object{
-				&kubeopenv1alpha1.Agent{
+				&kubeadpv1alpha1.Agent{
 					ObjectMeta: metav1.ObjectMeta{Name: "my-agent", Namespace: "default"},
-					Spec: kubeopenv1alpha1.AgentSpec{
+					Spec: kubeadpv1alpha1.AgentSpec{
 						WorkspaceDir: "/workspace",
 						Suspend:      true,
 					},
-					Status: kubeopenv1alpha1.AgentStatus{
+					Status: kubeadpv1alpha1.AgentStatus{
 						Suspended: true,
 					},
 				},
@@ -363,7 +363,7 @@ func TestAgentHandler_Resume(t *testing.T) {
 			k8sClient := fake.NewClientBuilder().
 				WithScheme(scheme).
 				WithRuntimeObjects(tt.objects...).
-				WithStatusSubresource(&kubeopenv1alpha1.Agent{}).
+				WithStatusSubresource(&kubeadpv1alpha1.Agent{}).
 				Build()
 			handler := NewAgentHandler(k8sClient)
 
@@ -384,7 +384,7 @@ func TestAgentHandler_Resume(t *testing.T) {
 
 			if tt.wantStatus == http.StatusOK {
 				// Verify the agent spec was updated
-				var agent kubeopenv1alpha1.Agent
+				var agent kubeadpv1alpha1.Agent
 				if err := k8sClient.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: tt.agentName}, &agent); err != nil {
 					t.Fatalf("failed to get agent: %v", err)
 				}
@@ -415,27 +415,27 @@ func TestAgentHandler_Suspend_RejectsWithActiveJobs(t *testing.T) {
 	k8sClient := fake.NewClientBuilder().
 		WithScheme(scheme).
 		WithRuntimeObjects(
-			&kubeopenv1alpha1.Agent{
+			&kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{Name: agentName, Namespace: "default"},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					WorkspaceDir: "/workspace",
 				},
 			},
-			&kubeopenv1alpha1.Job{
+			&kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      "running-job",
 					Namespace: "default",
-					Labels:    map[string]string{"kubeopencode.io/agent": agentName},
+					Labels:    map[string]string{"kubeadp.io/agent": agentName},
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef: &kubeopenv1alpha1.AgentReference{Name: agentName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef: &kubeadpv1alpha1.AgentReference{Name: agentName},
 				},
-				Status: kubeopenv1alpha1.JobExecutionStatus{
-					Phase: kubeopenv1alpha1.JobPhaseRunning,
+				Status: kubeadpv1alpha1.JobExecutionStatus{
+					Phase: kubeadpv1alpha1.JobPhaseRunning,
 				},
 			},
 		).
-		WithStatusSubresource(&kubeopenv1alpha1.Job{}).
+		WithStatusSubresource(&kubeadpv1alpha1.Job{}).
 		Build()
 
 	handler := NewAgentHandler(k8sClient)

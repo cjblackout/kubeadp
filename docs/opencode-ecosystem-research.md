@@ -224,13 +224,13 @@ Create a kubeadp-specific MCP server enabling Agents to:
 ```yaml
 config:
   mcp:
-    kubeopencode:
+    kubeadp:
       type: local
       command:
-        - /tools/kubeopencode-mcp
+        - /tools/kubeadp-mcp
       environment:
         KUBERNETES_SERVICE_HOST: "..."
-        NAMESPACE: kubeopencode-system
+        NAMESPACE: kubeadp-system
 ```
 
 **Value**: Agent-to-Agent orchestration without external workflow engines.
@@ -240,7 +240,7 @@ config:
 Add `mcpServers` field to the Agent CRD:
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: devops-agent
@@ -268,7 +268,7 @@ spec:
   plugins:
     - "@opencode-ai/plugin-otel@latest"
     - "@opencode-ai/plugin-safety-net@latest"
-    - "file:///tools/plugins/kubeopencode-plugin.js"
+    - "file:///tools/plugins/kubeadp-plugin.js"
 ```
 
 Controller installs plugins in init container and injects into OpenCode config.
@@ -278,7 +278,7 @@ Controller installs plugins in init container and injects into OpenCode config.
 New CRD `SkillSet` manages Skills as ConfigMaps:
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: SkillSet
 metadata:
   name: devops-skills
@@ -320,7 +320,7 @@ export default {
     pr_url: z.string().optional(),
   }),
   execute: async (args) => {
-    fs.writeFileSync("/workspace/.kubeopencode/result.json", JSON.stringify(args));
+    fs.writeFileSync("/workspace/.kubeadp/result.json", JSON.stringify(args));
     return { output: "Result recorded" };
   }
 }

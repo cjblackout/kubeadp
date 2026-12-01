@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package v1alpha1
 
@@ -12,22 +12,22 @@ import (
 // +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
 // +kubebuilder:resource:scope="Cluster",shortName=ktc
 // +kubebuilder:printcolumn:JSONPath=`.metadata.creationTimestamp`,name="Age",type=date
-// +kubebuilder:validation:XValidation:rule="self.metadata.name == 'cluster'",message="KubeOpenCodeConfig must be named 'cluster'"
+// +kubebuilder:validation:XValidation:rule="self.metadata.name == 'cluster'",message="KubeadpConfig must be named 'cluster'"
 
-// KubeOpenCodeConfig defines system-level configuration for KubeOpenCode.
-// This CRD provides cluster-wide settings for the KubeOpenCode system.
+// KubeadpConfig defines system-level configuration for kubeadp.
+// This CRD provides cluster-wide settings for the kubeadp system.
 // It is a cluster-scoped singleton resource that must be named "cluster".
 // Following the OpenShift convention for cluster-wide configuration resources.
-type KubeOpenCodeConfig struct {
+type KubeadpConfig struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
-	// Spec defines the KubeOpenCode configuration
-	Spec KubeOpenCodeConfigSpec `json:"spec"`
+	// Spec defines the kubeadp configuration
+	Spec KubeadpConfigSpec `json:"spec"`
 }
 
-// KubeOpenCodeConfigSpec defines the system-level configuration
-type KubeOpenCodeConfigSpec struct {
+// KubeadpConfigSpec defines the system-level configuration
+type KubeadpConfigSpec struct {
 	// ClusterDomain specifies the cluster domain name (e.g., "cluster.local").
 	// This is used for constructing in-cluster service URLs.
 	// If not specified, "cluster.local" is used as the default.
@@ -35,7 +35,7 @@ type KubeOpenCodeConfigSpec struct {
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$`
 	// +kubebuilder:validation:MaxLength=253
 	ClusterDomain string `json:"clusterDomain,omitempty"`
-	// SystemImage configures the KubeOpenCode system image used for internal components
+	// SystemImage configures the kubeadp system image used for internal components
 	// such as git-init and context-init containers.
 	// If not specified, uses the built-in default image with IfNotPresent policy.
 	// +optional
@@ -123,12 +123,12 @@ type CleanupConfig struct {
 	MaxRetainedJobs *int32 `json:"maxRetainedJobs,omitempty"`
 }
 
-// SystemImageConfig configures the KubeOpenCode system image used for internal components
+// SystemImageConfig configures the kubeadp system image used for internal components
 // such as git-init and context-init containers.
 type SystemImageConfig struct {
-	// Image specifies the system image to use for internal KubeOpenCode components.
-	// If not specified, defaults to the built-in DefaultKubeOpenCodeImage.
-	// Example: "ghcr.io/kubeopencode/kubeopencode:v0.2.0"
+	// Image specifies the system image to use for internal kubeadp components.
+	// If not specified, defaults to the built-in DefaultOperatorImage.
+	// Example: "ghcr.io/cjblackout/kubeadp:v0.2.0"
 	// +optional
 	Image string `json:"image,omitempty"`
 
@@ -139,8 +139,8 @@ type SystemImageConfig struct {
 	ImagePullPolicy corev1.PullPolicy `json:"imagePullPolicy,omitempty"`
 }
 
-// ObservabilitySpec configures OpenTelemetry telemetry for KubeOpenCode.
-// KubeOpenCode produces OTLP data and sends it to the user-configured endpoint.
+// ObservabilitySpec configures OpenTelemetry telemetry for kubeadp.
+// kubeadp produces OTLP data and sends it to the user-configured endpoint.
 // Collector deployment, processing, storage, and visualization are the user's responsibility.
 type ObservabilitySpec struct {
 	// OpenTelemetry configures OpenTelemetry telemetry integration.
@@ -152,7 +152,7 @@ type ObservabilitySpec struct {
 
 // OpenTelemetryConfig configures OpenTelemetry telemetry for OpenCode agent Pods.
 // OpenCode has built-in OTel support activated by setting OTEL_EXPORTER_OTLP_ENDPOINT.
-// KubeOpenCode injects this env var and related configuration into Pod specs.
+// kubeadp injects this env var and related configuration into Pod specs.
 //
 // OpenCode's OTel support has three complementary layers:
 // - Layer 1 (Infrastructure): TracerProvider + ContextManager + Exporter (activated by endpoint)
@@ -168,7 +168,7 @@ type OpenTelemetryConfig struct {
 
 	// Endpoint is the OTLP/HTTP endpoint for the user's OpenTelemetry Collector.
 	// This is the user's existing observability infrastructure —
-	// KubeOpenCode does NOT deploy or manage Collectors.
+	// kubeadp does NOT deploy or manage Collectors.
 	// Required when enabled is true.
 	// Examples:
 	//   - Gateway mode:  http://otel-collector.observability:4318
@@ -183,7 +183,7 @@ type OpenTelemetryConfig struct {
 
 	// Headers specifies optional headers for collector authentication (e.g., SaaS API keys).
 	// Values can be inline or resolved from a Secret via valueFrom.secretKeyRef
-	// to avoid leaking API keys in the KubeOpenCodeConfig.
+	// to avoid leaking API keys in the KubeadpConfig.
 	// +optional
 	Headers map[string]OTelHeaderValueSource `json:"headers,omitempty"`
 
@@ -204,7 +204,7 @@ type OpenTelemetryConfig struct {
 
 	// ResourceAttributes specifies additional resource attributes to add to all spans.
 	// The controller also automatically injects standard attributes:
-	// kubeopencode.job.name, kubeopencode.job.namespace, kubeopencode.agent.name,
+	// kubeadp.job.name, kubeadp.job.namespace, kubeadp.agent.name,
 	// k8s.namespace.name, k8s.pod.name.
 	// +optional
 	ResourceAttributes map[string]string `json:"resourceAttributes,omitempty"`
@@ -220,7 +220,7 @@ type OTelHeaderValueSource struct {
 	Value string `json:"value,omitempty"`
 
 	// ValueFrom specifies the source for the header value.
-	// Use this for sensitive values like SaaS API keys to avoid leaking them in the KubeOpenCodeConfig.
+	// Use this for sensitive values like SaaS API keys to avoid leaking them in the KubeadpConfig.
 	// +optional
 	ValueFrom *OTelHeaderValueSourceFrom `json:"valueFrom,omitempty"`
 }
@@ -228,16 +228,16 @@ type OTelHeaderValueSource struct {
 // OTelHeaderValueSourceFrom represents the source for a header value.
 type OTelHeaderValueSourceFrom struct {
 	// SecretKeyRef references a key in a Secret containing the header value.
-	// The Secret must be in the same namespace as the KubeOpenCodeConfig controller
-	// (kubeopencode-system by default).
+	// The Secret must be in the same namespace as the KubeadpConfig controller
+	// (kubeadp-system by default).
 	SecretKeyRef *corev1.SecretKeySelector `json:"secretKeyRef,omitempty"`
 }
 
 // +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
 
-// KubeOpenCodeConfigList contains a list of KubeOpenCodeConfig
-type KubeOpenCodeConfigList struct {
+// KubeadpConfigList contains a list of KubeadpConfig
+type KubeadpConfigList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`
-	Items           []KubeOpenCodeConfig `json:"items"`
+	Items           []KubeadpConfig `json:"items"`
 }

@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 //go:build !integration
 
@@ -13,29 +13,29 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 func TestInheritedTemplateQuotaEnforced(t *testing.T) {
 	scheme := runtime.NewScheme()
-	if err := kubeopenv1alpha1.AddToScheme(scheme); err != nil {
+	if err := kubeadpv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("failed to add scheme: %v", err)
 	}
 
 	// Agent has nil Spec.Quota because quota is inherited from an AgentTemplate.
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "agent-from-tpl",
 			Namespace: "default",
 		},
 	}
-	job := &kubeopenv1alpha1.Job{
+	job := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "job-1",
 			Namespace: "default",
 		},
 	}
-	quota := &kubeopenv1alpha1.QuotaConfig{
+	quota := &kubeadpv1alpha1.QuotaConfig{
 		MaxJobStarts:  1,
 		WindowSeconds: 3600,
 	}
@@ -53,7 +53,7 @@ func TestInheritedTemplateQuotaEnforced(t *testing.T) {
 		t.Fatalf("recordJobStart failed: %v", err)
 	}
 
-	var updated kubeopenv1alpha1.Agent
+	var updated kubeadpv1alpha1.Agent
 	if err := c.Get(ctx, types.NamespacedName{Name: agent.Name, Namespace: agent.Namespace}, &updated); err != nil {
 		t.Fatalf("get agent failed: %v", err)
 	}

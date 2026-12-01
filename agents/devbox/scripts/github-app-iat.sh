@@ -10,7 +10,7 @@
 #      - GH_APP_INSTALLATION_ID  - Installation ID for the target org/repo
 #      - GH_APP_PRIVATE_KEY  - PEM-formatted private key (full content)
 #
-#   2. File paths (KubeOpenCode default):
+#   2. File paths (kubeadp default):
 #      - /etc/github-app/client_id       (or GH_APP_ID file)
 #      - /etc/github-app/installation_id (or GH_APP_INSTALLATION_ID file)
 #      - /etc/github-app/private_key     (or GH_APP_PRIVATE_KEY file)
@@ -25,7 +25,7 @@
 #   export GH_APP_INSTALLATION_ID="789012"
 #   ./github-app-iat.sh
 #
-#   # With file paths (KubeOpenCode)
+#   # With file paths (kubeadp)
 #   # Credentials mounted to /etc/github-app/ by controller
 #   ./github-app-iat.sh
 #
@@ -34,7 +34,7 @@
 
 set -euo pipefail
 
-# Default credential directory (KubeOpenCode convention)
+# Default credential directory (kubeadp convention)
 GITHUB_APP_DIR="${GITHUB_APP_DIR:-/etc/github-app}"
 
 # Load credentials from files if environment variables are not set

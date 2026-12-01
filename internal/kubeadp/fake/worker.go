@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package fake
 
@@ -15,7 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/kubeopencode/kubeopencode/internal/kubeadp"
+	"github.com/cjblackout/kubeadp/internal/kubeadp"
 )
 
 // RequestRecord captures details of an HTTP request received by the fake worker.

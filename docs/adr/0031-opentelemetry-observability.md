@@ -10,12 +10,12 @@ Superseded by [ADR 0040](0040-opentelemetry-metrics-observability.md)
 
 ## Context
 
-KubeOpenCode runs AI agents as Kubernetes workloads. Understanding what happens inside a Task — how many tokens were consumed, which tools were called, why the task was slow or failed — is critical for enterprise adoption. Users currently have limited visibility into Task execution.
+kubeadp runs AI agents as Kubernetes workloads. Understanding what happens inside a Task — how many tokens were consumed, which tools were called, why the task was slow or failed — is critical for enterprise adoption. Users currently have limited visibility into Task execution.
 
 ### Current State
 
-**KubeOpenCode side:**
-- Prometheus metrics exist (`internal/controller/metrics.go`): `kubeopencode_tasks_total`, `kubeopencode_task_duration_seconds`, `kubeopencode_agent_capacity`, `kubeopencode_agent_queue_length`
+**kubeadp side:**
+- Prometheus metrics exist (`internal/controller/metrics.go`): `kubeadp_tasks_total`, `kubeadp_task_duration_seconds`, `kubeadp_agent_capacity`, `kubeadp_agent_queue_length`
 - No distributed tracing or OpenTelemetry integration
 - Agent Pod labels support PodMonitor/ServiceMonitor discovery
 
@@ -52,16 +52,16 @@ Integrate OpenTelemetry in phases, leveraging the existing OpenCode OTel support
 
 2. **Propagate Task identity via environment variables** — Set `OTEL_RESOURCE_ATTRIBUTES` on the worker container:
    ```
-   OTEL_RESOURCE_ATTRIBUTES=kubeopencode.task.name=<task>,kubeopencode.task.namespace=<ns>,kubeopencode.agent.name=<agent>
+   OTEL_RESOURCE_ATTRIBUTES=kubeadp.task.name=<task>,kubeadp.task.namespace=<ns>,kubeadp.agent.name=<agent>
    ```
    This enriches all spans with Task/Agent identity without modifying OpenCode.
 
-3. **OTel Collector sidecar injection** — Users deploy the [OpenTelemetry Operator](https://opentelemetry.io/docs/kubernetes/operator/) and create an `OpenTelemetryCollector` resource. KubeOpenCode adds the annotation `sidecar.opentelemetry.io/inject: "true"` to Task/Agent Pods when observability is enabled, triggering automatic collector sidecar injection by the OTel Operator.
+3. **OTel Collector sidecar injection** — Users deploy the [OpenTelemetry Operator](https://opentelemetry.io/docs/kubernetes/operator/) and create an `OpenTelemetryCollector` resource. kubeadp adds the annotation `sidecar.opentelemetry.io/inject: "true"` to Task/Agent Pods when observability is enabled, triggering automatic collector sidecar injection by the OTel Operator.
 
-4. **Configuration** — Add an `observability` field to `KubeOpenCodeConfig` (cluster-scoped):
+4. **Configuration** — Add an `observability` field to `KubeadpConfig` (cluster-scoped):
    ```yaml
-   apiVersion: kubeopencode.io/v1alpha1
-   kind: KubeOpenCodeConfig
+   apiVersion: kubeadp.io/v1alpha1
+   kind: KubeadpConfig
    metadata:
      name: cluster
    spec:
@@ -89,7 +89,7 @@ Integrate OpenTelemetry in phases, leveraging the existing OpenCode OTel support
 
 2. **Inject trace context into Pod** — Pass the `traceparent` header as an environment variable (`TRACEPARENT`) so OpenCode spans are linked to the controller's trace. This creates a single trace spanning controller → init containers → OpenCode LLM calls.
 
-3. **CronTask trace correlation** — CronTask-triggered Tasks carry a `kubeopencode.crontask.name` attribute, enabling queries like "show me all traces for CronTask X over the past week".
+3. **CronTask trace correlation** — CronTask-triggered Tasks carry a `kubeadp.crontask.name` attribute, enabling queries like "show me all traces for CronTask X over the past week".
 
 **What users get**: A single trace view showing the full lifecycle: reconcile → git-init → context-init → LLM call 1 → tool call → LLM call 2 → completion.
 
@@ -101,11 +101,11 @@ This phase bridges the gap between existing Prometheus metrics (infrastructure-l
 
 | Metric | Source | Purpose |
 |--------|--------|---------|
-| `kubeopencode.llm.tokens.input` | OTel spans | Cost attribution |
-| `kubeopencode.llm.tokens.output` | OTel spans | Cost attribution |
-| `kubeopencode.llm.duration` | OTel spans | Latency tracking |
-| `kubeopencode.llm.calls` | OTel spans | Usage patterns |
-| `kubeopencode.tool.calls` | OTel spans | Tool usage analysis |
+| `kubeadp.llm.tokens.input` | OTel spans | Cost attribution |
+| `kubeadp.llm.tokens.output` | OTel spans | Cost attribution |
+| `kubeadp.llm.duration` | OTel spans | Latency tracking |
+| `kubeadp.llm.calls` | OTel spans | Usage patterns |
+| `kubeadp.tool.calls` | OTel spans | Tool usage analysis |
 
 These can be derived from spans using the OTel Collector's [Span Metrics Connector](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/connector/spanmetricsconnector), requiring no code changes — just collector configuration.
 
@@ -115,14 +115,14 @@ These can be derived from spans using the OTel Collector's [Span Metrics Connect
 
 - **Custom tracing UI** — Use existing tools (Jaeger, Grafana Tempo)
 - **Built-in OTel Collector** — Users bring their own via the OTel Operator
-- **Mandatory dependency** — OTel is opt-in; KubeOpenCode works without it
+- **Mandatory dependency** — OTel is opt-in; kubeadp works without it
 - **Log collection** — Out of scope; handled by standard K8s logging stacks
 
 ## Consequences
 
 ### Positive
 
-- **Zero-dependency for basic use** — OTel is purely opt-in via `KubeOpenCodeConfig`
+- **Zero-dependency for basic use** — OTel is purely opt-in via `KubeadpConfig`
 - **Leverages existing ecosystem** — OTel Operator + Collector + Grafana; no custom infrastructure
 - **Enterprise value** — Cost visibility, debugging, and audit trails are top enterprise requirements
 - **Incremental** — Each phase delivers standalone value; no big-bang rollout

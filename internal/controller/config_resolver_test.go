@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package controller
 
@@ -13,33 +13,33 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 func TestMergeAgentWithTemplate_ConfigRef(t *testing.T) {
 	tests := []struct {
 		name     string
-		agent    *kubeopenv1alpha1.Agent
-		template *kubeopenv1alpha1.AgentTemplate
+		agent    *kubeadpv1alpha1.Agent
+		template *kubeadpv1alpha1.AgentTemplate
 		check    func(t *testing.T, cfg agentConfig)
 	}{
 		{
 			name: "agent configRef overrides template configRef",
-			agent: &kubeopenv1alpha1.Agent{
-				Spec: kubeopenv1alpha1.AgentSpec{
+			agent: &kubeadpv1alpha1.Agent{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "sa",
-					ConfigRef: &kubeopenv1alpha1.OpenCodeConfigSource{
-						ConfigMapRef: &kubeopenv1alpha1.OpenCodeConfigMapReference{Name: "agent-config"},
+					ConfigRef: &kubeadpv1alpha1.OpenCodeConfigSource{
+						ConfigMapRef: &kubeadpv1alpha1.OpenCodeConfigMapReference{Name: "agent-config"},
 					},
 				},
 			},
-			template: &kubeopenv1alpha1.AgentTemplate{
-				Spec: kubeopenv1alpha1.AgentTemplateSpec{
+			template: &kubeadpv1alpha1.AgentTemplate{
+				Spec: kubeadpv1alpha1.AgentTemplateSpec{
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "sa",
-					ConfigRef: &kubeopenv1alpha1.OpenCodeConfigSource{
-						ConfigMapRef: &kubeopenv1alpha1.OpenCodeConfigMapReference{Name: "tmpl-config"},
+					ConfigRef: &kubeadpv1alpha1.OpenCodeConfigSource{
+						ConfigMapRef: &kubeadpv1alpha1.OpenCodeConfigMapReference{Name: "tmpl-config"},
 					},
 				},
 			},
@@ -51,18 +51,18 @@ func TestMergeAgentWithTemplate_ConfigRef(t *testing.T) {
 		},
 		{
 			name: "nil agent configRef inherits template configRef",
-			agent: &kubeopenv1alpha1.Agent{
-				Spec: kubeopenv1alpha1.AgentSpec{
+			agent: &kubeadpv1alpha1.Agent{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "sa",
 				},
 			},
-			template: &kubeopenv1alpha1.AgentTemplate{
-				Spec: kubeopenv1alpha1.AgentTemplateSpec{
+			template: &kubeadpv1alpha1.AgentTemplate{
+				Spec: kubeadpv1alpha1.AgentTemplateSpec{
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "sa",
-					ConfigRef: &kubeopenv1alpha1.OpenCodeConfigSource{
-						ConfigMapRef: &kubeopenv1alpha1.OpenCodeConfigMapReference{Name: "tmpl-config", Key: "config.json"},
+					ConfigRef: &kubeadpv1alpha1.OpenCodeConfigSource{
+						ConfigMapRef: &kubeadpv1alpha1.OpenCodeConfigMapReference{Name: "tmpl-config", Key: "config.json"},
 					},
 				},
 			},
@@ -77,19 +77,19 @@ func TestMergeAgentWithTemplate_ConfigRef(t *testing.T) {
 		},
 		{
 			name: "agent config (inline) with template configRef — both set after merge",
-			agent: &kubeopenv1alpha1.Agent{
-				Spec: kubeopenv1alpha1.AgentSpec{
+			agent: &kubeadpv1alpha1.Agent{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "sa",
 					Config:             rawExtPtr(`{"model":"claude"}`),
 				},
 			},
-			template: &kubeopenv1alpha1.AgentTemplate{
-				Spec: kubeopenv1alpha1.AgentTemplateSpec{
+			template: &kubeadpv1alpha1.AgentTemplate{
+				Spec: kubeadpv1alpha1.AgentTemplateSpec{
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "sa",
-					ConfigRef: &kubeopenv1alpha1.OpenCodeConfigSource{
-						ConfigMapRef: &kubeopenv1alpha1.OpenCodeConfigMapReference{Name: "tmpl-config"},
+					ConfigRef: &kubeadpv1alpha1.OpenCodeConfigSource{
+						ConfigMapRef: &kubeadpv1alpha1.OpenCodeConfigMapReference{Name: "tmpl-config"},
 					},
 				},
 			},
@@ -119,7 +119,7 @@ func TestResolveConfigMapRef(t *testing.T) {
 	tests := []struct {
 		name      string
 		configMap *corev1.ConfigMap
-		ref       *kubeopenv1alpha1.OpenCodeConfigMapReference
+		ref       *kubeadpv1alpha1.OpenCodeConfigMapReference
 		namespace string
 		wantErr   bool
 		wantRaw   string
@@ -130,7 +130,7 @@ func TestResolveConfigMapRef(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{Name: "my-config", Namespace: "default"},
 				Data:       map[string]string{"opencode.json": `{"model":"gpt-4"}`},
 			},
-			ref:       &kubeopenv1alpha1.OpenCodeConfigMapReference{Name: "my-config"},
+			ref:       &kubeadpv1alpha1.OpenCodeConfigMapReference{Name: "my-config"},
 			namespace: "default",
 			wantRaw:   `{"model":"gpt-4"}`,
 		},
@@ -140,14 +140,14 @@ func TestResolveConfigMapRef(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{Name: "my-config", Namespace: "default"},
 				Data:       map[string]string{"config.json": `{"model":"claude"}`},
 			},
-			ref:       &kubeopenv1alpha1.OpenCodeConfigMapReference{Name: "my-config", Key: "config.json"},
+			ref:       &kubeadpv1alpha1.OpenCodeConfigMapReference{Name: "my-config", Key: "config.json"},
 			namespace: "default",
 			wantRaw:   `{"model":"claude"}`,
 		},
 		{
 			name:      "configmap not found",
 			configMap: nil,
-			ref:       &kubeopenv1alpha1.OpenCodeConfigMapReference{Name: "missing"},
+			ref:       &kubeadpv1alpha1.OpenCodeConfigMapReference{Name: "missing"},
 			namespace: "default",
 			wantErr:   true,
 		},
@@ -157,7 +157,7 @@ func TestResolveConfigMapRef(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{Name: "my-config", Namespace: "default"},
 				Data:       map[string]string{"other.json": `{}`},
 			},
-			ref:       &kubeopenv1alpha1.OpenCodeConfigMapReference{Name: "my-config"},
+			ref:       &kubeadpv1alpha1.OpenCodeConfigMapReference{Name: "my-config"},
 			namespace: "default",
 			wantErr:   true,
 		},
@@ -167,7 +167,7 @@ func TestResolveConfigMapRef(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{Name: "my-config", Namespace: "default"},
 				Data:       map[string]string{"opencode.json": "not json{"},
 			},
-			ref:       &kubeopenv1alpha1.OpenCodeConfigMapReference{Name: "my-config"},
+			ref:       &kubeadpv1alpha1.OpenCodeConfigMapReference{Name: "my-config"},
 			namespace: "default",
 			wantErr:   true,
 		},
@@ -223,7 +223,7 @@ func TestResolveSecretRef(t *testing.T) {
 	tests := []struct {
 		name      string
 		objects   []client.Object
-		ref       *kubeopenv1alpha1.OpenCodeConfigSecretReference
+		ref       *kubeadpv1alpha1.OpenCodeConfigSecretReference
 		namespace string
 		wantErr   bool
 		wantRaw   string
@@ -231,7 +231,7 @@ func TestResolveSecretRef(t *testing.T) {
 		{
 			name:    "default key opencode.json",
 			objects: []client.Object{secret},
-			ref:     &kubeopenv1alpha1.OpenCodeConfigSecretReference{Name: "my-secret"},
+			ref:     &kubeadpv1alpha1.OpenCodeConfigSecretReference{Name: "my-secret"},
 			wantRaw: `{"model":"gpt-4"}`,
 		},
 		{
@@ -240,14 +240,14 @@ func TestResolveSecretRef(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{Name: "my-secret", Namespace: "default"},
 				Data:       map[string][]byte{"config.json": []byte(`{"model":"claude"}`)},
 			}},
-			ref:       &kubeopenv1alpha1.OpenCodeConfigSecretReference{Name: "my-secret", Key: "config.json"},
+			ref:       &kubeadpv1alpha1.OpenCodeConfigSecretReference{Name: "my-secret", Key: "config.json"},
 			namespace: "default",
 			wantRaw:   `{"model":"claude"}`,
 		},
 		{
 			name:    "secret not found",
 			objects: nil,
-			ref:     &kubeopenv1alpha1.OpenCodeConfigSecretReference{Name: "missing"},
+			ref:     &kubeadpv1alpha1.OpenCodeConfigSecretReference{Name: "missing"},
 			wantErr: true,
 		},
 		{
@@ -256,7 +256,7 @@ func TestResolveSecretRef(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{Name: "my-secret", Namespace: "default"},
 				Data:       map[string][]byte{"other.json": []byte(`{}`)},
 			}},
-			ref:       &kubeopenv1alpha1.OpenCodeConfigSecretReference{Name: "my-secret"},
+			ref:       &kubeadpv1alpha1.OpenCodeConfigSecretReference{Name: "my-secret"},
 			namespace: "default",
 			wantErr:   true,
 		},
@@ -266,7 +266,7 @@ func TestResolveSecretRef(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{Name: "my-secret", Namespace: "default"},
 				Data:       map[string][]byte{"opencode.json": []byte("not json{")},
 			}},
-			ref:       &kubeopenv1alpha1.OpenCodeConfigSecretReference{Name: "my-secret"},
+			ref:       &kubeadpv1alpha1.OpenCodeConfigSecretReference{Name: "my-secret"},
 			namespace: "default",
 			wantErr:   true,
 		},
@@ -321,8 +321,8 @@ func TestResolveAgentConfigRef(t *testing.T) {
 
 	t.Run("resolves configRef.configMapRef into config", func(t *testing.T) {
 		cfg := agentConfig{
-			configRef: &kubeopenv1alpha1.OpenCodeConfigSource{
-				ConfigMapRef: &kubeopenv1alpha1.OpenCodeConfigMapReference{Name: "my-config"},
+			configRef: &kubeadpv1alpha1.OpenCodeConfigSource{
+				ConfigMapRef: &kubeadpv1alpha1.OpenCodeConfigMapReference{Name: "my-config"},
 			},
 		}
 		if err := resolveAgentConfigRef(context.Background(), reader, "default", &cfg); err != nil {
@@ -336,8 +336,8 @@ func TestResolveAgentConfigRef(t *testing.T) {
 	t.Run("error when both config and configRef are set", func(t *testing.T) {
 		cfg := agentConfig{
 			config: rawExtPtr(`{"model":"claude"}`),
-			configRef: &kubeopenv1alpha1.OpenCodeConfigSource{
-				ConfigMapRef: &kubeopenv1alpha1.OpenCodeConfigMapReference{Name: "my-config"},
+			configRef: &kubeadpv1alpha1.OpenCodeConfigSource{
+				ConfigMapRef: &kubeadpv1alpha1.OpenCodeConfigMapReference{Name: "my-config"},
 			},
 		}
 		err := resolveAgentConfigRef(context.Background(), reader, "default", &cfg)
@@ -361,8 +361,8 @@ func TestResolveAgentConfigRef(t *testing.T) {
 
 	t.Run("error when configmap not found", func(t *testing.T) {
 		cfg := agentConfig{
-			configRef: &kubeopenv1alpha1.OpenCodeConfigSource{
-				ConfigMapRef: &kubeopenv1alpha1.OpenCodeConfigMapReference{Name: "missing"},
+			configRef: &kubeadpv1alpha1.OpenCodeConfigSource{
+				ConfigMapRef: &kubeadpv1alpha1.OpenCodeConfigMapReference{Name: "missing"},
 			},
 		}
 		err := resolveAgentConfigRef(context.Background(), reader, "default", &cfg)
@@ -379,8 +379,8 @@ func TestValidateConfigMutualExclusion(t *testing.T) {
 	t.Run("both config and configRef set returns error", func(t *testing.T) {
 		cfg := agentConfig{
 			config: rawExtPtr(`{"model":"claude"}`),
-			configRef: &kubeopenv1alpha1.OpenCodeConfigSource{
-				ConfigMapRef: &kubeopenv1alpha1.OpenCodeConfigMapReference{Name: "my-config"},
+			configRef: &kubeadpv1alpha1.OpenCodeConfigSource{
+				ConfigMapRef: &kubeadpv1alpha1.OpenCodeConfigMapReference{Name: "my-config"},
 			},
 		}
 		err := validateConfigMutualExclusion(&cfg)
@@ -403,8 +403,8 @@ func TestValidateConfigMutualExclusion(t *testing.T) {
 
 	t.Run("only configRef set is valid", func(t *testing.T) {
 		cfg := agentConfig{
-			configRef: &kubeopenv1alpha1.OpenCodeConfigSource{
-				ConfigMapRef: &kubeopenv1alpha1.OpenCodeConfigMapReference{Name: "my-config"},
+			configRef: &kubeadpv1alpha1.OpenCodeConfigSource{
+				ConfigMapRef: &kubeadpv1alpha1.OpenCodeConfigMapReference{Name: "my-config"},
 			},
 		}
 		if err := validateConfigMutualExclusion(&cfg); err != nil {
@@ -423,20 +423,20 @@ func TestValidateConfigMutualExclusion(t *testing.T) {
 func TestResolveAgentConfigFromTemplate_ConfigRef(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = corev1.AddToScheme(scheme)
-	_ = kubeopenv1alpha1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
 
 	cm := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{Name: "opencode-config", Namespace: "default"},
 		Data:       map[string]string{"opencode.json": `{"model":"big-pickle"}`},
 	}
 
-	tmpl := &kubeopenv1alpha1.AgentTemplate{
+	tmpl := &kubeadpv1alpha1.AgentTemplate{
 		ObjectMeta: metav1.ObjectMeta{Name: "my-template", Namespace: "default"},
-		Spec: kubeopenv1alpha1.AgentTemplateSpec{
+		Spec: kubeadpv1alpha1.AgentTemplateSpec{
 			WorkspaceDir:       "/workspace",
 			ServiceAccountName: "sa",
-			ConfigRef: &kubeopenv1alpha1.OpenCodeConfigSource{
-				ConfigMapRef: &kubeopenv1alpha1.OpenCodeConfigMapReference{Name: "opencode-config"},
+			ConfigRef: &kubeadpv1alpha1.OpenCodeConfigSource{
+				ConfigMapRef: &kubeadpv1alpha1.OpenCodeConfigMapReference{Name: "opencode-config"},
 			},
 		},
 	}
@@ -446,10 +446,10 @@ func TestResolveAgentConfigFromTemplate_ConfigRef(t *testing.T) {
 		WithObjects(cm, tmpl).
 		Build()
 
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "my-agent", Namespace: "default"},
-		Spec: kubeopenv1alpha1.AgentSpec{
-			TemplateRef: &kubeopenv1alpha1.AgentTemplateReference{Name: "my-template"},
+		Spec: kubeadpv1alpha1.AgentSpec{
+			TemplateRef: &kubeadpv1alpha1.AgentTemplateReference{Name: "my-template"},
 		},
 	}
 
@@ -465,20 +465,20 @@ func TestResolveAgentConfigFromTemplate_ConfigRef(t *testing.T) {
 func TestResolveAgentConfigFromTemplate_SecretRef(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = corev1.AddToScheme(scheme)
-	_ = kubeopenv1alpha1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
 
 	secret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: "opencode-secret", Namespace: "default"},
 		Data:       map[string][]byte{"opencode.json": []byte(`{"model":"big-pickle"}`)},
 	}
 
-	tmpl := &kubeopenv1alpha1.AgentTemplate{
+	tmpl := &kubeadpv1alpha1.AgentTemplate{
 		ObjectMeta: metav1.ObjectMeta{Name: "my-template", Namespace: "default"},
-		Spec: kubeopenv1alpha1.AgentTemplateSpec{
+		Spec: kubeadpv1alpha1.AgentTemplateSpec{
 			WorkspaceDir:       "/workspace",
 			ServiceAccountName: "sa",
-			ConfigRef: &kubeopenv1alpha1.OpenCodeConfigSource{
-				SecretRef: &kubeopenv1alpha1.OpenCodeConfigSecretReference{Name: "opencode-secret"},
+			ConfigRef: &kubeadpv1alpha1.OpenCodeConfigSource{
+				SecretRef: &kubeadpv1alpha1.OpenCodeConfigSecretReference{Name: "opencode-secret"},
 			},
 		},
 	}
@@ -488,10 +488,10 @@ func TestResolveAgentConfigFromTemplate_SecretRef(t *testing.T) {
 		WithObjects(secret, tmpl).
 		Build()
 
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "my-agent", Namespace: "default"},
-		Spec: kubeopenv1alpha1.AgentSpec{
-			TemplateRef: &kubeopenv1alpha1.AgentTemplateReference{Name: "my-template"},
+		Spec: kubeadpv1alpha1.AgentSpec{
+			TemplateRef: &kubeadpv1alpha1.AgentTemplateReference{Name: "my-template"},
 		},
 	}
 
@@ -507,20 +507,20 @@ func TestResolveAgentConfigFromTemplate_SecretRef(t *testing.T) {
 func TestResolveAgentConfigFromTemplate_ConfigAndConfigRefExclusive(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = corev1.AddToScheme(scheme)
-	_ = kubeopenv1alpha1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
 
 	cm := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{Name: "opencode-config", Namespace: "default"},
 		Data:       map[string]string{"opencode.json": `{"model":"big-pickle"}`},
 	}
 
-	tmpl := &kubeopenv1alpha1.AgentTemplate{
+	tmpl := &kubeadpv1alpha1.AgentTemplate{
 		ObjectMeta: metav1.ObjectMeta{Name: "my-template", Namespace: "default"},
-		Spec: kubeopenv1alpha1.AgentTemplateSpec{
+		Spec: kubeadpv1alpha1.AgentTemplateSpec{
 			WorkspaceDir:       "/workspace",
 			ServiceAccountName: "sa",
-			ConfigRef: &kubeopenv1alpha1.OpenCodeConfigSource{
-				ConfigMapRef: &kubeopenv1alpha1.OpenCodeConfigMapReference{Name: "opencode-config"},
+			ConfigRef: &kubeadpv1alpha1.OpenCodeConfigSource{
+				ConfigMapRef: &kubeadpv1alpha1.OpenCodeConfigMapReference{Name: "opencode-config"},
 			},
 		},
 	}
@@ -531,10 +531,10 @@ func TestResolveAgentConfigFromTemplate_ConfigAndConfigRefExclusive(t *testing.T
 		Build()
 
 	t.Run("agent with inline config and template with configRef returns error", func(t *testing.T) {
-		agent := &kubeopenv1alpha1.Agent{
+		agent := &kubeadpv1alpha1.Agent{
 			ObjectMeta: metav1.ObjectMeta{Name: "my-agent", Namespace: "default"},
-			Spec: kubeopenv1alpha1.AgentSpec{
-				TemplateRef:        &kubeopenv1alpha1.AgentTemplateReference{Name: "my-template"},
+			Spec: kubeadpv1alpha1.AgentSpec{
+				TemplateRef:        &kubeadpv1alpha1.AgentTemplateReference{Name: "my-template"},
 				WorkspaceDir:       "/workspace",
 				ServiceAccountName: "sa",
 				Config:             rawExtPtr(`{"model":"claude"}`),
@@ -550,14 +550,14 @@ func TestResolveAgentConfigFromTemplate_ConfigAndConfigRefExclusive(t *testing.T
 	})
 
 	t.Run("agent without template: both config and configRef returns error", func(t *testing.T) {
-		agent := &kubeopenv1alpha1.Agent{
+		agent := &kubeadpv1alpha1.Agent{
 			ObjectMeta: metav1.ObjectMeta{Name: "my-agent", Namespace: "default"},
-			Spec: kubeopenv1alpha1.AgentSpec{
+			Spec: kubeadpv1alpha1.AgentSpec{
 				WorkspaceDir:       "/workspace",
 				ServiceAccountName: "sa",
 				Config:             rawExtPtr(`{"model":"claude"}`),
-				ConfigRef: &kubeopenv1alpha1.OpenCodeConfigSource{
-					ConfigMapRef: &kubeopenv1alpha1.OpenCodeConfigMapReference{Name: "opencode-config"},
+				ConfigRef: &kubeadpv1alpha1.OpenCodeConfigSource{
+					ConfigMapRef: &kubeadpv1alpha1.OpenCodeConfigMapReference{Name: "opencode-config"},
 				},
 			},
 		}
@@ -573,12 +573,12 @@ func TestResolveAgentConfigFromTemplate_ConfigAndConfigRefExclusive(t *testing.T
 
 func TestResolveAgentConfig_ConfigRef(t *testing.T) {
 	t.Run("configRef populated from agent spec", func(t *testing.T) {
-		agent := &kubeopenv1alpha1.Agent{
-			Spec: kubeopenv1alpha1.AgentSpec{
+		agent := &kubeadpv1alpha1.Agent{
+			Spec: kubeadpv1alpha1.AgentSpec{
 				WorkspaceDir:       "/workspace",
 				ServiceAccountName: "sa",
-				ConfigRef: &kubeopenv1alpha1.OpenCodeConfigSource{
-					ConfigMapRef: &kubeopenv1alpha1.OpenCodeConfigMapReference{Name: "my-config", Key: "custom.json"},
+				ConfigRef: &kubeadpv1alpha1.OpenCodeConfigSource{
+					ConfigMapRef: &kubeadpv1alpha1.OpenCodeConfigMapReference{Name: "my-config", Key: "custom.json"},
 				},
 			},
 		}
@@ -592,8 +592,8 @@ func TestResolveAgentConfig_ConfigRef(t *testing.T) {
 	})
 
 	t.Run("configRef nil when not set", func(t *testing.T) {
-		agent := &kubeopenv1alpha1.Agent{
-			Spec: kubeopenv1alpha1.AgentSpec{
+		agent := &kubeadpv1alpha1.Agent{
+			Spec: kubeadpv1alpha1.AgentSpec{
 				WorkspaceDir:       "/workspace",
 				ServiceAccountName: "sa",
 			},
@@ -606,12 +606,12 @@ func TestResolveAgentConfig_ConfigRef(t *testing.T) {
 }
 
 func TestResolveTemplateToConfig_ConfigRef(t *testing.T) {
-	tmpl := &kubeopenv1alpha1.AgentTemplate{
-		Spec: kubeopenv1alpha1.AgentTemplateSpec{
+	tmpl := &kubeadpv1alpha1.AgentTemplate{
+		Spec: kubeadpv1alpha1.AgentTemplateSpec{
 			WorkspaceDir:       "/workspace",
 			ServiceAccountName: "sa",
-			ConfigRef: &kubeopenv1alpha1.OpenCodeConfigSource{
-				ConfigMapRef: &kubeopenv1alpha1.OpenCodeConfigMapReference{Name: "tmpl-config"},
+			ConfigRef: &kubeadpv1alpha1.OpenCodeConfigSource{
+				ConfigMapRef: &kubeadpv1alpha1.OpenCodeConfigMapReference{Name: "tmpl-config"},
 			},
 		},
 	}
