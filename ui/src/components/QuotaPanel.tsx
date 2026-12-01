@@ -156,7 +156,7 @@ const Bar: React.FC<{
 };
 
 export interface QuotaPanelProps {
-  quota: AgentQuota;
+  quota: AgentQuota | null;
   loading?: boolean;
   error?: unknown;
   canRefresh?: boolean;

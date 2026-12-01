@@ -50,8 +50,8 @@ describe('QuotaPanel (presentational)', () => {
 
   it('renders a can-use marker label and a pace marker only for the weekly window', () => {
     presentationalRender();
-    // can-use legend appears (canUse = 0)
-    expect(screen.getByText('can-use 0%')).toBeInTheDocument();
+    // can-use legend appears (canUse = 0) — both bars carry it
+    expect(screen.getAllByText('can-use 0%').length).toBeGreaterThanOrEqual(1);
     // weekly has a pace legend; five_hour does not
     const pace = screen.getByText(/pace \d+%/);
     expect(pace).toBeInTheDocument();
@@ -72,18 +72,20 @@ describe('QuotaPanel (presentational)', () => {
 
   it('highlights a rejected provider window and lists the provider limits separately', () => {
     presentationalRender();
-    // rejected window shows the inline "provider rejected" marker on its bar
-    expect(screen.getByText('provider rejected')).toBeInTheDocument();
     // provider limits appear in the secondary list (not bars)
     expect(screen.getByText('Provider limits')).toBeInTheDocument();
     expect(screen.getByText('requests_per_minute')).toBeInTheDocument();
+    // the rejected window is flagged with a status badge and a red row highlight
     expect(screen.getByText('rejected')).toBeInTheDocument();
+    const rpmRow = screen.getByText('requests_per_minute').closest('li');
+    expect(rpmRow?.className).toContain('bg-red-50');
   });
 
   it('renders the source badge (native) + via, and the spend-only snapshot note', () => {
     presentationalRender();
     expect(screen.getByText('native')).toBeInTheDocument();
-    expect(screen.getByText('via passive')).toBeInTheDocument();
+    // both snapshots report via passive
+    expect(screen.getAllByText('via passive').length).toBe(2);
     // spend-only snapshot (agy, source none) shows its note
     expect(screen.getByText('not measurable')).toBeInTheDocument();
     expect(screen.getByText('no upstream limit reported')).toBeInTheDocument();

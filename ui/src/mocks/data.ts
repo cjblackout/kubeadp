@@ -356,7 +356,7 @@ export const mockJobs: Job[] = [
     phase: 'Pending',
     description: 'Held by the agent quota check (warn mode) until overridden or re-applied',
     agentRef: { name: 'opencode-agent' },
-    createdAt: '2026-12-01T00:00:00Z',
+    createdAt: '2026-03-30T03:00:00Z',
     labels: { 'kubeadp.io/quota-warning': 'weekly' },
     conditions: [
       { type: 'QuotaExceeded', status: 'True', reason: 'WeeklyQuota', message: 'weekly window would exceed its cap' },
@@ -368,7 +368,7 @@ export const mockJobs: Job[] = [
     phase: 'Failed',
     description: 'Denied at submit because the agent quota is strict and exhausted',
     agentRef: { name: 'opencode-agent' },
-    createdAt: '2026-12-01T00:00:00Z',
+    createdAt: '2026-03-30T02:00:00Z',
     conditions: [
       { type: 'QuotaDenied', status: 'True', reason: 'StrictQuota', message: 'can-use percent is 0 under strict enforcement' },
     ],
