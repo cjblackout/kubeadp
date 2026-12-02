@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'DRY-RUN kubectl %s\n' "$*" >> "${DRY_RUN_LOG:-/tmp/kubeadp-stress-dryrun.log}"
+
+# Support poll-count simulation via FAKE_KUBECTL_READY_AFTER
+if [[ "${FAKE_KUBECTL_READY_AFTER:-0}" -gt 0 ]]; then
+  cnt_file="${FAKE_KUBECTL_COUNT_FILE:-/tmp/fake-kubectl-count}"
+  cnt=0
+  [[ -f "$cnt_file" ]] && cnt="$(cat "$cnt_file")"
+  cnt=$(( cnt + 1 ))
+  echo "$cnt" > "$cnt_file"
+  if [[ "$*" == *"jsonpath"* ]]; then
+    if (( cnt >= FAKE_KUBECTL_READY_AFTER )); then
+      echo "True"
+    else
+      echo "False"
+    fi
+    exit 0
+  fi
+fi
+
+if [[ "$*" == *"delete pod"* ]]; then
+  touch /tmp/dryrun-pod-deleted
+fi
+
+case "${1:-}" in
+  version)
+    echo "Client Version: v1.31.0"
+    echo "Server Version: v1.31.0"
+    ;;
+  create)
+    if [[ "${2:-}" == "token" ]]; then
+      echo "dry-run-token-${3:-sa}"
+    fi
+    ;;
+  delete)
+    if [[ "$*" == *"pod"* ]]; then touch /tmp/dryrun-pod-deleted; fi
+    ;;
+  *)
+    if [[ "$*" == *"jsonpath"* ]]; then
+      if [[ "$*" == *"phase"* && "$*" == *"stress-job-lost"* ]]; then
+        if [[ -f /tmp/dryrun-pod-deleted ]]; then echo "Failed"; else echo "Running"; fi
+      elif [[ "$*" == *"phase"* ]]; then echo "Completed"
+      elif [[ "$*" == *"replicas"* ]]; then echo "0"
+      elif [[ "$*" == *"port"* ]]; then echo "4096"
+      elif [[ "$*" == *"role"* ]]; then echo "worker"
+      elif [[ "$*" == *"concurrencyPolicy"* ]]; then echo "Forbid"
+      elif [[ "$*" == *"maxRetainedJobs"* ]]; then echo "10"
+      elif [[ "$*" == *"deploymentReady"* ]]; then echo "true"
+      elif [[ "$*" == *"workspaceDir"* ]]; then echo "/agent-ws"
+      elif [[ "$*" == *"automountServiceAccountToken"* ]]; then echo "false"
+      else echo "True"
+      fi
+    elif [[ "$*" == *"-o json"* ]]; then
+      echo '{"items":[],"status":{"phase":"Completed","conditions":[{"type":"Ready","status":"True"}]},"metadata":{"name":"dry-run"}}'
+    fi
+    ;;
+esac
