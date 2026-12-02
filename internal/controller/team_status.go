@@ -13,6 +13,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/teams"
 )
 
 // Team condition and reason constants.
@@ -97,18 +98,14 @@ func (r *AgentReconciler) computeTeam(ctx context.Context, agent *kubeadpv1alpha
 	}
 	team.TokenEpoch = r.teamTokenEpoch(ctx, agent)
 
-	switch {
-	case len(members) == 0:
-		return team, TeamReasonNoOrchestrator, fmt.Sprintf("peer group %q has no members", agent.Spec.PeerGroup)
-	case len(members) == 1:
-		return team, TeamReasonSingleMember, "team has a single member; add an orchestrator and a worker"
-	case orchestrators == 0:
-		return team, TeamReasonNoOrchestrator, "team has no orchestrator member"
-	case workers == 0:
-		return team, TeamReasonNoWorker, "team has no worker member"
-	default:
-		return team, TeamReasonValid, fmt.Sprintf("team %q has %d orchestrator(s) and %d worker(s)", agent.Spec.PeerGroup, orchestrators, workers)
+	valid, reason, message := teams.TeamValidity(agent.Spec.PeerGroup, len(members), orchestrators, workers)
+	if valid {
+		// Shape is correct; the controller does not gate on member readiness, so
+		// the team is valid. Keep the historical reason and message.
+		reason = TeamReasonValid
+		message = fmt.Sprintf("team %q has %d orchestrator(s) and %d worker(s)", agent.Spec.PeerGroup, orchestrators, workers)
 	}
+	return team, reason, message
 }
 
 // teamTokenEpoch returns a short fingerprint of the group Secret's api-token so the

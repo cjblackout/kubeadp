@@ -271,7 +271,18 @@ func compute(ctx context.Context, c client.Client, namespace, group string, memb
 			workers++
 		}
 	}
-	valid, reason, message := TeamValidity(group, len(teamMembers), orchestrators, workers, true, teamReady)
+	valid, reason, message := TeamValidity(group, len(teamMembers), orchestrators, workers)
+	if valid {
+		// Shape is correct; the team is only healthy once every member is ready.
+		if !teamReady {
+			valid = false
+			reason = ReasonSomeMembersNotReady
+			message = "One or more team members are not ready"
+		} else {
+			reason = ReasonAllMembersReady
+			message = "All team members are ready"
+		}
+	}
 
 	conditions := []Condition{{
 		Type:    "TeamValid",
