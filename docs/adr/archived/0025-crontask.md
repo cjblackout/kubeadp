@@ -10,7 +10,7 @@ Accepted
 
 ## Context
 
-KubeOpenCode has migrated many features to the UI, making the Agent's "proactive" capability — the ability to act autonomously on a schedule — a critical gap. Currently, scheduled execution is delegated to Kubernetes CronJob, which requires users to create a CronJob that shells out to kubectl or the API to create Tasks. This is clunky, not discoverable in the UI, and breaks the native KubeOpenCode experience.
+kubeadp has migrated many features to the UI, making the Agent's "proactive" capability — the ability to act autonomously on a schedule — a critical gap. Currently, scheduled execution is delegated to Kubernetes CronJob, which requires users to create a CronJob that shells out to kubectl or the API to create Tasks. This is clunky, not discoverable in the UI, and breaks the native kubeadp experience.
 
 CronTask is essential for use cases like:
 - Daily dependency vulnerability scanning
@@ -29,7 +29,7 @@ Introduce `CronTask` as a namespaced CRD (shortName: `ct`) that creates Task obj
 ### API Design
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: CronTask
 metadata:
   name: daily-vuln-scan
@@ -58,18 +58,18 @@ Unlike Kubernetes CronJob (defaults to Allow), CronTask defaults to Forbid becau
 
 **2. maxRetainedTasks blocks creation, does NOT delete**
 
-CronTask does not implement its own cleanup. Instead, `maxRetainedTasks` (default 10) counts ALL child Tasks (active + finished). When the limit is reached, the controller skips creating new Tasks and records an Event. Deletion of completed Tasks is handled entirely by the global `KubeOpenCodeConfig.cleanup` mechanism.
+CronTask does not implement its own cleanup. Instead, `maxRetainedTasks` (default 10) counts ALL child Tasks (active + finished). When the limit is reached, the controller skips creating new Tasks and records an Event. Deletion of completed Tasks is handled entirely by the global `KubeadpConfig.cleanup` mechanism.
 
 This separation of concerns:
 - CronTask: responsible for CREATING Tasks (with a cap)
-- KubeOpenCodeConfig cleanup: responsible for DELETING Tasks
+- KubeadpConfig cleanup: responsible for DELETING Tasks
 
 If global cleanup is not configured, CronTask hits its cap and stops creating — a natural safety valve that signals admins to configure cleanup.
 
 **3. Manual trigger via both API and annotation**
 
 - API endpoint `POST /trigger` for UI "Run Now" button
-- Annotation `kubeopencode.io/trigger=true` for kubectl users
+- Annotation `kubeadp.io/trigger=true` for kubectl users
 - Consistent with existing patterns (Task Stop uses annotation, Agent Suspend/Resume uses API)
 
 **4. No interaction with Agent Standby required**
@@ -81,7 +81,7 @@ CronTask creates standard Tasks. The existing Task Controller already handles re
 Tasks created by CronTask follow the pattern: `{crontask-name}-{unix-timestamp}`
 
 Each generated Task includes:
-- Label: `kubeopencode.io/crontask={crontask-name}` (for querying)
+- Label: `kubeadp.io/crontask={crontask-name}` (for querying)
 - OwnerReference: pointing to CronTask (for garbage collection)
 
 ## Consequences

@@ -63,20 +63,15 @@ pub fn weekly_pacing(bucket: &QuotaBucket, now: DateTime<Utc>) -> Option<Pacing>
     if !bucket.limit.to_ascii_lowercase().contains("weekly") {
         return None;
     }
-    let reset = DateTime::parse_from_rfc3339(&bucket.resets_at)
-        .ok()?
-        .with_timezone(&Utc);
     let used_percent = 100u8.saturating_sub(bucket.remaining_percent);
-    let secs = reset.signed_duration_since(now).num_seconds().max(0);
-    let d = secs.div_euclid(86_400);
-    let window_day = (7 - d).clamp(1, 7) as u8;
-    let allowance_percent = window_day as f64 * 100.0 / 7.0;
+    let pace =
+        crate::core::quota::pacing::weekly_pace(used_percent as f64, &bucket.resets_at, now)?;
     Some(Pacing {
         group: bucket.group.clone(),
         used_percent,
-        window_day,
-        allowance_percent,
-        over_pace: used_percent as f64 >= allowance_percent,
+        window_day: pace.window_day,
+        allowance_percent: pace.allowed_used,
+        over_pace: pace.over_pace,
     })
 }
 

@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package handlers
 
@@ -18,21 +18,21 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 func TestSubresourceRoutesUseServerClient(t *testing.T) {
 	scheme := runtime.NewScheme()
-	if err := kubeopenv1alpha1.AddToScheme(scheme); err != nil {
+	if err := kubeadpv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("add scheme: %v", err)
 	}
 
-	job := &kubeopenv1alpha1.Job{
+	job := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: "job-1", Namespace: "default"},
 	}
-	job.Status.Phase = kubeopenv1alpha1.JobPhaseRunning
+	job.Status.Phase = kubeadpv1alpha1.JobPhaseRunning
 
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "agent-1", Namespace: "default"},
 	}
 
@@ -40,7 +40,7 @@ func TestSubresourceRoutesUseServerClient(t *testing.T) {
 	forbiddingClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(job, agent).
 		WithInterceptorFuncs(interceptor.Funcs{
 			Update: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
-				return apierrors.NewForbidden(schema.GroupResource{Group: "kubeopencode.io"}, obj.GetName(), nil)
+				return apierrors.NewForbidden(schema.GroupResource{Group: "kubeadp.io"}, obj.GetName(), nil)
 			},
 		}).Build()
 

@@ -2,41 +2,49 @@
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: {{ include "kubeopencode.fullname" . }}-server
+  name: {{ include "kubeadp.fullname" . }}-server
   labels:
-    {{- include "kubeopencode.server.labels" . | nindent 4 }}
+    {{- include "kubeadp.server.labels" . | nindent 4 }}
 rules:
-# Read access to KubeOpenCode resources
-- apiGroups: ["kubeopencode.io"]
-  resources: ["jobs", "cronjobs", "agents", "agenttemplates", "agentsessions", "kubeopencodeconfigs", "registries"]
+# Read access to kubeadp resources
+- apiGroups: ["kubeadp.io"]
+  resources: ["jobs", "cronjobs", "agents", "agenttemplates", "projects", "agentsessions", "kubeadpconfigs", "registries"]
   verbs: ["get", "list", "watch"]
+# Read access to agent quota (v2 provider quota subresource)
+- apiGroups: ["kubeadp.io"]
+  resources: ["agents/quota"]
+  verbs: ["get"]
 # Write access to Registries (create, update, delete via UI)
-- apiGroups: ["kubeopencode.io"]
+- apiGroups: ["kubeadp.io"]
   resources: ["registries"]
   verbs: ["create", "update", "delete"]
 # Write access to Jobs (create, delete, patch for stop annotation)
-- apiGroups: ["kubeopencode.io"]
+- apiGroups: ["kubeadp.io"]
   resources: ["jobs"]
   verbs: ["create", "update", "delete", "patch"]
+# Quota-override subresource (server adds the override annotation after authorization)
+- apiGroups: ["kubeadp.io"]
+  resources: ["jobs/quota-override"]
+  verbs: ["update"]
 # Write access to CronJobs (create, update, delete, patch for trigger/suspend)
-- apiGroups: ["kubeopencode.io"]
+- apiGroups: ["kubeadp.io"]
   resources: ["cronjobs"]
   verbs: ["create", "update", "delete", "patch"]
 # Write access to Agents (create, delete via UI, update for suspend/resume, patch for connection heartbeat)
-- apiGroups: ["kubeopencode.io"]
+- apiGroups: ["kubeadp.io"]
   resources: ["agents"]
   verbs: ["create", "update", "patch", "delete"]
 # Write access to AgentTemplates (create, update, delete via UI)
-- apiGroups: ["kubeopencode.io"]
+- apiGroups: ["kubeadp.io"]
   resources: ["agenttemplates"]
   verbs: ["create", "update", "delete"]
 # Write access to AgentSessions (create, update, delete, patch via UI)
-- apiGroups: ["kubeopencode.io"]
+- apiGroups: ["kubeadp.io"]
   resources: ["agentsessions"]
   verbs: ["create", "update", "delete", "patch"]
-# Write access to KubeOpenCodeConfig (update via UI YAML editor)
-- apiGroups: ["kubeopencode.io"]
-  resources: ["kubeopencodeconfigs"]
+# Write access to KubeadpConfig (update via UI YAML editor)
+- apiGroups: ["kubeadp.io"]
+  resources: ["kubeadpconfigs"]
   verbs: ["update"]
 # Read access to Pods (for status and log streaming)
 - apiGroups: [""]

@@ -1,10 +1,11 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package main
 
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"strings"
@@ -22,8 +23,8 @@ import (
 	"k8s.io/client-go/tools/remotecommand"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
-	"github.com/kubeopencode/kubeopencode/internal/controller"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/controller"
 )
 
 func init() {
@@ -33,11 +34,12 @@ func init() {
 func newAgentCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "agent",
-		Short: "Interact with KubeOpenCode agents",
+		Short: "Interact with kubeadp agents",
 	}
 	cmd.AddCommand(newAgentAttachCmd())
 	cmd.AddCommand(newAgentSuspendCmd())
 	cmd.AddCommand(newAgentResumeCmd())
+	cmd.AddCommand(newAgentQuotaCmd())
 	cmd.AddCommand(newAgentShareCmd())
 	cmd.AddCommand(newAgentUnshareCmd())
 	return cmd
@@ -93,15 +95,150 @@ Examples:
 	return cmd
 }
 
+func newAgentQuotaCmd() *cobra.Command {
+	var (
+		namespace string
+		refresh   bool
+	)
+
+	cmd := &cobra.Command{
+		Use:   "quota <agent-name>",
+		Short: "Show an agent's quota (start-rate window and usage)",
+		Long: `Show an agent's quota: the configured Job start-rate window and how many
+starts are inside the current window, based on the Agent object.
+
+Example:
+  kubeoc agent quota my-agent -n test
+  kubeoc agent quota my-agent -n test --refresh
+
+Provider windows (five-hour, weekly, requests/tokens per minute, budget)
+are not part of the Agent object; see the agent Quota tab in the dashboard
+or the REST API for those.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, err := getKubeConfig()
+			if err != nil {
+				return fmt.Errorf("cannot connect to cluster: %w", err)
+			}
+			k8sClient, err := client.New(cfg, client.Options{Scheme: scheme})
+			if err != nil {
+				return fmt.Errorf("failed to create kubernetes client: %w", err)
+			}
+			return printAgentQuota(cmd.Context(), k8sClient, resolveNamespace(namespace), args[0], refresh, cmd.OutOrStdout())
+		},
+	}
+
+	cmd.Flags().StringVarP(&namespace, "namespace", "n", "", "Agent namespace (defaults to current kubeconfig context)")
+	cmd.Flags().BoolVar(&refresh, "refresh", false, "Re-read the agent (provider windows refresh server-side)")
+	return cmd
+}
+
+func printAgentQuota(ctx context.Context, k8sClient client.Client, namespace, agentName string, refresh bool, out io.Writer) error {
+	key := types.NamespacedName{Name: agentName, Namespace: namespace}
+	var agent kubeadpv1alpha1.Agent
+	if err := k8sClient.Get(ctx, key, &agent); err != nil {
+		return fmt.Errorf("agent %q not found in namespace %q: %w", agentName, namespace, err)
+	}
+
+	if refresh {
+		if err := k8sClient.Get(ctx, key, &agent); err != nil {
+			return fmt.Errorf("failed to re-read agent %q: %w", agentName, err)
+		}
+	}
+
+	fmt.Fprintf(out, "Agent: %s/%s\n", namespace, agentName)
+
+	q := agent.Spec.Quota
+	if q == nil {
+		fmt.Fprintln(out, "No Job start-rate quota configured on this agent.")
+		fmt.Fprintln(out, "Provider windows (five-hour, weekly, per-minute, budget) are shown in the dashboard agent Quota tab or via the REST API.")
+		return nil
+	}
+
+	// Count Job starts whose recorded start time is inside the sliding window.
+	window := time.Duration(q.WindowSeconds) * time.Second
+	now := time.Now()
+	inWindow := 0
+	for _, rec := range agent.Status.JobStartHistory {
+		if now.Sub(rec.StartTime.Time) < window {
+			inWindow++
+		}
+	}
+	remaining := int(q.MaxJobStarts) - inWindow
+	if remaining < 0 {
+		remaining = 0
+	}
+	percent := 0
+	if q.MaxJobStarts > 0 {
+		percent = int(float64(inWindow) * 100 / float64(q.MaxJobStarts))
+	}
+	if percent > 100 {
+		percent = 100
+	}
+
+	w := newTableWriter()
+	w.writerow("Window", "Used", "Limit", "Remaining", "Used%")
+	w.writerow(
+		fmt.Sprintf("job starts / %ds", q.WindowSeconds),
+		fmt.Sprintf("%d", inWindow),
+		fmt.Sprintf("%d", q.MaxJobStarts),
+		fmt.Sprintf("%d", remaining),
+		fmt.Sprintf("%d%%", percent),
+	)
+	w.print(out)
+
+	fmt.Fprintln(out, "")
+	fmt.Fprintln(out, "Provider windows (five-hour, weekly, per-minute, budget) are not part of the Agent object; see the dashboard agent Quota tab or the REST API.")
+	return nil
+}
+
+// tableWriter renders aligned, tab-separated columns.
+type tableWriter struct {
+	rows [][]string
+}
+
+func newTableWriter() *tableWriter {
+	return &tableWriter{}
+}
+
+func (t *tableWriter) writerow(cells ...string) {
+	t.rows = append(t.rows, cells)
+}
+
+// print renders all rows aligned, one tab between columns.
+func (t *tableWriter) print(out io.Writer) {
+	widths := make([]int, 0)
+	for _, row := range t.rows {
+		for i, c := range row {
+			if i >= len(widths) {
+				widths = append(widths, 0)
+			}
+			if len(c) > widths[i] {
+				widths[i] = len(c)
+			}
+		}
+	}
+	for _, row := range t.rows {
+		for i, c := range row {
+			if i == len(row)-1 {
+				fmt.Fprint(out, c)
+			} else {
+				fmt.Fprintf(out, "%-*s\t", widths[i], c)
+			}
+		}
+		fmt.Fprintln(out)
+	}
+}
+
 func checkActiveJobsForSuspend(ctx context.Context, k8sClient client.Client, namespace, agentName string) error {
-	var jobs kubeopenv1alpha1.JobList
+	var jobs kubeadpv1alpha1.JobList
 	if err := k8sClient.List(ctx, &jobs, client.InNamespace(namespace)); err != nil {
 		return fmt.Errorf("failed to check active jobs for agent %q: %w", agentName, err)
 	}
 	var active []string
 	for _, j := range jobs.Items {
 		if j.Spec.AgentRef != nil && j.Spec.AgentRef.Name == agentName {
-			if j.Status.Phase == kubeopenv1alpha1.JobPhaseRunning || j.Status.Phase == kubeopenv1alpha1.JobPhasePending {
+			if j.Status.Phase == kubeadpv1alpha1.JobPhaseRunning || j.Status.Phase == kubeadpv1alpha1.JobPhasePending {
 				active = append(active, j.Name)
 			}
 		}
@@ -124,7 +261,7 @@ func setSuspendState(ctx context.Context, namespace, agentName string, suspend, 
 		return fmt.Errorf("failed to create kubernetes client: %w", err)
 	}
 
-	var agent kubeopenv1alpha1.Agent
+	var agent kubeadpv1alpha1.Agent
 	if err := k8sClient.Get(ctx, types.NamespacedName{
 		Name:      agentName,
 		Namespace: namespace,
@@ -232,7 +369,7 @@ func runAgentShare(ctx context.Context, namespace, agentName, expiresIn string, 
 		return fmt.Errorf("failed to create kubernetes client: %w", err)
 	}
 
-	var agent kubeopenv1alpha1.Agent
+	var agent kubeadpv1alpha1.Agent
 	if err := k8sClient.Get(ctx, types.NamespacedName{
 		Name:      agentName,
 		Namespace: namespace,
@@ -246,7 +383,7 @@ func runAgentShare(ctx context.Context, namespace, agentName, expiresIn string, 
 	}
 
 	// Build share config
-	shareConfig := &kubeopenv1alpha1.ShareConfig{
+	shareConfig := &kubeadpv1alpha1.ShareConfig{
 		Enabled:    true,
 		AllowedIPs: allowedIPs,
 	}
@@ -287,7 +424,7 @@ func runAgentShare(ctx context.Context, namespace, agentName, expiresIn string, 
 	return nil
 }
 
-func showShareInfo(ctx context.Context, k8sClient client.Client, agent *kubeopenv1alpha1.Agent) error {
+func showShareInfo(ctx context.Context, k8sClient client.Client, agent *kubeadpv1alpha1.Agent) error {
 	if agent.Spec.Share == nil || !agent.Spec.Share.Enabled {
 		fmt.Printf("Share link is not enabled for agent %s/%s\n", agent.Namespace, agent.Name)
 		return nil
@@ -316,7 +453,7 @@ func showShareInfo(ctx context.Context, k8sClient client.Client, agent *kubeopen
 	if agent.Status.Share.URL != "" {
 		fmt.Printf("URL:    %s\n", agent.Status.Share.URL)
 	} else {
-		fmt.Println("\nNote: Full URL requires server.externalURL to be configured in KubeOpenCodeConfig.")
+		fmt.Println("\nNote: Full URL requires server.externalURL to be configured in KubeadpConfig.")
 		fmt.Printf("      Construct manually: https://<your-server>/s/%s\n", token)
 	}
 
@@ -334,7 +471,7 @@ func runAgentUnshare(ctx context.Context, namespace, agentName string) error {
 		return fmt.Errorf("failed to create kubernetes client: %w", err)
 	}
 
-	var agent kubeopenv1alpha1.Agent
+	var agent kubeadpv1alpha1.Agent
 	if err := k8sClient.Get(ctx, types.NamespacedName{
 		Name:      agentName,
 		Namespace: namespace,
@@ -369,7 +506,7 @@ kubeadp-agent worker, using your kubeconfig credentials for authentication.
 No port-forward or local proxy is needed.
 
 Kubeconfig resolution (in priority order):
-  1. KUBEOPENCODE_KUBECONFIG environment variable
+  1. KUBEADP_KUBECONFIG environment variable
   2. KUBECONFIG environment variable
   3. Default ~/.kube/config
 

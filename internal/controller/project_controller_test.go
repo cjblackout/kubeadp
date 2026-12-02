@@ -1,0 +1,230 @@
+// Copyright Contributors to the kubeadp project
+
+package controller
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/events"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+)
+
+func testProject(name string, repos ...string) *kubeadpv1alpha1.Project {
+	p := &kubeadpv1alpha1.Project{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "ns"}}
+	for _, r := range repos {
+		p.Spec.Repos = append(p.Spec.Repos, kubeadpv1alpha1.ProjectRepo{
+			Name: r, Git: kubeadpv1alpha1.GitContext{Repository: "https://github.com/o/" + r + ".git"},
+		})
+	}
+	return p
+}
+
+func testProjectAgent(projects ...string) *kubeadpv1alpha1.Agent {
+	a := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "ag", Namespace: "ns", UID: "u"},
+		Spec:       kubeadpv1alpha1.AgentSpec{WorkspaceDir: "/workspace", ServiceAccountName: "sa"},
+	}
+	for _, p := range projects {
+		a.Spec.Projects = append(a.Spec.Projects, kubeadpv1alpha1.ProjectReference{Name: p})
+	}
+	return a
+}
+
+// A Project with several repositories gives every attached Agent all of them, before the Agent's own contexts.
+func TestProjectReposAreInjectedIntoAttachedAgents(t *testing.T) {
+	scheme := kubeadpTestScheme(t)
+	agent := testProjectAgent("web")
+	agent.Spec.Contexts = []kubeadpv1alpha1.ContextItem{{Name: "own", Type: kubeadpv1alpha1.ContextTypeText, Text: "hi"}}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent, testProject("web", "api", "ui")).Build()
+
+	cfg := ResolveAgentConfig(agent)
+	if err := applyProjects(context.Background(), c, agent, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.contexts) != 3 || cfg.contexts[0].Name != "api" || cfg.contexts[1].Name != "ui" || cfg.contexts[2].Name != "own" {
+		t.Fatalf("contexts = %+v", cfg.contexts)
+	}
+	r := &AgentReconciler{Client: c, Scheme: scheme}
+	_, _, _, gms, err := r.processAgentContexts(context.Background(), agent, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := planRepoSync("/workspace", gms)
+	if len(plan.repos) != 2 || plan.repos[0].name != "api" || plan.repos[1].name != "ui" {
+		t.Fatalf("repo-sync repos = %+v", plan.repos)
+	}
+	if plan.repos[0].link != "/workspace/api" {
+		t.Fatalf("link = %q", plan.repos[0].link)
+	}
+}
+
+// Two attached Projects with the same repository name would share one directory: refused.
+func TestProjectsWithTheSameRepoNameConflictOnOneAgent(t *testing.T) {
+	scheme := kubeadpTestScheme(t)
+	agent := testProjectAgent("a", "b")
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent, testProject("a", "app"), testProject("b", "app")).Build()
+	cfg := ResolveAgentConfig(agent)
+	if err := applyProjects(context.Background(), c, agent, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	r := &AgentReconciler{Client: c, Scheme: scheme}
+	if _, _, _, _, err := r.processAgentContexts(context.Background(), agent, cfg); err == nil {
+		t.Fatal("expected a mount path conflict")
+	}
+}
+
+// A missing Project is visible on the Agent (ConfigValid=False) instead of a half configured Agent.
+func TestAgentShowsAMissingProject(t *testing.T) {
+	scheme := kubeadpTestScheme(t)
+	agent := testProjectAgent("ghost")
+	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Agent{}).WithObjects(agent).Build()
+	r := &AgentReconciler{Client: c, Scheme: scheme, Recorder: events.NewFakeRecorder(10)}
+	res, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: "ag", Namespace: "ns"}})
+	if err != nil || res.RequeueAfter <= 0 {
+		t.Fatalf("res=%+v err=%v", res, err)
+	}
+	var got kubeadpv1alpha1.Agent
+	if err := c.Get(context.Background(), types.NamespacedName{Name: "ag", Namespace: "ns"}, &got); err != nil {
+		t.Fatal(err)
+	}
+	cond := meta.FindStatusCondition(got.Status.Conditions, kubeadpv1alpha1.ConditionTypeConfigValid)
+	if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != "InvalidProjects" || !strings.Contains(cond.Message, `"ghost" not found`) {
+		t.Fatalf("condition = %+v", cond)
+	}
+}
+
+func TestProjectStatusListsAttachedAgents(t *testing.T) {
+	scheme := kubeadpTestScheme(t)
+	other := testProjectAgent()
+	other.Name = "other"
+	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Project{}).
+		WithObjects(testProjectAgent("web"), other, testProject("web", "api", "api")).Build()
+	r := &ProjectReconciler{Client: c, Scheme: scheme}
+	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: "web", Namespace: "ns"}}); err != nil {
+		t.Fatal(err)
+	}
+	var got kubeadpv1alpha1.Project
+	if err := c.Get(context.Background(), types.NamespacedName{Name: "web", Namespace: "ns"}, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Status.Agents) != 1 || got.Status.Agents[0] != "ag" {
+		t.Fatalf("agents = %v", got.Status.Agents)
+	}
+	cond := meta.FindStatusCondition(got.Status.Conditions, ConditionTypeProjectValid)
+	if cond == nil || cond.Status != metav1.ConditionFalse || !strings.Contains(cond.Message, "listed twice") {
+		t.Fatalf("condition = %+v", cond)
+	}
+}
+
+func TestProjectCredentialsAreAttachedBeforeTheAgentsOwn(t *testing.T) {
+	scheme := kubeadpTestScheme(t)
+	env := "TOKEN"
+	p := testProject("web")
+	p.Spec.Credentials = []kubeadpv1alpha1.Credential{{Name: "api", Env: &env, SecretRef: kubeadpv1alpha1.SecretReference{Name: "web-api", Key: ptrStr("t")}}}
+	agent := testProjectAgent("web")
+	agent.Spec.Credentials = []kubeadpv1alpha1.Credential{{Name: "own", SecretRef: kubeadpv1alpha1.SecretReference{Name: "own"}}}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent, p).Build()
+	cfg := ResolveAgentConfig(agent)
+	if err := applyProjects(context.Background(), c, agent, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.credentials) != 2 || cfg.credentials[0].Name != "api" || cfg.credentials[1].Name != "own" {
+		t.Fatalf("credentials = %+v", cfg.credentials)
+	}
+}
+
+func ptrStr(s string) *string { return &s }
+
+// An Agent without a Project belongs to "default", which the controller creates.
+func TestAgentWithoutProjectGetsTheDefaultProject(t *testing.T) {
+	scheme := kubeadpTestScheme(t)
+	agent := testProjectAgent()
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent).Build()
+	if err := ensureDefaultProject(context.Background(), c, agent); err != nil {
+		t.Fatal(err)
+	}
+	var got kubeadpv1alpha1.Project
+	if err := c.Get(context.Background(), types.NamespacedName{Name: "default", Namespace: "ns"}, &got); err != nil {
+		t.Fatal(err)
+	}
+	cfg := ResolveAgentConfig(agent)
+	if err := applyProjects(context.Background(), c, agent, &cfg); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestExternalSecretFromOpenBaoEntry(t *testing.T) {
+	p := testProject("web")
+	e := kubeadpv1alpha1.ProjectExternalSecret{
+		Name:     "keys",
+		StoreRef: kubeadpv1alpha1.ExternalSecretStoreRef{Name: "openbao-homelab"},
+		Data:     []kubeadpv1alpha1.ExternalSecretData{{SecretKey: "token", Key: "kubeadp/web", Property: "token"}},
+		DataFrom: []kubeadpv1alpha1.ExternalSecretExtract{{Key: "kubeadp/all"}},
+	}
+	u := buildExternalSecret(p, e)
+	if u.GetName() != "web-keys" || u.GetNamespace() != "ns" || u.GetKind() != "ExternalSecret" {
+		t.Fatalf("object = %v", u.Object)
+	}
+	spec, _ := u.Object["spec"].(map[string]any)
+	if spec["refreshInterval"] != "1h0m0s" {
+		t.Fatalf("refresh = %v", spec["refreshInterval"])
+	}
+	store, _ := spec["secretStoreRef"].(map[string]any)
+	if store["name"] != "openbao-homelab" || store["kind"] != "ClusterSecretStore" {
+		t.Fatalf("store = %v", store)
+	}
+	tgt, _ := spec["target"].(map[string]any)
+	if tgt["name"] != "web-keys" {
+		t.Fatalf("target = %v", tgt)
+	}
+	p.Spec.ExternalSecrets = []kubeadpv1alpha1.ProjectExternalSecret{{Name: "empty", StoreRef: e.StoreRef}}
+	if err := validateProject(p); err == nil {
+		t.Fatal("an entry without data must be invalid")
+	}
+}
+
+func TestProjectReconcileCreatesAndPrunesExternalSecrets(t *testing.T) {
+	scheme := kubeadpTestScheme(t)
+	p := testProject("web")
+	p.UID = "pu"
+	p.Spec.ExternalSecrets = []kubeadpv1alpha1.ProjectExternalSecret{{
+		Name: "keys", StoreRef: kubeadpv1alpha1.ExternalSecretStoreRef{Name: "bao"},
+		Data: []kubeadpv1alpha1.ExternalSecretData{{SecretKey: "t", Key: "k"}},
+	}}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Project{}).WithObjects(p).Build()
+	r := &ProjectReconciler{Client: c, Scheme: scheme}
+	res, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: "web", Namespace: "ns"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.RequeueAfter <= 0 {
+		t.Fatal("an unsynchronised secret must be polled")
+	}
+	es := buildExternalSecret(p, p.Spec.ExternalSecrets[0])
+	if err := c.Get(context.Background(), types.NamespacedName{Name: "web-keys", Namespace: "ns"}, es); err != nil {
+		t.Fatalf("ExternalSecret not created: %v", err)
+	}
+	var got kubeadpv1alpha1.Project
+	_ = c.Get(context.Background(), types.NamespacedName{Name: "web", Namespace: "ns"}, &got)
+	if len(got.Status.Secrets) != 1 || got.Status.Secrets[0].SecretName != "web-keys" || got.Status.Secrets[0].Ready {
+		t.Fatalf("status = %+v", got.Status.Secrets)
+	}
+	got.Spec.ExternalSecrets = nil
+	if err := c.Update(context.Background(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: "web", Namespace: "ns"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Get(context.Background(), types.NamespacedName{Name: "web-keys", Namespace: "ns"}, es); err == nil {
+		t.Fatal("the ExternalSecret of a removed entry must be deleted")
+	}
+}

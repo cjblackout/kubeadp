@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package server
 
@@ -13,7 +13,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
-	authmiddleware "github.com/kubeopencode/kubeopencode/internal/server/middleware"
+	authmiddleware "github.com/cjblackout/kubeadp/internal/server/middleware"
 )
 
 // AuthzRule defines the Kubernetes RBAC permission required for a REST endpoint.
@@ -26,10 +26,10 @@ type AuthzRule struct {
 }
 
 // RouteAuthzTable maps REST endpoints (method + route pattern) to Kubernetes RBAC
-// resource, verb, and subresource in the kubeopencode.io group.
+// resource, verb, and subresource in the kubeadp.io group.
 var RouteAuthzTable = []AuthzRule{
 	// Info endpoints
-	{Method: http.MethodGet, Pattern: "/api/v1/info", Resource: "kubeopencodeconfigs", Verb: "get"},
+	{Method: http.MethodGet, Pattern: "/api/v1/info", Resource: "kubeadpconfigs", Verb: "get"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces", Resource: "jobs", Verb: "list"},
 
 	// Job endpoints
@@ -58,6 +58,7 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}/compact", Resource: "jobs", Verb: "update", Subresource: "compact"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}/fork", Resource: "jobs", Verb: "update", Subresource: "fork"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}/revert", Resource: "jobs", Verb: "update", Subresource: "revert"},
+	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}/quota-override", Resource: "jobs", Verb: "update", Subresource: "quota-override"},
 
 	// Job inspections
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}/export", Resource: "jobs", Verb: "get", Subresource: "export"},
@@ -100,10 +101,15 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agentsessions/{name}/restart", Resource: "agentsessions", Verb: "update"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agentsessions/{name}/log", Resource: "agentsessions", Verb: "get", Subresource: "logs"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agentsessions/{name}/message", Resource: "agentsessions", Verb: "update", Subresource: "input"},
+	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agentsessions/{name}/terminal", Resource: "agentsessions", Verb: "get", Subresource: "terminal"},
+
+	// Team endpoints (computed from Agents, AgentSessions and Jobs)
+	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/teams/", Resource: "agents", Verb: "list", Subresource: "teams"},
+	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/teams/{group}", Resource: "agents", Verb: "get", Subresource: "teams"},
 
 	// Config endpoints
-	{Method: http.MethodGet, Pattern: "/api/v1/config", Resource: "kubeopencodeconfigs", Verb: "get"},
-	{Method: http.MethodPut, Pattern: "/api/v1/config", Resource: "kubeopencodeconfigs", Verb: "update"},
+	{Method: http.MethodGet, Pattern: "/api/v1/config", Resource: "kubeadpconfigs", Verb: "get"},
+	{Method: http.MethodPut, Pattern: "/api/v1/config", Resource: "kubeadpconfigs", Verb: "update"},
 
 	// Registry endpoints
 	{Method: http.MethodGet, Pattern: "/api/v1/registries", Resource: "registries", Verb: "list"},
@@ -126,6 +132,10 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/share", Resource: "agents", Verb: "update", Subresource: "share"},
 	{Method: http.MethodDelete, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/share", Resource: "agents", Verb: "update", Subresource: "share"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/terminal", Resource: "agents", Verb: "create", Subresource: "terminal"},
+
+	// Agent provider quota v2 endpoints (subresource quota)
+	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/quota", Resource: "agents", Verb: "get", Subresource: "quota"},
+	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/quota/refresh", Resource: "agents", Verb: "update", Subresource: "quota"},
 
 	// Agent worker proxy endpoints (reads)
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/worker/info", Resource: "agents", Verb: "get", Subresource: "worker/info"},
@@ -189,7 +199,7 @@ func CheckSubjectAccessReview(ctx context.Context, clientset kubernetes.Interfac
 			ResourceAttributes: &authzv1.ResourceAttributes{
 				Namespace:   namespace,
 				Verb:        verb,
-				Group:       "kubeopencode.io",
+				Group:       "kubeadp.io",
 				Resource:    resource,
 				Subresource: subresource,
 			},
@@ -217,9 +227,9 @@ func RequireSubjectAccess(w http.ResponseWriter, r *http.Request, clientset kube
 			perm = resource + "/" + subresource
 		}
 		if namespace != "" {
-			http.Error(w, fmt.Sprintf("Forbidden: missing permission %s on %s (kubeopencode.io) in namespace %s", verb, perm, namespace), http.StatusForbidden)
+			http.Error(w, fmt.Sprintf("Forbidden: missing permission %s on %s (kubeadp.io) in namespace %s", verb, perm, namespace), http.StatusForbidden)
 		} else {
-			http.Error(w, fmt.Sprintf("Forbidden: missing permission %s on %s (kubeopencode.io)", verb, perm), http.StatusForbidden)
+			http.Error(w, fmt.Sprintf("Forbidden: missing permission %s on %s (kubeadp.io)", verb, perm), http.StatusForbidden)
 		}
 		return false
 	}

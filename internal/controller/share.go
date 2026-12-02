@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package controller
 
@@ -17,7 +17,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 const (
@@ -32,13 +32,13 @@ const (
 	ShareTokenLength = 32
 
 	// LabelShareToken is the label applied to share Secrets for efficient lookup.
-	LabelShareToken = "kubeopencode.io/share-token" //nolint:gosec // Not a credential, it's a label key
+	LabelShareToken = "kubeadp.io/share-token" //nolint:gosec // Not a credential, it's a label key
 
 	// AnnotationShareAgentName stores the Agent name on the share Secret.
-	AnnotationShareAgentName = "kubeopencode.io/agent-name"
+	AnnotationShareAgentName = "kubeadp.io/agent-name"
 
 	// AnnotationShareAgentNamespace stores the Agent namespace on the share Secret.
-	AnnotationShareAgentNamespace = "kubeopencode.io/agent-namespace"
+	AnnotationShareAgentNamespace = "kubeadp.io/agent-namespace"
 
 	// AgentConditionShareReady indicates whether the share link is active.
 	AgentConditionShareReady = "ShareReady"
@@ -53,7 +53,7 @@ func ShareSecretName(agentName string) string {
 // When spec.share.enabled is true, it ensures a share Secret exists with a valid token.
 // When spec.share is nil or enabled is false, it cleans up the Secret.
 // Returns a requeue duration if the share link has an expiry time.
-func (r *AgentReconciler) reconcileShare(ctx context.Context, agent *kubeopenv1alpha1.Agent) (time.Duration, error) {
+func (r *AgentReconciler) reconcileShare(ctx context.Context, agent *kubeadpv1alpha1.Agent) (time.Duration, error) {
 	logger := log.FromContext(ctx)
 
 	shareEnabled := agent.Spec.Share != nil && agent.Spec.Share.Enabled
@@ -119,7 +119,7 @@ func (r *AgentReconciler) reconcileShare(ctx context.Context, agent *kubeopenv1a
 	}
 
 	// Update share status
-	agent.Status.Share = &kubeopenv1alpha1.ShareStatus{
+	agent.Status.Share = &kubeadpv1alpha1.ShareStatus{
 		SecretName: secretName,
 		Active:     !expired && agent.Status.Ready,
 	}
@@ -141,7 +141,7 @@ func (r *AgentReconciler) reconcileShare(ctx context.Context, agent *kubeopenv1a
 }
 
 // cleanupShare removes the share Secret and clears status/conditions.
-func (r *AgentReconciler) cleanupShare(ctx context.Context, agent *kubeopenv1alpha1.Agent) error {
+func (r *AgentReconciler) cleanupShare(ctx context.Context, agent *kubeadpv1alpha1.Agent) error {
 	logger := log.FromContext(ctx)
 
 	secretName := ShareSecretName(agent.Name)

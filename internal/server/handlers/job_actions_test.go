@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package handlers
 
@@ -17,10 +17,10 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
-	"github.com/kubeopencode/kubeopencode/internal/controller"
-	"github.com/kubeopencode/kubeopencode/internal/kubeadp"
-	fakekubeadp "github.com/kubeopencode/kubeopencode/internal/kubeadp/fake"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/controller"
+	"github.com/cjblackout/kubeadp/internal/kubeadp"
+	fakekubeadp "github.com/cjblackout/kubeadp/internal/kubeadp/fake"
 )
 
 func TestJobActionHandler(t *testing.T) {
@@ -35,14 +35,14 @@ func TestJobActionHandler(t *testing.T) {
 
 	scheme := runtime.NewScheme()
 	_ = corev1.AddToScheme(scheme)
-	_ = kubeopenv1alpha1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
 
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-agent",
 			Namespace: "default",
 		},
-		Status: kubeopenv1alpha1.AgentStatus{
+		Status: kubeadpv1alpha1.AgentStatus{
 			URL:   fw.URL(),
 			Ready: true,
 		},
@@ -58,23 +58,23 @@ func TestJobActionHandler(t *testing.T) {
 		},
 	}
 
-	job := &kubeopenv1alpha1.Job{
+	job := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-job",
 			Namespace: "default",
 		},
-		Spec: kubeopenv1alpha1.JobSpec{
-			AgentRef: &kubeopenv1alpha1.AgentReference{
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef: &kubeadpv1alpha1.AgentReference{
 				Name: "test-agent",
 			},
 		},
-		Status: kubeopenv1alpha1.JobExecutionStatus{
+		Status: kubeadpv1alpha1.JobExecutionStatus{
 			JobID:  "job-1",
-			Worker: &kubeopenv1alpha1.WorkerJobStatus{},
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{},
 		},
 	}
 
-	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeopenv1alpha1.Job{}).WithObjects(agent, secret, job).Build()
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).WithObjects(agent, secret, job).Build()
 	handler := NewJobActionHandler(cl, nil, "cluster.local")
 
 	// 1. Retry
@@ -94,7 +94,7 @@ func TestJobActionHandler(t *testing.T) {
 	}
 
 	// Verify job actionRequests recorded
-	var updatedJob kubeopenv1alpha1.Job
+	var updatedJob kubeadpv1alpha1.Job
 	if err := cl.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "test-job"}, &updatedJob); err != nil {
 		t.Fatalf("failed to get updated job: %v", err)
 	}
@@ -137,7 +137,7 @@ func stringsReader(s string) *strings.Reader {
 func TestJobActionHandlersAppendActionRequests(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = corev1.AddToScheme(scheme)
-	_ = kubeopenv1alpha1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
 
 	cases := []struct {
 		name    string
@@ -145,29 +145,40 @@ func TestJobActionHandlersAppendActionRequests(t *testing.T) {
 		path    string
 		body    string
 		want    string
-		checkFn func(t *testing.T, r kubeopenv1alpha1.JobActionRequest)
+		checkFn func(t *testing.T, r kubeadpv1alpha1.JobActionRequest)
 	}{
 		{"commit", func(h *JobActionHandler) http.HandlerFunc { return h.Commit }, "commit", `{"message":"m","only":["a"],"exclude":["b"]}`, "commit",
-			func(t *testing.T, r kubeopenv1alpha1.JobActionRequest) {
+			func(t *testing.T, r kubeadpv1alpha1.JobActionRequest) {
 				if r.Prompt != "m" || len(r.Only) != 1 || len(r.Exclude) != 1 {
 					t.Fatalf("commit fields not carried: %+v", r)
 				}
 			}},
 		{"discard", func(h *JobActionHandler) http.HandlerFunc { return h.Discard }, "discard", `{"files":["x","y"]}`, "discard",
-			func(t *testing.T, r kubeopenv1alpha1.JobActionRequest) {
+			func(t *testing.T, r kubeadpv1alpha1.JobActionRequest) {
 				if len(r.Files) != 2 {
 					t.Fatalf("discard files not carried: %+v", r)
 				}
 			}},
-		{"clean", func(h *JobActionHandler) http.HandlerFunc { return h.Clean }, "clean", `{}`, "clean", nil},
+		{"clean", func(h *JobActionHandler) http.HandlerFunc { return h.Clean }, "clean", `{"force":true,"purge_log":true}`, "clean",
+			func(t *testing.T, r kubeadpv1alpha1.JobActionRequest) {
+				if !r.Force || !r.PurgeLog {
+					t.Fatalf("clean fields not carried: %+v", r)
+				}
+			}},
+		{"retry", func(h *JobActionHandler) http.HandlerFunc { return h.Retry }, "retry", `{"prompt":"p","hindsight":"on","hindsight_query":"find x"}`, "retry",
+			func(t *testing.T, r kubeadpv1alpha1.JobActionRequest) {
+				if r.Prompt != "p" || r.Hindsight != "on" || r.HindsightQuery != "find x" {
+					t.Fatalf("retry fields not carried: %+v", r)
+				}
+			}},
 		{"review", func(h *JobActionHandler) http.HandlerFunc { return h.Review }, "review", `{"reviewer_model":"m1"}`, "review",
-			func(t *testing.T, r kubeopenv1alpha1.JobActionRequest) {
+			func(t *testing.T, r kubeadpv1alpha1.JobActionRequest) {
 				if r.Model != "m1" {
 					t.Fatalf("review model not carried: %+v", r)
 				}
 			}},
 		{"message", func(h *JobActionHandler) http.HandlerFunc { return h.Message }, "message", `{"text":"hi"}`, "message",
-			func(t *testing.T, r kubeopenv1alpha1.JobActionRequest) {
+			func(t *testing.T, r kubeadpv1alpha1.JobActionRequest) {
 				if r.Prompt != "hi" {
 					t.Fatalf("message text not carried: %+v", r)
 				}
@@ -179,8 +190,8 @@ func TestJobActionHandlersAppendActionRequests(t *testing.T) {
 		{"fork", func(h *JobActionHandler) http.HandlerFunc { return h.Fork }, "fork", ``, "fork", nil},
 		{"compact", func(h *JobActionHandler) http.HandlerFunc { return h.Compact }, "compact", ``, "compact", nil},
 		{"revert", func(h *JobActionHandler) http.HandlerFunc { return h.Revert }, "revert", `{"commit":"abc"}`, "revert",
-			func(t *testing.T, r kubeopenv1alpha1.JobActionRequest) {
-				if r.Prompt != "abc" {
+			func(t *testing.T, r kubeadpv1alpha1.JobActionRequest) {
+				if r.Commit != "abc" {
 					t.Fatalf("revert commit not carried: %+v", r)
 				}
 			}},
@@ -189,9 +200,9 @@ func TestJobActionHandlersAppendActionRequests(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			job := &kubeopenv1alpha1.Job{
+			job := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{Name: "t", Namespace: "default"},
-				Spec:       kubeopenv1alpha1.JobSpec{AgentRef: &kubeopenv1alpha1.AgentReference{Name: "a"}},
+				Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
 			}
 			cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(job).Build()
 			h := NewJobActionHandler(cl, nil, "cluster.local")
@@ -207,7 +218,7 @@ func TestJobActionHandlersAppendActionRequests(t *testing.T) {
 				t.Fatalf("status %d: %s", w.Code, w.Body.String())
 			}
 
-			var got kubeopenv1alpha1.Job
+			var got kubeadpv1alpha1.Job
 			if err := cl.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "t"}, &got); err != nil {
 				t.Fatal(err)
 			}
@@ -228,13 +239,13 @@ func TestJobActionHandlersAppendActionRequests(t *testing.T) {
 func TestJobActionHandlersRejectEmptyInput(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = corev1.AddToScheme(scheme)
-	_ = kubeopenv1alpha1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
 	for name, call := range map[string]func(h *JobActionHandler) http.HandlerFunc{
 		"discard": func(h *JobActionHandler) http.HandlerFunc { return h.Discard },
 		"message": func(h *JobActionHandler) http.HandlerFunc { return h.Message },
 	} {
 		t.Run(name, func(t *testing.T) {
-			job := &kubeopenv1alpha1.Job{ObjectMeta: metav1.ObjectMeta{Name: "t", Namespace: "default"}}
+			job := &kubeadpv1alpha1.Job{ObjectMeta: metav1.ObjectMeta{Name: "t", Namespace: "default"}}
 			cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(job).Build()
 			h := NewJobActionHandler(cl, nil, "cluster.local")
 			req := httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(`{}`))
@@ -260,19 +271,19 @@ func TestWorkerTokenIsReadWithServerIdentity(t *testing.T) {
 
 	scheme := runtime.NewScheme()
 	_ = corev1.AddToScheme(scheme)
-	_ = kubeopenv1alpha1.AddToScheme(scheme)
-	agent := &kubeopenv1alpha1.Agent{
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
-		Status:     kubeopenv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
+		Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
 	}
 	secret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: controller.KubeadpSecretName("test-agent"), Namespace: "default"},
 		Data:       map[string][]byte{controller.KubeadpAPITokenKey: []byte("token-123")},
 	}
-	job := &kubeopenv1alpha1.Job{
+	job := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: "test-job", Namespace: "default"},
-		Spec:       kubeopenv1alpha1.JobSpec{AgentRef: &kubeopenv1alpha1.AgentReference{Name: "test-agent"}},
-		Status:     kubeopenv1alpha1.JobExecutionStatus{JobID: "job-1", Worker: &kubeopenv1alpha1.WorkerJobStatus{}},
+		Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "test-agent"}},
+		Status:     kubeadpv1alpha1.JobExecutionStatus{JobID: "job-1", Worker: &kubeadpv1alpha1.WorkerJobStatus{}},
 	}
 	server := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent, secret, job).Build()
 	// The caller's (impersonated) client sees the Job and Agent but not the Secret.
@@ -298,24 +309,24 @@ func TestActionAnswerCarriesTheControllersResult(t *testing.T) {
 
 	scheme := runtime.NewScheme()
 	_ = corev1.AddToScheme(scheme)
-	_ = kubeopenv1alpha1.AddToScheme(scheme)
-	job := &kubeopenv1alpha1.Job{
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+	job := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: "t", Namespace: "default"},
-		Spec:       kubeopenv1alpha1.JobSpec{AgentRef: &kubeopenv1alpha1.AgentReference{Name: "a"}},
+		Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
 	}
-	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeopenv1alpha1.Job{}).WithObjects(job).Build()
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).WithObjects(job).Build()
 	h := NewJobActionHandler(cl, nil, "cluster.local")
 
 	call := func(result, errMsg string) *httptest.ResponseRecorder {
 		// the "controller": records the result of the newest request shortly after it is appended
 		go func() {
 			time.Sleep(300 * time.Millisecond)
-			var j kubeopenv1alpha1.Job
+			var j kubeadpv1alpha1.Job
 			if err := cl.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "t"}, &j); err != nil {
 				return
 			}
 			last := j.Spec.ActionRequests[len(j.Spec.ActionRequests)-1]
-			j.Status.Actions = append(j.Status.Actions, kubeopenv1alpha1.JobAction{ID: last.ID, Type: last.Type, Result: result, Error: errMsg})
+			j.Status.Actions = append(j.Status.Actions, kubeadpv1alpha1.JobAction{ID: last.ID, Type: last.Type, Result: result, Error: errMsg})
 			_ = cl.Status().Update(context.Background(), &j)
 		}()
 		req := httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(`{}`))
@@ -345,5 +356,61 @@ func TestActionAnswerCarriesTheControllersResult(t *testing.T) {
 	h.Retry(w, req)
 	if w.Code != http.StatusAccepted {
 		t.Fatalf("an action nobody executed in time must be 202 queued, got %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestQuotaOverride(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "held-job",
+			Namespace: "default",
+			Labels:    map[string]string{"kubeadp.io/quota-warning": "weekly"},
+		},
+		Spec: kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).WithObjects(job).Build()
+	h := NewJobActionHandler(cl, nil, "cluster.local")
+
+	r := chi.NewRouter()
+	r.Post("/namespaces/{namespace}/jobs/{name}/quota-override", h.QuotaOverride)
+
+	req := httptest.NewRequest(http.MethodPost, "/namespaces/default/jobs/held-job/quota-override", nil)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), `"overridden":true`) {
+		t.Fatalf("expected overridden:true in body, got %s", w.Body.String())
+	}
+
+	var updated kubeadpv1alpha1.Job
+	if err := cl.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "held-job"}, &updated); err != nil {
+		t.Fatalf("failed to re-get job: %v", err)
+	}
+	if got := updated.Annotations["kubeadp.io/quota-override"]; got != "true" {
+		t.Fatalf("expected quota-override annotation set to true, got %q", got)
+	}
+}
+
+func TestQuotaOverrideNotFound(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).Build()
+	h := NewJobActionHandler(cl, nil, "cluster.local")
+
+	r := chi.NewRouter()
+	r.Post("/namespaces/{namespace}/jobs/{name}/quota-override", h.QuotaOverride)
+
+	req := httptest.NewRequest(http.MethodPost, "/namespaces/default/jobs/absent/quota-override", nil)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for a missing job, got %d %s", w.Code, w.Body.String())
 	}
 }

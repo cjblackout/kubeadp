@@ -1,6 +1,6 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
-// Package e2e contains end-to-end tests for KubeOpenCode
+// Package e2e contains end-to-end tests for kubeadp
 package e2e
 
 import (
@@ -27,7 +27,7 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 var (
@@ -57,7 +57,7 @@ const (
 	interval = time.Second * 2
 
 	// Default test namespace
-	defaultTestNS = "kubeopencode-e2e-test"
+	defaultTestNS = "kubeadp-e2e-test"
 
 	// Default echo agent image (uses :dev tag to get IfNotPresent pull policy in Kind)
 	defaultEchoImage = "ghcr.io/cjblackout/kubeadp-echo:dev"
@@ -67,7 +67,7 @@ const (
 	defaultKubeadpImage = "ghcr.io/cjblackout/kubeadp-agent:dev"
 
 	// Test ServiceAccount name for e2e tests
-	testServiceAccount = "kubeopencode-e2e-agent"
+	testServiceAccount = "kubeadp-e2e-agent"
 )
 
 // Test labels for selective execution
@@ -85,7 +85,7 @@ const (
 
 func TestE2E(t *testing.T) {
 	RegisterFailHandler(Fail)
-	RunSpecs(t, "KubeOpenCode E2E Suite")
+	RunSpecs(t, "kubeadp E2E Suite")
 }
 
 var _ = BeforeSuite(func() {
@@ -131,7 +131,7 @@ var _ = BeforeSuite(func() {
 
 	// Create scheme with all required types
 	scheme = runtime.NewScheme()
-	err = kubeopenv1alpha1.AddToScheme(scheme)
+	err = kubeadpv1alpha1.AddToScheme(scheme)
 	Expect(err).NotTo(HaveOccurred())
 	err = corev1.AddToScheme(scheme)
 	Expect(err).NotTo(HaveOccurred())
@@ -170,8 +170,8 @@ var _ = BeforeSuite(func() {
 	// Check that the controller deployment exists and is ready
 	Eventually(func() bool {
 		pods := &corev1.PodList{}
-		err := k8sClient.List(ctx, pods, client.InNamespace("kubeopencode-system"), client.MatchingLabels{
-			"app.kubernetes.io/name":      "kubeopencode",
+		err := k8sClient.List(ctx, pods, client.InNamespace("kubeadp-system"), client.MatchingLabels{
+			"app.kubernetes.io/name":      "kubeadp",
 			"app.kubernetes.io/component": "controller",
 		})
 		if err != nil {
@@ -201,7 +201,7 @@ var _ = AfterSuite(func() {
 	By("Cleaning up test namespace")
 
 	// Delete all Jobs in test namespace
-	jobs := &kubeopenv1alpha1.JobList{}
+	jobs := &kubeadpv1alpha1.JobList{}
 	if err := k8sClient.List(ctx, jobs, client.InNamespace(testNS)); err == nil {
 		for _, job := range jobs.Items {
 			_ = k8sClient.Delete(ctx, &job)
@@ -209,7 +209,7 @@ var _ = AfterSuite(func() {
 	}
 
 	// Delete all Agents in test namespace
-	agents := &kubeopenv1alpha1.AgentList{}
+	agents := &kubeadpv1alpha1.AgentList{}
 	if err := k8sClient.List(ctx, agents, client.InNamespace(testNS)); err == nil {
 		for _, a := range agents.Items {
 			_ = k8sClient.Delete(ctx, &a)
@@ -217,7 +217,7 @@ var _ = AfterSuite(func() {
 	}
 
 	// Delete all CronJobs in test namespace
-	cronJobs := &kubeopenv1alpha1.CronJobList{}
+	cronJobs := &kubeadpv1alpha1.CronJobList{}
 	if err := k8sClient.List(ctx, cronJobs, client.InNamespace(testNS)); err == nil {
 		for _, ct := range cronJobs.Items {
 			_ = k8sClient.Delete(ctx, &ct)
@@ -225,7 +225,7 @@ var _ = AfterSuite(func() {
 	}
 
 	// Delete all AgentTemplates in test namespace
-	templates := &kubeopenv1alpha1.AgentTemplateList{}
+	templates := &kubeadpv1alpha1.AgentTemplateList{}
 	if err := k8sClient.List(ctx, templates, client.InNamespace(testNS)); err == nil {
 		for _, t := range templates.Items {
 			_ = k8sClient.Delete(ctx, &t)
@@ -233,7 +233,7 @@ var _ = AfterSuite(func() {
 	}
 
 	// Delete all Registries in test namespace
-	registries := &kubeopenv1alpha1.RegistryList{}
+	registries := &kubeadpv1alpha1.RegistryList{}
 	if err := k8sClient.List(ctx, registries, client.InNamespace(testNS)); err == nil {
 		for _, r := range registries.Items {
 			_ = k8sClient.Delete(ctx, &r)
@@ -273,7 +273,7 @@ func uniqueName(prefix string) string {
 }
 
 // getJobCondition retrieves a specific condition from Job status
-func getJobCondition(job *kubeopenv1alpha1.Job, conditionType string) *metav1.Condition {
+func getJobCondition(job *kubeadpv1alpha1.Job, conditionType string) *metav1.Condition {
 	for i := range job.Status.Conditions {
 		if job.Status.Conditions[i].Type == conditionType {
 			return &job.Status.Conditions[i]
@@ -283,7 +283,7 @@ func getJobCondition(job *kubeopenv1alpha1.Job, conditionType string) *metav1.Co
 }
 
 // getAgentCondition retrieves a specific condition from Agent status
-func getAgentCondition(agent *kubeopenv1alpha1.Agent, conditionType string) *metav1.Condition {
+func getAgentCondition(agent *kubeadpv1alpha1.Agent, conditionType string) *metav1.Condition {
 	for i := range agent.Status.Conditions {
 		if agent.Status.Conditions[i].Type == conditionType {
 			return &agent.Status.Conditions[i]
@@ -297,7 +297,7 @@ func getPodForJob(testCtx context.Context, namespace, jobName string) (*corev1.P
 	pods := &corev1.PodList{}
 	err := k8sClient.List(testCtx, pods,
 		client.InNamespace(namespace),
-		client.MatchingLabels{"kubeopencode.io/job": jobName})
+		client.MatchingLabels{"kubeadp.io/job": jobName})
 	if err != nil {
 		return nil, err
 	}
@@ -313,7 +313,7 @@ func dumpJobDiagnostics(testCtx context.Context, namespace, jobName string) {
 	GinkgoWriter.Printf("\n=== DIAGNOSTICS for Job %s/%s ===\n", namespace, jobName)
 
 	// Dump Job status
-	job := &kubeopenv1alpha1.Job{}
+	job := &kubeadpv1alpha1.Job{}
 	jobKey := types.NamespacedName{Name: jobName, Namespace: namespace}
 	if err := k8sClient.Get(testCtx, jobKey, job); err != nil {
 		GinkgoWriter.Printf("Failed to get Job: %v\n", err)
@@ -371,7 +371,7 @@ func dumpJobDiagnostics(testCtx context.Context, namespace, jobName string) {
 
 // waitForJobPhase waits for a Job to reach the expected phase, and dumps
 // diagnostics if it times out or the Job fails unexpectedly.
-func waitForJobPhase(namespace, jobName string, expectedPhase kubeopenv1alpha1.JobPhase) {
+func waitForJobPhase(namespace, jobName string, expectedPhase kubeadpv1alpha1.JobPhase) {
 	jobKey := types.NamespacedName{Name: jobName, Namespace: namespace}
 	succeeded := false
 	defer func() {
@@ -379,8 +379,8 @@ func waitForJobPhase(namespace, jobName string, expectedPhase kubeopenv1alpha1.J
 			dumpJobDiagnostics(ctx, namespace, jobName)
 		}
 	}()
-	Eventually(func() kubeopenv1alpha1.JobPhase {
-		t := &kubeopenv1alpha1.Job{}
+	Eventually(func() kubeadpv1alpha1.JobPhase {
+		t := &kubeadpv1alpha1.Job{}
 		if err := k8sClient.Get(ctx, jobKey, t); err != nil {
 			return ""
 		}

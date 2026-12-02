@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package handlers
 
@@ -23,9 +23,9 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
-	"github.com/kubeopencode/kubeopencode/internal/controller"
-	servertypes "github.com/kubeopencode/kubeopencode/internal/server/types"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/controller"
+	servertypes "github.com/cjblackout/kubeadp/internal/server/types"
 )
 
 var shareLog = ctrl.Log.WithName("share")
@@ -59,7 +59,7 @@ func NewShareHandler(k8sClient client.Client, clientset kubernetes.Interface, re
 
 // shareContext holds the resolved agent and share configuration for a validated token.
 type shareContext struct {
-	agent *kubeopenv1alpha1.Agent
+	agent *kubeadpv1alpha1.Agent
 }
 
 // resolveShareToken validates a share token and returns the associated agent.
@@ -91,7 +91,7 @@ func (h *ShareHandler) resolveShareToken(ctx context.Context, token string) (*sh
 			return nil, fmt.Errorf("share secret %q missing agent annotations", secret.Name)
 		}
 
-		var agent kubeopenv1alpha1.Agent
+		var agent kubeadpv1alpha1.Agent
 		if err := h.k8sClient.Get(ctx, client.ObjectKey{
 			Namespace: agentNamespace,
 			Name:      agentName,

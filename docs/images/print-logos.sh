@@ -1,5 +1,5 @@
 #!/bin/bash
-# Print KubeOpenCode pixel logos in terminal
+# Print kubeadp pixel logos in terminal
 # KUBE = Kubernetes blue (#326CE5), OPENCODE = dark gray
 # Left padding (P) for screenshot margin
 
@@ -11,7 +11,7 @@ P="          "  # 10-char left margin for screenshots
 
 echo ""
 echo ""
-echo "${P}1. KubeOpenCode Logo (Stacked)"
+echo "${P}1. kubeadp Logo (Stacked)"
 echo "${P}─────────────────────────────"
 echo ""
 echo ""
@@ -33,7 +33,7 @@ echo ""
 echo ""
 echo ""
 echo ""
-echo "${P}2. KubeOpenCode Logo (Inline)"
+echo "${P}2. kubeadp Logo (Inline)"
 echo "${P}─────────────────────────────"
 echo ""
 echo ""

@@ -64,7 +64,7 @@ function AgentSessionsPage() {
 
       {isLoading ? (
         <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card">
-          <TableSkeleton rows={5} cols={isAllNamespaces ? 7 : 6} />
+          <TableSkeleton rows={5} cols={isAllNamespaces ? 8 : 7} />
         </div>
       ) : error ? (
         <div className="bg-red-50 border border-red-200 rounded-xl p-5">
@@ -85,12 +85,13 @@ function AgentSessionsPage() {
                 <th className="px-5 py-3 text-left text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider">Engine</th>
                 <th className="px-5 py-3 text-left text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider">Uptime</th>
                 <th className="px-5 py-3 text-left text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider">Created</th>
+                <th className="px-5 py-3 text-right text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider">Actions</th>
               </tr>
             </thead>
             <tbody className="bg-white divide-y divide-stone-100">
               {sessions.length === 0 ? (
                 <tr>
-                  <td colSpan={isAllNamespaces ? 7 : 6} className="px-6 py-12 text-center text-stone-400 text-sm">
+                  <td colSpan={isAllNamespaces ? 8 : 7} className="px-6 py-12 text-center text-stone-400 text-sm">
                     No active agent sessions found. Create a session to launch an interactive agent supervisor.
                   </td>
                 </tr>
@@ -131,6 +132,18 @@ function AgentSessionsPage() {
                     </td>
                     <td className="px-5 py-3.5 whitespace-nowrap text-xs text-stone-400">
                       <TimeAgo date={s.createdAt} />
+                    </td>
+                    <td className="px-5 py-3.5 whitespace-nowrap text-right">
+                      <Link
+                        to={`/sessions/${s.namespace}/${s.name}`}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-stone-600 bg-stone-100 hover:bg-stone-200 rounded-lg transition-colors"
+                      >
+                        <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <rect x="2" y="4" width="20" height="16" rx="2" />
+                          <path d="M6 8l4 4-4 4M12 16h6" />
+                        </svg>
+                        Open terminal
+                      </Link>
                     </td>
                   </tr>
                 ))

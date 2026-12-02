@@ -1,0 +1,806 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.16.5
+  name: projects.kubeadp.io
+spec:
+  group: kubeadp.io
+  names:
+    kind: Project
+    listKind: ProjectList
+    plural: projects
+    singular: project
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.displayName
+      name: Display Name
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          Project holds configuration (repositories, contexts, skills, plugins) that every Agent it
+          is attached to (Agent.spec.projects) receives, and groups the Jobs run for it.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: ProjectSpec defines the configuration a Project gives to
+              every Agent it is attached to.
+            properties:
+              contexts:
+                description: Contexts are added to every attached Agent, before the
+                  Agent's own contexts.
+                items:
+                  description: |-
+                    ContextItem defines context with content and mount path.
+                    Used directly in Job/Agent specs to provide additional context for job execution.
+                  properties:
+                    configMap:
+                      description: ConfigMap context (required when Type == "ConfigMap")
+                      properties:
+                        key:
+                          description: |-
+                            Key specifies a single key to mount as a file.
+                            If not specified, all keys are mounted as files in the directory.
+                          type: string
+                        name:
+                          description: Name of the ConfigMap
+                          type: string
+                        optional:
+                          description: Optional specifies whether the ConfigMap must
+                            exist.
+                          type: boolean
+                      required:
+                      - name
+                      type: object
+                    description:
+                      description: |-
+                        Description provides human-readable documentation for this context.
+                        This is purely for documentation purposes and does not affect behavior.
+                        Useful for explaining why a context is included or what it provides.
+                      type: string
+                    fileMode:
+                      description: |-
+                        FileMode is the file permission mode for the mounted file (e.g., 0755 for executable scripts).
+                        Only applicable when MountPath is specified.
+                        If not specified, defaults to 0644.
+                      format: int32
+                      type: integer
+                    git:
+                      description: Git context (required when Type == "Git")
+                      properties:
+                        depth:
+                          default: 1
+                          description: |-
+                            Depth specifies the clone depth for shallow cloning.
+                            1 means shallow clone (fastest), 0 means full clone.
+                            Defaults to 1 for efficiency.
+                          type: integer
+                        path:
+                          description: |-
+                            Path is the path within the repository to mount.
+                            Can be a file or directory. If empty, the entire repository is mounted.
+
+                            Note on .git directory:
+                              - If Path is empty (entire repo): The mounted directory WILL contain .git/
+                              - If Path is specified (subdirectory): The mounted directory will NOT contain .git/
+
+                            Example: ".claude/", "docs/guide.md"
+                          type: string
+                        recurseSubmodules:
+                          description: |-
+                            RecurseSubmodules enables recursive cloning of Git submodules.
+                            If true, submodules are initialized and cloned along with the repository.
+                            Defaults to false (submodules are not cloned).
+                          type: boolean
+                        ref:
+                          default: HEAD
+                          description: |-
+                            Ref is the Git reference (branch, tag, or commit SHA).
+                            Defaults to "HEAD" if not specified.
+                          type: string
+                        repository:
+                          description: |-
+                            Repository is the Git repository URL.
+                            Example: "https://github.com/org/contexts"
+                          type: string
+                        secretRef:
+                          description: |-
+                            SecretRef references a Secret containing Git credentials.
+                            The Secret should contain one of:
+                              - "username" + "password": For HTTPS token-based auth (password can be a PAT)
+                              - "ssh-privatekey": For SSH key-based auth
+                            If not specified, anonymous clone is attempted.
+                          properties:
+                            name:
+                              description: Name of the Secret containing Git credentials.
+                              type: string
+                          required:
+                          - name
+                          type: object
+                        sync:
+                          description: |-
+                            Sync configures automatic synchronization of the Git repository.
+                            Only effective for Agent contexts (ignored for Job contexts).
+                            When enabled, the repository content is kept up-to-date with the remote.
+                          properties:
+                            enabled:
+                              description: |-
+                                Enabled enables periodic sync of the Git repository.
+                                When true, the repo-sync sidecar keeps the Git content up to date; without
+                                it the repository is refreshed once a day.
+                              type: boolean
+                            interval:
+                              description: |-
+                                Interval is the polling interval for checking remote changes.
+                                Default: "5m"; the minimum is 30s.
+                              type: string
+                            policy:
+                              default: HotReload
+                              description: |-
+                                Policy determines how changes are applied.
+                                HotReload (default): the repo-sync sidecar pulls changes in-place, no Pod restart.
+                                Rollout is accepted for compatibility and behaves like HotReload.
+                              enum:
+                              - HotReload
+                              - Rollout
+                              type: string
+                          type: object
+                      required:
+                      - repository
+                      type: object
+                    mountPath:
+                      description: |-
+                        MountPath specifies where this context should be mounted in the agent pod.
+
+                        Path resolution follows Tekton conventions:
+                        - Absolute paths (starting with "/") are used as-is
+                        - Relative paths (NOT starting with "/") are prefixed with the agent's workspaceDir
+
+                        If not specified, the content is appended to job.md with XML tags.
+
+                        Note: For Runtime context type, MountPath is ignored - content is always
+                        appended to job.md.
+                      type: string
+                    name:
+                      description: |-
+                        Name is an optional identifier for this context.
+                        Used for:
+                          - Logging and debugging (clearer error messages)
+                          - XML tag generation (appears in job.md context blocks)
+                          - Context deduplication (same-named contexts can override each other)
+                        If not specified, a default name is generated based on the context type and index.
+                      type: string
+                    runtime:
+                      description: |-
+                        Runtime context (optional when Type == "Runtime")
+                        Enables kubeadp platform awareness. The controller injects a system prompt
+                        that explains the runtime environment to the agent.
+                      type: object
+                    text:
+                      description: |-
+                        Text is the text content (required when Type == "Text").
+                        Contains text content defined directly in YAML.
+                      type: string
+                    type:
+                      description: 'Type of context source: Text, ConfigMap, Git,
+                        Runtime, Secret, or URL'
+                      enum:
+                      - Text
+                      - ConfigMap
+                      - Git
+                      - Runtime
+                      - URL
+                      type: string
+                    url:
+                      description: |-
+                        URL context (required when Type == "URL")
+                        Fetches content from a remote HTTP/HTTPS URL at job execution time.
+                      properties:
+                        headers:
+                          additionalProperties:
+                            type: string
+                          description: |-
+                            Headers specifies HTTP headers to include in the request.
+                            Useful for authentication tokens or custom headers.
+                            Example: {"Authorization": "Bearer token123"}
+                          type: object
+                        insecureSkipTLSVerify:
+                          description: |-
+                            InsecureSkipTLSVerify skips TLS certificate verification.
+                            WARNING: This is insecure and should only be used for testing
+                            or with self-signed certificates in controlled environments.
+                          type: boolean
+                        secretRef:
+                          description: |-
+                            SecretRef references a Secret containing authentication credentials.
+                            The Secret can contain:
+                              - "token": Used as Bearer token in Authorization header
+                              - "username" + "password": Used for HTTP Basic authentication
+                            If both Headers["Authorization"] and SecretRef are specified,
+                            SecretRef takes precedence.
+                          properties:
+                            name:
+                              description: Name of the Secret containing authentication
+                                credentials.
+                              type: string
+                          required:
+                          - name
+                          type: object
+                        source:
+                          description: |-
+                            Source is the URL to fetch content from.
+                            Must be a valid HTTP or HTTPS URL.
+                          type: string
+                        timeout:
+                          default: 30
+                          description: |-
+                            Timeout specifies the request timeout in seconds.
+                            Defaults to 30 seconds if not specified.
+                          format: int32
+                          type: integer
+                      required:
+                      - source
+                      type: object
+                  required:
+                  - type
+                  type: object
+                  x-kubernetes-validations:
+                  - message: text is required when type is Text
+                    rule: self.type != 'Text' || has(self.text)
+                  - message: configMap is required when type is ConfigMap
+                    rule: self.type != 'ConfigMap' || has(self.configMap)
+                  - message: git is required when type is Git
+                    rule: self.type != 'Git' || has(self.git)
+                  - message: url is required when type is URL
+                    rule: self.type != 'URL' || has(self.url)
+                  - message: mountPath is required for Git context type
+                    rule: self.type != 'Git' || has(self.mountPath)
+                type: array
+              credentials:
+                description: |-
+                  Credentials attach Secrets of the namespace (as environment variables or files) to every
+                  attached Agent, before the Agent's own credentials. A credential's env name is passed on to the
+                  job sandbox, like an Agent credential. The Secret can be one of ExternalSecrets below.
+                items:
+                  description: |-
+                    Credential represents a secret that should be available to the agent.
+                    Each credential references a Kubernetes Secret and specifies how to expose it.
+
+                    Mounting behavior depends on whether SecretRef.Key is specified:
+
+                    1. No Key specified + No MountPath: entire Secret as environment variables
+                    2. No Key specified + MountPath: entire Secret as directory (each key becomes a file)
+                    3. Key specified + Env: single key as environment variable
+                    4. Key specified + MountPath: single key as file
+                  properties:
+                    env:
+                      description: |-
+                        Env specifies the environment variable name to expose the secret value.
+                        Only applicable when SecretRef.Key is specified.
+                        If specified, the secret key's value is set as this environment variable.
+                        Example: "GITHUB_TOKEN" for GitHub API access
+                      type: string
+                    fileMode:
+                      description: |-
+                        FileMode specifies the permission mode for mounted files.
+                        Only applicable when MountPath is specified.
+                        Defaults to 0600 (read/write for owner only) for security.
+                        Use 0400 for read-only files like SSH keys.
+                      format: int32
+                      type: integer
+                    mountPath:
+                      description: |-
+                        MountPath specifies where to mount the secret.
+                        - If SecretRef.Key is specified: mounts the single key's value as a file at this path.
+                          Example: "/home/agent/.ssh/id_rsa" for SSH keys
+                        - If SecretRef.Key is not specified: mounts the entire Secret as a directory,
+                          where each key in the Secret becomes a file in the directory.
+                          Example: "/etc/ssl/certs" for a Secret containing ca.crt, client.crt, client.key
+                      type: string
+                    name:
+                      description: Name is a descriptive name for this credential
+                        (for documentation purposes).
+                      type: string
+                    secretRef:
+                      description: SecretRef references the Kubernetes Secret containing
+                        the credential.
+                      properties:
+                        key:
+                          description: |-
+                            Key of the Secret to select.
+                            If not specified, the entire Secret is used:
+                            - With MountPath: mounted as a directory (each key becomes a file)
+                            - Without MountPath: all keys become environment variables
+                            When Key is omitted, the Env field on the Credential is ignored.
+                          type: string
+                        name:
+                          description: Name of the Secret.
+                          type: string
+                      required:
+                      - name
+                      type: object
+                  required:
+                  - name
+                  - secretRef
+                  type: object
+                  x-kubernetes-validations:
+                  - message: env can only be set when secretRef.key is specified
+                    rule: '!has(self.env) || has(self.secretRef.key)'
+                type: array
+              description:
+                description: Description of the Project.
+                type: string
+              displayName:
+                description: DisplayName is a human readable name.
+                type: string
+              externalSecrets:
+                description: |-
+                  ExternalSecrets are Secrets synchronised from an external secret store (OpenBao, Vault,
+                  Bitwarden, ...) by the External Secrets Operator: the controller creates one ExternalSecret per
+                  entry, owned by the Project, and ESO writes the Secret <project>-<name>. Reference that Secret
+                  from Credentials. Needs the External Secrets Operator in the cluster.
+                items:
+                  description: |-
+                    ProjectExternalSecret describes a Secret kept in sync from an external store by the External
+                    Secrets Operator.
+                  properties:
+                    data:
+                      description: Data maps keys of the store to keys of the Secret.
+                      items:
+                        description: ExternalSecretData maps one value of the store
+                          to one key of the Secret.
+                        properties:
+                          key:
+                            description: 'Key is the path of the entry in the store
+                              (for OpenBao KV: the secret path).'
+                            type: string
+                          property:
+                            description: 'Property selects one field of the entry
+                              (for OpenBao KV: the key inside the secret).'
+                            type: string
+                          secretKey:
+                            description: SecretKey is the key in the Kubernetes Secret.
+                            type: string
+                          version:
+                            description: Version of the entry.
+                            type: string
+                        required:
+                        - key
+                        - secretKey
+                        type: object
+                      type: array
+                    dataFrom:
+                      description: DataFrom copies every key of the given store entries
+                        into the Secret.
+                      items:
+                        description: ExternalSecretExtract copies all keys of one
+                          store entry.
+                        properties:
+                          key:
+                            description: Key is the path of the entry in the store.
+                            type: string
+                        required:
+                        - key
+                        type: object
+                      type: array
+                    name:
+                      description: Name of the entry; the Secret is named <project>-<name>.
+                      maxLength: 40
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    refreshInterval:
+                      description: RefreshInterval is how often the store is read
+                        again (default 1h).
+                      type: string
+                    storeRef:
+                      description: StoreRef selects the (Cluster)SecretStore, for
+                        example a ClusterSecretStore backed by OpenBao.
+                      properties:
+                        kind:
+                          default: ClusterSecretStore
+                          description: Kind of the store.
+                          enum:
+                          - SecretStore
+                          - ClusterSecretStore
+                          type: string
+                        name:
+                          description: Name of the store.
+                          type: string
+                      required:
+                      - name
+                      type: object
+                  required:
+                  - name
+                  - storeRef
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              plugins:
+                description: Plugins are added to every attached Agent, before the
+                  Agent's own plugins.
+                items:
+                  description: |-
+                    PluginSpec defines an OpenCode plugin to install from the npm registry.
+                    OpenCode plugins are async TypeScript functions that extend Agent capabilities.
+
+                    OpenCode supports two plugin targets:
+                      - server: backend hooks (tools, auth, events, message interception) — runs in `opencode serve`
+                      - tui: terminal UI extensions (commands, themes, UI slots) — runs during interactive sessions
+
+                    The controller creates a plugin-init container that runs `npm install` to download
+                    the plugin and all its dependencies into a shared /plugins volume. OpenCode loads
+                    plugins from file:///plugins/node_modules/{package} — the executor container does
+                    not need npm installed.
+                  properties:
+                    name:
+                      description: |-
+                        Name is the npm package specifier of the plugin.
+                        Supports standard npm specifier formats:
+                          "cc-safety-net"                    — latest version
+                          "cc-safety-net@0.8.2"             — specific version
+                          "@aexol/opencode-tui"             — scoped package
+                          "@aexol/opencode-tui@^1.0.0"      — version range
+                      minLength: 1
+                      type: string
+                    options:
+                      description: |-
+                        Options is an arbitrary JSON object passed to the plugin function
+                        as the second argument (PluginOptions).
+                        Each plugin defines its own options schema.
+
+                        Example:
+                          options:
+                            endpoint: "http://otel-collector:4318"
+                            verbose: true
+                      x-kubernetes-preserve-unknown-fields: true
+                    target:
+                      default: server
+                      description: |-
+                        Target specifies which OpenCode plugin runtime to load this plugin into.
+                        - "server" (default): loaded by `opencode serve`, provides backend hooks
+                        - "tui": loaded during interactive terminal sessions, provides UI extensions
+                      enum:
+                      - server
+                      - tui
+                      type: string
+                  required:
+                  - name
+                  type: object
+                type: array
+              repos:
+                description: Repos are the repositories of the Project. Every attached
+                  Agent gets all of them.
+                items:
+                  description: |-
+                    ProjectRepo is one Git repository of a Project. Every Agent the Project is attached to
+                    checks it out at ${WORKSPACE_DIR}/<name> and keeps it current, and the name is the
+                    worker project name that Jobs use (Job.spec.project).
+                  properties:
+                    description:
+                      description: Description documents what the repository is for.
+                      type: string
+                    git:
+                      description: Git is the repository (URL, ref, depth, credentials
+                        Secret, sync).
+                      properties:
+                        depth:
+                          default: 1
+                          description: |-
+                            Depth specifies the clone depth for shallow cloning.
+                            1 means shallow clone (fastest), 0 means full clone.
+                            Defaults to 1 for efficiency.
+                          type: integer
+                        path:
+                          description: |-
+                            Path is the path within the repository to mount.
+                            Can be a file or directory. If empty, the entire repository is mounted.
+
+                            Note on .git directory:
+                              - If Path is empty (entire repo): The mounted directory WILL contain .git/
+                              - If Path is specified (subdirectory): The mounted directory will NOT contain .git/
+
+                            Example: ".claude/", "docs/guide.md"
+                          type: string
+                        recurseSubmodules:
+                          description: |-
+                            RecurseSubmodules enables recursive cloning of Git submodules.
+                            If true, submodules are initialized and cloned along with the repository.
+                            Defaults to false (submodules are not cloned).
+                          type: boolean
+                        ref:
+                          default: HEAD
+                          description: |-
+                            Ref is the Git reference (branch, tag, or commit SHA).
+                            Defaults to "HEAD" if not specified.
+                          type: string
+                        repository:
+                          description: |-
+                            Repository is the Git repository URL.
+                            Example: "https://github.com/org/contexts"
+                          type: string
+                        secretRef:
+                          description: |-
+                            SecretRef references a Secret containing Git credentials.
+                            The Secret should contain one of:
+                              - "username" + "password": For HTTPS token-based auth (password can be a PAT)
+                              - "ssh-privatekey": For SSH key-based auth
+                            If not specified, anonymous clone is attempted.
+                          properties:
+                            name:
+                              description: Name of the Secret containing Git credentials.
+                              type: string
+                          required:
+                          - name
+                          type: object
+                        sync:
+                          description: |-
+                            Sync configures automatic synchronization of the Git repository.
+                            Only effective for Agent contexts (ignored for Job contexts).
+                            When enabled, the repository content is kept up-to-date with the remote.
+                          properties:
+                            enabled:
+                              description: |-
+                                Enabled enables periodic sync of the Git repository.
+                                When true, the repo-sync sidecar keeps the Git content up to date; without
+                                it the repository is refreshed once a day.
+                              type: boolean
+                            interval:
+                              description: |-
+                                Interval is the polling interval for checking remote changes.
+                                Default: "5m"; the minimum is 30s.
+                              type: string
+                            policy:
+                              default: HotReload
+                              description: |-
+                                Policy determines how changes are applied.
+                                HotReload (default): the repo-sync sidecar pulls changes in-place, no Pod restart.
+                                Rollout is accepted for compatibility and behaves like HotReload.
+                              enum:
+                              - HotReload
+                              - Rollout
+                              type: string
+                          type: object
+                      required:
+                      - repository
+                      type: object
+                    name:
+                      description: Name of the repository inside the Project; also
+                        its directory under the workspace.
+                      maxLength: 63
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                  required:
+                  - git
+                  - name
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              skills:
+                description: Skills are added to every attached Agent, before the
+                  Agent's own skills.
+                items:
+                  description: "SkillSource defines a source of skills for an agent.\nEach
+                    SkillSource references a Git repository containing SKILL.md files\norganized
+                    as one-folder-per-skill.\n\nThe controller clones the repository,
+                    optionally filters specific skill directories,\nand auto-injects
+                    the mount paths into OpenCode's skills.paths configuration.\nOpenCode
+                    then discovers and loads the skills automatically.\n\nExample:\n\n\tskills:\n\t-
+                    name: official-skills\n\t  git:\n\t    repository: https://github.com/anthropics/skills.git\n\t
+                    \   ref: main\n\t    path: skills/\n\t    names:\n\t    - frontend-design\n\t
+                    \   - webapp-testing"
+                  properties:
+                    git:
+                      description: Git specifies a Git repository containing skills.
+                      properties:
+                        depth:
+                          default: 1
+                          description: |-
+                            Depth specifies the clone depth for shallow cloning.
+                            1 means shallow clone (fastest, default), 0 means full clone.
+                          type: integer
+                        names:
+                          description: |-
+                            Names selects specific skill directories under Path.
+                            Each name corresponds to a skill folder name containing SKILL.md.
+                            If omitted, ALL skills found under Path are included.
+                            Each name must be a simple directory name (no path separators or ".." allowed).
+
+                            Example: ["frontend-design", "webapp-testing"] selects only those two skills
+                            from the repository, ignoring all others.
+                          items:
+                            maxLength: 253
+                            minLength: 1
+                            pattern: ^[a-zA-Z0-9]([a-zA-Z0-9._-]*[a-zA-Z0-9])?$
+                            type: string
+                          type: array
+                          x-kubernetes-list-type: set
+                        path:
+                          description: |-
+                            Path is the base directory within the repository where skills are located.
+                            For example, "skills/" for the anthropics/skills repo structure,
+                            or "engineering/" for domain-organized repos.
+                            If omitted, the repository root is used as the base directory.
+                          type: string
+                        recurseSubmodules:
+                          description: RecurseSubmodules enables recursive cloning
+                            of Git submodules.
+                          type: boolean
+                        ref:
+                          default: HEAD
+                          description: |-
+                            Ref is the Git reference to checkout (branch, tag, or commit SHA).
+                            Defaults to "HEAD" if not specified.
+                            Example: "main", "v2.0.0", "abc123"
+                          type: string
+                        repository:
+                          description: |-
+                            Repository is the Git repository URL.
+                            Supported protocols: https://, http://, git@ (SSH).
+                            Example: "https://github.com/anthropics/skills.git"
+                          type: string
+                        secretRef:
+                          description: |-
+                            SecretRef references a Secret containing Git credentials.
+                            The Secret should contain one of:
+                              - "username" + "password": For HTTPS token-based auth (password can be a PAT)
+                              - "ssh-privatekey": For SSH key-based auth
+                            If not specified, anonymous clone is attempted.
+                            Reuses the same Secret format as context Git.
+                          properties:
+                            name:
+                              description: Name of the Secret containing Git credentials.
+                              type: string
+                          required:
+                          - name
+                          type: object
+                      required:
+                      - repository
+                      type: object
+                    name:
+                      description: |-
+                        Name is a unique identifier for this skill source.
+                        Used for logging, mount path generation (/skills/{name}), and deduplication.
+                        Must be a valid DNS label (lowercase alphanumeric with hyphens).
+                      maxLength: 63
+                      minLength: 1
+                      pattern: ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$
+                      type: string
+                  required:
+                  - name
+                  type: object
+                  x-kubernetes-validations:
+                  - message: git source is required
+                    rule: has(self.git)
+                type: array
+            type: object
+          status:
+            description: ProjectStatus is the observed state of a Project.
+            properties:
+              agents:
+                description: Agents are the Agents of the namespace the Project is
+                  attached to.
+                items:
+                  type: string
+                type: array
+              conditions:
+                description: Conditions of the Project.
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              observedGeneration:
+                description: ObservedGeneration is the generation the status describes.
+                format: int64
+                type: integer
+              secrets:
+                description: Secrets reports the synchronisation of each ExternalSecret
+                  entry.
+                items:
+                  description: ProjectSecretStatus is the state of one ExternalSecret
+                    entry.
+                  properties:
+                    message:
+                      description: Message explains a Secret that is not ready.
+                      type: string
+                    name:
+                      description: Name of the entry.
+                      type: string
+                    ready:
+                      description: Ready is true once the Secret has been synchronised.
+                      type: boolean
+                    secretName:
+                      description: SecretName is the Secret the entry produces.
+                      type: string
+                  required:
+                  - name
+                  - ready
+                  - secretName
+                  type: object
+                type: array
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

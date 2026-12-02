@@ -1,9 +1,9 @@
-# Copyright Contributors to the KubeOpenCode project
+# Copyright Contributors to the kubeadp project
 # Team Agent — the primary agent for demo and local development
 #
 # Full-featured agent with persistence, standby, skills, and context auto-sync.
 #
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: team-agent
@@ -13,7 +13,7 @@ spec:
   profile: "Team shared agent"
   executorImage: ghcr.io/cjblackout/kubeadp-devbox:dev
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
   port: 4096
 
   # Persistence: session history + workspace files survive pod restarts
@@ -53,21 +53,21 @@ spec:
       - skill-creator
       - frontend-design
       - doc-coauthoring
-  - name: kubeopencode-skills
+  - name: kubeadp-skills
     git:
-      repository: https://github.com/kubeopencode/skills.git
+      repository: https://github.com/example/skills.git
       ref: main
-      path: kubeopencode/skills/
+      path: kubeadp/skills/
       names:
       - kubeoc
 
   # Context: auto-sync from Git repository (HotReload = in-place update, no pod restart)
   contexts:
-  - name: kubeopencode-agent
-    description: "KubeOpenCode agent repo — workflows, SOPs, and project knowledge"
+  - name: kubeadp-agent
+    description: "kubeadp agent repo — workflows, SOPs, and project knowledge"
     type: Git
     git:
-      repository: https://github.com/kubeopencode/kubeopencode-agent.git
+      repository: https://github.com/example/kubeadp-agent.git
       ref: main
       sync:
         enabled: true

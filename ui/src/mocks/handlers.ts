@@ -6,15 +6,20 @@ import {
   mockJobs,
   mockAgents,
   mockAgentTemplates,
+  mockAgentSessions,
   mockCronJobs,
   mockCronJobHistory,
   mockRegistries,
   mockConfig,
+  mockAgentQuota,
   paginateList,
 } from './data';
-import type { Job, Agent, AgentTemplate, CronJob, Registry } from '../api/client';
+import type { Job, Agent, AgentTemplate, CronJob, Registry, Team, AgentSession } from '../api/client';
 
 const API_BASE = '/api/v1';
+
+// Tracks the last agent-quota refresh to enforce the 5s rate limit in the mock.
+let lastAgentQuotaRefresh = 0;
 
 function filterByName<T extends { name: string }>(items: T[], name?: string | null): T[] {
   if (!name) return items;
@@ -111,10 +116,101 @@ function buildRegistryListResponse(registries: Registry[], url: URL) {
   return { registries: items, total: filtered.length, pagination };
 }
 
+// computeTeams derives the team view for a namespace from the mock Agents,
+// AgentSessions and Jobs, mirroring the server's internal/teams computation.
+function computeTeams(namespace: string): Team[] {
+  const agents = filterByNamespace(mockAgents, namespace);
+  const groups = new Map<string, Agent[]>();
+  for (const a of agents) {
+    if (!a.peerGroup) continue;
+    const list = groups.get(a.peerGroup) || [];
+    list.push(a);
+    groups.set(a.peerGroup, list);
+  }
+
+  const sessions = filterByNamespace(mockAgentSessions, namespace);
+  const jobs = filterByNamespace(mockJobs, namespace);
+
+  const teams: Team[] = [];
+  for (const [group, members] of groups) {
+    const memberNames = new Set(members.map((m) => m.name));
+    const memberSessions = sessions.filter((s) => memberNames.has(s.agentName));
+    const sessionNames = new Set(memberSessions.map((s) => s.name));
+
+    const isAdopted = (j: Job) => {
+      const origin = j.labels?.['kubeadp.io/origin'];
+      if (origin !== 'session' && origin !== 'external') return false;
+      if (j.labels?.['kubeadp.io/team'] === group) return true;
+      const os = j.labels?.['kubeadp.io/origin-session'];
+      return !!os && sessionNames.has(os);
+    };
+
+    const memberJobs = jobs.filter((j) => j.agentRef && memberNames.has(j.agentRef.name));
+    const adopted = memberJobs.filter(isAdopted).length;
+    const running = memberJobs.filter((j) => j.phase === 'Running').length;
+    const queued = memberJobs.filter((j) => j.phase === 'Pending' || j.phase === 'Queued').length;
+
+    const membersView = members
+      .map((m) => {
+        const mJobs = memberJobs.filter((j) => j.agentRef?.name === m.name);
+        const active = mJobs.filter((j) => j.phase === 'Running' || j.phase === 'Pending' || j.phase === 'Queued').length;
+        const mSessions = memberSessions
+          .filter((s) => s.agentName === m.name)
+          .map((s) => ({
+            name: s.name,
+            phase: s.phase,
+            engine: s.engine,
+            restarts: s.restartCount ?? 0,
+            jobs: memberJobs
+              .filter((j) => isAdopted(j) && j.labels?.['kubeadp.io/origin-session'] === s.name)
+              .map((j) => ({ name: j.name, state: j.phase })),
+          }));
+        return {
+          name: m.name,
+          role: (m.role || 'worker') as 'worker' | 'orchestrator',
+          ready: !!m.serverStatus?.ready,
+          suspended: !!m.serverStatus?.suspended,
+          activeJobs: active,
+          sessions: mSessions.length ? mSessions : undefined,
+        };
+      })
+      .sort((a, b) => a.name.localeCompare(b.name));
+
+    const valid = membersView.every((m) => m.ready);
+    teams.push({
+      group,
+      secretName: `kubeadp-group-${group}`,
+      valid,
+      members: membersView,
+      jobs: { running, queued, adopted },
+      conditions: [
+        {
+          type: 'TeamValid',
+          status: valid ? 'True' : 'False',
+          reason: valid ? 'AllMembersReady' : 'SomeMembersNotReady',
+          message: valid ? 'All team members are ready' : 'One or more team members are not ready',
+        },
+      ],
+    });
+  }
+  return teams.sort((a, b) => a.group.localeCompare(b.group));
+}
+
+function buildAgentSessionListResponse(sessions: AgentSession[], url: URL) {
+  const params = parseListParams(url);
+  let filtered = filterByName(sessions, params.name);
+  if (params.phase) {
+    filtered = filtered.filter((s) => s.phase === params.phase);
+  }
+  filtered = sortByCreatedAt(filtered, params.sortOrder);
+  const { items, pagination } = paginateList(filtered, params.limit, params.offset);
+  return { sessions: items, total: filtered.length, pagination };
+}
+
 export const handlers = [
   // === Server info ===
   http.get(`${API_BASE}/info`, () => {
-    return HttpResponse.json({ version: '0.0.15-mock' });
+    return HttpResponse.json({ version: '0.0.15-mock', auth: { mode: 'token' } });
   }),
 
   // === Namespaces ===
@@ -131,7 +227,7 @@ export const handlers = [
     const url = new URL(request.url);
     if (url.searchParams.get('output') === 'yaml') {
       return new HttpResponse(
-        `apiVersion: kubeopencode.io/v1alpha1\nkind: KubeOpenCodeConfig\nmetadata:\n  name: cluster\nspec:\n  cleanup:\n    ttlSecondsAfterFinished: 86400\n    maxRetainedJobs: 100`,
+        `apiVersion: kubeadp.io/v1alpha1\nkind: KubeadpConfig\nmetadata:\n  name: cluster\nspec:\n  cleanup:\n    ttlSecondsAfterFinished: 86400\n    maxRetainedJobs: 100`,
         { headers: { 'Content-Type': 'text/plain' } },
       );
     }
@@ -159,7 +255,7 @@ export const handlers = [
     }
     if (url.searchParams.get('output') === 'yaml') {
       return new HttpResponse(
-        `apiVersion: kubeopencode.io/v1alpha1\nkind: Job\nmetadata:\n  name: ${name}\n  namespace: ${namespace}\nspec:\n  agentRef:\n    name: ${job.agentRef?.name || 'unknown'}\n  description: "${job.description || ''}"`,
+        `apiVersion: kubeadp.io/v1alpha1\nkind: Job\nmetadata:\n  name: ${name}\n  namespace: ${namespace}\nspec:\n  agentRef:\n    name: ${job.agentRef?.name || 'unknown'}\n  description: "${job.description || ''}"`,
         { headers: { 'Content-Type': 'text/plain' } },
       );
     }
@@ -196,6 +292,15 @@ export const handlers = [
       return HttpResponse.json({ error: 'job not found' }, { status: 404 });
     }
     return HttpResponse.json({ ...job, phase: 'Completed' });
+  }),
+
+  http.post(`${API_BASE}/namespaces/:namespace/jobs/:name/quota-override`, ({ params }) => {
+    const { namespace, name } = params;
+    const job = mockJobs.find((t) => t.namespace === namespace && t.name === name);
+    if (!job) {
+      return HttpResponse.json({ error: 'job not found' }, { status: 404 });
+    }
+    return HttpResponse.json({ overridden: true });
   }),
 
   // Job logs - SSE stream
@@ -261,7 +366,7 @@ export const handlers = [
     }
     if (url.searchParams.get('output') === 'yaml') {
       return new HttpResponse(
-        `apiVersion: kubeopencode.io/v1alpha1\nkind: Agent\nmetadata:\n  name: ${name}\n  namespace: ${namespace}\nspec:\n  executorImage: ${agent.executorImage || ''}\n  agentImage: ${agent.agentImage || ''}\n  workspaceDir: ${agent.workspaceDir || '/workspace'}`,
+        `apiVersion: kubeadp.io/v1alpha1\nkind: Agent\nmetadata:\n  name: ${name}\n  namespace: ${namespace}\nspec:\n  executorImage: ${agent.executorImage || ''}\n  agentImage: ${agent.agentImage || ''}\n  workspaceDir: ${agent.workspaceDir || '/workspace'}`,
         { headers: { 'Content-Type': 'text/plain' } },
       );
     }
@@ -311,6 +416,34 @@ export const handlers = [
     }
     const body = await request.text();
     return new HttpResponse(body, { headers: { 'Content-Type': 'text/plain' } });
+  }),
+
+  // Agent quota snapshot (GET is the initial, cached read; the panel never polls)
+  http.get(`${API_BASE}/namespaces/:namespace/agents/:name/quota`, ({ params }) => {
+    const { namespace, name } = params;
+    const agent = mockAgents.find((a) => a.namespace === namespace && a.name === name);
+    if (!agent) {
+      return HttpResponse.json({ error: 'agent not found' }, { status: 404 });
+    }
+    return HttpResponse.json(mockAgentQuota);
+  }),
+
+  // Explicit refresh: POST then replace. Rate-limited to one per 5s (429 + Retry-After).
+  http.post(`${API_BASE}/namespaces/:namespace/agents/:name/quota/refresh`, ({ params }) => {
+    const { namespace, name } = params;
+    const agent = mockAgents.find((a) => a.namespace === namespace && a.name === name);
+    if (!agent) {
+      return HttpResponse.json({ error: 'agent not found' }, { status: 404 });
+    }
+    const now = Date.now();
+    if (now - lastAgentQuotaRefresh < 5000) {
+      return new HttpResponse(JSON.stringify({ error: 'quota refresh rate limited' }), {
+        status: 429,
+        headers: { 'Content-Type': 'application/json', 'Retry-After': '5' },
+      });
+    }
+    lastAgentQuotaRefresh = now;
+    return HttpResponse.json(mockAgentQuota);
   }),
 
   http.get(`${API_BASE}/namespaces/:namespace/agents/:name/share`, ({ params }) => {
@@ -373,6 +506,110 @@ export const handlers = [
     });
   }),
 
+  // === Teams (computed from agents, sessions and jobs) ===
+  http.get(`${API_BASE}/namespaces/:namespace/teams`, ({ params }) => {
+    const ns = params.namespace as string;
+    const teams = computeTeams(ns);
+    return HttpResponse.json({ teams, total: teams.length });
+  }),
+
+  http.get(`${API_BASE}/namespaces/:namespace/teams/:group`, ({ params }) => {
+    const ns = params.namespace as string;
+    const group = params.group as string;
+    const team = computeTeams(ns).find((t) => t.group === group);
+    if (!team) {
+      return HttpResponse.json({ error: 'Team not found' }, { status: 404 });
+    }
+    return HttpResponse.json(team);
+  }),
+
+  // === Agent Sessions ===
+  http.get(`${API_BASE}/agentsessions`, ({ request }) => {
+    const url = new URL(request.url);
+    return HttpResponse.json(buildAgentSessionListResponse(mockAgentSessions, url));
+  }),
+
+  http.get(`${API_BASE}/namespaces/:namespace/agentsessions`, ({ params, request }) => {
+    const url = new URL(request.url);
+    const filtered = filterByNamespace(mockAgentSessions, params.namespace as string);
+    return HttpResponse.json(buildAgentSessionListResponse(filtered, url));
+  }),
+
+  http.get(`${API_BASE}/namespaces/:namespace/agentsessions/:name`, ({ params }) => {
+    const { namespace, name } = params;
+    const session = mockAgentSessions.find((s) => s.namespace === namespace && s.name === name);
+    if (!session) {
+      return HttpResponse.json({ error: 'agentsession not found' }, { status: 404 });
+    }
+    return HttpResponse.json(session);
+  }),
+
+  http.post(`${API_BASE}/namespaces/:namespace/agentsessions`, async ({ params, request }) => {
+    const { namespace } = params;
+    const body = await request.json() as Record<string, unknown>;
+    const newSession: AgentSession = {
+      name: (body.name as string) || `sess-${Date.now()}`,
+      namespace: namespace as string,
+      agentName: (body.agentName as string) || 'orchestrator-agent',
+      engine: body.engine as string,
+      phase: 'Pending',
+      paused: false,
+      controlled: false,
+      createdAt: new Date().toISOString(),
+    };
+    return HttpResponse.json(newSession, { status: 201 });
+  }),
+
+  http.delete(`${API_BASE}/namespaces/:namespace/agentsessions/:name`, ({ params }) => {
+    const { namespace, name } = params;
+    const session = mockAgentSessions.find((s) => s.namespace === namespace && s.name === name);
+    if (!session) {
+      return HttpResponse.json({ error: 'agentsession not found' }, { status: 404 });
+    }
+    return new HttpResponse(null, { status: 204 });
+  }),
+
+  http.post(`${API_BASE}/namespaces/:namespace/agentsessions/:name/start`, ({ params }) => {
+    const { namespace, name } = params;
+    const session = mockAgentSessions.find((s) => s.namespace === namespace && s.name === name);
+    if (!session) {
+      return HttpResponse.json({ error: 'agentsession not found' }, { status: 404 });
+    }
+    return HttpResponse.json({ ...session, phase: 'Running', paused: false, pid: 4242 });
+  }),
+
+  http.post(`${API_BASE}/namespaces/:namespace/agentsessions/:name/stop`, ({ params }) => {
+    const { namespace, name } = params;
+    const session = mockAgentSessions.find((s) => s.namespace === namespace && s.name === name);
+    if (!session) {
+      return HttpResponse.json({ error: 'agentsession not found' }, { status: 404 });
+    }
+    return HttpResponse.json({ ...session, phase: 'Stopped', paused: true });
+  }),
+
+  http.post(`${API_BASE}/namespaces/:namespace/agentsessions/:name/restart`, ({ params }) => {
+    const { namespace, name } = params;
+    const session = mockAgentSessions.find((s) => s.namespace === namespace && s.name === name);
+    if (!session) {
+      return HttpResponse.json({ error: 'agentsession not found' }, { status: 404 });
+    }
+    return HttpResponse.json({ ...session, phase: 'Running', restartCount: (session.restartCount ?? 0) + 1 });
+  }),
+
+  http.get(`${API_BASE}/namespaces/:namespace/agentsessions/:name/log`, ({ params }) => {
+    const { name } = params;
+    return new HttpResponse(
+      `[${name}] session log line 1\n[${name}] session log line 2\n[${name}] session log line 3\n`,
+      { headers: { 'Content-Type': 'text/plain' } },
+    );
+  }),
+
+  http.post(`${API_BASE}/namespaces/:namespace/agentsessions/:name/message`, async ({ params, request }) => {
+    const { name } = params;
+    const body = await request.json() as Record<string, unknown>;
+    return HttpResponse.json({ message: `delivered to ${name}: ${body.text ?? ''}` });
+  }),
+
   // === CronJobs ===
   http.get(`${API_BASE}/cronjobs`, ({ request }) => {
     const url = new URL(request.url);
@@ -394,7 +631,7 @@ export const handlers = [
     }
     if (url.searchParams.get('output') === 'yaml') {
       return new HttpResponse(
-        `apiVersion: kubeopencode.io/v1alpha1\nkind: CronJob\nmetadata:\n  name: ${name}\n  namespace: ${namespace}\nspec:\n  schedule: "${cronJob.schedule}"\n  concurrencyPolicy: ${cronJob.concurrencyPolicy}\n  maxRetainedJobs: ${cronJob.maxRetainedJobs || 10}\n  jobTemplate:\n    spec:\n      agentRef:\n        name: ${cronJob.jobTemplate.agentRef?.name || 'unknown'}\n      description: "${cronJob.jobTemplate.description || ''}"`,
+        `apiVersion: kubeadp.io/v1alpha1\nkind: CronJob\nmetadata:\n  name: ${name}\n  namespace: ${namespace}\nspec:\n  schedule: "${cronJob.schedule}"\n  concurrencyPolicy: ${cronJob.concurrencyPolicy}\n  maxRetainedJobs: ${cronJob.maxRetainedJobs || 10}\n  jobTemplate:\n    spec:\n      agentRef:\n        name: ${cronJob.jobTemplate.agentRef?.name || 'unknown'}\n      description: "${cronJob.jobTemplate.description || ''}"`,
         { headers: { 'Content-Type': 'text/plain' } },
       );
     }
@@ -484,7 +721,7 @@ export const handlers = [
     const { name } = params;
     const url = new URL(request.url);
     const historyJobs = mockCronJobHistory.filter(
-      (t) => t.labels?.['kubeopencode.io/cronjob'] === name,
+      (t) => t.labels?.['kubeadp.io/cronjob'] === name,
     );
     return HttpResponse.json(buildJobListResponse(historyJobs.length > 0 ? historyJobs : mockCronJobHistory, url));
   }),
@@ -549,7 +786,7 @@ export const handlers = [
     }
     if (url.searchParams.get('output') === 'yaml') {
       return new HttpResponse(
-        `apiVersion: kubeopencode.io/v1alpha1\nkind: AgentTemplate\nmetadata:\n  name: ${name}\n  namespace: ${namespace}\nspec:\n  executorImage: ${template.executorImage || ''}\n  agentImage: ${template.agentImage || ''}\n  workspaceDir: ${template.workspaceDir || '/workspace'}`,
+        `apiVersion: kubeadp.io/v1alpha1\nkind: AgentTemplate\nmetadata:\n  name: ${name}\n  namespace: ${namespace}\nspec:\n  executorImage: ${template.executorImage || ''}\n  agentImage: ${template.agentImage || ''}\n  workspaceDir: ${template.workspaceDir || '/workspace'}`,
         { headers: { 'Content-Type': 'text/plain' } },
       );
     }
@@ -577,7 +814,7 @@ export const handlers = [
     }
     if (url.searchParams.get('output') === 'yaml') {
       return new HttpResponse(
-        `apiVersion: kubeopencode.io/v1alpha1\nkind: Registry\nmetadata:\n  name: ${name}\n  namespace: ${namespace}\nspec:\n  images:\n  - name: example\n    image: ghcr.io/kubeopencode/example:latest`,
+        `apiVersion: kubeadp.io/v1alpha1\nkind: Registry\nmetadata:\n  name: ${name}\n  namespace: ${namespace}\nspec:\n  images:\n  - name: example\n    image: ghcr.io/cjblackout/example:latest`,
         { headers: { 'Content-Type': 'text/plain' } },
       );
     }

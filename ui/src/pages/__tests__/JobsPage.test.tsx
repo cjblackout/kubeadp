@@ -48,6 +48,66 @@ describe('JobsPage', () => {
     expect(screen.queryByText('fix-auth-bug')).not.toBeInTheDocument();
   });
 
+  it('renders an origin chip for adopted jobs and links to the session', async () => {
+    document.cookie = 'kubeadp_namespace=test;path=/';
+
+    server.use(
+      http.get('/api/v1/namespaces/:namespace/jobs', () =>
+        HttpResponse.json({
+          total: 3,
+          jobs: [
+            {
+              name: 'gen-api-docs',
+              namespace: 'test',
+              phase: 'Running',
+              agentRef: { name: 'pod-agent' },
+              createdAt: '2026-03-31T08:25:00Z',
+              labels: {
+                'kubeadp.io/origin': 'session',
+                'kubeadp.io/team': 'dev-team',
+                'kubeadp.io/origin-session': 's1',
+              },
+            },
+            {
+              name: 'run-e2e-sweep',
+              namespace: 'test',
+              phase: 'Queued',
+              agentRef: { name: 'pod-agent' },
+              createdAt: '2026-03-31T08:35:00Z',
+              labels: {
+                'kubeadp.io/origin': 'external',
+                'kubeadp.io/origin-session': 's1',
+              },
+            },
+            {
+              name: 'implement-caching',
+              namespace: 'test',
+              phase: 'Running',
+              agentRef: { name: 'server-agent' },
+              createdAt: '2026-03-31T08:00:00Z',
+            },
+          ],
+        })
+      )
+    );
+
+    renderWithProviders(<JobsPage />, { initialEntries: ['/jobs'] });
+
+    await waitFor(() => {
+      expect(screen.getByText('gen-api-docs')).toBeInTheDocument();
+    });
+
+    // Both adopted jobs render an origin chip that links to their session
+    const sessionLinks = screen
+      .getAllByRole('link')
+      .filter((a) => a.getAttribute('href') === '/sessions/test/s1');
+    expect(sessionLinks.length).toBe(2);
+
+    // Direct job (no origin label): plain "direct" text, not a link
+    const direct = screen.getByText('direct');
+    expect(direct.closest('a')).toBeNull();
+  });
+
   it('shows error state when API fails', async () => {
     server.use(
       http.get('/api/v1/jobs', () => {

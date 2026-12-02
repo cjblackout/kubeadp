@@ -51,6 +51,25 @@ describe('JobCreatePage', () => {
     expect(submitButton).toBeDisabled();
   });
 
+  it('shows a warn quota warning when the selected agent has a violation', async () => {
+    renderWithProviders(<JobCreatePage />, { initialEntries: ['/jobs/create?agent=default/opencode-agent'] });
+
+    // opencode-agent is Warn with a current violation in the mock data
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent(/will be held/);
+    });
+    expect(screen.getByRole('status')).toHaveTextContent('opencode-agent');
+  });
+
+  it('shows a strict denial warning when the selected agent is exhausted', async () => {
+    renderWithProviders(<JobCreatePage />, { initialEntries: ['/jobs/create?agent=production/prod-agent'] });
+
+    // prod-agent is Strict with 0% available in the mock data
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent(/will be denied/);
+    });
+  });
+
   it('enables Create Job button when description and agent are set', async () => {
     const user = userEvent.setup();
     renderWithProviders(<JobCreatePage />, { initialEntries: ['/jobs/create'] });

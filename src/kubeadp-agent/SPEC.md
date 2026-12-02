@@ -80,7 +80,9 @@ A job has exactly one status (serde `kebab-case`): `running`, `done`, `failed`,
 - `killed`: killed through the kill/control path.
 - `incomplete`: process exited cleanly but produced no structured `SUCCESS` with
   non-empty response text.
-- `quota-exhausted`: log shows an upstream quota/rate-limit signal; classified
+- `quota-exhausted`: log shows an upstream quota/rate-limit signal (plain
+  stderr text, agy `result` events, claude `result`/`system` events, or
+  opencode `error` events, excluding non-error stream events); classified
   early instead of waiting for the print timeout.
 
 Terminal statuses: `done`, `failed`, `self-terminated`, `killed`, `incomplete`,
@@ -92,6 +94,14 @@ check when no start time was recorded); (2) an explicitly recorded `killed` is
 retained; (3) a freshly created row with no PID younger than two minutes stays
 `running`; (4) otherwise the exit code and the (lossily decoded) log determine
 the status.
+
+#### Log Planes (Data vs. Control)
+Job logs mix two planes; status and signal detection (`determine_status_from_signals`, `has_quota_exhaustion_signal`, `has_pending_background_task_signal`) uses an explicit allowlist (`classify_log_line`) so **only Control-plane lines** are scanned, never Data-plane text:
+
+| Plane | Meaning | Examples |
+|---|---|---|
+| **Data** | Engine/model content (never scanned for status signals) | Model text, tool inputs/outputs, file contents, final answer `response`/`result` text, non-error stream events (`step_update`, `tool_use`, `text`, `assistant`, `result` with `is_error: false`) |
+| **Control** | Worker/engine state & provider errors (structured error/status fields and plain non-JSON stderr/control lines) | opencode `{"type":"error",...}` (error fields only), claude `result` (`is_error: true` or error subtype; error fields only) & `system` (`api_retry`/`rate_limit_event` rejected/exhausted), agy failing `event:"result"` (`result.error` only), worker-prefixed `[agent-run:ctl] ` lines, plain non-JSON stderr/exit/provider error lines |
 
 The kill/control path signals only after a PID sanity check: the process must
 be alive, its documented start time must match, and its `/proc` command line or
@@ -148,6 +158,7 @@ file; the exceptions are listed at the end of this section.
 | 2 | `supervisor_state` (one row), `session_state` (one row per session) | session supervisor | legacy JSON state file (imported once, renamed `*.migrated`) |
 | 3 | `a2a_message`, `a2a_expiry` | the A2A sink and delivery ladder of the hosting pod | the per-run inbox directories of the earlier phases; the `<state_root>/a2a-inbox/<run>/` directory survives only as the run key |
 | 7 | `a2a_audit`; relax `a2a_message.framed` to nullable | the A2A audit store + the inbox purge | the `NOT NULL` on `a2a_message.framed` (SQLite cannot relax it in place, so migration 7 rebuilds the table idempotently once) |
+| 8 | `applied_sessions` | the sessions API (`PUT`/`DELETE /api/v1/sessions/{name}`) | — |
 
 Version 6 is reserved for the stream-3 step C1 `jobset`/`jobset_member`
 tables (a parallel patch); this step appends 7 so both additive migrations can
@@ -179,6 +190,9 @@ a2a_audit(run_id TEXT NOT NULL, message_id TEXT NOT NULL,
        timestamp INTEGER NOT NULL, PRIMARY KEY (run_id, message_id, outcome))
 run_meta(run_id TEXT PRIMARY KEY, kind TEXT NOT NULL, paused INTEGER NOT NULL DEFAULT 0,
        compact_summary TEXT, compacted_at INTEGER, forked_from TEXT,
+       updated_at INTEGER NOT NULL)
+applied_sessions(name TEXT PRIMARY KEY, config_json TEXT NOT NULL,
+       config_hash TEXT NOT NULL, created_at INTEGER NOT NULL,
        updated_at INTEGER NOT NULL)
 ```
 `jobset`/`jobset_member` are planned (§13.1); `run_meta` is implemented. The per-run A2A
@@ -591,19 +605,42 @@ died, `3` supervisor state unreadable / no state in the database,
 
 ### 4.5 Sessions API
 ```
-GET  /api/v1/sessions
-GET  /api/v1/sessions/{name}
-POST /api/v1/sessions/{name}/start
-POST /api/v1/sessions/{name}/stop
-POST /api/v1/sessions/{name}/restart
-GET  /api/v1/sessions/{name}/log?tail=<n>
-POST /api/v1/sessions/{name}/message
+GET    /api/v1/sessions
+GET    /api/v1/sessions/{name}
+PUT    /api/v1/sessions/{name}
+DELETE /api/v1/sessions/{name}
+POST   /api/v1/sessions/{name}/start
+POST   /api/v1/sessions/{name}/stop
+POST   /api/v1/sessions/{name}/restart
+GET    /api/v1/sessions/{name}/log?tail=<n>
+POST   /api/v1/sessions/{name}/message
+GET    /api/v1/sessions/{name}/attach?mode=ro|rw   (WebSocket)
 ```
 Session state JSON: `{name,status,pid,start_time,start_time_epoch,uptime_secs,
-restart_count,last_exit_reason,last_health_result,paused,controlled,engine}`;
+restart_count,last_exit_reason,last_health_result,paused,controlled,engine,
+config_hash,source}`; `source` is `"file"` or `"api"`, and `config_hash` is
+the SHA-256 hex digest of the canonicalized (sorted-keys) session config JSON.
 `engine_ready` (a boolean) is additionally present for engines with a warm-up
 (opencode) and absent otherwise. Unknown session →
 `404 {"error":"no session named '<name>'","code":"session_not_found"}`.
+
+- `PUT /api/v1/sessions/{name}`: declaratively creates or hot-replaces a
+  dynamic session (body = per-session JSON object of §4.2, max 64 KiB;
+  name validated as lowercase RFC1123-like 1..=63 chars and not an 8-hex job id;
+  at most 256 API-applied sessions; rate-limited to 60/min per caller with
+  `429 rate_limited` + `Retry-After`). File-defined sessions are immutable
+  through the API (`409 session_defined_in_file`). Returns `201` (created) or
+  `200` (replaced or unchanged) with session state JSON plus `config_hash` and
+  `applied: "created"|"replaced"|"unchanged"`.
+- `DELETE /api/v1/sessions/{name}`: gracefully stops and removes an
+  API-applied session from supervision and `applied_sessions` while keeping its
+  workdir and transcripts on disk (`204`; `404 session_not_found`; `409
+  session_defined_in_file`).
+- On startup, `applied_sessions` are loaded after file sessions; any name
+  present in both is shadowed by the file session, logged, and reported in
+  `GET /api/v1/sessions` under `"shadowed"`.
+- `GET /api/v1/capabilities` includes `"features": ["sessions.apply", "session.attach"]` for
+  the orchestrator role (omitted for workers).
 
 - `stop`: marks paused; status reports `stopped` (unless already `failed`).
 - `start`: unpauses a live thread or respawns a dead one. `restart`: restarts the
@@ -611,6 +648,21 @@ restart_count,last_exit_reason,last_health_result,paused,controlled,engine}`;
 - `log`: sanitized ring-buffer lines with secret redaction; `tail` defaults 5000,
   clamped `1..4_000_000`; ring bounded (default `session_log_ring_bytes` 500 000).
   Injected message text must never appear in the log endpoint.
+- `attach` (`GET /api/v1/sessions/{name}/attach?mode=ro|rw`, WebSocket, bearer auth only):
+  replays up to 64 KiB of the redacted ring buffer, then streams live redacted PTY
+  output as BINARY frames and `{"type":"state",...}` / `{"type":"error",...}` TEXT
+  frames. Client BINARY = raw input (`rw` only, 1 MiB/s limit), TEXT
+  `{"type":"resize","cols":N,"rows":M}` (clamped `1..=500`, `rw` only). Max 4
+  attachments per session (`429 too_many_attachments`), max 1 `rw` (`409
+  writer_busy`), max client frame 64 KiB (close `1009`), idle timeout 30 min (close
+  `1001`), slow reader >1 MiB behind disconnected. `claude`: attaches to supervised
+  PTY master; `opencode`: spawns `opencode attach` in a fresh PTY (`503 not_ready`
+  during warm-up); `agy`: `AgyEngine::session_command` launches `agy --conversation <id>`
+  in the session's supervised PTY (sharing `SessionControl::pty_broadcaster` / `pty_input`),
+  falling back to `stream-json` when disabled via `KUBEADP_AGY_PTY_INTERACTIVE=false`/`0`
+  or unavailable via `--help` probe, with the chosen `transport` reported in the `state`
+  frame; `POST /message` on an `agy` session with an active `rw` attachment is refused
+  with `409 interactive_tui_attached`; other engines: `409 not_attachable`.
 - `message` body `{"text"}`: trim; reject empty/>`MESSAGE_MAX_BYTES` (8192);
   PASTE `ESC[200~ payload ESC[201~` + one `\r`; sanitize (embedded `ESC[201~`
   removed wholesale, controls stripped, `\r`→`\n`); per-(session,sender) budget
@@ -1737,6 +1789,12 @@ sections; they are the separate trusted config of §4.2.
 | `agy_path` | `AGENT_RUN_AGY_PATH` | `/usr/local/libexec/agy` |
 | `claude_path` | `AGENT_RUN_CLAUDE_PATH` | `claude`; binary for claude jobs |
 | `opencode_path` | `AGENT_RUN_OPENCODE_PATH` | `opencode`; binary for opencode jobs |
+
+`[quota]`:
+| Key | Env | Default / Notes |
+|---|---|---|
+| `opencode_tap` | `KUBEADP_QUOTA_OPENCODE_TAP` | `true`; loopback reverse proxy harvesting opencode provider response headers (`via = passive`, `source = native`). Bypassed in sandbox `net: relay` mode (explicit probe still works). |
+| `probe_opencode` | `KUBEADP_QUOTA_PROBE_OPENCODE` | `true`; explicit provider probe on `POST /api/v1/quota/refresh` and `admit()` (10s timeout; 401/403/404 skipped for 6h per provider+endpoint). |
 | `default_model` | `AGENT_RUN_DEFAULT_MODEL` | passed to jobs |
 | `default_effort` | `AGENT_RUN_DEFAULT_EFFORT` | reasoning effort |
 | `default_base_branch` | `AGENT_RUN_DEFAULT_BASE_BRANCH` | `main` |
@@ -2060,7 +2118,7 @@ code. Rows are removed when they reach `implemented` and nothing else in the
 section is outstanding.
 
 ### 13.1 State store (§2.3)
-Implemented: migrations 1–7 (`jobs`, supervisor and session state, heartbeat in milliseconds, `jobset`/`jobset_member` with the one-time import of `jobsets.json`, `a2a_message`/`a2a_expiry`, `run_meta`, `a2a_audit`), WAL with busy timeout, refusal of a newer `user_version`, the run registry as a view. Nothing outstanding.
+Implemented: migrations 1–8 (`jobs`, supervisor and session state, heartbeat in milliseconds, `jobset`/`jobset_member` with the one-time import of `jobsets.json`, `a2a_message`/`a2a_expiry`, `run_meta`, `a2a_audit`, `applied_sessions`), WAL with busy timeout, refusal of a newer `user_version`, the run registry as a view. Nothing outstanding.
 
 ### 13.2 Engines (§3, §5.4, §5.5)
 | Item | Status | Note |
@@ -2105,7 +2163,7 @@ Implemented: the sandbox (§6.1–§6.9 including the per-agent delivery socket)
 
 ## Operator requirements (Task CRD parity)
 
-The KubeOpenCode `Task` CRD (`api/v1alpha1/task_types.go`), the typed client (`internal/kubeadp/jobs.go`) and the controller (`internal/controller/task_actions.go`, `job_sync.go`) use the job API as follows; no worker change is required for the action types:
+The kubeadp `Task` CRD (`api/v1alpha1/task_types.go`), the typed client (`internal/kubeadp/jobs.go`) and the controller (`internal/controller/task_actions.go`, `job_sync.go`) use the job API as follows; no worker change is required for the action types:
 
 - `actionRequests` `resume` calls `POST /api/v1/jobs/{id}/pause` with `{"paused": false}`; `unrevert` calls `POST /api/v1/jobs/{id}/revert` with an empty `commit`; `retry` calls `POST /api/v1/jobs/{id}/retry`.
 - Start options sent by `task-submit` in `POST /api/v1/jobs`: `project`, `prompt`, `engine`, `model`, `effort`, `git_ref`, `sandbox`, `plan`, `print_timeout`, `proxy`, `jobset_id`, `add_dirs`, `hindsight`, `hindsight_bank`, `hindsight_query`, `from_worktree`, `from_patch_content`, `max_runtime`. The job API has no `mode`.

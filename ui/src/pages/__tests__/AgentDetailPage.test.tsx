@@ -1,6 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
+import { server } from '../../mocks/server';
 import { renderWithProviders } from '../../test/utils';
 import AgentDetailPage from '../AgentDetailPage';
 import { Route, Routes } from 'react-router-dom';
@@ -52,7 +54,7 @@ describe('AgentDetailPage', () => {
 
     await waitFor(() => {
       expect(screen.getByText('Executor Image')).toBeInTheDocument();
-      expect(screen.getByText('ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest')).toBeInTheDocument();
+      expect(screen.getByText('ghcr.io/cjblackout/kubeadp-devbox:latest')).toBeInTheDocument();
     });
 
     expect(screen.getByText('KubeADP / Worker Image')).toBeInTheDocument();
@@ -66,6 +68,45 @@ describe('AgentDetailPage', () => {
       expect(screen.getByText('Workspace Directory')).toBeInTheDocument();
       expect(screen.getByText('/workspace')).toBeInTheDocument();
     });
+  });
+
+  it('shows a Team panel for agents in a peer group', async () => {
+    renderAgentDetailPage('test', 'server-agent');
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'server-agent' })).toBeInTheDocument();
+    });
+
+    // The panel header and the shared secret name
+    await waitFor(() => {
+      expect(screen.getByText('Team')).toBeInTheDocument();
+    });
+    expect(screen.getByText('kubeadp-group-dev-team')).toBeInTheDocument();
+
+    // "View team" links to the team detail page
+    expect(
+      screen.getByText('View team').closest('a')
+    ).toHaveAttribute('href', '/teams/test/dev-team');
+
+    // The other members are listed and link to their agent pages
+    expect(screen.getByText('pod-agent').closest('a')).toHaveAttribute(
+      'href',
+      '/agents/test/pod-agent'
+    );
+    expect(screen.getByText('suspended-agent').closest('a')).toHaveAttribute(
+      'href',
+      '/agents/test/suspended-agent'
+    );
+  });
+
+  it('does not show a Team panel for agents without a peer group', async () => {
+    renderAgentDetailPage('default', 'opencode-agent');
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'opencode-agent' })).toBeInTheDocument();
+    });
+
+    expect(screen.queryByText('View team')).not.toBeInTheDocument();
   });
 
   it('shows max concurrent jobs', async () => {
@@ -171,7 +212,7 @@ describe('AgentDetailPage', () => {
 
     await waitFor(() => {
       expect(screen.getByText('Plugins (2)')).toBeInTheDocument();
-      expect(screen.getByText('@kubeopencode/opencode-slack-plugin')).toBeInTheDocument();
+      expect(screen.getByText('@kubeadp/opencode-slack-plugin')).toBeInTheDocument();
       expect(screen.getByText('opencode-plugin-otel')).toBeInTheDocument();
     });
 

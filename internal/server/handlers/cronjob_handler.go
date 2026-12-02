@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package handlers
 
@@ -16,8 +16,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
-	"github.com/kubeopencode/kubeopencode/internal/server/types"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
 // CronJobHandler handles cronjob-related HTTP requests
@@ -55,16 +55,16 @@ func (h *CronJobHandler) listCronJobs(w http.ResponseWriter, r *http.Request, na
 		return
 	}
 
-	var cronJobList kubeopenv1alpha1.CronJobList
+	var cronJobList kubeadpv1alpha1.CronJobList
 	listOpts := BuildListOptions(namespace, filterOpts)
 
 	if err := k8sClient.List(ctx, &cronJobList, listOpts...); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to list CronJobs", err.Error())
+		writeK8sError(w, "Failed to list CronJobs", err)
 		return
 	}
 
 	// Filter by name
-	var filteredItems []kubeopenv1alpha1.CronJob
+	var filteredItems []kubeadpv1alpha1.CronJob
 	for _, ct := range cronJobList.Items {
 		if !MatchesNameFilter(ct.Name, filterOpts.Name) {
 			continue
@@ -109,7 +109,7 @@ func (h *CronJobHandler) Get(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "name")
 	k8sClient := h.getClient(r)
 
-	var cronJob kubeopenv1alpha1.CronJob
+	var cronJob kubeadpv1alpha1.CronJob
 	if err := k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: name}, &cronJob); err != nil {
 		writeError(w, http.StatusNotFound, "CronJob not found", err.Error())
 		return
@@ -161,7 +161,7 @@ func (h *CronJobHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cronJob := &kubeopenv1alpha1.CronJob{}
+	cronJob := &kubeadpv1alpha1.CronJob{}
 	cronJob.Namespace = namespace
 
 	if req.Name != "" {
@@ -176,7 +176,7 @@ func (h *CronJobHandler) Create(w http.ResponseWriter, r *http.Request) {
 		cronJob.Spec.TimeZone = &req.TimeZone
 	}
 	if req.ConcurrencyPolicy != "" {
-		cronJob.Spec.ConcurrencyPolicy = kubeopenv1alpha1.ConcurrencyPolicy(req.ConcurrencyPolicy)
+		cronJob.Spec.ConcurrencyPolicy = kubeadpv1alpha1.ConcurrencyPolicy(req.ConcurrencyPolicy)
 	}
 	if req.Suspend {
 		cronJob.Spec.Suspend = &req.Suspend
@@ -189,24 +189,24 @@ func (h *CronJobHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Build job template
-	jobSpec := kubeopenv1alpha1.JobSpec{}
+	jobSpec := kubeadpv1alpha1.JobSpec{}
 	if req.Description != "" {
 		jobSpec.Description = &req.Description
 	}
 	if req.AgentRef != nil {
-		jobSpec.AgentRef = &kubeopenv1alpha1.AgentReference{Name: req.AgentRef.Name}
+		jobSpec.AgentRef = &kubeadpv1alpha1.AgentReference{Name: req.AgentRef.Name}
 	}
 	if req.TemplateRef != nil {
-		jobSpec.TemplateRef = &kubeopenv1alpha1.AgentTemplateReference{Name: req.TemplateRef.Name}
+		jobSpec.TemplateRef = &kubeadpv1alpha1.AgentTemplateReference{Name: req.TemplateRef.Name}
 	}
 	for _, c := range req.Contexts {
-		item := kubeopenv1alpha1.ContextItem{
+		item := kubeadpv1alpha1.ContextItem{
 			Name:        c.Name,
 			Description: c.Description,
 			MountPath:   c.MountPath,
 		}
 		if c.Type == "Text" {
-			item.Type = kubeopenv1alpha1.ContextTypeText
+			item.Type = kubeadpv1alpha1.ContextTypeText
 			item.Text = c.Text
 		}
 		jobSpec.Contexts = append(jobSpec.Contexts, item)
@@ -215,12 +215,12 @@ func (h *CronJobHandler) Create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "Invalid job options", err.Error())
 		return
 	}
-	cronJob.Spec.JobTemplate = kubeopenv1alpha1.JobTemplateSpec{
+	cronJob.Spec.JobTemplate = kubeadpv1alpha1.JobTemplateSpec{
 		Spec: jobSpec,
 	}
 
 	if err := k8sClient.Create(r.Context(), cronJob); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to create CronJob", err.Error())
+		writeK8sError(w, "Failed to create CronJob", err)
 		return
 	}
 
@@ -234,7 +234,7 @@ func (h *CronJobHandler) Update(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "name")
 	k8sClient := h.getClient(r)
 
-	var existing kubeopenv1alpha1.CronJob
+	var existing kubeadpv1alpha1.CronJob
 	if err := k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: name}, &existing); err != nil {
 		writeError(w, http.StatusNotFound, "CronJob not found", err.Error())
 		return
@@ -250,7 +250,7 @@ func (h *CronJobHandler) Update(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		var submitted kubeopenv1alpha1.CronJob
+		var submitted kubeadpv1alpha1.CronJob
 		if err := yaml.Unmarshal(body, &submitted); err != nil {
 			writeError(w, http.StatusBadRequest, "Invalid YAML", err.Error())
 			return
@@ -258,7 +258,7 @@ func (h *CronJobHandler) Update(w http.ResponseWriter, r *http.Request) {
 
 		existing.Spec = submitted.Spec
 		if err := k8sClient.Update(r.Context(), &existing); err != nil {
-			writeError(w, http.StatusInternalServerError, "Failed to update CronJob", err.Error())
+			writeK8sError(w, "Failed to update CronJob", err)
 			return
 		}
 
@@ -280,7 +280,7 @@ func (h *CronJobHandler) Update(w http.ResponseWriter, r *http.Request) {
 		existing.Spec.TimeZone = req.TimeZone
 	}
 	if req.ConcurrencyPolicy != "" {
-		existing.Spec.ConcurrencyPolicy = kubeopenv1alpha1.ConcurrencyPolicy(req.ConcurrencyPolicy)
+		existing.Spec.ConcurrencyPolicy = kubeadpv1alpha1.ConcurrencyPolicy(req.ConcurrencyPolicy)
 	}
 	if req.Suspend != nil {
 		existing.Spec.Suspend = req.Suspend
@@ -296,7 +296,7 @@ func (h *CronJobHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := k8sClient.Update(r.Context(), &existing); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to update CronJob", err.Error())
+		writeK8sError(w, "Failed to update CronJob", err)
 		return
 	}
 
@@ -309,14 +309,14 @@ func (h *CronJobHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "name")
 	k8sClient := h.getClient(r)
 
-	var cronJob kubeopenv1alpha1.CronJob
+	var cronJob kubeadpv1alpha1.CronJob
 	if err := k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: name}, &cronJob); err != nil {
 		writeError(w, http.StatusNotFound, "CronJob not found", err.Error())
 		return
 	}
 
 	if err := k8sClient.Delete(r.Context(), &cronJob); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to delete CronJob", err.Error())
+		writeK8sError(w, "Failed to delete CronJob", err)
 		return
 	}
 
@@ -338,7 +338,7 @@ func (h *CronJobHandler) setSuspendState(w http.ResponseWriter, r *http.Request,
 	name := chi.URLParam(r, "name")
 	k8sClient := h.getClient(r)
 
-	var cronJob kubeopenv1alpha1.CronJob
+	var cronJob kubeadpv1alpha1.CronJob
 	if err := k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: name}, &cronJob); err != nil {
 		writeError(w, http.StatusNotFound, "CronJob not found", err.Error())
 		return
@@ -346,7 +346,7 @@ func (h *CronJobHandler) setSuspendState(w http.ResponseWriter, r *http.Request,
 
 	cronJob.Spec.Suspend = &suspend
 	if err := k8sClient.Update(r.Context(), &cronJob); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to update CronJob", err.Error())
+		writeK8sError(w, "Failed to update CronJob", err)
 		return
 	}
 
@@ -359,7 +359,7 @@ func (h *CronJobHandler) Trigger(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "name")
 	k8sClient := h.getClient(r)
 
-	var cronJob kubeopenv1alpha1.CronJob
+	var cronJob kubeadpv1alpha1.CronJob
 	if err := k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: name}, &cronJob); err != nil {
 		writeError(w, http.StatusNotFound, "CronJob not found", err.Error())
 		return
@@ -368,10 +368,10 @@ func (h *CronJobHandler) Trigger(w http.ResponseWriter, r *http.Request) {
 	if cronJob.Annotations == nil {
 		cronJob.Annotations = make(map[string]string)
 	}
-	cronJob.Annotations[kubeopenv1alpha1.CronJobTriggerAnnotation] = "true"
+	cronJob.Annotations[kubeadpv1alpha1.CronJobTriggerAnnotation] = "true"
 
 	if err := k8sClient.Update(r.Context(), &cronJob); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to trigger CronJob", err.Error())
+		writeK8sError(w, "Failed to trigger CronJob", err)
 		return
 	}
 
@@ -392,12 +392,12 @@ func (h *CronJobHandler) History(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var jobList kubeopenv1alpha1.JobList
+	var jobList kubeadpv1alpha1.JobList
 	if err := k8sClient.List(r.Context(), &jobList,
 		client.InNamespace(namespace),
-		client.MatchingLabels{kubeopenv1alpha1.CronJobLabelKey: name},
+		client.MatchingLabels{kubeadpv1alpha1.CronJobLabelKey: name},
 	); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to list child Jobs", err.Error())
+		writeK8sError(w, "Failed to list child Jobs", err)
 		return
 	}
 
@@ -431,7 +431,7 @@ func (h *CronJobHandler) History(w http.ResponseWriter, r *http.Request) {
 }
 
 // cronJobToResponse converts a CronJob CR to API response format
-func cronJobToResponse(ct *kubeopenv1alpha1.CronJob) types.CronJobResponse {
+func cronJobToResponse(ct *kubeadpv1alpha1.CronJob) types.CronJobResponse {
 	resp := types.CronJobResponse{
 		Name:              ct.Name,
 		Namespace:         ct.Namespace,

@@ -19,15 +19,15 @@ These defaults align with the Kubernetes Restricted Pod Security Standard and ar
 Override the default security context for tighter or workload-specific settings using `podSpec.securityContext`:
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: hardened-agent
 spec:
   profile: "Security-hardened agent with strict container settings"
-  executorImage: ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest
+  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
   podSpec:
     securityContext:
       runAsNonRoot: true
@@ -47,15 +47,15 @@ spec:
 Use `podSpec.podSecurityContext` to configure security attributes that apply to the entire Pod (all containers):
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: uid-agent
 spec:
   profile: "Agent running as specific user and group"
-  executorImage: ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest
+  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
   podSpec:
     podSecurityContext:
       runAsUser: 1000
@@ -73,15 +73,15 @@ spec:
 Configure advanced Pod settings using `podSpec`:
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: advanced-agent
 spec:
   profile: "Advanced agent with gVisor isolation and GPU scheduling"
-  executorImage: ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest
+  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
   podSpec:
     # Labels for NetworkPolicy, monitoring, etc.
     labels:
@@ -104,15 +104,15 @@ spec:
 Expose additional ports on the Agent's Service and Deployment using `extraPorts`. This is useful for [Docker-in-Docker](../use-cases/docker-in-docker.md) scenarios where containers inside the agent need to be accessible from outside — for example, web application UIs, VS Code server, or database ports.
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: dev-agent
 spec:
   profile: "Development agent with extra port exposure"
-  executorImage: ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest
+  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
   port: 4096
   extraPorts:
     - name: webapp
@@ -149,13 +149,13 @@ the executor container. These are appended after controller-managed env vars, so
 controller defaults when necessary.
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: corp-agent
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
   podSpec:
     extraEnv:
       # Plain value
@@ -220,13 +220,13 @@ If you are running an older version or a custom system image, you can apply the 
 `podSpec.systemContainers`:
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: AgentTemplate
 metadata:
   name: ocp-base
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
   podSpec:
     systemContainers:
       gitInit:
@@ -245,13 +245,13 @@ If your GitLab/GitHub uses a private CA that is not covered by `caBundle` (e.g.,
 CA per container type), you can mount it specifically into git containers:
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: corp-git-agent
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
   podSpec:
     extraVolumes:
       - name: corp-ca
@@ -293,13 +293,13 @@ spec:
 Inject npm authentication only into the `plugin-init` container without exposing it to the executor:
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: plugin-agent
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
   plugins:
     - name: "@corp/opencode-plugin@1.0.0"
   podSpec:
@@ -323,13 +323,13 @@ template defines `podSpec`, those values are inherited.
 
 ```yaml
 # Template defines base systemContainers
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: AgentTemplate
 metadata:
   name: ocp-base
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
   podSpec:
     systemContainers:
       gitInit:
@@ -340,7 +340,7 @@ spec:
 ---
 # Agent inherits the template's podSpec (including systemContainers)
 # because Agent has no podSpec of its own
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: my-agent
@@ -351,7 +351,7 @@ spec:
 
 ---
 # Agent overrides podSpec entirely — must repeat systemContainers if needed
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: my-agent-custom

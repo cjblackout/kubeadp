@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package handlers
 
@@ -14,9 +14,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
-	"github.com/kubeopencode/kubeopencode/internal/controller"
-	"github.com/kubeopencode/kubeopencode/internal/server/types"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/controller"
+	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
 // AgentTemplateHandler handles agent template-related HTTP requests
@@ -44,16 +44,16 @@ func (h *AgentTemplateHandler) ListAll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var tmplList kubeopenv1alpha1.AgentTemplateList
+	var tmplList kubeadpv1alpha1.AgentTemplateList
 	listOpts := BuildListOptions("", filterOpts)
 
 	if err := k8sClient.List(ctx, &tmplList, listOpts...); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to list agent templates", err.Error())
+		writeK8sError(w, "Failed to list agent templates", err)
 		return
 	}
 
 	// Filter by name (in-memory)
-	var filteredItems []kubeopenv1alpha1.AgentTemplate
+	var filteredItems []kubeadpv1alpha1.AgentTemplate
 	for _, tmpl := range tmplList.Items {
 		if MatchesNameFilter(tmpl.Name, filterOpts.Name) {
 			filteredItems = append(filteredItems, tmpl)
@@ -112,16 +112,16 @@ func (h *AgentTemplateHandler) List(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var tmplList kubeopenv1alpha1.AgentTemplateList
+	var tmplList kubeadpv1alpha1.AgentTemplateList
 	listOpts := BuildListOptions(namespace, filterOpts)
 
 	if err := k8sClient.List(ctx, &tmplList, listOpts...); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to list agent templates", err.Error())
+		writeK8sError(w, "Failed to list agent templates", err)
 		return
 	}
 
 	// Filter by name (in-memory)
-	var filteredItems []kubeopenv1alpha1.AgentTemplate
+	var filteredItems []kubeadpv1alpha1.AgentTemplate
 	for _, tmpl := range tmplList.Items {
 		if MatchesNameFilter(tmpl.Name, filterOpts.Name) {
 			filteredItems = append(filteredItems, tmpl)
@@ -175,7 +175,7 @@ func (h *AgentTemplateHandler) Get(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	k8sClient := h.getClient(ctx)
 
-	var tmpl kubeopenv1alpha1.AgentTemplate
+	var tmpl kubeadpv1alpha1.AgentTemplate
 	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &tmpl); err != nil {
 		writeError(w, http.StatusNotFound, "AgentTemplate not found", err.Error())
 		return
@@ -184,7 +184,7 @@ func (h *AgentTemplateHandler) Get(w http.ResponseWriter, r *http.Request) {
 	resp := templateToResponse(&tmpl)
 
 	// Count referencing agents
-	var agentList kubeopenv1alpha1.AgentList
+	var agentList kubeadpv1alpha1.AgentList
 	if err := k8sClient.List(ctx, &agentList,
 		client.InNamespace(namespace),
 		client.MatchingLabels{controller.LabelAgentTemplate: name},
@@ -212,7 +212,7 @@ func (h *AgentTemplateHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tmpl := &kubeopenv1alpha1.AgentTemplate{}
+	tmpl := &kubeadpv1alpha1.AgentTemplate{}
 	tmpl.Name = req.Name
 	tmpl.Namespace = namespace
 	tmpl.Spec.WorkspaceDir = req.WorkspaceDir
@@ -241,7 +241,7 @@ func (h *AgentTemplateHandler) Create(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, "AgentTemplate already exists", err.Error())
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "Failed to create agent template", err.Error())
+		writeK8sError(w, "Failed to create agent template", err)
 		return
 	}
 
@@ -255,18 +255,18 @@ func (h *AgentTemplateHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	k8sClient := h.getClient(ctx)
 
-	var tmpl kubeopenv1alpha1.AgentTemplate
+	var tmpl kubeadpv1alpha1.AgentTemplate
 	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &tmpl); err != nil {
 		if apierrors.IsNotFound(err) {
 			writeError(w, http.StatusNotFound, "AgentTemplate not found", err.Error())
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "Failed to get agent template", err.Error())
+		writeK8sError(w, "Failed to get agent template", err)
 		return
 	}
 
 	if err := k8sClient.Delete(ctx, &tmpl); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to delete agent template", err.Error())
+		writeK8sError(w, "Failed to delete agent template", err)
 		return
 	}
 
@@ -287,25 +287,25 @@ func (h *AgentTemplateHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var submitted kubeopenv1alpha1.AgentTemplate
+	var submitted kubeadpv1alpha1.AgentTemplate
 	if err := yaml.Unmarshal(body, &submitted); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid YAML", err.Error())
 		return
 	}
 
-	var existing kubeopenv1alpha1.AgentTemplate
+	var existing kubeadpv1alpha1.AgentTemplate
 	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &existing); err != nil {
 		if apierrors.IsNotFound(err) {
 			writeError(w, http.StatusNotFound, "AgentTemplate not found", err.Error())
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "Failed to get agent template", err.Error())
+		writeK8sError(w, "Failed to get agent template", err)
 		return
 	}
 
 	existing.Spec = submitted.Spec
 	if err := k8sClient.Update(ctx, &existing); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to update agent template", err.Error())
+		writeK8sError(w, "Failed to update agent template", err)
 		return
 	}
 
@@ -313,7 +313,7 @@ func (h *AgentTemplateHandler) Update(w http.ResponseWriter, r *http.Request) {
 }
 
 // templateToResponse converts an AgentTemplate CRD to an API response
-func templateToResponse(tmpl *kubeopenv1alpha1.AgentTemplate) types.AgentTemplateResponse {
+func templateToResponse(tmpl *kubeadpv1alpha1.AgentTemplate) types.AgentTemplateResponse {
 	return types.AgentTemplateResponse{
 		Name:               tmpl.Name,
 		Namespace:          tmpl.Namespace,
@@ -342,7 +342,7 @@ func templateToResponse(tmpl *kubeopenv1alpha1.AgentTemplate) types.AgentTemplat
 
 // countReferencingAgents counts agents referencing each template using a single
 // list call per unique namespace (instead of one call per template).
-func (h *AgentTemplateHandler) countReferencingAgents(ctx context.Context, k8sClient client.Client, templates []kubeopenv1alpha1.AgentTemplate) []int {
+func (h *AgentTemplateHandler) countReferencingAgents(ctx context.Context, k8sClient client.Client, templates []kubeadpv1alpha1.AgentTemplate) []int {
 	counts := make([]int, len(templates))
 	if len(templates) == 0 {
 		return counts
@@ -357,7 +357,7 @@ func (h *AgentTemplateHandler) countReferencingAgents(ctx context.Context, k8sCl
 	// Single agent list per namespace, build count map
 	countMap := make(map[string]map[string]int) // namespace -> templateName -> count
 	for ns := range namespaces {
-		var agentList kubeopenv1alpha1.AgentList
+		var agentList kubeadpv1alpha1.AgentList
 		if err := k8sClient.List(ctx, &agentList, client.InNamespace(ns)); err != nil {
 			continue
 		}

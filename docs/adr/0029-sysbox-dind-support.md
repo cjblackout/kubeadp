@@ -10,11 +10,11 @@ Accepted
 
 ## Context
 
-KubeOpenCode runs AI agents as containers on Kubernetes. Some workloads require the ability to run Docker, Podman, or Kind clusters inside these containers — for example:
+kubeadp runs AI agents as containers on Kubernetes. Some workloads require the ability to run Docker, Podman, or Kind clusters inside these containers — for example:
 
 - **E2E testing**: Agent tasks that need a Kind cluster to run integration/E2E tests against Kubernetes APIs
 - **Container builds**: Agent tasks that build and push container images
-- **Development environments**: Developers using KubeOpenCode as a cloud dev environment who need local container runtime access
+- **Development environments**: Developers using kubeadp as a cloud dev environment who need local container runtime access
 
 The fundamental challenge is that Kind works by running Kubernetes nodes as Docker containers, which means the agent container must behave like a lightweight VM capable of running nested containers with system-level processes (kubelet, containerd).
 
@@ -133,7 +133,7 @@ securityContext:
 - Extra abstraction layer adds complexity
 - Outer container still runs privileged (but isolated from user)
 
-**Recommendation:** Good reference architecture. Consider if KubeOpenCode needs a similar self-contained approach in the future.
+**Recommendation:** Good reference architecture. Consider if kubeadp needs a similar self-contained approach in the future.
 
 ### Option 5: Kata Containers / MicroVM
 
@@ -198,10 +198,10 @@ For controlled dev/test environments where security risk is acceptable. Quickest
 
 For enterprise multi-tenant scenarios, evaluate Kata Containers / MicroVM or a self-contained approach inspired by Coder Envbox.
 
-### Impact on KubeOpenCode
+### Impact on kubeadp
 
 - **No core code changes required** — all approaches are cluster-level infrastructure concerns
-- KubeOpenCode's Agent `podSpec` already supports `runtimeClassName` passthrough
+- kubeadp's Agent `podSpec` already supports `runtimeClassName` passthrough
 - A dedicated documentation page will guide cluster administrators on configuring their cluster for DinD workloads
 - E2E testing documentation will reference Sysbox as the primary recommended approach
 
@@ -211,7 +211,7 @@ For enterprise multi-tenant scenarios, evaluate Kata Containers / MicroVM or a s
 
 - Users get a clear, documented path to enable DinD workloads
 - Multiple options accommodate different enterprise environments (Docker-native, RHEL/OpenShift, high-security)
-- No KubeOpenCode code changes needed
+- No kubeadp code changes needed
 - Users who don't need DinD are completely unaffected
 
 ### Negative

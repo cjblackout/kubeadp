@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package controller
 
@@ -21,7 +21,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 const (
@@ -45,16 +45,16 @@ type RegistryReconciler struct {
 	HTTPClient *http.Client
 }
 
-// +kubebuilder:rbac:groups=kubeopencode.io,resources=registries,verbs=get;list;watch;update;patch
-// +kubebuilder:rbac:groups=kubeopencode.io,resources=registries/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=kubeopencode.io,resources=registries/finalizers,verbs=update
+// +kubebuilder:rbac:groups=kubeadp.io,resources=registries,verbs=get;list;watch;update;patch
+// +kubebuilder:rbac:groups=kubeadp.io,resources=registries/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=kubeadp.io,resources=registries/finalizers,verbs=update
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch
 
 // Reconcile handles Registry reconciliation.
 func (r *RegistryReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
 
-	var registry kubeopenv1alpha1.Registry
+	var registry kubeadpv1alpha1.Registry
 	if err := r.Get(ctx, req.NamespacedName, &registry); err != nil {
 		if apierrors.IsNotFound(err) {
 			return ctrl.Result{}, nil
@@ -71,17 +71,17 @@ func (r *RegistryReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	// Build summary
 	readyCount := 0
 	for i := range imageStatuses {
-		if imageStatuses[i].Phase == kubeopenv1alpha1.AssetPhaseReady {
+		if imageStatuses[i].Phase == kubeadpv1alpha1.AssetPhaseReady {
 			readyCount++
 		}
 	}
 	for i := range skillStatuses {
-		if skillStatuses[i].Phase == kubeopenv1alpha1.AssetPhaseReady {
+		if skillStatuses[i].Phase == kubeadpv1alpha1.AssetPhaseReady {
 			readyCount++
 		}
 	}
 	for i := range pluginStatuses {
-		if pluginStatuses[i].Phase == kubeopenv1alpha1.AssetPhaseReady {
+		if pluginStatuses[i].Phase == kubeadpv1alpha1.AssetPhaseReady {
 			readyCount++
 		}
 	}
@@ -93,7 +93,7 @@ func (r *RegistryReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	registry.Status.Images = imageStatuses
 	registry.Status.Skills = skillStatuses
 	registry.Status.Plugins = pluginStatuses
-	registry.Status.Summary = kubeopenv1alpha1.StatusSummary{
+	registry.Status.Summary = kubeadpv1alpha1.StatusSummary{
 		Images:     len(imageStatuses),
 		Skills:     len(skillStatuses),
 		Plugins:    len(pluginStatuses),
@@ -147,18 +147,18 @@ func (r *RegistryReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 // For Phase 1, we validate the image reference format.
 // Full registry API (HEAD manifest) checks will be added when go-containerregistry
 // is added as a dependency.
-func (r *RegistryReconciler) checkImages(ctx context.Context, registry *kubeopenv1alpha1.Registry) []kubeopenv1alpha1.ImageStatus {
+func (r *RegistryReconciler) checkImages(ctx context.Context, registry *kubeadpv1alpha1.Registry) []kubeadpv1alpha1.ImageStatus {
 	if len(registry.Spec.Images) == 0 {
 		return nil
 	}
 
-	statuses := make([]kubeopenv1alpha1.ImageStatus, len(registry.Spec.Images))
+	statuses := make([]kubeadpv1alpha1.ImageStatus, len(registry.Spec.Images))
 	sem := make(chan struct{}, maxConcurrentChecks)
 
 	var wg sync.WaitGroup
 	for i, img := range registry.Spec.Images {
 		wg.Add(1)
-		go func(idx int, image kubeopenv1alpha1.RegistryImage) {
+		go func(idx int, image kubeadpv1alpha1.RegistryImage) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
@@ -167,7 +167,7 @@ func (r *RegistryReconciler) checkImages(ctx context.Context, registry *kubeopen
 			defer cancel()
 
 			now := metav1.Now()
-			status := kubeopenv1alpha1.ImageStatus{
+			status := kubeadpv1alpha1.ImageStatus{
 				Name:        image.Name,
 				Image:       image.Image,
 				LastChecked: &now,
@@ -175,7 +175,7 @@ func (r *RegistryReconciler) checkImages(ctx context.Context, registry *kubeopen
 
 			// Validate image reference format
 			if strings.TrimSpace(image.Image) == "" {
-				status.Phase = kubeopenv1alpha1.AssetPhaseUnavailable
+				status.Phase = kubeadpv1alpha1.AssetPhaseUnavailable
 				status.Message = "image reference is empty"
 				statuses[idx] = status
 				return
@@ -184,10 +184,10 @@ func (r *RegistryReconciler) checkImages(ctx context.Context, registry *kubeopen
 			// Check if the image is reachable via registry API
 			digest, err := r.checkImageExists(checkCtx, image)
 			if err != nil {
-				status.Phase = kubeopenv1alpha1.AssetPhaseUnavailable
+				status.Phase = kubeadpv1alpha1.AssetPhaseUnavailable
 				status.Message = err.Error()
 			} else {
-				status.Phase = kubeopenv1alpha1.AssetPhaseReady
+				status.Phase = kubeadpv1alpha1.AssetPhaseReady
 				status.Digest = digest
 			}
 
@@ -203,7 +203,7 @@ func (r *RegistryReconciler) checkImages(ctx context.Context, registry *kubeopen
 // Phase 1: basic format validation only (non-empty string).
 // A full implementation will use go-containerregistry's remote.Head()
 // to verify the image exists in the registry via a manifest HEAD request.
-func (r *RegistryReconciler) checkImageExists(_ context.Context, image kubeopenv1alpha1.RegistryImage) (string, error) {
+func (r *RegistryReconciler) checkImageExists(_ context.Context, image kubeadpv1alpha1.RegistryImage) (string, error) {
 	ref := image.Image
 
 	// Accept any non-empty reference. Docker Hub shorthand like "ubuntu" or
@@ -220,37 +220,37 @@ func (r *RegistryReconciler) checkImageExists(_ context.Context, image kubeopenv
 }
 
 // checkSkills validates each registered skill source in parallel.
-func (r *RegistryReconciler) checkSkills(ctx context.Context, registry *kubeopenv1alpha1.Registry) []kubeopenv1alpha1.SkillStatus {
+func (r *RegistryReconciler) checkSkills(ctx context.Context, registry *kubeadpv1alpha1.Registry) []kubeadpv1alpha1.SkillStatus {
 	if len(registry.Spec.Skills) == 0 {
 		return nil
 	}
 
-	statuses := make([]kubeopenv1alpha1.SkillStatus, len(registry.Spec.Skills))
+	statuses := make([]kubeadpv1alpha1.SkillStatus, len(registry.Spec.Skills))
 	sem := make(chan struct{}, maxConcurrentChecks)
 
 	var wg sync.WaitGroup
 	for i, skill := range registry.Spec.Skills {
 		wg.Add(1)
-		go func(idx int, skill kubeopenv1alpha1.RegistrySkill) {
+		go func(idx int, skill kubeadpv1alpha1.RegistrySkill) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
 
 			now := metav1.Now()
-			status := kubeopenv1alpha1.SkillStatus{
+			status := kubeadpv1alpha1.SkillStatus{
 				Name:        skill.Name,
 				LastChecked: &now,
 			}
 
 			if skill.Git == nil {
-				status.Phase = kubeopenv1alpha1.AssetPhaseUnavailable
+				status.Phase = kubeadpv1alpha1.AssetPhaseUnavailable
 				status.Message = "no git source specified"
 				statuses[idx] = status
 				return
 			}
 
 			if skill.Git.Repository == "" {
-				status.Phase = kubeopenv1alpha1.AssetPhaseUnavailable
+				status.Phase = kubeadpv1alpha1.AssetPhaseUnavailable
 				status.Message = "git repository URL is empty"
 				statuses[idx] = status
 				return
@@ -262,7 +262,7 @@ func (r *RegistryReconciler) checkSkills(ctx context.Context, registry *kubeopen
 			if !strings.HasPrefix(skill.Git.Repository, "https://") &&
 				!strings.HasPrefix(skill.Git.Repository, "http://") &&
 				!strings.HasPrefix(skill.Git.Repository, "git@") {
-				status.Phase = kubeopenv1alpha1.AssetPhaseUnavailable
+				status.Phase = kubeadpv1alpha1.AssetPhaseUnavailable
 				status.Message = fmt.Sprintf("unsupported repository URL scheme: %s", skill.Git.Repository)
 				statuses[idx] = status
 				return
@@ -276,14 +276,14 @@ func (r *RegistryReconciler) checkSkills(ctx context.Context, registry *kubeopen
 					Name:      skill.Git.SecretRef.Name,
 				}
 				if err := r.Get(ctx, secretKey, &secret); err != nil {
-					status.Phase = kubeopenv1alpha1.AssetPhaseUnavailable
+					status.Phase = kubeadpv1alpha1.AssetPhaseUnavailable
 					status.Message = fmt.Sprintf("git secret %q not found", skill.Git.SecretRef.Name)
 					statuses[idx] = status
 					return
 				}
 			}
 
-			status.Phase = kubeopenv1alpha1.AssetPhaseReady
+			status.Phase = kubeadpv1alpha1.AssetPhaseReady
 			statuses[idx] = status
 		}(i, skill)
 	}
@@ -293,18 +293,18 @@ func (r *RegistryReconciler) checkSkills(ctx context.Context, registry *kubeopen
 }
 
 // checkPlugins validates each registered plugin in parallel.
-func (r *RegistryReconciler) checkPlugins(ctx context.Context, registry *kubeopenv1alpha1.Registry) []kubeopenv1alpha1.PluginStatus {
+func (r *RegistryReconciler) checkPlugins(ctx context.Context, registry *kubeadpv1alpha1.Registry) []kubeadpv1alpha1.PluginStatus {
 	if len(registry.Spec.Plugins) == 0 {
 		return nil
 	}
 
-	statuses := make([]kubeopenv1alpha1.PluginStatus, len(registry.Spec.Plugins))
+	statuses := make([]kubeadpv1alpha1.PluginStatus, len(registry.Spec.Plugins))
 	sem := make(chan struct{}, maxConcurrentChecks)
 
 	var wg sync.WaitGroup
 	for i, plugin := range registry.Spec.Plugins {
 		wg.Add(1)
-		go func(idx int, plugin kubeopenv1alpha1.RegistryPlugin) {
+		go func(idx int, plugin kubeadpv1alpha1.RegistryPlugin) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
@@ -313,13 +313,13 @@ func (r *RegistryReconciler) checkPlugins(ctx context.Context, registry *kubeope
 			defer cancel()
 
 			now := metav1.Now()
-			status := kubeopenv1alpha1.PluginStatus{
+			status := kubeadpv1alpha1.PluginStatus{
 				Name:        plugin.Name,
 				LastChecked: &now,
 			}
 
 			if strings.TrimSpace(plugin.Plugin.Name) == "" {
-				status.Phase = kubeopenv1alpha1.AssetPhaseUnavailable
+				status.Phase = kubeadpv1alpha1.AssetPhaseUnavailable
 				status.Message = "plugin npm package name is empty"
 				statuses[idx] = status
 				return
@@ -329,10 +329,10 @@ func (r *RegistryReconciler) checkPlugins(ctx context.Context, registry *kubeope
 			npmURL := registry.Spec.NpmRegistryURL
 			version, err := r.checkNpmPackage(checkCtx, plugin.Plugin.Name, npmURL)
 			if err != nil {
-				status.Phase = kubeopenv1alpha1.AssetPhaseUnavailable
+				status.Phase = kubeadpv1alpha1.AssetPhaseUnavailable
 				status.Message = err.Error()
 			} else {
-				status.Phase = kubeopenv1alpha1.AssetPhaseReady
+				status.Phase = kubeadpv1alpha1.AssetPhaseReady
 				status.ResolvedVersion = version
 			}
 
@@ -472,6 +472,6 @@ func parseNpmSpec(spec string) (string, string) {
 // SetupWithManager sets up the controller with the Manager.
 func (r *RegistryReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&kubeopenv1alpha1.Registry{}).
+		For(&kubeadpv1alpha1.Registry{}).
 		Complete(r)
 }

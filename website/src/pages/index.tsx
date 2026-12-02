@@ -9,9 +9,9 @@ import CodeBlock from '@theme/CodeBlock';
 
 import styles from './index.module.css';
 
-const GITHUB_REPO = 'kubeopencode/kubeopencode';
+const GITHUB_REPO = 'cjblackout/kubeadp';
 
-const agentYaml = `apiVersion: kubeopencode.io/v1alpha1
+const agentYaml = `apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: dev-agent
@@ -25,7 +25,7 @@ spec:
   standby:
     idleTimeout: "30m"`;
 
-const jobYaml = `apiVersion: kubeopencode.io/v1alpha1
+const jobYaml = `apiVersion: kubeadp.io/v1alpha1
 kind: Job
 metadata:
   name: update-dependencies
@@ -36,9 +36,9 @@ spec:
     Update all dependencies to latest versions.
     Run tests and create a pull request.`;
 
-const helmInstallCmd = `helm repo add kubeopencode https://kubeopencode.github.io/kubeopencode
-helm install kubeopencode kubeopencode/kubeopencode \\
-  --namespace kubeopencode-system --create-namespace`;
+const helmInstallCmd = `helm repo add kubeadp https://cjblackout.github.io/kubeadp
+helm install kubeadp kubeadp/kubeadp \\
+  --namespace kubeadp-system --create-namespace`;
 
 // Hook to fetch GitHub star count
 function useGitHubStars(): number | null {

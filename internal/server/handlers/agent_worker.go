@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package handlers
 
@@ -6,18 +6,20 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
-	"github.com/kubeopencode/kubeopencode/internal/controller"
-	"github.com/kubeopencode/kubeopencode/internal/kubeadp"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/controller"
+	"github.com/cjblackout/kubeadp/internal/kubeadp"
 )
 
 var agentWorkerLog = ctrl.Log.WithName("agent-worker")
@@ -36,10 +38,10 @@ func NewAgentWorkerHandler(c client.Client, clusterDomain string) *AgentWorkerHa
 	}
 }
 
-func (h *AgentWorkerHandler) resolveAgentClient(ctx context.Context, namespace, agentName string) (*kubeadp.Client, *kubeopenv1alpha1.Agent, error) {
+func (h *AgentWorkerHandler) resolveAgentClient(ctx context.Context, namespace, agentName string) (*kubeadp.Client, *kubeadpv1alpha1.Agent, error) {
 	k8sClient := clientFromContext(ctx, h.defaultClient)
 
-	var agent kubeopenv1alpha1.Agent
+	var agent kubeadpv1alpha1.Agent
 	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: agentName}, &agent); err != nil {
 		return nil, nil, fmt.Errorf("agent %q not found: %w", agentName, err)
 	}
@@ -74,8 +76,8 @@ func (h *AgentWorkerHandler) resolveAgentClient(ctx context.Context, namespace, 
 const agyQueryTimeout = 20 * time.Second
 
 // usesAgy reports whether the Agent's engine is agy.
-func usesAgy(agent *kubeopenv1alpha1.Agent) bool {
-	return agent != nil && agent.Spec.Engine != nil && *agent.Spec.Engine == kubeopenv1alpha1.AgentEngineAgy
+func usesAgy(agent *kubeadpv1alpha1.Agent) bool {
+	return agent != nil && agent.Spec.Engine != nil && *agent.Spec.Engine == kubeadpv1alpha1.AgentEngineAgy
 }
 
 // Info handles GET .../agents/{name}/worker/info
@@ -172,6 +174,127 @@ func (h *AgentWorkerHandler) Quota(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, quota)
+}
+
+// QuotaV2 handles GET .../agents/{name}/quota — the provider-backed quota view.
+// It returns the cached snapshot mirrored by the controller into the Agent's
+// status plus the current enforcement mode; it never triggers a provider call.
+func (h *AgentWorkerHandler) QuotaV2(w http.ResponseWriter, r *http.Request) {
+	ns := chi.URLParam(r, "namespace")
+	name := chi.URLParam(r, "name")
+
+	k8sClient := clientFromContext(r.Context(), h.defaultClient)
+	agent := &kubeadpv1alpha1.Agent{}
+	if err := k8sClient.Get(r.Context(), client.ObjectKey{Namespace: ns, Name: name}, agent); err != nil {
+		writeK8sError(w, "Failed to get agent", err)
+		return
+	}
+
+	resp := quotaV2Response{Enforcement: kubeadpv1alpha1.QuotaEnforcementOff}
+	if agent.Spec.Quota != nil && agent.Spec.Quota.Provider != nil {
+		resp.Enforcement = agent.Spec.Quota.Provider.Enforcement
+		if resp.Enforcement == "" {
+			resp.Enforcement = kubeadpv1alpha1.QuotaEnforcementWarn
+		}
+	}
+	if agent.Status.Quota != nil {
+		resp.Status = agent.Status.Quota
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// QuotaRefresh handles POST .../agents/{name}/quota/refresh — the explicit probe
+// through the worker client. A rate-limit answer (429, Retry-After) is passed
+// through unchanged.
+func (h *AgentWorkerHandler) QuotaRefresh(w http.ResponseWriter, r *http.Request) {
+	ns := chi.URLParam(r, "namespace")
+	name := chi.URLParam(r, "name")
+
+	client, agent, err := h.resolveAgentClient(r.Context(), ns, name)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "ResolveError", err.Error())
+		return
+	}
+
+	var req kubeadp.RefreshQuotaRequest
+	_ = json.NewDecoder(r.Body).Decode(&req)
+
+	ctx, cancel := context.WithTimeout(r.Context(), agyQueryTimeout)
+	defer cancel()
+	refreshed, err := client.RefreshQuota(ctx, req)
+	if err != nil {
+		writeWorkerError(w, err)
+		return
+	}
+
+	resp := quotaV2Response{Enforcement: kubeadpv1alpha1.QuotaEnforcementOff}
+	if agent.Spec.Quota != nil && agent.Spec.Quota.Provider != nil {
+		resp.Enforcement = agent.Spec.Quota.Provider.Enforcement
+		if resp.Enforcement == "" {
+			resp.Enforcement = kubeadpv1alpha1.QuotaEnforcementWarn
+		}
+	}
+	if refreshed != nil {
+		resp.Status = quotaStatusFromRefresh(refreshed)
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// quotaV2Response is the shape of the provider-backed quota REST endpoints.
+type quotaV2Response struct {
+	Enforcement kubeadpv1alpha1.QuotaEnforcement `json:"enforcement,omitempty"`
+	Status      *kubeadpv1alpha1.QuotaStatus     `json:"status,omitempty"`
+}
+
+// quotaStatusFromRefresh converts a refresh response into the status shape so
+// the caller sees the fresh snapshot and decision.
+func quotaStatusFromRefresh(ref *kubeadp.QuotaRefreshResponse) *kubeadpv1alpha1.QuotaStatus {
+	if ref == nil {
+		return nil
+	}
+	now := metav1.Now()
+	status := &kubeadpv1alpha1.QuotaStatus{FetchedAt: &now}
+	if ref.Decision != nil {
+		status.CanUsePercent = int32(math.Round(ref.Decision.CanUsePercent))
+		status.LastDecision = &kubeadpv1alpha1.QuotaDecisionStatus{
+			Time:      now,
+			Allowed:   ref.Decision.Allowed,
+			WouldDeny: ref.Decision.WouldDeny,
+			Reason:    strings.Join(ref.Decision.Reasons, "; "),
+		}
+	}
+	for i := range ref.Snapshots {
+		snap := &ref.Snapshots[i]
+		ss := kubeadpv1alpha1.QuotaSnapshotStatus{
+			Engine:     snap.Engine,
+			AccountKey: snap.AccountKey,
+			Provider:   snap.Provider,
+			Source:     snap.Source,
+			Via:        snap.Via,
+			Note:       snap.Note,
+		}
+		ft, err := time.Parse(time.RFC3339, snap.FetchedAt)
+		if err != nil {
+			ft = now.Time
+		}
+		ss.FetchedAt = metav1.Time{Time: ft}
+		for j := range snap.Windows {
+			win := &snap.Windows[j]
+			ws := kubeadpv1alpha1.QuotaWindowStatus{
+				Name:             kubeadpv1alpha1.QuotaWindowName(win.Name),
+				Group:            win.Group,
+				UsedPercent:      int32(math.Round(win.UsedPercent)),
+				RemainingPercent: int32(math.Round(win.RemainingPercent)),
+				ProviderStatus:   kubeadpv1alpha1.QuotaProviderStatus(win.ProviderStatus),
+			}
+			if rt, err := time.Parse(time.RFC3339, win.ResetsAt); err == nil {
+				ws.ResetsAt = &metav1.Time{Time: rt}
+			}
+			ss.Windows = append(ss.Windows, ws)
+		}
+		status.Snapshots = append(status.Snapshots, ss)
+	}
+	return status
 }
 
 // Projects handles GET .../agents/{name}/worker/projects

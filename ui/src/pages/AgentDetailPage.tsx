@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { useParams, Link, useNavigate, useLocation } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import api, { ShareTokenResponse } from '../api/client';
+import api, { ShareTokenResponse, Agent, Team, AgentSession } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import Labels from '../components/Labels';
 import AgentStatusBadge from '../components/AgentStatusBadge';
@@ -11,6 +11,7 @@ import Breadcrumbs from '../components/Breadcrumbs';
 import YamlViewer from '../components/YamlViewer';
 import TerminalPanel from '../components/TerminalPanel';
 import { AgentWorkerTabs } from '../components/AgentWorkerTabs';
+import { EnforcementBadge } from '../components/QuotaPanel';
 import { DetailSkeleton } from '../components/Skeleton';
 
 type TabId = 'overview' | 'sessions' | 'models' | 'quota' | 'projects' | 'jobs' | 'auth' | 'capabilities' | 'maintenance' | 'terminal' | 'share' | 'yaml';
@@ -73,7 +74,7 @@ function SuspendResumeButton({ namespace, name, suspended, onSuccess }: { namesp
 
 function ServerConnectCommands({ namespace, agentName }: { namespace: string; agentName: string }) {
   const kocCmd = `kubeoc agent attach ${agentName} -n ${namespace}`;
-  const goInstallCmd = 'git clone https://github.com/cjblackout/kubeopencode.git && cd kubeopencode && go install ./cmd/kubeoc';
+  const goInstallCmd = 'git clone https://github.com/cjblackout/kubeadp.git && cd kubeadp && go install ./cmd/kubeoc';
 
   return (
     <div>
@@ -498,6 +499,155 @@ const TABS: { id: TabId; label: string; icon: React.ReactNode }[] = [
   },
 ];
 
+// TeamPanel shows the team (peer group) an agent belongs to: the group name,
+// the shared Secret, the other members with their role and readiness, and a
+// short explanation of how agents join and leave a team.
+function TeamPanel({ agent }: { agent: Agent }) {
+  const { data, isLoading } = useQuery({
+    queryKey: ['teams', agent.namespace],
+    queryFn: () => api.listTeams(agent.namespace, { limit: 100 }),
+  });
+
+  const team: Team | undefined = data?.teams.find((t) => t.members.some((m) => m.name === agent.name));
+  if (!team) return null;
+
+  return (
+    <div className="rounded-lg border border-stone-200 p-4">
+      <div className="flex items-center justify-between mb-2">
+        <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">Team</h3>
+        <Link
+          to={`/teams/${agent.namespace}/${team.group}`}
+          className="text-xs text-primary-600 hover:text-primary-700 hover:underline focus:outline-none focus:ring-2 focus:ring-primary-500 rounded"
+        >
+          View team
+        </Link>
+      </div>
+      {isLoading ? (
+        <p className="text-sm text-stone-400">Loading team…</p>
+      ) : (
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 gap-x-6 gap-y-2">
+            <div>
+              <dt className="text-xs text-stone-400">Group</dt>
+              <dd className="mt-0.5 text-sm text-stone-700 font-mono">{team.group}</dd>
+            </div>
+            <div>
+              <dt className="text-xs text-stone-400">Shared Secret</dt>
+              <dd className="mt-0.5 text-sm text-stone-700 font-mono">{team.secretName}</dd>
+            </div>
+          </div>
+          <ul className="space-y-1">
+            {team.members.map((m) => (
+              <li key={m.name} className="flex items-center gap-2 text-sm">
+                <span
+                  className={`inline-block w-2 h-2 rounded-full ${m.ready ? 'bg-emerald-500' : 'bg-stone-300'}`}
+                  title={m.ready ? 'Ready' : 'Not ready'}
+                />
+                <Link
+                  to={`/agents/${agent.namespace}/${m.name}`}
+                  className="font-medium text-stone-800 hover:text-primary-600 focus:outline-none focus:ring-2 focus:ring-primary-500 rounded"
+                >
+                  {m.name}
+                </Link>
+                <span
+                  className={`px-1.5 py-0.5 rounded text-[11px] font-semibold ${
+                    m.role === 'orchestrator' ? 'bg-indigo-100 text-indigo-700' : 'bg-stone-100 text-stone-600'
+                  }`}
+                >
+                  {m.role}
+                </span>
+                <span className="text-xs text-stone-400">{m.ready ? 'ready' : 'not ready'}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="text-xs text-stone-500 leading-relaxed">
+            Agents join a team by setting <span className="font-mono">spec.peerGroup</span> and leave by clearing
+            it. Every member authenticates under the shared Secret shown above, so an orchestrator can start jobs
+             on the workers of its group.
+           </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function sessionPhaseBadgeClasses(phase: string): string {
+  if (phase === 'Running') return 'bg-emerald-100 text-emerald-700';
+  if (phase === 'Stopped') return 'bg-stone-100 text-stone-600';
+  if (phase === 'Failed') return 'bg-rose-100 text-rose-700';
+  return 'bg-blue-100 text-blue-700';
+}
+
+function OrchestratorSessionsPanel({
+  namespace,
+  agentName,
+  sessions,
+  loading,
+}: {
+  namespace: string;
+  agentName: string;
+  sessions: AgentSession[];
+  loading: boolean;
+}) {
+  if (loading && sessions.length === 0) {
+    return (
+      <div className="px-6 py-5">
+        <p className="text-xs text-stone-400">Loading sessions…</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="px-6 py-5 space-y-3">
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="text-sm font-medium text-stone-200">Orchestrator Sessions</h3>
+        <Link
+          to="/sessions"
+          className="px-3 py-1.5 text-xs font-medium rounded bg-stone-800 hover:bg-stone-700 text-stone-100 border border-stone-700"
+        >
+          Manage Sessions
+        </Link>
+      </div>
+      {sessions.length === 0 ? (
+        <p className="text-xs text-stone-400">
+          No AgentSessions target <span className="text-stone-200 font-mono">{agentName}</span> in this namespace yet.
+        </p>
+      ) : (
+        <div className="divide-y divide-stone-800 border border-stone-800 rounded-lg overflow-hidden">
+          {sessions.map((s) => (
+            <div key={s.name} className="flex items-center gap-3 px-3 py-2 bg-stone-900">
+              <span
+                className={`shrink-0 text-xs px-2 py-0.5 rounded font-medium ${sessionPhaseBadgeClasses(s.phase)}`}
+              >
+                {s.phase || 'Pending'}
+              </span>
+              <Link
+                to={`/sessions/${s.namespace}/${s.name}`}
+                className="text-sm text-stone-100 font-mono hover:underline truncate"
+                title={`Open ${s.name}`}
+              >
+                {s.name}
+              </Link>
+              <span className="hidden sm:inline text-xs text-stone-500 font-mono truncate">
+                {s.engine || 'default engine'}
+              </span>
+              <span className="ml-auto text-xs text-stone-500 whitespace-nowrap">
+                {s.uptimeSecs != null ? `up ${s.uptimeSecs}s` : ''}
+              </span>
+              <Link
+                to={`/sessions/${s.namespace}/${s.name}`}
+                className="shrink-0 px-2.5 py-1 text-xs font-medium rounded bg-primary-600 hover:bg-primary-700 text-white transition-colors"
+              >
+                Open terminal
+              </Link>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function AgentDetailPage() {
   const { namespace, name } = useParams<{ namespace: string; name: string }>();
   const navigate = useNavigate();
@@ -529,6 +679,16 @@ function AgentDetailPage() {
       return false;
     },
   });
+
+  const { data: sessionsData, isLoading: sessionsLoading } = useQuery({
+    queryKey: ['agentsessions', namespace, 'by-agent', name],
+    queryFn: () => api.listAgentSessions(namespace!),
+    enabled: !!namespace && !!name && agent?.role === 'orchestrator' && activeTab === 'sessions',
+    refetchInterval: 3000,
+  });
+  const agentSessions: AgentSession[] = (sessionsData?.sessions ?? []).filter(
+    (s) => s.agentName === name
+  );
 
   if (isLoading) {
     return <DetailSkeleton />;
@@ -633,8 +793,8 @@ function AgentDetailPage() {
             return true;
           }).map((tab) => {
               const isActive = activeTab === tab.id;
-              // Hide terminal tab if server not ready
-              if (tab.id === 'terminal' && !terminalReady) return null;
+              // Hide terminal tab if server not ready, or for orchestrators (they expose session terminals, not a pod shell)
+              if (tab.id === 'terminal' && (!terminalReady || agent.role === 'orchestrator')) return null;
               // Hide share tab if server not available
               if (tab.id === 'share' && !agent.serverStatus) return null;
               return (
@@ -669,6 +829,11 @@ function AgentDetailPage() {
                 <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">Labels</h3>
                 <Labels labels={agent.labels} />
               </div>
+            )}
+
+            {/* Team */}
+            {agent.peerGroup && (
+              <TeamPanel agent={agent} />
             )}
 
             {/* Template Reference */}
@@ -748,7 +913,7 @@ function AgentDetailPage() {
             )}
 
             {/* Job Management */}
-            {(agent.maxConcurrentJobs || agent.quota || agent.standby) && (
+            {(agent.maxConcurrentJobs || agent.quota || agent.quotaStatus || agent.standby) && (
               <div>
                 <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-4">Job Management</h3>
                 <div className="grid grid-cols-2 gap-x-6 gap-y-4">
@@ -764,6 +929,17 @@ function AgentDetailPage() {
                       <dd className="mt-1 text-sm text-stone-700">
                         Max <span className="font-mono font-medium text-stone-800">{agent.quota.maxJobStarts}</span> starts per{' '}
                         <span className="font-mono font-medium text-stone-800">{agent.quota.windowSeconds}</span>s
+                      </dd>
+                    </div>
+                  )}
+                  {agent.quotaStatus && agent.quotaStatus.enforcement && (
+                    <div>
+                      <dt className="text-xs text-stone-400">Provider Quota</dt>
+                      <dd className="mt-1 flex items-center gap-2 text-sm text-stone-700">
+                        <EnforcementBadge mode={agent.quotaStatus.enforcement} />
+                        {agent.quotaStatus.canUsePercent !== undefined && (
+                          <span className="font-mono text-stone-600">{agent.quotaStatus.canUsePercent}% can use</span>
+                        )}
                       </dd>
                     </div>
                   )}
@@ -1119,21 +1295,12 @@ function AgentDetailPage() {
         )}
 
         {activeTab === 'sessions' && agent.role === 'orchestrator' && (
-          <div className="px-6 py-5 space-y-3">
-            <div className="flex items-center justify-between gap-3">
-              <h3 className="text-sm font-medium text-stone-200">Orchestrator Sessions</h3>
-              <Link
-                to="/agentsessions"
-                className="px-3 py-1.5 text-xs font-medium rounded bg-stone-800 hover:bg-stone-700 text-stone-100 border border-stone-700"
-              >
-                Manage Sessions
-              </Link>
-            </div>
-            <p className="text-xs text-stone-400">
-              View, create, and delete AgentSessions targeting <span className="text-stone-200 font-mono">{agent.name}</span> on the{' '}
-              <Link to="/agentsessions" className="text-stone-200 underline hover:text-white">AgentSessions</Link> page.
-            </p>
-          </div>
+          <OrchestratorSessionsPanel
+            namespace={agent.namespace}
+            agentName={agent.name}
+            sessions={agentSessions}
+            loading={sessionsLoading}
+          />
         )}
 
         {['models', 'quota', 'projects', 'jobs', 'auth', 'capabilities', 'maintenance'].includes(activeTab) && (

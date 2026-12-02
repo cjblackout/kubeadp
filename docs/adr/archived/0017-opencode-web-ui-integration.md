@@ -8,15 +8,15 @@ Superseded by [ADR 0018](0018-web-terminal-replaces-web-ui.md) (2026-03-27)
 
 ## Context
 
-KubeOpenCode supports **server-mode agents** — persistent OpenCode servers running in Kubernetes
+kubeadp supports **server-mode agents** — persistent OpenCode servers running in Kubernetes
 (see ADR 0011). Users interact with these agents through:
 
-1. **CLI**: `kubeopencode agent attach` with kubectl port-forward or proxy mode
+1. **CLI**: `kubeadp agent attach` with kubectl port-forward or proxy mode
 2. **Web Terminal**: Browser-based terminal access via xterm.js (ADR 0018)
 
 Neither provides the full OpenCode development experience in the browser. Users must install
 the CLI, have kubectl access, and work from the terminal. The goal is to let users interact
-with server-mode agents directly from the KubeOpenCode Web UI — zero CLI, zero port-forward.
+with server-mode agents directly from the kubeadp Web UI — zero CLI, zero port-forward.
 
 ### OpenCode Web UI Architecture
 
@@ -32,7 +32,7 @@ OpenCode has a SolidJS-based Web UI hosted at `app.opencode.ai`. Key architectur
 
 ### Integration Challenge
 
-Serving the OpenCode Web UI through a KubeOpenCode proxy at a subpath
+Serving the OpenCode Web UI through a kubeadp proxy at a subpath
 (`/api/v1/namespaces/{ns}/agents/{name}/web/`) breaks two things:
 
 1. **Static assets**: HTML references root-relative paths (`/assets/app.js`) which resolve to
@@ -44,7 +44,7 @@ Serving the OpenCode Web UI through a KubeOpenCode proxy at a subpath
 
 ### Integration Approach: Transparent Reverse Proxy with URL Rewriting
 
-We add a new route `/{name}/web/*` in the KubeOpenCode server that reverse-proxies to the
+We add a new route `/{name}/web/*` in the kubeadp server that reverse-proxies to the
 agent's OpenCode server, with two modifications to HTML responses:
 
 1. **Asset path rewriting**: Root-relative paths in `src=` and `href=` attributes are rewritten
@@ -56,7 +56,7 @@ agent's OpenCode server, with two modifications to HTML responses:
 ```
 Browser
   → /api/v1/namespaces/{ns}/agents/{name}/web/{path}
-  → KubeOpenCode Server (agent_web_handler.go)
+  → kubeadp Server (agent_web_handler.go)
     - Static assets (/assets/*): served from embedded filesystem
     - index.html: served with fetch-patch injection
     - SPA routes: serve index.html (client-side routing)
@@ -68,7 +68,7 @@ Browser
 ```
 Browser
   → /api/v1/namespaces/{ns}/agents/{name}/web/{path}
-  → KubeOpenCode Server (agent_web_handler.go)
+  → kubeadp Server (agent_web_handler.go)
     - ALL requests: proxied with HTML rewriting + fetch patch
   → OpenCode Server (in-cluster)
     - API routes: handled directly
@@ -77,7 +77,7 @@ Browser
 
 ### Self-Hosting Strategy
 
-The OpenCode Web UI is built from source and embedded into the KubeOpenCode binary at
+The OpenCode Web UI is built from source and embedded into the kubeadp binary at
 build time, eliminating the runtime dependency on `app.opencode.ai`:
 
 ```bash
@@ -85,7 +85,7 @@ build time, eliminating the runtime dependency on `app.opencode.ai`:
 make opencode-app-build
 
 # The built assets are embedded via go:embed in internal/opencode-app/
-# Then build the KubeOpenCode binary as usual
+# Then build the kubeadp binary as usual
 make build
 ```
 
@@ -140,11 +140,11 @@ make opencode-app-build
 
 **Risk**: In fallback (non-self-hosted) mode, the OpenCode Web UI is served from
 `app.opencode.ai`, a third-party CDN. This JavaScript would execute in the **same origin**
-as the KubeOpenCode dashboard, with access to cookies, localStorage, and API calls.
+as the kubeadp dashboard, with access to cookies, localStorage, and API calls.
 
 **Mitigation (implemented):**
 - **Self-hosting is the default for production builds.** The OpenCode Web UI is built from
-  source (`make opencode-app-build`) and embedded into the KubeOpenCode binary. No runtime
+  source (`make opencode-app-build`) and embedded into the kubeadp binary. No runtime
   requests to `app.opencode.ai` are made.
 - **CSP hardening**: Both self-hosted and fallback modes set restrictive Content-Security-Policy
   headers: `connect-src 'self'` prevents data exfiltration to external servers,
@@ -165,7 +165,7 @@ of the agent's OpenCode server — including shell execution (`POST /pty`), file
 session management, and AI tool invocation. The question is: can unauthorized users access
 agents they shouldn't?
 
-**Current state**: The KubeOpenCode server has an impersonation middleware that creates a
+**Current state**: The kubeadp server has an impersonation middleware that creates a
 Kubernetes client impersonating the authenticated user. **However**, there is a pre-existing
 bug where `clientContextKey` is defined as separate types in `internal/server/server.go`
 (package `server`) and `internal/server/handlers/agent_handler.go` (package `handlers`).
@@ -186,7 +186,7 @@ import it in `server.go`, or pass the key type as a parameter.
 **Risk**: The OpenCode server is designed for single-user local development. It has no
 multi-tenancy, no session isolation, and no per-user access control.
 
-**Impact**: When multiple KubeOpenCode users access the same server-mode agent:
+**Impact**: When multiple kubeadp users access the same server-mode agent:
 - All users share sessions — User A can see/modify User B's sessions
 - All users share PTY terminals
 - No audit trail of which user performed which action
@@ -260,13 +260,13 @@ parent page to a phishing URL).
 
 | Threat | Severity | Status | Owner |
 |--------|----------|--------|-------|
-| Supply chain (app.opencode.ai) | ~~HIGH~~ MITIGATED | Self-hosting eliminates CDN dependency; CSP hardens both modes | KubeOpenCode |
-| RBAC bypass (clientContextKey bug) | ~~CRITICAL~~ FIXED | Exported `ClientContextKey` from handlers package | KubeOpenCode |
+| Supply chain (app.opencode.ai) | ~~HIGH~~ MITIGATED | Self-hosting eliminates CDN dependency; CSP hardens both modes | kubeadp |
+| RBAC bypass (clientContextKey bug) | ~~CRITICAL~~ FIXED | Exported `ClientContextKey` from handlers package | kubeadp |
 | Multi-tenancy (shared sessions) | MEDIUM | By design; use namespace isolation | OpenCode |
-| Version drift | ~~LOW~~ MITIGATED | Self-hosting + version pinning + drift logging | KubeOpenCode |
-| SSRF via Agent Status URL | ~~HIGH~~ MITIGATED | `validateServerURL()` restricts to `http://*.svc.cluster.local` | KubeOpenCode |
-| Proxy timeout bypass | ~~HIGH~~ MITIGATED | 2-min timeout for non-API proxy paths; SSE remains unbounded | KubeOpenCode |
-| New tab window opener | ~~LOW~~ MITIGATED | `noopener,noreferrer` on all `window.open()` calls | KubeOpenCode |
+| Version drift | ~~LOW~~ MITIGATED | Self-hosting + version pinning + drift logging | kubeadp |
+| SSRF via Agent Status URL | ~~HIGH~~ MITIGATED | `validateServerURL()` restricts to `http://*.svc.cluster.local` | kubeadp |
+| Proxy timeout bypass | ~~HIGH~~ MITIGATED | 2-min timeout for non-API proxy paths; SSE remains unbounded | kubeadp |
+| New tab window opener | ~~LOW~~ MITIGATED | `noopener,noreferrer` on all `window.open()` calls | kubeadp |
 
 ## Consequences
 
@@ -288,7 +288,7 @@ parent page to a phishing URL).
 ### Neutral
 
 - The web UI route (`/{name}/web/*`) coexists with the existing proxy route (`/{name}/proxy/*`).
-  The proxy route is used by the CLI (`kubeopencode agent attach`), while the web route serves
+  The proxy route is used by the CLI (`kubeadp agent attach`), while the web route serves
   the browser UI. They share the same underlying proxy to the OpenCode server.
 
 ## Iframe Embedding (Chrome DevTools-style Panel)
@@ -403,7 +403,7 @@ const getCurrentUrl = () => {
 }
 ```
 
-When the user accesses the KubeOpenCode dashboard at `localhost:2746`, the OpenCode frontend
+When the user accesses the kubeadp dashboard at `localhost:2746`, the OpenCode frontend
 detects `localhost` and assumes the OpenCode server is at `localhost:4096`. The original fetch
 monkey-patch only intercepted same-origin requests, so requests to `localhost:4096` (a
 different port = different origin) passed through unmodified.

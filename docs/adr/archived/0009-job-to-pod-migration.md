@@ -6,7 +6,7 @@ Accepted (Implemented, 2026-01-05)
 
 ## Context
 
-KubeOpenCode originally used Kubernetes Jobs as the execution primitive for Tasks. This decision was documented in [ADR 0002](0002-task-crd-vs-kubernetes-job.md). However, after reviewing the implementation and comparing with similar projects like Argo Workflows, we identified that the Job abstraction layer was not providing significant value.
+kubeadp originally used Kubernetes Jobs as the execution primitive for Tasks. This decision was documented in [ADR 0002](0002-task-crd-vs-kubernetes-job.md). However, after reviewing the implementation and comparing with similar projects like Argo Workflows, we identified that the Job abstraction layer was not providing significant value.
 
 ### Current State Analysis
 

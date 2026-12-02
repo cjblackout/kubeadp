@@ -1,11 +1,11 @@
-# Copyright Contributors to the KubeOpenCode project
+# Copyright Contributors to the kubeadp project
 # Plugin Agent — demonstrates spec.plugins with npm-installed plugins
 #
 # The controller creates a plugin-init container that runs `npm install`
 # to download plugins into a shared /plugins volume. The executor container
 # loads plugins from file:///plugins/node_modules/<package> without npm.
 #
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: plugin-test-agent
@@ -13,7 +13,7 @@ spec:
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:dev
   executorImage: ghcr.io/cjblackout/kubeadp-devbox:dev
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
 
   plugins:
     # Server plugin: safety-net — blocks destructive commands

@@ -12,11 +12,11 @@ Accepted
 
 Without timeouts, a stuck AI agent consumes resources indefinitely. This is identified as the highest-priority reliability gap in ADR 0020 (Enterprise Readiness Roadmap, Section 5.1).
 
-Currently, the only way to stop a running Task is manual intervention via `kubectl annotate task <name> kubeopencode.io/stop=true`. There is no automatic enforcement of execution time limits.
+Currently, the only way to stop a running Task is manual intervention via `kubectl annotate task <name> kubeadp.io/stop=true`. There is no automatic enforcement of execution time limits.
 
 ### Why Task-level only?
 
-ADR 0020 proposed a three-level resolution: Task > Agent > KubeOpenCodeConfig. After analysis, we choose to implement timeout **only at the Task level**:
+ADR 0020 proposed a three-level resolution: Task > Agent > KubeadpConfig. After analysis, we choose to implement timeout **only at the Task level**:
 
 1. **Agent is infrastructure, Task is the work unit.** Timeout is a constraint on a specific execution, not on the Agent itself. Agent already has `standby.idleTimeout` for its own lifecycle.
 2. **Different Tasks have vastly different reasonable durations.** A "fix a typo" Task might need 5 minutes; a "refactor the entire module" Task might need 2 hours. A single Agent-level default is either too loose (no protection) or too strict (kills legitimate work).
@@ -24,7 +24,7 @@ ADR 0020 proposed a three-level resolution: Task > Agent > KubeOpenCodeConfig. A
 4. **CronTask gets it for free.** CronTask's `taskTemplate.spec` embeds `TaskSpec`, so timeout flows through naturally — each scheduled Task can have its own timeout.
 5. **Simplicity.** One field, one place, no resolution hierarchy to document or debug.
 
-If a cluster-wide safety net is needed later, it can be added to `KubeOpenCodeConfig` as a separate follow-up without breaking this design.
+If a cluster-wide safety net is needed later, it can be added to `KubeadpConfig` as a separate follow-up without breaking this design.
 
 ### What counts as "execution time"?
 
@@ -35,7 +35,7 @@ If a cluster-wide safety net is needed later, it can be added to `KubeOpenCodeCo
 
 ## Decision
 
-Add a `timeout` field to `TaskSpec`. When a running Task exceeds its timeout, the controller stops it by reusing the existing stop mechanism (`kubeopencode.io/stop` annotation + `handleStop()`).
+Add a `timeout` field to `TaskSpec`. When a running Task exceeds its timeout, the controller stops it by reusing the existing stop mechanism (`kubeadp.io/stop` annotation + `handleStop()`).
 
 ### API Change
 
@@ -48,7 +48,7 @@ type TaskSpec struct {
     // not when the Task is created. Queue time (Pending/Queued phases) is excluded.
     //
     // If the Task is still running after this duration, the controller stops it
-    // by setting the kubeopencode.io/stop annotation, which triggers Pod deletion
+    // by setting the kubeadp.io/stop annotation, which triggers Pod deletion
     // via SIGTERM. The Task transitions to Completed with condition Stopped,
     // reason "Timeout".
     //
@@ -93,7 +93,7 @@ func (r *TaskReconciler) handleTimeout(ctx context.Context, task *Task) (ctrl.Re
 ### User Experience
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Task
 metadata:
   name: fix-bug
@@ -121,7 +121,7 @@ Conditions:
 ### CronTask Example
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: CronTask
 metadata:
   name: daily-review
@@ -147,10 +147,10 @@ spec:
 
 ### Negative
 
-1. **No cluster-wide safety net** — an administrator cannot enforce a global maximum timeout. This can be added later to `KubeOpenCodeConfig` if needed.
+1. **No cluster-wide safety net** — an administrator cannot enforce a global maximum timeout. This can be added later to `KubeadpConfig` if needed.
 2. **No Agent-level default** — users must set timeout on each Task individually. This is intentional (see Context section) but could be revisited.
 
 ### Future Extensions
 
-- `KubeOpenCodeConfig.spec.taskTimeout` as a cluster-wide default/maximum
-- `KubeOpenCodeNamespaceConfig` for per-namespace defaults (ADR 0020, Section 4.1)
+- `KubeadpConfig.spec.taskTimeout` as a cluster-wide default/maximum
+- `KubeadpNamespaceConfig` for per-namespace defaults (ADR 0020, Section 4.1)

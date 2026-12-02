@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package handlers
 
@@ -10,7 +10,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/kubeopencode/kubeopencode/internal/server/types"
+	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
 // Version is set at build time
@@ -19,17 +19,21 @@ var Version = "dev"
 // InfoHandler handles info-related HTTP requests
 type InfoHandler struct {
 	defaultClient client.Client
+	authMode      string
 }
 
 // NewInfoHandler creates a new InfoHandler
-func NewInfoHandler(c client.Client) *InfoHandler {
-	return &InfoHandler{defaultClient: c}
+func NewInfoHandler(c client.Client, authMode string) *InfoHandler {
+	return &InfoHandler{defaultClient: c, authMode: authMode}
 }
 
 // GetInfo returns server information
 func (h *InfoHandler) GetInfo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, types.ServerInfo{
 		Version: Version,
+		Auth: types.ServerAuthInfo{
+			Mode: h.authMode,
+		},
 	})
 }
 

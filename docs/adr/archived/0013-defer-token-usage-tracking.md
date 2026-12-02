@@ -6,9 +6,9 @@ Superseded by [ADR 0035](0035-task-session-integration.md) — Token usage track
 
 ## Context
 
-KubeOpenCode needs per-Task token usage tracking and cost reporting for enterprise governance, billing, and resource management. When an AI agent executes a Task, the underlying OpenCode tool consumes tokens from LLM providers. Currently, KubeOpenCode's `TaskExecutionStatus` only records execution phase (`Pending/Running/Completed/Failed`), Pod name, and timestamps — no token consumption or cost data.
+kubeadp needs per-Task token usage tracking and cost reporting for enterprise governance, billing, and resource management. When an AI agent executes a Task, the underlying OpenCode tool consumes tokens from LLM providers. Currently, kubeadp's `TaskExecutionStatus` only records execution phase (`Pending/Running/Completed/Failed`), Pod name, and timestamps — no token consumption or cost data.
 
-A research report (Manus AI, 2026-02-05) investigated OpenCode's token tracking capabilities. We verified the report's claims against the OpenCode source code at `../opencode/` and analyzed the feasibility of integrating token tracking into KubeOpenCode.
+A research report (Manus AI, 2026-02-05) investigated OpenCode's token tracking capabilities. We verified the report's claims against the OpenCode source code at `../opencode/` and analyzed the feasibility of integrating token tracking into kubeadp.
 
 ### Research Report Verification
 
@@ -105,7 +105,7 @@ These features do not exist today and require either upstream contribution or wa
 
 ### Reason 4: Project Maturity
 
-KubeOpenCode is at v0.1.0. Core Task workflow (context resolution, credential mounting, cross-namespace, Server mode) needs production validation before expanding the status API surface. Adding token tracking fields to `TaskExecutionStatus` creates a backward-compatibility commitment for a feature whose data source is not yet stable.
+kubeadp is at v0.1.0. Core Task workflow (context resolution, credential mounting, cross-namespace, Server mode) needs production validation before expanding the status API surface. Adding token tracking fields to `TaskExecutionStatus` creates a backward-compatibility commitment for a feature whose data source is not yet stable.
 
 ## Consequences
 
@@ -118,7 +118,7 @@ KubeOpenCode is at v0.1.0. Core Task workflow (context resolution, credential mo
 ### Negative
 
 1. **No per-Task cost visibility**: Users cannot see how many tokens a Task consumed without manually checking OpenCode logs
-2. **No Prometheus metrics**: No `kubeopencode_task_tokens_total` or `kubeopencode_task_cost_total` metrics for monitoring dashboards
+2. **No Prometheus metrics**: No `kubeadp_task_tokens_total` or `kubeadp_task_cost_total` metrics for monitoring dashboards
 3. **Limited governance**: Enterprise users cannot enforce token budgets or generate billing reports per Task
 
 ### What We Preserve
@@ -126,7 +126,7 @@ KubeOpenCode is at v0.1.0. Core Task workflow (context resolution, credential mo
 The future implementation path is clear and well-defined:
 
 1. **Upstream contribution**: Add `opencode stats --format json` (or `opencode usage --format json`) to OpenCode
-2. **Modified default command**: Append `opencode stats --format json > ${WORKSPACE_DIR}/.kubeopencode/token-usage.json` after `opencode run`
+2. **Modified default command**: Append `opencode stats --format json > ${WORKSPACE_DIR}/.kubeadp/token-usage.json` after `opencode run`
 3. **TaskStatus extension**: Add `tokenUsage` field to `TaskExecutionStatus`:
    ```go
    type TokenUsage struct {
@@ -197,7 +197,7 @@ After `opencode run` completes in the Task Pod, a post-run script could traverse
 While technically feasible for Pod mode, this approach relies on **OpenCode's internal storage implementation details**, not a public API:
 
 1. **No stability guarantee**: The filesystem layout (directory structure, JSON schema, storage path) is an implementation detail of OpenCode. It is not documented as a public interface and may change across versions without notice.
-2. **Maintenance burden**: Any OpenCode upgrade could silently break the parsing logic if the storage format changes. This creates a fragile coupling between KubeOpenCode and OpenCode internals.
+2. **Maintenance burden**: Any OpenCode upgrade could silently break the parsing logic if the storage format changes. This creates a fragile coupling between kubeadp and OpenCode internals.
 3. **Incomplete coverage**: Does not work for Server mode without additional mechanisms (e.g., controller `exec` into server Pod), further increasing complexity.
 
 We prefer to wait for (or contribute) a **stable, public interface** from OpenCode — such as `opencode stats --format json` or a dedicated token summary output — that provides the same data with an explicit compatibility contract.
@@ -219,7 +219,7 @@ This approach remains documented here as a **fallback option** that could be use
 - OpenCode message types: `../opencode/packages/opencode/src/session/message-v2.ts`
 - OpenCode run command: `../opencode/packages/opencode/src/cli/cmd/run.ts`
 - OpenCode storage: `../opencode/packages/opencode/src/storage/storage.ts`
-- KubeOpenCode Task types: `api/v1alpha1/task_types.go`
-- KubeOpenCode Task controller: `internal/controller/task_controller.go`
-- KubeOpenCode Pod builder: `internal/controller/pod_builder.go`
+- kubeadp Task types: `api/v1alpha1/task_types.go`
+- kubeadp Task controller: `internal/controller/task_controller.go`
+- kubeadp Pod builder: `internal/controller/pod_builder.go`
 - ADR 0011: Agent Server Mode (`docs/adr/0011-agent-server-mode.md`)

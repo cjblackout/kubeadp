@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package v1alpha1
 
@@ -156,6 +156,25 @@ type OrchestratorConfig struct {
 	// Supervisor holds the global supervisor options.
 	// +optional
 	Supervisor *OrchestratorSupervisor `json:"supervisor,omitempty"`
+
+	// Adoption configures the adoption of jobs started on workers by the orchestrator
+	// (agent-run start, jobset identity) that have no Job CR yet.
+	// +optional
+	Adoption *OrchestratorAdoptionConfig `json:"adoption,omitempty"`
+}
+
+// OrchestratorAdoptionConfig controls the adoption reconciler for a peer group's workers.
+type OrchestratorAdoptionConfig struct {
+	// Enabled turns job adoption on or off for the peer group. Default true.
+	// +optional
+	Enabled *bool `json:"enabled,omitempty"`
+
+	// MaxActiveJobs caps how many adopted Jobs the peer group's workers may have in
+	// aggregate at once. Beyond it, new adoptions pause and the orchestrator Agents
+	// report the AdoptionCapped condition. Default 200.
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	MaxActiveJobs int32 `json:"maxActiveJobs,omitempty"`
 }
 
 // OrchestratorStatus reports the operator-managed components of an orchestrator Agent.

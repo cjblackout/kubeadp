@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package handlers
 
@@ -22,8 +22,8 @@ import (
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
-	"github.com/kubeopencode/kubeopencode/internal/server/types"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
 // JobHandler handles job-related HTTP requests
@@ -69,16 +69,16 @@ func (h *JobHandler) listJobs(w http.ResponseWriter, r *http.Request, namespace 
 		return
 	}
 
-	var jobList kubeopenv1alpha1.JobList
+	var jobList kubeadpv1alpha1.JobList
 	listOpts := BuildListOptions(namespace, filterOpts)
 
 	if err := k8sClient.List(ctx, &jobList, listOpts...); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to list jobs", err.Error())
+		writeK8sError(w, "Failed to list jobs", err)
 		return
 	}
 
 	// Filter by name and phase (in-memory)
-	var filteredItems []kubeopenv1alpha1.Job
+	var filteredItems []kubeadpv1alpha1.Job
 	for _, job := range jobList.Items {
 		if !MatchesNameFilter(job.Name, filterOpts.Name) {
 			continue
@@ -131,7 +131,7 @@ func (h *JobHandler) Get(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	k8sClient := h.getClient(ctx)
 
-	var job kubeopenv1alpha1.Job
+	var job kubeadpv1alpha1.Job
 	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &job); err != nil {
 		writeError(w, http.StatusNotFound, "Job not found", err.Error())
 		return
@@ -163,11 +163,11 @@ func (h *JobHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	job := &kubeopenv1alpha1.Job{
+	job := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Namespace: namespace,
 		},
-		Spec: kubeopenv1alpha1.JobSpec{},
+		Spec: kubeadpv1alpha1.JobSpec{},
 	}
 
 	if req.Attach != nil {
@@ -198,12 +198,12 @@ func (h *JobHandler) Create(w http.ResponseWriter, r *http.Request) {
 
 	// Set agent reference or template reference
 	if req.AgentRef != nil {
-		job.Spec.AgentRef = &kubeopenv1alpha1.AgentReference{
+		job.Spec.AgentRef = &kubeadpv1alpha1.AgentReference{
 			Name: req.AgentRef.Name,
 		}
 	}
 	if req.TemplateRef != nil {
-		job.Spec.TemplateRef = &kubeopenv1alpha1.AgentTemplateReference{
+		job.Spec.TemplateRef = &kubeadpv1alpha1.AgentTemplateReference{
 			Name: req.TemplateRef.Name,
 		}
 	}
@@ -225,20 +225,20 @@ func (h *JobHandler) Create(w http.ResponseWriter, r *http.Request) {
 
 	// Convert contexts
 	for _, c := range req.Contexts {
-		item := kubeopenv1alpha1.ContextItem{
+		item := kubeadpv1alpha1.ContextItem{
 			Name:        c.Name,
 			Description: c.Description,
 			MountPath:   c.MountPath,
 		}
 		if c.Type == "Text" {
-			item.Type = kubeopenv1alpha1.ContextTypeText
+			item.Type = kubeadpv1alpha1.ContextTypeText
 			item.Text = c.Text
 		}
 		job.Spec.Contexts = append(job.Spec.Contexts, item)
 	}
 
 	if err := k8sClient.Create(ctx, job); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to create job", err.Error())
+		writeK8sError(w, "Failed to create job", err)
 		return
 	}
 
@@ -252,14 +252,14 @@ func (h *JobHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	k8sClient := h.getClient(ctx)
 
-	var job kubeopenv1alpha1.Job
+	var job kubeadpv1alpha1.Job
 	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &job); err != nil {
 		writeError(w, http.StatusNotFound, "Job not found", err.Error())
 		return
 	}
 
 	if err := k8sClient.Delete(ctx, &job); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to delete job", err.Error())
+		writeK8sError(w, "Failed to delete job", err)
 		return
 	}
 
@@ -275,21 +275,21 @@ func (h *JobHandler) Stop(w http.ResponseWriter, r *http.Request) {
 	// so callers with only jobs/stop do not need full update on jobs.
 	k8sClient := h.defaultClient
 
-	var job kubeopenv1alpha1.Job
-	var notRunningPhase kubeopenv1alpha1.JobPhase
+	var job kubeadpv1alpha1.Job
+	var notRunningPhase kubeadpv1alpha1.JobPhase
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		notRunningPhase = ""
 		if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &job); err != nil {
 			return err
 		}
-		if job.Status.Phase != kubeopenv1alpha1.JobPhaseRunning {
+		if job.Status.Phase != kubeadpv1alpha1.JobPhaseRunning {
 			notRunningPhase = job.Status.Phase
 			return nil
 		}
 		if job.Annotations == nil {
 			job.Annotations = make(map[string]string)
 		}
-		job.Annotations["kubeopencode.io/stop"] = "true"
+		job.Annotations["kubeadp.io/stop"] = "true"
 		return k8sClient.Update(ctx, &job)
 	})
 	if err != nil {
@@ -297,7 +297,7 @@ func (h *JobHandler) Stop(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "Job not found", err.Error())
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "Failed to stop job", err.Error())
+		writeK8sError(w, "Failed to stop job", err)
 		return
 	}
 	if notRunningPhase != "" {
@@ -323,7 +323,7 @@ func (h *JobHandler) GetLogs(w http.ResponseWriter, r *http.Request) {
 		container = "agent"
 	}
 
-	var job kubeopenv1alpha1.Job
+	var job kubeadpv1alpha1.Job
 	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &job); err != nil {
 		writeError(w, http.StatusNotFound, "Job not found", err.Error())
 		return
@@ -406,7 +406,7 @@ func (h *JobHandler) streamPodLogs(ctx context.Context, w http.ResponseWriter, f
 				if err == io.EOF {
 					// Check if job is completed
 					k8sClient := h.getClient(ctx)
-					var job kubeopenv1alpha1.Job
+					var job kubeadpv1alpha1.Job
 					phase := "Unknown"
 					if getErr := k8sClient.Get(ctx, client.ObjectKey{Namespace: jobNamespace, Name: jobName}, &job); getErr == nil {
 						phase = string(job.Status.Phase)
@@ -436,7 +436,7 @@ func writeSSEEvent(w http.ResponseWriter, flusher http.Flusher, event types.LogE
 }
 
 // jobToResponse converts a Job CRD to an API response
-func jobToResponse(job *kubeopenv1alpha1.Job) types.JobResponse {
+func jobToResponse(job *kubeadpv1alpha1.Job) types.JobResponse {
 	var description string
 	if job.Spec.Description != nil {
 		description = *job.Spec.Description
@@ -546,7 +546,7 @@ func jobToResponse(job *kubeopenv1alpha1.Job) types.JobResponse {
 }
 
 // applyJobOptions copies the worker job options of a request onto a JobSpec.
-func applyJobOptions(spec *kubeopenv1alpha1.JobSpec, o types.JobStartOptions) error {
+func applyJobOptions(spec *kubeadpv1alpha1.JobSpec, o types.JobStartOptions) error {
 	spec.Project = o.Project
 	spec.GitRef = o.GitRef
 	spec.Model = o.Model
@@ -564,10 +564,10 @@ func applyJobOptions(spec *kubeopenv1alpha1.JobSpec, o types.JobStartOptions) er
 		spec.PrintTimeout = &metav1.Duration{Duration: d}
 	}
 	if o.Hindsight != nil {
-		spec.Hindsight = &kubeopenv1alpha1.JobHindsight{Enabled: o.Hindsight.Enabled, Bank: o.Hindsight.Bank, Query: o.Hindsight.Query}
+		spec.Hindsight = &kubeadpv1alpha1.JobHindsight{Enabled: o.Hindsight.Enabled, Bank: o.Hindsight.Bank, Query: o.Hindsight.Query}
 	}
 	if o.FromPatch != "" {
-		spec.FromPatch = &kubeopenv1alpha1.FromPatchSource{Text: o.FromPatch}
+		spec.FromPatch = &kubeadpv1alpha1.FromPatchSource{Text: o.FromPatch}
 	}
 	return nil
 }

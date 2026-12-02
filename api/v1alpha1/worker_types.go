@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package v1alpha1
 
@@ -424,6 +424,11 @@ type WorkerStatus struct {
 	// Capabilities matrix per engine.
 	// +optional
 	Capabilities []WorkerCapability `json:"capabilities,omitempty"`
+
+	// Features advertised by the daemon on GET /api/v1/capabilities.
+	// +optional
+	// +listType=set
+	Features []string `json:"features,omitempty"`
 
 	// Models available on the worker, capped at 200 entries.
 	// +optional

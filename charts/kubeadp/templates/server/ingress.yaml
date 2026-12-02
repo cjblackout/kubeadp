@@ -2,10 +2,10 @@
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: {{ include "kubeopencode.fullname" . }}-server
-  namespace: {{ include "kubeopencode.namespace" . }}
+  name: {{ include "kubeadp.fullname" . }}-server
+  namespace: {{ include "kubeadp.namespace" . }}
   labels:
-    {{- include "kubeopencode.server.labels" . | nindent 4 }}
+    {{- include "kubeadp.server.labels" . | nindent 4 }}
   {{- with .Values.server.ingress.annotations }}
   annotations:
     {{- toYaml . | nindent 4 }}
@@ -34,7 +34,7 @@ spec:
             pathType: {{ .pathType }}
             backend:
               service:
-                name: {{ include "kubeopencode.server.serviceName" $ }}
+                name: {{ include "kubeadp.server.serviceName" $ }}
                 port:
                   name: http
           {{- end }}

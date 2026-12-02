@@ -10,7 +10,7 @@ Accepted
 
 ## Context
 
-KubeOpenCode's web terminal currently requires Kubernetes RBAC credentials (kubeconfig or Bearer token) for access. All API routes sit behind authentication middleware, and the terminal handler uses impersonated user credentials for pod exec.
+kubeadp's web terminal currently requires Kubernetes RBAC credentials (kubeconfig or Bearer token) for access. All API routes sit behind authentication middleware, and the terminal handler uses impersonated user credentials for pod exec.
 
 This creates a barrier for "Agent Consumers" — users who need to interact with an Agent but don't have (or shouldn't have) Kubernetes cluster access. Common scenarios:
 
@@ -52,8 +52,8 @@ When `spec.share.enabled` is set to `true`, the AgentReconciler:
 
 1. Generates a 32-byte cryptographically random token (base64url-encoded, ~43 characters)
 2. Stores it in a Secret named `{agent-name}-share` with:
-   - Label `kubeopencode.io/share-token: "true"` for efficient lookup
-   - Annotation `kubeopencode.io/agent-name` and `kubeopencode.io/agent-namespace`
+   - Label `kubeadp.io/share-token: "true"` for efficient lookup
+   - Annotation `kubeadp.io/agent-name` and `kubeadp.io/agent-namespace`
    - OwnerReference to the Agent (automatic cleanup on deletion)
 3. Sets `status.share.secretName`, `status.share.active = true`
 4. If `expiresAt` is set, schedules requeue and marks `active = false` when expired
@@ -75,7 +75,7 @@ New routes **outside** the `/api/v1` auth middleware:
 ### Token Validation Flow
 
 1. Extract token from URL path
-2. List Secrets with label `kubeopencode.io/share-token=true` (cached via server's default client)
+2. List Secrets with label `kubeadp.io/share-token=true` (cached via server's default client)
 3. Find matching token in Secret data
 4. Resolve Agent from Secret annotations
 5. Validate: Agent exists, ready, share enabled, not expired
@@ -151,11 +151,11 @@ These commands patch the Agent spec declaratively.
 
 ### Decision: No `externalURL` Configuration (for now)
 
-We considered adding a `server.externalURL` field to `KubeOpenCodeConfig` so the controller could generate a full share URL (e.g., `https://kubeopencode.example.com/s/{token}`) in `status.share.url`.
+We considered adding a `server.externalURL` field to `KubeadpConfig` so the controller could generate a full share URL (e.g., `https://kubeadp.example.com/s/{token}`) in `status.share.url`.
 
 **Decision: Not implementing at this stage.** Rationale:
 
-1. **UI auto-detection covers the primary use case.** The Agent detail page constructs the share URL using `window.location.origin`. When a user accesses KubeOpenCode through an Ingress (production) or NodePort (internal), the copied URL is already correct and shareable.
+1. **UI auto-detection covers the primary use case.** The Agent detail page constructs the share URL using `window.location.origin`. When a user accesses kubeadp through an Ingress (production) or NodePort (internal), the copied URL is already correct and shareable.
 
 2. **CLI is acceptable without it.** The CLI outputs `Path: /s/{token}` with a note to construct the full URL manually. CLI users typically have cluster access and know their server address.
 
@@ -163,7 +163,7 @@ We considered adding a `server.externalURL` field to `KubeOpenCodeConfig` so the
 
 4. **port-forward URLs are inherently local.** When using `kubectl port-forward`, the generated URL (`http://localhost:2746/s/...`) only works on the local machine. An `externalURL` config would fix this, but port-forward is a development workflow — production deployments use Ingress where auto-detection works correctly.
 
-**When to revisit:** If we add notification/webhook features (e.g., auto-posting share links to Slack when enabled), `externalURL` becomes necessary. The implementation is minimal: add the field to `KubeOpenCodeConfig`, read it in the controller during share reconciliation, and set `status.share.url`.
+**When to revisit:** If we add notification/webhook features (e.g., auto-posting share links to Slack when enabled), `externalURL` becomes necessary. The implementation is minimal: add the field to `KubeadpConfig`, read it in the controller during share reconciliation, and set `status.share.url`.
 
 ## Supersedes
 

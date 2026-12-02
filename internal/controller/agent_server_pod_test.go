@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package controller
 
@@ -12,7 +12,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 func newResolveTestScheme(t *testing.T) *runtime.Scheme {
@@ -21,8 +21,8 @@ func newResolveTestScheme(t *testing.T) *runtime.Scheme {
 	if err := corev1.AddToScheme(s); err != nil {
 		t.Fatalf("failed to add corev1 to scheme: %v", err)
 	}
-	if err := kubeopenv1alpha1.AddToScheme(s); err != nil {
-		t.Fatalf("failed to add kubeopencode types to scheme: %v", err)
+	if err := kubeadpv1alpha1.AddToScheme(s); err != nil {
+		t.Fatalf("failed to add kubeadp types to scheme: %v", err)
 	}
 	return s
 }
@@ -48,7 +48,7 @@ func TestResolveAgentServerPod(t *testing.T) {
 	tests := []struct {
 		name    string
 		noAgent bool
-		agent   *kubeopenv1alpha1.Agent
+		agent   *kubeadpv1alpha1.Agent
 		pods    []runtime.Object
 		wantPod string
 		wantErr string
@@ -60,36 +60,36 @@ func TestResolveAgentServerPod(t *testing.T) {
 		},
 		{
 			name: "agent is suspended",
-			agent: &kubeopenv1alpha1.Agent{
+			agent: &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{Name: "my-agent", Namespace: "default"},
-				Spec:       kubeopenv1alpha1.AgentSpec{WorkspaceDir: "/workspace"},
-				Status:     kubeopenv1alpha1.AgentStatus{Suspended: true},
+				Spec:       kubeadpv1alpha1.AgentSpec{WorkspaceDir: "/workspace"},
+				Status:     kubeadpv1alpha1.AgentStatus{Suspended: true},
 			},
 			wantErr: `agent "my-agent" is suspended`,
 		},
 		{
 			name: "agent not ready",
-			agent: &kubeopenv1alpha1.Agent{
+			agent: &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{Name: "my-agent", Namespace: "default"},
-				Spec:       kubeopenv1alpha1.AgentSpec{WorkspaceDir: "/workspace"},
+				Spec:       kubeadpv1alpha1.AgentSpec{WorkspaceDir: "/workspace"},
 			},
 			wantErr: `agent "my-agent" is not ready`,
 		},
 		{
 			name: "no pods at all",
-			agent: &kubeopenv1alpha1.Agent{
+			agent: &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{Name: "my-agent", Namespace: "default"},
-				Spec:       kubeopenv1alpha1.AgentSpec{WorkspaceDir: "/workspace"},
-				Status:     kubeopenv1alpha1.AgentStatus{Ready: true},
+				Spec:       kubeadpv1alpha1.AgentSpec{WorkspaceDir: "/workspace"},
+				Status:     kubeadpv1alpha1.AgentStatus{Ready: true},
 			},
 			wantErr: `no ready server pod found`,
 		},
 		{
 			name: "skips pods of other agents (label match)",
-			agent: &kubeopenv1alpha1.Agent{
+			agent: &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{Name: "my-agent", Namespace: "default"},
-				Spec:       kubeopenv1alpha1.AgentSpec{WorkspaceDir: "/workspace"},
-				Status:     kubeopenv1alpha1.AgentStatus{Ready: true},
+				Spec:       kubeadpv1alpha1.AgentSpec{WorkspaceDir: "/workspace"},
+				Status:     kubeadpv1alpha1.AgentStatus{Ready: true},
 			},
 			pods: []runtime.Object{
 				func() *corev1.Pod {
@@ -102,10 +102,10 @@ func TestResolveAgentServerPod(t *testing.T) {
 		},
 		{
 			name: "skips pending pods",
-			agent: &kubeopenv1alpha1.Agent{
+			agent: &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{Name: "my-agent", Namespace: "default"},
-				Spec:       kubeopenv1alpha1.AgentSpec{WorkspaceDir: "/workspace"},
-				Status:     kubeopenv1alpha1.AgentStatus{Ready: true},
+				Spec:       kubeadpv1alpha1.AgentSpec{WorkspaceDir: "/workspace"},
+				Status:     kubeadpv1alpha1.AgentStatus{Ready: true},
 			},
 			pods: []runtime.Object{
 				serverPodObject("default", "my-agent-server-pending", corev1.PodPending, false),
@@ -114,10 +114,10 @@ func TestResolveAgentServerPod(t *testing.T) {
 		},
 		{
 			name: "skips running but not ready pods",
-			agent: &kubeopenv1alpha1.Agent{
+			agent: &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{Name: "my-agent", Namespace: "default"},
-				Spec:       kubeopenv1alpha1.AgentSpec{WorkspaceDir: "/workspace"},
-				Status:     kubeopenv1alpha1.AgentStatus{Ready: true},
+				Spec:       kubeadpv1alpha1.AgentSpec{WorkspaceDir: "/workspace"},
+				Status:     kubeadpv1alpha1.AgentStatus{Ready: true},
 			},
 			pods: []runtime.Object{
 				serverPodObject("default", "my-agent-server-running", corev1.PodRunning, false),
@@ -126,10 +126,10 @@ func TestResolveAgentServerPod(t *testing.T) {
 		},
 		{
 			name: "finds ready pod and returns the main container",
-			agent: &kubeopenv1alpha1.Agent{
+			agent: &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{Name: "my-agent", Namespace: "default"},
-				Spec:       kubeopenv1alpha1.AgentSpec{WorkspaceDir: "/workspace"},
-				Status:     kubeopenv1alpha1.AgentStatus{Ready: true},
+				Spec:       kubeadpv1alpha1.AgentSpec{WorkspaceDir: "/workspace"},
+				Status:     kubeadpv1alpha1.AgentStatus{Ready: true},
 			},
 			pods: []runtime.Object{
 				serverPodObject("default", "my-agent-server-abc123", corev1.PodRunning, true),
@@ -149,7 +149,7 @@ func TestResolveAgentServerPod(t *testing.T) {
 			c := fake.NewClientBuilder().
 				WithScheme(newResolveTestScheme(t)).
 				WithRuntimeObjects(objects...).
-				WithStatusSubresource(&kubeopenv1alpha1.Agent{}).
+				WithStatusSubresource(&kubeadpv1alpha1.Agent{}).
 				Build()
 
 			ref, err := ResolveAgentServerPod(context.Background(), c, "default", "my-agent")

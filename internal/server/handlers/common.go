@@ -1,6 +1,6 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
-// Package handlers implements HTTP handlers for the KubeOpenCode server.
+// Package handlers implements HTTP handlers for the kubeadp server.
 package handlers
 
 import (
@@ -12,14 +12,15 @@ import (
 	"net/url"
 	"strings"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
-	"github.com/kubeopencode/kubeopencode/internal/kubeadp"
-	"github.com/kubeopencode/kubeopencode/internal/server/types"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/kubeadp"
+	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
 // writeJSON writes a JSON response
@@ -38,12 +39,39 @@ func writeError(w http.ResponseWriter, status int, err string, message string) {
 	})
 }
 
+// writeK8sError maps Kubernetes API status errors to the appropriate HTTP status
+// code instead of returning 500 for every failure, and strips "<nil>: " noise.
+func writeK8sError(w http.ResponseWriter, title string, err error) {
+	status := http.StatusInternalServerError
+	switch {
+	case apierrors.IsInvalid(err):
+		status = http.StatusUnprocessableEntity
+	case apierrors.IsAlreadyExists(err), apierrors.IsConflict(err):
+		status = http.StatusConflict
+	case apierrors.IsNotFound(err):
+		status = http.StatusNotFound
+	case apierrors.IsBadRequest(err):
+		status = http.StatusBadRequest
+	case apierrors.IsForbidden(err):
+		status = http.StatusForbidden
+	case apierrors.IsTooManyRequests(err):
+		status = http.StatusTooManyRequests
+	}
+	msg := strings.ReplaceAll(err.Error(), "<nil>: ", "")
+	writeError(w, status, title, msg)
+}
+
 // writeWorkerError reports a kubeadp-agent worker failure. A 4xx answer from
 // the worker is the caller's problem (nothing to export, unknown job, bad
 // input) and is passed through; anything else is a bad gateway.
 func writeWorkerError(w http.ResponseWriter, err error) {
 	var apiErr *kubeadp.APIError
 	if errors.As(err, &apiErr) && apiErr.Status >= 400 && apiErr.Status < 500 {
+		// A rate limit answer from the worker carries Retry-After; pass it through so
+		// clients (e.g. the explicit quota/refresh probe) know when to retry.
+		if apiErr.RetryAfter != "" {
+			w.Header().Set("Retry-After", apiErr.RetryAfter)
+		}
 		writeError(w, apiErr.Status, "WorkerError", err.Error())
 		return
 	}
@@ -120,7 +148,7 @@ func writeResourceOutput(w http.ResponseWriter, r *http.Request, statusCode int,
 }
 
 // credentialsToInfo converts CRD credentials to API response format (without exposing secrets).
-func credentialsToInfo(creds []kubeopenv1alpha1.Credential) []types.CredentialInfo {
+func credentialsToInfo(creds []kubeadpv1alpha1.Credential) []types.CredentialInfo {
 	if len(creds) == 0 {
 		return nil
 	}
@@ -142,7 +170,7 @@ func credentialsToInfo(creds []kubeopenv1alpha1.Credential) []types.CredentialIn
 }
 
 // contextsToItems converts CRD context items to API response format.
-func contextsToItems(ctxs []kubeopenv1alpha1.ContextItem) []types.ContextItem {
+func contextsToItems(ctxs []kubeadpv1alpha1.ContextItem) []types.ContextItem {
 	if len(ctxs) == 0 {
 		return nil
 	}
@@ -169,7 +197,7 @@ func contextsToItems(ctxs []kubeopenv1alpha1.ContextItem) []types.ContextItem {
 }
 
 // skillsToInfo converts CRD skill sources to API response format.
-func skillsToInfo(skills []kubeopenv1alpha1.SkillSource) []types.SkillInfo {
+func skillsToInfo(skills []kubeadpv1alpha1.SkillSource) []types.SkillInfo {
 	if len(skills) == 0 {
 		return nil
 	}
@@ -207,7 +235,7 @@ func conditionsToResponse(conds []metav1.Condition) []types.Condition {
 }
 
 // roleOrNil returns a pointer to the role, or nil when it is unset.
-func roleOrNil(r kubeopenv1alpha1.AgentRole) *kubeopenv1alpha1.AgentRole {
+func roleOrNil(r kubeadpv1alpha1.AgentRole) *kubeadpv1alpha1.AgentRole {
 	if r == "" {
 		return nil
 	}

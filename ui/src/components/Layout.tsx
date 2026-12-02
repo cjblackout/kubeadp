@@ -8,14 +8,15 @@ import ToastContainer from './ToastContainer';
 import logoImg from '../assets/logo.png';
 import { currentSession, FORBIDDEN_EVENT, isSignedIn, logout, SESSION_EVENT } from '../auth';
 import { useToast } from '../contexts/ToastContext';
+import { useAuthMode } from './AuthGate';
 
-function useServerVersion() {
+function useServerInfo() {
   const { data } = useQuery({
     queryKey: ['server-info'],
     queryFn: () => api.getInfo(),
     staleTime: 5 * 60 * 1000,
   });
-  return data?.version || '';
+  return data;
 }
 
 function Layout() {
@@ -38,7 +39,11 @@ function Layout() {
     return () => window.removeEventListener(SESSION_EVENT, update);
   }, []);
   const location = useLocation();
-  const serverVersion = useServerVersion();
+  const serverInfo = useServerInfo();
+  const serverVersion = serverInfo?.version || '';
+  const ctxAuthMode = useAuthMode();
+  const authMode = ctxAuthMode ?? serverInfo?.auth?.mode;
+  const authDisabled = authMode === 'disabled' || authMode === 'anonymous';
   const { namespace, setNamespace, ALL_NAMESPACES } = useNamespace();
 
   const { data: namespacesData } = useQuery({
@@ -67,7 +72,7 @@ function Layout() {
       {/* Logo / Brand */}
       <div className="flex items-center justify-between gap-3 px-4 h-14 shadow-[0_1px_0_0_rgba(0,0,0,0.06)] flex-shrink-0">
         <NavLink to="/" className="flex items-center gap-2.5 group">
-          <img src={logoImg} alt="kubeadp" className="w-7 h-7 rounded-lg hue-rotate-[145deg]" />
+          <img src={logoImg} alt="kubeadp" className="w-7 h-7 rounded-lg" />
           <span className="font-display font-semibold text-sm text-sidebar-text tracking-tight">
             kubeadp
           </span>
@@ -166,6 +171,25 @@ function Layout() {
         </NavLink>
 
         <NavLink
+          to="/teams"
+          className={({ isActive }) =>
+            `flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-all ${
+              isActive || location.pathname.startsWith('/teams/')
+                ? 'bg-primary-50 text-primary-700 font-medium'
+                : 'text-sidebar-muted hover:text-sidebar-text hover:bg-sidebar-hover'
+            }`
+          }
+          onClick={() => setMobileSidebarOpen(false)}
+        >
+          <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+            <circle cx="9" cy="7" r="4" />
+            <path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
+          </svg>
+          <span className="flex-1">Teams</span>
+        </NavLink>
+
+        <NavLink
           to="/sessions"
           className={({ isActive }) =>
             `flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-all ${
@@ -251,7 +275,7 @@ function Layout() {
             <div className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
             <span className="font-display truncate">{serverVersion}</span>
           </div>
-          {signedIn && (
+          {signedIn && !authDisabled && (
             <button
               type="button"
               onClick={() => void logout()}
@@ -290,7 +314,7 @@ function Layout() {
           <div className="hidden lg:flex flex-col items-center py-3 gap-2 h-full shadow-[1px_0_0_0_rgba(0,0,0,0.06)]">
             {/* Collapsed sidebar */}
             <NavLink to="/" className="w-9 h-9 rounded-lg flex items-center justify-center mb-2">
-              <img src={logoImg} alt="kubeadp" className="w-7 h-7 rounded-lg hue-rotate-[145deg]" />
+              <img src={logoImg} alt="kubeadp" className="w-7 h-7 rounded-lg" />
             </NavLink>
             <button
               onClick={() => setSidebarOpen(true)}
@@ -372,6 +396,21 @@ function Layout() {
               </svg>
             </NavLink>
             <NavLink
+              to="/teams"
+              className={({ isActive }) =>
+                `w-9 h-9 rounded-lg flex items-center justify-center transition-colors ${
+                  isActive ? 'text-primary-700 bg-primary-50' : 'text-sidebar-muted hover:text-sidebar-text hover:bg-sidebar-hover'
+                }`
+              }
+              title="Teams"
+            >
+              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                <circle cx="9" cy="7" r="4" />
+                <path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
+              </svg>
+            </NavLink>
+            <NavLink
               to="/templates"
               className={({ isActive }) =>
                 `w-9 h-9 rounded-lg flex items-center justify-center transition-colors ${
@@ -436,6 +475,16 @@ function Layout() {
 
       {/* Main content area */}
       <div className="flex-1 flex flex-col min-w-0">
+        {authDisabled && (
+          <div
+            role="alert"
+            className="bg-amber-50 border-b border-amber-200 px-4 py-1.5 text-xs text-amber-900 flex items-center justify-center text-center flex-shrink-0"
+          >
+            {authMode === 'anonymous'
+              ? "Anonymous access is enabled: everyone who can reach this dashboard acts with the server's permissions."
+              : "Login is disabled: everyone who can reach this dashboard acts with the server's permissions."}
+          </div>
+        )}
         {/* Top bar - mobile only + breadcrumb area */}
         <header className="h-14 flex items-center justify-between gap-3 px-4 lg:px-6 shadow-[0_1px_0_0_rgba(0,0,0,0.06)] bg-white/60 backdrop-blur-sm flex-shrink-0 relative z-20">
           <button

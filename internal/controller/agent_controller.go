@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package controller
 
@@ -24,7 +24,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 const (
@@ -44,7 +44,7 @@ const (
 	// AnnotationLastConnectionActive tracks the last time an active user connection
 	// (web terminal or CLI attach) was observed. Value is an RFC3339 timestamp.
 	// Used by reconcileStandby to prevent auto-suspend while users are connected.
-	AnnotationLastConnectionActive = "kubeopencode.io/last-connection-active"
+	AnnotationLastConnectionActive = "kubeadp.io/last-connection-active"
 
 	// ConnectionHeartbeatInterval is how often clients update the connection annotation.
 	ConnectionHeartbeatInterval = 60 * time.Second
@@ -71,9 +71,10 @@ type AgentReconciler struct {
 	CountActiveJobsFn CountActiveJobsFunc
 }
 
-// +kubebuilder:rbac:groups=kubeopencode.io,resources=agents,verbs=get;list;watch;update;patch
-// +kubebuilder:rbac:groups=kubeopencode.io,resources=agents/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=kubeopencode.io,resources=jobs,verbs=get;list;watch
+// +kubebuilder:rbac:groups=kubeadp.io,resources=agents,verbs=get;list;watch;update;patch
+// +kubebuilder:rbac:groups=kubeadp.io,resources=agents/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=kubeadp.io,resources=jobs,verbs=get;list;watch
+// +kubebuilder:rbac:groups=kubeadp.io,resources=projects,verbs=get;list;watch;create
 // +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update;patch;delete
@@ -87,7 +88,7 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	logger := log.FromContext(ctx)
 
 	// Fetch the Agent
-	var agent kubeopenv1alpha1.Agent
+	var agent kubeadpv1alpha1.Agent
 	if err := r.Get(ctx, req.NamespacedName, &agent); err != nil {
 		if apierrors.IsNotFound(err) {
 			// Agent was deleted, nothing to do (Deployment/Service will be garbage collected)
@@ -122,10 +123,29 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	// Apply cluster-level defaults where Agent doesn't specify its own
 	agentCfg.applySystemDefaults(sysCfg)
 
+	// Attach the configuration of the Agent's Projects (repositories, contexts, skills, plugins).
+	if err := ensureDefaultProject(ctx, r.Client, &agent); err != nil {
+		return ctrl.Result{}, err
+	}
+	if err := applyProjects(ctx, r.Client, &agent, &agentCfg); err != nil {
+		logger.Error(err, "Failed to apply Agent projects")
+		meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
+			Type:    kubeadpv1alpha1.ConditionTypeConfigValid,
+			Status:  metav1.ConditionFalse,
+			Reason:  "InvalidProjects",
+			Message: err.Error(),
+		})
+		r.Recorder.Eventf(&agent, nil, corev1.EventTypeWarning, "InvalidProjects", "ConfigValidation", "%s", err.Error())
+		if updateErr := r.Status().Update(ctx, &agent); updateErr != nil {
+			logger.Error(updateErr, "Failed to update Agent status after a project error")
+		}
+		return ctrl.Result{RequeueAfter: DefaultServerReconcileInterval}, nil
+	}
+
 	// Fetch template if referenced for worker config rendering
-	var tmpl *kubeopenv1alpha1.AgentTemplate
+	var tmpl *kubeadpv1alpha1.AgentTemplate
 	if agent.Spec.TemplateRef != nil {
-		tmpl = &kubeopenv1alpha1.AgentTemplate{}
+		tmpl = &kubeadpv1alpha1.AgentTemplate{}
 		if err := r.Get(ctx, types.NamespacedName{Name: agent.Spec.TemplateRef.Name, Namespace: agent.Namespace}, tmpl); err != nil {
 			logger.Error(err, "Failed to get AgentTemplate for worker config", "template", agent.Spec.TemplateRef.Name)
 		}
@@ -141,7 +161,7 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		errMsg := strings.Join(errMsgs, "; ")
 		logger.Error(fmt.Errorf("%s", errMsg), "Worker config validation failed")
 		meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
-			Type:    kubeopenv1alpha1.ConditionTypeConfigValid,
+			Type:    kubeadpv1alpha1.ConditionTypeConfigValid,
 			Status:  metav1.ConditionFalse,
 			Reason:  "InvalidWorkerConfig",
 			Message: errMsg,
@@ -154,7 +174,7 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	}
 
 	meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
-		Type:    kubeopenv1alpha1.ConditionTypeConfigValid,
+		Type:    kubeadpv1alpha1.ConditionTypeConfigValid,
 		Status:  metav1.ConditionTrue,
 		Reason:  "ValidWorkerConfig",
 		Message: "Worker configuration rendered successfully",
@@ -173,7 +193,7 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		// Show the reason on the Agent: the controller log is not where a user looks, and a rejected
 		// configuration (for example two Secrets for one Git host) does not get better by retrying fast.
 		meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
-			Type:    kubeopenv1alpha1.ConditionTypeConfigValid,
+			Type:    kubeadpv1alpha1.ConditionTypeConfigValid,
 			Status:  metav1.ConditionFalse,
 			Reason:  "InvalidContexts",
 			Message: err.Error(),
@@ -328,7 +348,7 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 }
 
 // reconcileDeployment ensures the Deployment exists and is up-to-date.
-func (r *AgentReconciler) reconcileDeployment(ctx context.Context, agent *kubeopenv1alpha1.Agent, agentCfg agentConfig, sysCfg systemConfig, contextConfigMap *corev1.ConfigMap, fileMounts []fileMount, dirMounts []dirMount, gitMounts []gitMount, annotations map[string]string, mutate func(*appsv1.Deployment)) error {
+func (r *AgentReconciler) reconcileDeployment(ctx context.Context, agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, sysCfg systemConfig, contextConfigMap *corev1.ConfigMap, fileMounts []fileMount, dirMounts []dirMount, gitMounts []gitMount, annotations map[string]string, mutate func(*appsv1.Deployment)) error {
 	logger := log.FromContext(ctx)
 
 	desired := BuildServerDeployment(agent, agentCfg, sysCfg, contextConfigMap, fileMounts, dirMounts, gitMounts, annotations)
@@ -376,7 +396,7 @@ func (r *AgentReconciler) reconcileDeployment(ctx context.Context, agent *kubeop
 }
 
 // reconcileService ensures the Service exists and is up-to-date.
-func (r *AgentReconciler) reconcileService(ctx context.Context, agent *kubeopenv1alpha1.Agent) error {
+func (r *AgentReconciler) reconcileService(ctx context.Context, agent *kubeadpv1alpha1.Agent) error {
 	logger := log.FromContext(ctx)
 
 	desired := BuildServerService(agent)
@@ -417,13 +437,18 @@ func (r *AgentReconciler) reconcileService(ctx context.Context, agent *kubeopenv
 // updateAgentStatus updates the Agent's status with deployment information.
 // Health is determined by Deployment readiness (liveness/readiness probes on the Deployment
 // already check the server's /session/status endpoint).
-func (r *AgentReconciler) updateAgentStatus(ctx context.Context, agent *kubeopenv1alpha1.Agent) error {
+func (r *AgentReconciler) updateAgentStatus(ctx context.Context, agent *kubeadpv1alpha1.Agent) error {
 	deploymentName := ServerDeploymentName(agent.Name)
 	sysCfg := r.getSystemConfig(ctx)
 	agent.Status.DeploymentName = deploymentName
 	agent.Status.ServiceName = ServerServiceName(agent.Name)
 	agent.Status.URL = ServerURL(agent.Name, agent.Namespace, GetServerPort(agent), sysCfg.clusterDomain)
 	agent.Status.Role = agentRole(agent)
+
+	// Refresh the peer-group team status (informational only, never blocks).
+	if _, err := r.reconcileTeamStatus(ctx, agent); err != nil {
+		log.FromContext(ctx).Error(err, "Failed to reconcile team status", "agent", agent.Name)
+	}
 
 	// Capture previous state for event emission
 	wasSuspended := agent.Status.Suspended
@@ -534,7 +559,7 @@ func deploymentRolledOut(d *appsv1.Deployment) bool {
 
 // processAgentContexts resolves Agent-level contexts into a ConfigMap, file mounts, dir mounts, and git mounts.
 // This is similar to JobReconciler.processAllContexts but only handles Agent.contexts (no Job description).
-func (r *AgentReconciler) processAgentContexts(ctx context.Context, agent *kubeopenv1alpha1.Agent, cfg agentConfig) (*corev1.ConfigMap, []fileMount, []dirMount, []gitMount, error) {
+func (r *AgentReconciler) processAgentContexts(ctx context.Context, agent *kubeadpv1alpha1.Agent, cfg agentConfig) (*corev1.ConfigMap, []fileMount, []dirMount, []gitMount, error) {
 	logger := log.FromContext(ctx)
 	if len(cfg.contexts) == 0 && len(cfg.skills) == 0 && len(cfg.plugins) == 0 && configIsEmpty(cfg.config) {
 		return nil, nil, nil, nil, nil
@@ -603,7 +628,7 @@ func (r *AgentReconciler) processAgentContexts(ctx context.Context, agent *kubeo
 }
 
 // reconcileWorkerConfigMap ensures the worker config ConfigMap exists and is up-to-date.
-func (r *AgentReconciler) reconcileWorkerConfigMap(ctx context.Context, agent *kubeopenv1alpha1.Agent, configTOML []byte) error {
+func (r *AgentReconciler) reconcileWorkerConfigMap(ctx context.Context, agent *kubeadpv1alpha1.Agent, configTOML []byte) error {
 	logger := log.FromContext(ctx)
 	desired := BuildServerWorkerConfigMap(agent, configTOML)
 
@@ -635,7 +660,7 @@ func (r *AgentReconciler) reconcileWorkerConfigMap(ctx context.Context, agent *k
 }
 
 // reconcileContextConfigMap ensures the context ConfigMap exists and is up-to-date.
-func (r *AgentReconciler) reconcileContextConfigMap(ctx context.Context, agent *kubeopenv1alpha1.Agent, desired *corev1.ConfigMap) error {
+func (r *AgentReconciler) reconcileContextConfigMap(ctx context.Context, agent *kubeadpv1alpha1.Agent, desired *corev1.ConfigMap) error {
 	logger := log.FromContext(ctx)
 	configMapName := ServerContextConfigMapName(agent.Name)
 
@@ -682,7 +707,7 @@ func (r *AgentReconciler) reconcileContextConfigMap(ctx context.Context, agent *
 
 // reconcilePVC ensures a PVC exists when the build function returns a desired PVC.
 // PVCs are immutable after creation, so we only create — never update.
-func (r *AgentReconciler) reconcilePVC(ctx context.Context, agent *kubeopenv1alpha1.Agent, buildFn func(*kubeopenv1alpha1.Agent) (*corev1.PersistentVolumeClaim, error), label string) error {
+func (r *AgentReconciler) reconcilePVC(ctx context.Context, agent *kubeadpv1alpha1.Agent, buildFn func(*kubeadpv1alpha1.Agent) (*corev1.PersistentVolumeClaim, error), label string) error {
 	logger := log.FromContext(ctx)
 
 	desired, err := buildFn(agent)
@@ -721,7 +746,7 @@ func (r *AgentReconciler) reconcilePVC(ctx context.Context, agent *kubeopenv1alp
 
 // countActiveJobs counts Jobs targeting this Agent that are in Running, Queued, or Pending phase.
 func (r *AgentReconciler) countActiveJobs(ctx context.Context, agentName, namespace string) (int, error) {
-	jobList := &kubeopenv1alpha1.JobList{}
+	jobList := &kubeadpv1alpha1.JobList{}
 	if err := r.List(ctx, jobList,
 		client.InNamespace(namespace),
 		client.MatchingLabels{AgentLabelKey: agentName},
@@ -732,9 +757,14 @@ func (r *AgentReconciler) countActiveJobs(ctx context.Context, agentName, namesp
 	count := 0
 	for i := range jobList.Items {
 		phase := jobList.Items[i].Status.Phase
-		if phase == kubeopenv1alpha1.JobPhaseRunning ||
-			phase == kubeopenv1alpha1.JobPhaseQueued ||
-			phase == kubeopenv1alpha1.JobPhasePending ||
+		// A finished Job whose retry waits for the Agent needs the server too (standby resume).
+		if actionQueued(&jobList.Items[i]) {
+			count++
+			continue
+		}
+		if phase == kubeadpv1alpha1.JobPhaseRunning ||
+			phase == kubeadpv1alpha1.JobPhaseQueued ||
+			phase == kubeadpv1alpha1.JobPhasePending ||
 			phase == "" {
 			count++
 		}
@@ -744,7 +774,7 @@ func (r *AgentReconciler) countActiveJobs(ctx context.Context, agentName, namesp
 
 // hasActiveConnection checks whether the Agent has a recent connection heartbeat annotation.
 // Returns true if the annotation exists and is within the given staleness threshold.
-func hasActiveConnection(agent *kubeopenv1alpha1.Agent, staleness time.Duration) bool {
+func hasActiveConnection(agent *kubeadpv1alpha1.Agent, staleness time.Duration) bool {
 	if agent.Annotations == nil {
 		return false
 	}
@@ -764,7 +794,7 @@ func hasActiveConnection(agent *kubeopenv1alpha1.Agent, staleness time.Duration)
 // If idleTimeout < ConnectionHeartbeatStaleness, it degrades to idleTimeout/2 and sets
 // a warning condition. Enforces a minimum floor of ConnectionHeartbeatInterval to ensure
 // the heartbeat has a chance to update before staleness expires.
-func reconcileHeartbeatStaleness(agent *kubeopenv1alpha1.Agent) time.Duration {
+func reconcileHeartbeatStaleness(agent *kubeadpv1alpha1.Agent) time.Duration {
 	if agent.Spec.Standby == nil {
 		return ConnectionHeartbeatStaleness
 	}
@@ -796,7 +826,7 @@ func reconcileHeartbeatStaleness(agent *kubeopenv1alpha1.Agent) time.Duration {
 //
 // Returns true if spec.suspend was patched (caller should return early since
 // the patch triggers a new reconcile via the watch).
-func (r *AgentReconciler) reconcileStandby(ctx context.Context, agent *kubeopenv1alpha1.Agent) (bool, error) {
+func (r *AgentReconciler) reconcileStandby(ctx context.Context, agent *kubeadpv1alpha1.Agent) (bool, error) {
 	logger := log.FromContext(ctx)
 
 	if agent.Spec.Standby == nil {
@@ -871,7 +901,7 @@ func (r *AgentReconciler) reconcileStandby(ctx context.Context, agent *kubeopenv
 // This enables the agent controller to react immediately when Jobs are created or updated,
 // supporting fast auto-resume via standby.
 func (r *AgentReconciler) findAgentForJob(ctx context.Context, obj client.Object) []reconcile.Request {
-	job, ok := obj.(*kubeopenv1alpha1.Job)
+	job, ok := obj.(*kubeadpv1alpha1.Job)
 	if !ok {
 		return nil
 	}
@@ -890,7 +920,7 @@ func (r *AgentReconciler) findAgentForJob(ctx context.Context, obj client.Object
 }
 
 // setAgentCondition sets a condition on the Agent.
-func setAgentCondition(agent *kubeopenv1alpha1.Agent, conditionType string, status metav1.ConditionStatus, reason, message string) {
+func setAgentCondition(agent *kubeadpv1alpha1.Agent, conditionType string, status metav1.ConditionStatus, reason, message string) {
 	meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
 		Type:               conditionType,
 		Status:             status,
@@ -900,17 +930,17 @@ func setAgentCondition(agent *kubeopenv1alpha1.Agent, conditionType string, stat
 	})
 }
 
-// getSystemConfig retrieves the system configuration from KubeOpenCodeConfig.
+// getSystemConfig retrieves the system configuration from KubeadpConfig.
 func (r *AgentReconciler) getSystemConfig(ctx context.Context) systemConfig {
 	return resolveSystemConfig(ctx, r.Client)
 }
 
 // LabelAgentTemplate is the label key used to track which AgentTemplate an Agent references.
-const LabelAgentTemplate = "kubeopencode.io/agent-template"
+const LabelAgentTemplate = "kubeadp.io/agent-template"
 
 // reconcileTemplateLabel ensures the agent-template label is consistent with the templateRef.
 // Uses Patch instead of Update to avoid unnecessary reconciliation loops.
-func (r *AgentReconciler) reconcileTemplateLabel(ctx context.Context, agent *kubeopenv1alpha1.Agent) error {
+func (r *AgentReconciler) reconcileTemplateLabel(ctx context.Context, agent *kubeadpv1alpha1.Agent) error {
 	if agent.Labels == nil {
 		agent.Labels = make(map[string]string)
 	}
@@ -941,14 +971,30 @@ func (r *AgentReconciler) reconcileTemplateLabel(ctx context.Context, agent *kub
 
 // findAgentsForTemplate returns reconcile requests for all Agents referencing
 // the given AgentTemplate. Used to re-reconcile Agents when a template changes.
+// findAgentsForProject enqueues the Agents a Project is attached to.
+func (r *AgentReconciler) findAgentsForProject(ctx context.Context, obj client.Object) []reconcile.Request {
+	var agents kubeadpv1alpha1.AgentList
+	if err := r.List(ctx, &agents, client.InNamespace(obj.GetNamespace())); err != nil {
+		log.FromContext(ctx).Error(err, "Failed to list Agents for project", "project", obj.GetName())
+		return nil
+	}
+	var reqs []reconcile.Request
+	for i := range agents.Items {
+		if agentHasProject(&agents.Items[i], obj.GetName()) {
+			reqs = append(reqs, reconcile.Request{NamespacedName: types.NamespacedName{Namespace: agents.Items[i].Namespace, Name: agents.Items[i].Name}})
+		}
+	}
+	return reqs
+}
+
 func (r *AgentReconciler) findAgentsForTemplate(ctx context.Context, obj client.Object) []reconcile.Request {
 	logger := log.FromContext(ctx)
-	tmpl, ok := obj.(*kubeopenv1alpha1.AgentTemplate)
+	tmpl, ok := obj.(*kubeadpv1alpha1.AgentTemplate)
 	if !ok {
 		return nil
 	}
 
-	var agentList kubeopenv1alpha1.AgentList
+	var agentList kubeadpv1alpha1.AgentList
 	if err := r.List(ctx, &agentList,
 		client.InNamespace(tmpl.Namespace),
 		client.MatchingLabels{LabelAgentTemplate: tmpl.Name},
@@ -973,7 +1019,7 @@ func (r *AgentReconciler) findAgentsForTemplate(ctx context.Context, obj client.
 // own "<agent>-kubeadp" Secret, or, for an Agent with a peerGroup, the Secret "kubeadp-group-<group>" that all
 // members of the group share (created by the first member, owned by every member so that it is deleted
 // with the last one).
-func (r *AgentReconciler) reconcileKubeadpSecret(ctx context.Context, agent *kubeopenv1alpha1.Agent) error {
+func (r *AgentReconciler) reconcileKubeadpSecret(ctx context.Context, agent *kubeadpv1alpha1.Agent) error {
 	logger := log.FromContext(ctx)
 	secretName := KubeadpSecretNameFor(agent)
 	grouped := agent.Spec.PeerGroup != ""
@@ -1022,7 +1068,7 @@ func (r *AgentReconciler) reconcileKubeadpSecret(ctx context.Context, agent *kub
 		},
 	}
 	if grouped {
-		secret.Labels = map[string]string{"kubeopencode.io/peer-group": agent.Spec.PeerGroup}
+		secret.Labels = map[string]string{"kubeadp.io/peer-group": agent.Spec.PeerGroup}
 		if err := controllerutil.SetOwnerReference(agent, secret, r.Scheme); err != nil {
 			return fmt.Errorf("failed to set owner reference on group Secret: %w", err)
 		}
@@ -1066,16 +1112,17 @@ func (r *AgentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		r.CountActiveJobsFn = r.countActiveJobs
 	}
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&kubeopenv1alpha1.Agent{}).
+		For(&kubeadpv1alpha1.Agent{}).
 		Owns(&appsv1.Deployment{}).
 		Owns(&corev1.Service{}).
 		Owns(&corev1.ConfigMap{}).
 		Owns(&corev1.PersistentVolumeClaim{}).
 		Owns(&corev1.Secret{}).
-		Watches(&kubeopenv1alpha1.AgentTemplate{}, handler.EnqueueRequestsFromMapFunc(r.findAgentsForTemplate)).
-		Watches(&kubeopenv1alpha1.Job{}, handler.EnqueueRequestsFromMapFunc(r.findAgentForJob)).
-		Watches(&kubeopenv1alpha1.AgentSession{}, handler.EnqueueRequestsFromMapFunc(func(_ context.Context, obj client.Object) []reconcile.Request {
-			return []reconcile.Request{{NamespacedName: types.NamespacedName{Namespace: obj.GetNamespace(), Name: obj.(*kubeopenv1alpha1.AgentSession).Spec.AgentRef.Name}}}
+		Watches(&kubeadpv1alpha1.AgentTemplate{}, handler.EnqueueRequestsFromMapFunc(r.findAgentsForTemplate)).
+		Watches(&kubeadpv1alpha1.Project{}, handler.EnqueueRequestsFromMapFunc(r.findAgentsForProject)).
+		Watches(&kubeadpv1alpha1.Job{}, handler.EnqueueRequestsFromMapFunc(r.findAgentForJob)).
+		Watches(&kubeadpv1alpha1.AgentSession{}, handler.EnqueueRequestsFromMapFunc(func(_ context.Context, obj client.Object) []reconcile.Request {
+			return []reconcile.Request{{NamespacedName: types.NamespacedName{Namespace: obj.GetNamespace(), Name: obj.(*kubeadpv1alpha1.AgentSession).Spec.AgentRef.Name}}}
 		})).
 		Watches(&corev1.ConfigMap{}, handler.EnqueueRequestsFromMapFunc(r.findOrchestratorsForConfigMap)).
 		Complete(r)

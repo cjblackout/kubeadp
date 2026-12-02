@@ -1,48 +1,51 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package controller
 
 import (
 	"context"
 	"errors"
+	"sort"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
-	"github.com/kubeopencode/kubeopencode/internal/kubeadp"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/kubeadp"
 )
 
 // A Job and the worker job it is bound to share one lifecycle: the Job holds a
 // finalizer from the moment it knows the worker job id, and deleting the Job
 // kills (when running) and cleans the worker job, unless the annotation
-// kubeopencode.io/retain-worker-job is "true". A Job created with spec.attach is
+// kubeadp.io/retain-worker-job is "true". A Job created with spec.attach is
 // bound to an existing worker job instead of starting one.
 
 // ensureWorkerFinalizer adds the worker-job finalizer once the worker job id is known.
-func (r *JobReconciler) ensureWorkerFinalizer(ctx context.Context, job *kubeopenv1alpha1.Job) error {
+func (r *JobReconciler) ensureWorkerFinalizer(ctx context.Context, job *kubeadpv1alpha1.Job) error {
 	if job.Status.JobID == "" || !job.DeletionTimestamp.IsZero() {
 		return nil
 	}
-	if controllerutil.ContainsFinalizer(job, kubeopenv1alpha1.WorkerJobFinalizer) {
+	if controllerutil.ContainsFinalizer(job, kubeadpv1alpha1.WorkerJobFinalizer) {
 		return nil
 	}
-	controllerutil.AddFinalizer(job, kubeopenv1alpha1.WorkerJobFinalizer)
+	controllerutil.AddFinalizer(job, kubeadpv1alpha1.WorkerJobFinalizer)
 	return r.Update(ctx, job)
 }
 
 // handleJobDeletion releases the worker job and removes the finalizer.
-func (r *JobReconciler) handleJobDeletion(ctx context.Context, job *kubeopenv1alpha1.Job) (ctrl.Result, error) {
+func (r *JobReconciler) handleJobDeletion(ctx context.Context, job *kubeadpv1alpha1.Job) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
-	if !controllerutil.ContainsFinalizer(job, kubeopenv1alpha1.WorkerJobFinalizer) {
+	if !controllerutil.ContainsFinalizer(job, kubeadpv1alpha1.WorkerJobFinalizer) {
 		return ctrl.Result{}, nil
 	}
 
-	if id := job.Status.JobID; id != "" && job.Annotations[kubeopenv1alpha1.AnnotationRetainWorkerJob] != "true" {
+	if id := job.Status.JobID; id != "" && job.Annotations[kubeadpv1alpha1.AnnotationRetainWorkerJob] != "true" {
 		client, err := r.workerClientForJob(ctx, job)
 		if err != nil {
 			// The Agent is gone or has no URL: there is nothing left to clean.
@@ -63,16 +66,93 @@ func (r *JobReconciler) handleJobDeletion(ctx context.Context, job *kubeopenv1al
 		}
 	}
 
-	controllerutil.RemoveFinalizer(job, kubeopenv1alpha1.WorkerJobFinalizer)
+	controllerutil.RemoveFinalizer(job, kubeadpv1alpha1.WorkerJobFinalizer)
+	// An adopted Job the user deletes must not be re-adopted while the worker
+	// job still exists. Record the tombstone before the finalizer is released.
+	r.recordAdoptionTombstone(ctx, job)
 	if err := r.Update(ctx, job); err != nil {
 		return ctrl.Result{}, err
 	}
 	return ctrl.Result{}, nil
 }
 
+// recordAdoptionTombstone records a deleted adopted Job's worker job id so the
+// adoption reconciler does not re-adopt it while the worker job still exists.
+// It is called only for Jobs created by the adoption reconciler (label
+// kubeadp.io/adopted) and never on its own blocks the deletion.
+func (r *JobReconciler) recordAdoptionTombstone(ctx context.Context, job *kubeadpv1alpha1.Job) {
+	if job.Labels[AdoptionLabelApp] != "true" {
+		return
+	}
+	id := job.Status.JobID
+	if id == "" && job.Spec.Attach != nil {
+		id = job.Spec.Attach.JobID
+	}
+	if id == "" {
+		return
+	}
+	if job.Spec.AgentRef == nil {
+		return
+	}
+	agentName := job.Spec.AgentRef.Name
+	name := adoptionTombstoneName(agentName)
+
+	cm := &corev1.ConfigMap{}
+	key := client.ObjectKey{Name: name, Namespace: job.Namespace}
+	if err := r.Get(ctx, key, cm); err != nil {
+		if !apierrors.IsNotFound(err) {
+			return
+		}
+		cm = &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      name,
+				Namespace: job.Namespace,
+				Labels:    map[string]string{AgentLabelKey: agentName},
+			},
+			Data: map[string]string{},
+		}
+		// Set the agent as owner so a deleted Agent cleans up its tombstones.
+		agent := &kubeadpv1alpha1.Agent{}
+		if err := r.Get(ctx, client.ObjectKey{Name: agentName, Namespace: job.Namespace}, agent); err == nil {
+			if err := controllerutil.SetControllerReference(agent, cm, r.Scheme); err == nil {
+				_ = err
+			}
+		}
+		if err := r.Create(ctx, cm); err != nil && !apierrors.IsAlreadyExists(err) {
+			return
+		}
+	}
+	if cm.Data == nil {
+		cm.Data = map[string]string{}
+	}
+	if _, ok := cm.Data[id]; ok {
+		return
+	}
+
+	// Bounded set: drop the oldest entries (deterministic order by key) when at
+	// the limit.
+	if len(cm.Data) >= AdoptionMaxTombstones {
+		keys := make([]string, 0, len(cm.Data))
+		for k := range cm.Data {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		drop := len(cm.Data) - AdoptionMaxTombstones + 1
+		for i := 0; i < drop && i < len(keys); i++ {
+			delete(cm.Data, keys[i])
+		}
+	}
+	cm.Data[id] = job.CreationTimestamp.UTC().Format(time.RFC3339)
+
+	if err := r.Update(ctx, cm); err != nil {
+		// Best effort: a lost tombstone only risks a future re-adoption.
+		log.FromContext(ctx).Info("recording adoption tombstone failed", "agent", agentName, "jobId", id, "error", err.Error())
+	}
+}
+
 // killWorkerJob stops the worker job bound to the Job, best effort: a stopped or timed-out Job must not
 // leave its worker job running. A worker that is down or no longer knows the job is not an error.
-func (r *JobReconciler) killWorkerJob(ctx context.Context, job *kubeopenv1alpha1.Job) {
+func (r *JobReconciler) killWorkerJob(ctx context.Context, job *kubeadpv1alpha1.Job) {
 	id := job.Status.JobID
 	if id == "" {
 		return
@@ -101,7 +181,7 @@ func isWorkerNotFound(err error) bool {
 }
 
 // reconcileAttachedJob drives a Job bound to an existing worker job (spec.attach).
-func (r *JobReconciler) reconcileAttachedJob(ctx context.Context, job *kubeopenv1alpha1.Job) (ctrl.Result, error) {
+func (r *JobReconciler) reconcileAttachedJob(ctx context.Context, job *kubeadpv1alpha1.Job) (ctrl.Result, error) {
 	agentName := jobAgentName(job)
 
 	if job.Status.Phase == "" {
@@ -123,13 +203,13 @@ func (r *JobReconciler) reconcileAttachedJob(ctx context.Context, job *kubeopenv
 		}
 		now := metav1.Now()
 		job.Status.ObservedGeneration = job.Generation
-		job.Status.Phase = kubeopenv1alpha1.JobPhaseRunning
+		job.Status.Phase = kubeadpv1alpha1.JobPhaseRunning
 		job.Status.StartTime = &now
 		job.Status.JobID = job.Spec.Attach.JobID
 		if job.Spec.AgentRef != nil {
-			job.Status.AgentRef = &kubeopenv1alpha1.AgentReference{Name: job.Spec.AgentRef.Name}
+			job.Status.AgentRef = &kubeadpv1alpha1.AgentReference{Name: job.Spec.AgentRef.Name}
 		}
-		job.Status.Worker = &kubeopenv1alpha1.WorkerJobStatus{Status: "running"}
+		job.Status.Worker = &kubeadpv1alpha1.WorkerJobStatus{Status: "running"}
 		if err := r.Status().Update(ctx, job); err != nil {
 			return ctrl.Result{}, err
 		}
@@ -142,15 +222,18 @@ func (r *JobReconciler) reconcileAttachedJob(ctx context.Context, job *kubeopenv
 
 	if changed, err := r.reconcileJobActions(ctx, job); err != nil {
 		return ctrl.Result{}, err
-	} else if changed && job.Status.Phase == kubeopenv1alpha1.JobPhaseRunning {
+	} else if changed && job.Status.Phase == kubeadpv1alpha1.JobPhaseRunning {
 		return ctrl.Result{RequeueAfter: 2 * time.Second}, nil
 	}
 
+	if d := actionRequeueDelay(job); d > 0 && isJobFinished(job.Status.Phase) {
+		return ctrl.Result{RequeueAfter: d}, nil
+	}
 	if isJobFinished(job.Status.Phase) {
 		return r.handleJobCleanup(ctx, job)
 	}
 
-	if job.Status.Phase == kubeopenv1alpha1.JobPhaseRunning {
+	if job.Status.Phase == kubeadpv1alpha1.JobPhaseRunning {
 		if isJobTimedOut(job) {
 			return r.handleTimeout(ctx, job)
 		}
@@ -164,10 +247,10 @@ func (r *JobReconciler) reconcileAttachedJob(ctx context.Context, job *kubeopenv
 
 // ensureAttachedFinalizer adds the finalizer for an attached Job before its
 // status is written (the worker job id is known from spec.attach).
-func (r *JobReconciler) ensureAttachedFinalizer(ctx context.Context, job *kubeopenv1alpha1.Job) error {
-	if controllerutil.ContainsFinalizer(job, kubeopenv1alpha1.WorkerJobFinalizer) {
+func (r *JobReconciler) ensureAttachedFinalizer(ctx context.Context, job *kubeadpv1alpha1.Job) error {
+	if controllerutil.ContainsFinalizer(job, kubeadpv1alpha1.WorkerJobFinalizer) {
 		return nil
 	}
-	controllerutil.AddFinalizer(job, kubeopenv1alpha1.WorkerJobFinalizer)
+	controllerutil.AddFinalizer(job, kubeadpv1alpha1.WorkerJobFinalizer)
 	return r.Update(ctx, job)
 }

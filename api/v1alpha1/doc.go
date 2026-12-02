@@ -1,7 +1,7 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
-// Package v1alpha1 contains API Schema definitions for the kubeopencode v1alpha1 API group
+// Package v1alpha1 contains API Schema definitions for the kubeadp v1alpha1 API group
 // +k8s:deepcopy-gen=package,register
 // +k8s:openapi-gen=true
-// +groupName=kubeopencode.io
+// +groupName=kubeadp.io
 package v1alpha1

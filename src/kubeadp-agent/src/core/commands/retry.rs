@@ -434,6 +434,15 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
     {
         let _slot_guard = crate::core::commands::start::parallel_slot_lock();
         check_parallel_limit(config)?;
+        let quota_engine = config.default_engine.as_deref().unwrap_or("agy");
+        let quota_model = meta.model.as_deref().or(config.default_model.as_deref());
+        let quota_decision = crate::core::quota::admit(config, quota_engine, quota_model);
+        if !quota_decision.allowed {
+            return Err(crate::core::error::AgentRunError::quota_denied(
+                quota_decision.reasons.join("; "),
+            )
+            .into());
+        }
         claim_retry_attempt(&config.state_root, &meta.job_id, expected_retry_count)?;
         meta.save(&config.state_root)?;
     }

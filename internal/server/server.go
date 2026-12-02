@@ -1,6 +1,6 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
-// Package server implements the KubeOpenCode UI server.
+// Package server implements the kubeadp UI server.
 package server
 
 import (
@@ -22,12 +22,12 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
-	"github.com/kubeopencode/kubeopencode/internal/server/handlers"
-	authmiddleware "github.com/kubeopencode/kubeopencode/internal/server/middleware"
-	"github.com/kubeopencode/kubeopencode/internal/server/oidc"
-	servertypes "github.com/kubeopencode/kubeopencode/internal/server/types"
-	"github.com/kubeopencode/kubeopencode/ui"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/server/handlers"
+	authmiddleware "github.com/cjblackout/kubeadp/internal/server/middleware"
+	"github.com/cjblackout/kubeadp/internal/server/oidc"
+	servertypes "github.com/cjblackout/kubeadp/internal/server/types"
+	"github.com/cjblackout/kubeadp/ui"
 )
 
 var log = ctrl.Log.WithName("server")
@@ -37,14 +37,14 @@ var scheme = runtime.NewScheme()
 
 func init() {
 	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
-	utilruntime.Must(kubeopenv1alpha1.AddToScheme(scheme))
+	utilruntime.Must(kubeadpv1alpha1.AddToScheme(scheme))
 }
 
 // Options holds the server configuration
 type Options struct {
 	// Address is the address the server listens on (e.g., ":2746")
 	Address string
-	// BaseURL is the base URL path for the UI (e.g., "/kubeopencode")
+	// BaseURL is the base URL path for the UI (e.g., "/kubeadp")
 	BaseURL string
 	// AuthEnabled enables token-based authentication
 	AuthEnabled bool
@@ -63,7 +63,21 @@ type Options struct {
 	TrustedProxyCIDRs []string
 }
 
-// Server is the KubeOpenCode UI server
+// AuthMode returns the effective authentication mode for the given server options.
+func AuthMode(opts Options) string {
+	if !opts.AuthEnabled {
+		return "disabled"
+	}
+	if opts.AuthAllowAnonymous {
+		return "anonymous"
+	}
+	if opts.OIDC != nil {
+		return "oidc"
+	}
+	return "token"
+}
+
+// Server is the kubeadp UI server
 type Server struct {
 	opts          Options
 	httpServer    *http.Server
@@ -102,15 +116,15 @@ func New(opts Options) (*Server, error) {
 		clusterDomain: "cluster.local", // Default value
 	}
 
-	// Try to get cluster-scoped KubeOpenCodeConfig to set clusterDomain
-	config := &kubeopenv1alpha1.KubeOpenCodeConfig{}
+	// Try to get cluster-scoped KubeadpConfig to set clusterDomain
+	config := &kubeadpv1alpha1.KubeadpConfig{}
 	configKey := client.ObjectKey{Name: "cluster"}
 
 	if err := k8sClient.Get(context.Background(), configKey, config); err != nil {
 		if apierrors.IsNotFound(err) {
-			log.Error(err, "unable to get KubeOpenCodeConfig for server, using default cluster domain")
+			log.Error(err, "unable to get KubeadpConfig for server, using default cluster domain")
 		} else {
-			log.Error(err, "failed to get KubeOpenCodeConfig")
+			log.Error(err, "failed to get KubeadpConfig")
 		}
 	} else {
 		if config.Spec.ClusterDomain != "" {
@@ -235,7 +249,7 @@ func (s *Server) setupRoutes() *chi.Mux {
 		// Create handlers with impersonation support
 		jobHandler := handlers.NewJobHandler(s.k8sClient, s.clientset, s.restConfig)
 		agentHandler := handlers.NewAgentHandler(s.k8sClient)
-		infoHandler := handlers.NewInfoHandler(s.k8sClient)
+		infoHandler := handlers.NewInfoHandler(s.k8sClient, AuthMode(s.opts))
 
 		// Register impersonation middleware that creates per-request clients
 		r.Use(s.impersonationMiddleware)
@@ -277,6 +291,7 @@ func (s *Server) setupRoutes() *chi.Mux {
 			r.With(s.authzMiddleware).Post("/{name}/revert", jobActionHandler.Revert)
 			r.With(s.authzMiddleware).Post("/{name}/resume", jobActionHandler.Resume)
 			r.With(s.authzMiddleware).Post("/{name}/unrevert", jobActionHandler.Unrevert)
+			r.With(s.authzMiddleware).Post("/{name}/quota-override", jobActionHandler.QuotaOverride)
 
 			// Job streams and inspections
 			r.With(s.authzMiddleware).Get("/{name}/export", jobActionHandler.Export)
@@ -316,7 +331,7 @@ func (s *Server) setupRoutes() *chi.Mux {
 		})
 
 		// AgentSession endpoints
-		agentSessionHandler := handlers.NewAgentSessionHandler(s.k8sClient, s.clusterDomain)
+		agentSessionHandler := handlers.NewAgentSessionHandler(s.k8sClient, s.clientset, s.clusterDomain)
 		r.With(s.authzMiddleware).Get("/agentsessions", agentSessionHandler.ListAll)
 		r.Route("/namespaces/{namespace}/agentsessions", func(r chi.Router) {
 			r.With(s.authzMiddleware).Get("/", agentSessionHandler.List)
@@ -328,6 +343,14 @@ func (s *Server) setupRoutes() *chi.Mux {
 			r.With(s.authzMiddleware).Post("/{name}/restart", agentSessionHandler.Restart)
 			r.With(s.authzMiddleware).Get("/{name}/log", agentSessionHandler.Log)
 			r.With(s.authzMiddleware).Post("/{name}/message", agentSessionHandler.Message)
+			r.With(s.authzMiddleware).Get("/{name}/terminal", agentSessionHandler.ServeSessionTerminal)
+		})
+
+		// Team endpoints (computed from Agents, AgentSessions and Jobs)
+		teamHandler := handlers.NewTeamHandler(s.k8sClient)
+		r.Route("/namespaces/{namespace}/teams", func(r chi.Router) {
+			r.With(s.authzMiddleware).Get("/", teamHandler.List)
+			r.With(s.authzMiddleware).Get("/{group}", teamHandler.Get)
 		})
 
 		// Config endpoint (cluster-scoped singleton)
@@ -364,8 +387,12 @@ func (s *Server) setupRoutes() *chi.Mux {
 			agentTerminalHandler := handlers.NewAgentTerminalHandler(s.k8sClient, s.clientset, s.restConfig)
 			r.With(s.authzMiddleware).Get("/{name}/terminal", agentTerminalHandler.ServeTerminal)
 
-			// Agent Worker endpoints (M6)
+			// Agent provider quota v2 endpoints
 			agentWorkerHandler := handlers.NewAgentWorkerHandler(s.k8sClient, s.clusterDomain)
+			r.With(s.authzMiddleware).Get("/{name}/quota", agentWorkerHandler.QuotaV2)
+			r.With(s.authzMiddleware).Post("/{name}/quota/refresh", agentWorkerHandler.QuotaRefresh)
+
+			// Agent Worker endpoints (M6)
 			r.Route("/{name}/worker", func(wr chi.Router) {
 				wr.With(s.authzMiddleware).Get("/info", agentWorkerHandler.Info)
 				wr.With(s.authzMiddleware).Get("/capabilities", agentWorkerHandler.Capabilities)
@@ -411,7 +438,7 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
-	var jobs kubeopenv1alpha1.JobList
+	var jobs kubeadpv1alpha1.JobList
 	if err := s.k8sClient.List(ctx, &jobs, client.Limit(1)); err != nil {
 		writeHealthJSON(w, http.StatusServiceUnavailable, servertypes.HealthResponse{
 			Status:  "not ready",

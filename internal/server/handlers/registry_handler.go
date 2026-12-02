@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package handlers
 
@@ -14,8 +14,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
-	"github.com/kubeopencode/kubeopencode/internal/server/types"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
 // RegistryHandler handles registry-related HTTP requests
@@ -43,16 +43,16 @@ func (h *RegistryHandler) ListAll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var registryList kubeopenv1alpha1.RegistryList
+	var registryList kubeadpv1alpha1.RegistryList
 	listOpts := BuildListOptions("", filterOpts)
 
 	if err := k8sClient.List(ctx, &registryList, listOpts...); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to list registries", err.Error())
+		writeK8sError(w, "Failed to list registries", err)
 		return
 	}
 
 	// Filter by name (in-memory)
-	var filteredItems []kubeopenv1alpha1.Registry
+	var filteredItems []kubeadpv1alpha1.Registry
 	for _, reg := range registryList.Items {
 		if MatchesNameFilter(reg.Name, filterOpts.Name) {
 			filteredItems = append(filteredItems, reg)
@@ -106,16 +106,16 @@ func (h *RegistryHandler) List(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var registryList kubeopenv1alpha1.RegistryList
+	var registryList kubeadpv1alpha1.RegistryList
 	listOpts := BuildListOptions(namespace, filterOpts)
 
 	if err := k8sClient.List(ctx, &registryList, listOpts...); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to list registries", err.Error())
+		writeK8sError(w, "Failed to list registries", err)
 		return
 	}
 
 	// Filter by name (in-memory)
-	var filteredItems []kubeopenv1alpha1.Registry
+	var filteredItems []kubeadpv1alpha1.Registry
 	for _, reg := range registryList.Items {
 		if MatchesNameFilter(reg.Name, filterOpts.Name) {
 			filteredItems = append(filteredItems, reg)
@@ -164,13 +164,13 @@ func (h *RegistryHandler) Get(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	k8sClient := h.getClient(ctx)
 
-	var reg kubeopenv1alpha1.Registry
+	var reg kubeadpv1alpha1.Registry
 	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &reg); err != nil {
 		if apierrors.IsNotFound(err) {
 			writeError(w, http.StatusNotFound, "Registry not found", err.Error())
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "Failed to get registry", err.Error())
+		writeK8sError(w, "Failed to get registry", err)
 		return
 	}
 
@@ -192,7 +192,7 @@ func (h *RegistryHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Try YAML first (YAML is a superset of JSON)
-	var reg kubeopenv1alpha1.Registry
+	var reg kubeadpv1alpha1.Registry
 	if err := yaml.Unmarshal(body, &reg); err != nil {
 		// Fallback: try as a simple JSON create request
 		var req types.CreateRegistryRequest
@@ -218,7 +218,7 @@ func (h *RegistryHandler) Create(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusUnprocessableEntity, "Invalid Registry", err.Error())
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "Failed to create registry", err.Error())
+		writeK8sError(w, "Failed to create registry", err)
 		return
 	}
 
@@ -239,19 +239,19 @@ func (h *RegistryHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var submitted kubeopenv1alpha1.Registry
+	var submitted kubeadpv1alpha1.Registry
 	if err := yaml.Unmarshal(body, &submitted); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid YAML", err.Error())
 		return
 	}
 
-	var existing kubeopenv1alpha1.Registry
+	var existing kubeadpv1alpha1.Registry
 	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &existing); err != nil {
 		if apierrors.IsNotFound(err) {
 			writeError(w, http.StatusNotFound, "Registry not found", err.Error())
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "Failed to get registry", err.Error())
+		writeK8sError(w, "Failed to get registry", err)
 		return
 	}
 
@@ -261,7 +261,7 @@ func (h *RegistryHandler) Update(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusUnprocessableEntity, "Invalid Registry", err.Error())
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "Failed to update registry", err.Error())
+		writeK8sError(w, "Failed to update registry", err)
 		return
 	}
 
@@ -275,18 +275,18 @@ func (h *RegistryHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	k8sClient := h.getClient(ctx)
 
-	var reg kubeopenv1alpha1.Registry
+	var reg kubeadpv1alpha1.Registry
 	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &reg); err != nil {
 		if apierrors.IsNotFound(err) {
 			writeError(w, http.StatusNotFound, "Registry not found", err.Error())
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "Failed to get registry", err.Error())
+		writeK8sError(w, "Failed to get registry", err)
 		return
 	}
 
 	if err := k8sClient.Delete(ctx, &reg); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to delete registry", err.Error())
+		writeK8sError(w, "Failed to delete registry", err)
 		return
 	}
 
@@ -294,7 +294,7 @@ func (h *RegistryHandler) Delete(w http.ResponseWriter, r *http.Request) {
 }
 
 // registryToResponse converts a Registry CRD to an API response
-func registryToResponse(reg *kubeopenv1alpha1.Registry) types.RegistryResponse {
+func registryToResponse(reg *kubeadpv1alpha1.Registry) types.RegistryResponse {
 	resp := types.RegistryResponse{
 		Name:      reg.Name,
 		Namespace: reg.Namespace,
@@ -311,7 +311,7 @@ func registryToResponse(reg *kubeopenv1alpha1.Registry) types.RegistryResponse {
 	}
 
 	// Map image statuses merged with spec metadata
-	imageStatusMap := make(map[string]*kubeopenv1alpha1.ImageStatus, len(reg.Status.Images))
+	imageStatusMap := make(map[string]*kubeadpv1alpha1.ImageStatus, len(reg.Status.Images))
 	for i := range reg.Status.Images {
 		imageStatusMap[reg.Status.Images[i].Name] = &reg.Status.Images[i]
 	}
@@ -319,7 +319,7 @@ func registryToResponse(reg *kubeopenv1alpha1.Registry) types.RegistryResponse {
 		info := types.RegistryImageInfo{
 			Name:  img.Name,
 			Image: img.Image,
-			Phase: string(kubeopenv1alpha1.AssetPhaseUnavailable), // default until status populated
+			Phase: string(kubeadpv1alpha1.AssetPhaseUnavailable), // default until status populated
 		}
 		if status, ok := imageStatusMap[img.Name]; ok {
 			info.Phase = string(status.Phase)
@@ -344,14 +344,14 @@ func registryToResponse(reg *kubeopenv1alpha1.Registry) types.RegistryResponse {
 	}
 
 	// Map skill statuses merged with spec metadata
-	skillStatusMap := make(map[string]*kubeopenv1alpha1.SkillStatus, len(reg.Status.Skills))
+	skillStatusMap := make(map[string]*kubeadpv1alpha1.SkillStatus, len(reg.Status.Skills))
 	for i := range reg.Status.Skills {
 		skillStatusMap[reg.Status.Skills[i].Name] = &reg.Status.Skills[i]
 	}
 	for _, skill := range reg.Spec.Skills {
 		info := types.RegistrySkillInfo{
 			Name:        skill.Name,
-			Phase:       string(kubeopenv1alpha1.AssetPhaseUnavailable),
+			Phase:       string(kubeadpv1alpha1.AssetPhaseUnavailable),
 			Description: skill.Metadata.Description,
 			Tags:        skill.Metadata.Tags,
 		}
@@ -374,7 +374,7 @@ func registryToResponse(reg *kubeopenv1alpha1.Registry) types.RegistryResponse {
 	}
 
 	// Map plugin statuses merged with spec metadata
-	pluginStatusMap := make(map[string]*kubeopenv1alpha1.PluginStatus, len(reg.Status.Plugins))
+	pluginStatusMap := make(map[string]*kubeadpv1alpha1.PluginStatus, len(reg.Status.Plugins))
 	for i := range reg.Status.Plugins {
 		pluginStatusMap[reg.Status.Plugins[i].Name] = &reg.Status.Plugins[i]
 	}
@@ -383,7 +383,7 @@ func registryToResponse(reg *kubeopenv1alpha1.Registry) types.RegistryResponse {
 			Name:        plugin.Name,
 			Package:     plugin.Plugin.Name,
 			Target:      string(plugin.Plugin.Target),
-			Phase:       string(kubeopenv1alpha1.AssetPhaseUnavailable),
+			Phase:       string(kubeadpv1alpha1.AssetPhaseUnavailable),
 			Description: plugin.Metadata.Description,
 			Tags:        plugin.Metadata.Tags,
 		}

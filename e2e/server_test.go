@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package e2e
 
@@ -13,8 +13,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
-	"github.com/kubeopencode/kubeopencode/internal/controller"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/controller"
 )
 
 var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
@@ -24,12 +24,12 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 			agentName := uniqueName("server-agent")
 
 			By("Creating Agent with port")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
@@ -57,7 +57,7 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 			By("Verifying Agent status is populated")
 			agentKey := types.NamespacedName{Name: agentName, Namespace: testNS}
 			Eventually(func() bool {
-				a := &kubeopenv1alpha1.Agent{}
+				a := &kubeadpv1alpha1.Agent{}
 				if err := k8sClient.Get(ctx, agentKey, a); err != nil {
 					return false
 				}
@@ -66,7 +66,7 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 			}, timeout, interval).Should(BeTrue())
 
 			By("Verifying status details")
-			updatedAgent := &kubeopenv1alpha1.Agent{}
+			updatedAgent := &kubeadpv1alpha1.Agent{}
 			Expect(k8sClient.Get(ctx, agentKey, updatedAgent)).Should(Succeed())
 			Expect(updatedAgent.Status.DeploymentName).Should(Equal(deploymentName))
 			Expect(updatedAgent.Status.ServiceName).Should(Equal(agentName))
@@ -101,12 +101,12 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 			agentName := uniqueName("server-health")
 
 			By("Creating Agent with port")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
@@ -119,7 +119,7 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 			By("Waiting for ServerReady condition")
 			agentKey := types.NamespacedName{Name: agentName, Namespace: testNS}
 			Eventually(func() bool {
-				a := &kubeopenv1alpha1.Agent{}
+				a := &kubeadpv1alpha1.Agent{}
 				if err := k8sClient.Get(ctx, agentKey, a); err != nil {
 					return false
 				}
@@ -128,7 +128,7 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 			}, serverTimeout, interval).Should(BeTrue())
 
 			By("Verifying conditions are set")
-			updatedAgent := &kubeopenv1alpha1.Agent{}
+			updatedAgent := &kubeadpv1alpha1.Agent{}
 			Expect(k8sClient.Get(ctx, agentKey, updatedAgent)).Should(Succeed())
 
 			serverReadyCond := getAgentCondition(updatedAgent, "ServerReady")
@@ -136,7 +136,7 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 
 			By("Verifying status is populated")
 			Eventually(func() bool {
-				a := &kubeopenv1alpha1.Agent{}
+				a := &kubeadpv1alpha1.Agent{}
 				if err := k8sClient.Get(ctx, agentKey, a); err != nil {
 					return false
 				}
@@ -155,12 +155,12 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 			content := "# Agent Job Test"
 
 			By("Creating Agent with port")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
@@ -173,7 +173,7 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 			By("Waiting for Agent to be ready")
 			agentKey := types.NamespacedName{Name: agentName, Namespace: testNS}
 			Eventually(func() bool {
-				a := &kubeopenv1alpha1.Agent{}
+				a := &kubeadpv1alpha1.Agent{}
 				if err := k8sClient.Get(ctx, agentKey, a); err != nil {
 					return false
 				}
@@ -181,13 +181,13 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 			}, serverTimeout, interval).Should(BeTrue())
 
 			By("Creating Job using Agent")
-			job := &kubeopenv1alpha1.Job{
+			job := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 					Description: &content,
 				},
 			}
@@ -209,13 +209,13 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 			By("Waiting for Job to transition (may complete or fail depending on Agent)")
 			jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
 			Eventually(func() bool {
-				t := &kubeopenv1alpha1.Job{}
+				t := &kubeadpv1alpha1.Job{}
 				if err := k8sClient.Get(ctx, jobKey, t); err != nil {
 					return false
 				}
-				return t.Status.Phase == kubeopenv1alpha1.JobPhaseCompleted ||
-					t.Status.Phase == kubeopenv1alpha1.JobPhaseFailed ||
-					t.Status.Phase == kubeopenv1alpha1.JobPhaseRunning
+				return t.Status.Phase == kubeadpv1alpha1.JobPhaseCompleted ||
+					t.Status.Phase == kubeadpv1alpha1.JobPhaseFailed ||
+					t.Status.Phase == kubeadpv1alpha1.JobPhaseRunning
 			}, timeout, interval).Should(BeTrue())
 
 			By("Cleaning up")
@@ -230,12 +230,12 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 			content := "# Multi-Job Test"
 
 			By("Creating Agent with port")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
@@ -248,7 +248,7 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 			By("Waiting for Agent to be ready")
 			agentKey := types.NamespacedName{Name: agentName, Namespace: testNS}
 			Eventually(func() bool {
-				a := &kubeopenv1alpha1.Agent{}
+				a := &kubeadpv1alpha1.Agent{}
 				if err := k8sClient.Get(ctx, agentKey, a); err != nil {
 					return false
 				}
@@ -263,13 +263,13 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 			}
 
 			for _, jobName := range jobNames {
-				job := &kubeopenv1alpha1.Job{
+				job := &kubeadpv1alpha1.Job{
 					ObjectMeta: metav1.ObjectMeta{
 						Name:      jobName,
 						Namespace: testNS,
 					},
-					Spec: kubeopenv1alpha1.JobSpec{
-						AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+					Spec: kubeadpv1alpha1.JobSpec{
+						AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 						Description: &content,
 					},
 				}
@@ -288,13 +288,13 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 			for _, jobName := range jobNames {
 				jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
 				Eventually(func() bool {
-					t := &kubeopenv1alpha1.Job{}
+					t := &kubeadpv1alpha1.Job{}
 					if err := k8sClient.Get(ctx, jobKey, t); err != nil {
 						return false
 					}
-					return t.Status.Phase == kubeopenv1alpha1.JobPhaseRunning ||
-						t.Status.Phase == kubeopenv1alpha1.JobPhaseCompleted ||
-						t.Status.Phase == kubeopenv1alpha1.JobPhaseFailed
+					return t.Status.Phase == kubeadpv1alpha1.JobPhaseRunning ||
+						t.Status.Phase == kubeadpv1alpha1.JobPhaseCompleted ||
+						t.Status.Phase == kubeadpv1alpha1.JobPhaseFailed
 				}, timeout, interval).Should(BeTrue())
 			}
 
@@ -306,7 +306,7 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 
 			By("Cleaning up Jobs")
 			for _, jobName := range jobNames {
-				job := &kubeopenv1alpha1.Job{}
+				job := &kubeadpv1alpha1.Job{}
 				jobKey := types.NamespacedName{Name: jobName, Namespace: testNS}
 				if err := k8sClient.Get(ctx, jobKey, job); err == nil {
 					Expect(k8sClient.Delete(ctx, job)).Should(Succeed())
@@ -325,12 +325,12 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 			content := "# Kubeadp Init Test"
 
 			By("Creating Agent")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
@@ -343,7 +343,7 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 			By("Waiting for Agent to be ready")
 			agentKey := types.NamespacedName{Name: agentName, Namespace: testNS}
 			Eventually(func() bool {
-				a := &kubeopenv1alpha1.Agent{}
+				a := &kubeadpv1alpha1.Agent{}
 				if err := k8sClient.Get(ctx, agentKey, a); err != nil {
 					return false
 				}
@@ -351,13 +351,13 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 			}, serverTimeout, interval).Should(BeTrue())
 
 			By("Creating Job")
-			job := &kubeopenv1alpha1.Job{
+			job := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 					Description: &content,
 				},
 			}
@@ -404,21 +404,21 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 			Expect(k8sClient.Create(ctx, secret)).Should(Succeed())
 
 			By("Creating Agent with credentials")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Port:               4096,
-					Credentials: []kubeopenv1alpha1.Credential{
+					Credentials: []kubeadpv1alpha1.Credential{
 						{
 							Name: "api-creds",
-							SecretRef: kubeopenv1alpha1.SecretReference{
+							SecretRef: kubeadpv1alpha1.SecretReference{
 								Name: agentName + "-creds",
 							},
 							// No key specified = entire secret as envFrom
@@ -462,12 +462,12 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 			agentName := uniqueName("server-perm")
 
 			By("Creating Agent with no permission in config")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
@@ -507,21 +507,21 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 			agentName := uniqueName("server-ctx")
 
 			By("Creating Agent with Text context")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Port:               4096,
-					Contexts: []kubeopenv1alpha1.ContextItem{
+					Contexts: []kubeadpv1alpha1.ContextItem{
 						{
 							Name: "coding-rules",
-							Type: kubeopenv1alpha1.ContextTypeText,
+							Type: kubeadpv1alpha1.ContextTypeText,
 							Text: "Always write tests for new code.",
 						},
 					},
@@ -572,18 +572,18 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 	})
 
 	Context("Agent - Job Pod Command Verification", func() {
-		It("should use kubeopencode job-submit in Job Pod command", func() {
+		It("should use kubeadp job-submit in Job Pod command", func() {
 			agentName := uniqueName("server-cmd")
 			jobName := uniqueName("job-cmd")
 			content := "# Command Verification Test"
 
 			By("Creating Agent")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
@@ -596,7 +596,7 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 			By("Waiting for Agent to be ready")
 			agentKey := types.NamespacedName{Name: agentName, Namespace: testNS}
 			Eventually(func() bool {
-				a := &kubeopenv1alpha1.Agent{}
+				a := &kubeadpv1alpha1.Agent{}
 				if err := k8sClient.Get(ctx, agentKey, a); err != nil {
 					return false
 				}
@@ -604,13 +604,13 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 			}, serverTimeout, interval).Should(BeTrue())
 
 			By("Creating Job")
-			job := &kubeopenv1alpha1.Job{
+			job := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      jobName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef:    &kubeopenv1alpha1.AgentReference{Name: agentName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
 					Description: &content,
 				},
 			}
@@ -626,8 +626,8 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 
 			By("Verifying Pod command uses job-submit")
 			agentContainer := pod.Spec.Containers[0]
-			// Command should be ["/kubeopencode", "job-submit", "--url", ...]
-			Expect(agentContainer.Command[0]).Should(Equal("/kubeopencode"))
+			// Command should be ["/kubeadp", "job-submit", "--url", ...]
+			Expect(agentContainer.Command[0]).Should(Equal("/kubeadp"))
 			Expect(agentContainer.Command[1]).Should(Equal("job-submit"))
 			Expect(agentContainer.Command[2]).Should(Equal("--url"))
 			Expect(agentContainer.Command[3]).Should(ContainSubstring(agentName))
@@ -643,19 +643,19 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 			agentName := uniqueName("session-persist")
 
 			By("Creating Agent with session persistence")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Port:               4096,
-					Persistence: &kubeopenv1alpha1.PersistenceConfig{
-						Sessions: &kubeopenv1alpha1.VolumePersistence{
+					Persistence: &kubeadpv1alpha1.PersistenceConfig{
+						Sessions: &kubeadpv1alpha1.VolumePersistence{
 							Size: "1Gi",
 						},
 					},
@@ -723,12 +723,12 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 			agentName := uniqueName("no-persist")
 
 			By("Creating Agent without persistence")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
@@ -762,19 +762,19 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 			agentName := uniqueName("ws-persist")
 
 			By("Creating Agent with workspace persistence")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Port:               4096,
-					Persistence: &kubeopenv1alpha1.PersistenceConfig{
-						Workspace: &kubeopenv1alpha1.VolumePersistence{
+					Persistence: &kubeadpv1alpha1.PersistenceConfig{
+						Workspace: &kubeadpv1alpha1.VolumePersistence{
 							Size: "1Gi",
 						},
 					},
@@ -830,12 +830,12 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 			agentName := uniqueName("suspend-agent")
 
 			By("Creating Agent")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
@@ -855,7 +855,7 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 			By("Suspending the Agent")
 			agentKey := types.NamespacedName{Name: agentName, Namespace: testNS}
 			Eventually(func() error {
-				var updated kubeopenv1alpha1.Agent
+				var updated kubeadpv1alpha1.Agent
 				if err := k8sClient.Get(ctx, agentKey, &updated); err != nil {
 					return err
 				}
@@ -877,7 +877,7 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 
 			By("Expecting Agent status to show Suspended")
 			Eventually(func() bool {
-				a := &kubeopenv1alpha1.Agent{}
+				a := &kubeadpv1alpha1.Agent{}
 				if err := k8sClient.Get(ctx, agentKey, a); err != nil {
 					return false
 				}
@@ -886,7 +886,7 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 
 			By("Resuming the Agent")
 			Eventually(func() error {
-				var updated kubeopenv1alpha1.Agent
+				var updated kubeadpv1alpha1.Agent
 				if err := k8sClient.Get(ctx, agentKey, &updated); err != nil {
 					return err
 				}
@@ -916,18 +916,18 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 			agentName := uniqueName("standby-agent")
 
 			By("Creating Agent with standby (short idle timeout)")
-			agent := &kubeopenv1alpha1.Agent{
+			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.AgentSpec{
+				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
 					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Port:               4096,
-					Standby: &kubeopenv1alpha1.StandbyConfig{
+					Standby: &kubeadpv1alpha1.StandbyConfig{
 						IdleTimeout: metav1.Duration{Duration: 5 * time.Second},
 					},
 				},
@@ -945,7 +945,7 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 
 			By("Expecting spec.suspend to become true after idle timeout")
 			Eventually(func() bool {
-				a := &kubeopenv1alpha1.Agent{}
+				a := &kubeadpv1alpha1.Agent{}
 				if err := k8sClient.Get(ctx, agentKey, a); err != nil {
 					return false
 				}
@@ -965,20 +965,20 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 			}, timeout, interval).Should(Equal(int32(0)))
 
 			By("Creating a Job to trigger auto-resume")
-			job := &kubeopenv1alpha1.Job{
+			job := &kubeadpv1alpha1.Job{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      uniqueName("standby-job"),
 					Namespace: testNS,
 				},
-				Spec: kubeopenv1alpha1.JobSpec{
-					AgentRef: &kubeopenv1alpha1.AgentReference{Name: agentName},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef: &kubeadpv1alpha1.AgentReference{Name: agentName},
 				},
 			}
 			Expect(k8sClient.Create(ctx, job)).Should(Succeed())
 
 			By("Expecting spec.suspend to become false (auto-resume)")
 			Eventually(func() bool {
-				a := &kubeopenv1alpha1.Agent{}
+				a := &kubeadpv1alpha1.Agent{}
 				if err := k8sClient.Get(ctx, agentKey, a); err != nil {
 					return true
 				}

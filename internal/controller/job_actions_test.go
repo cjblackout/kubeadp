@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package controller
 
@@ -17,7 +17,9 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/kubeadp"
+	fakekubeadp "github.com/cjblackout/kubeadp/internal/kubeadp/fake"
 )
 
 func TestReconcileJobActions_AllTypesAndIdempotence(t *testing.T) {
@@ -35,11 +37,11 @@ func TestReconcileJobActions_AllTypesAndIdempotence(t *testing.T) {
 
 	scheme := runtime.NewScheme()
 	_ = corev1.AddToScheme(scheme)
-	_ = kubeopenv1alpha1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
 
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
-		Status:     kubeopenv1alpha1.AgentStatus{URL: srv.URL},
+		Status:     kubeadpv1alpha1.AgentStatus{URL: srv.URL, Ready: true},
 	}
 	secret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName("test-agent"), Namespace: "default"},
@@ -51,9 +53,9 @@ func TestReconcileJobActions_AllTypesAndIdempotence(t *testing.T) {
 		"message", "compact", "fork", "revert", "unrevert",
 		"commit", "discard", "review", "clean",
 	}
-	var reqs []kubeopenv1alpha1.JobActionRequest
+	var reqs []kubeadpv1alpha1.JobActionRequest
 	for i, typ := range actionTypes {
-		reqs = append(reqs, kubeopenv1alpha1.JobActionRequest{
+		reqs = append(reqs, kubeadpv1alpha1.JobActionRequest{
 			ID:     "act-" + typ,
 			Type:   typ,
 			Prompt: "prompt-" + typ,
@@ -62,23 +64,23 @@ func TestReconcileJobActions_AllTypesAndIdempotence(t *testing.T) {
 		_ = i
 	}
 
-	job := &kubeopenv1alpha1.Job{
+	job := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-job",
 			Namespace: "default",
 			Annotations: map[string]string{
-				kubeopenv1alpha1.AnnotationRetryNonce:  "nonce-1",
-				kubeopenv1alpha1.AnnotationRetryPrompt: "try again",
+				kubeadpv1alpha1.AnnotationRetryNonce:  "nonce-1",
+				kubeadpv1alpha1.AnnotationRetryPrompt: "try again",
 			},
 		},
-		Spec: kubeopenv1alpha1.JobSpec{
-			AgentRef:       &kubeopenv1alpha1.AgentReference{Name: "test-agent"},
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef:       &kubeadpv1alpha1.AgentReference{Name: "test-agent"},
 			ActionRequests: reqs,
 		},
-		Status: kubeopenv1alpha1.JobExecutionStatus{
-			Phase: kubeopenv1alpha1.JobPhaseCompleted,
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase: kubeadpv1alpha1.JobPhaseCompleted,
 			JobID: "job-123",
-			Worker: &kubeopenv1alpha1.WorkerJobStatus{
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{
 				Status: "done",
 			},
 		},
@@ -108,7 +110,7 @@ func TestReconcileJobActions_AllTypesAndIdempotence(t *testing.T) {
 			t.Errorf("action %s (%s) had unexpected error: %s", a.ID, a.Type, a.Error)
 		}
 	}
-	if job.Status.Phase != kubeopenv1alpha1.JobPhaseRunning {
+	if job.Status.Phase != kubeadpv1alpha1.JobPhaseRunning {
 		t.Errorf("expected retry on Completed job to move Phase to Running, got %s", job.Status.Phase)
 	}
 
@@ -136,9 +138,9 @@ func TestBuildJobSubmitCommand_AllFieldsPassed(t *testing.T) {
 	sandbox := true
 	plan := true
 	hsEnabled := true
-	job := &kubeopenv1alpha1.Job{
+	job := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: "t1", Namespace: "default"},
-		Spec: kubeopenv1alpha1.JobSpec{
+		Spec: kubeadpv1alpha1.JobSpec{
 			Project:      "my-proj",
 			GitRef:       "feature/x",
 			Model:        "anthropic/claude-3-7",
@@ -149,10 +151,10 @@ func TestBuildJobSubmitCommand_AllFieldsPassed(t *testing.T) {
 			PrintTimeout: &metav1.Duration{Duration: 30 * time.Second},
 			Proxy:        "http://proxy:8080",
 			FromWorktree: "/wt/abc",
-			FromPatch:    &kubeopenv1alpha1.FromPatchSource{Text: "diff --git a/x b/x"},
+			FromPatch:    &kubeadpv1alpha1.FromPatchSource{Text: "diff --git a/x b/x"},
 			MaxRuntime:   &metav1.Duration{Duration: 45 * time.Minute},
 			Jobset:       "js-1",
-			Hindsight: &kubeopenv1alpha1.JobHindsight{
+			Hindsight: &kubeadpv1alpha1.JobHindsight{
 				Enabled: &hsEnabled,
 				Bank:    "bank-1",
 				Query:   "find context",
@@ -192,7 +194,7 @@ func TestBuildJobSubmitCommand_AllFieldsPassed(t *testing.T) {
 func TestForkOfEngineSessionCreatesNoJob(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = corev1.AddToScheme(scheme)
-	_ = kubeopenv1alpha1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -204,24 +206,24 @@ func TestForkOfEngineSessionCreatesNoJob(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
-		Status:     kubeopenv1alpha1.AgentStatus{URL: srv.URL},
+		Status:     kubeadpv1alpha1.AgentStatus{URL: srv.URL},
 	}
 	secret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: "kubeadp-default-test-agent", Namespace: "default"},
 		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("token")},
 	}
-	job := &kubeopenv1alpha1.Job{
+	job := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: "parent-job", Namespace: "default"},
-		Spec: kubeopenv1alpha1.JobSpec{
-			AgentRef: &kubeopenv1alpha1.AgentReference{Name: "test-agent"},
-			ActionRequests: []kubeopenv1alpha1.JobActionRequest{
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "test-agent"},
+			ActionRequests: []kubeadpv1alpha1.JobActionRequest{
 				{ID: "fork-1", Type: "fork"},
 			},
 		},
-		Status: kubeopenv1alpha1.JobExecutionStatus{
-			Phase: kubeopenv1alpha1.JobPhaseRunning,
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase: kubeadpv1alpha1.JobPhaseRunning,
 			JobID: "parent-w-job",
 		},
 	}
@@ -242,12 +244,12 @@ func TestForkOfEngineSessionCreatesNoJob(t *testing.T) {
 	}
 
 	// The worker's fork returned a run id without a job record: no child Job, and the result says why.
-	childList := &kubeopenv1alpha1.JobList{}
+	childList := &kubeadpv1alpha1.JobList{}
 	if err := cl.List(context.Background(), childList); err != nil {
 		t.Fatalf("List jobs failed: %v", err)
 	}
 	for _, j := range childList.Items {
-		if j.Labels[kubeopenv1alpha1.LabelForkedFrom] != "" {
+		if j.Labels[kubeadpv1alpha1.LabelForkedFrom] != "" {
 			t.Fatalf("a Job was created for a fork that is no worker job: %s", j.Name)
 		}
 	}
@@ -259,7 +261,7 @@ func TestForkOfEngineSessionCreatesNoJob(t *testing.T) {
 func TestActionErrorHasEmptyResult(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = corev1.AddToScheme(scheme)
-	_ = kubeopenv1alpha1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -268,24 +270,24 @@ func TestActionErrorHasEmptyResult(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	agent := &kubeopenv1alpha1.Agent{
+	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
-		Status:     kubeopenv1alpha1.AgentStatus{URL: srv.URL},
+		Status:     kubeadpv1alpha1.AgentStatus{URL: srv.URL},
 	}
 	secret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: "kubeadp-default-test-agent", Namespace: "default"},
 		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("token")},
 	}
-	job := &kubeopenv1alpha1.Job{
+	job := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: "err-job", Namespace: "default"},
-		Spec: kubeopenv1alpha1.JobSpec{
-			AgentRef: &kubeopenv1alpha1.AgentReference{Name: "test-agent"},
-			ActionRequests: []kubeopenv1alpha1.JobActionRequest{
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "test-agent"},
+			ActionRequests: []kubeadpv1alpha1.JobActionRequest{
 				{ID: "discard-1", Type: "discard", Files: []string{"bad"}},
 			},
 		},
-		Status: kubeopenv1alpha1.JobExecutionStatus{
-			Phase: kubeopenv1alpha1.JobPhaseRunning,
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase: kubeadpv1alpha1.JobPhaseRunning,
 			JobID: "job-w1",
 		},
 	}
@@ -311,5 +313,69 @@ func TestActionErrorHasEmptyResult(t *testing.T) {
 	}
 	if action.Result != "" {
 		t.Fatalf("expected action Result to be empty on error, got %q", action.Result)
+	}
+}
+
+func TestExecuteWorkerActionEmitsNewFields(t *testing.T) {
+	f := fakekubeadp.New("token")
+	defer f.Close()
+	f.AddJob(&kubeadp.Job{JobID: "job-1", Status: "running"})
+
+	cases := []struct {
+		name         string
+		req          kubeadpv1alpha1.JobActionRequest
+		wantMethod   string
+		bodyContains []string
+	}{
+		{
+			name:         "retry hindsight",
+			req:          kubeadpv1alpha1.JobActionRequest{Type: "retry", Prompt: "p", Hindsight: "on", HindsightQuery: "q"},
+			wantMethod:   http.MethodPost,
+			bodyContains: []string{`"hindsight":"on"`, `"hindsight_query":"q"`, `"prompt":"p"`},
+		},
+		{
+			name:         "clean force purge",
+			req:          kubeadpv1alpha1.JobActionRequest{Type: "clean", Force: true, PurgeLog: true},
+			wantMethod:   http.MethodDelete,
+			bodyContains: nil,
+		},
+		{
+			name:         "revert commit",
+			req:          kubeadpv1alpha1.JobActionRequest{Type: "revert", Commit: "abc"},
+			wantMethod:   http.MethodPost,
+			bodyContains: []string{`"commit":"abc"`},
+		},
+		{
+			name:         "revert prompt fallback",
+			req:          kubeadpv1alpha1.JobActionRequest{Type: "revert", Prompt: "old"},
+			wantMethod:   http.MethodPost,
+			bodyContains: []string{`"commit":"old"`},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := fakekubeadp.New("token")
+			defer f.Close()
+			f.AddJob(&kubeadp.Job{JobID: "job-1", Status: "running"})
+			client, err := kubeadp.New(f.URL(), "token")
+			if err != nil {
+				t.Fatalf("kubeadp.New failed: %v", err)
+			}
+			_, err = executeWorkerAction(context.Background(), client, "job-1", tc.req)
+			if err != nil {
+				t.Fatalf("executeWorkerAction failed: %v", err)
+			}
+			reqs := f.Requests()
+			last := reqs[len(reqs)-1]
+			if last.Method != tc.wantMethod {
+				t.Fatalf("expected %s, got %s to %s", tc.wantMethod, last.Method, last.Path)
+			}
+			for _, c := range tc.bodyContains {
+				if !strings.Contains(string(last.Body), c) {
+					t.Errorf("request body %s missing %q", string(last.Body), c)
+				}
+			}
+		})
 	}
 }

@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package controller
 
@@ -10,7 +10,7 @@ import (
 
 	"k8s.io/apimachinery/pkg/runtime"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 const (
@@ -26,7 +26,7 @@ const (
 // processSkills converts SkillSource items into gitMounts and returns
 // the list of directory paths where skills will be available.
 // These paths are later injected into OpenCode's skills.paths configuration.
-func processSkills(skills []kubeopenv1alpha1.SkillSource) ([]gitMount, []string) {
+func processSkills(skills []kubeadpv1alpha1.SkillSource) ([]gitMount, []string) {
 	if len(skills) == 0 {
 		return nil, nil
 	}
@@ -90,7 +90,7 @@ func processSkills(skills []kubeopenv1alpha1.SkillSource) ([]gitMount, []string)
 // is responsible for JSON validation when needed. The Agent controller intentionally
 // skips validation to allow Deployment creation even with invalid config (the error
 // surfaces at Job execution time instead).
-func processSkillsPluginsAndInjectConfig(skills []kubeopenv1alpha1.SkillSource, plugins []kubeopenv1alpha1.PluginSpec, config *runtime.RawExtension, configMapData map[string]string, fileMounts []fileMount) ([]gitMount, []fileMount, error) {
+func processSkillsPluginsAndInjectConfig(skills []kubeadpv1alpha1.SkillSource, plugins []kubeadpv1alpha1.PluginSpec, config *runtime.RawExtension, configMapData map[string]string, fileMounts []fileMount) ([]gitMount, []fileMount, error) {
 	skillGitMounts, skillPaths := processSkills(skills)
 
 	// Rewrite plugin names to file:// paths pointing to the shared /plugins volume
@@ -151,13 +151,13 @@ func processSkillsPluginsAndInjectConfig(skills []kubeopenv1alpha1.SkillSource, 
 //	/plugins/node_modules/@org/plugin
 //
 // so the file:// path preserves the scope.
-func resolvePluginPaths(plugins []kubeopenv1alpha1.PluginSpec) []kubeopenv1alpha1.PluginSpec {
+func resolvePluginPaths(plugins []kubeadpv1alpha1.PluginSpec) []kubeadpv1alpha1.PluginSpec {
 	if len(plugins) == 0 {
 		return nil
 	}
 
 	seen := make(map[string]bool, len(plugins))
-	resolved := make([]kubeopenv1alpha1.PluginSpec, 0, len(plugins))
+	resolved := make([]kubeadpv1alpha1.PluginSpec, 0, len(plugins))
 
 	for _, p := range plugins {
 		// Extract bare package name (strip version specifier for dedup and path)
@@ -167,7 +167,7 @@ func resolvePluginPaths(plugins []kubeopenv1alpha1.PluginSpec) []kubeopenv1alpha
 		}
 		seen[pkgName] = true
 
-		rewritten := kubeopenv1alpha1.PluginSpec{
+		rewritten := kubeadpv1alpha1.PluginSpec{
 			Name:    "file://" + filepath.Join(DefaultPluginsMountBase, "node_modules", pkgName),
 			Target:  p.Target,
 			Options: p.Options,
@@ -204,9 +204,9 @@ func extractNpmPackageName(spec string) string {
 
 // splitPluginsByTarget separates plugins into server and TUI groups.
 // Plugins with empty or "server" target go to server; "tui" target goes to TUI.
-func splitPluginsByTarget(plugins []kubeopenv1alpha1.PluginSpec) (server, tui []kubeopenv1alpha1.PluginSpec) {
+func splitPluginsByTarget(plugins []kubeadpv1alpha1.PluginSpec) (server, tui []kubeadpv1alpha1.PluginSpec) {
 	for _, p := range plugins {
-		if p.Target == kubeopenv1alpha1.PluginTargetTUI {
+		if p.Target == kubeadpv1alpha1.PluginTargetTUI {
 			tui = append(tui, p)
 		} else {
 			server = append(server, p)
@@ -216,9 +216,9 @@ func splitPluginsByTarget(plugins []kubeopenv1alpha1.PluginSpec) (server, tui []
 }
 
 // hasServerPlugins returns true if any plugin targets the server runtime.
-func hasServerPlugins(plugins []kubeopenv1alpha1.PluginSpec) bool {
+func hasServerPlugins(plugins []kubeadpv1alpha1.PluginSpec) bool {
 	for _, p := range plugins {
-		if p.Target != kubeopenv1alpha1.PluginTargetTUI {
+		if p.Target != kubeadpv1alpha1.PluginTargetTUI {
 			return true
 		}
 	}
@@ -226,9 +226,9 @@ func hasServerPlugins(plugins []kubeopenv1alpha1.PluginSpec) bool {
 }
 
 // hasTUIPlugins returns true if any plugin targets the TUI runtime.
-func hasTUIPlugins(plugins []kubeopenv1alpha1.PluginSpec) bool {
+func hasTUIPlugins(plugins []kubeadpv1alpha1.PluginSpec) bool {
 	for _, p := range plugins {
-		if p.Target == kubeopenv1alpha1.PluginTargetTUI {
+		if p.Target == kubeadpv1alpha1.PluginTargetTUI {
 			return true
 		}
 	}
@@ -245,7 +245,7 @@ func hasTUIPlugins(plugins []kubeopenv1alpha1.PluginSpec) bool {
 //
 // Plugins from spec.plugins are appended to any existing plugins in the config.
 // Duplicate detection is by package name (first occurrence wins).
-func injectPluginsIntoConfig(existingConfig *runtime.RawExtension, plugins []kubeopenv1alpha1.PluginSpec) (*runtime.RawExtension, error) {
+func injectPluginsIntoConfig(existingConfig *runtime.RawExtension, plugins []kubeadpv1alpha1.PluginSpec) (*runtime.RawExtension, error) {
 	if len(plugins) == 0 {
 		return existingConfig, nil
 	}

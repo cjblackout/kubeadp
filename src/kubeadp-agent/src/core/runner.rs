@@ -1133,7 +1133,7 @@ pub fn run_internal_runner(
         if state.load(Ordering::SeqCst) == LAUNCH_STATE_CANCELLED {
             append_to_log_file(
                 &log_path,
-                "[agent-run] launch cancelled: the launch was not confirmed in time, agy was not spawned.",
+                "[agent-run:ctl] launch cancelled: the launch was not confirmed in time, agy was not spawned.",
             );
             return Ok(());
         }
@@ -1147,7 +1147,7 @@ pub fn run_internal_runner(
             append_to_log_file(
                 &log_path,
                 &format!(
-                    "Failed to spawn {}: {} (configured path: {})",
+                    "[agent-run:ctl] Failed to spawn {}: {} (configured path: {})",
                     engine.display_name(),
                     e,
                     engine.configured_program(config).display()

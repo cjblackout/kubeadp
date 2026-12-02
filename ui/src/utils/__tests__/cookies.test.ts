@@ -15,18 +15,18 @@ describe('cookies', () => {
     });
 
     it('returns the stored namespace value', () => {
-      document.cookie = 'kubeopencode_namespace=production;path=/';
+      document.cookie = 'kubeadp_namespace=production;path=/';
       expect(getNamespaceCookie()).toBe('production');
     });
 
     it('decodes URI-encoded values', () => {
-      document.cookie = 'kubeopencode_namespace=my%20namespace;path=/';
+      document.cookie = 'kubeadp_namespace=my%20namespace;path=/';
       expect(getNamespaceCookie()).toBe('my namespace');
     });
 
     it('returns correct value when multiple cookies exist', () => {
       document.cookie = 'other_cookie=value;path=/';
-      document.cookie = 'kubeopencode_namespace=staging;path=/';
+      document.cookie = 'kubeadp_namespace=staging;path=/';
       document.cookie = 'another_cookie=value2;path=/';
       expect(getNamespaceCookie()).toBe('staging');
     });

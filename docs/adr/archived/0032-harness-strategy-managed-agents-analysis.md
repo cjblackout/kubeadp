@@ -6,9 +6,9 @@ Proposed
 
 ## Context
 
-Anthropic launched [Claude Managed Agents](https://www.anthropic.com/engineering/managed-agents) in April 2026, a hosted agent orchestration service for enterprise API users. Its architecture solves the same class of problems as KubeOpenCode — agent loop management, state persistence, tool execution, container isolation, credential management — but through a fully managed SaaS model.
+Anthropic launched [Claude Managed Agents](https://www.anthropic.com/engineering/managed-agents) in April 2026, a hosted agent orchestration service for enterprise API users. Its architecture solves the same class of problems as kubeadp — agent loop management, state persistence, tool execution, container isolation, credential management — but through a fully managed SaaS model.
 
-This ADR documents the architectural comparison between Managed Agents and KubeOpenCode, analyzes the emerging "closed ecosystem" trend in agent platforms, and proposes a phased harness strategy for KubeOpenCode.
+This ADR documents the architectural comparison between Managed Agents and kubeadp, analyzes the emerging "closed ecosystem" trend in agent platforms, and proposes a phased harness strategy for kubeadp.
 
 ### Anthropic Managed Agents Architecture
 
@@ -29,9 +29,9 @@ The security boundary is structural: credentials **never enter** the sandbox. Gi
 
 **Reference:** [Scaling Managed Agents: Decoupling the brain from the hands](https://www.anthropic.com/engineering/managed-agents)
 
-### KubeOpenCode Architecture Comparison
+### kubeadp Architecture Comparison
 
-| Dimension | Managed Agents | KubeOpenCode |
+| Dimension | Managed Agents | kubeadp |
 |---|---|---|
 | Deployment | Managed SaaS | Self-hosted Kubernetes |
 | Core abstractions | Session + Harness + Sandbox | Task + Agent + Context |
@@ -95,9 +95,9 @@ Learn from Managed Agents' credential isolation model. Introduce:
 
 As the market evolves, observe whether harness standards emerge. Prepare for harness diversity by:
 
-1. **Documenting the implicit harness contract**: KubeOpenCode already has a de-facto harness interface — the two-container pattern (`agentImage` copies binary to `/tools`, `executorImage` runs the server), the `command` field, the port convention, the `OPENCODE_CONFIG` / `OPENCODE_PERMISSION` environment variables. Document this as a "Harness Provider Interface" specification.
+1. **Documenting the implicit harness contract**: kubeadp already has a de-facto harness interface — the two-container pattern (`agentImage` copies binary to `/tools`, `executorImage` runs the server), the `command` field, the port convention, the `OPENCODE_CONFIG` / `OPENCODE_PERMISSION` environment variables. Document this as a "Harness Provider Interface" specification.
 
-2. **Validating with a second harness**: When a candidate emerges (e.g., a Claude Code server mode, an open-source alternative), attempt to run it on KubeOpenCode without controller changes. Success validates the interface; failure reveals what needs abstraction.
+2. **Validating with a second harness**: When a candidate emerges (e.g., a Claude Code server mode, an open-source alternative), attempt to run it on kubeadp without controller changes. Success validates the interface; failure reveals what needs abstraction.
 
 3. **Evaluating CRI-like formalization**: If multiple harnesses prove viable, consider formalizing the interface — similar to how Kubernetes moved from Docker-specific code to CRI. This is a v1.x+ concern.
 
@@ -107,7 +107,7 @@ As the market evolves, observe whether harness standards emerge. Prepare for har
 
 - **Do not build a "meta-harness"**: Managed Agents is Anthropic's meta-harness because they control the model. We don't control any model; our value is the Kubernetes-native platform layer.
 - **Do not chase harness interoperability with Managed Agents**: Their interfaces are proprietary and will change. Our API surface (Task, Agent, Context) serves different users with different needs.
-- **Do not try to be "the open standard"**: Standards emerge from adoption, not from declaration. If KubeOpenCode gains adoption, its patterns may become de facto standards. But designing for this prematurely is a trap.
+- **Do not try to be "the open standard"**: Standards emerge from adoption, not from declaration. If kubeadp gains adoption, its patterns may become de facto standards. But designing for this prematurely is a trap.
 
 ## Consequences
 
@@ -116,11 +116,11 @@ As the market evolves, observe whether harness standards emerge. Prepare for har
 - **Focus**: Phase 1 keeps the team focused on delivering a complete, polished experience with one harness rather than building thin support for many.
 - **Security improvement**: Phase 2's credential isolation benefits all users regardless of future harness decisions.
 - **Architectural optionality**: Phase 3 preserves the ability to support multiple harnesses without committing to premature abstraction.
-- **Clear positioning**: KubeOpenCode is differentiated as the "self-hosted, multi-model, Kubernetes-native" alternative for enterprises that need control. Managed Agents is for enterprises that want convenience.
+- **Clear positioning**: kubeadp is differentiated as the "self-hosted, multi-model, Kubernetes-native" alternative for enterprises that need control. Managed Agents is for enterprises that want convenience.
 
 ### Negative
 
-- **OpenCode dependency risk**: Deep coupling with OpenCode means KubeOpenCode's capabilities are bounded by OpenCode's evolution. Mitigation: OpenCode is open-source; we can fork or contribute.
+- **OpenCode dependency risk**: Deep coupling with OpenCode means kubeadp's capabilities are bounded by OpenCode's evolution. Mitigation: OpenCode is open-source; we can fork or contribute.
 - **Late mover on harness diversity**: If a clear harness standard emerges, we may need to catch up. Mitigation: The `agentImage`/`executorImage` pattern already supports swapping; the gap is mostly documentation and testing.
 
 ### Key Architectural Lessons from Managed Agents
@@ -129,7 +129,7 @@ As the market evolves, observe whether harness standards emerge. Prepare for har
 
 2. **Many Brains, Many Hands**: The ability for one "brain" to operate multiple "hands" (execution environments) is a compelling pattern. In Kubernetes, this could map to an Agent orchestrating work across multiple Pods or even clusters. This is a future exploration area, not a current priority.
 
-3. **Cattle not pets for everything**: Managed Agents makes harness, container, and session all independently recoverable. KubeOpenCode's Agent is closer to a "pet" (persistent Deployment with PVCs). The standby mechanism (ADR 0024) partially addresses this, but full cattle-like recovery (e.g., `wake(sessionId)` equivalent) is not yet supported.
+3. **Cattle not pets for everything**: Managed Agents makes harness, container, and session all independently recoverable. kubeadp's Agent is closer to a "pet" (persistent Deployment with PVCs). The standby mechanism (ADR 0024) partially addresses this, but full cattle-like recovery (e.g., `wake(sessionId)` equivalent) is not yet supported.
 
 ## References
 

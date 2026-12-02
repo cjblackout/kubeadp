@@ -10,7 +10,7 @@ keywords:
   - batch-processing
   - kubernetes-native
 maintainers:
-  - name: KubeOpenCode Team
-home: https://github.com/kubeopencode/kubeopencode
+  - name: kubeadp Team
+home: https://github.com/cjblackout/kubeadp
 sources:
-  - https://github.com/kubeopencode/kubeopencode
+  - https://github.com/cjblackout/kubeadp

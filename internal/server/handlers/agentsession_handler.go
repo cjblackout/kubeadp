@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package handlers
 
@@ -14,29 +14,30 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
-	"github.com/kubeopencode/kubeopencode/internal/controller"
-	"github.com/kubeopencode/kubeopencode/internal/kubeadp"
-	"github.com/kubeopencode/kubeopencode/internal/server/types"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/kubeadp"
+	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
 // AgentSessionHandler handles AgentSession-related HTTP requests
 type AgentSessionHandler struct {
-	defaultClient client.Client
-	clusterDomain string
+	defaultClient    client.Client
+	defaultClientset kubernetes.Interface
+	clusterDomain    string
 }
 
 // NewAgentSessionHandler creates a new AgentSessionHandler
-func NewAgentSessionHandler(c client.Client, clusterDomain string) *AgentSessionHandler {
+func NewAgentSessionHandler(c client.Client, clientset kubernetes.Interface, clusterDomain string) *AgentSessionHandler {
 	return &AgentSessionHandler{
-		defaultClient: c,
-		clusterDomain: clusterDomain,
+		defaultClient:    c,
+		defaultClientset: clientset,
+		clusterDomain:    clusterDomain,
 	}
 }
 
@@ -65,14 +66,14 @@ func (h *AgentSessionHandler) listSessions(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	var sessionList kubeopenv1alpha1.AgentSessionList
+	var sessionList kubeadpv1alpha1.AgentSessionList
 	listOpts := BuildListOptions(namespace, filterOpts)
 	if err := k8sClient.List(ctx, &sessionList, listOpts...); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to list sessions", err.Error())
+		writeK8sError(w, "Failed to list sessions", err)
 		return
 	}
 
-	var filteredItems []kubeopenv1alpha1.AgentSession
+	var filteredItems []kubeadpv1alpha1.AgentSession
 	for _, s := range sessionList.Items {
 		if !MatchesNameFilter(s.Name, filterOpts.Name) {
 			continue
@@ -116,13 +117,13 @@ func (h *AgentSessionHandler) Get(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	k8sClient := h.getClient(r)
 
-	var session kubeopenv1alpha1.AgentSession
+	var session kubeadpv1alpha1.AgentSession
 	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &session); err != nil {
 		if apierrors.IsNotFound(err) {
 			writeError(w, http.StatusNotFound, "AgentSession not found", "")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "Failed to get session", err.Error())
+		writeK8sError(w, "Failed to get session", err)
 		return
 	}
 
@@ -130,7 +131,7 @@ func (h *AgentSessionHandler) Get(w http.ResponseWriter, r *http.Request) {
 		session.SetManagedFields(nil)
 		yamlBytes, err := yaml.Marshal(session)
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, "Failed to marshal YAML", err.Error())
+			writeK8sError(w, "Failed to marshal YAML", err)
 			return
 		}
 		w.Header().Set("Content-Type", "application/x-yaml")
@@ -159,19 +160,19 @@ func (h *AgentSessionHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var engine *kubeopenv1alpha1.AgentEngine
+	var engine *kubeadpv1alpha1.AgentEngine
 	if req.Engine != "" {
-		eng := kubeopenv1alpha1.AgentEngine(req.Engine)
+		eng := kubeadpv1alpha1.AgentEngine(req.Engine)
 		engine = &eng
 	}
 
-	session := &kubeopenv1alpha1.AgentSession{
+	session := &kubeadpv1alpha1.AgentSession{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      req.Name,
 			Namespace: namespace,
 		},
-		Spec: kubeopenv1alpha1.AgentSessionSpec{
-			AgentRef: kubeopenv1alpha1.LocalAgentReference{
+		Spec: kubeadpv1alpha1.AgentSessionSpec{
+			AgentRef: kubeadpv1alpha1.LocalAgentReference{
 				Name: req.AgentName,
 			},
 			Engine:  engine,
@@ -184,7 +185,7 @@ func (h *AgentSessionHandler) Create(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, "Session already exists", err.Error())
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "Failed to create session", err.Error())
+		writeK8sError(w, "Failed to create session", err)
 		return
 	}
 
@@ -198,7 +199,7 @@ func (h *AgentSessionHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	k8sClient := h.getClient(r)
 
-	var session kubeopenv1alpha1.AgentSession
+	var session kubeadpv1alpha1.AgentSession
 	session.Namespace = namespace
 	session.Name = name
 
@@ -207,7 +208,7 @@ func (h *AgentSessionHandler) Delete(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "Session not found", "")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "Failed to delete session", err.Error())
+		writeK8sError(w, "Failed to delete session", err)
 		return
 	}
 
@@ -251,7 +252,7 @@ func (h *AgentSessionHandler) Log(w http.ResponseWriter, r *http.Request) {
 
 	logData, err := client.SessionLog(ctx, name, tail)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to read session log", err.Error())
+		writeK8sError(w, "Failed to read session log", err)
 		return
 	}
 
@@ -322,42 +323,21 @@ func (h *AgentSessionHandler) forwardSessionAction(w http.ResponseWriter, r *htt
 	}
 
 	// Re-fetch CRD and return
-	var session kubeopenv1alpha1.AgentSession
+	var session kubeadpv1alpha1.AgentSession
 	_ = k8sClient.Get(ctx, clientKey(namespace, name), &session)
 	writeJSON(w, http.StatusOK, h.toResponse(&session))
 }
 
 func (h *AgentSessionHandler) getWorkerClientForSession(ctx context.Context, k8sClient client.Client, namespace, name string) (*kubeadp.Client, error) {
-	var session kubeopenv1alpha1.AgentSession
-	if err := k8sClient.Get(ctx, clientKey(namespace, name), &session); err != nil {
-		return nil, err
-	}
-	var agent kubeopenv1alpha1.Agent
-	if err := k8sClient.Get(ctx, clientKey(namespace, session.Spec.AgentRef.Name), &agent); err != nil {
-		return nil, err
-	}
-	if agent.Status.URL == "" {
-		return nil, fmt.Errorf("agent %q has no server URL in status", agent.Name)
-	}
-	if err := validateServerURL(agent.Status.URL, h.clusterDomain); err != nil {
-		return nil, fmt.Errorf("agent %q has invalid server URL: %w", agent.Name, err)
-	}
-	var token string
-	var secret corev1.Secret
-	// The worker token is read with the server's own identity (the caller was authorized for this route).
-	if err := h.defaultClient.Get(ctx, clientKey(namespace, controller.KubeadpSecretNameFor(&agent)), &secret); err == nil {
-		if tok, ok := secret.Data[controller.KubeadpAPITokenKey]; ok {
-			token = strings.TrimSpace(string(tok))
-		}
-	}
-	return kubeadp.New(agent.Status.URL, token)
+	c, _, _, err := h.resolveSessionTerminalWorker(ctx, k8sClient, namespace, name)
+	return c, err
 }
 
 func clientKey(namespace, name string) client.ObjectKey {
 	return client.ObjectKey{Namespace: namespace, Name: name}
 }
 
-func (h *AgentSessionHandler) toResponse(s *kubeopenv1alpha1.AgentSession) types.AgentSessionResponse {
+func (h *AgentSessionHandler) toResponse(s *kubeadpv1alpha1.AgentSession) types.AgentSessionResponse {
 	var st *time.Time
 	if s.Status.StartTime != nil {
 		st = &s.Status.StartTime.Time
@@ -378,5 +358,59 @@ func (h *AgentSessionHandler) toResponse(s *kubeopenv1alpha1.AgentSession) types
 		Controlled:       s.Status.Controlled,
 		EngineReady:      s.Status.EngineReady,
 		CreatedAt:        s.CreationTimestamp.Time,
+		Conditions:       conditionsToTypes(s.Status.Conditions),
+		ConfigHash:       s.Status.ConfigHash,
+		Spec:             specToResponse(s.Spec),
 	}
+}
+
+func conditionsToTypes(in []metav1.Condition) []types.Condition {
+	if in == nil {
+		return nil
+	}
+	out := make([]types.Condition, 0, len(in))
+	for _, c := range in {
+		out = append(out, types.Condition{
+			Type:    c.Type,
+			Status:  string(c.Status),
+			Reason:  c.Reason,
+			Message: c.Message,
+		})
+	}
+	return out
+}
+
+func specToResponse(spec kubeadpv1alpha1.AgentSessionSpec) *types.AgentSessionSpecResponse {
+	resp := &types.AgentSessionSpecResponse{
+		AgentRef:           spec.AgentRef.Name,
+		SessionID:          spec.SessionID,
+		RemoteName:         spec.RemoteName,
+		ClaudeArgs:         spec.ClaudeArgs,
+		Sandbox:            spec.Sandbox,
+		ReadinessPollSecs:  spec.ReadinessPollSecs,
+		HangTimeoutSecs:    spec.HangTimeoutSecs,
+		KillGraceSecs:      spec.KillGraceSecs,
+		MaxCrashes:         spec.MaxCrashes,
+		CrashWindowSecs:    spec.CrashWindowSecs,
+		FailedCooldownSecs: spec.FailedCooldownSecs,
+		Suspended:          spec.Suspended,
+	}
+	if spec.Repo != nil {
+		resp.RepoURL = spec.Repo.URL
+		resp.RepoRef = spec.Repo.Ref
+	}
+	if spec.Engine != nil {
+		resp.Engine = string(*spec.Engine)
+	}
+	if spec.Instructions != nil {
+		resp.InstructionsName = spec.Instructions.Name
+		resp.InstructionsKey = spec.Instructions.Key
+	}
+	if g := spec.Grants; g != nil {
+		resp.GrantsServiceAccount = g.ServiceAccount
+		resp.GrantsROPaths = g.ROPaths
+		resp.GrantsRWPaths = g.RWPaths
+		resp.GrantsEnv = g.Env
+	}
+	return resp
 }

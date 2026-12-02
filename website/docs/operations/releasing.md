@@ -14,11 +14,11 @@ A kubeadp release produces the following artifacts:
 
 | Artifact | Registry | Example |
 |----------|----------|---------|
-| Controller image | `ghcr.io/kubeopencode/kubeopencode` | `:v0.1.0` |
-| kubeadp-agent server image | `ghcr.io/cjblackout/kubeadp-agent` | `:2026.11.72` |
-| Agent Devbox image | `ghcr.io/kubeopencode/kubeopencode-agent-devbox` | `:v0.1.0` |
+| Controller image | `ghcr.io/cjblackout/kubeadp` | `:v0.1.0` |
+| kubeadp-agent server image | `ghcr.io/cjblackout/kubeadp-agent` | `:2026.12.2` |
+| Agent Devbox image | `ghcr.io/cjblackout/kubeadp-devbox` | `:v0.1.0` |
 | Helm chart | `oci://ghcr.io/cjblackout/helm-charts/kubeadp` | `0.1.0` |
-| GitHub Release | github.com/kubeopencode/kubeopencode/releases | `v0.1.0` |
+| GitHub Release | github.com/cjblackout/kubeadp/releases | `v0.1.0` |
 
 All container images are built for `linux/amd64` and `linux/arm64`.
 
@@ -103,12 +103,12 @@ make integration-test
 make lint
 
 # Verify version command works
-go run -ldflags "-X main.Version=NEW_VERSION" ./cmd/kubeopencode version
-# Expected output: kubeopencode version NEW_VERSION (e.g., v0.2.0)
+go run -ldflags "-X main.Version=NEW_VERSION" ./cmd/kubeadp version
+# Expected output: kubeadp version NEW_VERSION (e.g., v0.2.0)
 
 # Verify Helm chart renders correct image tags
-helm template kubeopencode charts/kubeadp | grep 'image:'
-# Expected: ghcr.io/kubeopencode/kubeopencode:NEW_VERSION (e.g., v0.2.0)
+helm template kubeadp charts/kubeadp | grep 'image:'
+# Expected: ghcr.io/cjblackout/kubeadp:NEW_VERSION (e.g., v0.2.0)
 ```
 
 > **IMPORTANT**: `make lint` must report **0 issues** before proceeding to Step 4. The lint version is auto-detected from Go version (see `ci/lint/run-lint.sh`), so upgrading Go may surface new lint findings. Fix all issues on the release branch before creating the PR.
@@ -176,7 +176,7 @@ Expected jobs:
 
 - `verify-versions`
 - `unit-test`, `integration-test`, `e2e-test`
-- `build-kubeopencode`
+- `build-kubeadp`
 - `build-agent-devbox`
 - `push-helm-chart`
 - `github-release`
@@ -185,17 +185,17 @@ Expected jobs:
 
 ```bash
 # Verify container images
-docker pull ghcr.io/kubeopencode/kubeopencode:NEW_VERSION
-docker run --rm ghcr.io/kubeopencode/kubeopencode:NEW_VERSION version
-# Expected output: kubeopencode version NEW_VERSION
+docker pull ghcr.io/cjblackout/kubeadp:NEW_VERSION
+docker run --rm ghcr.io/cjblackout/kubeadp:NEW_VERSION version
+# Expected output: kubeadp version NEW_VERSION
 
 # Verify Helm chart (Helm chart version uses bare number without v prefix)
 helm pull oci://ghcr.io/cjblackout/helm-charts/kubeadp --version NEW_VERSION_BARE
 
 # Test Helm install (dry-run)
-helm install kubeopencode oci://ghcr.io/cjblackout/helm-charts/kubeadp \
+helm install kubeadp oci://ghcr.io/cjblackout/helm-charts/kubeadp \
   --version NEW_VERSION_BARE \
-  --namespace kubeopencode-system \
+  --namespace kubeadp-system \
   --create-namespace \
   --dry-run
 ```
@@ -234,22 +234,22 @@ gh release edit NEW_VERSION --notes "$(cat <<'EOF'
 
 \```bash
 # Helm install
-helm install kubeopencode oci://ghcr.io/cjblackout/helm-charts/kubeadp \
+helm install kubeadp oci://ghcr.io/cjblackout/helm-charts/kubeadp \
   --version NEW_VERSION_BARE \
-  --namespace kubeopencode-system \
+  --namespace kubeadp-system \
   --create-namespace
 
 # Or upgrade
-helm upgrade kubeopencode oci://ghcr.io/cjblackout/helm-charts/kubeadp \
+helm upgrade kubeadp oci://ghcr.io/cjblackout/helm-charts/kubeadp \
   --version NEW_VERSION_BARE \
-  --namespace kubeopencode-system
+  --namespace kubeadp-system
 \```
 
 ## All Changes
 
 <Keep the auto-generated changelog from GitHub Actions as-is.>
 
-**Full Changelog**: https://github.com/kubeopencode/kubeopencode/compare/PREV_VERSION...NEW_VERSION
+**Full Changelog**: https://github.com/cjblackout/kubeadp/compare/PREV_VERSION...NEW_VERSION
 EOF
 )"
 ```
@@ -292,7 +292,7 @@ echo "$GITHUB_TOKEN" | helm registry login ghcr.io -u $GITHUB_ACTOR --password-s
 | `Makefile` | `VERSION ?=` default, build targets with ldflags |
 | `agents/Makefile` | Agent image `VERSION ?=` default |
 | `charts/kubeadp/Chart.yaml` | Helm chart `version` and `appVersion` |
-| `cmd/kubeopencode/main.go` | `Version`, `GitCommit`, `BuildDate` variables (set via ldflags) |
+| `cmd/kubeadp/main.go` | `Version`, `GitCommit`, `BuildDate` variables (set via ldflags) |
 | `Dockerfile` | `ARG VERSION` passed to Go ldflags at build time |
 | `ui/package.json` | UI version (auto-synced by `make ui-build`) |
 | `.github/workflows/release.yaml` | Release workflow triggered by `v*` tags |
@@ -308,7 +308,7 @@ echo "$GITHUB_TOKEN" | helm registry login ghcr.io -u $GITHUB_ACTOR --password-s
 
 ## Notes
 
-- The `DefaultKubeOpenCodeImage` in `internal/controller/pod_builder.go` stays as `:latest` intentionally. Users who want pinned versions configure it via `KubeOpenCodeConfig.spec.systemImage`. For local-dev (Kind), the Makefile sets `systemImage` to `:dev` via Helm to avoid `PullAlways`.
+- The `DefaultOperatorImage` in `internal/controller/pod_builder.go` stays as `:latest` intentionally. Users who want pinned versions configure it via `KubeadpConfig.spec.systemImage`. For local-dev (Kind), the Makefile sets `systemImage` to `:dev` via Helm to avoid `PullAlways`.
 - Agent image defaults (`DefaultAgentImage`, `DefaultExecutorImage`) also stay as `:latest`. Production users set explicit images in Agent CRDs.
 - No "development version" reset is needed after a release. The Go code defaults to `Version = "dev"` for untagged builds.
 - The `:latest` tag is also updated on every release, keeping it in sync with the most recent version.

@@ -1,0 +1,312 @@
+// Copyright Contributors to the kubeadp project
+
+package controller
+
+import (
+	"context"
+	"encoding/json"
+	"net/url"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/events"
+	"k8s.io/utils/ptr"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/kubeadp"
+	fakeworker "github.com/cjblackout/kubeadp/internal/kubeadp/fake"
+)
+
+func TestSessionConfigHashCanonical(t *testing.T) {
+	s := &kubeadpv1alpha1.AgentSession{
+		ObjectMeta: metav1.ObjectMeta{Name: "alpha", Namespace: "default"},
+		Spec: kubeadpv1alpha1.AgentSessionSpec{
+			AgentRef:   kubeadpv1alpha1.LocalAgentReference{Name: "orch"},
+			MaxCrashes: ptr.To(int32(3)),
+		},
+	}
+	h := SessionConfigHash(nil, s, "/workspace")
+	if len(h) != 64 {
+		t.Fatalf("expected 64-char sha256 hex, got len %d (%q)", len(h), h)
+	}
+	if h != SessionConfigHash(nil, s, "/workspace") {
+		t.Fatalf("SessionConfigHash is not deterministic")
+	}
+}
+
+func TestClassifySessionChange(t *testing.T) {
+	base := &kubeadpv1alpha1.AgentSession{
+		Spec: kubeadpv1alpha1.AgentSessionSpec{
+			MaxCrashes: ptr.To(int32(3)),
+			Repo:       &kubeadpv1alpha1.SessionRepo{URL: "https://example.com/repo.git"},
+		},
+	}
+	liveChanged := base.DeepCopy()
+	liveChanged.Spec.MaxCrashes = ptr.To(int32(5))
+
+	repoChanged := base.DeepCopy()
+	repoChanged.Spec.Repo.URL = "https://example.com/other.git"
+
+	instrChanged := base.DeepCopy()
+	instrChanged.Spec.Instructions = &corev1.ConfigMapKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "cm"}, Key: "k"}
+
+	tests := []struct {
+		name            string
+		oldSess         *kubeadpv1alpha1.AgentSession
+		newSess         *kubeadpv1alpha1.AgentSession
+		wantLive        bool
+		wantRequiresRol bool
+	}{
+		{"live model change", base, liveChanged, true, false},
+		{"repo change requires roll", base, repoChanged, false, true},
+		{"instructions change requires roll", base, instrChanged, false, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ClassifySessionChange(tc.oldSess, tc.newSess)
+			if got.Live != tc.wantLive || got.RequiresPodRoll != tc.wantRequiresRol {
+				t.Fatalf("ClassifySessionChange() = %+v, want live=%v roll=%v", got, tc.wantLive, tc.wantRequiresRol)
+			}
+		})
+	}
+}
+
+func TestRenderOrchestratorConfigWithSessionsApply(t *testing.T) {
+	sessions := []kubeadpv1alpha1.AgentSession{
+		{ObjectMeta: metav1.ObjectMeta{Name: "alpha"}},
+	}
+	oldAgent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "orch"},
+		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleOrchestrator},
+	}
+	var oldCfg struct {
+		Sessions []json.RawMessage `json:"sessions"`
+	}
+	if err := json.Unmarshal(RenderOrchestratorConfig(oldAgent, sessions, "/workspace"), &oldCfg); err != nil {
+		t.Fatalf("unmarshal old config: %v", err)
+	}
+	if len(oldCfg.Sessions) != 1 {
+		t.Fatalf("expected 1 session without sessions.apply, got %d", len(oldCfg.Sessions))
+	}
+
+	newAgent := oldAgent.DeepCopy()
+	newAgent.Status.Worker = &kubeadpv1alpha1.WorkerStatus{
+		Features: []string{kubeadp.FeatureSessionsApply},
+	}
+	var newCfg struct {
+		Sessions []json.RawMessage `json:"sessions"`
+	}
+	if err := json.Unmarshal(RenderOrchestratorConfig(newAgent, sessions, "/workspace"), &newCfg); err != nil {
+		t.Fatalf("unmarshal new config: %v", err)
+	}
+	if len(newCfg.Sessions) != 0 {
+		t.Fatalf("expected 0 sessions with sessions.apply, got %d", len(newCfg.Sessions))
+	}
+}
+
+func newTestSessionReconcileSetup(t *testing.T, features []string) (*fakeworker.Worker, *kubeadpv1alpha1.Agent, *corev1.Secret) {
+	t.Helper()
+	w := fakeworker.New("")
+	if len(features) > 0 {
+		w.SetFeatures(features)
+	}
+	u, err := url.Parse(w.URL())
+	if err != nil {
+		t.Fatalf("parse fake worker URL: %v", err)
+	}
+	port, err := strconv.Atoi(u.Port())
+	if err != nil {
+		t.Fatalf("parse fake worker port: %v", err)
+	}
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "orch", Namespace: "default"},
+		Spec: kubeadpv1alpha1.AgentSpec{
+			Role:         kubeadpv1alpha1.AgentRoleOrchestrator,
+			WorkspaceDir: "/workspace",
+			Port:         int32(port),
+		},
+		Status: kubeadpv1alpha1.AgentStatus{
+			URL:         w.URL(),
+			ServiceName: u.Hostname(),
+			Worker: &kubeadpv1alpha1.WorkerStatus{
+				Features: features,
+			},
+		},
+	}
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretNameFor(agent), Namespace: "default"},
+		Data:       map[string][]byte{"token": []byte("test-token")},
+	}
+	return w, agent, secret
+}
+
+func TestAgentSessionReconcileLiveApply(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	w, agent, secret := newTestSessionReconcileSetup(t, []string{kubeadp.FeatureSessionsApply})
+	defer w.Close()
+
+	session := &kubeadpv1alpha1.AgentSession{
+		ObjectMeta: metav1.ObjectMeta{Name: "alpha", Namespace: "default"},
+		Spec: kubeadpv1alpha1.AgentSessionSpec{
+			AgentRef:   kubeadpv1alpha1.LocalAgentReference{Name: "orch"},
+			MaxCrashes: ptr.To(int32(3)),
+		},
+	}
+
+	cl := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithStatusSubresource(&kubeadpv1alpha1.AgentSession{}).
+		WithObjects(agent, secret, session).
+		Build()
+	rec := events.NewFakeRecorder(10)
+	r := &AgentSessionReconciler{Client: cl, Scheme: scheme, Recorder: rec}
+	ctx := context.Background()
+	nn := types.NamespacedName{Namespace: "default", Name: "alpha"}
+
+	// 1. Create -> live apply
+	if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: nn}); err != nil {
+		t.Fatalf("reconcile create failed: %v", err)
+	}
+	var got kubeadpv1alpha1.AgentSession
+	if err := cl.Get(ctx, nn, &got); err != nil {
+		t.Fatalf("get session: %v", err)
+	}
+	if !controllerutil.ContainsFinalizer(&got, kubeadpv1alpha1.AgentSessionFinalizer) {
+		t.Fatalf("expected finalizer %s (conditions: %+v)", kubeadpv1alpha1.AgentSessionFinalizer, got.Status.Conditions)
+	}
+	cond := meta.FindStatusCondition(got.Status.Conditions, SessionConditionApplied)
+	if cond == nil || cond.Status != metav1.ConditionTrue || cond.Reason != SessionReasonApplied {
+		t.Fatalf("expected Applied=True, got %+v", cond)
+	}
+	if got.Status.Source != "api" || got.Status.AppliedAt == nil || len(got.Status.ConfigHash) != 64 {
+		t.Fatalf("unexpected status: %+v", got.Status)
+	}
+	firstHash := got.Status.ConfigHash
+
+	// 2. Live change -> hash updates
+	got.Spec.MaxCrashes = ptr.To(int32(5))
+	if err := cl.Update(ctx, &got); err != nil {
+		t.Fatalf("update session: %v", err)
+	}
+	if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: nn}); err != nil {
+		t.Fatalf("reconcile live change failed: %v", err)
+	}
+	if err := cl.Get(ctx, nn, &got); err != nil {
+		t.Fatalf("get session: %v", err)
+	}
+	if got.Status.ConfigHash == firstHash {
+		t.Fatalf("expected ConfigHash to change after live spec update")
+	}
+
+	// 3. Migration: file-defined session -> AppliedPendingRestart, then Applied after file cleared
+	w.SetFileSession("migrating", "old-hash")
+	mig := &kubeadpv1alpha1.AgentSession{
+		ObjectMeta: metav1.ObjectMeta{Name: "migrating", Namespace: "default"},
+		Spec:       kubeadpv1alpha1.AgentSessionSpec{AgentRef: kubeadpv1alpha1.LocalAgentReference{Name: "orch"}},
+	}
+	if err := cl.Create(ctx, mig); err != nil {
+		t.Fatalf("create migrating session: %v", err)
+	}
+	migNN := types.NamespacedName{Namespace: "default", Name: "migrating"}
+	res, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: migNN})
+	if err != nil || res.RequeueAfter == 0 {
+		t.Fatalf("expected requeue for AppliedPendingRestart, got res=%+v err=%v", res, err)
+	}
+	if err := cl.Get(ctx, migNN, mig); err != nil {
+		t.Fatalf("get migrating: %v", err)
+	}
+	migCond := meta.FindStatusCondition(mig.Status.Conditions, SessionConditionApplied)
+	if migCond == nil || migCond.Reason != SessionReasonAppliedPendingRestart {
+		t.Fatalf("expected AppliedPendingRestart, got %+v", migCond)
+	}
+	w.ClearFileSession("migrating")
+	if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: migNN}); err != nil {
+		t.Fatalf("reconcile migrating after clear failed: %v", err)
+	}
+	if err := cl.Get(ctx, migNN, mig); err != nil {
+		t.Fatalf("get migrating: %v", err)
+	}
+	migCond = meta.FindStatusCondition(mig.Status.Conditions, SessionConditionApplied)
+	if migCond == nil || migCond.Status != metav1.ConditionTrue {
+		t.Fatalf("expected Applied=True after migration, got %+v", migCond)
+	}
+
+	// 4. Delete -> removes session from daemon and removes finalizer
+	if err := cl.Delete(ctx, &got); err != nil {
+		t.Fatalf("delete session: %v", err)
+	}
+	if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: nn}); err != nil {
+		t.Fatalf("reconcile delete failed: %v", err)
+	}
+	if err := cl.Get(ctx, nn, &got); err == nil {
+		t.Fatalf("expected session to be deleted after finalizer removal")
+	}
+
+	// 5. Daemon down at delete -> removes finalizer after 2m timeout with event
+	w.Close()
+	if err := cl.Delete(ctx, mig); err != nil {
+		t.Fatalf("delete migrating: %v", err)
+	}
+	if err := cl.Get(ctx, migNN, mig); err != nil {
+		t.Fatalf("get migrating: %v", err)
+	}
+	origTimeout := sessionDeleteTimeout
+	sessionDeleteTimeout = time.Millisecond
+	defer func() { sessionDeleteTimeout = origTimeout }()
+	time.Sleep(2 * time.Millisecond)
+	if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: migNN}); err != nil {
+		t.Fatalf("reconcile delete timeout failed: %v", err)
+	}
+	select {
+	case ev := <-rec.Events:
+		if !strings.Contains(ev, "DeleteSessionTimeout") {
+			t.Fatalf("expected DeleteSessionTimeout event, got %q", ev)
+		}
+	default:
+		t.Fatalf("expected Warning event on delete timeout")
+	}
+}
+
+func TestAgentSessionReconcileOldDaemonFallback(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	w, agent, secret := newTestSessionReconcileSetup(t, nil)
+	defer w.Close()
+
+	session := &kubeadpv1alpha1.AgentSession{
+		ObjectMeta: metav1.ObjectMeta{Name: "legacy", Namespace: "default"},
+		Spec:       kubeadpv1alpha1.AgentSessionSpec{AgentRef: kubeadpv1alpha1.LocalAgentReference{Name: "orch"}},
+	}
+	cl := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithStatusSubresource(&kubeadpv1alpha1.AgentSession{}).
+		WithObjects(agent, secret, session).
+		Build()
+	r := &AgentSessionReconciler{Client: cl, Scheme: scheme}
+	nn := types.NamespacedName{Namespace: "default", Name: "legacy"}
+	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: nn}); err != nil {
+		t.Fatalf("reconcile old daemon failed: %v", err)
+	}
+	var got kubeadpv1alpha1.AgentSession
+	if err := cl.Get(context.Background(), nn, &got); err != nil {
+		t.Fatalf("get session: %v", err)
+	}
+	if controllerutil.ContainsFinalizer(&got, kubeadpv1alpha1.AgentSessionFinalizer) {
+		t.Fatalf("did not expect finalizer on old daemon without sessions.apply")
+	}
+}

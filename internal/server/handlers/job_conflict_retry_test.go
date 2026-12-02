@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package handlers
 
@@ -18,20 +18,20 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 func TestJobUpdatesRetryOnConflict(t *testing.T) {
 	scheme := runtime.NewScheme()
-	if err := kubeopenv1alpha1.AddToScheme(scheme); err != nil {
+	if err := kubeadpv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("add scheme: %v", err)
 	}
 
 	t.Run("Stop retries on conflict", func(t *testing.T) {
-		job := &kubeopenv1alpha1.Job{
+		job := &kubeadpv1alpha1.Job{
 			ObjectMeta: metav1.ObjectMeta{Name: "job-1", Namespace: "default"},
 		}
-		job.Status.Phase = kubeopenv1alpha1.JobPhaseRunning
+		job.Status.Phase = kubeadpv1alpha1.JobPhaseRunning
 
 		var updateCalls atomic.Int32
 		c := fake.NewClientBuilder().
@@ -40,7 +40,7 @@ func TestJobUpdatesRetryOnConflict(t *testing.T) {
 			WithInterceptorFuncs(interceptor.Funcs{
 				Update: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
 					if updateCalls.Add(1) == 1 {
-						return apierrors.NewConflict(schema.GroupResource{Group: "kubeopencode.io", Resource: "jobs"}, obj.GetName(), nil)
+						return apierrors.NewConflict(schema.GroupResource{Group: "kubeadp.io", Resource: "jobs"}, obj.GetName(), nil)
 					}
 					return cl.Update(ctx, obj, opts...)
 				},
@@ -70,7 +70,7 @@ func TestJobUpdatesRetryOnConflict(t *testing.T) {
 		actionResultWait = 0
 		defer func() { actionResultWait = origWait }()
 
-		job := &kubeopenv1alpha1.Job{
+		job := &kubeadpv1alpha1.Job{
 			ObjectMeta: metav1.ObjectMeta{Name: "job-2", Namespace: "default"},
 		}
 
@@ -81,7 +81,7 @@ func TestJobUpdatesRetryOnConflict(t *testing.T) {
 			WithInterceptorFuncs(interceptor.Funcs{
 				Update: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
 					if updateCalls.Add(1) == 1 {
-						return apierrors.NewConflict(schema.GroupResource{Group: "kubeopencode.io", Resource: "jobs"}, obj.GetName(), nil)
+						return apierrors.NewConflict(schema.GroupResource{Group: "kubeadp.io", Resource: "jobs"}, obj.GetName(), nil)
 					}
 					return cl.Update(ctx, obj, opts...)
 				},
@@ -91,7 +91,7 @@ func TestJobUpdatesRetryOnConflict(t *testing.T) {
 		h := NewJobActionHandler(c, nil, "cluster.local")
 		req := httptest.NewRequest(http.MethodPost, "/namespaces/default/jobs/job-2/kill", nil)
 		w := httptest.NewRecorder()
-		h.appendActionRequest(w, req, "default", "job-2", kubeopenv1alpha1.JobActionRequest{Type: "kill"}, "killed")
+		h.appendActionRequest(w, req, "default", "job-2", kubeadpv1alpha1.JobActionRequest{Type: "kill"}, "killed")
 
 		if w.Code != http.StatusOK {
 			t.Fatalf("expected 200 OK after conflict retry, got %d: %s", w.Code, w.Body.String())

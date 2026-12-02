@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package main
 
@@ -11,7 +11,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 func init() {
@@ -36,7 +36,7 @@ func newCronJobTriggerCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "trigger <cronjob-name>",
 		Short: "Manually trigger a CronJob to create a Job immediately",
-		Long: `Trigger a CronJob by adding the kubeopencode.io/trigger=true annotation.
+		Long: `Trigger a CronJob by adding the kubeadp.io/trigger=true annotation.
 The controller will create a new Job immediately regardless of the schedule.
 
 Examples:
@@ -56,7 +56,7 @@ Examples:
 				return fmt.Errorf("failed to create kubernetes client: %w", err)
 			}
 
-			var cronJob kubeopenv1alpha1.CronJob
+			var cronJob kubeadpv1alpha1.CronJob
 			if err := k8sClient.Get(cmd.Context(), types.NamespacedName{
 				Name:      name,
 				Namespace: namespace,
@@ -68,7 +68,7 @@ Examples:
 			if cronJob.Annotations == nil {
 				cronJob.Annotations = make(map[string]string)
 			}
-			cronJob.Annotations[kubeopenv1alpha1.CronJobTriggerAnnotation] = "true"
+			cronJob.Annotations[kubeadpv1alpha1.CronJobTriggerAnnotation] = "true"
 
 			if err := k8sClient.Patch(cmd.Context(), &cronJob, patch); err != nil {
 				return fmt.Errorf("failed to trigger CronJob %q: %w", name, err)
@@ -137,7 +137,7 @@ func setCronJobSuspend(cmd *cobra.Command, name, namespace string, suspend bool)
 		return fmt.Errorf("failed to create kubernetes client: %w", err)
 	}
 
-	var cronJob kubeopenv1alpha1.CronJob
+	var cronJob kubeadpv1alpha1.CronJob
 	if err := k8sClient.Get(cmd.Context(), types.NamespacedName{
 		Name:      name,
 		Namespace: namespace,
@@ -191,7 +191,7 @@ Examples:
 				return fmt.Errorf("failed to create kubernetes client: %w", err)
 			}
 
-			var cronJobs kubeopenv1alpha1.CronJobList
+			var cronJobs kubeadpv1alpha1.CronJobList
 			listOpts := []client.ListOption{}
 			if namespace != "" {
 				listOpts = append(listOpts, client.InNamespace(namespace))

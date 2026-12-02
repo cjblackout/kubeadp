@@ -33,7 +33,7 @@ A `Job` custom resource is bound one to one to a job on the Agent's `kubeadp-age
 - **Attach.** `spec.attach.jobId` binds the Job to a job that already exists on the worker instead of starting one (it needs `agentRef`, and cannot be changed afterwards):
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Job
 metadata: {name: adopt-existing, namespace: agents}
 spec:
@@ -41,17 +41,17 @@ spec:
   attach: {jobId: a1b2c3d4}
 ```
 
-- **Fork.** The `fork` action creates a new worker job and a new Job (`<name>-fork-<id>`, label `kubeopencode.io/forked-from`) bound to it.
-- **Delete.** Deleting the Job kills the worker job if it is running and cleans it (finalizer `kubeopencode.io/worker-job`). Set the annotation `kubeopencode.io/retain-worker-job: "true"` to keep the worker job. A worker that is down does not block the deletion; a warning event is recorded.
+- **Fork.** The `fork` action creates a new worker job and a new Job (`<name>-fork-<id>`, label `kubeadp.io/forked-from`) bound to it.
+- **Delete.** Deleting the Job kills the worker job if it is running and cleans it (finalizer `kubeadp.io/worker-job`). Set the annotation `kubeadp.io/retain-worker-job: "true"` to keep the worker job. A worker that is down does not block the deletion; a warning event is recorded.
 - **Lost.** If the worker no longer knows the job (for example its pod restarted without persistence), the Job fails with worker status `lost`.
 
 ## Job Phase Transitions
 
 - `Pending` -> `Queued` (when the Agent's `maxConcurrentJobs` is reached, or the Agent is suspended or not ready) or `Running` (the submit pod is created, or, for `spec.attach`, immediately).
 - `Queued` -> `Running` when Agent capacity becomes available.
-- `Running` -> `Completed` when the worker job ends. The `Succeeded` condition tells how: `True` for worker status `done`; `False` with the reason `Failed`, `Incomplete` or `QuotaExhausted` for the worker statuses `failed`, `incomplete` and `quota-exhausted`; a `Stopped` condition with the reason `Killed` or `SelfTerminated` for `killed` and `self-terminated`, and for a stop through `kubeopencode.io/stop=true` or a `timeout`.
+- `Running` -> `Completed` when the worker job ends. The `Succeeded` condition tells how: `True` for worker status `done`; `False` with the reason `Failed`, `Incomplete` or `QuotaExhausted` for the worker statuses `failed`, `incomplete` and `quota-exhausted`; a `Stopped` condition with the reason `Killed` or `SelfTerminated` for `killed` and `self-terminated`, and for a stop through `kubeadp.io/stop=true` or a `timeout`.
 - `Running` -> `Failed` when the Job cannot run (Agent or template error, submit pod failure) or the worker no longer knows the job (worker status `lost`).
-- `Completed` / `Failed` -> `Running` when a `retry` action request (or `kubeopencode.io/retry=<nonce>`) is executed: the same worker job continues in its worktree and conversation.
+- `Completed` / `Failed` -> `Running` when a `retry` action request (or `kubeadp.io/retry=<nonce>`) is executed: the same worker job continues in its worktree and conversation.
 - `timeout` vs `maxRuntime`: `spec.timeout` is enforced by the controller (it deletes the Pod, so the Job stops); `spec.maxRuntime` (if unset, `spec.timeout`) is also sent to the worker as `max_runtime`.
 
 ## Declarative Job Actions (`spec.actionRequests`)
@@ -59,7 +59,7 @@ spec:
 Each item in `spec.actionRequests` has a unique `id` and is executed **at most once** by the controller, with the result recorded in `status.actions`:
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Job
 metadata:
   name: example-actions
@@ -106,31 +106,33 @@ spec:
 ```
 
 Shortcut annotations:
-- `kubeopencode.io/stop: "true"` — stops a running Job.
-- `kubeopencode.io/retry: "<nonce>"` (with optional `kubeopencode.io/retry-prompt`) — triggers a one-time `retry` action. Each nonce runs once: use a new value for the next retry. A job that finished successfully is only retried with a prompt; without one the worker refuses, and the refusal shows in `status.actions` (`error`) and as an `ActionFailed` event.
+- `kubeadp.io/stop: "true"` — stops a running Job.
+- `kubeadp.io/retry: "<nonce>"` (with optional `kubeadp.io/retry-prompt`) — triggers a one-time `retry` action. Each nonce runs once: use a new value for the next retry. A job that finished successfully is only retried with a prompt; without one the worker refuses, and the refusal shows in `status.actions` (`error`) and as an `ActionFailed` event.
 
 A retry that the worker accepts starts a new run of the same worker job: the Job goes back to `Running` and `status.worker` (result, usage, cost, diff, finish time, outcome conditions) is cleared until the new run reports. A refused retry leaves the finished run untouched.
 
 ## Answers of the REST endpoints
 
-An action endpoint (`POST .../jobs/{name}/retry`, `.../kill`, ...) appends the request and waits a few seconds for the controller to execute it. It answers `200` with the result, maps worker errors to corresponding HTTP 4xx statuses (`409 Conflict` for state conflicts or refusals, `400 Bad Request` for invalid parameters, `404 Not Found` for missing targets) with the worker's own message, and `202` (`"status": "queued"`) when the result is not recorded yet; it then appears in `status.actions`. In `status.actions`, `result` is left empty when an action encounters an error.
+An action endpoint (`POST .../jobs/{name}/retry`, `.../kill`, ...) appends the request and waits a few seconds for the controller to execute it. It answers `200` with the result, maps worker errors to corresponding HTTP 4xx statuses (`409 Conflict` for state conflicts or refusals, for example a retry of a job that finished successfully without a follow-up prompt, `400 Bad Request` for invalid parameters, `404 Not Found` for missing targets) with the worker's own message, and `202` (`"status": "queued"`) when the result is not recorded yet (a retry of a finished Job also answers `202` while it waits for a free slot, see [Concurrency and quota](concurrency-quota.md)); it then appears in `status.actions`. In `status.actions`, `result` is left empty when an action encounters an error.
 
 ## Action reference
 
 | `type` | Fields | Worker call |
 |--------|--------|-------------|
-| `retry` | `prompt` (optional follow-up), `model` | `POST /jobs/{id}/retry` |
+| `retry` | `prompt` (optional follow-up), `model`, `hindsight` (`on`/`off`), `hindsightQuery` | `POST /jobs/{id}/retry` |
 | `kill` | — | `POST /jobs/{id}/kill` |
 | `interrupt` | — | `POST /jobs/{id}/interrupt` |
 | `pause` / `resume` | — | `POST /jobs/{id}/pause` with `paused: true` / `false` |
 | `message` | `prompt` (the text) | `POST /jobs/{id}/message` |
 | `compact` | — | `POST /jobs/{id}/compact` |
 | `fork` | — | `POST /jobs/{id}/fork` |
-| `revert` / `unrevert` | `prompt` (checkpoint) | `POST /jobs/{id}/revert` (an empty value un-reverts) |
+| `revert` / `unrevert` | `commit` (checkpoint; an empty value un-reverts). `prompt` is accepted as a deprecated fallback for manifests that predate `commit`. | `POST /jobs/{id}/revert` |
 | `commit` | `prompt` (message), `only`, `exclude` | `POST /jobs/{id}/commit` |
 | `discard` | `files` | `POST /jobs/{id}/discard` |
 | `review` | `model` (reviewer) | `POST /jobs/{id}/review` |
-| `clean` | — | `POST /jobs/{id}/clean` |
+| `clean` | `force`, `purgeLog` | `POST /jobs/{id}/clean` |
+
+The `retry` action carries the same hindsight controls as a start: set `hindsight: "on"` (or `"off"` to force hindsight off even when the worker has it enabled) and optionally `hindsightQuery` for the follow-up run. `clean` mirrors the worker's delete endpoint: `force: true` cleans a job that is still running and `purgeLog: true` also purges its log. The worker refuses `hindsightQuery` together with `hindsight: "off"`.
 
 Which actions a worker supports depends on its engine (native, emulated or unsupported); see the Agent's Capabilities tab. An unsupported action fails with its error recorded in `status.actions`. The REST API and the UI write these same requests (`POST /api/v1/namespaces/{ns}/jobs/{name}/{action}`), authorized per action (`jobs/<action>`), and record the caller in `by`.
 

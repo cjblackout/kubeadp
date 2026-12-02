@@ -1,7 +1,7 @@
 #!/bin/bash
 # Lazy-init wrapper for Docker CLI.
 # Starts dockerd automatically on first docker command.
-# Works with KubeOpenCode's command override pattern since it wraps
+# Works with kubeadp's command override pattern since it wraps
 # the docker binary itself, not the container entrypoint.
 
 DOCKER_REAL="/usr/bin/docker.real"

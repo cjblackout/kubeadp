@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package v1alpha1
 
@@ -71,6 +71,14 @@ type SessionGrants struct {
 	// +kubebuilder:validation:items:MaxLength=128
 	// +kubebuilder:validation:items:Pattern=`^[A-Za-z_][A-Za-z0-9_]*\*?$`
 	Env []string `json:"env,omitempty"`
+
+	// Team grants the session read access to the Agent's shared Secret api-token file and
+	// the KUBEADP_API_TOKEN_FILE environment variable, so it can act as a member of the
+	// peer group (start jobs on workers via agent-run). Requires the Agent to belong to a
+	// peer group. Equivalent to adding the token file to roPaths and KUBEADP_API_TOKEN_FILE
+	// to env by hand.
+	// +optional
+	Team bool `json:"team,omitempty"`
 }
 
 // AgentSessionSpec defines the desired state of an AgentSession.
@@ -167,6 +175,9 @@ type LocalAgentReference struct {
 	Name string `json:"name"`
 }
 
+// AgentSessionFinalizer keeps an AgentSession until its live daemon session is deleted.
+const AgentSessionFinalizer = "kubeadp.io/agent-session"
+
 // AgentSessionStatus defines the observed state of an AgentSession.
 type AgentSessionStatus struct {
 	// Phase is the high-level lifecycle status of the session.
@@ -212,6 +223,14 @@ type AgentSessionStatus struct {
 	// EngineReady is reported for server-backed engines requiring warm-up.
 	// +optional
 	EngineReady *bool `json:"engineReady,omitempty"`
+
+	// AppliedAt is the timestamp when the session configuration was last applied live to the daemon.
+	// +optional
+	AppliedAt *metav1.Time `json:"appliedAt,omitempty"`
+
+	// Source indicates where the daemon loaded the session from ("file" or "api").
+	// +optional
+	Source string `json:"source,omitempty"`
 
 	// SessionID is the resolved session UUID.
 	// +optional

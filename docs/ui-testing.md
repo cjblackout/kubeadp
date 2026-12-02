@@ -514,11 +514,11 @@ Multi-line text in `<pre>` elements can't be matched with `getByText`. Use DOM q
 
 ```typescript
 // Wrong
-screen.getByText('apiVersion: kubeopencode.io/v1alpha1\nkind: Job'); // Fails
+screen.getByText('apiVersion: kubeadp.io/v1alpha1\nkind: Job'); // Fails
 
 // Correct
 const pre = container.querySelector('pre');
-expect(pre!.textContent).toContain('apiVersion: kubeopencode.io/v1alpha1');
+expect(pre!.textContent).toContain('apiVersion: kubeadp.io/v1alpha1');
 ```
 
 **5. Fake timers for time-dependent behavior**

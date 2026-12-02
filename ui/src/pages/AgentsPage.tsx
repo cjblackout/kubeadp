@@ -230,6 +230,23 @@ function AgentsPage() {
                         <span className="text-stone-600 font-mono">{agent.maxConcurrentJobs}</span>
                       </div>
                     )}
+                    {agent.quotaStatus && agent.quotaStatus.canUsePercent != null && (
+                      <div className="flex justify-between text-xs">
+                        <span className="text-stone-400">Quota</span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold ${
+                            agent.quotaStatus.canUsePercent > 50
+                              ? 'bg-emerald-100 text-emerald-700'
+                              : agent.quotaStatus.canUsePercent > 0
+                                ? 'bg-amber-100 text-amber-700'
+                                : 'bg-rose-100 text-rose-700'
+                          }`}
+                          title={agent.quotaStatus.enforcement ? `Enforcement: ${agent.quotaStatus.enforcement}` : undefined}
+                        >
+                          {agent.quotaStatus.canUsePercent}%
+                        </span>
+                      </div>
+                    )}
                     <div className="flex justify-between text-xs">
                       <span className="text-stone-400">Contexts</span>
                       <span className="text-stone-600 font-mono">{agent.contextsCount}</span>

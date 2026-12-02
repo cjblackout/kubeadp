@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package controller
 
@@ -11,7 +11,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 // WorkerConfigError represents a typed validation error for a specific worker configuration key.
@@ -31,19 +31,19 @@ type RenderedWorkerConfig struct {
 	Errors     []WorkerConfigError
 }
 
-// RenderWorkerConfig takes an Agent, optional AgentTemplate, and optional KubeOpenCodeConfig,
+// RenderWorkerConfig takes an Agent, optional AgentTemplate, and optional KubeadpConfig,
 // merges them (Agent > Template > Config defaults), validates the combined settings,
 // and produces the config.toml file content and Secret-derived environment variables.
 func RenderWorkerConfig(
-	agent *kubeopenv1alpha1.Agent,
-	tmpl *kubeopenv1alpha1.AgentTemplate,
-	clusterCfg *kubeopenv1alpha1.KubeOpenCodeConfig,
+	agent *kubeadpv1alpha1.Agent,
+	tmpl *kubeadpv1alpha1.AgentTemplate,
+	clusterCfg *kubeadpv1alpha1.KubeadpConfig,
 ) RenderedWorkerConfig {
 	var errors []WorkerConfigError
 
-	var agentWorker *kubeopenv1alpha1.WorkerConfig
-	var tmplWorker *kubeopenv1alpha1.WorkerConfig
-	var clusterWorker *kubeopenv1alpha1.WorkerConfig
+	var agentWorker *kubeadpv1alpha1.WorkerConfig
+	var tmplWorker *kubeadpv1alpha1.WorkerConfig
+	var clusterWorker *kubeadpv1alpha1.WorkerConfig
 
 	if agent != nil {
 		agentWorker = agent.Spec.Worker
@@ -58,7 +58,7 @@ func RenderWorkerConfig(
 	merged := MergeWorkerConfigs(agentWorker, tmplWorker, clusterWorker)
 
 	// Ensure engine setting aligns
-	var engine *kubeopenv1alpha1.AgentEngine
+	var engine *kubeadpv1alpha1.AgentEngine
 	if agent != nil && agent.Spec.Engine != nil {
 		engine = agent.Spec.Engine
 	} else if tmpl != nil && tmpl.Spec.Engine != nil {
@@ -136,7 +136,7 @@ func RenderWorkerConfig(
 
 	// Proxy
 	if merged.Proxy != nil {
-		handleValueOrSecret := func(vos *kubeopenv1alpha1.ValueOrSecretRef, tomlKey, envName string) {
+		handleValueOrSecret := func(vos *kubeadpv1alpha1.ValueOrSecretRef, tomlKey, envName string) {
 			if vos == nil {
 				return
 			}
@@ -329,13 +329,13 @@ func quoteTOML(s string) string {
 // Scalar fields: first non-nil / non-zero wins.
 // List fields: replace (Agent replaces Template; Template replaces Cluster).
 func MergeWorkerConfigs(
-	agent *kubeopenv1alpha1.WorkerConfig,
-	tmpl *kubeopenv1alpha1.WorkerConfig,
-	cluster *kubeopenv1alpha1.WorkerConfig,
-) kubeopenv1alpha1.WorkerConfig {
-	var merged kubeopenv1alpha1.WorkerConfig
+	agent *kubeadpv1alpha1.WorkerConfig,
+	tmpl *kubeadpv1alpha1.WorkerConfig,
+	cluster *kubeadpv1alpha1.WorkerConfig,
+) kubeadpv1alpha1.WorkerConfig {
+	var merged kubeadpv1alpha1.WorkerConfig
 
-	all := []*kubeopenv1alpha1.WorkerConfig{cluster, tmpl, agent}
+	all := []*kubeadpv1alpha1.WorkerConfig{cluster, tmpl, agent}
 	for _, c := range all {
 		if c == nil {
 			continue
@@ -379,7 +379,7 @@ func MergeWorkerConfigs(
 
 		if c.Proxy != nil {
 			if merged.Proxy == nil {
-				merged.Proxy = &kubeopenv1alpha1.WorkerProxyConfig{}
+				merged.Proxy = &kubeadpv1alpha1.WorkerProxyConfig{}
 			}
 			if c.Proxy.HTTP != nil {
 				merged.Proxy.HTTP = c.Proxy.HTTP
@@ -394,7 +394,7 @@ func MergeWorkerConfigs(
 
 		if c.Hindsight != nil {
 			if merged.Hindsight == nil {
-				merged.Hindsight = &kubeopenv1alpha1.WorkerHindsightConfig{}
+				merged.Hindsight = &kubeadpv1alpha1.WorkerHindsightConfig{}
 			}
 			if c.Hindsight.Enabled != nil {
 				merged.Hindsight.Enabled = c.Hindsight.Enabled
@@ -424,7 +424,7 @@ func MergeWorkerConfigs(
 
 		if c.RemoteControl != nil {
 			if merged.RemoteControl == nil {
-				merged.RemoteControl = &kubeopenv1alpha1.WorkerRemoteControlConfig{}
+				merged.RemoteControl = &kubeadpv1alpha1.WorkerRemoteControlConfig{}
 			}
 			if c.RemoteControl.Enabled != nil {
 				merged.RemoteControl.Enabled = c.RemoteControl.Enabled
@@ -439,7 +439,7 @@ func MergeWorkerConfigs(
 
 		if c.A2A != nil {
 			if merged.A2A == nil {
-				merged.A2A = &kubeopenv1alpha1.WorkerA2AConfig{}
+				merged.A2A = &kubeadpv1alpha1.WorkerA2AConfig{}
 			}
 			if c.A2A.InterruptMinSecs != nil {
 				merged.A2A.InterruptMinSecs = c.A2A.InterruptMinSecs
@@ -469,7 +469,7 @@ func MergeWorkerConfigs(
 
 		if c.Sandbox != nil {
 			if merged.Sandbox == nil {
-				merged.Sandbox = &kubeopenv1alpha1.WorkerSandboxConfig{}
+				merged.Sandbox = &kubeadpv1alpha1.WorkerSandboxConfig{}
 			}
 			if c.Sandbox.ROPaths != nil {
 				merged.Sandbox.ROPaths = c.Sandbox.ROPaths

@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package v1alpha1
 
@@ -53,6 +53,14 @@ type QuotaConfig struct {
 	// +kubebuilder:validation:Maximum=86400
 	// +required
 	WindowSeconds int32 `json:"windowSeconds"`
+
+	// Provider configures provider-backed quota enforcement for this Agent.
+	// When set, the worker's normalised provider snapshot is consulted before
+	// Jobs are started and sessions are applied. This is separate from the
+	// start-rate limit above: the provider quota is a spending quota, enforced
+	// by the operator according to provider.enforcement.
+	// +optional
+	Provider *QuotaProvider `json:"provider,omitempty"`
 }
 
 // JobStartRecord represents a record of a Job start for quota tracking.
@@ -238,7 +246,7 @@ type AgentSpec struct {
 	// AttachImage specifies the lightweight image used for --attach Pods.
 	//
 	// Deprecated: ignored. Job Pods submit jobs to the Agent's kubeadp-agent
-	// worker through kubeopencode job-submit from the system image; no
+	// worker through kubeadp job-submit from the system image; no
 	// attach image is used any more. Kept for CRD compatibility.
 	// +optional
 	AttachImage string `json:"attachImage,omitempty"`
@@ -305,7 +313,7 @@ type AgentSpec struct {
 	//
 	// Example:
 	//   plugins:
-	//     - name: "@kubeopencode/opencode-slack-plugin"
+	//     - name: "@kubeadp/opencode-slack-plugin"
 	//     - name: "opencode-plugin-otel"
 	//       options:
 	//         endpoint: "http://otel-collector:4318"
@@ -431,7 +439,7 @@ type AgentSpec struct {
 	// This is useful in enterprise environments where all outbound traffic must go
 	// through a corporate proxy server.
 	//
-	// Agent-level proxy overrides cluster-level proxy from KubeOpenCodeConfig.
+	// Agent-level proxy overrides cluster-level proxy from KubeadpConfig.
 	//
 	// Example:
 	//   proxy:
@@ -515,7 +523,7 @@ type AgentSpec struct {
 
 	// Share configures a shareable terminal link for this Agent.
 	// When enabled, the controller generates a cryptographic share token and stores it
-	// in a Secret. The KubeOpenCode server exposes a standalone terminal page at
+	// in a Secret. The kubeadp server exposes a standalone terminal page at
 	// /s/{token} that requires no Kubernetes credentials.
 	//
 	// This enables Agent developers to share terminal access with "Agent Consumers"
@@ -546,6 +554,20 @@ type AgentSpec struct {
 	// +kubebuilder:default=worker
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="role is immutable"
 	Role AgentRole `json:"role,omitempty"`
+
+	// Projects attaches the Agent to Projects of its namespace. The Agent receives each
+	// Project's repositories, contexts, skills and plugins (before its own), and runs the Jobs
+	// of those Projects. Jobs name their Project in spec.projectRef.
+	//
+	// Every Agent belongs to at least one Project; the default is the Project "default" of the
+	// namespace, which the controller creates when it is missing.
+	//
+	// +optional
+	// +kubebuilder:default={{name: "default"}}
+	// +kubebuilder:validation:MinItems=1
+	// +listType=map
+	// +listMapKey=name
+	Projects []ProjectReference `json:"projects,omitempty"`
 
 	// PeerGroup puts the Agent into a group of Agents of its namespace that trust each other. The
 	// members share one API token and one jobset root key (Secret "kubeadp-group-<peerGroup>", created
@@ -627,6 +649,12 @@ type AgentStatus struct {
 	// +optional
 	Worker *WorkerStatus `json:"worker,omitempty"`
 
+	// Quota contains the observed provider quota state of the Agent,
+	// mirrored from the worker's /quota response. This is only populated when
+	// spec.quota.provider is configured.
+	// +optional
+	Quota *QuotaStatus `json:"quota,omitempty"`
+
 	// Role mirrors spec.role.
 	// +optional
 	Role AgentRole `json:"role,omitempty"`
@@ -634,6 +662,48 @@ type AgentStatus struct {
 	// Orchestrator reports the operator-managed components of an orchestrator Agent.
 	// +optional
 	Orchestrator *OrchestratorStatus `json:"orchestrator,omitempty"`
+
+	// Team reports the peer group (spec.peerGroup) this Agent belongs to and its members.
+	// Populated for every Agent with a peerGroup.
+	// +optional
+	Team *TeamStatus `json:"team,omitempty"`
+}
+
+// TeamStatus reports the peer group of an Agent.
+type TeamStatus struct {
+	// Group is the peer group name (spec.peerGroup).
+	// +optional
+	Group string `json:"group,omitempty"`
+
+	// SecretName is the name of the group Secret shared by all members
+	// (kubeadp-group-<group>). Members mount it and trust each other.
+	// +optional
+	SecretName string `json:"secretName,omitempty"`
+
+	// TokenEpoch is a fingerprint of the current shared api-token. It changes
+	// when the group Secret is rotated (delete kubeadp-group-<group>).
+	// +optional
+	TokenEpoch string `json:"tokenEpoch,omitempty"`
+
+	// Members lists the Agents of the namespace that share the same peerGroup.
+	// +optional
+	// +listType=atomic
+	Members []TeamMember `json:"members,omitempty"`
+}
+
+// TeamMember describes one member of a peer group.
+type TeamMember struct {
+	// Name is the Agent name.
+	// +required
+	Name string `json:"name"`
+
+	// Role is the member's role (worker or orchestrator).
+	// +optional
+	Role AgentRole `json:"role,omitempty"`
+
+	// Ready indicates whether the member's server Deployment is ready.
+	// +optional
+	Ready bool `json:"ready,omitempty"`
 }
 
 // StandbyConfig configures automatic suspend/resume lifecycle management for an Agent.
@@ -650,7 +720,7 @@ type StandbyConfig struct {
 
 // ShareConfig configures a shareable terminal link for an Agent.
 // When enabled, the controller generates a cryptographic token stored in a Secret,
-// and the KubeOpenCode server exposes a standalone terminal page at /s/{token}
+// and the kubeadp server exposes a standalone terminal page at /s/{token}
 // that requires no Kubernetes credentials.
 type ShareConfig struct {
 	// Enabled enables the share link feature.
@@ -682,7 +752,7 @@ type ShareStatus struct {
 	SecretName string `json:"secretName,omitempty"`
 
 	// URL is the full shareable URL.
-	// Only set when the server's external URL is configured in KubeOpenCodeConfig.
+	// Only set when the server's external URL is configured in KubeadpConfig.
 	// +optional
 	URL string `json:"url,omitempty"`
 
@@ -717,7 +787,7 @@ type ExtraPort struct {
 }
 
 // InitContainerOverrides allows injecting extra environment variables and
-// volume mounts into a specific KubeOpenCode-managed init or sidecar container.
+// volume mounts into a specific kubeadp-managed init or sidecar container.
 // This is useful for enterprise environments (e.g., OpenShift with SCC) that
 // require custom env vars such as HOME, or need to mount additional secrets
 // into specific system containers.
@@ -759,7 +829,7 @@ type InitContainerOverrides struct {
 }
 
 // SystemContainerOverrides configures per-container-type overrides for
-// KubeOpenCode-managed system containers (init containers and repo-sync sidecar).
+// kubeadp-managed system containers (init containers and repo-sync sidecar).
 // Use this when you need different env vars or volume mounts on specific
 // container types rather than all containers.
 //
@@ -992,7 +1062,7 @@ type AgentPodSpec struct {
 	// +optional
 	ExtraEnv []corev1.EnvVar `json:"extraEnv,omitempty"`
 
-	// SystemContainers configures per-container-type overrides for KubeOpenCode-managed
+	// SystemContainers configures per-container-type overrides for kubeadp-managed
 	// system containers (init containers and repo-sync sidecar).
 	// Use this for fine-grained control when you need different env vars or volume mounts
 	// on specific container types rather than all containers.

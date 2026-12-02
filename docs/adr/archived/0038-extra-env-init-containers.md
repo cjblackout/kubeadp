@@ -16,7 +16,7 @@ However, the same fix was **not applied** to the `git-init-*` and `git-sync-*` s
 in `pod_builder.go`. This caused the following failure chain on OpenShift:
 
 1. OCP `restricted-v2` SCC assigns a random UID (e.g., `1000980000`) at runtime.
-2. The `kubeopencode` image's `/etc/passwd` maps that UID to home dir `/` (the root filesystem).
+2. The `kubeadp` image's `/etc/passwd` maps that UID to home dir `/` (the root filesystem).
 3. `git-init` calls `os.UserHomeDir()` which returns `/` (from `/etc/passwd` lookup, since `HOME` is not set).
 4. `setupAuth()` runs `git config --global credential.helper store`, which tries to write `/.gitconfig`.
 5. Writing to `/` fails with **Permission denied** → `git config` exits with code **255**.
@@ -57,7 +57,7 @@ containers previously crashed without this fix on SCC-enabled clusters.
 
 ```go
 // InitContainerOverrides allows injecting extra env vars and volume mounts
-// into a specific KubeOpenCode-managed init or sidecar container.
+// into a specific kubeadp-managed init or sidecar container.
 type InitContainerOverrides struct {
     ExtraEnv          []corev1.EnvVar     `json:"extraEnv,omitempty"`
     ExtraVolumeMounts []corev1.VolumeMount `json:"extraVolumeMounts,omitempty"`
@@ -120,7 +120,7 @@ a security regression.
 
 ### Alternative: Patched system image with ENV HOME=/tmp
 
-Adding `ENV HOME=/tmp` to the `kubeopencode` Dockerfile would fix the bug for all system containers.
+Adding `ENV HOME=/tmp` to the `kubeadp` Dockerfile would fix the bug for all system containers.
 This was considered as a workaround, but the controller-level fix (adding `HOME` to the env vars
 built in `pod_builder.go`) is more aligned with the existing pattern from ADR 0006 and does not
 require rebuilding the system image.

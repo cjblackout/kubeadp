@@ -8,14 +8,14 @@ AgentTemplate serves two purposes:
 ## Creating a Template
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: AgentTemplate
 metadata:
   name: team-config
 spec:
-  executorImage: ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest
+  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
   command: ["opencode", "serve"]
   contexts:
     - name: coding-standards
@@ -66,7 +66,7 @@ spec:
 ## Creating an Agent from a Template
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: my-agent
@@ -90,7 +90,7 @@ spec:
 Jobs can reference a template directly instead of a running Agent. This creates an ephemeral Pod that runs standalone and terminates when done — ideal for batch operations and CI/CD:
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Job
 metadata:
   name: one-off-job
@@ -158,7 +158,7 @@ When an Agent references a template with `templateRef`, fields are merged as fol
 ```yaml
 # Template
 spec:
-  executorImage: ghcr.io/kubeopencode/kubeopencode-agent-devbox:latest
+  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
   workspaceDir: /workspace
   serviceAccountName: shared-sa
 
@@ -206,10 +206,10 @@ spec:
 
 ## Tracking
 
-Agents using a template automatically get the label `kubeopencode.io/agent-template: <name>`,
+Agents using a template automatically get the label `kubeadp.io/agent-template: <name>`,
 enabling template-based queries:
 
 ```bash
 # List all agents using a template
-kubectl get agents -l kubeopencode.io/agent-template=team-config
+kubectl get agents -l kubeadp.io/agent-template=team-config
 ```

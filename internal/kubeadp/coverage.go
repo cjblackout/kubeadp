@@ -1,10 +1,11 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package kubeadp
 
 // Implemented maps each covered HTTP route (METHOD + path) to the corresponding client method name.
 var Implemented = map[string]string{
 	"DELETE /api/v1/jobs/{job_id}/clean":    "Clean",
+	"DELETE /api/v1/sessions/{name}":        "DeleteSession",
 	"GET /api/v1/auth/status":               "AuthStatus",
 	"GET /api/v1/capabilities":              "Capabilities",
 	"GET /api/v1/info":                      "Info",
@@ -22,12 +23,15 @@ var Implemented = map[string]string{
 	"GET /api/v1/models":                    "Models",
 	"GET /api/v1/projects":                  "Projects",
 	"GET /api/v1/quota":                     "Quota",
+	"GET /api/v1/quota/decisions":           "QuotaDecisions",
+	"POST /api/v1/quota/refresh":            "RefreshQuota",
 	"GET /api/v1/remote-control/status":     "RemoteControlStatus",
 	"GET /api/v1/runs/{run_id}/permissions": "Permissions",
 	"GET /api/v1/runs/{run_id}/todo":        "Todo",
 	"GET /api/v1/sessions":                  "SessionsList",
 	"GET /api/v1/sessions/{name}":           "SessionGet",
 	"GET /api/v1/sessions/{name}/log":       "SessionLog",
+	"PUT /api/v1/sessions/{name}":           "ApplySession",
 	"POST /api/v1/auth":                     "AuthStart",
 	"POST /api/v1/auth/cancel":              "AuthCancel",
 	"POST /api/v1/auth/code":                "AuthCode",
@@ -64,12 +68,13 @@ var Implemented = map[string]string{
 
 // NotExposed lists worker/server routes deliberately omitted from this client with reasons.
 var NotExposed = map[string]string{
-	"GET /metrics":                  "Prometheus metrics endpoint scraped by cluster monitoring; not client API",
-	"GET /healthz":                  "Liveness probe outside /api/v1 (covered by client.Healthz)",
-	"GET /readyz":                   "Readiness probe outside /api/v1 (covered by client.Readyz)",
-	"GET /a2a/agents":               "A2A peer discovery protocol handled by A2A client/MCP server",
-	"POST /a2a/jobsets/{id_verb}":   "A2A peer jobset propagation protocol handled by A2A client/MCP server",
-	"POST /a2a-inbox/peek":          "Internal A2A message queue delivery mechanism",
-	"POST /a2a-inbox/claim":         "Internal A2A message queue delivery mechanism",
-	"POST /a2a-inbox/mark-injected": "Internal A2A message queue delivery mechanism",
+	"GET /metrics":                       "Prometheus metrics endpoint scraped by cluster monitoring; not client API",
+	"GET /api/v1/sessions/{name}/attach": "WebSocket terminal proxied by the server's terminal route",
+	"GET /healthz":                       "Liveness probe outside /api/v1 (covered by client.Healthz)",
+	"GET /readyz":                        "Readiness probe outside /api/v1 (covered by client.Readyz)",
+	"GET /a2a/agents":                    "A2A peer discovery protocol handled by A2A client/MCP server",
+	"POST /a2a/jobsets/{id_verb}":        "A2A peer jobset propagation protocol handled by A2A client/MCP server",
+	"POST /a2a-inbox/peek":               "Internal A2A message queue delivery mechanism",
+	"POST /a2a-inbox/claim":              "Internal A2A message queue delivery mechanism",
+	"POST /a2a-inbox/mark-injected":      "Internal A2A message queue delivery mechanism",
 }

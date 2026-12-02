@@ -1,6 +1,6 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
-// KubeOpenCode CLI for interactive agent sessions.
+// kubeadp CLI for interactive agent sessions.
 package main
 
 import (
@@ -14,7 +14,7 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 // Version information set via ldflags at build time.
@@ -34,25 +34,27 @@ var (
 
 func init() {
 	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
-	utilruntime.Must(kubeopenv1alpha1.AddToScheme(scheme))
+	utilruntime.Must(kubeadpv1alpha1.AddToScheme(scheme))
 }
 
 var rootCmd = &cobra.Command{
 	Use:   "kubeoc",
-	Short: "KubeOpenCode CLI",
-	Long: `kubeoc is the KubeOpenCode CLI for managing agents and jobs.
+	Short: "kubeadp CLI",
+	Long: `kubeoc is the kubeadp CLI for managing agents and jobs.
 
 Commands:
   get agents|jobs|cronjobs|agenttemplates|agentsessions|registries   List resources
-  agent attach|suspend|resume|share|unshare   Interact with agents
+  agent attach|suspend|resume|share|unshare|quota   Interact with agents
   job stop|logs                               Manage jobs
   cronjob trigger|suspend|resume             Manage CronJobs
+  team ls|describe                            Inspect agent teams
+  session ls|get|start|stop|restart|logs|attach Manage agent sessions
   completion bash|zsh|fish|powershell         Generate shell completion
   version                                      Print version information
 
 Kubeconfig resolution (in priority order):
   1. --kubeconfig flag
-  2. KUBEOPENCODE_KUBECONFIG environment variable
+  2. KUBEADP_KUBECONFIG environment variable
   3. --context flag (selects context within kubeconfig)
   4. KUBECONFIG environment variable
   5. Default ~/.kube/config
@@ -61,8 +63,11 @@ Examples:
   kubeoc get agents
   kubeoc get jobs -n production -o json
   kubeoc agent attach my-agent -n test
+  kubeoc agent quota my-agent -n test
   kubeoc job logs my-job -n test -f
-  kubeoc cronjob trigger daily-scan -n production`,
+  kubeoc cronjob trigger daily-scan -n production
+  kubeoc team ls -n production
+  kubeoc session logs my-session -n production --tail 100`,
 	SilenceUsage: true,
 }
 
@@ -142,7 +147,7 @@ PowerShell:
 func getClientConfig() clientcmd.ClientConfig {
 	kubeconfigPath := kubeconfigFlag
 	if kubeconfigPath == "" {
-		kubeconfigPath = os.Getenv("KUBEOPENCODE_KUBECONFIG")
+		kubeconfigPath = os.Getenv("KUBEADP_KUBECONFIG")
 	}
 
 	var loadingRules *clientcmd.ClientConfigLoadingRules
@@ -173,7 +178,7 @@ func resolveNamespace(flagValue string) string {
 
 // getKubeConfig returns a rest.Config with the following priority:
 //  1. --kubeconfig flag
-//  2. KUBEOPENCODE_KUBECONFIG env var (dedicated agent cluster config)
+//  2. KUBEADP_KUBECONFIG env var (dedicated agent cluster config)
 //  3. --context flag (selects context within kubeconfig)
 //  4. KUBECONFIG env var
 //  5. Default ~/.kube/config

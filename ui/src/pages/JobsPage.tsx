@@ -5,6 +5,7 @@ import api from '../api/client';
 import StatusBadge from '../components/StatusBadge';
 import Labels from '../components/Labels';
 import TimeAgo from '../components/TimeAgo';
+import OriginChip from '../components/OriginChip';
 import { formatTokens, formatCost } from '../components/SessionPanel';
 import ResourceFilter from '../components/ResourceFilter';
 import MultiSelect from '../components/MultiSelect';
@@ -367,12 +368,15 @@ function JobsPage() {
                       />
                     </td>
                     <td className="px-5 py-3.5 whitespace-nowrap">
-                      <Link
-                        to={`/jobs/${job.namespace}/${job.name}`}
-                        className="text-stone-800 hover:text-primary-600 font-medium text-sm transition-colors"
-                      >
-                        {job.name}
-                      </Link>
+                      <div className="flex items-center gap-2">
+                        <Link
+                          to={`/jobs/${job.namespace}/${job.name}`}
+                          className="text-stone-800 hover:text-primary-600 font-medium text-sm transition-colors"
+                        >
+                          {job.name}
+                        </Link>
+                        <OriginChip job={job} />
+                      </div>
                     </td>
                     {isAllNamespaces && (
                       <td className="px-5 py-3.5 whitespace-nowrap text-sm text-stone-400">
@@ -382,6 +386,15 @@ function JobsPage() {
                     <td className="px-5 py-3.5 whitespace-nowrap">
                       <div className="flex items-center gap-1.5">
                         <StatusBadge phase={job.phase || 'Pending'} />
+                        {job.labels?.['kubeadp.io/quota-warning'] ? (
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-mono uppercase font-semibold bg-amber-100 text-amber-700">
+                            held
+                          </span>
+                        ) : job.conditions?.some((c) => c.type === 'QuotaDenied' && c.status === 'True') ? (
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-mono uppercase font-semibold bg-rose-100 text-rose-700">
+                            denied
+                          </span>
+                        ) : null}
                         {job.worker?.status && (
                           <span className={`px-1.5 py-0.5 rounded text-[10px] font-mono uppercase font-semibold ${
                             job.worker.status === 'running' ? 'bg-blue-100 text-blue-700' :

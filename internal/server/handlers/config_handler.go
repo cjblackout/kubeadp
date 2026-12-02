@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package handlers
 
@@ -11,8 +11,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
-	"github.com/kubeopencode/kubeopencode/internal/server/types"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
 // ConfigHandler handles config-related HTTP requests
@@ -29,12 +29,12 @@ func (h *ConfigHandler) getClient(ctx context.Context) client.Client {
 	return clientFromContext(ctx, h.defaultClient)
 }
 
-// Get returns the KubeOpenCodeConfig singleton
+// Get returns the KubeadpConfig singleton
 func (h *ConfigHandler) Get(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	k8sClient := h.getClient(ctx)
 
-	var config kubeopenv1alpha1.KubeOpenCodeConfig
+	var config kubeadpv1alpha1.KubeadpConfig
 	if err := k8sClient.Get(ctx, client.ObjectKey{Name: "cluster"}, &config); err != nil {
 		writeError(w, http.StatusNotFound, "Config not found", err.Error())
 		return
@@ -44,7 +44,7 @@ func (h *ConfigHandler) Get(w http.ResponseWriter, r *http.Request) {
 	writeResourceOutput(w, r, http.StatusOK, &config, resp)
 }
 
-// Update replaces the KubeOpenCodeConfig spec from a YAML body.
+// Update replaces the KubeadpConfig spec from a YAML body.
 func (h *ConfigHandler) Update(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	k8sClient := h.getClient(ctx)
@@ -56,16 +56,16 @@ func (h *ConfigHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var submitted kubeopenv1alpha1.KubeOpenCodeConfig
+	var submitted kubeadpv1alpha1.KubeadpConfig
 	if err := yaml.Unmarshal(body, &submitted); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid YAML", err.Error())
 		return
 	}
 
-	var existing kubeopenv1alpha1.KubeOpenCodeConfig
+	var existing kubeadpv1alpha1.KubeadpConfig
 	if err := k8sClient.Get(ctx, client.ObjectKey{Name: "cluster"}, &existing); err != nil {
 		if apierrors.IsNotFound(err) {
-			writeError(w, http.StatusNotFound, "Config not found", "Create a KubeOpenCodeConfig named 'cluster' first")
+			writeError(w, http.StatusNotFound, "Config not found", "Create a KubeadpConfig named 'cluster' first")
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "Failed to get config", err.Error())
@@ -82,7 +82,7 @@ func (h *ConfigHandler) Update(w http.ResponseWriter, r *http.Request) {
 	writeResourceOutput(w, r, http.StatusOK, &existing, resp)
 }
 
-func configToResponse(config *kubeopenv1alpha1.KubeOpenCodeConfig) *types.ConfigResponse {
+func configToResponse(config *kubeadpv1alpha1.KubeadpConfig) *types.ConfigResponse {
 	resp := &types.ConfigResponse{
 		Name:      config.Name,
 		CreatedAt: config.CreationTimestamp.Time,

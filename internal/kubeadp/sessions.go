@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package kubeadp
 
@@ -26,6 +26,8 @@ type Session struct {
 	Controlled       bool    `json:"controlled"`
 	Engine           *string `json:"engine,omitempty"`
 	EngineReady      *bool   `json:"engine_ready,omitempty"`
+	ConfigHash       string  `json:"config_hash,omitempty"`
+	Source           string  `json:"source,omitempty"`
 }
 
 // SessionMessageResponse is the accepted outcome of injecting a message into a session.

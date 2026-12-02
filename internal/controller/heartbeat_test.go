@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 //go:build !integration
 
@@ -10,21 +10,21 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 func TestHasActiveConnection(t *testing.T) {
 	staleness := 2 * time.Minute
 
 	t.Run("no annotations returns false", func(t *testing.T) {
-		agent := &kubeopenv1alpha1.Agent{}
+		agent := &kubeadpv1alpha1.Agent{}
 		if hasActiveConnection(agent, staleness) {
 			t.Error("expected false when agent has no annotations")
 		}
 	})
 
 	t.Run("no heartbeat annotation returns false", func(t *testing.T) {
-		agent := &kubeopenv1alpha1.Agent{
+		agent := &kubeadpv1alpha1.Agent{
 			ObjectMeta: metav1.ObjectMeta{
 				Annotations: map[string]string{"other": "value"},
 			},
@@ -35,7 +35,7 @@ func TestHasActiveConnection(t *testing.T) {
 	})
 
 	t.Run("empty heartbeat annotation returns false", func(t *testing.T) {
-		agent := &kubeopenv1alpha1.Agent{
+		agent := &kubeadpv1alpha1.Agent{
 			ObjectMeta: metav1.ObjectMeta{
 				Annotations: map[string]string{
 					AnnotationLastConnectionActive: "",
@@ -48,7 +48,7 @@ func TestHasActiveConnection(t *testing.T) {
 	})
 
 	t.Run("invalid timestamp returns false", func(t *testing.T) {
-		agent := &kubeopenv1alpha1.Agent{
+		agent := &kubeadpv1alpha1.Agent{
 			ObjectMeta: metav1.ObjectMeta{
 				Annotations: map[string]string{
 					AnnotationLastConnectionActive: "not-a-timestamp",
@@ -61,7 +61,7 @@ func TestHasActiveConnection(t *testing.T) {
 	})
 
 	t.Run("fresh heartbeat returns true", func(t *testing.T) {
-		agent := &kubeopenv1alpha1.Agent{
+		agent := &kubeadpv1alpha1.Agent{
 			ObjectMeta: metav1.ObjectMeta{
 				Annotations: map[string]string{
 					AnnotationLastConnectionActive: time.Now().UTC().Format(time.RFC3339),
@@ -74,7 +74,7 @@ func TestHasActiveConnection(t *testing.T) {
 	})
 
 	t.Run("heartbeat within staleness window returns true", func(t *testing.T) {
-		agent := &kubeopenv1alpha1.Agent{
+		agent := &kubeadpv1alpha1.Agent{
 			ObjectMeta: metav1.ObjectMeta{
 				Annotations: map[string]string{
 					AnnotationLastConnectionActive: time.Now().Add(-1 * time.Minute).UTC().Format(time.RFC3339),
@@ -87,7 +87,7 @@ func TestHasActiveConnection(t *testing.T) {
 	})
 
 	t.Run("stale heartbeat returns false", func(t *testing.T) {
-		agent := &kubeopenv1alpha1.Agent{
+		agent := &kubeadpv1alpha1.Agent{
 			ObjectMeta: metav1.ObjectMeta{
 				Annotations: map[string]string{
 					AnnotationLastConnectionActive: time.Now().Add(-3 * time.Minute).UTC().Format(time.RFC3339),
@@ -100,7 +100,7 @@ func TestHasActiveConnection(t *testing.T) {
 	})
 
 	t.Run("custom staleness threshold", func(t *testing.T) {
-		agent := &kubeopenv1alpha1.Agent{
+		agent := &kubeadpv1alpha1.Agent{
 			ObjectMeta: metav1.ObjectMeta{
 				Annotations: map[string]string{
 					AnnotationLastConnectionActive: time.Now().Add(-90 * time.Second).UTC().Format(time.RFC3339),
@@ -119,7 +119,7 @@ func TestHasActiveConnection(t *testing.T) {
 
 func TestReconcileHeartbeatStaleness(t *testing.T) {
 	t.Run("no standby config returns default staleness", func(t *testing.T) {
-		agent := &kubeopenv1alpha1.Agent{}
+		agent := &kubeadpv1alpha1.Agent{}
 		staleness := reconcileHeartbeatStaleness(agent)
 		if staleness != ConnectionHeartbeatStaleness {
 			t.Errorf("expected default staleness %v, got %v", ConnectionHeartbeatStaleness, staleness)
@@ -127,9 +127,9 @@ func TestReconcileHeartbeatStaleness(t *testing.T) {
 	})
 
 	t.Run("idleTimeout >= default staleness returns default", func(t *testing.T) {
-		agent := &kubeopenv1alpha1.Agent{
-			Spec: kubeopenv1alpha1.AgentSpec{
-				Standby: &kubeopenv1alpha1.StandbyConfig{
+		agent := &kubeadpv1alpha1.Agent{
+			Spec: kubeadpv1alpha1.AgentSpec{
+				Standby: &kubeadpv1alpha1.StandbyConfig{
 					IdleTimeout: metav1.Duration{Duration: 5 * time.Minute},
 				},
 			},
@@ -147,9 +147,9 @@ func TestReconcileHeartbeatStaleness(t *testing.T) {
 	})
 
 	t.Run("idleTimeout < default staleness degrades and warns", func(t *testing.T) {
-		agent := &kubeopenv1alpha1.Agent{
-			Spec: kubeopenv1alpha1.AgentSpec{
-				Standby: &kubeopenv1alpha1.StandbyConfig{
+		agent := &kubeadpv1alpha1.Agent{
+			Spec: kubeadpv1alpha1.AgentSpec{
+				Standby: &kubeadpv1alpha1.StandbyConfig{
 					IdleTimeout: metav1.Duration{Duration: 90 * time.Second},
 				},
 			},
@@ -173,9 +173,9 @@ func TestReconcileHeartbeatStaleness(t *testing.T) {
 	})
 
 	t.Run("idleTimeout/2 >= heartbeat interval uses idleTimeout/2", func(t *testing.T) {
-		agent := &kubeopenv1alpha1.Agent{
-			Spec: kubeopenv1alpha1.AgentSpec{
-				Standby: &kubeopenv1alpha1.StandbyConfig{
+		agent := &kubeadpv1alpha1.Agent{
+			Spec: kubeadpv1alpha1.AgentSpec{
+				Standby: &kubeadpv1alpha1.StandbyConfig{
 					// idleTimeout = 80s → /2 = 40s, but 40s < 60s, so floor at 60s
 					// idleTimeout = 100s → not < 120s (default staleness), so default returned
 					// Need idleTimeout < 120s (default staleness) AND idleTimeout/2 >= 60s
@@ -196,9 +196,9 @@ func TestReconcileHeartbeatStaleness(t *testing.T) {
 	})
 
 	t.Run("clears warning when idleTimeout is increased", func(t *testing.T) {
-		agent := &kubeopenv1alpha1.Agent{
-			Spec: kubeopenv1alpha1.AgentSpec{
-				Standby: &kubeopenv1alpha1.StandbyConfig{
+		agent := &kubeadpv1alpha1.Agent{
+			Spec: kubeadpv1alpha1.AgentSpec{
+				Standby: &kubeadpv1alpha1.StandbyConfig{
 					IdleTimeout: metav1.Duration{Duration: 30 * time.Second},
 				},
 			},

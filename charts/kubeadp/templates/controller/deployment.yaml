@@ -2,10 +2,10 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ include "kubeopencode.fullname" . }}-controller
-  namespace: {{ include "kubeopencode.namespace" . }}
+  name: {{ include "kubeadp.fullname" . }}-controller
+  namespace: {{ include "kubeadp.namespace" . }}
   labels:
-    {{- include "kubeopencode.controller.labels" . | nindent 4 }}
+    {{- include "kubeadp.controller.labels" . | nindent 4 }}
   {{- with .Values.commonAnnotations }}
   annotations:
     {{- toYaml . | nindent 4 }}
@@ -14,11 +14,11 @@ spec:
   replicas: {{ .Values.controller.replicas }}
   selector:
     matchLabels:
-      {{- include "kubeopencode.controller.selectorLabels" . | nindent 6 }}
+      {{- include "kubeadp.controller.selectorLabels" . | nindent 6 }}
   template:
     metadata:
       labels:
-        {{- include "kubeopencode.controller.selectorLabels" . | nindent 8 }}
+        {{- include "kubeadp.controller.selectorLabels" . | nindent 8 }}
       annotations:
         kubectl.kubernetes.io/default-container: controller
     spec:
@@ -26,15 +26,15 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      serviceAccountName: {{ include "kubeopencode.controller.serviceAccountName" . }}
+      serviceAccountName: {{ include "kubeadp.controller.serviceAccountName" . }}
       securityContext:
         {{- toYaml .Values.controller.podSecurityContext | nindent 8 }}
       containers:
       - name: controller
-        image: {{ include "kubeopencode.controller.image" . }}
+        image: {{ include "kubeadp.controller.image" . }}
         imagePullPolicy: {{ .Values.controller.image.pullPolicy }}
         command:
-        - /kubeopencode
+        - /kubeadp
         - controller
         args:
         - --leader-elect

@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package kubeadp
 
@@ -57,10 +57,16 @@ type QuotaEntry struct {
 
 // QuotaResponse represents the response of GET /api/v1/quota.
 type QuotaResponse struct {
-	Buckets   []QuotaEntry    `json:"buckets,omitempty"`
-	FetchedAt string          `json:"fetched_at,omitempty"`
-	Pacing    map[string]any  `json:"pacing,omitempty"`
-	Raw       json.RawMessage `json:"-"`
+	Buckets   []QuotaEntry   `json:"buckets,omitempty"`
+	FetchedAt string         `json:"fetched_at,omitempty"`
+	Pacing    map[string]any `json:"pacing,omitempty"`
+	// Snapshots holds the normalised provider quota snapshots, one per engine/account.
+	// Only populated when the worker has provider quota configured.
+	Snapshots []QuotaSnapshot `json:"snapshots,omitempty"`
+	// Decision holds the worker's evaluation of the provider snapshot.
+	// Only populated when the worker has provider quota configured.
+	Decision *QuotaDecision  `json:"decision,omitempty"`
+	Raw      json.RawMessage `json:"-"`
 }
 
 func (q *QuotaResponse) UnmarshalJSON(b []byte) error {

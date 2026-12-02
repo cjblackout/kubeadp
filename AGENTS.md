@@ -1,14 +1,14 @@
-# Development Guidelines for KubeOpenCode
+# Development Guidelines for kubeadp
 
-This document provides guidelines for AI assistants working on the KubeOpenCode project.
+This document provides guidelines for AI assistants working on the kubeadp project.
 
 ## Project Overview
 
-> **Disclaimer**: This project uses [OpenCode](https://opencode.ai) as its primary AI coding tool. KubeOpenCode is not built by or affiliated with the OpenCode team.
+> **Disclaimer**: This project uses [OpenCode](https://opencode.ai) as its primary AI coding tool. kubeadp is not built by or affiliated with the OpenCode team.
 
-KubeOpenCode brings Agentic AI capabilities into the Kubernetes ecosystem. By leveraging Kubernetes, it enables AI agents to be deployed as services, run in isolated virtual environments, and integrate with enterprise management and governance frameworks.
+kubeadp brings Agentic AI capabilities into the Kubernetes ecosystem. By leveraging Kubernetes, it enables AI agents to be deployed as services, run in isolated virtual environments, and integrate with enterprise management and governance frameworks.
 
-> **IMPORTANT FOR AI ASSISTANTS**: The OpenCode project source code is located at `../opencode/` (sibling directory to kubeopencode). Always prioritize searching the local OpenCode codebase first before using web search.
+> **IMPORTANT FOR AI ASSISTANTS**: The OpenCode project source code is located at `../opencode/` (sibling directory to kubeadp). Always prioritize searching the local OpenCode codebase first before using web search.
 
 **Key Technologies:** Go 1.25, Kubernetes CRDs, Controller Runtime (kubebuilder), Helm
 
@@ -18,7 +18,7 @@ KubeOpenCode brings Agentic AI capabilities into the Kubernetes ecosystem. By le
 - Use Helm/Kustomize for batch operations (multiple Jobs)
 - Event-driven triggers delegated to [Argo Events](https://argoproj.github.io/argo-events/)
 
-**Unified Binary:** Single container image (`ghcr.io/kubeopencode/kubeopencode`) with subcommands: `controller`, `server`, `git-init`, `context-init`, `url-fetch`, `plugin-init`, `job-submit`, `version`. Image constant: `internal/controller/pod_builder.go` → `DefaultKubeOpenCodeImage`.
+**Unified Binary:** Single container image (`ghcr.io/cjblackout/kubeadp`) with subcommands: `controller`, `server`, `git-init`, `context-init`, `url-fetch`, `plugin-init`, `job-submit`, `version`. Image constant: `internal/controller/pod_builder.go` → `DefaultOperatorImage`.
 
 ## Core Concepts
 
@@ -28,7 +28,7 @@ KubeOpenCode brings Agentic AI capabilities into the Kubernetes ecosystem. By le
 2. **CronJob** - Scheduled/recurring job execution (creates Jobs on cron schedule)
 3. **Agent** - AI agent configuration (HOW to execute)
 4. **AgentTemplate** - Reusable base configuration for Agents (optional)
-5. **KubeOpenCodeConfig** - Cluster-scoped system-level configuration (optional, singleton named `cluster`)
+5. **KubeadpConfig** - Cluster-scoped system-level configuration (optional, singleton named `cluster`)
 6. **AgentSession** - A supervised interactive session on an **orchestrator** Agent (not a Job)
 7. **Registry** - Catalog of images, skills and plugins for assembling Agents
 
@@ -38,14 +38,16 @@ A `Job` is bound one to one to a job on its Agent's `kubeadp-agent` worker, and 
 
 - **Start:** the controller creates a `job-submit` pod that submits the job to the worker (all start options of the Job spec: `project`, `gitRef`, `model`, `effort`, `sandbox`, `addDirs`, `plan`, `printTimeout`, `proxy`, `jobset`, `hindsight`, `fromWorktree`, `fromPatch`, `maxRuntime`, ...). The worker job id is stored in `status.jobId` (shown by `kubectl get jobs` as `JOB ID`); the worker's state is mirrored in `status.worker`. The controller learns the id from the submit pod's log while the job runs (`PodLogReader`), so a running Job is bound before it ends.
 - **Attach:** `spec.attach.jobId` binds a Job to an existing worker job (needs `agentRef`, immutable); no submit pod is created.
-- **Delete:** the finalizer `kubeopencode.io/worker-job` kills (if running) and cleans the worker job; `kubeopencode.io/retain-worker-job: "true"` keeps it. A worker that is down does not block the deletion.
-- **Actions:** `spec.actionRequests` (append-only, executed once per `id`, results in `status.actions`): retry, kill, interrupt, pause, resume, message, compact, fork, revert, unrevert, commit, discard, review, clean. Shortcut annotations: `kubeopencode.io/retry=<nonce>` (+ `kubeopencode.io/retry-prompt`) and `kubeopencode.io/stop=true`. `resume` is the worker's pause with `paused:false`, `unrevert` is revert with an empty commit; a fork becomes its own Job when the worker has a job record for it.
+- **Delete:** the finalizer `kubeadp.io/worker-job` kills (if running) and cleans the worker job; `kubeadp.io/retain-worker-job: "true"` keeps it. A worker that is down does not block the deletion.
+- **Actions:** `spec.actionRequests` (append-only, executed once per `id`, results in `status.actions`): retry, kill, interrupt, pause, resume, message, compact, fork, revert, unrevert, commit, discard, review, clean. Shortcut annotations: `kubeadp.io/retry=<nonce>` (+ `kubeadp.io/retry-prompt`) and `kubeadp.io/stop=true`. `resume` is the worker's pause with `paused:false`, `unrevert` is revert with an empty commit; a fork becomes its own Job when the worker has a job record for it.
 - **Lost:** if the worker no longer knows the job (for example a restart without persistence) the Job fails with worker status `lost`; enable Agent persistence to keep jobs across restarts.
 - Engine is selectable only on Agent/AgentTemplate (`spec.engine`), never per Job.
 
 ### Agent roles and sessions
 
-`Agent.spec.role` is `worker` (default; runs `kubeadp-agent worker`, the job API) or `orchestrator` (runs `kubeadp-agent orchestrate`; supervises interactive sessions, A2A, optional ttyd and preview ports; configured by `spec.orchestrator`). `role` is immutable. `AgentSession` resources exist on orchestrator Agents only; the controller renders the supervisor configuration (ConfigMap) and mounts instruction files. Orchestrator components, repo-sync sidecar and Services are managed by the Agent controller (`orchestrator.go`, `orchestrator_reconcile.go`).
+`Agent.spec.role` is `worker` (default; runs `kubeadp-agent worker`, the job API) or `orchestrator` (runs `kubeadp-agent orchestrate`; supervises interactive sessions, A2A, optional ttyd and preview ports; configured by `spec.orchestrator`). `role` is immutable. `AgentSession` resources exist on orchestrator Agents only; when the daemon advertises `sessions.apply` in `Agent.status.worker.features`, `AgentSessionReconciler` applies and deletes sessions live via the daemon API (rolling the pod only for `spec.repo` or `spec.instructions` changes), whereas older daemons fall back to the orchestrator ConfigMap (`orchestrator.go`, `orchestrator_reconcile.go`).
+
+The session terminal cockpit (dashboard session page + `kubeoc session attach`) attaches over WebSocket to `GET /api/v1/namespaces/{ns}/agentsessions/{name}/terminal` (`agentsessions/terminal` subresource; `get` for read-only, `update` additionally for read-write). The server handler (`agentsession_terminal_handler.go`) bridges to the orchestrator's `/api/v1/sessions/{name}/attach` endpoint with the Agent's bearer token, forwarding binary (terminal) and text (state/resize/error) frames both ways.
 
 ### Credentials and trust between Agents
 
@@ -55,7 +57,7 @@ A `Job` is bound one to one to a job on its Agent's `kubeadp-agent` worker, and 
 
 ### Important Design Decisions
 
-- **Agent** (not KubeOpenCodeConfig) - Stable, project-independent naming
+- **Agent** (not KubeadpConfig) - Stable, project-independent naming
 - **Agent = running instance** - Always creates Deployment + Service (no Pod mode vs Server mode)
 - **agentRef or templateRef** - Job must reference exactly one: an Agent (persistent) or AgentTemplate (ephemeral)
 - **No Batch/BatchRun** - Use Helm/Kustomize (Kubernetes-native approach)
@@ -67,7 +69,7 @@ A `Job` is bound one to one to a job on its Agent's `kubeadp-agent` worker, and 
 Jobs and Agents use inline **ContextItem** for additional context. Types: Text, ConfigMap, Git, Runtime, URL.
 
 Key behaviors:
-- Empty `mountPath` → content written to `${WORKSPACE_DIR}/.kubeopencode/context.md` with XML tags
+- Empty `mountPath` → content written to `${WORKSPACE_DIR}/.kubeadp/context.md` with XML tags
 - Relative paths prefixed with `workspaceDir`; absolute paths used as-is
 
 > See `website/docs/features.md` for detailed context examples and field reference.
@@ -90,7 +92,7 @@ Reusable blueprint serving two roles: (1) base configuration for Agents via `spe
 
 ### Agent Lifecycle
 
-Agent always creates a Deployment + Service running `kubeadp-agent worker`. Supports persistence (sessions/workspace PVCs), manual suspend/resume (`suspend`), and standby mode (`standby` auto-suspends after idle, auto-resumes when new job arrives). Standby is connection-aware: active web terminal or CLI attach sessions prevent auto-suspend via annotation heartbeat (`kubeopencode.io/last-connection-active`). See ADR 0028, ADR 0042.
+Agent always creates a Deployment + Service running `kubeadp-agent worker`. Supports persistence (sessions/workspace PVCs), manual suspend/resume (`suspend`), and standby mode (`standby` auto-suspends after idle, auto-resumes when new job arrives). Standby is connection-aware: active web terminal or CLI attach sessions prevent auto-suspend via annotation heartbeat (`kubeadp.io/last-connection-active`). See ADR 0028, ADR 0042.
 
 > See `website/docs/features.md` for Agent setup, persistence, suspend/resume, and comparison table.
 
@@ -100,7 +102,7 @@ Agents support shareable terminal links for users without Kubernetes credentials
 
 ### REST API authorization and login
 
-Every REST route has exactly one rule in `internal/server/authz.go` (`RouteAuthzTable`: method + chi pattern → `kubeopencode.io` resource, verb, subresource, for example `jobs/kill` or `agents/worker/models`); a route without a rule is refused (default-deny). The server checks the caller with a SubjectAccessReview and acts as the caller (impersonation); Job actions append `actionRequests` with the server's own client after the per-capability check. Callers authenticate with a Kubernetes bearer token (TokenReview) or, when `server.auth.oidc` is enabled, with an ID token of an external OIDC provider that the server verifies itself (`internal/server/oidc`; mandatory `oidc:` name prefixes, HttpOnly session cookie, CSRF header on writes). The UI shows a full-screen login until the server accepts the caller. See `website/docs/security.md`.
+Every REST route has exactly one rule in `internal/server/authz.go` (`RouteAuthzTable`: method + chi pattern → `kubeadp.io` resource, verb, subresource, for example `jobs/kill` or `agents/worker/models`); a route without a rule is refused (default-deny). The server checks the caller with a SubjectAccessReview and acts as the caller (impersonation); Job actions append `actionRequests` with the server's own client after the per-capability check. Callers authenticate with a Kubernetes bearer token (TokenReview) or, when `server.auth.oidc` is enabled, with an ID token of an external OIDC provider that the server verifies itself (`internal/server/oidc`; mandatory `oidc:` name prefixes, HttpOnly session cookie, CSRF header on writes). The UI shows a full-screen login until the server accepts the caller. See `website/docs/security.md`.
 
 ### Job Timeout
 
@@ -108,19 +110,19 @@ Jobs support an optional `timeout` field (Go duration string, e.g., `"30m"`, `"1
 
 ### Job Stop
 
-Stop running Jobs via annotation: `kubectl annotate job <name> kubeopencode.io/stop=true`. Prefer this over `kubectl delete job`. Logs are lost when stopped.
+Stop running Jobs via annotation: `kubectl annotate job <name> kubeadp.io/stop=true`. Prefer this over `kubectl delete job`. Logs are lost when stopped.
 
 ### Job Cleanup
 
-Automatic cleanup via `KubeOpenCodeConfig` (cluster-scoped singleton named `cluster`): `ttlSecondsAfterFinished` and/or `maxRetainedJobs` per namespace.
+Automatic cleanup via `KubeadpConfig` (cluster-scoped singleton named `cluster`): `ttlSecondsAfterFinished` and/or `maxRetainedJobs` per namespace.
 
 ### CronJob (Scheduled Execution)
 
 CronJob creates Jobs on a cron schedule. Key fields: `schedule` (cron expression), `timeZone`, `concurrencyPolicy` (Allow/Forbid/Replace, default Forbid), `startingDeadlineSeconds` (optional, seconds to wait before skipping a missed schedule), `maxRetainedJobs` (blocks creation when reached, default 10), `suspend`, `jobTemplate`.
 
-- Manual trigger: annotation `kubeopencode.io/trigger=true` or API `POST /trigger`
-- CronJob does NOT delete Jobs — cleanup is handled by global KubeOpenCodeConfig
-- Generated Jobs are named `{cronjob-name}-{unix-timestamp}` with label `kubeopencode.io/cronjob={name}`
+- Manual trigger: annotation `kubeadp.io/trigger=true` or API `POST /trigger`
+- CronJob does NOT delete Jobs — cleanup is handled by global KubeadpConfig
+- Generated Jobs are named `{cronjob-name}-{unix-timestamp}` with label `kubeadp.io/cronjob={name}`
 
 > See `docs/adr/0025-cronjob.md` for design decisions.
 
@@ -130,14 +132,14 @@ CronJob creates Jobs on a cron schedule. Key fields: `schedule` (cron expression
 
 All Go files must include:
 ```go
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 ```
 
 ### Naming Conventions
 
-- **API Resources**: Semantic names (`Agent`, not `KubeOpenCodeConfig`)
+- **API Resources**: Semantic names (`Agent`, not `KubeadpConfig`)
 - **Go Code**: Standard Go conventions (PascalCase exported, camelCase unexported)
-- **CRD Group**: `kubeopencode.io`, API Version: `v1alpha1`
+- **CRD Group**: `kubeadp.io`, API Version: `v1alpha1`
 
 ### Code Comments
 
@@ -164,7 +166,7 @@ The `deploy/local-dev/` directory contains **manifests and examples only** (Agen
 - All images (controller, server, agents) use the `:dev` tag uniformly in Kind clusters. The `:latest` tag MUST NOT be used in Kind (causes `ErrImagePull` due to `imagePullPolicy: Always`).
 - Controller image: `docker-build` tags as `:<VERSION>`, `:latest`, and `:dev`. Loaded into Kind as `:dev`.
 - Agent images: tagged as `:<VERSION>`, then re-tagged to `:dev` by the Makefile. Loaded into Kind as `:dev`.
-- System image (git-init, context-init): overridden via `KubeOpenCodeConfig.spec.systemImage` to use `:dev` with `imagePullPolicy: Never` in Kind.
+- System image (git-init, context-init): overridden via `KubeadpConfig.spec.systemImage` to use `:dev` with `imagePullPolicy: Never` in Kind.
 - `imagePullPolicy` must be `Never` for all locally-built images in Kind.
 
 ## Development Workflow
@@ -198,7 +200,7 @@ For iterative e2e testing (after full flow ran once in this session):
 make e2e-reload     # Rebuild + reload controller image + run e2e-test
 ```
 
-> **CRITICAL**: `e2e-reload` is ONLY for e2e testing (hardcoded Kind cluster `kubeopencode-e2e`). For local-dev, use:
+> **CRITICAL**: `e2e-reload` is ONLY for e2e testing (hardcoded Kind cluster `kubeadp-e2e`). For local-dev, use:
 > ```bash
 > make local-dev-reload
 > ```
@@ -207,11 +209,11 @@ make e2e-reload     # Rebuild + reload controller image + run e2e-test
 > **Known issue: Kind image cache stale after reload.** `make local-dev-reload` does `kind load docker-image` + `kubectl rollout restart`, but Kind nodes cache images by digest. If the `:dev` tag digest on the node matches, `kind load` skips the actual load. The restarted Pod then pulls the stale cached image. **Workaround:**
 > ```bash
 > # 1. Tag with a unique name to force Kind to re-tag on the node
-> docker tag ghcr.io/kubeopencode/kubeopencode:dev ghcr.io/kubeopencode/kubeopencode:dev-$(date +%s)
-> kind load docker-image ghcr.io/kubeopencode/kubeopencode:dev-$(date +%s) --name kubeopencode
+> docker tag ghcr.io/cjblackout/kubeadp:dev ghcr.io/cjblackout/kubeadp:dev-$(date +%s)
+> kind load docker-image ghcr.io/cjblackout/kubeadp:dev-$(date +%s) --name kubeadp
 > # 2. Patch the deployment to use the new tag
-> kubectl set image deployment/kubeopencode-controller controller=ghcr.io/kubeopencode/kubeopencode:dev-$(date +%s) -n kubeopencode-system
-> # 3. Verify with: kubectl exec -n kubeopencode-system deployment/kubeopencode-controller -- /kubeopencode version
+> kubectl set image deployment/kubeadp-controller controller=ghcr.io/cjblackout/kubeadp:dev-$(date +%s) -n kubeadp-system
+> # 3. Verify with: kubectl exec -n kubeadp-system deployment/kubeadp-controller -- /kubeadp version
 > ```
 > Also remember to `kubectl apply -f deploy/crds/` if CRD schemas changed (new fields won't be accepted until CRDs are updated).
 
@@ -223,14 +225,14 @@ make docker-push    # Push image
 make docker-buildx  # Multi-arch build+push (recommended for remote clusters)
 ```
 
-> **CRITICAL**: Always deploy to `kubeopencode-system` namespace.
+> **CRITICAL**: Always deploy to `kubeadp-system` namespace.
 
 ### UI Server
 
 The UI server listens on port **2746** (not 8080). To access:
 
 ```bash
-kubectl port-forward -n kubeopencode-system svc/kubeadp-server 2746:2746
+kubectl port-forward -n kubeadp-system svc/kubeadp-server 2746:2746
 # Then open http://localhost:2746
 ```
 
@@ -249,7 +251,7 @@ docker build -f docker/kubeadp-agent/Dockerfile -t kubeadp-agent .  # Build the 
 
 ```
 api/v1alpha1/             # CRD type definitions (agent_types.go, job_types.go, cronjob_types.go, agentsession_types.go, orchestrator_types.go, worker_types.go, config_types.go, agenttemplate_types.go, context_types.go, skill_types.go)
-cmd/kubeopencode/         # Unified binary (controller, server, git-init, context-init, url-fetch, plugin-init, job-submit)
+cmd/kubeadp/         # Unified binary (controller, server, git-init, context-init, url-fetch, plugin-init, job-submit)
 cmd/kubeoc/               # CLI client (kubeoc get agents, kubeoc agent attach, etc.)
 internal/controller/      # Reconcilers (job_controller, job_lifecycle, job_actions, job_sync, agent_controller, agentsession_controller, agenttemplate_controller, cronjob_controller, registry_controller, pod_builder, server_builder, orchestrator, repo_sync, worker_config, worker_sync, context_processor, skill_processor, template_merge, share, heartbeat, metrics)
 internal/kubeadp/         # Typed Go client of the kubeadp-agent worker API (jobs, runs, sessions, A2A) with a fake worker for tests
@@ -275,7 +277,7 @@ docs/                     # Documentation
 
 **2. Controller Layer**
 - [ ] `internal/controller/` — New/modified reconciler
-- [ ] `cmd/kubeopencode/controller.go` — Register new controller
+- [ ] `cmd/kubeadp/controller.go` — Register new controller
 - [ ] `internal/controller/pod_builder.go` — If Pod construction changes
 - [ ] `internal/controller/template_merge.go` — If template merge logic changes
 
@@ -406,7 +408,7 @@ Three-tier strategy: unit (`make test`), integration (`make integration-test`, u
 1. Keep reconcile loops idempotent
 2. Use owner references for garbage collection
 3. Never log sensitive data (tokens, credentials)
-4. Use `kubectl annotate job <name> kubeopencode.io/stop=true` to stop Jobs (not `kubectl delete`)
+4. Use `kubectl annotate job <name> kubeadp.io/stop=true` to stop Jobs (not `kubectl delete`)
 
 ## Project Status
 

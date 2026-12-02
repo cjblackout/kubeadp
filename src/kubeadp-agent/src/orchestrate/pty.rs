@@ -5,6 +5,7 @@ use std::os::unix::io::AsRawFd;
 use std::os::unix::io::{FromRawFd, RawFd};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -222,11 +223,38 @@ pub const PTY_WRITE_TOTAL_DEADLINE: Duration = Duration::from_secs(2);
 
 pub struct PtyInput {
     master: RawFd,
+    broadcaster: Option<Arc<crate::orchestrate::session_control::PtyBroadcaster>>,
+    state_notify: Option<Arc<tokio::sync::Notify>>,
 }
 
 impl PtyInput {
     pub fn new(master: RawFd) -> Self {
-        Self { master }
+        Self {
+            master,
+            broadcaster: None,
+            state_notify: None,
+        }
+    }
+
+    pub fn set_broadcaster(
+        &mut self,
+        broadcaster: Arc<crate::orchestrate::session_control::PtyBroadcaster>,
+    ) {
+        self.broadcaster = Some(broadcaster);
+    }
+
+    pub fn broadcaster(&self) -> Option<Arc<crate::orchestrate::session_control::PtyBroadcaster>> {
+        self.broadcaster.clone()
+    }
+
+    pub fn set_state_notify(&mut self, notify: Arc<tokio::sync::Notify>) {
+        self.state_notify = Some(notify);
+    }
+
+    pub fn notify_state_change(&self) {
+        if let Some(n) = &self.state_notify {
+            n.notify_waiters();
+        }
     }
 
     pub fn taken(&self) -> bool {
@@ -244,6 +272,28 @@ impl PtyInput {
             Some(fd)
         } else {
             None
+        }
+    }
+
+    /// Sets the PTY window size (`TIOCSWINSZ`).
+    pub fn set_winsize(&self, cols: u16, rows: u16) -> io::Result<()> {
+        if self.master < 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::NotConnected,
+                "pty master is not open",
+            ));
+        }
+        let ws = libc::winsize {
+            ws_row: rows,
+            ws_col: cols,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        };
+        let rc = unsafe { libc::ioctl(self.master, libc::TIOCSWINSZ, &ws) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
         }
     }
 

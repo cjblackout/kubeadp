@@ -12,7 +12,7 @@ kubeadp is in **early alpha** (v0.2.x). It is **not recommended for production u
 
 This guide covers installing kubeadp on a Kubernetes cluster and running your first AI job. The default setup uses the free `opencode/big-pickle` model — **no API key required**.
 
-> **Looking for local development setup?** If you want to build from source and run on a local Kind cluster, see the [Contributing Guide](https://github.com/kubeopencode/kubeopencode/blob/main/CONTRIBUTING.md#local-development-environment).
+> **Looking for local development setup?** If you want to build from source and run on a local Kind cluster, see the [Contributing Guide](https://github.com/cjblackout/kubeadp/blob/main/CONTRIBUTING.md#local-development-environment).
 
 ## Prerequisites
 
@@ -25,20 +25,20 @@ This guide covers installing kubeadp on a Kubernetes cluster and running your fi
 ### Install from OCI Registry
 
 ```bash
-kubectl create namespace kubeopencode-system
+kubectl create namespace kubeadp-system
 
 helm install kubeadp oci://ghcr.io/cjblackout/helm-charts/kubeadp \
-  --namespace kubeopencode-system \
+  --namespace kubeadp-system \
   --set server.enabled=true
 ```
 
-The release installs the controller and the dashboard/REST server in `kubeopencode-system`. Agents and Jobs live in your own namespaces. Release names other than `kubeadp` change the resource names below.
+The release installs the controller and the dashboard/REST server in `kubeadp-system`. Agents and Jobs live in your own namespaces. Release names other than `kubeadp` change the resource names below.
 
 ### Verify Deployment
 
 ```bash
 # Controller and UI server
-kubectl get pods -n kubeopencode-system
+kubectl get pods -n kubeadp-system
 ```
 
 Expected output:
@@ -52,22 +52,22 @@ kubeadp-server-xxxxxxxxx-xxxxx        1/1     Running   0          30s
 Check CRDs are installed:
 
 ```bash
-kubectl get crds | grep kubeopencode
+kubectl get crds | grep kubeadp
 ```
 
 ## Access the Web UI
 
 ```bash
-kubectl port-forward -n kubeopencode-system svc/kubeadp-server 2746:2746
+kubectl port-forward -n kubeadp-system svc/kubeadp-server 2746:2746
 ```
 
-Open [http://localhost:2746](http://localhost:2746). The server authenticates every API call, so the UI shows a sign-in screen first. Sign in with a Kubernetes bearer token. For a quick start create a ServiceAccount and bind it to a role (an administrator binding is only for trying things out; see [Security](security.md) for least-privilege roles, and for login with an external OIDC provider such as Keycloak or Authelia):
+Open [http://localhost:2746](http://localhost:2746). The server authenticates every API call by default, so the UI shows a sign-in screen first (to turn login off completely behind your own access control, set `server.auth.enabled=false` — see [Turning login off](security.md#turning-login-off)). Sign in with a Kubernetes bearer token. For a quick start create a ServiceAccount and bind it to a role (an administrator binding is only for trying things out; see [Security](security.md) for least-privilege roles, and for login with an external OIDC provider such as Keycloak or Authelia):
 
 ```bash
-kubectl create serviceaccount dashboard-admin -n kubeopencode-system
+kubectl create serviceaccount dashboard-admin -n kubeadp-system
 kubectl create clusterrolebinding dashboard-admin \
-  --clusterrole=cluster-admin --serviceaccount=kubeopencode-system:dashboard-admin
-kubectl create token dashboard-admin -n kubeopencode-system
+  --clusterrole=cluster-admin --serviceaccount=kubeadp-system:dashboard-admin
+kubectl create token dashboard-admin -n kubeadp-system
 ```
 
 Paste the token into the sign-in screen. The UI provides:
@@ -88,7 +88,7 @@ Create a namespace and a simple Agent. By default, Agents use the free `opencode
 kubectl create namespace test
 
 kubectl apply -n test -f - <<EOF
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: dev-agent
@@ -102,7 +102,7 @@ EOF
 
 ```bash
 kubectl apply -n test -f - <<EOF
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Job
 metadata:
   name: hello-world
@@ -124,7 +124,7 @@ The default setup uses the free `opencode/big-pickle` model. To switch to a paid
 
 ```bash
 helm upgrade kubeadp oci://ghcr.io/cjblackout/helm-charts/kubeadp \
-  --namespace kubeopencode-system \
+  --namespace kubeadp-system \
   --set server.enabled=true
 ```
 

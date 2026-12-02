@@ -19,10 +19,10 @@ kubeadp supports two complementary approaches for loading skills:
 
 If your project repository already contains skills in the standard OpenCode directory structure, they are **automatically discovered** when OpenCode starts — no additional CRD configuration needed. This works identically to running OpenCode locally.
 
-For example, the [kubeopencode-agent](https://github.com/kubeopencode/kubeopencode-agent) repository has skills defined at `.opencode/skills/`:
+For example, the [kubeadp-agent](https://github.com/example/kubeadp-agent) repository has skills defined at `.opencode/skills/`:
 
 ```
-kubeopencode-agent/
+kubeadp-agent/
 └── .opencode/
     └── skills/
         ├── github-respond/SKILL.md
@@ -35,7 +35,7 @@ kubeopencode-agent/
 Mount the repo to your workspace root via a Git context, and all skills are loaded automatically:
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: my-agent
@@ -45,7 +45,7 @@ spec:
   - name: my-project
     type: Git
     git:
-      repository: https://github.com/kubeopencode/kubeopencode-agent.git
+      repository: https://github.com/example/kubeadp-agent.git
       ref: main
     mountPath: .    # mounts to /workspace
 ```
@@ -61,13 +61,13 @@ Both approaches work side by side. You can have project-local skills in your wor
 ## Basic Usage
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: skilled-agent
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
   skills:
   - name: official-skills
     git:
@@ -120,13 +120,13 @@ skills:
 Skills can be defined in AgentTemplates and inherited by Agents. Agent-level skills replace template-level skills (same merge strategy as contexts):
 
 ```yaml
-apiVersion: kubeopencode.io/v1alpha1
+apiVersion: kubeadp.io/v1alpha1
 kind: AgentTemplate
 metadata:
   name: base-template
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeopencode-agent
+  serviceAccountName: kubeadp-agent
   skills:
   - name: org-standards
     git:

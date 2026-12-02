@@ -1,11 +1,13 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -14,14 +16,14 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
-	"github.com/kubeopencode/kubeopencode/internal/kubeadp"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/kubeadp"
 )
 
 // reconcileJobActions executes any pending declarative actionRequests (and the
-// kubeopencode.io/retry=<nonce> shortcut annotation) that have not yet been
+// kubeadp.io/retry=<nonce> shortcut annotation) that have not yet been
 // recorded in job.Status.Actions. Each action ID is executed at most once.
-func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeopenv1alpha1.Job) (bool, error) {
+func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1alpha1.Job) (bool, error) {
 	logger := log.FromContext(ctx)
 
 	if job.Status.JobID == "" {
@@ -35,14 +37,14 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeopenv1
 		}
 	}
 
-	var pending []kubeopenv1alpha1.JobActionRequest
-	if nonce := strings.TrimSpace(job.Annotations[kubeopenv1alpha1.AnnotationRetryNonce]); nonce != "" {
+	var pending []kubeadpv1alpha1.JobActionRequest
+	if nonce := strings.TrimSpace(job.Annotations[kubeadpv1alpha1.AnnotationRetryNonce]); nonce != "" {
 		id := "annotation-retry-" + nonce
 		if _, ok := executed[id]; !ok {
-			pending = append(pending, kubeopenv1alpha1.JobActionRequest{
+			pending = append(pending, kubeadpv1alpha1.JobActionRequest{
 				ID:     id,
 				Type:   "retry",
-				Prompt: job.Annotations[kubeopenv1alpha1.AnnotationRetryPrompt],
+				Prompt: job.Annotations[kubeadpv1alpha1.AnnotationRetryPrompt],
 				By:     "annotation",
 			})
 		}
@@ -69,9 +71,10 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeopenv1
 
 	jobID := job.Status.JobID
 	changed := false
-	for _, req := range pending {
-		resultMsg, actionErr := executeWorkerAction(ctx, wc, jobID, req)
-		rec := kubeopenv1alpha1.JobAction{
+
+	// record stores the outcome of an action in status.actions (each action ID runs at most once).
+	record := func(req kubeadpv1alpha1.JobActionRequest, resultMsg string, actionErr error) kubeadpv1alpha1.JobAction {
+		rec := kubeadpv1alpha1.JobAction{
 			ID:   req.ID,
 			Type: req.Type,
 			By:   req.By,
@@ -85,11 +88,68 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeopenv1
 		}
 		job.Status.Actions = append(job.Status.Actions, rec)
 		if job.Status.Worker == nil {
-			job.Status.Worker = &kubeopenv1alpha1.WorkerJobStatus{}
+			job.Status.Worker = &kubeadpv1alpha1.WorkerJobStatus{}
 		}
 		job.Status.Worker.LastAction = &rec
 		executed[req.ID] = struct{}{}
 		changed = true
+		return rec
+	}
+
+	// A retry of a finished Job starts execution, so it needs a slot like a new Job (see
+	// job_scheduling.go): it waits, in the order it was requested, until the Agent admits it. Other
+	// actions act on the current state and are never held back.
+	var waiting []kubeadpv1alpha1.JobActionRequest
+	var blocked *admission
+	cancelWaiting := func(why string) {
+		for _, w := range waiting {
+			record(w, "", errors.New(why))
+		}
+		waiting, blocked = nil, nil
+	}
+	for _, req := range pending {
+		slot := consumesSlot(job, req)
+		if slot {
+			if isJobStoppedByUser(job) {
+				record(req, "", errors.New("cancelled: the Job is stopped"))
+				continue
+			}
+			if since, ok := waiterSince(job); ok && actionQueued(job) && time.Since(since) > actionQueueTimeout {
+				record(req, "", fmt.Errorf("timed out after %s waiting for the Agent", actionQueueTimeout))
+				continue
+			}
+			if blocked != nil {
+				// An older retry waits: this one goes behind it.
+				waiting = append(waiting, req)
+				continue
+			}
+			adm, err := r.admitRetry(ctx, job)
+			if err != nil {
+				// The Agent cannot be read now: wait, do not fail the request.
+				logger.V(1).Info("cannot decide whether a retry may start, it waits", "job", job.Name, "error", err)
+				adm = admission{reason: kubeadpv1alpha1.ReasonActionWaitingForAgent, message: err.Error(), requeue: DefaultQueuedRequeueDelay}
+			}
+			if adm.denied {
+				// Provider quota in Strict mode rejects the retry outright: it never waits.
+				record(req, "", errors.New(adm.message))
+				continue
+			}
+			if !adm.ok {
+				blocked = &adm
+				waiting = append(waiting, req)
+				continue
+			}
+		}
+
+		resultMsg, actionErr := executeWorkerAction(ctx, wc, jobID, req)
+		if slot && actionErr != nil && isWorkerAtParallelLimit(actionErr) {
+			// The worker's own max_parallel is reached: a wait, not a failure.
+			blocked = &admission{reason: kubeadpv1alpha1.ReasonActionWaitingForWorker,
+				message: "the worker runs its max_parallel jobs", requeue: DefaultQueuedRequeueDelay}
+			waiting = append(waiting, req)
+			continue
+		}
+		record(req, resultMsg, actionErr)
 
 		if actionErr == nil && req.Type == "fork" {
 			// A fork is a new worker job: give it its own Job CR bound to it.
@@ -107,27 +167,47 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeopenv1
 		}
 
 		if actionErr == nil && req.Type == "retry" {
+			wasFinished := job.Status.Phase == kubeadpv1alpha1.JobPhaseCompleted || job.Status.Phase == kubeadpv1alpha1.JobPhaseFailed
 			resetForRetry(job)
+			if wasFinished && slot {
+				// The retry is a new start: it counts against the Agent's start quota.
+				r.recordRetryStart(ctx, job)
+			}
 		}
 		if actionErr != nil {
 			r.recordActionFailure(job, req, actionErr)
 		}
 
-		// Persist status.actions after EACH executed action
+		// Persist status.actions after EACH executed action, so a conflict or a restart cannot run it twice.
 		if err := r.Status().Update(ctx, job); err != nil {
 			return changed, err
 		}
+		if req.Type == "kill" && len(waiting) > 0 {
+			cancelWaiting("cancelled: the Job was killed")
+		}
 	}
 
+	if setActionQueued(job, blocked, len(waiting)) {
+		changed = true
+		if blocked != nil {
+			r.Recorder.Eventf(job, nil, corev1.EventTypeNormal, "ActionQueued", "Queued", "%d retry request(s) wait: %s", len(waiting), blocked.message)
+		}
+	}
+
+	if changed {
+		if err := r.Status().Update(ctx, job); err != nil {
+			return false, err
+		}
+	}
 	return changed, nil
 }
 
 // resetForRetry clears what describes the finished run (result, usage, diff, outcome conditions) when a
 // retry starts a new run of the same worker job, so the Job no longer shows the old result.
-func resetForRetry(job *kubeopenv1alpha1.Job) {
+func resetForRetry(job *kubeadpv1alpha1.Job) {
 	w := job.Status.Worker
 	if w == nil {
-		w = &kubeopenv1alpha1.WorkerJobStatus{}
+		w = &kubeadpv1alpha1.WorkerJobStatus{}
 		job.Status.Worker = w
 	}
 	w.Status = "running"
@@ -141,28 +221,28 @@ func resetForRetry(job *kubeopenv1alpha1.Job) {
 	now := metav1.Now()
 	w.StartedAt = &now
 	job.Status.StartTime = &now
-	for _, t := range []string{kubeopenv1alpha1.ConditionTypeSucceeded, kubeopenv1alpha1.ConditionTypeStopped, kubeopenv1alpha1.ReasonJobLost} {
+	for _, t := range []string{kubeadpv1alpha1.ConditionTypeSucceeded, kubeadpv1alpha1.ConditionTypeStopped, kubeadpv1alpha1.ReasonJobLost} {
 		meta.RemoveStatusCondition(&job.Status.Conditions, t)
 	}
-	if job.Status.Phase == kubeopenv1alpha1.JobPhaseCompleted || job.Status.Phase == kubeopenv1alpha1.JobPhaseFailed {
-		job.Status.Phase = kubeopenv1alpha1.JobPhaseRunning
+	if job.Status.Phase == kubeadpv1alpha1.JobPhaseCompleted || job.Status.Phase == kubeadpv1alpha1.JobPhaseFailed {
+		job.Status.Phase = kubeadpv1alpha1.JobPhaseRunning
 		job.Status.CompletionTime = nil
 	}
 }
 
 // recordActionFailure makes a refused action visible (a Warning event), besides status.actions.
-func (r *JobReconciler) recordActionFailure(job *kubeopenv1alpha1.Job, req kubeopenv1alpha1.JobActionRequest, err error) {
+func (r *JobReconciler) recordActionFailure(job *kubeadpv1alpha1.Job, req kubeadpv1alpha1.JobActionRequest, err error) {
 	if r.Recorder != nil {
 		r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "ActionFailed", "ActionFailed", "%s %s: %v", req.Type, req.ID, err)
 	}
 }
 
-func (r *JobReconciler) workerClientForJob(ctx context.Context, job *kubeopenv1alpha1.Job) (*kubeadp.Client, error) {
+func (r *JobReconciler) workerClientForJob(ctx context.Context, job *kubeadpv1alpha1.Job) (*kubeadp.Client, error) {
 	agentName := jobAgentName(job)
 	if agentName == "" {
 		return nil, fmt.Errorf("job has no agentRef")
 	}
-	agent := &kubeopenv1alpha1.Agent{}
+	agent := &kubeadpv1alpha1.Agent{}
 	if err := r.Get(ctx, types.NamespacedName{Name: agentName, Namespace: job.Namespace}, agent); err != nil {
 		return nil, err
 	}
@@ -178,10 +258,13 @@ func (r *JobReconciler) workerClientForJob(ctx context.Context, job *kubeopenv1a
 	return kubeadp.New(agent.Status.URL, token)
 }
 
-func executeWorkerAction(ctx context.Context, wc *kubeadp.Client, jobID string, req kubeopenv1alpha1.JobActionRequest) (string, error) {
+func executeWorkerAction(ctx context.Context, wc *kubeadp.Client, jobID string, req kubeadpv1alpha1.JobActionRequest) (string, error) {
 	switch req.Type {
 	case "retry":
-		return "retried", wc.Retry(ctx, jobID, req.Prompt)
+		return "retried", wc.RetryWithOptions(ctx, jobID, req.Prompt, kubeadp.RetryOptions{
+			Hindsight:      req.Hindsight,
+			HindsightQuery: req.HindsightQuery,
+		})
 	case "kill":
 		return "killed", wc.Kill(ctx, jobID)
 	case "interrupt":
@@ -201,7 +284,12 @@ func executeWorkerAction(ctx context.Context, wc *kubeadp.Client, jobID string, 
 		}
 		return "forked: " + forkedID, nil
 	case "revert":
-		return "reverted", wc.Revert(ctx, jobID, req.Prompt)
+		commit := req.Commit
+		if commit == "" {
+			// Prompt was historical for revert; keep it as a fallback for existing manifests.
+			commit = req.Prompt
+		}
+		return "reverted", wc.Revert(ctx, jobID, commit)
 	case "unrevert":
 		// The worker unreverts through revert with an empty commit.
 		return "unreverted", wc.Revert(ctx, jobID, "")
@@ -212,14 +300,14 @@ func executeWorkerAction(ctx context.Context, wc *kubeadp.Client, jobID string, 
 	case "review":
 		return "review requested", wc.Review(ctx, jobID, req.Model)
 	case "clean":
-		return "cleaned", wc.Clean(ctx, jobID, false, false)
+		return "cleaned", wc.Clean(ctx, jobID, req.Force, req.PurgeLog)
 	default:
 		return "", fmt.Errorf("unsupported action type %q", req.Type)
 	}
 }
 
 // createForkedJob creates the Job bound to a worker job produced by a fork.
-func (r *JobReconciler) createForkedJob(ctx context.Context, parent *kubeopenv1alpha1.Job, forkID string) error {
+func (r *JobReconciler) createForkedJob(ctx context.Context, parent *kubeadpv1alpha1.Job, forkID string) error {
 	agentName := jobAgentName(parent)
 	if agentName == "" {
 		return fmt.Errorf("parent job has no agentRef")
@@ -233,19 +321,37 @@ func (r *JobReconciler) createForkedJob(ctx context.Context, parent *kubeopenv1a
 		name = name[len(name)-63:]
 		name = strings.TrimLeft(name, "-.")
 	}
-	fork := &kubeopenv1alpha1.Job{
+	fork := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      name,
 			Namespace: parent.Namespace,
-			Labels:    map[string]string{kubeopenv1alpha1.LabelForkedFrom: parent.Name},
+			Labels:    map[string]string{kubeadpv1alpha1.LabelForkedFrom: parent.Name},
 		},
-		Spec: kubeopenv1alpha1.JobSpec{
-			AgentRef: &kubeopenv1alpha1.AgentReference{Name: agentName},
-			Attach:   &kubeopenv1alpha1.JobAttach{JobID: forkID},
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef: &kubeadpv1alpha1.AgentReference{Name: agentName},
+			Attach:   &kubeadpv1alpha1.JobAttach{JobID: forkID},
 		},
 	}
 	if err := r.Create(ctx, fork); err != nil && !apierrors.IsAlreadyExists(err) {
 		return err
 	}
 	return nil
+}
+
+// recordRetryStart counts the retry of a finished Job as a start of its Agent (quota).
+func (r *JobReconciler) recordRetryStart(ctx context.Context, job *kubeadpv1alpha1.Job) {
+	if job.Spec.AgentRef == nil {
+		return
+	}
+	cfg, agentName, err := r.getAgentConfigWithName(ctx, job)
+	if err != nil || cfg.quota == nil {
+		return
+	}
+	agent, err := r.getAgentForQuota(ctx, agentName, job.Namespace)
+	if err != nil {
+		return
+	}
+	if err := r.recordJobStart(ctx, agent, job, cfg.quota); err != nil {
+		log.FromContext(ctx).Error(err, "unable to record the start of a retry for the quota", "job", job.Name)
+	}
 }

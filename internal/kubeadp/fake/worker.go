@@ -1,8 +1,9 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package fake
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -15,7 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/kubeopencode/kubeopencode/internal/kubeadp"
+	"github.com/cjblackout/kubeadp/internal/kubeadp"
 )
 
 // RequestRecord captures details of an HTTP request received by the fake worker.
@@ -63,10 +64,20 @@ type Worker struct {
 	projects     []kubeadp.ProjectEntry
 	capabilities *kubeadp.CapabilitiesResponse
 	quota        *kubeadp.QuotaResponse
+	quotaV2      kubeadpQuotaState
 	serverInfo   *kubeadp.ServerInfo
 	rcStatus     kubeadp.RemoteControlStatus
 	authStatus   kubeadp.AuthStatusResponse
 	jobsetEpochs map[string]uint64
+}
+
+// kubeadpQuotaState holds the quota.v2 snapshot/decision/decisions for the fake worker.
+type kubeadpQuotaState struct {
+	snapshots    []kubeadp.QuotaSnapshot
+	decision     *kubeadp.QuotaDecision
+	decisions    []kubeadp.QuotaDecision
+	refreshCount int
+	lastRefresh  time.Time
 }
 
 // New creates and starts a new in-memory fake Worker.
@@ -154,6 +165,38 @@ func (w *Worker) SetQuota(q *kubeadp.QuotaResponse) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.quota = q
+}
+
+// SetQuotaV2 sets the provider quota snapshot and decision returned by GET /api/v1/quota
+// and POST /api/v1/quota/refresh. When set, GET /quota also reports them alongside the
+// legacy buckets.
+func (w *Worker) SetQuotaV2(snapshots []kubeadp.QuotaSnapshot, decision *kubeadp.QuotaDecision) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.quotaV2.snapshots = snapshots
+	w.quotaV2.decision = decision
+}
+
+// SetQuotaDecision sets the decision returned by GET /api/v1/quota/decisions and the
+// decision embedded in GET /api/v1/quota.
+func (w *Worker) SetQuotaDecision(d *kubeadp.QuotaDecision) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.quotaV2.decision = d
+}
+
+// SetQuotaDecisions sets the decision history returned by GET /api/v1/quota/decisions.
+func (w *Worker) SetQuotaDecisions(list []kubeadp.QuotaDecision) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.quotaV2.decisions = list
+}
+
+// QuotaRefreshCount returns how many times POST /api/v1/quota/refresh has been called.
+func (w *Worker) QuotaRefreshCount() int {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return w.quotaV2.refreshCount
 }
 
 // SetServerInfo sets the info snapshot on the worker.
@@ -356,10 +399,11 @@ func (w *Worker) handleHTTP(rw http.ResponseWriter, req *http.Request) {
 		w.mu.RUnlock()
 		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"models": mods}})
 	case m == http.MethodGet && p == "/api/v1/quota":
-		w.mu.RLock()
-		q := w.quota
-		w.mu.RUnlock()
-		w.writeJSON(rw, http.StatusOK, map[string]any{"data": q})
+		w.handleQuota(rw)
+	case m == http.MethodPost && p == "/api/v1/quota/refresh":
+		w.handleQuotaRefresh(rw)
+	case m == http.MethodGet && p == "/api/v1/quota/decisions":
+		w.handleQuotaDecisions(rw)
 	case m == http.MethodGet && p == "/api/v1/projects":
 		w.mu.RLock()
 		projs := w.projects
@@ -731,6 +775,63 @@ func (w *Worker) handleSessionRoutes(rw http.ResponseWriter, req *http.Request, 
 	}
 
 	switch {
+	case m == http.MethodPut && action == "":
+		var raw any
+		if err := json.Unmarshal(body, &raw); err != nil {
+			w.writeJSON(rw, http.StatusBadRequest, map[string]string{"code": "invalid_body", "error": err.Error()})
+			return
+		}
+		canonical, _ := json.Marshal(raw)
+		hash := fmt.Sprintf("%x", sha256.Sum256(canonical))
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		if existing, ok := w.sessions[name]; ok {
+			if existing.Source == "file" {
+				w.writeJSON(rw, http.StatusConflict, map[string]string{"code": "session_defined_in_file", "error": "session is defined in config file"})
+				return
+			}
+			applied := kubeadp.SessionAppliedReplaced
+			if existing.ConfigHash == hash {
+				applied = kubeadp.SessionAppliedUnchanged
+			}
+			existing.ConfigHash = hash
+			existing.Source = "api"
+			w.writeJSON(rw, http.StatusOK, kubeadp.ApplySessionResult{
+				Session:    *existing,
+				ConfigHash: hash,
+				Applied:    applied,
+			})
+			return
+		}
+		pid := 1234
+		created := &kubeadp.Session{
+			Name:       name,
+			Status:     "running",
+			PID:        &pid,
+			Controlled: true,
+			ConfigHash: hash,
+			Source:     "api",
+		}
+		w.sessions[name] = created
+		w.writeJSON(rw, http.StatusCreated, kubeadp.ApplySessionResult{
+			Session:    *created,
+			ConfigHash: hash,
+			Applied:    kubeadp.SessionAppliedCreated,
+		})
+	case m == http.MethodDelete && action == "":
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		existing, ok := w.sessions[name]
+		if !ok {
+			w.writeJSON(rw, http.StatusNotFound, map[string]string{"code": "session_not_found", "error": "session not found"})
+			return
+		}
+		if existing.Source == "file" {
+			w.writeJSON(rw, http.StatusConflict, map[string]string{"code": "session_defined_in_file", "error": "session is defined in config file"})
+			return
+		}
+		delete(w.sessions, name)
+		rw.WriteHeader(http.StatusNoContent)
 	case m == http.MethodGet && action == "":
 		w.writeJSON(rw, http.StatusOK, sess)
 	case m == http.MethodPost && action == "start":
@@ -833,4 +934,86 @@ func (w *Worker) writeError(rw http.ResponseWriter, status int, code, msg string
 		"code":  code,
 		"error": msg,
 	})
+}
+
+// SetFeatures configures the feature flags returned by GET /api/v1/capabilities.
+func (w *Worker) SetFeatures(features []string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.capabilities.Features = append([]string(nil), features...)
+}
+
+// SetFileSession registers a file-defined session on the fake worker.
+func (w *Worker) SetFileSession(name, configHash string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	pid := 1234
+	w.sessions[name] = &kubeadp.Session{
+		Name:       name,
+		Status:     "running",
+		PID:        &pid,
+		Controlled: true,
+		ConfigHash: configHash,
+		Source:     "file",
+	}
+}
+
+// ClearFileSession removes a file-defined session from the fake worker (e.g. after pod roll).
+func (w *Worker) ClearFileSession(name string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if s, ok := w.sessions[name]; ok && s.Source == "file" {
+		delete(w.sessions, name)
+	}
+}
+func (w *Worker) handleQuota(rw http.ResponseWriter) {
+	w.mu.RLock()
+	q := w.quota
+	snaps := w.quotaV2.snapshots
+	dec := w.quotaV2.decision
+	w.mu.RUnlock()
+
+	if q == nil {
+		q = &kubeadp.QuotaResponse{}
+	}
+	q.Snapshots = snaps
+	q.Decision = dec
+	w.writeJSON(rw, http.StatusOK, map[string]any{"data": q})
+}
+
+// handleQuotaRefresh serves POST /api/v1/quota/refresh: it reports the stored
+// snapshots/decision and rate-limits a probe repeated within five seconds with a
+// 429 and Retry-After header.
+func (w *Worker) handleQuotaRefresh(rw http.ResponseWriter) {
+	w.mu.Lock()
+	now := time.Now()
+	if !w.quotaV2.lastRefresh.IsZero() && now.Sub(w.quotaV2.lastRefresh) < 5*time.Second {
+		rw.Header().Set("Retry-After", "5")
+		w.mu.Unlock()
+		w.writeError(rw, http.StatusTooManyRequests, "rate_limited", "quota refresh rate limited")
+		return
+	}
+	w.quotaV2.refreshCount++
+	w.quotaV2.lastRefresh = now
+	snaps := append([]kubeadp.QuotaSnapshot(nil), w.quotaV2.snapshots...)
+	dec := w.quotaV2.decision
+	w.mu.Unlock()
+
+	w.writeJSON(rw, http.StatusOK, map[string]any{"data": kubeadp.QuotaRefreshResponse{
+		Snapshots: snaps,
+		Decision:  dec,
+	}})
+}
+
+// handleQuotaDecisions serves GET /api/v1/quota/decisions.
+func (w *Worker) handleQuotaDecisions(rw http.ResponseWriter) {
+	w.mu.RLock()
+	list := append([]kubeadp.QuotaDecision(nil), w.quotaV2.decisions...)
+	w.mu.RUnlock()
+	if len(list) > 100 {
+		list = list[len(list)-100:]
+	}
+	w.writeJSON(rw, http.StatusOK, map[string]any{"data": kubeadp.QuotaDecisionsResponse{
+		Decisions: list,
+	}})
 }

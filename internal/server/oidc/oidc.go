@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 // Package oidc authenticates API callers with OIDC ID tokens issued by an
 // external provider (for example Authelia) without the Kubernetes API server

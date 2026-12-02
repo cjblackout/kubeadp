@@ -26,7 +26,7 @@ The agent may finish its entire task even after the user explicitly deleted the 
 
 ### Comparison with Stop Annotation
 
-The `kubeopencode.io/stop=true` annotation works slightly better because the controller explicitly deletes the Pod in `handleStop()`. However, it still relies on SIGTERM handling and does not actively signal the OpenCode process to abort.
+The `kubeadp.io/stop=true` annotation works slightly better because the controller explicitly deletes the Pod in `handleStop()`. However, it still relies on SIGTERM handling and does not actively signal the OpenCode process to abort.
 
 ## Proposed Improvements
 
@@ -34,7 +34,7 @@ The `kubeopencode.io/stop=true` annotation works slightly better because the con
 
 Add a finalizer to Task resources so the controller can intercept deletion and actively clean up:
 
-1. Add finalizer `kubeopencode.io/task-cleanup` during task initialization
+1. Add finalizer `kubeadp.io/task-cleanup` during task initialization
 2. On deletion (finalizer triggered):
    - Explicitly delete the Pod (instead of relying on async GC)
    - Wait for Pod termination
@@ -54,9 +54,9 @@ For tasks using `agentRef` (connecting to a persistent Agent server), the contro
 
 ## Decision
 
-Record this as a known limitation. The recommended approach is to implement Phase 1 and Phase 2 first, as they are straightforward changes within the KubeOpenCode codebase. Phase 3 depends on upstream OpenCode changes. Phase 4 is only needed for `agentRef` tasks.
+Record this as a known limitation. The recommended approach is to implement Phase 1 and Phase 2 first, as they are straightforward changes within the kubeadp codebase. Phase 3 depends on upstream OpenCode changes. Phase 4 is only needed for `agentRef` tasks.
 
-In the meantime, users should prefer `kubectl annotate task <name> kubeopencode.io/stop=true` over `kubectl delete task` to stop running tasks.
+In the meantime, users should prefer `kubectl annotate task <name> kubeadp.io/stop=true` over `kubectl delete task` to stop running tasks.
 
 ## Consequences
 

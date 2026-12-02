@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package v1alpha1
 
@@ -46,6 +46,20 @@ const (
 	ConditionTypePodPending = "PodPending"
 	// ConditionTypeConfigValid indicates whether the configuration is valid
 	ConditionTypeConfigValid = "ConfigValid"
+	// ConditionTypeActionQueued is True while an action that starts execution on a finished Job (a
+	// retry) waits for the Agent: for a free slot (maxConcurrentJobs), quota, a ready server or a
+	// free worker slot (the worker's max_parallel). The action stays in spec.actionRequests, is not
+	// in status.actions yet and runs, in the order it was requested, once the Agent admits it.
+	ConditionTypeActionQueued = "ActionQueued"
+
+	// ReasonActionWaitingForCapacity: the Agent runs maxConcurrentJobs Jobs, or older waiting Jobs go first.
+	ReasonActionWaitingForCapacity = "WaitingForCapacity"
+	// ReasonActionWaitingForQuota: the Agent's start quota (quota.maxJobStarts) is used up.
+	ReasonActionWaitingForQuota = "WaitingForQuota"
+	// ReasonActionWaitingForAgent: the Agent is suspended or its server is not ready.
+	ReasonActionWaitingForAgent = "WaitingForAgent"
+	// ReasonActionWaitingForWorker: the worker refused the start because its own max_parallel is reached.
+	ReasonActionWaitingForWorker = "WaitingForWorker"
 
 	// ReasonAgentError is the reason for Agent errors
 	ReasonAgentError = "AgentError"
@@ -101,22 +115,51 @@ const (
 	ReasonWorkerUnreachable = "WorkerUnreachable"
 	// ConditionTypeJobLost indicates that the worker job record was lost
 	ConditionTypeJobLost = "JobLost"
-
 	// AnnotationModelFallback is the annotation fallback key for model
-	AnnotationModelFallback = "kubeopencode.io/model"
+	AnnotationModelFallback = "kubeadp.io/model"
 	// AnnotationProjectFallback is the annotation fallback key for project
-	AnnotationProjectFallback = "kubeopencode.io/project"
+	AnnotationProjectFallback = "kubeadp.io/project"
 	// WorkerJobFinalizer keeps the Job until its worker job has been cleaned up.
-	WorkerJobFinalizer = "kubeopencode.io/worker-job"
+	WorkerJobFinalizer = "kubeadp.io/worker-job"
 	// AnnotationRetainWorkerJob ("true") keeps the worker job when the Job is deleted.
-	AnnotationRetainWorkerJob = "kubeopencode.io/retain-worker-job"
+	AnnotationRetainWorkerJob = "kubeadp.io/retain-worker-job"
 	// LabelForkedFrom names the Job a forked Job was created from.
-	LabelForkedFrom = "kubeopencode.io/forked-from"
+	LabelForkedFrom = "kubeadp.io/forked-from"
+
+	// LabelAdopted marks a Job created by the adoption reconciler from a worker
+	// job that was started outside of a Job CR (e.g. by an orchestrator session).
+	LabelAdopted = "kubeadp.io/adopted"
+	// AnnotationAdoptedFrom is set on an adopted Job with the jobset id the
+	// worker reports for the job, when it reports one.
+	AnnotationAdoptedFrom = "kubeadp.io/adopted-from"
+	// AnnotationAdoptedPrompt is set on an adopted Job with the first line of
+	// the worker job's prompt.
+	AnnotationAdoptedPrompt = "kubeadp.io/adopted-prompt"
 
 	// AnnotationRetryNonce is the annotation key to trigger a declarative retry
-	AnnotationRetryNonce = "kubeopencode.io/retry"
+	AnnotationRetryNonce = "kubeadp.io/retry"
 	// AnnotationRetryPrompt is the optional follow-up prompt for a retry annotation
-	AnnotationRetryPrompt = "kubeopencode.io/retry-prompt"
+	AnnotationRetryPrompt = "kubeadp.io/retry-prompt"
+
+	// ConditionTypeQuotaWarning is True while a Job is held because an enforcement
+	// of Warn would have been denied by provider quota. The Job stays in phase
+	// Pending with reason HeldForQuota until a user overrides it or re-applies it.
+	ConditionTypeQuotaWarning = "QuotaWarning"
+	// ConditionTypeQuotaDenied is True when provider quota refused a Job start
+	// under enforcement of Strict.
+	ConditionTypeQuotaDenied = "QuotaDenied"
+	// ReasonHeldForQuota is the reason for a Job held by enforcement of Warn.
+	ReasonHeldForQuota = "HeldForQuota"
+	// ReasonProviderQuotaDenied is the reason for a Job refused by enforcement of Strict.
+	ReasonProviderQuotaDenied = "ProviderQuotaDenied"
+
+	// AnnotationQuotaAudit records the would-deny reason on a Job that was admitted
+	// under enforcement of Audit.
+	AnnotationQuotaAudit = "kubeadp.io/quota-audit"
+	// AnnotationQuotaOverride ("true") releases a held Job after the annotation is set.
+	AnnotationQuotaOverride = "kubeadp.io/quota-override"
+	// LabelQuotaWarning names the window that triggered a Warn hold.
+	LabelQuotaWarning = "kubeadp.io/quota-warning"
 )
 
 // +genclient
@@ -253,7 +296,7 @@ type JobSpec struct {
 
 	// Project specifies the target project repository name for this job.
 	// Maps to POST /api/v1/jobs project field.
-	// Fallback annotation: kubeopencode.io/project.
+	// Fallback annotation: kubeadp.io/project.
 	// +optional
 	Project string `json:"project,omitempty"`
 
@@ -264,7 +307,7 @@ type JobSpec struct {
 
 	// Model specifies the LLM model to use for this job execution.
 	// Maps to POST /api/v1/jobs model.
-	// Fallback annotation: kubeopencode.io/model.
+	// Fallback annotation: kubeadp.io/model.
 	// +optional
 	Model string `json:"model,omitempty"`
 
@@ -343,7 +386,7 @@ type SessionInfo struct {
 	ID string `json:"id,omitempty"`
 
 	// Title is the session title used when creating the session.
-	// Format: "kubeopencode/<namespace>/<job-name>"
+	// Format: "kubeadp/<namespace>/<job-name>"
 	// +optional
 	Title string `json:"title,omitempty"`
 
@@ -435,9 +478,36 @@ type JobActionRequest struct {
 	// +kubebuilder:validation:Enum=retry;kill;interrupt;pause;resume;message;compact;fork;revert;unrevert;commit;discard;review;clean
 	Type string `json:"type"`
 
-	// Prompt is an optional prompt or message (used by retry, message, fork, commit).
+	// Prompt is an optional prompt or message (used by retry, message, fork, commit, revert).
+	// For revert it is kept as a fallback for manifests that predate the commit field and is
+	// deprecated there.
 	// +optional
 	Prompt string `json:"prompt,omitempty"`
+
+	// Hindsight toggles hindsight for a retry (on|off). off disables hindsight even if the
+	// worker has it enabled.
+	// +kubebuilder:validation:Enum=on;off
+	// +optional
+	Hindsight string `json:"hindsight,omitempty"`
+
+	// HindsightQuery is a hindsight search query for a retry.
+	// +kubebuilder:validation:MaxLength=2000
+	// +optional
+	HindsightQuery string `json:"hindsightQuery,omitempty"`
+
+	// Force forces a clean even when the worker job is still running.
+	// +optional
+	Force bool `json:"force,omitempty"`
+
+	// PurgeLog also purges the worker job's log on clean.
+	// +optional
+	PurgeLog bool `json:"purgeLog,omitempty"`
+
+	// Commit is the checkpoint to revert to. Empty reverts to the latest committed
+	// checkpoint and is the same as the unrevert action.
+	// +kubebuilder:validation:MaxLength=2000
+	// +optional
+	Commit string `json:"commit,omitempty"`
 
 	// Only restricts commit to these file paths.
 	// +optional

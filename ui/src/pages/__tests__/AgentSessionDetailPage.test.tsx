@@ -6,6 +6,10 @@ import { ToastProvider } from '../../contexts/ToastContext';
 import AgentSessionDetailPage from '../AgentSessionDetailPage';
 import api from '../../api/client';
 
+vi.mock('../../components/SessionTerminal', () => ({
+  default: () => <div data-testid="session-terminal">SessionTerminal</div>,
+}));
+
 function renderPage() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(

@@ -39,6 +39,34 @@ function AgentCreatePage() {
   const [sandboxROPaths, setSandboxROPaths] = useState('');
   const [sandboxEnvAllow, setSandboxEnvAllow] = useState('');
 
+  // Orchestrator Config
+  const [webTerminalEnabled, setWebTerminalEnabled] = useState(false);
+  const [webTerminalPort, setWebTerminalPort] = useState('');
+  const [previewPortStart, setPreviewPortStart] = useState('');
+  const [previewPortEnd, setPreviewPortEnd] = useState('');
+  const [a2aLabels, setA2aLabels] = useState('');
+
+  const handleRoleChange = (nextRole: 'worker' | 'orchestrator') => {
+    setRole(nextRole);
+    if (nextRole === 'orchestrator') {
+      setMaxParallel('');
+      setGcMaxAgeDays('');
+      setStallMinutes('');
+      setDefaultModel('');
+      setDefaultEffort('');
+      setDefaultBaseBranch('');
+      setMaxRuntime('');
+      setSandboxROPaths('');
+      setSandboxEnvAllow('');
+    } else {
+      setWebTerminalEnabled(false);
+      setWebTerminalPort('');
+      setPreviewPortStart('');
+      setPreviewPortEnd('');
+      setA2aLabels('');
+    }
+  };
+
   // P1: Common configuration
   const [maxConcurrentJobs, setMaxConcurrentJobs] = useState('');
   const [standbyIdleTimeout, setStandbyIdleTimeout] = useState('');
@@ -131,23 +159,57 @@ function AgentCreatePage() {
     if (kubeadpImage) agent.kubeadpImage = kubeadpImage;
     if (executorImage) agent.executorImage = executorImage;
 
-    // Worker config
-    const workerConfig: any = {};
-    if (maxParallel) workerConfig.maxParallel = parseInt(maxParallel, 10);
-    if (gcMaxAgeDays) workerConfig.gcMaxAgeDays = parseInt(gcMaxAgeDays, 10);
-    if (stallMinutes) workerConfig.stallMinutes = parseInt(stallMinutes, 10);
-    if (defaultModel) workerConfig.defaultModel = defaultModel;
-    if (defaultEffort) workerConfig.defaultEffort = defaultEffort;
-    if (defaultBaseBranch) workerConfig.defaultBaseBranch = defaultBaseBranch;
-    if (maxRuntime) workerConfig.maxRuntime = maxRuntime;
-    if (sandboxROPaths || sandboxEnvAllow) {
-      workerConfig.sandbox = {
-        roPaths: sandboxROPaths ? sandboxROPaths.split('\n').map(s => s.trim()).filter(Boolean) : undefined,
-        envAllow: sandboxEnvAllow ? sandboxEnvAllow.split('\n').map(s => s.trim()).filter(Boolean) : undefined,
-      };
-    }
-    if (Object.keys(workerConfig).length > 0) {
-      agent.worker = workerConfig;
+    if (role === 'worker') {
+      // Worker config
+      const workerConfig: any = {};
+      if (maxParallel) workerConfig.maxParallel = parseInt(maxParallel, 10);
+      if (gcMaxAgeDays) workerConfig.gcMaxAgeDays = parseInt(gcMaxAgeDays, 10);
+      if (stallMinutes) workerConfig.stallMinutes = parseInt(stallMinutes, 10);
+      if (defaultModel) workerConfig.defaultModel = defaultModel;
+      if (defaultEffort) workerConfig.defaultEffort = defaultEffort;
+      if (defaultBaseBranch) workerConfig.defaultBaseBranch = defaultBaseBranch;
+      if (maxRuntime) workerConfig.maxRuntime = maxRuntime;
+      if (sandboxROPaths || sandboxEnvAllow) {
+        workerConfig.sandbox = {
+          roPaths: sandboxROPaths ? sandboxROPaths.split('\n').map(s => s.trim()).filter(Boolean) : undefined,
+          envAllow: sandboxEnvAllow ? sandboxEnvAllow.split('\n').map(s => s.trim()).filter(Boolean) : undefined,
+        };
+      }
+      if (Object.keys(workerConfig).length > 0) {
+        agent.worker = workerConfig;
+      }
+    } else {
+      // Orchestrator config
+      const orchestratorConfig: NonNullable<CreateAgentRequest['orchestrator']> = {};
+      if (webTerminalEnabled || webTerminalPort) {
+        orchestratorConfig.webTerminal = {
+          enabled: webTerminalEnabled,
+          ...(webTerminalPort ? { port: parseInt(webTerminalPort, 10) } : {}),
+        };
+      }
+      if (previewPortStart && previewPortEnd) {
+        orchestratorConfig.preview = {
+          portStart: parseInt(previewPortStart, 10),
+          portEnd: parseInt(previewPortEnd, 10),
+        };
+      }
+      if (a2aLabels.trim()) {
+        const labels: Record<string, string> = {};
+        for (const line of a2aLabels.split('\n')) {
+          const trimmed = line.trim();
+          if (!trimmed) continue;
+          const idx = trimmed.indexOf('=');
+          if (idx > 0) {
+            labels[trimmed.slice(0, idx).trim()] = trimmed.slice(idx + 1).trim();
+          }
+        }
+        if (Object.keys(labels).length > 0) {
+          orchestratorConfig.a2a = { labels };
+        }
+      }
+      if (Object.keys(orchestratorConfig).length > 0) {
+        agent.orchestrator = orchestratorConfig;
+      }
     }
 
     // P1
@@ -264,7 +326,7 @@ function AgentCreatePage() {
               <select
                 id="role"
                 value={role}
-                onChange={(e) => setRole(e.target.value as 'worker' | 'orchestrator')}
+                onChange={(e) => handleRoleChange(e.target.value as 'worker' | 'orchestrator')}
                 className={inputClass}
               >
                 <option value="worker">worker</option>
@@ -333,7 +395,7 @@ function AgentCreatePage() {
                 id="kubeadpImage"
                 value={kubeadpImage}
                 onChange={(e) => setKubeadpImage(e.target.value)}
-                placeholder={hasTemplate && (templateDetail?.kubeadpImage || templateDetail?.agentImage) ? (templateDetail.kubeadpImage || templateDetail.agentImage) : 'ghcr.io/cjblackout/kubeadp-agent:2026.11.72'}
+                placeholder={hasTemplate && (templateDetail?.kubeadpImage || templateDetail?.agentImage) ? (templateDetail.kubeadpImage || templateDetail.agentImage) : 'ghcr.io/cjblackout/kubeadp-agent:2026.12.2'}
                 className={monoInputClass}
               />
             </div>
@@ -406,6 +468,7 @@ function AgentCreatePage() {
             </div>
 
             {/* Worker Defaults & Sandbox */}
+            {role === 'worker' && (
             <div className="mt-4 border-t border-stone-100 pt-4">
               <h4 className="text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider mb-3">
                 Worker Daemon Configuration
@@ -512,6 +575,84 @@ function AgentCreatePage() {
                 </div>
               </div>
             </div>
+            )}
+
+            {/* Orchestrator Configuration */}
+            {role === 'orchestrator' && (
+              <div className="mt-4 border-t border-stone-100 pt-4 space-y-4">
+                <h4 className="text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider">
+                  Orchestrator Configuration
+                </h4>
+                <div className="flex items-center justify-between gap-3 bg-stone-50 rounded-lg p-3 border border-stone-100">
+                  <div>
+                    <label className="text-sm font-medium text-stone-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        id="webTerminalEnabled"
+                        checked={webTerminalEnabled}
+                        onChange={(e) => setWebTerminalEnabled(e.target.checked)}
+                        className="rounded border-stone-300 text-primary-600 focus:ring-primary-500 mr-2"
+                      />
+                      Web Terminal (ttyd)
+                    </label>
+                    <p className="text-xs text-stone-400 mt-0.5 ml-6">Expose a ttyd terminal on the Agent Service</p>
+                  </div>
+                  {webTerminalEnabled && (
+                    <input
+                      type="number"
+                      id="webTerminalPort"
+                      value={webTerminalPort}
+                      onChange={(e) => setWebTerminalPort(e.target.value)}
+                      min="1"
+                      max="65535"
+                      placeholder="8443"
+                      className="w-24 px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 font-mono placeholder:text-stone-300 placeholder:font-body"
+                    />
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <label htmlFor="previewPortStart" className={labelClass}>Preview Port Start</label>
+                    <input
+                      type="number"
+                      id="previewPortStart"
+                      value={previewPortStart}
+                      onChange={(e) => setPreviewPortStart(e.target.value)}
+                      min="1"
+                      max="65535"
+                      placeholder="e.g. 18060"
+                      className={inputClass}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="previewPortEnd" className={labelClass}>Preview Port End</label>
+                    <input
+                      type="number"
+                      id="previewPortEnd"
+                      value={previewPortEnd}
+                      onChange={(e) => setPreviewPortEnd(e.target.value)}
+                      min="1"
+                      max="65535"
+                      placeholder="e.g. 18079"
+                      className={inputClass}
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label htmlFor="a2aLabels" className={labelClass}>
+                    A2A Service Labels <span className="normal-case tracking-normal text-stone-300">(optional, key=value per line)</span>
+                  </label>
+                  <textarea
+                    id="a2aLabels"
+                    value={a2aLabels}
+                    onChange={(e) => setA2aLabels(e.target.value)}
+                    rows={2}
+                    placeholder="a2a.example.com/agent=true"
+                    className={monoInputClass}
+                  />
+                </div>
+              </div>
+            )}
 
             {/* Persistence */}
             <div className="space-y-3">

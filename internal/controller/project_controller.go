@@ -1,0 +1,225 @@
+// Copyright Contributors to the kubeadp project
+
+package controller
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"time"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+)
+
+// ConditionTypeProjectValid reports whether a Project's configuration can be given to Agents.
+const ConditionTypeProjectValid = "Valid"
+
+// ProjectReconciler maintains the status of Projects (the attached Agents and the validity of the
+// configuration). The configuration itself is injected by the Agent controller.
+type ProjectReconciler struct {
+	client.Client
+	Scheme *runtime.Scheme
+}
+
+// +kubebuilder:rbac:groups=kubeadp.io,resources=projects,verbs=get;list;watch
+// +kubebuilder:rbac:groups=kubeadp.io,resources=projects/status,verbs=get;update;patch
+
+// Reconcile updates the status of a Project.
+func (r *ProjectReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	var project kubeadpv1alpha1.Project
+	if err := r.Get(ctx, req.NamespacedName, &project); err != nil {
+		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
+	var agents kubeadpv1alpha1.AgentList
+	if err := r.List(ctx, &agents, client.InNamespace(project.Namespace)); err != nil {
+		return ctrl.Result{}, err
+	}
+	attached := []string{}
+	for i := range agents.Items {
+		if agentHasProject(&agents.Items[i], project.Name) {
+			attached = append(attached, agents.Items[i].Name)
+		}
+	}
+	slices.Sort(attached)
+
+	cond := metav1.Condition{Type: ConditionTypeProjectValid, Status: metav1.ConditionTrue, Reason: "Valid", Message: "Configuration is valid", ObservedGeneration: project.Generation}
+	if err := validateProject(&project); err != nil {
+		cond.Status, cond.Reason, cond.Message = metav1.ConditionFalse, "InvalidConfiguration", err.Error()
+	}
+	secrets, err := r.reconcileProjectSecrets(ctx, &project)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	before := project.Status.DeepCopy()
+	project.Status.ObservedGeneration = project.Generation
+	project.Status.Agents = attached
+	project.Status.Secrets = secrets
+	meta.SetStatusCondition(&project.Status.Conditions, cond)
+	requeue := ctrl.Result{}
+	for _, st := range secrets {
+		if !st.Ready {
+			requeue.RequeueAfter = 30 * time.Second // ESO status changes are not watched (no build dependency)
+		}
+	}
+	if equalProjectStatus(before, &project.Status) {
+		return requeue, nil
+	}
+	if err := r.Status().Update(ctx, &project); err != nil && !apierrors.IsConflict(err) {
+		return ctrl.Result{}, err
+	}
+	return requeue, nil
+}
+
+func equalProjectStatus(a, b *kubeadpv1alpha1.ProjectStatus) bool {
+	if a.ObservedGeneration != b.ObservedGeneration || !slices.Equal(a.Agents, b.Agents) || !slices.Equal(a.Secrets, b.Secrets) || len(a.Conditions) != len(b.Conditions) {
+		return false
+	}
+	for i := range a.Conditions {
+		if a.Conditions[i].Type != b.Conditions[i].Type || a.Conditions[i].Status != b.Conditions[i].Status ||
+			a.Conditions[i].Reason != b.Conditions[i].Reason || a.Conditions[i].Message != b.Conditions[i].Message ||
+			a.Conditions[i].ObservedGeneration != b.Conditions[i].ObservedGeneration {
+			return false
+		}
+	}
+	return true
+}
+
+// SetupWithManager registers the controller; an Agent change re-evaluates the Projects it names.
+func (r *ProjectReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	return ctrl.NewControllerManagedBy(mgr).
+		For(&kubeadpv1alpha1.Project{}).
+		Watches(&kubeadpv1alpha1.Agent{}, handler.EnqueueRequestsFromMapFunc(func(_ context.Context, obj client.Object) []reconcile.Request {
+			a, ok := obj.(*kubeadpv1alpha1.Agent)
+			if !ok {
+				return nil
+			}
+			var reqs []reconcile.Request
+			for _, p := range agentProjects(a) {
+				reqs = append(reqs, reconcile.Request{NamespacedName: types.NamespacedName{Namespace: a.Namespace, Name: p.Name}})
+			}
+			return reqs
+		})).
+		Complete(r)
+}
+
+// DefaultProjectName is the Project every Agent without an explicit one belongs to.
+const DefaultProjectName = "default"
+
+// agentProjects returns the Projects of an Agent; an Agent without any (an object stored before the
+// field existed) belongs to the default Project.
+func agentProjects(a *kubeadpv1alpha1.Agent) []kubeadpv1alpha1.ProjectReference {
+	if len(a.Spec.Projects) == 0 {
+		return []kubeadpv1alpha1.ProjectReference{{Name: DefaultProjectName}}
+	}
+	return a.Spec.Projects
+}
+
+func agentHasProject(a *kubeadpv1alpha1.Agent, project string) bool {
+	return slices.ContainsFunc(agentProjects(a), func(p kubeadpv1alpha1.ProjectReference) bool { return p.Name == project })
+}
+
+// ensureDefaultProject creates the Project "default" of a namespace when an Agent needs it.
+func ensureDefaultProject(ctx context.Context, c client.Client, agent *kubeadpv1alpha1.Agent) error {
+	if !agentHasProject(agent, DefaultProjectName) {
+		return nil
+	}
+	var p kubeadpv1alpha1.Project
+	err := c.Get(ctx, types.NamespacedName{Namespace: agent.Namespace, Name: DefaultProjectName}, &p)
+	if !apierrors.IsNotFound(err) {
+		return err
+	}
+	p = kubeadpv1alpha1.Project{
+		ObjectMeta: metav1.ObjectMeta{Name: DefaultProjectName, Namespace: agent.Namespace},
+		Spec:       kubeadpv1alpha1.ProjectSpec{DisplayName: "Default", Description: "Created for Agents without a Project"},
+	}
+	if err := c.Create(ctx, &p); err != nil && !apierrors.IsAlreadyExists(err) {
+		return err
+	}
+	return nil
+}
+
+// validateProject reports a configuration that cannot be given to Agents: a repository name used
+// twice (the name is the checkout directory and the worker project name).
+func validateProject(p *kubeadpv1alpha1.Project) error {
+	seen := map[string]bool{}
+	for _, repo := range p.Spec.Repos {
+		if seen[repo.Name] {
+			return fmt.Errorf("repository %q is listed twice", repo.Name)
+		}
+		seen[repo.Name] = true
+		if repo.Git.Repository == "" {
+			return fmt.Errorf("repository %q has no git.repository", repo.Name)
+		}
+	}
+	entries := map[string]bool{}
+	for _, e := range p.Spec.ExternalSecrets {
+		if entries[e.Name] {
+			return fmt.Errorf("externalSecret %q is listed twice", e.Name)
+		}
+		entries[e.Name] = true
+		if len(e.Data) == 0 && len(e.DataFrom) == 0 {
+			return fmt.Errorf("externalSecret %q needs data or dataFrom", e.Name)
+		}
+	}
+	return nil
+}
+
+// projectContexts turns a Project into what an Agent receives: every repository as a Git context
+// checked out at ${WORKSPACE_DIR}/<name>, then the Project's own contexts. A repository's
+// directory is its name, which is also the worker project name Jobs use.
+func projectContexts(p *kubeadpv1alpha1.Project) []kubeadpv1alpha1.ContextItem {
+	items := make([]kubeadpv1alpha1.ContextItem, 0, len(p.Spec.Repos)+len(p.Spec.Contexts))
+	for i := range p.Spec.Repos {
+		repo := p.Spec.Repos[i]
+		git := repo.Git
+		items = append(items, kubeadpv1alpha1.ContextItem{
+			Name:        repo.Name,
+			Description: repo.Description,
+			Type:        kubeadpv1alpha1.ContextTypeGit,
+			MountPath:   repo.Name,
+			Git:         &git,
+		})
+	}
+	return append(items, p.Spec.Contexts...)
+}
+
+// applyProjects prepends the configuration of the Agent's Projects to cfg (the Agent's own
+// contexts, skills and plugins keep the last word). A missing Project or an invalid one is an
+// error: the Agent is not rendered half configured.
+func applyProjects(ctx context.Context, c client.Reader, agent *kubeadpv1alpha1.Agent, cfg *agentConfig) error {
+	var contexts []kubeadpv1alpha1.ContextItem
+	var skills []kubeadpv1alpha1.SkillSource
+	var plugins []kubeadpv1alpha1.PluginSpec
+	var credentials []kubeadpv1alpha1.Credential
+	for _, ref := range agentProjects(agent) {
+		var p kubeadpv1alpha1.Project
+		if err := c.Get(ctx, types.NamespacedName{Namespace: agent.Namespace, Name: ref.Name}, &p); err != nil {
+			if apierrors.IsNotFound(err) {
+				return fmt.Errorf("project %q not found", ref.Name)
+			}
+			return err
+		}
+		if err := validateProject(&p); err != nil {
+			return fmt.Errorf("project %q: %w", ref.Name, err)
+		}
+		contexts = append(contexts, projectContexts(&p)...)
+		skills = append(skills, p.Spec.Skills...)
+		plugins = append(plugins, p.Spec.Plugins...)
+		credentials = append(credentials, p.Spec.Credentials...)
+	}
+	cfg.contexts = append(contexts, cfg.contexts...)
+	cfg.skills = append(skills, cfg.skills...)
+	cfg.plugins = append(plugins, cfg.plugins...)
+	cfg.credentials = append(credentials, cfg.credentials...)
+	return nil
+}

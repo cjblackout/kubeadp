@@ -1,4 +1,4 @@
-// Copyright Contributors to the KubeOpenCode project
+// Copyright Contributors to the kubeadp project
 
 package controller
 
@@ -13,15 +13,15 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
-	kubeopenv1alpha1 "github.com/kubeopencode/kubeopencode/api/v1alpha1"
-	"github.com/kubeopencode/kubeopencode/internal/kubeadp"
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/kubeadp"
 )
 
 // syncAgentWorker reads info, capabilities, models, quota, projects, auth status,
 // and remote-control status from the worker via the internal/kubeadp client and mirrors
 // them into agent.Status.Worker.
 // Sync interval is 30s (5s until first success).
-func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeopenv1alpha1.Agent) (time.Duration, error) {
+func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1alpha1.Agent) (time.Duration, error) {
 	logger := log.FromContext(ctx)
 
 	if agent.Status.URL == "" {
@@ -48,27 +48,27 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeopenv1
 		// Worker is unreachable
 		logger.V(1).Info("worker unreachable during sync", "agent", agent.Name, "error", err)
 		meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
-			Type:    kubeopenv1alpha1.ConditionTypeWorkerReachable,
+			Type:    kubeadpv1alpha1.ConditionTypeWorkerReachable,
 			Status:  metav1.ConditionFalse,
 			Reason:  "WorkerUnreachable",
 			Message: err.Error(),
 		})
 		if agent.Status.Worker == nil {
-			agent.Status.Worker = &kubeopenv1alpha1.WorkerStatus{}
+			agent.Status.Worker = &kubeadpv1alpha1.WorkerStatus{}
 		}
 		agent.Status.Worker.Ready = false
 		return 5 * time.Second, nil
 	}
 
 	meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
-		Type:    kubeopenv1alpha1.ConditionTypeWorkerReachable,
+		Type:    kubeadpv1alpha1.ConditionTypeWorkerReachable,
 		Status:  metav1.ConditionTrue,
 		Reason:  "WorkerReachable",
 		Message: "Worker responded to /api/v1/info",
 	})
 
 	if agent.Status.Worker == nil {
-		agent.Status.Worker = &kubeopenv1alpha1.WorkerStatus{}
+		agent.Status.Worker = &kubeadpv1alpha1.WorkerStatus{}
 	}
 
 	now := metav1.Now()
@@ -82,25 +82,25 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeopenv1
 		}
 		if capMap, ok := info.Capacity["max_parallel"].(float64); ok {
 			if agent.Status.Worker.Capacity == nil {
-				agent.Status.Worker.Capacity = &kubeopenv1alpha1.WorkerCapacityStatus{}
+				agent.Status.Worker.Capacity = &kubeadpv1alpha1.WorkerCapacityStatus{}
 			}
 			agent.Status.Worker.Capacity.MaxParallel = int32(capMap)
 		}
 		if runMap, ok := info.Capacity["running"].(float64); ok {
 			if agent.Status.Worker.Capacity == nil {
-				agent.Status.Worker.Capacity = &kubeopenv1alpha1.WorkerCapacityStatus{}
+				agent.Status.Worker.Capacity = &kubeadpv1alpha1.WorkerCapacityStatus{}
 			}
 			agent.Status.Worker.Capacity.Running = int32(runMap)
 		}
 		if diskMap, ok := info.Disk["total_bytes"].(float64); ok {
 			if agent.Status.Worker.Disk == nil {
-				agent.Status.Worker.Disk = &kubeopenv1alpha1.WorkerDiskStatus{}
+				agent.Status.Worker.Disk = &kubeadpv1alpha1.WorkerDiskStatus{}
 			}
 			agent.Status.Worker.Disk.TotalBytes = int64(diskMap)
 		}
 		if diskFree, ok := info.Disk["free_bytes"].(float64); ok {
 			if agent.Status.Worker.Disk == nil {
-				agent.Status.Worker.Disk = &kubeopenv1alpha1.WorkerDiskStatus{}
+				agent.Status.Worker.Disk = &kubeadpv1alpha1.WorkerDiskStatus{}
 			}
 			agent.Status.Worker.Disk.FreeBytes = int64(diskFree)
 		}
@@ -108,15 +108,16 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeopenv1
 
 	// 2. Capabilities
 	if caps, err := client.Capabilities(ctx); err == nil && caps != nil {
-		var list []kubeopenv1alpha1.WorkerCapability
+		var list []kubeadpv1alpha1.WorkerCapability
 		for _, c := range caps.Capabilities {
-			list = append(list, kubeopenv1alpha1.WorkerCapability{
+			list = append(list, kubeadpv1alpha1.WorkerCapability{
 				Engine:    c.Engine,
 				Transport: c.Transport,
 				Endpoints: c.Endpoints,
 			})
 		}
 		agent.Status.Worker.Capabilities = list
+		agent.Status.Worker.Features = caps.Features
 	}
 
 	// 3. Models (capped at 200)
@@ -133,21 +134,28 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeopenv1
 
 	// 4. Quota
 	if q, err := client.Quota(ctx, false); err == nil && q != nil {
-		var buckets []kubeopenv1alpha1.WorkerQuotaStatus
+		var buckets []kubeadpv1alpha1.WorkerQuotaStatus
 		for _, b := range q.Buckets {
-			buckets = append(buckets, kubeopenv1alpha1.WorkerQuotaStatus{
+			buckets = append(buckets, kubeadpv1alpha1.WorkerQuotaStatus{
 				Group:            b.Name,
 				RemainingPercent: int32(b.Percent),
 			})
 		}
 		agent.Status.Worker.Quota = buckets
+
+		// Mirror the provider quota snapshot (buckets plus windows/decision) into
+		// agent.status.quota when the Agent has a provider quota configured. The
+		// dashboard and REST API read this cached copy; nothing ever refreshes it.
+		if agent.Spec.Quota != nil && agent.Spec.Quota.Provider != nil {
+			agent.Status.Quota = mirrorQuotaStatus(q, agent.Spec.Quota.Provider, time.Now())
+		}
 	}
 
 	// 5. Projects
 	if projs, err := client.Projects(ctx); err == nil && projs != nil {
-		var list []kubeopenv1alpha1.WorkerProjectStatus
+		var list []kubeadpv1alpha1.WorkerProjectStatus
 		for _, p := range projs {
-			list = append(list, kubeopenv1alpha1.WorkerProjectStatus{
+			list = append(list, kubeadpv1alpha1.WorkerProjectStatus{
 				Name:   p.Name,
 				Branch: p.Branch,
 				Head:   p.Head,
@@ -160,7 +168,7 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeopenv1
 	// 6. Auth status
 	if auth, err := client.AuthStatus(ctx); err == nil && auth != nil {
 		if agent.Status.Worker.Auth == nil {
-			agent.Status.Worker.Auth = &kubeopenv1alpha1.WorkerAuthStatus{}
+			agent.Status.Worker.Auth = &kubeadpv1alpha1.WorkerAuthStatus{}
 		}
 		if auth.Authenticated {
 			agent.Status.Worker.Auth.State = "authenticated"
@@ -171,7 +179,7 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeopenv1
 
 	// 7. Remote control status
 	if rc, err := client.RemoteControlStatus(ctx); err == nil && rc != nil {
-		agent.Status.Worker.RemoteControl = &kubeopenv1alpha1.WorkerRemoteControlStatus{
+		agent.Status.Worker.RemoteControl = &kubeadpv1alpha1.WorkerRemoteControlStatus{
 			Enabled: rc.Enabled,
 			State:   rc.Status,
 		}
