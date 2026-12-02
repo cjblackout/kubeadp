@@ -7535,6 +7535,9 @@ spec:
                         description: State represents overall auth status summary.
                         type: string
                     type: object
+                  bootId:
+                    description: BootID is the worker's current boot_id from /api/v1/info.
+                    type: string
                   capabilities:
                     description: Capabilities matrix per engine.
                     items:
@@ -7598,6 +7601,10 @@ spec:
                       type: string
                     maxItems: 200
                     type: array
+                  observedPodUid:
+                    description: ObservedPodUID is the UID of the worker Pod last
+                      observed for this Agent.
+                    type: string
                   projects:
                     description: Projects tracked in the worker workspace.
                     items:

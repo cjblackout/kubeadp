@@ -404,6 +404,14 @@ type WorkerStatus struct {
 	// +optional
 	LastSyncTime *metav1.Time `json:"lastSyncTime,omitempty"`
 
+	// BootID is the worker's current boot_id from /api/v1/info.
+	// +optional
+	BootID string `json:"bootId,omitempty"`
+
+	// ObservedPodUID is the UID of the worker Pod last observed for this Agent.
+	// +optional
+	ObservedPodUID string `json:"observedPodUid,omitempty"`
+
 	// Capacity holds running and maximum parallel job counts.
 	// +optional
 	Capacity *WorkerCapacityStatus `json:"capacity,omitempty"`

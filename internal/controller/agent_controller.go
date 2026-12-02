@@ -17,11 +17,16 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
+	"k8s.io/client-go/util/workqueue"
+	"k8s.io/utils/clock"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
@@ -69,6 +74,16 @@ type AgentReconciler struct {
 
 	// CountActiveJobsFn counts active jobs. Defaults to r.countActiveJobs.
 	CountActiveJobsFn CountActiveJobsFunc
+
+	// Clock provides current time (defaults to clock.RealClock{}).
+	Clock clock.PassiveClock
+}
+
+func (r *AgentReconciler) now() time.Time {
+	if r.Clock != nil {
+		return r.Clock.Now()
+	}
+	return time.Now()
 }
 
 // +kubebuilder:rbac:groups=kubeadp.io,resources=agents,verbs=get;list;watch;update;patch
@@ -85,6 +100,14 @@ type AgentReconciler struct {
 // Reconcile handles Agent reconciliation.
 // It ensures the Deployment and Service exist and are up-to-date.
 func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	return recoverReconcile(ctx, "Agent", req, r.Client, &kubeadpv1alpha1.Agent{}, func(obj client.Object, cond metav1.Condition) {
+		setStatusConditionSanitized(&obj.(*kubeadpv1alpha1.Agent).Status.Conditions, cond)
+	}, r.Recorder, func() (ctrl.Result, error) {
+		return r.reconcileAgent(ctx, req)
+	})
+}
+
+func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
 
 	// Fetch the Agent
@@ -1112,7 +1135,7 @@ func (r *AgentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		r.CountActiveJobsFn = r.countActiveJobs
 	}
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&kubeadpv1alpha1.Agent{}).
+		For(&kubeadpv1alpha1.Agent{}, builder.WithPredicates(specOrMetaChangedPredicate())).
 		Owns(&appsv1.Deployment{}).
 		Owns(&corev1.Service{}).
 		Owns(&corev1.ConfigMap{}).
@@ -1125,5 +1148,19 @@ func (r *AgentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			return []reconcile.Request{{NamespacedName: types.NamespacedName{Namespace: obj.GetNamespace(), Name: obj.(*kubeadpv1alpha1.AgentSession).Spec.AgentRef.Name}}}
 		})).
 		Watches(&corev1.ConfigMap{}, handler.EnqueueRequestsFromMapFunc(r.findOrchestratorsForConfigMap)).
+		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(func(_ context.Context, obj client.Object) []reconcile.Request {
+			labels := obj.GetLabels()
+			if labels == nil || labels["app.kubernetes.io/component"] != "server" {
+				return nil
+			}
+			if name := labels[AgentLabelKey]; name != "" {
+				return []reconcile.Request{{NamespacedName: types.NamespacedName{Namespace: obj.GetNamespace(), Name: name}}}
+			}
+			return nil
+		}), builder.WithPredicates(predicate.ResourceVersionChangedPredicate{})).
+		WithOptions(controller.Options{
+			MaxConcurrentReconciles: 2,
+			RateLimiter:             workqueue.NewTypedItemExponentialFailureRateLimiter[reconcile.Request](time.Second, 30*time.Second),
+		}).
 		Complete(r)
 }

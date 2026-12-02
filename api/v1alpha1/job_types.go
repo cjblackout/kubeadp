@@ -115,6 +115,27 @@ const (
 	ReasonWorkerUnreachable = "WorkerUnreachable"
 	// ConditionTypeJobLost indicates that the worker job record was lost
 	ConditionTypeJobLost = "JobLost"
+	// ConditionTypeWorkerSyncStale indicates that the mirrored worker state is stale or unverified.
+	ConditionTypeWorkerSyncStale = "WorkerSyncStale"
+	// ConditionTypeReconcileError indicates that the controller hit an unexpected error or panic while reconciling.
+	ConditionTypeReconcileError = "ReconcileError"
+	// ConditionTypeAdopted indicates that the Job was adopted from an existing worker job or submit pod.
+	ConditionTypeAdopted = "Adopted"
+
+	// ReasonWorkerSyncStale is the CamelCase reason when worker sync is stale.
+	ReasonWorkerSyncStale = "WorkerSyncStale"
+	// ReasonWorkerSyncFresh is the CamelCase reason when worker sync is fresh.
+	ReasonWorkerSyncFresh = "WorkerSyncFresh"
+	// ReasonLivenessUnverified is the CamelCase reason when running liveness is unverified.
+	ReasonLivenessUnverified = "LivenessUnverified"
+	// ReasonReconcileError is the CamelCase reason for a reconcile error.
+	ReasonReconcileError = "ReconcileError"
+	// ReasonReconcilePanic is the CamelCase reason when Reconcile recovered from a panic.
+	ReasonReconcilePanic = "ReconcilePanic"
+	// ReasonAdoptedByKey is the CamelCase reason when a Job re-attached by idempotency key.
+	ReasonAdoptedByKey = "AdoptedByKey"
+	// ReasonAdoptedExternal is the CamelCase reason when an external worker job was adopted.
+	ReasonAdoptedExternal = "AdoptedExternal"
 	// AnnotationModelFallback is the annotation fallback key for model
 	AnnotationModelFallback = "kubeadp.io/model"
 	// AnnotationProjectFallback is the annotation fallback key for project
@@ -563,6 +584,21 @@ type JobAttach struct {
 	JobID string `json:"jobId"`
 }
 
+// WorkerJobLiveness summarizes the worker's liveness evidence for a running job.
+type WorkerJobLiveness struct {
+	// PIDAlive reports whether the worker process is alive, when known.
+	// +optional
+	PIDAlive *bool `json:"pidAlive,omitempty"`
+
+	// PIDStartTimeMatch reports whether the process start time matches the recorded job.
+	// +optional
+	PIDStartTimeMatch *bool `json:"pidStartTimeMatch,omitempty"`
+
+	// LastActivityAt is the last time the worker observed activity for the job.
+	// +optional
+	LastActivityAt *metav1.Time `json:"lastActivityAt,omitempty"`
+}
+
 // WorkerJobStatus reflects the live state mirrored from the kubeadp-agent worker job.
 type WorkerJobStatus struct {
 	// Status of the job on the worker daemon. It is unset until the controller has heard from the
@@ -639,6 +675,18 @@ type WorkerJobStatus struct {
 	// LastAction records the last action performed on this job.
 	// +optional
 	LastAction *JobAction `json:"lastAction,omitempty"`
+
+	// ObservedAt is when the controller last observed this job on the worker.
+	// +optional
+	ObservedAt *metav1.Time `json:"observedAt,omitempty"`
+
+	// BootID is the worker boot_id observed when this job status was fetched.
+	// +optional
+	BootID string `json:"bootId,omitempty"`
+
+	// Live summarizes the worker's liveness evidence for this job.
+	// +optional
+	Live *WorkerJobLiveness `json:"live,omitempty"`
 }
 
 // JobExecutionStatus defines the observed state of Job

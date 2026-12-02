@@ -16,6 +16,7 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
@@ -127,12 +128,16 @@ func runController(cmd *cobra.Command, args []string) error {
 		os.Exit(1)
 	}
 
+	jobReconcileEvents := make(chan event.GenericEvent, 256)
+	sessionReconcileEvents := make(chan event.GenericEvent, 256)
+
 	jobReconciler := controller.NewJobReconciler(
 		mgr.GetClient(),
 		mgr.GetScheme(),
 		mgr.GetEventRecorder("job-controller"),
 	)
 	jobReconciler.APIReader = mgr.GetAPIReader()
+	jobReconciler.ReenqueueEvents = jobReconcileEvents
 	if clientset, csErr := kubernetes.NewForConfig(mgr.GetConfig()); csErr == nil {
 		jobReconciler.PodLogReader = func(ctx context.Context, namespace, pod, container string, limitBytes int64) (string, error) {
 			stream, err := clientset.CoreV1().Pods(namespace).GetLogs(pod, &corev1.PodLogOptions{Container: container, LimitBytes: &limitBytes}).Stream(ctx)
@@ -187,9 +192,10 @@ func runController(cmd *cobra.Command, args []string) error {
 	}
 
 	if err = (&controller.AgentSessionReconciler{
-		Client:   mgr.GetClient(),
-		Scheme:   mgr.GetScheme(),
-		Recorder: mgr.GetEventRecorder("agentsession-controller"),
+		Client:          mgr.GetClient(),
+		Scheme:          mgr.GetScheme(),
+		Recorder:        mgr.GetEventRecorder("agentsession-controller"),
+		ReenqueueEvents: sessionReconcileEvents,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "AgentSession")
 		os.Exit(1)
@@ -208,6 +214,16 @@ func runController(cmd *cobra.Command, args []string) error {
 		Scheme: mgr.GetScheme(),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "Registry")
+		os.Exit(1)
+	}
+
+	if err = mgr.Add(&controller.PeriodicReenqueuer{
+		Client:        mgr.GetClient(),
+		Cache:         mgr.GetCache(),
+		JobEvents:     jobReconcileEvents,
+		SessionEvents: sessionReconcileEvents,
+	}); err != nil {
+		setupLog.Error(err, "unable to register periodic anti-entropy reenqueuer")
 		os.Exit(1)
 	}
 
