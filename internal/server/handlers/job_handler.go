@@ -198,6 +198,16 @@ func (h *JobHandler) Create(w http.ResponseWriter, r *http.Request) {
 
 	// Set agent reference or template reference
 	if req.AgentRef != nil {
+		var agent kubeadpv1alpha1.Agent
+		if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: req.AgentRef.Name}, &agent); err != nil {
+			if !apierrors.IsNotFound(err) {
+				writeK8sError(w, "Failed to get agent", err)
+				return
+			}
+		} else if agent.Namespace == namespace && agent.Spec.Role == kubeadpv1alpha1.AgentRoleOrchestrator {
+			writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("agent %s is an orchestrator; jobs run on worker agents (use a session on an orchestrator)", req.AgentRef.Name), "")
+			return
+		}
 		job.Spec.AgentRef = &kubeadpv1alpha1.AgentReference{
 			Name: req.AgentRef.Name,
 		}
