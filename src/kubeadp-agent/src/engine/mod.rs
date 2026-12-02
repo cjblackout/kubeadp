@@ -316,6 +316,20 @@ pub trait Engine: Send + Sync {
     /// The engine's capability report (see [`capability`]).
     fn capabilities(&self) -> CapabilityTable;
 
+    /// Lists the models configured or available for this engine as `(id, label)` pairs.
+    fn list_models(
+        &self,
+        config: &crate::core::config::Config,
+    ) -> Result<Vec<(String, String)>, EngineError> {
+        let _ = config;
+        Ok(Vec::new())
+    }
+
+    /// Whether this engine supports the `/api/v1/remote-control/*` daemon endpoints.
+    fn supports_remote_control(&self) -> bool {
+        false
+    }
+
     // ---- engine identity and normalization -------------------------------
 
     /// User-facing display name of the engine (defaults to `id()`).
@@ -561,6 +575,14 @@ impl EngineRegistry {
     /// request for an unknown engine into 400, not 501).
     pub fn contains(&self, engine_id: &str) -> bool {
         self.engines.contains_key(engine_id)
+    }
+
+    /// Returns the registered engine for `engine_id`, if any.
+    pub fn engine(&self, engine_id: &str) -> Option<Arc<dyn Engine>> {
+        self.engines
+            .get(engine_id)
+            .cloned()
+            .map(|e| e as Arc<dyn Engine>)
     }
 
     /// The registered engine count (for tests / `/info`).

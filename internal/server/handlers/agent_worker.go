@@ -125,14 +125,9 @@ func (h *AgentWorkerHandler) Models(w http.ResponseWriter, r *http.Request) {
 	ns := chi.URLParam(r, "namespace")
 	name := chi.URLParam(r, "name")
 
-	client, agent, err := h.resolveAgentClient(r.Context(), ns, name)
+	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "ResolveError", err.Error())
-		return
-	}
-	// The worker lists models by running the agy CLI; other engines have none.
-	if !usesAgy(agent) {
-		writeJSON(w, http.StatusOK, []kubeadp.ModelEntry{})
 		return
 	}
 

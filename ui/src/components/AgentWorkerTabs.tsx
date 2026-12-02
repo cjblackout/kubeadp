@@ -179,7 +179,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
         ) : modelsError ? (
           <WorkerErrorBanner error={modelsError} agent={agent} onRetry={() => refetchModels()} />
         ) : !models || models.length === 0 ? (
-          <p className="text-xs text-stone-400 font-mono">No models reported by worker.</p>
+          <p className="text-xs text-stone-400 font-mono">No models configured for this engine</p>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
             {models.map((m, idx) => (
@@ -468,7 +468,9 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
           <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">
             Remote Control Daemon
           </h3>
-          {rcError ? (
+          {(rcError as { status?: number } | null)?.status === 501 ? (
+            <p className="text-xs text-stone-400 font-mono">Not available for this engine</p>
+          ) : rcError ? (
             <WorkerErrorBanner error={rcError} agent={agent} onRetry={() => refetchRC()} />
           ) : loadingRC ? (
             <p className="text-xs text-stone-400">Loading remote control status...</p>

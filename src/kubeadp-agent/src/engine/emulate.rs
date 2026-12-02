@@ -813,6 +813,17 @@ impl Engine for EmulatingEngine {
         Ok(events)
     }
 
+    fn list_models(
+        &self,
+        config: &crate::core::config::Config,
+    ) -> Result<Vec<(String, String)>, EngineError> {
+        self.inner.list_models(config)
+    }
+
+    fn supports_remote_control(&self) -> bool {
+        self.inner.supports_remote_control()
+    }
+
     fn capabilities(&self) -> CapabilityTable {
         self.table()
     }

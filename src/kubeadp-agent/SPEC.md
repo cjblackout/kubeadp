@@ -930,7 +930,10 @@ deterministically), `agent_requests_total{class="<2xx|3xx|4xx|5xx>"}`.
 With `--remote <url>` every command goes over HTTP to the worker; without it the
 same command runs locally. Output formats include `json` (keys incl.
 `elapsed_seconds`, `last_activity_seconds`, `possibly_stalled` for `list`) and
-`stream-json`. `agent-run quota` parses the unified `GET /api/v1/quota`
+`stream-json`. `GET /api/v1/quota` (`?fresh=false` default: cached snapshots only; `?fresh=true`:
+runs the same rate-limited 1/5s provider refresh as `POST /api/v1/quota/refresh`
+and returns the refreshed snapshots with `decision.refreshed: true`).
+`agent-run quota` parses the unified `GET /api/v1/quota`
 snapshot/decision JSON (rendering the `GROUP / LIMIT / REMAINING / RESETS (UTC) / IN`
 table, `pacing:`/`warning:` lines, and `decision:` summary, or passing the raw JSON
 through with `--json`), falling back to legacy `CommandOutput` for older workers.
