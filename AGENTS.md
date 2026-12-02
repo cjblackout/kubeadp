@@ -324,7 +324,11 @@ docs/                     # Documentation
 **10. Website**
 - [ ] `website/docs/` — Sync with `docs/` (architecture.md, features.md, etc.)
 
-**11. Build Verification**
+**11. Production suites**
+- [ ] `tests/stress/` — New cases for the feature (valid, invalid, every engine)
+- [ ] `tests/ui/` — New Playwright cases (desktop, mobile, light, dark) and baselines
+
+**12. Build Verification**
 - [ ] `make update && make build && make test && make lint && make verify`
 - [ ] `go.mod` / `go.sum` / `vendor/` — If new dependencies added
 
@@ -366,6 +370,20 @@ Three-tier strategy: unit (`make test`), integration (`make integration-test`, u
 - Integration tests use `//go:build integration` tag (standard Kubernetes ecosystem pattern)
 - Integration test files live alongside source code in `internal/controller/`
 - E2E tests in `e2e/` directory
+
+## Production stress test and dashboard suite
+
+Two suites cover everything kubeadp does end to end and run against the deployed system (production) after every deploy and before a release is called done:
+
+- `tests/stress/` (`tests/stress/run.sh`): the stress test. It talks to the cluster with `kubectl`, to the operator REST API with a bearer token and to the workers through the operator. It covers every CRD (valid and invalid objects, defaults, immutability), every Agent role and lifecycle (worker, orchestrator, suspend, standby, persistence, restarts), every Job option and every Job action, CronJobs, AgentTemplates, Registries, Projects, Teams, Sessions (apply, update, delete, terminal handshake), quota (start-rate and provider, audit/warn/strict, refresh only on demand), A2A, the full REST route table with every role level (default-deny, per-namespace, per-subresource), `kubeoc`/`kubeadp-cli`, sandbox hardening, security headers and trusted proxies, resilience (controller and agent pod kills, lost and self-terminated jobs converge) and an engine parity matrix (every worker endpoint against every engine; an endpoint that works for one engine and shells out to another engine's binary fails the test).
+- `tests/ui/` (Playwright, `cd tests/ui && npx playwright test`): the same coverage through the dashboard, desktop and mobile, light and dark: every page, tab, button, dropdown and form (valid and invalid input), every empty, loading and error state (simulated with route interception), terminals, theme switch, console and network error budgets, accessibility and colour contrast (axe), link crawl, wording lint (no internal terms such as `spec.`, `daemon`, `peerGroup`, `kubeopencode` in user-facing text) and per-page screenshots compared with the committed baselines.
+
+Rules:
+- Safe to run in production: everything runs in the dedicated namespace `kubeadp-stress` (created and removed by the run), with its own mock LLM (no provider calls, no cost), its own ServiceAccounts and a namespace-scoped Role; it never changes objects outside that namespace and always cleans up (trap), also on failure. A run is time-boxed (at most 25 minutes) and idempotent; a leftover namespace from a crashed run is removed at the start of the next one.
+- Output: a human summary, `report.json` and JUnit XML; exit code 0 only when every case passes. No skipped cases without an open Vikunja issue that is named in the skip reason.
+- Every new feature or bug fix adds its cases to BOTH suites in the same change (add the item to the New Feature Checklist below); a bug found in production first becomes a failing case, then gets fixed.
+- The orchestrator runs both suites after every deploy of a new release and posts the result in the release task; a failing case blocks closing the release.
+- Never hard-code one engine: the parity matrix runs each endpoint and each dashboard control for every engine that exists (opencode, claude, agy) and expects either the engine-appropriate result or a clear "not supported by this engine" (HTTP 501, `code: unsupported`).
 
 ## Documentation
 
