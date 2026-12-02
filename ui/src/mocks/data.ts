@@ -786,6 +786,12 @@ export const mockAgents: Agent[] = [
     pluginsCount: 0,
     maxConcurrentJobs: 4,
     orchestrator: { webTerminal: { enabled: true } },
+    orchestratorStatus: {
+      deploymentReady: true,
+      repoSyncReady: true,
+      services: ['orchestrator-agent'],
+      pvcs: ['orchestrator-agent-server-sessions'],
+    },
     createdAt: '2026-02-25T00:00:00Z',
     serverStatus: {
       deploymentName: 'orchestrator-agent-server',

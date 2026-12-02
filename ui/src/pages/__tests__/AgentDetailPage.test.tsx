@@ -236,4 +236,30 @@ describe('AgentDetailPage', () => {
       expect(screen.getByText(/not found/i)).toBeInTheDocument();
     });
   });
+
+  it('shows live component status for an orchestrator with populated status', async () => {
+    renderAgentDetailPage('default', 'orchestrator-agent');
+
+    await waitFor(() => {
+      expect(screen.getByText('Orchestrator Configuration & Status')).toBeInTheDocument();
+    });
+
+    expect(screen.getByText('Deployment Ready: Yes')).toBeInTheDocument();
+    expect(screen.getByText('Repo-Sync Sidecar Ready: Yes')).toBeInTheDocument();
+    expect(screen.getByText('Services: orchestrator-agent')).toBeInTheDocument();
+    expect(screen.getByText('PVCs: orchestrator-agent-server-sessions')).toBeInTheDocument();
+  });
+
+  it('shows unknown values for live component status when orchestrator status is absent', async () => {
+    renderAgentDetailPage('test', 'server-agent');
+
+    await waitFor(() => {
+      expect(screen.getByText('Orchestrator Configuration & Status')).toBeInTheDocument();
+    });
+
+    expect(screen.getByText('Deployment Ready: unknown')).toBeInTheDocument();
+    expect(screen.getByText('Repo-Sync Sidecar Ready: unknown')).toBeInTheDocument();
+    expect(screen.getByText('Services: unknown')).toBeInTheDocument();
+    expect(screen.getByText('PVCs: unknown')).toBeInTheDocument();
+  });
 });

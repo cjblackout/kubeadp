@@ -1279,10 +1279,10 @@ function AgentDetailPage() {
               </div>
               <div className="rounded-lg bg-stone-900 border border-stone-800 p-3 space-y-1">
                 <div className="font-medium text-stone-200">Live Component Status</div>
-                <div>Deployment Ready: {agent.orchestratorStatus?.deploymentReady ? 'Yes' : 'No'}</div>
-                <div>Repo-Sync Sidecar Ready: {agent.orchestratorStatus?.repoSyncReady ? 'Yes' : 'No'}</div>
-                <div>Services: {agent.orchestratorStatus?.services?.join(', ') || 'None'}</div>
-                <div>PVCs: {agent.orchestratorStatus?.pvcs?.join(', ') || 'None'}</div>
+                <div>Deployment Ready: {agent.orchestratorStatus?.deploymentReady === undefined ? 'unknown' : agent.orchestratorStatus?.deploymentReady ? 'Yes' : 'No'}</div>
+                <div>Repo-Sync Sidecar Ready: {agent.orchestratorStatus?.repoSyncReady === undefined ? 'unknown' : agent.orchestratorStatus?.repoSyncReady ? 'Yes' : 'No'}</div>
+                <div>Services: {agent.orchestratorStatus?.services === undefined ? 'unknown' : agent.orchestratorStatus?.services?.join(', ') || 'None'}</div>
+                <div>PVCs: {agent.orchestratorStatus?.pvcs === undefined ? 'unknown' : agent.orchestratorStatus?.pvcs?.join(', ') || 'None'}</div>
               </div>
             </div>
           </div>

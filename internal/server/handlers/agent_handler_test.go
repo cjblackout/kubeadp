@@ -110,6 +110,28 @@ func TestAgentHandler_Get(t *testing.T) {
 			wantStatus: http.StatusOK,
 		},
 		{
+			name:      "returns orchestrator status",
+			namespace: "default",
+			agentName: "orch-agent",
+			objects: []runtime.Object{
+				&kubeadpv1alpha1.Agent{
+					ObjectMeta: metav1.ObjectMeta{Name: "orch-agent", Namespace: "default"},
+					Spec: kubeadpv1alpha1.AgentSpec{
+						WorkspaceDir: "/workspace",
+						Role:         kubeadpv1alpha1.AgentRoleOrchestrator,
+					},
+					Status: kubeadpv1alpha1.AgentStatus{
+						Orchestrator: &kubeadpv1alpha1.OrchestratorStatus{
+							DeploymentReady: true,
+							Services:        []string{"orch-agent"},
+							PVCs:            []string{"orch-agent-server-sessions"},
+						},
+					},
+				},
+			},
+			wantStatus: http.StatusOK,
+		},
+		{
 			name:       "handles not found",
 			namespace:  "default",
 			agentName:  "missing",
@@ -155,6 +177,19 @@ func TestAgentHandler_Get(t *testing.T) {
 				}
 				if resp.WorkspaceDir != "/workspace" {
 					t.Errorf("expected workspaceDir %q, got %q", "/workspace", resp.WorkspaceDir)
+				}
+				if tt.agentName == "orch-agent" {
+					if resp.OrchestratorStatus == nil {
+						t.Fatal("expected orchestratorStatus in response")
+					}
+					if !resp.OrchestratorStatus.DeploymentReady {
+						t.Errorf("expected deploymentReady true, got %v", resp.OrchestratorStatus.DeploymentReady)
+					}
+					if len(resp.OrchestratorStatus.Services) != 1 || resp.OrchestratorStatus.Services[0] != "orch-agent" {
+						t.Errorf("expected services [orch-agent], got %v", resp.OrchestratorStatus.Services)
+					}
+				} else if resp.OrchestratorStatus != nil {
+					t.Errorf("expected no orchestratorStatus for a non-orchestrator agent")
 				}
 			}
 		})

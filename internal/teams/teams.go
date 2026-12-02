@@ -263,22 +263,27 @@ func compute(ctx context.Context, c client.Client, namespace, group string, memb
 	}
 	sort.Slice(teamMembers, func(i, j int) bool { return teamMembers[i].Name < teamMembers[j].Name })
 
-	conditions := []Condition{{
-		Type:   "TeamValid",
-		Status: conditionStatus(teamReady),
-	}}
-	if teamReady {
-		conditions[0].Reason = "AllMembersReady"
-		conditions[0].Message = "All team members are ready"
-	} else {
-		conditions[0].Reason = "SomeMembersNotReady"
-		conditions[0].Message = "One or more team members are not ready"
+	orchestrators, workers := 0, 0
+	for _, m := range teamMembers {
+		if m.Role == string(kubeadpv1alpha1.AgentRoleOrchestrator) {
+			orchestrators++
+		} else {
+			workers++
+		}
 	}
+	valid, reason, message := TeamValidity(group, len(teamMembers), orchestrators, workers, true, teamReady)
+
+	conditions := []Condition{{
+		Type:    "TeamValid",
+		Status:  conditionStatus(valid),
+		Reason:  reason,
+		Message: message,
+	}}
 
 	return &Team{
 		Group:      group,
-		SecretName: "kubeadp-group-" + group,
-		Valid:      teamReady,
+		SecretName: GroupSecretName(group),
+		Valid:      valid,
 		Members:    teamMembers,
 		Jobs: JobCounts{
 			Running: running,

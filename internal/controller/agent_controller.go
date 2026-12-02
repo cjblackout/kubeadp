@@ -502,6 +502,10 @@ func (r *AgentReconciler) updateAgentStatus(ctx context.Context, agent *kubeadpv
 		agent.Status.Suspended = true
 		agent.Status.Ready = false
 
+		if IsOrchestrator(agent) {
+			r.reconcileOrchestratorComponentStatus(ctx, agent, false)
+		}
+
 		// Determine suspend reason
 		reason := "UserRequested"
 		message := "Agent is suspended"
@@ -523,6 +527,9 @@ func (r *AgentReconciler) updateAgentStatus(ctx context.Context, agent *kubeadpv
 			}
 			agent.Status.Ready = false
 			setAgentCondition(agent, AgentConditionServerHealthy, metav1.ConditionFalse, "DeploymentNotFound", "Agent deployment not found")
+			if IsOrchestrator(agent) {
+				r.reconcileOrchestratorComponentStatus(ctx, agent, false)
+			}
 		} else {
 			deploymentReady := deploymentRolledOut(&deployment)
 			// Gate Agent readiness on deployment ready AND worker readiness if worker status is present
@@ -531,6 +538,10 @@ func (r *AgentReconciler) updateAgentStatus(ctx context.Context, agent *kubeadpv
 				workerReady = agent.Status.Worker.Ready
 			}
 			agent.Status.Ready = deploymentReady && workerReady
+
+			if IsOrchestrator(agent) {
+				r.reconcileOrchestratorComponentStatus(ctx, agent, deploymentReady)
+			}
 
 			if deploymentReady {
 				setAgentCondition(agent, AgentConditionServerHealthy, metav1.ConditionTrue, "DeploymentHealthy", "Agent deployment is ready")

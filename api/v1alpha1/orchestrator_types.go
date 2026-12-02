@@ -4,6 +4,7 @@ package v1alpha1
 
 import (
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // AgentRole selects which kubeadp-agent daemon an Agent pod runs.
@@ -198,4 +199,25 @@ type OrchestratorStatus struct {
 	// RepoSyncRepos is the number of repositories synced by the repo-sync sidecar.
 	// +optional
 	RepoSyncRepos int32 `json:"repoSyncRepos,omitempty"`
+
+	// DeploymentReady reports whether the orchestrator Deployment has fully rolled out.
+	// +optional
+	DeploymentReady bool `json:"deploymentReady,omitempty"`
+
+	// RepoSyncReady reports whether the repo-sync sidecar container is ready in the running pod.
+	// Absent when no repo-sync sidecar is configured.
+	// +optional
+	RepoSyncReady *bool `json:"repoSyncReady,omitempty"`
+
+	// Services lists the Services the operator created for the orchestrator Agent.
+	// +optional
+	Services []string `json:"services,omitempty"`
+
+	// PVCs lists the persistent volume claims created for the orchestrator Agent.
+	// +optional
+	PVCs []string `json:"pvcs,omitempty"`
+
+	// ObservedAt is the time the component status was last observed.
+	// +optional
+	ObservedAt metav1.Time `json:"observedAt,omitempty"`
 }

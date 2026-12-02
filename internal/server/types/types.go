@@ -359,36 +359,37 @@ type PluginInfo struct {
 
 // AgentResponse represents an agent in API responses
 type AgentResponse struct {
-	Name               string                        `json:"name"`
-	Namespace          string                        `json:"namespace"`
-	Profile            string                        `json:"profile,omitempty"`
-	TemplateRef        *AgentReference               `json:"templateRef,omitempty"`
-	ExecutorImage      string                        `json:"executorImage,omitempty"`
-	KubeadpImage       string                        `json:"kubeadpImage,omitempty"`
-	AgentImage         string                        `json:"agentImage,omitempty"`
-	WorkspaceDir       string                        `json:"workspaceDir,omitempty"`
-	ServiceAccountName string                        `json:"serviceAccountName,omitempty"`
-	ContextsCount      int                           `json:"contextsCount"`
-	CredentialsCount   int                           `json:"credentialsCount"`
-	SkillsCount        int                           `json:"skillsCount"`
-	PluginsCount       int                           `json:"pluginsCount"`
-	MaxConcurrentJobs  *int32                        `json:"maxConcurrentJobs,omitempty"`
-	Quota              *QuotaInfo                    `json:"quota,omitempty"`
-	Credentials        []CredentialInfo              `json:"credentials,omitempty"`
-	Contexts           []ContextItem                 `json:"contexts,omitempty"`
-	Skills             []SkillInfo                   `json:"skills,omitempty"`
-	Plugins            []PluginInfo                  `json:"plugins,omitempty"`
-	Config             map[string]interface{}        `json:"config,omitempty"`
-	CreatedAt          time.Time                     `json:"createdAt"`
-	Labels             map[string]string             `json:"labels,omitempty"`
-	Standby            *StandbyInfo                  `json:"standby,omitempty"`
-	Share              *ShareStatusInfo              `json:"share,omitempty"`
-	Conditions         []Condition                   `json:"conditions,omitempty"`
-	ServerStatus       *ServerStatusInfo             `json:"serverStatus,omitempty"`
-	Engine             *kubeadpv1alpha1.AgentEngine  `json:"engine,omitempty"`
-	Role               *kubeadpv1alpha1.AgentRole    `json:"role,omitempty"`
-	Worker             *kubeadpv1alpha1.WorkerConfig `json:"worker,omitempty"`
-	WorkerStatus       *kubeadpv1alpha1.WorkerStatus `json:"workerStatus,omitempty"`
+	Name               string                              `json:"name"`
+	Namespace          string                              `json:"namespace"`
+	Profile            string                              `json:"profile,omitempty"`
+	TemplateRef        *AgentReference                     `json:"templateRef,omitempty"`
+	ExecutorImage      string                              `json:"executorImage,omitempty"`
+	KubeadpImage       string                              `json:"kubeadpImage,omitempty"`
+	AgentImage         string                              `json:"agentImage,omitempty"`
+	WorkspaceDir       string                              `json:"workspaceDir,omitempty"`
+	ServiceAccountName string                              `json:"serviceAccountName,omitempty"`
+	ContextsCount      int                                 `json:"contextsCount"`
+	CredentialsCount   int                                 `json:"credentialsCount"`
+	SkillsCount        int                                 `json:"skillsCount"`
+	PluginsCount       int                                 `json:"pluginsCount"`
+	MaxConcurrentJobs  *int32                              `json:"maxConcurrentJobs,omitempty"`
+	Quota              *QuotaInfo                          `json:"quota,omitempty"`
+	Credentials        []CredentialInfo                    `json:"credentials,omitempty"`
+	Contexts           []ContextItem                       `json:"contexts,omitempty"`
+	Skills             []SkillInfo                         `json:"skills,omitempty"`
+	Plugins            []PluginInfo                        `json:"plugins,omitempty"`
+	Config             map[string]interface{}              `json:"config,omitempty"`
+	CreatedAt          time.Time                           `json:"createdAt"`
+	Labels             map[string]string                   `json:"labels,omitempty"`
+	Standby            *StandbyInfo                        `json:"standby,omitempty"`
+	Share              *ShareStatusInfo                    `json:"share,omitempty"`
+	Conditions         []Condition                         `json:"conditions,omitempty"`
+	ServerStatus       *ServerStatusInfo                   `json:"serverStatus,omitempty"`
+	Engine             *kubeadpv1alpha1.AgentEngine        `json:"engine,omitempty"`
+	Role               *kubeadpv1alpha1.AgentRole          `json:"role,omitempty"`
+	Worker             *kubeadpv1alpha1.WorkerConfig       `json:"worker,omitempty"`
+	WorkerStatus       *kubeadpv1alpha1.WorkerStatus       `json:"workerStatus,omitempty"`
+	OrchestratorStatus *kubeadpv1alpha1.OrchestratorStatus `json:"orchestratorStatus,omitempty"`
 }
 
 // AgentTemplateResponse represents an agent template in API responses

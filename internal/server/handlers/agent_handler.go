@@ -271,6 +271,7 @@ func agentToResponse(agent *kubeadpv1alpha1.Agent) types.AgentResponse {
 	resp.Role = roleOrNil(agent.Spec.Role)
 	resp.Worker = agent.Spec.Worker
 	resp.WorkerStatus = agent.Status.Worker
+	resp.OrchestratorStatus = agent.Status.Orchestrator
 
 	return resp
 }

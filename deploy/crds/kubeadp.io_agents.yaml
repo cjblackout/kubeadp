@@ -7290,15 +7290,41 @@ spec:
                     description: ConfigHash is the hash of the generated supervisor
                       configuration.
                     type: string
+                  deploymentReady:
+                    description: DeploymentReady reports whether the orchestrator
+                      Deployment has fully rolled out.
+                    type: boolean
+                  observedAt:
+                    description: ObservedAt is the time the component status was last
+                      observed.
+                    format: date-time
+                    type: string
                   previewServiceName:
                     description: PreviewServiceName is the name of the preview Service,
                       if any.
                     type: string
+                  pvcs:
+                    description: PVCs lists the persistent volume claims created for
+                      the orchestrator Agent.
+                    items:
+                      type: string
+                    type: array
+                  repoSyncReady:
+                    description: |-
+                      RepoSyncReady reports whether the repo-sync sidecar container is ready in the running pod.
+                      Absent when no repo-sync sidecar is configured.
+                    type: boolean
                   repoSyncRepos:
                     description: RepoSyncRepos is the number of repositories synced
                       by the repo-sync sidecar.
                     format: int32
                     type: integer
+                  services:
+                    description: Services lists the Services the operator created
+                      for the orchestrator Agent.
+                    items:
+                      type: string
+                    type: array
                   sessions:
                     description: Sessions is the number of AgentSessions rendered
                       into the supervisor configuration.
