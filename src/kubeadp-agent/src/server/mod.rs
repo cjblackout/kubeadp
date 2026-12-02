@@ -3735,7 +3735,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
-        let value = body_json(res).await;
+        let value: Value = serde_json::from_str(&body_string(res.into_body()).await).unwrap();
         let features = value["features"].as_array().unwrap();
         assert!(features.iter().any(|v| v == "quota.v2"));
         assert!(!features.iter().any(|v| v == "sessions.apply"));
@@ -3747,10 +3747,16 @@ mod tests {
     async fn test_capabilities_orchestrator_router_includes_session_features() {
         let reg = std::sync::Arc::new(crate::engine::EngineRegistry::new());
         let base = capabilities_router(reg);
+        let st = Arc::new(std::sync::Mutex::new(
+            crate::orchestrate::supervisor::SupervisorState::new(
+                std::collections::BTreeMap::new(),
+            ),
+        ));
+        let logs = Arc::new(crate::orchestrate::supervisor::SessionLogs::new(10_000));
         let api_state = super::sessions::SessionsApiState::new(
-            Arc::default(),
-            Default::default(),
-            Arc::default(),
+            st,
+            super::sessions::SessionControlRegistry::new(),
+            logs,
         );
         let app = super::router_with_sessions(base, Some(api_state));
         let res = app
@@ -3758,7 +3764,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
-        let value = body_json(res).await;
+        let value: Value = serde_json::from_str(&body_string(res.into_body()).await).unwrap();
         let features = value["features"].as_array().unwrap();
         assert!(features.iter().any(|v| v == "quota.v2"));
         assert!(features.iter().any(|v| v == "sessions.apply"));
