@@ -1,11 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { useParams, Link, useNavigate, useLocation } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-<<<<<<< ours
-import api, { ShareTokenResponse, Agent, Team } from '../api/client';
-=======
-import api, { ShareTokenResponse, AgentSession } from '../api/client';
->>>>>>> theirs
+import api, { ShareTokenResponse, Agent, Team, AgentSession } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import Labels from '../components/Labels';
 import AgentStatusBadge from '../components/AgentStatusBadge';
@@ -503,7 +499,6 @@ const TABS: { id: TabId; label: string; icon: React.ReactNode }[] = [
   },
 ];
 
-<<<<<<< ours
 // TeamPanel shows the team (peer group) an agent belongs to: the group name,
 // the shared Secret, the other members with their role and readiness, and a
 // short explanation of how agents join and leave a team.
@@ -568,9 +563,14 @@ function TeamPanel({ agent }: { agent: Agent }) {
           <p className="text-xs text-stone-500 leading-relaxed">
             Agents join a team by setting <span className="font-mono">spec.peerGroup</span> and leave by clearing
             it. Every member authenticates under the shared Secret shown above, so an orchestrator can start jobs
-            on the workers of its group.
-          </p>
-=======
+             on the workers of its group.
+           </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function sessionPhaseBadgeClasses(phase: string): string {
   if (phase === 'Running') return 'bg-emerald-100 text-emerald-700';
   if (phase === 'Stopped') return 'bg-stone-100 text-stone-600';
@@ -642,7 +642,6 @@ function OrchestratorSessionsPanel({
               </Link>
             </div>
           ))}
->>>>>>> theirs
         </div>
       )}
     </div>

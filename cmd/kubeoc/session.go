@@ -4,15 +4,6 @@ package main
 
 import (
 	"context"
-<<<<<<< ours
-	"fmt"
-	"os"
-	"strings"
-	"text/tabwriter"
-
-	"github.com/spf13/cobra"
-	corev1 "k8s.io/api/core/v1"
-=======
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,21 +15,20 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"text/tabwriter"
 	"time"
 
 	"github.com/gorilla/websocket"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/rest"
->>>>>>> theirs
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/controller"
-<<<<<<< ours
 	kubeadp "github.com/cjblackout/kubeadp/internal/kubeadp"
-=======
 )
 
 const (
@@ -46,7 +36,6 @@ const (
 	sessionDetachKey byte = 0x1d
 	// kubeadpServerPort is the dashboard server port from the default chart.
 	kubeadpServerPort = 2746
->>>>>>> theirs
 )
 
 func init() {
@@ -56,18 +45,19 @@ func init() {
 func newSessionCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "session",
-<<<<<<< ours
 		Short: "Manage agent sessions",
 		Long: `Session commands operate on the AgentSession CRs of a namespace.
 ls and get read the CRs from the cluster; start, stop, restart and logs
 talk to the session's worker Agent via its local API (the Agent's status
-URL plus the token from its kubeadp Secret).
+URL plus the token from its kubeadp Secret). attach opens a live terminal
+to a session running on an orchestrator agent through the kubeadp server.
 
 Examples:
   kubeoc session ls -n production
   kubeoc session get my-session -n production
   kubeoc session start my-session -n production
-  kubeoc session logs my-session -n production --tail 100`,
+  kubeoc session logs my-session -n production --tail 100
+  kubeoc session attach my-session -n production`,
 	}
 	cmd.AddCommand(newSessionLsCmd())
 	cmd.AddCommand(newSessionGetCmd())
@@ -75,6 +65,7 @@ Examples:
 	cmd.AddCommand(newSessionStopCmd())
 	cmd.AddCommand(newSessionRestartCmd())
 	cmd.AddCommand(newSessionLogsCmd())
+	cmd.AddCommand(newSessionAttachCmd())
 	return cmd
 }
 
@@ -308,11 +299,6 @@ func workerClientForSession(ctx context.Context, k8sClient client.Client, namesp
 		}
 	}
 	return kubeadp.New(agent.Status.URL, token)
-=======
-		Short: "Interact with orchestrator agent sessions",
-	}
-	cmd.AddCommand(newSessionAttachCmd())
-	return cmd
 }
 
 func newSessionAttachCmd() *cobra.Command {
@@ -753,5 +739,4 @@ func attachSessionWS(ctx context.Context, wsURL, token string, rw bool, stdin io
 		}
 	}
 	return closeCode, nil
->>>>>>> theirs
 }

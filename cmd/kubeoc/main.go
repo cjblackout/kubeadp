@@ -44,16 +44,11 @@ var rootCmd = &cobra.Command{
 
 Commands:
   get agents|jobs|cronjobs|agenttemplates|agentsessions|registries   List resources
-<<<<<<< ours
   agent attach|suspend|resume|share|unshare|quota   Interact with agents
-=======
-  agent attach|suspend|resume|share|unshare   Interact with agents
-  session attach                              Attach a terminal to an agent session
->>>>>>> theirs
   job stop|logs                               Manage jobs
   cronjob trigger|suspend|resume             Manage CronJobs
   team ls|describe                            Inspect agent teams
-  session ls|get|start|stop|restart|logs      Manage agent sessions
+  session ls|get|start|stop|restart|logs|attach Manage agent sessions
   completion bash|zsh|fish|powershell         Generate shell completion
   version                                      Print version information
 

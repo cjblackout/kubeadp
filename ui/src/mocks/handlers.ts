@@ -11,17 +11,10 @@ import {
   mockCronJobHistory,
   mockRegistries,
   mockConfig,
-<<<<<<< ours
   mockAgentQuota,
   paginateList,
 } from './data';
-import type { Job, Agent, AgentTemplate, CronJob, Registry, Team } from '../api/client';
-=======
-  mockAgentSessions,
-  paginateList,
-} from './data';
-import type { Job, Agent, AgentTemplate, CronJob, Registry, AgentSession } from '../api/client';
->>>>>>> theirs
+import type { Job, Agent, AgentTemplate, CronJob, Registry, Team, AgentSession } from '../api/client';
 
 const API_BASE = '/api/v1';
 
@@ -123,7 +116,6 @@ function buildRegistryListResponse(registries: Registry[], url: URL) {
   return { registries: items, total: filtered.length, pagination };
 }
 
-<<<<<<< ours
 // computeTeams derives the team view for a namespace from the mock Agents,
 // AgentSessions and Jobs, mirroring the server's internal/teams computation.
 function computeTeams(namespace: string): Team[] {
@@ -202,7 +194,8 @@ function computeTeams(namespace: string): Team[] {
     });
   }
   return teams.sort((a, b) => a.group.localeCompare(b.group));
-=======
+}
+
 function buildAgentSessionListResponse(sessions: AgentSession[], url: URL) {
   const params = parseListParams(url);
   let filtered = filterByName(sessions, params.name);
@@ -212,7 +205,6 @@ function buildAgentSessionListResponse(sessions: AgentSession[], url: URL) {
   filtered = sortByCreatedAt(filtered, params.sortOrder);
   const { items, pagination } = paginateList(filtered, params.limit, params.offset);
   return { sessions: items, total: filtered.length, pagination };
->>>>>>> theirs
 }
 
 export const handlers = [
@@ -514,7 +506,6 @@ export const handlers = [
     });
   }),
 
-<<<<<<< ours
   // === Teams (computed from agents, sessions and jobs) ===
   http.get(`${API_BASE}/namespaces/:namespace/teams`, ({ params }) => {
     const ns = params.namespace as string;
@@ -530,7 +521,8 @@ export const handlers = [
       return HttpResponse.json({ error: 'Team not found' }, { status: 404 });
     }
     return HttpResponse.json(team);
-=======
+  }),
+
   // === Agent Sessions ===
   http.get(`${API_BASE}/agentsessions`, ({ request }) => {
     const url = new URL(request.url);
@@ -616,7 +608,6 @@ export const handlers = [
     const { name } = params;
     const body = await request.json() as Record<string, unknown>;
     return HttpResponse.json({ message: `delivered to ${name}: ${body.text ?? ''}` });
->>>>>>> theirs
   }),
 
   // === CronJobs ===
