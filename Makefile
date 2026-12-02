@@ -595,6 +595,14 @@ website-build: ## Build website for production
 	cd website && pnpm build
 .PHONY: website-build
 
+stress-selfcheck: ## Run offline self-check for stress and UI suites
+	bash tests/stress/test-harness.sh
+	bash tests/stress/lint-cases.sh
+	bash tests/stress/run.sh --dry-run >/dev/null
+	node tests/ui/build-mcp.js --check
+	@for f in tests/ui/.generated/*.js; do node --check "$$f" || exit 1; done
+.PHONY: stress-selfcheck
+
 ##@ Help
 
 # Display this help
