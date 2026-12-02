@@ -946,7 +946,7 @@ struct QuotaQuery {
     fresh: bool,
 }
 
-fn check_quota_refresh_rate_limit(engine: &str, account_key: &str) -> Result<(), Response> {
+fn check_quota_refresh_rate_limit(engine: &str, account_key: &str) -> Result<(), Box<Response>> {
     let mut guard = QUOTA_REFRESH_LIMITER
         .lock()
         .unwrap_or_else(|p| p.into_inner());
@@ -956,17 +956,19 @@ fn check_quota_refresh_rate_limit(engine: &str, account_key: &str) -> Result<(),
         let elapsed = now.saturating_duration_since(*last);
         if elapsed < std::time::Duration::from_secs(5) {
             let retry_after = (5 - elapsed.as_secs()).max(1);
-            return Err((
-                StatusCode::TOO_MANY_REQUESTS,
-                [("Retry-After", retry_after.to_string())],
-                Json(serde_json::json!({
-                    "error": {
-                        "code": "rate_limited",
-                        "message": format!("quota refresh rate-limited; retry after {retry_after}s"),
-                    }
-                })),
-            )
-                .into_response());
+            return Err(Box::new(
+                (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    [("Retry-After", retry_after.to_string())],
+                    Json(serde_json::json!({
+                        "error": {
+                            "code": "rate_limited",
+                            "message": format!("quota refresh rate-limited; retry after {retry_after}s"),
+                        }
+                    })),
+                )
+                    .into_response(),
+            ));
         }
     }
     guard.insert(key, now);
@@ -986,7 +988,7 @@ async fn quota_cmd(
             .unwrap_or_else(|| "agy".to_string());
         let account_key = config.quota.account_key.clone();
         if let Err(resp) = check_quota_refresh_rate_limit(&engine, &account_key) {
-            return resp;
+            return *resp;
         }
         let config = Arc::clone(&config);
         return match run_blocking(move || {
@@ -1036,7 +1038,7 @@ async fn quota_refresh(
         .unwrap_or_else(|| config.quota.account_key.clone());
 
     if let Err(resp) = check_quota_refresh_rate_limit(&engine, &account_key) {
-        return resp;
+        return *resp;
     }
 
     let config = Arc::clone(&config);
