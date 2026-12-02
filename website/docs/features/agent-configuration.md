@@ -122,7 +122,7 @@ spec:
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `profile` | string | - | Brief human-readable summary (informational only) |
-| `kubeadpImage` | string | `ghcr.io/cjblackout/kubeadp-agent:2026.12.3` | kubeadp-agent image; server container by default, /tools provisioning when explicit executorImage |
+| `kubeadpImage` | string | `ghcr.io/cjblackout/kubeadp-agent:2026.12.4` | kubeadp-agent image; server container by default, /tools provisioning when explicit executorImage |
 | `agentImage` | string | - | Deprecated, ignored |
 | `executorImage` | string | `kubeadpImage` | Main worker container image (runs `kubeadp-agent worker`) |
 | `attachImage` | string | - | Deprecated, ignored |
