@@ -98,7 +98,7 @@ Agent Deployments run the `kubeadp-agent` image by default (which bundles `kubea
 
 | Field | Container | Default |
 |-------|-----------|---------|
-| `kubeadpImage` | Server Container (default) / Init Container (explicit executor) | `ghcr.io/cjblackout/kubeadp-agent:2026.11.72` |
+| `kubeadpImage` | Server Container (default) / Init Container (explicit executor) | `ghcr.io/cjblackout/kubeadp-agent:2026.12.2` |
 | `executorImage` | Worker Container (Server) | `kubeadpImage` (kubeadp-agent image itself) |
 | `agentImage` | Deprecated, ignored | — |
 | `attachImage` | Deprecated, ignored | — |
