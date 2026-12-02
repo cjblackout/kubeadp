@@ -1,5 +1,11 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Process-wide sequence number making every temp file name unique per call
+/// (together with the pid), so two concurrent injections into the same
+/// workdir cannot share a temp file.
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Outcome of a memory-file injection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -120,12 +126,15 @@ pub fn inject_memory_file(workdir: &Path, src: &Path) -> Result<InjectOutcome, S
         }
     }
 
-    let tmp = workdir.join(format!(".CLAUDE.md.tmp-{}", std::process::id()));
+    let tmp = workdir.join(format!(
+        ".CLAUDE.md.tmp-{}-{}",
+        std::process::id(),
+        TMP_SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
     let write_result = (|| -> Result<(), String> {
         let mut file = std::fs::OpenOptions::new()
             .write(true)
-            .create(true)
-            .truncate(true)
+            .create_new(true)
             .open(&tmp)
             .map_err(|e| format!("failed to create temp file {}: {}", tmp.display(), e))?;
         file.write_all(&data)

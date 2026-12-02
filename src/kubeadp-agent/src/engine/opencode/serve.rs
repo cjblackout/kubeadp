@@ -26,7 +26,8 @@
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -68,6 +69,17 @@ fn is_false(b: &bool) -> bool {
     !b
 }
 
+/// Process-wide sequence so two in-process writers (the background warm-up
+/// thread and the HTTP delivery path, each on its own thread) never pick the
+/// same state temp file name.
+static STATE_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Serialises the read-modify-write of the per-session state file inside this
+/// process: `warm_up` and `deliver` both read the state, talk to the server,
+/// and write it back; without the lock one of them would overwrite the other's
+/// update (session id lost, `ready` flag clobbered).
+static STATE_LOCK: Mutex<()> = Mutex::new(());
+
 /// The allow-all permission ruleset a headless session needs (the shape opencode
 /// 1.19.4 accepts; the old object form `{"*":"allow"}` is rejected with 400).
 pub const ALLOW_ALL_SESSION_BODY: &str =
@@ -108,11 +120,17 @@ pub fn write_state(path: &Path, state: &ServeState) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(
-        &tmp,
-        serde_json::to_vec(state).map_err(std::io::Error::other)?,
-    )?;
+    let tmp = path.with_extension(format!(
+        "json.tmp.{}-{}",
+        std::process::id(),
+        STATE_TMP_SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mut file = std::fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(&tmp)?;
+    file.write_all(&serde_json::to_vec(state).map_err(std::io::Error::other)?)?;
+    drop(file);
     std::fs::rename(&tmp, path)
 }
 
@@ -318,6 +336,11 @@ pub fn warm_up(
     })?;
     wait_ready(state.port, poll_interval, stop, deadline)?;
     let id = ensure_session(state.port, state.session_id.as_deref())?;
+    // Serialise the read-modify-write of the state file: the HTTP delivery path
+    // (`deliver`) re-reads, merges and writes the same file on its own thread.
+    // The long `wait_ready` and the `ensure_session` HTTP call stay outside the
+    // lock so different sessions never block each other.
+    let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut current = read_state(state_file).unwrap_or(state);
     current.session_id = Some(id);
     current.ready = true;
@@ -338,18 +361,29 @@ pub fn is_not_ready(err: &str) -> bool {
 /// queues the text as its next user message. The session id is persisted so a
 /// restart continues the same conversation.
 pub fn deliver(state_file: &Path, text: &str, ready_wait: Duration) -> Result<(), String> {
-    let mut state = read_state(state_file).ok_or_else(|| {
+    let state = read_state(state_file).ok_or_else(|| {
         "opencode serve state is missing: the session was not started".to_string()
     })?;
+    // Captured (it is `Copy`) because `state` is moved into the `unwrap_or`
+    // fallback below; the session was created on this port.
+    let port = state.port;
     let never = AtomicBool::new(false);
-    wait_ready(state.port, Duration::from_millis(200), &never, ready_wait)?;
-    let id = ensure_session(state.port, state.session_id.as_deref())?;
-    if state.session_id.as_deref() != Some(id.as_str()) {
-        state.session_id = Some(id.clone());
-        write_state(state_file, &state)
+    wait_ready(port, Duration::from_millis(200), &never, ready_wait)?;
+    let id = ensure_session(port, state.session_id.as_deref())?;
+    // Serialise the read-modify-write of the state file: the background
+    // warm-up re-reads, merges and writes the same file on its own thread. The
+    // `wait_ready` and `ensure_session` HTTP calls stay outside the lock so
+    // different sessions never block each other. Re-read inside the lock so we
+    // merge on top of the latest state instead of writing back the (possibly
+    // stale) value read above.
+    let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut current = read_state(state_file).unwrap_or(state);
+    if current.session_id.as_deref() != Some(id.as_str()) {
+        current.session_id = Some(id.clone());
+        write_state(state_file, &current)
             .map_err(|e| format!("cannot persist the session id: {e}"))?;
     }
-    prompt_async(state.port, &id, text)
+    prompt_async(port, &id, text)
 }
 
 /// Session ids are `ses_` plus alphanumerics; anything else never reaches a URL.
