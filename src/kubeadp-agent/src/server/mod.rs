@@ -3753,7 +3753,7 @@ mod tests {
         let logs = Arc::new(crate::orchestrate::session_log::SessionLogs::new(10_000));
         let api_state = super::sessions::SessionsApiState::new(
             st,
-            super::sessions::SessionControlRegistry::new(),
+            crate::orchestrate::session_control::SessionControlRegistry::new(),
             logs,
         );
         let app = super::router_with_sessions(base, Some(api_state));
