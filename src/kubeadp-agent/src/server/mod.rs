@@ -25,8 +25,8 @@ pub use reject::{ApiJson, ApiPath, ApiQuery};
 
 use crate::core::args::{
     CatArgs, CleanArgs, CommitArgs, DiffArgs, DiscardArgs, ExportArgs, FilesArgs, GcArgs,
-    HindsightFlag, InfoArgs, InitArgs, JobIdArg, ListArgs, ModelsArgs, ProjectsArgs, RepairArgs,
-    ResultArgs, RetryArgs, ReviewArgs, StartArgs, WaitArgs,
+    HindsightFlag, InfoArgs, InitArgs, JobIdArg, ListArgs, ProjectsArgs, RepairArgs, ResultArgs,
+    RetryArgs, ReviewArgs, StartArgs, WaitArgs,
 };
 use crate::core::auth::{server_credentials_valid, AuthManager, AuthStart};
 use crate::core::commands;
@@ -906,10 +906,35 @@ async fn projects_cmd(State(config): State<AppState>) -> Response {
     }
 }
 
-/// `GET /api/v1/models` -- list the models the server's agy can use.
-async fn models_cmd(State(config): State<AppState>) -> Response {
+/// `GET /api/v1/models` -- list the models the server's active engine can use.
+async fn models_cmd(
+    State(config): State<AppState>,
+    Extension(engines): Extension<Arc<EngineRegistry>>,
+) -> Response {
     let config = Arc::clone(&config);
-    match run_blocking(move || commands::models::run(&config, &ModelsArgs {})).await {
+    let engine_id = config
+        .default_engine
+        .as_deref()
+        .unwrap_or("agy")
+        .to_string();
+    let Some(engine) = engines.engine(&engine_id) else {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({
+                "error": format!("engine `{engine_id}` is not registered"),
+                "code": "internal"
+            })),
+        )
+            .into_response();
+    };
+    match run_blocking(move || {
+        let models = engine
+            .list_models(&config)
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        Ok(commands::models::format_models_output(models))
+    })
+    .await
+    {
         Ok(output) => Json(output).into_response(),
         Err(err) => error_to_response(err),
     }
@@ -1051,11 +1076,41 @@ fn quota_refresh_sync(
     Ok(snaps)
 }
 
+fn unsupported_remote_control_response(engine_id: &str) -> Response {
+    (
+        StatusCode::NOT_IMPLEMENTED,
+        Json(json!({
+            "error": format!("remote control is not supported by engine {engine_id}"),
+            "code": "unsupported"
+        })),
+    )
+        .into_response()
+}
+
+fn check_remote_control_supported(
+    config: &Config,
+    engines: &EngineRegistry,
+) -> Result<(), Box<Response>> {
+    let engine_id = config.default_engine.as_deref().unwrap_or("agy");
+    let supported = engines
+        .engine(engine_id)
+        .map(|e| e.supports_remote_control())
+        .unwrap_or(false);
+    if !supported {
+        return Err(Box::new(unsupported_remote_control_response(engine_id)));
+    }
+    Ok(())
+}
+
 /// `POST /api/v1/remote-control/enable` -- enable and start the remote-control daemon.
 async fn remote_control_enable(
     State(config): State<AppState>,
     Extension(rc_state): Extension<RemoteControlState>,
+    Extension(engines): Extension<Arc<EngineRegistry>>,
 ) -> Response {
+    if let Err(resp) = check_remote_control_supported(&config, &engines) {
+        return *resp;
+    }
     let rc_enabled = config.remote_control;
     let config = Arc::clone(&config);
     match run_blocking(move || commands::remote_control::enable(&config)).await {
@@ -1076,7 +1131,11 @@ async fn remote_control_enable(
 async fn remote_control_disable(
     State(config): State<AppState>,
     Extension(rc_state): Extension<RemoteControlState>,
+    Extension(engines): Extension<Arc<EngineRegistry>>,
 ) -> Response {
+    if let Err(resp) = check_remote_control_supported(&config, &engines) {
+        return *resp;
+    }
     let config = Arc::clone(&config);
     match run_blocking(move || commands::remote_control::disable(&config)).await {
         Ok(output) => {
@@ -1088,7 +1147,13 @@ async fn remote_control_disable(
 }
 
 /// `GET /api/v1/remote-control/status` -- status of the remote-control daemon.
-async fn remote_control_status(State(config): State<AppState>) -> Response {
+async fn remote_control_status(
+    State(config): State<AppState>,
+    Extension(engines): Extension<Arc<EngineRegistry>>,
+) -> Response {
+    if let Err(resp) = check_remote_control_supported(&config, &engines) {
+        return *resp;
+    }
     let config = Arc::clone(&config);
     match run_blocking(move || commands::remote_control::status(&config)).await {
         Ok(output) => Json(output).into_response(),
@@ -3692,6 +3757,143 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let value: Value = serde_json::from_str(&body_string(res.into_body()).await).unwrap();
         assert_eq!(value["capabilities"].as_array().unwrap().len(), 0);
+    }
+
+    #[tokio::test]
+    #[cfg(feature = "engine")]
+    async fn test_models_and_remote_control_engine_aware() {
+        struct FakeEngineWithModels {
+            id: &'static str,
+            models: Vec<(String, String)>,
+            rc: bool,
+        }
+        #[async_trait::async_trait]
+        impl crate::engine::Engine for FakeEngineWithModels {
+            fn id(&self) -> crate::engine::run::EngineId {
+                self.id.into()
+            }
+            async fn start_job(
+                &self,
+                _: crate::engine::JobSpec,
+                _: &mut dyn crate::engine::EngineCtx,
+            ) -> Result<crate::engine::run::RunId, crate::engine::errors::EngineError> {
+                unimplemented!()
+            }
+            async fn resume_job(
+                &self,
+                _: &crate::engine::run::Run,
+                _: &str,
+            ) -> Result<(), crate::engine::errors::EngineError> {
+                unimplemented!()
+            }
+            async fn job_status(
+                &self,
+                _: &crate::engine::run::Run,
+            ) -> Result<crate::engine::run::RunStatus, crate::engine::errors::EngineError>
+            {
+                unimplemented!()
+            }
+            async fn start_session(
+                &self,
+                _: crate::engine::SessionSpec,
+                _: &mut dyn crate::engine::EngineCtx,
+            ) -> Result<crate::engine::run::RunId, crate::engine::errors::EngineError> {
+                unimplemented!()
+            }
+            async fn send_message(
+                &self,
+                _: &crate::engine::run::Run,
+                _: &str,
+            ) -> Result<(), crate::engine::errors::EngineError> {
+                unimplemented!()
+            }
+            async fn stop_session(
+                &self,
+                _: &crate::engine::run::Run,
+                _: bool,
+            ) -> Result<(), crate::engine::errors::EngineError> {
+                unimplemented!()
+            }
+            fn job_command(
+                &self,
+                _: &crate::core::job::JobMetadata,
+                _: crate::engine::TurnInput<'_>,
+            ) -> Result<crate::engine::LaunchPlan, crate::engine::errors::EngineError> {
+                unimplemented!()
+            }
+            fn session_command(
+                &self,
+                _: &crate::engine::SessionDef,
+                _: crate::engine::ResumeMode,
+            ) -> Result<crate::engine::LaunchPlan, crate::engine::errors::EngineError> {
+                unimplemented!()
+            }
+            fn classify_exit(
+                &self,
+                _: crate::engine::ExitInfo,
+                _: &[u8],
+            ) -> crate::core::job::JobStatus {
+                unimplemented!()
+            }
+            fn conversation_id(
+                &self,
+                _: &crate::core::job::JobMetadata,
+            ) -> Option<crate::engine::ContextId> {
+                None
+            }
+            fn capabilities(&self) -> crate::engine::capability::CapabilityTable {
+                crate::engine::capability::CapabilityTable::builder(self.id).build()
+            }
+            fn list_models(
+                &self,
+                _: &Config,
+            ) -> Result<Vec<(String, String)>, crate::engine::errors::EngineError> {
+                Ok(self.models.clone())
+            }
+            fn supports_remote_control(&self) -> bool {
+                self.rc
+            }
+        }
+
+        let mut reg = crate::engine::EngineRegistry::new();
+        reg.register(std::sync::Arc::new(FakeEngineWithModels {
+            id: "opencode",
+            models: vec![("vllm/qwen-3-8-27b".to_string(), "Qwen 3.8 27B".to_string())],
+            rc: false,
+        }));
+        let config = Config {
+            default_engine: Some("opencode".to_string()),
+            ..Default::default()
+        };
+        let app = crate::server::router_with_engines(
+            Arc::new(config),
+            Arc::new(AuthManager::new()),
+            RemoteControlState::default(),
+            Arc::new(reg),
+        );
+
+        let models_res = app
+            .clone()
+            .oneshot(get_request("/api/v1/models"))
+            .await
+            .unwrap();
+        assert_eq!(models_res.status(), StatusCode::OK);
+        let models_val: Value =
+            serde_json::from_str(&body_string(models_res.into_body()).await).unwrap();
+        assert_eq!(models_val["data"]["models"][0]["id"], "vllm/qwen-3-8-27b");
+        assert_eq!(models_val["data"]["models"][0]["label"], "Qwen 3.8 27B");
+
+        let rc_res = app
+            .oneshot(get_request("/api/v1/remote-control/status"))
+            .await
+            .unwrap();
+        assert_eq!(rc_res.status(), StatusCode::NOT_IMPLEMENTED);
+        let rc_val: Value = serde_json::from_str(&body_string(rc_res.into_body()).await).unwrap();
+        assert_eq!(rc_val["code"], "unsupported");
+        assert_eq!(
+            rc_val["error"],
+            "remote control is not supported by engine opencode"
+        );
     }
 
     #[tokio::test]

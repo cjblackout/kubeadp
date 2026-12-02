@@ -481,6 +481,18 @@ impl Engine for AgyEngine {
             .map_err(|e| EngineError::Internal(e.to_string()))
     }
 
+    fn list_models(
+        &self,
+        config: &crate::core::config::Config,
+    ) -> Result<Vec<(String, String)>, EngineError> {
+        crate::core::commands::models::list_agy_models(config)
+            .map_err(|e| EngineError::Internal(e.to_string()))
+    }
+
+    fn supports_remote_control(&self) -> bool {
+        true
+    }
+
     fn capabilities(&self) -> CapabilityTable {
         // The agy job endpoints are native; the control surface the E4
         // emulation layer fronts (interrupt via kill, the session surface for
