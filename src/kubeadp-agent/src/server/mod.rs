@@ -3748,11 +3748,9 @@ mod tests {
         let reg = std::sync::Arc::new(crate::engine::EngineRegistry::new());
         let base = capabilities_router(reg);
         let st = Arc::new(std::sync::Mutex::new(
-            crate::orchestrate::supervisor::SupervisorState::new(
-                std::collections::BTreeMap::new(),
-            ),
+            crate::orchestrate::state::SupervisorState::new(0),
         ));
-        let logs = Arc::new(crate::orchestrate::supervisor::SessionLogs::new(10_000));
+        let logs = Arc::new(crate::orchestrate::session_log::SessionLogs::new(10_000));
         let api_state = super::sessions::SessionsApiState::new(
             st,
             super::sessions::SessionControlRegistry::new(),
