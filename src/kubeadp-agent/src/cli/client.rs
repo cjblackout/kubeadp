@@ -3568,7 +3568,7 @@ mod tests {
                         "group": "Gemini Models",
                         "used_percent": 95.0,
                         "remaining_percent": 5.0,
-                        "resets_at": "2026-09-30T17:45:53Z",
+                        "resets_at": "2026-10-05T17:45:53Z",
                         "provider_status": "allowed",
                         "enforced": true
                     },
@@ -3609,7 +3609,7 @@ mod tests {
         assert!(stdout.contains("Gemini Models"));
         assert!(stdout.contains("Weekly Limit Remaining"));
         assert!(stdout.contains("5%"));
-        assert!(stdout.contains("2h 45m"));
+        assert!(stdout.contains("5d 2h"));
         assert!(stdout.contains("Claude and GPT models"));
         assert!(stdout.contains("100%"));
         assert!(stdout.contains("pacing: Gemini Models weekly:"));
@@ -3679,7 +3679,7 @@ mod tests {
             "pacing": [],
             "snapshots": [],
             "decision": {
-                "mode": "enforce",
+                "mode": "strict",
                 "allowed": false,
                 "would_deny": true,
                 "reasons": ["weekly quota exhausted"],
@@ -3693,6 +3693,6 @@ mod tests {
         let out = parse_quota_response(payload.clone()).unwrap();
         assert_eq!(out.data, payload);
         assert!(out.stdout_lines[0]
-            .contains("mode=enforce, can_use=0.0%, allowed=false (weekly quota exhausted)"));
+            .contains("mode=strict, can_use=0.0%, allowed=false (weekly quota exhausted)"));
     }
 }
