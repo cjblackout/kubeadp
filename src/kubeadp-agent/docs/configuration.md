@@ -9,9 +9,9 @@ This document specifies configuration sources, parameter resolution hierarchy, e
 ## Sources and Precedence
 
 Parameters are resolved in descending order of precedence:
-1. Command-line invocation flags (e.g. `--model`, `--max-runtime`).
-2. Environment variables (`AGENT_RUN_*`).
-3. TOML configuration file located at `<state_root>/config.toml` (or path set by `AGENT_RUN_CONFIG`).
+1. Command-line invocation flags (e.g. `--model`, `--max-runtime`, `--engine`).
+2. Environment variables (`AGENT_RUN_*`, `KUBEADP_*`, `AGENT_ORCHESTRATE_*`, `CLAUDE_*`).
+3. TOML configuration file at `KUBEADP_CONFIG_FILE` or `/etc/kubeadp-agent/config.toml` (sections `[common]`, `[orchestrator]`, `[worker]`).
 4. Built-in system defaults.
 
 ## Configuration Reference Table
@@ -22,13 +22,23 @@ Parameters are resolved in descending order of precedence:
 | `AGENT_RUN_CONNECT_TIMEOUT_SECS` | Integer | `10` | CLI | TCP connection timeout in seconds. |
 | `AGENT_RUN_HTTP_TIMEOUT_SECS` | Integer | `60` | CLI | Read/write timeout for standard API calls in seconds. |
 | `AGENT_RUN_DEBUG` | String | None | CLI | If set and not `"0"`, logs HTTP status and error codes to stderr. |
-| `AGENT_RUN_API_LISTEN` | String | `0.0.0.0:8001` | Server | TCP socket address for the server listener. |
-| `AGENT_RUN_CONFIG` | Path | `~/.agent-run/config.toml` | Server/Core | Explicit path to server TOML configuration file. |
+| `AGENT_RUN_API_LISTEN` | String | `0.0.0.0:8002` | Server | TCP socket address for the worker API listener. |
+| `KUBEADP_CONFIG_FILE` | Path | `/etc/kubeadp-agent/config.toml` | Server/Core | Explicit path to the TOML configuration file (empty string is an error). |
+| `KUBEADP_API_TOKEN_FILE` | Path | None | Server | File containing the API bearer token (required unless `KUBEADP_API_ALLOW_UNAUTHENTICATED`). |
+| `KUBEADP_API_ALLOW_UNAUTHENTICATED` | Boolean | `false` | Server | Allow starting without an API bearer token (`1`/`true`/`yes`/`on`). |
+| `KUBEADP_JOBSET_ROOT_KEY_FILE` | Path | None | Server | Root HMAC key file for jobset credentials (mandatory with `a2a`). |
+| `KUBEADP_INSTRUCTIONS_FILE` | Path | `/etc/kubeadp-agent/instructions/global.md` | Server/Core | Global instruction file path. |
+| `KUBEADP_SANDBOX_RO_PATHS` | List/String | None | Sandbox | Extra read-only paths appended to every sandbox policy. |
+| `KUBEADP_SANDBOX_ENV_ALLOW` | List/String | None | Sandbox | Extra env globs appended to `env_allow` (cannot override hard-deny). |
+| `KUBEADP_SANDBOX_HOME` | Path | `/home/agent` | Sandbox | Default `shared_rw` home directory in sandbox policies. |
 | `AGENT_RUN_WORKSPACE_ROOT` | Path | `/workspace` | Server/Core | Directory containing repository project checkouts. |
 | `AGENT_RUN_JOBS_DIR_NAME` | String | `.agent-jobs` | Server/Core | Directory name inside workspace containing job worktrees. |
 | `AGENT_RUN_STATE_ROOT` | Path | `~/.agent-run` | Server/Core | Directory holding `state.sqlite`, `logs/`, and `patches/`. |
 | `AGENT_RUN_AGY_PATH` | Path | `/usr/local/libexec/agy` | Server/Core | Path to the `agy` executable binary. |
-| `AGENT_RUN_DEFAULT_MODEL` | String | None | Server/Core | Default model identifier passed to `agy`. |
+| `AGENT_RUN_CLAUDE_PATH` | Path | `claude` | Server/Core | Path to the `claude` executable binary. |
+| `AGENT_RUN_OPENCODE_PATH` | Path | `opencode` | Server/Core | Path to the `opencode` executable binary. |
+| `AGENT_RUN_DEFAULT_ENGINE` | String | `agy` | Server/Core | Default job engine (`agy`, `claude`, `opencode`). |
+| `AGENT_RUN_DEFAULT_MODEL` | String | None | Server/Core | Default model identifier passed to jobs. |
 | `AGENT_RUN_DEFAULT_EFFORT` | String | None | Server/Core | Default reasoning effort (`low`, `medium`, `high`). |
 | `AGENT_RUN_DEFAULT_BASE_BRANCH` | String | `main` | Server/Core | Default base Git branch for worktree creation. |
 | `AGENT_RUN_GC_MAX_AGE_DAYS` | Integer | `14` | Server/Core | Default age threshold in days for job garbage collection. |
@@ -53,6 +63,23 @@ Parameters are resolved in descending order of precedence:
 | `AGENT_RUN_REMOTE_CONTROL` | Boolean | `false` | Server/Core | Safety gate enabling agy remote-control daemon lifecycle management (`1`/`true`). The daemon instance name is the server hostname, picked up automatically. |
 | `AGENT_RUN_REMOTE_CONTROL_AUTOSTART` | Boolean | `false` | Server/Core | Automatically start and supervise the agy remote-control daemon on server boot (`1`/`true`). Requires `AGENT_RUN_REMOTE_CONTROL`. |
 | `AGENT_RUN_REMOTE_CONTROL_CHECK_SECS` | Integer | `60` | Server/Core | Interval in seconds between remote-control daemon health checks (minimum `10`). |
+| `KUBEADP_QUOTA_MODE` | String | `off` | Quota | Quota enforcement mode: `off`, `audit`, `warn`, `strict`. |
+| `KUBEADP_QUOTA_FIVE_HOUR_MIN_REMAINING_PERCENT` | Float | `10.0` | Quota | Minimum remaining % for `five_hour` windows. |
+| `KUBEADP_QUOTA_WEEKLY_MIN_REMAINING_PERCENT` | Float | `5.0` | Quota | Minimum remaining % for `weekly` windows. |
+| `KUBEADP_QUOTA_WEEKLY_PACING` | Boolean | `false` | Quota | Enable daily pacing on 7-day weekly windows. |
+| `KUBEADP_QUOTA_FIVE_HOUR_RESERVE_PERCENT` | Float | `0.0` | Quota | Headroom reserve subtracted from `five_hour` `can_use_percent`. |
+| `KUBEADP_QUOTA_WEEKLY_RESERVE_PERCENT` | Float | `0.0` | Quota | Headroom reserve subtracted from `weekly` `can_use_percent`. |
+| `KUBEADP_QUOTA_FIVE_HOUR_TOKENS` | Integer | None | Quota | Optional 5-hour token budget for ledger quota fallback. |
+| `KUBEADP_QUOTA_FIVE_HOUR_COST_USD` | Float | None | Quota | Optional 5-hour USD cost budget for ledger quota fallback. |
+| `KUBEADP_QUOTA_WEEKLY_TOKENS` | Integer | None | Quota | Optional 7-day token budget for ledger quota fallback. |
+| `KUBEADP_QUOTA_WEEKLY_COST_USD` | Float | None | Quota | Optional 7-day USD cost budget for ledger quota fallback. |
+| `KUBEADP_QUOTA_ACCOUNT_KEY` | String | `default` | Quota | Account key prefix for quota snapshots. |
+| `KUBEADP_QUOTA_MIN_REFRESH_INTERVAL_SECS` | Integer | `60` | Quota | Minimum seconds between automatic quota refreshes on `admit()`. |
+| `KUBEADP_QUOTA_STALE_AFTER_SECS` | Integer | `21600` | Quota | Snapshot age threshold in seconds before marked stale (6 hours). |
+| `KUBEADP_QUOTA_ON_STALE` | String | `allow` | Quota | Behaviour on stale snapshot: `allow` or `deny`. |
+| `KUBEADP_QUOTA_OPENCODE_TAP` | Boolean | `true` | Quota | Enable loopback reverse-proxy header tap for opencode providers. |
+| `KUBEADP_QUOTA_PROBE_OPENCODE` | Boolean | `true` | Quota | Enable explicit provider probes for opencode quota refresh. |
+| `KUBEADP_AGY_PTY_INTERACTIVE` | Boolean | `true` | Orchestrator | `0`/`false` disables `pty-interactive` attach on `agy` sessions. |
 
 ## Path Resolution
 

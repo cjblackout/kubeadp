@@ -2,10 +2,10 @@
 
 This document lists the architectural constraints, design limitations, and operational boundaries of the agent-run system.
 
-1. **No HTTP authentication**
-   - *Statement*: The HTTP API server implements no native authentication or authorization mechanisms.
-   - *Impact*: Any process capable of routing traffic to port 8002 can submit commands and launch jobs.
-   - *Workaround*: Enforce strict access control via Kubernetes `CiliumNetworkPolicy` and network segmentation.
+1. **Optional unauthenticated mode (`KUBEADP_API_ALLOW_UNAUTHENTICATED`)**
+   - *Statement*: By default, servers refuse to start without a bearer token (`KUBEADP_API_TOKEN_FILE` / `AGENT_ORCHESTRATE_TOKEN_FILE`). Setting `KUBEADP_API_ALLOW_UNAUTHENTICATED=true` disables bearer enforcement on `/api/v1` and `/metrics` (A2A routes still require jobset HMAC credentials).
+   - *Impact*: When `api_allow_unauthenticated` is enabled, any process capable of routing traffic to port 8002 can call `/api/v1`.
+   - *Workaround*: Provide `KUBEADP_API_TOKEN_FILE` in production and enforce Kubernetes `CiliumNetworkPolicy`.
 
 2. **agy self-termination (`self-terminated` state)**
    - *Statement*: `agy` has been observed to exit cleanly after about 4.5-5 minutes while blocked on a long-running shell command, with no error and no signal received. A process that ends with exit status 137/143 and no structured error JSON is classified `self-terminated`, distinct from `failed`.
@@ -61,3 +61,8 @@ This document lists the architectural constraints, design limitations, and opera
     - *Statement*: `agent-run log` and `agent-run tail` emit captured job logs as raw text combining `agent-run` prefixed lines and `agy` NDJSON event streams. Neither the CLI nor the server performs human-readable formatting or pretty-printing, and none is planned.
     - *Impact*: Reviewing execution progress directly from terminal output requires reading raw JSON records or piping the stream through external tools.
     - *Workaround*: Filter structured step updates using `jq`: `agent-run log <id> | grep '^{' | jq -c 'select(.event=="step_update") | .step_update | {step_index,state,step_type,tool_name}'`.
+
+13. **`models` and `remote-control` are `agy`-only**
+    - *Statement*: `GET /api/v1/models` and `/api/v1/remote-control/*` invoke `agy` directly rather than dispatching through the `Engine` trait.
+    - *Impact*: Pods without `agy` or running `claude`/`opencode` workloads cannot list models or manage remote control via those endpoints.
+    - *Workaround*: Configure explicit model IDs via `--model` / `AGENT_RUN_DEFAULT_MODEL`.

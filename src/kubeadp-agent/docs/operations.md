@@ -6,7 +6,7 @@ This document covers operational health diagnostics, retention policies, state r
 
 - `agent-run info`: Inspects server runtime status, active configuration values, disk space on `/workspace` and state roots, memory allocation, and toolchain versions.
 - `agent-run projects`: Displays repository projects under `/workspace`, showing current tracking branch, HEAD commit hash, and active/total job counts.
-- `agent-run quota`: Inspects remaining model provider quotas (Gemini / Claude+GPT) across 5-hour and weekly rate-limit windows. Pass `--fresh` to bypass the 60-second in-memory cache.
+- `agent-run quota`: Reads cached unified quota snapshots (`QuotaSnapshot`) and policy admission decision (`QuotaDecision`) from `GET /api/v1/quota` (read-only; never calls upstream providers). Use `POST /api/v1/quota/refresh` (rate-limited 1/5s per account) to refresh snapshots on demand, or `GET /api/v1/quota/decisions` to inspect the last 100 admission decisions. Pass `--fresh` to `agent-run quota` to bypass the 60-second local CLI cache.
 - `agent-run models`: Queries the underlying `agy` binary to verify model availability and system aliases.
 
 ## Logs and State Management

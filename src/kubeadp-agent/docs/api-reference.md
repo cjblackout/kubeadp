@@ -18,10 +18,11 @@ This document specifies the HTTP wire protocols, REST endpoints, Server-Sent Eve
 
 ## Error Model and Taxonomy
 
-Failed requests return JSON with HTTP status 400, 404, 409, 500, or 503:
+Failed requests return JSON with HTTP status 400, 401, 403, 404, 409, 413, 415, 422, 429, 500, 501, or 503:
 ```json
 {"error": "<human readable message>", "code": "<machine_readable_code>"}
 ```
+`EngineError::Unsupported` (501) and `EngineError::UnknownEngine` (400) additionally include `"engine": "<id>"`. `ErrorKind` (`core/error.rs`) maps `Invalid` -> 400, `Forbidden` -> 403, `NotFound` -> 404, `Conflict` -> 409, `TooManyRequests` -> 429 (`provider_quota_denied`), `Internal` -> 500.
 
 ### Rejection Shape 
 
@@ -82,32 +83,48 @@ oversized body, or a malformed query/path parameter -- also answers the same
 | 400 | `worktree_in_use` | Worktree path is currently checked out by another process. |
 | 400 | `worktree_not_found` | Worktree directory does not exist. |
 | 400 | `worktree_removal_failed`| Worktree deletion left non-bookkeeping files on disk. |
+| 403 | `jobset_creator_required` | `jobset_id` supplied without valid jobset creator proof. |
+| 403 | `jobset_route_forbidden` | Jobset-authenticated caller attempted a route outside job control. |
+| 403 | `job_not_controlled` | Jobset-authenticated caller does not control the target job or jobset. |
 | 403 | `remote_control_disabled` | Remote control daemon management is disabled on the server (`AGENT_RUN_REMOTE_CONTROL`). |
 | 404 | `auth_not_in_progress` | No interactive OAuth process is currently parked. |
 | 404 | `job_not_found` | Job ID or prefix does not match any database record. |
+| 404 | `jobset_not_found` | Jobset ID has no registered members in this process. |
 | 404 | `log_not_found` | No log file exists on disk for the specified job. |
+| 404 | `not_found` | Unknown `/api/v1/*` path or missing run/session. |
+| 404 | `session_not_found` | Named session does not exist on the orchestrator. |
 | 409 | `auth_in_progress` | An interactive OAuth flow is already active on the server. |
+| 409 | `not_attachable` | Session engine does not support WebSocket terminal attach. |
+| 409 | `not_running` | `mode=rw` attach attempted while session is not running. |
+| 409 | `session_defined_in_file` | `PUT`/`DELETE` attempted on a config-file-defined session. |
+| 409 | `too_many_sessions` | Maximum of 256 API-applied sessions reached. |
+| 409 | `writer_busy` | Another `rw` attachment is already active on the session. |
 | 413 | `too_large` | Request body exceeds the server's body-size limit. |
 | 415 | `invalid_content_type` | Body present without `application/json` content type. |
 | 422 | `invalid_body` | Well-formed JSON with missing or invalid handler fields. |
-| 429 | `rate_limited` | Bearer-auth failures exceeded the per-peer threshold within the window (with `Retry-After`). |
+| 429 | `provider_quota_denied` | Quota policy (`strict`) denied job start or retry. |
+| 429 | `rate_limited` | Auth failures, quota refresh (`1/5s`), session apply (`60/min`), or message injection (`30/min`) exceeded threshold (with `Retry-After`). |
+| 429 | `too_many_attachments` | Maximum of 4 concurrent WebSocket attachments per session reached. |
 | 500 | `internal` | Unclassified I/O, database, or process failure. |
 | 500 | `remote_control_failed` | Remote control daemon execution failed or timed out. |
+| 501 | `unsupported` | Engine does not support the requested run-control endpoint (includes `"engine"`). |
 | 503 | `not_ready` | `/readyz` reports the server cannot serve (`{"error","code":"not_ready"}`). |
 | 503 | `too_many_streams` | Active SSE connections have reached the 64-stream capacity limit. |
-| 401 | `unauthorized` | Bearer token missing or wrong when a token is configured. |
+| 401 | `unauthorized` | Bearer token or jobset credential missing or invalid. |
 
 ## Endpoint Index
 
 | Method | Path | Purpose |
 | :--- | :--- | :--- |
 | `POST` | `/api/v1/jobs` | Launch a new background agent job. |
-| `GET` | `/api/v1/jobs` | List historical and running jobs with optional filters. |
+| `GET` | `/api/v1/jobs` | List historical and running jobs with optional filters (`project`, `status`, `engine`). |
 | `POST` | `/api/v1/jobs/wait` | Block until one or all jobs reach a terminal state. |
+| `POST` | `/api/v1/jobs/repair` | Repair all dangling job worktrees. |
 | `GET` | `/api/v1/jobs/{job_id}` | Retrieve status and metadata for a job. |
 | `DELETE` | `/api/v1/jobs/{job_id}/clean` | Remove worktree, branch, and metadata row. |
 | `POST` | `/api/v1/jobs/{job_id}/kill` | Terminate running job process group. |
 | `POST` | `/api/v1/jobs/{job_id}/retry` | Resume or retry execution in existing worktree. |
+| `POST` | `/api/v1/jobs/{job_id}/repair` | Repair a single job's orphaned worktree. |
 | `POST` | `/api/v1/jobs/{job_id}/commit` | Commit worktree changes. |
 | `POST` | `/api/v1/jobs/{job_id}/discard` | Delete named untracked files from worktree. |
 | `GET` | `/api/v1/jobs/{job_id}/export` | Export committed changes as patch or tar stream. |
@@ -118,13 +135,42 @@ oversized body, or a malformed query/path parameter -- also answers the same
 | `GET` | `/api/v1/jobs/{job_id}/cat` | Stream text file content from worktree. |
 | `GET` | `/api/v1/jobs/{job_id}/result` | Fetch structured result response text. |
 | `GET` | `/api/v1/jobs/{job_id}/events` | Stream real-time Server-Sent Events. |
+| `POST` | `/api/v1/jobs/{job_id}/interrupt` | Interrupt running job. |
+| `POST` | `/api/v1/jobs/{job_id}/pause` | Pause or resume job. |
+| `POST` | `/api/v1/jobs/{job_id}/message` | Queue/deliver a message to a running job. |
+| `POST` | `/api/v1/jobs/{job_id}/compact` | Compact job context. |
+| `POST` | `/api/v1/jobs/{job_id}/fork` | Fork job worktree into a new run. |
+| `POST` | `/api/v1/jobs/{job_id}/revert` | Revert or unrevert job worktree to checkpoint. |
+| `GET` | `/api/v1/jobs/{job_id}/todo` | Get structured todo list for a job. |
+| `GET` | `/api/v1/jobs/{job_id}/permissions` | Get permissions list for a job. |
+| `POST` | `/api/v1/jobsets/{jobset_id}/end` | End a jobset and bump its epoch. |
+| `GET` | `/api/v1/capabilities` | Return per-engine capability tables and server `features` list. |
+| `POST` | `/api/v1/runs/{run_id}/interrupt` | Interrupt a run in `RunRegistry`. |
+| `POST` | `/api/v1/runs/{run_id}/pause` | Pause or resume a run in `RunRegistry`. |
+| `POST` | `/api/v1/runs/{run_id}/compact` | Compact a run in `RunRegistry`. |
+| `POST` | `/api/v1/runs/{run_id}/fork` | Fork a run in `RunRegistry`. |
+| `POST` | `/api/v1/runs/{run_id}/revert` | Revert or unrevert a run in `RunRegistry`. |
+| `GET` | `/api/v1/runs/{run_id}/todo` | Get structured todo list for a run. |
+| `GET` | `/api/v1/runs/{run_id}/permissions` | Get permissions list for a run. |
+| `GET` | `/api/v1/sessions` | List supervised orchestrator sessions (orchestrator only). |
+| `GET` | `/api/v1/sessions/{name}` | Get status and metadata for a session (orchestrator only). |
+| `PUT` | `/api/v1/sessions/{name}` | Create or update a dynamic session (orchestrator only). |
+| `DELETE` | `/api/v1/sessions/{name}` | Delete a dynamic session (orchestrator only). |
+| `POST` | `/api/v1/sessions/{name}/start` | Start or resume a session (orchestrator only). |
+| `POST` | `/api/v1/sessions/{name}/stop` | Stop/pause a session (orchestrator only). |
+| `POST` | `/api/v1/sessions/{name}/restart` | Stop and respawn a session (orchestrator only). |
+| `GET` | `/api/v1/sessions/{name}/log` | Read redacted session ring-buffer tail (orchestrator only). |
+| `POST` | `/api/v1/sessions/{name}/message` | Inject a sanitized message into a session (orchestrator only). |
+| `GET` | `/api/v1/sessions/{name}/attach` | WebSocket terminal attach to a session (orchestrator only). |
 | `GET` | `/api/v1/projects` | List available workspace repository projects. |
 | `POST` | `/api/v1/gc` | Garbage collect terminal jobs. |
 | `POST` | `/api/v1/init` | Verify/initialize state and extract secret files. |
 | `GET` | `/api/v1/auth/status` | Query validity of stored agent credentials. |
 | `GET` | `/api/v1/info` | Snapshot server capability, config, and disk health. |
 | `GET` | `/api/v1/models` | List supported agent model aliases. |
-| `GET` | `/api/v1/quota` | Query provider token quotas and rate limits. |
+| `GET` | `/api/v1/quota` | Read cached quota snapshots and policy decision (no provider calls). |
+| `POST` | `/api/v1/quota/refresh` | Refresh provider quota snapshots (rate-limited 1/5s per account). |
+| `GET` | `/api/v1/quota/decisions` | Return the last 100 quota admission decisions. |
 | `POST` | `/api/v1/remote-control/enable` | Enable and start the agy remote-control daemon. |
 | `POST` | `/api/v1/remote-control/disable` | Stop the agy remote-control daemon. |
 | `GET` | `/api/v1/remote-control/status` | Query status of the agy remote-control daemon. |
@@ -227,7 +273,10 @@ Errors: 400 `path_not_found`, `worktree_not_found`.
 - `GET /api/v1/projects`: Returns list of available Git repos with checkout branch, head commit, and job count.
 - `GET /api/v1/info`: Returns server version, roots, memory status, disk space, and toolchain versions.
 - `GET /api/v1/models`: Returns list of models supported by the server agent installation.
-- `GET /api/v1/quota`: Query `?fresh=true|false`. Returns quota windows and remaining request percentages.
+- `GET /api/v1/quota`: Read-only cached quota snapshots and current policy decision (`{"buckets":[],"fetched_at":null,"pacing":[],"snapshots":[...],"decision":{...}}`). Never calls a provider.
+- `POST /api/v1/quota/refresh`: Optional JSON body `{"engine":"...","account_key":"..."}`. Refreshes provider quota snapshots (rate-limited to 1 request per 5 seconds per `(engine, account_key)`). Returns `{"snapshots":[...]}`.
+- `GET /api/v1/quota/decisions`: Returns `{"decisions":[...]}` with the last 100 quota admission decisions.
+- `GET /api/v1/capabilities`: Returns `{"capabilities":[...],"features":[...]}` (`features` always includes `"quota.v2"`, and `"sessions.apply"`, `"session.attach"` on orchestrators).
 - `POST /api/v1/gc`: Request fields: `older_than`, `project`, `max_jobs`, `dry_run`, `purge_logs`. Deletes expired jobs.
 
 ---
@@ -242,7 +291,7 @@ Errors: 400 `path_not_found`, `worktree_not_found`.
 
 ## Authentication and Health Endpoints
 
-- **Bearer security**: Every `/api/v1/*` route lives in one authenticated sub-router. When a bearer token is configured (agent-orchestrate via `AGENT_ORCHESTRATE_TOKEN` / `AGENT_ORCHESTRATE_TOKEN_FILE`), every `/api/v1` route -- read and write alike -- requires `Authorization: Bearer <token>` and answers `401 {"error":"unauthorized","code":"unauthorized"}` otherwise; comparison is constant-time and repeated failures are throttled per peer to `429 rate_limited` with `Retry-After`. When no token is configured (agent-run-api's network-policy-only model) the same routes are reachable without credentials and the responses are unchanged. The liveness and readiness probes are never gated.
+- **Bearer security**: Every `/api/v1/*` route lives in one authenticated sub-router. Servers refuse to start without a bearer token (`KUBEADP_API_TOKEN_FILE` / `AGENT_ORCHESTRATE_TOKEN_FILE`) unless `KUBEADP_API_ALLOW_UNAUTHENTICATED` is enabled. When a token is configured, every `/api/v1` route -- read and write alike -- requires `Authorization: Bearer <token>` (or jobset identity headers `X-Jobset-Id`, `X-Jobset-Secret`, `X-Agent-Id`, `X-Agent-Proof` on allowed job-control routes) and answers `401 {"error":"unauthorized","code":"unauthorized"}` otherwise; comparison is constant-time and repeated failures are throttled per peer to `429 rate_limited` with `Retry-After`. The `/healthz` and `/readyz` probes are never gated.
 - `GET /api/v1/auth/status`: Returns `{"authenticated": bool}` without spawning agent.
 - `POST /api/v1/auth`: Starts OAuth flow. Returns 200 with `{authenticated: true}` or `{authenticated: false, oauth_url: "..."}`. Returns 409 `auth_in_progress` if a flow is already parked.
 - `POST /api/v1/auth/code`: Body `{"code": "..."}`. Relays authorization code to parked process. Returns 200 on success. Returns 404 `auth_not_in_progress` if no flow is parked.
