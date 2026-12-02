@@ -111,6 +111,7 @@ rules:
     - "agents/worker/projects"
     - "agents/worker/jobs"
     - "agents/worker/auth"
+    - "agents/quota"
   verbs: ["get"]
 - apiGroups: ["kubeadp.io"]
   resources:

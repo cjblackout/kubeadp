@@ -23,6 +23,8 @@ var Implemented = map[string]string{
 	"GET /api/v1/models":                    "Models",
 	"GET /api/v1/projects":                  "Projects",
 	"GET /api/v1/quota":                     "Quota",
+	"GET /api/v1/quota/decisions":           "QuotaDecisions",
+	"POST /api/v1/quota/refresh":            "RefreshQuota",
 	"GET /api/v1/remote-control/status":     "RemoteControlStatus",
 	"GET /api/v1/runs/{run_id}/permissions": "Permissions",
 	"GET /api/v1/runs/{run_id}/todo":        "Todo",
@@ -67,8 +69,6 @@ var Implemented = map[string]string{
 // NotExposed lists worker/server routes deliberately omitted from this client with reasons.
 var NotExposed = map[string]string{
 	"GET /metrics":                       "Prometheus metrics endpoint scraped by cluster monitoring; not client API",
-	"GET /api/v1/quota/decisions":        "Quota is read/refreshed through the operator's own REST API",
-	"POST /api/v1/quota/refresh":         "Quota is read/refreshed through the operator's own REST API",
 	"GET /api/v1/sessions/{name}/attach": "WebSocket terminal proxied by the server's terminal route",
 	"GET /healthz":                       "Liveness probe outside /api/v1 (covered by client.Healthz)",
 	"GET /readyz":                        "Readiness probe outside /api/v1 (covered by client.Readyz)",

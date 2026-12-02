@@ -387,8 +387,12 @@ func (s *Server) setupRoutes() *chi.Mux {
 			agentTerminalHandler := handlers.NewAgentTerminalHandler(s.k8sClient, s.clientset, s.restConfig)
 			r.With(s.authzMiddleware).Get("/{name}/terminal", agentTerminalHandler.ServeTerminal)
 
-			// Agent Worker endpoints (M6)
+			// Agent provider quota v2 endpoints
 			agentWorkerHandler := handlers.NewAgentWorkerHandler(s.k8sClient, s.clusterDomain)
+			r.With(s.authzMiddleware).Get("/{name}/quota", agentWorkerHandler.QuotaV2)
+			r.With(s.authzMiddleware).Post("/{name}/quota/refresh", agentWorkerHandler.QuotaRefresh)
+
+			// Agent Worker endpoints (M6)
 			r.Route("/{name}/worker", func(wr chi.Router) {
 				wr.With(s.authzMiddleware).Get("/info", agentWorkerHandler.Info)
 				wr.With(s.authzMiddleware).Get("/capabilities", agentWorkerHandler.Capabilities)

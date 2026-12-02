@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -98,6 +99,9 @@ type admission struct {
 	reason  string
 	message string
 	requeue time.Duration
+	// denied marks a hard refusal (provider quota Strict mode) as opposed to a
+	// wait: the calling code records an action failure instead of queueing.
+	denied bool
 }
 
 // admitRetry decides whether the retry of a finished Job may start now.
@@ -141,6 +145,25 @@ func (r *JobReconciler) admitRetry(ctx context.Context, job *kubeadpv1alpha1.Job
 			return admission{reason: kubeadpv1alpha1.ReasonActionWaitingForQuota,
 				message: fmt.Sprintf("Agent %q quota is used up (max: %d per %ds)", agentName, cfg.quota.MaxJobStarts, cfg.quota.WindowSeconds),
 				requeue: delay}, nil
+		}
+
+		// Provider-backed quota: Strict refuses the retry at once; Warn and Audit
+		// allow it (a warning is recorded by the caller).
+		if cfg.quota.Provider != nil && r.Gate != nil {
+			worker, err := buildWorkerClientForAgent(ctx, r.Client, agent)
+			if err != nil {
+				return admission{}, err
+			}
+			dec, err := r.Gate.Check(ctx, worker, agent, cfg.quota.Provider, QuotaKindRetry, r.Recorder)
+			if err != nil {
+				return admission{}, err
+			}
+			if !dec.Allowed {
+				r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "QuotaDenied", "Retry",
+					"Provider quota denied retry (can use %d%%): %s", dec.CanUsePercent, strings.Join(dec.Reasons, "; "))
+				return admission{ok: false, denied: true, reason: kubeadpv1alpha1.ReasonProviderQuotaDenied,
+					message: fmt.Sprintf("Provider quota denied retry (can use %d%%): %s", dec.CanUsePercent, strings.Join(dec.Reasons, "; "))}, nil
+			}
 		}
 	}
 	return admission{ok: true}, nil

@@ -44,6 +44,35 @@ var (
 		},
 		[]string{"agent", "namespace"},
 	)
+
+	// QuotaRemainingPercent is the remaining provider quota percentage per
+	// agent, engine, window and group, from the latest evaluated snapshot.
+	QuotaRemainingPercent = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Name: "kubeadp_quota_remaining_percent",
+			Help: "Remaining provider quota percentage per agent, engine, window and group",
+		},
+		[]string{"agent", "engine", "window", "group"},
+	)
+
+	// QuotaCanUsePercent is the combined can-use percentage an agent can
+	// safely start new work with, per agent and workload kind.
+	QuotaCanUsePercent = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Name: "kubeadp_quota_can_use_percent",
+			Help: "Provider quota can-use percentage per agent and workload kind",
+		},
+		[]string{"agent", "kind"},
+	)
+
+	// QuotaDecisionsTotal counts quota gate decisions by mode and result.
+	QuotaDecisionsTotal = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "kubeadp_quota_decisions_total",
+			Help: "Number of provider quota gate decisions by mode and result",
+		},
+		[]string{"mode", "result"},
+	)
 )
 
 func init() {
@@ -52,5 +81,8 @@ func init() {
 		JobDurationSeconds,
 		AgentCapacity,
 		AgentQueueLength,
+		QuotaRemainingPercent,
+		QuotaCanUsePercent,
+		QuotaDecisionsTotal,
 	)
 }

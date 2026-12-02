@@ -129,6 +129,11 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 				logger.V(1).Info("cannot decide whether a retry may start, it waits", "job", job.Name, "error", err)
 				adm = admission{reason: kubeadpv1alpha1.ReasonActionWaitingForAgent, message: err.Error(), requeue: DefaultQueuedRequeueDelay}
 			}
+			if adm.denied {
+				// Provider quota in Strict mode rejects the retry outright: it never waits.
+				record(req, "", errors.New(adm.message))
+				continue
+			}
 			if !adm.ok {
 				blocked = &adm
 				waiting = append(waiting, req)

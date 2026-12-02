@@ -29,6 +29,7 @@ rules:
     - "agents/worker/projects"
     - "agents/worker/jobs"
     - "agents/worker/auth"
+    - "agents/quota"
     - "agentsessions/logs"
     - "agentsessions/terminal"
   verbs: ["get"]
@@ -68,6 +69,7 @@ rules:
     - "agents/worker/projects"
     - "agents/worker/jobs"
     - "agents/worker/auth"
+    - "agents/quota"
     - "agentsessions/logs"
     - "agentsessions/terminal"
   verbs: ["get"]
@@ -89,6 +91,7 @@ rules:
     - "jobs/quota-override"
     - "agentsessions/input"
     - "agentsessions/terminal"
+    - "agents/quota"
   verbs: ["update"]
 - apiGroups: ["kubeadp.io"]
   resources: ["cronjobs/trigger"]
