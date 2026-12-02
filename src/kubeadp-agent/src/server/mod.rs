@@ -186,7 +186,9 @@ pub fn router_with_sessions(
     sessions_state: Option<Arc<sessions::SessionsApiState>>,
 ) -> Router {
     if let Some(state) = sessions_state {
-        router.merge(sessions::router(state))
+        router
+            .merge(sessions::router(state.clone()))
+            .layer(axum::Extension(state))
     } else {
         router
     }
@@ -3721,6 +3723,46 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    #[cfg(feature = "engine")]
+    async fn test_capabilities_worker_router_omits_session_features() {
+        let reg = std::sync::Arc::new(crate::engine::EngineRegistry::new());
+        let app = capabilities_router(reg);
+        let res = app
+            .oneshot(get_request("/api/v1/capabilities"))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let value = body_json(res).await;
+        let features = value["features"].as_array().unwrap();
+        assert!(features.iter().any(|v| v == "quota.v2"));
+        assert!(!features.iter().any(|v| v == "sessions.apply"));
+        assert!(!features.iter().any(|v| v == "session.attach"));
+    }
+
+    #[tokio::test]
+    #[cfg(feature = "engine")]
+    async fn test_capabilities_orchestrator_router_includes_session_features() {
+        let reg = std::sync::Arc::new(crate::engine::EngineRegistry::new());
+        let base = capabilities_router(reg);
+        let api_state = super::sessions::SessionsApiState::new(
+            Arc::default(),
+            Default::default(),
+            Arc::default(),
+        );
+        let app = super::router_with_sessions(base, Some(api_state));
+        let res = app
+            .oneshot(get_request("/api/v1/capabilities"))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let value = body_json(res).await;
+        let features = value["features"].as_array().unwrap();
+        assert!(features.iter().any(|v| v == "quota.v2"));
+        assert!(features.iter().any(|v| v == "sessions.apply"));
+        assert!(features.iter().any(|v| v == "session.attach"));
     }
 
     #[tokio::test]

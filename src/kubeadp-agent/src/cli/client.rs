@@ -471,16 +471,9 @@ pub fn dispatch(cli: &Cli, base_url: &str) -> ! {
                 "?fresh=false"
             };
             let agent = build_agent(Some(ordinary_read_timeout()));
-            exit_output(
-                &call(
-                    &agent,
-                    "GET",
-                    &format!("{base}{API_PREFIX}/quota{subpath}"),
-                    None,
-                    json_mode,
-                ),
-                json_mode,
-            )
+            let url = format!("{base}{API_PREFIX}/quota{subpath}");
+            let output = call_quota(&agent, &url, json_mode);
+            exit_output(&output, json_mode)
         }
         Commands::Files(args) => {
             let mut subpath = String::from("/files");
@@ -1145,6 +1138,268 @@ fn call(
         },
         Err(err) => http_error(url, err, json_mode),
     }
+}
+
+/// Calls `GET /api/v1/quota` and renders the unified quota snapshot response
+/// into a [`CommandOutput`], falling back to legacy [`CommandOutput`] for
+/// older workers.
+fn call_quota(agent: &ureq::Agent, url: &str, json_mode: bool) -> CommandOutput {
+    match agent.get(url).call() {
+        Ok(response) => match response.into_json::<Value>() {
+            Ok(val) => match parse_quota_response(val) {
+                Ok(output) => output,
+                Err(err) => fatal(
+                    &format!("invalid quota response from agent-run API at {url}: {err}"),
+                    json_mode,
+                ),
+            },
+            Err(err) => fatal(
+                &format!("invalid JSON in response from agent-run API at {url}: {err}"),
+                json_mode,
+            ),
+        },
+        Err(err) => http_error(url, err, json_mode),
+    }
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct UnifiedQuotaResponse {
+    #[serde(default)]
+    snapshots: Vec<crate::core::quota::model::QuotaSnapshot>,
+    decision: Option<crate::core::quota::policy::QuotaDecision>,
+}
+
+fn format_window_name(name: crate::core::quota::model::WindowName) -> &'static str {
+    use crate::core::quota::model::WindowName;
+    match name {
+        WindowName::FiveHour => "Five Hour Limit Remaining",
+        WindowName::Weekly => "Weekly Limit Remaining",
+        WindowName::RequestsPerMinute => "Requests/min",
+        WindowName::TokensPerMinute => "Tokens/min",
+        WindowName::Budget => "Budget",
+    }
+}
+
+fn format_percent(pct: f64) -> String {
+    if (pct - pct.round()).abs() < 0.05 {
+        format!("{}%", pct.round() as i64)
+    } else {
+        format!("{pct:.1}%")
+    }
+}
+
+fn format_quota_human_until(resets_at: &str, now: chrono::DateTime<chrono::Utc>) -> String {
+    let reset = match chrono::DateTime::parse_from_rfc3339(resets_at) {
+        Ok(dt) => dt.with_timezone(&chrono::Utc),
+        Err(_) => return "-".to_string(),
+    };
+    let secs = reset.signed_duration_since(now).num_seconds().max(0);
+    let days = secs.div_euclid(86_400);
+    let hours = (secs % 86_400).div_euclid(3_600);
+    let mins = (secs % 3_600).div_euclid(60);
+    if days > 0 {
+        format!("{days}d {hours}h")
+    } else if hours > 0 {
+        format!("{hours}h {mins}m")
+    } else if secs < 60 {
+        format!("{secs}s")
+    } else {
+        format!("{mins}m")
+    }
+}
+
+/// Parses a `GET /api/v1/quota` JSON payload: tries the unified quota snapshot
+/// shape first, then falls back to a legacy [`CommandOutput`] for older workers.
+fn parse_quota_response(val: Value) -> Result<CommandOutput> {
+    parse_quota_response_at(val, chrono::Utc::now())
+}
+
+fn parse_quota_response_at(
+    val: Value,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<CommandOutput> {
+    // Try unified quota response first (must have `snapshots` or `decision`,
+    // and must not be a legacy `CommandOutput` with `stdout_lines`).
+    if val.get("stdout_lines").is_none() {
+        if let Ok(unified) = serde_json::from_value::<UnifiedQuotaResponse>(val.clone()) {
+            if unified.decision.is_some() || !unified.snapshots.is_empty() {
+                return Ok(render_unified_quota(&unified, val, now));
+            }
+        }
+    }
+
+    // Fall back to legacy CommandOutput from older workers.
+    serde_json::from_value::<CommandOutput>(val)
+        .context("expected unified quota response or CommandOutput")
+}
+
+fn render_unified_quota(
+    unified: &UnifiedQuotaResponse,
+    raw: Value,
+    now: chrono::DateTime<chrono::Utc>,
+) -> CommandOutput {
+    use crate::core::quota::model::WindowName;
+
+    let mut output = CommandOutput::new(raw);
+
+    struct Row {
+        group: String,
+        limit: String,
+        remaining_percent: f64,
+        used_percent: f64,
+        resets_at: String,
+        is_weekly: bool,
+    }
+
+    let mut rows = Vec::new();
+    let mut non_agy_notes = Vec::new();
+
+    for snap in &unified.snapshots {
+        for w in &snap.windows {
+            let group = if snap.engine != "agy" {
+                if let Some(provider) = &snap.provider {
+                    format!("{provider}/{}", w.group)
+                } else if w.group == "account" || w.group == "default" {
+                    format!("{}/{}", snap.engine, w.group)
+                } else {
+                    w.group.clone()
+                }
+            } else {
+                w.group.clone()
+            };
+            rows.push(Row {
+                group,
+                limit: format_window_name(w.name).to_string(),
+                remaining_percent: w.remaining_percent,
+                used_percent: w.used_percent,
+                resets_at: w.resets_at.clone(),
+                is_weekly: w.name == WindowName::Weekly,
+            });
+        }
+        if snap.engine != "agy" {
+            let mut note = format!(
+                "{} ({:?}, via {:?})",
+                snap.provider.as_deref().unwrap_or(&snap.engine),
+                snap.source,
+                snap.via
+            );
+            if let Some(n) = &snap.note {
+                note.push_str(&format!(": {n}"));
+            }
+            non_agy_notes.push(note);
+        }
+    }
+
+    if !rows.is_empty() {
+        let group_w = rows
+            .iter()
+            .map(|r| r.group.len())
+            .max()
+            .unwrap_or("GROUP".len())
+            .max("GROUP".len());
+        let limit_w = rows
+            .iter()
+            .map(|r| r.limit.len())
+            .max()
+            .unwrap_or("LIMIT".len())
+            .max("LIMIT".len());
+
+        output.push_out(format!(
+            "{:<g$}  {:<l$}  {:>9}  {:>20}  {:>6}",
+            "GROUP",
+            "LIMIT",
+            "REMAINING",
+            "RESETS (UTC)",
+            "IN",
+            g = group_w,
+            l = limit_w,
+        ));
+        for r in &rows {
+            output.push_out(format!(
+                "{:<g$}  {:<l$}  {:>9}  {:>20}  {:>6}",
+                r.group,
+                r.limit,
+                format_percent(r.remaining_percent),
+                r.resets_at,
+                format_quota_human_until(&r.resets_at, now),
+                g = group_w,
+                l = limit_w,
+            ));
+        }
+
+        for r in &rows {
+            if r.is_weekly {
+                if let Some(pace) =
+                    crate::core::quota::pacing::weekly_pace(r.used_percent, &r.resets_at, now)
+                {
+                    let verdict = if pace.over_pace {
+                        "OVER PACE"
+                    } else {
+                        "within pace"
+                    };
+                    output.push_out(format!(
+                        "pacing: {} weekly: used {}%, day {} of 7, allowance {:.1}% -> {}",
+                        r.group,
+                        r.used_percent.round() as i64,
+                        pace.window_day,
+                        pace.allowed_used,
+                        verdict
+                    ));
+                }
+            }
+        }
+
+        for r in &rows {
+            if r.remaining_percent <= 10.0 {
+                output.push_err(format!(
+                    "warning: {} {} is at {} (resets {})",
+                    r.group,
+                    r.limit,
+                    format_percent(r.remaining_percent),
+                    r.resets_at
+                ));
+            }
+        }
+
+        for r in &rows {
+            if r.is_weekly {
+                if let Some(pace) =
+                    crate::core::quota::pacing::weekly_pace(r.used_percent, &r.resets_at, now)
+                {
+                    if pace.over_pace {
+                        output.push_err(format!(
+                            "warning: {} weekly quota is over its daily pace (used {}%, allowance {:.1}% on day {} of 7): delegate to a Qwen task instead",
+                            r.group,
+                            r.used_percent.round() as i64,
+                            pace.allowed_used,
+                            pace.window_day
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    for note in non_agy_notes {
+        output.push_out(format!("source: {note}"));
+    }
+
+    if let Some(decision) = &unified.decision {
+        let mode = serde_json::to_value(decision.mode)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_string))
+            .unwrap_or_else(|| format!("{:?}", decision.mode).to_lowercase());
+        let mut line = format!(
+            "decision: mode={}, can_use={:.1}%, allowed={}",
+            mode, decision.can_use_percent, decision.allowed
+        );
+        if !decision.reasons.is_empty() {
+            line.push_str(&format!(" ({})", decision.reasons.join("; ")));
+        }
+        output.push_out(line);
+    }
+
+    output
 }
 
 /// Streams a response body to `writer` using `std::io::copy` and flushes at
@@ -3290,5 +3545,154 @@ mod tests {
         assert_eq!(remote_control_read_timeout(), Duration::from_secs(250));
 
         std::env::remove_var("AGENT_RUN_HTTP_TIMEOUT_SECS");
+    }
+
+    #[test]
+    fn quota_renders_agy_table_pacing_warnings_and_decision() {
+        let now = chrono::DateTime::parse_from_rfc3339("2026-09-30T15:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        let payload = json!({
+            "buckets": [],
+            "fetched_at": null,
+            "pacing": [],
+            "snapshots": [{
+                "engine": "agy",
+                "account_key": "default",
+                "source": "native",
+                "via": "probe",
+                "fetched_at": "2026-09-30T14:59:00Z",
+                "windows": [
+                    {
+                        "name": "weekly",
+                        "group": "Gemini Models",
+                        "used_percent": 95.0,
+                        "remaining_percent": 5.0,
+                        "resets_at": "2026-09-30T17:45:53Z",
+                        "provider_status": "allowed",
+                        "enforced": true
+                    },
+                    {
+                        "name": "five_hour",
+                        "group": "Claude and GPT models",
+                        "used_percent": 0.0,
+                        "remaining_percent": 100.0,
+                        "resets_at": "2026-09-30T21:52:58Z",
+                        "provider_status": "allowed",
+                        "enforced": true
+                    }
+                ]
+            }],
+            "decision": {
+                "mode": "warn",
+                "allowed": true,
+                "would_deny": false,
+                "reasons": [],
+                "can_use_percent": 5.0,
+                "stale": false,
+                "refreshed": false,
+                "engine": "agy",
+                "decided_at": "2026-09-30T15:00:00Z"
+            }
+        });
+
+        let out = parse_quota_response_at(payload.clone(), now).unwrap();
+        assert_eq!(out.exit_code, 0);
+        assert_eq!(out.data, payload);
+
+        let stdout = out.stdout_lines.join("\n");
+        assert!(stdout.contains("GROUP"));
+        assert!(stdout.contains("LIMIT"));
+        assert!(stdout.contains("REMAINING"));
+        assert!(stdout.contains("RESETS (UTC)"));
+        assert!(stdout.contains("IN"));
+        assert!(stdout.contains("Gemini Models"));
+        assert!(stdout.contains("Weekly Limit Remaining"));
+        assert!(stdout.contains("5%"));
+        assert!(stdout.contains("2h 45m"));
+        assert!(stdout.contains("Claude and GPT models"));
+        assert!(stdout.contains("100%"));
+        assert!(stdout.contains("pacing: Gemini Models weekly:"));
+        assert!(stdout.contains("OVER PACE"));
+        assert!(stdout.contains("decision: mode=warn, can_use=5.0%, allowed=true"));
+
+        let stderr = out.stderr_lines.join("\n");
+        assert!(stderr.contains("warning: Gemini Models Weekly Limit Remaining is at 5%"));
+        assert!(stderr.contains("warning: Gemini Models weekly quota is over its daily pace"));
+    }
+
+    #[test]
+    fn quota_empty_snapshots_renders_decision_only() {
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-02T02:54:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        let payload = json!({
+            "buckets": [],
+            "fetched_at": null,
+            "pacing": [],
+            "snapshots": [],
+            "decision": {
+                "mode": "off",
+                "allowed": true,
+                "would_deny": false,
+                "reasons": [],
+                "can_use_percent": 100.0,
+                "stale": false,
+                "refreshed": false,
+                "engine": "opencode",
+                "decided_at": "2026-12-02T02:54:00Z"
+            }
+        });
+
+        let out = parse_quota_response_at(payload.clone(), now).unwrap();
+        assert_eq!(out.exit_code, 0);
+        assert_eq!(out.data, payload);
+        assert_eq!(
+            out.stdout_lines,
+            vec!["decision: mode=off, can_use=100.0%, allowed=true"]
+        );
+        assert!(out.stderr_lines.is_empty());
+    }
+
+    #[test]
+    fn quota_falls_back_to_legacy_command_output() {
+        let legacy = json!({
+            "exit_code": 0,
+            "stdout_lines": ["GROUP  LIMIT  REMAINING  RESETS (UTC)  IN"],
+            "stderr_lines": [],
+            "data": {"buckets": []}
+        });
+        let out = parse_quota_response(legacy).unwrap();
+        assert_eq!(out.exit_code, 0);
+        assert_eq!(
+            out.stdout_lines,
+            vec!["GROUP  LIMIT  REMAINING  RESETS (UTC)  IN"]
+        );
+        assert_eq!(out.data, json!({"buckets": []}));
+    }
+
+    #[test]
+    fn quota_json_passthrough_preserves_unified_payload() {
+        let payload = json!({
+            "buckets": [],
+            "fetched_at": null,
+            "pacing": [],
+            "snapshots": [],
+            "decision": {
+                "mode": "enforce",
+                "allowed": false,
+                "would_deny": true,
+                "reasons": ["weekly quota exhausted"],
+                "can_use_percent": 0.0,
+                "stale": false,
+                "refreshed": true,
+                "engine": "claude",
+                "decided_at": "2026-12-02T02:54:00Z"
+            }
+        });
+        let out = parse_quota_response(payload.clone()).unwrap();
+        assert_eq!(out.data, payload);
+        assert!(out.stdout_lines[0]
+            .contains("mode=enforce, can_use=0.0%, allowed=false (weekly quota exhausted)"));
     }
 }
