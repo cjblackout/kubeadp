@@ -1,41 +1,61 @@
-import { describe, it, expect, vi } from 'vitest';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { ToastProvider } from '../../contexts/ToastContext';
 import { AgentWorkerTabs } from '../AgentWorkerTabs';
-import api, { Agent } from '../../api/client';
+import { api } from '../../api/client';
+import type { Agent } from '../../api/types';
+
+vi.mock('../../api/client', async () => {
+  const actual = await vi.importActual<typeof import('../../api/client')>('../../api/client');
+  return {
+    ...actual,
+    api: {
+      ...actual.api,
+      getAgentWorkerModels: vi.fn(),
+      getAgentWorkerRemoteControlStatus: vi.fn(),
+    },
+  };
+});
+
+vi.mock('../Toast', () => ({
+  useToast: () => ({ addToast: vi.fn() }),
+}));
+
+const mockAgent: Agent = {
+  name: 'qwen-3-8-27b-nested',
+  namespace: 'default',
+  engine: 'opencode',
+  workspaceDir: '/workspace',
+  port: 4096,
+  status: { phase: 'Ready', readyReplicas: 1, desiredReplicas: 1 },
+} as unknown as Agent;
+
+function renderWithQuery(ui: React.ReactElement) {
+  const qc = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
+}
 
 describe('AgentWorkerTabs', () => {
-  const baseAgent: Agent = {
-    name: 'dev-agent',
-    namespace: 'default',
-    workspaceDir: '/workspace',
-    contextsCount: 0,
-    credentialsCount: 0,
-    skillsCount: 0,
-    pluginsCount: 0,
-    serverStatus: { ready: false, suspended: true },
-    createdAt: '2026-01-01T00:00:00Z',
-  };
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
 
-  it('renders an error banner with retry button and suspended hint when models query fails', async () => {
-    const spy = vi.spyOn(api, 'getAgentWorkerModels').mockRejectedValue(new Error('503 Service Unavailable'));
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  it('shows "No models configured for this engine" when models list is empty', async () => {
+    vi.mocked(api.getAgentWorkerModels).mockResolvedValue([]);
+    renderWithQuery(<AgentWorkerTabs agent={mockAgent} tab="models" />);
+    await waitFor(() => {
+      expect(screen.getByText('No models configured for this engine')).toBeInTheDocument();
+    });
+  });
 
-    render(
-      <QueryClientProvider client={qc}>
-        <ToastProvider>
-          <AgentWorkerTabs agent={baseAgent} tab="models" />
-        </ToastProvider>
-      </QueryClientProvider>,
-    );
-
-    await waitFor(() => expect(screen.getByRole('alert')).toBeInTheDocument());
-    expect(screen.getByText(/503 Service Unavailable/)).toBeInTheDocument();
-    expect(screen.getByText(/suspended/i)).toBeInTheDocument();
-
-    fireEvent.click(screen.getByText('Retry'));
-    await waitFor(() => expect(spy).toHaveBeenCalledTimes(2));
-    spy.mockRestore();
+  it('shows "Not available for this engine" when remote-control status returns 501', async () => {
+    const err = Object.assign(new Error('remote control is not supported by engine opencode'), { status: 501 });
+    vi.mocked(api.getAgentWorkerRemoteControlStatus).mockRejectedValue(err);
+    renderWithQuery(<AgentWorkerTabs agent={mockAgent} tab="maintenance" />);
+    await waitFor(() => {
+      expect(screen.getByText('Not available for this engine')).toBeInTheDocument();
+    });
   });
 });

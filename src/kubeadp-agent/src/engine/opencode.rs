@@ -419,6 +419,13 @@ impl Engine for OpenCodeEngine {
             .map_err(|e| EngineError::Internal(e.to_string()))
     }
 
+    fn list_models(
+        &self,
+        config: &crate::core::config::Config,
+    ) -> Result<Vec<(String, String)>, EngineError> {
+        Ok(list_opencode_models(config))
+    }
+
     fn capabilities(&self) -> CapabilityTable {
         // opencode is engine-parity with agy/claude for the job surface (the
         // engine-aware runner provides the same start/status/retry/events
@@ -620,6 +627,104 @@ impl Engine for OpenCodeEngine {
 /// races a still-cold server and is answered with a retryable `503 not_ready`
 /// when it elapses.
 const SESSION_DELIVERY_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+fn opencode_config_path() -> Option<std::path::PathBuf> {
+    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
+        if !xdg.trim().is_empty() {
+            return Some(
+                std::path::PathBuf::from(xdg)
+                    .join("opencode")
+                    .join("opencode.json"),
+            );
+        }
+    }
+    std::env::var("HOME")
+        .ok()
+        .filter(|h| !h.trim().is_empty())
+        .map(|h| {
+            std::path::PathBuf::from(h)
+                .join(".config")
+                .join("opencode")
+                .join("opencode.json")
+        })
+}
+
+/// Extracts `(id, label)` model entries from a parsed `opencode.json`.
+pub fn parse_opencode_models_from_json(val: &serde_json::Value) -> Vec<(String, String)> {
+    let mut models: Vec<(String, String)> = Vec::new();
+    let mut push_unique = |id: String, label: String| {
+        if !id.is_empty() && !models.iter().any(|(existing, _)| existing == &id) {
+            models.push((id, label));
+        }
+    };
+
+    for key in ["provider", "providers"] {
+        if let Some(providers) = val.get(key).and_then(|v| v.as_object()) {
+            for (provider_id, provider_val) in providers {
+                if let Some(model_map) = provider_val.get("models").and_then(|v| v.as_object()) {
+                    for (model_id, model_val) in model_map {
+                        let full_id = if model_id.contains('/') {
+                            model_id.clone()
+                        } else {
+                            format!("{provider_id}/{model_id}")
+                        };
+                        let label = model_val
+                            .get("name")
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or(model_id)
+                            .to_string();
+                        push_unique(full_id, label);
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(default_model) = val.get("model").and_then(|v| v.as_str()) {
+        let trimmed = default_model.trim();
+        if !trimmed.is_empty() {
+            push_unique(trimmed.to_string(), trimmed.to_string());
+        }
+    }
+
+    models
+}
+
+fn list_opencode_models(config: &crate::core::config::Config) -> Vec<(String, String)> {
+    if let Some(path) = opencode_config_path() {
+        if let Ok(raw) = std::fs::read_to_string(&path) {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                let models = parse_opencode_models_from_json(&val);
+                if !models.is_empty() {
+                    return models;
+                }
+            }
+        }
+    }
+
+    // Fallback: try `<opencode_path> models` if the binary is available.
+    if let Ok(output) = std::process::Command::new(&config.opencode_path)
+        .arg("models")
+        .stdin(std::process::Stdio::null())
+        .output()
+    {
+        if output.status.success() {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let mut models = Vec::new();
+            for line in stdout.lines() {
+                let id = line.trim();
+                if !id.is_empty() && !models.iter().any(|(existing, _)| existing == id) {
+                    models.push((id.to_string(), id.to_string()));
+                }
+            }
+            return models;
+        }
+    }
+
+    Vec::new()
+}
 
 #[cfg(test)]
 mod tests {

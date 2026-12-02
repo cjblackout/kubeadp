@@ -118,8 +118,7 @@ fn run_agy_models(config: &Config) -> Result<(String, String)> {
     Ok((stdout, stderr))
 }
 
-pub fn run(config: &Config, args: &ModelsArgs) -> Result<CommandOutput> {
-    let _ = args;
+pub fn list_agy_models(config: &Config) -> Result<Vec<(String, String)>> {
     let (stdout, stderr) = run_agy_models(config)?;
     let models = parse_models(&stdout);
     if models.is_empty() {
@@ -133,7 +132,10 @@ pub fn run(config: &Config, args: &ModelsArgs) -> Result<CommandOutput> {
             stdout.trim()
         );
     }
+    Ok(models)
+}
 
+pub fn format_models_output(models: Vec<(String, String)>) -> CommandOutput {
     // Aligned table header: `MODEL  LABEL` (id column width from the data).
     let id_width = models
         .iter()
@@ -154,7 +156,13 @@ pub fn run(config: &Config, args: &ModelsArgs) -> Result<CommandOutput> {
         .collect();
     output.data["models"] = json!(model_entries);
 
-    Ok(output)
+    output
+}
+
+pub fn run(config: &Config, args: &ModelsArgs) -> Result<CommandOutput> {
+    let _ = args;
+    let models = list_agy_models(config)?;
+    Ok(format_models_output(models))
 }
 
 #[cfg(test)]

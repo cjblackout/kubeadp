@@ -729,6 +729,25 @@ impl Engine for ClaudeEngine {
         }
     }
 
+    /// Claude Code does not expose a `models` subcommand or static model catalog
+    /// file; returns any configured `ANTHROPIC_MODEL` / `CLAUDE_MODEL` env
+    /// override, or an empty list when none is set.
+    fn list_models(
+        &self,
+        _config: &crate::core::config::Config,
+    ) -> Result<Vec<(String, String)>, EngineError> {
+        let mut out = Vec::new();
+        for var in ["ANTHROPIC_MODEL", "CLAUDE_MODEL"] {
+            if let Ok(val) = std::env::var(var) {
+                let trimmed = val.trim();
+                if !trimmed.is_empty() && !out.iter().any(|(id, _)| id == trimmed) {
+                    out.push((trimmed.to_string(), trimmed.to_string()));
+                }
+            }
+        }
+        Ok(out)
+    }
+
     fn capabilities(&self) -> CapabilityTable {
         // The claude job driver (engine-aware runner) provides the full job
         // lifecycle over the same HTTP/CLI surface as agy (S1 engine

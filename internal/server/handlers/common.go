@@ -66,7 +66,7 @@ func writeK8sError(w http.ResponseWriter, title string, err error) {
 // input) and is passed through; anything else is a bad gateway.
 func writeWorkerError(w http.ResponseWriter, err error) {
 	var apiErr *kubeadp.APIError
-	if errors.As(err, &apiErr) && apiErr.Status >= 400 && apiErr.Status < 500 {
+	if errors.As(err, &apiErr) && ((apiErr.Status >= 400 && apiErr.Status < 500) || apiErr.Status == http.StatusNotImplemented) {
 		// A rate limit answer from the worker carries Retry-After; pass it through so
 		// clients (e.g. the explicit quota/refresh probe) know when to retry.
 		if apiErr.RetryAfter != "" {
