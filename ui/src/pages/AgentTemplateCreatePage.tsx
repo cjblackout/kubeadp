@@ -207,7 +207,7 @@ function AgentTemplateCreatePage() {
                 id="kubeadpImage"
                 value={kubeadpImage}
                 onChange={(e) => setKubeadpImage(e.target.value)}
-                placeholder="ghcr.io/cjblackout/kubeadp-agent:2026.12.2"
+                placeholder="ghcr.io/cjblackout/kubeadp-agent:2026.12.3"
                 className={monoInputClass}
               />
             </div>

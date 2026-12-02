@@ -136,7 +136,7 @@ By default the Agent Deployment runs the `kubeadp-agent` image directly: no init
 
 If you don't specify images, kubeadp uses these defaults:
 
-- **Server**: `ghcr.io/cjblackout/kubeadp-agent:2026.12.2`
+- **Server**: `ghcr.io/cjblackout/kubeadp-agent:2026.12.3`
 - **Devbox executor**: `ghcr.io/cjblackout/kubeadp-devbox:latest`
 
 For most users, the defaults work out of the box — you don't need to set `kubeadpImage` or `executorImage`.
@@ -448,7 +448,7 @@ spec:
         name: ai-credentials
 
   # Step 2: Images (optional — defaults work for most cases)
-  # kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:2026.12.2
+  # kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:2026.12.3
   # executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
 
   # Step 3: Workspace
