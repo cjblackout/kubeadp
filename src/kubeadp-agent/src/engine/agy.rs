@@ -420,25 +420,36 @@ impl Engine for AgyEngine {
         session: &SessionDef,
         _resume: ResumeMode,
     ) -> Result<LaunchPlan, EngineError> {
-        let args = vec![
-            "--dangerously-skip-permissions".to_string(),
-            "--mode".to_string(),
-            "accept-edits".to_string(),
-            "--output-format".to_string(),
-            "stream-json".to_string(),
-            "--print".to_string(),
-            "".to_string(),
-            "--input-format".to_string(),
-            "stream-json".to_string(),
-            "--add-dir".to_string(),
-            session.workdir.to_string_lossy().to_string(),
-        ];
-
         let mut env: Vec<(String, String)> = session
             .env
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
+
+        let use_interactive = crate::server::attach::agy_interactive_enabled()
+            && crate::server::attach::probe_agy_interactive(&session.agy_binary);
+
+        let args = if use_interactive {
+            if !env.iter().any(|(k, _)| k == "TERM") {
+                env.push(("TERM".to_string(), "xterm-256color".to_string()));
+            }
+            vec!["--conversation".to_string(), session.name.clone()]
+        } else {
+            vec![
+                "--dangerously-skip-permissions".to_string(),
+                "--mode".to_string(),
+                "accept-edits".to_string(),
+                "--output-format".to_string(),
+                "stream-json".to_string(),
+                "--print".to_string(),
+                "".to_string(),
+                "--input-format".to_string(),
+                "stream-json".to_string(),
+                "--add-dir".to_string(),
+                session.workdir.to_string_lossy().to_string(),
+            ]
+        };
+
         env.sort_by(|a, b| a.0.cmp(&b.0));
 
         Ok(LaunchPlan {

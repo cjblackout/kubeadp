@@ -44,6 +44,9 @@ pub fn outcome_to_error(outcome: DeliverOutcome, run: &Run) -> Result<(), Engine
         DeliverOutcome::NotRunning => Err(EngineError::Internal(
             "session has no live PTY (stopped or paused)".to_string(),
         )),
+        DeliverOutcome::InteractiveAttached => Err(EngineError::Conflict(
+            "interactive TUI is attached to this conversation".to_string(),
+        )),
     }
 }
 
