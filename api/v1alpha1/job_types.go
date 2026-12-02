@@ -63,6 +63,8 @@ const (
 
 	// ReasonAgentError is the reason for Agent errors
 	ReasonAgentError = "AgentError"
+	// ReasonAgentIsOrchestrator is the reason when a Job targets an orchestrator Agent
+	ReasonAgentIsOrchestrator = "AgentIsOrchestrator"
 	// ReasonAgentAtCapacity is the reason for Agent capacity limit
 	ReasonAgentAtCapacity = "AgentAtCapacity"
 	// ReasonQuotaExceeded is the reason for Agent quota limit

@@ -160,6 +160,24 @@ func (h *AgentSessionHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var agent kubeadpv1alpha1.Agent
+	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: req.AgentName}, &agent); err != nil {
+		if apierrors.IsNotFound(err) {
+			writeError(w, http.StatusNotFound, fmt.Sprintf("Agent %q not found", req.AgentName), "")
+			return
+		}
+		writeK8sError(w, "Failed to get agent", err)
+		return
+	}
+	if agent.Namespace != namespace {
+		writeError(w, http.StatusNotFound, fmt.Sprintf("Agent %q not found", req.AgentName), "")
+		return
+	}
+	if agent.Spec.Role != kubeadpv1alpha1.AgentRoleOrchestrator {
+		writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("agent %s is a worker; sessions run on orchestrator agents", req.AgentName), "")
+		return
+	}
+
 	var engine *kubeadpv1alpha1.AgentEngine
 	if req.Engine != "" {
 		eng := kubeadpv1alpha1.AgentEngine(req.Engine)

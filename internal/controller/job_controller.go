@@ -311,6 +311,14 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 			return r.updateJobFailed(ctx, job, kubeadpv1alpha1.ReasonAgentError, err)
 		}
 
+		var agent kubeadpv1alpha1.Agent
+		if err := r.Get(ctx, client.ObjectKey{Namespace: job.Namespace, Name: refName}, &agent); err == nil {
+			if agent.Spec.Role == kubeadpv1alpha1.AgentRoleOrchestrator {
+				return r.updateJobFailed(ctx, job, kubeadpv1alpha1.ReasonAgentIsOrchestrator,
+					fmt.Errorf("agent %s is an orchestrator; jobs run on worker agents (use a session on an orchestrator)", refName))
+			}
+		}
+
 		// Agent always has a server — compute the URL for --attach
 		port := cfg.port
 		if port == 0 {
