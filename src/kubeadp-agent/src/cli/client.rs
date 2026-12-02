@@ -1290,7 +1290,9 @@ fn render_unified_quota(
         }
     }
 
-    if !rows.is_empty() {
+    if rows.is_empty() {
+        output.push_out("no cached snapshot; run with --fresh".to_string());
+    } else {
         let group_w = rows
             .iter()
             .map(|r| r.group.len())
@@ -3649,7 +3651,10 @@ mod tests {
         assert_eq!(out.data, payload);
         assert_eq!(
             out.stdout_lines,
-            vec!["decision: mode=off, can_use=100.0%, allowed=true"]
+            vec![
+                "no cached snapshot; run with --fresh",
+                "decision: mode=off, can_use=100.0%, allowed=true",
+            ]
         );
         assert!(out.stderr_lines.is_empty());
     }

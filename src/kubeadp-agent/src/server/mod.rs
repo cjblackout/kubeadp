@@ -915,10 +915,68 @@ async fn models_cmd(State(config): State<AppState>) -> Response {
     }
 }
 
-/// `GET /api/v1/quota` -- read-only cached quota (never calls a provider).
-async fn quota_cmd(State(config): State<AppState>) -> Response {
+#[derive(Debug, Deserialize, Default)]
+struct QuotaQuery {
+    #[serde(default)]
+    fresh: bool,
+}
+
+fn check_quota_refresh_rate_limit(engine: &str, account_key: &str) -> Result<(), Response> {
+    let mut guard = QUOTA_REFRESH_LIMITER
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    let key = (engine.to_string(), account_key.to_string());
+    let now = std::time::Instant::now();
+    if let Some(last) = guard.get(&key) {
+        let elapsed = now.saturating_duration_since(*last);
+        if elapsed < std::time::Duration::from_secs(5) {
+            let retry_after = (5 - elapsed.as_secs()).max(1);
+            return Err((
+                StatusCode::TOO_MANY_REQUESTS,
+                [("Retry-After", retry_after.to_string())],
+                Json(serde_json::json!({
+                    "error": {
+                        "code": "rate_limited",
+                        "message": format!("quota refresh rate-limited; retry after {retry_after}s"),
+                    }
+                })),
+            )
+                .into_response());
+        }
+    }
+    guard.insert(key, now);
+    Ok(())
+}
+
+/// `GET /api/v1/quota` -- cached quota by default (`fresh=false`), or live
+/// provider refresh when `fresh=true` (rate-limited 1/5s per account_key).
+async fn quota_cmd(
+    State(config): State<AppState>,
+    ApiQuery(query): ApiQuery<QuotaQuery>,
+) -> Response {
+    if query.fresh {
+        let engine = config
+            .default_engine
+            .clone()
+            .unwrap_or_else(|| "agy".to_string());
+        let account_key = config.quota.account_key.clone();
+        if let Err(resp) = check_quota_refresh_rate_limit(&engine, &account_key) {
+            return resp;
+        }
+        let config = Arc::clone(&config);
+        return match run_blocking(move || {
+            quota_refresh_sync(&config, &engine, &account_key)?;
+            quota_cached_response_with_refreshed(&config, true)
+        })
+        .await
+        {
+            Ok(val) => Json(val).into_response(),
+            Err(err) => error_to_response(err),
+        };
+    }
+
     let config = Arc::clone(&config);
-    match run_blocking(move || quota_cached_response(&config)).await {
+    match run_blocking(move || quota_cached_response_with_refreshed(&config, false)).await {
         Ok(val) => Json(val).into_response(),
         Err(err) => error_to_response(err),
     }
@@ -952,30 +1010,8 @@ async fn quota_refresh(
         .account_key
         .unwrap_or_else(|| config.quota.account_key.clone());
 
-    {
-        let mut guard = QUOTA_REFRESH_LIMITER
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
-        let key = (engine.clone(), account_key.clone());
-        let now = std::time::Instant::now();
-        if let Some(last) = guard.get(&key) {
-            let elapsed = now.saturating_duration_since(*last);
-            if elapsed < std::time::Duration::from_secs(5) {
-                let retry_after = (5 - elapsed.as_secs()).max(1);
-                return (
-                    StatusCode::TOO_MANY_REQUESTS,
-                    [("Retry-After", retry_after.to_string())],
-                    Json(serde_json::json!({
-                        "error": {
-                            "code": "rate_limited",
-                            "message": format!("quota refresh rate-limited; retry after {retry_after}s"),
-                        }
-                    })),
-                )
-                    .into_response();
-            }
-        }
-        guard.insert(key, now);
+    if let Err(resp) = check_quota_refresh_rate_limit(&engine, &account_key) {
+        return resp;
     }
 
     let config = Arc::clone(&config);
@@ -993,7 +1029,10 @@ async fn quota_decisions() -> Response {
     .into_response()
 }
 
-fn quota_cached_response(config: &Config) -> anyhow::Result<serde_json::Value> {
+fn quota_cached_response_with_refreshed(
+    config: &Config,
+    refreshed: bool,
+) -> anyhow::Result<serde_json::Value> {
     let snapshots = match crate::core::job::open_state_db(&config.state_root) {
         Ok(conn) => crate::core::quota::ledger::load_all_snapshots(&conn).unwrap_or_default(),
         Err(_) => Vec::new(),
@@ -1004,7 +1043,7 @@ fn quota_cached_response(config: &Config) -> anyhow::Result<serde_json::Value> {
         engine,
         config.default_model.as_deref(),
         &snapshots,
-        false,
+        refreshed,
         chrono::Utc::now(),
     );
     Ok(serde_json::json!({
@@ -3767,6 +3806,53 @@ mod tests {
         assert!(features.iter().any(|v| v == "quota.v2"));
         assert!(features.iter().any(|v| v == "sessions.apply"));
         assert!(features.iter().any(|v| v == "session.attach"));
+    }
+
+    #[tokio::test]
+    async fn test_quota_fresh_false_is_cached_and_fresh_true_refreshes() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake_agy = dir.path().join("fake-agy");
+        let script = r#"#!/bin/sh
+echo '{"conversation_id":"","status":"SUCCESS","response":"Gemini Models\tWeekly Limit Remaining\t80%\t2026-10-05T17:45:53Z\n","duration_seconds":0,"num_turns":0,"usage":{}}'
+"#;
+        crate::core::spawn::write_executable_script(&fake_agy, script).unwrap();
+
+        let mut cfg = Config {
+            agy_path: fake_agy,
+            state_root: dir.path().join("state"),
+            workspace_root: dir.path().to_path_buf(),
+            default_engine: Some("agy".to_string()),
+            ..Default::default()
+        };
+        cfg.quota.account_key = format!("test-{}", std::process::id());
+
+        let app = super::router_with_rc(
+            Arc::new(cfg),
+            Arc::new(crate::core::auth::AuthManager::new()),
+            Default::default(),
+        );
+
+        // 1. fresh=false never invokes provider -> empty snapshots, refreshed=false
+        let res = app
+            .clone()
+            .oneshot(get_request("/api/v1/quota?fresh=false"))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let v: Value = serde_json::from_str(&body_string(res.into_body()).await).unwrap();
+        assert_eq!(v["snapshots"].as_array().unwrap().len(), 0);
+        assert_eq!(v["decision"]["refreshed"], false);
+
+        // 2. fresh=true runs provider refresh -> populates snapshots, refreshed=true
+        let res = app
+            .oneshot(get_request("/api/v1/quota?fresh=true"))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let v: Value = serde_json::from_str(&body_string(res.into_body()).await).unwrap();
+        assert_eq!(v["snapshots"].as_array().unwrap().len(), 1);
+        assert_eq!(v["snapshots"][0]["engine"], "agy");
+        assert_eq!(v["decision"]["refreshed"], true);
     }
 
     #[tokio::test]
