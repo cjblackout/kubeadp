@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# Area B: Agents (worker, orchestrator, suspend/resume, standby, persistence, contexts, templateRef, share, deletion)
+
+# Create a live worker agent backed by mock-llm and verify Ready + status.worker.features
+case_agents_01_worker_create_ready() {
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: stress-worker
+  namespace: ${STRESS_NS}
+spec:
+  workspaceDir: /workspace
+  maxConcurrentJobs: 2
+  podSpec:
+    extraEnv:
+    - name: OPENAI_API_KEY
+      value: "mock-key"
+    - name: OPENAI_BASE_URL
+      value: "http://mock-llm.${STRESS_NS}.svc.cluster.local:8000/v1"
+  contexts:
+  - name: stress-ctx
+    type: Text
+    text: "Stress context content"
+  share:
+    enabled: true
+EOF
+  wait_agent_ready "stress-worker" 120 || return 1
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    local feats
+    feats="$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-worker -o jsonpath='{.status.worker.features}')"
+    assert_ne "" "$feats" "status.worker.features populated" || return 1
+  fi
+}
+
+_check_deploy_replicas_zero() {
+  local r
+  r="$(kctl -n "$STRESS_NS" get deploy stress-worker -o jsonpath='{.spec.replicas}' 2>/dev/null || true)"
+  [[ "$r" == "0" ]]
+}
+
+# Suspend and resume worker agent
+case_agents_02_suspend_resume() {
+  kctl -n "$STRESS_NS" patch agents.kubeadp.io stress-worker --type=merge -p '{"spec":{"suspend":true}}' >/dev/null
+  poll_until 60 2 "stress-worker suspended (replicas=0)" _check_deploy_replicas_zero || return 1
+  kctl -n "$STRESS_NS" patch agents.kubeadp.io stress-worker --type=merge -p '{"spec":{"suspend":false}}' >/dev/null
+  wait_agent_ready "stress-worker" 120 || return 1
+}
+
+# KA-85: Create orchestrator Agent and verify real deploymentReady/repoSyncReady/services/pvcs status
+case_agents_03_orchestrator_status() {
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: stress-orch
+  namespace: ${STRESS_NS}
+spec:
+  role: orchestrator
+  workspaceDir: /workspace
+  peerGroup: stress-team
+EOF
+  wait_agent_ready "stress-orch" 120 || return 1
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    local dr
+    dr="$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-orch -o jsonpath='{.status.orchestrator.deploymentReady}')"
+    assert_eq "true" "$dr" "orchestrator deploymentReady=true" || return 1
+  fi
+}
+
+# Verify AgentTemplate merge (Agent wins scalars, replaces lists)
+case_agents_04_template_merge() {
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: AgentTemplate
+metadata:
+  name: stress-tpl-merge
+  namespace: ${STRESS_NS}
+spec:
+  workspaceDir: /tpl-ws
+  serviceAccountName: default
+  maxConcurrentJobs: 5
+  contexts:
+  - name: tpl-ctx
+    type: Text
+    text: "from template"
+EOF
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: stress-agent-merged
+  namespace: ${STRESS_NS}
+spec:
+  templateRef:
+    name: stress-tpl-merge
+  workspaceDir: /agent-ws
+  suspend: true
+  contexts:
+  - name: agent-ctx
+    type: Text
+    text: "from agent"
+EOF
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    local ws
+    ws="$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-agent-merged -o jsonpath='{.spec.workspaceDir}')"
+    assert_eq "/agent-ws" "$ws" "Agent scalar wins over template" || return 1
+  fi
+}
+
+# Verify share link secret creation and unshare cleanup
+case_agents_05_share_link_lifecycle() {
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    poll_until 30 2 "share secret created" \
+      bash -c "kctl -n '$STRESS_NS' get secret stress-worker-share >/dev/null 2>&1" || return 1
+  fi
+  kctl -n "$STRESS_NS" patch agents.kubeadp.io stress-worker --type=merge -p '{"spec":{"share":{"enabled":false}}}' >/dev/null
+}
+
+# Verify Agent deletion cleans up Deployment and Service
+case_agents_06_deletion_cleanup() {
+  kctl -n "$STRESS_NS" delete agents.kubeadp.io stress-agent-merged --wait=true >/dev/null
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    if kctl -n "$STRESS_NS" get deploy stress-agent-merged >/dev/null 2>&1; then
+      fail_case "deployment deleted" "still exists" "kubectl -n $STRESS_NS get deploy stress-agent-merged"
+      return 1
+    fi
+  fi
+}

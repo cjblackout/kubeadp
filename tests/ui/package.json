@@ -1,0 +1,14 @@
+{
+  "name": "kubeadp-ui-tests",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "build:mcp": "node build-mcp.js",
+    "check": "node build-mcp.js --check",
+    "test": "npx playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.49.0",
+    "axe-core": "^4.10.2"
+  }
+}

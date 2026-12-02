@@ -66,3 +66,5 @@ internal/opencode-app/dist/
 /*_token
 /*_token.*
 ui/node_modules
+tests/stress/reports/
+tests/ui/.generated/
