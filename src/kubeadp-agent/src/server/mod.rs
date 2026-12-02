@@ -4017,7 +4017,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let fake_agy = dir.path().join("fake-agy");
         let script = r#"#!/bin/sh
-echo '{"conversation_id":"","status":"SUCCESS","response":"Gemini Models\tWeekly Limit Remaining\t80%\t2026-10-05T17:45:53Z\n","duration_seconds":0,"num_turns":0,"usage":{}}'
+printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Models\tWeekly Limit Remaining\t80%\t2026-10-05T17:45:53Z\n","duration_seconds":0,"num_turns":0,"usage":{}}'
 "#;
         crate::core::spawn::write_executable_script(&fake_agy, script).unwrap();
 

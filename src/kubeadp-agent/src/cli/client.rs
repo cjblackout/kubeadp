@@ -3697,7 +3697,12 @@ mod tests {
         });
         let out = parse_quota_response(payload.clone()).unwrap();
         assert_eq!(out.data, payload);
-        assert!(out.stdout_lines[0]
-            .contains("mode=strict, can_use=0.0%, allowed=false (weekly quota exhausted)"));
+        assert!(out
+            .stdout_lines
+            .iter()
+            .any(|l| l == "no cached snapshot; run with --fresh"));
+        assert!(out.stdout_lines.iter().any(|l| {
+            l.contains("mode=strict, can_use=0.0%, allowed=false (weekly quota exhausted)")
+        }));
     }
 }
