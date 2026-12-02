@@ -11,22 +11,51 @@ import (
 
 // AgentSessionResponse represents an AgentSession in the API.
 type AgentSessionResponse struct {
-	Name             string      `json:"name"`
-	Namespace        string      `json:"namespace"`
-	AgentName        string      `json:"agentName"`
-	Engine           string      `json:"engine,omitempty"`
-	Phase            string      `json:"phase"`
-	PID              *int        `json:"pid,omitempty"`
-	StartTime        *time.Time  `json:"startTime,omitempty"`
-	UptimeSecs       int64       `json:"uptimeSecs,omitempty"`
-	RestartCount     int         `json:"restartCount,omitempty"`
-	LastExitReason   string      `json:"lastExitReason,omitempty"`
-	LastHealthResult string      `json:"lastHealthResult,omitempty"`
-	Paused           bool        `json:"paused"`
-	Controlled       bool        `json:"controlled"`
-	EngineReady      *bool       `json:"engineReady,omitempty"`
-	CreatedAt        time.Time   `json:"createdAt"`
-	Conditions       []Condition `json:"conditions,omitempty"`
+	Name             string                    `json:"name"`
+	Namespace        string                    `json:"namespace"`
+	AgentName        string                    `json:"agentName"`
+	Engine           string                    `json:"engine,omitempty"`
+	Phase            string                    `json:"phase"`
+	PID              *int                      `json:"pid,omitempty"`
+	StartTime        *time.Time                `json:"startTime,omitempty"`
+	UptimeSecs       int64                     `json:"uptimeSecs,omitempty"`
+	RestartCount     int                       `json:"restartCount,omitempty"`
+	LastExitReason   string                    `json:"lastExitReason,omitempty"`
+	LastHealthResult string                    `json:"lastHealthResult,omitempty"`
+	Paused           bool                      `json:"paused"`
+	Controlled       bool                      `json:"controlled"`
+	EngineReady      *bool                     `json:"engineReady,omitempty"`
+	CreatedAt        time.Time                 `json:"createdAt"`
+	Conditions       []Condition               `json:"conditions,omitempty"`
+	ConfigHash       string                    `json:"configHash,omitempty"`
+	Spec             *AgentSessionSpecResponse `json:"spec,omitempty"`
+}
+
+// AgentSessionSpecResponse is the session spec as rendered by the dashboard
+// (the "Config" view). It mirrors kubeadpv1alpha1.AgentSessionSpec without
+// the k8s types.
+type AgentSessionSpecResponse struct {
+	AgentRef             string   `json:"agentRef"`
+	RepoURL              string   `json:"repoURL,omitempty"`
+	RepoRef              string   `json:"repoRef,omitempty"`
+	SessionID            string   `json:"sessionID,omitempty"`
+	RemoteName           string   `json:"remoteName,omitempty"`
+	Engine               string   `json:"engine,omitempty"`
+	ClaudeArgs           []string `json:"claudeArgs,omitempty"`
+	InstructionsName     string   `json:"instructionsName,omitempty"`
+	InstructionsKey      string   `json:"instructionsKey,omitempty"`
+	Sandbox              *bool    `json:"sandbox,omitempty"`
+	GrantsServiceAccount bool     `json:"grantsServiceAccount,omitempty"`
+	GrantsROPaths        []string `json:"grantsROPaths,omitempty"`
+	GrantsRWPaths        []string `json:"grantsRWPaths,omitempty"`
+	GrantsEnv            []string `json:"grantsEnv,omitempty"`
+	ReadinessPollSecs    *int32   `json:"readinessPollSecs,omitempty"`
+	HangTimeoutSecs      *int32   `json:"hangTimeoutSecs,omitempty"`
+	KillGraceSecs        *int32   `json:"killGraceSecs,omitempty"`
+	MaxCrashes           *int32   `json:"maxCrashes,omitempty"`
+	CrashWindowSecs      *int32   `json:"crashWindowSecs,omitempty"`
+	FailedCooldownSecs   *int32   `json:"failedCooldownSecs,omitempty"`
+	Suspended            bool     `json:"suspended"`
 }
 
 // AgentSessionListResponse represents a list of AgentSessions.

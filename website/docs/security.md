@@ -35,7 +35,7 @@ Every REST API route is protected by a default-deny authorization table (`RouteA
 | Agent share & terminal | `kubeadp.io` `agents/share` (`get`, `update`), `agents/terminal` (`create`) | get, update, create | Share links, web terminal |
 | Agent worker proxy | `kubeadp.io` `agents/worker/info`, `capabilities`, `models`, `quota`, `projects`, `jobs`, `auth` (`get`); `auth`, `maintenance`, `jobs` (`update`) | get, update | Agent worker tabs |
 | Session logs & input | `kubeadp.io` `agentsessions/logs` (`get`), `agentsessions/input` (`update`) | get, update | AgentSession detail page |
-| Session terminal | `kubeadp.io` `agentsessions/terminal` | get (read-only attach), update (write attach) | AgentSession terminal |
+| Session terminal | `kubeadp.io` `agentsessions/terminal` (`get`; read-write attach additionally requires `update`) | get, update | Session terminal cockpit, `kubeoc session attach` |
 | Provider quota | `kubeadp.io` `agents/quota` (`get`), `jobs/quota-override` (`update`) | get, update | Quota panel, quota override |
 | View pods & logs | `""` `pods` (`get`, `list`), `pods/log` (`get`) | get, list | Pod status, log viewer |
 | Web terminal exec | `""` `pods/exec` | create | Terminal to agent server pods |

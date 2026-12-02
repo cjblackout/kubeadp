@@ -47,6 +47,8 @@ A `Job` is bound one to one to a job on its Agent's `kubeadp-agent` worker, and 
 
 `Agent.spec.role` is `worker` (default; runs `kubeadp-agent worker`, the job API) or `orchestrator` (runs `kubeadp-agent orchestrate`; supervises interactive sessions, A2A, optional ttyd and preview ports; configured by `spec.orchestrator`). `role` is immutable. `AgentSession` resources exist on orchestrator Agents only; when the daemon advertises `sessions.apply` in `Agent.status.worker.features`, `AgentSessionReconciler` applies and deletes sessions live via the daemon API (rolling the pod only for `spec.repo` or `spec.instructions` changes), whereas older daemons fall back to the orchestrator ConfigMap (`orchestrator.go`, `orchestrator_reconcile.go`).
 
+The session terminal cockpit (dashboard session page + `kubeoc session attach`) attaches over WebSocket to `GET /api/v1/namespaces/{ns}/agentsessions/{name}/terminal` (`agentsessions/terminal` subresource; `get` for read-only, `update` additionally for read-write). The server handler (`agentsession_terminal_handler.go`) bridges to the orchestrator's `/api/v1/sessions/{name}/attach` endpoint with the Agent's bearer token, forwarding binary (terminal) and text (state/resize/error) frames both ways.
+
 ### Credentials and trust between Agents
 
 - **Git hosts:** a Git context's `secretRef` (keys `password`, optional `username`) authenticates over HTTPS. One credential per Git host (`internal/controller/git_host_auth.go`): repo-sync gets a token per repository (`token_env` in `repo-sync.toml`) and the worker gets `KUBEADP_GIT_CREDENTIALS` + `KUBEADP_GIT_TOKEN_<n>` for its own fetches (its git ignores config files by design). Never on the sandbox allow-list.

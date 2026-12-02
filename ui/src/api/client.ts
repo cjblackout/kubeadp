@@ -642,6 +642,30 @@ export interface AgentTemplate {
   agentCount: number;
 }
 
+export interface AgentSessionSpec {
+  agentRef?: string;
+  repoURL?: string;
+  repoRef?: string;
+  sessionID?: string;
+  remoteName?: string;
+  engine?: string;
+  claudeArgs?: string;
+  instructionsName?: string;
+  instructionsKey?: string;
+  sandbox?: boolean;
+  grantsServiceAccount?: string;
+  grantsROPaths?: string[];
+  grantsRWPaths?: string[];
+  grantsEnv?: Record<string, string>;
+  readinessPollSecs?: number;
+  hangTimeoutSecs?: number;
+  killGraceSecs?: number;
+  maxCrashes?: number;
+  crashWindowSecs?: number;
+  failedCooldownSecs?: number;
+  suspended?: boolean;
+}
+
 export interface AgentSession {
   name: string;
   namespace: string;
@@ -658,6 +682,9 @@ export interface AgentSession {
   controlled: boolean;
   engineReady?: boolean;
   createdAt: string;
+  conditions?: Condition[];
+  configHash?: string;
+  spec?: AgentSessionSpec;
 }
 
 export interface AgentSessionListResponse {

@@ -331,7 +331,7 @@ func (s *Server) setupRoutes() *chi.Mux {
 		})
 
 		// AgentSession endpoints
-		agentSessionHandler := handlers.NewAgentSessionHandler(s.k8sClient, s.clusterDomain)
+		agentSessionHandler := handlers.NewAgentSessionHandler(s.k8sClient, s.clientset, s.clusterDomain)
 		r.With(s.authzMiddleware).Get("/agentsessions", agentSessionHandler.ListAll)
 		r.Route("/namespaces/{namespace}/agentsessions", func(r chi.Router) {
 			r.With(s.authzMiddleware).Get("/", agentSessionHandler.List)
@@ -343,6 +343,7 @@ func (s *Server) setupRoutes() *chi.Mux {
 			r.With(s.authzMiddleware).Post("/{name}/restart", agentSessionHandler.Restart)
 			r.With(s.authzMiddleware).Get("/{name}/log", agentSessionHandler.Log)
 			r.With(s.authzMiddleware).Post("/{name}/message", agentSessionHandler.Message)
+			r.With(s.authzMiddleware).Get("/{name}/terminal", agentSessionHandler.ServeSessionTerminal)
 		})
 
 		// Team endpoints (computed from Agents, AgentSessions and Jobs)

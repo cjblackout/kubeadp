@@ -11,10 +11,17 @@ import {
   mockCronJobHistory,
   mockRegistries,
   mockConfig,
+<<<<<<< ours
   mockAgentQuota,
   paginateList,
 } from './data';
 import type { Job, Agent, AgentTemplate, CronJob, Registry, Team } from '../api/client';
+=======
+  mockAgentSessions,
+  paginateList,
+} from './data';
+import type { Job, Agent, AgentTemplate, CronJob, Registry, AgentSession } from '../api/client';
+>>>>>>> theirs
 
 const API_BASE = '/api/v1';
 
@@ -116,6 +123,7 @@ function buildRegistryListResponse(registries: Registry[], url: URL) {
   return { registries: items, total: filtered.length, pagination };
 }
 
+<<<<<<< ours
 // computeTeams derives the team view for a namespace from the mock Agents,
 // AgentSessions and Jobs, mirroring the server's internal/teams computation.
 function computeTeams(namespace: string): Team[] {
@@ -194,6 +202,17 @@ function computeTeams(namespace: string): Team[] {
     });
   }
   return teams.sort((a, b) => a.group.localeCompare(b.group));
+=======
+function buildAgentSessionListResponse(sessions: AgentSession[], url: URL) {
+  const params = parseListParams(url);
+  let filtered = filterByName(sessions, params.name);
+  if (params.phase) {
+    filtered = filtered.filter((s) => s.phase === params.phase);
+  }
+  filtered = sortByCreatedAt(filtered, params.sortOrder);
+  const { items, pagination } = paginateList(filtered, params.limit, params.offset);
+  return { sessions: items, total: filtered.length, pagination };
+>>>>>>> theirs
 }
 
 export const handlers = [
@@ -495,6 +514,7 @@ export const handlers = [
     });
   }),
 
+<<<<<<< ours
   // === Teams (computed from agents, sessions and jobs) ===
   http.get(`${API_BASE}/namespaces/:namespace/teams`, ({ params }) => {
     const ns = params.namespace as string;
@@ -510,6 +530,93 @@ export const handlers = [
       return HttpResponse.json({ error: 'Team not found' }, { status: 404 });
     }
     return HttpResponse.json(team);
+=======
+  // === Agent Sessions ===
+  http.get(`${API_BASE}/agentsessions`, ({ request }) => {
+    const url = new URL(request.url);
+    return HttpResponse.json(buildAgentSessionListResponse(mockAgentSessions, url));
+  }),
+
+  http.get(`${API_BASE}/namespaces/:namespace/agentsessions`, ({ params, request }) => {
+    const url = new URL(request.url);
+    const filtered = filterByNamespace(mockAgentSessions, params.namespace as string);
+    return HttpResponse.json(buildAgentSessionListResponse(filtered, url));
+  }),
+
+  http.get(`${API_BASE}/namespaces/:namespace/agentsessions/:name`, ({ params }) => {
+    const { namespace, name } = params;
+    const session = mockAgentSessions.find((s) => s.namespace === namespace && s.name === name);
+    if (!session) {
+      return HttpResponse.json({ error: 'agentsession not found' }, { status: 404 });
+    }
+    return HttpResponse.json(session);
+  }),
+
+  http.post(`${API_BASE}/namespaces/:namespace/agentsessions`, async ({ params, request }) => {
+    const { namespace } = params;
+    const body = await request.json() as Record<string, unknown>;
+    const newSession: AgentSession = {
+      name: (body.name as string) || `sess-${Date.now()}`,
+      namespace: namespace as string,
+      agentName: (body.agentName as string) || 'orchestrator-agent',
+      engine: body.engine as string,
+      phase: 'Pending',
+      paused: false,
+      controlled: false,
+      createdAt: new Date().toISOString(),
+    };
+    return HttpResponse.json(newSession, { status: 201 });
+  }),
+
+  http.delete(`${API_BASE}/namespaces/:namespace/agentsessions/:name`, ({ params }) => {
+    const { namespace, name } = params;
+    const session = mockAgentSessions.find((s) => s.namespace === namespace && s.name === name);
+    if (!session) {
+      return HttpResponse.json({ error: 'agentsession not found' }, { status: 404 });
+    }
+    return new HttpResponse(null, { status: 204 });
+  }),
+
+  http.post(`${API_BASE}/namespaces/:namespace/agentsessions/:name/start`, ({ params }) => {
+    const { namespace, name } = params;
+    const session = mockAgentSessions.find((s) => s.namespace === namespace && s.name === name);
+    if (!session) {
+      return HttpResponse.json({ error: 'agentsession not found' }, { status: 404 });
+    }
+    return HttpResponse.json({ ...session, phase: 'Running', paused: false, pid: 4242 });
+  }),
+
+  http.post(`${API_BASE}/namespaces/:namespace/agentsessions/:name/stop`, ({ params }) => {
+    const { namespace, name } = params;
+    const session = mockAgentSessions.find((s) => s.namespace === namespace && s.name === name);
+    if (!session) {
+      return HttpResponse.json({ error: 'agentsession not found' }, { status: 404 });
+    }
+    return HttpResponse.json({ ...session, phase: 'Stopped', paused: true });
+  }),
+
+  http.post(`${API_BASE}/namespaces/:namespace/agentsessions/:name/restart`, ({ params }) => {
+    const { namespace, name } = params;
+    const session = mockAgentSessions.find((s) => s.namespace === namespace && s.name === name);
+    if (!session) {
+      return HttpResponse.json({ error: 'agentsession not found' }, { status: 404 });
+    }
+    return HttpResponse.json({ ...session, phase: 'Running', restartCount: (session.restartCount ?? 0) + 1 });
+  }),
+
+  http.get(`${API_BASE}/namespaces/:namespace/agentsessions/:name/log`, ({ params }) => {
+    const { name } = params;
+    return new HttpResponse(
+      `[${name}] session log line 1\n[${name}] session log line 2\n[${name}] session log line 3\n`,
+      { headers: { 'Content-Type': 'text/plain' } },
+    );
+  }),
+
+  http.post(`${API_BASE}/namespaces/:namespace/agentsessions/:name/message`, async ({ params, request }) => {
+    const { name } = params;
+    const body = await request.json() as Record<string, unknown>;
+    return HttpResponse.json({ message: `delivered to ${name}: ${body.text ?? ''}` });
+>>>>>>> theirs
   }),
 
   // === CronJobs ===

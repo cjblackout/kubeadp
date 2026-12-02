@@ -14,29 +14,30 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
-	"github.com/cjblackout/kubeadp/internal/controller"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
 	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
 // AgentSessionHandler handles AgentSession-related HTTP requests
 type AgentSessionHandler struct {
-	defaultClient client.Client
-	clusterDomain string
+	defaultClient    client.Client
+	defaultClientset kubernetes.Interface
+	clusterDomain    string
 }
 
 // NewAgentSessionHandler creates a new AgentSessionHandler
-func NewAgentSessionHandler(c client.Client, clusterDomain string) *AgentSessionHandler {
+func NewAgentSessionHandler(c client.Client, clientset kubernetes.Interface, clusterDomain string) *AgentSessionHandler {
 	return &AgentSessionHandler{
-		defaultClient: c,
-		clusterDomain: clusterDomain,
+		defaultClient:    c,
+		defaultClientset: clientset,
+		clusterDomain:    clusterDomain,
 	}
 }
 
@@ -328,29 +329,8 @@ func (h *AgentSessionHandler) forwardSessionAction(w http.ResponseWriter, r *htt
 }
 
 func (h *AgentSessionHandler) getWorkerClientForSession(ctx context.Context, k8sClient client.Client, namespace, name string) (*kubeadp.Client, error) {
-	var session kubeadpv1alpha1.AgentSession
-	if err := k8sClient.Get(ctx, clientKey(namespace, name), &session); err != nil {
-		return nil, err
-	}
-	var agent kubeadpv1alpha1.Agent
-	if err := k8sClient.Get(ctx, clientKey(namespace, session.Spec.AgentRef.Name), &agent); err != nil {
-		return nil, err
-	}
-	if agent.Status.URL == "" {
-		return nil, fmt.Errorf("agent %q has no server URL in status", agent.Name)
-	}
-	if err := validateServerURL(agent.Status.URL, h.clusterDomain); err != nil {
-		return nil, fmt.Errorf("agent %q has invalid server URL: %w", agent.Name, err)
-	}
-	var token string
-	var secret corev1.Secret
-	// The worker token is read with the server's own identity (the caller was authorized for this route).
-	if err := h.defaultClient.Get(ctx, clientKey(namespace, controller.KubeadpSecretNameFor(&agent)), &secret); err == nil {
-		if tok, ok := secret.Data[controller.KubeadpAPITokenKey]; ok {
-			token = strings.TrimSpace(string(tok))
-		}
-	}
-	return kubeadp.New(agent.Status.URL, token)
+	c, _, _, err := h.resolveSessionTerminalWorker(ctx, k8sClient, namespace, name)
+	return c, err
 }
 
 func clientKey(namespace, name string) client.ObjectKey {
@@ -378,5 +358,59 @@ func (h *AgentSessionHandler) toResponse(s *kubeadpv1alpha1.AgentSession) types.
 		Controlled:       s.Status.Controlled,
 		EngineReady:      s.Status.EngineReady,
 		CreatedAt:        s.CreationTimestamp.Time,
+		Conditions:       conditionsToTypes(s.Status.Conditions),
+		ConfigHash:       s.Status.ConfigHash,
+		Spec:             specToResponse(s.Spec),
 	}
+}
+
+func conditionsToTypes(in []metav1.Condition) []types.Condition {
+	if in == nil {
+		return nil
+	}
+	out := make([]types.Condition, 0, len(in))
+	for _, c := range in {
+		out = append(out, types.Condition{
+			Type:    c.Type,
+			Status:  string(c.Status),
+			Reason:  c.Reason,
+			Message: c.Message,
+		})
+	}
+	return out
+}
+
+func specToResponse(spec kubeadpv1alpha1.AgentSessionSpec) *types.AgentSessionSpecResponse {
+	resp := &types.AgentSessionSpecResponse{
+		AgentRef:           spec.AgentRef.Name,
+		SessionID:          spec.SessionID,
+		RemoteName:         spec.RemoteName,
+		ClaudeArgs:         spec.ClaudeArgs,
+		Sandbox:            spec.Sandbox,
+		ReadinessPollSecs:  spec.ReadinessPollSecs,
+		HangTimeoutSecs:    spec.HangTimeoutSecs,
+		KillGraceSecs:      spec.KillGraceSecs,
+		MaxCrashes:         spec.MaxCrashes,
+		CrashWindowSecs:    spec.CrashWindowSecs,
+		FailedCooldownSecs: spec.FailedCooldownSecs,
+		Suspended:          spec.Suspended,
+	}
+	if spec.Repo != nil {
+		resp.RepoURL = spec.Repo.URL
+		resp.RepoRef = spec.Repo.Ref
+	}
+	if spec.Engine != nil {
+		resp.Engine = string(*spec.Engine)
+	}
+	if spec.Instructions != nil {
+		resp.InstructionsName = spec.Instructions.Name
+		resp.InstructionsKey = spec.Instructions.Key
+	}
+	if g := spec.Grants; g != nil {
+		resp.GrantsServiceAccount = g.ServiceAccount
+		resp.GrantsROPaths = g.ROPaths
+		resp.GrantsRWPaths = g.RWPaths
+		resp.GrantsEnv = g.Env
+	}
+	return resp
 }

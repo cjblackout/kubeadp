@@ -4,7 +4,11 @@ import type {
   Job, Agent, AgentTemplate, CronJob, Registry, AgentSession,
   JobListResponse, AgentListResponse, AgentTemplateListResponse,
   CronJobListResponse, RegistryListResponse,
+<<<<<<< ours
   ConfigResponse, AgentQuota,
+=======
+  ConfigResponse, AgentSession,
+>>>>>>> theirs
 } from '../api/client';
 
 export const mockNamespaces = {
@@ -689,9 +693,16 @@ export const mockAgents: Agent[] = [
     labels: { team: 'platform', tier: 'core' },
   },
   {
+<<<<<<< ours
     name: 'audit-agent',
     namespace: 'default',
     profile: 'Agent with quota enforcement in audit mode (records decisions, never blocks)',
+=======
+    name: 'orchestrator-agent',
+    namespace: 'default',
+    role: 'orchestrator',
+    profile: 'Orchestrator agent that runs managed sessions with a live terminal cockpit',
+>>>>>>> theirs
     templateRef: { name: 'standard-base' },
     executorImage: 'ghcr.io/cjblackout/kubeadp-devbox:latest',
     kubeadpImage: 'ghcr.io/cjblackout/kubeadp-agent:2026.11.64',
@@ -701,6 +712,7 @@ export const mockAgents: Agent[] = [
     credentialsCount: 1,
     skillsCount: 0,
     pluginsCount: 0,
+<<<<<<< ours
     maxConcurrentJobs: 2,
     quotaStatus: { enforcement: 'Audit', canUsePercent: 40 },
     createdAt: '2026-03-01T00:00:00Z',
@@ -708,11 +720,30 @@ export const mockAgents: Agent[] = [
       deploymentName: 'audit-agent-server',
       serviceName: 'audit-agent',
       url: 'http://audit-agent.default.svc.cluster.local:4096',
+=======
+    maxConcurrentJobs: 4,
+    orchestrator: { webTerminal: { enabled: true } },
+    createdAt: '2026-02-25T00:00:00Z',
+    serverStatus: {
+      deploymentName: 'orchestrator-agent-server',
+      serviceName: 'orchestrator-agent',
+      url: 'http://orchestrator-agent.default.svc.cluster.local:4096',
+>>>>>>> theirs
       ready: true,
       port: 4096,
       suspended: false,
     },
+<<<<<<< ours
     labels: { team: 'platform', tier: 'audit' },
+=======
+    credentials: [
+      { name: 'anthropic-key', secretRef: 'ai-credentials', env: 'ANTHROPIC_API_KEY' },
+    ],
+    contexts: [
+      { name: 'orchestration-guide', type: 'Text', description: 'Session orchestration guidelines' },
+    ],
+    labels: { team: 'platform', role: 'orchestrator' },
+>>>>>>> theirs
   },
 ];
 
@@ -1236,3 +1267,62 @@ export const mockRegistryListResponse: RegistryListResponse = {
     hasMore: false,
   },
 };
+
+export const mockAgentSessions: AgentSession[] = [
+  {
+    name: 'sess-1',
+    namespace: 'default',
+    agentName: 'orchestrator-agent',
+    engine: 'opencode',
+    phase: 'Running',
+    pid: 4242,
+    startTime: '2026-04-02T09:00:00Z',
+    uptimeSecs: 7200,
+    restartCount: 0,
+    paused: false,
+    controlled: false,
+    engineReady: true,
+    createdAt: '2026-04-02T08:59:00Z',
+    configHash: 'cfg-1',
+    conditions: [
+      { type: 'ProcessReady', status: 'True', reason: 'Running', message: 'Engine process is attached' },
+    ],
+    spec: {
+      agentRef: 'orchestrator-agent',
+      repoURL: 'https://github.com/cjblackout/kubeadp.git',
+      repoRef: 'main',
+      engine: 'opencode',
+      sandbox: true,
+      readinessPollSecs: 2,
+      hangTimeoutSecs: 300,
+      killGraceSecs: 5,
+      maxCrashes: 5,
+      crashWindowSecs: 300,
+      failedCooldownSecs: 60,
+      suspended: false,
+    },
+  },
+  {
+    name: 'sess-2',
+    namespace: 'default',
+    agentName: 'orchestrator-agent',
+    engine: 'opencode',
+    phase: 'Stopped',
+    restartCount: 1,
+    lastExitReason: 'exit status 1',
+    paused: true,
+    controlled: false,
+    engineReady: false,
+    createdAt: '2026-04-01T12:00:00Z',
+    configHash: 'cfg-2',
+    conditions: [
+      { type: 'ProcessReady', status: 'False', reason: 'Stopped', message: 'Process stopped by user' },
+    ],
+    spec: {
+      agentRef: 'orchestrator-agent',
+      engine: 'opencode',
+      sandbox: true,
+      suspended: false,
+    },
+  },
+];

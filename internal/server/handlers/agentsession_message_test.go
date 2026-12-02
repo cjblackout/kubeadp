@@ -10,12 +10,13 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
-	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"k8s.io/client-go/kubernetes/fake"
+	crfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
 // A malformed or empty session message is the caller's mistake: 400, never 500.
 func TestSessionMessageRejectsBadBodiesWith400(t *testing.T) {
-	h := NewAgentSessionHandler(fake.NewClientBuilder().WithScheme(newTestScheme()).Build(), "cluster.local")
+	h := NewAgentSessionHandler(crfake.NewClientBuilder().WithScheme(newTestScheme()).Build(), fake.NewSimpleClientset(), "cluster.local")
 	for name, body := range map[string]string{
 		"not json":   `{"text":`,
 		"empty text": `{}`,

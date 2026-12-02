@@ -214,6 +214,18 @@ The **Sessions** page lists and creates sessions; a session page shows its state
 
 The REST API maps Kubernetes API status errors to standard HTTP status codes (`422` for validation/Invalid errors, `409` for AlreadyExists/Conflict, `404` for NotFound, `400` for BadRequest, `403` for Forbidden, `429` for TooManyRequests).
 
+### Session terminal cockpit
+
+The session page opens on a **terminal cockpit** that attaches to the session's live terminal through the server route `GET /api/v1/namespaces/{namespace}/agentsessions/{name}/terminal` (WebSocket). The server proxies the session to the orchestrator's attach endpoint and forwards frames unchanged: the server first replays the session's output ring, then streams live output as binary frames.
+
+- **Read-only by default.** Keystrokes are dropped while in read-only mode. Toggle **Take control** to attach read-write (`mode=rw`); releasing returns to read-only. If another client already holds write control the terminal stays read-only and shows a banner.
+- **Status line.** The orchestrator pushes `{type: state}` frames (status, pid, restart count, last exit reason, uptime) that render as a status line above the terminal, for example `restarting (3) · last exit: exit status 1`.
+- **Reconnects.** On a dropped connection the cockpit reconnects with exponential backoff (1s to 30s) while the session exists. A not-running or deleted session shows an explanatory empty state with a fallback to the ring log.
+- **Tabs.** The cockpit also hosts the ring **Log** (manual refresh), the **Message** form, and a **Config** tab rendering the session spec, `status.configHash`, and conditions.
+- **Orchestrator Agent page.** The Agent detail page lists an orchestrator's sessions with an **Open terminal** action per session and hides the worker pod-shell terminal tab (workers keep it).
+
+From the command line, `kubeoc session attach <session-name> [-n ns] [--rw] [--server URL]` attaches the same terminal over WebSocket using the kubeconfig bearer token (Ctrl-] detaches).
+
 ## Access control
 
-Sessions are authorized per capability (`agentsessions`, with subresources `input` and `logs`); see the [authorization matrix](../security.md#rest-api-authorization-matrix).
+Sessions are authorized per capability (`agentsessions`, with subresources `input`, `logs`, and `terminal`); see the [authorization matrix](../security.md#rest-api-authorization-matrix). The terminal subresource requires `get` to attach read-only and additionally `update` to attach read-write.

@@ -101,6 +101,7 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agentsessions/{name}/restart", Resource: "agentsessions", Verb: "update"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agentsessions/{name}/log", Resource: "agentsessions", Verb: "get", Subresource: "logs"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agentsessions/{name}/message", Resource: "agentsessions", Verb: "update", Subresource: "input"},
+	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agentsessions/{name}/terminal", Resource: "agentsessions", Verb: "get", Subresource: "terminal"},
 
 	// Team endpoints (computed from Agents, AgentSessions and Jobs)
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/teams/", Resource: "agents", Verb: "list", Subresource: "teams"},

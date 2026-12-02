@@ -125,6 +125,9 @@ rules:
 - apiGroups: ["kubeadp.io"]
   resources: ["agentsessions/input"]
   verbs: ["update"]
+- apiGroups: ["kubeadp.io"]
+  resources: ["agentsessions/terminal"]
+  verbs: ["get"]
 # View pod status (required by job detail page)
 - apiGroups: [""]
   resources: ["pods"]

@@ -30,6 +30,7 @@ rules:
     - "agents/worker/jobs"
     - "agents/worker/auth"
     - "agentsessions/logs"
+    - "agentsessions/terminal"
   verbs: ["get"]
 - apiGroups: [""]
   resources: ["pods", "pods/log"]
@@ -68,6 +69,7 @@ rules:
     - "agents/worker/jobs"
     - "agents/worker/auth"
     - "agentsessions/logs"
+    - "agentsessions/terminal"
   verbs: ["get"]
 - apiGroups: ["kubeadp.io"]
   resources:
@@ -86,6 +88,7 @@ rules:
     - "jobs/revert"
     - "jobs/quota-override"
     - "agentsessions/input"
+    - "agentsessions/terminal"
   verbs: ["update"]
 - apiGroups: ["kubeadp.io"]
   resources: ["cronjobs/trigger"]
