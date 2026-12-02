@@ -48,6 +48,8 @@ type RegistrySpec struct {
 	// asset availability (images, skills, plugins).
 	// If not specified, the controller defaults to 10 minutes.
 	// +optional
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:Pattern=`^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
 	CheckInterval *metav1.Duration `json:"checkInterval,omitempty"`
 
 	// Images defines executor image references available for agent assembly.

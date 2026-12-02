@@ -285,7 +285,7 @@ func TestWorkerParallelLimitIsAWaitNotAFailure(t *testing.T) {
 
 func TestRetryWaitsForTheQuotaAndCountsAsAStart(t *testing.T) {
 	e := newSchedEnv(t, nil, func(a *kubeadpv1alpha1.Agent) {
-		a.Spec.Quota = &kubeadpv1alpha1.QuotaConfig{MaxJobStarts: 1, WindowSeconds: 3600}
+		a.Spec.Quota = &kubeadpv1alpha1.QuotaConfig{MaxJobStarts: i32(1), WindowSeconds: i32(3600)}
 		a.Status.JobStartHistory = []kubeadpv1alpha1.JobStartRecord{{JobName: "x", JobNamespace: "ns", StartTime: metav1.Now()}}
 	})
 	e.job("done", kubeadpv1alpha1.JobPhaseCompleted, retryReq("r1"))

@@ -41,6 +41,11 @@ spec:
     windowSeconds: 3600   # Per hour (sliding window)
 ```
 
+The start-rate window needs **both** `maxJobStarts` and `windowSeconds`; they must be
+set together or not at all. A `quota` that sets only `provider` (no
+`maxJobStarts`/`windowSeconds`) configures the provider quota without any start-rate
+limit, so an Agent can be provider-enforced without a sliding window.
+
 ## Retries and the queue
 
 A `retry` of a finished Job starts execution again, so it needs a slot like a new Job. New Jobs and retries share one queue per Agent:

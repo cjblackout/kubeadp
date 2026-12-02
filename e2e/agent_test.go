@@ -476,8 +476,8 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 					WorkspaceDir:       "/workspace",
 					Command:            []string{"sh", "-c", "echo 'Quick job' && sleep 1"},
 					Quota: &kubeadpv1alpha1.QuotaConfig{
-						MaxJobStarts:  2,
-						WindowSeconds: 120, // 2 minutes window
+						MaxJobStarts:  ptr.To(int32(2)),
+						WindowSeconds: ptr.To(int32(120)), // 2 minutes window
 					},
 				},
 			}

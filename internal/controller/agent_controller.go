@@ -117,6 +117,26 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		return ctrl.Result{}, err
 	}
 
+	// A workspaceDir is required to build the server Deployment (it is the
+	// volume mount path). Without it the Deployment is rejected with
+	// "volumeMounts[]: mountPath: Required value" forever. Guard here so the
+	// Agent shows a clear ConfigValid=False reason instead of looping.
+	if agentCfg.workspaceDir == "" {
+		logger.Info("Agent has no workspaceDir", "agent", agent.Name, "namespace", agent.Namespace)
+		meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
+			Type:    kubeadpv1alpha1.ConditionTypeConfigValid,
+			Status:  metav1.ConditionFalse,
+			Reason:  "InvalidWorkspaceDir",
+			Message: "spec.workspaceDir is required (it must resolve to a non-empty path, either on the Agent or its AgentTemplate)",
+		})
+		r.Recorder.Eventf(&agent, nil, corev1.EventTypeWarning, "InvalidWorkspaceDir", "ConfigValidation", "spec.workspaceDir is required")
+		if updateErr := r.Status().Update(ctx, &agent); updateErr != nil {
+			logger.Error(updateErr, "Failed to update Agent status after workspaceDir validation failure")
+			return ctrl.Result{}, updateErr
+		}
+		return ctrl.Result{RequeueAfter: DefaultServerReconcileInterval}, nil
+	}
+
 	logger.Info("Reconciling Agent", "agent", agent.Name)
 	sysCfg := r.getSystemConfig(ctx)
 

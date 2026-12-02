@@ -342,6 +342,7 @@ spec:
                               description: |-
                                 Interval is the polling interval for checking remote changes.
                                 Default: "5m"; the minimum is 30s.
+                              pattern: ^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                               type: string
                             policy:
                               default: HotReload
@@ -878,7 +879,13 @@ spec:
                         description: |-
                           Size of the PVC.
                           If not specified, defaults to 1Gi for sessions and 10Gi for workspace.
+                          Must be a valid resource quantity (e.g. "1Gi", "512Mi") or empty; an
+                          invalid value would otherwise fail the reconcile loop that builds the PVC.
                         type: string
+                        x-kubernetes-validations:
+                        - message: size must be a valid resource quantity (e.g. '1Gi',
+                            '512Mi') when set
+                          rule: self == '' || isQuantity(self)
                       storageClassName:
                         description: StorageClassName for the PVC. If empty, uses
                           cluster default StorageClass.
@@ -895,7 +902,13 @@ spec:
                         description: |-
                           Size of the PVC.
                           If not specified, defaults to 1Gi for sessions and 10Gi for workspace.
+                          Must be a valid resource quantity (e.g. "1Gi", "512Mi") or empty; an
+                          invalid value would otherwise fail the reconcile loop that builds the PVC.
                         type: string
+                        x-kubernetes-validations:
+                        - message: size must be a valid resource quantity (e.g. '1Gi',
+                            '512Mi') when set
+                          rule: self == '' || isQuantity(self)
                       storageClassName:
                         description: StorageClassName for the PVC. If empty, uses
                           cluster default StorageClass.
@@ -6382,8 +6395,11 @@ spec:
                       windowSeconds: 3600  # 10 jobs per hour
                 properties:
                   maxJobStarts:
-                    description: MaxJobStarts is the maximum number of Job starts
-                      allowed within the window.
+                    description: |-
+                      MaxJobStarts is the maximum number of Job starts allowed within the window.
+                      It is optional so that an Agent can configure only the provider quota; the
+                      start-rate window is enabled only when both MaxJobStarts and WindowSeconds
+                      are set.
                     format: int32
                     minimum: 1
                     type: integer
@@ -6455,6 +6471,7 @@ spec:
                           MinRefreshInterval is the minimum interval between automatic refresh
                           probes per account. Defaults to 60s. A refresh is only issued when
                           more than this much time has passed since the last one.
+                        pattern: ^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                         type: string
                       onStale:
                         default: Allow
@@ -6470,6 +6487,7 @@ spec:
                         description: |-
                           StaleAfter is how old a snapshot may be before it is considered stale.
                           Defaults to 6h.
+                        pattern: ^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                         type: string
                       windows:
                         description: Windows configures per-window thresholds used
@@ -6533,14 +6551,21 @@ spec:
                     description: |-
                       WindowSeconds defines the sliding window duration in seconds.
                       For example, 3600 (1 hour) means "max N jobs per hour".
+                      Like MaxJobStarts it is optional; the start-rate window is enabled only
+                      when both fields are set.
                     format: int32
                     maximum: 86400
                     minimum: 60
                     type: integer
-                required:
-                - maxJobStarts
-                - windowSeconds
                 type: object
+                x-kubernetes-validations:
+                - message: spec.quota.maxJobStarts and spec.quota.windowSeconds must
+                    be set together
+                  rule: '!has(self.maxJobStarts) && !has(self.windowSeconds) || has(self.maxJobStarts)
+                    && has(self.windowSeconds)'
+                - message: spec.quota requires either the (maxJobStarts, windowSeconds)
+                    pair or a provider
+                  rule: has(self.maxJobStarts) || has(self.windowSeconds) || has(self.provider)
               role:
                 default: worker
                 description: |-
@@ -6731,6 +6756,7 @@ spec:
                       when there are no running or queued Jobs.
 
                       Example: "30m", "1h"
+                    pattern: ^[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h)+$
                     type: string
                 required:
                 - idleTimeout
@@ -7140,6 +7166,7 @@ spec:
                   This is where job.md and context files are mounted.
                   The agent image must support the WORKSPACE_DIR environment variable.
                   When templateRef is set, this field is inherited from the template if not specified.
+                minLength: 1
                 pattern: ^/.*
                 type: string
             type: object
@@ -7685,6 +7712,8 @@ spec:
           rule: '!has(self.spec.orchestrator) || self.spec.role == ''orchestrator'''
         - message: spec.worker is not allowed when spec.role=orchestrator
           rule: self.spec.role != 'orchestrator' || !has(self.spec.worker)
+        - message: spec.workspaceDir is required unless spec.templateRef is set
+          rule: has(self.spec.workspaceDir) || has(self.spec.templateRef)
     served: true
     storage: true
     subresources:

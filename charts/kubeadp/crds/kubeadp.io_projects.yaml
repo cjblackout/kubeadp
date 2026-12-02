@@ -156,6 +156,7 @@ spec:
                               description: |-
                                 Interval is the polling interval for checking remote changes.
                                 Default: "5m"; the minimum is 30s.
+                              pattern: ^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                               type: string
                             policy:
                               default: HotReload
@@ -414,6 +415,7 @@ spec:
                     refreshInterval:
                       description: RefreshInterval is how often the store is read
                         again (default 1h).
+                      pattern: ^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                       type: string
                     storeRef:
                       description: StoreRef selects the (Cluster)SecretStore, for
@@ -573,6 +575,7 @@ spec:
                               description: |-
                                 Interval is the polling interval for checking remote changes.
                                 Default: "5m"; the minimum is 30s.
+                              pattern: ^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                               type: string
                             policy:
                               default: HotReload

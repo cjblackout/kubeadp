@@ -207,8 +207,8 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 					ServiceAccountName: "sa",
 					MaxConcurrentJobs:  int32Ptr(3),
 					Quota: &kubeadpv1alpha1.QuotaConfig{
-						MaxJobStarts:  20,
-						WindowSeconds: 3600,
+						MaxJobStarts:  int32Ptr(20),
+						WindowSeconds: int32Ptr(3600),
 					},
 				},
 			},
@@ -216,7 +216,7 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 				if cfg.maxConcurrentJobs == nil || *cfg.maxConcurrentJobs != 3 {
 					t.Errorf("expected maxConcurrentJobs=3 from template, got %v", cfg.maxConcurrentJobs)
 				}
-				if cfg.quota == nil || cfg.quota.MaxJobStarts != 20 {
+				if cfg.quota == nil || cfg.quota.MaxJobStarts == nil || *cfg.quota.MaxJobStarts != 20 {
 					t.Errorf("expected quota.MaxJobStarts=20 from template, got %v", cfg.quota)
 				}
 			},
@@ -229,8 +229,8 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 					ServiceAccountName: "sa",
 					MaxConcurrentJobs:  int32Ptr(5),
 					Quota: &kubeadpv1alpha1.QuotaConfig{
-						MaxJobStarts:  10,
-						WindowSeconds: 3600,
+						MaxJobStarts:  int32Ptr(10),
+						WindowSeconds: int32Ptr(3600),
 					},
 				},
 			},
@@ -240,8 +240,8 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 					ServiceAccountName: "sa",
 					MaxConcurrentJobs:  int32Ptr(3),
 					Quota: &kubeadpv1alpha1.QuotaConfig{
-						MaxJobStarts:  20,
-						WindowSeconds: 7200,
+						MaxJobStarts:  int32Ptr(20),
+						WindowSeconds: int32Ptr(7200),
 					},
 				},
 			},
@@ -249,7 +249,7 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 				if cfg.maxConcurrentJobs == nil || *cfg.maxConcurrentJobs != 5 {
 					t.Errorf("expected maxConcurrentJobs=5 from agent override, got %v", cfg.maxConcurrentJobs)
 				}
-				if cfg.quota == nil || cfg.quota.MaxJobStarts != 10 {
+				if cfg.quota == nil || cfg.quota.MaxJobStarts == nil || *cfg.quota.MaxJobStarts != 10 {
 					t.Errorf("expected quota.MaxJobStarts=10 from agent override, got %v", cfg.quota)
 				}
 			},
@@ -622,8 +622,8 @@ func TestResolveTemplateToConfig(t *testing.T) {
 					Config:             rawExtPtr(`{"model":"gpt-4"}`),
 					MaxConcurrentJobs:  int32Ptr(5),
 					Quota: &kubeadpv1alpha1.QuotaConfig{
-						MaxJobStarts:  100,
-						WindowSeconds: 3600,
+						MaxJobStarts:  int32Ptr(100),
+						WindowSeconds: int32Ptr(3600),
 					},
 					Contexts: []kubeadpv1alpha1.ContextItem{
 						{Name: "ctx1", Type: kubeadpv1alpha1.ContextTypeText, Text: "hello"},

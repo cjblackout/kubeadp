@@ -149,14 +149,14 @@ func printAgentQuota(ctx context.Context, k8sClient client.Client, namespace, ag
 	fmt.Fprintf(out, "Agent: %s/%s\n", namespace, agentName)
 
 	q := agent.Spec.Quota
-	if q == nil {
+	if q == nil || q.MaxJobStarts == nil || q.WindowSeconds == nil {
 		fmt.Fprintln(out, "No Job start-rate quota configured on this agent.")
 		fmt.Fprintln(out, "Provider windows (five-hour, weekly, per-minute, budget) are shown in the dashboard agent Quota tab or via the REST API.")
 		return nil
 	}
 
 	// Count Job starts whose recorded start time is inside the sliding window.
-	window := time.Duration(q.WindowSeconds) * time.Second
+	window := time.Duration(*q.WindowSeconds) * time.Second
 	now := time.Now()
 	inWindow := 0
 	for _, rec := range agent.Status.JobStartHistory {
@@ -164,13 +164,13 @@ func printAgentQuota(ctx context.Context, k8sClient client.Client, namespace, ag
 			inWindow++
 		}
 	}
-	remaining := int(q.MaxJobStarts) - inWindow
+	remaining := int(*q.MaxJobStarts) - inWindow
 	if remaining < 0 {
 		remaining = 0
 	}
 	percent := 0
-	if q.MaxJobStarts > 0 {
-		percent = int(float64(inWindow) * 100 / float64(q.MaxJobStarts))
+	if *q.MaxJobStarts > 0 {
+		percent = int(float64(inWindow) * 100 / float64(*q.MaxJobStarts))
 	}
 	if percent > 100 {
 		percent = 100
@@ -179,9 +179,9 @@ func printAgentQuota(ctx context.Context, k8sClient client.Client, namespace, ag
 	w := newTableWriter()
 	w.writerow("Window", "Used", "Limit", "Remaining", "Used%")
 	w.writerow(
-		fmt.Sprintf("job starts / %ds", q.WindowSeconds),
+		fmt.Sprintf("job starts / %ds", *q.WindowSeconds),
 		fmt.Sprintf("%d", inWindow),
-		fmt.Sprintf("%d", q.MaxJobStarts),
+		fmt.Sprintf("%d", *q.MaxJobStarts),
 		fmt.Sprintf("%d", remaining),
 		fmt.Sprintf("%d%%", percent),
 	)

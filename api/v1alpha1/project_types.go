@@ -91,6 +91,8 @@ type ProjectExternalSecret struct {
 
 	// RefreshInterval is how often the store is read again (default 1h).
 	// +optional
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:Pattern=`^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
 	RefreshInterval *metav1.Duration `json:"refreshInterval,omitempty"`
 
 	// Data maps keys of the store to keys of the Secret.

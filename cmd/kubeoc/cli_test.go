@@ -12,6 +12,7 @@ import (
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
@@ -152,7 +153,7 @@ func TestPrintAgentQuota(t *testing.T) {
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "my-agent", Namespace: "default"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Quota: &kubeadpv1alpha1.QuotaConfig{MaxJobStarts: 10, WindowSeconds: 3600},
+			Quota: &kubeadpv1alpha1.QuotaConfig{MaxJobStarts: ptr.To(int32(10)), WindowSeconds: ptr.To(int32(3600))},
 		},
 		Status: kubeadpv1alpha1.AgentStatus{
 			JobStartHistory: []kubeadpv1alpha1.JobStartRecord{

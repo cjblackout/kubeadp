@@ -282,6 +282,7 @@ spec:
                               description: |-
                                 Interval is the polling interval for checking remote changes.
                                 Default: "5m"; the minimum is 30s.
+                              pattern: ^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                               type: string
                             policy:
                               default: HotReload
@@ -6147,8 +6148,11 @@ spec:
                   Agents can override this value in their own spec.
                 properties:
                   maxJobStarts:
-                    description: MaxJobStarts is the maximum number of Job starts
-                      allowed within the window.
+                    description: |-
+                      MaxJobStarts is the maximum number of Job starts allowed within the window.
+                      It is optional so that an Agent can configure only the provider quota; the
+                      start-rate window is enabled only when both MaxJobStarts and WindowSeconds
+                      are set.
                     format: int32
                     minimum: 1
                     type: integer
@@ -6220,6 +6224,7 @@ spec:
                           MinRefreshInterval is the minimum interval between automatic refresh
                           probes per account. Defaults to 60s. A refresh is only issued when
                           more than this much time has passed since the last one.
+                        pattern: ^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                         type: string
                       onStale:
                         default: Allow
@@ -6235,6 +6240,7 @@ spec:
                         description: |-
                           StaleAfter is how old a snapshot may be before it is considered stale.
                           Defaults to 6h.
+                        pattern: ^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                         type: string
                       windows:
                         description: Windows configures per-window thresholds used
@@ -6298,14 +6304,21 @@ spec:
                     description: |-
                       WindowSeconds defines the sliding window duration in seconds.
                       For example, 3600 (1 hour) means "max N jobs per hour".
+                      Like MaxJobStarts it is optional; the start-rate window is enabled only
+                      when both fields are set.
                     format: int32
                     maximum: 86400
                     minimum: 60
                     type: integer
-                required:
-                - maxJobStarts
-                - windowSeconds
                 type: object
+                x-kubernetes-validations:
+                - message: spec.quota.maxJobStarts and spec.quota.windowSeconds must
+                    be set together
+                  rule: '!has(self.maxJobStarts) && !has(self.windowSeconds) || has(self.maxJobStarts)
+                    && has(self.windowSeconds)'
+                - message: spec.quota requires either the (maxJobStarts, windowSeconds)
+                    pair or a provider
+                  rule: has(self.maxJobStarts) || has(self.windowSeconds) || has(self.provider)
               role:
                 default: worker
                 description: Role is the default role of Agents using this template
