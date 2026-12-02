@@ -240,16 +240,18 @@ func TestInitializeJob_ProviderQuotaAuditProceeds(t *testing.T) {
 	if err != nil {
 		t.Fatalf("initializeJob failed: %v", err)
 	}
-	if res.Requeue != true {
-		t.Fatalf("expected Requeue=true after audit annotation, got %+v", res)
-	}
+	_ = res
 
-	// Audit: proceeded (Running), annotation stamped, no hold.
+	// Audit: proceeded (Running), annotation stamped, no hold — the Job is
+	// scheduled anyway.
 	if job.Status.Phase != kubeadpv1alpha1.JobPhaseRunning {
 		t.Fatalf("expected Running phase for Audit, got %s", job.Status.Phase)
 	}
 	if job.Annotations[kubeadpv1alpha1.AnnotationQuotaAudit] == "" {
 		t.Fatalf("expected quota-audit annotation to be stamped")
+	}
+	if job.Labels[kubeadpv1alpha1.LabelQuotaWarning] != "" {
+		t.Fatalf("expected no quota-warning label in Audit mode")
 	}
 	_ = fw
 }

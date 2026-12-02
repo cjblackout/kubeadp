@@ -1554,7 +1554,23 @@ func (r *JobReconciler) admitJobProviderQuota(ctx context.Context, job *kubeadpv
 			Message: fmt.Sprintf("Provider quota warning: can use %d%%, reasons: %s", dec.CanUsePercent, strings.Join(dec.Reasons, "; ")),
 		})
 		meta.RemoveStatusCondition(&job.Status.Conditions, kubeadpv1alpha1.ConditionTypeQueued)
-		if err := r.Status().Update(ctx, job); err != nil {
+		// The Job has a status subresource: metadata (label) and status
+		// (phase/condition) persist through separate write channels. Write
+		// each from its own copy, re-fetching between to avoid a stale
+		// resourceVersion conflict, and leave the caller-visible object fully
+		// populated.
+		metaJob := job.DeepCopy()
+		if err := r.Update(ctx, metaJob); err != nil {
+			log.Error(err, "unable to update held job")
+			return ctrl.Result{}, err
+		}
+		statusJob := &kubeadpv1alpha1.Job{}
+		if err := r.Get(ctx, types.NamespacedName{Name: job.Name, Namespace: job.Namespace}, statusJob); err != nil {
+			log.Error(err, "unable to refresh held job for status update")
+			return ctrl.Result{}, err
+		}
+		statusJob.Status = *job.Status.DeepCopy()
+		if err := r.Status().Update(ctx, statusJob); err != nil {
 			log.Error(err, "unable to update held job status")
 			return ctrl.Result{}, err
 		}
@@ -1592,8 +1608,9 @@ func (r *JobReconciler) admitJobProviderQuota(ctx context.Context, job *kubeadpv
 				log.Error(err, "unable to annotate audited job")
 				return ctrl.Result{}, err
 			}
-			return ctrl.Result{Requeue: true}, nil
 		}
+		// Proceed: the Job is scheduled anyway (Audit/Off semantics). The
+		// caller falls through to normal pod creation in the same pass.
 		return ctrl.Result{}, nil
 	}
 }
@@ -1666,8 +1683,22 @@ func (r *JobReconciler) reconcileHeldJob(ctx context.Context, job *kubeadpv1alph
 		r.Recorder.Eventf(job, nil, corev1.EventTypeNormal, "QuotaReleased", "HeldForQuota",
 			"Job released from provider quota hold, admission re-evaluated")
 	}
-	if err := r.Update(ctx, job); err != nil {
+	// The Job has a status subresource: metadata (label removal) and status
+	// (condition removal, phase reset) persist through separate channels.
+	// Re-fetch between the writes to avoid a stale resourceVersion conflict.
+	metaJob := job.DeepCopy()
+	if err := r.Update(ctx, metaJob); err != nil {
 		log.Error(err, "unable to update released job")
+		return ctrl.Result{}, err
+	}
+	statusJob := &kubeadpv1alpha1.Job{}
+	if err := r.Get(ctx, types.NamespacedName{Name: job.Name, Namespace: job.Namespace}, statusJob); err != nil {
+		log.Error(err, "unable to refresh released job for status update")
+		return ctrl.Result{}, err
+	}
+	statusJob.Status = *job.Status.DeepCopy()
+	if err := r.Status().Update(ctx, statusJob); err != nil {
+		log.Error(err, "unable to update released job status")
 		return ctrl.Result{}, err
 	}
 	return ctrl.Result{Requeue: true}, nil
