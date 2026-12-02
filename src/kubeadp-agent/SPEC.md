@@ -2171,3 +2171,9 @@ The kubeadp `Task` CRD (`api/v1alpha1/task_types.go`), the typed client (`intern
 - `actionRequests` `resume` calls `POST /api/v1/jobs/{id}/pause` with `{"paused": false}`; `unrevert` calls `POST /api/v1/jobs/{id}/revert` with an empty `commit`; `retry` calls `POST /api/v1/jobs/{id}/retry`.
 - Start options sent by `task-submit` in `POST /api/v1/jobs`: `project`, `prompt`, `engine`, `model`, `effort`, `git_ref`, `sandbox`, `plan`, `print_timeout`, `proxy`, `jobset_id`, `add_dirs`, `hindsight`, `hindsight_bank`, `hindsight_query`, `from_worktree`, `from_patch_content`, `max_runtime`. The job API has no `mode`.
 - Optional, used when present (the operator mirrors what the job record gives it and leaves the rest empty): in `GET /api/v1/jobs/{id}` `started_at`, `completed_at`, `worktree`, `branch`, `commit`/`commits`; in `GET /api/v1/jobs/{id}/result` `response` and `usage` (`input_tokens`, `output_tokens`, `reasoning_tokens`, `cache_tokens`, `cost`). Gaps here only leave the matching `status.job` fields empty.
+
+### State-Loss Hardening (Boot ID, Live Liveness, Startup Scan)
+
+- `GET /api/v1/info` and `GET /api/v1/capabilities` include `boot_id` (a per-process UUIDv4 generated at startup, stable within the process).
+- At startup, a scan transitions any job whose stored status is non-terminal but whose process is gone to `self-terminated` (write-through).
+- Non-terminal job objects include `live`: `{ pid_alive, pid_start_time_match, last_activity_at }`; terminal jobs report `live: null`.

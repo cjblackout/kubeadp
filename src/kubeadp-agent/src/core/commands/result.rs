@@ -5,7 +5,7 @@ use std::fs;
 use crate::core::args::ResultArgs;
 use crate::core::config::Config;
 use crate::core::job::{
-    compute_status, extract_final_response, structured_value, JobMetadata, JobStatus,
+    compute_and_persist_status, extract_final_response, structured_value, JobMetadata, JobStatus,
 };
 use crate::core::output::CommandOutput;
 
@@ -13,8 +13,8 @@ use crate::core::output::CommandOutput;
 // removed ONLY by an explicit `agent-run clean <id>` or `agent-run gc`.
 
 pub fn run(config: &Config, args: &ResultArgs) -> Result<CommandOutput> {
-    let meta = JobMetadata::resolve(&config.state_root, &args.job_id)?;
-    let status = compute_status(&meta, &config.state_root);
+    let mut meta = JobMetadata::resolve(&config.state_root, &args.job_id)?;
+    let status = compute_and_persist_status(&mut meta, &config.state_root);
 
     if status == JobStatus::Running {
         let pid_str = meta
@@ -59,6 +59,7 @@ pub fn run(config: &Config, args: &ResultArgs) -> Result<CommandOutput> {
     let mut data = json!({
         "job_id": meta.job_id,
         "status": status.as_str(),
+        "live": crate::core::job::compute_live_info(&meta, status, &config.state_root),
         "response": response,
         "error": error_text,
     });
@@ -167,6 +168,7 @@ pub fn final_error_text(log: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::job::compute_status;
     use tempfile::tempdir;
 
     #[test]

@@ -46,6 +46,7 @@ pub fn run(config: &Config, _args: &InfoArgs) -> Result<CommandOutput> {
     let (sandbox_data, sandbox_lines) = sandbox_section(config);
 
     let mut output = CommandOutput::new(json!({
+        "boot_id": config.boot_id,
         "server": server_data,
         "config": config_data,
         "capacity": capacity_data,

@@ -1109,6 +1109,79 @@ async fn job_lifecycle_opencode_hermetic() {
     teardown_job(&hcfg, &job_id);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn dead_pid_job_returns_computed_self_terminated_in_get_and_list() {
+    let root = TempDir::new().unwrap();
+    let hcfg = hermetic_config(root, "agy");
+    let app = hermetic_app(&hcfg);
+
+    let job_id = "deadpid1".to_string();
+    let meta = kubeadp_agent::core::job::JobMetadata {
+        job_id: job_id.clone(),
+        project: "proj".to_string(),
+        prompt: "p".to_string(),
+        resolved_prompt: "p".to_string(),
+        model: None,
+        effort: None,
+        sandbox: false,
+        mode: "edit".to_string(),
+        add_dirs: vec![],
+        print_timeout: None,
+        created_at: chrono::Utc::now() - chrono::Duration::minutes(10),
+        worktree_path: hcfg.config.state_root.join("wt-deadpid1"),
+        branch: "b1".to_string(),
+        base_ref: "main".to_string(),
+        conversation_id: None,
+        retry_count: 0,
+        pid: Some(u32::MAX),
+        exit_code: None,
+        status: Some(kubeadp_agent::core::job::JobStatus::Running),
+        hindsight: None,
+        auto_recall: None,
+        auto_retain: None,
+        retry_prompt: None,
+        read_only: false,
+        external_worktree: false,
+        pid_start_time: Some(12345),
+        hindsight_bank: None,
+        proxy: None,
+        max_runtime: None,
+        started_at: Some(chrono::Utc::now() - chrono::Duration::minutes(10)),
+        hindsight_query: None,
+        sandbox_info: None,
+        engine: None,
+    };
+    meta.save(&hcfg.config.state_root).unwrap();
+
+    // GET /api/v1/jobs/{id} must return computed status in both data.status and data.job.status.
+    let (s, v) = body_json(
+        app.clone()
+            .oneshot(get(&format!("/api/v1/jobs/{job_id}")))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(v["data"]["status"], "self-terminated");
+    assert_eq!(v["data"]["job"]["status"], "self-terminated");
+
+    // GET /api/v1/jobs must also return computed status.
+    let (s, v) = body_json(
+        app.clone()
+            .oneshot(get("/api/v1/jobs?project=proj"))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let listed = v["data"]["jobs"].as_array().expect("list must carry jobs");
+    let entry = listed
+        .iter()
+        .find(|j| j["job_id"] == job_id)
+        .expect("job must appear in list");
+    assert_eq!(entry["status"], "self-terminated");
+}
+
 /// The job-scoped run-control surface (`/api/v1/jobs/{id}/...`, S2) is
 /// the PRODUCTION surface: the run registry resolves no runs in production, so
 /// the job routes are what an operator actually drives. Every control endpoint

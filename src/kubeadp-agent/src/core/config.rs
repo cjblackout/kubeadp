@@ -348,6 +348,13 @@ pub struct Config {
     /// Quota policy and enforcement settings (`[quota]` / `KUBEADP_QUOTA_*`).
     #[serde(default)]
     pub quota: crate::core::quota::QuotaPolicyConfig,
+    /// Per-process boot UUID, stable within a process and distinct across restarts.
+    #[serde(skip, default = "generate_boot_id")]
+    pub boot_id: String,
+}
+
+fn generate_boot_id() -> String {
+    uuid::Uuid::new_v4().to_string()
 }
 
 impl Default for Config {
@@ -401,6 +408,7 @@ impl Default for Config {
             a2a_inbox_ttl_secs: DEFAULT_A2A_INBOX_TTL_SECS,
             a2a_echo: DEFAULT_A2A_ECHO,
             quota: crate::core::quota::QuotaPolicyConfig::default(),
+            boot_id: generate_boot_id(),
         }
     }
 }
@@ -1068,6 +1076,7 @@ impl Config {
         // Ensure the state directory and SQLite state database exist so that any
         // command can auto-create the layout on first use (init is not required).
         crate::core::job::ensure_state_store(&state_root)?;
+        let _ = crate::core::job::startup_scan(&state_root);
 
         Ok(Config {
             config_path,
@@ -1116,6 +1125,7 @@ impl Config {
             a2a_inbox_ttl_secs,
             a2a_echo,
             quota: resolve_quota_policy(file_cfg.quota.as_ref(), env_vars),
+            boot_id: generate_boot_id(),
         })
     }
 }

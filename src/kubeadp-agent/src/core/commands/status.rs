@@ -5,7 +5,10 @@ use serde_json::json;
 use crate::core::activity;
 use crate::core::args::JobIdArg;
 use crate::core::config::Config;
-use crate::core::job::{compute_status, extract_conversation_id_from_log, JobMetadata, JobStatus};
+use crate::core::job::{
+    compute_and_persist_status, extract_conversation_id_from_log, job_to_json, JobMetadata,
+    JobStatus,
+};
 use crate::core::output::CommandOutput;
 
 pub fn run(config: &Config, args: &JobIdArg) -> Result<CommandOutput> {
@@ -18,7 +21,7 @@ pub fn run(config: &Config, args: &JobIdArg) -> Result<CommandOutput> {
             &meta.job_id,
         ));
     }
-    let status = compute_status(&meta, &config.state_root);
+    let status = compute_and_persist_status(&mut meta, &config.state_root);
     // Re-attach an orphaned worktree (git-sync repo re-init) so the
     // worktree/branch line stays meaningful; silent no-op when healthy.
     crate::core::repos::auto_repair_worktree(config, &meta);
@@ -29,7 +32,7 @@ pub fn run(config: &Config, args: &JobIdArg) -> Result<CommandOutput> {
     let elapsed_str = format_duration_secs(total_secs as u64);
 
     let mut output = CommandOutput::new(json!({
-        "job": serde_json::to_value(&meta)?,
+        "job": job_to_json(&meta, status, &config.state_root)?,
         "status": status.as_str(),
     }));
     output.push_out(format!("Job ID:       {}", meta.job_id));

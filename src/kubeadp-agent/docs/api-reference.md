@@ -284,3 +284,9 @@ Capacity limit: Server allows at most 64 concurrent streams. Excess requests rec
 - State updates use atomic SQLite single-row conditional UPDATEs guarded by `retry_count` and state checks.
 - Exactly one interactive OAuth flow can be in-progress simultaneously across the entire server (enforced by `AuthManager`).
 - Job launches serialize `max_parallel` checks against active PID table rows.
+
+## State-Loss Hardening Additions
+
+- `GET /api/v1/info`: includes `boot_id`.
+- `GET /api/v1/capabilities`: includes `boot_id`.
+- Job objects (`data.job`, `list`, `result`): include `live: { pid_alive, pid_start_time_match, last_activity_at }` for non-terminal jobs, or `live: null` for terminal jobs.

@@ -6,7 +6,9 @@ use serde_json::json;
 use crate::core::activity;
 use crate::core::args::ListArgs;
 use crate::core::config::Config;
-use crate::core::job::{compute_status, list_jobs, JobMetadata, JobStatus};
+use crate::core::job::{
+    compute_and_persist_status, job_to_json, list_jobs, JobMetadata, JobStatus,
+};
 use crate::core::output::CommandOutput;
 
 /// The engines a job row can report. Legacy rows (written before engine
@@ -120,26 +122,29 @@ pub fn run_filtered(
         .as_deref()
         .map(str::trim)
         .filter(|p| !p.is_empty());
-    let jobs: Vec<JobMetadata> = list_jobs(&config.state_root, project_filter)?
+    let mut jobs: Vec<JobMetadata> = list_jobs(&config.state_root, project_filter)?
         .into_iter()
         .filter(|job| keep(job))
         .collect();
 
-    // Compute each job's (live) status once: it drives both the --status
-    // filter and the display (including the running-job stall markers).
-    let rows: Vec<(&JobMetadata, JobStatus)> = jobs
-        .iter()
-        .map(|job| (job, compute_status(job, &config.state_root)))
+    // Compute each job's (live) status once (persisting terminal transitions):
+    // it drives both the --status filter and the display.
+    let rows: Vec<(JobMetadata, JobStatus)> = jobs
+        .iter_mut()
+        .map(|job| {
+            let status = compute_and_persist_status(job, &config.state_root);
+            (job.clone(), status)
+        })
         .collect();
     let status_filter = parse_status_filter(&args.status)?;
-    let rows: Vec<(&JobMetadata, JobStatus)> = match &status_filter {
+    let rows: Vec<(JobMetadata, JobStatus)> = match &status_filter {
         Some(set) => rows.into_iter().filter(|(_, s)| set.contains(s)).collect(),
         None => rows,
     };
     // Engine filter (ANDs with project and status). `agy` also matches
     // legacy `engine IS NULL` rows, which are agy jobs by definition.
     let engine_filter = parse_engine_filter(&args.engine)?;
-    let rows: Vec<(&JobMetadata, JobStatus)> = match &engine_filter {
+    let rows: Vec<(JobMetadata, JobStatus)> = match &engine_filter {
         Some(engine) => rows
             .into_iter()
             .filter(|(job, _)| effective_engine(job) == engine.as_str())
@@ -285,8 +290,7 @@ pub fn run_filtered(
             truncated_prompt
         ));
 
-        let mut entry = serde_json::to_value(job)?;
-        entry["status"] = json!(status.as_str());
+        let mut entry = job_to_json(job, status, &config.state_root)?;
         // Additive keys for every job (old clients ignore them): elapsed
         // since creation, seconds since the last activity anchor (null when
         // the job is not running or has no anchor), and the stall flag

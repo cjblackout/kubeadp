@@ -620,6 +620,98 @@ pub fn compute_status(meta: &JobMetadata, state_root: &Path) -> JobStatus {
     }
 }
 
+/// Computes the live status of a job and, when it transitions from a
+/// non-terminal stored status (or `None`) to a terminal computed status,
+/// atomically persists the computed terminal status back to the metadata store.
+/// Never overwrites an already-terminal stored status.
+pub fn compute_and_persist_status(meta: &mut JobMetadata, state_root: &Path) -> JobStatus {
+    let status = compute_status(meta, state_root);
+    let stored_is_terminal = meta.status.is_some_and(|s| s.is_terminal());
+    if status.is_terminal() && !stored_is_terminal {
+        if let Ok(true) = save_final_status_unless_killed(
+            state_root,
+            &meta.job_id,
+            status,
+            meta.exit_code,
+            meta.conversation_id.as_deref(),
+            Some(meta.retry_count),
+        ) {
+            meta.status = Some(status);
+        }
+    }
+    status
+}
+
+/// Live process and activity snapshot for non-terminal jobs.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct LiveJobInfo {
+    pub pid_alive: bool,
+    pub pid_start_time_match: bool,
+    pub last_activity_at: Option<String>,
+}
+
+/// Computes live process and activity info for non-terminal jobs; returns `None`
+/// (serialized as `null`) for terminal jobs.
+pub fn compute_live_info(
+    meta: &JobMetadata,
+    status: JobStatus,
+    state_root: &Path,
+) -> Option<LiveJobInfo> {
+    if status.is_terminal() {
+        return None;
+    }
+    let raw_pid_alive = meta.pid.is_some_and(is_pid_alive);
+    let pid_start_time_match = match (meta.pid, meta.pid_start_time) {
+        (Some(pid), Some(stored)) if raw_pid_alive => get_process_start_time(pid) == Some(stored),
+        (Some(_), None) if raw_pid_alive => true,
+        _ => false,
+    };
+    let pid_alive = raw_pid_alive && (meta.pid_start_time.is_none() || pid_start_time_match);
+    let log_path = JobMetadata::log_path(state_root, &meta.job_id);
+    let last_activity_at = fs::metadata(&log_path)
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .map(|t| DateTime::<Utc>::from(t).to_rfc3339());
+    Some(LiveJobInfo {
+        pid_alive,
+        pid_start_time_match,
+        last_activity_at,
+    })
+}
+
+/// Serializes `JobMetadata` to JSON with `status` set to the computed
+/// `JobStatus` and `live` set to `compute_live_info`.
+pub fn job_to_json(
+    meta: &JobMetadata,
+    status: JobStatus,
+    state_root: &Path,
+) -> Result<serde_json::Value> {
+    let mut value = serde_json::to_value(meta)?;
+    value["status"] = serde_json::json!(status.as_str());
+    value["live"] = serde_json::to_value(compute_live_info(meta, status, state_root))?;
+    Ok(value)
+}
+
+/// Scans all persisted jobs at startup and marks any job whose stored status
+/// is non-terminal (or `None`) but whose process is no longer running as
+/// terminal via write-through persistence. Returns the number of jobs updated.
+pub fn startup_scan(state_root: &Path) -> usize {
+    let Ok(mut jobs) = list_jobs(state_root, None) else {
+        return 0;
+    };
+    let mut updated = 0;
+    for job in &mut jobs {
+        let was_non_terminal = !job.status.is_some_and(|s| s.is_terminal());
+        if was_non_terminal {
+            let status = compute_and_persist_status(job, state_root);
+            if status.is_terminal() {
+                updated += 1;
+            }
+        }
+    }
+    updated
+}
+
 /// Maximum number of trailing bytes read from a job log during `compute_status`.
 const COMPUTE_STATUS_LOG_TAIL_BYTES: u64 = 256 * 1024;
 
@@ -4716,5 +4808,169 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
         assert!(!has_pending_background_task_signal(bg_data));
         let bg_ctl = "[agent-run:ctl] terminating 1 background task(s) on exit";
         assert!(has_pending_background_task_signal(bg_ctl));
+    }
+
+    #[test]
+    fn compute_and_persist_status_updates_dead_pid_and_pid_reuse() {
+        let dir = tempfile::tempdir().unwrap();
+        let state_root = dir.path();
+
+        // 1. Dead PID with stored "running" -> SelfTerminated, persisted & serialized.
+        let mut dead_meta = JobMetadata {
+            job_id: "dead0001".to_string(),
+            project: "proj".to_string(),
+            prompt: "p".to_string(),
+            resolved_prompt: "p".to_string(),
+            model: None,
+            effort: None,
+            sandbox: false,
+            mode: "edit".to_string(),
+            add_dirs: vec![],
+            print_timeout: None,
+            created_at: Utc::now() - Duration::minutes(10),
+            worktree_path: state_root.join("wt1"),
+            branch: "b1".to_string(),
+            base_ref: "main".to_string(),
+            conversation_id: None,
+            retry_count: 0,
+            pid: Some(u32::MAX),
+            exit_code: None,
+            status: Some(JobStatus::Running),
+            hindsight: None,
+            auto_recall: None,
+            auto_retain: None,
+            retry_prompt: None,
+            read_only: false,
+            external_worktree: false,
+            pid_start_time: Some(12345),
+            hindsight_bank: None,
+            proxy: None,
+            max_runtime: None,
+            started_at: Some(Utc::now() - Duration::minutes(10)),
+            hindsight_query: None,
+            sandbox_info: None,
+            engine: None,
+        };
+        dead_meta.save(state_root).unwrap();
+
+        let status = compute_and_persist_status(&mut dead_meta, state_root);
+        assert_eq!(status, JobStatus::SelfTerminated);
+        let json = job_to_json(&dead_meta, status, state_root).unwrap();
+        assert_eq!(json["status"], "self-terminated");
+        let reloaded = JobMetadata::load(state_root, "dead0001").unwrap();
+        assert_eq!(reloaded.status, Some(JobStatus::SelfTerminated));
+
+        // 2. PID reuse: live PID with mismatched pid_start_time -> SelfTerminated & persisted.
+        let mut reuse_meta = dead_meta.clone();
+        reuse_meta.job_id = "reus0001".to_string();
+        reuse_meta.pid = Some(std::process::id());
+        reuse_meta.pid_start_time = Some(1); // cannot match current process start time
+        reuse_meta.status = Some(JobStatus::Running);
+        reuse_meta.save(state_root).unwrap();
+
+        let status_reuse = compute_and_persist_status(&mut reuse_meta, state_root);
+        assert_eq!(status_reuse, JobStatus::SelfTerminated);
+        assert_eq!(
+            JobMetadata::load(state_root, "reus0001").unwrap().status,
+            Some(JobStatus::SelfTerminated)
+        );
+
+        // 3. Live process with matching pid_start_time -> stays Running.
+        let mut live_meta = dead_meta.clone();
+        live_meta.job_id = "live0001".to_string();
+        live_meta.pid = Some(std::process::id());
+        live_meta.pid_start_time = get_process_start_time(std::process::id());
+        live_meta.status = Some(JobStatus::Running);
+        live_meta.save(state_root).unwrap();
+
+        let status_live = compute_and_persist_status(&mut live_meta, state_root);
+        assert_eq!(status_live, JobStatus::Running);
+        assert_eq!(
+            JobMetadata::load(state_root, "live0001").unwrap().status,
+            Some(JobStatus::Running)
+        );
+
+        // 4. Terminal stored status is never overwritten.
+        let mut done_meta = dead_meta.clone();
+        done_meta.job_id = "done0001".to_string();
+        done_meta.pid = Some(u32::MAX);
+        done_meta.status = Some(JobStatus::Done);
+        done_meta.save(state_root).unwrap();
+
+        let _ = compute_and_persist_status(&mut done_meta, state_root);
+        assert_eq!(
+            JobMetadata::load(state_root, "done0001").unwrap().status,
+            Some(JobStatus::Done)
+        );
+    }
+
+    #[test]
+    fn live_info_and_startup_scan_and_boot_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let state_root = dir.path();
+
+        let meta = JobMetadata {
+            job_id: "liveinfo1".to_string(),
+            project: "proj".to_string(),
+            prompt: "p".to_string(),
+            resolved_prompt: "p".to_string(),
+            model: None,
+            effort: None,
+            sandbox: false,
+            mode: "edit".to_string(),
+            add_dirs: vec![],
+            print_timeout: None,
+            created_at: Utc::now() - Duration::minutes(10),
+            worktree_path: state_root.join("wt-liveinfo"),
+            branch: "b1".to_string(),
+            base_ref: "main".to_string(),
+            conversation_id: None,
+            retry_count: 0,
+            pid: Some(std::process::id()),
+            exit_code: None,
+            status: Some(JobStatus::Running),
+            hindsight: None,
+            auto_recall: None,
+            auto_retain: None,
+            retry_prompt: None,
+            read_only: false,
+            external_worktree: false,
+            pid_start_time: get_process_start_time(std::process::id()),
+            hindsight_bank: None,
+            proxy: None,
+            max_runtime: None,
+            started_at: Some(Utc::now() - Duration::minutes(10)),
+            hindsight_query: None,
+            sandbox_info: None,
+            engine: None,
+        };
+        meta.save(state_root).unwrap();
+
+        // Live process -> live is Some with pid_alive = true.
+        let live_json = job_to_json(&meta, JobStatus::Running, state_root).unwrap();
+        assert_eq!(live_json["live"]["pid_alive"], true);
+        assert_eq!(live_json["live"]["pid_start_time_match"], true);
+
+        // Terminal status -> live is null.
+        let term_json = job_to_json(&meta, JobStatus::Done, state_root).unwrap();
+        assert!(term_json["live"].is_null());
+
+        // Startup scan marks dead-PID running job as SelfTerminated.
+        let mut dead = meta.clone();
+        dead.job_id = "scandead".to_string();
+        dead.pid = Some(u32::MAX);
+        dead.save(state_root).unwrap();
+        let updated = startup_scan(state_root);
+        assert!(updated >= 1);
+        assert_eq!(
+            JobMetadata::load(state_root, "scandead").unwrap().status,
+            Some(JobStatus::SelfTerminated)
+        );
+
+        // boot_id is stable within a Config instance and different across two instances.
+        let c1 = crate::core::config::Config::default();
+        let c2 = crate::core::config::Config::default();
+        assert_eq!(c1.boot_id, c1.boot_id);
+        assert_ne!(c1.boot_id, c2.boot_id);
     }
 }
