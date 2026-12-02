@@ -332,8 +332,8 @@ type CredentialInfo struct {
 
 // QuotaInfo represents quota configuration
 type QuotaInfo struct {
-	MaxJobStarts  int32 `json:"maxJobStarts,omitempty"`
-	WindowSeconds int32 `json:"windowSeconds,omitempty"`
+	MaxJobStarts  *int32 `json:"maxJobStarts,omitempty"`
+	WindowSeconds *int32 `json:"windowSeconds,omitempty"`
 }
 
 // SkillInfo represents a skill source in API responses

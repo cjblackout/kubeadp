@@ -292,6 +292,8 @@ type JobSpec struct {
 	//
 	// Example: "30m", "1h", "2h30m"
 	// +optional
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:Pattern=`^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
 	Timeout *metav1.Duration `json:"timeout,omitempty"`
 
 	// Project specifies the target project repository name for this job.
@@ -336,6 +338,8 @@ type JobSpec struct {
 	// PrintTimeout specifies the timeout for printing job output.
 	// Maps to POST /api/v1/jobs print_timeout.
 	// +optional
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:Pattern=`^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
 	PrintTimeout *metav1.Duration `json:"printTimeout,omitempty"`
 
 	// Hindsight specifies Hindsight memory parameters for this job.
@@ -363,6 +367,8 @@ type JobSpec struct {
 	// MaxRuntime specifies the maximum runtime for the worker job (maps to max_runtime).
 	// If set, takes precedence over Timeout for the worker's max_runtime parameter.
 	// +optional
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:Pattern=`^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
 	MaxRuntime *metav1.Duration `json:"maxRuntime,omitempty"`
 
 	// Jobset specifies jobset grouping ID for multi-agent coordination.

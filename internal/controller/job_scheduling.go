@@ -143,7 +143,7 @@ func (r *JobReconciler) admitRetry(ctx context.Context, job *kubeadpv1alpha1.Job
 		}
 		if !hasQuota {
 			return admission{reason: kubeadpv1alpha1.ReasonActionWaitingForQuota,
-				message: fmt.Sprintf("Agent %q quota is used up (max: %d per %ds)", agentName, cfg.quota.MaxJobStarts, cfg.quota.WindowSeconds),
+				message: fmt.Sprintf("Agent %q quota is used up (max: %d per %ds)", agentName, *cfg.quota.MaxJobStarts, *cfg.quota.WindowSeconds),
 				requeue: delay}, nil
 		}
 

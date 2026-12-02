@@ -2099,8 +2099,8 @@ var _ = Describe("JobController", func() {
 					ServiceAccountName: "test-agent",
 					WorkspaceDir:       "/workspace",
 					Quota: &kubeadpv1alpha1.QuotaConfig{
-						MaxJobStarts:  maxJobStarts,
-						WindowSeconds: windowSeconds,
+						MaxJobStarts:  &maxJobStarts,
+						WindowSeconds: &windowSeconds,
 					},
 				},
 			}
@@ -2222,8 +2222,8 @@ var _ = Describe("JobController", func() {
 					WorkspaceDir:       "/workspace",
 					MaxConcurrentJobs:  &maxConcurrent,
 					Quota: &kubeadpv1alpha1.QuotaConfig{
-						MaxJobStarts:  maxJobStarts,
-						WindowSeconds: windowSeconds,
+						MaxJobStarts:  &maxJobStarts,
+						WindowSeconds: &windowSeconds,
 					},
 				},
 			}
@@ -2313,8 +2313,8 @@ var _ = Describe("JobController", func() {
 					ServiceAccountName: "test-agent",
 					WorkspaceDir:       "/workspace",
 					Quota: &kubeadpv1alpha1.QuotaConfig{
-						MaxJobStarts:  maxJobStarts,
-						WindowSeconds: windowSeconds,
+						MaxJobStarts:  &maxJobStarts,
+						WindowSeconds: &windowSeconds,
 					},
 				},
 			}

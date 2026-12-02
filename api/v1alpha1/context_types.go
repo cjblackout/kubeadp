@@ -131,6 +131,8 @@ type GitSync struct {
 	// Interval is the polling interval for checking remote changes.
 	// Default: "5m"; the minimum is 30s.
 	// +optional
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:Pattern=`^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
 	Interval metav1.Duration `json:"interval,omitempty"`
 
 	// Policy determines how changes are applied.

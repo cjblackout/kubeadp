@@ -93,6 +93,8 @@ type QuotaProvider struct {
 	// Defaults to 6h.
 	// +optional
 	// +kubebuilder:default="6h"
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:Pattern=`^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
 	StaleAfter metav1.Duration `json:"staleAfter,omitempty"`
 
 	// OnStale decides whether a Job is admitted when the snapshot is stale
@@ -107,6 +109,8 @@ type QuotaProvider struct {
 	// more than this much time has passed since the last one.
 	// +optional
 	// +kubebuilder:default="60s"
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:Pattern=`^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
 	MinRefreshInterval metav1.Duration `json:"minRefreshInterval,omitempty"`
 
 	// Budgets is the optional ledger budget configuration. Budgets describe the

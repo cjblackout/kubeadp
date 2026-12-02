@@ -445,9 +445,9 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 			if !hasQuota {
 				log.Info("agent quota exceeded, queueing job",
 					"agent", refName,
-					"maxJobStarts", cfg.quota.MaxJobStarts,
-					"windowSeconds", cfg.quota.WindowSeconds)
-				r.Recorder.Eventf(job, nil, corev1.EventTypeNormal, "QuotaExceeded", "Queued", "Agent %q quota exceeded (max: %d per %ds), job queued", refName, cfg.quota.MaxJobStarts, cfg.quota.WindowSeconds)
+					"maxJobStarts", *cfg.quota.MaxJobStarts,
+					"windowSeconds", *cfg.quota.WindowSeconds)
+				r.Recorder.Eventf(job, nil, corev1.EventTypeNormal, "QuotaExceeded", "Queued", "Agent %q quota exceeded (max: %d per %ds), job queued", refName, *cfg.quota.MaxJobStarts, *cfg.quota.WindowSeconds)
 
 				job.Status.ObservedGeneration = job.Generation
 				job.Status.Phase = kubeadpv1alpha1.JobPhaseQueued
@@ -460,7 +460,7 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 					Status: metav1.ConditionTrue,
 					Reason: kubeadpv1alpha1.ReasonQuotaExceeded,
 					Message: fmt.Sprintf("Waiting for agent %q quota (max: %d per %ds)",
-						refName, cfg.quota.MaxJobStarts, cfg.quota.WindowSeconds),
+						refName, *cfg.quota.MaxJobStarts, *cfg.quota.WindowSeconds),
 				})
 
 				if err := r.Status().Update(ctx, job); err != nil {
@@ -1462,8 +1462,8 @@ func (r *JobReconciler) handleQueuedJob(ctx context.Context, job *kubeadpv1alpha
 			// Quota still exceeded, update condition and requeue
 			log.V(1).Info("agent quota still exceeded, remaining queued",
 				"agent", agentName,
-				"maxJobStarts", agentCfg.quota.MaxJobStarts,
-				"windowSeconds", agentCfg.quota.WindowSeconds)
+				"maxJobStarts", *agentCfg.quota.MaxJobStarts,
+				"windowSeconds", *agentCfg.quota.WindowSeconds)
 
 			// Ensure AgentRef is set (may be missing from older jobs)
 			if job.Status.AgentRef == nil {
@@ -1477,7 +1477,7 @@ func (r *JobReconciler) handleQueuedJob(ctx context.Context, job *kubeadpv1alpha
 				Status: metav1.ConditionTrue,
 				Reason: kubeadpv1alpha1.ReasonQuotaExceeded,
 				Message: fmt.Sprintf("Waiting for agent %q quota (max: %d per %ds)",
-					agentName, agentCfg.quota.MaxJobStarts, agentCfg.quota.WindowSeconds),
+					agentName, *agentCfg.quota.MaxJobStarts, *agentCfg.quota.WindowSeconds),
 			})
 
 			if err := r.Status().Update(ctx, job); err != nil {
@@ -2081,25 +2081,33 @@ func calculateQuotaRequeueDelay(history []kubeadpv1alpha1.JobStartRecord, window
 func (r *JobReconciler) checkAgentQuota(ctx context.Context, agent *kubeadpv1alpha1.Agent, quota *kubeadpv1alpha1.QuotaConfig) (bool, time.Duration, error) {
 	log := log.FromContext(ctx)
 
-	if quota == nil {
+	// A provider-only quota (no start-rate pair) does not rate-limit job starts.
+	if quota == nil || !hasStartRateQuota(quota) {
 		return true, 0, nil
 	}
 
-	activeRecords := pruneJobStartHistory(agent.Status.JobStartHistory, quota.WindowSeconds)
+	activeRecords := pruneJobStartHistory(agent.Status.JobStartHistory, *quota.WindowSeconds)
 	currentCount := int32(len(activeRecords)) //nolint:gosec // len() is always non-negative and bounded by slice capacity
 
 	log.V(1).Info("quota check",
 		"agent", agent.Name,
 		"activeCount", currentCount,
-		"maxJobStarts", quota.MaxJobStarts,
-		"windowSeconds", quota.WindowSeconds)
+		"maxJobStarts", *quota.MaxJobStarts,
+		"windowSeconds", *quota.WindowSeconds)
 
-	if currentCount >= quota.MaxJobStarts {
-		requeueDelay := calculateQuotaRequeueDelay(agent.Status.JobStartHistory, quota.WindowSeconds)
+	if currentCount >= *quota.MaxJobStarts {
+		requeueDelay := calculateQuotaRequeueDelay(agent.Status.JobStartHistory, *quota.WindowSeconds)
 		return false, requeueDelay, nil
 	}
 
 	return true, 0, nil
+}
+
+// hasStartRateQuota reports whether the quota configures a start-rate window,
+// which requires both MaxJobStarts and WindowSeconds. A provider-only quota has
+// no start-rate limit.
+func hasStartRateQuota(q *kubeadpv1alpha1.QuotaConfig) bool {
+	return q != nil && q.MaxJobStarts != nil && q.WindowSeconds != nil
 }
 
 // recordJobStart adds a JobStartRecord to the Agent's status.
@@ -2107,7 +2115,9 @@ func (r *JobReconciler) checkAgentQuota(ctx context.Context, agent *kubeadpv1alp
 func (r *JobReconciler) recordJobStart(ctx context.Context, agent *kubeadpv1alpha1.Agent, job *kubeadpv1alpha1.Job, quota *kubeadpv1alpha1.QuotaConfig) error {
 	log := log.FromContext(ctx)
 
-	if quota == nil {
+	// Nothing to record for a provider-only quota: the start-rate window tracks
+	// history only when both MaxJobStarts and WindowSeconds are configured.
+	if quota == nil || !hasStartRateQuota(quota) {
 		return nil
 	}
 
@@ -2121,7 +2131,7 @@ func (r *JobReconciler) recordJobStart(ctx context.Context, agent *kubeadpv1alph
 		// Prune old records and add new one
 		freshAgent.Status.JobStartHistory = pruneJobStartHistory(
 			freshAgent.Status.JobStartHistory,
-			quota.WindowSeconds,
+			*quota.WindowSeconds,
 		)
 		freshAgent.Status.JobStartHistory = append(freshAgent.Status.JobStartHistory, kubeadpv1alpha1.JobStartRecord{
 			JobName:      job.Name,
@@ -2153,7 +2163,8 @@ func (r *JobReconciler) recordJobStart(ctx context.Context, agent *kubeadpv1alph
 func (r *JobReconciler) removeJobStart(ctx context.Context, agent *kubeadpv1alpha1.Agent, job *kubeadpv1alpha1.Job, quota *kubeadpv1alpha1.QuotaConfig) error {
 	log := log.FromContext(ctx)
 
-	if quota == nil {
+	// Provider-only quota records no start-rate history, so there is nothing to remove.
+	if quota == nil || !hasStartRateQuota(quota) {
 		return nil
 	}
 

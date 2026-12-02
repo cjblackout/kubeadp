@@ -26,6 +26,7 @@ import (
 // +kubebuilder:validation:XValidation:rule="!has(self.spec.engine) || !has(self.spec.worker) || !has(self.spec.worker.defaultEngine) || self.spec.engine == self.spec.worker.defaultEngine",message="spec.engine must match spec.worker.defaultEngine when both are set"
 // +kubebuilder:validation:XValidation:rule="!has(self.spec.orchestrator) || self.spec.role == 'orchestrator'",message="spec.orchestrator requires spec.role=orchestrator"
 // +kubebuilder:validation:XValidation:rule="self.spec.role != 'orchestrator' || !has(self.spec.worker)",message="spec.worker is not allowed when spec.role=orchestrator"
+// +kubebuilder:validation:XValidation:rule="has(self.spec.workspaceDir) || has(self.spec.templateRef)",message="spec.workspaceDir is required unless spec.templateRef is set"
 type Agent struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
@@ -41,18 +42,25 @@ type Agent struct {
 // QuotaConfig defines rate limiting for Job starts within a sliding time window.
 // This is different from maxConcurrentJobs which limits concurrent running Jobs.
 // Quota limits the RATE at which new Jobs can start.
+// +kubebuilder:validation:XValidation:rule="!has(self.maxJobStarts) && !has(self.windowSeconds) || has(self.maxJobStarts) && has(self.windowSeconds)",message="spec.quota.maxJobStarts and spec.quota.windowSeconds must be set together"
+// +kubebuilder:validation:XValidation:rule="has(self.maxJobStarts) || has(self.windowSeconds) || has(self.provider)",message="spec.quota requires either the (maxJobStarts, windowSeconds) pair or a provider"
 type QuotaConfig struct {
 	// MaxJobStarts is the maximum number of Job starts allowed within the window.
+	// It is optional so that an Agent can configure only the provider quota; the
+	// start-rate window is enabled only when both MaxJobStarts and WindowSeconds
+	// are set.
 	// +kubebuilder:validation:Minimum=1
-	// +required
-	MaxJobStarts int32 `json:"maxJobStarts"`
+	// +optional
+	MaxJobStarts *int32 `json:"maxJobStarts,omitempty"`
 
 	// WindowSeconds defines the sliding window duration in seconds.
 	// For example, 3600 (1 hour) means "max N jobs per hour".
+	// Like MaxJobStarts it is optional; the start-rate window is enabled only
+	// when both fields are set.
 	// +kubebuilder:validation:Minimum=60
 	// +kubebuilder:validation:Maximum=86400
-	// +required
-	WindowSeconds int32 `json:"windowSeconds"`
+	// +optional
+	WindowSeconds *int32 `json:"windowSeconds,omitempty"`
 
 	// Provider configures provider-backed quota enforcement for this Agent.
 	// When set, the worker's normalised provider snapshot is consulted before
@@ -101,7 +109,10 @@ type VolumePersistence struct {
 
 	// Size of the PVC.
 	// If not specified, defaults to 1Gi for sessions and 10Gi for workspace.
+	// Must be a valid resource quantity (e.g. "1Gi", "512Mi") or empty; an
+	// invalid value would otherwise fail the reconcile loop that builds the PVC.
 	// +optional
+	// +kubebuilder:validation:XValidation:rule="self == '' || isQuantity(self)",message="size must be a valid resource quantity (e.g. '1Gi', '512Mi') when set"
 	Size string `json:"size,omitempty"`
 }
 
@@ -256,6 +267,7 @@ type AgentSpec struct {
 	// The agent image must support the WORKSPACE_DIR environment variable.
 	// When templateRef is set, this field is inherited from the template if not specified.
 	// +optional
+	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:Pattern=`^/.*`
 	WorkspaceDir string `json:"workspaceDir,omitempty"`
 
@@ -715,6 +727,8 @@ type StandbyConfig struct {
 	// when there are no running or queued Jobs.
 	//
 	// Example: "30m", "1h"
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:Pattern=`^[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h)+$`
 	IdleTimeout metav1.Duration `json:"idleTimeout"`
 }
 

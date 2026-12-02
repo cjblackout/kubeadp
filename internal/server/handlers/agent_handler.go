@@ -219,7 +219,6 @@ func agentToResponse(agent *kubeadpv1alpha1.Agent) types.AgentResponse {
 			WindowSeconds: agent.Spec.Quota.WindowSeconds,
 		}
 	}
-
 	if agent.Spec.Standby != nil {
 		resp.Standby = &types.StandbyInfo{
 			IdleTimeout: agent.Spec.Standby.IdleTimeout.Duration.String(),

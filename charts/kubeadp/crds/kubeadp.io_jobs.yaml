@@ -318,6 +318,7 @@ spec:
                               description: |-
                                 Interval is the polling interval for checking remote changes.
                                 Default: "5m"; the minimum is 30s.
+                              pattern: ^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                               type: string
                             policy:
                               default: HotReload
@@ -536,6 +537,7 @@ spec:
                 description: |-
                   MaxRuntime specifies the maximum runtime for the worker job (maps to max_runtime).
                   If set, takes precedence over Timeout for the worker's max_runtime parameter.
+                pattern: ^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                 type: string
               model:
                 description: |-
@@ -552,6 +554,7 @@ spec:
                 description: |-
                   PrintTimeout specifies the timeout for printing job output.
                   Maps to POST /api/v1/jobs print_timeout.
+                pattern: ^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                 type: string
               project:
                 description: |-
@@ -594,6 +597,7 @@ spec:
                   If not set, the Job runs indefinitely (no timeout).
 
                   Example: "30m", "1h", "2h30m"
+                pattern: ^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                 type: string
             type: object
             x-kubernetes-validations:
