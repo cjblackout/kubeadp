@@ -6,7 +6,7 @@ import JobOptionsForm, { JobOptions, emptyJobOptions, jobOptionsToRequest } from
 import { useToast } from '../contexts/ToastContext';
 import { useNamespace } from '../contexts/NamespaceContext';
 import Breadcrumbs from '../components/Breadcrumbs';
-import SearchableSelect from '../components/SearchableSelect';
+import Select from '../components/Select';
 import CronScheduleEditor from '../components/CronScheduleEditor';
 import QuotaCreateWarning from '../components/QuotaCreateWarning';
 
@@ -17,7 +17,7 @@ function CronJobCreatePage() {
   const { addToast } = useToast();
   const { namespace: globalNamespace, isAllNamespaces, setNamespace: setGlobalNamespace } = useNamespace();
   const [namespace, setNamespace] = useState(() => {
-    return isAllNamespaces ? 'default' : globalNamespace;
+    return isAllNamespaces ? '' : globalNamespace;
   });
   const [name, setName] = useState('');
   const [schedule, setSchedule] = useState('');
@@ -49,7 +49,7 @@ function CronJobCreatePage() {
 
   const availableAgents = useMemo(() => {
     if (!agentsData?.agents) return [];
-    return agentsData.agents.filter((agent) => agent.namespace === namespace);
+    return agentsData.agents.filter((agent) => agent.namespace === namespace && agent.role !== 'orchestrator');
   }, [agentsData?.agents, namespace]);
 
   const selectedAgentObj = useMemo(() => {
@@ -177,7 +177,7 @@ function CronJobCreatePage() {
               >
                 Namespace
               </label>
-              <SearchableSelect
+              <Select
                 id="namespace"
                 value={namespace}
                 onChange={handleNamespaceChange}
@@ -241,16 +241,16 @@ function CronJobCreatePage() {
             >
               Concurrency Policy
             </label>
-            <select
+            <Select
               id="concurrencyPolicy"
               value={concurrencyPolicy}
-              onChange={(e) => setConcurrencyPolicy(e.target.value)}
-              className="block w-full px-3 py-2 rounded-lg border border-stone-200 bg-white shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700"
-            >
-              <option value="Forbid">Forbid - Skip new if previous is still running</option>
-              <option value="Allow">Allow - Allow concurrent executions</option>
-              <option value="Replace">Replace - Cancel previous, start new</option>
-            </select>
+              onChange={setConcurrencyPolicy}
+              options={[
+                { value: 'Forbid', label: 'Forbid - Skip new if previous is still running' },
+                { value: 'Allow', label: 'Allow - Allow concurrent executions' },
+                { value: 'Replace', label: 'Replace - Cancel previous, start new' },
+              ]}
+            />
           </div>
 
           <div>
@@ -292,7 +292,7 @@ function CronJobCreatePage() {
                 >
                   Agent
                 </label>
-                <SearchableSelect
+                <Select
                   id="agent"
                   value={selectedAgent}
                   onChange={setSelectedAgent}
@@ -317,7 +317,7 @@ function CronJobCreatePage() {
                 >
                   Agent Template
                 </label>
-                <SearchableSelect
+                <Select
                   id="template"
                   value={selectedTemplate}
                   onChange={setSelectedTemplate}

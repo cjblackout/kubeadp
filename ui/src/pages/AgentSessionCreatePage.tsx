@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useState, useEffect } from 'react';
+import Select from '../components/Select';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import api from '../api/client';
 import { useToast } from '../contexts/ToastContext';
@@ -9,26 +10,61 @@ import QuotaCreateWarning from '../components/QuotaCreateWarning';
 
 function AgentSessionCreatePage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { addToast } = useToast();
   const { namespace, isAllNamespaces } = useNamespace();
-  const targetNamespace = isAllNamespaces ? 'default' : namespace;
 
+  const paramNamespace = searchParams.get('namespace') || '';
+  const paramAgent = searchParams.get('agent') || '';
+
+  const [selectedNamespace, setSelectedNamespace] = useState(
+    paramNamespace || (isAllNamespaces ? '' : namespace)
+  );
   const [name, setName] = useState('');
-  const [selectedAgent, setSelectedAgent] = useState('');
+  const [selectedAgent, setSelectedAgent] = useState(
+    paramAgent ? (paramNamespace ? paramAgent : paramAgent) : ''
+  );
   const [engine, setEngine] = useState('');
   const [instructionsFile, setInstructionsFile] = useState('');
   const [sandbox, setSandbox] = useState(true);
 
-  const { data: agentsData } = useQuery({
-    queryKey: ['agents-for-session-create', targetNamespace],
-    queryFn: () => api.listAgents(targetNamespace, { limit: 100 }),
+  useEffect(() => {
+    if (paramNamespace) {
+      setSelectedNamespace(paramNamespace);
+    }
+    if (paramAgent) {
+      setSelectedAgent(paramAgent);
+    }
+  }, [paramNamespace, paramAgent]);
+
+  const { data: namespacesData } = useQuery({
+    queryKey: ['namespaces'],
+    queryFn: () => api.getNamespaces(),
   });
+
+  const { data: agentsData, isLoading: agentsLoading } = useQuery({
+    queryKey: ['agents-for-session-create', selectedNamespace || 'all'],
+    queryFn: () =>
+      selectedNamespace
+        ? api.listAgents(selectedNamespace, { limit: 100 })
+        : api.listAllAgents({ limit: 500 }),
+  });
+
+  const orchestrators = (agentsData?.agents || []).filter((ag) => ag.role === 'orchestrator');
+
+  const resolvedTarget = (() => {
+    if (selectedAgent.includes('/')) {
+      const [ns, agName] = selectedAgent.split('/');
+      return { ns, agentName: agName };
+    }
+    return { ns: selectedNamespace || 'default', agentName: selectedAgent };
+  })();
 
   const createMutation = useMutation({
     mutationFn: () =>
-      api.createAgentSession(targetNamespace, {
+      api.createAgentSession(resolvedTarget.ns, {
         name,
-        agentName: selectedAgent,
+        agentName: resolvedTarget.agentName,
         engine: engine || undefined,
         instructionsFile: instructionsFile || undefined,
         sandbox,
@@ -46,7 +82,9 @@ function AgentSessionCreatePage() {
     createMutation.mutate();
   };
 
-  const selectedAgentObj = (agentsData?.agents || []).find((ag) => ag.name === selectedAgent);
+  const selectedAgentObj = orchestrators.find((ag) =>
+    selectedNamespace ? ag.name === selectedAgent : `${ag.namespace}/${ag.name}` === selectedAgent
+  );
 
   return (
     <div className="space-y-6 animate-fade-in max-w-2xl">
@@ -58,7 +96,7 @@ function AgentSessionCreatePage() {
       <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card">
         <div className="px-6 py-5 border-b border-stone-100">
           <h2 className="font-display text-xl font-bold text-stone-900">Create Agent Session</h2>
-          <p className="text-sm text-stone-400 mt-0.5">Start an interactive supervisor runtime on an Agent</p>
+          <p className="text-sm text-stone-400 mt-0.5">Start an interactive session on an Agent.</p>
         </div>
 
         <form onSubmit={handleSubmit} className="px-6 py-5 space-y-4">
@@ -75,34 +113,59 @@ function AgentSessionCreatePage() {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold uppercase text-stone-500 mb-1">Target Agent</label>
-            <select
-              required
-              value={selectedAgent}
-              onChange={(e) => setSelectedAgent(e.target.value)}
-              className="w-full px-3 py-2 border border-stone-200 rounded-lg text-sm bg-white"
-            >
-              <option value="">Select an Agent...</option>
-              {(agentsData?.agents || []).map((ag) => (
-                <option key={ag.name} value={ag.name}>
-                  {ag.name} ({ag.engine || 'opencode'})
-                </option>
-              ))}
-            </select>
+            <label htmlFor="session-namespace" className="block text-xs font-semibold uppercase text-stone-500 mb-1">Namespace</label>
+            <Select
+              id="session-namespace"
+              value={selectedNamespace}
+              onChange={(ns) => {
+                setSelectedNamespace(ns);
+                setSelectedAgent('');
+              }}
+              options={[
+                { value: '', label: 'All Namespaces' },
+                ...(namespacesData?.namespaces || []).map((ns) => ({ value: ns, label: ns })),
+              ]}
+            />
           </div>
 
           <div>
-            <label className="block text-xs font-semibold uppercase text-stone-500 mb-1">Engine Override (optional)</label>
-            <select
+            <label htmlFor="session-agent" className="block text-xs font-semibold uppercase text-stone-500 mb-1">Target Agent</label>
+            <Select
+              id="session-agent"
+              required
+              value={selectedAgent}
+              onChange={setSelectedAgent}
+              placeholder="Select an orchestrator Agent..."
+              options={orchestrators.map((ag) => ({
+                value: selectedNamespace ? ag.name : `${ag.namespace}/${ag.name}`,
+                label: selectedNamespace ? ag.name : `${ag.namespace}/${ag.name}`,
+              }))}
+            />
+            {!agentsLoading && orchestrators.length === 0 && (
+              <p className="mt-1.5 text-xs text-stone-500">
+                {selectedNamespace
+                  ? `No orchestrator Agents in "${selectedNamespace}". `
+                  : 'No orchestrator Agents found. '}
+                <Link to="/agents/create" className="text-primary-600 hover:underline font-medium">
+                  Create an orchestrator Agent
+                </Link>
+              </p>
+            )}
+          </div>
+
+          <div>
+            <label htmlFor="session-engine" className="block text-xs font-semibold uppercase text-stone-500 mb-1">Engine Override (optional)</label>
+            <Select
+              id="session-engine"
               value={engine}
-              onChange={(e) => setEngine(e.target.value)}
-              className="w-full px-3 py-2 border border-stone-200 rounded-lg text-sm bg-white"
-            >
-              <option value="">Agent Default</option>
-              <option value="opencode">OpenCode</option>
-              <option value="agy">Antigravity (agy)</option>
-              <option value="claude">Claude Code</option>
-            </select>
+              onChange={setEngine}
+              options={[
+                { value: '', label: 'Agent Default' },
+                { value: 'opencode', label: 'OpenCode' },
+                { value: 'agy', label: 'Antigravity (agy)' },
+                { value: 'claude', label: 'Claude Code' },
+              ]}
+            />
           </div>
 
           <div>

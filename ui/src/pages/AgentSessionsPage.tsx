@@ -92,7 +92,7 @@ function AgentSessionsPage() {
               {sessions.length === 0 ? (
                 <tr>
                   <td colSpan={isAllNamespaces ? 8 : 7} className="px-6 py-12 text-center text-stone-400 text-sm">
-                    No active agent sessions found. Create a session to launch an interactive agent supervisor.
+                    No active sessions yet. Create a session to start an interactive workspace.
                   </td>
                 </tr>
               ) : (

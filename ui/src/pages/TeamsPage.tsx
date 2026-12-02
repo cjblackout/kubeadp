@@ -4,6 +4,8 @@ import { useQuery, useQueries } from '@tanstack/react-query';
 import api, { Team } from '../api/client';
 import { useNamespace } from '../contexts/NamespaceContext';
 import EmptyState from '../components/EmptyState';
+import StatusBadge from '../components/StatusBadge';
+import ResourceFilter from '../components/ResourceFilter';
 import { TableSkeleton } from '../components/Skeleton';
 
 const UsersIcon = () => (
@@ -58,9 +60,7 @@ function TeamCard({ team, namespace }: { team: Team; namespace: string }) {
         </div>
         <div className="flex items-center justify-between">
           <span className="text-stone-500">Health</span>
-          <span className={`font-medium ${team.valid ? 'text-emerald-600' : 'text-amber-600'}`}>
-            {team.valid ? 'Ready' : 'Not Ready'}
-          </span>
+          <StatusBadge phase={team.valid ? 'Completed' : 'Queued'} />
         </div>
       </div>
     </Link>
@@ -118,19 +118,15 @@ function TeamsPage() {
       <div>
         <h2 className="font-display text-2xl font-bold text-stone-900 tracking-tight">Teams</h2>
         <p className="mt-1 text-sm text-stone-500">
-          Groups of Agents that share a peer group, an orchestrator and its workers, and their jobs
+          Teams of Agents that collaborate on shared work.
         </p>
       </div>
 
-      <div className="flex items-center gap-3">
-        <input
-          type="text"
-          value={searchTerm}
-          onChange={(e) => setSearchTerm(e.target.value)}
-          placeholder="Filter teams by name or namespace..."
-          className="block w-64 px-3 py-2 rounded-lg border border-stone-200 text-sm placeholder:text-stone-300 focus:border-primary-500 focus:ring-primary-500 bg-white"
-        />
-      </div>
+      <ResourceFilter
+        filters={{ name: searchTerm, labelSelector: '' }}
+        onFilterChange={(f) => setSearchTerm(f.name)}
+        placeholder="Filter teams by name or namespace..."
+      />
 
       {isLoading ? (
         <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card">
@@ -144,7 +140,7 @@ function TeamsPage() {
         <EmptyState
           icon={<UsersIcon />}
           title="No teams yet"
-          description="A team is the Agents of a namespace that share the same spec.peerGroup — typically one orchestrator and its workers, authenticating under one shared Secret — so set peerGroup on your Agents to form one."
+          description="Assign the same team name to multiple Agents to group them together."
         >
           <p className="mt-4 text-sm">
             <a

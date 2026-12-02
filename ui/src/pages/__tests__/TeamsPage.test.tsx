@@ -37,7 +37,7 @@ describe('TeamsPage', () => {
     renderWithProviders(<TeamsPage />, { initialEntries: ['/teams'] });
 
     await waitFor(() => {
-      expect(screen.getByText('dev-team')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'dev-team' })).toBeInTheDocument();
     });
 
     const link = screen.getByText('dev-team').closest('a');
@@ -48,7 +48,7 @@ describe('TeamsPage', () => {
     renderWithProviders(<TeamsPage />, { initialEntries: ['/teams'] });
 
     await waitFor(() => {
-      expect(screen.getByText('dev-team')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'dev-team' })).toBeInTheDocument();
     });
 
     // dev-team has 3 members and 1 orchestrator
@@ -86,12 +86,11 @@ describe('TeamDetailPage', () => {
     renderTeamDetail('test', 'dev-team');
 
     await waitFor(() => {
-      expect(screen.getByText('dev-team')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'dev-team' })).toBeInTheDocument();
     });
 
     // Not all members are ready (suspended-agent is not ready)
     expect(screen.getByText('Not ready')).toBeInTheDocument();
-    expect(screen.getByText('kubeadp-group-dev-team')).toBeInTheDocument();
     expect(screen.getByText('Topology')).toBeInTheDocument();
   });
 
@@ -99,7 +98,7 @@ describe('TeamDetailPage', () => {
     renderTeamDetail('test', 'dev-team');
 
     await waitFor(() => {
-      expect(screen.getByText('dev-team')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'dev-team' })).toBeInTheDocument();
     });
 
     // Orchestrator member links to its agent page

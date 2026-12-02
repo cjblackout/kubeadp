@@ -326,7 +326,7 @@ export const mockJobs: Job[] = [
     name: 'gen-api-docs',
     namespace: 'test',
     phase: 'Running',
-    description: 'Generate API documentation from OpenAPI spec (adopted from session s1)',
+    description: 'Generate API documentation from OpenAPI spec',
     agentRef: { name: 'pod-agent' },
     podName: 'gen-api-docs-pod',
     startTime: '2026-03-31T08:30:00Z',
@@ -342,7 +342,7 @@ export const mockJobs: Job[] = [
     name: 'run-e2e-sweep',
     namespace: 'test',
     phase: 'Queued',
-    description: 'Run end-to-end test sweep (adopted from session s1)',
+    description: 'Run end-to-end test sweep',
     agentRef: { name: 'pod-agent' },
     createdAt: '2026-03-31T08:35:00Z',
     labels: {

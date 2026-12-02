@@ -74,7 +74,6 @@ function SuspendResumeButton({ namespace, name, suspended, onSuccess }: { namesp
 
 function ServerConnectCommands({ namespace, agentName }: { namespace: string; agentName: string }) {
   const kocCmd = `kubeoc agent attach ${agentName} -n ${namespace}`;
-  const goInstallCmd = 'git clone https://github.com/cjblackout/kubeadp.git && cd kubeadp && go install ./cmd/kubeoc';
 
   return (
     <div>
@@ -82,17 +81,11 @@ function ServerConnectCommands({ namespace, agentName }: { namespace: string; ag
       <div className="space-y-3">
         <div>
           <p className="text-xs text-stone-500 mb-1.5">
-            One-click attach via kubeadp CLI
+            Attach from a terminal:
           </p>
           <div className="always-dark flex items-center gap-2 bg-stone-900 rounded-lg px-4 py-2.5 border border-stone-700">
             <code className="text-xs text-emerald-400 font-mono flex-1">{kocCmd}</code>
             <CopyButton text={kocCmd} />
-          </div>
-          <div className="mt-1.5 bg-stone-50 rounded-lg px-3 py-2 border border-stone-100">
-            <p className="text-[11px] text-stone-400">
-              Install kubeadp CLI:{' '}
-              <code className="bg-stone-100 px-1.5 py-0.5 rounded text-stone-500 font-mono select-all cursor-pointer">{goInstallCmd}</code>
-            </p>
           </div>
         </div>
       </div>
@@ -526,15 +519,9 @@ function TeamPanel({ agent }: { agent: Agent }) {
         <p className="text-sm text-stone-400">Loading team…</p>
       ) : (
         <div className="space-y-3">
-          <div className="grid grid-cols-2 gap-x-6 gap-y-2">
-            <div>
-              <dt className="text-xs text-stone-400">Group</dt>
-              <dd className="mt-0.5 text-sm text-stone-700 font-mono">{team.group}</dd>
-            </div>
-            <div>
-              <dt className="text-xs text-stone-400">Shared Secret</dt>
-              <dd className="mt-0.5 text-sm text-stone-700 font-mono">{team.secretName}</dd>
-            </div>
+          <div>
+            <dt className="text-xs text-stone-400">Team</dt>
+            <dd className="mt-0.5 text-sm text-stone-700 font-mono">{team.group}</dd>
           </div>
           <ul className="space-y-1">
             {team.members.map((m) => (
@@ -561,10 +548,8 @@ function TeamPanel({ agent }: { agent: Agent }) {
             ))}
           </ul>
           <p className="text-xs text-stone-500 leading-relaxed">
-            Agents join a team by setting <span className="font-mono">spec.peerGroup</span> and leave by clearing
-            it. Every member authenticates under the shared Secret shown above, so an orchestrator can start jobs
-             on the workers of its group.
-           </p>
+            Agents with the same team name can collaborate and share jobs.
+          </p>
         </div>
       )}
     </div>
@@ -764,15 +749,24 @@ function AgentDetailPage() {
                   onSuccess={() => refetch()}
                 />
               )}
-              <Link
-                to={`/jobs/create?agent=${agent.namespace}/${agent.name}`}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 transition-colors"
-              >
-                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M12 5v14M5 12h14" strokeLinecap="round" />
-                </svg>
-                Create Job
-              </Link>
+              {agent.role === 'orchestrator' ? (
+                <Link
+                  to={`/sessions/create?namespace=${agent.namespace}&agent=${agent.name}`}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-primary-700 bg-primary-50 border border-primary-200 rounded-lg hover:bg-primary-100 transition-colors"
+                >
+                  New session
+                </Link>
+              ) : (
+                <Link
+                  to={`/jobs/create?agent=${agent.namespace}/${agent.name}`}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 transition-colors"
+                >
+                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M12 5v14M5 12h14" strokeLinecap="round" />
+                  </svg>
+                  Create Job
+                </Link>
+              )}
               <button
                 onClick={() => setShowDeleteDialog(true)}
                 className="px-3 py-1.5 rounded-lg text-xs font-medium text-red-600 bg-red-50 border border-red-200 hover:bg-red-100 transition-colors"
@@ -902,7 +896,7 @@ function AgentDetailPage() {
                   )}
                   {agent.worker && Object.keys(agent.worker).length > 0 && (
                     <div className="col-span-2">
-                      <dt className="text-xs text-stone-400">Worker Settings (spec.worker)</dt>
+                      <dt className="text-xs text-stone-400">Worker Settings</dt>
                       <dd className="mt-1 text-xs text-stone-700 font-mono bg-stone-50 px-3 py-2 rounded-lg border border-stone-100 whitespace-pre-wrap">
                         {JSON.stringify(agent.worker, null, 2)}
                       </dd>
@@ -959,7 +953,7 @@ function AgentDetailPage() {
             {agent.workerStatus && (
               <div>
                 <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-4">
-                  Worker Daemon Live State
+                  Worker Live State
                 </h3>
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                   <div className="bg-stone-50 p-3 rounded-lg border border-stone-100">
@@ -969,7 +963,7 @@ function AgentDetailPage() {
                     </dd>
                   </div>
                   <div className="bg-stone-50 p-3 rounded-lg border border-stone-100">
-                    <dt className="text-[11px] text-stone-400">Daemon Readiness</dt>
+                    <dt className="text-[11px] text-stone-400">Readiness</dt>
                     <dd className="mt-1 text-xs font-semibold">
                       {agent.workerStatus.ready ? (
                         <span className="text-emerald-600">Ready (/readyz)</span>

@@ -107,6 +107,10 @@ export function currentSession(): SessionInfo {
 
 /** Reads the cookie session of an OIDC login; the token itself stays in an HttpOnly cookie. */
 export async function loadSession(): Promise<SessionInfo> {
+  if (getToken() !== '') {
+    setSession({ signedIn: true });
+    return session;
+  }
   try {
     const r = await fetch('/auth/session', { credentials: 'same-origin' });
     if (r.ok) {

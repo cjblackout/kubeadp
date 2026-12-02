@@ -53,7 +53,10 @@ describe('AgentCreatePage', () => {
 
     renderWithProviders(<AgentCreatePage />, { initialEntries: ['/agents/create'] });
 
-    fireEvent.change(screen.getByLabelText(/Name/i), { target: { value: 'orch-1' } });
+    fireEvent.click(screen.getByLabelText(/Namespace/i));
+    await waitFor(() => expect(screen.getByRole('option', { name: 'default' })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('option', { name: 'default' }));
+    fireEvent.change(screen.getByLabelText(/^Name$/i), { target: { value: 'orch-1' } });
     fireEvent.change(screen.getByLabelText(/Workspace Directory/i), { target: { value: '/workspace' } });
     fireEvent.change(screen.getByLabelText(/Service Account/i), { target: { value: 'default' } });
 
@@ -62,7 +65,8 @@ describe('AgentCreatePage', () => {
     fireEvent.change(screen.getByLabelText(/Default Model/i), { target: { value: 'claude-3-5-sonnet' } });
 
     // Switch role to orchestrator
-    fireEvent.change(screen.getByLabelText(/^Role$/i), { target: { value: 'orchestrator' } });
+    fireEvent.click(screen.getByLabelText(/^Role$/i));
+    fireEvent.click(screen.getByRole('option', { name: 'orchestrator' }));
     expect(screen.queryByLabelText(/Max Parallel Jobs/i)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Create Agent' }));
@@ -88,7 +92,10 @@ describe('AgentCreatePage', () => {
 
     renderWithProviders(<AgentCreatePage />, { initialEntries: ['/agents/create'] });
 
-    fireEvent.change(screen.getByLabelText(/Name/i), { target: { value: 'worker-1' } });
+    fireEvent.click(screen.getByLabelText(/Namespace/i));
+    await waitFor(() => expect(screen.getByRole('option', { name: 'default' })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('option', { name: 'default' }));
+    fireEvent.change(screen.getByLabelText(/^Name$/i), { target: { value: 'worker-1' } });
     fireEvent.change(screen.getByLabelText(/Workspace Directory/i), { target: { value: '/workspace' } });
     fireEvent.change(screen.getByLabelText(/Service Account/i), { target: { value: 'default' } });
     fireEvent.change(screen.getByLabelText(/Max Parallel Jobs/i), { target: { value: '6' } });
@@ -117,10 +124,14 @@ describe('AgentCreatePage', () => {
 
     renderWithProviders(<AgentCreatePage />, { initialEntries: ['/agents/create'] });
 
-    fireEvent.change(screen.getByLabelText(/Name/i), { target: { value: 'orch-2' } });
+    fireEvent.click(screen.getByLabelText(/Namespace/i));
+    await waitFor(() => expect(screen.getByRole('option', { name: 'default' })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('option', { name: 'default' }));
+    fireEvent.change(screen.getByLabelText(/^Name$/i), { target: { value: 'orch-2' } });
     fireEvent.change(screen.getByLabelText(/Workspace Directory/i), { target: { value: '/workspace' } });
     fireEvent.change(screen.getByLabelText(/Service Account/i), { target: { value: 'default' } });
-    fireEvent.change(screen.getByLabelText(/^Role$/i), { target: { value: 'orchestrator' } });
+    fireEvent.click(screen.getByLabelText(/^Role$/i));
+    fireEvent.click(screen.getByRole('option', { name: 'orchestrator' }));
 
     fireEvent.click(screen.getByLabelText(/Web Terminal/i));
     fireEvent.change(screen.getByPlaceholderText('8443'), { target: { value: '9000' } });

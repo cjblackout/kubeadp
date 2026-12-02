@@ -1,10 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
-import { ClipboardAddon } from '@xterm/addon-clipboard';
-import { WebglAddon } from '@xterm/addon-webgl';
-import { WebLinksAddon } from '@xterm/addon-web-links';
-import '@xterm/xterm/css/xterm.css';
+import { createXterm } from '../utils/terminal';
 import { getToken } from '../auth';
 
 interface TerminalPanelProps {
@@ -44,25 +41,7 @@ function TerminalPanel({ namespace, agentName, defaultMode = 'collapsed' }: Term
       return;
     }
 
-    const term = new Terminal({
-      cursorBlink: true,
-      fontSize: 13,
-      fontFamily: 'ui-monospace, "SF Mono", Menlo, Monaco, "Cascadia Mono", monospace',
-      theme: {
-        background: '#0c0a09', // stone-950
-        foreground: '#e7e5e4', // stone-200
-        cursor: '#10b981',     // emerald-500
-        selectionBackground: '#44403c', // stone-700
-      },
-    });
-
-    const fitAddon = new FitAddon();
-    term.loadAddon(fitAddon);
-    term.loadAddon(new ClipboardAddon());
-    term.loadAddon(new WebLinksAddon());
-    term.open(termRef.current);
-    try { term.loadAddon(new WebglAddon()); } catch { /* fallback to canvas renderer */ }
-    fitAddon.fit();
+    const { term, fitAddon } = createXterm(termRef.current);
 
     terminalRef.current = term;
     fitAddonRef.current = fitAddon;
