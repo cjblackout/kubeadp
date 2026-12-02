@@ -37,7 +37,7 @@ The system consists of the agent-run crates communicating over HTTP and POSIX pr
 - `agent-run-cli`: Stateless remote command client that parses CLI arguments, sends HTTP requests, and formats server responses.
 - `agent-run-api`: Long-running HTTP service that coordinates execution, manages SQLite state, and manages child processes. Its HTTP router and handlers live in `agent-core` (module `agent_core::server`, feature `server`) and are re-exported here.
 - `agent-orchestrate`: Process orchestrator for the orchestrator pod's agent sessions; it re-exports the same `agent_core::server` HTTP routes so the `agent-run` CLI works against it unchanged.
-- `agent-core`: Shared engine implementing the job lifecycle, Git worktree operations, process spawning, Hindsight logic, and the axum-based HTTP server module.
+- `agent-core` (`src/core/`, `src/engine/`, `src/sandbox/`, `src/state/`, `src/server/`): Shared crate implementing the job lifecycle, multi-engine `Engine` trait (`agy`, `claude`, `opencode`), Git worktree operations, `sandbox-exec` isolation, Hindsight logic, unified quota policy, A2A jobset messaging, and the axum-based HTTP server module.
 
 ## Job Lifecycle and State Machine
 
@@ -118,7 +118,7 @@ An `agy` failure prior to executing any steps (such as invalid CLI options or mo
 - **Terminal results**: `agent-run result` extracts the final response text from `response` on success, or the failure message from `error` on failure, directly from the terminal `result` event.
 - **Status determination**: Terminal classification evaluates the nested `result.status` field (`SUCCESS` maps to `done`, `ERROR` maps to `failed`).
 - **Background task notices**: `agy` background-task wait notices ("terminating ... background task(s) on exit") appear as plain text on stderr. All JSON lines—including `step_update` lines whose text deltas quote the notice—are ignored by background-task detection to prevent agent text from triggering an `incomplete` status.
-- **Quota exhaustion filtering**: Upstream rate-limit and quota detection ignores all `step_update` lines. Agent dialogue, tool output, or documentation references that merely mention rate limits cannot flag the job as `quota-exhausted`.
+- **Quota exhaustion filtering (Data vs. Control planes)**: Upstream rate-limit and quota detection (`classify_log_line`) scans only Control-plane lines (plain non-JSON stderr, `[agent-run:ctl] ` lines, opencode `type:"error"`, claude error `result` / rejected `system` events, agy failing `event:"result"`). Data-plane lines (`step_update`, model dialogue, tool output, non-error `result` events) are never scanned.
 - **Raw stream inspection**: Both `log` and `tail` print output lines raw without pretty rendering (none is planned). Structured step records can be filtered with `jq`:
   ```bash
   agent-run log <id> | grep '^{' | jq -c 'select(.event=="step_update") | .step_update | {step_index,state,step_type,tool_name}'
