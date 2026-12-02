@@ -6,7 +6,7 @@ import api, { CreateJobRequest } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import { useNamespace } from '../contexts/NamespaceContext';
 import Breadcrumbs from '../components/Breadcrumbs';
-import SearchableSelect from '../components/SearchableSelect';
+import Select from '../components/Select';
 import QuotaCreateWarning from '../components/QuotaCreateWarning';
 
 type SourceType = 'agent' | 'template';
@@ -17,15 +17,14 @@ function JobCreatePage() {
   const [searchParams] = useSearchParams();
   const { namespace: globalNamespace, isAllNamespaces, setNamespace: setGlobalNamespace } = useNamespace();
   const [namespace, setNamespace] = useState(() => {
-    const params = new URLSearchParams(window.location.search);
-    const nsParam = params.get('namespace');
+    const nsParam = searchParams.get('namespace');
     if (nsParam) return nsParam;
-    const agentParam = params.get('agent');
+    const agentParam = searchParams.get('agent');
     if (agentParam) {
       const agentNs = agentParam.split('/')[0];
       if (agentNs) return agentNs;
     }
-    return isAllNamespaces ? 'default' : globalNamespace;
+    return isAllNamespaces ? '' : globalNamespace;
   });
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -103,7 +102,7 @@ function JobCreatePage() {
 
   const availableAgents = useMemo(() => {
     if (!agentsData?.agents) return [];
-    return agentsData.agents.filter((agent) => agent.namespace === namespace);
+    return agentsData.agents.filter((agent) => agent.namespace === namespace && agent.role !== 'orchestrator');
   }, [agentsData?.agents, namespace]);
 
   const selectedAgentObj = useMemo(() => {
@@ -228,7 +227,7 @@ function JobCreatePage() {
               >
                 Namespace
               </label>
-              <SearchableSelect
+              <Select
                 id="namespace"
                 value={namespace}
                 onChange={handleNamespaceChange}
@@ -294,7 +293,7 @@ function JobCreatePage() {
                 >
                   Agent
                 </label>
-                <SearchableSelect
+                <Select
                   id="agent"
                   value={selectedAgent}
                   onChange={setSelectedAgent}
@@ -330,7 +329,7 @@ function JobCreatePage() {
                 >
                   Agent Template
                 </label>
-                <SearchableSelect
+                <Select
                   id="template"
                   value={selectedTemplate}
                   onChange={setSelectedTemplate}

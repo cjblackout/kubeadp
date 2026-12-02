@@ -2,6 +2,8 @@ import React from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import api, { TeamMember, TeamSession } from '../api/client';
+import Breadcrumbs from '../components/Breadcrumbs';
+import StatusBadge from '../components/StatusBadge';
 import { DetailSkeleton } from '../components/Skeleton';
 
 function phaseClass(phase: string) {
@@ -49,9 +51,7 @@ function SessionNode({ session, ns }: { session: TeamSession; ns: string }) {
         >
           {session.name}
         </Link>
-        <span className={`px-2 py-0.5 rounded text-xs font-semibold uppercase font-mono ${phaseClass(session.phase)}`}>
-          {session.phase}
-        </span>
+        <StatusBadge phase={session.phase} />
         {session.engine && <span className="text-xs font-mono text-stone-400">{session.engine}</span>}
         {(session.restarts ?? 0) > 0 && (
           <span className="text-xs text-stone-400">{session.restarts} restarts</span>
@@ -154,12 +154,12 @@ function TeamDetailPage() {
 
   return (
     <div className="space-y-6 animate-fade-in">
+      <Breadcrumbs items={[{ label: 'Teams', to: '/teams' }, { label: team.group }]} />
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <h2 className="font-display text-2xl font-bold text-stone-900 tracking-tight">{team.group}</h2>
           <p className="mt-1 text-sm text-stone-500">
-            {team.members.length} member{team.members.length === 1 ? '' : 's'} · shared secret{' '}
-            <span className="font-mono">{team.secretName}</span>
+            {team.members.length} member{team.members.length === 1 ? '' : 's'} · {namespace}
           </p>
         </div>
         <button

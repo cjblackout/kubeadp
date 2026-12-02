@@ -58,4 +58,21 @@ describe('AgentWorkerTabs', () => {
       expect(screen.getByText('Not available for this engine')).toBeInTheDocument();
     });
   });
+
+  it('loads cached quota (fresh=false) on Quota tab open and never requests fresh=true automatically', async () => {
+    const spy = vi.spyOn(api, 'getAgentWorkerQuota').mockResolvedValue({ buckets: [] } as any);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <ToastProvider>
+          <AgentWorkerTabs agent={{ ...baseAgent, serverStatus: { ready: true, suspended: false } }} tab="quota" />
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(spy).toHaveBeenCalledWith('default', 'dev-agent', false));
+    expect(spy).not.toHaveBeenCalledWith('default', 'dev-agent', true);
+    spy.mockRestore();
+  });
 });

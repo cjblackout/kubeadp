@@ -1,11 +1,11 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { useQuery, useMutation } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api, { CreateAgentRequest } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import { useNamespace } from '../contexts/NamespaceContext';
 import Breadcrumbs from '../components/Breadcrumbs';
-import SearchableSelect from '../components/SearchableSelect';
+import Select from '../components/Select';
 import RegistryAssemblerBanner from '../components/RegistryAssemblerBanner';
 
 function AgentCreatePage() {
@@ -14,13 +14,15 @@ function AgentCreatePage() {
   const [searchParams] = useSearchParams();
   const { namespace: globalNamespace, isAllNamespaces } = useNamespace();
 
+  const [selectedNamespace, setSelectedNamespace] = useState(isAllNamespaces ? '' : globalNamespace);
+
   // Basic fields
   const [name, setName] = useState('');
   const [role, setRole] = useState<'worker' | 'orchestrator'>('worker');
   const [engine, setEngine] = useState<'opencode' | 'agy' | 'claude' | ''>('');
   const [profile, setProfile] = useState('');
-  const [workspaceDir, setWorkspaceDir] = useState('');
-  const [serviceAccountName, setServiceAccountName] = useState('');
+  const [workspaceDir, setWorkspaceDir] = useState('/workspace');
+  const [serviceAccountName, setServiceAccountName] = useState('default');
   // selectedTemplate stores "namespace/name" or "" for no template
   const [selectedTemplate, setSelectedTemplate] = useState('');
 
@@ -126,9 +128,13 @@ function AgentCreatePage() {
     setExecutorImage('');
   }, [selectedTemplate]);
 
+  const queryClient = useQueryClient();
   const createMutation = useMutation({
-    mutationFn: (agent: CreateAgentRequest) => api.createAgent(namespace, agent),
+    mutationFn: (agent: CreateAgentRequest) => api.createAgent(effectiveNamespace, agent),
     onSuccess: (agent) => {
+      queryClient.invalidateQueries({ queryKey: ['agents'] });
+      queryClient.invalidateQueries({ queryKey: ['all-agents'] });
+      queryClient.invalidateQueries({ queryKey: ['agents-for-session-create'] });
       addToast(`Agent "${agent.name}" created successfully`, 'success');
       navigate(`/agents/${agent.namespace}/${agent.name}`);
     },
@@ -245,11 +251,26 @@ function AgentCreatePage() {
     createMutation.mutate(agent);
   };
 
-  // Validation: name is always required; workspaceDir and serviceAccountName
+  const { data: namespacesData } = useQuery({
+    queryKey: ['namespaces'],
+    queryFn: () => api.getNamespaces(),
+  });
+
+  // Validation: namespace & name are always required; workspaceDir and serviceAccountName
   // are required only when no template provides them
+  const effectiveNamespace = hasTemplate ? selectedTemplate.split('/')[0] : selectedNamespace;
   const effectiveWorkspaceDir = workspaceDir || templateDetail?.workspaceDir || '';
   const effectiveServiceAccount = serviceAccountName || templateDetail?.serviceAccountName || '';
-  const isValid = name && (hasTemplate || (effectiveWorkspaceDir && effectiveServiceAccount));
+  const isValid = Boolean(effectiveNamespace && name && (hasTemplate || (effectiveWorkspaceDir && effectiveServiceAccount)));
+  const missingReason = !effectiveNamespace
+    ? 'Select a namespace'
+    : !name
+      ? 'Enter an agent name'
+      : !hasTemplate && !effectiveWorkspaceDir
+        ? 'Enter a workspace directory'
+        : !hasTemplate && !effectiveServiceAccount
+          ? 'Enter a service account'
+          : '';
 
   const labelClass = 'block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5';
   const inputClass = 'block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 placeholder:text-stone-300';
@@ -279,7 +300,7 @@ function AgentCreatePage() {
             <label htmlFor="template" className={labelClass}>
               Template <span className="normal-case tracking-normal text-stone-300">(optional)</span>
             </label>
-            <SearchableSelect
+            <Select
               id="template"
               value={selectedTemplate}
               onChange={setSelectedTemplate}
@@ -295,8 +316,25 @@ function AgentCreatePage() {
             <p className="mt-1.5 text-xs text-stone-400">
               {allTemplates.length === 0
                 ? 'No templates available.'
-                : `Agent will be created in namespace "${namespace}".`}
+                : effectiveNamespace
+                  ? `Agent will be created in namespace "${effectiveNamespace}".`
+                  : 'Select a namespace below.'}
             </p>
+          </div>
+
+          {/* Namespace */}
+          <div>
+            <label htmlFor="agent-namespace" className={labelClass}>
+              Namespace <span className="text-red-500">*</span>
+            </label>
+            <Select
+              id="agent-namespace"
+              disabled={hasTemplate}
+              value={effectiveNamespace}
+              onChange={setSelectedNamespace}
+              placeholder="Select a namespace..."
+              options={(namespacesData?.namespaces || []).map((ns) => ({ value: ns, label: ns }))}
+            />
           </div>
 
           {/* Name & Engine */}
@@ -323,31 +361,32 @@ function AgentCreatePage() {
               <label htmlFor="role" className={labelClass}>
                 Role
               </label>
-              <select
+              <Select
                 id="role"
                 value={role}
-                onChange={(e) => handleRoleChange(e.target.value as 'worker' | 'orchestrator')}
-                className={inputClass}
-              >
-                <option value="worker">worker</option>
-                <option value="orchestrator">orchestrator</option>
-              </select>
+                onChange={(v) => handleRoleChange(v as 'worker' | 'orchestrator')}
+                options={[
+                  { value: 'worker', label: 'worker' },
+                  { value: 'orchestrator', label: 'orchestrator' },
+                ]}
+              />
             </div>
             <div>
               <label htmlFor="engine" className={labelClass}>
-                AI Engine <span className="normal-case tracking-normal text-stone-300">(default: opencode)</span>
+                AI Engine
               </label>
-              <select
+              <Select
                 id="engine"
                 value={engine}
-                onChange={(e) => setEngine(e.target.value as any)}
-                className={inputClass}
-              >
-                <option value="">Default (opencode)</option>
-                <option value="opencode">OpenCode</option>
-                <option value="agy">Antigravity (agy)</option>
-                <option value="claude">Claude Code</option>
-              </select>
+                onChange={(v) => setEngine(v as any)}
+                placeholder="Default (OpenCode)"
+                options={[
+                  { value: '', label: 'Default (OpenCode)' },
+                  { value: 'opencode', label: 'OpenCode' },
+                  { value: 'agy', label: 'Antigravity (agy)' },
+                  { value: 'claude', label: 'Claude Code' },
+                ]}
+              />
             </div>
           </div>
 
@@ -388,7 +427,6 @@ function AgentCreatePage() {
             <div>
               <label htmlFor="kubeadpImage" className={labelClass}>
                 KubeADP Image{inheritedHint}
-                <span className="normal-case tracking-normal text-stone-300"> (worker daemon & tool bundle)</span>
               </label>
               <input
                 type="text"
@@ -471,7 +509,7 @@ function AgentCreatePage() {
             {role === 'worker' && (
             <div className="mt-4 border-t border-stone-100 pt-4">
               <h4 className="text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider mb-3">
-                Worker Daemon Configuration
+                Worker Configuration
               </h4>
               <div className="grid grid-cols-3 gap-4 mb-3">
                 <div>
@@ -793,20 +831,25 @@ function AgentCreatePage() {
           )}
 
           {/* Actions */}
-          <div className="flex justify-end space-x-3 pt-2">
-            <Link
-              to="/agents"
-              className="px-4 py-2.5 text-sm font-medium text-stone-600 bg-white shadow-ring rounded-lg hover:shadow-card transition-all"
-            >
-              Cancel
-            </Link>
-            <button
-              type="submit"
-              disabled={createMutation.isPending || !isValid}
-              className="px-5 py-2.5 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-            >
-              {createMutation.isPending ? 'Creating...' : 'Create Agent'}
-            </button>
+          <div className="pt-2">
+            <div className="flex justify-end space-x-3">
+              <Link
+                to="/agents"
+                className="px-4 py-2.5 text-sm font-medium text-stone-600 bg-white shadow-ring rounded-lg hover:shadow-card transition-all"
+              >
+                Cancel
+              </Link>
+              <button
+                type="submit"
+                disabled={createMutation.isPending || !isValid}
+                className="px-5 py-2.5 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              >
+                {createMutation.isPending ? 'Creating...' : 'Create Agent'}
+              </button>
+            </div>
+            {!isValid && !createMutation.isPending && missingReason && (
+              <p className="text-xs text-stone-500 text-right mt-1.5">{missingReason}</p>
+            )}
           </div>
         </form>
       </div>

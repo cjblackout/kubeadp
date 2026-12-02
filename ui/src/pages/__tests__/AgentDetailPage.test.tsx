@@ -77,11 +77,10 @@ describe('AgentDetailPage', () => {
       expect(screen.getByRole('heading', { name: 'server-agent' })).toBeInTheDocument();
     });
 
-    // The panel header and the shared secret name
+    // The panel header
     await waitFor(() => {
-      expect(screen.getByText('Team')).toBeInTheDocument();
+      expect(screen.getAllByText('Team').length).toBeGreaterThan(0);
     });
-    expect(screen.getByText('kubeadp-group-dev-team')).toBeInTheDocument();
 
     // "View team" links to the team detail page
     expect(

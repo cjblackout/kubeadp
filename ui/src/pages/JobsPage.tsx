@@ -9,6 +9,7 @@ import OriginChip from '../components/OriginChip';
 import { formatTokens, formatCost } from '../components/SessionPanel';
 import ResourceFilter from '../components/ResourceFilter';
 import MultiSelect from '../components/MultiSelect';
+import Select from '../components/Select';
 import SortableHeader from '../components/SortableHeader';
 import ConfirmDialog from '../components/ConfirmDialog';
 import EmptyState, { JobIcon } from '../components/EmptyState';
@@ -221,15 +222,18 @@ function JobsPage() {
           />
           <div className="flex items-center gap-1.5">
             <span className="text-xs text-stone-400 font-medium">Source:</span>
-            <select
+            <Select
+              size="sm"
+              aria-label="Filter by source"
+              className="w-32"
               value={sourceFilter}
-              onChange={(e) => setSourceFilter(e.target.value as SourceFilter)}
-              className="block w-32 rounded-md border border-stone-200 bg-stone-50 focus:bg-white focus:border-primary-400 focus:ring-1 focus:ring-primary-200 text-xs text-stone-600 py-1.5 transition-colors"
-            >
-              <option value="">All</option>
-              <option value="agent">Agent</option>
-              <option value="template">Template</option>
-            </select>
+              onChange={(v) => setSourceFilter(v as SourceFilter)}
+              options={[
+                { value: '', label: 'All' },
+                { value: 'agent', label: 'Agent' },
+                { value: 'template', label: 'Template' },
+              ]}
+            />
           </div>
           {agentOptions.length > 0 && (
             <MultiSelect
@@ -496,18 +500,20 @@ function JobsPage() {
                     {' '}of{' '}
                     <span className="font-medium text-stone-600">{data.pagination.totalCount}</span>
                   </p>
-                  <select
-                    value={pageSize}
-                    onChange={(e) => {
-                      setPageSize(Number(e.target.value));
+                  <Select
+                    size="sm"
+                    aria-label="Page size"
+                    className="w-20"
+                    value={String(pageSize)}
+                    onChange={(v) => {
+                      setPageSize(Number(v));
                       setCurrentPage(1);
                     }}
-                    className="block w-16 rounded-lg border-stone-200 text-xs text-stone-600 focus:border-primary-500 focus:ring-primary-500"
-                  >
-                    {PAGE_SIZE_OPTIONS.map((size) => (
-                      <option key={size} value={size}>{size}</option>
-                    ))}
-                  </select>
+                    options={PAGE_SIZE_OPTIONS.map((size) => ({
+                      value: String(size),
+                      label: String(size),
+                    }))}
+                  />
                 </div>
                 <div className="flex items-center space-x-1">
                   <button

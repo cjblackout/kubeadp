@@ -5,7 +5,7 @@ import api, { CreateAgentTemplateRequest } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import { useNamespace } from '../contexts/NamespaceContext';
 import Breadcrumbs from '../components/Breadcrumbs';
-import SearchableSelect from '../components/SearchableSelect';
+import Select from '../components/Select';
 import RegistryAssemblerBanner from '../components/RegistryAssemblerBanner';
 
 function AgentTemplateCreatePage() {
@@ -14,11 +14,11 @@ function AgentTemplateCreatePage() {
   const { namespace: globalNamespace, isAllNamespaces } = useNamespace();
 
   const [name, setName] = useState('');
-  const [selectedNamespace, setSelectedNamespace] = useState('');
+  const [selectedNamespace, setSelectedNamespace] = useState(isAllNamespaces ? '' : globalNamespace);
   const [role, setRole] = useState<'worker' | 'orchestrator'>('worker');
   const [engine, setEngine] = useState<'opencode' | 'agy' | 'claude' | ''>('');
-  const [workspaceDir, setWorkspaceDir] = useState('');
-  const [serviceAccountName, setServiceAccountName] = useState('');
+  const [workspaceDir, setWorkspaceDir] = useState('/workspace');
+  const [serviceAccountName, setServiceAccountName] = useState('default');
   const [kubeadpImage, setKubeadpImage] = useState('');
   const [executorImage, setExecutorImage] = useState('');
   const [defaultModel, setDefaultModel] = useState('');
@@ -34,7 +34,7 @@ function AgentTemplateCreatePage() {
     [namespacesData]
   );
 
-  const namespace = selectedNamespace || (isAllNamespaces ? 'default' : globalNamespace);
+  const namespace = selectedNamespace;
 
   const createMutation = useMutation({
     mutationFn: (data: CreateAgentTemplateRequest) => api.createAgentTemplate(namespace, data),
@@ -67,7 +67,12 @@ function AgentTemplateCreatePage() {
     createMutation.mutate(data);
   };
 
-  const isValid = !!name;
+  const isValid = Boolean(selectedNamespace && name);
+  const missingReason = !selectedNamespace
+    ? 'Select a namespace'
+    : !name
+      ? 'Enter a template name'
+      : '';
 
   const labelClass = 'block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5';
   const inputClass = 'block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 placeholder:text-stone-300';
@@ -93,7 +98,7 @@ function AgentTemplateCreatePage() {
           {isAllNamespaces && namespaces.length > 0 && (
             <div>
               <label htmlFor="namespace" className={labelClass}>Namespace</label>
-              <SearchableSelect
+              <Select
                 id="namespace"
                 value={selectedNamespace}
                 onChange={setSelectedNamespace}
@@ -128,38 +133,39 @@ function AgentTemplateCreatePage() {
               <label htmlFor="role" className={labelClass}>
                 Role
               </label>
-              <select
+              <Select
                 id="role"
                 value={role}
-                onChange={(e) => {
-                  const nextRole = e.target.value as 'worker' | 'orchestrator';
+                onChange={(v) => {
+                  const nextRole = v as 'worker' | 'orchestrator';
                   setRole(nextRole);
                   if (nextRole === 'orchestrator') {
                     setDefaultModel('');
                     setMaxParallel('');
                   }
                 }}
-                className={inputClass}
-              >
-                <option value="worker">worker</option>
-                <option value="orchestrator">orchestrator</option>
-              </select>
+                options={[
+                  { value: 'worker', label: 'worker' },
+                  { value: 'orchestrator', label: 'orchestrator' },
+                ]}
+              />
             </div>
             <div>
               <label htmlFor="engine" className={labelClass}>
-                Default AI Engine <span className="normal-case tracking-normal text-stone-300">(optional)</span>
+                Default AI Engine
               </label>
-              <select
+              <Select
                 id="engine"
                 value={engine}
-                onChange={(e) => setEngine(e.target.value as any)}
-                className={inputClass}
-              >
-                <option value="">Default (opencode)</option>
-                <option value="opencode">OpenCode</option>
-                <option value="agy">Antigravity (agy)</option>
-                <option value="claude">Claude Code</option>
-              </select>
+                onChange={(v) => setEngine(v as any)}
+                placeholder="Default (OpenCode)"
+                options={[
+                  { value: '', label: 'Default (OpenCode)' },
+                  { value: 'opencode', label: 'OpenCode' },
+                  { value: 'agy', label: 'Antigravity (agy)' },
+                  { value: 'claude', label: 'Claude Code' },
+                ]}
+              />
             </div>
           </div>
 
@@ -200,7 +206,6 @@ function AgentTemplateCreatePage() {
             <div>
               <label htmlFor="kubeadpImage" className={labelClass}>
                 KubeADP Image
-                <span className="normal-case tracking-normal text-stone-300"> (worker daemon & tool bundle, optional)</span>
               </label>
               <input
                 type="text"
@@ -276,20 +281,25 @@ function AgentTemplateCreatePage() {
           )}
 
           {/* Actions */}
-          <div className="flex justify-end space-x-3 pt-2">
-            <Link
-              to="/templates"
-              className="px-4 py-2.5 text-sm font-medium text-stone-600 bg-white shadow-ring rounded-lg hover:shadow-card transition-all"
-            >
-              Cancel
-            </Link>
-            <button
-              type="submit"
-              disabled={createMutation.isPending || !isValid}
-              className="px-5 py-2.5 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-            >
-              {createMutation.isPending ? 'Creating...' : 'Create Template'}
-            </button>
+          <div className="pt-2">
+            <div className="flex justify-end space-x-3">
+              <Link
+                to="/templates"
+                className="px-4 py-2.5 text-sm font-medium text-stone-600 bg-white shadow-ring rounded-lg hover:shadow-card transition-all"
+              >
+                Cancel
+              </Link>
+              <button
+                type="submit"
+                disabled={createMutation.isPending || !isValid}
+                className="px-5 py-2.5 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              >
+                {createMutation.isPending ? 'Creating...' : 'Create Template'}
+              </button>
+            </div>
+            {!isValid && !createMutation.isPending && missingReason && (
+              <p className="text-xs text-stone-500 text-right mt-1.5">{missingReason}</p>
+            )}
           </div>
         </form>
       </div>

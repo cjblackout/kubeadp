@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import Select from './Select';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api, { Agent, WorkerJob, ProjectEntry, QuotaResponse, AuthStatusResponse, CapabilitiesResponse, RemoteControlStatusResponse, capabilitiesFor } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
@@ -55,7 +56,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
   // no provider snapshot. Not polled; loaded once when the tab is open.
   const { data: quota, isLoading: loadingQuota } = useQuery({
     queryKey: ['agent-quota', agent.namespace, agent.name],
-    queryFn: () => api.getAgentWorkerQuota(agent.namespace, agent.name, true),
+    queryFn: () => api.getAgentWorkerQuota(agent.namespace, agent.name, false),
     enabled: tab === 'quota',
     refetchOnWindowFocus: false,
   });
@@ -250,26 +251,30 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
             Worker Jobs ({jobs?.length ?? 0})
           </h3>
           <div className="flex flex-wrap items-center gap-2">
-            <select
+            <Select
+              size="sm"
+              aria-label="Filter by engine"
               value={jobEngineFilter}
-              onChange={(e) => setJobEngineFilter(e.target.value)}
-              className="text-xs border border-stone-200 rounded px-2 py-1 bg-white"
-            >
-              <option value="">All Engines</option>
-              <option value="opencode">opencode</option>
-              <option value="agy">agy</option>
-              <option value="claude">claude</option>
-            </select>
-            <select
+              onChange={setJobEngineFilter}
+              options={[
+                { value: '', label: 'All Engines' },
+                { value: 'opencode', label: 'opencode' },
+                { value: 'agy', label: 'agy' },
+                { value: 'claude', label: 'claude' },
+              ]}
+            />
+            <Select
+              size="sm"
+              aria-label="Filter by status"
               value={jobStatusFilter}
-              onChange={(e) => setJobStatusFilter(e.target.value)}
-              className="text-xs border border-stone-200 rounded px-2 py-1 bg-white"
-            >
-              <option value="">All Statuses</option>
-              <option value="running">running</option>
-              <option value="done">done</option>
-              <option value="failed">failed</option>
-            </select>
+              onChange={setJobStatusFilter}
+              options={[
+                { value: '', label: 'All Statuses' },
+                { value: 'running', label: 'running' },
+                { value: 'done', label: 'done' },
+                { value: 'failed', label: 'failed' },
+              ]}
+            />
             <button
               onClick={() => refetchJobs()}
               className="px-2.5 py-1 text-xs text-stone-600 bg-stone-100 hover:bg-stone-200 rounded font-medium transition-colors"
@@ -466,7 +471,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
       <div className="px-6 py-5 space-y-6">
         <div>
           <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">
-            Remote Control Daemon
+            Remote Control
           </h3>
           {(rcError as { status?: number } | null)?.status === 501 ? (
             <p className="text-xs text-stone-400 font-mono">Not available for this engine</p>
@@ -478,7 +483,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
           <div className="bg-stone-50 border border-stone-200 rounded-lg p-4 flex items-center justify-between gap-3">
             <div>
               <p className="text-xs font-medium text-stone-800">
-                Daemon State: <span className="font-mono font-semibold">{rcStatus?.enabled ? 'Active / Enabled' : 'Disabled'}</span>
+                Status: <span className="font-mono font-semibold">{rcStatus?.enabled ? 'Active / Enabled' : 'Disabled'}</span>
               </p>
               <p className="text-[11px] text-stone-400 mt-0.5">Control autonomous job dispatch and telemetry</p>
             </div>
@@ -489,7 +494,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
                   disabled={disableRCMutation.isPending}
                   className="px-3 py-1.5 text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 disabled:opacity-50"
                 >
-                  Disable Daemon
+                  Disable
                 </button>
               ) : (
                 <button
@@ -497,7 +502,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
                   disabled={enableRCMutation.isPending}
                   className="px-3 py-1.5 text-xs font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 disabled:opacity-50"
                 >
-                  Enable Daemon
+                  Enable
                 </button>
               )}
             </div>
