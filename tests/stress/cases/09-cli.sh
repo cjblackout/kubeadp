@@ -12,8 +12,9 @@ case_cli_01_kubeoc_table() {
     "get agents -n $STRESS_NS"
     "get jobs -n $STRESS_NS"
     "get cronjobs -n $STRESS_NS"
-    "get teams -n $STRESS_NS"
+    "team ls -n $STRESS_NS"
     "get sessions -n $STRESS_NS"
+    "get projects -n $STRESS_NS"
   )
   local c
   for c in "${cmds[@]}"; do

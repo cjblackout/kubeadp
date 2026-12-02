@@ -192,10 +192,18 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 		agent.Status.Worker.Quota = buckets
 
 		// Mirror the provider quota snapshot (buckets plus windows/decision) into
-		// agent.status.quota when the Agent has a provider quota configured. The
-		// dashboard and REST API read this cached copy; nothing ever refreshes it.
+		// agent.status.quota when the Agent (or its template) has a provider quota configured.
+		// The dashboard and REST API read this cached copy; nothing ever refreshes it.
+		var quotaProvider *kubeadpv1alpha1.QuotaProvider
 		if agent.Spec.Quota != nil && agent.Spec.Quota.Provider != nil {
-			agent.Status.Quota = mirrorQuotaStatus(q, agent.Spec.Quota.Provider, nowTime)
+			quotaProvider = agent.Spec.Quota.Provider
+		} else if agent.Spec.TemplateRef != nil {
+			if cfg, cfgErr := ResolveAgentConfigFromTemplate(ctx, r.Client, agent); cfgErr == nil && cfg.quota != nil {
+				quotaProvider = cfg.quota.Provider
+			}
+		}
+		if quotaProvider != nil {
+			agent.Status.Quota = mirrorQuotaStatus(q, quotaProvider, nowTime)
 		}
 	}
 

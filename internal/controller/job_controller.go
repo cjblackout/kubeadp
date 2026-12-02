@@ -555,7 +555,7 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 			// the enforcement mode. This is independent of the start-rate limit
 			// checked above.
 			if cfg.quota.Provider != nil {
-				if res, err := r.admitJobProviderQuota(ctx, job, refName, agent); err != nil {
+				if res, err := r.admitJobProviderQuota(ctx, job, refName, agent, cfg.quota.Provider); err != nil {
 					return res, err
 				} else if job.Status.Phase == kubeadpv1alpha1.JobPhasePending || job.Status.Phase == kubeadpv1alpha1.JobPhaseFailed {
 					// Held (Warn) or denied (Strict): stop admission here and do
@@ -856,7 +856,9 @@ func (r *JobReconciler) updateJobStatusFromPod(ctx context.Context, job *kubeadp
 		}
 		r.resolveSessionInfo(ctx, job, pod)
 		if job.Status.JobID != "" {
-			_, _ = r.syncWorkerJob(ctx, job)
+			if _, err := r.syncWorkerJob(ctx, job); err == nil {
+				return nil
+			}
 		}
 		return r.Status().Update(ctx, job)
 	case corev1.PodFailed:
@@ -910,7 +912,9 @@ func (r *JobReconciler) updateJobStatusFromPod(ctx context.Context, job *kubeadp
 		}
 		r.resolveSessionInfo(ctx, job, pod)
 		if job.Status.JobID != "" {
-			_, _ = r.syncWorkerJob(ctx, job)
+			if _, err := r.syncWorkerJob(ctx, job); err == nil {
+				return nil
+			}
 		}
 		return r.Status().Update(ctx, job)
 	}
@@ -1639,11 +1643,14 @@ func (r *JobReconciler) handleQueuedJob(ctx context.Context, job *kubeadpv1alpha
 // admitJobProviderQuota runs the provider-backed quota gate for a first-time
 // Job start. Returned non-empty (res, err) means the reconcile should stop:
 // the Job was held (Warn), denied (Strict) or the admission failed.
-func (r *JobReconciler) admitJobProviderQuota(ctx context.Context, job *kubeadpv1alpha1.Job, refName string, agent *kubeadpv1alpha1.Agent) (ctrl.Result, error) {
+func (r *JobReconciler) admitJobProviderQuota(ctx context.Context, job *kubeadpv1alpha1.Job, refName string, agent *kubeadpv1alpha1.Agent, provider *kubeadpv1alpha1.QuotaProvider) (ctrl.Result, error) {
 	log := log.FromContext(ctx)
 
-	provider := agent.Spec.Quota
-	if provider == nil || provider.Provider == nil {
+	if provider == nil || r.Gate == nil {
+		return ctrl.Result{}, nil
+	}
+	if job.Annotations[kubeadpv1alpha1.AnnotationQuotaOverride] == "true" &&
+		effectiveEnforcement(provider) == kubeadpv1alpha1.QuotaEnforcementWarn {
 		return ctrl.Result{}, nil
 	}
 
@@ -1653,7 +1660,7 @@ func (r *JobReconciler) admitJobProviderQuota(ctx context.Context, job *kubeadpv
 		return ctrl.Result{}, err
 	}
 
-	dec, err := r.Gate.Check(ctx, worker, agent, provider.Provider, QuotaKindJob, r.Recorder)
+	dec, err := r.Gate.Check(ctx, worker, agent, provider, QuotaKindJob, r.Recorder)
 	if err != nil {
 		log.Error(err, "unable to evaluate provider quota")
 		return ctrl.Result{}, err
@@ -1662,8 +1669,10 @@ func (r *JobReconciler) admitJobProviderQuota(ctx context.Context, job *kubeadpv
 	switch {
 	case dec.Held:
 		log.Info("provider quota warning, holding job", "agent", refName, "reasons", dec.Reasons)
-		r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "QuotaHeld", "HeldForQuota",
-			"Provider quota would deny this job (can use %d%%): %s; patching kubeadp.io/quota-override=true lets it proceed", dec.CanUsePercent, strings.Join(dec.Reasons, "; "))
+		if r.Recorder != nil {
+			r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "QuotaHeld", "HeldForQuota",
+				"Provider quota would deny this job (can use %d%%): %s; patching kubeadp.io/quota-override=true lets it proceed", dec.CanUsePercent, strings.Join(dec.Reasons, "; "))
+		}
 		if job.Labels == nil {
 			job.Labels = map[string]string{}
 		}
@@ -1705,8 +1714,10 @@ func (r *JobReconciler) admitJobProviderQuota(ctx context.Context, job *kubeadpv
 		return ctrl.Result{RequeueAfter: heldQuotaRecheckInterval}, nil
 	case !dec.Allowed:
 		log.Info("provider quota denied, failing job", "agent", refName, "reasons", dec.Reasons)
-		r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "QuotaDenied", "ProviderQuotaDenied",
-			"Provider quota denied job start (can use %d%%): %s", dec.CanUsePercent, strings.Join(dec.Reasons, "; "))
+		if r.Recorder != nil {
+			r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "QuotaDenied", "ProviderQuotaDenied",
+				"Provider quota denied job start (can use %d%%): %s", dec.CanUsePercent, strings.Join(dec.Reasons, "; "))
+		}
 		job.Status.ObservedGeneration = job.Generation
 		job.Status.Phase = kubeadpv1alpha1.JobPhaseFailed
 		now := metav1.Now()
@@ -1730,8 +1741,10 @@ func (r *JobReconciler) admitJobProviderQuota(ctx context.Context, job *kubeadpv
 				job.Annotations = map[string]string{}
 			}
 			job.Annotations[kubeadpv1alpha1.AnnotationQuotaAudit] = strings.Join(dec.Reasons, "; ")
-			r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "QuotaAuditWouldDeny", "Audit",
-				"Provider quota would deny this job (can use %d%%): %s", dec.CanUsePercent, strings.Join(dec.Reasons, "; "))
+			if r.Recorder != nil {
+				r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "QuotaAuditWouldDeny", "Audit",
+					"Provider quota would deny this job (can use %d%%): %s", dec.CanUsePercent, strings.Join(dec.Reasons, "; "))
+			}
 			if err := r.Update(ctx, job); err != nil {
 				log.Error(err, "unable to annotate audited job")
 				return ctrl.Result{}, err
@@ -1804,12 +1817,14 @@ func (r *JobReconciler) reconcileHeldJob(ctx context.Context, job *kubeadpv1alph
 	// Reset to empty phase so the Job re-runs normal admission (initializeJob)
 	// once; the gate then refreshes and decides again.
 	job.Status.Phase = ""
-	if override {
-		r.Recorder.Eventf(job, nil, corev1.EventTypeNormal, "QuotaOverride", "HeldForQuota",
-			"Provider quota overridden, job proceeds")
-	} else {
-		r.Recorder.Eventf(job, nil, corev1.EventTypeNormal, "QuotaReleased", "HeldForQuota",
-			"Job released from provider quota hold, admission re-evaluated")
+	if r.Recorder != nil {
+		if override {
+			r.Recorder.Eventf(job, nil, corev1.EventTypeNormal, "QuotaOverride", "HeldForQuota",
+				"Provider quota overridden, job proceeds")
+		} else {
+			r.Recorder.Eventf(job, nil, corev1.EventTypeNormal, "QuotaReleased", "HeldForQuota",
+				"Job released from provider quota hold, admission re-evaluated")
+		}
 	}
 	// The Job has a status subresource: metadata (label removal) and status
 	// (condition removal, phase reset) persist through separate channels.

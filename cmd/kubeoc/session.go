@@ -449,7 +449,11 @@ func defaultServerURL(ctx context.Context, namespace string) (string, error) {
 		domain = config.Spec.ClusterDomain
 	}
 
-	return fmt.Sprintf("http://kubeadp-server.%s.svc.%s:%d", namespace, domain, kubeadpServerPort), nil
+	serverNS := os.Getenv("KUBEADP_SERVER_NAMESPACE")
+	if serverNS == "" {
+		serverNS = "kubeadp-system"
+	}
+	return fmt.Sprintf("http://kubeadp-server.%s.svc.%s:%d", serverNS, domain, kubeadpServerPort), nil
 }
 
 // sessionTerminalWSURL converts a dashboard server URL into the WebSocket URL
@@ -664,6 +668,8 @@ func attachSessionWS(ctx context.Context, wsURL, token string, rw bool, stdin io
 					msg := sessionResizeMessage{Type: "resize", Cols: uint16(cols), Rows: uint16(rows)}
 					_ = send(websocket.TextMessage, sessionJSON(msg))
 				case <-ctx.Done():
+					return
+				case <-closed:
 					return
 				}
 			}

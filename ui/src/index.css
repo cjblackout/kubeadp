@@ -208,6 +208,16 @@
   .text-primary-600 { color: rgb(246 87 79); }
   .text-primary-700 { color: rgb(255 154 148); }
   .text-primary-800 { color: rgb(255 198 194); }
+  .bg-sky-50 { background-color: rgb(240 249 255 / 0.14); }
+  .bg-sky-100 { background-color: rgb(224 242 254 / 0.2); }
+  .border-sky-200 { border-color: rgb(186 230 253 / 0.4); }
+  .text-sky-700 { color: rgb(125 211 252); }
+  .text-sky-800 { color: rgb(186 230 253); }
+  .bg-indigo-50 { background-color: rgb(238 242 255 / 0.14); }
+  .bg-indigo-100 { background-color: rgb(224 231 255 / 0.2); }
+  .border-indigo-200 { border-color: rgb(199 210 254 / 0.4); }
+  .text-indigo-700 { color: rgb(165 180 252); }
+  .bg-red-50\/60 { background-color: rgb(254 242 242 / 0.12); }
 }
 
 @layer components {

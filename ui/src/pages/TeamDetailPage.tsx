@@ -6,22 +6,6 @@ import Breadcrumbs from '../components/Breadcrumbs';
 import StatusBadge from '../components/StatusBadge';
 import { DetailSkeleton } from '../components/Skeleton';
 
-function phaseClass(phase: string) {
-  switch (phase) {
-    case 'Running':
-      return 'bg-emerald-100 text-emerald-700';
-    case 'Stopped':
-    case 'Succeeded':
-    case 'Completed':
-      return 'bg-stone-100 text-stone-600';
-    case 'Failed':
-    case 'Error':
-      return 'bg-rose-100 text-rose-700';
-    default:
-      return 'bg-blue-100 text-blue-700';
-  }
-}
-
 function jobStateClass(state: string) {
   switch (state) {
     case 'Running':
@@ -175,8 +159,11 @@ function TeamDetailPage() {
         <div className="bg-white rounded-xl shadow-card p-4">
           <p className="text-xs text-stone-500">Health</p>
           <p className={`font-display text-lg font-semibold ${team.valid ? 'text-emerald-600' : 'text-amber-600'}`}>
-            {team.valid ? 'All ready' : 'Not ready'}
+            {team.valid ? 'Valid' : 'Invalid'}
           </p>
+          {!team.valid && team.conditions && team.conditions.length > 0 && (
+            <p className="mt-1 text-xs text-stone-500">{team.conditions.map((c) => c.message || c.reason).filter(Boolean).join('; ')}</p>
+          )}
         </div>
         <div className="bg-white rounded-xl shadow-card p-4">
           <p className="text-xs text-stone-500">Running jobs</p>

@@ -196,6 +196,7 @@ func runController(cmd *cobra.Command, args []string) error {
 		Scheme:          mgr.GetScheme(),
 		Recorder:        mgr.GetEventRecorder("agentsession-controller"),
 		ReenqueueEvents: sessionReconcileEvents,
+		Gate:            jobReconciler.Gate,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "AgentSession")
 		os.Exit(1)

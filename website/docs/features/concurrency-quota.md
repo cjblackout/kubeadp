@@ -124,22 +124,30 @@ spec:
     maxJobStarts: 10        # start-rate quota, unchanged and independent
     windowSeconds: 3600
     provider:
-      mode: Warn            # Off | Audit | Warn | Strict (Warn is the default)
+      enforcement: Warn     # Off | Audit | Warn | Strict (Warn is the default)
       minRefreshInterval: 60s
-      reserve: 10           # percent of every window held back
+      staleAfter: 6h
+      onStale: Allow        # Allow | Deny (Allow is the default)
+      windows:
+        fiveHour:
+          minRemainingPercent: 10
+          reservePercent: 10
+        weekly:
+          minRemainingPercent: 5
+          pacing: true
+          reservePercent: 10
 ```
 
-The **ledger** (opt-in) adds locally enforced budgets:
+The **ledger** (opt-in) adds locally accounted budgets:
 
 ```yaml
 spec:
   quota:
     provider:
-      mode: Audit
-      ledger:
-        budgets:
-          - window: weekly
-            limit: 50000000 # tokens per week, accounted locally
+      enforcement: Audit
+      budgets:
+        weekly:
+          tokens: 50000000  # tokens per week, accounted locally
 ```
 
 ### Modes

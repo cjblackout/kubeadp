@@ -63,10 +63,8 @@ same RBAC:
 
 ```bash
 # Read-only (default)
-kubeoc session attach <agent> <session-name>
-```
+kubeoc session attach <session-name> -n <namespace>
 
-:::note
-Attaching read-only is the stable default. Explicitly requesting write mode from the CLI
-lands with the feature; the flag shape is planned.
-:::
+# Read-write (requires update permission on agentsessions/terminal)
+kubeoc session attach <session-name> -n <namespace> --rw
+```

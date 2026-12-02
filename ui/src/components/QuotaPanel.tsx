@@ -388,10 +388,14 @@ export const AgentQuotaPanel: React.FC<AgentQuotaPanelProps> = ({ agent, legacyQ
   });
 
   const [retryAfter, setRetryAfter] = React.useState<number | null>(null);
+  const [refreshError, setRefreshError] = React.useState<string | null>(null);
 
   const refreshMutation = useMutation({
     mutationFn: () => api.refreshAgentQuota(agent.namespace, agent.name),
-    onMutate: () => setRetryAfter(null),
+    onMutate: () => {
+      setRetryAfter(null);
+      setRefreshError(null);
+    },
     onSuccess: (fresh) => {
       // POST then replace: swap in the fresh snapshot without issuing a new GET.
       queryClient.setQueryData(key, fresh);
@@ -401,12 +405,19 @@ export const AgentQuotaPanel: React.FC<AgentQuotaPanelProps> = ({ agent, legacyQ
       if (status === 429) {
         const ra = (err as { retryAfter?: number })?.retryAfter;
         setRetryAfter(typeof ra === 'number' ? ra : 5);
+        return;
       }
+      setRefreshError(err instanceof Error ? err.message : 'Failed to refresh provider quota');
     },
   });
 
   return (
     <div>
+      {refreshError && (
+        <div className="mx-6 mt-4 rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700">
+          {refreshError}
+        </div>
+      )}
       <QuotaPanel
         quota={quota ?? null}
         loading={isLoading}

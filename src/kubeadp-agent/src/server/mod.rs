@@ -140,6 +140,7 @@ pub fn router_with_rc(
         .route("/auth/cancel", post(cancel_auth))
         .fallback(api_v1_not_found)
         .with_state(state.clone())
+        .layer(Extension(state.clone()))
         .layer(Extension(auth))
         .layer(Extension(rc_state));
 
@@ -269,6 +270,7 @@ pub fn router_with_engines_and_runs(
         .layer(Extension(runs))
         .fallback(api_v1_not_found)
         .with_state(state.clone())
+        .layer(Extension(state.clone()))
         .layer(Extension(auth))
         .layer(Extension(rc_state))
         .layer(Extension(engines));
@@ -947,24 +949,24 @@ struct QuotaQuery {
 }
 
 fn check_quota_refresh_rate_limit(engine: &str, account_key: &str) -> Result<(), Box<Response>> {
+    let key = (engine.to_string(), account_key.to_string());
     let mut guard = QUOTA_REFRESH_LIMITER
         .lock()
-        .unwrap_or_else(|p| p.into_inner());
-    let key = (engine.to_string(), account_key.to_string());
+        .unwrap_or_else(|e| e.into_inner());
     let now = std::time::Instant::now();
+    let window = std::time::Duration::from_secs(5);
+    guard.retain(|_, ts| now.saturating_duration_since(*ts) < window);
     if let Some(last) = guard.get(&key) {
         let elapsed = now.saturating_duration_since(*last);
-        if elapsed < std::time::Duration::from_secs(5) {
+        if elapsed < window {
             let retry_after = (5 - elapsed.as_secs()).max(1);
             return Err(Box::new(
                 (
                     StatusCode::TOO_MANY_REQUESTS,
                     [("Retry-After", retry_after.to_string())],
                     Json(serde_json::json!({
-                        "error": {
-                            "code": "rate_limited",
-                            "message": format!("quota refresh rate-limited; retry after {retry_after}s"),
-                        }
+                        "error": format!("quota refresh rate-limited; retry after {retry_after}s"),
+                        "code": "rate_limited",
                     })),
                 )
                     .into_response(),
@@ -1027,14 +1029,28 @@ async fn quota_refresh(
     body: Option<Json<QuotaRefreshBody>>,
 ) -> Response {
     let req = body.map(|b| b.0).unwrap_or_default();
-    let engine = req.engine.unwrap_or_else(|| {
-        config
-            .default_engine
-            .clone()
-            .unwrap_or_else(|| "agy".to_string())
-    });
+    let engine = req
+        .engine
+        .filter(|e| !e.trim().is_empty())
+        .unwrap_or_else(|| {
+            config
+                .default_engine
+                .clone()
+                .unwrap_or_else(|| "agy".to_string())
+        });
+    if !matches!(engine.as_str(), "agy" | "claude" | "opencode") {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "error": format!("unknown engine '{engine}'"),
+                "code": "invalid_engine",
+            })),
+        )
+            .into_response();
+    }
     let account_key = req
         .account_key
+        .filter(|k| !k.trim().is_empty())
         .unwrap_or_else(|| config.quota.account_key.clone());
 
     if let Err(resp) = check_quota_refresh_rate_limit(&engine, &account_key) {
@@ -1042,8 +1058,26 @@ async fn quota_refresh(
     }
 
     let config = Arc::clone(&config);
-    match run_blocking(move || quota_refresh_sync(&config, &engine, &account_key)).await {
-        Ok(snaps) => Json(serde_json::json!({ "snapshots": snaps })).into_response(),
+    match run_blocking(move || {
+        let snaps = quota_refresh_sync(&config, &engine, &account_key)?;
+        let now = chrono::Utc::now();
+        let decision = crate::core::quota::policy::evaluate_snapshots(
+            &config.quota,
+            &engine,
+            config.default_model.as_deref(),
+            &snaps,
+            true,
+            now,
+        );
+        Ok::<_, anyhow::Error>(serde_json::json!({
+            "snapshots": snaps,
+            "decision": decision,
+            "fetched_at": now.to_rfc3339(),
+        }))
+    })
+    .await
+    {
+        Ok(val) => Json(val).into_response(),
         Err(err) => error_to_response(err),
     }
 }
@@ -1076,7 +1110,7 @@ fn quota_cached_response_with_refreshed(
     Ok(serde_json::json!({
         "buckets": [],
         "fetched_at": serde_json::Value::Null,
-        "pacing": [],
+        "pacing": {},
         "snapshots": snapshots,
         "decision": decision,
     }))

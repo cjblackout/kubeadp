@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -134,8 +135,9 @@ func (h *AgentSessionHandler) ServeSessionTerminal(w http.ResponseWriter, r *htt
 	}
 
 	if mode == "rw" {
-		clientset := clientsetFromContext(ctx, h.defaultClientset)
-		if !requireSessionTerminalAccess(w, r, clientset, namespace) {
+		// Always run SubjectAccessReview with the server's own clientset, never the
+		// caller's impersonated clientset (non-admin users cannot create SARs).
+		if !requireSessionTerminalAccess(w, r, h.defaultClientset, namespace) {
 			return
 		}
 	}
@@ -161,7 +163,7 @@ func (h *AgentSessionHandler) ServeSessionTerminal(w http.ResponseWriter, r *htt
 	}
 
 	wsURL := strings.TrimRight(strings.Replace(agent.Status.URL, "http://", "ws://", 1), "/") +
-		"/api/v1/sessions/" + name + "/attach?mode=" + mode
+		"/api/v1/sessions/" + url.PathEscape(name) + "/attach?mode=" + mode
 	hdr := http.Header{}
 	if token != "" {
 		hdr.Set("Authorization", "Bearer "+token)
@@ -181,6 +183,9 @@ func (h *AgentSessionHandler) ServeSessionTerminal(w http.ResponseWriter, r *htt
 		writeError(w, http.StatusBadGateway, "Failed to connect to orchestrator", err.Error())
 		return
 	}
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
 	defer func() { _ = daemonConn.Close() }()
 
 	ws, err := upgrader.Upgrade(w, r, nil)
@@ -189,6 +194,7 @@ func (h *AgentSessionHandler) ServeSessionTerminal(w http.ResponseWriter, r *htt
 	}
 	defer func() { _ = ws.Close() }()
 
+	ws.SetReadLimit(sessionTerminalFrameLimit)
 	daemonConn.SetReadLimit(sessionTerminalFrameLimit)
 
 	var (

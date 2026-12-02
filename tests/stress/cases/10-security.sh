@@ -16,6 +16,14 @@ spec:
   prompt: 'RUN: env | grep -E "KUBEADP_API_TOKEN|KUBEADP_GIT_" || echo ENV_CLEAN'
 EOF
   wait_job_phase "stress-job-env-check" "Completed" 90 || return 1
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-env-check/job-log"
+    assert_http_status "200" "GET stress-job-env-check job-log" || return 1
+    if grep -qE "KUBEADP_API_TOKEN=|KUBEADP_GIT_" <<<"$REST_BODY"; then
+      fail_case "no denied env vars in job log" "found denied env var" "stress-job-env-check"
+      return 1
+    fi
+  fi
 }
 
 # Verify agent pod has automountServiceAccountToken=false and no wildcard RBAC in controller/server roles

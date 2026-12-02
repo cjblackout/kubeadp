@@ -271,12 +271,11 @@ async fn proxy_inner(state: TapState, provider_id: String, rest: String, req: Re
         if is_hop_by_hop(&name) {
             continue;
         }
-        if let Some(val) = resp.header(&name) {
-            if let (Ok(hn), Ok(hv)) = (
-                HeaderName::from_bytes(name.as_bytes()),
-                HeaderValue::from_str(val),
-            ) {
-                resp_headers.insert(hn, hv);
+        if let Ok(hn) = HeaderName::from_bytes(name.as_bytes()) {
+            for val in resp.all(&name) {
+                if let Ok(hv) = HeaderValue::from_str(val) {
+                    resp_headers.append(hn.clone(), hv);
+                }
             }
         }
     }
@@ -389,9 +388,18 @@ pub async fn spawn_opencode_tap_if_enabled(config: &crate::core::config::Config)
     if let Ok(raw) = std::fs::read_to_string(&config_path) {
         if let Ok(val) = serde_json::from_str::<Value>(&raw) {
             for entry in crate::core::quota::providers::opencode::parse_opencode_providers(&val) {
+                // Never treat a loopback URL (e.g. from a prior tap rewrite) as an upstream.
+                if entry.base_url.starts_with("http://127.0.0.1:")
+                    || entry.base_url.starts_with("http://localhost:")
+                {
+                    continue;
+                }
                 providers_map.insert(entry.id.clone(), entry);
             }
         }
+    }
+    if providers_map.is_empty() {
+        return None;
     }
     let tap_state = TapState::new(
         providers_map,

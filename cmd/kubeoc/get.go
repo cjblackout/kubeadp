@@ -29,7 +29,75 @@ func newGetCmd() *cobra.Command {
 	cmd.AddCommand(newGetAgentSessionsCmd())
 	cmd.AddCommand(newGetJobsCmd())
 	cmd.AddCommand(newGetCronJobsCmd())
+	cmd.AddCommand(newGetProjectsCmd())
 	cmd.AddCommand(newGetRegistriesCmd())
+	return cmd
+}
+
+func newGetProjectsCmd() *cobra.Command {
+	var (
+		namespace string
+		output    string
+	)
+
+	cmd := &cobra.Command{
+		Use:     "projects",
+		Aliases: []string{"project", "proj"},
+		Short:   "List projects",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, err := getKubeConfig()
+			if err != nil {
+				return fmt.Errorf("cannot connect to cluster: %w", err)
+			}
+
+			k8sClient, err := client.New(cfg, client.Options{Scheme: scheme})
+			if err != nil {
+				return fmt.Errorf("failed to create kubernetes client: %w", err)
+			}
+
+			var list kubeadpv1alpha1.ProjectList
+			var opts []client.ListOption
+			if namespace != "" {
+				opts = append(opts, client.InNamespace(namespace))
+			} else {
+				opts = append(opts, client.InNamespace(resolveNamespace("")))
+			}
+
+			if err := k8sClient.List(cmd.Context(), &list, opts...); err != nil {
+				return fmt.Errorf("failed to list projects: %w", err)
+			}
+
+			if output == "json" {
+				enc := json.NewEncoder(os.Stdout)
+				enc.SetIndent("", "  ")
+				return enc.Encode(list.Items)
+			}
+			if output == "yaml" {
+				data, err := yaml.Marshal(list.Items)
+				if err != nil {
+					return err
+				}
+				fmt.Print(string(data))
+				return nil
+			}
+
+			w := tabwriter.NewWriter(os.Stdout, 0, 4, 3, ' ', 0)
+			fmt.Fprintln(w, "NAME\tDISPLAY NAME\tREPOS\tAGENTS\tAGE")
+			for _, p := range list.Items {
+				fmt.Fprintf(w, "%s\t%s\t%d\t%d\t%s\n",
+					p.Name,
+					p.Spec.DisplayName,
+					len(p.Spec.Repos),
+					len(p.Status.Agents),
+					formatAge(p.CreationTimestamp.Time),
+				)
+			}
+			return w.Flush()
+		},
+	}
+
+	cmd.Flags().StringVarP(&namespace, "namespace", "n", "", "Namespace (defaults to current kubeconfig context)")
+	cmd.Flags().StringVarP(&output, "output", "o", "", "Output format: json, yaml")
 	return cmd
 }
 

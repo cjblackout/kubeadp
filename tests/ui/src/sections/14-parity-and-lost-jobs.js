@@ -4,10 +4,11 @@ async function runSection(page, h, ctx) {
   const engines = ['opencode', 'claude', 'agy'];
   const tabs = ['overview', 'models', 'quota', 'projects', 'worker_jobs', 'auth', 'capabilities', 'maintenance', 'terminal', 'share', 'yaml'];
 
+  const ns = ctx.namespace || 'default';
   for (const eng of engines) {
     for (const tab of tabs) {
       await h.step(`ui_parity_${eng}_tab_${tab}`, async () => {
-        await page.goto(`${ctx.baseUrl}/agents`, { waitUntil: 'domcontentloaded' });
+        await page.goto(`${ctx.baseUrl}/agents/${ns}/stress-worker-${eng}?tab=${tab}`, { waitUntil: 'domcontentloaded' });
         const body = await page.locator('body').innerText();
         if (eng !== 'agy') {
           h.assert(!/\bagy\b/i.test(body), `Non-agy engine ${eng} tab ${tab} must not mention agy`);

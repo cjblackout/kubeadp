@@ -513,15 +513,18 @@ func (h *JobActionHandler) Files(w http.ResponseWriter, r *http.Request) {
 	pathFilter := r.URL.Query().Get("path")
 	var depth *uint32
 	if dStr := r.URL.Query().Get("depth"); dStr != "" {
-		if d, err := strconv.ParseUint(dStr, 10, 32); err == nil {
-			d32 := uint32(d)
-			depth = &d32
+		d, err := strconv.ParseUint(dStr, 10, 32)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "Invalid depth parameter", "depth must be a non-negative integer")
+			return
 		}
+		d32 := uint32(d)
+		depth = &d32
 	}
 
 	adpClient, _, jobID, err := h.resolveJobWorker(r.Context(), namespace, jobName)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "ResolveError", err.Error())
+		writeResolveError(w, err)
 		return
 	}
 
@@ -546,14 +549,17 @@ func (h *JobActionHandler) Cat(w http.ResponseWriter, r *http.Request) {
 	lines := r.URL.Query().Get("lines")
 	var maxBytes *uint64
 	if mbStr := r.URL.Query().Get("max_bytes"); mbStr != "" {
-		if mb, err := strconv.ParseUint(mbStr, 10, 64); err == nil {
-			maxBytes = &mb
+		mb, err := strconv.ParseUint(mbStr, 10, 64)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "Invalid max_bytes parameter", "max_bytes must be a non-negative integer")
+			return
 		}
+		maxBytes = &mb
 	}
 
 	adpClient, _, jobID, err := h.resolveJobWorker(r.Context(), namespace, jobName)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "ResolveError", err.Error())
+		writeResolveError(w, err)
 		return
 	}
 
@@ -575,14 +581,17 @@ func (h *JobActionHandler) Log(w http.ResponseWriter, r *http.Request) {
 
 	offset := uint64(0)
 	if offStr := r.URL.Query().Get("offset"); offStr != "" {
-		if off, err := strconv.ParseUint(offStr, 10, 64); err == nil {
-			offset = off
+		off, err := strconv.ParseUint(offStr, 10, 64)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "Invalid offset parameter", "offset must be a non-negative integer")
+			return
 		}
+		offset = off
 	}
 
 	adpClient, _, jobID, err := h.resolveJobWorker(r.Context(), namespace, jobName)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "ResolveError", err.Error())
+		writeResolveError(w, err)
 		return
 	}
 

@@ -786,7 +786,7 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 	applyExtraEnvAndSystemOverrides(initContainers, &envVars, agentCfg)
 
 	// Inject secret env vars from rendered worker config (e.g. AGENT_RUN_HINDSIGHT_API_KEY, proxy)
-	rendered := RenderWorkerConfig(agent, nil, sysCfg.clusterConfig)
+	rendered := RenderWorkerConfig(agent, agentCfg.template, sysCfg.clusterConfig)
 	for _, env := range rendered.EnvVars {
 		envVars = append(envVars, env)
 	}

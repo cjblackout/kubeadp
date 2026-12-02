@@ -165,6 +165,7 @@ type QuotaBudgets struct {
 
 	// CostUSD is the optional total cost budget in US dollars.
 	// +optional
+	// +kubebuilder:validation:Pattern=`^(|[0-9]+(\.[0-9]+)?)$`
 	CostUSD string `json:"costUSD,omitempty"`
 }
 
@@ -177,6 +178,7 @@ type QuotaBudget struct {
 
 	// CostUSD is the cost budget in US dollars.
 	// +optional
+	// +kubebuilder:validation:Pattern=`^(|[0-9]+(\.[0-9]+)?)$`
 	CostUSD string `json:"costUSD,omitempty"`
 }
 

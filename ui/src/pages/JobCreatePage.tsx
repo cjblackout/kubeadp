@@ -316,7 +316,7 @@ function JobCreatePage() {
                       <path d="M12 16v-4M12 8h.01" strokeLinecap="round" />
                     </svg>
                     <p className="text-xs text-violet-700">
-                      Job will run as a job on the running Agent's kubeadp-agent worker. For an interactive shell, open the Agent's Terminal tab or create a Session.
+                      Job will execute on the running Agent. For an interactive shell, open the Agent's Terminal tab or create a Session.
                     </p>
                   </div>
                 )}

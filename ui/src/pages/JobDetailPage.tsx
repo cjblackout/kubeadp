@@ -187,7 +187,9 @@ function JobDetailPage() {
   const quotaWarningLabel = job.labels?.['kubeadp.io/quota-warning'];
   const quotaDeniedCondition = job.conditions?.find((c) => c.type === 'QuotaDenied' && c.status === 'True');
   const quotaHoldCondition = job.conditions?.find(
-    (c) => (c.type === 'QuotaExceeded' || c.type === 'WaitingForQuota' || c.type === 'QuotaExhausted') && c.status === 'True',
+    (c) =>
+      (c.type === 'QuotaWarning' || c.type === 'QuotaExceeded' || c.type === 'WaitingForQuota' || c.type === 'QuotaExhausted') &&
+      c.status === 'True',
   );
   const quotaHoldMessage =
     quotaHoldCondition?.message || quotaWarningLabel || 'The job exceeds the agent provider quota.';

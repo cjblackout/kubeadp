@@ -35,6 +35,7 @@ func ResolveAgentConfigFromTemplate(ctx context.Context, reader client.Reader, a
 		}
 
 		cfg = MergeAgentWithTemplate(agent, tmpl)
+		cfg.template = tmpl
 		if cfg.workspaceDir == "" {
 			return agentConfig{}, fmt.Errorf("agent %q has empty workspaceDir after template merge", agent.Name)
 		}
@@ -331,5 +332,6 @@ func MergeOrchestrator(a, t *kubeadpv1alpha1.OrchestratorConfig) *kubeadpv1alpha
 		Preview:      firstNonNilPtr(a.Preview, t.Preview),
 		Instructions: firstNonNilPtr(a.Instructions, t.Instructions),
 		Supervisor:   firstNonNilPtr(a.Supervisor, t.Supervisor),
+		Adoption:     firstNonNilPtr(a.Adoption, t.Adoption),
 	}
 }

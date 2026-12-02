@@ -257,20 +257,23 @@ func (h *AgentSessionHandler) Log(w http.ResponseWriter, r *http.Request) {
 
 	client, err := h.getWorkerClientForSession(ctx, k8sClient, namespace, name)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "Failed to connect to worker", err.Error())
+		writeResolveError(w, err)
 		return
 	}
 
 	var tail *uint64
 	if tStr := r.URL.Query().Get("tail"); tStr != "" {
-		if val, err := strconv.ParseUint(tStr, 10, 64); err == nil {
-			tail = &val
+		val, err := strconv.ParseUint(tStr, 10, 64)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "Invalid tail parameter", "tail must be a non-negative integer")
+			return
 		}
+		tail = &val
 	}
 
 	logData, err := client.SessionLog(ctx, name, tail)
 	if err != nil {
-		writeK8sError(w, "Failed to read session log", err)
+		writeWorkerError(w, err)
 		return
 	}
 
@@ -300,7 +303,7 @@ func (h *AgentSessionHandler) Message(w http.ResponseWriter, r *http.Request) {
 
 	client, err := h.getWorkerClientForSession(ctx, k8sClient, namespace, name)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "Failed to connect to worker", err.Error())
+		writeResolveError(w, err)
 		return
 	}
 
@@ -321,7 +324,7 @@ func (h *AgentSessionHandler) forwardSessionAction(w http.ResponseWriter, r *htt
 
 	client, err := h.getWorkerClientForSession(ctx, k8sClient, namespace, name)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "Failed to connect to worker", err.Error())
+		writeResolveError(w, err)
 		return
 	}
 
@@ -342,7 +345,10 @@ func (h *AgentSessionHandler) forwardSessionAction(w http.ResponseWriter, r *htt
 
 	// Re-fetch CRD and return
 	var session kubeadpv1alpha1.AgentSession
-	_ = k8sClient.Get(ctx, clientKey(namespace, name), &session)
+	if err := k8sClient.Get(ctx, clientKey(namespace, name), &session); err != nil {
+		writeK8sError(w, "Failed to refresh session", err)
+		return
+	}
 	writeJSON(w, http.StatusOK, h.toResponse(&session))
 }
 

@@ -728,7 +728,7 @@ type StandbyConfig struct {
 	//
 	// Example: "30m", "1h"
 	// +kubebuilder:validation:Type=string
-	// +kubebuilder:validation:Pattern=`^[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h)+$`
+	// +kubebuilder:validation:Pattern=`^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
 	IdleTimeout metav1.Duration `json:"idleTimeout"`
 }
 

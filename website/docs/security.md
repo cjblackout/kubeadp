@@ -21,7 +21,7 @@ Every REST API route is protected by a default-deny authorization table (`RouteA
 
 | Permission | Resource | Verbs | Used By |
 |-----------|----------|-------|---------|
-| View resources | `kubeadp.io` `jobs`, `cronjobs`, `agents`, `agenttemplates`, `agentsessions`, `registries` | get, list, watch | Dashboard, list/detail views |
+| View resources | `kubeadp.io` `jobs`, `cronjobs`, `agents`, `agenttemplates`, `projects`, `agentsessions`, `registries` | get, list, watch | Dashboard, list/detail views |
 | Manage jobs | `kubeadp.io` `jobs` | create, delete, patch | Job creation, stop, delete |
 | Manage cronjobs | `kubeadp.io` `cronjobs` | create, update, delete, patch | CronJob management |
 | Manage agents | `kubeadp.io` `agents` | create, update, patch, delete | Agent management, suspend/resume, heartbeat |
@@ -36,7 +36,8 @@ Every REST API route is protected by a default-deny authorization table (`RouteA
 | Agent worker proxy | `kubeadp.io` `agents/worker/info`, `capabilities`, `models`, `quota`, `projects`, `jobs`, `auth` (`get`); `auth`, `maintenance`, `jobs` (`update`) | get, update | Agent worker tabs |
 | Session logs & input | `kubeadp.io` `agentsessions/logs` (`get`), `agentsessions/input` (`update`) | get, update | AgentSession detail page |
 | Session terminal | `kubeadp.io` `agentsessions/terminal` (`get`; read-write attach additionally requires `update`) | get, update | Session terminal cockpit, `kubeoc session attach` |
-| Provider quota | `kubeadp.io` `agents/quota` (`get`), `jobs/quota-override` (`update`) | get, update | Quota panel, quota override |
+| Provider quota | `kubeadp.io` `agents/quota` (`get`, `update`), `jobs/quota-override` (`update`) | get, update | Quota panel, quota refresh, quota override |
+| Teams | `kubeadp.io` `agents/teams` (`get`, `list`) | get, list | Teams overview and detail pages |
 | View pods & logs | `""` `pods` (`get`, `list`), `pods/log` (`get`) | get, list | Pod status, log viewer |
 | Web terminal exec | `""` `pods/exec` | create | Terminal to agent server pods |
 
@@ -488,6 +489,9 @@ The same pattern covers `jobs/quota-override`: the server patches the `kubeadp.i
 | `DELETE /api/v1/namespaces/{namespace}/agents/{name}/share` | `agents` | `update` | `share` |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/terminal` | `agents` | `create` | `terminal` |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/quota` | `agents` | `get` | `quota` |
+| `POST /api/v1/namespaces/{namespace}/agents/{name}/quota/refresh` | `agents` | `update` | `quota` |
+| `GET /api/v1/namespaces/{namespace}/teams/` | `agents` | `list` | `teams` |
+| `GET /api/v1/namespaces/{namespace}/teams/{group}` | `agents` | `get` | `teams` |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/info` | `agents` | `get` | `worker/info` |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/capabilities` | `agents` | `get` | `worker/capabilities` |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/models` | `agents` | `get` | `worker/models` |

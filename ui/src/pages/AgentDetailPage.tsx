@@ -585,22 +585,22 @@ function OrchestratorSessionsPanel({
   return (
     <div className="px-6 py-5 space-y-3">
       <div className="flex items-center justify-between gap-3">
-        <h3 className="text-sm font-medium text-stone-200">Orchestrator Sessions</h3>
+        <h3 className="text-sm font-medium text-stone-800">Orchestrator Sessions</h3>
         <Link
           to="/sessions"
-          className="px-3 py-1.5 text-xs font-medium rounded bg-stone-800 hover:bg-stone-700 text-stone-100 border border-stone-700"
+          className="px-3 py-1.5 text-xs font-medium rounded bg-stone-100 hover:bg-stone-200 text-stone-700 border border-stone-200"
         >
           Manage Sessions
         </Link>
       </div>
       {sessions.length === 0 ? (
-        <p className="text-xs text-stone-400">
-          No AgentSessions target <span className="text-stone-200 font-mono">{agentName}</span> in this namespace yet.
+        <p className="text-xs text-stone-500">
+          No AgentSessions target <span className="text-stone-800 font-mono">{agentName}</span> in this namespace yet.
         </p>
       ) : (
-        <div className="divide-y divide-stone-800 border border-stone-800 rounded-lg overflow-hidden">
+        <div className="divide-y divide-stone-100 border border-stone-200 rounded-lg overflow-hidden">
           {sessions.map((s) => (
-            <div key={s.name} className="flex items-center gap-3 px-3 py-2 bg-stone-900">
+            <div key={s.name} className="flex items-center gap-3 px-3 py-2 bg-stone-50">
               <span
                 className={`shrink-0 text-xs px-2 py-0.5 rounded font-medium ${sessionPhaseBadgeClasses(s.phase)}`}
               >
@@ -608,7 +608,7 @@ function OrchestratorSessionsPanel({
               </span>
               <Link
                 to={`/sessions/${s.namespace}/${s.name}`}
-                className="text-sm text-stone-100 font-mono hover:underline truncate"
+                className="text-sm text-stone-800 font-mono hover:underline truncate"
                 title={`Open ${s.name}`}
               >
                 {s.name}
@@ -1266,19 +1266,19 @@ function AgentDetailPage() {
         )}
 
         {agent.role === 'orchestrator' && activeTab === 'overview' && (
-          <div className="px-6 py-4 border-t border-stone-800 space-y-4">
-            <h3 className="text-sm font-medium text-stone-200">Orchestrator Configuration &amp; Status</h3>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs text-stone-300">
-              <div className="rounded-lg bg-stone-900 border border-stone-800 p-3 space-y-1">
-                <div className="font-medium text-stone-200">Settings</div>
-                <div>Role: <span className="text-stone-100">{agent.role}</span></div>
+          <div className="px-6 py-4 border-t border-stone-100 space-y-4">
+            <h3 className="text-sm font-medium text-stone-800">Orchestrator Configuration &amp; Status</h3>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs text-stone-600">
+              <div className="rounded-lg bg-stone-50 border border-stone-200 p-3 space-y-1">
+                <div className="font-medium text-stone-800">Settings</div>
+                <div>Role: <span className="text-stone-900 font-medium">{agent.role}</span></div>
                 <div>A2A: {agent.orchestrator?.a2a?.enabled !== false ? 'enabled' : 'disabled'} (port {agent.orchestrator?.a2a?.port ?? 8002})</div>
                 <div>Web Terminal: {agent.orchestrator?.webTerminal?.enabled ? `enabled (port ${agent.orchestrator?.webTerminal?.port ?? 8443})` : 'disabled'}</div>
                 <div>Repo Sync Period: {agent.orchestrator?.repoSync?.periodSeconds ?? 60}s</div>
                 <div>Persistence: {agent.orchestrator?.persistence?.enabled ? `enabled (${agent.orchestrator?.persistence?.size ?? 'default'})` : 'disabled'}</div>
               </div>
-              <div className="rounded-lg bg-stone-900 border border-stone-800 p-3 space-y-1">
-                <div className="font-medium text-stone-200">Live Component Status</div>
+              <div className="rounded-lg bg-stone-50 border border-stone-200 p-3 space-y-1">
+                <div className="font-medium text-stone-800">Live Component Status</div>
                 <div>Deployment Ready: {agent.orchestratorStatus?.deploymentReady === undefined ? 'unknown' : agent.orchestratorStatus?.deploymentReady ? 'Yes' : 'No'}</div>
                 <div>Repo-Sync Sidecar Ready: {agent.orchestratorStatus?.repoSyncReady === undefined ? 'unknown' : agent.orchestratorStatus?.repoSyncReady ? 'Yes' : 'No'}</div>
                 <div>Services: {agent.orchestratorStatus?.services === undefined ? 'unknown' : agent.orchestratorStatus?.services?.join(', ') || 'None'}</div>

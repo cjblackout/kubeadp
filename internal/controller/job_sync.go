@@ -177,9 +177,11 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 		}
 	}
 
-	if dec.SyncStale {
+	if dec.SyncStale || dec.Kind == JobDecisionStalled {
 		reason := kubeadpv1alpha1.ReasonWorkerSyncStale
-		if dec.Unverified {
+		if dec.Kind == JobDecisionStalled {
+			reason = "JobStalled"
+		} else if dec.Unverified {
 			reason = kubeadpv1alpha1.ReasonLivenessUnverified
 		}
 		setStatusConditionSanitized(&job.Status.Conditions, metav1.Condition{

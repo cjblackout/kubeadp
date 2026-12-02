@@ -309,8 +309,12 @@ impl ApplyRateLimiter {
     pub fn check_and_record(&mut self, caller: &str) -> Result<(), u64> {
         let now = Instant::now();
         let cutoff = now.checked_sub(APPLY_RATE_WINDOW).unwrap_or(now);
+        // Evict stale caller entries to prevent unbounded memory growth.
+        self.windows.retain(|_, ts| {
+            ts.retain(|&t| t > cutoff);
+            !ts.is_empty()
+        });
         let entry = self.windows.entry(caller.to_string()).or_default();
-        entry.retain(|&t| t > cutoff);
         if entry.len() >= APPLY_RATE_MAX {
             let oldest = entry[0];
             let wait = oldest
@@ -383,7 +387,7 @@ async fn apply_session(
         );
     }
 
-    let cfg: crate::orchestrate::config::SessionConfig = match serde_json::from_slice(&body) {
+    let mut cfg: crate::orchestrate::config::SessionConfig = match serde_json::from_slice(&body) {
         Ok(c) => c,
         Err(e) => {
             return api_error(
@@ -407,6 +411,9 @@ async fn apply_session(
 
     if let Err(msg) = cfg.validate_durations() {
         return api_error(StatusCode::BAD_REQUEST, "invalid_config", msg);
+    }
+    if let Some(ref mut grants) = cfg.grants {
+        let _ = grants.sanitize(&name);
     }
 
     if let Some(existing) = state.controls.get(&name) {

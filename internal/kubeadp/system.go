@@ -79,9 +79,9 @@ type QuotaEntry struct {
 
 // QuotaResponse represents the response of GET /api/v1/quota.
 type QuotaResponse struct {
-	Buckets   []QuotaEntry   `json:"buckets,omitempty"`
-	FetchedAt string         `json:"fetched_at,omitempty"`
-	Pacing    map[string]any `json:"pacing,omitempty"`
+	Buckets   []QuotaEntry `json:"buckets,omitempty"`
+	FetchedAt string       `json:"fetched_at,omitempty"`
+	Pacing    any          `json:"pacing,omitempty"`
 	// Snapshots holds the normalised provider quota snapshots, one per engine/account.
 	// Only populated when the worker has provider quota configured.
 	Snapshots []QuotaSnapshot `json:"snapshots,omitempty"`

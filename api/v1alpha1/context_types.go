@@ -169,6 +169,7 @@ type URLContext struct {
 	// Source is the URL to fetch content from.
 	// Must be a valid HTTP or HTTPS URL.
 	// +required
+	// +kubebuilder:validation:Pattern=`^https?://.+$`
 	Source string `json:"source"`
 
 	// Headers specifies HTTP headers to include in the request.
@@ -196,6 +197,7 @@ type URLContext struct {
 	// Defaults to 30 seconds if not specified.
 	// +optional
 	// +kubebuilder:default=30
+	// +kubebuilder:validation:Minimum=1
 	Timeout *int32 `json:"timeout,omitempty"`
 }
 

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -24,7 +25,7 @@ const durationPattern = `^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
 
 // durationPatternRequired is the pattern for a required metav1.Duration field
 // (the field is mandatory, so the empty alternative is not allowed).
-const durationPatternRequired = `^[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h)+$`
+const durationPatternRequired = `^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
 
 // durationFields maps every metav1.Duration-backed field to the CRD file it
 // lives in (relative to charts/kubeadp/crds) and its JSON path. The source
@@ -241,4 +242,32 @@ func walkJSONPath(node any, path string) any {
 		cur = props[part]
 	}
 	return cur
+}
+
+func TestDurationPatternRegexBehavior(t *testing.T) {
+	optRe := regexp.MustCompile(durationPattern)
+	reqRe := regexp.MustCompile(durationPatternRequired)
+
+	for _, valid := range []string{"30m", "1h", "1h30m", "2.5s", "500ms", "100us", "100µs", "10ns"} {
+		if !optRe.MatchString(valid) {
+			t.Errorf("optional durationPattern should accept %q", valid)
+		}
+		if !reqRe.MatchString(valid) {
+			t.Errorf("required durationPatternRequired should accept %q", valid)
+		}
+	}
+	if !optRe.MatchString("") {
+		t.Errorf("optional durationPattern should accept empty string")
+	}
+	if reqRe.MatchString("") {
+		t.Errorf("required durationPatternRequired must reject empty string")
+	}
+	for _, invalid := range []string{"30msms", "1hh", "notaduration", "-5m", "10d", "30"} {
+		if optRe.MatchString(invalid) {
+			t.Errorf("optional durationPattern must reject %q", invalid)
+		}
+		if reqRe.MatchString(invalid) {
+			t.Errorf("required durationPatternRequired must reject %q", invalid)
+		}
+	}
 }

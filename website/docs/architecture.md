@@ -167,6 +167,7 @@ Every REST route has a rule in a default-deny table: the Kubernetes resource, ve
 | **CronJob** | Scheduled/recurring job execution | Stable |
 | **Agent** | Running AI agent instance (Deployment + Service) | Stable |
 | **AgentTemplate** | Reusable blueprint for Agents and ephemeral Jobs | Stable |
+| **Project** | Shared repositories, contexts, skills, plugins, and credentials attached to Agents | Alpha |
 | **AgentSession** | Supervised interactive session on an orchestrator Agent | Alpha |
 | **KubeadpConfig** | Cluster-scoped system-level configuration (singleton named `cluster`) | Stable |
 | **Registry** | Enterprise agent catalog and marketplace (Alpha) | Alpha |

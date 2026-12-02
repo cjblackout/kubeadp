@@ -78,6 +78,7 @@ type ProjectSpec struct {
 
 // ProjectExternalSecret describes a Secret kept in sync from an external store by the External
 // Secrets Operator.
+// +kubebuilder:validation:XValidation:rule="(has(self.data) && size(self.data) > 0) || (has(self.dataFrom) && size(self.dataFrom) > 0)",message="at least one of data or dataFrom is required"
 type ProjectExternalSecret struct {
 	// Name of the entry; the Secret is named <project>-<name>.
 	// +required

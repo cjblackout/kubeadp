@@ -23,6 +23,7 @@ import (
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
+	"github.com/cjblackout/kubeadp/internal/teams"
 )
 
 // Adoption constants and defaults.
@@ -164,7 +165,7 @@ func adoptionConfig(orchestrators []*kubeadpv1alpha1.Agent) *kubeadpv1alpha1.Orc
 		if cfg == nil {
 			continue
 		}
-		if !seenEnabled {
+		if !seenEnabled && cfg.Enabled != nil {
 			out.Enabled = cfg.Enabled
 			seenEnabled = true
 		}
@@ -217,7 +218,7 @@ func (r *JobAdoptionReconciler) reconcileWorkerAdoptions(ctx context.Context, wo
 		pending = append(pending, j)
 	}
 
-	alreadyAdopted := r.countAdoptedJobs(ctx, worker.Namespace)
+	alreadyAdopted := r.countAdoptedJobs(ctx, worker.Namespace, worker.Spec.PeerGroup)
 	cap := adoptionMaxActive(adoption)
 	headroom := int(cap) - alreadyAdopted
 	created := 0
@@ -237,7 +238,7 @@ func (r *JobAdoptionReconciler) reconcileWorkerAdoptions(ctx context.Context, wo
 			created++
 			headroom--
 			if r.Recorder != nil {
-				r.Recorder.Eventf(worker, nil, corev1.EventTypeNormal, "JobAdopted", "Adopted worker job %s as Job %s", j.JobID, adoptedJobName(worker.Name, j.JobID))
+				r.Recorder.Eventf(worker, nil, corev1.EventTypeNormal, "JobAdopted", "Adopt", "Adopted worker job %s as Job %s", j.JobID, adoptedJobName(worker.Name, j.JobID))
 			}
 		}
 	}
@@ -310,16 +311,26 @@ func (r *JobAdoptionReconciler) indexExistingJobs(ctx context.Context, worker *k
 	return existing, nil
 }
 
-// countAdoptedJobs returns how many Job CRs currently carry the adopted label
-// in the namespace.
-func (r *JobAdoptionReconciler) countAdoptedJobs(ctx context.Context, namespace string) int {
+// countAdoptedJobs returns how many active adopted Job CRs currently belong to
+// the peer group (or namespace when peerGroup is empty).
+func (r *JobAdoptionReconciler) countAdoptedJobs(ctx context.Context, namespace, peerGroup string) int {
+	labels := client.MatchingLabels{AdoptionLabelApp: "true"}
+	if peerGroup != "" {
+		labels[teams.TeamLabel] = peerGroup
+	}
 	var list kubeadpv1alpha1.JobList
 	if err := r.List(ctx, &list,
 		client.InNamespace(namespace),
-		client.MatchingLabels{AdoptionLabelApp: "true"}); err != nil {
+		labels); err != nil {
 		return 0
 	}
-	return len(list.Items)
+	active := 0
+	for i := range list.Items {
+		if !isJobFinished(list.Items[i].Status.Phase) {
+			active++
+		}
+	}
+	return active
 }
 
 // loadTombstones returns the set of worker job ids recorded as deleted by the
@@ -352,13 +363,17 @@ func (r *JobAdoptionReconciler) adopt(ctx context.Context, worker *kubeadpv1alph
 		return err
 	}
 
+	origin := adoptionOrigin(j)
 	labels := map[string]string{
-		AgentLabelKey:    worker.Name,
-		AdoptionLabelApp: "true",
-		"origin":         adoptionOrigin(j),
+		AgentLabelKey:     worker.Name,
+		AdoptionLabelApp:  "true",
+		teams.OriginLabel: origin,
 	}
 	if worker.Spec.PeerGroup != "" {
-		labels["team"] = worker.Spec.PeerGroup
+		labels[teams.TeamLabel] = worker.Spec.PeerGroup
+	}
+	if origin == teams.OriginSession && j.JobsetID != "" && len(j.JobsetID) <= 63 {
+		labels[teams.OriginSessionLabel] = j.JobsetID
 	}
 	annotations := map[string]string{
 		kubeadpv1alpha1.AnnotationAdoptedPrompt: firstPromptLine(j.Prompt),

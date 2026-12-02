@@ -36,7 +36,12 @@ function SessionConfigTab({ spec, configHash, conditions }: {
   configHash?: string;
   conditions?: Array<{ type: string; status: string; reason?: string; message?: string }>;
 }) {
-  const grantsEnv = spec?.grantsEnv ? Object.entries(spec.grantsEnv) : [];
+  const grantsEnv = Array.isArray(spec?.grantsEnv)
+    ? spec.grantsEnv
+    : spec?.grantsEnv
+      ? Object.entries(spec.grantsEnv as Record<string, string>).map(([k, v]) => `${k}=${v}`)
+      : [];
+  const claudeArgs = Array.isArray(spec?.claudeArgs) ? spec.claudeArgs.join(' ') : spec?.claudeArgs;
   return (
     <div className="space-y-6">
       <div>
@@ -51,13 +56,13 @@ function SessionConfigTab({ spec, configHash, conditions }: {
             <SpecValue value={spec?.engine ?? '-'} />
           </div>
           <SpecRow label="Repo" value={spec?.repoURL ? `${spec.repoURL}${spec.repoRef ? ` @ ${spec.repoRef}` : ''}` : undefined} />
-          <SpecRow label="Claude Args" value={spec?.claudeArgs} />
+          <SpecRow label="Claude Args" value={claudeArgs || undefined} />
           <SpecRow label="Instructions" value={spec?.instructionsName ? `${spec.instructionsName}${spec.instructionsKey ? `:${spec.instructionsKey}` : ''}` : undefined} />
-          <SpecRow label="Sandbox" value={spec?.sandbox ? 'enabled' : 'disabled'} />
-          <SpecRow label="Service Account" value={spec?.grantsServiceAccount} />
+          <SpecRow label="Sandbox" value={spec?.sandbox !== undefined ? (spec.sandbox ? 'enabled' : 'disabled') : undefined} />
+          <SpecRow label="Service Account" value={spec?.grantsServiceAccount ? 'enabled' : undefined} />
           <SpecRow label="Read-Only Paths" value={spec?.grantsROPaths?.length ? spec.grantsROPaths.join(', ') : undefined} />
           <SpecRow label="Read-Write Paths" value={spec?.grantsRWPaths?.length ? spec.grantsRWPaths.join(', ') : undefined} />
-          <SpecRow label="Env" value={grantsEnv.length ? grantsEnv.map(([k, v]) => `${k}=${v}`).join(', ') : undefined} />
+          <SpecRow label="Env" value={grantsEnv.length ? grantsEnv.join(', ') : undefined} />
           <SpecRow label="Readiness Poll" value={spec?.readinessPollSecs != null ? `${spec.readinessPollSecs}s` : undefined} />
           <SpecRow label="Hang Timeout" value={spec?.hangTimeoutSecs != null ? `${spec.hangTimeoutSecs}s` : undefined} />
           <SpecRow label="Kill Grace" value={spec?.killGraceSecs != null ? `${spec.killGraceSecs}s` : undefined} />
@@ -72,7 +77,7 @@ function SessionConfigTab({ spec, configHash, conditions }: {
       <div>
         <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-2">Config Hash</h3>
         <div className="bg-stone-50 p-3 rounded-lg border border-stone-100">
-          <dt className="text-[11px] text-stone-400">status.configHash</dt>
+          <dt className="text-[11px] text-stone-400">Config Hash</dt>
           <SpecValue value={configHash || 'pending-restart'} />
         </div>
       </div>

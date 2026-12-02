@@ -148,6 +148,16 @@ func printAgentQuota(ctx context.Context, k8sClient client.Client, namespace, ag
 
 	fmt.Fprintf(out, "Agent: %s/%s\n", namespace, agentName)
 
+	if qs := agent.Status.Quota; qs != nil {
+		fmt.Fprintf(out, "Provider quota: enforcement=%s canUse=%d%%\n", qs.Enforcement, qs.CanUsePercent)
+		for _, snap := range qs.Snapshots {
+			for _, w := range snap.Windows {
+				fmt.Fprintf(out, "  %s/%s: remaining=%d%% used=%d%% status=%s\n",
+					snap.Engine, w.Name, w.RemainingPercent, w.UsedPercent, w.ProviderStatus)
+			}
+		}
+	}
+
 	q := agent.Spec.Quota
 	if q == nil || q.MaxJobStarts == nil || q.WindowSeconds == nil {
 		fmt.Fprintln(out, "No Job start-rate quota configured on this agent.")

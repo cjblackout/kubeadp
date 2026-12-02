@@ -254,6 +254,7 @@ spec:
                           description: |-
                             Source is the URL to fetch content from.
                             Must be a valid HTTP or HTTPS URL.
+                          pattern: ^https?://.+$
                           type: string
                         timeout:
                           default: 30
@@ -261,6 +262,7 @@ spec:
                             Timeout specifies the request timeout in seconds.
                             Defaults to 30 seconds if not specified.
                           format: int32
+                          minimum: 1
                           type: integer
                       required:
                       - source
@@ -438,6 +440,10 @@ spec:
                   - name
                   - storeRef
                   type: object
+                  x-kubernetes-validations:
+                  - message: at least one of data or dataFrom is required
+                    rule: (has(self.data) && size(self.data) > 0) || (has(self.dataFrom)
+                      && size(self.dataFrom) > 0)
                 type: array
                 x-kubernetes-list-map-keys:
                 - name

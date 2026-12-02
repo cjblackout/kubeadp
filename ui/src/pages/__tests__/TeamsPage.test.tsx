@@ -56,7 +56,7 @@ describe('TeamsPage', () => {
     expect(screen.getAllByText('1').length).toBeGreaterThan(0);
   });
 
-  it('shows the empty state with a docs link when there are no teams', async () => {
+  it('shows the empty state when there are no teams', async () => {
     server.use(
       http.get('/api/v1/namespaces/:namespace/teams', () =>
         HttpResponse.json({ teams: [], total: 0 })
@@ -68,10 +68,6 @@ describe('TeamsPage', () => {
     await waitFor(() => {
       expect(screen.getByText('No teams yet')).toBeInTheDocument();
     });
-
-    expect(
-      screen.getByText('Read about agent roles and teams').closest('a')
-    ).toHaveAttribute('href', '/docs/features/agent-roles');
   });
 });
 
@@ -89,8 +85,7 @@ describe('TeamDetailPage', () => {
       expect(screen.getByRole('heading', { name: 'dev-team' })).toBeInTheDocument();
     });
 
-    // Not all members are ready (suspended-agent is not ready)
-    expect(screen.getByText('Not ready')).toBeInTheDocument();
+    expect(screen.getByText('Invalid')).toBeInTheDocument();
     expect(screen.getByText('Topology')).toBeInTheDocument();
   });
 

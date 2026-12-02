@@ -99,6 +99,13 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 		return pending(SessionConditionAgentReady, metav1.ConditionFalse, "NotOrchestrator",
 			fmt.Sprintf("Agent %s has role %s; sessions need an orchestrator Agent", agent.Name, agentRole(&agent)), 30*time.Second)
 	}
+	if AgentHasFeature(&agent, kubeadp.FeatureSessionsApply) {
+		// Ensure the finalizer BEFORE mutating session.Status: r.Update refreshes
+		// session from the API server, which would otherwise wipe in-memory status changes.
+		if err := r.ensureSessionFinalizer(ctx, &session); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
 	meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{Type: SessionConditionAgentReady, Status: metav1.ConditionTrue, Reason: "Orchestrator", Message: "Agent is an orchestrator", ObservedGeneration: session.Generation})
 
 	if err := ValidateSessionGrants(&session.Spec); err != nil {

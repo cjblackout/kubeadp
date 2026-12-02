@@ -858,7 +858,6 @@ fn value_has_429(val: &serde_json::Value) -> bool {
 fn json_field_has_quota_signal(val: &serde_json::Value) -> bool {
     match val {
         serde_json::Value::String(s) => text_has_quota_marker(s),
-        serde_json::Value::Number(n) => n.as_u64() == Some(429) || n.as_i64() == Some(429),
         serde_json::Value::Array(arr) => arr.iter().any(json_field_has_quota_signal),
         serde_json::Value::Object(map) => {
             for (k, v) in map {
@@ -923,8 +922,25 @@ fn classify_log_line(line: &str) -> LogPlane {
         };
     }
 
-    // (b2) claude `system` api_retry / rate_limit_event with rejected/exhausted status
-    if val.get("type").and_then(|t| t.as_str()) == Some("system") {
+    // (b2) claude `system` api_retry / rate_limit_event or top-level `rate_limit_event` with rejected/exhausted status
+    let event_type = val.get("type").and_then(|t| t.as_str());
+    if event_type == Some("rate_limit_event") {
+        let status_rejected = val
+            .get("status")
+            .and_then(|s| s.as_str())
+            .is_some_and(|s| matches!(s, "rejected" | "exhausted" | "error"));
+        let info_rejected = val
+            .get("rate_limit_info")
+            .and_then(|r| r.get("status"))
+            .and_then(|s| s.as_str())
+            .is_some_and(|s| matches!(s, "rejected" | "exhausted" | "error"));
+        return if status_rejected || info_rejected {
+            LogPlane::Control
+        } else {
+            LogPlane::Data
+        };
+    }
+    if event_type == Some("system") {
         let subtype = val.get("subtype").and_then(|s| s.as_str());
         if matches!(subtype, Some("api_retry" | "rate_limit_event")) {
             let status_rejected = val
@@ -945,7 +961,10 @@ fn classify_log_line(line: &str) -> LogPlane {
 
     // (c) agy `event:"result"` or legacy top-level `status` with a failing status
     if let Some((status, _)) = structured_value(line) {
-        return if !status.eq_ignore_ascii_case("SUCCESS") && !status.eq_ignore_ascii_case("OK") {
+        return if !status.eq_ignore_ascii_case("SUCCESS")
+            && !status.eq_ignore_ascii_case("OK")
+            && !status.eq_ignore_ascii_case("DONE")
+        {
             LogPlane::Control
         } else {
             LogPlane::Data
@@ -983,7 +1002,18 @@ fn control_line_has_quota_signal(line: &str) -> bool {
         }
         return false;
     }
-    if val.get("type").and_then(|t| t.as_str()) == Some("system") {
+    if matches!(
+        val.get("type").and_then(|t| t.as_str()),
+        Some("system" | "rate_limit_event")
+    ) {
+        if val
+            .get("rate_limit_info")
+            .and_then(|r| r.get("status"))
+            .and_then(|s| s.as_str())
+            .is_some_and(|s| matches!(s, "rejected" | "exhausted"))
+        {
+            return true;
+        }
         for key in ["error", "message", "subtype", "status", "rate_limit_info"] {
             if let Some(field) = val.get(key) {
                 if json_field_has_quota_signal(field) {

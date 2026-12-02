@@ -7,10 +7,10 @@ case_cli_011_get_agents() {
   "${KUBEOC_BIN:-kubeoc}" get agents -n $STRESS_NS >/dev/null
 }
 
-# CLI kubeoc get agents -n $STRESS_NS -o wide
+# CLI kubeoc get agents -n $STRESS_NS --wide
 case_cli_012_get_agents_wide() {
   if [[ "$STRESS_DRY_RUN" == "1" ]] || ! command -v "${KUBEOC_BIN:-kubeoc}" >/dev/null 2>&1; then return 0; fi
-  "${KUBEOC_BIN:-kubeoc}" get agents -n $STRESS_NS -o wide >/dev/null
+  "${KUBEOC_BIN:-kubeoc}" get agents -n $STRESS_NS --wide >/dev/null
 }
 
 # CLI kubeoc get agents -n $STRESS_NS -o json
@@ -25,10 +25,10 @@ case_cli_014_get_jobs() {
   "${KUBEOC_BIN:-kubeoc}" get jobs -n $STRESS_NS >/dev/null
 }
 
-# CLI kubeoc get jobs -n $STRESS_NS -o wide
+# CLI kubeoc get jobs -n $STRESS_NS --wide
 case_cli_015_get_jobs_wide() {
   if [[ "$STRESS_DRY_RUN" == "1" ]] || ! command -v "${KUBEOC_BIN:-kubeoc}" >/dev/null 2>&1; then return 0; fi
-  "${KUBEOC_BIN:-kubeoc}" get jobs -n $STRESS_NS -o wide >/dev/null
+  "${KUBEOC_BIN:-kubeoc}" get jobs -n $STRESS_NS --wide >/dev/null
 }
 
 # CLI kubeoc get cronjobs -n $STRESS_NS
@@ -37,10 +37,10 @@ case_cli_016_get_cronjobs() {
   "${KUBEOC_BIN:-kubeoc}" get cronjobs -n $STRESS_NS >/dev/null
 }
 
-# CLI kubeoc get teams -n $STRESS_NS
+# CLI kubeoc team ls -n $STRESS_NS
 case_cli_017_get_teams() {
   if [[ "$STRESS_DRY_RUN" == "1" ]] || ! command -v "${KUBEOC_BIN:-kubeoc}" >/dev/null 2>&1; then return 0; fi
-  "${KUBEOC_BIN:-kubeoc}" get teams -n $STRESS_NS >/dev/null
+  "${KUBEOC_BIN:-kubeoc}" team ls -n $STRESS_NS >/dev/null
 }
 
 # CLI kubeoc get sessions -n $STRESS_NS

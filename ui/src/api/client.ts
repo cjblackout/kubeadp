@@ -649,14 +649,14 @@ export interface AgentSessionSpec {
   sessionID?: string;
   remoteName?: string;
   engine?: string;
-  claudeArgs?: string;
+  claudeArgs?: string[];
   instructionsName?: string;
   instructionsKey?: string;
   sandbox?: boolean;
-  grantsServiceAccount?: string;
+  grantsServiceAccount?: boolean;
   grantsROPaths?: string[];
   grantsRWPaths?: string[];
-  grantsEnv?: Record<string, string>;
+  grantsEnv?: string[];
   readinessPollSecs?: number;
   hangTimeoutSecs?: number;
   killGraceSecs?: number;

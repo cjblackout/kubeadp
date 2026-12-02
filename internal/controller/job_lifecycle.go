@@ -118,8 +118,16 @@ func (r *JobReconciler) recordAdoptionTombstone(ctx context.Context, job *kubead
 				_ = err
 			}
 		}
-		if err := r.Create(ctx, cm); err != nil && !apierrors.IsAlreadyExists(err) {
-			return
+		if err := r.Create(ctx, cm); err != nil {
+			if !apierrors.IsAlreadyExists(err) {
+				return
+			}
+			// Another reconcile created the ConfigMap concurrently; re-fetch so we
+			// preserve its existing entries and ResourceVersion before updating.
+			cm = &corev1.ConfigMap{}
+			if err := r.Get(ctx, key, cm); err != nil {
+				return
+			}
 		}
 	}
 	if cm.Data == nil {

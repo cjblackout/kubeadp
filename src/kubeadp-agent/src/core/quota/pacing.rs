@@ -105,6 +105,13 @@ pub fn evaluate_window(
         }
     }
 
+    if reserve_percent > 0.0 && can_use_percent <= 0.0 {
+        reasons.push(format!(
+            "{:?} window ({}) usable {:.1}% <= reserve {:.1}% (resets {})",
+            window.name, window.group, usable_percent, reserve_percent, window.resets_at
+        ));
+    }
+
     let violated = !reasons.is_empty();
     let reason = if reasons.is_empty() {
         None

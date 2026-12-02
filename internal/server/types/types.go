@@ -229,9 +229,10 @@ type CreateAgentRequest struct {
 	Plugins []kubeadpv1alpha1.PluginSpec  `json:"plugins,omitempty"`
 
 	// Engine & Worker configuration
-	Engine *kubeadpv1alpha1.AgentEngine  `json:"engine,omitempty"`
-	Role   *kubeadpv1alpha1.AgentRole    `json:"role,omitempty"`
-	Worker *kubeadpv1alpha1.WorkerConfig `json:"worker,omitempty"`
+	Engine       *kubeadpv1alpha1.AgentEngine        `json:"engine,omitempty"`
+	Role         *kubeadpv1alpha1.AgentRole          `json:"role,omitempty"`
+	Worker       *kubeadpv1alpha1.WorkerConfig       `json:"worker,omitempty"`
+	Orchestrator *kubeadpv1alpha1.OrchestratorConfig `json:"orchestrator,omitempty"`
 }
 
 // CreatePersistenceConfig represents persistence settings in create request
@@ -357,6 +358,13 @@ type PluginInfo struct {
 	Options map[string]interface{} `json:"options,omitempty"`
 }
 
+// AgentQuotaSummary is a compact provider quota view attached to Agent responses.
+type AgentQuotaSummary struct {
+	Enforcement   kubeadpv1alpha1.QuotaEnforcement `json:"enforcement,omitempty"`
+	CanUsePercent *int32                           `json:"canUsePercent,omitempty"`
+	Violation     bool                             `json:"violation,omitempty"`
+}
+
 // AgentResponse represents an agent in API responses
 type AgentResponse struct {
 	Name               string                              `json:"name"`
@@ -387,9 +395,12 @@ type AgentResponse struct {
 	ServerStatus       *ServerStatusInfo                   `json:"serverStatus,omitempty"`
 	Engine             *kubeadpv1alpha1.AgentEngine        `json:"engine,omitempty"`
 	Role               *kubeadpv1alpha1.AgentRole          `json:"role,omitempty"`
+	PeerGroup          string                              `json:"peerGroup,omitempty"`
 	Worker             *kubeadpv1alpha1.WorkerConfig       `json:"worker,omitempty"`
 	WorkerStatus       *kubeadpv1alpha1.WorkerStatus       `json:"workerStatus,omitempty"`
+	Orchestrator       *kubeadpv1alpha1.OrchestratorConfig `json:"orchestrator,omitempty"`
 	OrchestratorStatus *kubeadpv1alpha1.OrchestratorStatus `json:"orchestratorStatus,omitempty"`
+	QuotaStatus        *AgentQuotaSummary                  `json:"quotaStatus,omitempty"`
 }
 
 // AgentTemplateResponse represents an agent template in API responses
@@ -578,9 +589,10 @@ type CreateAgentTemplateRequest struct {
 	Plugins []kubeadpv1alpha1.PluginSpec  `json:"plugins,omitempty"`
 
 	// Engine & Worker configuration
-	Engine *kubeadpv1alpha1.AgentEngine  `json:"engine,omitempty"`
-	Role   *kubeadpv1alpha1.AgentRole    `json:"role,omitempty"`
-	Worker *kubeadpv1alpha1.WorkerConfig `json:"worker,omitempty"`
+	Engine       *kubeadpv1alpha1.AgentEngine        `json:"engine,omitempty"`
+	Role         *kubeadpv1alpha1.AgentRole          `json:"role,omitempty"`
+	Worker       *kubeadpv1alpha1.WorkerConfig       `json:"worker,omitempty"`
+	Orchestrator *kubeadpv1alpha1.OrchestratorConfig `json:"orchestrator,omitempty"`
 }
 
 // ShareTokenResponse is returned by GET /agents/{name}/share with the actual token value

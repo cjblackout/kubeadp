@@ -189,7 +189,7 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 
 	if setActionQueued(job, blocked, len(waiting)) {
 		changed = true
-		if blocked != nil {
+		if blocked != nil && r.Recorder != nil {
 			r.Recorder.Eventf(job, nil, corev1.EventTypeNormal, "ActionQueued", "Queued", "%d retry request(s) wait: %s", len(waiting), blocked.message)
 		}
 	}
@@ -221,7 +221,7 @@ func resetForRetry(job *kubeadpv1alpha1.Job) {
 	now := metav1.Now()
 	w.StartedAt = &now
 	job.Status.StartTime = &now
-	for _, t := range []string{kubeadpv1alpha1.ConditionTypeSucceeded, kubeadpv1alpha1.ConditionTypeStopped, kubeadpv1alpha1.ReasonJobLost} {
+	for _, t := range []string{kubeadpv1alpha1.ConditionTypeSucceeded, kubeadpv1alpha1.ConditionTypeStopped, kubeadpv1alpha1.ConditionTypeJobLost} {
 		meta.RemoveStatusCondition(&job.Status.Conditions, t)
 	}
 	if job.Status.Phase == kubeadpv1alpha1.JobPhaseCompleted || job.Status.Phase == kubeadpv1alpha1.JobPhaseFailed {

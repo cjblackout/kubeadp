@@ -221,8 +221,8 @@ func (h *JobHandler) Create(w http.ResponseWriter, r *http.Request) {
 	// Set timeout if provided
 	if req.Timeout != "" {
 		d, err := time.ParseDuration(req.Timeout)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, "Invalid timeout format", fmt.Sprintf("expected Go duration (e.g. 30m, 1h, 2h30m): %v", err))
+		if err != nil || d <= 0 {
+			writeError(w, http.StatusBadRequest, "Invalid timeout format", "expected a positive Go duration (e.g. 30m, 1h, 2h30m)")
 			return
 		}
 		job.Spec.Timeout = &metav1.Duration{Duration: d}
@@ -568,8 +568,8 @@ func applyJobOptions(spec *kubeadpv1alpha1.JobSpec, o types.JobStartOptions) err
 	spec.Jobset = o.Jobset
 	if o.PrintTimeout != "" {
 		d, err := time.ParseDuration(o.PrintTimeout)
-		if err != nil {
-			return fmt.Errorf("printTimeout: expected a Go duration: %w", err)
+		if err != nil || d <= 0 {
+			return fmt.Errorf("printTimeout: expected a positive Go duration")
 		}
 		spec.PrintTimeout = &metav1.Duration{Duration: d}
 	}

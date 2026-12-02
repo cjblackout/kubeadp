@@ -26,15 +26,24 @@ case_logs_03_plane_all_and_sse() {
 # KA-92: All engines (opencode, claude, agy) emit typed entries with expected kinds
 case_logs_04_engine_parity_typed_entries() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
-  local eng
+  local eng agent_name
   for eng in opencode claude agy; do
-    rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/logs?plane=control&format=json"
-    assert_http_in "200 501" "logs parity for $eng"
+    agent_name="stress-worker-${eng}"
+    if ! kctl -n "$STRESS_NS" get agent "$agent_name" >/dev/null 2>&1; then
+      agent_name="stress-worker"
+    fi
+    rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/${agent_name}/worker/logs?plane=control&format=json"
+    assert_http_in "200 501" "logs parity for $eng ($agent_name)"
   done
 }
 
 # KA-92: CLI logs emit ANSI color on PTY and none with NO_COLOR=1 or --color=never
 case_logs_05_cli_color_and_no_color() {
   if [[ "$STRESS_DRY_RUN" == "1" ]] || ! command -v "${KUBEOC_BIN:-kubeoc}" >/dev/null 2>&1; then return 0; fi
-  NO_COLOR=1 "${KUBEOC_BIN:-kubeoc}" job logs -n "$STRESS_NS" stress-job-simple --color=never >/dev/null 2>&1 || true
+  local out
+  out="$(NO_COLOR=1 "${KUBEOC_BIN:-kubeoc}" job logs -n "$STRESS_NS" stress-job-simple 2>&1 || true)"
+  if printf '%s' "$out" | grep -q $'\x1b\['; then
+    fail_case "no ANSI escape codes with NO_COLOR=1" "found ANSI escape sequence" "kubeoc job logs"
+    return 1
+  fi
 }

@@ -4,7 +4,6 @@ package handlers
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"math"
 	"net/http"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -149,14 +149,9 @@ func (h *AgentWorkerHandler) Quota(w http.ResponseWriter, r *http.Request) {
 
 	fresh := r.URL.Query().Get("fresh") == "true"
 
-	client, agent, err := h.resolveAgentClient(r.Context(), ns, name)
+	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "ResolveError", err.Error())
-		return
-	}
-	// Quota comes from the agy CLI; other engines report none.
-	if !usesAgy(agent) {
-		writeJSON(w, http.StatusOK, kubeadp.QuotaResponse{})
+		writeResolveError(w, err)
 		return
 	}
 
@@ -194,6 +189,8 @@ func (h *AgentWorkerHandler) QuotaV2(w http.ResponseWriter, r *http.Request) {
 	}
 	if agent.Status.Quota != nil {
 		resp.Status = agent.Status.Quota
+		resp.Snapshots = quotaSnapshotsFromStatus(agent.Status.Quota)
+		resp.Decision = quotaDecisionFromStatus(agent.Status.Quota, resp.Enforcement)
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -207,12 +204,14 @@ func (h *AgentWorkerHandler) QuotaRefresh(w http.ResponseWriter, r *http.Request
 
 	client, agent, err := h.resolveAgentClient(r.Context(), ns, name)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "ResolveError", err.Error())
+		writeResolveError(w, err)
 		return
 	}
 
 	var req kubeadp.RefreshQuotaRequest
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	if !decodeOptionalJSON(w, r, &req) {
+		return
+	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), agyQueryTimeout)
 	defer cancel()
@@ -231,6 +230,11 @@ func (h *AgentWorkerHandler) QuotaRefresh(w http.ResponseWriter, r *http.Request
 	}
 	if refreshed != nil {
 		resp.Status = quotaStatusFromRefresh(refreshed)
+		resp.Snapshots = refreshed.Snapshots
+		resp.Decision = refreshed.Decision
+		if resp.Decision == nil && resp.Status != nil {
+			resp.Decision = quotaDecisionFromStatus(resp.Status, resp.Enforcement)
+		}
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -238,7 +242,73 @@ func (h *AgentWorkerHandler) QuotaRefresh(w http.ResponseWriter, r *http.Request
 // quotaV2Response is the shape of the provider-backed quota REST endpoints.
 type quotaV2Response struct {
 	Enforcement kubeadpv1alpha1.QuotaEnforcement `json:"enforcement,omitempty"`
+	Snapshots   []kubeadp.QuotaSnapshot          `json:"snapshots,omitempty"`
+	Decision    *kubeadp.QuotaDecision           `json:"decision,omitempty"`
 	Status      *kubeadpv1alpha1.QuotaStatus     `json:"status,omitempty"`
+}
+
+func quotaSnapshotsFromStatus(s *kubeadpv1alpha1.QuotaStatus) []kubeadp.QuotaSnapshot {
+	if s == nil || len(s.Snapshots) == 0 {
+		return nil
+	}
+	out := make([]kubeadp.QuotaSnapshot, 0, len(s.Snapshots))
+	for i := range s.Snapshots {
+		ss := &s.Snapshots[i]
+		snap := kubeadp.QuotaSnapshot{
+			Engine:     ss.Engine,
+			AccountKey: ss.AccountKey,
+			Provider:   ss.Provider,
+			Source:     ss.Source,
+			Via:        ss.Via,
+			Note:       ss.Note,
+		}
+		if !ss.FetchedAt.IsZero() {
+			snap.FetchedAt = ss.FetchedAt.UTC().Format(time.RFC3339)
+		}
+		for j := range ss.Windows {
+			ws := &ss.Windows[j]
+			w := kubeadp.QuotaWindow{
+				Name:             string(ws.Name),
+				Group:            ws.Group,
+				UsedPercent:      float64(ws.UsedPercent),
+				RemainingPercent: float64(ws.RemainingPercent),
+				ProviderStatus:   kubeadp.QuotaProviderStatus(ws.ProviderStatus),
+			}
+			if ws.ResetsAt != nil && !ws.ResetsAt.IsZero() {
+				w.ResetsAt = ws.ResetsAt.UTC().Format(time.RFC3339)
+			}
+			snap.Windows = append(snap.Windows, w)
+		}
+		out = append(out, snap)
+	}
+	return out
+}
+
+func quotaDecisionFromStatus(s *kubeadpv1alpha1.QuotaStatus, enforcement kubeadpv1alpha1.QuotaEnforcement) *kubeadp.QuotaDecision {
+	if s == nil {
+		return nil
+	}
+	dec := &kubeadp.QuotaDecision{
+		Mode:          string(enforcement),
+		Allowed:       true,
+		CanUsePercent: float64(s.CanUsePercent),
+	}
+	if s.LastDecision != nil {
+		dec.Allowed = s.LastDecision.Allowed
+		dec.WouldDeny = s.LastDecision.WouldDeny
+		if s.LastDecision.Reason != "" {
+			dec.Reasons = strings.Split(s.LastDecision.Reason, "; ")
+		}
+	}
+	return dec
+}
+
+func writeResolveError(w http.ResponseWriter, err error) {
+	if apierrors.IsNotFound(err) || apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err) {
+		writeK8sError(w, "Failed to resolve resource", err)
+		return
+	}
+	writeError(w, http.StatusBadGateway, "ResolveError", err.Error())
 }
 
 // quotaStatusFromRefresh converts a refresh response into the status shape so
@@ -388,11 +458,17 @@ func (h *AgentWorkerHandler) AuthCode(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Code string `json:"code"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	if !decodeOptionalJSON(w, r, &req) {
+		return
+	}
+	if strings.TrimSpace(req.Code) == "" {
+		writeError(w, http.StatusBadRequest, "Invalid request body", "code is required")
+		return
+	}
 
 	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "ResolveError", err.Error())
+		writeResolveError(w, err)
 		return
 	}
 
@@ -487,11 +563,13 @@ func (h *AgentWorkerHandler) GC(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "name")
 
 	var req kubeadp.GCRequest
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	if !decodeOptionalJSON(w, r, &req) {
+		return
+	}
 
 	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "ResolveError", err.Error())
+		writeResolveError(w, err)
 		return
 	}
 
@@ -510,11 +588,13 @@ func (h *AgentWorkerHandler) Init(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "name")
 
 	var req kubeadp.InitRequest
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	if !decodeOptionalJSON(w, r, &req) {
+		return
+	}
 
 	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "ResolveError", err.Error())
+		writeResolveError(w, err)
 		return
 	}
 

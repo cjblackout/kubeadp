@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"sort"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -28,6 +29,8 @@ const (
 	TeamReasonNoOrchestrator = "NoOrchestrator"
 	// TeamReasonNoWorker is set when the team has no worker member.
 	TeamReasonNoWorker = "NoWorker"
+	// TeamReasonListError is set when namespace Agents could not be listed.
+	TeamReasonListError = "TeamListError"
 	// TeamReasonSingleMember is set when the team has a single member.
 	TeamReasonSingleMember = "SingleMember"
 	// TeamReasonNoTeam is set when the Agent has no peerGroup.
@@ -68,7 +71,11 @@ func (r *AgentReconciler) computeTeam(ctx context.Context, agent *kubeadpv1alpha
 		// A read error must not erase a previously computed team; degrade to
 		// informational False and keep the previous members when possible.
 		team := &kubeadpv1alpha1.TeamStatus{Group: agent.Spec.PeerGroup, SecretName: KubeadpSecretNameFor(agent)}
-		return team, TeamReasonNoOrchestrator, fmt.Sprintf("failed to list namespace Agents: %v", err)
+		if agent.Status.Team != nil {
+			team.Members = append([]kubeadpv1alpha1.TeamMember(nil), agent.Status.Team.Members...)
+			team.TokenEpoch = agent.Status.Team.TokenEpoch
+		}
+		return team, TeamReasonListError, fmt.Sprintf("failed to list namespace Agents: %v", err)
 	}
 
 	var members []kubeadpv1alpha1.TeamMember
@@ -90,6 +97,10 @@ func (r *AgentReconciler) computeTeam(ctx context.Context, agent *kubeadpv1alpha
 			workers++
 		}
 	}
+
+	sort.Slice(members, func(i, j int) bool {
+		return members[i].Name < members[j].Name
+	})
 
 	team := &kubeadpv1alpha1.TeamStatus{
 		Group:      agent.Spec.PeerGroup,

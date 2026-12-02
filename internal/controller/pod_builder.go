@@ -50,6 +50,7 @@ type agentConfig struct {
 	systemContainers      *kubeadpv1alpha1.SystemContainerOverrides // Per-container-type env/mount overrides
 	engine                *kubeadpv1alpha1.AgentEngine              // Execution engine (opencode, agy, claude)
 	worker                *kubeadpv1alpha1.WorkerConfig             // Typed worker config
+	template              *kubeadpv1alpha1.AgentTemplate            // Resolved AgentTemplate (when spec.templateRef is set)
 }
 
 // ResolveAgentConfig extracts configuration from the Agent spec.

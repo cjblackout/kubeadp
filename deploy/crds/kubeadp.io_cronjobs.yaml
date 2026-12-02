@@ -458,6 +458,7 @@ spec:
                                   description: |-
                                     Source is the URL to fetch content from.
                                     Must be a valid HTTP or HTTPS URL.
+                                  pattern: ^https?://.+$
                                   type: string
                                 timeout:
                                   default: 30
@@ -465,6 +466,7 @@ spec:
                                     Timeout specifies the request timeout in seconds.
                                     Defaults to 30 seconds if not specified.
                                   format: int32
+                                  minimum: 1
                                   type: integer
                               required:
                               - source
