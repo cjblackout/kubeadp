@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -20,11 +21,17 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
 	"k8s.io/client-go/util/workqueue"
+	"k8s.io/utils/clock"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
+	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+	"sigs.k8s.io/controller-runtime/pkg/source"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
@@ -143,6 +150,49 @@ type JobReconciler struct {
 	// learn the worker job id while the job-submit pod is still running (the
 	// pod prints it right after the worker accepted the job). Optional.
 	PodLogReader func(ctx context.Context, namespace, pod, container string, limitBytes int64) (string, error)
+
+	// ReenqueueEvents receives periodic anti-entropy re-enqueue triggers. Optional.
+	ReenqueueEvents <-chan event.GenericEvent
+
+	// Clock provides current time (defaults to clock.RealClock{}).
+	Clock clock.PassiveClock
+
+	metaFetchMu   sync.Mutex
+	lastMetaFetch map[types.UID]time.Time
+}
+
+const runningMetaFetchInterval = 15 * time.Second
+
+func (r *JobReconciler) shouldFetchRunningMeta(uid types.UID, now time.Time) bool {
+	if uid == "" {
+		return true
+	}
+	r.metaFetchMu.Lock()
+	defer r.metaFetchMu.Unlock()
+	if r.lastMetaFetch == nil {
+		r.lastMetaFetch = make(map[types.UID]time.Time)
+	}
+	if prev, ok := r.lastMetaFetch[uid]; ok && now.Sub(prev) < runningMetaFetchInterval {
+		return false
+	}
+	r.lastMetaFetch[uid] = now
+	return true
+}
+
+func (r *JobReconciler) clearRunningMetaFetch(uid types.UID) {
+	if uid == "" {
+		return
+	}
+	r.metaFetchMu.Lock()
+	defer r.metaFetchMu.Unlock()
+	delete(r.lastMetaFetch, uid)
+}
+
+func (r *JobReconciler) now() time.Time {
+	if r.Clock != nil {
+		return r.Clock.Now()
+	}
+	return time.Now()
 }
 
 var workerJobCreatedRE = regexp.MustCompile(`job created: ([0-9A-Za-z_-]+)`)
@@ -172,18 +222,36 @@ func NewJobReconciler(c client.Client, scheme *runtime.Scheme, recorder events.E
 
 // Reconcile is part of the main kubernetes reconciliation loop
 func (r *JobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	log := log.FromContext(ctx)
+	return recoverReconcile(ctx, "Job", req, r.Client, &kubeadpv1alpha1.Job{}, func(obj client.Object, cond metav1.Condition) {
+		setStatusConditionSanitized(&obj.(*kubeadpv1alpha1.Job).Status.Conditions, cond)
+	}, r.Recorder, func() (ctrl.Result, error) {
+		log := log.FromContext(ctx)
 
-	// Get Job CR
-	job := &kubeadpv1alpha1.Job{}
-	if err := r.Get(ctx, req.NamespacedName, job); err != nil {
-		if errors.IsNotFound(err) {
-			// Job deleted, nothing to do
-			return ctrl.Result{}, nil
+		// Get Job CR
+		job := &kubeadpv1alpha1.Job{}
+		if err := r.Get(ctx, req.NamespacedName, job); err != nil {
+			if errors.IsNotFound(err) {
+				// Job deleted, nothing to do
+				return ctrl.Result{}, nil
+			}
+			log.Error(err, "unable to fetch Job")
+			return ctrl.Result{}, err
 		}
-		log.Error(err, "unable to fetch Job")
-		return ctrl.Result{}, err
-	}
+
+		res, err := r.reconcileJob(ctx, job)
+		if err == nil && job.DeletionTimestamp.IsZero() && !isJobFinished(job.Status.Phase) {
+			if !res.Requeue && res.RequeueAfter <= 0 {
+				res.RequeueAfter = JobDefaultPollInterval
+			} else if res.RequeueAfter > JobMaxRequeueInterval {
+				res.RequeueAfter = JobMaxRequeueInterval
+			}
+		}
+		return res, err
+	})
+}
+
+func (r *JobReconciler) reconcileJob(ctx context.Context, job *kubeadpv1alpha1.Job) (ctrl.Result, error) {
+	log := log.FromContext(ctx)
 
 	// A Job and its worker job share one lifecycle (see job_lifecycle.go).
 	if !job.DeletionTimestamp.IsZero() {
@@ -265,7 +333,7 @@ func (r *JobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 		if ref := jobTimeoutReference(job); ref != nil {
 			remaining := job.Spec.Timeout.Duration - time.Since(ref.Time)
 			if remaining > 0 {
-				return ctrl.Result{RequeueAfter: remaining}, nil
+				return ctrl.Result{RequeueAfter: capNonTerminalRequeue(remaining)}, nil
 			}
 		}
 	}
@@ -274,6 +342,10 @@ func (r *JobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 	// requeue quickly so PodLogReader discovers the JobID promptly.
 	if job.Status.Phase == kubeadpv1alpha1.JobPhaseRunning && job.Status.JobID == "" && job.Status.PodName != "" {
 		return ctrl.Result{RequeueAfter: 3 * time.Second}, nil
+	}
+
+	if !isJobFinished(job.Status.Phase) {
+		return ctrl.Result{RequeueAfter: JobDefaultPollInterval}, nil
 	}
 
 	return ctrl.Result{}, nil
@@ -1029,17 +1101,65 @@ func (r *JobReconciler) resolveSessionInfo(ctx context.Context, job *kubeadpv1al
 
 // SetupWithManager sets up the controller with the Manager.
 // Pods have OwnerReferences to Jobs (same namespace), so we use Owns for automatic mapping.
+const jobAgentRefIndexField = "spec.agentRef.name"
+
 func (r *JobReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewControllerManagedBy(mgr).
-		For(&kubeadpv1alpha1.Job{}).
+	if err := mgr.GetFieldIndexer().IndexField(context.Background(), &kubeadpv1alpha1.Job{}, jobAgentRefIndexField, func(obj client.Object) []string {
+		j, ok := obj.(*kubeadpv1alpha1.Job)
+		if !ok || j.Spec.AgentRef == nil || j.Spec.AgentRef.Name == "" {
+			return nil
+		}
+		return []string{j.Spec.AgentRef.Name}
+	}); err != nil {
+		return fmt.Errorf("indexing Job %s: %w", jobAgentRefIndexField, err)
+	}
+
+	b := ctrl.NewControllerManagedBy(mgr).
+		For(&kubeadpv1alpha1.Job{}, builder.WithPredicates(specOrMetaChangedPredicate())).
 		Owns(&corev1.Pod{}).
+		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(r.enqueueJobsForAgentPod), builder.WithPredicates(predicate.ResourceVersionChangedPredicate{})).
 		WithOptions(controller.Options{
+			MaxConcurrentReconciles: 4,
 			// A rejected or conflicting status write is retried with backoff. The default backoff grows to
 			// about 16 minutes, which makes a Job look stuck Running (holding its concurrency slot) long
 			// after the worker finished; cap it.
 			RateLimiter: workqueue.NewTypedItemExponentialFailureRateLimiter[reconcile.Request](time.Second, 30*time.Second),
-		}).
-		Complete(r)
+		})
+	if r.ReenqueueEvents != nil {
+		b = b.WatchesRawSource(source.Channel(r.ReenqueueEvents, &handler.EnqueueRequestForObject{}))
+	}
+	return b.Complete(r)
+}
+
+// enqueueJobsForAgentPod enqueues all non-terminal Jobs referencing an Agent
+// when one of that Agent's server Pods changes (e.g. restart/eviction).
+func (r *JobReconciler) enqueueJobsForAgentPod(ctx context.Context, obj client.Object) []reconcile.Request {
+	labels := obj.GetLabels()
+	if labels == nil || labels["app.kubernetes.io/component"] != "server" {
+		return nil
+	}
+	agentName := labels[AgentLabelKey]
+	if agentName == "" {
+		return nil
+	}
+	var jobs kubeadpv1alpha1.JobList
+	if err := r.List(ctx, &jobs, client.InNamespace(obj.GetNamespace()), client.MatchingFields{jobAgentRefIndexField: agentName}); err != nil {
+		// Fallback for unit-test fake clients without a field index registered.
+		if err := r.List(ctx, &jobs, client.InNamespace(obj.GetNamespace())); err != nil {
+			return nil
+		}
+	}
+	var reqs []reconcile.Request
+	for i := range jobs.Items {
+		j := &jobs.Items[i]
+		if isJobFinished(j.Status.Phase) {
+			continue
+		}
+		if j.Spec.AgentRef != nil && j.Spec.AgentRef.Name == agentName {
+			reqs = append(reqs, reconcile.Request{NamespacedName: types.NamespacedName{Namespace: j.Namespace, Name: j.Name}})
+		}
+	}
+	return reqs
 }
 
 // getAgentConfigWithName retrieves the agent configuration and returns the agent name.

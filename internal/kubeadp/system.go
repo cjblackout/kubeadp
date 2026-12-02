@@ -11,6 +11,7 @@ import (
 
 // ServerInfo represents the server snapshot returned by GET /api/v1/info.
 type ServerInfo struct {
+	BootID     string          `json:"boot_id,omitempty"`
 	Server     map[string]any  `json:"server,omitempty"`
 	Config     map[string]any  `json:"config,omitempty"`
 	Capacity   map[string]any  `json:"capacity,omitempty"`
@@ -26,7 +27,28 @@ func (s *ServerInfo) UnmarshalJSON(b []byte) error {
 	type Alias ServerInfo
 	var aux Alias
 	if err := json.Unmarshal(b, &aux); err != nil {
-		return err
+		var top map[string]json.RawMessage
+		if topErr := json.Unmarshal(b, &top); topErr != nil {
+			return err
+		}
+		decodeMap := func(key string, dst any) {
+			raw, ok := top[key]
+			if !ok || len(raw) == 0 || string(raw) == "null" {
+				return
+			}
+			if uErr := json.Unmarshal(raw, dst); uErr != nil {
+				TolerantDecodeFallbacks.Add(1)
+			}
+		}
+		decodeMap("boot_id", &s.BootID)
+		decodeMap("server", &s.Server)
+		decodeMap("config", &s.Config)
+		decodeMap("capacity", &s.Capacity)
+		decodeMap("disk", &s.Disk)
+		decodeMap("auth", &s.Auth)
+		decodeMap("toolchains", &s.Toolchains)
+		decodeMap("sandbox", &s.Sandbox)
+		return nil
 	}
 	*s = ServerInfo(aux)
 	return nil

@@ -12,7 +12,25 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 )
+
+// TolerantDecodeFallbacks counts how many times worker JSON decoding fell back
+// to field-by-field tolerant decoding due to a wrong-typed optional field.
+var TolerantDecodeFallbacks atomic.Uint64
+
+// TolerantDecodeFallbackCount returns the total number of tolerant decode fallbacks.
+func TolerantDecodeFallbackCount() uint64 {
+	return TolerantDecodeFallbacks.Load()
+}
+
+// JobLiveness carries optional liveness evidence reported by the worker.
+// Nil pointer fields represent "unknown", never "false".
+type JobLiveness struct {
+	PIDAlive          *bool  `json:"pid_alive,omitempty"`
+	PIDStartTimeMatch *bool  `json:"pid_start_time_match,omitempty"`
+	LastActivityAt    string `json:"last_activity_at,omitempty"`
+}
 
 // StartRequest is the request body for POST /api/v1/jobs.
 type StartRequest struct {
@@ -50,6 +68,7 @@ type Job struct {
 	Error       string          `json:"error,omitempty"`
 	JobsetID    string          `json:"jobset_id,omitempty"`
 	Origin      string          `json:"origin,omitempty"`
+	Live        *JobLiveness    `json:"live,omitempty"`
 	Raw         json.RawMessage `json:"-"`
 }
 
@@ -58,34 +77,36 @@ func (j *Job) UnmarshalJSON(b []byte) error {
 	j.Raw = append(j.Raw[:0], b...)
 	var wrapper struct {
 		Job *struct {
-			JobID       string `json:"job_id"`
-			Status      string `json:"status"`
-			Project     string `json:"project"`
-			Prompt      string `json:"prompt"`
-			Engine      string `json:"engine"`
-			CreatedAt   string `json:"created_at"`
-			StartedAt   string `json:"started_at"`
-			CompletedAt string `json:"completed_at"`
-			ExitCode    *int   `json:"exit_code"`
-			Error       string `json:"error"`
-			JobsetID    string `json:"jobset_id"`
-			Origin      string `json:"origin"`
+			JobID       string       `json:"job_id"`
+			Status      string       `json:"status"`
+			Project     string       `json:"project"`
+			Prompt      string       `json:"prompt"`
+			Engine      string       `json:"engine"`
+			CreatedAt   string       `json:"created_at"`
+			StartedAt   string       `json:"started_at"`
+			CompletedAt string       `json:"completed_at"`
+			ExitCode    *int         `json:"exit_code"`
+			Error       string       `json:"error"`
+			JobsetID    string       `json:"jobset_id"`
+			Origin      string       `json:"origin"`
+			Live        *JobLiveness `json:"live"`
 		} `json:"job"`
-		JobID       string `json:"job_id"`
-		Status      string `json:"status"`
-		Project     string `json:"project"`
-		Prompt      string `json:"prompt"`
-		Engine      string `json:"engine"`
-		CreatedAt   string `json:"created_at"`
-		StartedAt   string `json:"started_at"`
-		CompletedAt string `json:"completed_at"`
-		ExitCode    *int   `json:"exit_code"`
-		Error       string `json:"error"`
-		JobsetID    string `json:"jobset_id"`
-		Origin      string `json:"origin"`
+		JobID       string       `json:"job_id"`
+		Status      string       `json:"status"`
+		Project     string       `json:"project"`
+		Prompt      string       `json:"prompt"`
+		Engine      string       `json:"engine"`
+		CreatedAt   string       `json:"created_at"`
+		StartedAt   string       `json:"started_at"`
+		CompletedAt string       `json:"completed_at"`
+		ExitCode    *int         `json:"exit_code"`
+		Error       string       `json:"error"`
+		JobsetID    string       `json:"jobset_id"`
+		Origin      string       `json:"origin"`
+		Live        *JobLiveness `json:"live"`
 	}
 	if err := json.Unmarshal(b, &wrapper); err != nil {
-		return err
+		return j.unmarshalTolerant(b)
 	}
 	if wrapper.Job != nil {
 		j.JobID = wrapper.Job.JobID
@@ -100,6 +121,7 @@ func (j *Job) UnmarshalJSON(b []byte) error {
 		j.Error = wrapper.Job.Error
 		j.JobsetID = wrapper.Job.JobsetID
 		j.Origin = wrapper.Job.Origin
+		j.Live = wrapper.Job.Live
 	} else {
 		j.JobID = wrapper.JobID
 		j.Status = wrapper.Status
@@ -113,11 +135,85 @@ func (j *Job) UnmarshalJSON(b []byte) error {
 		j.Error = wrapper.Error
 		j.JobsetID = wrapper.JobsetID
 		j.Origin = wrapper.Origin
+		j.Live = wrapper.Live
 	}
 	return nil
 }
 
-// ListFilter specifies filtering options for listing jobs.
+// unmarshalTolerant decodes a Job JSON object field-by-field so wrong-typed
+// optional fields become zero/unknown instead of failing the whole decode.
+func (j *Job) unmarshalTolerant(b []byte) error {
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(b, &top); err != nil {
+		return err
+	}
+	if rawJob, ok := top["job"]; ok && len(rawJob) > 0 && string(rawJob) != "null" {
+		var nested map[string]json.RawMessage
+		if err := json.Unmarshal(rawJob, &nested); err == nil {
+			top = nested
+		}
+	}
+	decodeField := func(key string, dst any) {
+		raw, ok := top[key]
+		if !ok || len(raw) == 0 || string(raw) == "null" {
+			return
+		}
+		if err := json.Unmarshal(raw, dst); err != nil {
+			TolerantDecodeFallbacks.Add(1)
+		}
+	}
+	decodeField("job_id", &j.JobID)
+	decodeField("status", &j.Status)
+	decodeField("project", &j.Project)
+	decodeField("prompt", &j.Prompt)
+	decodeField("engine", &j.Engine)
+	decodeField("created_at", &j.CreatedAt)
+	decodeField("started_at", &j.StartedAt)
+	decodeField("completed_at", &j.CompletedAt)
+	if rawEC, ok := top["exit_code"]; ok && len(rawEC) > 0 && string(rawEC) != "null" {
+		var ec int
+		if err := json.Unmarshal(rawEC, &ec); err == nil {
+			j.ExitCode = &ec
+		} else {
+			TolerantDecodeFallbacks.Add(1)
+		}
+	}
+	decodeField("error", &j.Error)
+	decodeField("jobset_id", &j.JobsetID)
+	decodeField("origin", &j.Origin)
+	if rawLive, ok := top["live"]; ok && len(rawLive) > 0 && string(rawLive) != "null" {
+		var liveObj map[string]json.RawMessage
+		if err := json.Unmarshal(rawLive, &liveObj); err != nil {
+			TolerantDecodeFallbacks.Add(1)
+		} else {
+			l := &JobLiveness{}
+			if r, ok := liveObj["pid_alive"]; ok {
+				var v bool
+				if err := json.Unmarshal(r, &v); err == nil {
+					l.PIDAlive = &v
+				} else {
+					TolerantDecodeFallbacks.Add(1)
+				}
+			}
+			if r, ok := liveObj["pid_start_time_match"]; ok {
+				var v bool
+				if err := json.Unmarshal(r, &v); err == nil {
+					l.PIDStartTimeMatch = &v
+				} else {
+					TolerantDecodeFallbacks.Add(1)
+				}
+			}
+			if r, ok := liveObj["last_activity_at"]; ok {
+				if err := json.Unmarshal(r, &l.LastActivityAt); err != nil {
+					TolerantDecodeFallbacks.Add(1)
+				}
+			}
+			j.Live = l
+		}
+	}
+	return nil
+}
+
 type ListFilter struct {
 	Project string
 	Status  []string

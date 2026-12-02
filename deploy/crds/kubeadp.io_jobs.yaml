@@ -820,6 +820,10 @@ spec:
                 description: Worker holds the state mirrored from the kubeadp-agent
                   worker job.
                 properties:
+                  bootId:
+                    description: BootID is the worker boot_id observed when this job
+                      status was fetched.
+                    type: string
                   branch:
                     description: Branch created for this job worktree.
                     type: string
@@ -895,8 +899,31 @@ spec:
                     - time
                     - type
                     type: object
+                  live:
+                    description: Live summarizes the worker's liveness evidence for
+                      this job.
+                    properties:
+                      lastActivityAt:
+                        description: LastActivityAt is the last time the worker observed
+                          activity for the job.
+                        format: date-time
+                        type: string
+                      pidAlive:
+                        description: PIDAlive reports whether the worker process is
+                          alive, when known.
+                        type: boolean
+                      pidStartTimeMatch:
+                        description: PIDStartTimeMatch reports whether the process
+                          start time matches the recorded job.
+                        type: boolean
+                    type: object
                   model:
                     description: Model used for execution.
+                    type: string
+                  observedAt:
+                    description: ObservedAt is when the controller last observed this
+                      job on the worker.
+                    format: date-time
                     type: string
                   pendingPermissions:
                     description: PendingPermissions count awaiting approval.

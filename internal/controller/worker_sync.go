@@ -28,36 +28,73 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 		return 5 * time.Second, nil
 	}
 
-	// Read Secret token
+	// Read Secret token with bounded deadline
 	secret := &corev1.Secret{}
 	secretKey := types.NamespacedName{Name: KubeadpSecretNameFor(agent), Namespace: agent.Namespace}
 	token := ""
-	if err := r.Get(ctx, secretKey, secret); err == nil {
+	secCtx, cancelSec := context.WithTimeout(ctx, workerCallTimeout)
+	if err := r.Get(secCtx, secretKey, secret); err == nil {
 		token = strings.TrimSpace(string(secret.Data[KubeadpAPITokenKey]))
 	}
+	cancelSec()
 
-	client, err := kubeadp.New(agent.Status.URL, token)
+	wclient, err := kubeadp.New(agent.Status.URL, token)
 	if err != nil {
 		logger.Error(err, "invalid worker client URL", "url", agent.Status.URL)
 		return 30 * time.Second, nil
 	}
 
-	// 1. Info
-	info, err := client.Info(ctx)
+	// 1. Info with bounded deadline
+	infoCtx, cancelInfo := context.WithTimeout(ctx, workerCallTimeout)
+	info, err := wclient.Info(infoCtx)
+	cancelInfo()
+	nowTime := r.now()
+	var observedBootID string
+	var lastSync *time.Time
+	var unreachableSince *time.Time
+	if agent.Status.Worker != nil {
+		observedBootID = agent.Status.Worker.BootID
+		if agent.Status.Worker.LastSyncTime != nil {
+			t := agent.Status.Worker.LastSyncTime.Time
+			lastSync = &t
+		}
+	}
+	if cond := meta.FindStatusCondition(agent.Status.Conditions, kubeadpv1alpha1.ConditionTypeWorkerReachable); cond != nil && cond.Status == metav1.ConditionFalse {
+		t := cond.LastTransitionTime.Time
+		unreachableSince = &t
+	}
+
 	if err != nil {
 		// Worker is unreachable
 		logger.V(1).Info("worker unreachable during sync", "agent", agent.Name, "error", err)
+		dec := decideAgentState(AgentStateInput{
+			Now:              nowTime,
+			Suspended:        agent.Spec.Suspend,
+			Deleting:         !agent.DeletionTimestamp.IsZero(),
+			DeploymentReady:  agent.Status.Ready,
+			WorkerReachable:  false,
+			LastSyncTime:     lastSync,
+			UnreachableSince: unreachableSince,
+		})
 		meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
 			Type:    kubeadpv1alpha1.ConditionTypeWorkerReachable,
 			Status:  metav1.ConditionFalse,
 			Reason:  "WorkerUnreachable",
 			Message: err.Error(),
 		})
+		if dec.SyncStale {
+			meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
+				Type:    kubeadpv1alpha1.ConditionTypeWorkerSyncStale,
+				Status:  metav1.ConditionTrue,
+				Reason:  kubeadpv1alpha1.ReasonWorkerSyncStale,
+				Message: "Worker sync is stale while worker is unreachable",
+			})
+		}
 		if agent.Status.Worker == nil {
 			agent.Status.Worker = &kubeadpv1alpha1.WorkerStatus{}
 		}
 		agent.Status.Worker.Ready = false
-		return 5 * time.Second, nil
+		return dec.RequeueAfter, nil
 	}
 
 	meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
@@ -66,17 +103,26 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 		Reason:  "WorkerReachable",
 		Message: "Worker responded to /api/v1/info",
 	})
+	meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
+		Type:    kubeadpv1alpha1.ConditionTypeWorkerSyncStale,
+		Status:  metav1.ConditionFalse,
+		Reason:  kubeadpv1alpha1.ReasonWorkerSyncFresh,
+		Message: "Worker sync is fresh",
+	})
 
 	if agent.Status.Worker == nil {
 		agent.Status.Worker = &kubeadpv1alpha1.WorkerStatus{}
 	}
 
-	now := metav1.Now()
+	now := metav1.NewTime(nowTime)
 	agent.Status.Worker.LastSyncTime = &now
 	agent.Status.Worker.Ready = true
 
 	// Parse server info snapshot
 	if info != nil {
+		if info.BootID != "" {
+			agent.Status.Worker.BootID = info.BootID
+		}
 		if srv, ok := info.Server["version"].(string); ok {
 			agent.Status.Worker.Version = srv
 		}
@@ -107,7 +153,9 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 	}
 
 	// 2. Capabilities
-	if caps, err := client.Capabilities(ctx); err == nil && caps != nil {
+	syncCtx, cancelSync := context.WithTimeout(ctx, workerCallTimeout)
+	defer cancelSync()
+	if caps, err := wclient.Capabilities(syncCtx); err == nil && caps != nil {
 		var list []kubeadpv1alpha1.WorkerCapability
 		for _, c := range caps.Capabilities {
 			list = append(list, kubeadpv1alpha1.WorkerCapability{
@@ -121,7 +169,7 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 	}
 
 	// 3. Models (capped at 200)
-	if mods, err := client.Models(ctx); err == nil && mods != nil {
+	if mods, err := wclient.Models(syncCtx); err == nil && mods != nil {
 		var modelNames []string
 		for i, m := range mods {
 			if i >= 200 {
@@ -133,7 +181,7 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 	}
 
 	// 4. Quota
-	if q, err := client.Quota(ctx, false); err == nil && q != nil {
+	if q, err := wclient.Quota(syncCtx, false); err == nil && q != nil {
 		var buckets []kubeadpv1alpha1.WorkerQuotaStatus
 		for _, b := range q.Buckets {
 			buckets = append(buckets, kubeadpv1alpha1.WorkerQuotaStatus{
@@ -147,12 +195,12 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 		// agent.status.quota when the Agent has a provider quota configured. The
 		// dashboard and REST API read this cached copy; nothing ever refreshes it.
 		if agent.Spec.Quota != nil && agent.Spec.Quota.Provider != nil {
-			agent.Status.Quota = mirrorQuotaStatus(q, agent.Spec.Quota.Provider, time.Now())
+			agent.Status.Quota = mirrorQuotaStatus(q, agent.Spec.Quota.Provider, nowTime)
 		}
 	}
 
 	// 5. Projects
-	if projs, err := client.Projects(ctx); err == nil && projs != nil {
+	if projs, err := wclient.Projects(syncCtx); err == nil && projs != nil {
 		var list []kubeadpv1alpha1.WorkerProjectStatus
 		for _, p := range projs {
 			list = append(list, kubeadpv1alpha1.WorkerProjectStatus{
@@ -166,7 +214,7 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 	}
 
 	// 6. Auth status
-	if auth, err := client.AuthStatus(ctx); err == nil && auth != nil {
+	if auth, err := wclient.AuthStatus(syncCtx); err == nil && auth != nil {
 		if agent.Status.Worker.Auth == nil {
 			agent.Status.Worker.Auth = &kubeadpv1alpha1.WorkerAuthStatus{}
 		}
@@ -178,10 +226,18 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 	}
 
 	// 7. Remote control status
-	if rc, err := client.RemoteControlStatus(ctx); err == nil && rc != nil {
+	if rc, err := wclient.RemoteControlStatus(syncCtx); err == nil && rc != nil {
 		agent.Status.Worker.RemoteControl = &kubeadpv1alpha1.WorkerRemoteControlStatus{
 			Enabled: rc.Enabled,
 			State:   rc.Status,
+		}
+	}
+
+	if info != nil && info.BootID != "" && observedBootID != "" && info.BootID != observedBootID {
+		logger.Info("worker boot_id changed", "agent", agent.Name, "oldBootId", observedBootID, "newBootId", info.BootID)
+		if r.Recorder != nil {
+			r.Recorder.Eventf(agent, nil, corev1.EventTypeWarning, "WorkerBootIDChanged", "WorkerSync",
+				"Worker boot_id changed from %s to %s", observedBootID, info.BootID)
 		}
 	}
 

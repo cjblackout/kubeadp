@@ -41,6 +41,8 @@ A `Job` is bound one to one to a job on its Agent's `kubeadp-agent` worker, and 
 - **Delete:** the finalizer `kubeadp.io/worker-job` kills (if running) and cleans the worker job; `kubeadp.io/retain-worker-job: "true"` keeps it. A worker that is down does not block the deletion.
 - **Actions:** `spec.actionRequests` (append-only, executed once per `id`, results in `status.actions`): retry, kill, interrupt, pause, resume, message, compact, fork, revert, unrevert, commit, discard, review, clean. Shortcut annotations: `kubeadp.io/retry=<nonce>` (+ `kubeadp.io/retry-prompt`) and `kubeadp.io/stop=true`. `resume` is the worker's pause with `paused:false`, `unrevert` is revert with an empty commit; a fork becomes its own Job when the worker has a job record for it.
 - **Lost:** if the worker no longer knows the job (for example a restart without persistence) the Job fails with worker status `lost`; enable Agent persistence to keep jobs across restarts.
+- **State truth:** `syncWorkerJob` and `Reconcile` drive non-terminal Jobs through the pure `decideJobState` function (`job_state.go`), requiring liveness evidence (`status.worker.live`), tracking `status.worker.observedAt`/`bootId`, bounding all non-terminal requeues to `<= 30s`, and re-enqueuing non-terminal Jobs/Sessions on Agent Pod changes and every `60s` (`PeriodicReenqueuer`).
+- **Condition & status resilience:** every condition is normalized with `sanitizeCondition`, status writes use `updateStatusWithFallback` (conflict retry + minimal fallback), and reconcilers are wrapped with `recoverReconcile` (`ReconcileError`).
 - Engine is selectable only on Agent/AgentTemplate (`spec.engine`), never per Job.
 
 ### Agent roles and sessions
