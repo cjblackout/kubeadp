@@ -27,7 +27,6 @@ var (
 	ErrUnsupported         = errors.New("unsupported")
 	ErrUnauthorized        = errors.New("unauthorized")
 	ErrProviderQuotaDenied = errors.New("provider quota denied")
-	ErrRateLimited         = errors.New("rate limited")
 )
 
 // APIError represents an error returned by the kubeadp-agent HTTP API.

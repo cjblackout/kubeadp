@@ -965,9 +965,7 @@ func (w *Worker) ClearFileSession(name string) {
 	if s, ok := w.sessions[name]; ok && s.Source == "file" {
 		delete(w.sessions, name)
 	}
-
-// handleQuota serves GET /api/v1/quota: the legacy bucket list plus, when set,
-// the provider snapshot list and decision.
+}
 func (w *Worker) handleQuota(rw http.ResponseWriter) {
 	w.mu.RLock()
 	q := w.quota

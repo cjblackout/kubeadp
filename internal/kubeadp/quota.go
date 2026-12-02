@@ -93,11 +93,6 @@ func IsProviderQuotaDenied(err error) bool {
 	return errors.Is(err, ErrProviderQuotaDenied)
 }
 
-// IsRateLimited reports whether the error represents a 429 response.
-func IsRateLimited(err error) bool {
-	return errors.Is(err, ErrRateLimited)
-}
-
 // RefreshQuota issues an explicit provider quota refresh probe against the
 // worker. The worker rate-limits refresh probes: calling it twice within five
 // seconds returns a 429 with a Retry-After header, which is reported as an
