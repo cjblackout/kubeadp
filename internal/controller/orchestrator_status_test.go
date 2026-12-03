@@ -109,6 +109,32 @@ func TestReconcileOrchestratorComponentStatus_RepoSyncSidecar(t *testing.T) {
 	}
 }
 
+func TestApplyOrchestrator_LegacySessionPrefix(t *testing.T) {
+	agent := orchestratorTestAgent("orch-legacy")
+	agent.Spec.Orchestrator.Supervisor = &kubeadpv1alpha1.OrchestratorSupervisor{
+		LegacySessionPrefix: "old-prefix",
+	}
+	dep := BuildServerDeployment(agent, agentConfig{}, defaultSystemConfig(), nil, nil, nil, nil, nil)
+	applyOrchestrator(dep, agent, agentConfig{}, nil, "hash", "")
+
+	env := dep.Spec.Template.Spec.Containers[0].Env
+	val, ok := envValue(env, "CLAUDE_LEGACY_SESSION_PREFIX")
+	if !ok || val != "old-prefix" {
+		t.Fatalf("expected CLAUDE_LEGACY_SESSION_PREFIX=old-prefix, got ok=%v val=%q", ok, val)
+	}
+}
+
+func TestApplyOrchestrator_LegacySessionPrefixUnset(t *testing.T) {
+	agent := orchestratorTestAgent("orch-plain")
+	dep := BuildServerDeployment(agent, agentConfig{}, defaultSystemConfig(), nil, nil, nil, nil, nil)
+	applyOrchestrator(dep, agent, agentConfig{}, nil, "hash", "")
+
+	env := dep.Spec.Template.Spec.Containers[0].Env
+	if _, ok := envValue(env, "CLAUDE_LEGACY_SESSION_PREFIX"); ok {
+		t.Fatal("expected CLAUDE_LEGACY_SESSION_PREFIX to be absent when unset")
+	}
+}
+
 func TestReconcileOrchestratorComponentStatus_SkipsWorkers(t *testing.T) {
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "w", Namespace: "default", UID: types.UID("uid-w")},

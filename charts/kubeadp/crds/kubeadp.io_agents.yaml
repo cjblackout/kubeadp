@@ -822,6 +822,14 @@ spec:
                         format: int32
                         minimum: 1
                         type: integer
+                      legacySessionPrefix:
+                        description: |-
+                          LegacySessionPrefix is the session prefix generated sessions used before
+                          the current derivation (CLAUDE_LEGACY_SESSION_PREFIX). When set, a
+                          workspace that stored transcripts or state under it keeps its old session
+                          id and remote prefix; new workspaces use the current derivation.
+                        maxLength: 256
+                        type: string
                       shutdownGraceSecs:
                         description: ShutdownGraceSecs is the grace before SIGKILL
                           on supervisor shutdown.
