@@ -1,5 +1,5 @@
-# Known defects tracked in Vikunja.
-# Format: <vikunja-id> <case-id> # <short description>
+# Known defects (xfail).
+# Format: <tracker-id> <case-id> # <short description>
 # Both tests/stress/run.sh and tests/ui/ read this file.
 # An xfail case that unexpectedly passes FAILS the run ("remove the xfail").
 

@@ -498,7 +498,7 @@ mod tests {
         let id2 = generate_workspace_session_id("project-a");
         assert_eq!(id1, id2);
 
-        let id_nested = generate_workspace_session_id("nested-operator");
+        let id_nested = generate_workspace_session_id("my-repo");
         assert_ne!(id1, id_nested);
     }
 
@@ -506,7 +506,7 @@ mod tests {
     fn test_name_validation() {
         // Valid
         assert!(is_valid_workspace_name("project-a"));
-        assert!(is_valid_workspace_name("nested-operator"));
+        assert!(is_valid_workspace_name("my-repo"));
         assert!(is_valid_workspace_name("repo.v1"));
         assert!(is_valid_workspace_name("repo_2"));
         assert!(is_valid_workspace_name("123-repo"));
@@ -625,7 +625,7 @@ mod tests {
             .contains(&"custom-agent-my-workspace".to_string()));
         assert!(ws_sess.claude_args.contains(&"--verbose".to_string()));
 
-        // UUIDv5 must match ai-server-my-workspace regardless of custom-agent prefix
+        // UUIDv5 must match kubeadp-my-workspace regardless of custom-agent prefix
         let expected_uuid = generate_workspace_session_id("my-workspace");
         assert_eq!(ws_sess.session_id, expected_uuid);
 

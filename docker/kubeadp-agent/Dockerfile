@@ -1,5 +1,5 @@
 # kubeadp-agent image: ONE image replacing the two old per-pod images
-# (docker/ai-server/Dockerfile for the orchestrator pod, docker/agent-run-api/
+# (the previous orchestrator image for the orchestrator pod, docker/agent-run-api/
 # Dockerfile for the worker pod), built from the one cargo package
 # src/kubeadp-agent. Nothing consumes this image yet (test pods first); the two
 # old Dockerfiles, their workflows and their manifests stay untouched until the
@@ -8,10 +8,10 @@
 # What it contains (superset of both old images, one role per pod via env):
 #   - the `kubeadp-agent` binary (role chosen by KUBEADP_ROLE=orchestrator|worker
 #     or subcommand; unset/other exits 2) and the CLI agent-run
-#   - BOTH harness engines: claude-code (+ its node runtime) as docker/ai-server/
-#     builds it, and agy at the core's default agy_path /usr/local/libexec/agy as
-#     docker/agent-run-api/ installs it
-#   - ttyd (pinned release + checksum, as in docker/ai-server/) so the
+#   - BOTH harness engines: claude-code (+ its node runtime) as the previous
+#     orchestrator image builds it, and agy at the core's default agy_path
+#     /usr/local/libexec/agy as docker/agent-run-api/ installs it
+#   - ttyd (pinned release + checksum, as in the previous orchestrator image) so the
 #     orchestrator pod can run its interactive OAuth shell as a sidecar container
 #     from this same image
 #   - the runtime packages both old images carry, plus tini (PID 1, subreaper via
@@ -22,8 +22,9 @@
 # concern (the image ENV is not read by pods), so they are kept as the old images
 # had them for LOCAL/dev runs.
 #
-# BASE IMAGE reconciliation (ai-server used codercom/code-server:4.138.0,
-# agent-run-api debian:bookworm-slim): one base is required. debian:bookworm-slim
+# BASE IMAGE reconciliation (the previous orchestrator image used
+# codercom/code-server:4.138.0, agent-run-api debian:bookworm-slim): one base is
+# required. debian:bookworm-slim
 # is chosen: it is what the worker image runs today, it is the common root of all
 # three bases (code-server itself is debian:bookworm-slim + code-server), and it
 # lets the final stage be one self-owned layer instead of a passive overlay
@@ -31,7 +32,8 @@
 # default ENV/ENTRYPOINT/shell profile) the new image does not use. Nothing the
 # orchestrator pod needs comes from code-server itself: ttyd (baked below)
 # replaces code-server in the orchestrator pod, claude-code/node are baked from
-# the node base (as in docker/ai-server/), the tools come from /opt/tools, and
+# the node base (as in the previous orchestrator image), the tools come from
+# /opt/tools, and
 # the home/workspace volumes are the pod's. The code-server UID (1000, group of
 # the same name) is reproduced exactly, so the PVC fsGroup 1000/runAsUser 1000
 # ownership model is byte-identical for the orchestrator pod.
@@ -101,7 +103,7 @@ RUN apt_update() { for i in 1 2 3 4 5 6; do apt-get -o Acquire::Retries=5 update
 FROM rust:1.99.0-slim-bookworm AS agent-builder
 # gcc + libc6-dev: the only link packages this build needs (rusqlite's bundled
 # sqlite is compiled from C via the cc crate); binutils supplies `strip`. Same
-# as docker/ai-server/Dockerfile's agent-run-builder stage; the agent-run-api
+# as the previous orchestrator image's agent-run-builder stage; the agent-run-api
 # builder additionally adds clippy/rustfmt for the pod's own lint steps (jobs do
 # that from the tools image today: /opt/tools has clippy+rustfmt, so the image's
 # own builder does not need them here).
@@ -113,7 +115,8 @@ COPY src/kubeadp-agent /build/kubeadp-agent
 WORKDIR /build/kubeadp-agent
 # CARGO_BUILD_JOBS=2: on the 16 vCPU runner the default codegen wave (16 rustc
 # processes) OOM-killed the gvisor_sentry at the 8Gi memcg limit (see
-# docker/ai-server/Dockerfile for the full history). Capping to 2 keeps the peak
+# the previous orchestrator image for the full history). Capping to 2 keeps the
+# peak
 # under the limit; the runner is memory-bandwidth-bound, so wall time is barely
 # affected.
 ENV CARGO_BUILD_JOBS=2
@@ -122,8 +125,8 @@ ENV CARGO_BUILD_JOBS=2
 ENV CARGO_INCREMENTAL=0
 ENV CARGO_PROFILE_RELEASE_DEBUG=0
 # CARGO_NET_RETRY=10 + CARGO_HTTP_TIMEOUT=60: the ARC runner pods resolve DNS
-# through the cluster resolver over a VPN that intermittently times out (run
-# 36633797174 history in docker/ai-server/Dockerfile).
+# through the cluster resolver over a VPN that intermittently times out
+# (history in the previous orchestrator image).
 ENV CARGO_NET_RETRY=10
 ENV CARGO_HTTP_TIMEOUT=60
 ARG BUILD_SHA=unknown
@@ -132,7 +135,8 @@ ENV AGENT_RUN_BUILD_SHA=$BUILD_SHA
 # (10s apart): one failed fetch must not kill the RUN, but all 6 failing MUST
 # fail the build. The fetch is deliberately the LAST command of the loop body,
 # so the for-loop's exit status is 0 when `break` ran after a successful fetch,
-# or cargo's error when attempt 6 fails (commentary in docker/ai-server).
+# or cargo's error when attempt 6 fails (commentary in the previous
+# orchestrator image).
 RUN for i in 1 2 3 4 5 6; do \
       [ "$i" -gt 1 ] && { sleep 10; echo "cargo fetch retry $i" >&2; }; \
       cargo fetch --locked && break; \
@@ -147,8 +151,9 @@ RUN for i in 1 2 3 4 5 6; do \
     && rm -rf /build/kubeadp-agent/target
 
 # Stage 3: Build & install Node.js v26 and the npm-based claude-code CLI,
-# staged as a /payload root like docker/ai-server/Dockerfile's tools-builder
-# stage so the final stage picks up claude + node + the npm tree in one
+# staged as a /payload root like the previous orchestrator image's
+# tools-builder stage so the final stage picks up claude + node + the npm tree
+# in one
 # root-merge COPY. (The tools image docker/modules also ships node+npm, but this
 # image keeps the same baked claude-code install the orchestrator image had, so
 # the orchestrator pod gets the identical, pinned claude.)
@@ -237,8 +242,8 @@ RUN mkdir -p /opt/opencode-deps \
 FROM debian:bookworm-slim AS runtime
 
 # Reconciles BOTH old images' runtime packages:
-#   docker/ai-server/:    git curl ca-certificates procps rsync gcc libc6-dev   (+ ttyd, node/claude staged below)
-#   docker/agent-run-api/: git ca-certificates curl procps gcc libc6-dev make pkg-config
+#   the previous orchestrator: git curl ca-certificates procps rsync gcc libc6-dev   (+ ttyd, node/claude staged below)
+#   docker/agent-run-api/:     git ca-certificates curl procps gcc libc6-dev make pkg-config
 # Union = git curl ca-certificates procps rsync gcc libc6-dev make pkg-config.
 # gcc + libc6-dev are the linker/C toolchain rustc, cgo and Python C extensions
 # need (both old images kept them for the same reason). make + pkg-config are
@@ -246,7 +251,8 @@ FROM debian:bookworm-slim AS runtime
 # both roles. rsync is orchestrator-only (repo-sync workflow over the mounted
 # SSH key) and kept for the same reason. python3/jq come from the tools image.
 # Orchestrator parity (rehearsal): openssh-client, patch, zsh (the session
-# shell), less, psmisc, wget, nano, vim-tiny, htop, git-lfs and bash-completion were in the old ai-server image.
+# shell), less, psmisc, wget, nano, vim-tiny, htop, git-lfs and bash-completion
+# were in the previous orchestrator image.
 # No sudo/acl/libcap2-bin (no privilege separation in the agent stack).
 RUN apt_update() { for i in 1 2 3 4 5 6; do apt-get -o Acquire::Retries=5 update && [ -n "$(ls /var/lib/apt/lists/*_Packages* /var/lib/apt/lists/*_Packages.* 2>/dev/null)" ] && return 0; echo "apt update retry $i" >&2; sleep 10; done; return 1; }; \
     apt_update && apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
@@ -273,7 +279,7 @@ RUN apt_update() { for i in 1 2 3 4 5 6; do apt-get -o Acquire::Retries=5 update
     && rm -rf /var/lib/apt/lists/*
 
 # The uid/gid layout. Both old images ran the container as uid 1000:
-#   ai-server: base image's `coder` user (uid 1000, group coder)
+#   the previous orchestrator: base image's `coder` user (uid 1000, group coder)
 #   agent-run-api: `agent` (uid 1000, gid 1000, created by useradd -m)
 # This image uses one user of its own, `agent` (uid 1000, gid 1000), so the
 # pod-facing runAsUser 1000/runAsGroup 1000/fsGroup 1000 of both manifests is
@@ -293,7 +299,8 @@ RUN mkdir -p /usr/local/libexec \
     && chmod 755 /usr/local/libexec/agy
 
 # ttyd (web terminal), pinned 1.7.7 with its release checksum, exactly as
-# docker/ai-server/Dockerfile does -- the orchestrator pod's interactive OAuth
+# the previous orchestrator image does -- the orchestrator pod's interactive
+# OAuth
 # shell runs from this image (sidecar).
 RUN curl -fsSL -o /usr/local/bin/ttyd https://github.com/tsl0922/ttyd/releases/download/1.7.7/ttyd.x86_64 \
     && echo "8a217c968aba172e0dbf3f34447218dc015bc4d5e59bf51db2f2cd12b7be4f55  /usr/local/bin/ttyd" | sha256sum -c - \
@@ -324,7 +331,7 @@ COPY --from=agent-builder /payload/. /
 
 # tools-builder payload: node runtime + npm tree + claude-code (orchestrator
 # engine) -- one root-merge COPY. Self-contained native binary, staged the same
-# way as in docker/ai-server/.
+# way as in the previous orchestrator image.
 COPY --from=tools-builder /payload/. /
 
 # opencode-downloader payload: the opencode CLI (worker engine) at

@@ -1071,7 +1071,7 @@ mod tests {
     #[test]
     fn test_is_valid_bank_name_accepts_ordinary_names() {
         assert!(is_valid_bank_name("project-a"));
-        assert!(is_valid_bank_name("nested-operator"));
+        assert!(is_valid_bank_name("my-repo"));
         assert!(is_valid_bank_name("a.b_c-9"));
         assert!(is_valid_bank_name(&"a".repeat(64)));
     }
@@ -1091,7 +1091,7 @@ mod tests {
     #[test]
     fn test_normalize_bank_name_keeps_valid_names_unchanged() {
         assert_eq!(normalize_bank_name("project-a"), "project-a");
-        assert_eq!(normalize_bank_name("nested-operator"), "nested-operator");
+        assert_eq!(normalize_bank_name("my-repo"), "my-repo");
         assert_eq!(normalize_bank_name("a.b_c-9"), "a.b_c-9");
     }
 

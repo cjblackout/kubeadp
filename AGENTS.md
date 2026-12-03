@@ -382,7 +382,7 @@ Two suites cover everything kubeadp does end to end and run against the deployed
 
 Rules:
 - Safe to run in production: everything runs in the dedicated namespace `kubeadp-stress` (created and removed by the run), with its own mock LLM (no provider calls, no cost), its own ServiceAccounts and a namespace-scoped Role; it never changes objects outside that namespace and always cleans up (trap), also on failure. A run is time-boxed (at most 25 minutes) and idempotent; a leftover namespace from a crashed run is removed at the start of the next one.
-- Output: a human summary, `report.json` and JUnit XML; exit code 0 only when every case passes. No skipped cases without an open Vikunja issue that is named in the skip reason.
+- Output: a human summary, `report.json` and JUnit XML; exit code 0 only when every case passes. No skipped cases without an open issue that is named in the skip reason.
 - Every new feature or bug fix adds its cases to BOTH suites in the same change (add the item to the New Feature Checklist below); a bug found in production first becomes a failing case, then gets fixed.
 - The orchestrator runs both suites after every deploy of a new release and posts the result in the release task; a failing case blocks closing the release.
 - Never hard-code one engine: the parity matrix runs each endpoint and each dashboard control for every engine that exists (opencode, claude, agy) and expects either the engine-appropriate result or a clear "not supported by this engine" (HTTP 501, `code: unsupported`).

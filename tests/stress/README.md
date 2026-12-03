@@ -15,7 +15,7 @@ bash tests/stress/run.sh --dry-run
 
 - All resources are created inside `kubeadp-stress` (cleaned up on exit/SIGINT/SIGTERM).
 - Uses an in-namespace `mock-llm` (`python:3.12-slim` + `tests/stress/mock-llm/mock.py`) so no external LLM provider calls are made.
-- `known-defects.txt` tracks open Vikunja defects as `xfail`; an `xfail` that passes fails the run (`XPASS`).
+- `known-defects.txt` tracks open defects as `xfail`; an `xfail` that passes fails the run (`XPASS`).
 
 ## Adding a Case
 
