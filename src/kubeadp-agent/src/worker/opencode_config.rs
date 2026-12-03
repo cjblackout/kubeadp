@@ -387,7 +387,7 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
     if ft.is_symlink() {
         let target = fs::read_link(src)
             .map_err(|e| format!("failed to read symlink {}: {e}", src.display()))?;
-        fs::symlink(&target, dst)
+        std::os::unix::fs::symlink(&target, dst)
             .map_err(|e| format!("failed to create symlink {}: {e}", dst.display()))?;
     } else if ft.is_dir() {
         fs::create_dir_all(dst)
