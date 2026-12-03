@@ -16,6 +16,34 @@ import { DetailSkeleton } from '../components/Skeleton';
 
 type TabId = 'overview' | 'sessions' | 'models' | 'quota' | 'projects' | 'jobs' | 'auth' | 'capabilities' | 'maintenance' | 'terminal' | 'share' | 'yaml';
 
+function conditionLabel(condition: { type: string; status: string; reason?: string; message?: string }): string | undefined {
+  switch (condition.type) {
+    case 'InstructionsLoaded': {
+      if (condition.status === 'True') {
+        return 'Global instructions: loaded';
+      }
+      if (condition.reason === 'NotConfigured') {
+        return 'Global instructions: not configured';
+      }
+      if (condition.reason === 'Missing') {
+        return 'Global instructions: configured but unreadable';
+      }
+      return 'Global instructions';
+    }
+    case 'MountsVisible': {
+      if (condition.status === 'True') {
+        return 'Mounted files and env vars: visible to jobs';
+      }
+      if (condition.reason === 'Invisible') {
+        return 'Mounted files or env vars hidden from jobs';
+      }
+      return 'Mounted files and env vars';
+    }
+    default:
+      return condition.type;
+  }
+}
+
 function SuspendResumeButton({ namespace, name, suspended, onSuccess }: { namespace: string; name: string; suspended: boolean; onSuccess: () => void }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -1138,10 +1166,12 @@ function AgentDetailPage() {
                   {agent.conditions.map((condition, idx) => (
                     <div key={idx} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
                       <div className="flex items-center justify-between gap-3">
-                        <span className="font-medium text-sm text-stone-800">{condition.type}</span>
+                        <span className="font-medium text-sm text-stone-800">{conditionLabel(condition)}</span>
                         <span className={`text-[11px] px-2 py-0.5 rounded-md border font-medium ${
                           condition.status === 'True'
                             ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : condition.type === 'MountsVisible' && condition.reason === 'Invisible'
+                            ? 'bg-red-50 text-red-700 border-red-200'
                             : 'bg-stone-50 text-stone-500 border-stone-200'
                         }`}>
                           {condition.status}

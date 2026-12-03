@@ -271,7 +271,7 @@ Errors: 400 `path_not_found`, `worktree_not_found`.
 ## Server Introspection Endpoints
 
 - `GET /api/v1/projects`: Returns list of available Git repos with checkout branch, head commit, and job count.
-- `GET /api/v1/info`: Returns server version, roots, memory status, disk space, and toolchain versions.
+- `GET /api/v1/info`: Returns server version, roots, memory status, disk space, and toolchain versions, plus an `instructions` section reporting the global-instructions state (`loaded`/`not_configured`/`missing`/`unreadable`), the resolved global path, `size_bytes` when loaded and `reason` when unreadable — never the file contents.
 - `GET /api/v1/models`: Returns list of models supported by the server agent installation.
 - `GET /api/v1/quota`: Read-only cached quota snapshots and current policy decision (`{"buckets":[],"fetched_at":null,"pacing":[],"snapshots":[...],"decision":{...}}`). Never calls a provider.
 - `POST /api/v1/quota/refresh`: Optional JSON body `{"engine":"...","account_key":"..."}`. Refreshes provider quota snapshots (rate-limited to 1 request per 5 seconds per `(engine, account_key)`). Returns `{"snapshots":[...]}`.

@@ -464,4 +464,25 @@ type WorkerStatus struct {
 	// RemoteControl reports status of remote control daemon.
 	// +optional
 	RemoteControl *WorkerRemoteControlStatus `json:"remoteControl,omitempty"`
+
+	// Instructions reports the state of the worker's global instructions file
+	// (state: loaded / not_configured / missing / unreadable), its path and,
+	// when loaded, its size in bytes. Contents are never mirrored.
+	// +optional
+	Instructions *WorkerInstructionsStatus `json:"instructions,omitempty"`
+}
+
+// WorkerInstructionsStatus reflects the worker's global-instructions state from
+// GET /api/v1/info (`instructions` section). `State` is one of `loaded`,
+// `not_configured`, `missing` or `unreadable`. `Reason` is only set when
+// `State` is `unreadable`. `SizeBytes` is only set when `State` is `loaded`.
+type WorkerInstructionsStatus struct {
+	// State is loaded, not_configured, missing or unreadable.
+	State string `json:"state"`
+	// Path is the instructions file the worker resolved.
+	Path string `json:"path,omitempty"`
+	// Reason explains an unreadable state (directory, permissions, ...).
+	Reason string `json:"reason,omitempty"`
+	// SizeBytes is the size of the loaded file in bytes.
+	SizeBytes int64 `json:"sizeBytes,omitempty"`
 }
