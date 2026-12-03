@@ -220,4 +220,39 @@ if [[ "$REST_STATUS" == "200" ]]; then
   exit 1
 fi
 
+# -- Round-10 regression guards ------------------------------------------------
+# (r1) poll_until predicates must never be `bash -c "kctl ..."`: a subshell has no
+#      kctl() function, so the poll can never succeed. Every kctl check must be a
+#      shell function evaluated in the current shell.
+if grep -rnE 'bash -c[^#]*kctl' "${SCRIPT_DIR}/cases/" "${SCRIPT_DIR}/run.sh" 2>/dev/null; then
+  echo "FAIL: poll_until predicate uses 'bash -c \"kctl ...\"' (subshell cannot see kctl()): fix by passing a shell function" >&2
+  exit 1
+fi
+
+# (r2) The mock model id must always be fully qualified. A bare "model: mock"
+#      renders as an unresolvable model when the agent provider only registers
+#      mock/mock-model. Every Job/CronJob heredoc and agent config must use it.
+if grep -rnE 'model: mock([^/-]|$)' "${SCRIPT_DIR}/cases/" 2>/dev/null; then
+  echo "FAIL: bare 'model: mock' found (must be 'model: mock/mock-model')" >&2
+  exit 1
+fi
+
+# (r3) Mock-backed agents must carry the mock provider config (spec.config) so
+#      the fully-qualified model resolves against the mock LLM.
+_cfg_ok=1
+if [[ -z "$(cd "${SCRIPT_DIR}" && bash -c 'source lib/k8s.sh; STRESS_NS="kubeadp-stress"; mock_config' | python3 -m json.tool 2>/dev/null)" ]]; then
+  _cfg_ok=0
+fi
+if (( _cfg_ok != 1 )); then
+  echo "FAIL: mock_config() did not emit parseable JSON config" >&2
+  exit 1
+fi
+
+# (r4) The worker agent's server Deployment is named <agent>-server; a suspend
+#      check that watches the wrong Deployment can never go to zero replicas.
+if grep -rnE 'get deploy (stress-worker|stress-orch)([ "'"'"']|$)' "${SCRIPT_DIR}/cases/02-agents.sh" 2>/dev/null; then
+  echo "FAIL: suspend check watches the agent Deployment name, but the live Deployment is <agent>-server" >&2
+  exit 1
+fi
+
 echo "test-harness: OK"

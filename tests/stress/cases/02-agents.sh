@@ -11,6 +11,7 @@ metadata:
   namespace: ${STRESS_NS}
 spec:
   workspaceDir: /workspace
+  config: $(mock_config)
   maxConcurrentJobs: 2
   podSpec:
     extraEnv:
@@ -35,7 +36,7 @@ EOF
 
 _check_deploy_replicas_zero() {
   local r
-  r="$(kctl -n "$STRESS_NS" get deploy stress-worker -o jsonpath='{.spec.replicas}' 2>/dev/null || true)"
+  r="$(kctl -n "$STRESS_NS" get deploy stress-worker-server -o jsonpath='{.spec.replicas}' 2>/dev/null || true)"
   [[ "$r" == "0" ]]
 }
 
@@ -58,6 +59,7 @@ metadata:
 spec:
   role: orchestrator
   workspaceDir: /workspace
+  config: $(mock_config)
   peerGroup: stress-team
 EOF
   wait_agent_ready "stress-orch" 120 || return 1
@@ -108,11 +110,14 @@ EOF
   fi
 }
 
+_check_share_secret() {
+  kctl -n "$STRESS_NS" get secret stress-worker-share >/dev/null 2>&1
+}
+
 # Verify share link secret creation and unshare cleanup
 case_agents_05_share_link_lifecycle() {
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
-    poll_until 30 2 "share secret created" \
-      bash -c "kctl -n '$STRESS_NS' get secret stress-worker-share >/dev/null 2>&1" || return 1
+    poll_until 30 2 "share secret created" _check_share_secret || return 1
   fi
   kctl -n "$STRESS_NS" patch agents.kubeadp.io stress-worker --type=merge -p '{"spec":{"share":{"enabled":false}}}' >/dev/null
 }

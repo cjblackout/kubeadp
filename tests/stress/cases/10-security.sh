@@ -12,7 +12,7 @@ metadata:
 spec:
   agentRef:
     name: stress-worker
-  model: mock
+  model: mock/mock-model
   description: 'RUN: env | grep -E "KUBEADP_API_TOKEN|KUBEADP_GIT_" || echo ENV_CLEAN'
 EOF
   wait_job_phase "stress-job-env-check" "Completed" 90 || return 1

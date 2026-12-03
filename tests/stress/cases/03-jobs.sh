@@ -12,7 +12,7 @@ metadata:
 spec:
   agentRef:
     name: stress-worker
-  model: mock
+  model: mock/mock-model
   description: 'RUN: echo "hello stress" > /workspace/stress.txt'
 EOF
   wait_job_phase "stress-job-simple" "Completed" 120 || return 1
@@ -47,7 +47,7 @@ metadata:
 spec:
   agentRef:
     name: stress-worker
-  model: mock
+  model: mock/mock-model
   timeout: "20s"
   description: "SLOW queue test ${i}"
 EOF
@@ -67,7 +67,7 @@ metadata:
 spec:
   agentRef:
     name: stress-worker
-  model: mock
+  model: mock/mock-model
   timeout: "10s"
   description: "SLOW timeout test"
 EOF
@@ -85,7 +85,7 @@ metadata:
 spec:
   agentRef:
     name: stress-worker
-  model: mock
+  model: mock/mock-model
   description: 'RUN: echo "quota exceeded in user text"'
 EOF
   wait_job_phase "stress-job-quota-text" "Completed" 90 || return 1
@@ -107,7 +107,7 @@ metadata:
 spec:
   agentRef:
     name: stress-worker
-  model: mock
+  model: mock/mock-model
   description: "SLOW lost test"
 EOF
   poll_until 45 2 "stress-job-lost running" _check_job_phase "stress-job-lost" "Running" || return 1

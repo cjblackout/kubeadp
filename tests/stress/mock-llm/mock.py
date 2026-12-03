@@ -1,7 +1,9 @@
-import json,time
+import json,time,sys
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 class H(BaseHTTPRequestHandler):
-    def log_message(s,*a): pass
+    def log_message(s, *a):
+        code = a[2] if len(a) > 2 else 0
+        sys.stderr.write("%s %s -> %s\n" % (s.command, s.path, code))
     def _j(s,o,c=200):
         b=json.dumps(o).encode();s.send_response(c);s.send_header('content-type','application/json');s.send_header('content-length',str(len(b)));s.end_headers();s.wfile.write(b)
     def do_GET(s):

@@ -268,6 +268,14 @@ ensure_mock_llm() {
   wait_pod_ready "app=mock-llm" 120
 }
 
+# mock_config emits the OpenCode config that points a mock-backed Agent at the
+# in-cluster mock LLM service. Emitted as a single-line JSON object so it is
+# valid YAML under spec.config. `model: mock` alone is not a resolvable model;
+# the provider and the fully-qualified "mock/mock-model" id must be configured.
+mock_config() {
+  printf '{"provider":{"mock":{"npm":"@ai-sdk/openai-compatible","name":"mock","options":{"baseURL":"http://mock-llm.%s.svc.cluster.local:8000/v1","apiKey":"mock-key"},"models":{"mock-model":{"name":"mock-model"}}}},"model":"mock/mock-model","small_model":"mock/mock-model"}' "$STRESS_NS"
+}
+
 ensure_worker_agent() {
   local name="${1:-stress-worker}" engine="${2:-opencode}"
   if [[ "$STRESS_DRY_RUN" != "1" ]] && kctl -n "$STRESS_NS" get agents.kubeadp.io "$name" >/dev/null 2>&1; then
@@ -287,6 +295,7 @@ metadata:
 spec:
   workspaceDir: /workspace
   engine: ${engine}${img_yaml}
+  config: $(mock_config)
   maxConcurrentJobs: 2
   podSpec:
     extraEnv:
@@ -322,6 +331,7 @@ metadata:
 spec:
   role: orchestrator
   workspaceDir: /workspace${img_yaml}
+  config: $(mock_config)
   peerGroup: ${peer_group}
 EOF
   if [[ -f "$STRESS_FAILED_AGENTS_FILE" ]] && grep -qxF "$name" "$STRESS_FAILED_AGENTS_FILE" 2>/dev/null; then

@@ -196,6 +196,55 @@ setup_namespace() {
   fi
 }
 
+# Cold-start warm-up: the FIRST opencode job on a fresh agent takes ~5 min
+# (image pull + model-provider handshake), later ones ~20 s. Running one small
+# job here, before the real cases, turns that one-time cost from 14+ case
+# timeouts into a single reported "setup_warmup" result. On timeout the
+# dependents (cases that wait on a live job completion) are skipped.
+# Reported as case `setup_warmup`; uses its own 420 s watchdog.
+warmup_worker() {
+  if [[ "$STRESS_DRY_RUN" == "1" || "$FIXTURES_ONLY" == "1" ]]; then
+    STRESS_WARMUP_OK=1
+    return 0
+  fi
+  if ! require_agent_ready "stress-worker"; then
+    CASE_FAIL_REASON="warm-up skipped: ${CASE_FAIL_REASON:-worker not ready}"
+    record_result "setup_warmup" "skip" "0" "$CASE_FAIL_REASON"
+    STRESS_WARMUP_OK=0
+    return 1
+  fi
+  local wt0 wt1 wms
+  wt0="$(date +%s%3N)"
+  kctl -n "$STRESS_NS" delete jobs.kubeadp.io stress-warmup --ignore-not-found >/dev/null 2>&1 || true
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: stress-warmup
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-worker
+  model: mock/mock-model
+  description: 'RUN: echo "warmup" > /workspace/warmup.txt'
+EOF
+  if wait_job_phase "stress-warmup" "Completed" "$STRESS_WARMUP_TIMEOUT"; then
+    wt1="$(date +%s%3N)"
+    wms=$(( wt1 - wt0 ))
+    log_info "WARM-UP OK: first job on stress-worker completed (${wms}ms)"
+    record_result "setup_warmup" "pass" "$wms" ""
+    STRESS_WARMUP_OK=1
+    return 0
+  fi
+  wt1="$(date +%s%3N)"
+  wms=$(( wt1 - wt0 ))
+  CASE_FAIL_REASON="setup_warmup timed out after ${wms}ms waiting for first job on a cold agent"
+  log_warn "$CASE_FAIL_REASON"
+  record_result "setup_warmup" "fail" "$wms" "$CASE_FAIL_REASON"
+  STRESS_WARMUP_OK=0
+  return 1
+}
+
 write_fixtures_json() {
   ensure_worker_agent "stress-worker" "opencode"
   ensure_orchestrator "stress-orch" "stress-team"
@@ -211,7 +260,7 @@ EOF
 }
 
 run_one_case() {
-  local cid="$1"
+  local cid="$1" wd_timeout="${2:-${STRESS_PER_CASE_TIMEOUT}}"
   CURRENT_CASE_ID="$cid"
   local reason_file err_file
   reason_file="$(mktemp)"
@@ -227,9 +276,9 @@ run_one_case() {
   ) 2>"$err_file" &
   case_pid=$!
   (
-    sleep "$STRESS_PER_CASE_TIMEOUT"
+    sleep "$wd_timeout"
     if kill -0 "$case_pid" 2>/dev/null; then
-      printf 'case watchdog timeout after %ss' "$STRESS_PER_CASE_TIMEOUT" > "$reason_file"
+      printf 'case watchdog timeout after %ss' "$wd_timeout" > "$reason_file"
       kill -TERM "$case_pid" 2>/dev/null || true
       sleep 2
       kill -KILL "$case_pid" 2>/dev/null || true
@@ -307,11 +356,28 @@ if (( FIXTURES_ONLY == 1 )); then
   exit 0
 fi
 
+STRESS_WARMUP_OK=0
+(( STRESS_DRY_RUN == 1 )) && STRESS_WARMUP_OK=1
+if (( STRESS_WARMUP_OK == 0 )); then
+  # Runs its own 420 s watchdog; reports itself as case setup_warmup.
+  warmup_worker || true
+fi
+
 while IFS=$'\t' read -r cid desc; do
   if [[ -n "$ONLY_FILTER" && "$cid" != *"$ONLY_FILTER"* ]]; then
     continue
   fi
   check_total_timeout || break
+  if [[ "$STRESS_WARMUP_OK" != "1" && "$STRESS_DRY_RUN" != "1" ]]; then
+    case "$cid" in
+      case_jobs_*|case_cronjobs_*|case_security_*) 
+        CASE_FAIL_REASON="SKIPPED-BECAUSE(setup_warmup failed: cold-start job did not complete; dependents skipped)"
+        log_warn "$cid: $CASE_FAIL_REASON"
+        record_result "$cid" "skip" "0" "$CASE_FAIL_REASON"
+        continue
+        ;;
+    esac
+  fi
   run_one_case "$cid"
 done < <(discover_cases)
 
