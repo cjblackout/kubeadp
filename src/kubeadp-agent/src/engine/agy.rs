@@ -493,6 +493,10 @@ impl Engine for AgyEngine {
         true
     }
 
+    fn supports_auth(&self) -> bool {
+        true
+    }
+
     fn capabilities(&self) -> CapabilityTable {
         // The agy job endpoints are native; the control surface the E4
         // emulation layer fronts (interrupt via kill, the session surface for

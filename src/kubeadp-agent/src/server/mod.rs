@@ -1192,6 +1192,29 @@ fn check_remote_control_supported(
     Ok(())
 }
 
+fn unsupported_auth_response(engine_id: &str) -> Response {
+    (
+        StatusCode::NOT_IMPLEMENTED,
+        Json(json!({
+            "error": format!("auth is not supported by engine {engine_id}"),
+            "code": "unsupported"
+        })),
+    )
+        .into_response()
+}
+
+fn check_auth_supported(config: &Config, engines: &EngineRegistry) -> Result<(), Box<Response>> {
+    let engine_id = config.default_engine.as_deref().unwrap_or("agy");
+    let supported = engines
+        .engine(engine_id)
+        .map(|e| e.supports_auth())
+        .unwrap_or(false);
+    if !supported {
+        return Err(Box::new(unsupported_auth_response(engine_id)));
+    }
+    Ok(())
+}
+
 /// `POST /api/v1/remote-control/enable` -- enable and start the remote-control daemon.
 async fn remote_control_enable(
     State(config): State<AppState>,
@@ -1741,8 +1764,15 @@ async fn end_jobset_job(ApiPath(jobset_id): ApiPath<String>) -> Response {
 }
 
 /// `GET /api/v1/auth/status` -- whether the server's home already holds
-/// valid agy credentials (no agy spawn).
-async fn auth_status() -> Response {
+/// valid agy credentials (no agy spawn). 501 when the active engine does not
+/// support the auth surface.
+async fn auth_status(
+    State(config): State<AppState>,
+    Extension(engines): Extension<Arc<EngineRegistry>>,
+) -> Response {
+    if let Err(resp) = check_auth_supported(&config, &engines) {
+        return *resp;
+    }
     match run_blocking(|| Ok(server_credentials_valid())).await {
         Ok(authenticated) => Json(CommandOutput::new(
             json!({ "authenticated": authenticated }),
@@ -1757,11 +1787,16 @@ async fn auth_status() -> Response {
 /// already holds valid credentials -- no agy spawn) and an in-progress
 /// interactive flow (`oauth_url` + the prompt/URL lines agy printed so
 /// far). A second start while a flow is already in progress -> 409;
-/// spawn failure / URL deadline -> 500 with the captured output.
+/// spawn failure / URL deadline -> 500 with the captured output. 501 when
+/// the active engine does not support the auth surface.
 async fn start_auth(
     State(config): State<AppState>,
     Extension(auth): Extension<Arc<AuthManager>>,
+    Extension(engines): Extension<Arc<EngineRegistry>>,
 ) -> Response {
+    if let Err(resp) = check_auth_supported(&config, &engines) {
+        return *resp;
+    }
     let config = Arc::clone(&config);
     match run_blocking(move || auth.start(&config)).await {
         Err(err) => error_to_response(err),
@@ -1791,11 +1826,17 @@ async fn start_auth(
 /// success agy has written its own credential files into the server's
 /// home: the post-code output tail is the confirmation, and nothing
 /// comes back over the wire. No flow in progress -> 404; agy
-/// failure/timeout -> 500 with its output surfaced.
+/// failure/timeout -> 500 with its output surfaced. 501 when the active
+/// engine does not support the auth surface.
 async fn submit_auth_code(
+    State(config): State<AppState>,
     Extension(auth): Extension<Arc<AuthManager>>,
+    Extension(engines): Extension<Arc<EngineRegistry>>,
     ApiJson(req): ApiJson<AuthCodeRequest>,
 ) -> Response {
+    if let Err(resp) = check_auth_supported(&config, &engines) {
+        return *resp;
+    }
     let code = req.code;
     match run_blocking(move || auth.submit_code(&code)).await {
         Ok(result) => {
@@ -1815,8 +1856,16 @@ async fn submit_auth_code(
 /// `POST /api/v1/auth/cancel` -- kill the parked agy child (the whole
 /// process tree) and clear the slot so a fresh flow can start. The
 /// success payload is `{cancelled: true}`; no flow in progress -> 404
-/// (the exact error text the code relay reports).
-async fn cancel_auth(Extension(auth): Extension<Arc<AuthManager>>) -> Response {
+/// (the exact error text the code relay reports). 501 when the active
+/// engine does not support the auth surface.
+async fn cancel_auth(
+    State(config): State<AppState>,
+    Extension(auth): Extension<Arc<AuthManager>>,
+    Extension(engines): Extension<Arc<EngineRegistry>>,
+) -> Response {
+    if let Err(resp) = check_auth_supported(&config, &engines) {
+        return *resp;
+    }
     let auth = Arc::clone(&auth);
     match run_blocking(move || auth.cancel()).await {
         Ok(()) => Json(CommandOutput::new(json!({ "cancelled": true }))).into_response(),
@@ -4002,6 +4051,138 @@ mod tests {
             rc_val["error"],
             "remote control is not supported by engine opencode"
         );
+    }
+
+    #[tokio::test]
+    #[cfg(feature = "engine")]
+    async fn test_auth_gated_per_engine() {
+        struct FakeNoAuthEngine {
+            id: &'static str,
+        }
+        #[async_trait::async_trait]
+        impl crate::engine::Engine for FakeNoAuthEngine {
+            fn id(&self) -> crate::engine::run::EngineId {
+                self.id.into()
+            }
+            async fn start_job(
+                &self,
+                _: crate::engine::JobSpec,
+                _: &mut dyn crate::engine::EngineCtx,
+            ) -> Result<crate::engine::run::RunId, crate::engine::errors::EngineError> {
+                unimplemented!()
+            }
+            async fn resume_job(
+                &self,
+                _: &crate::engine::run::Run,
+                _: &str,
+            ) -> Result<(), crate::engine::errors::EngineError> {
+                unimplemented!()
+            }
+            async fn job_status(
+                &self,
+                _: &crate::engine::run::Run,
+            ) -> Result<crate::engine::run::RunStatus, crate::engine::errors::EngineError>
+            {
+                unimplemented!()
+            }
+            async fn start_session(
+                &self,
+                _: crate::engine::SessionSpec,
+                _: &mut dyn crate::engine::EngineCtx,
+            ) -> Result<crate::engine::run::RunId, crate::engine::errors::EngineError> {
+                unimplemented!()
+            }
+            async fn send_message(
+                &self,
+                _: &crate::engine::run::Run,
+                _: &str,
+            ) -> Result<(), crate::engine::errors::EngineError> {
+                unimplemented!()
+            }
+            async fn stop_session(
+                &self,
+                _: &crate::engine::run::Run,
+                _: bool,
+            ) -> Result<(), crate::engine::errors::EngineError> {
+                unimplemented!()
+            }
+            fn job_command(
+                &self,
+                _: &crate::core::job::JobMetadata,
+                _: crate::engine::TurnInput<'_>,
+            ) -> Result<crate::engine::LaunchPlan, crate::engine::errors::EngineError> {
+                unimplemented!()
+            }
+            fn session_command(
+                &self,
+                _: &crate::engine::SessionDef,
+                _: crate::engine::ResumeMode,
+            ) -> Result<crate::engine::LaunchPlan, crate::engine::errors::EngineError> {
+                unimplemented!()
+            }
+            fn classify_exit(
+                &self,
+                _: crate::engine::ExitInfo,
+                _: &[u8],
+            ) -> crate::core::job::JobStatus {
+                unimplemented!()
+            }
+            fn conversation_id(
+                &self,
+                _: &crate::core::job::JobMetadata,
+            ) -> Option<crate::engine::ContextId> {
+                None
+            }
+            fn capabilities(&self) -> crate::engine::capability::CapabilityTable {
+                crate::engine::capability::CapabilityTable::builder(self.id).build()
+            }
+        }
+
+        // An engine that does not opt into the auth surface: every /auth*
+        // endpoint answers 501 `{"code":"unsupported"}`.
+        let mut reg = crate::engine::EngineRegistry::new();
+        reg.register(std::sync::Arc::new(FakeNoAuthEngine { id: "opencode" }));
+        let config = Config {
+            default_engine: Some("opencode".to_string()),
+            ..Default::default()
+        };
+        let app = crate::server::router_with_engines(
+            Arc::new(config),
+            Arc::new(AuthManager::new()),
+            RemoteControlState::default(),
+            Arc::new(reg),
+        );
+
+        for path in [
+            "/api/v1/auth/status",
+            "/api/v1/auth",
+            "/api/v1/auth/code",
+            "/api/v1/auth/cancel",
+        ] {
+            let method = match path {
+                "/api/v1/auth/status" => "GET",
+                _ => "POST",
+            };
+            let (method, body): (&str, Option<&str>) = (method, {
+                if path == "/api/v1/auth/code" {
+                    Some("{\"code\":\"abc\"}")
+                } else {
+                    None
+                }
+            });
+            let request = match method {
+                "GET" => get_request(path),
+                _ => post_json_request(path, body.unwrap_or("{}")),
+            };
+            let res = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(res.status(), StatusCode::NOT_IMPLEMENTED, "path {path}");
+            let val: Value = serde_json::from_str(&body_string(res.into_body()).await).unwrap();
+            assert_eq!(val["code"], "unsupported", "path {path}");
+            assert_eq!(
+                val["error"], "auth is not supported by engine opencode",
+                "path {path}"
+            );
+        }
     }
 
     #[tokio::test]

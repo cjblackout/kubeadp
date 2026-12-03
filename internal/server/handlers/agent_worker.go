@@ -75,9 +75,40 @@ func (h *AgentWorkerHandler) resolveAgentClient(ctx context.Context, namespace, 
 // agyQueryTimeout bounds the worker calls that shell out to the agy CLI.
 const agyQueryTimeout = 20 * time.Second
 
+// engineName returns the Agent's engine id as a string (empty when unset).
+func engineName(agent *kubeadpv1alpha1.Agent) string {
+	if agent == nil || agent.Spec.Engine == nil {
+		return ""
+	}
+	return string(*agent.Spec.Engine)
+}
+
 // usesAgy reports whether the Agent's engine is agy.
 func usesAgy(agent *kubeadpv1alpha1.Agent) bool {
 	return agent != nil && agent.Spec.Engine != nil && *agent.Spec.Engine == kubeadpv1alpha1.AgentEngineAgy
+}
+
+// writeEngineUnsupported answers 501 with the standard error shape when the
+// agent's engine does not support an agy-only surface (auth / remote control).
+func writeEngineUnsupported(w http.ResponseWriter, surface, engine string) {
+	writeError(w, http.StatusNotImplemented, "WorkerError",
+		fmt.Sprintf("%s is not supported by engine %s", surface, engine))
+}
+
+// engineSurfaceSupported reports whether the Agent's engine supports the
+// agy-only surface identified by `surface`. Auth (OAuth login) and remote
+// control are agy-only behaviours; claude/opencode answer 501 from the worker
+// and the operator short-circuits before proxying.
+func engineSurfaceSupported(agent *kubeadpv1alpha1.Agent, surface string) bool {
+	if agent == nil || agent.Spec.Engine == nil {
+		return true
+	}
+	switch surface {
+	case "auth", "remote-control":
+		return *agent.Spec.Engine == kubeadpv1alpha1.AgentEngineAgy
+	default:
+		return true
+	}
 }
 
 // Info handles GET .../agents/{name}/worker/info
@@ -415,9 +446,13 @@ func (h *AgentWorkerHandler) AuthStatus(w http.ResponseWriter, r *http.Request) 
 	ns := chi.URLParam(r, "namespace")
 	name := chi.URLParam(r, "name")
 
-	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
+	client, agent, err := h.resolveAgentClient(r.Context(), ns, name)
 	if err != nil {
 		writeResolveError(w, err)
+		return
+	}
+	if !engineSurfaceSupported(agent, "auth") {
+		writeEngineUnsupported(w, "auth", engineName(agent))
 		return
 	}
 
@@ -435,9 +470,13 @@ func (h *AgentWorkerHandler) AuthStart(w http.ResponseWriter, r *http.Request) {
 	ns := chi.URLParam(r, "namespace")
 	name := chi.URLParam(r, "name")
 
-	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
+	client, agent, err := h.resolveAgentClient(r.Context(), ns, name)
 	if err != nil {
 		writeResolveError(w, err)
+		return
+	}
+	if !engineSurfaceSupported(agent, "auth") {
+		writeEngineUnsupported(w, "auth", engineName(agent))
 		return
 	}
 
@@ -466,9 +505,13 @@ func (h *AgentWorkerHandler) AuthCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
+	client, agent, err := h.resolveAgentClient(r.Context(), ns, name)
 	if err != nil {
 		writeResolveError(w, err)
+		return
+	}
+	if !engineSurfaceSupported(agent, "auth") {
+		writeEngineUnsupported(w, "auth", engineName(agent))
 		return
 	}
 
@@ -485,9 +528,13 @@ func (h *AgentWorkerHandler) AuthCancel(w http.ResponseWriter, r *http.Request) 
 	ns := chi.URLParam(r, "namespace")
 	name := chi.URLParam(r, "name")
 
-	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
+	client, agent, err := h.resolveAgentClient(r.Context(), ns, name)
 	if err != nil {
 		writeResolveError(w, err)
+		return
+	}
+	if !engineSurfaceSupported(agent, "auth") {
+		writeEngineUnsupported(w, "auth", engineName(agent))
 		return
 	}
 
@@ -504,9 +551,13 @@ func (h *AgentWorkerHandler) RemoteControlStatus(w http.ResponseWriter, r *http.
 	ns := chi.URLParam(r, "namespace")
 	name := chi.URLParam(r, "name")
 
-	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
+	client, agent, err := h.resolveAgentClient(r.Context(), ns, name)
 	if err != nil {
 		writeResolveError(w, err)
+		return
+	}
+	if !engineSurfaceSupported(agent, "remote-control") {
+		writeEngineUnsupported(w, "remote control", engineName(agent))
 		return
 	}
 
@@ -524,9 +575,13 @@ func (h *AgentWorkerHandler) RemoteControlEnable(w http.ResponseWriter, r *http.
 	ns := chi.URLParam(r, "namespace")
 	name := chi.URLParam(r, "name")
 
-	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
+	client, agent, err := h.resolveAgentClient(r.Context(), ns, name)
 	if err != nil {
 		writeResolveError(w, err)
+		return
+	}
+	if !engineSurfaceSupported(agent, "remote-control") {
+		writeEngineUnsupported(w, "remote control", engineName(agent))
 		return
 	}
 
@@ -543,9 +598,13 @@ func (h *AgentWorkerHandler) RemoteControlDisable(w http.ResponseWriter, r *http
 	ns := chi.URLParam(r, "namespace")
 	name := chi.URLParam(r, "name")
 
-	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
+	client, agent, err := h.resolveAgentClient(r.Context(), ns, name)
 	if err != nil {
 		writeResolveError(w, err)
+		return
+	}
+	if !engineSurfaceSupported(agent, "remote-control") {
+		writeEngineUnsupported(w, "remote control", engineName(agent))
 		return
 	}
 

@@ -824,6 +824,10 @@ impl Engine for EmulatingEngine {
         self.inner.supports_remote_control()
     }
 
+    fn supports_auth(&self) -> bool {
+        self.inner.supports_auth()
+    }
+
     fn capabilities(&self) -> CapabilityTable {
         self.table()
     }

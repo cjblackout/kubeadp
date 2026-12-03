@@ -303,8 +303,11 @@ pub async fn run() -> Result<()> {
         .await
         .with_context(|| format!("failed to bind {listen}"))?;
 
-    let (start_supervisor, warning) =
-        supervisor::should_start_supervisor(state.remote_control, state.remote_control_autostart);
+    let (start_supervisor, warning) = supervisor::should_start_supervisor(
+        state.remote_control,
+        state.remote_control_autostart,
+        state.default_engine.as_deref(),
+    );
     if let Some(msg) = warning {
         eprintln!("agent-run-api: warning: {msg}");
     }

@@ -330,6 +330,11 @@ pub trait Engine: Send + Sync {
         false
     }
 
+    /// Whether this engine supports the `/api/v1/auth*` login endpoints.
+    fn supports_auth(&self) -> bool {
+        false
+    }
+
     // ---- engine identity and normalization -------------------------------
 
     /// User-facing display name of the engine (defaults to `id()`).
@@ -949,6 +954,12 @@ mod tests {
         // 5. Legacy memory_file support
         assert!(!agy.supports_legacy_memory_file());
         assert!(claude.supports_legacy_memory_file());
+
+        // 5a. Remote control + auth surface support (agy only for both)
+        assert!(agy.supports_remote_control());
+        assert!(!claude.supports_remote_control());
+        assert!(agy.supports_auth());
+        assert!(!claude.supports_auth());
 
         // 6. PTY framing
         let msg = b"hello agent";
