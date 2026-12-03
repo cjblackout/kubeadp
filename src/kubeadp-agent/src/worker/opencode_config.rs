@@ -880,7 +880,7 @@ mod tests {
         // Half-installed temps a crashed seed would have left behind.
         let stale_file = cfg.join(format!("node_modules{SEED_TMP_MARKER}123-1"));
         std::fs::write(&stale_file, "junk").unwrap();
-        let stale_dir = cfg.join(format!(".opencode-seed.tmp-999-2"));
+        let stale_dir = cfg.join(".opencode-seed.tmp-999-2");
         std::fs::create_dir_all(&stale_dir).unwrap();
 
         assert!(seed_opencode_deps(&home).unwrap());
