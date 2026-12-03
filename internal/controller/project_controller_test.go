@@ -61,7 +61,7 @@ func TestProjectReposAreInjectedIntoAttachedAgents(t *testing.T) {
 	if len(plan.repos) != 2 || plan.repos[0].name != "api" || plan.repos[1].name != "ui" {
 		t.Fatalf("repo-sync repos = %+v", plan.repos)
 	}
-	if plan.repos[0].link != "/workspace/api" {
+	if plan.repos[0].link != "/workspace/projects/api" {
 		t.Fatalf("link = %q", plan.repos[0].link)
 	}
 }

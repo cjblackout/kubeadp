@@ -254,6 +254,18 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
               <div key={proj.name} className="bg-stone-50 border border-stone-200 rounded-lg p-3 flex items-center justify-between gap-3">
                 <div>
                   <h4 className="text-xs font-semibold text-stone-800 font-mono">{proj.name}</h4>
+                  {proj.source && (
+                    <p className="text-[11px] text-stone-500 mt-0.5" title={proj.source}>
+                      <span className="text-stone-400">source: </span>
+                      <span className="font-mono">{proj.source}</span>
+                    </p>
+                  )}
+                  {proj.path && (
+                    <p className="text-[11px] text-stone-400 font-mono mt-0.5 break-all" title={proj.path}>
+                      <span className="text-stone-300">path: </span>
+                      {proj.path}
+                    </p>
+                  )}
                   {proj.branch && (
                     <p className="text-[11px] text-stone-400 font-mono mt-0.5">
                       {proj.branch}

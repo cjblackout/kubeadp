@@ -105,6 +105,8 @@ func (q *QuotaResponse) UnmarshalJSON(b []byte) error {
 // ProjectEntry represents a project repository in the worker workspace.
 type ProjectEntry struct {
 	Name         string `json:"name"`
+	Path         string `json:"path,omitempty"`
+	Source       string `json:"source,omitempty"`
 	Branch       string `json:"branch,omitempty"`
 	Head         string `json:"head,omitempty"`
 	Shallow      bool   `json:"shallow,omitempty"`

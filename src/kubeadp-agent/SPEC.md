@@ -763,6 +763,26 @@ variable overrides; every other per-session option is the built-in generated
 default (§4.2), so a generated session runs the engine binary found on the
 supervisor's `PATH` in the workspace directory.
 
+Project layout: the checkout of every Git context with a relative (single-
+component) mount path, and of the default project (a job without a project),
+lives in the `projects/` directory below the workspace root, i.e.
+`<workspace_root>/projects/<name>`; absolute mount paths are never moved.
+The legacy direct path `<workspace_root>/<name>` is kept as a compatibility
+symlink to the `projects/` checkout so existing prompts, jobs, worktrees, and
+session transcripts that reference the old path keep working. The worker
+(`core/workspace_layout`) lists projects from `projects/` only: a stray git
+repository at the workspace root is **not** a listed project, and the empty
+default repository (internal name `workspace`) is never listed even though its
+name is still accepted by `start`/jobs. Each listed project reports its
+`path` and its `source` (the repository `origin` with credentials stripped,
+or `created in the workspace` for a locally created repository).
+Upgrading a persistent workspace is in place: the worker, at startup, moves a
+pre-upgrade default repository at `<workspace_root>/workspace` into
+`<workspace_root>/projects/workspace` (data preserved, never deleted) and
+leaves a compat symlink behind; Git context checkouts are re-linked by
+repo-sync (their data stays in `.roots/<name>`), and stray root repositories
+are left exactly where they are.
+
 ### 4.9 Session message sink
 - A2A Task = session; `task id = context id = session name`; `status_message` =
   `last_health_result`/`last_exit_reason`; `error` only when `failed`. State
@@ -2141,9 +2161,11 @@ exists; absent = env-only). Top-level: `repos` (required, non-empty),
 exits; negative = retry forever). Per-repo: `name` (required, unique), `token_env` (this repo's token variable; overrides the file-level token), `url`
 (embedded userinfo stripped), `ref` (`main`), `root`
 (`/workspace/.roots/<name>`; `~`/`{name}`/`{workspace_root}` expanded), `link`
-(required, absolute), `period_secs` (300, min 30), `depth` (0 = full; positive =
-shallow with automatic `--unshallow` when depth returns to 0). Unknown keys are
-a hard error. Env overrides: `KUBEADP_REPO_SYNC_TOKEN_ENV`, `_TOKEN_FILE`,
+(required, absolute; for a Git context with a relative single-component mount
+path the operator sets it to `<workspace_root>/projects/<name>` and the legacy
+direct path is kept as a compat symlink, §4.8), `period_secs` (300, min 30),
+`depth` (0 = full; positive = shallow with automatic `--unshallow` when depth
+returns to 0). Unknown keys are a hard error. Env overrides: `KUBEADP_REPO_SYNC_TOKEN_ENV`, `_TOKEN_FILE`,
 `_PERIOD_SECS`, `_FETCH_TIMEOUT_SECS` (default 300, always wins), `_MAX_FAILURES`.
 
 Cycle (under `<root>/.repo-sync.lock`): verify bare repo at `<root>`; fetch the

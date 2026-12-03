@@ -33,6 +33,19 @@ pub async fn run() -> Result<()> {
         );
     }
 
+    // Migrate a pre-upgrade ("flat") workspace to the projects/ layout: move
+    // repositories still checked out directly under the workspace root into
+    // projects/ (keeping a compat symlink at the old path). Best effort, never
+    // fatal; repo-sync checkouts are re-pointed, data is never deleted.
+    match crate::core::workspace_layout::migrate_workspace_layout(&config.workspace_root) {
+        Ok(0) => {}
+        Ok(n) => eprintln!(
+            "agent-run-api: workspace layout: migrated {n} project checkout(s) into {}",
+            crate::core::workspace_layout::projects_dir(&config.workspace_root).display()
+        ),
+        Err(e) => eprintln!("agent-run-api: warning: workspace layout migration: {e} (continuing)"),
+    }
+
     // agy's home (~/.gemini/config) is created here as the server's uid, so a root-owned
     // directory created by a kubelet subPath mount cannot block agy. Never fatal.
     let home = std::path::PathBuf::from(
