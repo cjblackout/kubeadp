@@ -205,6 +205,32 @@ RUN apt_update() { for i in 1 2 3 4 5 6; do apt-get -o Acquire::Retries=5 update
     chmod 755 /payload/usr/local/bin/opencode; \
     rm -f /tmp/opencode.tar.gz
 
+# Stage 3c: prebake opencode's @opencode-ai/plugin dependency tree at the exact
+# bundled opencode version. On a fresh worker pod opencode auto-installs this
+# package (and its transitive deps) into $HOME/.config/opencode on first start;
+# that npm install takes over a minute, and the worker's first `opencode models`
+# probe (15 s timeout) kills it mid-flight, leaving a half-installed tree the
+# first job then waits on. Baking the tree here lets kubeadp-agent seed
+# ~/.config/opencode from /opt/opencode-deps BEFORE any opencode process runs,
+# so opencode finds the plugin already present + locked and skips the install
+# (see src/kubeadp-agent/src/worker/opencode_config.rs `seed_opencode_deps`).
+# A dedicated node stage: node/npm are build-only here (the runtime base is
+# debian:bookworm-slim); the final stage copies just /opt/opencode-deps in.
+# OPENCODE_VERSION is the single source of truth in agents/Makefile; this ARG
+# default must stay in sync (the workflow passes it explicitly on every build),
+# exactly as the opencode-downloader stage above.
+FROM node:26.11.1-bookworm-slim AS opencode-deps
+ARG OPENCODE_VERSION=1.19.4
+RUN mkdir -p /opt/opencode-deps \
+    && cd /opt/opencode-deps \
+    && npm init -y >/dev/null \
+    && npm install --fetch-retries=5 --fetch-retry-mintimeout=5000 \
+         "@opencode-ai/plugin@${OPENCODE_VERSION}" \
+    && npm cache clean --force \
+    && test -d /opt/opencode-deps/node_modules/@opencode-ai/plugin \
+    && test -f /opt/opencode-deps/package.json \
+    && test -f /opt/opencode-deps/package-lock.json
+
 # Stage 4: Final minimal runtime on debian:bookworm-slim (see base-image
 # reconciliation at the top). As superuser for the apt installs and the
 # user/uid layout, then drops to uid 1000 like both old images.
@@ -304,6 +330,14 @@ COPY --from=tools-builder /payload/. /
 # opencode-downloader payload: the opencode CLI (worker engine) at
 # /usr/local/bin/opencode, staged the same way as agents/opencode did.
 COPY --from=opencode-downloader /payload/. /
+
+# Prebaked @opencode-ai/plugin dependency tree at the bundled opencode version
+# (baked in the opencode-deps node stage above, at exactly OPENCODE_VERSION).
+# kubeadp-agent seeds $HOME/.config/opencode from here at worker/orchestrator
+# start, session/job spawn and the models probe, so opencode never runs its
+# multi-minute first-start install. Read-only data; the runtime does not need
+# node/npm for it (the tree is a plain file tree opencode resolves locally).
+COPY --from=opencode-deps /opt/opencode-deps /opt/opencode-deps
 
 # tini, the pod's PID 1.
 COPY --from=cli-tools /payload/. /

@@ -31,6 +31,7 @@
 //! mid-turn channel and the `mcp-a2a` the `tool_result` channel, so opencode
 //! reaches the full §7.14 ladder (SPEC §3.4, §3.5).
 
+use std::fs;
 use std::path::{Path, PathBuf};
 
 /// The plugin directory under the opencode config root
@@ -272,12 +273,274 @@ fn merge_a2a_into_config(home: &Path, doc: &mut serde_json::Value) -> Option<Str
     serde_json::to_string_pretty(doc).ok()
 }
 
-/// Prepares the opencode home for A2A injection: writes the harness plugin
-/// and merges the `plugin` + `mcp.a2a` entries into `~/.config/opencode/
-/// opencode.json` (idempotent, atomic, never clobbers operator config). The
-/// plugin write and the merge are best-effort: an error names the failing
-/// step (the `tool_result` channel still delivers through `mcp-a2a`).
+// ---------------------------------------------------------------------------
+// Prebaked @opencode-ai/plugin dependency seeding (prewarm, KA-97).
+//
+// On a fresh worker pod the first opencode invocation installs
+// `@opencode-ai/plugin` (at the bundled opencode version) and its dependencies
+// into the opencode config dir (~/.config/opencode) via npm. That takes over a
+// minute; the first `opencode models` probe starts it and is killed after 15 s
+// mid-install, leaving half-installed temp directories, and the first job
+// waits for it.
+//
+// The kubeadp-agent image ships the dependency tree prebaked at
+// `/opt/opencode-deps` (see docker/kubeadp-agent/Dockerfile), and the
+// kubeadp-init container copies it to `/tools/opencode-deps` when an explicit
+// executorImage is used. This module seeds the opencode config dir from that
+// shipped tree BEFORE any opencode process is started, so opencode finds the
+// plugin already installed and skips it. opencode's own npm gate
+// (`checkNodeModules`/`checkDirty` in its packages/core npm.ts) reifies only
+// when `node_modules` is missing OR a dependency declared in `package.json` is
+// absent from `package-lock.json`'s root `dependencies`; seeding produces a
+// tree where the plugin is both present in `node_modules` and recorded in the
+// lock, so the gate passes (see the module note in `engine::opencode/serve.rs`
+// on the minutes-long first-start install this prewarms away).
+// ---------------------------------------------------------------------------
+
+/// The shipped prebaked dependency tree directory inside the kubeadp-agent
+/// image (baked at build time, see the Dockerfile) and the kubeadp-init copy
+/// on the shared /tools volume (when an explicit executorImage is used).
+///
+/// Resolution order:
+/// 1. `KUBEADP_OPENCODE_DEPS_DIR`, when set and non-empty (tests, or an image
+///    that ships the tree elsewhere);
+/// 2. the first existing candidate directory among the baked image path and the
+///    /tools copy.
+///
+/// Returning `None` (nothing present) is the "missing shipped directory" case:
+/// the caller degrades to opencode's own first-start install.
+pub fn deps_src_dir() -> Option<PathBuf> {
+    if let Ok(v) = std::env::var("KUBEADP_OPENCODE_DEPS_DIR") {
+        if !v.trim().is_empty() {
+            return Some(PathBuf::from(v));
+        }
+    }
+    for candidate in [
+        PathBuf::from("/opt/opencode-deps"),
+        PathBuf::from("/tools/opencode-deps"),
+    ] {
+        if candidate.is_dir() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+/// The advisory-lock file serialising dep seeding for a config dir.
+const SEED_LOCK_FILE: &str = ".opencode-deps-seed.lock";
+
+/// The temp-suffix marker for half-installed entries we created (so a crash
+/// mid-seed can be recognised and cleaned up without touching opencode's own
+/// state).
+const SEED_TMP_MARKER: &str = ".opencode-seed.tmp-";
+
+/// Blocking flock guard (advisory; one seeder per config dir at a time).
+struct SeedLock {
+    _file: fs::File,
+}
+
+impl SeedLock {
+    fn acquire(lock_path: &Path) -> Result<SeedLock, String> {
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .open(lock_path)
+            .map_err(|e| format!("failed to open seed lock {}: {e}", lock_path.display()))?;
+        // SAFETY: flock on a valid fd we own; LOCK_EX blocks until the holder
+        // releases (the seed is a handful of file copies, so this is bounded).
+        let rc =
+            unsafe { libc::flock(std::os::unix::io::AsRawFd::as_raw_fd(&file), libc::LOCK_EX) };
+        if rc != 0 {
+            let e = std::io::Error::last_os_error();
+            return Err(format!(
+                "failed to acquire seed lock {}: {e}",
+                lock_path.display()
+            ));
+        }
+        Ok(SeedLock { _file: file })
+    }
+}
+
+/// Removes half-installed temp entries (`*.opencode-seed.tmp-*`) left by a seed
+/// that crashed mid-copy. Never touches anything else.
+fn remove_stale_seed_temps(config_dir: &Path) {
+    let Ok(entries) = fs::read_dir(config_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.contains(SEED_TMP_MARKER) {
+            let _ = fs::remove_file(&entry.path());
+            let _ = fs::remove_dir_all(&entry.path());
+        }
+    }
+}
+
+/// Recursively copies `src` to `dst` (files, dirs, symlinks preserved as-is).
+/// Best-effort; the first error is returned.
+fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
+    let meta =
+        fs::symlink_metadata(src).map_err(|e| format!("failed to stat {}: {e}", src.display()))?;
+    let ft = meta.file_type();
+    if ft.is_symlink() {
+        let target = fs::read_link(src)
+            .map_err(|e| format!("failed to read symlink {}: {e}", src.display()))?;
+        fs::symlink(&target, dst)
+            .map_err(|e| format!("failed to create symlink {}: {e}", dst.display()))?;
+    } else if ft.is_dir() {
+        fs::create_dir_all(dst)
+            .map_err(|e| format!("failed to create dir {}: {e}", dst.display()))?;
+        let entries =
+            fs::read_dir(src).map_err(|e| format!("failed to read dir {}: {e}", src.display()))?;
+        for entry in entries {
+            let entry =
+                entry.map_err(|e| format!("failed to read entry in {}: {e}", src.display()))?;
+            copy_dir_recursive(&entry.path(), &dst.join(entry.file_name()))?;
+        }
+    } else {
+        fs::copy(src, dst)
+            .map_err(|e| format!("failed to copy {} to {}: {e}", src.display(), dst.display()))?;
+    }
+    Ok(())
+}
+
+/// The npm package opencode auto-installs into every config dir (the one this
+/// prewarm targets).
+const OPENCODE_PLUGIN_PKG: &str = "@opencode-ai/plugin";
+
+/// Whether the config dir already carries a complete dependency tree, in the
+/// sense opencode's own skip check cares about: the bundled plugin is present
+/// in `node_modules` and a `package-lock.json` exists. When both hold, opencode
+/// finds the plugin resolvable and the install is already reflected in the
+/// lock, so it performs no (or a trivial, lock-satisfied) reify. A half-installed
+/// tree (the first `opencode models` probe's install killed at 15 s) lacks the
+/// target plugin and is therefore detected as incomplete and repaired here.
+fn deps_are_complete(config_dir: &Path) -> bool {
+    let plugin = config_dir.join("node_modules").join(OPENCODE_PLUGIN_PKG);
+    plugin.is_dir() && config_dir.join("package-lock.json").is_file()
+}
+
+/// Seeds the opencode config dir from the shipped prebaked dependency tree so
+/// opencode finds `@opencode-ai/plugin` already installed and skips its
+/// multi-minute npm install (see the prewarm note at the top of this section).
+///
+/// Concurrency-safe and idempotent:
+/// - a per-config-dir advisory flock serialises concurrent seeders (worker and
+///   orchestrator starts, job/session spawns, the models probe);
+/// - `node_modules` is copied to a temp name then atomically renamed in, so a
+///   concurrent opencode never observes a half-copied tree;
+/// - a user-provided `package.json` is NEVER overwritten (the shipped one is
+///   written only when the user has none), and the `plugin/` directory (harness
+///   and user plugins) is never touched by seeding;
+/// - a complete tree (a prior seed or a healthy install) is left alone;
+/// - an incomplete / half-installed tree (missing target plugin, or a killed
+///   install) is repaired by replacing `node_modules` from the shipped tree and
+///   refreshing `package-lock.json`;
+/// - half-installed temp entries left by a crashed seed are removed first.
+///
+/// Returns `Ok(true)` when the config dir now carries a complete tree (was or
+/// became seeded), and `Ok(false)` when there was nothing to seed from (the
+/// shipped directory is missing -> current behaviour: opencode installs on its
+/// own at first start).
+#[cfg(unix)]
+pub fn seed_opencode_deps(home: &Path) -> Result<bool, String> {
+    let config_dir = config_dir_for(home);
+
+    // Missing shipped dir (neither the baked image path nor the /tools copy):
+    // nothing to seed from; opencode keeps its own first-start install.
+    let Some(src) = deps_src_dir() else {
+        return Ok(false);
+    };
+    if !src.join("node_modules").join(OPENCODE_PLUGIN_PKG).is_dir() {
+        return Ok(false);
+    }
+
+    fs::create_dir_all(&config_dir)
+        .map_err(|e| format!("failed to create {}: {e}", config_dir.display()))?;
+    let _lock = SeedLock::acquire(&config_dir.join(SEED_LOCK_FILE))?;
+
+    remove_stale_seed_temps(&config_dir);
+
+    // Fast path: already complete (a prior seed or a healthy install).
+    if deps_are_complete(&config_dir) {
+        return Ok(true);
+    }
+
+    let pid = std::process::id();
+    let nonce = rand::random::<u32>();
+    let tmp = |name: &str| config_dir.join(format!("{name}{SEED_TMP_MARKER}{pid}-{nonce}"));
+
+    // node_modules: when the target plugin is missing (fresh, or a killed
+    // half-install) replace the whole tree from the shipped one, via a temp
+    // dir + atomic rename so it appears complete in one step.
+    let nm = config_dir.join("node_modules");
+    let nm_replaced = !nm.join(OPENCODE_PLUGIN_PKG).is_dir() && src.join("node_modules").is_dir();
+    if nm_replaced {
+        let _ = fs::remove_dir_all(&nm);
+        let tmp_nm = tmp("node_modules");
+        copy_dir_recursive(&src.join("node_modules"), &tmp_nm)?;
+        fs::rename(&tmp_nm, &nm).map_err(|e| {
+            let _ = fs::remove_dir_all(&tmp_nm);
+            format!("failed to publish node_modules: {e}")
+        })?;
+    }
+
+    // package-lock.json: refresh from the shipped lock so it records
+    // @opencode-ai/plugin (opencode's checkDirty then finds it locked and does
+    // no reify). The lock is an install artifact, not user content, so it is
+    // refreshed whenever the tree was just replaced and written when missing;
+    // a lock that already matches a healthy tree is left alone.
+    let lock = config_dir.join("package-lock.json");
+    if (!lock.is_file() || nm_replaced) && src.join("package-lock.json").is_file() {
+        let tmp_lock = tmp("package-lock.json");
+        fs::copy(&src.join("package-lock.json"), &tmp_lock)
+            .map_err(|e| format!("failed to copy package-lock.json: {e}"))?;
+        fs::rename(&tmp_lock, &lock).map_err(|e| {
+            let _ = fs::remove_file(&tmp_lock);
+            format!("failed to publish package-lock.json: {e}")
+        })?;
+    }
+
+    // package.json: NEVER overwrite a user-provided one; copy the shipped one
+    // (which declares @opencode-ai/plugin) only when the user has none.
+    let pkg = config_dir.join("package.json");
+    if !pkg.is_file() && src.join("package.json").is_file() {
+        let tmp_pkg = tmp("package.json");
+        fs::copy(&src.join("package.json"), &tmp_pkg)
+            .map_err(|e| format!("failed to copy package.json: {e}"))?;
+        fs::rename(&tmp_pkg, &pkg).map_err(|e| {
+            let _ = fs::remove_file(&tmp_pkg);
+            format!("failed to publish package.json: {e}")
+        })?;
+    }
+
+    Ok(deps_are_complete(&config_dir))
+}
+
+#[cfg(not(unix))]
+pub fn seed_opencode_deps(_home: &Path) -> Result<bool, String> {
+    Ok(false)
+}
+
+/// Prepares the opencode home for A2A injection: seeds the prebaked
+/// `@opencode-ai/plugin` dependency tree (so opencode never runs its
+/// multi-minute install), writes the harness plugin and merges the `plugin` +
+/// `mcp.a2a` entries into `~/.config/opencode/opencode.json` (idempotent,
+/// atomic, never clobbers operator config). The dep seed, plugin write and the
+/// merge are best-effort: an error is logged and opencode's behaviour degrades
+/// to its own first-start install.
 pub fn prepare_opencode_home(home: &Path) -> Result<(), String> {
+    // Seeding is best-effort: a failure must not block the plugin write /
+    // config merge (opencode then simply keeps its own first-start install).
+    match seed_opencode_deps(home) {
+        Ok(false) => eprintln!(
+            "opencode-config: no prebaked opencode dependency tree found (checked KUBEADP_OPENCODE_DEPS_DIR, /opt/opencode-deps and /tools/opencode-deps); opencode will install @opencode-ai/plugin at first start"
+        ),
+        Err(e) => eprintln!("opencode-config: dependency seeding failed: {e} (continuing)"),
+        Ok(true) => {}
+    }
     write_plugin(home)?;
     let config_path = config_file_for(home);
     // Read the existing config (absent -> empty object).
@@ -485,5 +748,203 @@ mod tests {
         std::env::set_var("KUBEADP_A2A_MCP_ENABLED", "garbage");
         assert!(a2a_mcp_enabled(), "garbled override falls back to true");
         std::env::remove_var("KUBEADP_A2A_MCP_ENABLED");
+    }
+
+    // ---- dependency seeding (prewarm) ---------------------------------------
+
+    /// A synthetic "shipped" prebaked tree: node_modules/@opencode-ai/plugin +
+    /// a package-lock.json that records the plugin as locked + a package.json.
+    #[cfg(unix)]
+    fn make_shipped_tree(base: &Path) -> PathBuf {
+        let src = base.join("opencode-deps");
+        let plugin = src.join("node_modules").join(OPENCODE_PLUGIN_PKG);
+        std::fs::create_dir_all(&plugin).unwrap();
+        std::fs::write(plugin.join("index.js"), "// prebaked plugin\n").unwrap();
+        let lock = r#"{"name":"opencode-deps","lockfileVersion":3,"packages":{"":{"dependencies":{"@opencode-ai/plugin":"1.19.4"}},"node_modules/@opencode-ai/plugin":{"version":"1.19.4"}}}"#;
+        std::fs::write(src.join("package-lock.json"), lock).unwrap();
+        std::fs::write(
+            src.join("package.json"),
+            r#"{"name":"opencode-deps","dependencies":{"@opencode-ai/plugin":"1.19.4"}}"#,
+        )
+        .unwrap();
+        src
+    }
+
+    /// Point the seeder at a specific shipped tree for the duration of the call
+    /// (serialised by the env lock). Cleans the var on drop via the caller.
+    #[cfg(unix)]
+    fn point_deps_dir(src: &Path) {
+        std::env::set_var("KUBEADP_OPENCODE_DEPS_DIR", src);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn seed_fresh_config_dir_becomes_complete() {
+        let _guard = lock_env();
+        let t = tempfile::tempdir().unwrap();
+        let src = make_shipped_tree(t.path());
+        point_deps_dir(&src);
+        let home = t.path().join("home");
+
+        assert!(
+            seed_opencode_deps(&home).unwrap(),
+            "fresh seed reports seeded"
+        );
+
+        let cfg = config_dir_for(&home);
+        assert!(cfg.join("node_modules").join(OPENCODE_PLUGIN_PKG).is_dir());
+        assert!(cfg.join("package-lock.json").is_file());
+        assert!(cfg.join("package.json").is_file());
+        assert!(deps_are_complete(&cfg), "tree is now complete");
+        std::env::remove_var("KUBEADP_OPENCODE_DEPS_DIR");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn seed_never_overwrites_a_user_package_json() {
+        let _guard = lock_env();
+        let t = tempfile::tempdir().unwrap();
+        let src = make_shipped_tree(t.path());
+        point_deps_dir(&src);
+        let home = t.path().join("home");
+        let cfg = config_dir_for(&home);
+        std::fs::create_dir_all(&cfg).unwrap();
+        let user_pkg = r#"{"name":"user-config","dependencies":{"my-thing":"1.0.0"}}"#;
+        std::fs::write(cfg.join("package.json"), user_pkg).unwrap();
+
+        assert!(seed_opencode_deps(&home).unwrap());
+
+        // The user's package.json is byte-for-byte untouched.
+        assert_eq!(
+            std::fs::read_to_string(cfg.join("package.json")).unwrap(),
+            user_pkg,
+            "user package.json must not be clobbered"
+        );
+        // ...but the tree + lock are still seeded next to it.
+        assert!(cfg.join("node_modules").join(OPENCODE_PLUGIN_PKG).is_dir());
+        assert!(cfg.join("package-lock.json").is_file());
+        std::env::remove_var("KUBEADP_OPENCODE_DEPS_DIR");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn seed_is_idempotent() {
+        let _guard = lock_env();
+        let t = tempfile::tempdir().unwrap();
+        let src = make_shipped_tree(t.path());
+        point_deps_dir(&src);
+        let home = t.path().join("home");
+        assert!(seed_opencode_deps(&home).unwrap());
+
+        let cfg = config_dir_for(&home);
+        let lock_path = cfg.join("package-lock.json");
+        let plugin_js = cfg
+            .join("node_modules")
+            .join(OPENCODE_PLUGIN_PKG)
+            .join("index.js");
+        let before_lock = std::fs::read(&lock_path).unwrap();
+        let m_lock = std::fs::metadata(&lock_path).unwrap().modified().unwrap();
+        let m_plugin = std::fs::metadata(&plugin_js).unwrap().modified().unwrap();
+
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert!(
+            seed_opencode_deps(&home).unwrap(),
+            "second seed reports seeded (fast path)"
+        );
+        assert_eq!(
+            std::fs::read(&lock_path).unwrap(),
+            before_lock,
+            "second seed must not rewrite the lock"
+        );
+        assert_eq!(
+            std::fs::metadata(&lock_path).unwrap().modified().unwrap(),
+            m_lock,
+            "second seed must not bump the lock mtime"
+        );
+        assert_eq!(
+            std::fs::metadata(&plugin_js).unwrap().modified().unwrap(),
+            m_plugin,
+            "second seed must not touch node_modules"
+        );
+        std::env::remove_var("KUBEADP_OPENCODE_DEPS_DIR");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn seed_removes_stale_temp_entries() {
+        let _guard = lock_env();
+        let t = tempfile::tempdir().unwrap();
+        let src = make_shipped_tree(t.path());
+        point_deps_dir(&src);
+        let home = t.path().join("home");
+        let cfg = config_dir_for(&home);
+        std::fs::create_dir_all(&cfg).unwrap();
+        // Half-installed temps a crashed seed would have left behind.
+        let stale_file = cfg.join(format!("node_modules{SEED_TMP_MARKER}123-1"));
+        std::fs::write(&stale_file, "junk").unwrap();
+        let stale_dir = cfg.join(format!(".opencode-seed.tmp-999-2"));
+        std::fs::create_dir_all(&stale_dir).unwrap();
+
+        assert!(seed_opencode_deps(&home).unwrap());
+
+        assert!(!stale_file.exists(), "stale temp file removed");
+        assert!(!stale_dir.exists(), "stale temp dir removed");
+        assert!(deps_are_complete(&cfg), "repaired complete");
+        std::env::remove_var("KUBEADP_OPENCODE_DEPS_DIR");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn seed_missing_shipped_dir_is_a_noop() {
+        let _guard = lock_env();
+        let t = tempfile::tempdir().unwrap();
+        // Point at a path that does not exist.
+        std::env::set_var("KUBEADP_OPENCODE_DEPS_DIR", t.path().join("does-not-exist"));
+        let home = t.path().join("home");
+
+        assert!(
+            !seed_opencode_deps(&home).unwrap(),
+            "missing shipped dir reports nothing-to-seed"
+        );
+        assert!(
+            !config_dir_for(&home).exists(),
+            "no config dir created when there is nothing to seed"
+        );
+        std::env::remove_var("KUBEADP_OPENCODE_DEPS_DIR");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn seed_repairs_a_half_installed_tree() {
+        let _guard = lock_env();
+        let t = tempfile::tempdir().unwrap();
+        let src = make_shipped_tree(t.path());
+        point_deps_dir(&src);
+        let home = t.path().join("home");
+        let cfg = config_dir_for(&home);
+        // Simulate opencode's killed install: node_modules exists but WITHOUT the
+        // target plugin (a foreign package is present, and there is no lock yet).
+        let foreign = cfg.join("node_modules").join("otherpkg");
+        std::fs::create_dir_all(&foreign).unwrap();
+        std::fs::write(foreign.join("index.js"), "leftover").unwrap();
+
+        assert!(
+            !deps_are_complete(&cfg),
+            "precondition: half-installed tree is incomplete"
+        );
+        assert!(seed_opencode_deps(&home).unwrap());
+
+        // The broken tree is replaced with the shipped one: the target plugin is
+        // present and the foreign leftover is gone (whole-tree replace).
+        assert!(cfg.join("node_modules").join(OPENCODE_PLUGIN_PKG).is_dir());
+        assert!(!foreign.exists(), "broken tree replaced wholesale");
+        // The lock was (re)written from the shipped lock, so it records the plugin.
+        let lock = std::fs::read_to_string(cfg.join("package-lock.json")).unwrap();
+        assert!(
+            lock.contains("opencode-deps"),
+            "lock refreshed from shipped: {lock}"
+        );
+        assert!(deps_are_complete(&cfg));
+        std::env::remove_var("KUBEADP_OPENCODE_DEPS_DIR");
     }
 }

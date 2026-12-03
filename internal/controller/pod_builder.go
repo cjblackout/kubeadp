@@ -320,6 +320,29 @@ const (
 	// OpenCodeConfigPath is the path where OpenCode config (server) is written
 	OpenCodeConfigPath = "/tools/opencode.json"
 
+	// OpenCodeDepsSrcPath is the prebaked @opencode-ai/plugin dependency tree
+	// (package.json + package-lock.json + node_modules, at exactly the bundled
+	// opencode version) inside the kubeadp-agent image. It is baked at build
+	// time so a cold start never has to run the multi-minute npm install into
+	// the opencode config dir (which the 15 s models probe would otherwise
+	// kill mid-flight).
+	OpenCodeDepsSrcPath = "/opt/opencode-deps"
+
+	// OpenCodeDepsDstPath is where kubeadp-init copies the prebaked dependency
+	// tree to /tools so an explicit-executor worker (whose home is /tmp and
+	// whose root is read-only) can seed ~/.config/opencode without a network
+	// install.
+	OpenCodeDepsDstPath = "/tools/opencode-deps"
+
+	// KubeadpInitCopyCmd is the sh -c command of the kubeadp-init container:
+	// it copies the kubeadp-agent, agent-run and opencode binaries AND the
+	// prebaked @opencode-ai/plugin dependency tree (OpenCodeDepsSrcPath) into
+	// the shared /tools volume. The deps copy is best-effort ("|| true"): an
+	// image without the baked dir degrades to the current behaviour (opencode
+	// does its own install at first start), so the init container must not
+	// fail the Pod over it.
+	KubeadpInitCopyCmd = "cp /usr/local/bin/kubeadp-agent /tools/kubeadp-agent && cp /usr/local/bin/agent-run /tools/agent-run && cp /usr/local/bin/opencode /tools/opencode && chmod +x /tools/kubeadp-agent /tools/agent-run /tools/opencode && (cp -a /opt/opencode-deps /tools/opencode-deps || true)"
+
 	// OpenCodeTUIConfigPath is the path where OpenCode TUI config is written
 	OpenCodeTUIConfigPath = "/tools/tui.json"
 
@@ -442,10 +465,7 @@ func buildKubeadpInitContainer(kubeadpImage string) corev1.Container {
 		Name:            "kubeadp-init",
 		Image:           kubeadpImage,
 		ImagePullPolicy: inferImagePullPolicy(kubeadpImage),
-		Command: []string{
-			"sh", "-c",
-			"cp /usr/local/bin/kubeadp-agent /tools/kubeadp-agent && cp /usr/local/bin/agent-run /tools/agent-run && cp /usr/local/bin/opencode /tools/opencode && chmod +x /tools/kubeadp-agent /tools/agent-run /tools/opencode",
-		},
+		Command:         []string{"sh", "-c", KubeadpInitCopyCmd},
 		VolumeMounts: []corev1.VolumeMount{
 			{Name: ToolsVolumeName, MountPath: ToolsMountPath},
 		},

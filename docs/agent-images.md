@@ -48,6 +48,8 @@ docker build -f docker/kubeadp-agent/Dockerfile --build-arg BUILD_SHA=$(git rev-
 
 The opencode CLI's version is pinned by `OPENCODE_VERSION` in `agents/Makefile` (single source of truth) and passed as a build arg by `.github/workflows/build-kubeadp-agent.yml`.
 
+The image also prebakes opencode's `@opencode-ai/plugin` dependency tree at that exact version into `/opt/opencode-deps` (a dedicated node build stage, `node_modules` + `package.json` + `package-lock.json`). On a fresh worker pod opencode otherwise auto-installs this package into `$HOME/.config/opencode` on first start (a multi-minute npm install) and the worker's 15 s `opencode models` probe kills it mid-flight. The agent seeds the config dir from `/opt/opencode-deps` before any opencode process runs (worker/orchestrator start, session/job spawn, the models probe), so opencode finds the plugin already present and locked and skips the install; the kubeadp-init container copies the tree to `/tools/opencode-deps` when an explicit `executorImage` is used.
+
 ### Executor Images (Local Development / Kind Clusters)
 
 ```bash

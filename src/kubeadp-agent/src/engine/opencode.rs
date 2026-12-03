@@ -735,6 +735,23 @@ fn run_opencode_models_bounded(
     opencode_path: &std::path::Path,
 ) -> Result<Vec<(String, String)>, ()> {
     use std::io::Read;
+    // Seed the prebaked @opencode-ai/plugin dependency tree into the opencode
+    // config dir BEFORE spawning `opencode models`. Without this, a fresh pod's
+    // first probe would trigger opencode's own multi-minute npm install, which
+    // this probe's 15 s timeout then kills mid-flight, leaving half-installed
+    // temp directories. Seeding is idempotent and near-instant once the tree is
+    // present (opencode then skips its install), so doing it here is cheap.
+    if let Ok(home) = std::env::var("HOME") {
+        if !home.trim().is_empty() {
+            match crate::worker::opencode_config::seed_opencode_deps(&std::path::PathBuf::from(home)) {
+                Ok(false) => eprintln!(
+                    "opencode models probe: no prebaked opencode dependency tree to seed from (opencode will install at first start)"
+                ),
+                Err(e) => eprintln!("opencode models probe: dep seed failed: {e} (continuing)"),
+                Ok(true) => {}
+            }
+        }
+    }
     let mut cmd = std::process::Command::new(opencode_path);
     cmd.arg("models")
         .stdin(std::process::Stdio::null())
