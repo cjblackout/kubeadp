@@ -3,8 +3,6 @@
 # Both tests/stress/run.sh and tests/ui/ read this file.
 # An xfail case that unexpectedly passes FAILS the run ("remove the xfail").
 
-KA-82 case_jobs_11_persistent_restart_converges # After agent pod restart, persistent worker reports computed status and Job CR converges
-KA-84 case_parity_01_opencode_endpoints # opencode worker endpoints work or return 501 unsupported, never shell out to agy
 KA-87 case_teams_01_create_team_cr # Team CR create
 KA-87 case_teams_02_agent_requires_teamref # Agent requires teamRef
 KA-87 case_teams_03_delete_blocked_with_members # Team delete blocked while members exist
@@ -36,3 +34,4 @@ KA-92 ui_logs_color_coded_kinds_distinct # Color-coded log kinds with contrast >
 KA-92 ui_logs_collapsible_tools_and_folded_reasoning # Collapsible tool calls and folded reasoning
 KA-92 ui_logs_search_jump_error_follow_tail # Log search, jump-to-next-error, follow-tail
 KA-87 case_projects_05_project_rest_api # Project REST API routes (/namespaces/{ns}/projects)
+KA-99 case_security_02_pod_security_and_rbac # agent pods mount a ServiceAccount token by default
