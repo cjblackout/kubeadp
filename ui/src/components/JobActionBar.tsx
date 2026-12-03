@@ -24,11 +24,12 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
   const [promptText, setPromptText] = useState('');
   const [showPromptModal, setShowPromptModal] = useState<string | null>(null);
 
-  // Fetch agent worker capabilities if agentName is present
+  // Fetch agent worker capabilities if agentName is present.
+  // A lost job has no worker job to talk to, so skip the worker endpoint entirely.
   const { data: caps } = useQuery({
     queryKey: ['agentWorkerCaps', namespace, agentName],
     queryFn: () => (agentName ? api.getAgentWorkerCapabilities(namespace, agentName) : null),
-    enabled: !!agentName,
+    enabled: !!agentName && workerStatus !== 'lost',
   });
 
   const endpoints = capabilitiesFor(caps, engine)?.endpoints || {};
@@ -171,9 +172,10 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
   const isEmulated = (endpoint: string) => caps && endpoints[capabilityKey[endpoint] ?? endpoint] === 'emulated';
 
   if (workerStatus === 'lost') {
+    // The lost explanation is shown once, by the Worker Job panel; keep this bar neutral.
     return (
-      <div role="alert" className="p-3 bg-amber-50 border border-amber-200 rounded-xl my-4 text-xs text-amber-800">
-        Worker job record was lost. Enable Agent persistence to keep jobs across restarts.
+      <div className="p-3 bg-stone-50 border border-stone-200 rounded-xl my-4 text-xs text-stone-500">
+        Worker actions are unavailable for this job.
       </div>
     );
   }

@@ -183,6 +183,12 @@ function JobDetailPage() {
   }
 
   const hasLogs = job.phase === 'Running' || job.phase === 'Completed' || job.phase === 'Failed';
+  const isLost = job.worker?.status === 'lost';
+  // A lost job gets exactly one lost explanation: the Worker Job panel banner
+  // (which requires a jobId). Without a jobId the banner cannot render, so the
+  // JobLost condition stays visible as the explanation instead.
+  const lostBannerShown = isLost && !!job.jobId;
+  const visibleConditions = (job.conditions || []).filter((c) => !(lostBannerShown && c.type === 'JobLost'));
 
   const quotaWarningLabel = job.labels?.['kubeadp.io/quota-warning'];
   const quotaDeniedCondition = job.conditions?.find((c) => c.type === 'QuotaDenied' && c.status === 'True');
@@ -246,7 +252,6 @@ function JobDetailPage() {
         <div className="tabbar">
           <nav className="tabbar-nav" aria-label="Tabs">
             {JOB_TABS.map((tab) => {
-              const isLost = job.worker?.status === 'lost';
               const isActive = activeTab === tab.id;
               if (tab.id === 'logs' && (!hasLogs || isLost)) return null;
               if ((tab.id === 'diff' || tab.id === 'files' || tab.id === 'todo') && isLost) return null;
@@ -410,11 +415,11 @@ function JobDetailPage() {
               <SessionPanel session={job.session} />
             )}
 
-            {job.conditions && job.conditions.length > 0 && (
+            {visibleConditions.length > 0 && (
               <div>
                 <dt className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-2">Conditions</dt>
                 <dd className="space-y-2">
-                  {job.conditions.map((condition, idx) => (
+                  {visibleConditions.map((condition, idx) => (
                     <div key={idx} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
                       <div className="flex items-center justify-between gap-3">
                         <span className="font-medium text-sm text-stone-800">{condition.type}</span>

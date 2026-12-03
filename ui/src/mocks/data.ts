@@ -589,6 +589,10 @@ export const mockAgents: Agent[] = [
     kubeadpImage: 'ghcr.io/cjblackout/kubeadp-agent:2026.11.64',
     agentImage: 'ghcr.io/cjblackout/kubeadp-agent:2026.11.64',
     workspaceDir: '/workspace',
+    persistence: {
+      sessions: { size: '2Gi' },
+      workspace: { size: '20Gi', storageClassName: 'standard' },
+    },
     contextsCount: 1,
     credentialsCount: 1,
     skillsCount: 0,

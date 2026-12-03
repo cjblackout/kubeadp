@@ -400,6 +400,7 @@ type AgentResponse struct {
 	Orchestrator       *kubeadpv1alpha1.OrchestratorConfig `json:"orchestrator,omitempty"`
 	OrchestratorStatus *kubeadpv1alpha1.OrchestratorStatus `json:"orchestratorStatus,omitempty"`
 	QuotaStatus        *AgentQuotaSummary                  `json:"quotaStatus,omitempty"`
+	Persistence        *kubeadpv1alpha1.PersistenceConfig  `json:"persistence,omitempty"`
 }
 
 // AgentTemplateResponse represents an agent template in API responses

@@ -262,4 +262,32 @@ describe('AgentDetailPage', () => {
     expect(screen.getByText('Services: unknown')).toBeInTheDocument();
     expect(screen.getByText('PVCs: unknown')).toBeInTheDocument();
   });
+
+  it('shows persistent volumes with sizes for agents with persistence configured', async () => {
+    renderAgentDetailPage('test', 'server-agent');
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Storage' })).toBeInTheDocument();
+    });
+
+    expect(screen.getByText('Sessions (persistent)')).toBeInTheDocument();
+    expect(screen.getByText('PVC server-agent-server-sessions')).toBeInTheDocument();
+    expect(screen.getByText('2Gi')).toBeInTheDocument();
+    expect(screen.getByText('Workspace (persistent)')).toBeInTheDocument();
+    expect(screen.getByText('PVC server-agent-server-workspace')).toBeInTheDocument();
+    expect(screen.getByText('20Gi')).toBeInTheDocument();
+    expect(screen.getByText(/storageClass standard/)).toBeInTheDocument();
+    expect(screen.queryByText(/Ephemeral storage:/)).not.toBeInTheDocument();
+  });
+
+  it('states clearly that storage is ephemeral when persistence is not configured', async () => {
+    renderAgentDetailPage('default', 'opencode-agent');
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Storage' })).toBeInTheDocument();
+    });
+
+    expect(screen.getByText(/Ephemeral storage:/)).toBeInTheDocument();
+    expect(screen.getByText(/lost when the server Pod restarts/)).toBeInTheDocument();
+  });
 });

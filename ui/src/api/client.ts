@@ -619,6 +619,7 @@ export interface Agent {
   conditions?: Condition[];
   serverStatus?: ServerStatusInfo;
   workerStatus?: WorkerStatus;
+  persistence?: CreatePersistenceConfig;
 }
 
 export interface AgentTemplate {

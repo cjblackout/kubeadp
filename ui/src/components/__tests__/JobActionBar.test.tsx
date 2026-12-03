@@ -50,7 +50,10 @@ describe('JobActionBar retry', () => {
         </ToastProvider>
       </QueryClientProvider>,
     );
-    expect(screen.getByRole('alert')).toHaveTextContent(/lost/i);
+    // A lost job shows no error banner here (the lost explanation lives in the
+    // Worker Job panel) and must not call any worker endpoint.
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByText(/Worker actions are unavailable/i)).toBeInTheDocument();
     expect(screen.queryByText('Retry')).toBeNull();
   });
 

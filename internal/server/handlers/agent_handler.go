@@ -244,6 +244,8 @@ func agentToResponse(agent *kubeadpv1alpha1.Agent) types.AgentResponse {
 		resp.Share = shareInfo
 	}
 
+	resp.Persistence = agent.Spec.Persistence
+
 	resp.Conditions = conditionsToResponse(agent.Status.Conditions)
 
 	// Always populate server status (Agent is always a running instance)

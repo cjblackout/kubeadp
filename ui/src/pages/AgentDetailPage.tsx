@@ -877,6 +877,55 @@ function AgentDetailPage() {
               </div>
             )}
 
+            {/* Storage */}
+            {(() => {
+              const persistence = agent.persistence;
+              const volumes = [
+                persistence?.sessions
+                  ? {
+                      label: 'Sessions',
+                      pvc: `${agent.name}-server-sessions`,
+                      size: persistence.sessions.size || '1Gi',
+                      storageClassName: persistence.sessions.storageClassName,
+                    }
+                  : null,
+                persistence?.workspace
+                  ? {
+                      label: 'Workspace',
+                      pvc: `${agent.name}-server-workspace`,
+                      size: persistence.workspace.size || '10Gi',
+                      storageClassName: persistence.workspace.storageClassName,
+                    }
+                  : null,
+              ].filter(Boolean) as { label: string; pvc: string; size: string; storageClassName?: string }[];
+              return (
+                <div>
+                  <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-4">Storage</h3>
+                  {volumes.length > 0 ? (
+                    <div className="space-y-2">
+                      {volumes.map((vol) => (
+                        <div key={vol.label} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
+                          <div className="flex items-center justify-between gap-3">
+                            <span className="text-sm font-medium text-stone-800">{vol.label} (persistent)</span>
+                            <span className="text-xs text-stone-500 font-mono">{vol.size}</span>
+                          </div>
+                          <p className="text-xs text-stone-500 mt-1 font-mono break-all">
+                            PVC {vol.pvc}
+                            {vol.storageClassName ? ` · storageClass ${vol.storageClassName}` : ' · default storage class'}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="bg-stone-50 rounded-lg p-3 border border-stone-100 text-xs text-stone-600">
+                      Ephemeral storage: no persistent volumes are configured for this Agent. Session data and workspace
+                      files are lost when the server Pod restarts.
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
             {/* Runtime */}
             {(agent.workspaceDir || agent.serviceAccountName) && (
               <div>
