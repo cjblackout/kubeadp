@@ -106,6 +106,43 @@ status:
       status: "True"
     - type: ServerHealthy
       status: "True"
+    - type: InstructionsLoaded
+      status: "True"
+      reason: Loaded
+      message: Worker loaded global instructions from /etc/kubeadp-agent/instructions/global.md (412 bytes)
+    - type: MountsVisible
+      status: "True"
+      reason: Visible
+      message: All mounted files and environment variables are visible to jobs
 ```
+
+### Global instructions condition (`InstructionsLoaded`)
+
+The controller asks the worker's `/api/v1/info` endpoint how the global
+instructions file resolves (see [Global Instructions for Worker
+Jobs](agent-configuration.md)). It never reads the file contents — only the
+state. The condition mirrors that state:
+
+| Condition state | `status` / `reason` | Explanation |
+|---|---|---|
+| File loaded | `True` / `Loaded` | The worker read the global instructions file; the message names the path and size in bytes. |
+| Not configured | `False` / `NotConfigured` | No global instructions file is mounted and `KUBEADP_INSTRUCTIONS_FILE` is unset; jobs run without a global instructions block. Informational only — no event is emitted. |
+| Configured but unreadable | `False` / `Missing` | The instructions file is configured but the worker could not read it (file absent, not a regular file, or unreadable). Emits a `Warning` event `InstructionsMissing`; this is why jobs log `instructions: global file ... not present; continuing without it`. |
+
+### Mount visibility condition (`MountsVisible`)
+
+Jobs run inside a sandbox with their own `HOME` and a private `/tmp`, so a file
+mounted into the worker pod is only visible to jobs if the mount is *also* made
+visible through `worker.sandbox.roPaths` / `worker.sandbox.envAllow` — see
+[Job Sandbox Visibility (roPaths and envAllow)](agent-configuration.md). The
+controller inspects the Agent's (and its template's) `podSpec.extraVolumeMounts`,
+`extraEnv`, and credentials, and reports:
+
+| Condition state | `status` / `reason` | Explanation |
+|---|---|---|
+| Everything visible | `True` / `Visible` | All mounted files and environment variables are reachable from jobs. |
+| Something hidden | `False` / `Invisible` | Some mounted file or environment variable is invisible to jobs (e.g. mounted under `/tmp`, which jobs replace with a private tmpfs, without a matching `roPaths` entry). The message names each offending mount / env var and the fix. Emits a `Warning` event `MountsInvisible`. |
+
+The dashboard Agent page renders these conditions in plain words.
 
 See [Getting Started](../getting-started.md) for a complete walkthrough.

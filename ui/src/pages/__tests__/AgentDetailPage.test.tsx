@@ -167,6 +167,18 @@ describe('AgentDetailPage', () => {
     });
   });
 
+  it('describes instructions and mount visibility conditions in plain words', async () => {
+    renderAgentDetailPage('test', 'server-agent');
+
+    await waitFor(() => {
+      expect(screen.getByText('Global instructions: loaded')).toBeInTheDocument();
+    });
+
+    expect(screen.getByText(/Worker loaded global instructions from \/etc\/kubeadp-agent\/instructions\/global\.md/)).toBeInTheDocument();
+    expect(screen.getByText('Mounted files or env vars hidden from jobs')).toBeInTheDocument();
+    expect(screen.getByText(/worker\.sandbox\.roPaths/)).toBeInTheDocument();
+  });
+
   it('shows "Create Job" button', async () => {
     renderAgentDetailPage('default', 'opencode-agent');
 

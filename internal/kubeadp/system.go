@@ -11,15 +11,16 @@ import (
 
 // ServerInfo represents the server snapshot returned by GET /api/v1/info.
 type ServerInfo struct {
-	BootID     string          `json:"boot_id,omitempty"`
-	Server     map[string]any  `json:"server,omitempty"`
-	Config     map[string]any  `json:"config,omitempty"`
-	Capacity   map[string]any  `json:"capacity,omitempty"`
-	Disk       map[string]any  `json:"disk,omitempty"`
-	Auth       map[string]any  `json:"auth,omitempty"`
-	Toolchains map[string]any  `json:"toolchains,omitempty"`
-	Sandbox    map[string]any  `json:"sandbox,omitempty"`
-	Raw        json.RawMessage `json:"-"`
+	BootID       string          `json:"boot_id,omitempty"`
+	Server       map[string]any  `json:"server,omitempty"`
+	Config       map[string]any  `json:"config,omitempty"`
+	Capacity     map[string]any  `json:"capacity,omitempty"`
+	Disk         map[string]any  `json:"disk,omitempty"`
+	Auth         map[string]any  `json:"auth,omitempty"`
+	Toolchains   map[string]any  `json:"toolchains,omitempty"`
+	Sandbox      map[string]any  `json:"sandbox,omitempty"`
+	Instructions map[string]any  `json:"instructions,omitempty"`
+	Raw          json.RawMessage `json:"-"`
 }
 
 func (s *ServerInfo) UnmarshalJSON(b []byte) error {
@@ -48,6 +49,7 @@ func (s *ServerInfo) UnmarshalJSON(b []byte) error {
 		decodeMap("auth", &s.Auth)
 		decodeMap("toolchains", &s.Toolchains)
 		decodeMap("sandbox", &s.Sandbox)
+		decodeMap("instructions", &s.Instructions)
 		return nil
 	}
 	*s = ServerInfo(aux)

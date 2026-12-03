@@ -291,6 +291,164 @@ The following fields can only be set on Agent (not on AgentTemplate):
 
 See [Agent Templates](agent-templates.md) for merge behavior when using `templateRef`.
 
+## Global Instructions for Worker Jobs
+
+Every Worker Agent's job process is started with a set of "global instructions" that the
+agent embeds into each job's context (an `AGENTS.md`-style block). This is how you give
+every job the same organizational rules — code style, commit conventions, security
+reminders — without repeating them per Job.
+
+The instructions are read by `kubeadp-agent worker` from the file named by the
+`KUBEADP_INSTRUCTIONS_FILE` environment variable, defaulting to
+`/etc/kubeadp-agent/instructions/global.md`. When the file is present it is loaded as the
+global block; when it is absent the worker logs
+`instructions: global file ... not present; continuing without it` and jobs simply run
+without a global block.
+
+The worker pod does **not** mount this file by default. Mount a ConfigMap at the default
+path with `podSpec.extraVolumes` + `podSpec.extraVolumeMounts` (which apply to the worker
+container):
+
+```yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: agent-global-instructions
+data:
+  global.md: |
+    # Global instructions
+
+    Always prefix commit messages with the ticket id.
+    Run `go test ./...` before opening a PR in this repo.
+    Never print or log API tokens.
+
+---
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: instructed-agent
+spec:
+  profile: "Worker agent with global instructions for every job"
+  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
+  workspaceDir: /workspace
+  serviceAccountName: kubeadp-agent
+  podSpec:
+    extraVolumes:
+      - name: global-instructions
+        configMap:
+          name: agent-global-instructions
+          items:
+            - key: global.md
+              path: global.md
+    extraVolumeMounts:
+      - name: global-instructions
+        mountPath: /etc/kubeadp-agent/instructions/global.md
+        subPath: global.md
+        readOnly: true
+```
+
+Notes:
+
+- `subPath: global.md` mounts the single ConfigMap key as a regular file at the exact
+  default path. Without `subPath` the ConfigMap would be mounted as a directory and the
+  worker would report the file as unreadable.
+- Point `KUBEADP_INSTRUCTIONS_FILE` at a different path via `podSpec.extraEnv` if you
+  prefer to keep the file outside `/etc/kubeadp-agent` (for example to avoid clashing with
+  a future managed mount), then mount the ConfigMap there instead.
+- The instructions file is read by the worker control plane, **not** by the job's sandbox,
+  so it does not need to be listed in `worker.sandbox.roPaths`.
+- Per-engine materialization details are in the agent documentation
+  (`src/kubeadp-agent/DOCS.md`) and SPEC; per-session instruction files under
+  `/etc/kubeadp-agent/instructions/sessions/` (or `KUBEADP_INSTRUCTIONS_SESSIONS_DIR`) are
+  layered on top of the global file.
+
+## Job Sandbox Visibility (`roPaths` and `envAllow`)
+
+A Job runs inside a sandbox with **its own `HOME` and a private `/tmp`**. The sandbox is
+separate from the Agent pod's filesystem and environment:
+
+- Files you plant under the pod's `/tmp`, or under the server container's `HOME`, are
+  **not** visible inside a job — the job has its own private `/tmp` and its own `HOME`
+  (`/data/sessions/home` with `persistence.sessions`, else `/tmp`, ephemeral).
+- An environment variable set on the worker pod is only passed to the job process when its
+  name is on the sandbox allow-list.
+
+To give jobs a file, mount it **outside `/tmp`** and (for read access from inside the job)
+list its directory in `worker.sandbox.roPaths`; to give jobs an environment variable, list
+its name in `worker.sandbox.envAllow`. Example — a kubeconfig for a CI cluster:
+
+```yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ci-kubeconfig
+data:
+  kubeconfig: |
+    apiVersion: v1
+    clusters:
+      - cluster:
+          server: https://ci.example.com
+        name: ci
+    contexts:
+      - context:
+          cluster: ci
+          user: agent
+        name: ci
+    current-context: ci
+    users:
+      - name: agent
+        user:
+          token: REDACTED
+
+---
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: ci-agent
+spec:
+  profile: "Worker agent with CI kubeconfig available to jobs"
+  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
+  workspaceDir: /workspace
+  serviceAccountName: kubeadp-agent
+  worker:
+    sandbox:
+      # The directory holding the kubeconfig is mounted read-only into the job sandbox.
+      roPaths:
+        - /etc/ci-kubeconfig
+      # The variable pointing at the kubeconfig reaches the job process.
+      envAllow:
+        - CI_KUBECONFIG
+  podSpec:
+    extraVolumes:
+      - name: ci-kubeconfig
+        configMap:
+          name: ci-kubeconfig
+          items:
+            - key: kubeconfig
+              path: kubeconfig
+    extraVolumeMounts:
+      - name: ci-kubeconfig
+        mountPath: /etc/ci-kubeconfig/kubeconfig
+        subPath: kubeconfig
+        readOnly: true
+    extraEnv:
+      - name: CI_KUBECONFIG
+        value: /etc/ci-kubeconfig/kubeconfig
+```
+
+A job can then run `kubectl --kubeconfig "$CI_KUBECONFIG" get nodes`.
+
+Rules of thumb:
+
+- Mount paths are directories; list the mount **directory** (here `/etc/ci-kubeconfig`),
+  not the file, in `roPaths`. Paths must be absolute and must not contain `..`.
+- `envAllow` accepts exact names or trailing-star patterns such as `MY_*`.
+- `OPENCODE_*`, the `env` names of `credentials`, and the proxy variables of `spec.proxy`
+  reach jobs without listing them. Git tokens of Git contexts never reach jobs.
+- Values set via `podSpec.extraEnv` with `valueFrom` (Secrets/ConfigMaps) that you want in
+  jobs work the same way: put the variable's *name* in `envAllow`; the sandbox passes the
+  value through, it is never written to a file or logged.
+
 ## Agent Roles (`worker` vs `orchestrator`) and `repo-sync`
 
 Agents support `spec.role`:
