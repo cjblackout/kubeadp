@@ -265,7 +265,7 @@ ensure_mock_llm() {
   for try in 1 2 3 4 5; do
     if kctl -n "$STRESS_NS" create configmap mock-llm-script \
         --from-file=mock.py="${SCRIPT_DIR}/mock-llm/mock.py" \
-        --dry-run=client -o yaml | kctl -n "$STRESS_NS" apply -f - >/dev/null \
+        --dry-run=client -o yaml | kctl -n "$STRESS_NS" apply --server-side --force-conflicts -f - >/dev/null \
       && kctl apply -f "${SCRIPT_DIR}/manifests/01-mock-llm.yaml" >/dev/null; then
       ok=1; break
     fi
