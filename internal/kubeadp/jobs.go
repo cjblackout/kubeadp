@@ -30,6 +30,14 @@ type JobLiveness struct {
 	PIDAlive          *bool  `json:"pid_alive,omitempty"`
 	PIDStartTimeMatch *bool  `json:"pid_start_time_match,omitempty"`
 	LastActivityAt    string `json:"last_activity_at,omitempty"`
+	// HasBusyChild is true when the worker observed at least one live
+	// (non-zombie) descendant process at the sample time. A job with a busy
+	// child is never considered stalled even when idle. Nil means the worker
+	// could not assess children (e.g. /proc unavailable) -- stall detection
+	// then falls back to the idle-time rule and treats the job conservatively.
+	HasBusyChild *bool `json:"busy_child,omitempty"`
+	// ChildCount is the number of live descendant processes observed, when known.
+	ChildCount *int32 `json:"child_count,omitempty"`
 }
 
 // StartRequest is the request body for POST /api/v1/jobs.
@@ -205,6 +213,22 @@ func (j *Job) unmarshalTolerant(b []byte) error {
 			}
 			if r, ok := liveObj["last_activity_at"]; ok {
 				if err := json.Unmarshal(r, &l.LastActivityAt); err != nil {
+					TolerantDecodeFallbacks.Add(1)
+				}
+			}
+			if r, ok := liveObj["busy_child"]; ok {
+				var v bool
+				if err := json.Unmarshal(r, &v); err == nil {
+					l.HasBusyChild = &v
+				} else {
+					TolerantDecodeFallbacks.Add(1)
+				}
+			}
+			if r, ok := liveObj["child_count"]; ok {
+				var v int32
+				if err := json.Unmarshal(r, &v); err == nil {
+					l.ChildCount = &v
+				} else {
 					TolerantDecodeFallbacks.Add(1)
 				}
 			}

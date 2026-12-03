@@ -28,10 +28,15 @@ import (
 //   - A retry of a finished Job is admitted like a new Job: slot, quota, a suspended or not ready
 //     server. Until it is admitted it stays in spec.actionRequests without a status.actions entry.
 //   - A worker that refuses the start because its own max_parallel is reached is a wait, not a failure.
-//   - A retry waits at most actionQueueTimeout; then it is recorded as failed. Killing or stopping the
-//     Job cancels its waiting retries.
+//   - A retry waiting because the Agent is only busy (slot, worker parallel limit or start quota) waits
+//     without limit, like a Queued Job: it stays visible in the ActionQueued condition and remains
+//     cancellable. Only a wait that can never make progress — the Agent suspended or its server not
+//     ready — is time-boxed by actionQueueTimeout, after which the retry is recorded as failed.
+//     Killing or stopping the Job cancels its waiting retries.
 
-// actionQueueTimeout is how long a retry waits for the Agent before it is recorded as failed.
+// actionQueueTimeout is how long a retry waits before it is recorded as failed when the wait is
+// pointless (the Agent is suspended or its server is not ready). Watches due to a merely busy Agent
+// are not limited by this timeout and may last indefinitely.
 var actionQueueTimeout = 30 * time.Minute
 
 // waiterSince reports whether the Job waits for its Agent and since when.
@@ -55,6 +60,27 @@ func waiterSince(job *kubeadpv1alpha1.Job) (time.Time, bool) {
 func actionQueued(job *kubeadpv1alpha1.Job) bool {
 	c := meta.FindStatusCondition(job.Status.Conditions, kubeadpv1alpha1.ConditionTypeActionQueued)
 	return c != nil && c.Status == metav1.ConditionTrue
+}
+
+// actionQueuedReason returns the reason of the ActionQueued condition ("" when
+// the Job does not wait), used to tell a pointless wait from a busy Agent.
+func actionQueuedReason(job *kubeadpv1alpha1.Job) string {
+	c := meta.FindStatusCondition(job.Status.Conditions, kubeadpv1alpha1.ConditionTypeActionQueued)
+	if c == nil || c.Status != metav1.ConditionTrue {
+		return ""
+	}
+	return c.Reason
+}
+
+// actionWaitIsPointless reports whether a queued retry's wait is not worth
+// keeping forever, so the actionQueueTimeout should drop it. Waiting because the
+// Agent is only busy (its max_concurrent_jobs slots, the worker's own
+// max_parallel, or the start quota) is a real wait like a Queued Job's: it must
+// last without limit and stay cancellable. Waiting because the Agent is
+// suspended (or its server is persistently not ready) cannot make progress, so
+// there the timeout still applies.
+func actionWaitIsPointless(job *kubeadpv1alpha1.Job) bool {
+	return actionQueuedReason(job) == kubeadpv1alpha1.ReasonActionWaitingForAgent
 }
 
 // waitsBehind reports whether a waiter that started waiting at (t, name) goes before (since, self).
