@@ -88,11 +88,12 @@
 //!
 //! ## Engine selection defaults (E1)
 //!
-//! The engine registry's per-role default (selection precedence level 3) is
-//! configured with `[worker] default_engine` (jobs) and
-//! `[orchestrator] default_session_engine` (sessions). Like every other key
-//! these are lower-case scalars mapping 1:1 to environment variables; they
-//! are unused until E3/E5 route jobs/sessions behind the engine trait.
+//! The engine registry default is configured with `[worker] default_engine`
+//! (jobs). `[orchestrator] default_session_engine` is the Agent's engine: the
+//! operator always passes it (`AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE`) and
+//! the daemon runs every session on it — there is no per-session override and
+//! no silent fallback to another engine. Like every other key these are
+//! lower-case scalars mapping 1:1 to environment variables.
 //!
 //! ## Secrets
 //!

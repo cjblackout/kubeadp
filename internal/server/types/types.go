@@ -40,7 +40,6 @@ type AgentSessionSpecResponse struct {
 	RepoRef              string   `json:"repoRef,omitempty"`
 	SessionID            string   `json:"sessionID,omitempty"`
 	RemoteName           string   `json:"remoteName,omitempty"`
-	Engine               string   `json:"engine,omitempty"`
 	ClaudeArgs           []string `json:"claudeArgs,omitempty"`
 	InstructionsName     string   `json:"instructionsName,omitempty"`
 	InstructionsKey      string   `json:"instructionsKey,omitempty"`
@@ -114,10 +113,10 @@ type TeamListResponse struct {
 }
 
 // CreateAgentSessionRequest represents a request to create an AgentSession.
+// The engine is always the Agent's resolved engine; it is not settable here.
 type CreateAgentSessionRequest struct {
 	Name      string `json:"name"`
 	AgentName string `json:"agentName"`
-	Engine    string `json:"engine,omitempty"`
 	Sandbox   *bool  `json:"sandbox,omitempty"`
 }
 

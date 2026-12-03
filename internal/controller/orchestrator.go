@@ -137,7 +137,6 @@ type supervisorSession struct {
 	Name               string            `json:"name"`
 	Workdir            string            `json:"workdir"`
 	SessionID          string            `json:"session_id"`
-	Engine             string            `json:"engine,omitempty"`
 	ClaudeArgs         []string          `json:"claude_args"`
 	InstructionsFile   string            `json:"instructions_file,omitempty"`
 	ReadinessPollSecs  *int32            `json:"readiness_poll_secs,omitempty"`
@@ -174,9 +173,6 @@ func renderSupervisorSession(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.Ag
 		KillGraceSecs: s.Spec.KillGraceSecs, MaxCrashes: s.Spec.MaxCrashes,
 		CrashWindowSecs: s.Spec.CrashWindowSecs, FailedCooldownSecs: s.Spec.FailedCooldownSecs,
 		Sandbox: s.Spec.Sandbox,
-	}
-	if s.Spec.Engine != nil {
-		out.Engine = string(*s.Spec.Engine)
 	}
 	if s.Spec.Instructions != nil {
 		out.InstructionsFile = path.Join(InstructionsMountPath, sessionsDirName, s.Name+".md")
@@ -420,16 +416,14 @@ func applyOrchestrator(dep *appsv1.Deployment, agent *kubeadpv1alpha1.Agent, age
 			corev1.EnvVar{Name: "A2A_SELF_PREFIX", Value: svc},
 			corev1.EnvVar{Name: "KUBEADP_A2A_URL", Value: fmt.Sprintf("http://%s.%s.svc:%d", svc, agent.Namespace, port)})
 	}
+	// The orchestrator runs every session on the Agent's resolved engine (the
+	// same resolution the worker path uses). It is always passed, regardless
+	// of whether a supervisor block is present, so a session can never fall
+	// back to a different engine's binary.
+	env = append(env, corev1.EnvVar{Name: "AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE", Value: agentCfg.resolveDefaultEngine()})
 	if sv := o.Supervisor; sv != nil {
 		if sv.ClaudeSessionArgs != "" {
 			env = append(env, corev1.EnvVar{Name: "CLAUDE_SESSION_ARGS", Value: sv.ClaudeSessionArgs})
-		}
-		engine := sv.DefaultSessionEngine
-		if engine == nil {
-			engine = agentCfg.engine
-		}
-		if engine != nil {
-			env = append(env, corev1.EnvVar{Name: "AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE", Value: string(*engine)})
 		}
 	}
 	main.Env = setEnv(main.Env, env...)

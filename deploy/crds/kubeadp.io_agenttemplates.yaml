@@ -704,15 +704,6 @@ spec:
                         description: DefaultSandbox is the sandbox setting of generated
                           sessions.
                         type: boolean
-                      defaultSessionEngine:
-                        description: |-
-                          DefaultSessionEngine is the engine of sessions that do not set one
-                          (default_session_engine). Falls back to spec.engine.
-                        enum:
-                        - opencode
-                        - agy
-                        - claude
-                        type: string
                       heartbeatIntervalSecs:
                         description: HeartbeatIntervalSecs is the heartbeat write
                           interval.

@@ -655,7 +655,6 @@ export interface AgentSessionSpec {
   repoRef?: string;
   sessionID?: string;
   remoteName?: string;
-  engine?: string;
   claudeArgs?: string[];
   instructionsName?: string;
   instructionsKey?: string;
@@ -745,7 +744,6 @@ export interface TeamListResponse {
 export interface CreateAgentSessionRequest {
   name: string;
   agentName: string;
-  engine?: string;
   sandbox?: boolean;
 }
 

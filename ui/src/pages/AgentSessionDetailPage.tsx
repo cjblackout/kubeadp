@@ -51,10 +51,6 @@ function SessionConfigTab({ spec, configHash, conditions }: {
             <dt className="text-[11px] text-stone-400">Agent</dt>
             <SpecValue value={spec?.agentRef ?? '-'} />
           </div>
-          <div className="bg-stone-50 p-3 rounded-lg border border-stone-100">
-            <dt className="text-[11px] text-stone-400">Engine</dt>
-            <SpecValue value={spec?.engine ?? '-'} />
-          </div>
           <SpecRow label="Repo" value={spec?.repoURL ? `${spec.repoURL}${spec.repoRef ? ` @ ${spec.repoRef}` : ''}` : undefined} />
           <SpecRow label="Claude Args" value={claudeArgs || undefined} />
           <SpecRow label="Instructions" value={spec?.instructionsName ? `${spec.instructionsName}${spec.instructionsKey ? `:${spec.instructionsKey}` : ''}` : undefined} />

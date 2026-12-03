@@ -914,11 +914,15 @@ async fn models_cmd(
     Extension(engines): Extension<Arc<EngineRegistry>>,
 ) -> Response {
     let config = Arc::clone(&config);
+    // The model list must come from the daemon's own engine, never another
+    // engine's binary. On an orchestrator that is the Agent's session engine
+    // (operator-passed `default_session_engine`); on a worker it is the job
+    // default engine. Never a cross-engine fallback.
     let engine_id = config
-        .default_engine
-        .as_deref()
-        .unwrap_or("agy")
-        .to_string();
+        .default_session_engine
+        .clone()
+        .or_else(|| config.default_engine.clone())
+        .unwrap_or_else(|| "agy".to_string());
     let Some(engine) = engines.engine(&engine_id) else {
         return (
             StatusCode::INTERNAL_SERVER_ERROR,

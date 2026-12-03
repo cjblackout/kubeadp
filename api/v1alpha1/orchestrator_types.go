@@ -122,11 +122,6 @@ type OrchestratorSupervisor struct {
 	// +kubebuilder:validation:MaxLength=1024
 	ClaudeSessionArgs string `json:"claudeSessionArgs,omitempty"`
 
-	// DefaultSessionEngine is the engine of sessions that do not set one
-	// (default_session_engine). Falls back to spec.engine.
-	// +optional
-	DefaultSessionEngine *AgentEngine `json:"defaultSessionEngine,omitempty"`
-
 	// ClaudeConfigDir is the base Claude configuration directory.
 	// +optional
 	// +kubebuilder:validation:MaxLength=4096

@@ -54,6 +54,24 @@ type agentConfig struct {
 	template               *kubeadpv1alpha1.AgentTemplate            // Resolved AgentTemplate (when spec.templateRef is set)
 }
 
+// resolveDefaultEngine resolves the single engine an Agent's daemon runs every
+// session/job on. The Agent's own engine (already template-merged by
+// MergeAgentWithTemplate) wins; otherwise the typed worker default applies;
+// otherwise the platform default ("opencode"). The orchestrator and the
+// worker/server both derive their per-role default from here so the engine a
+// session lands on is always the Agent's engine, never a per-session override
+// and never a silent fallback to another engine.
+func (c agentConfig) resolveDefaultEngine() string {
+	const def = "opencode"
+	if c.engine != nil && *c.engine != "" {
+		return string(*c.engine)
+	}
+	if c.worker != nil && c.worker.DefaultEngine != nil && *c.worker.DefaultEngine != "" {
+		return string(*c.worker.DefaultEngine)
+	}
+	return def
+}
+
 // ResolveAgentConfig extracts configuration from the Agent spec.
 func ResolveAgentConfig(agent *kubeadpv1alpha1.Agent) agentConfig {
 	cfg := agentConfig{

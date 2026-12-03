@@ -75,10 +75,9 @@ Engines build their process launch parameters and dispatch lifecycle operations 
 
 ### 2.3 Engine Selection Precedence
 
-Engine resolution (`EngineRegistry::resolve(kind, request, configured)`) follows a strict three-tier precedence independent of pod role:
-1. **Explicit Request**: Specified via `--engine <name>` on `agent-run start`, the `engine` string in `POST /api/v1/jobs`, or the `engine` field in a session definition.
-2. **Configuration**: Configured via `default_engine` (for jobs) or `default_session_engine` (for sessions).
-3. **Kind Default**: Built-in fallback defaulting to `agy` for `RunKind::Job` and `claude` for `RunKind::Session`.
+Engine resolution (`EngineRegistry::resolve(kind, request, configured)`) is strict and independent of pod role:
+- **Jobs**: explicit request (`--engine <name>` on `agent-run start`, the `engine` string in `POST /api/v1/jobs`) > configured `default_engine` > kind default `agy`.
+- **Sessions**: no explicit request and no kind default. Every session runs on the Agent's engine — the configured `default_session_engine`, which the operator always passes (`AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE`). The daemon uses it for every session, refuses a per-session `engine` override in the sessions API with a clear `400`, and has no silent `claude`/`agy`/`opencode` fallback.
 
 If an unknown or unregistered engine identifier is requested, the API returns HTTP 400 (`{"code": "unknown_engine"}`). If a known engine lacks support for the requested operation, the API returns HTTP 501 (`{"code": "unsupported", "engine": "<name>"}`).
 
