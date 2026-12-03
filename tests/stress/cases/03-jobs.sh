@@ -101,6 +101,7 @@ EOF
 }
 
 _check_worker_job_running() {
+  [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   [[ "$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$1" -o jsonpath='{.status.worker.status}' 2>/dev/null)" == "running" ]]
 }
 
