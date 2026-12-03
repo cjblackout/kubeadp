@@ -207,6 +207,7 @@ warmup_worker() {
     STRESS_WARMUP_OK=1
     return 0
   fi
+  ensure_worker_agent "stress-worker" "opencode" || true
   if ! require_agent_ready "stress-worker"; then
     CASE_FAIL_REASON="warm-up skipped: ${CASE_FAIL_REASON:-worker not ready}"
     record_result "setup_warmup" "skip" "0" "$CASE_FAIL_REASON"
