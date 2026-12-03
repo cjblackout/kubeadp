@@ -718,6 +718,12 @@ pub fn job_to_json(
     let mut value = serde_json::to_value(meta)?;
     value["status"] = serde_json::json!(status.as_str());
     value["live"] = serde_json::to_value(compute_live_info(meta, status, state_root))?;
+    // The empty default repository is not a listed project: jobs that run on
+    // it are shown as having no project (the stored name is kept in the state
+    // store and still accepted for worktree resolution).
+    value["project"] = serde_json::json!(crate::core::workspace_layout::display_project(
+        &meta.project
+    ));
     Ok(value)
 }
 

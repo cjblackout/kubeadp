@@ -387,6 +387,21 @@ async fn apply_session(
         );
     }
 
+    // Engine isolation: a session always runs on its Agent's engine, which the
+    // operator passes as the daemon's default session engine. The sessions API
+    // must never honour a per-session engine override, so refuse any body that
+    // carries a top-level "engine" key (checked before SessionConfig is parsed,
+    // since that field no longer exists).
+    if let Ok(Value::Object(fields)) = serde_json::from_slice::<Value>(&body) {
+        if fields.contains_key("engine") {
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                "engine_not_allowed",
+                "a per-session 'engine' override is not supported; the session always runs on its Agent's engine",
+            );
+        }
+    }
+
     let mut cfg: crate::orchestrate::config::SessionConfig = match serde_json::from_slice(&body) {
         Ok(c) => c,
         Err(e) => {
@@ -1071,9 +1086,10 @@ pub fn deliver_message(
     // cold server): the caller answers a retryable 503 `not_ready` instead of
     // the 409 `not_running` a dead/missing server produces.
     let mut server_not_ready = false;
-    // The engine this session runs on (E5 cross-use): read from the
-    // resolved session state (the supervisor seeded it there when it spawned
-    // the thread) and fall back to the config's effective engine. It selects
+    // The engine this session runs on (E5 cross-use): read from the resolved
+    // session state (the supervisor seeded it there when it spawned the
+    // thread), falling back to the Agent's engine (core config
+    // `default_session_engine`, always passed by the operator). It selects
     // the PTY payload format: claude gets the bracketed paste (so newlines
     // never submit early), agy gets a single stream-json user NDJSON line
     // (agy's live stdin contract, see `core::a2a_live::frame_user_line`).
@@ -1085,9 +1101,13 @@ pub fn deliver_message(
         st.sessions
             .get(name)
             .and_then(|s| s.engine.clone())
-            .unwrap_or_else(|| control.config.effective_engine(None))
+            .or_else(|| {
+                crate::core::config::Config::load()
+                    .ok()
+                    .and_then(|c| c.default_session_engine)
+            })
     };
-    if engine == "agy" && control.rw_attached.load(Ordering::SeqCst) {
+    if engine.as_deref() == Some("agy") && control.rw_attached.load(Ordering::SeqCst) {
         return DeliverOutcome::InteractiveAttached;
     }
     // Whether this call consumed the (session, sender) message budget; refunded
@@ -1122,7 +1142,8 @@ pub fn deliver_message(
             let deadline = Instant::now() + crate::orchestrate::pty::PTY_WRITE_TOTAL_DEADLINE;
             let core_config = crate::core::config::Config::load().unwrap_or_default();
             let registry = crate::engine::EngineRegistry::with_builtin(&core_config);
-            let resolved = registry.resolve(crate::engine::RunKind::Session, Some(&engine), None);
+            let resolved =
+                registry.resolve(crate::engine::RunKind::Session, engine.as_deref(), None);
             // A server-backed engine (opencode) delivers over its own channel
             // instead of the PTY and never falls back to the PTY (`opencode
             // serve` has no stdin consumer, so the text would be lost). Every
@@ -1259,7 +1280,6 @@ mod tests {
                 name: "sess-a".to_string(),
                 workdir: std::path::PathBuf::from("/tmp"),
                 session_id: "session-a".to_string(),
-                engine: None,
                 claude_binary: std::path::PathBuf::from("/bin/true"),
                 claude_args: vec![],
                 agy_binary: std::path::PathBuf::from("agy"),

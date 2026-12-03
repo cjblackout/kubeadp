@@ -179,12 +179,8 @@ func (h *AgentSessionHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var engine *kubeadpv1alpha1.AgentEngine
-	if req.Engine != "" {
-		eng := kubeadpv1alpha1.AgentEngine(req.Engine)
-		engine = &eng
-	}
-
+	// The engine is always the Agent's resolved engine; it is not settable on
+	// a session. Any "engine" field in the request body is ignored.
 	session := &kubeadpv1alpha1.AgentSession{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      req.Name,
@@ -194,7 +190,6 @@ func (h *AgentSessionHandler) Create(w http.ResponseWriter, r *http.Request) {
 			AgentRef: kubeadpv1alpha1.LocalAgentReference{
 				Name: req.AgentName,
 			},
-			Engine:  engine,
 			Sandbox: req.Sandbox,
 		},
 	}
@@ -424,9 +419,6 @@ func specToResponse(spec kubeadpv1alpha1.AgentSessionSpec) *types.AgentSessionSp
 	if spec.Repo != nil {
 		resp.RepoURL = spec.Repo.URL
 		resp.RepoRef = spec.Repo.Ref
-	}
-	if spec.Engine != nil {
-		resp.Engine = string(*spec.Engine)
 	}
 	if spec.Instructions != nil {
 		resp.InstructionsName = spec.Instructions.Name

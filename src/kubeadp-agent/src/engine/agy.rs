@@ -1289,7 +1289,6 @@ some non-json noise line
             name: "test-sess".to_string(),
             workdir: PathBuf::from("/workspace/repo"),
             session_id: "sid-123".to_string(),
-            engine: Some("agy".to_string()),
             claude_binary: PathBuf::from("claude"),
             claude_args: vec![],
             agy_binary: PathBuf::from("/opt/tools/agy"),

@@ -205,17 +205,25 @@ func buildJobSubmitCommand(job *kubeadpv1alpha1.Job, cfg agentConfig, serverURL,
 	return cmd
 }
 
-// workspaceInitScript returns the shell snippet that creates the default
-// project repository once (idempotent) and runs the worker command. The job API
-// creates a git worktree of a project, so the project must be a repository with
-// at least one commit. When one or more homeDirs are given (e.g. HOME on a
-// persistent session volume), each is created first so the shell and the engine
-// have a writable home.
+// workspaceInitScript returns the shell snippet that prepares the default
+// project repository and runs the worker command. The job API creates a git
+// worktree of a project, so the project must be a repository with at least one
+// commit. The default repository lives in the projects directory
+// (<workspaceDir>/projects/<DefaultJobProject>); the legacy direct path
+// (<workspaceDir>/<DefaultJobProject>) is kept as a compatibility symlink. A
+// pre-existing repository at the legacy path is moved into the projects
+// directory (data is preserved). When one or more homeDirs are given (e.g. HOME
+// on a persistent session volume), each is created first so the shell and the
+// engine have a writable home.
 func workspaceInitScript(workspaceDir, workerCommand string, homeDirs ...string) string {
-	repo := path.Join(workspaceDir, DefaultJobProject)
+	projectsDir := ProjectsDir(workspaceDir)
+	repo := path.Join(projectsDir, DefaultJobProject)
+	legacy := path.Join(workspaceDir, DefaultJobProject)
 	init := fmt.Sprintf(
-		`mkdir -p %[1]s && if [ ! -d %[1]s/.git ]; then git -C %[1]s init -q -b main && git -C %[1]s -c user.name=kubeadp -c user.email=kubeadp@localhost commit -q --allow-empty -m "kubeadp: initial commit"; fi; %[2]s`,
-		shellEscape(repo), workerCommand)
+		`mkdir -p %[1]s; if [ -d %[3]s/.git ] && [ ! -d %[4]s ]; then mv %[3]s %[4]s; fi; `+
+			`if [ ! -d %[4]s/.git ]; then mkdir -p %[4]s && git -C %[4]s init -q -b main && git -C %[4]s -c user.name=kubeadp -c user.email=kubeadp@localhost commit -q --allow-empty -m "kubeadp: initial commit"; fi; `+
+			`if [ ! -L %[3]s ] && [ ! -d %[3]s ]; then ln -sfn %[4]s %[3]s; fi; %[2]s`,
+		shellEscape(projectsDir), workerCommand, shellEscape(legacy), shellEscape(repo))
 	for _, home := range homeDirs {
 		init = "mkdir -p " + shellEscape(home) + " && " + init
 	}

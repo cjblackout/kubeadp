@@ -278,10 +278,13 @@ pub fn run_filtered(
             None => (String::from("-"), None, false),
         };
 
+        // The default project is not a listed project: show jobs that run on
+        // it as having no project (matches the `job_to_json` mapping).
+        let display_project = crate::core::workspace_layout::display_project(&job.project);
         output.push_out(format!(
             "{:<10} {:<16} {:<16} {:<20} {:<8} {:<10} {:<6} {}",
             job.job_id,
-            job.project,
+            display_project,
             running_status_str,
             created_str,
             age_str,

@@ -335,13 +335,9 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		{Name: "AGENT_RUN_API_LISTEN", Value: fmt.Sprintf("0.0.0.0:%d", port)},
 	}
 
-	// Engine default resolution (M4)
-	defaultEngine := "opencode"
-	if agentCfg.engine != nil && *agentCfg.engine != "" {
-		defaultEngine = string(*agentCfg.engine)
-	} else if agentCfg.worker != nil && agentCfg.worker.DefaultEngine != nil && *agentCfg.worker.DefaultEngine != "" {
-		defaultEngine = string(*agentCfg.worker.DefaultEngine)
-	}
+	// Engine default resolution (M4): the single engine this Agent's daemon
+	// runs on, shared with the orchestrator path.
+	defaultEngine := agentCfg.resolveDefaultEngine()
 	envVars = append(envVars, corev1.EnvVar{
 		Name:  "AGENT_RUN_DEFAULT_ENGINE",
 		Value: defaultEngine,

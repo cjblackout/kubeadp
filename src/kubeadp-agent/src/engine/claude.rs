@@ -1610,7 +1610,6 @@ exit 0
             name: "test-sess".to_string(),
             workdir: PathBuf::from("/workspace/claude-repo"),
             session_id: "session-uuid-123".to_string(),
-            engine: Some("claude".to_string()),
             claude_binary: PathBuf::from("/opt/tools/claude"),
             claude_args: vec![
                 "--dangerously-skip-permissions".to_string(),

@@ -239,11 +239,6 @@ func (in *AgentSessionSpec) DeepCopyInto(out *AgentSessionSpec) {
 		*out = new(SessionRepo)
 		(*in).DeepCopyInto(*out)
 	}
-	if in.Engine != nil {
-		in, out := &in.Engine, &out.Engine
-		*out = new(AgentEngine)
-		**out = **in
-	}
 	if in.ClaudeArgs != nil {
 		in, out := &in.ClaudeArgs, &out.ClaudeArgs
 		*out = make([]string, len(*in))
@@ -2215,11 +2210,6 @@ func (in *OrchestratorSupervisor) DeepCopyInto(out *OrchestratorSupervisor) {
 	if in.DefaultSandbox != nil {
 		in, out := &in.DefaultSandbox, &out.DefaultSandbox
 		*out = new(bool)
-		**out = **in
-	}
-	if in.DefaultSessionEngine != nil {
-		in, out := &in.DefaultSessionEngine, &out.DefaultSessionEngine
-		*out = new(AgentEngine)
 		**out = **in
 	}
 }

@@ -1107,7 +1107,6 @@ mod tests {
             name: "test-sess".to_string(),
             workdir: PathBuf::from("/workspace/test-repo"),
             session_id: "sess-123".to_string(),
-            engine: Some("opencode".to_string()),
             claude_binary: PathBuf::from("claude"),
             claude_args: Vec::new(),
             agy_binary: PathBuf::from("agy"),

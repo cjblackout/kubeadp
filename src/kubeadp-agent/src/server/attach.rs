@@ -367,7 +367,18 @@ pub async fn attach_session(
         );
     };
 
-    let engine = control.config.engine.as_deref().unwrap_or("");
+    // The runtime engine is always the Agent's engine (engine isolation): it
+    // is seeded into the session state at spawn. Read it from there -- there
+    // is no per-session engine on the config to fall back to.
+    let runtime_engine = state
+        .supervisor_state
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .sessions
+        .get(&name)
+        .and_then(|s| s.engine.clone())
+        .unwrap_or_default();
+    let engine = runtime_engine.as_str();
     let agy_available = if engine == "agy" && agy_interactive_enabled() {
         probe_agy_interactive(&control.config.agy_binary)
     } else {

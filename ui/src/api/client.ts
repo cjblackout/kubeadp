@@ -522,6 +522,8 @@ export interface AgentQuotaSummary {
 
 export interface ProjectEntry {
   name: string;
+  path?: string;
+  source?: string;
   branch?: string;
   head?: string;
   shallow?: boolean;
@@ -675,7 +677,6 @@ export interface AgentSessionSpec {
   repoRef?: string;
   sessionID?: string;
   remoteName?: string;
-  engine?: string;
   claudeArgs?: string[];
   instructionsName?: string;
   instructionsKey?: string;
@@ -765,7 +766,6 @@ export interface TeamListResponse {
 export interface CreateAgentSessionRequest {
   name: string;
   agentName: string;
-  engine?: string;
   sandbox?: boolean;
 }
 

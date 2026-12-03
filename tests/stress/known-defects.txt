@@ -33,4 +33,3 @@ KA-92 ui_logs_color_coded_kinds_distinct # Color-coded log kinds with contrast >
 KA-92 ui_logs_collapsible_tools_and_folded_reasoning # Collapsible tool calls and folded reasoning
 KA-92 ui_logs_search_jump_error_follow_tail # Log search, jump-to-next-error, follow-tail
 KA-87 case_projects_05_project_rest_api # Project REST API routes (/namespaces/{ns}/projects)
-KA-99 case_security_02_pod_security_and_rbac # agent pods mount a ServiceAccount token by default

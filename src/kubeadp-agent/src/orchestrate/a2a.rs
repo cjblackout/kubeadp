@@ -615,7 +615,6 @@ mod tests {
                 name: "sess-1".to_string(),
                 workdir: std::path::PathBuf::from("/tmp"),
                 session_id: "s1".to_string(),
-                engine: None,
                 claude_binary: std::path::PathBuf::from("/bin/true"),
                 claude_args: vec![],
                 agy_binary: std::path::PathBuf::from("agy"),
@@ -1145,7 +1144,18 @@ mod tests {
             !inbox.injected("msg-1"),
             "an unwritten message must not be acknowledged"
         );
-        assert_eq!(inbox.pending().len(), 1, "the claim was handed back");
+        // The message is still in the inbox and unacknowledged. Read it via
+        // `uninjected_count`, not `pending`: the live ladder watcher re-claims
+        // the row on every pass while it retries the failed PTY write, and
+        // `pending` hides a row held under a live claim, so `pending().len()`
+        // raced the watcher to 0. `uninjected_count` is the durable
+        // "stays queued" invariant (present + unacknowledged, whether or not a
+        // pass currently holds the claim) and is stable.
+        assert_eq!(
+            inbox.uninjected_count(),
+            1,
+            "the unwritten message stays in the inbox (never lost or acknowledged)"
+        );
         assert!(
             sink.ladders.is_active(session),
             "the queued message keeps a ladder watcher"
@@ -1171,7 +1181,6 @@ mod tests {
             name: session.to_string(),
             workdir: std::path::PathBuf::from("/tmp"),
             session_id: "id-1".to_string(),
-            engine: None,
             claude_binary: std::path::PathBuf::from("claude"),
             claude_args: vec![],
             agy_binary: std::path::PathBuf::from("agy"),
