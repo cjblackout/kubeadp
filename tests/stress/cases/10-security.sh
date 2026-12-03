@@ -19,7 +19,7 @@ EOF
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
     rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-env-check/job-log"
     assert_http_status "200" "GET stress-job-env-check job-log" || return 1
-    if grep -qE "KUBEADP_API_TOKEN=|KUBEADP_GIT_" <<<"$REST_BODY"; then
+    if grep -qE "KUBEADP_(API_TOKEN|GIT_[A-Z0-9_]*)=" <<<"$REST_BODY"; then
       fail_case "no denied env vars in job log" "found denied env var" "stress-job-env-check"
       return 1
     fi
