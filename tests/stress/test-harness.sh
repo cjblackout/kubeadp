@@ -5,6 +5,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/common.sh"
 source "${SCRIPT_DIR}/lib/k8s.sh"
+source "${SCRIPT_DIR}/lib/rest.sh"
 source "${SCRIPT_DIR}/lib/report.sh"
 
 # Test poll_until succeeds immediately when condition is true
@@ -51,7 +52,8 @@ wait "$hp" 2>/dev/null || true
 
 # Test reporter records pass/fail/xfail/xpass and writes JSON + JUnit
 tmp_dir="$(mktemp -d)"
-trap 'rm -rf "$tmp_dir"' EXIT
+shim_dir="$(mktemp -d)"
+trap 'rm -rf "$tmp_dir" "$shim_dir"; rm -f "$tmp_cnt"' EXIT
 record_result "case_test_01_ok" "pass" "10" ""
 record_result "case_test_02_bad" "fail" "20" "boom"
 record_result "case_test_03_known" "xfail" "15" "KA-79"
@@ -59,4 +61,127 @@ write_reports "${tmp_dir}/r.json" "${tmp_dir}/j.xml"
 
 jq -e '.summary.total == 3 and .summary.pass == 1 and .summary.fail == 1 and .summary.xfail == 1' "${tmp_dir}/r.json" >/dev/null
 grep -q 'testsuite name="kubeadp-stress" tests="3" failures="1" skipped="1"' "${tmp_dir}/j.xml"
+
+# -- Round-8 regression guards -----------------------------------------------
+# Fake kubectl FAILS when an apply receives empty stdin (the manifest is consumed
+# before it reaches kubectl); otherwise it echoes the manifest so the caller can
+# assert the image-override fields were injected.
+cat > "${shim_dir}/kubectl" <<'SHIM'
+#!/usr/bin/env bash
+set -euo pipefail
+case "$*" in
+  *"apply -f -"*|*" apply - "*|*" -f - "*|*" - "*)
+    doc="$(cat 2>/dev/null || true)"
+    if [[ -z "${doc//[[:space:]]/}" ]]; then
+      echo "error: no objects passed to apply" >&2
+      exit 1
+    fi
+    printf '%s\n' "$doc"
+    exit 0
+    ;;
+esac
+case "${1:-}" in
+  create)
+    case "${2:-}" in
+      token) echo "fake-token-${3:-sa}"; exit 0 ;;
+      serviceaccount)
+        printf 'apiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: %s\n  namespace: %s\n' "${3:-sa}" "${4:-default}"
+        exit 0 ;;
+    esac
+    ;;
+esac
+exit 0
+SHIM
+
+# Fake curl FAILS when a REST call lacks the Authorization header.
+cat > "${shim_dir}/curl" <<'SHIM'
+#!/usr/bin/env bash
+set -euo pipefail
+out_file=""
+auth=""
+prev=""
+for a in "$@"; do
+  if [[ "$prev" == "-o" ]]; then out_file="$a"; fi
+  if [[ "$prev" == "-H" ]]; then
+    case "$a" in
+      Authorization:*) auth="1" ;;
+    esac
+  fi
+  prev="$a"
+done
+if [[ "${CURL_REQUIRE_AUTH:-0}" == "1" && -z "$auth" ]]; then
+  echo "HTTP 401 (Authorization header required)" >&2
+  exit 1
+fi
+[[ -n "$out_file" ]] && printf '{"ok":true}' > "$out_file"
+printf '%s\n' "200"
+SHIM
+chmod +x "${shim_dir}/kubectl" "${shim_dir}/curl"
+PATH="${shim_dir}:${PATH}"
+export PATH
+
+STRESS_DRY_RUN=0
+STRESS_NS="kubeadp-stress"
+STRESS_CLUSTER_ROLE="kubeadp-stress-harness-ro"
+
+agent_manifest() {
+  cat <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: stress-harness-agent
+  namespace: ${STRESS_NS}
+spec:
+  engine: opencode
+  maxConcurrentJobs: 1
+EOF
+}
+
+# (a) apply via heredoc/stdin must survive the image override (regression 2),
+#     running with and without STRESS_AGENT_IMAGE/STRESS_EXECUTOR_IMAGE set.
+run_apply_test() {
+  local label="$1" ai="$2" ei="$3" out
+  local saved_ai="${STRESS_AGENT_IMAGE:-}" saved_ei="${STRESS_EXECUTOR_IMAGE:-}"
+  STRESS_AGENT_IMAGE="$ai"
+  STRESS_EXECUTOR_IMAGE="$ei"
+  export STRESS_AGENT_IMAGE STRESS_EXECUTOR_IMAGE
+  if ! out="$(kctl -n "$STRESS_NS" apply -f - <<<"$(agent_manifest)" 2>&1)"; then
+    STRESS_AGENT_IMAGE="$saved_ai"; STRESS_EXECUTOR_IMAGE="$saved_ei"
+    echo "FAIL: kctl apply (-f -) lost the manifest stdin ($label): $out" >&2
+    exit 1
+  fi
+  STRESS_AGENT_IMAGE="$saved_ai"; STRESS_EXECUTOR_IMAGE="$saved_ei"
+  [[ -z "$out" ]] || [[ "$out" == *"kind: Agent"* ]] || { echo "FAIL: unexpected apply output ($label): $out" >&2; exit 1; }
+  if [[ -n "$ai" ]]; then
+    [[ "$out" == *"kubeadpImage: ${ai}"* ]] || { echo "FAIL: kubeadpImage not injected ($label): $out" >&2; exit 1; }
+  fi
+  if [[ -n "$ei" ]]; then
+    [[ "$out" == *"executorImage: ${ei}"* ]] || { echo "FAIL: executorImage not injected ($label): $out" >&2; exit 1; }
+  fi
+}
+
+run_apply_test "without-image" "" ""
+run_apply_test "both-images" "quay.example/agent:1" "quay.example/exec:1"
+run_apply_test "agent-only" "quay.example/agent:1" ""
+run_apply_test "executor-only" "" "quay.example/exec:1"
+
+# (b) REST calls must carry the bearer token when a role token is present.
+STRESS_BASE_URL="http://127.0.0.1:2746"
+ROLE_TOKENS[admin]="fake-admin-token"
+REST_STATUS=""
+CURL_REQUIRE_AUTH=1 rest_call admin GET "/api/v1/info"
+if [[ "$REST_STATUS" != "200" ]]; then
+  echo "FAIL: authenticated GET returned $REST_STATUS, expected 200" >&2
+  exit 1
+fi
+
+# A lost token (the 401 regression) must be surfaced, not silently pass.
+ROLE_TOKENS[admin]=""
+REST_STATUS=""
+CURL_REQUIRE_AUTH=1 REST_STATUS="" rest_call admin GET "/api/v1/info" || true
+if [[ "$REST_STATUS" == "200" ]]; then
+  echo "FAIL: REST call with empty token should have been flagged (no Authorization header)" >&2
+  exit 1
+fi
+
 echo "test-harness: OK"

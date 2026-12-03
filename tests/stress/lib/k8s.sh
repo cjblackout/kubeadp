@@ -125,8 +125,7 @@ kctl() {
 
   if [[ " ${args[*]} " == *" - "* || " ${args[*]} " == *" -f -"* ]]; then
     if [[ "$verb" == "apply" && ( -n "$STRESS_AGENT_IMAGE" || -n "$STRESS_EXECUTOR_IMAGE" ) ]]; then
-      python3 - "$STRESS_AGENT_IMAGE" "$STRESS_EXECUTOR_IMAGE" <<'PY' | kubectl "${args[@]}"
-import sys
+      python3 -c 'import sys
 ai, ei = sys.argv[1], sys.argv[2]
 doc = sys.stdin.read()
 lines = doc.splitlines(True)
@@ -146,8 +145,7 @@ for line in lines:
         if ei:
             out.append(f"  executorImage: {ei}\n")
         injected = True
-sys.stdout.write("".join(out))
-PY
+sys.stdout.write("".join(out))' "$STRESS_AGENT_IMAGE" "$STRESS_EXECUTOR_IMAGE" | kubectl "${args[@]}"
     else
       kubectl "${args[@]}"
     fi
