@@ -45,11 +45,18 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
   const { addToast } = useToast();
   const queryClient = useQueryClient();
 
-  // Models Query
+  // Models Query. A 503 (code: not_ready) means the worker is still warming its
+  // model list, not that it has no models: keep polling automatically until it
+  // answers, and render a dedicated "not ready yet" notice instead of a hard
+  // failure.
   const { data: models, isLoading: loadingModels, error: modelsError, refetch: refetchModels } = useQuery({
     queryKey: ['agent-models', agent.namespace, agent.name],
     queryFn: () => api.getAgentWorkerModels(agent.namespace, agent.name),
     enabled: tab === 'models',
+    refetchInterval: (query) => {
+      const err = query.state.error as { status?: number } | null;
+      return err && err.status === 503 ? 5000 : false;
+    },
   });
 
   // Legacy worker quota buckets — only used as a fallback when the agent has
@@ -170,13 +177,30 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
   });
 
   if (tab === 'models') {
+    const modelsNotReady = (modelsError as { status?: number } | null)?.status === 503;
     return (
       <div className="px-6 py-5 space-y-4">
         <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">
           Available Models {models ? `(${models.length})` : ''}
         </h3>
-        {loadingModels ? (
+        {loadingModels && !modelsNotReady ? (
           <p className="text-xs text-stone-400">Loading models...</p>
+        ) : modelsNotReady ? (
+          <div role="alert" className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-xs text-amber-800 flex items-start justify-between gap-3">
+            <div className="space-y-1">
+              <p className="font-medium">Model list not ready yet</p>
+              <p className="text-amber-700">
+                The worker is still warming up its model list. Retrying automatically — no action needed.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => refetchModels()}
+              className="px-2.5 py-1 text-xs font-medium text-amber-800 bg-white border border-amber-200 rounded hover:bg-amber-100 flex-shrink-0"
+            >
+              Retry now
+            </button>
+          </div>
         ) : modelsError ? (
           <WorkerErrorBanner error={modelsError} agent={agent} onRetry={() => refetchModels()} />
         ) : !models || models.length === 0 ? (

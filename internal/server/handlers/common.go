@@ -63,10 +63,12 @@ func writeK8sError(w http.ResponseWriter, title string, err error) {
 
 // writeWorkerError reports a kubeadp-agent worker failure. A 4xx answer from
 // the worker is the caller's problem (nothing to export, unknown job, bad
-// input) and is passed through; anything else is a bad gateway.
+// input) and is passed through; a 503 (not_ready) is retryable and is also
+// passed through so clients can distinguish "worker not ready yet" from a real
+// failure; anything else is a bad gateway.
 func writeWorkerError(w http.ResponseWriter, err error) {
 	var apiErr *kubeadp.APIError
-	if errors.As(err, &apiErr) && ((apiErr.Status >= 400 && apiErr.Status < 500) || apiErr.Status == http.StatusNotImplemented) {
+	if errors.As(err, &apiErr) && ((apiErr.Status >= 400 && apiErr.Status < 500) || apiErr.Status == http.StatusNotImplemented || apiErr.Status == http.StatusServiceUnavailable) {
 		// A rate limit answer from the worker carries Retry-After; pass it through so
 		// clients (e.g. the explicit quota/refresh probe) know when to retry.
 		if apiErr.RetryAfter != "" {

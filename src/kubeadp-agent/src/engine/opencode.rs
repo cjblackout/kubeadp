@@ -441,7 +441,7 @@ impl Engine for OpenCodeEngine {
         &self,
         config: &crate::core::config::Config,
     ) -> Result<Vec<(String, String)>, EngineError> {
-        Ok(list_opencode_models(config))
+        list_opencode_models(config)
     }
 
     fn capabilities(&self) -> CapabilityTable {
@@ -643,25 +643,11 @@ impl Engine for OpenCodeEngine {
 /// when it elapses.
 const SESSION_DELIVERY_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
-fn opencode_config_path() -> Option<std::path::PathBuf> {
-    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
-        if !xdg.trim().is_empty() {
-            return Some(
-                std::path::PathBuf::from(xdg)
-                    .join("opencode")
-                    .join("opencode.json"),
-            );
-        }
-    }
-    std::env::var("HOME")
-        .ok()
-        .filter(|h| !h.trim().is_empty())
-        .map(|h| {
-            std::path::PathBuf::from(h)
-                .join(".config")
-                .join("opencode")
-                .join("opencode.json")
-        })
+/// Resolves the opencode configuration file(s) the way `opencode` itself does:
+/// `OPENCODE_CONFIG` first (the worker's own config file), then the global
+/// config at `$XDG_CONFIG_HOME/opencode/opencode.json` / `~/.config/opencode`.
+fn opencode_config_paths() -> Vec<std::path::PathBuf> {
+    crate::core::quota::providers::opencode::opencode_config_paths()
 }
 
 /// Extracts `(id, label)` model entries from a parsed `opencode.json`.
@@ -707,14 +693,73 @@ pub fn parse_opencode_models_from_json(val: &serde_json::Value) -> Vec<(String, 
     models
 }
 
-const OPENCODE_MODELS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+/// Reads every opencode config file (see [`opencode_config_paths`]) and merges
+/// their `(model id, label)` entries, de-duplicating by id. Returns an empty
+/// vector when no config file exists or none carries models.
+fn parse_configured_opencode_models() -> Vec<(String, String)> {
+    let mut models: Vec<(String, String)> = Vec::new();
+    for path in opencode_config_paths() {
+        let Ok(raw) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+            continue;
+        };
+        for (id, label) in parse_opencode_models_from_json(&val) {
+            if !models.iter().any(|(existing, _)| existing == &id) {
+                models.push((id, label));
+            }
+        }
+    }
+    models
+}
+
 const OPENCODE_MODELS_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(60);
 const OPENCODE_MODELS_ERR_TTL: std::time::Duration = std::time::Duration::from_secs(15);
 
+/// The `opencode models` probe budget. A cold start can have to install the
+/// prebaked dependency tree, so this is deliberately larger than the previous
+/// 15 s. Tests shrink it via `OPENCODE_MODELS_TIMEOUT_MS` so a timeout probe
+/// finishes fast.
+fn opencode_models_timeout() -> std::time::Duration {
+    if let Ok(ms) = std::env::var("OPENCODE_MODELS_TIMEOUT_MS") {
+        if let Ok(ms) = ms.trim().parse::<u64>() {
+            if ms > 0 {
+                return std::time::Duration::from_millis(ms);
+            }
+        }
+    }
+    std::time::Duration::from_secs(30)
+}
+
 #[derive(Clone)]
 struct CachedModels {
-    models: Vec<(String, String)>,
+    /// `None` = the probe failed or timed out (retryable); `Some(models)` = the
+    /// probe succeeded, possibly with an empty model list. The distinction
+    /// matters: a failed probe with nothing configured must answer `not_ready`,
+    /// not a successful-but-empty list.
+    listed: Option<Vec<(String, String)>>,
     expires_at: std::time::Instant,
+}
+
+/// Turns a cached probe result (successful listing or failed probe) plus the
+/// configured models into the answer, preserving the not-ready distinction.
+fn cached_list_opencode_models(
+    configured: Vec<(String, String)>,
+    entry: &CachedModels,
+) -> Result<Vec<(String, String)>, EngineError> {
+    match &entry.listed {
+        Some(listed) => Ok(merge_models(configured, listed.clone())),
+        None => {
+            if configured.is_empty() {
+                Err(EngineError::NotReady(
+                    "opencode model list is not ready yet; retry the call".to_string(),
+                ))
+            } else {
+                Ok(configured)
+            }
+        }
+    }
 }
 
 static OPENCODE_MODELS_FLIGHT: std::sync::OnceLock<std::sync::Mutex<()>> =
@@ -738,7 +783,7 @@ fn run_opencode_models_bounded(
     // Seed the prebaked @opencode-ai/plugin dependency tree into the opencode
     // config dir BEFORE spawning `opencode models`. Without this, a fresh pod's
     // first probe would trigger opencode's own multi-minute npm install, which
-    // this probe's 15 s timeout then kills mid-flight, leaving half-installed
+    // this probe's timeout then kills mid-flight, leaving half-installed
     // temp directories. Seeding is idempotent and near-instant once the tree is
     // present (opencode then skips its install), so doing it here is cheap.
     if let Ok(home) = std::env::var("HOME") {
@@ -765,7 +810,7 @@ fn run_opencode_models_bounded(
     let mut child = cmd.spawn().map_err(|_| ())?;
     let pid = child.id();
     let mut stdout_pipe = child.stdout.take();
-    let deadline = std::time::Instant::now() + OPENCODE_MODELS_TIMEOUT;
+    let deadline = std::time::Instant::now() + opencode_models_timeout();
     let status = loop {
         match child.try_wait() {
             Ok(Some(st)) => break Some(st),
@@ -804,24 +849,32 @@ fn run_opencode_models_bounded(
     Ok(models)
 }
 
-fn list_opencode_models(config: &crate::core::config::Config) -> Vec<(String, String)> {
-    if let Some(path) = opencode_config_path() {
-        if let Ok(raw) = std::fs::read_to_string(&path) {
-            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
-                let models = parse_opencode_models_from_json(&val);
-                if !models.is_empty() {
-                    return models;
-                }
-            }
-        }
-    }
+/// Lists the models of the opencode engine, ready or not.
+///
+/// - Configured models (from every opencode config file) are always merged in,
+///   never hidden behind the engine's own listing.
+/// - When the `opencode models` probe succeeds its output is merged in too; a
+///   listing that succeeds with no lines is a valid empty result.
+/// - When the probe fails or times out, the configured models are still
+///   returned when there are any; with nothing configured this is a
+///   retryable [`EngineError::NotReady`] (503 `code: not_ready`), so clients
+///   can tell "not ready yet" from "no models".
+///
+/// The single-flight and caching behaviour is preserved: concurrent callers
+/// spawn at most one child, successful listings are cached, and probe
+/// failures are cached briefly so a storm of callers does not hammer a
+/// still-cold child.
+pub fn list_opencode_models(
+    config: &crate::core::config::Config,
+) -> Result<Vec<(String, String)>, EngineError> {
+    let configured = parse_configured_opencode_models();
 
     let now = std::time::Instant::now();
     {
         let cache = models_cache().lock().unwrap_or_else(|e| e.into_inner());
         if let Some(entry) = cache.get(&config.opencode_path) {
             if entry.expires_at > now {
-                return entry.models.clone();
+                return cached_list_opencode_models(configured, entry);
             }
         }
     }
@@ -835,24 +888,87 @@ fn list_opencode_models(config: &crate::core::config::Config) -> Vec<(String, St
         let cache = models_cache().lock().unwrap_or_else(|e| e.into_inner());
         if let Some(entry) = cache.get(&config.opencode_path) {
             if entry.expires_at > now {
-                return entry.models.clone();
+                return cached_list_opencode_models(configured, entry);
             }
         }
     }
 
-    let (models, ttl) = match run_opencode_models_bounded(&config.opencode_path) {
-        Ok(m) => (m, OPENCODE_MODELS_CACHE_TTL),
-        Err(()) => (Vec::new(), OPENCODE_MODELS_ERR_TTL),
+    let (listed, ttl) = match run_opencode_models_bounded(&config.opencode_path) {
+        Ok(m) => (Some(m), OPENCODE_MODELS_CACHE_TTL),
+        Err(()) => (None, OPENCODE_MODELS_ERR_TTL),
     };
     let mut cache = models_cache().lock().unwrap_or_else(|e| e.into_inner());
     cache.insert(
         config.opencode_path.clone(),
         CachedModels {
-            models: models.clone(),
+            listed: listed.clone(),
             expires_at: std::time::Instant::now() + ttl,
         },
     );
-    models
+    drop(cache);
+
+    cached_list_opencode_models(
+        configured,
+        &CachedModels {
+            listed,
+            expires_at: std::time::Instant::now(),
+        },
+    )
+}
+
+fn merge_models(mut a: Vec<(String, String)>, b: Vec<(String, String)>) -> Vec<(String, String)> {
+    for (id, label) in b {
+        if !a.iter().any(|(existing, _)| existing == &id) {
+            a.push((id, label));
+        }
+    }
+    a
+}
+
+/// Warms the opencode models cache in the background at worker start, so the
+/// first client request does not pay the (potentially cold) probe cost and get
+/// a `503 not_ready`. Runs the same single-flight probe; a failure is simply
+/// cached briefly, exactly like a caller-driven probe.
+pub fn warm_opencode_models_cache(config: &crate::core::config::Config) {
+    let config = std::sync::Arc::new(config.clone());
+    std::thread::Builder::new()
+        .name("opencode-models-warmup".to_string())
+        .spawn(move || {
+            // Take the single-flight lock so the warm-up probe never races a
+            // concurrent client probe (at most one `opencode models` child at a
+            // time, even during the startup window).
+            let _flight = models_flight_lock()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            {
+                let now = std::time::Instant::now();
+                let cache = models_cache().lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(entry) = cache.get(&config.opencode_path) {
+                    if entry.expires_at > now {
+                        return;
+                    }
+                }
+            }
+            let configured = parse_configured_opencode_models();
+            let listed = run_opencode_models_bounded(&config.opencode_path);
+            let (cached_listed, ttl) = match &listed {
+                Ok(models) => (Some(models.clone()), OPENCODE_MODELS_CACHE_TTL),
+                Err(()) => (None, OPENCODE_MODELS_ERR_TTL),
+            };
+            let mut cache = models_cache().lock().unwrap_or_else(|e| e.into_inner());
+            cache.insert(
+                config.opencode_path.clone(),
+                CachedModels {
+                    listed: cached_listed,
+                    expires_at: std::time::Instant::now() + ttl,
+                },
+            );
+            drop(cache);
+            if configured.is_empty() && listed.is_err() {
+                eprintln!("opencode models warm-up: probe not ready yet (cold start); will retry on first client call");
+            }
+        })
+        .ok();
 }
 
 #[cfg(test)]
@@ -1087,6 +1203,9 @@ mod tests {
     #[test]
     fn concurrent_list_opencode_models_spawns_once() {
         use std::os::unix::fs::PermissionsExt;
+        // Serialize against the env-manipulating tests below (list_opencode_models
+        // reads OPENCODE_CONFIG/HOME; the probe timeout is also env-tunable).
+        let _lock = crate::test_env_lock();
 
         let dir = tempfile::tempdir().unwrap();
         let counter = dir.path().join("count");
@@ -1113,10 +1232,192 @@ mod tests {
             })
             .collect();
         for h in handles {
-            let res = h.join().unwrap();
+            let res = h.join().unwrap().expect("listing must succeed");
             assert_eq!(res, vec![("gpt-4o".to_string(), "gpt-4o".to_string())]);
         }
         let lines = std::fs::read_to_string(&counter).unwrap();
         assert_eq!(lines.lines().count(), 1, "expected single-flight spawn");
+    }
+
+    #[cfg(unix)]
+    /// Restores the environment variables the model-list probe reads, so tests
+    /// that set them do not leak state into later tests in the same process.
+    struct EnvGuard {
+        vars: Vec<(&'static str, Option<String>)>,
+    }
+
+    #[cfg(unix)]
+    impl EnvGuard {
+        fn capture() -> Self {
+            let vars = [
+                "OPENCODE_CONFIG",
+                "XDG_CONFIG_HOME",
+                "HOME",
+                "OPENCODE_MODELS_TIMEOUT_MS",
+            ]
+            .into_iter()
+            .map(|name| (name, std::env::var(name).ok()))
+            .collect();
+            EnvGuard { vars }
+        }
+
+        fn set(name: &str, value: &std::path::Path) {
+            std::env::set_var(name, value);
+        }
+
+        fn set_str(name: &str, value: &str) {
+            std::env::set_var(name, value);
+        }
+
+        fn remove(name: &str) {
+            std::env::remove_var(name);
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            for (name, value) in std::mem::take(&mut self.vars) {
+                match value {
+                    Some(v) => std::env::set_var(name, v),
+                    None => std::env::remove_var(name),
+                }
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    fn fake_opencode_script(dir: &tempfile::TempDir, body: &str) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let script = dir.path().join("fake-opencode");
+        std::fs::write(&script, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        script
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn list_models_merges_open_code_config_and_engine_listing() {
+        let _lock = crate::test_env_lock();
+        let _env = EnvGuard::capture();
+        let dir = tempfile::tempdir().unwrap();
+
+        // OPENCODE_CONFIG points at a config that lists configured models.
+        let cfg_file = dir.path().join("opencode.json");
+        std::fs::write(
+            &cfg_file,
+            r#"{"provider":{"chat-herd":{"models":{
+                "deepseek-r1":{"name":"DeepSeek R1"},
+                "shared/listed":{"name":"Shared"}
+            }}}}"#,
+        )
+        .unwrap();
+        EnvGuard::set("OPENCODE_CONFIG", &cfg_file);
+
+        // The engine listing reports one extra model plus a shared id.
+        let op = fake_opencode_script(&dir, "echo shared/listed\necho gpt-4o\n");
+        let cfg = Config {
+            opencode_path: op,
+            ..Default::default()
+        };
+
+        let models = list_opencode_models(&cfg).expect("listing must succeed");
+        let ids: Vec<&str> = models.iter().map(|(id, _)| id.as_str()).collect();
+        // Configured models first (no '/'-qualified override), then engine-only.
+        assert_eq!(
+            ids,
+            vec!["chat-herd/deepseek-r1", "shared/listed", "gpt-4o"]
+        );
+        let shared = models.iter().find(|(id, _)| id == "shared/listed").unwrap();
+        assert_eq!(shared.1, "Shared");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn list_models_timeout_is_not_ready() {
+        let _lock = crate::test_env_lock();
+        let _env = EnvGuard::capture();
+        let dir = tempfile::tempdir().unwrap();
+
+        EnvGuard::remove("OPENCODE_CONFIG");
+        EnvGuard::remove("XDG_CONFIG_HOME");
+
+        // A leaf-env isolation: point HOME at an empty dir so no global config
+        // exists.
+        let home = dir.path().join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        EnvGuard::set("HOME", &home);
+
+        // Sleep longer than the (shrunk) timeout so the probe is killed.
+        EnvGuard::set_str("OPENCODE_MODELS_TIMEOUT_MS", "200");
+        let op = fake_opencode_script(&dir, "sleep 5\n");
+        let cfg = Config {
+            opencode_path: op,
+            ..Default::default()
+        };
+
+        let res = list_opencode_models(&cfg);
+        match res {
+            Err(EngineError::NotReady(msg)) => {
+                assert!(msg.contains("not ready"), "unexpected message: {msg}")
+            }
+            other => panic!("expected NotReady, got {other:?}"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn list_models_empty_listing_is_empty_success() {
+        let _lock = crate::test_env_lock();
+        let _env = EnvGuard::capture();
+        let dir = tempfile::tempdir().unwrap();
+
+        EnvGuard::remove("OPENCODE_CONFIG");
+        let home = dir.path().join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        EnvGuard::set("HOME", &home);
+        EnvGuard::remove("XDG_CONFIG_HOME");
+
+        // The probe succeeds with no lines: still a successful empty list.
+        let op = fake_opencode_script(&dir, "true\n");
+        let cfg = Config {
+            opencode_path: op,
+            ..Default::default()
+        };
+
+        let models = list_opencode_models(&cfg).expect("empty listing must succeed");
+        assert!(models.is_empty(), "expected no models, got {models:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn configured_models_are_returned_when_probe_fails() {
+        let _lock = crate::test_env_lock();
+        let _env = EnvGuard::capture();
+        let dir = tempfile::tempdir().unwrap();
+
+        let cfg_file = dir.path().join("opencode.json");
+        std::fs::write(
+            &cfg_file,
+            r#"{"provider":{"chat-herd":{"models":{"deepseek-r1":{}}}}}"#,
+        )
+        .unwrap();
+        EnvGuard::set("OPENCODE_CONFIG", &cfg_file);
+
+        // The probe fails (does not produce a clean success exit).
+        let op = fake_opencode_script(&dir, "exit 1\n");
+        let cfg = Config {
+            opencode_path: op,
+            ..Default::default()
+        };
+
+        let models = list_opencode_models(&cfg).expect("configured models must still be returned");
+        assert_eq!(
+            models,
+            vec![(
+                "chat-herd/deepseek-r1".to_string(),
+                "deepseek-r1".to_string()
+            )]
+        );
     }
 }

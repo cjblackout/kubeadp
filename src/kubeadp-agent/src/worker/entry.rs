@@ -228,6 +228,10 @@ pub async fn run() -> Result<()> {
             // /api/v1/jobs control route answers 501 because of the engine.
             registry.enable_all_emulated();
             let engines = std::sync::Arc::new(registry);
+            // Warm the opencode models cache in the background so the first
+            // client /api/v1/models call does not pay a cold-start probe and
+            // answer 503 not_ready (KA-111).
+            crate::engine::opencode::warm_opencode_models_cache(&state);
             server::obs::add_observability(
                 server::router_with_engines(state.clone(), auth, rc_state.clone(), engines),
                 auth_state.clone(),

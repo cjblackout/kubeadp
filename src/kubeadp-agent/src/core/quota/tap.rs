@@ -370,32 +370,22 @@ pub async fn spawn_opencode_tap_if_enabled(config: &crate::core::config::Config)
     {
         return None;
     }
-    let config_path = if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
-        if !xdg.trim().is_empty() {
-            PathBuf::from(xdg).join("opencode").join("opencode.json")
-        } else {
-            return None;
-        }
-    } else if let Ok(home) = std::env::var("HOME") {
-        PathBuf::from(home)
-            .join(".config")
-            .join("opencode")
-            .join("opencode.json")
-    } else {
-        return None;
-    };
     let mut providers_map = HashMap::new();
-    if let Ok(raw) = std::fs::read_to_string(&config_path) {
-        if let Ok(val) = serde_json::from_str::<Value>(&raw) {
-            for entry in crate::core::quota::providers::opencode::parse_opencode_providers(&val) {
-                // Never treat a loopback URL (e.g. from a prior tap rewrite) as an upstream.
-                if entry.base_url.starts_with("http://127.0.0.1:")
-                    || entry.base_url.starts_with("http://localhost:")
-                {
-                    continue;
-                }
-                providers_map.insert(entry.id.clone(), entry);
+    for config_path in crate::core::quota::providers::opencode::opencode_config_paths() {
+        let Ok(raw) = std::fs::read_to_string(&config_path) else {
+            continue;
+        };
+        let Ok(val) = serde_json::from_str::<Value>(&raw) else {
+            continue;
+        };
+        for entry in crate::core::quota::providers::opencode::parse_opencode_providers(&val) {
+            // Never treat a loopback URL (e.g. from a prior tap rewrite) as an upstream.
+            if entry.base_url.starts_with("http://127.0.0.1:")
+                || entry.base_url.starts_with("http://localhost:")
+            {
+                continue;
             }
+            providers_map.insert(entry.id.clone(), entry);
         }
     }
     if providers_map.is_empty() {
