@@ -319,10 +319,10 @@ function SessionTerminal({ namespace, sessionName, exists = true, phase, control
   }, [showEmptyState]);
 
   const terminalBody = (
-    <div className="flex-1 min-h-0 flex flex-col">
+    <div className="flex-1 min-h-0 flex flex-col min-w-0 w-full">
       {showEmptyState && (
-        <div className="flex-1 min-h-0 flex items-center justify-center p-6">
-          <div className="max-w-md text-center space-y-3">
+        <div className="flex-1 min-h-0 flex items-center justify-center p-6 w-full min-w-0">
+          <div className="w-full max-w-md text-center space-y-3">
             <div className="w-10 h-10 mx-auto rounded-full bg-amber-500/10 border border-amber-500/20 flex items-center justify-center">
               <svg className="w-5 h-5 text-amber-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M12 9v4M12 17h.01" />
@@ -361,7 +361,7 @@ function SessionTerminal({ namespace, sessionName, exists = true, phase, control
           </div>
         </div>
       )}
-      <div ref={termRef} className={showEmptyState ? 'hidden' : 'flex-1 min-h-0'} />
+      <div ref={termRef} className={showEmptyState ? 'hidden' : 'flex-1 min-h-0 min-w-0 w-full'} />
     </div>
   );
 
@@ -375,7 +375,7 @@ function SessionTerminal({ namespace, sessionName, exists = true, phase, control
         className={
           maximized
             ? 'always-dark fixed inset-3 z-50 bg-stone-950 flex flex-col rounded-2xl overflow-hidden shadow-2xl ring-1 ring-white/10'
-            : 'always-dark bg-stone-950 rounded-xl overflow-hidden border border-stone-800 flex flex-col'
+            : 'always-dark bg-stone-950 rounded-xl overflow-hidden border border-stone-800 flex flex-col w-full min-w-0 max-w-full'
         }
         style={maximized ? { animation: 'panel-maximize 0.2s cubic-bezier(0.16, 1, 0.3, 1)' } : undefined}
       >
@@ -457,7 +457,7 @@ function SessionTerminal({ namespace, sessionName, exists = true, phase, control
 
         {/* Terminal container */}
         <div
-          className={maximized ? 'flex-1 min-h-0 flex flex-col' : 'flex flex-col'}
+          className={maximized ? 'flex-1 min-h-0 flex flex-col w-full min-w-0' : 'flex flex-col w-full min-w-0 max-w-full'}
           style={maximized ? undefined : { height: '480px' }}
         >
           {terminalBody}

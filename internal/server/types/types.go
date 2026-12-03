@@ -40,7 +40,6 @@ type AgentSessionSpecResponse struct {
 	RepoRef              string   `json:"repoRef,omitempty"`
 	SessionID            string   `json:"sessionID,omitempty"`
 	RemoteName           string   `json:"remoteName,omitempty"`
-	Engine               string   `json:"engine,omitempty"`
 	ClaudeArgs           []string `json:"claudeArgs,omitempty"`
 	InstructionsName     string   `json:"instructionsName,omitempty"`
 	InstructionsKey      string   `json:"instructionsKey,omitempty"`
@@ -114,10 +113,10 @@ type TeamListResponse struct {
 }
 
 // CreateAgentSessionRequest represents a request to create an AgentSession.
+// The engine is always the Agent's resolved engine; it is not settable here.
 type CreateAgentSessionRequest struct {
 	Name      string `json:"name"`
 	AgentName string `json:"agentName"`
-	Engine    string `json:"engine,omitempty"`
 	Sandbox   *bool  `json:"sandbox,omitempty"`
 }
 
@@ -268,6 +267,8 @@ type JobResponse struct {
 	JobID string `json:"jobId,omitempty"`
 	// Worker mirrors status.worker (the kubeadp-agent worker job state).
 	Worker *kubeadpv1alpha1.WorkerJobStatus `json:"worker,omitempty"`
+	// Stall mirrors status.stall (the stalled-job retry state).
+	Stall *kubeadpv1alpha1.JobStallStatus `json:"stall,omitempty"`
 	// ActionRequests are the declared actions (spec.actionRequests).
 	ActionRequests []kubeadpv1alpha1.JobActionRequest `json:"actionRequests,omitempty"`
 	// Actions is the history of executed actionRequests (status.actions).

@@ -318,11 +318,16 @@ and secrets.
   `opencode`). The
   registry maps ids to engines, each wrapped in the emulation layer (§3.6);
   `resolve(kind, request, configured)` returns `UnknownEngine` for an unknown id.
-- Selection precedence, per run: explicit request (`--engine` / `engine` in the
-  job body; `engine` in the session definition) > configured default
-  (`default_engine` for jobs, `default_session_engine` for sessions) > built-in
-  default (`agy` for jobs, `claude` for sessions). The built-in default depends
-  on the run kind only, never on the role (`PodRole` parameter removed from `resolve`).
+ - Selection precedence, per run kind:
+   - **Jobs**: explicit request (`--engine` / `engine` in the job body) > configured
+     default (`default_engine`) > built-in default (`agy`).
+   - **Sessions**: no explicit request and no built-in default. Every session runs
+     on the Agent's engine — the configured `default_session_engine`, which the
+     operator always passes (see `AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE`). The
+     daemon uses it for every session, refuses a per-session `engine` override in the
+     sessions API with a clear `400`, and has no silent `claude`/`agy`/`opencode`
+     fallback. The built-in registry default is per run kind only (job `agy`), never
+     consulted for a session (`PodRole` parameter removed from `resolve`).
 - Sessions API endpoints (`/api/v1/sessions/*`) are mounted dynamically via
   `router_with_sessions` in any process that runs a session supervisor (`SessionsApiState`
   present), rather than by static role checks.
@@ -558,7 +563,8 @@ Global options (defaults): `state_file` `/tmp/claude-supervisor-state.json`
 at start is imported into the state database once and renamed to
 `*.migrated`); `heartbeat_interval_secs` 2.0; `stale_heartbeat_secs` 15.0;
 `shutdown_grace_secs` 5.0; `claude_config_dir` `$HOME/.claude`;
-`default_session_engine` unset (claude); `agy_path` unset
+`default_session_engine` unset (the Agent's engine — always passed by the
+operator; sessions fail closed when it is absent, never a `claude` fallback); `agy_path` unset
 (`AGENT_ORCHESTRATE_AGY_PATH`, the per-session `agy_binary`, then `PATH`);
 `default_sandbox` unset (true) — the `sandbox` setting for GENERATED sessions
 (the legacy default session and the `CLAUDE_WORKSPACES` workspace sessions,
@@ -742,37 +748,41 @@ headlessly: `hasCompletedOnboarding=true`,
 (tmp+rename), existing modes preserved (new files 0600), idempotent (no write
 when all keys satisfied).
 
- ### 4.8 Workspaces
- Generated session id = UUIDv5(`kubeadp-<name>`); valid workspace name regex
- `^[a-z0-9][a-z0-9._-]*$`; `CLAUDE_WORKSPACES` list or `auto`,
- `CLAUDE_WORKSPACE_ROOT` default `/workspace`; a file-defined session wins over a
- generated one on name/id conflict. Generated sessions (the legacy default
- session and every workspace session) take their `sandbox` setting from
- `default_sandbox` (default true), which the `CLAUDE_SANDBOX` environment
- variable overrides; every other per-session option is the built-in generated
- default (§4.2), so a generated session runs the engine binary found on the
- supervisor's `PATH` in the workspace directory.
- 
- Project layout: the checkout of every Git context with a relative (single-
- component) mount path, and of the default project (a job without a project),
- lives in the `projects/` directory below the workspace root, i.e.
- `<workspace_root>/projects/<name>`; absolute mount paths are never moved.
- The legacy direct path `<workspace_root>/<name>` is kept as a compatibility
- symlink to the `projects/` checkout so existing prompts, jobs, worktrees, and
- session transcripts that reference the old path keep working. The worker
- (`core/workspace_layout`) lists projects from `projects/` only: a stray git
- repository at the workspace root is **not** a listed project, and the empty
- default repository (internal name `workspace`) is never listed even though its
- name is still accepted by `start`/jobs. Each listed project reports its
- `path` and its `source` (the repository `origin` with credentials stripped,
- or `created in the workspace` for a locally created repository).
- Upgrading a persistent workspace is in place: the worker, at startup, moves a
- pre-upgrade default repository at `<workspace_root>/workspace` into
- `<workspace_root>/projects/workspace` (data preserved, never deleted) and
- leaves a compat symlink behind; Git context checkouts are re-linked by
- repo-sync (their data stays in `.roots/<name>`), and stray root repositories
- are left exactly where they are.
- 
+### 4.8 Workspaces
+Generated session id = UUIDv5(`kubeadp-<name>`); valid workspace name regex
+`^[a-z0-9][a-z0-9._-]*$`; `CLAUDE_WORKSPACES` list or `auto`,
+`CLAUDE_WORKSPACE_ROOT` default `/workspace`; a file-defined session wins over a
+generated one on name/id conflict. `CLAUDE_LEGACY_SESSION_PREFIX` (optional,
+unset = no legacy prefix) names the session prefix generated workspaces used
+before the current derivation: a workspace that has stored transcripts or state
+under that prefix keeps its old session id and remote prefix, while new
+workspaces use the current derivation. Generated sessions (the legacy default
+session and every workspace session) take their `sandbox` setting from
+`default_sandbox` (default true), which the `CLAUDE_SANDBOX` environment
+variable overrides; every other per-session option is the built-in generated
+default (§4.2), so a generated session runs the engine binary found on the
+supervisor's `PATH` in the workspace directory.
+
+Project layout: the checkout of every Git context with a relative (single-
+component) mount path, and of the default project (a job without a project),
+lives in the `projects/` directory below the workspace root, i.e.
+`<workspace_root>/projects/<name>`; absolute mount paths are never moved.
+The legacy direct path `<workspace_root>/<name>` is kept as a compatibility
+symlink to the `projects/` checkout so existing prompts, jobs, worktrees, and
+session transcripts that reference the old path keep working. The worker
+(`core/workspace_layout`) lists projects from `projects/` only: a stray git
+repository at the workspace root is **not** a listed project, and the empty
+default repository (internal name `workspace`) is never listed even though its
+name is still accepted by `start`/jobs. Each listed project reports its
+`path` and its `source` (the repository `origin` with credentials stripped,
+or `created in the workspace` for a locally created repository).
+Upgrading a persistent workspace is in place: the worker, at startup, moves a
+pre-upgrade default repository at `<workspace_root>/workspace` into
+`<workspace_root>/projects/workspace` (data preserved, never deleted) and
+leaves a compat symlink behind; Git context checkouts are re-linked by
+repo-sync (their data stays in `.roots/<name>`), and stray root repositories
+are left exactly where they are.
+
 ### 4.9 Session message sink
 - A2A Task = session; `task id = context id = session name`; `status_message` =
   `last_health_result`/`last_exit_reason`; `error` only when `failed`. State
@@ -2040,11 +2050,12 @@ sections; they are the separate trusted config of §4.2.
 | `workspaces` | `CLAUDE_WORKSPACES` | list or `auto` |
 | `workspace_root` | `CLAUDE_WORKSPACE_ROOT` | `/workspace` |
 | `remote_prefix` | `CLAUDE_REMOTE_PREFIX` | `kubeadp` |
+| `legacy_session_prefix` | `CLAUDE_LEGACY_SESSION_PREFIX` | unset (no legacy prefix) |
 | `default_session` | `CLAUDE_DEFAULT_SESSION` | boolean |
 | `default_session_id` | `CLAUDE_DEFAULT_SESSION_ID` | uuid |
 | `session_args` | `CLAUDE_SESSION_ARGS` | extra session args |
 | `claude_max_crashes` | `CLAUDE_MAX_CRASHES` | 0 = unlimited |
-| `default_session_engine` | `AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE` | `claude` |
+| `default_session_engine` | `AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE` | the Agent's engine (operator always sets it) |
 
 `[worker]`:
 | Key | Env | Default / Notes |
@@ -2393,7 +2404,8 @@ binaries (`tests/cli/fake-agy.sh`, `tests/orchestrate/fake-claude.sh`):
 - every key of the capability table (§3.5) is exercised through its HTTP
   endpoint and must answer its documented success shape;
 - no response is `501`; `GET /api/v1/capabilities` equals §3.5;
-- the engine is selectable per job and per session, on either role, and the
+- the engine is selectable per job (explicit request) and fixed to the Agent's
+  engine for every session (no per-session selection), on either role, and the
   stored engine is used by retry and restart;
 - the parity cases of `a2a_inject.rs` are part of the suite.
 A new engine cannot be registered in the production registries unless the

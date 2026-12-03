@@ -51,6 +51,7 @@ export function JobWorkerPanel({ job }: { job: Job }) {
             </p>
           </div>
         )}
+        <StallBanner job={job} />
         <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-sm text-stone-700">
           {rows.map(([k, v]) => (
             <div key={k} className="flex justify-between gap-3">
@@ -70,6 +71,41 @@ export function JobWorkerPanel({ job }: { job: Job }) {
           </pre>
         )}
       </dd>
+    </div>
+  );
+}
+
+// StallBanner surfaces the stalled-job retry state (status.stall).
+function StallBanner({ job }: { job: Job }) {
+  const s = job.stall;
+  if (!s || !s.phase) return null;
+  const info =
+    s.phase === 'Waiting' || s.phase === 'Restarting'
+      ? {
+          tone: 'bg-amber-50 border-amber-200 text-amber-900',
+          label: s.phase === 'Waiting' ? 'Job stalled' : 'Restarting stalled job',
+        }
+      : s.phase === 'Aborted'
+        ? { tone: 'bg-red-50 border-red-200 text-red-900', label: 'Job aborted (stalled)' }
+        : { tone: 'bg-emerald-50 border-emerald-200 text-emerald-900', label: 'Job recovered' };
+  const title = `${info.label}${s.maxRetries != null && s.phase !== 'Recovered' ? ` — attempt ${s.attempt ?? 0} of ${s.maxRetries}` : ''}`;
+  return (
+    <div
+      role="status"
+      data-testid="job-stall-banner"
+      className={`mb-3 rounded-md border p-3 text-xs ${info.tone}`}
+    >
+      <p className="font-semibold">{title}</p>
+      {s.message && <p className="mt-1 break-words">{s.message}</p>}
+      <p className="mt-1 text-stone-600">
+        {s.nextActionAt
+          ? `Next action at ${fmt(s.nextActionAt)}.`
+          : s.lastRecoveredAt
+            ? `Resumed at ${fmt(s.lastRecoveredAt)}.`
+            : s.abortedAt
+              ? `Aborted at ${fmt(s.abortedAt)}.`
+              : ''}
+      </p>
     </div>
   );
 }

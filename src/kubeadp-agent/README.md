@@ -80,11 +80,12 @@ Session names defined in orchestrator session configuration (`config`) are valid
 | `[orchestrator]` | `workspaces` | `CLAUDE_WORKSPACES` | Comma/whitespace list of workspace names, or `auto` |
 | `[orchestrator]` | `workspace_root` | `CLAUDE_WORKSPACE_ROOT` | Base directory for workspaces (default: `/workspace`) |
 | `[orchestrator]` | `remote_prefix` | `CLAUDE_REMOTE_PREFIX` | Prefix for session remote names (default: `kubeadp`) |
+| `[orchestrator]` | `legacy_session_prefix` | `CLAUDE_LEGACY_SESSION_PREFIX` | Session prefix used before the current derivation; a workspace with stored state under it keeps its old session id and remote prefix (default: unset) |
 | `[orchestrator]` | `default_session` | `CLAUDE_DEFAULT_SESSION` | Boolean; controls auto-inclusion of default session |
 | `[orchestrator]` | `default_session_id` | `CLAUDE_DEFAULT_SESSION_ID` | UUID for default session |
 | `[orchestrator]` | `session_args` | `CLAUDE_SESSION_ARGS` | Extra CLI arguments appended to session processes |
 | `[orchestrator]` | `claude_max_crashes` | `CLAUDE_MAX_CRASHES` | Maximum crashes within window before failing (default: 0 = unlimited) |
-| `[orchestrator]` | `default_session_engine` | `AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE` | Default engine for sessions (default: `claude`) |
+ | `[orchestrator]` | `default_session_engine` | `AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE` | The Agent's engine — the operator always sets it; every session runs on this engine (no per-session override, no fallback) |
 | `[worker]` | `api_listen` | `AGENT_RUN_API_LISTEN` | Listen address (default: `0.0.0.0:8002`) |
 | `[worker]` | `workspace_root` | `AGENT_RUN_WORKSPACE_ROOT` | Base directory for workspace operations |
 | `[worker]` | `jobs_dir_name` | `AGENT_RUN_JOBS_DIR_NAME` | Subdirectory name for job worktrees |

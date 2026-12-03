@@ -87,6 +87,25 @@ export interface WorkerJobStatus {
   todo?: TodoItem[];
   pendingPermissions?: number;
   lastAction?: JobAction;
+  live?: {
+    pidAlive?: boolean;
+    pidStartTimeMatch?: boolean;
+    lastActivityAt?: string;
+    childCount?: number;
+    busyChild?: boolean;
+  };
+}
+
+export interface JobStallStatus {
+  enabled?: boolean;
+  phase?: string;
+  attempt?: number;
+  maxRetries?: number;
+  lastStalledAt?: string;
+  nextActionAt?: string;
+  lastRecoveredAt?: string;
+  abortedAt?: string;
+  message?: string;
 }
 
 export interface Job {
@@ -101,6 +120,7 @@ export interface Job {
   session?: SessionInfo;
   jobId?: string;
   worker?: WorkerJobStatus;
+  stall?: JobStallStatus;
   actionRequests?: JobActionRequest[];
   actions?: JobAction[];
   startTime?: string;
@@ -657,7 +677,6 @@ export interface AgentSessionSpec {
   repoRef?: string;
   sessionID?: string;
   remoteName?: string;
-  engine?: string;
   claudeArgs?: string[];
   instructionsName?: string;
   instructionsKey?: string;
@@ -747,7 +766,6 @@ export interface TeamListResponse {
 export interface CreateAgentSessionRequest {
   name: string;
   agentName: string;
-  engine?: string;
   sandbox?: boolean;
 }
 

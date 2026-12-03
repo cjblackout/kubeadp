@@ -24,7 +24,6 @@ function AgentSessionCreatePage() {
   const [selectedAgent, setSelectedAgent] = useState(
     paramAgent ? (paramNamespace ? paramAgent : paramAgent) : ''
   );
-  const [engine, setEngine] = useState('');
   const [sandbox, setSandbox] = useState(true);
 
   useEffect(() => {
@@ -61,10 +60,9 @@ function AgentSessionCreatePage() {
 
   const createMutation = useMutation({
     mutationFn: () =>
-      api.createAgentSession(resolvedTarget.ns, {
+       api.createAgentSession(resolvedTarget.ns, {
         name,
         agentName: resolvedTarget.agentName,
-        engine: engine || undefined,
         sandbox,
       }),
     onSuccess: (session) => {
@@ -149,21 +147,6 @@ function AgentSessionCreatePage() {
                 </Link>
               </p>
             )}
-          </div>
-
-          <div>
-            <label htmlFor="session-engine" className="block text-xs font-semibold uppercase text-stone-500 mb-1">Engine Override (optional)</label>
-            <Select
-              id="session-engine"
-              value={engine}
-              onChange={setEngine}
-              options={[
-                { value: '', label: 'Agent Default' },
-                { value: 'opencode', label: 'OpenCode' },
-                { value: 'agy', label: 'Antigravity (agy)' },
-                { value: 'claude', label: 'Claude Code' },
-              ]}
-            />
           </div>
 
           <div className="flex items-center gap-2 pt-2">

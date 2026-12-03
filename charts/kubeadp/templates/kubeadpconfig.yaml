@@ -55,4 +55,23 @@ spec:
       {{- end }}
     {{- end }}
   {{- end }}
+  {{- if and .Values.kubeadpConfig.workerDefaults .Values.kubeadpConfig.workerDefaults.stallPolicy }}
+  workerDefaults:
+    stallPolicy:
+      {{- with .Values.kubeadpConfig.workerDefaults.stallPolicy.enabled }}
+      enabled: {{ . }}
+      {{- end }}
+      {{- with .Values.kubeadpConfig.workerDefaults.stallPolicy.threshold }}
+      threshold: {{ . | quote }}
+      {{- end }}
+      {{- with .Values.kubeadpConfig.workerDefaults.stallPolicy.maxRetries }}
+      maxRetries: {{ . }}
+      {{- end }}
+      {{- with .Values.kubeadpConfig.workerDefaults.stallPolicy.backoff }}
+      backoff: {{ . | quote }}
+      {{- end }}
+      {{- with .Values.kubeadpConfig.workerDefaults.stallPolicy.backoffMax }}
+      backoffMax: {{ . | quote }}
+      {{- end }}
+  {{- end }}
 {{- end }}

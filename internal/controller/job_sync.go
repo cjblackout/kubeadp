@@ -21,6 +21,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
+	"github.com/go-logr/logr"
+
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
 )
@@ -148,6 +150,12 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 		in.Liveness = parseWorkerLiveness(wjob.Live)
 	}
 
+	// Resolve the effective stall policy for this Job (Job > Agent/template
+	// worker config > cluster workerDefaults > defaults) and feed the stall
+	// state machine with the persisted status.stall.
+	in.StallPolicy = r.resolveJobStallPolicy(ctx, job, agent)
+	in.Stall = job.Status.Stall
+
 	dec := decideJobState(in)
 	JobStateDecisionsTotal.WithLabelValues(string(dec.Kind)).Inc()
 	logger.V(1).Info("evaluated job state", "decision", dec.Kind, "phase", dec.Phase)
@@ -200,6 +208,11 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 			ObservedGeneration: job.Generation,
 		})
 	}
+
+	// Drive the stall-recovery state machine: persist the phase/attempt/timers
+	// chosen by decideJobState and, when a stall action is due, stop the
+	// worker run and retry it (or abort once maxRetries is exhausted).
+	r.syncStallStatus(ctx, job, in, dec, wclient, logger)
 
 	if in.WorkerReachable && !in.WorkerNotFound && wjob != nil {
 		w := ensureWorkerStatus(job)
@@ -369,7 +382,10 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 		return ctrl.Result{}, nil
 	}
 
-	if dec.Kind == JobDecisionStalled && r.Recorder != nil {
+	// Warning-only stall report for jobs whose stall recovery is disabled
+	// (status.stall never created by syncStallStatus). When the stall machine
+	// is active it emits its own events per phase; guard against double warns.
+	if dec.Kind == JobDecisionStalled && dec.StallPhase == "" && r.Recorder != nil {
 		prev := meta.FindStatusCondition(orig.Status.Conditions, kubeadpv1alpha1.ConditionTypeWorkerSyncStale)
 		if prev == nil || prev.Reason != "JobStalled" {
 			r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "JobStalled", "JobStalled", "%s", dec.Message)
@@ -400,6 +416,205 @@ func ensureWorkerStatus(job *kubeadpv1alpha1.Job) *kubeadpv1alpha1.WorkerJobStat
 	return job.Status.Worker
 }
 
+// resolveJobStallPolicy resolves the effective stall policy for a Job,
+// combining (first non-nil wins per field):
+//   - job.Spec.StallPolicy
+//   - the Agent's merged worker config (agent.Spec.Worker merged with its
+//     AgentTemplate, mirroring how the worker config is rendered)
+//   - the cluster KubeadpConfig.Spec.WorkerDefaults.StallPolicy
+//   - built-in defaults
+func (r *JobReconciler) resolveJobStallPolicy(ctx context.Context, job *kubeadpv1alpha1.Job, agent *kubeadpv1alpha1.Agent) *ResolvedStallPolicy {
+	jobLevel := job.Spec.StallPolicy
+
+	var workerLevel *kubeadpv1alpha1.StallPolicy
+	if agent != nil {
+		cfg, err := ResolveAgentConfigFromTemplate(ctx, r.Client, agent)
+		if err == nil && cfg.worker != nil {
+			workerLevel = cfg.worker.StallPolicy
+		}
+	}
+
+	var clusterLevel *kubeadpv1alpha1.StallPolicy
+	sysCfg := r.getSystemConfig(ctx)
+	if sysCfg.clusterConfig != nil && sysCfg.clusterConfig.Spec.WorkerDefaults != nil {
+		clusterLevel = sysCfg.clusterConfig.Spec.WorkerDefaults.StallPolicy
+	}
+
+	resolved := resolveStallPolicy(jobLevel, workerLevel, clusterLevel)
+	return &resolved
+}
+
+// syncStallStatus persists the stall-recovery state machine chosen by
+// decideJobState and executes stall actions (kill + retry, or abort). It is a
+// no-op unless the decision carries stall state (StallPhase set, StallAct, or
+// StallRecovered). The persisted status.stall is what makes the machine
+// survive controller restarts: attempt/phase/timers are re-read every poll,
+// so a restart neither re-retries nor double-retries.
+func (r *JobReconciler) syncStallStatus(
+	ctx context.Context,
+	job *kubeadpv1alpha1.Job,
+	in JobStateInput,
+	dec JobStateDecision,
+	wclient *kubeadp.Client,
+	logger logr.Logger,
+) {
+	// Recovery: worker activity cancelled the pending backoff wait.
+	if dec.StallRecovered {
+		stall := ensureJobStall(job)
+		now := metav1.NewTime(r.now())
+		stall.Phase = StallPhaseRecovered
+		stall.NextActionAt = nil
+		stall.LastRecoveredAt = &now
+		stall.Message = dec.StallMessage
+		setStatusConditionSanitized(&job.Status.Conditions, metav1.Condition{
+			Type:               kubeadpv1alpha1.ConditionTypeJobStalled,
+			Status:             metav1.ConditionFalse,
+			Reason:             "StallRecovered",
+			Message:            dec.StallMessage,
+			ObservedGeneration: job.Generation,
+		})
+		if r.Recorder != nil {
+			r.Recorder.Eventf(job, nil, corev1.EventTypeNormal, "JobStallRecovered", "JobStallRecovered", "%s", dec.StallMessage)
+		}
+		return
+	}
+
+	// Only the stalled decision drives the machine; policy-disabled stalls
+	// (dec.StallPhase == "") keep today's warning-only behaviour and never
+	// create status.stall.
+	if dec.Kind != JobDecisionStalled || dec.StallPhase == "" {
+		return
+	}
+
+	now := r.now()
+	nowMeta := metav1.NewTime(now)
+	stall := ensureJobStall(job)
+	prevPhase := stall.Phase
+
+	// First entry into the wait (or a fresh stall after recovery): anchor
+	// LastStalledAt so the backoff is stable across polls.
+	if dec.StallPhase == StallPhaseWaiting && (prevPhase == "" || prevPhase == StallPhaseRecovered || stall.LastStalledAt == nil) {
+		stall.LastStalledAt = &nowMeta
+	}
+
+	// Transition to the decision's phase/attempt/next-action.
+	stall.Phase = dec.StallPhase
+	stall.Attempt = dec.StallAttempt
+	stall.Message = dec.StallMessage
+	if dec.StallNextActionAt != nil {
+		next := metav1.NewTime(*dec.StallNextActionAt)
+		stall.NextActionAt = &next
+	} else {
+		stall.NextActionAt = nil
+	}
+
+	// Surface the stall in a dedicated condition.
+	if dec.StallPhase == StallPhaseWaiting || dec.StallPhase == StallPhaseRestarting {
+		setStatusConditionSanitized(&job.Status.Conditions, metav1.Condition{
+			Type:               kubeadpv1alpha1.ConditionTypeJobStalled,
+			Status:             metav1.ConditionTrue,
+			Reason:             kubeadpv1alpha1.ReasonJobStalled,
+			Message:            dec.StallMessage,
+			ObservedGeneration: job.Generation,
+		})
+	}
+
+	if !dec.StallAct {
+		// Warn once per new stall episode (the existing WorkerSyncStale event
+		// is also emitted below for the stalled decision; keep both cheap by
+		// only warning when the phase changed).
+		if dec.StallPhase == StallPhaseWaiting && r.Recorder != nil && prevPhase != StallPhaseWaiting {
+			r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "JobStalled", "JobStalled", "%s", dec.StallMessage)
+		}
+		return
+	}
+
+	// Abort: maxRetries exhausted. Stop the worker run (best-effort) and end
+	// the Job Failed with reason JobStalled.
+	if dec.StallPhase == StallPhaseAborted {
+		job.Status.Phase = kubeadpv1alpha1.JobPhaseFailed
+		job.Status.ObservedGeneration = job.Generation
+		if job.Status.CompletionTime == nil {
+			job.Status.CompletionTime = &nowMeta
+		}
+		stall.AbortedAt = &nowMeta
+		actionCtx, cancel := context.WithTimeout(ctx, workerCallTimeout)
+		if killErr := wclient.Kill(actionCtx, in.JobID); killErr != nil {
+			logger.Error(killErr, "failed to stop worker job while aborting stalled job", "jobId", in.JobID)
+		}
+		cancel()
+		setStatusConditionSanitized(&job.Status.Conditions, metav1.Condition{
+			Type:               kubeadpv1alpha1.ConditionTypeJobStalled,
+			Status:             metav1.ConditionTrue,
+			Reason:             kubeadpv1alpha1.ReasonJobStalled,
+			Message:            dec.StallMessage,
+			ObservedGeneration: job.Generation,
+		})
+		setStatusConditionSanitized(&job.Status.Conditions, metav1.Condition{
+			Type:               kubeadpv1alpha1.ConditionTypeSucceeded,
+			Status:             metav1.ConditionFalse,
+			Reason:             kubeadpv1alpha1.ReasonJobStalled,
+			Message:            dec.StallMessage,
+			ObservedGeneration: job.Generation,
+		})
+		if r.Recorder != nil {
+			r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "JobStalledAborted", "JobStalledAborted", "%s", dec.StallMessage)
+		}
+		logger.Info("job aborted after exhausting stall retries", "attempt", dec.StallAttempt, "message", dec.StallMessage)
+		return
+	}
+
+	// Stop-the-run-and-retry: kill the worker job, then retry the same job
+	// with a short follow-up prompt (keeping the worktree and conversation).
+	if dec.StallPhase == StallPhaseRestarting {
+		actionCtx, cancel := context.WithTimeout(ctx, workerCallTimeout)
+		killErr := wclient.Kill(actionCtx, in.JobID)
+		cancel()
+		if killErr != nil {
+			logger.Error(killErr, "failed to stop stalled job; will retry the action", "jobId", in.JobID)
+			// Do not advance the attempt: fall back to Waiting with a short
+			// re-queue so the action is retried without burning a retry.
+			stall.Phase = StallPhaseWaiting
+			stall.Attempt = dec.StallAttempt - 1
+			stall.Message = fmt.Sprintf("Job %s stalled; failed to stop the run, will retry", in.JobID)
+			next := metav1.NewTime(now.Add(workerSyncRetryDelay))
+			stall.NextActionAt = &next
+			if r.Recorder != nil {
+				r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "ActionFailed", "JobStallRetry", "failed to stop stalled job %s: %v", in.JobID, killErr)
+			}
+			return
+		}
+		retryCtx, cancelRetry := context.WithTimeout(ctx, workerCallTimeout)
+		retryErr := wclient.RetryWithOptions(retryCtx, in.JobID, StallFollowUpPrompt, kubeadp.RetryOptions{})
+		cancelRetry()
+		if retryErr != nil {
+			logger.Error(retryErr, "failed to retry stalled job; will retry the action", "jobId", in.JobID)
+			stall.Phase = StallPhaseWaiting
+			stall.Attempt = dec.StallAttempt - 1
+			stall.Message = fmt.Sprintf("Job %s stalled; retry failed, will retry", in.JobID)
+			next := metav1.NewTime(now.Add(workerSyncRetryDelay))
+			stall.NextActionAt = &next
+			if r.Recorder != nil {
+				r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "ActionFailed", "JobStallRetry", "failed to retry stalled job %s: %v", in.JobID, retryErr)
+			}
+			return
+		}
+		if r.Recorder != nil {
+			r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "JobStallRetry", "JobStallRetry", "%s", dec.StallMessage)
+		}
+		logger.Info("restarted stalled job", "jobId", in.JobID, "attempt", dec.StallAttempt)
+		return
+	}
+}
+
+// ensureJobStall returns (creating if needed) the stalled-job status stub.
+func ensureJobStall(job *kubeadpv1alpha1.Job) *kubeadpv1alpha1.JobStallStatus {
+	if job.Status.Stall == nil {
+		job.Status.Stall = &kubeadpv1alpha1.JobStallStatus{}
+	}
+	return job.Status.Stall
+}
+
 func normalizeWorkerStatus(job *kubeadpv1alpha1.Job) {
 	if job.Status.Worker == nil {
 		return
@@ -416,6 +631,8 @@ func parseWorkerLiveness(live *kubeadp.JobLiveness) *WorkerLiveness {
 	out := &WorkerLiveness{
 		PIDAlive:          live.PIDAlive,
 		PIDStartTimeMatch: live.PIDStartTimeMatch,
+		HasBusyChild:      live.HasBusyChild,
+		ChildCount:        live.ChildCount,
 	}
 	if live.LastActivityAt != "" {
 		if t, err := time.Parse(time.RFC3339, live.LastActivityAt); err == nil {
@@ -432,6 +649,8 @@ func mirrorJobLiveness(live *kubeadp.JobLiveness) *kubeadpv1alpha1.WorkerJobLive
 	out := &kubeadpv1alpha1.WorkerJobLiveness{
 		PIDAlive:          live.PIDAlive,
 		PIDStartTimeMatch: live.PIDStartTimeMatch,
+		HasBusyChild:      live.HasBusyChild,
+		ChildCount:        live.ChildCount,
 	}
 	if live.LastActivityAt != "" {
 		if t, err := time.Parse(time.RFC3339, live.LastActivityAt); err == nil {

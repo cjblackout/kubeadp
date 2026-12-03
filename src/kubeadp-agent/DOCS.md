@@ -75,10 +75,9 @@ Engines build their process launch parameters and dispatch lifecycle operations 
 
 ### 2.3 Engine Selection Precedence
 
-Engine resolution (`EngineRegistry::resolve(kind, request, configured)`) follows a strict three-tier precedence independent of pod role:
-1. **Explicit Request**: Specified via `--engine <name>` on `agent-run start`, the `engine` string in `POST /api/v1/jobs`, or the `engine` field in a session definition.
-2. **Configuration**: Configured via `default_engine` (for jobs) or `default_session_engine` (for sessions).
-3. **Kind Default**: Built-in fallback defaulting to `agy` for `RunKind::Job` and `claude` for `RunKind::Session`.
+Engine resolution (`EngineRegistry::resolve(kind, request, configured)`) is strict and independent of pod role:
+- **Jobs**: explicit request (`--engine <name>` on `agent-run start`, the `engine` string in `POST /api/v1/jobs`) > configured `default_engine` > kind default `agy`.
+- **Sessions**: no explicit request and no kind default. Every session runs on the Agent's engine — the configured `default_session_engine`, which the operator always passes (`AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE`). The daemon uses it for every session, refuses a per-session `engine` override in the sessions API with a clear `400`, and has no silent `claude`/`agy`/`opencode` fallback.
 
 If an unknown or unregistered engine identifier is requested, the API returns HTTP 400 (`{"code": "unknown_engine"}`). If a known engine lacks support for the requested operation, the API returns HTTP 501 (`{"code": "unsupported", "engine": "<name>"}`).
 
@@ -520,6 +519,8 @@ The `kubeadp-agent orchestrator status` probe exits `0` (healthy), `1` (heartbea
 Beyond the file-defined sessions, the supervisor generates sessions from the environment: the legacy default session (`CLAUDE_DEFAULT_SESSION`, on by default) and one session per `CLAUDE_WORKSPACES` entry (`auto` discovers every direct child of `CLAUDE_WORKSPACE_ROOT` containing a `.git` entry; explicit names map to `<workspace_root>/<name>`). A file-defined session with the same name or session id wins, and a conflicting generated session is skipped with a warning.
 
 A generated session runs the engine binary found on the supervisor's `PATH` in the workspace directory with the generated UUIDv5 session id (`kubeadp-<name>` namespace) and the built-in generated defaults (`readiness_poll_secs` 30.0, `max_crashes` 0 = unlimited, base backoff 2.0). Its `sandbox` setting comes from the supervisor config's `default_sandbox` (default `true`), which the `CLAUDE_SANDBOX` environment variable overrides; file-defined sessions always use their own `sandbox` key. A generated sandboxed session only gets its workspace directory granted read-write, so a binary outside the granted paths (a repo checkout or `/tmp`) cannot be executed by it — set `default_sandbox: false` in the supervisor config or `CLAUDE_SANDBOX=0` in the environment for test harnesses and trusted hosts.
+
+`CLAUDE_LEGACY_SESSION_PREFIX` (config key `[orchestrator] legacy_session_prefix`, Agent CRD `spec.orchestrator.supervisor.legacySessionPrefix`) names the session prefix generated workspaces used before the current derivation. When unset, every workspace derives its session id from `kubeadp-<name>` and its remote name from `remote_prefix`. When set, a workspace that has stored transcripts (`$HOME/.claude/projects/<workdir-slug>/<legacy-id>.jsonl`) or state (a `<legacy-id>.json` marker next to the state file) under the legacy prefix keeps its old session id and its legacy remote prefix, so its sessions resume where they left off; workspaces without stored state use the current derivation. **Upgrade step:** deployments with workspace sessions created before this change must set `legacy_session_prefix` once (e.g. `spec.orchestrator.supervisor.legacySessionPrefix` in the Agent) so the pre-existing sessions keep their session ids and remote names.
 
 ### 5.5.2 Instruction-file hierarchy
 

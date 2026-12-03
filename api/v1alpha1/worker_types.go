@@ -214,6 +214,16 @@ type WorkerConfig struct {
 	// +kubebuilder:validation:Minimum=1
 	StallMinutes *int32 `json:"stallMinutes,omitempty"`
 
+	// StallPolicy configures the operator's stalled-job retry-with-backoff-then-abort
+	// behaviour for Jobs managed by this Agent/AgentTemplate (or, at the cluster
+	// level via KubeadpConfig.spec.workerDefaults.stallPolicy, for all Jobs).
+	// Precedence: Job.spec.stallPolicy > Agent/Template worker config
+	// (stallPolicy) > KubeadpConfig workerDefaults.stallPolicy > defaults.
+	// Only the fields set here override the level below; a nil StallPolicy
+	// inherits entirely from the level below.
+	// +optional
+	StallPolicy *StallPolicy `json:"stallPolicy,omitempty"`
+
 	// LaunchTimeoutSecs specifies timeout in seconds for agent process launch.
 	// Maps to [worker] launch_timeout_secs / AGENT_RUN_LAUNCH_TIMEOUT_SECS.
 	// +optional

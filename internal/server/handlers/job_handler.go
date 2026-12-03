@@ -470,6 +470,7 @@ func jobToResponse(job *kubeadpv1alpha1.Job) types.JobResponse {
 
 	resp.JobID = job.Status.JobID
 	resp.Worker = job.Status.Worker
+	resp.Stall = job.Status.Stall
 	resp.ActionRequests = job.Spec.ActionRequests
 	resp.Actions = job.Status.Actions
 

@@ -120,7 +120,12 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 				record(req, "", errors.New("cancelled: the Job is stopped"))
 				continue
 			}
-			if since, ok := waiterSince(job); ok && actionQueued(job) && time.Since(since) > actionQueueTimeout {
+			// A retry waits until the Agent admits it. Only a wait that can never
+			// make progress is time-boxed (Agent suspended / server not ready);
+			// a retry waiting because the Agent is otherwise busy lasts without
+			// limit like a Queued Job, stays visible in the ActionQueued
+			// condition and remains cancellable (see job_scheduling.go).
+			if since, ok := waiterSince(job); ok && actionQueued(job) && actionWaitIsPointless(job) && time.Since(since) > actionQueueTimeout {
 				record(req, "", fmt.Errorf("timed out after %s waiting for the Agent", actionQueueTimeout))
 				continue
 			}
