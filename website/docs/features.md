@@ -3,7 +3,7 @@
 
 An Agent's server Pod runs `kubeadp-agent worker` (supporting OpenCode, Antigravity (`agy`), and Claude Code engines). A Job that references the Agent runs `kubeadp job-submit`, which submits a job to the worker's `/api/v1/jobs` API, streams the job log into the Pod log and exits with a code reflecting the final job status.
 
-- **Where the work happens.** Every job runs in its own git worktree of a *project* under the Agent `workspaceDir`. The project is resolved from `spec.project`, Job annotations, or Agent git contexts. The patch is available via `/api/v1/jobs/{id}/diff` and mirrored in `Job.status.job.diff`.
+- **Where the work happens.** Every job runs in its own git worktree of a *project* under the Agent `workspaceDir`. The project is `spec.project` or the project annotation; without either it is the repository of the Agent git contexts when there is exactly one, and otherwise the empty default project `workspace`. The patch is available via `/api/v1/jobs/{id}/diff` and mirrored in `Job.status.job.diff`.
 - **Engine Selection.** Each Agent or AgentTemplate can specify `spec.engine` (`opencode`, `agy`, or `claude`).
 - **Worker Configuration.** Agents and AgentTemplates define typed daemon configuration in `spec.worker` (e.g. `maxParallel`, `gcMaxAgeDays`, `stallMinutes`, `sandbox`, `hindsight`, `a2a`).
 - **Declarative actions.** `spec.actionRequests` asks for retry, kill, commit, discard, clean, review, message, interrupt, pause, resume, compact, fork, revert or unrevert; the controller executes each request once and records it in `status.actions`. The REST API and the UI write the same requests, each authorized per capability with Kubernetes RBAC. See [Job actions](features/job-actions.md).
