@@ -95,8 +95,8 @@ spec:
                   in seconds.
                 format: int32
                 minimum: 1
-                 type: integer
-               failedCooldownSecs:
+                type: integer
+              failedCooldownSecs:
                 description: FailedCooldownSecs specifies how long a failed session
                   stays failed before retrying.
                 format: int32
