@@ -100,11 +100,11 @@ EOF
   fi
 }
 
-# Verify non-persistent worker pod kill marks running job as lost/Failed
 _check_worker_job_running() {
   [[ "$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$1" -o jsonpath='{.status.worker.status}' 2>/dev/null)" == "running" ]]
 }
 
+# Verify non-persistent worker pod kill marks running job as lost/Failed
 case_jobs_07_lost_on_nonpersistent_restart() {
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
