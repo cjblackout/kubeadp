@@ -46,6 +46,12 @@ type WorkerLiveness struct {
 	PIDAlive          *bool
 	PIDStartTimeMatch *bool
 	LastActivityAt    *time.Time
+	// HasBusyChild is Some(true) when the worker observed at least one live
+	// (non-zombie) descendant process of the job, Some(false) when it observed
+	// none, and nil when /proc was unavailable (no evidence).
+	HasBusyChild *bool
+	// ChildCount is the number of live descendant processes when known.
+	ChildCount *int32
 }
 
 // JobStateInput is the complete, self-contained input to decideJobState.
@@ -82,6 +88,13 @@ type JobStateInput struct {
 	WorkerNotFound         bool
 	WorkerStatus           string
 	Liveness               *WorkerLiveness
+
+	// StallPolicy is the fully resolved stall policy (nil means disabled, and
+	// the behaviour degrades to today's warning-only path).
+	StallPolicy *ResolvedStallPolicy
+	// Stall is the Job's persisted stall state (status.stall), carried through
+	// so the pure machine can derive the next stall phase.
+	Stall *kubeadpv1alpha1.JobStallStatus
 }
 
 // JobDecisionKind classifies the transition chosen by decideJobState.
@@ -114,6 +127,28 @@ type JobStateDecision struct {
 	Stalled         bool
 	WorkerReachable *bool
 	RequeueAfter    time.Duration
+
+	// StallAct is set when the Job is stalled, the stall policy is enabled,
+	// and the current backoff wait has elapsed: the controller must now
+	// perform the next stall action (stop-run-and-retry, or abort when
+	// maxRetries is exhausted).
+	StallAct bool
+	// StallRecovered is set when a previously stalled Job began showing
+	// activity again: the pending backoff wait is cancelled.
+	StallRecovered bool
+	// StallPhase is the next stall state machine phase to record, derived
+	// purely from the input ("" means no change).
+	StallPhase string
+	// StallAttempt is the attempt count to record (see JobStallStatus.Attempt).
+	StallAttempt int32
+	// StallMessage is the human-readable message for the stall status.
+	StallMessage string
+	// StallNextActionAt, when set, is the time the next stall action is due.
+	StallNextActionAt *time.Time
+	// StallRequeueAfter overrides the normal requeue with the time until the
+	// next stall action when one is pending (used to wake exactly at the
+	// backoff deadline; capped by the caller).
+	StallRequeueAfter time.Duration
 }
 
 // IsTerminal reports whether the decided Phase is terminal.
@@ -359,6 +394,12 @@ func decideReachableRunningJobState(in JobStateInput, bootChanged bool) JobState
 	freshActivity := false
 	stalledActivity := false
 
+	// busyChild is true when the worker reports positive busy-child evidence
+	// (at least one live descendant). A busy child is strong evidence the job
+	// is working even when its activity log is idle, so an idle job with a
+	// busy child must never be treated as stalled (per spec).
+	busyChild := false
+
 	if in.Liveness != nil {
 		if in.Liveness.PIDAlive != nil && !*in.Liveness.PIDAlive {
 			explicitDead = true
@@ -370,6 +411,11 @@ func decideReachableRunningJobState(in JobStateInput, bootChanged bool) JobState
 			(in.Liveness.PIDStartTimeMatch == nil || *in.Liveness.PIDStartTimeMatch) {
 			explicitAlive = true
 		}
+		if in.Liveness.HasBusyChild != nil {
+			if *in.Liveness.HasBusyChild {
+				busyChild = true
+			}
+		}
 		if in.Liveness.LastActivityAt != nil {
 			actAge := in.Now.Sub(*in.Liveness.LastActivityAt)
 			if actAge <= JobStallThreshold {
@@ -378,6 +424,12 @@ func decideReachableRunningJobState(in JobStateInput, bootChanged bool) JobState
 				stalledActivity = true
 			}
 		}
+	}
+
+	// A busy child overrides idle activity: the job is not stalled.
+	if busyChild {
+		stalledActivity = false
+		freshActivity = true
 	}
 
 	// Explicit negative liveness -> job process is dead even if worker still says running.
@@ -432,15 +484,22 @@ func decideReachableRunningJobState(in JobStateInput, bootChanged bool) JobState
 	// Positive liveness evidence.
 	if explicitAlive {
 		if stalledActivity {
+			return decideStalledJobState(in)
+		}
+		// Recovered from a stall: worker activity resumed. Cancel any pending
+		// backoff wait but keep the attempt bookkeeping.
+		if in.Stall != nil && (in.Stall.Phase == StallPhaseWaiting || in.Stall.Phase == StallPhaseRestarting) && in.StallPolicy != nil && in.StallPolicy.Enabled {
 			return JobStateDecision{
-				Kind:            JobDecisionStalled,
+				Kind:            JobDecisionRunningVerified,
 				Phase:           kubeadpv1alpha1.JobPhaseRunning,
 				WorkerStatus:    "running",
-				Reason:          "JobStalled",
-				Message:         fmt.Sprintf("Job %s process is alive without recent activity", in.JobID),
-				Stalled:         true,
+				Reason:          "RunningVerified",
+				Message:         "Worker confirmed job process is alive",
 				WorkerReachable: boolPtr(true),
-				RequeueAfter:    JobMaxRequeueInterval,
+				RequeueAfter:    JobDefaultPollInterval,
+				StallRecovered:  true,
+				StallPhase:      StallPhaseRecovered,
+				StallMessage:    "Job resumed activity after being stalled",
 			}
 		}
 		return JobStateDecision{
@@ -456,6 +515,20 @@ func decideReachableRunningJobState(in JobStateInput, bootChanged bool) JobState
 
 	// Liveness struct absent or PIDAlive unknown: check fresh activity.
 	if freshActivity {
+		if in.Stall != nil && (in.Stall.Phase == StallPhaseWaiting || in.Stall.Phase == StallPhaseRestarting) && in.StallPolicy != nil && in.StallPolicy.Enabled {
+			return JobStateDecision{
+				Kind:            JobDecisionRunningVerified,
+				Phase:           kubeadpv1alpha1.JobPhaseRunning,
+				WorkerStatus:    "running",
+				Reason:          "RunningActivityObserved",
+				Message:         "Worker reported recent job activity",
+				WorkerReachable: boolPtr(true),
+				RequeueAfter:    JobDefaultPollInterval,
+				StallRecovered:  true,
+				StallPhase:      StallPhaseRecovered,
+				StallMessage:    "Job resumed activity after being stalled",
+			}
+		}
 		return JobStateDecision{
 			Kind:            JobDecisionRunningVerified,
 			Phase:           kubeadpv1alpha1.JobPhaseRunning,
@@ -492,4 +565,117 @@ func decideReachableRunningJobState(in JobStateInput, bootChanged bool) JobState
 		WorkerReachable: boolPtr(true),
 		RequeueAfter:    JobFastPollInterval,
 	}
+}
+
+// decideStalledJobState drives the stall-recovery state machine for a Job
+// whose process is alive but idle (no busy child) for longer than the
+// threshold. It is pure; the persisted status.Stall feeds the current phase.
+//
+// Phases (status.Stall.Phase):
+//   - "":    first/next stall -> enter Waiting (backoff pending).
+//   - Waiting: still stalled. Before NextActionAt -> keep waiting; at or after
+//     NextActionAt -> if Attempt < MaxRetries issue a retry (Restarting,
+//     StallAct=true, Attempt++), else abort (Phase Aborted, StallAct=true with
+//     the terminal phase stemming from the caller).
+//   - Recovered/Restarting -> carried in by the caller (recovery handled
+//     earlier); here a fresh stall after recovery restarts the backoff.
+//
+// Activity that resumes (handled before this function) cancels the wait via
+// the StallRecovered decision. This function never resets Attempt: a stall
+// that recurs after a recovery continues at the next attempt count.
+func decideStalledJobState(in JobStateInput) JobStateDecision {
+	base := JobStateDecision{
+		Kind:            JobDecisionStalled,
+		Phase:           kubeadpv1alpha1.JobPhaseRunning,
+		WorkerStatus:    "running",
+		Reason:          "JobStalled",
+		Message:         fmt.Sprintf("Job %s process is alive without recent activity", in.JobID),
+		Stalled:         true,
+		WorkerReachable: boolPtr(true),
+		RequeueAfter:    JobMaxRequeueInterval,
+	}
+
+	// Policy disabled (or absent): warning-only, today's behaviour.
+	if in.StallPolicy == nil || !in.StallPolicy.Enabled {
+		return base
+	}
+
+	policy := *in.StallPolicy
+	attempt := int32(0)
+	if in.Stall != nil {
+		attempt = in.Stall.Attempt
+	}
+
+	// Not yet waiting (first stall, or a fresh stall after recovery/backoff
+	// completed): enter Waiting and start the backoff timer for this attempt.
+	if in.Stall == nil || in.Stall.Phase == "" || in.Stall.Phase == StallPhaseRecovered {
+		next := in.Now.Add(stallBackoffDelay(attempt, policy))
+		base.StallPhase = StallPhaseWaiting
+		base.StallAttempt = attempt
+		base.StallNextActionAt = &next
+		base.StallMessage = fmt.Sprintf("Job %s stalled (attempt %d of %d); acting at %s",
+			in.JobID, attempt+1, policy.MaxRetries, next.Format(time.RFC3339))
+		base.StallRequeueAfter = stallBackoffDelay(attempt, policy)
+		return base
+	}
+
+	// Restarting phase: the previous retry was issued; on a continuing stall
+	// the backoff for the next attempt starts when the retry lands (the
+	// caller re-enters Waiting). Treat a still-stalled Restarting job as
+	// waiting at the current attempt unless the retry was already issued.
+	if in.Stall.Phase == StallPhaseRestarting && attempt > 0 {
+		// The prior action (stop-run-and-retry) was taken; if the job is
+		// STILL reported stalled this is the next stall episode: wait for the
+		// backoff of the next attempt, then act again.
+		next := in.Now.Add(stallBackoffDelay(attempt, policy))
+		base.StallPhase = StallPhaseWaiting
+		base.StallAttempt = attempt
+		base.StallNextActionAt = &next
+		base.StallMessage = fmt.Sprintf("Job %s stalled again (attempt %d of %d); acting at %s",
+			in.JobID, attempt+1, policy.MaxRetries, next.Format(time.RFC3339))
+		base.StallRequeueAfter = stallBackoffDelay(attempt, policy)
+		return base
+	}
+
+	// Waiting with an existing backoff deadline.
+	nextActionAt := in.Now
+	if in.Stall.NextActionAt != nil {
+		nextActionAt = in.Stall.NextActionAt.Time
+	}
+
+	if in.Now.Before(nextActionAt) {
+		// Still within the backoff wait: keep waiting, wake at the deadline.
+		remaining := nextActionAt.Sub(in.Now)
+		base.StallPhase = StallPhaseWaiting
+		base.StallAttempt = attempt
+		base.StallNextActionAt = &nextActionAt
+		base.StallMessage = fmt.Sprintf("Job %s stalled (attempt %d of %d); acting at %s",
+			in.JobID, attempt+1, policy.MaxRetries, nextActionAt.Format(time.RFC3339))
+		base.StallRequeueAfter = remaining
+		return base
+	}
+
+	// Backoff elapsed and the job is still stalled: act.
+	if attempt < policy.MaxRetries {
+		// Stop-run-and-retry: phase Restarting, next attempt.
+		base.StallAct = true
+		base.StallPhase = StallPhaseRestarting
+		base.StallAttempt = attempt + 1
+		base.StallNextActionAt = nil
+		base.StallMessage = fmt.Sprintf("Job %s is stalled; stopping run and retrying (attempt %d of %d)",
+			in.JobID, attempt+1, policy.MaxRetries)
+		base.RequeueAfter = JobFastPollInterval
+		return base
+	}
+
+	// MaxRetries exhausted: abort. The caller maps this to Failed/Completed
+	// with reason JobStalled; here we only signal the action.
+	base.StallAct = true
+	base.StallPhase = StallPhaseAborted
+	base.StallAttempt = attempt
+	base.StallNextActionAt = nil
+	base.StallMessage = fmt.Sprintf("Job %s aborted after %d stalled attempts",
+		in.JobID, policy.MaxRetries)
+	base.RequeueAfter = JobDefaultPollInterval
+	return base
 }

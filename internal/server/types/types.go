@@ -267,6 +267,8 @@ type JobResponse struct {
 	JobID string `json:"jobId,omitempty"`
 	// Worker mirrors status.worker (the kubeadp-agent worker job state).
 	Worker *kubeadpv1alpha1.WorkerJobStatus `json:"worker,omitempty"`
+	// Stall mirrors status.stall (the stalled-job retry state).
+	Stall *kubeadpv1alpha1.JobStallStatus `json:"stall,omitempty"`
 	// ActionRequests are the declared actions (spec.actionRequests).
 	ActionRequests []kubeadpv1alpha1.JobActionRequest `json:"actionRequests,omitempty"`
 	// Actions is the history of executed actionRequests (status.actions).

@@ -710,6 +710,14 @@ spec:
                         format: int32
                         minimum: 1
                         type: integer
+                      legacySessionPrefix:
+                        description: |-
+                          LegacySessionPrefix is the session prefix generated sessions used before
+                          the current derivation (CLAUDE_LEGACY_SESSION_PREFIX). When set, a
+                          workspace that stored transcripts or state under it keeps its old session
+                          id and remote prefix; new workspaces use the current derivation.
+                        maxLength: 256
+                        type: string
                       shutdownGraceSecs:
                         description: ShutdownGraceSecs is the grace before SIGKILL
                           on supervisor shutdown.
@@ -6797,6 +6805,44 @@ spec:
                     format: int32
                     minimum: 1
                     type: integer
+                  stallPolicy:
+                    description: |-
+                      StallPolicy controls how a stalled (alive but inactive) job run is handled by the
+                      operator for jobs of a template agent: when enabled the controller waits the backoff
+                      after a stall, then stops the run and retries the same worker job with a follow-up
+                      prompt; after maxRetries stalled attempts the job is aborted. Precedence: job
+                      stallPolicy > agent/template worker stallPolicy > cluster workerDefaults stallPolicy >
+                      built-in defaults.
+                    properties:
+                      backoff:
+                        description: |-
+                          Backoff is the initial delay after a stall before acting. It doubles after each
+                          stalled attempt up to backoffMax. Default 1m.
+                        pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
+                        type: string
+                      backoffMax:
+                        description: BackoffMax caps the doubled backoff delay. Default 10m.
+                        pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
+                        type: string
+                      enabled:
+                        description: Enabled turns stalled-job handling on (default true).
+                          When false the job only gets a warning on stall, exactly as before.
+                        type: boolean
+                      maxRetries:
+                        description: |-
+                          MaxRetries is the number of stalled attempts after which the job is aborted.
+                          Default 2, max 10. Zero aborts on the first stall.
+                        format: int32
+                        maximum: 10
+                        minimum: 0
+                        type: integer
+                      threshold:
+                        description: |-
+                          Threshold is the inactivity duration after which an alive job is considered
+                          stalled. Default 20m.
+                        pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
+                        type: string
+                    type: object
                 type: object
               workspaceDir:
                 description: |-

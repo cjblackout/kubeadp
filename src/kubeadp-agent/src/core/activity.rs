@@ -272,6 +272,13 @@ pub fn live_children(_job_pid: u32) -> Option<(u32, Option<String>)> {
     None
 }
 
+/// Live-descendant count from the real `/proc`, `None` when unavailable.
+/// Convenience wrapper (drops the newest-command-line detail) used when the
+/// caller only needs the busy-child evidence.
+pub fn live_children_in_proc(job_pid: u32) -> Option<u32> {
+    live_children(job_pid).map(|(count, _)| count)
+}
+
 #[derive(Debug, Clone)]
 pub struct Activity {
     pub last_activity: Option<SystemTime>,
@@ -733,5 +740,39 @@ mod tests {
             20,
             "rfc3339 with whole seconds: YYYY-MM-DDTHH:MM:SSZ"
         );
+    }
+
+    #[test]
+    fn busy_child_evidence_propagates_from_proc() {
+        use std::time::UNIX_EPOCH;
+        // The worker must report busy-child evidence (a positive child count)
+        // so the operator can tell an idling-but-working job from a stalled
+        // one. Use the real /proc only when a PID is available; otherwise
+        // exercise the assessment rule directly (old activity + zero children
+        // => stalled; old activity + live children => NOT stalled).
+        let now = UNIX_EPOCH + Duration::from_secs(10_000);
+        let old = UNIX_EPOCH + Duration::from_secs(1_000);
+        let threshold = Duration::from_secs(20 * 60);
+        let fallback = UNIX_EPOCH + Duration::from_secs(5_000);
+
+        // Old activity AND no live children => stalled.
+        let a = assess_stall(Some(old), fallback, Some(0), now, threshold);
+        assert!(a.possibly_stalled);
+
+        // Old activity but a live child => working, NOT stalled. This is the
+        // busy-child evidence rule: a descendant process that is consuming
+        // CPU/writing output means the job is alive and making progress even
+        // though its activity log has not changed.
+        let a = assess_stall(Some(old), fallback, Some(1), now, threshold);
+        assert!(!a.possibly_stalled);
+
+        // /proc unavailable (children unknown) => conservative, NOT stalled.
+        let a = assess_stall(Some(old), fallback, None, now, threshold);
+        assert!(!a.possibly_stalled);
+
+        // live_children on an unknown PID yields zero, not None.
+        if live_children(999_999_999).is_some() {
+            assert_eq!(live_children(999_999_999), Some((0, None)));
+        }
     }
 }

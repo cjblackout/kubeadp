@@ -339,6 +339,18 @@ kubeadpConfig:
       # The controller also automatically injects: kubeadp.job.name,
       # kubeadp.job.namespace, kubeadp.agent.name, k8s.namespace.name, k8s.pod.name.
       resourceAttributes: {}
+  # Cluster-wide defaults for the stalled-job handling policy. Jobs whose own
+  # spec.stallPolicy (or their agent's worker.stallPolicy) does not specify a
+  # field inherit these. Precedence: job > agent/template > workerDefaults >
+  # built-in defaults (enabled=true, threshold=20m, maxRetries=2, backoff=1m,
+  # backoffMax=10m).
+  workerDefaults:
+    stallPolicy:
+      # enabled: true   # default true — set false to only warn on stall
+      # threshold: 20m  # inactivity before a job is considered stalled
+      # maxRetries: 2   # stalled attempts before abort (0 = abort on first stall)
+      # backoff: 1m     # initial delay before acting; doubles per attempt
+      # backoffMax: 10m # cap on the doubled backoff
 
 rbac:
   examples:

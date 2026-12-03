@@ -131,13 +131,20 @@ func (e *schedEnv) setPhase(name string, p kubeadpv1alpha1.JobPhase) {
 // waitingSince marks the Job as waiting (Queued phase or a waiting retry) since the given time.
 func (e *schedEnv) waitingSince(name string, queuedPhase bool, since time.Time) {
 	e.t.Helper()
+	e.waitingSinceReason(name, queuedPhase, "x", since)
+}
+
+// waitingSinceReason is waitingSince with an explicit ActionQueued/Queued reason (used to
+// distinguish the pointless waiting-for-agent waits from the busy waits).
+func (e *schedEnv) waitingSinceReason(name string, queuedPhase bool, reason string, since time.Time) {
+	e.t.Helper()
 	j := e.get(name)
 	typ := kubeadpv1alpha1.ConditionTypeActionQueued
 	if queuedPhase {
 		typ = kubeadpv1alpha1.ConditionTypeQueued
 		j.Status.Phase = kubeadpv1alpha1.JobPhaseQueued
 	}
-	j.Status.Conditions = []metav1.Condition{{Type: typ, Status: metav1.ConditionTrue, Reason: "x", Message: "x", LastTransitionTime: metav1.NewTime(since)}}
+	j.Status.Conditions = []metav1.Condition{{Type: typ, Status: metav1.ConditionTrue, Reason: reason, Message: "x", LastTransitionTime: metav1.NewTime(since)}}
 	if err := e.cl.Status().Update(context.Background(), j); err != nil {
 		e.t.Fatal(err)
 	}
@@ -363,16 +370,49 @@ func TestWaitingRetryTimesOut(t *testing.T) {
 	old := actionQueueTimeout
 	actionQueueTimeout = time.Minute
 	defer func() { actionQueueTimeout = old }()
+
+	// A retry waiting because the Agent is busy must NOT time out: it waits without limit, like a
+	// Queued Job, stays visible and cancellable. Only a pointless wait (Agent suspended / server not
+	// ready) is dropped by the timeout.
 	e := newSchedEnv(t, i32(1), nil)
 	e.job("busy", kubeadpv1alpha1.JobPhaseRunning)
 	e.job("done", kubeadpv1alpha1.JobPhaseCompleted, retryReq("r1"))
 	e.waitingSince("done", false, time.Now().Add(-2*time.Minute))
 	j := e.run("done")
-	if a := recorded(j, "r1"); a == nil || !strings.Contains(a.Error, "timed out") {
-		t.Fatalf("actions=%+v", j.Status.Actions)
+	if a := recorded(j, "r1"); a != nil {
+		t.Fatalf("a busy wait must not be dropped by the timeout: %+v", j.Status.Actions)
 	}
-	if c := condition(j); c != nil && c.Status == metav1.ConditionTrue {
-		t.Fatalf("the waiting mark must be cleared: %+v", c)
+	if c := condition(j); c == nil || c.Status != metav1.ConditionTrue {
+		t.Fatalf("the wait must still be visible: %+v", c)
+	}
+}
+
+func TestWaitingRetryTimesOutOnlyWhenTheWaitIsPointless(t *testing.T) {
+	old := actionQueueTimeout
+	actionQueueTimeout = time.Minute
+	defer func() { actionQueueTimeout = old }()
+
+	cases := []struct {
+		name       string
+		reason     string
+		expectDrop bool
+	}{
+		{"suspended agent has no point waiting", kubeadpv1alpha1.ReasonActionWaitingForAgent, true},
+		{"busy capacity keeps waiting", kubeadpv1alpha1.ReasonActionWaitingForCapacity, false},
+		{"worker parallel limit keeps waiting", kubeadpv1alpha1.ReasonActionWaitingForWorker, false},
+		{"quota keeps waiting", kubeadpv1alpha1.ReasonActionWaitingForQuota, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newSchedEnv(t, i32(1), nil)
+			e.job("busy", kubeadpv1alpha1.JobPhaseRunning)
+			e.job("done", kubeadpv1alpha1.JobPhaseCompleted, retryReq("r1"))
+			e.waitingSinceReason("done", false, tc.reason, time.Now().Add(-2*time.Minute))
+			j := e.run("done")
+			if a := recorded(j, "r1"); (a != nil) != tc.expectDrop {
+				t.Fatalf("reason=%q expectDrop=%v got dropped=%v actions=%+v", tc.reason, tc.expectDrop, a != nil, j.Status.Actions)
+			}
+		})
 	}
 }
 

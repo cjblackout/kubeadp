@@ -42,6 +42,7 @@
 //!   workspaces              -> CLAUDE_WORKSPACES
 //!   workspace_root          -> CLAUDE_WORKSPACE_ROOT
 //!   remote_prefix           -> CLAUDE_REMOTE_PREFIX
+//!   legacy_session_prefix   -> CLAUDE_LEGACY_SESSION_PREFIX
 //!   default_session         -> CLAUDE_DEFAULT_SESSION
 //!   default_session_id      -> CLAUDE_DEFAULT_SESSION_ID
 //!   session_args            -> CLAUDE_SESSION_ARGS
@@ -292,6 +293,12 @@ fn var_for_section_key(section: &str, key: &str) -> Option<String> {
         ("orchestrator", "workspaces") => Some("CLAUDE_WORKSPACES".to_string()),
         ("orchestrator", "workspace_root") => Some("CLAUDE_WORKSPACE_ROOT".to_string()),
         ("orchestrator", "remote_prefix") => Some("CLAUDE_REMOTE_PREFIX".to_string()),
+        // The legacy session prefix: a workspace that stored transcripts or
+        // state under it before the switch to the current derivation keeps
+        // its old session id and remote prefix.
+        ("orchestrator", "legacy_session_prefix") => {
+            Some("CLAUDE_LEGACY_SESSION_PREFIX".to_string())
+        }
         ("orchestrator", "default_session") => Some("CLAUDE_DEFAULT_SESSION".to_string()),
         ("orchestrator", "default_session_id") => Some("CLAUDE_DEFAULT_SESSION_ID".to_string()),
         ("orchestrator", "session_args") => Some("CLAUDE_SESSION_ARGS".to_string()),
@@ -430,6 +437,7 @@ fn section_keys(section: &str) -> Vec<&'static str> {
             "workspaces",
             "workspace_root",
             "remote_prefix",
+            "legacy_session_prefix",
             "default_session",
             "default_session_id",
             "session_args",
@@ -1028,6 +1036,19 @@ a2a_echo = false
             vars.get("AGENT_RUN_OPENCODE_PATH").map(|s| s.as_str()),
             Some("/opt/opencode/bin/opencode")
         );
+    }
+
+    #[test]
+    fn test_legacy_session_prefix_key_maps_to_env() {
+        let vars = parse("[orchestrator]\nlegacy_session_prefix = \"old-prefix\"\n");
+        assert_eq!(
+            vars.get("CLAUDE_LEGACY_SESSION_PREFIX").map(|s| s.as_str()),
+            Some("old-prefix")
+        );
+        // Inverse mapping recovers the key over the table.
+        let (section, key) = section_and_key_for_var("CLAUDE_LEGACY_SESSION_PREFIX").unwrap();
+        assert_eq!(section, "orchestrator");
+        assert_eq!(key, "legacy_session_prefix");
     }
 
     #[test]

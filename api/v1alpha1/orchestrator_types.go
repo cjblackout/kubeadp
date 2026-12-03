@@ -122,6 +122,14 @@ type OrchestratorSupervisor struct {
 	// +kubebuilder:validation:MaxLength=1024
 	ClaudeSessionArgs string `json:"claudeSessionArgs,omitempty"`
 
+	// LegacySessionPrefix is the session prefix generated sessions used before
+	// the current derivation (CLAUDE_LEGACY_SESSION_PREFIX). When set, a
+	// workspace that stored transcripts or state under it keeps its old session
+	// id and remote prefix; new workspaces use the current derivation.
+	// +optional
+	// +kubebuilder:validation:MaxLength=256
+	LegacySessionPrefix string `json:"legacySessionPrefix,omitempty"`
+
 	// ClaudeConfigDir is the base Claude configuration directory.
 	// +optional
 	// +kubebuilder:validation:MaxLength=4096

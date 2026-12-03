@@ -425,6 +425,9 @@ func applyOrchestrator(dep *appsv1.Deployment, agent *kubeadpv1alpha1.Agent, age
 		if sv.ClaudeSessionArgs != "" {
 			env = append(env, corev1.EnvVar{Name: "CLAUDE_SESSION_ARGS", Value: sv.ClaudeSessionArgs})
 		}
+		if sv.LegacySessionPrefix != "" {
+			env = append(env, corev1.EnvVar{Name: "CLAUDE_LEGACY_SESSION_PREFIX", Value: sv.LegacySessionPrefix})
+		}
 	}
 	main.Env = setEnv(main.Env, env...)
 	main.VolumeMounts = append(main.VolumeMounts,

@@ -80,6 +80,7 @@ Session names defined in orchestrator session configuration (`config`) are valid
 | `[orchestrator]` | `workspaces` | `CLAUDE_WORKSPACES` | Comma/whitespace list of workspace names, or `auto` |
 | `[orchestrator]` | `workspace_root` | `CLAUDE_WORKSPACE_ROOT` | Base directory for workspaces (default: `/workspace`) |
 | `[orchestrator]` | `remote_prefix` | `CLAUDE_REMOTE_PREFIX` | Prefix for session remote names (default: `kubeadp`) |
+| `[orchestrator]` | `legacy_session_prefix` | `CLAUDE_LEGACY_SESSION_PREFIX` | Session prefix used before the current derivation; a workspace with stored state under it keeps its old session id and remote prefix (default: unset) |
 | `[orchestrator]` | `default_session` | `CLAUDE_DEFAULT_SESSION` | Boolean; controls auto-inclusion of default session |
 | `[orchestrator]` | `default_session_id` | `CLAUDE_DEFAULT_SESSION_ID` | UUID for default session |
 | `[orchestrator]` | `session_args` | `CLAUDE_SESSION_ARGS` | Extra CLI arguments appended to session processes |

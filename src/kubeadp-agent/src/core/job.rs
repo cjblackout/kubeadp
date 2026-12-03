@@ -661,6 +661,16 @@ pub struct LiveJobInfo {
     pub pid_alive: bool,
     pub pid_start_time_match: bool,
     pub last_activity_at: Option<String>,
+    /// Number of non-zombie descendant processes of the job's PID, when the
+    /// host exposes `/proc` (else `None`). A busy child (any live descendant)
+    /// is positive evidence that the job is working even when the activity
+    /// log is idle, so the operator must not treat an idle job with a live
+    /// child as stalled.
+    pub child_count: Option<u32>,
+    /// `Some(true)` when at least one live descendant exists; `Some(false)`
+    /// when the job has no live descendants; `None` when `/proc` is
+    /// unavailable. This is the busy-child evidence the operator consumes.
+    pub busy_child: Option<bool>,
 }
 
 /// Computes live process and activity info for non-terminal jobs; returns `None`
@@ -685,10 +695,16 @@ pub fn compute_live_info(
         .ok()
         .and_then(|m| m.modified().ok())
         .map(|t| DateTime::<Utc>::from(t).to_rfc3339());
+    let child_count = meta
+        .pid
+        .and_then(crate::core::activity::live_children_in_proc);
+    let busy_child = child_count.map(|c| c > 0);
     Some(LiveJobInfo {
         pid_alive,
         pid_start_time_match,
         last_activity_at,
+        child_count,
+        busy_child,
     })
 }
 

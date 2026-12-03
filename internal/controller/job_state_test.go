@@ -9,6 +9,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
@@ -390,6 +391,306 @@ func TestDecideJobState_Table(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDecideJobState_StallPolicy(t *testing.T) {
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	ptrBool := func(b bool) *bool { return &b }
+
+	policy := func(jobLevel, workerLevel, clusterLevel *kubeadpv1alpha1.StallPolicy) *ResolvedStallPolicy {
+		r := resolveStallPolicy(jobLevel, workerLevel, clusterLevel)
+		return &r
+	}
+
+	stallStatus := func(phase string, attempt int32, nextActionAt *time.Time) *kubeadpv1alpha1.JobStallStatus {
+		var next *metav1.Time
+		if nextActionAt != nil {
+			next = &metav1.Time{Time: *nextActionAt}
+		}
+		return &kubeadpv1alpha1.JobStallStatus{Phase: phase, Attempt: attempt, NextActionAt: next}
+	}
+
+	stalledInput := func(mut func(*JobStateInput)) JobStateInput {
+		in := JobStateInput{
+			Now:                    now,
+			CurrentPhase:           kubeadpv1alpha1.JobPhaseRunning,
+			JobID:                  "job-stall",
+			WorkerSupportsLiveness: true,
+			WorkerReachable:        true,
+			WorkerStatus:           "running",
+			StallPolicy:            policy(nil, nil, nil),
+			Liveness: &WorkerLiveness{
+				PIDAlive:       ptrBool(true),
+				LastActivityAt: ptrTimeFrom(now, -25*time.Minute),
+			},
+		}
+		if mut != nil {
+			mut(&in)
+		}
+		return in
+	}
+
+	cases := []struct {
+		name       string
+		in         JobStateInput
+		wantPhase  kubeadpv1alpha1.JobPhase
+		wantKind   JobDecisionKind
+		wantStall  bool
+		wantAct    bool
+		wantRecov  bool
+		wantStallP string
+		wantAtt    int32
+		wantMsg    func(string) bool
+	}{
+		{
+			name:       "policy disabled keeps warning-only stalled",
+			in:         stalledInput(func(in *JobStateInput) { in.StallPolicy = policy(ptrPolicy(false, nil), nil, nil) }),
+			wantPhase:  kubeadpv1alpha1.JobPhaseRunning,
+			wantKind:   JobDecisionStalled,
+			wantStall:  true,
+			wantStallP: "",
+		},
+		{
+			name:       "nil policy is disabled (warning-only)",
+			in:         stalledInput(func(in *JobStateInput) { in.StallPolicy = nil }),
+			wantPhase:  kubeadpv1alpha1.JobPhaseRunning,
+			wantKind:   JobDecisionStalled,
+			wantStall:  true,
+			wantStallP: "",
+		},
+		{
+			name:       "first stall enters waiting with backoff",
+			in:         stalledInput(nil),
+			wantPhase:  kubeadpv1alpha1.JobPhaseRunning,
+			wantKind:   JobDecisionStalled,
+			wantStall:  true,
+			wantStallP: StallPhaseWaiting,
+			wantAtt:    0,
+			wantMsg: func(m string) bool {
+				return m == "Job job-stall stalled (attempt 1 of 2); acting at 2026-12-02T12:01:00Z"
+			},
+		},
+		{
+			name: "restart survives: waiting with persisted next action not yet due",
+			in: stalledInput(func(in *JobStateInput) {
+				in.Stall = stallStatus(StallPhaseWaiting, 0, ptrTimeFrom(now, 5*time.Minute))
+			}),
+			wantPhase:  kubeadpv1alpha1.JobPhaseRunning,
+			wantKind:   JobDecisionStalled,
+			wantStall:  true,
+			wantStallP: StallPhaseWaiting,
+			wantAtt:    0,
+		},
+		{
+			name: "backoff elapsed still stalled acts (restarting attempt 1)",
+			in: stalledInput(func(in *JobStateInput) {
+				in.Stall = stallStatus(StallPhaseWaiting, 0, ptrTimeFrom(now, -1*time.Minute))
+			}),
+			wantPhase:  kubeadpv1alpha1.JobPhaseRunning,
+			wantKind:   JobDecisionStalled,
+			wantStall:  true,
+			wantAct:    true,
+			wantStallP: StallPhaseRestarting,
+			wantAtt:    1,
+			wantMsg: func(m string) bool {
+				return m == "Job job-stall is stalled; stopping run and retrying (attempt 1 of 2)"
+			},
+		},
+		{
+			name: "second backoff elapsed acts (restarting attempt 2)",
+			in: stalledInput(func(in *JobStateInput) {
+				in.Stall = stallStatus(StallPhaseWaiting, 1, ptrTimeFrom(now, -1*time.Minute))
+			}),
+			wantPhase:  kubeadpv1alpha1.JobPhaseRunning,
+			wantKind:   JobDecisionStalled,
+			wantStall:  true,
+			wantAct:    true,
+			wantStallP: StallPhaseRestarting,
+			wantAtt:    2,
+			wantMsg: func(m string) bool {
+				return m == "Job job-stall is stalled; stopping run and retrying (attempt 2 of 2)"
+			},
+		},
+		{
+			name: "max retries exhausted aborts",
+			in: stalledInput(func(in *JobStateInput) {
+				in.Stall = stallStatus(StallPhaseWaiting, 2, ptrTimeFrom(now, -1*time.Minute))
+			}),
+			wantPhase:  kubeadpv1alpha1.JobPhaseRunning,
+			wantKind:   JobDecisionStalled,
+			wantStall:  true,
+			wantAct:    true,
+			wantStallP: StallPhaseAborted,
+			wantAtt:    2,
+			wantMsg: func(m string) bool {
+				return m == "Job job-stall aborted after 2 stalled attempts"
+			},
+		},
+		{
+			name: "still stalled after a retry re-enters waiting for next backoff",
+			in: stalledInput(func(in *JobStateInput) {
+				in.Stall = stallStatus(StallPhaseRestarting, 1, nil)
+			}),
+			wantPhase:  kubeadpv1alpha1.JobPhaseRunning,
+			wantKind:   JobDecisionStalled,
+			wantStall:  true,
+			wantStallP: StallPhaseWaiting,
+			wantAtt:    1,
+			wantMsg: func(m string) bool {
+				return m == "Job job-stall stalled again (attempt 2 of 2); acting at 2026-12-02T12:02:00Z"
+			},
+		},
+		{
+			name: "stall with zero max retries aborts immediately",
+			in: stalledInput(func(in *JobStateInput) {
+				in.StallPolicy = policy(ptrPolicy(true, func(sp *kubeadpv1alpha1.StallPolicy) {
+					sp.MaxRetries = ptrInt32(0)
+				}), nil, nil)
+				in.Stall = stallStatus(StallPhaseWaiting, 0, ptrTimeFrom(now, -1*time.Minute))
+			}),
+			wantPhase:  kubeadpv1alpha1.JobPhaseRunning,
+			wantKind:   JobDecisionStalled,
+			wantStall:  true,
+			wantAct:    true,
+			wantStallP: StallPhaseAborted,
+			wantAtt:    0,
+			wantMsg: func(m string) bool {
+				return m == "Job job-stall aborted after 0 stalled attempts"
+			},
+		},
+		{
+			name: "activity during waiting recovers",
+			in: stalledInput(func(in *JobStateInput) {
+				in.Stall = stallStatus(StallPhaseWaiting, 0, ptrTimeFrom(now, 5*time.Minute))
+				in.Liveness = &WorkerLiveness{
+					PIDAlive:          ptrBool(true),
+					PIDStartTimeMatch: ptrBool(true),
+					LastActivityAt:    ptrTimeFrom(now, -5*time.Second),
+				}
+			}),
+			wantPhase:  kubeadpv1alpha1.JobPhaseRunning,
+			wantKind:   JobDecisionRunningVerified,
+			wantRecov:  true,
+			wantStallP: StallPhaseRecovered,
+		},
+		{
+			name: "idle with busy child is not stalled",
+			in: stalledInput(func(in *JobStateInput) {
+				in.Liveness = &WorkerLiveness{
+					PIDAlive:       ptrBool(true),
+					LastActivityAt: ptrTimeFrom(now, -25*time.Minute),
+					HasBusyChild:   ptrBool(true),
+					ChildCount:     ptrInt32(1),
+				}
+			}),
+			wantPhase: kubeadpv1alpha1.JobPhaseRunning,
+			wantKind:  JobDecisionRunningVerified,
+			wantStall: false,
+		},
+		{
+			name: "idle with busy child during waiting recovers (not stalled)",
+			in: stalledInput(func(in *JobStateInput) {
+				in.Stall = stallStatus(StallPhaseWaiting, 0, ptrTimeFrom(now, 5*time.Minute))
+				in.Liveness = &WorkerLiveness{
+					PIDAlive:       ptrBool(true),
+					LastActivityAt: ptrTimeFrom(now, -25*time.Minute),
+					HasBusyChild:   ptrBool(true),
+					ChildCount:     ptrInt32(2),
+				}
+			}),
+			wantPhase:  kubeadpv1alpha1.JobPhaseRunning,
+			wantKind:   JobDecisionRunningVerified,
+			wantRecov:  true,
+			wantStallP: StallPhaseRecovered,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := decideJobState(tc.in)
+			if got.Phase != tc.wantPhase {
+				t.Fatalf("Phase = %q, want %q (decision=%+v)", got.Phase, tc.wantPhase, got)
+			}
+			if got.Kind != tc.wantKind {
+				t.Fatalf("Kind = %q, want %q (decision=%+v)", got.Kind, tc.wantKind, got)
+			}
+			if got.Stalled != tc.wantStall {
+				t.Fatalf("Stalled = %v, want %v (decision=%+v)", got.Stalled, tc.wantStall, got)
+			}
+			if got.StallAct != tc.wantAct {
+				t.Fatalf("StallAct = %v, want %v (decision=%+v)", got.StallAct, tc.wantAct, got)
+			}
+			if got.StallRecovered != tc.wantRecov {
+				t.Fatalf("StallRecovered = %v, want %v (decision=%+v)", got.StallRecovered, tc.wantRecov, got)
+			}
+			if got.StallPhase != tc.wantStallP {
+				t.Fatalf("StallPhase = %q, want %q (decision=%+v)", got.StallPhase, tc.wantStallP, got)
+			}
+			if got.StallAttempt != tc.wantAtt {
+				t.Fatalf("StallAttempt = %d, want %d (decision=%+v)", got.StallAttempt, tc.wantAtt, got)
+			}
+			if tc.wantMsg != nil && !tc.wantMsg(got.StallMessage) {
+				t.Fatalf("StallMessage = %q, want match (decision=%+v)", got.StallMessage, got)
+			}
+		})
+	}
+}
+
+func TestDecideJobState_StallPolicy_BackoffSequence(t *testing.T) {
+	ptrDur := func(d time.Duration) *metav1.Duration { return &metav1.Duration{Duration: d} }
+	ptrBool := func(b bool) *bool { return &b }
+
+	// Non-standard backoff: 30s doubling to max 4m.
+	sp := &kubeadpv1alpha1.StallPolicy{
+		Enabled:    ptrBool(true),
+		Backoff:    ptrDur(30 * time.Second),
+		BackoffMax: ptrDur(4 * time.Minute),
+		MaxRetries: ptrInt32(3),
+	}
+	res := resolveStallPolicy(sp, nil, nil)
+
+	if got, want := stallBackoffDelay(0, res), 30*time.Second; got != want {
+		t.Fatalf("backoff(0) = %s, want %s", got, want)
+	}
+	if got, want := stallBackoffDelay(1, res), 60*time.Second; got != want {
+		t.Fatalf("backoff(1) = %s, want %s", got, want)
+	}
+	if got, want := stallBackoffDelay(2, res), 2*time.Minute; got != want {
+		t.Fatalf("backoff(2) = %s, want %s", got, want)
+	}
+	// Capped at BackoffMax.
+	if got, want := stallBackoffDelay(3, res), 4*time.Minute; got != want {
+		t.Fatalf("backoff(3) = %s, want %s", got, want)
+	}
+	if got, want := stallBackoffDelay(10, res), 4*time.Minute; got != want {
+		t.Fatalf("backoff(10) = %s, want %s", got, want)
+	}
+
+	// Precedence: job overrides cluster workerDefaults per-field.
+	cluster := &kubeadpv1alpha1.StallPolicy{Enabled: ptrBool(false), Backoff: ptrDur(5 * time.Minute)}
+	job := &kubeadpv1alpha1.StallPolicy{Enabled: ptrBool(true)}
+	merged := resolveStallPolicy(job, nil, cluster)
+	if !merged.Enabled {
+		t.Fatalf("job-level enabled should win over cluster disabled")
+	}
+	if merged.Backoff != 5*time.Minute {
+		t.Fatalf("cluster-level backoff should fill in when job does not set it, got %s", merged.Backoff)
+	}
+}
+
+func ptrPolicy(enabled bool, mut func(*kubeadpv1alpha1.StallPolicy)) *kubeadpv1alpha1.StallPolicy {
+	sp := &kubeadpv1alpha1.StallPolicy{Enabled: &enabled}
+	if mut != nil {
+		mut(sp)
+	}
+	return sp
+}
+
+func ptrInt32(v int32) *int32 { return &v }
+
+func ptrTimeFrom(base time.Time, d time.Duration) *time.Time {
+	ts := base.Add(d)
+	return &ts
 }
 
 func TestDecideJobState_Property(t *testing.T) {
