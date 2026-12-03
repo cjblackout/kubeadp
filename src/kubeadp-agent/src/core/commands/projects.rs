@@ -1,7 +1,13 @@
 //! `projects` -- read-only introspection of the project checkouts that
-//! `start <PROJECT>` accepts: every direct entry of the workspace root that
-//! is a git repository, with per-repo git freshness and jobs-database
-//! counters.
+//! `start <PROJECT>` accepts: every entry of the workspace `projects`
+//! directory that is a git repository, with per-repo git freshness and
+//! jobs-database counters.
+//!
+//! Repositories live under `<workspace>/projects/<name>`. Stray git
+//! directories that sit directly in the workspace root are not listed, and
+//! the empty default repository (created for jobs without a project) is
+//! excluded from the listing even though its internal name is still
+//! accepted by `start`/`jobs`.
 //!
 //! The command never fails because one field cannot be read: each `git`
 //! call runs with a short hard timeout, and any spawn failure, timeout, or
@@ -21,6 +27,7 @@ use crate::core::args::ProjectsArgs;
 use crate::core::config::Config;
 use crate::core::job::{compute_status, list_jobs, JobStatus};
 use crate::core::output::CommandOutput;
+use crate::core::workspace_layout::{project_source, projects_dir, should_list_project};
 
 /// Hard cap for one `git` lookup. The commands issue only local operations
 /// (`rev-parse`, `log -1`), so a few seconds is a wide margin over any
@@ -135,6 +142,8 @@ fn checked_out_at(dir: &Path) -> String {
 
 struct ProjectRow {
     name: String,
+    path: String,
+    source: String,
     branch: String,
     head: String,
     head_date: String,
@@ -161,24 +170,26 @@ fn job_counters(config: &Config) -> Result<HashMap<String, (u64, u64)>> {
 
 pub fn run(config: &Config, _args: &ProjectsArgs) -> Result<CommandOutput> {
     let counters = job_counters(config)?;
+    let projects = projects_dir(&config.workspace_root);
 
-    // Direct entries of the workspace root only: symlinks are followed
-    // (`is_dir`/`exists` stat through them), dot-names are skipped, and a
-    // project is a directory containing `.git` (dir or file).
+    // Direct entries of the workspace `projects` directory only: a project is
+    // a directory containing `.git` (symlinks are followed), and
+    // `should_list_project` skips dot-names, the projects directory itself
+    // and the empty default repository. Stray git directories that sit
+    // directly in the workspace root are not projects.
     let mut rows: Vec<ProjectRow> = Vec::new();
-    if let Ok(entries) = fs::read_dir(&config.workspace_root) {
+    if let Ok(entries) = fs::read_dir(&projects) {
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with('.') {
-                continue;
-            }
             let dir = entry.path();
-            if !dir.is_dir() || !dir.join(".git").exists() {
+            if !should_list_project(&name, &dir) {
                 continue;
             }
             let (head, head_date, head_subject) = head_info(&dir);
             let (jobs_running, jobs_total) = counters.get(&name).copied().unwrap_or((0, 0));
             rows.push(ProjectRow {
+                path: dir.display().to_string(),
+                source: project_source(&dir),
                 name,
                 branch: branch_name(&dir),
                 head,
@@ -195,10 +206,7 @@ pub fn run(config: &Config, _args: &ProjectsArgs) -> Result<CommandOutput> {
 
     let mut output = CommandOutput::new(json!({ "projects": [] }));
     if rows.is_empty() {
-        output.push_out(format!(
-            "No projects found under {}",
-            config.workspace_root.display()
-        ));
+        output.push_out(format!("No projects found under {}", projects.display()));
         return Ok(output);
     }
 
@@ -259,6 +267,8 @@ pub fn run(config: &Config, _args: &ProjectsArgs) -> Result<CommandOutput> {
         .map(|r| {
             json!({
                 "name": r.name,
+                "path": r.path,
+                "source": r.source,
                 "branch": r.branch,
                 "head": r.head,
                 "head_date": r.head_date,
@@ -363,43 +373,47 @@ mod tests {
     fn test_projects_lists_repos_with_freshness_and_jobs() {
         let temp = tempfile::tempdir().unwrap();
         let workspace = temp.path().join("workspace");
-        fs::create_dir_all(&workspace).unwrap();
+        let projects = workspace.join("projects");
+        fs::create_dir_all(&projects).unwrap();
 
-        // Two real repos, one symlink to a repo, one plain directory, one
-        // dot-directory containing a repo, one bare file. Only the repos
-        // (and the symlink to one) are projects.
-        init_repo(&workspace.join("alpha"));
-        init_repo(&workspace.join("beta"));
-        fs::create_dir_all(workspace.join(".hidden")).unwrap();
-        init_repo(&workspace.join(".hidden").join("inner"));
-        fs::create_dir_all(workspace.join("plain")).unwrap();
-        fs::write(workspace.join("notes.txt"), "not a dir").unwrap();
+        // Two real repos and a symlink to one, all inside the projects
+        // directory. A stray repo at the workspace root and the empty default
+        // repository are NOT listed: projects come from the projects
+        // directory only.
+        init_repo(&projects.join("alpha"));
+        init_repo(&projects.join("beta"));
         #[cfg(unix)]
-        std::os::unix::fs::symlink(workspace.join("beta"), workspace.join("beta-link")).unwrap();
+        std::os::unix::fs::symlink(projects.join("beta"), projects.join("beta-link")).unwrap();
+        init_repo(&workspace.join("stray"));
+        init_repo(&workspace.join("workspace")); // the empty default repository
+        fs::create_dir_all(projects.join("plain")).unwrap();
+        fs::write(projects.join("notes.txt"), "not a dir").unwrap();
 
-        // Two jobs for alpha (no live PID -> none of them Running), none
-        // for beta, one for a project that is not a checkout.
+        // Two jobs for alpha (no live PID -> none of them Running), none for
+        // beta, one for a project that is not a checkout, and one for the
+        // default repository (which is still accepted but not listed).
         let config = make_config(&temp, &workspace);
         save_job(&config.state_root, "prjjob01", "alpha");
         save_job(&config.state_root, "prjjob02", "alpha");
         save_job(&config.state_root, "prjjob03", "ghost");
+        save_job(&config.state_root, "prjjob04", "workspace");
 
         let out = run(&config, &ProjectsArgs {}).unwrap();
 
-        let projects = out.data["projects"]
+        let projects_json = out.data["projects"]
             .as_array()
             .unwrap_or_else(|| panic!("payload must carry a projects array, got {:?}", out.data));
-        let names: Vec<&str> = projects
+        let names: Vec<&str> = projects_json
             .iter()
             .map(|v| v["name"].as_str().unwrap())
             .collect();
         assert_eq!(
             names,
             ["alpha", "beta", "beta-link"],
-            "only dirs (or symlinks to dirs) containing .git are projects: {names:?}"
+            "only git dirs (or symlinks to them) in the projects directory are listed: {names:?}"
         );
 
-        let alpha = entry(projects, "alpha");
+        let alpha = entry(projects_json, "alpha");
         // Real commit made by init_repo: short sha, ISO committer date, subject "init".
         let head = alpha["head"].as_str().unwrap();
         assert!(
@@ -426,10 +440,20 @@ mod tests {
             UNKNOWN,
             "checkout dir mtime must be resolvable"
         );
+        // path and source are always reported.
+        assert_eq!(
+            alpha["path"].as_str().unwrap(),
+            projects.join("alpha").display().to_string()
+        );
+        assert_eq!(
+            alpha["source"].as_str().unwrap(),
+            "created in the workspace",
+            "a repo without an origin is created in the workspace"
+        );
         assert_eq!(alpha["jobs_total"].as_u64().unwrap(), 2);
         assert_eq!(alpha["jobs_running"].as_u64().unwrap(), 0);
 
-        let beta = entry(projects, "beta");
+        let beta = entry(projects_json, "beta");
         assert_eq!(beta["jobs_total"].as_u64().unwrap(), 0);
         assert_eq!(beta["jobs_running"].as_u64().unwrap(), 0);
 
@@ -451,14 +475,40 @@ mod tests {
             "table rows, got:\n{table}"
         );
         assert!(
-            !table.contains("plain") && !table.contains("inner"),
-            "non-repo and dot-dir entries must not appear:\n{table}"
+            !table.contains("plain") && !table.contains("stray"),
+            "non-repo and stray entries must not appear:\n{table}"
         );
         assert!(
             !table.contains("shallow clones"),
             "no note without shallow repos"
         );
         assert_eq!(out.exit_code, 0);
+    }
+
+    #[test]
+    fn test_projects_default_repository_is_not_listed() {
+        let temp = tempfile::tempdir().unwrap();
+        let workspace = temp.path().join("workspace");
+        let projects = workspace.join("projects");
+        fs::create_dir_all(&projects).unwrap();
+        init_repo(&projects.join("alpha"));
+        // The default repository sits in the projects directory but must not
+        // be listed, even with jobs referencing it.
+        init_repo(&projects.join("workspace"));
+        let config = make_config(&temp, &workspace);
+        save_job(&config.state_root, "prjjob01", "workspace");
+
+        let out = run(&config, &ProjectsArgs {}).unwrap();
+        let projects_json = out.data["projects"].as_array().unwrap();
+        let names: Vec<&str> = projects_json
+            .iter()
+            .map(|v| v["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            ["alpha"],
+            "default repository is never listed: {names:?}"
+        );
     }
 
     #[test]
@@ -471,7 +521,10 @@ mod tests {
         let out = run(&config, &ProjectsArgs {}).unwrap();
         assert_eq!(
             out.stdout_lines,
-            [format!("No projects found under {}", workspace.display())],
+            [format!(
+                "No projects found under {}",
+                workspace.join("projects").display()
+            )],
             "exactly one notice line for an empty workspace"
         );
         assert!(out.data["projects"].as_array().unwrap().is_empty());
@@ -497,19 +550,20 @@ mod tests {
     fn test_projects_detached_head_and_shallow_note() {
         let temp = tempfile::tempdir().unwrap();
         let workspace = temp.path().join("workspace");
-        fs::create_dir_all(&workspace).unwrap();
+        let projects = workspace.join("projects");
+        fs::create_dir_all(&projects).unwrap();
 
         // A full repo plus a shallow clone of it: the clone must be flagged
         // shallow and trigger the note line.
-        init_repo(&workspace.join("full"));
+        init_repo(&projects.join("full"));
         // `file://` is required: `--depth` on a plain local path is ignored.
         let status = Command::new("git")
             .args([
                 "clone",
                 "--depth",
                 "1",
-                &format!("file://{}", workspace.join("full").display()),
-                &workspace.join("shallow-one").to_string_lossy(),
+                &format!("file://{}", projects.join("full").display()),
+                &projects.join("shallow-one").to_string_lossy(),
             ])
             .status()
             .unwrap();
@@ -517,7 +571,7 @@ mod tests {
 
         // Detach HEAD in the full repo.
         let status = Command::new("git")
-            .current_dir(workspace.join("full"))
+            .current_dir(projects.join("full"))
             .args(["checkout", "--detach", "HEAD"])
             .status()
             .unwrap();
@@ -526,14 +580,16 @@ mod tests {
         let config = make_config(&temp, &workspace);
         let out = run(&config, &ProjectsArgs {}).unwrap();
 
-        let projects = out.data["projects"].as_array().unwrap();
+        let projects_json = out.data["projects"].as_array().unwrap();
         assert_eq!(
-            entry(projects, "full")["branch"].as_str().unwrap(),
+            entry(projects_json, "full")["branch"].as_str().unwrap(),
             "(detached)",
             "detached HEAD is reported as (detached)"
         );
-        assert!(entry(projects, "shallow-one")["shallow"].as_bool().unwrap());
-        assert!(!entry(projects, "full")["shallow"].as_bool().unwrap());
+        assert!(entry(projects_json, "shallow-one")["shallow"]
+            .as_bool()
+            .unwrap());
+        assert!(!entry(projects_json, "full")["shallow"].as_bool().unwrap());
         let table = out.stdout_lines.join("\n");
         assert!(
             table.contains(SHALLOW_NOTE),
