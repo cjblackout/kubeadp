@@ -267,7 +267,7 @@ fn git_fetch(repo_dir: &Path, source: &str, args: &[&str]) -> Result<()> {
 /// URL so a credential is never persisted into a repo's config. The pod
 /// supplies its token through the git credential helper environment
 /// instead; a clean URL keeps resolving to that helper.
-fn strip_url_userinfo(url: &str) -> String {
+pub fn strip_url_userinfo(url: &str) -> String {
     let Some(scheme_end) = url.find("://") else {
         return url.to_string();
     };

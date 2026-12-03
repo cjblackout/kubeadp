@@ -107,10 +107,12 @@ func TestBuildKubeadpClientVolumeProjectsOnlyTheToken(t *testing.T) {
 func TestWorkspaceInitScript(t *testing.T) {
 	s := workspaceInitScript("/workspace", "exec /tools/kubeadp-agent worker")
 	for _, want := range []string{
-		"mkdir -p '/workspace/workspace'",
-		"[ ! -d '/workspace/workspace'/.git ]",
-		"init -q -b main",
+		"mkdir -p '/workspace/projects'",
+		"mv '/workspace/workspace' '/workspace/projects/workspace'",
+		"[ ! -d '/workspace/projects/workspace'/.git ]",
+		"git -C '/workspace/projects/workspace' init -q -b main",
 		"commit -q --allow-empty",
+		"ln -sfn '/workspace/projects/workspace' '/workspace/workspace'",
 		"exec /tools/kubeadp-agent worker",
 	} {
 		if !strings.Contains(s, want) {
@@ -119,6 +121,21 @@ func TestWorkspaceInitScript(t *testing.T) {
 	}
 	if !strings.HasSuffix(s, "exec /tools/kubeadp-agent worker") {
 		t.Errorf("the worker command must come last: %s", s)
+	}
+}
+
+// A pre-existing default repository at the legacy direct path must be moved
+// into the projects directory (data preserved) and the legacy path left as a
+// compatibility symlink.
+func TestWorkspaceInitScriptMovesTheLegacyDefaultRepository(t *testing.T) {
+	s := workspaceInitScript("/workspace", "worker")
+	// move only when the legacy repo exists and the projects one does not
+	if !strings.Contains(s, "if [ -d '/workspace/workspace'/.git ] && [ ! -d '/workspace/projects/workspace' ]; then mv '/workspace/workspace' '/workspace/projects/workspace'; fi") {
+		t.Errorf("the legacy default repository must be moved, got:\n%s", s)
+	}
+	// the symlink is only created when the legacy path is absent
+	if !strings.Contains(s, "if [ ! -L '/workspace/workspace' ] && [ ! -d '/workspace/workspace' ]; then ln -sfn '/workspace/projects/workspace' '/workspace/workspace'; fi") {
+		t.Errorf("the compatibility symlink guard is wrong:\n%s", s)
 	}
 }
 

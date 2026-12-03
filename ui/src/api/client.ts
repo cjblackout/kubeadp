@@ -522,6 +522,8 @@ export interface AgentQuotaSummary {
 
 export interface ProjectEntry {
   name: string;
+  path?: string;
+  source?: string;
   branch?: string;
   head?: string;
   shallow?: boolean;
