@@ -87,6 +87,23 @@ spec:
 
 An **orchestrator** Agent (`spec.role: orchestrator`) supervises interactive sessions (`AgentSession`) instead of running jobs; see [Agent roles](website/docs/features/agent-roles.md).
 
+#### Stalled jobs
+
+An agent job can stall: its process is alive but makes no progress. By default the
+operator detects this (no activity for `stallPolicy.threshold`, default 20m, and no
+live child process), waits a backoff, then stops the run and retries the same worker
+job with a short follow-up prompt, keeping its worktree and conversation. After
+`stallPolicy.maxRetries` stalls (default 2), the job is failed with reason
+`JobStalled`. Configure per-job (`spec.stallPolicy`), per agent/template
+(`worker.stallPolicy`) or cluster-wide (`kubeadpConfig.workerDefaults.stallPolicy`);
+set `stallPolicy.enabled: false` to only warn as before. Progress in `status.stall`
+(attempt, next action) survives controller restarts. See
+[docs/adr/0047-stalled-job-retry-backoff-abort.md](docs/adr/0047-stalled-job-retry-backoff-abort.md).
+
+A queued retry waits without limit while the Agent is only busy (it stays visible in
+status and remains cancellable); only a retry held because the Agent is suspended
+times out (30m).
+
 ```bash
 # Open a shell in the agent's server pod from your terminal
 kubeoc agent attach default -n kubeadp-system

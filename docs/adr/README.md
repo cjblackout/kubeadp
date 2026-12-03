@@ -17,6 +17,7 @@ ADRs document significant architectural and design decisions along with their co
 | 0044 | [Declarative Sessions and the Operator-Daemon Control Plane](0044-declarative-sessions-operator-daemon-control-plane.md) | |
 | 0045 | [Session Terminal](0045-session-terminal.md) | |
 | 0046 | [Unified Provider Quota](0046-unified-provider-quota.md) | |
+| 0047 | [Stalled-Job Retry with Backoff, then Abort](0047-stalled-job-retry-backoff-abort.md) | |
 
 ### Partially Implemented
 
