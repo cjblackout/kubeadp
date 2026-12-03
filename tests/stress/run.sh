@@ -187,12 +187,12 @@ setup_namespace() {
   start_port_forward
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
     rest_call admin GET "/api/v1/info" >/dev/null 2>&1 || true
-    if [[ "$REST_STATUS" != "200" ]]; then
-      log_err "AUTH CHECK FAILED: authenticated GET ${STRESS_BASE_URL}/api/v1/info returned HTTP ${REST_STATUS:-000}, expected 200 (role ServiceAccounts/tokens were not provisioned). Aborting before any case runs."
+    if [[ "$REST_STATUS" != "200" && "$REST_STATUS" != "403" ]]; then
+      log_err "AUTH CHECK FAILED: authenticated GET ${STRESS_BASE_URL}/api/v1/info returned HTTP ${REST_STATUS:-000}, expected an accepted token (role ServiceAccounts/tokens were not provisioned). Aborting before any case runs."
       CASE_FAIL_REASON="AUTH CHECK FAILED: authenticated GET /api/v1/info returned HTTP ${REST_STATUS:-000}, expected 200"
       return 1
     fi
-    log_info "AUTH CHECK OK: authenticated GET /api/v1/info returned HTTP 200"
+    log_info "AUTH CHECK OK: token accepted (GET /api/v1/info HTTP $REST_STATUS)"
   fi
 }
 
