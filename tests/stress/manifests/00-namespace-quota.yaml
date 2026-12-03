@@ -7,7 +7,7 @@ spec:
   limits:
   - type: Container
     default:
-      cpu: "4"
+      cpu: "2"
       memory: 1Gi
     defaultRequest:
       cpu: 25m
