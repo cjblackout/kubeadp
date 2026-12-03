@@ -147,6 +147,7 @@ pub fn snapshot_from_ledger(
 mod tests {
     use super::*;
     use crate::core::quota::ledger::record_usage;
+    use crate::core::quota::policy::{evaluate_snapshots, QuotaMode, QuotaPolicyConfig};
     use crate::state::migrations::migrate;
 
     #[test]
@@ -181,6 +182,7 @@ mod tests {
             200,
             Some(2.5),
             Some("j1"),
+            Some(0),
         )
         .unwrap();
         let budgets = LedgerBudgets {
@@ -194,5 +196,80 @@ mod tests {
         assert_eq!(snap.windows.len(), 1);
         assert!((snap.windows[0].used_percent - 50.0).abs() < 1e-9);
         assert!((snap.windows[0].remaining_percent - 50.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn strict_mode_denies_once_budget_used_up() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+        let now = DateTime::parse_from_rfc3339("2026-10-01T12:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        // Exhaust a 1000-token 5h budget: 900 input + 100 output = 1000 tokens
+        // yields a 100% used / 0% remaining window.
+        record_usage(
+            &conn,
+            now.timestamp() - 60,
+            "opencode",
+            "m1",
+            900,
+            100,
+            None,
+            Some("j-exhaust"),
+            Some(0),
+        )
+        .unwrap();
+        let budgets = LedgerBudgets {
+            five_hour_tokens: Some(1000),
+            five_hour_cost_usd: None,
+            weekly_tokens: None,
+            weekly_cost_usd: None,
+        };
+        let snap = snapshot_from_ledger(&conn, "opencode", "default", &budgets, now).unwrap();
+        assert_eq!(snap.windows[0].provider_status, ProviderStatus::Rejected);
+        assert!((snap.windows[0].remaining_percent - 0.0).abs() < 1e-9);
+
+        // Strict mode: the provider Rejected window denies admission.
+        let policy = QuotaPolicyConfig {
+            mode: QuotaMode::Strict,
+            ..Default::default()
+        };
+        let d = evaluate_snapshots(
+            &policy,
+            "opencode",
+            None,
+            std::slice::from_ref(&snap),
+            false,
+            now,
+        );
+        assert!(!d.allowed);
+        assert!(d.would_deny);
+        assert!(
+            d.reasons.iter().any(|r| r.contains("rejected by provider")),
+            "expected a provider-rejection reason, got: {:?}",
+            d.reasons
+        );
+
+        // Audit/Warn modes observe the same would_deny but still allow.
+        let policy = QuotaPolicyConfig {
+            mode: QuotaMode::Warn,
+            ..Default::default()
+        };
+        let d_warn = evaluate_snapshots(
+            &policy,
+            "opencode",
+            None,
+            std::slice::from_ref(&snap),
+            false,
+            now,
+        );
+        assert!(d_warn.allowed && d_warn.would_deny);
+
+        let policy = QuotaPolicyConfig {
+            mode: QuotaMode::Audit,
+            ..Default::default()
+        };
+        let d_audit = evaluate_snapshots(&policy, "opencode", None, &[snap], false, now);
+        assert!(d_audit.allowed && d_audit.would_deny);
     }
 }

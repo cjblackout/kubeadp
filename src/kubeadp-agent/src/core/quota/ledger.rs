@@ -81,6 +81,14 @@ pub fn load_all_snapshots(conn: &Connection) -> Result<Vec<QuotaSnapshot>> {
 }
 
 /// Appends one usage row to `usage_ledger`.
+///
+/// Dedup semantics: when `job_id` is `Some`, the row is keyed by the
+/// `(job_id, retry_count)` pair. A repeated `record_usage` call for the SAME
+/// pair (e.g. the CLI `result` path and the daemon monitor both reporting the
+/// same attempt, or a `startup_scan` re-report after a daemon restart) is a
+/// no-op. A RETRIED run (same `job_id`, bumped `retry_count`) records a NEW
+/// row, so a retried attempt's fresh usage is never dropped by the old
+/// per-`job_id` dedup.
 #[allow(clippy::too_many_arguments)]
 pub fn record_usage(
     conn: &Connection,
@@ -91,12 +99,13 @@ pub fn record_usage(
     output_tokens: u64,
     cost_usd: Option<f64>,
     job_id: Option<&str>,
+    retry_count: Option<u32>,
 ) -> Result<()> {
     if let Some(jid) = job_id {
         let exists: bool = conn
             .query_row(
-                "SELECT EXISTS(SELECT 1 FROM usage_ledger WHERE job_id = ?1)",
-                params![jid],
+                "SELECT EXISTS(SELECT 1 FROM usage_ledger WHERE job_id = ?1 AND retry_count IS ?2)",
+                params![jid, retry_count.map(|r| r as i64)],
                 |row| row.get(0),
             )
             .unwrap_or(false);
@@ -105,8 +114,8 @@ pub fn record_usage(
         }
     }
     conn.execute(
-        "INSERT INTO usage_ledger (ts, engine, model, input_tokens, output_tokens, cost_usd, job_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        "INSERT INTO usage_ledger (ts, engine, model, input_tokens, output_tokens, cost_usd, job_id, retry_count)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
             ts,
             engine,
@@ -114,7 +123,8 @@ pub fn record_usage(
             input_tokens as i64,
             output_tokens as i64,
             cost_usd,
-            job_id
+            job_id,
+            retry_count.map(|r| r as i64)
         ],
     )
     .context("failed to insert usage_ledger row")?;
@@ -146,6 +156,134 @@ pub fn sum_usage_since(
     })
 }
 
+/// Records a job's terminal usage into the ledger for a given job, opening
+/// the shared state database by `state_root`. Best-effort: any error is
+/// reported to `stderr` and swallowed, so usage recording can never break a
+/// job's result path. Dedup is per `(job_id, retry_count)` inside
+/// [`record_usage`], so a retried attempt records its own row.
+pub fn record_usage_for_job(
+    state_root: &std::path::Path,
+    job_id: &str,
+    engine: &str,
+    model: &str,
+    retry_count: u32,
+    usage: &crate::engine::JobUsage,
+) {
+    if crate::state::StateDb::open(state_root).is_ok() {
+        if let Ok(conn) = rusqlite::Connection::open(crate::state::StateDb::db_path(state_root)) {
+            if let Err(e) = record_usage(
+                &conn,
+                chrono::Utc::now().timestamp(),
+                engine,
+                model,
+                usage.input_tokens,
+                usage.output_tokens,
+                usage.cost,
+                Some(job_id),
+                Some(retry_count),
+            ) {
+                eprintln!(
+                    "agent-run: job '{}': failed to record usage in ledger: {e}",
+                    job_id
+                );
+            }
+        } else {
+            eprintln!(
+                "agent-run: job '{}': failed to open state database for usage recording",
+                job_id
+            );
+        }
+    } else {
+        eprintln!(
+            "agent-run: job '{}': failed to open state store for usage recording",
+            job_id
+        );
+    }
+}
+
+/// Resolves the job's engine and extracts its usage from the job log tail,
+/// recording into the ledger for the `(job_id, retry_count)` attempt.
+///
+/// Used by the terminal-transition path (`compute_and_persist_status`) that
+/// `startup_scan` and the CLI status/list/wait surfaces share; the daemon
+/// monitor (`run_internal_runner`) records through [`record_usage_for_job`]
+/// directly. Best-effort: any failure (engine resolution, log read, ledger
+/// write) is silently tolerated, and the per-attempt dedup in [`record_usage`]
+/// guarantees exact-once even if the same attempt is reported twice.
+pub fn record_terminal_job_usage(
+    state_root: &std::path::Path,
+    meta: &crate::state::jobs::JobMetadata,
+    log_path: &std::path::Path,
+) {
+    let log = crate::core::job::read_log_tail_pub(log_path);
+    let engine_name = meta.engine.as_deref().unwrap_or("unknown");
+    let Ok(engine) = crate::core::job::cached_status_engine_registry_pub().for_job(meta) else {
+        return;
+    };
+    let Some(usage) = engine.extract_usage(&log) else {
+        return;
+    };
+    record_usage_for_job(
+        state_root,
+        &meta.job_id,
+        engine_name,
+        meta.model.as_deref().unwrap_or(""),
+        meta.retry_count,
+        &usage,
+    );
+}
+
+/// Records a SESSION run's usage into the ledger, keyed by the session name.
+///
+/// Sessions are long-lived interactive processes whose output is kept in an
+/// in-memory ring only (no durable log file), so the recording surfaces are
+/// the live termination points (e.g. the session supervision loop observing a
+/// child exit). Each spawn-to-exit run is keyed on
+/// `(job_id = session_name, retry_count = run_index)` exactly like a job
+/// attempt, so each run's usage is recorded exactly once; a retried/re-started
+/// run (bumped `run_index`) records its own row rather than being dropped by
+/// the per-`job_id` dedup. Best-effort like [`record_usage_for_job`]: failures
+/// are reported to `stderr` and swallowed.
+pub fn record_usage_for_session(
+    state_root: &std::path::Path,
+    session_name: &str,
+    engine: &str,
+    model: &str,
+    run_index: u32,
+    usage: &crate::engine::JobUsage,
+) {
+    if crate::state::StateDb::open(state_root).is_ok() {
+        if let Ok(conn) = rusqlite::Connection::open(crate::state::StateDb::db_path(state_root)) {
+            if let Err(e) = record_usage(
+                &conn,
+                chrono::Utc::now().timestamp(),
+                engine,
+                model,
+                usage.input_tokens,
+                usage.output_tokens,
+                usage.cost,
+                Some(session_name),
+                Some(run_index),
+            ) {
+                eprintln!(
+                    "agent-run: session '{}': failed to record usage in ledger: {e}",
+                    session_name
+                );
+            }
+        } else {
+            eprintln!(
+                "agent-run: session '{}': failed to open state database for usage recording",
+                session_name
+            );
+        }
+    } else {
+        eprintln!(
+            "agent-run: session '{}': failed to open state store for usage recording",
+            session_name
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -171,6 +309,7 @@ mod tests {
             500,
             Some(1.0),
             Some("j0"),
+            Some(0),
         )
         .unwrap();
         // 2 days ago -> inside 7d, outside 5h
@@ -183,6 +322,7 @@ mod tests {
             100,
             Some(0.5),
             Some("j1"),
+            Some(0),
         )
         .unwrap();
         // 1 hour ago -> inside 5h and 7d
@@ -195,6 +335,7 @@ mod tests {
             25,
             Some(0.25),
             Some("j2"),
+            Some(0),
         )
         .unwrap();
 
@@ -207,5 +348,89 @@ mod tests {
         assert_eq!(weekly.input_tokens, 250);
         assert_eq!(weekly.output_tokens, 125);
         assert!((weekly.cost_usd - 0.75).abs() < 1e-9);
+    }
+
+    #[test]
+    fn record_usage_dedups_by_job_and_retry_count() {
+        let conn = test_conn();
+        let now = 1_700_000_001i64;
+
+        // A repeated report of the SAME attempt (job_id + retry_count) is a
+        // no-op: only the first row is kept.
+        record_usage(
+            &conn,
+            now,
+            "agy",
+            "m1",
+            100,
+            10,
+            Some(0.1),
+            Some("j-retry"),
+            Some(0),
+        )
+        .unwrap();
+        record_usage(
+            &conn,
+            now + 1,
+            "agy",
+            "m1",
+            999,
+            999,
+            Some(9.9),
+            Some("j-retry"),
+            Some(0),
+        )
+        .unwrap();
+        let total = sum_usage_since(&conn, "agy", now).unwrap();
+        assert_eq!(total.input_tokens, 100);
+        assert_eq!(total.output_tokens, 10);
+
+        // A RETRIED run (same job_id, bumped retry_count) records a NEW row:
+        // its fresh usage must NOT be dropped by the job_id dedup.
+        record_usage(
+            &conn,
+            now,
+            "agy",
+            "m1",
+            100,
+            10,
+            Some(0.1),
+            Some("j-retry"),
+            Some(1),
+        )
+        .unwrap();
+        let total = sum_usage_since(&conn, "agy", now).unwrap();
+        assert_eq!(total.input_tokens, 200);
+        assert_eq!(total.output_tokens, 20);
+
+        // A row recorded without a retry_count (NULL) does not collide with
+        // an explicit attempt-0 row, and NULL rows dedup among themselves.
+        record_usage(
+            &conn,
+            now,
+            "agy",
+            "m1",
+            50,
+            5,
+            Some(0.05),
+            Some("j-null"),
+            None,
+        )
+        .unwrap();
+        record_usage(
+            &conn,
+            now,
+            "agy",
+            "m1",
+            50,
+            5,
+            Some(0.05),
+            Some("j-null"),
+            None,
+        )
+        .unwrap();
+        let total = sum_usage_since(&conn, "agy", now).unwrap();
+        assert_eq!(total.input_tokens, 250);
+        assert_eq!(total.output_tokens, 25);
     }
 }

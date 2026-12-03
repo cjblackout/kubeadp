@@ -637,6 +637,19 @@ pub fn compute_and_persist_status(meta: &mut JobMetadata, state_root: &Path) -> 
             Some(meta.retry_count),
         ) {
             meta.status = Some(status);
+            // The job has reached a terminal state and its final status was
+            // newly persisted: record its usage into the quota ledger exactly
+            // once for this (job_id, retry_count) attempt. This covers the
+            // daemon's startup_scan (jobs found terminal by a restarting
+            // supervisor) as well as the CLI status/list/wait paths. The
+            // `run_internal_runner` daemon monitor records separately (it
+            // does not pass through here); `record_usage`'s per-attempt dedup
+            // makes any overlap harmless.
+            crate::core::quota::ledger::record_terminal_job_usage(
+                state_root,
+                meta,
+                &JobMetadata::log_path(state_root, &meta.job_id),
+            );
         }
     }
     status
@@ -732,6 +745,12 @@ fn read_log_tail(path: &Path, max_bytes: u64) -> String {
     String::from_utf8_lossy(&buf).into_owned()
 }
 
+/// Public shim over [`read_log_tail`] for quota-ledger usage extraction, using
+/// the same 256 KB bound as status classification.
+pub fn read_log_tail_pub(path: &Path) -> String {
+    read_log_tail(path, COMPUTE_STATUS_LOG_TAIL_BYTES)
+}
+
 /// Cached builtin `EngineRegistry` used by `compute_status` so repeated status
 /// checks do not reload `Config` from disk/env on every job.
 fn cached_status_engine_registry() -> &'static crate::engine::EngineRegistry {
@@ -740,6 +759,13 @@ fn cached_status_engine_registry() -> &'static crate::engine::EngineRegistry {
     REGISTRY.get_or_init(|| {
         crate::engine::EngineRegistry::with_builtin(&crate::core::config::Config::default())
     })
+}
+
+/// Public accessor for the cached status engine registry, used by the quota
+/// ledger to resolve a job's engine for usage extraction without rebuilding a
+/// registry on every terminal transition.
+pub fn cached_status_engine_registry_pub() -> &'static crate::engine::EngineRegistry {
+    cached_status_engine_registry()
 }
 
 /// Status classification from structured agy JSON output.
@@ -1726,6 +1752,99 @@ pub fn extract_opencode_usage(log: &str) -> Option<crate::engine::JobUsage> {
         cache_tokens,
         cost,
     })
+}
+
+/// Extracts token usage from an agy job log.
+///
+/// agy's structured result object (in either the legacy whole-line shape or
+/// the stream `{"event":"result","result":{...}}` shape, both recognised by
+/// [`structured_value`]) carries a `usage` object with `input_tokens`,
+/// `output_tokens`, `thinking_tokens`, `cache_read_tokens` and
+/// `total_tokens`. The `usage` is the run TOTAL, so the LAST result line
+/// that carries a `usage` object wins (never summed across lines). Only the
+/// last attempt is considered ([`last_attempt_log`]). Returns `None` when no
+/// structured result with usage is found.
+pub fn extract_agy_usage(log: &str) -> Option<crate::engine::JobUsage> {
+    let mut found: Option<crate::engine::JobUsage> = None;
+    for line in last_attempt_log(log).lines() {
+        let Some((_, value)) = structured_value(line) else {
+            continue;
+        };
+        let Some(usage) = value.get("usage") else {
+            continue;
+        };
+        let input_tokens = usage
+            .get("input_tokens")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        let output_tokens = usage
+            .get("output_tokens")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        let reasoning_tokens = usage.get("thinking_tokens").and_then(|v| v.as_u64());
+        let cache_tokens = usage.get("cache_read_tokens").and_then(|v| v.as_u64());
+        found = Some(crate::engine::JobUsage {
+            input_tokens,
+            output_tokens,
+            reasoning_tokens,
+            cache_tokens,
+            cost: None,
+        });
+    }
+    found
+}
+
+/// Extracts token usage and cost from a claude stream-json job log.
+///
+/// claude Code's final `{"type":"result","subtype":"success",...}` line (the
+/// last attempt only, [`last_attempt_log`]) carries the run's cumulative
+/// `usage` object (`input_tokens`, `output_tokens`, `cache_creation_input_tokens`,
+/// `cache_read_input_tokens`) and a top-level `total_cost_usd`. The LAST
+/// result line that carries a `usage` object wins (claude reports run-total
+/// usage, never per-line increments). Returns `None` when no result line
+/// with usage is found.
+pub fn extract_claude_usage(log: &str) -> Option<crate::engine::JobUsage> {
+    let mut found: Option<crate::engine::JobUsage> = None;
+    for line in last_attempt_log(log).lines() {
+        let Some(value) = json_object_line(line) else {
+            continue;
+        };
+        if value.get("type").and_then(|t| t.as_str()) != Some("result") {
+            continue;
+        }
+        let Some(usage) = value.get("usage") else {
+            continue;
+        };
+        let input_tokens = usage
+            .get("input_tokens")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        let output_tokens = usage
+            .get("output_tokens")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        let cache_creation = usage
+            .get("cache_creation_input_tokens")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        let cache_read = usage
+            .get("cache_read_input_tokens")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        let cache_tokens = cache_creation.saturating_add(cache_read);
+        let cost = value
+            .get("total_cost_usd")
+            .and_then(|v| v.as_f64())
+            .or_else(|| usage.get("cost").and_then(|v| v.as_f64()));
+        found = Some(crate::engine::JobUsage {
+            input_tokens,
+            output_tokens,
+            reasoning_tokens: None,
+            cache_tokens: Some(cache_tokens),
+            cost,
+        });
+    }
+    found
 }
 
 /// Strips ANSI escape sequences (CSI codes like `\x1b[32m`, OSC codes, etc.) from `input`.
@@ -5002,5 +5121,63 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
         let c2 = crate::core::config::Config::default();
         assert_eq!(c1.boot_id, c1.boot_id);
         assert_ne!(c1.boot_id, c2.boot_id);
+    }
+
+    #[test]
+    fn extract_agy_usage_handles_both_structured_shapes() {
+        use crate::engine::JobUsage;
+
+        let legacy = r#"{"conversation_id":"c1","status":"SUCCESS","response":"done","usage":{"input_tokens":1200,"output_tokens":300,"thinking_tokens":150,"cache_read_tokens":500,"total_tokens":1700}}"#;
+        let u = extract_agy_usage(legacy).expect("legacy agy result should yield usage");
+        assert_eq!(u.input_tokens, 1200);
+        assert_eq!(u.output_tokens, 300);
+        assert_eq!(u.reasoning_tokens, Some(150));
+        assert_eq!(u.cache_tokens, Some(500));
+        assert_eq!(u.cost, None);
+
+        let stream = r#"{"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","usage":{"input_tokens":800,"output_tokens":100,"thinking_tokens":40,"cache_read_tokens":0,"total_tokens":900}}}"#;
+        let u = extract_agy_usage(stream).expect("stream agy result should yield usage");
+        assert_eq!(u.input_tokens, 800);
+        assert_eq!(u.output_tokens, 100);
+        assert_eq!(u.reasoning_tokens, Some(40));
+        assert_eq!(u.cache_tokens, Some(0));
+
+        // The LAST usage-bearing result line wins (run-total semantics, never summed).
+        let multi = format!("{legacy}\n{stream}");
+        let u = extract_agy_usage(&multi).expect("multi-line should yield usage");
+        assert_eq!(u.input_tokens, 800);
+        assert_eq!(u.output_tokens, 100);
+
+        assert_eq!(extract_agy_usage("no structured output here"), None);
+        let _ = JobUsage::default();
+    }
+
+    #[test]
+    fn extract_claude_usage_reads_result_usage_and_cost() {
+        let log = r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"thinking"}]}}
+{"type":"result","subtype":"success","is_error":false,"duration_ms":123,"total_cost_usd":0.0421,"usage":{"input_tokens":1500,"output_tokens":250,"cache_creation_input_tokens":200,"cache_read_input_tokens":300}}"#;
+        let u = extract_claude_usage(log).expect("claude result should yield usage");
+        assert_eq!(u.input_tokens, 1500);
+        assert_eq!(u.output_tokens, 250);
+        assert_eq!(u.cache_tokens, Some(500));
+        assert_eq!(u.cost, Some(0.0421));
+
+        // Only `type:"result"` lines are considered; assistant lines are skipped.
+        let only_assistant = r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"hi"}]}}"#;
+        assert_eq!(extract_claude_usage(only_assistant), None);
+
+        // Result line without usage yields None.
+        let no_usage = r#"{"type":"result","subtype":"success","is_error":false}`"#;
+        assert_eq!(extract_claude_usage(no_usage), None);
+    }
+
+    #[test]
+    fn extract_claude_usage_takes_last_result_line() {
+        let log = r#"{"type":"result","subtype":"success","total_cost_usd":0.1,"usage":{"input_tokens":100,"output_tokens":10}}
+{"type":"result","subtype":"success","total_cost_usd":0.5,"usage":{"input_tokens":500,"output_tokens":50}}"#;
+        let u = extract_claude_usage(log).expect("should yield usage");
+        assert_eq!(u.input_tokens, 500);
+        assert_eq!(u.output_tokens, 50);
+        assert_eq!(u.cost, Some(0.5));
     }
 }

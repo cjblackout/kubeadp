@@ -179,8 +179,9 @@ file; the exceptions are listed at the end of this section.
 | 7 | `a2a_audit`; relax `a2a_message.framed` to nullable | the A2A audit store + inbox purge | `NOT NULL` on `a2a_message.framed` (idempotent table rebuild) |
 | 8 | `applied_sessions` | sessions API (`PUT`/`DELETE /api/v1/sessions/{name}`) | — |
 | 9 | `quota_snapshots`, `usage_ledger` | quota ledger & provider refresh | — |
+| 10 | `usage_ledger.retry_count` | quota ledger (per-attempt usage rows) | — |
 
-The highest declared migration in `state/migrations.rs` is version `9`.
+The highest declared migration in `state/migrations.rs` is version `10`.
 
 Table definitions (normative column sets; types are SQLite affinities):
 
@@ -215,9 +216,14 @@ quota_snapshots(engine TEXT NOT NULL, account_key TEXT NOT NULL,
 usage_ledger(id INTEGER PRIMARY KEY, ts INTEGER NOT NULL,
        engine TEXT NOT NULL, model TEXT NOT NULL,
        input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL,
-       cost_usd REAL, job_id TEXT)
+       cost_usd REAL, job_id TEXT, retry_count INTEGER)
 ```
-All 9 migrations above are implemented. Quota admission decisions
+All 10 migrations above are implemented. Usage is recorded exactly once per
+run attempt: `record_usage` (`core/quota/ledger.rs`) deduplicates on the
+`(job_id, retry_count)` pair (NULL `retry_count` dedups among itself), so a
+retried attempt — same `job_id`, bumped `retry_count` — records its own new
+row instead of being dropped by the old per-`job_id` dedup. Session runs are
+keyed on `(session_name, run_index)` the same way. Quota admission decisions
 (`GET /api/v1/quota/decisions`) are kept in an in-memory ring buffer (capped at
 100 entries), not in SQLite. The per-run A2A inbox is implemented: every
 accepted message is one `a2a_message` row keyed by `(run_id, message_id)`, the
@@ -1097,7 +1103,12 @@ in SQLite (`quota_snapshots(engine, account_key, json, fetched_at)`, §2.3):
   native quota (`source: ledger`, `via: ledger`). Sums sliding 5-hour and 7-day
   tokens/cost from `usage_ledger` against `[quota.budgets]`
   (`five_hour_tokens`, `five_hour_cost_usd`, `weekly_tokens`, `weekly_cost_usd`).
-  Returns `source: none` when no budget is configured.
+  Returns `source: none` when no budget is configured. Usage rows are written
+  by the terminal paths of `runner` (job monitor), `compute_and_persist_status`
+  (CLI status/list/wait and the startup scan), and the session supervisor
+  (per-run PTY tail), each extracting the engine-reported usage from the run
+  output (`extract_usage`; agy `result.usage`, claude `result.usage` +
+  `total_cost_usd`, opencode `step_finish` token/cost parts).
 
 ### 5a.3 Policy modes, pacing, and staleness
 Admission is evaluated by `core/quota/policy.rs::admit` before `start` and `retry`:
@@ -2374,7 +2385,7 @@ code. Rows are removed when they reach `implemented` and nothing else in the
 section is outstanding.
 
 ### 13.1 State store (§2.3)
-Implemented: migrations 1–9 (`jobs`, supervisor and session state, heartbeat in milliseconds, `jobset`/`jobset_member` with the one-time import of `jobsets.json`, `a2a_message`/`a2a_expiry`, `run_meta`, `a2a_audit`, `applied_sessions`, `quota_snapshots`, `usage_ledger`), WAL with busy timeout, refusal of a newer `user_version`, the run registry as a view. Nothing outstanding.
+Implemented: migrations 1–10 (`jobs`, supervisor and session state, heartbeat in milliseconds, `jobset`/`jobset_member` with the one-time import of `jobsets.json`, `a2a_message`/`a2a_expiry`, `run_meta`, `a2a_audit`, `applied_sessions`, `quota_snapshots`, `usage_ledger` with the `retry_count` column), WAL with busy timeout, refusal of a newer `user_version`, the run registry as a view. Nothing outstanding.
 
 ### 13.2 Engines (§3, §5.4, §5.5)
 | Item | Status | Note |

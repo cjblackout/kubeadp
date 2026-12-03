@@ -548,6 +548,10 @@ impl Engine for AgyEngine {
         crate::core::agy_conversations::normalize_ref_prompt(prompt, job_id, retry_count)
     }
 
+    fn extract_usage(&self, log: &str) -> Option<crate::engine::JobUsage> {
+        crate::core::job::extract_agy_usage(log)
+    }
+
     fn configured_program(&self, config: &crate::core::config::Config) -> PathBuf {
         config.agy_path.clone()
     }

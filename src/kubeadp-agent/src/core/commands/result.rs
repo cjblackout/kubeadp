@@ -81,6 +81,7 @@ pub fn run(config: &Config, args: &ResultArgs) -> Result<CommandOutput> {
                         u.output_tokens,
                         cost_usd,
                         Some(&meta.job_id),
+                        Some(meta.retry_count),
                     );
                 }
             }

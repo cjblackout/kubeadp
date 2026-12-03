@@ -802,6 +802,10 @@ impl Engine for ClaudeEngine {
         prompt.to_string()
     }
 
+    fn extract_usage(&self, log: &str) -> Option<crate::engine::JobUsage> {
+        crate::core::job::extract_claude_usage(log)
+    }
+
     fn configured_program(&self, config: &crate::core::config::Config) -> PathBuf {
         config.claude_path.clone()
     }

@@ -1433,7 +1433,25 @@ fn run_session_iteration(
 
     // Self-healing: if launch with --session-id exited within 15s and output contains "already in use",
     // switch to --resume for subsequent launches in memory.
-    let tail_str = String::from_utf8_lossy(&tail_buf);
+    let tail_str_owned = String::from_utf8_lossy(&tail_buf).into_owned();
+
+    // Record this run's usage into the quota ledger (best-effort). Sessions
+    // keep no durable log file, so the only usage source is the structured
+    // output this run captured on the PTY (agy's stream-json emits it; claude
+    // and opencode session transports generally do not). Keyed on
+    // `(session_name, run_index)` so each spawn-to-exit run records exactly
+    // once across the session's resume/restart cycles.
+    if let Some(usage) = eng.extract_usage(&tail_str_owned) {
+        crate::core::quota::ledger::record_usage_for_session(
+            state_root,
+            &session.name,
+            &engine,
+            "",
+            *restart_count,
+            &usage,
+        );
+    }
+    let tail_str = &tail_str_owned;
     // The claude-only resume/transcript machinery: an agy session never
     // resumes a claude transcript (its conversation lives in agy's own store,
     // keyed by `--conversation`), so the `already in use` switch and the
@@ -1460,7 +1478,7 @@ fn run_session_iteration(
         }
 
         if is_resume && exit_code != Some(0) && uptime <= session.resume_fail_uptime_secs {
-            if output_contains_resume_not_found(&tail_str) {
+            if output_contains_resume_not_found(tail_str) {
                 if fingerprint_before.is_some() && fingerprint_after == fingerprint_before {
                     let count = resume_fail_tracker.record_failure(fingerprint_after);
                     if session.resume_fail_quarantine_after > 0

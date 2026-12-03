@@ -598,6 +598,34 @@ CREATE TABLE IF NOT EXISTS usage_ledger (
 CREATE INDEX IF NOT EXISTS usage_ledger_ts_idx ON usage_ledger (ts);
 ";
 
+/// Adds the `retry_count` column to `usage_ledger` (idempotent), so a
+/// retried run (same `job_id`, bumped `retry_count`) can record its own
+/// usage row instead of being dropped by the per-`job_id` dedup. Also adds a
+/// `job_id` index so the dedup lookup and sliding-window queries stay cheap.
+fn usage_ledger_retry_count_v10(conn: &Connection) -> Result<()> {
+    let columns: Vec<String> = {
+        let mut stmt = conn
+            .prepare("PRAGMA table_info(usage_ledger)")
+            .context("Failed to inspect the usage_ledger table")?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(1))
+            .context("Failed to read the usage_ledger table columns")?;
+        rows.filter_map(|r| r.ok()).collect()
+    };
+    if !columns.iter().any(|c| c == "retry_count") {
+        if let Err(e) =
+            conn.execute_batch("ALTER TABLE usage_ledger ADD COLUMN retry_count INTEGER;")
+        {
+            if !e.to_string().contains("duplicate column") {
+                return Err(e).context("Failed to add usage_ledger.retry_count column");
+            }
+        }
+    }
+    conn.execute_batch("CREATE INDEX IF NOT EXISTS usage_ledger_job_idx ON usage_ledger (job_id);")
+        .context("Failed to create the usage_ledger job index")?;
+    Ok(())
+}
+
 /// Every declared migration, in application order. Append new migrations at
 /// the end (additive, ascending version); see the module docs.
 pub const MIGRATIONS: &[Migration] = &[
@@ -645,6 +673,11 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 9,
         name: "quota_snapshots and usage_ledger tables",
         apply: quota_tables_v9,
+    },
+    Migration {
+        version: 10,
+        name: "usage_ledger retry_count column",
+        apply: usage_ledger_retry_count_v10,
     },
 ];
 
@@ -711,8 +744,8 @@ mod tests {
         }
         assert_eq!(
             MIGRATIONS.last().map(|m| m.version),
-            Some(9),
-            "the highest migration must be 9 (quota tables)"
+            Some(10),
+            "the highest migration must be 10 (usage_ledger retry_count)"
         );
     }
 

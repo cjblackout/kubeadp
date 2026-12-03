@@ -1419,6 +1419,26 @@ pub fn run_internal_runner(
     };
     meta.status = Some(final_status);
 
+    // Quota ledger: record this attempt's engine usage exactly once when the
+    // job reaches a terminal state. The engine extracts usage from the log
+    // (agy/claude/opencode); a retried attempt (bumped retry_count) records
+    // its own row via the (job_id, retry_count) dedup. Best-effort.
+    if final_status.is_terminal() {
+        if let Ok(bytes) = std::fs::read(&log_path) {
+            let log = String::from_utf8_lossy(&bytes).into_owned();
+            if let Some(usage) = engine.extract_usage(&log) {
+                crate::core::quota::ledger::record_usage_for_job(
+                    &config.state_root,
+                    &meta.job_id,
+                    meta.engine.as_deref().unwrap_or("unknown"),
+                    meta.model.as_deref().unwrap_or(""),
+                    meta.retry_count,
+                    &usage,
+                );
+            }
+        }
+    }
+
     // Auto-retain hook: only if hindsight enabled, auto-retain on, and job reached Done
     let hindsight_enabled = meta.hindsight.unwrap_or(config.hindsight_enabled);
     let auto_retain = meta.auto_retain.unwrap_or(config.hindsight_auto_retain);
