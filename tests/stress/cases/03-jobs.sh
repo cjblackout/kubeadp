@@ -23,6 +23,10 @@ case_jobs_02_rest_endpoints() {
   local ep
   for ep in "" "/logs" "/diff" "/files" "/events" "/todo" "/export"; do
     rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-simple${ep}"
+    # a job that changed nothing has no commits to export
+    if [[ "$ep" == "/export" && "$REST_STATUS" == "400" && "$REST_BODY" == *export_empty* ]]; then
+      continue
+    fi
     assert_http_in "200 204" "GET job endpoint $ep" || return 1
   done
 }
@@ -97,6 +101,10 @@ EOF
 }
 
 # Verify non-persistent worker pod kill marks running job as lost/Failed
+_check_worker_job_running() {
+  [[ "$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$1" -o jsonpath='{.status.worker.status}' 2>/dev/null)" == "running" ]]
+}
+
 case_jobs_07_lost_on_nonpersistent_restart() {
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
@@ -110,7 +118,8 @@ spec:
   model: mock/mock-model
   description: "SLOW lost test"
 EOF
-  poll_until 45 2 "stress-job-lost running" _check_job_phase "stress-job-lost" "Running" || return 1
+  # the worker must hold the job before it is killed, otherwise it is only submitted afterwards
+  poll_until 60 2 "stress-job-lost running on the worker" _check_worker_job_running "stress-job-lost" || return 1
   kctl -n "$STRESS_NS" delete pod -l "kubeadp.io/agent=stress-worker" >/dev/null 2>&1 || true
   wait_job_phase "stress-job-lost" "Failed" 90 || return 1
 }
