@@ -137,7 +137,7 @@ function TerminalPanel({ namespace, agentName, defaultMode = 'collapsed' }: Term
       <div>
         <h3 className="text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-3">Terminal</h3>
         <div
-          className="group relative overflow-hidden rounded-xl border border-stone-200 bg-gradient-to-br from-stone-900 via-stone-900 to-stone-800 cursor-pointer transition-all duration-200 hover:border-emerald-600/40 hover:shadow-lg hover:shadow-emerald-900/10"
+          className="always-dark group relative overflow-hidden rounded-xl border border-stone-200 bg-gradient-to-br from-stone-900 via-stone-900 to-stone-800 cursor-pointer transition-all duration-200 hover:border-emerald-600/40 hover:shadow-lg hover:shadow-emerald-900/10"
           onClick={() => setMode('expanded')}
           role="button"
           tabIndex={0}

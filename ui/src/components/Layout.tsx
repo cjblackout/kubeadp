@@ -520,7 +520,7 @@ function Layout() {
           </div>
         )}
         {/* Top bar - mobile only + breadcrumb area */}
-        <header className="h-14 flex items-center justify-between gap-3 px-4 lg:px-6 shadow-[0_1px_0_0_rgba(0,0,0,0.06)] bg-white/60 backdrop-blur-sm flex-shrink-0 relative z-20">
+        <header className="h-14 flex items-center justify-between gap-3 px-4 lg:px-6 shadow-[0_1px_0_0_rgba(0,0,0,0.06)] dark:shadow-[0_1px_0_0_rgba(255,255,255,0.08)] bg-white/60 backdrop-blur-sm flex-shrink-0 relative z-20">
           <button
             onClick={() => setMobileSidebarOpen(true)}
             aria-label="Open navigation menu"

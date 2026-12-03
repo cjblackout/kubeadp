@@ -1,5 +1,6 @@
 /** @type {import('tailwindcss').Config} */
 module.exports = {
+  darkMode: 'class',
   content: [
     "./src/**/*.{js,jsx,ts,tsx}",
     "./src/index.html",
@@ -45,6 +46,7 @@ module.exports = {
           border: '#E2E8F0',
           muted: '#64748B',
           text: '#1E293B',
+          active: '#FFE0DE',
         },
       },
       fontFamily: {
