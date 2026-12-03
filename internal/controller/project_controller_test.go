@@ -185,7 +185,7 @@ func TestExternalSecretFromOpenBaoEntry(t *testing.T) {
 	p := testProject("web")
 	e := kubeadpv1alpha1.ProjectExternalSecret{
 		Name:     "keys",
-		StoreRef: kubeadpv1alpha1.ExternalSecretStoreRef{Name: "openbao-homelab"},
+		StoreRef: kubeadpv1alpha1.ExternalSecretStoreRef{Name: "openbao"},
 		Data:     []kubeadpv1alpha1.ExternalSecretData{{SecretKey: "token", Key: "kubeadp/web", Property: "token"}},
 		DataFrom: []kubeadpv1alpha1.ExternalSecretExtract{{Key: "kubeadp/all"}},
 	}
@@ -198,7 +198,7 @@ func TestExternalSecretFromOpenBaoEntry(t *testing.T) {
 		t.Fatalf("refresh = %v", spec["refreshInterval"])
 	}
 	store, _ := spec["secretStoreRef"].(map[string]any)
-	if store["name"] != "openbao-homelab" || store["kind"] != "ClusterSecretStore" {
+	if store["name"] != "openbao" || store["kind"] != "ClusterSecretStore" {
 		t.Fatalf("store = %v", store)
 	}
 	tgt, _ := spec["target"].(map[string]any)

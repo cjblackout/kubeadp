@@ -584,7 +584,7 @@ Per-session options (defaults):
 | `resume_fail_uptime_secs` | 5.0 | uptime still counting a fast resume failure |
 | `sandbox` | true | run under `sandbox-exec`; `false` = trusted (full env, no grants) |
 | `engine` | unset | engine for this session (§3.1, request level) |
-| `claude_binary` / `claude_args` | `claude` / `--dangerously-skip-permissions --remote-control ai-server` | claude PTY transport binary and args |
+| `claude_binary` / `claude_args` | `claude` / `--dangerously-skip-permissions --remote-control kubeadp` | claude PTY transport binary and args |
 | `agy_binary` | `agy` | binary for the agy live stream-json session transport |
 | `instructions_file` | unset | absolute path of this session's per-session instruction file (design 6.2); absolute-path validated at load like `memory_file`; when present it takes precedence over the legacy `memory_file`, when absent the default `<sessions-dir>/<name>.md` applies (§4.10) |
 
@@ -743,7 +743,7 @@ headlessly: `hasCompletedOnboarding=true`,
 when all keys satisfied).
 
 ### 4.8 Workspaces
-Generated session id = UUIDv5(`ai-server-<name>`); valid workspace name regex
+Generated session id = UUIDv5(`kubeadp-<name>`); valid workspace name regex
 `^[a-z0-9][a-z0-9._-]*$`; `CLAUDE_WORKSPACES` list or `auto`,
 `CLAUDE_WORKSPACE_ROOT` default `/workspace`; a file-defined session wins over a
 generated one on name/id conflict. Generated sessions (the legacy default
@@ -2019,7 +2019,7 @@ sections; they are the separate trusted config of §4.2.
 | `config` | `AGENT_ORCHESTRATE_CONFIG` | session definition file |
 | `workspaces` | `CLAUDE_WORKSPACES` | list or `auto` |
 | `workspace_root` | `CLAUDE_WORKSPACE_ROOT` | `/workspace` |
-| `remote_prefix` | `CLAUDE_REMOTE_PREFIX` | `ai-server` |
+| `remote_prefix` | `CLAUDE_REMOTE_PREFIX` | `kubeadp` |
 | `default_session` | `CLAUDE_DEFAULT_SESSION` | boolean |
 | `default_session_id` | `CLAUDE_DEFAULT_SESSION_ID` | uuid |
 | `session_args` | `CLAUDE_SESSION_ARGS` | extra session args |

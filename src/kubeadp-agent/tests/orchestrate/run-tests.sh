@@ -1489,7 +1489,7 @@ except Exception:
 
 test_t21() {
     if ! grep -aq CLAUDE_SUPERVISOR_TEST_PANIC_ONCE "$BIN"; then
-        rec T21 PASS "skipped: the binary is built without the test-hooks feature (the hydra gates run this path in the unit tests)"
+        rec T21 PASS "skipped: the binary is built without the test-hooks feature (the gates run this path in the unit tests)"
         return
     fi
     local tdir="${TEST_TMP}/t21"
@@ -1567,7 +1567,7 @@ EOF
 # ==============================================================================
 test_t22() {
     if ! grep -aq CLAUDE_SUPERVISOR_TEST_THREAD_DIE "$BIN"; then
-        rec T22 PASS "skipped: the binary is built without the test-hooks feature (the hydra gates run this path in the unit tests)"
+        rec T22 PASS "skipped: the binary is built without the test-hooks feature (the gates run this path in the unit tests)"
         return
     fi
     local tdir="${TEST_TMP}/t22"
@@ -4667,8 +4667,8 @@ EOF
 EOF
 
     HOME="$tdir/home" \
-    EXAMPLE_URL="http://vikunja.local:3456" \
-    EXAMPLE_API_TOKEN="secret-vik-tok" \
+    EXAMPLE_URL="http://tracker.example.local:3456" \
+    EXAMPLE_API_TOKEN="secret-trk-tok" \
     SOME_UNGRANTED_VAR="secret-ungranted" \
         "$BIN" run --config "$cfg_file" > "$sup_log" 2>&1 &
     local spid=$!
@@ -4676,7 +4676,7 @@ EOF
 
     local ok=0
     for _ in $(seq 1 100); do
-        if grep -q "EXAMPLE_TOKEN=secret-vik-tok" "$log_file" 2>/dev/null; then
+        if grep -q "EXAMPLE_TOKEN=secret-trk-tok" "$log_file" 2>/dev/null; then
             ok=1
             break
         fi

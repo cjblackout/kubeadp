@@ -417,23 +417,23 @@ mod tests {
     fn rewrite_opencode_base_urls_golden() {
         let mut cfg = serde_json::json!({
             "provider": {
-                "chat-hydra": {
+                "chat-provider": {
                     "npm": "@ai-sdk/openai-compatible",
                     "options": {
-                        "baseURL": "https://chat-api.hydra1.hlrs.de/v1",
-                        "apiKey": "{env:HYDRA_API_KEY}"
+                        "baseURL": "https://chat.litellm.example.com/v1",
+                        "apiKey": "{env:CHAT_PROVIDER_API_KEY}"
                     }
                 }
             }
         });
         rewrite_opencode_base_urls(&mut cfg, 18080);
         assert_eq!(
-            cfg["provider"]["chat-hydra"]["options"]["baseURL"],
-            "http://127.0.0.1:18080/chat-hydra"
+            cfg["provider"]["chat-provider"]["options"]["baseURL"],
+            "http://127.0.0.1:18080/chat-provider"
         );
         assert_eq!(
-            cfg["provider"]["chat-hydra"]["options"]["apiKey"],
-            "{env:HYDRA_API_KEY}"
+            cfg["provider"]["chat-provider"]["options"]["apiKey"],
+            "{env:CHAT_PROVIDER_API_KEY}"
         );
     }
 }

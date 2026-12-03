@@ -344,9 +344,10 @@ mod tests {
             max_budget: None,
             response_cost: Some(0.0001),
         };
-        let snap = observation_to_snapshot("chat-hydra", "default", &obs, QuotaVia::Passive, now);
+        let snap =
+            observation_to_snapshot("chat-provider", "default", &obs, QuotaVia::Passive, now);
         assert_eq!(snap.source, QuotaSource::Native);
-        assert_eq!(snap.provider.as_deref(), Some("chat-hydra"));
+        assert_eq!(snap.provider.as_deref(), Some("chat-provider"));
         assert_eq!(snap.note.as_deref(), Some("no upstream limit reported"));
 
         let policy = QuotaPolicyConfig {
@@ -362,7 +363,7 @@ mod tests {
     fn probe_403_is_remembered_for_six_hours() {
         clear_probe_skip_cache();
         let now_ts = 1_700_000_000;
-        let key = "chat-hydra:http://127.0.0.1:9999/v1/chat/completions";
+        let key = "chat-provider:http://127.0.0.1:9999/v1/chat/completions";
         assert!(!should_skip_probe(key, now_ts));
         record_probe_failure(key, now_ts);
         assert!(should_skip_probe(key, now_ts + 100));

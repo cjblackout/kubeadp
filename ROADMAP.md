@@ -124,13 +124,13 @@ of the Agent's runtime.
 3. Build, bump the deployment pins, optionally set `jobPodSpec` for the agents (a deployment
    might use gVisor for the servers while attach pods could use the default runtime).
 
-### 4. Vikunja integration: link, steer, write back
+### 4. Task-tracker integration: link, steer, write back
 
-Controller-side parts of the "Vikunja job events reach their assignees" design (the `vikunja-bridge` service may live here next to the supervisor chart; decision open). Vikunja is the work tracker; kubeadp Jobs are the units of work it drives.
+Controller-side parts of the "tracker job events reach their assignees" design (the `tracker-bridge` service may live here next to the supervisor chart; decision open). The task tracker is the work tracker; kubeadp Jobs are the units of work it drives.
 
-- **Link:** Job annotation `example.com/vikunja-job-id` (and optional `example.com/vikunja-project-id`). The controller keeps no Vikunja state; the bridge resolves job id to Job.
+- **Link:** Job annotation `example.com/tracker-job-id` (and optional `example.com/tracker-project-id`). The controller keeps no tracker state; the bridge resolves job id to Job.
 - **Steer a running Job:** `kubeadp steer <job> "<text>"` and the controller/bridge call `POST /session/<status.session.id>/prompt_async` on the agent server pod (port 4096). Verified on opencode 1.19.4: a message sent while the session is busy is queued and picked up at the next step; the run is not killed. If the session is idle the message starts a new turn; if the Job is finished, a new Job with the same description plus the update is created.
-- **Create from assignment:** a Vikunja job assigned to an agent's bot user and without a live Job becomes a Job (agent chosen by the bot user, description = job description, annotation set). RBAC: create/get Jobs in the agents namespace only.
-- **Write back:** Job phase transitions (`Running`, `Completed`, `Failed`, stall) become a Vikunja comment plus a label (`in-progress`, `review`, `failed`) through the agent's own API token; the supervisor closes the job after verifying.
-- **Safety:** only allowlisted Vikunja authors can cause a delivery; Vikunja text is data, delivered as a plain labelled turn; events authored by the receiving bot are dropped.
+- **Create from assignment:** a tracker job assigned to an agent's bot user and without a live Job becomes a Job (agent chosen by the bot user, description = job description, annotation set). RBAC: create/get Jobs in the agents namespace only.
+- **Write back:** Job phase transitions (`Running`, `Completed`, `Failed`, stall) become a tracker comment plus a label (`in-progress`, `review`, `failed`) through the agent's own API token; the supervisor closes the job after verifying.
+- **Safety:** only allowlisted tracker authors can cause a delivery; tracker text is data, delivered as a plain labelled turn; events authored by the receiving bot are dropped.
 - **Effort:** 2 to 3 days on top of the bridge (annotation, steer command and endpoint, Job creation, write-back).
