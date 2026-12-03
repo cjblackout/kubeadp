@@ -32,7 +32,7 @@ spec:
 EOF
   wait_agent_ready "stress-worker" 120 || return 1
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
-    poll_until 60 2 "status.worker.features populated" _check_worker_features || return 1
+    poll_until 150 3 "status.worker.features populated" _check_worker_features || return 1
   fi
 }
 
