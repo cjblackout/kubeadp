@@ -315,15 +315,12 @@ pub fn deps_src_dir() -> Option<PathBuf> {
             return Some(PathBuf::from(v));
         }
     }
-    for candidate in [
+    [
         PathBuf::from("/opt/opencode-deps"),
         PathBuf::from("/tools/opencode-deps"),
-    ] {
-        if candidate.is_dir() {
-            return Some(candidate);
-        }
-    }
-    None
+    ]
+    .into_iter()
+    .find(|candidate| candidate.is_dir())
 }
 
 /// The advisory-lock file serialising dep seeding for a config dir.
@@ -343,6 +340,7 @@ impl SeedLock {
     fn acquire(lock_path: &Path) -> Result<SeedLock, String> {
         let file = fs::OpenOptions::new()
             .create(true)
+            .truncate(false)
             .read(true)
             .write(true)
             .open(lock_path)
@@ -372,8 +370,8 @@ fn remove_stale_seed_temps(config_dir: &Path) {
         let name = entry.file_name();
         let name = name.to_string_lossy();
         if name.contains(SEED_TMP_MARKER) {
-            let _ = fs::remove_file(&entry.path());
-            let _ = fs::remove_dir_all(&entry.path());
+            let _ = fs::remove_file(entry.path());
+            let _ = fs::remove_dir_all(entry.path());
         }
     }
 }
@@ -495,7 +493,7 @@ pub fn seed_opencode_deps(home: &Path) -> Result<bool, String> {
     let lock = config_dir.join("package-lock.json");
     if (!lock.is_file() || nm_replaced) && src.join("package-lock.json").is_file() {
         let tmp_lock = tmp("package-lock.json");
-        fs::copy(&src.join("package-lock.json"), &tmp_lock)
+        fs::copy(src.join("package-lock.json"), &tmp_lock)
             .map_err(|e| format!("failed to copy package-lock.json: {e}"))?;
         fs::rename(&tmp_lock, &lock).map_err(|e| {
             let _ = fs::remove_file(&tmp_lock);
@@ -508,7 +506,7 @@ pub fn seed_opencode_deps(home: &Path) -> Result<bool, String> {
     let pkg = config_dir.join("package.json");
     if !pkg.is_file() && src.join("package.json").is_file() {
         let tmp_pkg = tmp("package.json");
-        fs::copy(&src.join("package.json"), &tmp_pkg)
+        fs::copy(src.join("package.json"), &tmp_pkg)
             .map_err(|e| format!("failed to copy package.json: {e}"))?;
         fs::rename(&tmp_pkg, &pkg).map_err(|e| {
             let _ = fs::remove_file(&tmp_pkg);
