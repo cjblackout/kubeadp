@@ -221,7 +221,7 @@ func workspaceInitScript(workspaceDir, workerCommand string, homeDirs ...string)
 	legacy := path.Join(workspaceDir, DefaultJobProject)
 	init := fmt.Sprintf(
 		`mkdir -p %[1]s; if [ -d %[3]s/.git ] && [ ! -d %[4]s ]; then mv %[3]s %[4]s; fi; `+
-			`if [ ! -d %[4]s/.git ]; then git -C %[4]s init -q -b main && git -C %[4]s -c user.name=kubeadp -c user.email=kubeadp@localhost commit -q --allow-empty -m "kubeadp: initial commit"; fi; `+
+			`if [ ! -d %[4]s/.git ]; then mkdir -p %[4]s && git -C %[4]s init -q -b main && git -C %[4]s -c user.name=kubeadp -c user.email=kubeadp@localhost commit -q --allow-empty -m "kubeadp: initial commit"; fi; `+
 			`if [ ! -L %[3]s ] && [ ! -d %[3]s ]; then ln -sfn %[4]s %[3]s; fi; %[2]s`,
 		shellEscape(projectsDir), workerCommand, shellEscape(legacy), shellEscape(repo))
 	for _, home := range homeDirs {
