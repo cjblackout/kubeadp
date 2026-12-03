@@ -7,7 +7,7 @@ spec:
   limits:
   - type: Container
     default:
-      cpu: "1"
+      cpu: "4"
       memory: 1Gi
     defaultRequest:
       cpu: 25m
@@ -27,6 +27,6 @@ spec:
     services: "14"
     requests.cpu: "3"
     requests.memory: "6Gi"
-    limits.cpu: "12"
+    limits.cpu: "48"
     limits.memory: "24Gi"
     persistentvolumeclaims: "6"
