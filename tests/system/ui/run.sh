@@ -112,35 +112,104 @@ if [ "$SELF_PROOF" -eq 1 ]; then
   export SELF_PROOF=1
   export TOKEN="stub-token"
   export TEST_NAMESPACE="kubeadp-ui-test"
-  unset FIXTURE_FILE J1_RESTORE_CMD RUN_SINGLE_PROJECT 2>/dev/null
+  unset FIXTURE_FILE J1_RESTORE_CMD 2>/dev/null
+  # single-project path: 00-restore must then validate the fixture through the
+  # REST client instead of running a (nonexistent) restore hook, so the case
+  # reaches its result comparisons instead of dying in setup.
+  export RUN_SINGLE_PROJECT=1
 
   echo "== self-proof: running suite against stub on $BASE_URL (single project)"
-  # playwright exits non-zero when tests fail, which is the EXPECTED outcome
+  # playwright exits non-zero when tests fail, which is the EXPECTED outcome.
+  # No --reporter flag here: the config's reporters (list + json with
+  # test-results/results.json) must stay in effect; a CLI --reporter overrides
+  # them and would drop the JSON file the verdict below reads.
   rc=0
-  node_modules/.bin/playwright test --project=desktop-light --reporter=list,json || rc=$?
+  node_modules/.bin/playwright test --project=desktop-light || rc=$?
 
   # the JSON reporter writes test-results/results.json; a small node script
-  # distills the stats into test-results/selfproof.txt (always exit 0 — the
-  # verdict is in the file, decided by the case statement below)
+  # distills a PER-CASE report into test-results/selfproof.txt (always exit 0 —
+  # the verdict is the first line of the file, decided by the case statement
+  # below). A case counts as "failed on a comparison" only if its recorded
+  # error is a labeled result comparison; a case that died in setup (navigation
+  # timeout, missing element, REST error before any comparison) breaks the
+  # proof — that is the failure mode this negative control exists to catch.
   node -e '
     const fs = require("fs");
     let out;
     try {
       const r = JSON.parse(fs.readFileSync("test-results/results.json", "utf8"));
-      const s = r.stats || {};
-      const expected = s.expected || 0;
-      const unexpected = s.unexpected || 0;
-      const skipped = s.skipped || 0;
-      const flaky = s.flaky || 0;
-      const ran = expected + unexpected;
-      if (ran < 1) out = "NO TESTS RAN";
-      else if (expected !== 0 || skipped !== 0 || flaky !== 0)
-        out = `SELF-PROOF BROKEN: ${expected} passed, ${skipped} skipped, ${flaky} flaky (all ${ran} tests must fail against the stub)`;
-      else out = `self-proof holds: ${unexpected}/${ran} tests failed against the stub, 0 passed, 0 skipped`;
+      const lines = [];
+      let passed = 0, skipped = 0, died = 0, failed = 0, total = 0;
+      // signatures of a case that never reached a labeled comparison
+      const SETUP = [
+        /timed out after \d+ms waiting for/,
+        /Timeout \d+ms exceeded/,
+        /not found in namespace/,
+        /did not navigate/,
+        /submit is disabled after filling/,
+        /REST [A-Z]+ .* -> [45][0-9][0-9]:/,
+        /CodeMirror YAML value to render/,
+        /no cluster behind the stub/,
+      ];
+      // the JSON reporter nests describe-block suites under file suites, so
+      // collect specs recursively at any depth
+      const walk = (suites, file) => {
+        for (const s of suites || []) {
+          const f = s.file || file;
+          walk(s.suites, f);
+          for (const spec of s.specs || []) {
+            const fn = (f || "").split("/").pop();
+            const cid = "case-" + fn.slice(0, 2);
+            total += 1;
+            const status = spec.status || (spec.ok ? "expected" : "unexpected");
+            const head = cid + " (" + fn + " :: " + spec.title + ")";
+            if (status === "skipped") {
+              skipped += 1;
+              lines.push(head + " -> SKIPPED (a self-proof case must run and fail)");
+              continue;
+            }
+            if (status === "expected" || (spec.ok && status !== "unexpected")) {
+              passed += 1;
+              lines.push(head + " -> PASSED (must fail against the stub)");
+              continue;
+            }
+            // failed (unexpected/flaky): find the first recorded error message
+            let msg = "";
+            for (const t of spec.tests || []) {
+              for (const res of t.results || []) {
+                for (const er of res.errors || []) {
+                  if (er && er.message) { msg = er.message; break; }
+                }
+                if (msg) break;
+              }
+              if (msg) break;
+            }
+            if (!msg) msg = String(status);
+            // The message always starts with the failure itself:
+            //   "Error: <labeled comparison>"  or  "TimeoutError: locator.waitFor: ..."
+            // (followed by a call log / code frame). Take the first line and
+            // strip the "Error:" prefix so the report shows the label.
+            const first = (msg.split("\n")[0] || "").replace(/^Error:\s*/, "").trim();
+            if (SETUP.some((re) => re.test(first) || re.test(msg))) {
+              died += 1;
+              lines.push(head + " -> DIED-IN-SETUP (never reached a comparison): " + first.slice(0, 240));
+            } else {
+              failed += 1;
+              lines.push(head + " -> FAILED-ON-COMPARISON: " + first.slice(0, 240));
+            }
+          }
+        }
+      };
+      walk(r.suites, "");
+      if (total < 1) out = "NO TESTS RAN";
+      else if (passed || skipped || died)
+        out = "SELF-PROOF BROKEN: " + passed + " passed, " + skipped + " skipped, " + died + " died in setup (" + failed + " failed on a comparison) - every case must fail on a result comparison";
+      else out = "self-proof holds: " + failed + "/" + total + " cases each failed on a result comparison, 0 passed, 0 skipped";
+      fs.writeFileSync("test-results/selfproof.txt", out + "\n" + lines.join("\n") + "\n");
     } catch (e) {
       out = "unreadable results.json: " + e.message;
+      fs.writeFileSync("test-results/selfproof.txt", out + "\n");
     }
-    fs.writeFileSync("test-results/selfproof.txt", out + "\n");
   '
   verdict="$(cat test-results/selfproof.txt)"
   echo "$verdict"
@@ -154,7 +223,7 @@ if [ "$SELF_PROOF" -eq 1 ]; then
       exit 3
       ;;
     *)
-      echo "== self-proof FAILED (a case passed, skipped, or results are unreadable)" >&2
+      echo "== self-proof FAILED (a case passed, skipped, died in setup, or results are unreadable)" >&2
       exit 1
       ;;
   esac
@@ -180,8 +249,11 @@ else
 fi
 
 echo "== real mode: running against $BASE_URL (server $KUBADP_SERVER_URL)"
+# No --reporter flag: the config's reporters (list + json with
+# test-results/results.json) must stay in effect; a CLI --reporter overrides
+# them and would drop the JSON file the summary below reads.
 rc=0
-node_modules/.bin/playwright test $PROJECTS --reporter=list,json || rc=$?
+node_modules/.bin/playwright test $PROJECTS || rc=$?
 
 # surface a one-line summary from the JSON reporter
 node -e '

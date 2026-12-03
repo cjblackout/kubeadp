@@ -1,11 +1,61 @@
 'use strict';
 
 // kubectl wrapper — the cluster is the third independent source of truth.
-// In self-proof mode there is no cluster; every call throws, which is exactly
-// what a fault-injected run should do (the run must fail, never pass).
+//
+// In self-proof mode there is no cluster. Instead of throwing (which would make
+// every kubectl-backed case die in setup before reaching a comparison), the
+// methods below return DETERMINISTIC, WELL-FORMED but DELIBERATELY WRONG stand-
+// in objects. That keeps the negative control meaningful: the case navigates,
+// reaches its comparisons, and fails on a value (the CR does not agree with the
+// API / fixture), exactly the failure a broken product should produce.
+//
+// The stand-ins are synthetic and fixed: they never talk to kubectl.
 
 const { execFileSync } = require('child_process');
 const { env } = require('./env');
+
+// Self-proof stand-ins for the absent cluster. Fixed and well-formed, but every
+// value that a case compares against the API/fixture is deliberately wrong so
+// that the corresponding comparison fails on a value rather than a timeout.
+function selfProofJobCR(ns, name) {
+  return {
+    apiVersion: 'kubeadp.io/v1',
+    kind: 'Job',
+    metadata: { name, namespace: ns },
+    spec: {
+      description: 'stub cr description',
+      agentRef: { name: 'stub-agent' },
+    },
+    // phase/jobId/podName/worker.status mirror the API's (wrong) values so the
+    // API-vs-CR consistency checks hold and the case reaches the fixture
+    // comparisons (and the UI); spec.description + spec.agentRef.name above are
+    // the deliberately wrong CR fields.
+    status: {
+      phase: 'Completed',
+      jobId: 'stub-job-id-0000',
+      podName: 'stub-pod-0000',
+      worker: { status: 'running', commit: '000000000000' },
+    },
+  };
+}
+
+function selfProofAgentCR(ns, name) {
+  return {
+    apiVersion: 'kubeadp.io/v1',
+    kind: 'Agent',
+    metadata: { name, namespace: ns },
+    spec: { engine: 'stub-engine', role: 'worker' },
+  };
+}
+
+function selfProofJobPod(ns, jobName) {
+  return {
+    apiVersion: 'v1',
+    kind: 'Pod',
+    metadata: { name: 'stub-pod-0000', namespace: ns, labels: { 'kubeadp.io/job': jobName } },
+    status: { phase: 'Running' },
+  };
+}
 
 function runKubectl(args, { input } = {}) {
   if (env.selfProof) {
@@ -38,11 +88,12 @@ const k8s = {
   // Job CR (spec + status). The CR is the durable record of everything the API
   // and the dashboard display.
   jobCR(ns, name) {
+    if (env.selfProof) return selfProofJobCR(ns, name);
     return json(['-n', ns, 'get', `job.kubeadp.io/${name}`, '-o', 'json']);
   },
 
   jobExists(ns, name) {
-    if (env.selfProof) throw new Error('self-proof: no cluster');
+    if (env.selfProof) return false;
     try {
       runKubectl(['-n', ns, 'get', `job.kubeadp.io/${name}`, '-o', 'name']);
       return true;
@@ -53,11 +104,13 @@ const k8s = {
   },
 
   agentCR(ns, name) {
+    if (env.selfProof) return selfProofAgentCR(ns, name);
     return json(['-n', ns, 'get', `agent.kubeadp.io/${name}`, '-o', 'json']);
   },
 
   // The agent worker pod that runs the job (labeled kubeadp.io/job=<name>).
   jobPod(ns, jobName) {
+    if (env.selfProof) return selfProofJobPod(ns, jobName);
     const list = json(['-n', ns, 'get', 'pods', '-l', `kubeadp.io/job=${jobName}`, '-o', 'json']);
     const items = (list.items || []).filter((p) => p.status && p.status.phase === 'Running');
     const pods = items.length ? items : list.items || [];
@@ -73,11 +126,13 @@ const k8s = {
 
   // Read a file from the worktree on the agent pod — filesystem truth.
   podFile(ns, podName, filePath) {
+    if (env.selfProof) return 'STUB FILE CONTENT\n';
     const out = runKubectl(['-n', ns, 'exec', podName, '--', 'cat', filePath]);
     return out;
   },
 
   podFileExists(ns, podName, filePath) {
+    if (env.selfProof) return false;
     try {
       runKubectl(['-n', ns, 'exec', podName, '--', 'test', '-f', filePath]);
       return true;

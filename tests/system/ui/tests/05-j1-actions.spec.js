@@ -27,6 +27,10 @@ test.describe('J1 job detail — actions', () => {
     const ns = fx.namespace;
     const name = fx.job.name;
 
+    // Load the detail page (overview tab) so the action bar is present before
+    // the first action is operated.
+    await jobDetail.open('overview');
+
     // ================= export tar.gz =================
     {
       const fs = require('fs');

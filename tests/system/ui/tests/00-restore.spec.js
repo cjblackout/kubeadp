@@ -14,15 +14,22 @@
 
 const { test } = require('@playwright/test');
 const { env } = require('../lib/env');
-const { fail } = require('../lib/assert');
+const { equal } = require('../lib/assert');
+const { rest } = require('../lib/rest');
 
 test.describe('fixture restore (between projects)', () => {
   test('restores the J1 fixture before this project runs', async ({}) => {
     if (env.selfProof) {
-      // self-proof: this hook has no cluster to talk to. It must not silently
-      // pass — a passing case against the fault target is the exact bug
-      // --self-proof exists to catch.
-      fail('self-proof: restore hook has no cluster; the case must not pass against the stub');
+      // self-proof: there is no cluster and no restore hook, but the case must
+      // still fail on a RESULT comparison, not in setup. run.sh restricts the
+      // run to a single project (RUN_SINGLE_PROJECT=1) and does not provide a
+      // restore command, so validate the post-restore state the same way the
+      // hook does: through the independent REST client. The stub's job is
+      // well-formed but wrong, so one of these comparisons fails.
+      const job = await rest.job(env.ns, env.jobName);
+      equal(job.phase, 'Completed', 'self-proof restore: job phase vs expected Completed');
+      equal((job.worker || {}).status, 'done', 'self-proof restore: worker status vs expected done');
+      return;
     }
     const cmd = process.env.J1_RESTORE_CMD;
     const singleProject = process.env.RUN_SINGLE_PROJECT === '1';
@@ -50,8 +57,7 @@ test.describe('fixture restore (between projects)', () => {
 
     // The restore must have left the job Completed/done again — verify through
     // the independent REST client, not by trusting the command's exit code.
-    const { rest } = require('../lib/rest');
-    const { equal } = require('../lib/assert');
+    // (rest and equal are imported at the top of the module.)
     const job = await rest.job(env.ns, env.jobName);
     equal(job.phase, 'Completed', 'restore left the job in phase Completed');
     equal((job.worker || {}).status, 'done', 'restore left the worker done');

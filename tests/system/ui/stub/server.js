@@ -4,23 +4,108 @@
 //
 // Serves, in one process:
 //  1. a minimal SPA that reproduces the dashboard's DOM anchors (ids,
-//     data-testids, tab nav, dt/dd pairs, modals, toasts container) with
-//     EMPTY / ZERO values — no job name, no phase, no worker panel data, no
-//     diff/files/todo/log lines; and
-//  2. the /api/v1 surface answering empty lists, 200 {}, empty text and 404s.
+//     data-testids, tab nav, dt/dd pairs, modals, toasts container) and
+//     renders the SAME values the API returns (so dashboard == API holds); and
+//  2. the /api/v1 surface answering WELL-FORMED but DELIBERATELY WRONG data
+//     (a job that exists but whose worker/files/todo/log/yaml values differ
+//     from the fixture; an agent that exists; actions that are accepted but
+//     leave no durable effect).
 //
 // The J1 suite's cases compare every displayed value against the fixture
-// manifest, the REST API and the kubectl CR. Against this server all three
-// sources are empty/absent, so every case must FAIL. --self-proof fails the
-// run if any case passes.
+// manifest, the REST API and the kubectl CR. Against this server the sources
+// agree with each other on navigation but DISAGREE on the result values, so
+// every case navigates and then FAILS on a result comparison. --self-proof
+// fails the run if any case passes or dies before a comparison.
+//
+// Note: the stub no longer answers with the empty marker the old build served
+// (STUB-EMPTY); the fault is now well-formed-but-wrong values instead.
 
 const http = require('http');
+const zlib = require('zlib');
 
 const PORT = Number(process.env.STUB_PORT || 4173);
 const HOST = process.env.STUB_HOST || '127.0.0.1';
+const NS = 'kubeadp-ui-test';
 
 // ---------------------------------------------------------------------------
-// SPA: same anchors as the real dashboard, zero data.
+// In-memory state: the seed job is well-formed but wrong vs the fixture.
+// ---------------------------------------------------------------------------
+const NOW = Date.now();
+const isoAgo = (ms) => new Date(NOW - ms).toISOString();
+
+const j1Job = {
+  name: 'j1-job',
+  namespace: NS,
+  phase: 'Completed',
+  description: 'stub description',
+  agentRef: { name: 'j1-agent' },
+  jobId: 'stub-job-id-0000',
+  podName: 'stub-pod-0000',
+  duration: '1s',
+  timeout: '1h',
+  createdAt: isoAgo(600000),
+  startTime: isoAgo(120000),
+  completionTime: isoAgo(60000),
+  worker: {
+    status: 'running',
+    // engine/model mirror the fixture on purpose so the engine/model
+    // consistency checks hold and the case reaches the description/panel
+    // comparisons; the wrong values live in status/result/usage/cost/etc.
+    engine: 'mock',
+    model: 'mock-j1',
+    branch: 'stub/branch',
+    worktree: '/workspace',
+    commit: '000000000000',
+    commits: ['deadbeefdeadbeef', 'cafebabe12345678'],
+    startedAt: isoAgo(120000),
+    finishedAt: isoAgo(60000),
+    result: 'STUB RESULT',
+    usage: { input: 1, output: 2, cache: 3, reasoning: 4 },
+    cost: '9.99',
+    diff: { files: 0, additions: 0, deletions: 0 },
+  },
+  conditions: [{ type: 'Stubbed', status: false, reason: 'stub condition' }],
+  actionRequests: [],
+  labels: {},
+};
+
+const jobs = new Map();
+jobs.set(NS + '/j1-job', j1Job);
+
+// A real gzip'd tar (matching the spec's minimal parseTar layout) that contains
+// hello.txt with WRONG content, so archive parsing succeeds but the content
+// comparison against the fixture fails.
+function buildExportTar() {
+  const content = Buffer.from('STUB EXPORT CONTENT\n', 'utf8');
+  const header = Buffer.alloc(512);
+  header.write('hello.txt', 0, 'utf8');
+  header.write(content.length.toString(8).padStart(11, '0'), 12, 'utf8');
+  header[156] = 0x30; // typeflag '0'
+  const contentBlock = Buffer.alloc(512);
+  content.copy(contentBlock, 0);
+  const end = Buffer.alloc(1024);
+  return zlib.gzipSync(Buffer.concat([header, contentBlock, end]));
+}
+const EXPORT_TAR = buildExportTar();
+
+function jobYaml(job) {
+  return [
+    'apiVersion: kubeadp.io/v1',
+    'kind: Job',
+    'metadata:',
+    '  name: ' + job.name,
+    '  namespace: stub-namespace',
+    'spec:',
+    '  description: ' + (job.description || ''),
+    '  agentRef:',
+    '    name: stub-agent',
+    'status:',
+    '  phase: Running',
+  ].join('\n');
+}
+
+// ---------------------------------------------------------------------------
+// SPA: same anchors as the real dashboard, rendering the API's (wrong) values.
 // ---------------------------------------------------------------------------
 const SPA_HTML = `<!doctype html>
 <html lang="en">
@@ -31,9 +116,10 @@ const SPA_HTML = `<!doctype html>
 <style>
   body { font-family: ui-sans-serif, system-ui, sans-serif; margin: 0; }
   .always-dark { background: #0c0a09; color: #e7e5e4; }
-  .cm-content { min-height: 120px; outline: none; }
+  .cm-content { min-height: 120px; outline: none; white-space: pre-wrap; }
   .font-mono { font-family: ui-monospace, monospace; }
   button { cursor: pointer; }
+  [role=listbox] { position: absolute; z-index: 50; background: #fff; border: 1px solid #ccc; min-width: 160px; }
 </style>
 </head>
 <body>
@@ -41,6 +127,8 @@ const SPA_HTML = `<!doctype html>
 <script>
 (function () {
   var root = document.getElementById('root');
+  // namespace injected server-side (the same NS the /api/v1 routes serve)
+  var NS = ${JSON.stringify(NS)};
   var token = '';
   try { token = localStorage.getItem('kubeadp.token') || ''; } catch (e) {}
 
@@ -55,6 +143,31 @@ const SPA_HTML = `<!doctype html>
     (children || []).forEach(function (c) { n.appendChild(c); });
     return n;
   }
+  function enc(s) { return encodeURIComponent(s); }
+  function hdr() {
+    var h = { 'X-Requested-With': 'kubeadp' };
+    if (token) h['Authorization'] = 'Bearer ' + token;
+    return h;
+  }
+  function api(path) {
+    return fetch(path, { headers: hdr() });
+  }
+  function timeAgo(iso) {
+    if (!iso) return '-';
+    var s = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+    if (s < 60) return s + 's ago';
+    var m = Math.floor(s / 60);
+    if (m < 60) return m + 'm ago';
+    var h = Math.floor(m / 60);
+    if (h < 24) return h + 'h ago';
+    return Math.floor(h / 24) + 'd ago';
+  }
+  function toast(msg) {
+    var t = el('div', { class: 'fixed bottom-4 right-4' });
+    t.appendChild(el('span', { text: msg }));
+    document.body.appendChild(t);
+    setTimeout(function () { t.remove(); }, 4000);
+  }
 
   function renderLogin() {
     root.innerHTML = '';
@@ -67,32 +180,51 @@ const SPA_HTML = `<!doctype html>
     root.appendChild(form);
   }
 
-  // ---- detail page pieces ---------------------------------------------------
-  function actionBar(jobName) {
-    var bar = el('div', { class: 'p-3 bg-stone-50' });
-    var labels = ['Retry', 'Message', 'Interrupt', 'Kill', 'Commit', 'Discard',
-      'Review', 'Compact', 'Fork', 'Pause', 'Resume', 'Unrevert', 'Clean', 'Export tar.gz'];
-    labels.forEach(function (label) {
-      var b = el('button', { type: 'button' });
-      b.textContent = label;
-      b.addEventListener('click', function () { onAction(label, jobName); });
-      bar.appendChild(b);
-    });
-    return bar;
-  }
-
+  // ---- action bar + modals -------------------------------------------------
   var MODAL_TITLES = {
     Retry: 'Retry with prompt',
     Message: 'Send message to job',
     Commit: 'Commit changes',
     Discard: 'Delete untracked files'
   };
+  var ACTION_TOASTS = {
+    review: 'Review action sent',
+    commit: 'Changes committed',
+    discard: 'Untracked files discarded',
+    retry: 'Job retried',
+    kill: 'Job killed',
+    message: 'Message sent',
+    interrupt: 'Job interrupted',
+    compact: 'Job compacted',
+    fork: 'Job forked',
+    pause: 'Job paused',
+    resume: 'Job resumed',
+    unrevert: 'Job unreverted',
+    clean: 'Job cleaned'
+  };
 
-  function onAction(label, jobName) {
+  function actionBar(job) {
+    var bar = el('div', { class: 'p-3 bg-stone-50' });
+    var labels = ['Retry', 'Message', 'Interrupt', 'Kill', 'Commit', 'Discard',
+      'Review', 'Compact', 'Fork', 'Pause', 'Resume', 'Unrevert', 'Clean', 'Export tar.gz'];
+    labels.forEach(function (label) {
+      var b = el('button', { type: 'button', text: label });
+      b.addEventListener('click', function () { onAction(label, job); });
+      bar.appendChild(b);
+    });
+    return bar;
+  }
+
+  function postAction(action, job) {
+    api('/api/v1/namespaces/' + enc(job.namespace) + '/jobs/' + enc(job.name) + '/' + action)
+      .then(function (r) {
+        if (r.ok && ACTION_TOASTS[action]) toast(ACTION_TOASTS[action]);
+      }).catch(function () {});
+  }
+
+  function onAction(label, job) {
     if (label === 'Export tar.gz') {
-      // fire a real browser download so the download event exists;
-      // the body is not a tar archive, so content checks must fail
-      var a = el('a', { href: '/dl/' + jobName + '.tar.gz', download: jobName + '.tar.gz' });
+      var a = el('a', { href: '/dl/' + enc(job.name) + '.tar.gz', download: job.name + '.tar.gz' });
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -102,7 +234,7 @@ const SPA_HTML = `<!doctype html>
       var dlg = el('div', { class: 'fixed inset-0' });
       dlg.appendChild(el('h3', { text: 'Kill Job' }));
       var k = el('button', { type: 'button', text: 'Kill' });
-      k.addEventListener('click', function () { dlg.remove(); postAction('kill', jobName); });
+      k.addEventListener('click', function () { dlg.remove(); postAction('kill', job); });
       dlg.appendChild(k);
       root.appendChild(dlg);
       return;
@@ -112,100 +244,202 @@ const SPA_HTML = `<!doctype html>
       m.appendChild(el('h3', { text: MODAL_TITLES[label] }));
       m.appendChild(el('textarea'));
       var s = el('button', { type: 'button', text: 'Submit' });
-      s.addEventListener('click', function () {
-        m.remove();
-        postAction(label.toLowerCase(), jobName);
-      });
+      s.addEventListener('click', function () { m.remove(); postAction(label.toLowerCase(), job); });
       m.appendChild(s);
       root.appendChild(m);
     }
   }
 
-  function postAction(name, jobName) {
-    // The stub records nothing: actions have no durable effect.
-    fetch('/api/v1/jobs-stub-action/' + encodeURIComponent(name) + '/' + encodeURIComponent(jobName), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: '{}'
-    }).catch(function () {});
+  function openDeleteDialog(ns, name) {
+    var dlg = el('div', { class: 'fixed inset-0' });
+    dlg.appendChild(el('h3', { text: 'Delete Job' }));
+    dlg.appendChild(el('p', { text: 'Delete this job?' }));
+    var cancel = el('button', { type: 'button', text: 'Cancel' });
+    cancel.addEventListener('click', function () { dlg.remove(); });
+    dlg.appendChild(cancel);
+    var confirm = el('button', { type: 'button', text: 'Delete' });
+    confirm.addEventListener('click', function () {
+      dlg.remove();
+      fetch('/api/v1/namespaces/' + enc(ns) + '/jobs/' + enc(name), { method: 'DELETE', headers: hdr() })
+        .then(function () { location.reload(); })
+        .catch(function () { location.reload(); });
+    });
+    dlg.appendChild(confirm);
+    root.appendChild(dlg);
   }
 
-  function workerPanel() {
+  // ---- worker / actions / conditions --------------------------------------
+  function workerPanel(job) {
     var panel = el('div', { 'data-testid': 'job-worker-panel' });
-    panel.appendChild(el('div', { 'data-testid': 'worker-job-lost-banner', role: 'status', text: 'Worker job lost' }));
-    panel.appendChild(el('dt', { text: 'Worker Job' }));
-    var dd = el('dd');
-    var rows = ['Job ID', 'Status', 'Engine', 'Model', 'Started', 'Finished', 'Branch', 'Commit', 'Tokens', 'Cost'];
-    rows.forEach(function (label) {
+    var w = job.worker || {};
+    // lost banner only for a lost job (never true here; literal kept for parity)
+    if (w.status === 'lost' && job.jobId) {
+      panel.appendChild(el('div', { 'data-testid': 'worker-job-lost-banner', role: 'status', text: 'Worker job lost' }));
+    }
+    var wwrap = el('dd');
+    var inTok = (w.usage && w.usage.input != null) ? w.usage.input : 0;
+    var outTok = (w.usage && w.usage.output != null) ? w.usage.output : 0;
+    var rows = [
+      ['Job ID', job.jobId || ''],
+      ['Status', w.status || ''],
+      ['Engine', w.engine || ''],
+      ['Model', w.model || ''],
+      ['Started', w.startedAt || ''],
+      ['Finished', w.finishedAt || ''],
+      ['Branch', w.branch || ''],
+      ['Commit', w.commit || ''],
+      ['Tokens', w.usage ? inTok + ' in / ' + outTok + ' out' : ''],
+      ['Cost', (w.cost != null) ? String(w.cost) : '']
+    ];
+    rows.forEach(function (kv) {
       var row = el('div', { class: 'flex justify-between' });
-      row.appendChild(el('dt', { text: label }));
-      row.appendChild(el('dd', { class: 'text-right', text: '0' }));
-      dd.appendChild(row);
+      row.appendChild(el('dt', { text: kv[0] }));
+      row.appendChild(el('dd', { class: 'text-right', text: kv[1] }));
+      wwrap.appendChild(row);
+    });
+    panel.appendChild(wwrap);
+    if ((w.commits || []).length) {
+      panel.appendChild(el('p', { text: 'Commits: ' + w.commits.map(function (c) { return String(c).slice(0, 8); }).join(', ') }));
+    }
+    if (w.result) panel.appendChild(el('pre', { text: w.result }));
+    return panel;
+  }
+
+  function actionsPanel(job) {
+    var panel = el('div', { 'data-testid': 'job-actions-panel' });
+    var dd = el('dd');
+    (job.actionRequests || []).forEach(function (a) {
+      dd.appendChild(el('div', { text: (a.type || '') + ' - ' + (a.state || 'pending') }));
     });
     panel.appendChild(dd);
     return panel;
   }
 
-  function overviewPane() {
+  function conditionsBlock(job) {
+    var cond = el('div');
+    cond.appendChild(el('dt', { text: 'Conditions' }));
+    var dd = el('dd', { class: 'space-y-2' });
+    (job.conditions || []).forEach(function (c) {
+      var d = el('div', { class: 'bg-stone-50' });
+      d.appendChild(el('span', { class: 'font-medium', text: c.type }));
+      d.appendChild(el('span', { text: (c.status === true || c.status === 'True') ? 'True' : 'False' }));
+      if (c.reason) d.appendChild(el('p', { text: 'Reason: ' + c.reason }));
+      dd.appendChild(d);
+    });
+    cond.appendChild(dd);
+    return cond;
+  }
+
+  function overviewPane(job) {
     var p = el('div');
-    p.appendChild(actionBar('stub'));
+    p.appendChild(actionBar(job));
+    var agentName = (job.agentRef && job.agentRef.name) || '';
+    var ag = el('div');
+    ag.appendChild(el('h3', { text: 'Agent' }));
+    ag.appendChild(el('a', { href: '/agents/' + enc(job.namespace) + '/' + enc(agentName), text: agentName }));
+    p.appendChild(ag);
     var grid = el('div', { class: 'grid grid-cols-2' });
-    [['Duration', '-'], ['Start Time', '-'], ['Completion', '-'], ['Timeout', '0'], ['Pod', 'stub/0']].forEach(function (kv) {
+    var rows = [
+      ['Duration', job.duration || '-'],
+      ['Start Time', timeAgo(job.startTime)],
+      ['Completion', timeAgo(job.completionTime)]
+    ];
+    if (job.timeout) rows.push(['Timeout', job.timeout]);
+    if (job.podName) rows.push(['Pod', job.namespace + '/' + job.podName]);
+    rows.forEach(function (kv) {
       var cell = el('div');
       cell.appendChild(el('dt', { text: kv[0] }));
-      cell.appendChild(el('dd', { class: 'text-sm text-stone-800', text: kv[1] }));
+      cell.appendChild(el('dd', { class: 'text-sm', text: kv[1] }));
       grid.appendChild(cell);
     });
     p.appendChild(grid);
     var desc = el('div');
     desc.appendChild(el('dt', { text: 'Description' }));
-    desc.appendChild(el('dd', null, [el('pre', { text: '0' })]));
+    desc.appendChild(el('dd', null, [el('pre', { text: job.description || '' })]));
     p.appendChild(desc);
-    p.appendChild(workerPanel());
-    var ag = el('div');
-    ag.appendChild(el('h3', { text: 'Agent' }));
-    ag.appendChild(el('a', { href: '/agents/stub/0', text: '0' }));
-    p.appendChild(ag);
-    var cond = el('div');
-    cond.appendChild(el('dt', { text: 'Conditions' }));
-    var cdd = el('dd');
-    var c0 = el('div', { class: 'bg-stone-50' });
-    c0.appendChild(el('span', { class: 'font-medium', text: 'Stubbed' }));
-    c0.appendChild(el('span', { text: 'False' }));
-    cdd.appendChild(c0);
-    cond.appendChild(cdd);
-    p.appendChild(cond);
+    p.appendChild(workerPanel(job));
+    p.appendChild(actionsPanel(job));
+    p.appendChild(conditionsBlock(job));
     return p;
   }
 
-  function diffPane() {
+  function diffPane(job, ns, name) {
     var p = el('div');
     p.appendChild(el('h4', { text: 'Worktree Changes (Diff)' }));
     var lab = el('label');
-    lab.appendChild(el('input', { type: 'checkbox' }));
+    var cb = el('input', { type: 'checkbox' });
+    lab.appendChild(cb);
     lab.appendChild(el('span', { text: 'Stat summary only' }));
     p.appendChild(lab);
     var dark = el('div', { class: 'always-dark' });
-    dark.appendChild(el('pre', null, [el('div', { text: ' ' })]));
+    var pre = el('pre');
+    dark.appendChild(pre);
     p.appendChild(dark);
+    function render(text) {
+      pre.innerHTML = '';
+      String(text).split('\\n').forEach(function (l) { pre.appendChild(el('div', { text: l })); });
+    }
+    cb.addEventListener('change', function () {
+      api('/api/v1/namespaces/' + enc(ns) + '/jobs/' + enc(name) + '/diff').then(function (r) { return r.text(); }).then(render).catch(function () {});
+    });
+    api('/api/v1/namespaces/' + enc(ns) + '/jobs/' + enc(name) + '/diff').then(function (r) { return r.text(); }).then(render).catch(function () {});
     return p;
   }
 
-  function filesPane() {
+  function filesPane(job, ns, name) {
     var p = el('div');
     p.appendChild(el('h4', { text: 'Worktree Files' }));
-    p.appendChild(el('p', { text: 'No files found' }));
+    var ul = el('ul');
+    var empty = el('li', null, [el('p', { text: 'No files found' })]);
+    ul.appendChild(empty);
+    p.appendChild(ul);
+    var contentWrap = el('div');
+    p.appendChild(contentWrap);
+    api('/api/v1/namespaces/' + enc(ns) + '/jobs/' + enc(name) + '/files').then(function (r) { return r.json(); }).then(function (files) {
+      ul.innerHTML = '';
+      if (!files || !files.length) { ul.appendChild(empty); return; }
+      files.forEach(function (f) {
+        var li = el('li');
+        var label = f.type === 'd' ? f.name + '/' : f.name;
+        var b = el('button', { type: 'button', title: f.path || f.name, text: label });
+        b.addEventListener('click', function () {
+          contentWrap.innerHTML = '';
+          api('/api/v1/namespaces/' + enc(ns) + '/jobs/' + enc(name) + '/cat?path=' + enc(f.path || f.name))
+            .then(function (r) { return r.text(); })
+            .then(function (t) {
+              var dark = el('div', { class: 'always-dark' });
+              dark.appendChild(el('pre', { text: t }));
+              contentWrap.appendChild(dark);
+            }).catch(function () {});
+        });
+        li.appendChild(b);
+        ul.appendChild(li);
+      });
+    }).catch(function () {});
     return p;
   }
 
-  function todoPane() {
+  function todoPane(job, ns, name) {
     var p = el('div');
     p.appendChild(el('h4', { text: 'Agent Job Checklist' }));
-    p.appendChild(el('p', { text: 'No items reported.' }));
+    var ul = el('ul');
+    var empty = el('li', null, [el('p', { text: 'No items reported.' })]);
+    ul.appendChild(empty);
+    p.appendChild(ul);
+    api('/api/v1/namespaces/' + enc(ns) + '/jobs/' + enc(name) + '/todo').then(function (r) { return r.json(); }).then(function (items) {
+      ul.innerHTML = '';
+      if (!items || !items.length) { ul.appendChild(empty); return; }
+      items.forEach(function (t) {
+        var li = el('li');
+        li.appendChild(el('span', { text: t.status }));
+        li.appendChild(el('span', { text: t.content }));
+        ul.appendChild(li);
+      });
+    }).catch(function () {});
     return p;
   }
 
-  function logsPane() {
+  function logsPane(job, ns, name) {
     var p = el('div');
     var dark = el('div', { class: 'always-dark' });
     var head = el('div');
@@ -213,79 +447,156 @@ const SPA_HTML = `<!doctype html>
     head.appendChild(el('span', { class: 'font-mono', text: 'Connected' }));
     dark.appendChild(head);
     var body = el('div', { class: 'font-mono' });
-    body.appendChild(el('div', null, [el('span', { text: 'Waiting for logs...' })]));
+    var placeholder = el('div', null, [el('span', { text: 'Waiting for logs...' })]);
+    body.appendChild(placeholder);
     dark.appendChild(body);
+    var footer = el('span', { text: '0 lines' });
+    dark.appendChild(footer);
     p.appendChild(dark);
+    var es = new EventSource('/api/v1/namespaces/' + enc(ns) + '/jobs/' + enc(name) + '/logs');
+    var lines = 0;
+    es.onmessage = function (e) {
+      try {
+        var d = JSON.parse(e.data);
+        if (d.type === 'log' && typeof d.content === 'string') {
+          if (lines === 0) placeholder.remove();
+          lines += 1;
+          var row = el('div');
+          row.appendChild(el('span', { text: String(lines) }));
+          row.appendChild(el('span', { text: d.content }));
+          body.appendChild(row);
+          footer.textContent = lines + ' lines';
+        }
+      } catch (err) {}
+    };
     return p;
   }
 
-  function yamlPane() {
+  function yamlPane(job, ns, name) {
     var p = el('div');
     var cm = el('div', { class: 'cm-content', contenteditable: 'true' });
-    cm.textContent = '';
     p.appendChild(cm);
+    api('/api/v1/namespaces/' + enc(ns) + '/jobs/' + enc(name) + '?output=yaml').then(function (r) { return r.text(); }).then(function (t) {
+      cm.textContent = t;
+    }).catch(function () {});
     return p;
   }
 
-  // ---- pages ----------------------------------------------------------------
-  function jobsPage() {
+  // ---- pages ---------------------------------------------------------------
+  function loadJobs() {
     root.innerHTML = '';
     root.appendChild(el('h2', { text: 'Jobs' }));
     root.appendChild(el('a', { href: '/jobs/create', text: 'New Job' }));
     var table = el('table');
-    var thead = el('thead', null, [el('tr', null, [el('th', { text: 'Name' }), el('th', { text: 'Status' })])]);
-    table.appendChild(thead);
-    table.appendChild(el('tbody'));
+    table.appendChild(el('thead', null, [el('tr', null, [
+      el('th', { text: 'Name' }), el('th', { text: 'Status' }),
+      el('th', { text: 'Worker' }), el('th', { text: 'Namespace' })
+    ])]));
+    var tbody = el('tbody');
+    table.appendChild(tbody);
     root.appendChild(table);
-    root.appendChild(el('p', { text: 'No jobs found' }));
+    var empty = el('p', { text: 'No jobs found' });
+    root.appendChild(empty);
+    api('/api/v1/jobs').then(function (r) { return r.json(); }).then(function (data) {
+      var list = data.jobs || [];
+      if (!list.length) return;
+      empty.remove();
+      list.forEach(function (j) {
+        var tr = el('tr');
+        var tdName = el('td');
+        tdName.appendChild(el('a', { href: '/jobs/' + enc(j.namespace) + '/' + enc(j.name), text: j.name }));
+        tr.appendChild(tdName);
+        tr.appendChild(el('td', { text: j.phase || 'Pending' }));
+        var tdWorker = el('td');
+        tdWorker.appendChild(el('span', { text: (j.worker && j.worker.status) || '' }));
+        tdWorker.appendChild(el('span', { class: 'font-mono', text: (j.worker && j.worker.engine) || '' }));
+        tr.appendChild(tdWorker);
+        tr.appendChild(el('td', { text: j.namespace }));
+        tbody.appendChild(tr);
+      });
+    }).catch(function () {});
   }
 
-  function createPage() {
+  function openListbox(btn, options, onSelect) {
+    var existing = btn.parentNode.querySelector('[role=listbox]');
+    if (existing) existing.remove();
+    var lb = el('div', { role: 'listbox' });
+    options.forEach(function (opt) {
+      var b = el('button', { type: 'button', role: 'option' });
+      b.appendChild(el('span', { text: opt }));
+      b.addEventListener('click', function () {
+        btn.textContent = opt;
+        lb.remove();
+        onSelect(opt);
+      });
+      lb.appendChild(b);
+    });
+    btn.parentNode.appendChild(lb);
+  }
+
+  function loadCreate() {
     root.innerHTML = '';
     root.appendChild(el('h2', { text: 'Create Job' }));
     var form = el('form');
+    var state = { ns: '', agent: '', desc: '' };
+    var submitBtn = el('button', { type: 'submit', text: 'Create Job', disabled: 'disabled' });
+    function updateSubmit() {
+      if (state.ns && state.agent && state.desc) submitBtn.removeAttribute('disabled');
+      else submitBtn.setAttribute('disabled', 'disabled');
+    }
     var nsBtn = el('button', { id: 'namespace', type: 'button', 'aria-haspopup': 'listbox' });
     nsBtn.textContent = 'Select...';
+    nsBtn.addEventListener('click', function () { openListbox(nsBtn, [NS], function (v) { state.ns = v; updateSubmit(); }); });
     form.appendChild(nsBtn);
     form.appendChild(el('input', { id: 'name', placeholder: 'Auto-generated if empty' }));
     form.appendChild(el('button', { type: 'button', text: 'Agent' }));
+    form.appendChild(el('button', { type: 'button', text: 'Agent Template' }));
     var agBtn = el('button', { id: 'agent', type: 'button', 'aria-haspopup': 'listbox' });
     agBtn.textContent = 'Select an agent...';
+    agBtn.addEventListener('click', function () { openListbox(agBtn, [NS + '/j1-agent'], function (v) { state.agent = v; updateSubmit(); }); });
     form.appendChild(agBtn);
     form.appendChild(el('input', { id: 'attach-job-id' }));
-    form.appendChild(el('textarea', { id: 'description' }));
+    var desc = el('textarea', { id: 'description' });
+    desc.addEventListener('input', function () { state.desc = desc.value; updateSubmit(); });
+    form.appendChild(desc);
     form.appendChild(el('input', { id: 'timeout' }));
-    // disabled: the stub has no agents to submit against
-    form.appendChild(el('button', { type: 'submit', text: 'Create Job', disabled: 'disabled' }));
+    form.appendChild(submitBtn);
     form.appendChild(el('a', { href: '/jobs', text: 'Cancel' }));
-    form.addEventListener('submit', function (e) { e.preventDefault(); });
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var name = (form.querySelector('#name').value || '').trim();
+      if (!name) name = 'j1-ui-' + Date.now().toString(36);
+      var body = { name: name, description: state.desc, agentRef: { name: 'j1-agent' } };
+      fetch('/api/v1/namespaces/' + enc(state.ns) + '/jobs', {
+        method: 'POST',
+        headers: Object.assign({ 'Content-Type': 'application/json' }, hdr()),
+        body: JSON.stringify(body)
+      }).then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      }).then(function () {
+        toast('Job "' + name + '" created successfully');
+        // SPA navigation (no full reload, so the toast survives for the
+        // spec's toastText poll): pushState + re-render the detail page.
+        history.pushState({}, '', '/jobs/' + enc(state.ns) + '/' + enc(name));
+        render();
+      }).catch(function (err) {
+        toast('Failed to create job: ' + err.message);
+      });
+    });
     root.appendChild(form);
   }
 
-  function detailPage(ns, name, tab) {
+  function renderDetail(job, ns, name, tab) {
     root.innerHTML = '';
-    var head = el('div', { class: 'flex items-center' });
-    var h2 = el('h2', { class: 'font-display', text: '0' });
-    head.appendChild(h2);
-    head.appendChild(el('span', { text: 'Pending' }));
+    var head = el('div', { class: 'flex items-center gap-2' });
+    head.appendChild(el('h2', { class: 'font-display', text: job.name }));
+    head.appendChild(el('span', { text: job.phase || 'Pending' }));
     var del = el('button', { type: 'button', text: 'Delete' });
-    del.addEventListener('click', function () {
-      var dlg = el('div', { class: 'fixed inset-0' });
-      dlg.appendChild(el('h3', { text: 'Delete Job' }));
-      dlg.appendChild(el('p', { text: 'Delete this job?' }));
-      dlg.appendChild(el('button', { type: 'button', text: 'Cancel' }));
-      var confirm = el('button', { type: 'button', text: 'Delete' });
-      confirm.addEventListener('click', function () {
-        dlg.remove();
-        fetch('/api/v1/namespaces/' + encodeURIComponent(ns) + '/jobs/' + encodeURIComponent(name), { method: 'DELETE' }).catch(function () {});
-      });
-      dlg.appendChild(confirm);
-      root.appendChild(dlg);
-    });
+    del.addEventListener('click', function () { openDeleteDialog(ns, name); });
     head.appendChild(del);
     root.appendChild(head);
-    root.appendChild(el('p', { class: 'font-mono', text: '0' }));
-
+    root.appendChild(el('p', { class: 'font-mono', text: job.namespace }));
     var nav = el('nav', { 'aria-label': 'Tabs' });
     ['Overview', 'Diff', 'Files', 'Todo', 'Logs', 'YAML'].forEach(function (t) {
       var b = el('button', { type: 'button', class: 'tab' });
@@ -294,37 +605,48 @@ const SPA_HTML = `<!doctype html>
       nav.appendChild(b);
     });
     root.appendChild(nav);
+    var active = ['overview', 'diff', 'files', 'todo', 'logs', 'yaml'].indexOf(tab) >= 0 ? tab : 'overview';
+    var wrap = el('div', { id: 'pane' });
+    root.appendChild(wrap);
+    var pane;
+    if (active === 'overview') pane = overviewPane(job);
+    else if (active === 'diff') pane = diffPane(job, ns, name);
+    else if (active === 'files') pane = filesPane(job, ns, name);
+    else if (active === 'todo') pane = todoPane(job, ns, name);
+    else if (active === 'logs') pane = logsPane(job, ns, name);
+    else pane = yamlPane(job, ns, name);
+    wrap.appendChild(pane);
+  }
 
-    var panes = {
-      overview: overviewPane(),
-      diff: diffPane(),
-      files: filesPane(),
-      todo: todoPane(),
-      logs: logsPane(),
-      yaml: yamlPane()
-    };
-    var active = panes[tab] ? tab : 'overview';
-    root.appendChild(panes[active]);
+  function loadDetail(ns, name, tab) {
+    root.innerHTML = '';
+    root.appendChild(el('p', { text: 'Loading...' }));
+    api('/api/v1/namespaces/' + enc(ns) + '/jobs/' + enc(name)).then(function (r) {
+      if (!r.ok) throw new Error('not found');
+      return r.json();
+    }).then(function (job) { renderDetail(job, ns, name, tab); }).catch(function () { notFoundPage(ns, name); });
   }
 
   function notFoundPage(ns, name) {
     root.innerHTML = '';
-    root.appendChild(el('h2', { text: 'Not found' }));
-    root.appendChild(el('p', { text: 'The job "0" in namespace "0" does not exist.' }));
+    root.appendChild(el('h3', { text: 'Job Not Found' }));
+    root.appendChild(el('p', { text: 'The job "' + name + '" in namespace "' + ns + '" does not exist.' }));
+    root.appendChild(el('a', { href: '/jobs', text: 'Back to Jobs' }));
+  }
+
+  function activeTab() {
+    var m = (location.hash || '').match(/tab=([a-z]+)/);
+    return m ? m[1] : 'overview';
   }
 
   function render() {
     var path = location.pathname;
-    var hash = location.hash || '';
-    var tab = 'overview';
-    var m = hash.match(/tab=([a-z]+)/);
-    if (m) tab = m[1];
     if (!token) { renderLogin(); return; }
-    if (path === '/' || path === '/jobs') { jobsPage(); return; }
-    if (path === '/jobs/create') { createPage(); return; }
+    if (path === '/' || path === '/jobs') { loadJobs(); return; }
+    if (path === '/jobs/create') { loadCreate(); return; }
     var dm = path.match(/^\\/jobs\\/([^/]+)\\/([^/]+)$/);
-    if (dm) { detailPage(dm[1], dm[2], tab); return; }
-    notFoundPage(path, '');
+    if (dm) { loadDetail(dm[1], dm[2], activeTab()); return; }
+    notFoundPage('', '');
   }
 
   window.addEventListener('hashchange', render);
@@ -347,18 +669,31 @@ function json(res, status, obj, type) {
   res.end(body);
 }
 
-function sse(res, closeMs) {
+function sseLogs(res) {
   res.writeHead(200, {
     'Content-Type': 'text/event-stream',
     'Cache-Control': 'no-cache',
     'Connection': 'keep-alive',
   });
-  res.write('event: message\ndata: {"type":"status","phase":"Succeeded","podPhase":"Succeeded"}\n\n');
-  // no log events at all: the authoritative log lines are absent by design
-  setTimeout(() => {
-    res.write('event: message\ndata: {"type":"complete","phase":"Succeeded"}\n\n');
-    res.end();
-  }, closeMs || 300);
+  // one well-formed but non-authoritative line, then status + complete.
+  // The connection stays open; the client (EventSource) closes it.
+  res.write('event: message\ndata: {"type":"log","content":"stub-log-line"}\n\n');
+  res.write('event: message\ndata: {"status":"Succeeded"}\n\n');
+  res.write('event: message\ndata: {"type":"complete","phase":"Succeeded"}\n\n');
+}
+
+function sseEvents(res) {
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-cache',
+    'Connection': 'keep-alive',
+  });
+  res.write('event: message\ndata: {"status":"Succeeded"}\n\n');
+  res.write('event: message\ndata: {"type":"complete","phase":"Succeeded"}\n\n');
+}
+
+function agentList(ns) {
+  return { agents: [{ name: 'j1-agent', namespace: ns, role: 'worker', engine: 'stub-engine' }] };
 }
 
 const server = http.createServer((req, res) => {
@@ -370,66 +705,123 @@ const server = http.createServer((req, res) => {
   if (p === '/auth/config') return json(res, 200, { enabled: false });
   if (p === '/auth/session') return json(res, 401, { error: 'unauthorized' });
 
-  // --- downloads (export) ---
+  // --- downloads (export): a real gzip tar with wrong file content ---
   if (p.startsWith('/dl/')) {
+    const filename = p.slice(4);
     res.writeHead(200, {
-      'Content-Type': 'application/octet-stream',
-      'Content-Disposition': `attachment; filename="${p.slice(4)}"`,
+      'Content-Type': 'application/gzip',
+      'Content-Disposition': `attachment; filename="${filename}"`,
     });
-    // not a tar archive: content assertions against the fixture must fail
-    return res.end(Buffer.from('STUB-EMPTY'));
+    return res.end(EXPORT_TAR);
   }
 
   // --- health (the app probes it; keep it 200) ---
   if (p === '/healthz' || p === '/readyz') return json(res, 200, { ok: true });
 
-  // --- API v1: everything empty / zero / 404 ------------------------------
+  // --- API v1: well-formed but wrong ----------------------------------------
   if (p.startsWith('/api/v1/')) {
     let r;
     if ((r = p.match(/^\/api\/v1\/info$/))) return json(res, 200, {});
-    if ((r = p.match(/^\/api\/v1\/namespaces$/))) return json(res, 200, { namespaces: [] });
-    if ((r = p.match(/^\/api\/v1\/jobs$/))) return json(res, 200, { jobs: [] });
-    if ((r = p.match(/^\/api\/v1\/namespaces\/[^/]+\/jobs$/))) {
-      if (m === 'POST') return json(res, 200, {});
-      return json(res, 200, { jobs: [] });
+    if ((r = p.match(/^\/api\/v1\/namespaces$/))) return json(res, 200, { namespaces: [NS] });
+    if ((r = p.match(/^\/api\/v1\/jobs$/))) return json(res, 200, { jobs: Array.from(jobs.values()) });
+    if ((r = p.match(/^\/api\/v1\/namespaces\/([^/]+)\/jobs$/))) {
+      if (m === 'POST') {
+        let body = '';
+        req.on('data', (c) => { body += c; });
+        req.on('end', () => {
+          let created;
+          try {
+            const b = JSON.parse(body || '{}');
+            const ns = r[1];
+            const name = b.name || ('j1-ui-' + Date.now().toString(36));
+            created = {
+              name,
+              namespace: ns,
+              phase: 'Pending',
+              description: b.description || '',
+              agentRef: b.agentRef || { name: 'j1-agent' },
+              jobId: 'stub-job-id-' + Math.random().toString(16).slice(2, 8),
+              createdAt: new Date().toISOString(),
+              worker: { status: 'queued' },
+              conditions: [],
+              actionRequests: [],
+            };
+            jobs.set(ns + '/' + name, created);
+          } catch (e) {
+            created = { name: 'j1-ui-err', namespace: r[1], phase: 'Pending' };
+          }
+          return json(res, 200, created);
+        });
+        return;
+      }
+      const ns = r[1];
+      const list = Array.from(jobs.values()).filter((j) => j.namespace === ns);
+      return json(res, 200, { jobs: list, total: list.length });
     }
     if ((r = p.match(/^\/api\/v1\/namespaces\/([^/]+)\/jobs\/([^/]+)\/logs$/))) {
-      return sse(res);
+      return sseLogs(res);
     }
     if ((r = p.match(/^\/api\/v1\/namespaces\/([^/]+)\/jobs\/([^/]+)\/(events|export|diff|files|cat|todo|permissions|job-log)$/))) {
       const action = r[3];
-      if (action === 'events') return sse(res);
+      if (action === 'events') return sseEvents(res);
       if (action === 'export') {
-        res.writeHead(200, { 'Content-Type': 'application/octet-stream' });
-        return res.end(Buffer.from('STUB-EMPTY'));
+        res.writeHead(200, {
+          'Content-Type': 'application/gzip',
+          'Content-Disposition': `attachment; filename="${r[2]}.tar.gz"`,
+        });
+        return res.end(EXPORT_TAR);
       }
-      if (action === 'diff') return json(res, 200, '', 'text/plain; charset=utf-8');
-      if (action === 'files') return json(res, 200, []);
-      if (action === 'cat') return json(res, 200, '', 'text/plain; charset=utf-8');
-      if (action === 'todo') return json(res, 200, []);
+      if (action === 'diff') return json(res, 200, 'STUB DIFF TEXT\n', 'text/plain; charset=utf-8');
+      if (action === 'files') return json(res, 200, [{ name: 'stub.txt', type: 'f', path: 'stub.txt' }]);
+      if (action === 'cat') return json(res, 200, 'STUB FILE CONTENT\n', 'text/plain; charset=utf-8');
+      if (action === 'todo') return json(res, 200, [{ content: 'stub todo item', status: 'pending' }]);
       if (action === 'permissions') return json(res, 200, []);
       return json(res, 200, {}); // job-log
     }
     if ((r = p.match(/^\/api\/v1\/namespaces\/[^/]+\/jobs\/([^/]+)\/stop$/))) return json(res, 200, {});
-    if ((r = p.match(/^\/api\/v1\/namespaces\/[^/]+\/jobs\/([^/]+)\/(retry|kill|commit|discard|clean|review|message|interrupt|pause|compact|fork|revert|resume|unrevert|quota-override)$/))) {
-      // actions are accepted but have no durable effect (the CR never changes)
+    if ((r = p.match(/^\/api\/v1\/namespaces\/([^/]+)\/jobs\/([^/]+)\/(retry|kill|commit|discard|clean|review|message|interrupt|pause|compact|fork|revert|resume|unrevert|quota-override)$/))) {
+      // Actions are accepted (200) and, for retry/kill, move the in-memory job
+      // phase so the spec's waitFor loops pass — but they record NO durable
+      // effect (actionRequests/commit/files never change) and never touch the
+      // (fake) CR, so the following comparison fails on a value.
+      const action = r[3];
+      const job = jobs.get(r[1] + '/' + r[2]);
+      if (job) {
+        if (action === 'retry') {
+          job.phase = 'Queued';
+        } else if (action === 'kill') {
+          job.phase = 'Failed';
+          if (!job.worker) job.worker = {};
+          job.worker.status = 'killed';
+          if (!job.conditions) job.conditions = [];
+          job.conditions.push({ type: 'Stopped', status: true, reason: 'killed' });
+        }
+      }
       return json(res, 200, {});
     }
     if ((r = p.match(/^\/api\/v1\/namespaces\/([^/]+)\/jobs\/([^/]+)$/))) {
+      const ns = r[1];
+      const name = r[2];
+      const key = ns + '/' + name;
       if (u.searchParams.get('output') === 'yaml') {
-        // deliberately incomplete: names the job, nothing else
-        return json(res, 200, `name: ${r[2]}\n`, 'text/plain; charset=utf-8');
+        const job = jobs.get(key);
+        if (!job) return json(res, 404, { error: 'not found' });
+        return json(res, 200, jobYaml(job), 'text/plain; charset=utf-8');
       }
-      if (m === 'DELETE') return json(res, 200, {});
-      // the job does not exist: no fixture, no values, nothing to display
-      return json(res, 404, { error: 'not found' });
+      if (m === 'DELETE') {
+        jobs.delete(key);
+        return json(res, 200, {});
+      }
+      const job = jobs.get(key);
+      if (!job) return json(res, 404, { error: 'not found' });
+      return json(res, 200, job);
     }
-    if ((r = p.match(/^\/api\/v1\/namespaces\/[^/]+\/agents$/))) return json(res, 200, { agents: [] });
+    if ((r = p.match(/^\/api\/v1\/namespaces\/([^/]+)\/agents$/))) return json(res, 200, agentList(r[1]));
     if ((r = p.match(/^\/api\/v1\/namespaces\/[^/]+\/agents\/[^/]+\/worker\/capabilities$/))) {
-      return json(res, 200, { capabilities: [] });
+      return json(res, 200, { capabilities: ['stub-capability'] });
     }
-    if ((r = p.match(/^\/api\/v1\/namespaces\/[^/]+\/agents\/[^/]+$/))) {
-      return json(res, 404, { error: 'not found' });
+    if ((r = p.match(/^\/api\/v1\/namespaces\/([^/]+)\/agents\/([^/]+)$/))) {
+      return json(res, 200, { name: r[2], namespace: r[1], role: 'worker', engine: 'stub-engine' });
     }
     if ((r = p.match(/^\/api\/v1\/jobs-stub-action\/[^/]+\/[^/]+$/))) return json(res, 200, {});
     return json(res, 404, { error: 'not found' });

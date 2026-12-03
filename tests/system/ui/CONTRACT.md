@@ -176,9 +176,12 @@ a way to re-establish the fixture.
 - The dashboard suite always runs `tests/00-restore.spec.js` first within
   each project. It (a) executes `J1_RESTORE_CMD` when set, then (b) asserts
   via the REST API that `j1-job` is `Completed`/`done` before any other case
-  in that project proceeds. If `J1_RESTORE_CMD` is unset, this spec requires
-  `RUN_SINGLE_PROJECT=1` and then only performs the REST readiness assert.
-  In self-proof mode it always fails (there is no cluster to restore from).
+   in that project proceeds. If `J1_RESTORE_CMD` is unset, this spec requires
+   `RUN_SINGLE_PROJECT=1` and then only performs the REST readiness assert.
+   In self-proof mode `run.sh` sets `RUN_SINGLE_PROJECT=1` and no restore
+   command, so the spec performs the same REST readiness assert against the
+   stub; the stub's job is well-formed but wrong, so the assert fails on a
+   labeled comparison.
 
 This is a contract because the restore command is owned by the journey/core
 half, not by this dashboard suite. The suite only *consumes* it and

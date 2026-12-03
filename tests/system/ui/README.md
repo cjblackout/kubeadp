@@ -21,7 +21,7 @@ the journey layer; the binding contract is [CONTRACT.md](CONTRACT.md).
 | `lint.sh` | static rules (syntax, banned pass-styles, no known-defect markers, stub anchors, matrix holes) |
 | `lint-matrix.js` | `matrix.yaml` validator (no coverage hole) |
 | `playwright.config.js` | 4 projects (desktop/mobile × light/dark), single worker, no retries |
-| `stub/server.js` | fault target for `--self-proof`: same DOM anchors, all data empty/zero |
+| `stub/server.js` | fault target for `--self-proof`: same DOM anchors, well-formed but wrong values |
 | `lib/` | env, raw-fetch REST client, fixture loader, kubectl wrapper, truth comparators, page base (token login, theme, console/network hygiene) |
 | `pages/` | page objects reading every displayed value via stable anchors |
 | `tests/` | `00` fixture restore, `01` create+list+delete, `02` overview, `03` diff/files/todo, `04` logs/yaml, `05` actions (export/review/commit/discard/retry/kill) |
@@ -63,30 +63,39 @@ operate on the J1 job, whose teardown/restore is the journey's job
 ## What `--self-proof` proves
 
 `run.sh --self-proof` starts `stub/server.js` — a stand-in for the dashboard
-that renders **every DOM anchor the suite reads** but with empty/zero data
-(`No jobs found`, zero worker panel, empty diff/files/todo/logs/yaml panes),
-and whose API answers empty lists, `200 {}`, zero values, 404s, and an SSE
-log stream with no log lines. It then runs the suite once (desktop-light)
-and **passes only if every test fails**: zero passed, zero skipped, ≥1 ran.
+that renders **every DOM anchor the suite reads** but with **well-formed yet
+wrong** values: a seeded job (`j1-job`) whose phase, worker fields, result,
+usage, cost, files, todo items, diff, log lines, and YAML all differ from the
+fixture; an agent list that contains the suite's agent; a create form that
+accepts and stores a new job; and actions (retry/kill) that move the job
+phase but record nothing durable. It then runs the suite once
+(desktop-light) and **passes only if every test fails on a result
+comparison**: zero passed, zero skipped, ≥1 ran, and no case died in setup
+(a timeout, a missing navigation, an agent lookup that 404s, ...). The
+verdict (`test-results/selfproof.txt`) reports, per case, the exact
+comparison that failed.
 
-It proves the suite's assertions are *real*: each case compares displayed
-values against an independent source, so a server that serves nothing (the
-fault target) cannot satisfy them. If a case ever passed against the stub,
-that case is asserting the wrong thing (a status code, an emptiness, a
-source grep) and the run fails.
+It proves the suite's assertions are *real*: each case navigates the stub
+and compares displayed values against an independent source (the fixture
+manifest, the stub REST API, and — in place of the absent cluster — the
+synthetic CR/pod stand-ins in `lib/k8s.js`), so a server whose values are
+wrong everywhere cannot satisfy them. If a case ever passed against the
+stub, that case is asserting the wrong thing (a status code, an emptiness, a
+source grep); if a case died in setup, it never reached a comparison.
+Either way the run fails and names the case.
 
 What it does **not** prove: nothing about the real server. It cannot
-validate kubectl paths (there is no cluster), fixture correctness, RBAC,
-the restore hook, or that the real dashboard renders — all of that needs a
-real run against the release images.
+validate real kubectl paths (the CR/pod values are synthetic stand-ins),
+fixture correctness, RBAC, the restore hook, or that the real dashboard
+renders — all of that needs a real run against the release images.
 
 ## What is not done (honest gaps)
 
-- The suite has not been executed here: no browsers are installed in this
-  environment and no cluster is reachable, so `npx playwright test` could not
-  be run. Syntax is verified (`node --check`, `bash -n`), the stub server was
-  run and curled, and the self-proof verdict logic was exercised against
-  synthetic reporter output.
+- The self-proof has been executed here with a locally installed headless
+  Chromium (`@playwright/test` 1.56.0, pinned in `package.json` /
+  `package-lock.json`): all 9 cases fail on labeled comparisons, exit 0.
+  The full four-project matrix and the real-cluster path have not been run
+  (no cluster reachable in this environment).
 - The in-cluster Job image (`__SYSTEM_UI_IMAGE__`) is a placeholder the
   tests/system core job must fill; its build (npm ci + playwright
   chromium with deps) is specified in the manifest header.
