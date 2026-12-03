@@ -52,10 +52,39 @@ impl EnvConfig {
     }
 }
 
-/// Generates a stable UUIDv5 for a workspace session based on the string `ai-server-<name>`.
-/// Note: Always uses `ai-server-<name>` rather than any custom prefix, ensuring IDs remain stable.
+/// Returns true if a legacy transcript or state file exists for `legacy_id`.
+fn legacy_session_exists(state_root: &Path, workdir: &Path, legacy_id: &str) -> bool {
+    if let Ok(home) = std::env::var("HOME") {
+        let encoded = workdir.to_string_lossy().replace('/', "-");
+        let transcript = PathBuf::from(&home)
+            .join(".claude")
+            .join("projects")
+            .join(encoded)
+            .join(format!("{legacy_id}.jsonl"));
+        if transcript.exists() {
+            return true;
+        }
+    }
+    let marker = state_root.join(format!("{legacy_id}.json"));
+    marker.exists()
+}
+
+/// Generates a stable UUIDv5 for a workspace session based on `<prefix>-<name>` (default `"kubeadp"`).
 pub fn generate_workspace_session_id(workspace_name: &str) -> String {
-    let input = format!("ai-server-{}", workspace_name);
+    let prefix = if std::env::var("KUBEADP_LEGACY_SESSION_ID")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false)
+    {
+        "ai-server"
+    } else {
+        "kubeadp"
+    };
+    generate_workspace_session_id_with_prefix(workspace_name, prefix)
+}
+
+/// Generates a stable UUIDv5 for a workspace session using an explicit prefix.
+pub fn generate_workspace_session_id_with_prefix(workspace_name: &str, prefix: &str) -> String {
+    let input = format!("{}-{}", prefix, workspace_name);
     let id = Uuid::new_v5(&WORKSPACE_NAMESPACE, input.as_bytes());
     id.to_string()
 }
@@ -231,7 +260,7 @@ pub fn resolve_supervisor_config_with_env(
         .as_deref()
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())
-        .unwrap_or("ai-server")
+        .unwrap_or("kubeadp")
         .to_string();
 
     let extra_args: Vec<String> = env
@@ -322,8 +351,30 @@ pub fn resolve_supervisor_config_with_env(
             };
 
             for (ws_name, ws_path) in discovered {
-                let session_id = generate_workspace_session_id(&ws_name);
-                let remote_name = format!("{}-{}", remote_prefix, ws_name);
+                let legacy_id = generate_workspace_session_id_with_prefix(&ws_name, "ai-server");
+                let state_root = base
+                    .state_file
+                    .parent()
+                    .unwrap_or_else(|| Path::new("/tmp"));
+                let has_legacy = legacy_session_exists(state_root, &ws_path, &legacy_id);
+                let session_id = if has_legacy {
+                    legacy_id
+                } else {
+                    generate_workspace_session_id(&ws_name)
+                };
+                let effective_prefix = if env
+                    .remote_prefix
+                    .as_deref()
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(false)
+                {
+                    remote_prefix.as_str()
+                } else if has_legacy {
+                    "ai-server"
+                } else {
+                    remote_prefix.as_str()
+                };
+                let remote_name = format!("{}-{}", effective_prefix, ws_name);
                 let mut args = vec![
                     "--dangerously-skip-permissions".to_string(),
                     "--remote-control".to_string(),

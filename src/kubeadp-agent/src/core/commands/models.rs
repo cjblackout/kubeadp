@@ -45,7 +45,57 @@ pub fn parse_models(stdout: &str) -> Vec<(String, String)> {
 /// child on timeout) and returns `(stdout, trimmed stderr)`. Fails (never
 /// panics) on spawn failure, timeout, or non-zero exit, including the trimmed
 /// stderr in the error text.
+type AgyModelsResult = Result<(String, String), String>;
+type AgyModelsCacheMap = std::collections::HashMap<std::path::PathBuf, (Instant, AgyModelsResult)>;
+
+static AGY_MODELS_FLIGHT: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+static AGY_MODELS_CACHE: std::sync::OnceLock<std::sync::Mutex<AgyModelsCacheMap>> =
+    std::sync::OnceLock::new();
+
 fn run_agy_models(config: &Config) -> Result<(String, String)> {
+    let key = config.agy_path.clone();
+    let now = Instant::now();
+    {
+        let cache = AGY_MODELS_CACHE
+            .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some((expires_at, res)) = cache.get(&key) {
+            if *expires_at > now {
+                return res.clone().map_err(|e| anyhow::anyhow!("{e}"));
+            }
+        }
+    }
+    let _flight = AGY_MODELS_FLIGHT
+        .get_or_init(|| std::sync::Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
+    {
+        let cache = AGY_MODELS_CACHE
+            .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some((expires_at, res)) = cache.get(&key) {
+            if *expires_at > now {
+                return res.clone().map_err(|e| anyhow::anyhow!("{e}"));
+            }
+        }
+    }
+    let res = run_agy_models_uncached(config);
+    let (cached, ttl) = match &res {
+        Ok(v) => (Ok(v.clone()), Duration::from_secs(60)),
+        Err(e) => (Err(e.to_string()), Duration::from_secs(15)),
+    };
+    AGY_MODELS_CACHE
+        .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(key, (Instant::now() + ttl, cached));
+    res
+}
+
+fn run_agy_models_uncached(config: &Config) -> Result<(String, String)> {
     let agy = config.agy_path.to_string_lossy().to_string();
     let mut cmd = Command::new(&config.agy_path);
     cmd.arg("models")

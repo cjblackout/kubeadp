@@ -420,3 +420,31 @@ func TestWorkerParallelLimitDetection(t *testing.T) {
 		t.Fatal("other errors are failures")
 	}
 }
+
+func TestRemovingRetryAnnotationClearsActionQueuedAndFreesSlot(t *testing.T) {
+	e := newSchedEnv(t, i32(1), nil)
+	e.job("busy", kubeadpv1alpha1.JobPhaseRunning)
+	done := e.job("done", kubeadpv1alpha1.JobPhaseCompleted)
+	done.Annotations = map[string]string{kubeadpv1alpha1.AnnotationRetryNonce: "n1"}
+	if err := e.cl.Update(context.Background(), done); err != nil {
+		t.Fatal(err)
+	}
+
+	j := e.run("done")
+	if c := condition(j); c == nil || c.Status != metav1.ConditionTrue || c.Reason != kubeadpv1alpha1.ReasonActionWaitingForCapacity {
+		t.Fatalf("expected ActionQueued=True, got %+v", c)
+	}
+
+	// Removing the annotation must clear ActionQueued so it no longer reserves a slot.
+	delete(j.Annotations, kubeadpv1alpha1.AnnotationRetryNonce)
+	if err := e.cl.Update(context.Background(), j); err != nil {
+		t.Fatal(err)
+	}
+	j = e.run("done")
+	if c := condition(j); c == nil || c.Status != metav1.ConditionFalse {
+		t.Fatalf("expected ActionQueued=False after removing annotation, got %+v", c)
+	}
+	if _, ok := waiterSince(j); ok {
+		t.Fatal("job with cleared ActionQueued must not be a waiter")
+	}
+}

@@ -9,6 +9,7 @@ import logoImg from '../assets/logo.png';
 import { currentSession, FORBIDDEN_EVENT, isSignedIn, logout, SESSION_EVENT } from '../auth';
 import { useToast } from '../contexts/ToastContext';
 import { useAuthMode } from './AuthGate';
+import { applyTheme, getStoredTheme, setStoredTheme, type ThemeMode } from '../utils/theme';
 
 function useServerInfo() {
   const { data } = useQuery({
@@ -22,7 +23,17 @@ function useServerInfo() {
 function Layout() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [theme, setTheme] = useState<ThemeMode>(() => getStoredTheme());
   const { addToast } = useToast();
+
+  useEffect(() => {
+    applyTheme(theme);
+    if (theme !== 'system' || typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = () => applyTheme('system');
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, [theme]);
   const [signedIn, setSignedIn] = useState(isSignedIn());
   useEffect(() => {
     const onForbidden = (e: Event) => {
@@ -269,7 +280,30 @@ function Layout() {
       </div>
 
       {/* Footer */}
-      <div className="px-4 py-3 shadow-[0_-1px_0_0_rgba(0,0,0,0.06)] flex-shrink-0">
+      <div className="px-4 py-3 shadow-[0_-1px_0_0_rgba(0,0,0,0.06)] flex-shrink-0 space-y-2">
+        <div className="flex items-center justify-between gap-2 text-[11px] text-sidebar-muted">
+          <span>Theme</span>
+          <div className="inline-flex rounded border border-sidebar-border overflow-hidden" role="group" aria-label="Theme">
+            {(['system', 'light', 'dark'] as ThemeMode[]).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                data-testid={`theme-${mode}`}
+                onClick={() => {
+                  setTheme(mode);
+                  setStoredTheme(mode);
+                }}
+                className={`px-1.5 py-0.5 capitalize ${
+                  theme === mode
+                    ? 'bg-sidebar-active text-sidebar-text font-semibold'
+                    : 'hover:text-sidebar-text'
+                }`}
+              >
+                {mode}
+              </button>
+            ))}
+          </div>
+        </div>
         <div className="flex items-center justify-between gap-2 text-[11px] text-sidebar-muted">
           <div className="flex items-center gap-2 min-w-0">
             <div className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
@@ -291,7 +325,7 @@ function Layout() {
   );
 
   return (
-    <div className="h-screen flex overflow-hidden bg-surface-50 font-body">
+    <div className="h-screen flex overflow-hidden bg-surface-50 dark:bg-slate-950 font-body">
       {/* Mobile sidebar backdrop */}
       {mobileSidebarOpen && (
         <div

@@ -92,6 +92,18 @@ pub fn record_usage(
     cost_usd: Option<f64>,
     job_id: Option<&str>,
 ) -> Result<()> {
+    if let Some(jid) = job_id {
+        let exists: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM usage_ledger WHERE job_id = ?1)",
+                params![jid],
+                |row| row.get(0),
+            )
+            .unwrap_or(false);
+        if exists {
+            return Ok(());
+        }
+    }
     conn.execute(
         "INSERT INTO usage_ledger (ts, engine, model, input_tokens, output_tokens, cost_usd, job_id)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",

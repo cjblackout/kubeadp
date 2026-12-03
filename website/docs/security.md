@@ -588,3 +588,7 @@ server:
 When `server.auth.enabled` is `false` (or `server.auth.allowAnonymous` is `true`), the server skips token/OIDC verification and `SubjectAccessReview` checks, and every handler executes using the server ServiceAccount's own permissions. The dashboard hides the sign-in screen and the Sign out button, and displays a non-dismissible warning banner.
 
 > **WARNING:** Every client that can reach the server acts with the server ServiceAccount's full permissions. Only disable login when the dashboard is protected by your own access control, such as a VPN, Tailscale/WireGuard, or an authenticating reverse proxy (for example OAuth2 Proxy or Authelia forward-auth).
+
+### ServiceAccount Token Automount
+
+Agent server pods and job pods set `automountServiceAccountToken: false` by default when neither the `Agent` nor its `AgentTemplate` explicitly sets `spec.serviceAccountName`.

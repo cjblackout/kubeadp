@@ -246,8 +246,10 @@ function JobDetailPage() {
         <div className="tabbar">
           <nav className="tabbar-nav" aria-label="Tabs">
             {JOB_TABS.map((tab) => {
+              const isLost = job.worker?.status === 'lost';
               const isActive = activeTab === tab.id;
-              if (tab.id === 'logs' && !hasLogs) return null;
+              if (tab.id === 'logs' && (!hasLogs || isLost)) return null;
+              if ((tab.id === 'diff' || tab.id === 'files' || tab.id === 'todo') && isLost) return null;
               return (
                 <button
                   key={tab.id}
@@ -441,28 +443,28 @@ function JobDetailPage() {
         )}
 
         {/* Diff Tab */}
-        {activeTab === 'diff' && (
+        {activeTab === 'diff' && job.worker?.status !== 'lost' && (
           <div className="px-6 py-5">
             <JobDiffViewer namespace={namespace!} name={name!} />
           </div>
         )}
 
         {/* Files Tab */}
-        {activeTab === 'files' && (
+        {activeTab === 'files' && job.worker?.status !== 'lost' && (
           <div className="px-6 py-5">
             <JobFilesViewer namespace={namespace!} name={name!} />
           </div>
         )}
 
         {/* Todo Tab */}
-        {activeTab === 'todo' && (
+        {activeTab === 'todo' && job.worker?.status !== 'lost' && (
           <div className="px-6 py-5">
             <JobTodoViewer namespace={namespace!} name={name!} />
           </div>
         )}
 
         {/* Logs Tab */}
-        {activeTab === 'logs' && hasLogs && (
+        {activeTab === 'logs' && hasLogs && job.worker?.status !== 'lost' && (
           <div className="p-4">
             <LogViewer
               namespace={namespace!}

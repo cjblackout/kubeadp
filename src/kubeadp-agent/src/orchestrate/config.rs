@@ -35,7 +35,7 @@ fn default_claude_args() -> Vec<String> {
     vec![
         "--dangerously-skip-permissions".to_string(),
         "--remote-control".to_string(),
-        "ai-server".to_string(),
+        "kubeadp".to_string(),
     ]
 }
 
@@ -826,7 +826,7 @@ mod tests {
             vec![
                 "--dangerously-skip-permissions",
                 "--remote-control",
-                "ai-server"
+                "kubeadp"
             ]
         );
         assert_eq!(s.hang_timeout_secs, 0.0);

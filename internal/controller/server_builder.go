@@ -936,6 +936,10 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		Volumes:            volumes,
 		RestartPolicy:      corev1.RestartPolicyAlways,
 	}
+	if !agentCfg.explicitServiceAccount {
+		f := false
+		podSpec.AutomountServiceAccountToken = &f
+	}
 
 	// Add imagePullSecrets for private registry authentication
 	if len(agentCfg.imagePullSecrets) > 0 {

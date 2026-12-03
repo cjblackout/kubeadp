@@ -2,12 +2,29 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --bg-page: #f8fafc;
+  --bg-surface: #ffffff;
+  --text-primary: #1e293b;
+  --text-secondary: #64748b;
+  --border-subtle: #e2e8f0;
+}
+
+.dark {
+  --bg-page: #020617;
+  --bg-surface: #0f172a;
+  --text-primary: #f1f5f9;
+  --text-secondary: #94a3b8;
+  --border-subtle: #1e293b;
+}
+
 @layer base {
   body {
     font-family: 'DM Sans', system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-    @apply text-slate-800;
+    background-color: var(--bg-page);
+    color: var(--text-primary);
   }
 
   h1, h2, h3, h4, h5, h6 {
@@ -241,4 +258,39 @@
   .tab-idle {
     @apply text-stone-500 hover:text-stone-700 hover:bg-stone-100;
   }
+}
+
+/* Shared dark-mode token mappings for surface, text, border, and form controls */
+.dark .bg-white {
+  background-color: var(--bg-surface);
+}
+.dark .bg-stone-50,
+.dark .bg-slate-50,
+.dark .bg-surface-50 {
+  background-color: var(--bg-page);
+}
+.dark .text-slate-900,
+.dark .text-slate-800,
+.dark .text-stone-900,
+.dark .text-stone-800,
+.dark .text-stone-700 {
+  color: var(--text-primary);
+}
+.dark .text-slate-600,
+.dark .text-slate-500,
+.dark .text-stone-600,
+.dark .text-stone-500 {
+  color: var(--text-secondary);
+}
+.dark .border-slate-200,
+.dark .border-stone-200,
+.dark .border-stone-100 {
+  border-color: var(--border-subtle);
+}
+.dark input,
+.dark select,
+.dark textarea {
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  border-color: var(--border-subtle);
 }

@@ -121,6 +121,16 @@ pub fn snapshot_from_ledger(
         });
     }
 
+    let note = if fh_totals.total_tokens() == 0
+        && fh_totals.cost_usd == 0.0
+        && wk_totals.total_tokens() == 0
+        && wk_totals.cost_usd == 0.0
+    {
+        Some(format!("no usage reported by engine {engine}"))
+    } else {
+        None
+    };
+
     Ok(QuotaSnapshot {
         engine: engine.to_string(),
         account_key: account_key.to_string(),
@@ -129,7 +139,7 @@ pub fn snapshot_from_ledger(
         fetched_at,
         windows,
         provider: None,
-        note: None,
+        note,
     })
 }
 

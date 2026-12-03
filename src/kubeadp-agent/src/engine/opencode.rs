@@ -325,7 +325,13 @@ impl Engine for OpenCodeEngine {
         Ok(LaunchPlan {
             program: self.config.opencode_path.clone(),
             args,
-            env: Vec::new(),
+            env: vec![
+                (
+                    "OPENCODE_DISABLE_DEFAULT_PLUGINS".to_string(),
+                    "1".to_string(),
+                ),
+                ("OPENCODE_DISABLE_AUTOUPDATE".to_string(), "1".to_string()),
+            ],
             stdin: StdinMode::Null,
             pty: false,
         })
@@ -371,6 +377,18 @@ impl Engine for OpenCodeEngine {
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
+        if !env
+            .iter()
+            .any(|(k, _)| k == "OPENCODE_DISABLE_DEFAULT_PLUGINS")
+        {
+            env.push((
+                "OPENCODE_DISABLE_DEFAULT_PLUGINS".to_string(),
+                "1".to_string(),
+            ));
+        }
+        if !env.iter().any(|(k, _)| k == "OPENCODE_DISABLE_AUTOUPDATE") {
+            env.push(("OPENCODE_DISABLE_AUTOUPDATE".to_string(), "1".to_string()));
+        }
         env.sort_by(|a, b| a.0.cmp(&b.0));
 
         Ok(LaunchPlan {
@@ -553,31 +571,28 @@ impl Engine for OpenCodeEngine {
         }
         let stop = std::sync::Arc::clone(stop);
         let session_name = session.name.clone();
-        let result = std::thread::Builder::new()
+        let _ = std::thread::Builder::new()
             .name(format!("opencode-warmup-{session_name}"))
             .spawn(move || {
-                serve::warm_up(
+                if let Err(e) = serve::warm_up(
                     &state_file,
                     &stop,
                     serve::WARMUP_DEADLINE,
                     std::time::Duration::from_millis(500),
-                )
-            })
-            .ok()
-            .and_then(|h| h.join().ok());
-        if let Some(Err(e)) = result {
-            crate::orchestrate::logging::log_event(
-                &session_name,
-                &format!("opencode serve warm-up failed: {e}"),
-            );
-        }
+                ) {
+                    crate::orchestrate::logging::log_event(
+                        &session_name,
+                        &format!("opencode serve warm-up failed: {e}"),
+                    );
+                }
+            });
     }
 
     /// The session's engine is warm once the background warm-up has finished
     /// (the `ready` flag in the per-session state file).
     fn engine_ready(&self, session: &SessionDef) -> Option<bool> {
         let state_file = serve::state_path(&self.config.state_root, &session.name);
-        serve::read_state(&state_file).map(|s| s.ready)
+        serve::read_state(&state_file).map(|s| s.ready || serve::probe_ready(s.port))
     }
 
     fn frame_pty_message(&self, payload: &[u8]) -> Vec<u8> {
@@ -692,6 +707,86 @@ pub fn parse_opencode_models_from_json(val: &serde_json::Value) -> Vec<(String, 
     models
 }
 
+const OPENCODE_MODELS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+const OPENCODE_MODELS_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(60);
+const OPENCODE_MODELS_ERR_TTL: std::time::Duration = std::time::Duration::from_secs(15);
+
+#[derive(Clone)]
+struct CachedModels {
+    models: Vec<(String, String)>,
+    expires_at: std::time::Instant,
+}
+
+static OPENCODE_MODELS_FLIGHT: std::sync::OnceLock<std::sync::Mutex<()>> =
+    std::sync::OnceLock::new();
+static OPENCODE_MODELS_CACHE: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<PathBuf, CachedModels>>,
+> = std::sync::OnceLock::new();
+
+fn models_flight_lock() -> &'static std::sync::Mutex<()> {
+    OPENCODE_MODELS_FLIGHT.get_or_init(|| std::sync::Mutex::new(()))
+}
+
+fn models_cache() -> &'static std::sync::Mutex<std::collections::HashMap<PathBuf, CachedModels>> {
+    OPENCODE_MODELS_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn run_opencode_models_bounded(
+    opencode_path: &std::path::Path,
+) -> Result<Vec<(String, String)>, ()> {
+    use std::io::Read;
+    let mut cmd = std::process::Command::new(opencode_path);
+    cmd.arg("models")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    let mut child = cmd.spawn().map_err(|_| ())?;
+    let pid = child.id();
+    let mut stdout_pipe = child.stdout.take();
+    let deadline = std::time::Instant::now() + OPENCODE_MODELS_TIMEOUT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break Some(st),
+            Ok(None) => {
+                if std::time::Instant::now() >= deadline {
+                    #[cfg(unix)]
+                    unsafe {
+                        libc::kill(-(pid as libc::pid_t), libc::SIGKILL);
+                    }
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            Err(_) => break None,
+        }
+    };
+    let Some(st) = status else {
+        return Err(());
+    };
+    if !st.success() {
+        return Err(());
+    }
+    let mut buf = String::new();
+    if let Some(mut pipe) = stdout_pipe.take() {
+        let _ = pipe.read_to_string(&mut buf);
+    }
+    let mut models = Vec::new();
+    for line in buf.lines() {
+        let id = line.trim();
+        if !id.is_empty() && !models.iter().any(|(existing, _)| existing == id) {
+            models.push((id.to_string(), id.to_string()));
+        }
+    }
+    Ok(models)
+}
+
 fn list_opencode_models(config: &crate::core::config::Config) -> Vec<(String, String)> {
     if let Some(path) = opencode_config_path() {
         if let Ok(raw) = std::fs::read_to_string(&path) {
@@ -704,26 +799,43 @@ fn list_opencode_models(config: &crate::core::config::Config) -> Vec<(String, St
         }
     }
 
-    // Fallback: try `<opencode_path> models` if the binary is available.
-    if let Ok(output) = std::process::Command::new(&config.opencode_path)
-        .arg("models")
-        .stdin(std::process::Stdio::null())
-        .output()
+    let now = std::time::Instant::now();
     {
-        if output.status.success() {
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            let mut models = Vec::new();
-            for line in stdout.lines() {
-                let id = line.trim();
-                if !id.is_empty() && !models.iter().any(|(existing, _)| existing == id) {
-                    models.push((id.to_string(), id.to_string()));
-                }
+        let cache = models_cache().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = cache.get(&config.opencode_path) {
+            if entry.expires_at > now {
+                return entry.models.clone();
             }
-            return models;
         }
     }
 
-    Vec::new()
+    // Single-flight: at most one `opencode models` child process at a time.
+    let _flight = models_flight_lock()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let now = std::time::Instant::now();
+    {
+        let cache = models_cache().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = cache.get(&config.opencode_path) {
+            if entry.expires_at > now {
+                return entry.models.clone();
+            }
+        }
+    }
+
+    let (models, ttl) = match run_opencode_models_bounded(&config.opencode_path) {
+        Ok(m) => (m, OPENCODE_MODELS_CACHE_TTL),
+        Err(()) => (Vec::new(), OPENCODE_MODELS_ERR_TTL),
+    };
+    let mut cache = models_cache().lock().unwrap_or_else(|e| e.into_inner());
+    cache.insert(
+        config.opencode_path.clone(),
+        CachedModels {
+            models: models.clone(),
+            expires_at: std::time::Instant::now() + ttl,
+        },
+    );
+    models
 }
 
 #[cfg(test)]
@@ -911,7 +1023,12 @@ mod tests {
             plan.env,
             vec![
                 ("AAA".to_string(), "1".to_string()),
-                ("BBB".to_string(), "2".to_string())
+                ("BBB".to_string(), "2".to_string()),
+                ("OPENCODE_DISABLE_AUTOUPDATE".to_string(), "1".to_string()),
+                (
+                    "OPENCODE_DISABLE_DEFAULT_PLUGINS".to_string(),
+                    "1".to_string()
+                ),
             ]
         );
 
@@ -947,5 +1064,42 @@ mod tests {
             table.capability("session.start"),
             Some(Capability::Emulated)
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn concurrent_list_opencode_models_spawns_once() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let counter = dir.path().join("count");
+        let script = dir.path().join("fake-opencode");
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\necho x >> {}\nsleep 0.1\necho gpt-4o\n",
+                counter.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let cfg = Arc::new(Config {
+            opencode_path: script,
+            ..Default::default()
+        });
+
+        let handles: Vec<_> = (0..6)
+            .map(|_| {
+                let c = Arc::clone(&cfg);
+                std::thread::spawn(move || list_opencode_models(&c))
+            })
+            .collect();
+        for h in handles {
+            let res = h.join().unwrap();
+            assert_eq!(res, vec![("gpt-4o".to_string(), "gpt-4o".to_string())]);
+        }
+        let lines = std::fs::read_to_string(&counter).unwrap();
+        assert_eq!(lines.lines().count(), 1, "expected single-flight spawn");
     }
 }

@@ -42,6 +42,7 @@ func ResolveAgentConfigFromTemplate(ctx context.Context, reader client.Reader, a
 	}
 
 	// Like a Pod, an Agent without a ServiceAccount runs as the namespace's default one.
+	cfg.explicitServiceAccount = cfg.serviceAccountName != ""
 	if cfg.serviceAccountName == "" {
 		cfg.serviceAccountName = DefaultServiceAccountName
 	}

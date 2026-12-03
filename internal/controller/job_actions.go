@@ -60,6 +60,12 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 	}
 
 	if len(pending) == 0 {
+		if setActionQueued(job, nil, 0) {
+			if err := r.Status().Update(ctx, job); err != nil {
+				return false, err
+			}
+			return true, nil
+		}
 		return false, nil
 	}
 

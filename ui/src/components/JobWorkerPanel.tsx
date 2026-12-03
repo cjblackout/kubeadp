@@ -38,6 +38,19 @@ export function JobWorkerPanel({ job }: { job: Job }) {
         )}
       </dt>
       <dd className="bg-stone-50 rounded-lg p-4 border border-stone-100">
+        {w.status === 'lost' && (
+          <div
+            role="status"
+            data-testid="worker-job-lost-banner"
+            className="mb-3 rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900"
+          >
+            <p className="font-semibold">Worker job lost</p>
+            <p className="mt-1">
+              The worker no longer has a record of this job (for example, after a worker restart without persistence).
+              Enable Agent persistence to keep jobs across restarts, or create a new Job.
+            </p>
+          </div>
+        )}
         <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-sm text-stone-700">
           {rows.map(([k, v]) => (
             <div key={k} className="flex justify-between gap-3">

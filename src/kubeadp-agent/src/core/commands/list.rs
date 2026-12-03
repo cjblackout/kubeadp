@@ -15,7 +15,7 @@ use crate::core::output::CommandOutput;
 /// selection existed) have `engine == None` and are agy jobs by definition
 /// (the same default `compute_status` applies), so `agy` matches both explicit
 /// agy rows and `None`/legacy rows.
-const VALID_ENGINES: &[&str] = &["agy", "claude"];
+const VALID_ENGINES: &[&str] = &["agy", "claude", "opencode"];
 
 /// The effective engine label of a job row for display and filtering.
 fn effective_engine(job: &JobMetadata) -> &str {

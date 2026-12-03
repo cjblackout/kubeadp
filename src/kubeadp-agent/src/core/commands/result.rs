@@ -64,6 +64,27 @@ pub fn run(config: &Config, args: &ResultArgs) -> Result<CommandOutput> {
         "error": error_text,
     });
     if let Some(u) = usage {
+        if status.is_terminal() {
+            if let Ok(_db) = crate::state::StateDb::open(&config.state_root) {
+                if let Ok(conn) =
+                    rusqlite::Connection::open(crate::state::StateDb::db_path(&config.state_root))
+                {
+                    let engine_name = meta.engine.as_deref().unwrap_or("unknown");
+                    let model_name = meta.model.as_deref().unwrap_or("");
+                    let cost_usd = u.cost;
+                    let _ = crate::core::quota::ledger::record_usage(
+                        &conn,
+                        chrono::Utc::now().timestamp(),
+                        engine_name,
+                        model_name,
+                        u.input_tokens,
+                        u.output_tokens,
+                        cost_usd,
+                        Some(&meta.job_id),
+                    );
+                }
+            }
+        }
         if let Some(obj) = data.as_object_mut() {
             obj.insert(
                 "usage".to_string(),

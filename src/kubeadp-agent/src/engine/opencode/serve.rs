@@ -263,6 +263,11 @@ fn decode_chunked(mut data: &[u8]) -> Result<Vec<u8>, String> {
     }
 }
 
+/// Probes `GET /session/status` once and returns `true` when it answers 200.
+pub fn probe_ready(port: u16) -> bool {
+    matches!(http(port, "GET", "/session/status", None), Ok(a) if a.status == 200)
+}
+
 /// Waits until `GET /session/status` answers 200 or the deadline/shutdown hits.
 pub fn wait_ready(
     port: u16,
