@@ -52,7 +52,7 @@ spec:
     spec:
       agentRef:
         name: stress-agent-min
-      prompt: "hello"
+      description: "hello"
 EOF
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
     kubectl get kubeadpconfigs.kubeadp.io cluster >/dev/null 2>&1 || true
@@ -121,8 +121,8 @@ case_crds_04_schema_negative_matrix() {
   }
   local bad_manifests=(
     '{"apiVersion":"kubeadp.io/v1alpha1","kind":"Agent","metadata":{"name":"stress-bad-role","namespace":"'"$STRESS_NS"'"},"spec":{"workspaceDir":"/workspace","role":"invalid-role"}}'
-    '{"apiVersion":"kubeadp.io/v1alpha1","kind":"Job","metadata":{"name":"stress-bad-ref","namespace":"'"$STRESS_NS"'"},"spec":{"prompt":"hi"}}'
-    '{"apiVersion":"kubeadp.io/v1alpha1","kind":"CronJob","metadata":{"name":"stress-bad-cp","namespace":"'"$STRESS_NS"'"},"spec":{"schedule":"* * * * *","concurrencyPolicy":"InvalidPolicy","jobTemplate":{"spec":{"agentRef":{"name":"stress-agent-min"},"prompt":"hi"}}}}'
+    '{"apiVersion":"kubeadp.io/v1alpha1","kind":"Job","metadata":{"name":"stress-bad-ref","namespace":"'"$STRESS_NS"'"},"spec":{"description":"hi"}}'
+    '{"apiVersion":"kubeadp.io/v1alpha1","kind":"CronJob","metadata":{"name":"stress-bad-cp","namespace":"'"$STRESS_NS"'"},"spec":{"schedule":"* * * * *","concurrencyPolicy":"InvalidPolicy","jobTemplate":{"spec":{"agentRef":{"name":"stress-agent-min"},"description":"hi"}}}}'
   )
   local m
   for m in "${bad_manifests[@]}"; do
@@ -152,7 +152,7 @@ metadata:
 spec:
   agentRef:
     name: stress-agent-min
-  prompt: "test"
+  description: "test"
   timeout: "forever"
 EOF
   then
@@ -166,7 +166,7 @@ metadata:
 spec:
   agentRef:
     name: stress-agent-min
-  prompt: "canary"
+  description: "canary"
 EOF2
     poll_until 30 2 "canary job gets status after bad duration" \
       _check_job_phase "stress-after-bad-dur" "Completed" || {

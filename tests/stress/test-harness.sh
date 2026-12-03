@@ -80,6 +80,15 @@ case "$*" in
     exit 0
     ;;
 esac
+# Agent readiness is reported via .status.ready (bool), never a "Ready" condition.
+if [[ "$*" == *"jsonpath"* ]]; then
+  if [[ "$*" == *"status.ready"* ]]; then
+    echo "true"
+  else
+    echo ""
+  fi
+  exit 0
+fi
 case "${1:-}" in
   create)
     case "${2:-}" in
@@ -164,6 +173,33 @@ run_apply_test "without-image" "" ""
 run_apply_test "both-images" "quay.example/agent:1" "quay.example/exec:1"
 run_apply_test "agent-only" "quay.example/agent:1" ""
 run_apply_test "executor-only" "" "quay.example/exec:1"
+
+# (a2) Round-9: image override must NOT inject into AgentSession manifests.
+session_manifest() {
+  cat <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: AgentSession
+metadata:
+  name: stress-harness-session
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-orch
+EOF
+}
+out="$(STRESS_AGENT_IMAGE="quay.example/agent:1" STRESS_EXECUTOR_IMAGE="quay.example/exec:1" \
+  PATH="${shim_dir}:${PATH}" kctl -n "$STRESS_NS" apply -f - <<<"$(session_manifest)" 2>&1)"
+if [[ "$out" == *"kubeadpImage:"* || "$out" == *"executorImage:"* ]]; then
+  echo "FAIL: AgentSession manifest must not receive image-override fields: $out" >&2
+  exit 1
+fi
+
+# (a3) Round-9: _check_agent_ready reads .status.ready (bool), not a "Ready" condition.
+STRESS_AGENT_IMAGE="" STRESS_EXECUTOR_IMAGE=""
+if ! wait_agent_ready "stress-harness-agent" 5; then
+  echo "FAIL: _check_agent_ready should observe .status.ready=true via the fake kubectl" >&2
+  exit 1
+fi
 
 # (b) REST calls must carry the bearer token when a role token is present.
 STRESS_BASE_URL="http://127.0.0.1:2746"

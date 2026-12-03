@@ -38,7 +38,8 @@ case "${1:-}" in
     ;;
   *)
     if [[ "$*" == *"jsonpath"* ]]; then
-      if [[ "$*" == *"phase"* && "$*" == *"stress-job-lost"* ]]; then
+      if [[ "$*" == *"status.ready"* ]]; then echo "true"
+      elif [[ "$*" == *"phase"* && "$*" == *"stress-job-lost"* ]]; then
         if [[ -f /tmp/dryrun-pod-deleted ]]; then echo "Failed"; else echo "Running"; fi
       elif [[ "$*" == *"phase"* ]]; then echo "Completed"
       elif [[ "$*" == *"replicas"* ]]; then echo "0"

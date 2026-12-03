@@ -13,7 +13,7 @@ spec:
   agentRef:
     name: stress-worker
   model: mock
-  prompt: 'RUN: echo "hello stress" > /workspace/stress.txt'
+  description: 'RUN: echo "hello stress" > /workspace/stress.txt'
 EOF
   wait_job_phase "stress-job-simple" "Completed" 120 || return 1
 }
@@ -49,7 +49,7 @@ spec:
     name: stress-worker
   model: mock
   timeout: "20s"
-  prompt: "SLOW queue test ${i}"
+  description: "SLOW queue test ${i}"
 EOF
   done
   wait_job_phase "stress-job-q-1" "Completed" 90 || return 1
@@ -69,7 +69,7 @@ spec:
     name: stress-worker
   model: mock
   timeout: "10s"
-  prompt: "SLOW timeout test"
+  description: "SLOW timeout test"
 EOF
   wait_job_phase "stress-job-timeout" "Completed" 60 || return 1
 }
@@ -86,7 +86,7 @@ spec:
   agentRef:
     name: stress-worker
   model: mock
-  prompt: 'RUN: echo "quota exceeded in user text"'
+  description: 'RUN: echo "quota exceeded in user text"'
 EOF
   wait_job_phase "stress-job-quota-text" "Completed" 90 || return 1
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
@@ -108,7 +108,7 @@ spec:
   agentRef:
     name: stress-worker
   model: mock
-  prompt: "SLOW lost test"
+  description: "SLOW lost test"
 EOF
   poll_until 45 2 "stress-job-lost running" _check_job_phase "stress-job-lost" "Running" || return 1
   kctl -n "$STRESS_NS" delete pod -l "kubeadp.io/agent=stress-worker" >/dev/null 2>&1 || true
@@ -127,6 +127,6 @@ case_jobs_11_persistent_restart_converges() {
 # KA-81: Job created targeting an orchestrator Agent is rejected with 422
 case_jobs_12_wrong_role_rejected() {
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs" \
-    '{"metadata":{"name":"stress-job-on-orch"},"spec":{"agentRef":{"name":"stress-orch"},"prompt":"hi"}}'
+    '{"metadata":{"name":"stress-job-on-orch"},"spec":{"agentRef":{"name":"stress-orch"},"description":"hi"}}'
   assert_http_status "422" "Job on orchestrator must be rejected with 422" || return 1
 }

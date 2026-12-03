@@ -127,25 +127,46 @@ kctl() {
     if [[ "$verb" == "apply" && ( -n "$STRESS_AGENT_IMAGE" || -n "$STRESS_EXECUTOR_IMAGE" ) ]]; then
       python3 -c 'import sys
 ai, ei = sys.argv[1], sys.argv[2]
-doc = sys.stdin.read()
-lines = doc.splitlines(True)
+inject_kinds = ("Agent", "AgentTemplate")
+lines = sys.stdin.read().splitlines(False)
 out = []
-in_agent = False
-injected = False
-for line in lines:
-    if line.strip() in ("---",):
-        in_agent = False
-        injected = False
-    if line.startswith("kind:") and ("Agent" in line):
-        in_agent = True
+i = 0
+n = len(lines)
+while i < n:
+    line = lines[i]
+    if line.strip().startswith("kind:"):
+        kind = line.split(":", 1)[1].strip()
+        i += 1
+        body = []
+        while i < n and not lines[i].strip() == "---":
+            body.append(lines[i])
+            i += 1
+        out.append(line)
+        if kind in inject_kinds and (ai or ei):
+            spec_idx = None
+            for j, bl in enumerate(body):
+                if bl == "spec:" or bl.startswith("spec: "):
+                    spec_idx = j
+                    break
+            if spec_idx is not None:
+                for j, bl in enumerate(body):
+                    out.append(bl)
+                    if j == spec_idx:
+                        if ai:
+                            out.append("  kubeadpImage: " + ai)
+                        if ei:
+                            out.append("  executorImage: " + ei)
+            else:
+                out.extend(body)
+        else:
+            out.extend(body)
+        if i < n and lines[i].strip() == "---":
+            out.append(lines[i])
+            i += 1
+        continue
     out.append(line)
-    if in_agent and not injected and line.startswith("spec:"):
-        if ai:
-            out.append(f"  kubeadpImage: {ai}\n")
-        if ei:
-            out.append(f"  executorImage: {ei}\n")
-        injected = True
-sys.stdout.write("".join(out))' "$STRESS_AGENT_IMAGE" "$STRESS_EXECUTOR_IMAGE" | kubectl "${args[@]}"
+    i += 1
+sys.stdout.write("\n".join(out) + ("\n" if out else ""))' "$STRESS_AGENT_IMAGE" "$STRESS_EXECUTOR_IMAGE" | kubectl "${args[@]}"
     else
       kubectl "${args[@]}"
     fi
@@ -215,8 +236,8 @@ _check_job_phase() {
 _check_agent_ready() {
   local agent_name="$1"
   local status
-  status="$(kctl -n "$STRESS_NS" get agents.kubeadp.io "$agent_name" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)"
-  [[ "$status" == "True" ]]
+  status="$(kctl -n "$STRESS_NS" get agents.kubeadp.io "$agent_name" -o jsonpath='{.status.ready}' 2>/dev/null || true)"
+  [[ "$status" == "true" ]]
 }
 
 wait_pod_ready() {
@@ -321,8 +342,8 @@ require_agent_ready() {
     return 42
   fi
   local st
-  st="$(kctl -n "$STRESS_NS" get agents.kubeadp.io "$name" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)"
-  if [[ "$st" != "True" ]]; then
+  st="$(kctl -n "$STRESS_NS" get agents.kubeadp.io "$name" -o jsonpath='{.status.ready}' 2>/dev/null || true)"
+  if [[ "$st" != "true" ]]; then
     echo "$name" >> "$STRESS_FAILED_AGENTS_FILE"
     CASE_FAIL_REASON="SKIPPED-BECAUSE(${name})"
     return 42

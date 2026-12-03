@@ -18,7 +18,7 @@ spec:
       agentRef:
         name: stress-worker
       model: mock
-      prompt: "cron hello"
+      description: "cron hello"
 EOF
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/cronjobs/stress-cj-trigger/trigger" '{}'
   assert_http_in "200 201 202" "POST cronjob trigger" || return 1
