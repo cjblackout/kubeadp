@@ -52,7 +52,7 @@ function AgentSessionsPage() {
           value={searchTerm}
           onChange={(e) => setSearchTerm(e.target.value)}
           placeholder="Filter sessions by name..."
-          className="block w-64 px-3 py-2 rounded-lg border border-stone-200 text-sm placeholder:text-stone-300 focus:border-primary-500 focus:ring-primary-500 bg-white"
+          className="block w-64 px-3 py-2 rounded-lg border border-stone-200 text-sm placeholder:text-stone-300 dark:placeholder:text-stone-400 focus:border-primary-500 focus:ring-primary-500 bg-white"
         />
         <button
           onClick={() => refetch()}

@@ -271,7 +271,7 @@ function ShareLinkSection({ namespace, name, shareStatus }: {
                   ? `Expires: ${new Date(shareStatus.expiresAt).toLocaleString()}`
                   : 'No expiration'}
               </span>
-              <span className="text-stone-300">|</span>
+              <span className="text-stone-300 dark:text-stone-400">|</span>
               <span>
                 {shareStatus?.allowedIPs && shareStatus.allowedIPs.length > 0
                   ? `IPs: ${shareStatus.allowedIPs.join(', ')}`

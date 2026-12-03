@@ -187,7 +187,7 @@ function RegistryAssemblePage() {
   }
 
   const labelClass = 'block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5';
-  const inputClass = 'block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 placeholder:text-stone-300';
+  const inputClass = 'block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 placeholder:text-stone-300 dark:placeholder:text-stone-400';
   const monoInputClass = `${inputClass} font-mono placeholder:font-body`;
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -368,7 +368,7 @@ function RegistryAssemblePage() {
           {/* Executor Image */}
           <div>
             <span className={labelClass}>
-              Executor Image <span className="normal-case tracking-normal text-stone-300">(worker container, required)</span>
+              Executor Image <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400">(worker container, required)</span>
             </span>
             {executorImageCandidates.length === 0 ? (
               <p className="text-xs text-stone-400">No images available for this slot.</p>
@@ -386,7 +386,7 @@ function RegistryAssemblePage() {
           {/* Agent Image */}
           <div>
             <span className={labelClass}>
-              Agent Image <span className="normal-case tracking-normal text-stone-300">(init container, optional)</span>
+              Agent Image <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400">(init container, optional)</span>
             </span>
             {agentImageCandidates.length === 0 ? (
               <p className="text-xs text-stone-400">No images available for this slot.</p>
@@ -403,7 +403,7 @@ function RegistryAssemblePage() {
 
           {/* Skills */}
           <div>
-            <span className={labelClass}>Skills <span className="normal-case tracking-normal text-stone-300">(multi-select)</span></span>
+            <span className={labelClass}>Skills <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400">(multi-select)</span></span>
             {skills.length === 0 ? (
               <p className="text-xs text-stone-400">No skills in this registry.</p>
             ) : (
@@ -424,7 +424,7 @@ function RegistryAssemblePage() {
 
           {/* Plugins */}
           <div>
-            <span className={labelClass}>Plugins <span className="normal-case tracking-normal text-stone-300">(multi-select)</span></span>
+            <span className={labelClass}>Plugins <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400">(multi-select)</span></span>
             {plugins.length === 0 ? (
               <p className="text-xs text-stone-400">No plugins in this registry.</p>
             ) : (

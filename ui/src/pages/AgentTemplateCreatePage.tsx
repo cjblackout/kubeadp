@@ -75,7 +75,7 @@ function AgentTemplateCreatePage() {
       : '';
 
   const labelClass = 'block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5';
-  const inputClass = 'block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 placeholder:text-stone-300';
+  const inputClass = 'block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 placeholder:text-stone-300 dark:placeholder:text-stone-400';
   const monoInputClass = `${inputClass} font-mono placeholder:font-body`;
 
   return (
@@ -174,7 +174,7 @@ function AgentTemplateCreatePage() {
             <div>
               <label htmlFor="workspaceDir" className={labelClass}>
                 Workspace Directory
-                <span className="normal-case tracking-normal text-stone-300"> (optional)</span>
+                <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400"> (optional)</span>
               </label>
               <input
                 type="text"
@@ -188,7 +188,7 @@ function AgentTemplateCreatePage() {
             <div>
               <label htmlFor="serviceAccountName" className={labelClass}>
                 Service Account
-                <span className="normal-case tracking-normal text-stone-300"> (optional)</span>
+                <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400"> (optional)</span>
               </label>
               <input
                 type="text"
@@ -219,7 +219,7 @@ function AgentTemplateCreatePage() {
             <div>
               <label htmlFor="executorImage" className={labelClass}>
                 Executor Image
-                <span className="normal-case tracking-normal text-stone-300"> (worker container, optional)</span>
+                <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400"> (worker container, optional)</span>
               </label>
               <input
                 type="text"
@@ -238,7 +238,7 @@ function AgentTemplateCreatePage() {
             <div>
               <label htmlFor="defaultModel" className={labelClass}>
                 Default Model
-                <span className="normal-case tracking-normal text-stone-300"> (optional)</span>
+                <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400"> (optional)</span>
               </label>
               <input
                 type="text"
@@ -252,7 +252,7 @@ function AgentTemplateCreatePage() {
             <div>
               <label htmlFor="maxParallel" className={labelClass}>
                 Max Parallel Jobs
-                <span className="normal-case tracking-normal text-stone-300"> (optional)</span>
+                <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400"> (optional)</span>
               </label>
               <input
                 type="number"

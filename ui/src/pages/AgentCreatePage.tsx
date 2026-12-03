@@ -273,10 +273,10 @@ function AgentCreatePage() {
           : '';
 
   const labelClass = 'block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5';
-  const inputClass = 'block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 placeholder:text-stone-300';
+  const inputClass = 'block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 placeholder:text-stone-300 dark:placeholder:text-stone-400';
   const monoInputClass = `${inputClass} font-mono placeholder:font-body`;
   const inheritedHint = hasTemplate ? (
-    <span className="normal-case tracking-normal text-stone-300"> (inherited from template)</span>
+    <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400"> (inherited from template)</span>
   ) : null;
 
   return (
@@ -298,7 +298,7 @@ function AgentCreatePage() {
           {/* Template Selection */}
           <div>
             <label htmlFor="template" className={labelClass}>
-              Template <span className="normal-case tracking-normal text-stone-300">(optional)</span>
+              Template <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400">(optional)</span>
             </label>
             <Select
               id="template"
@@ -440,7 +440,7 @@ function AgentCreatePage() {
             <div>
               <label htmlFor="executorImage" className={labelClass}>
                 Executor Image{inheritedHint}
-                <span className="normal-case tracking-normal text-stone-300"> (custom tools / runtime)</span>
+                <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400"> (custom tools / runtime)</span>
               </label>
               <input
                 type="text"
@@ -456,7 +456,7 @@ function AgentCreatePage() {
           {/* Profile */}
           <div>
             <label htmlFor="profile" className={labelClass}>
-              Profile <span className="normal-case tracking-normal text-stone-300">(optional)</span>
+              Profile <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400">(optional)</span>
             </label>
             <textarea
               id="profile"
@@ -477,7 +477,7 @@ function AgentCreatePage() {
             <div className="grid grid-cols-2 gap-4 mb-4">
               <div>
                 <label htmlFor="maxConcurrentJobs" className={labelClass}>
-                  Max Concurrent Jobs <span className="normal-case tracking-normal text-stone-300">(optional)</span>
+                  Max Concurrent Jobs <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400">(optional)</span>
                 </label>
                 <input
                   type="number"
@@ -491,7 +491,7 @@ function AgentCreatePage() {
               </div>
               <div>
                 <label htmlFor="standbyIdleTimeout" className={labelClass}>
-                  Standby <span className="normal-case tracking-normal text-stone-300">(optional)</span>
+                  Standby <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400">(optional)</span>
                 </label>
                 <input
                   type="text"
@@ -587,7 +587,7 @@ function AgentCreatePage() {
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label htmlFor="sandboxROPaths" className={labelClass}>
-                    Sandbox Read-Only Paths <span className="normal-case tracking-normal text-stone-300">(one per line)</span>
+                    Sandbox Read-Only Paths <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400">(one per line)</span>
                   </label>
                   <textarea
                     id="sandboxROPaths"
@@ -600,7 +600,7 @@ function AgentCreatePage() {
                 </div>
                 <div>
                   <label htmlFor="sandboxEnvAllow" className={labelClass}>
-                    Sandbox Allowed Env <span className="normal-case tracking-normal text-stone-300">(one per line)</span>
+                    Sandbox Allowed Env <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400">(one per line)</span>
                   </label>
                   <textarea
                     id="sandboxEnvAllow"
@@ -644,7 +644,7 @@ function AgentCreatePage() {
                       min="1"
                       max="65535"
                       placeholder="8443"
-                      className="w-24 px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 font-mono placeholder:text-stone-300 placeholder:font-body"
+                      className="w-24 px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 font-mono placeholder:text-stone-300 dark:placeholder:text-stone-400 placeholder:font-body"
                     />
                   )}
                 </div>
@@ -678,7 +678,7 @@ function AgentCreatePage() {
                 </div>
                 <div>
                   <label htmlFor="a2aLabels" className={labelClass}>
-                    A2A Service Labels <span className="normal-case tracking-normal text-stone-300">(optional, key=value per line)</span>
+                    A2A Service Labels <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400">(optional, key=value per line)</span>
                   </label>
                   <textarea
                     id="a2aLabels"
@@ -713,7 +713,7 @@ function AgentCreatePage() {
                     value={sessionsSize}
                     onChange={(e) => setSessionsSize(e.target.value)}
                     placeholder="1Gi"
-                    className="w-24 px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 font-mono placeholder:text-stone-300 placeholder:font-body"
+                    className="w-24 px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 font-mono placeholder:text-stone-300 dark:placeholder:text-stone-400 placeholder:font-body"
                   />
                 )}
               </div>
@@ -737,7 +737,7 @@ function AgentCreatePage() {
                     value={workspacePersistSize}
                     onChange={(e) => setWorkspacePersistSize(e.target.value)}
                     placeholder="10Gi"
-                    className="w-24 px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 font-mono placeholder:text-stone-300 placeholder:font-body"
+                    className="w-24 px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 font-mono placeholder:text-stone-300 dark:placeholder:text-stone-400 placeholder:font-body"
                   />
                 )}
               </div>
@@ -768,7 +768,7 @@ function AgentCreatePage() {
                 {/* Port */}
                 <div className="max-w-xs">
                   <label htmlFor="port" className={labelClass}>
-                    Server Port <span className="normal-case tracking-normal text-stone-300">(default: 4096)</span>
+                    Server Port <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400">(default: 4096)</span>
                   </label>
                   <input
                     type="number"
@@ -785,7 +785,7 @@ function AgentCreatePage() {
                 {/* Proxy */}
                 <div>
                   <span className={labelClass}>
-                    Proxy <span className="normal-case tracking-normal text-stone-300">(optional)</span>
+                    Proxy <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400">(optional)</span>
                   </span>
                   <div className="grid grid-cols-2 gap-4 mt-1.5">
                     <div>
