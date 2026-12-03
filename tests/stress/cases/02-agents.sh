@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Area B: Agents (worker, orchestrator, suspend/resume, standby, persistence, contexts, templateRef, share, deletion)
 
+_check_worker_features() {
+  [[ -n "$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-worker -o jsonpath='{.status.worker.features}' 2>/dev/null)" ]]
+}
+
 # Create a live worker agent backed by mock-llm and verify Ready + status.worker.features
 case_agents_01_worker_create_ready() {
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
@@ -28,9 +32,7 @@ spec:
 EOF
   wait_agent_ready "stress-worker" 120 || return 1
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
-    local feats
-    feats="$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-worker -o jsonpath='{.status.worker.features}')"
-    assert_ne "" "$feats" "status.worker.features populated" || return 1
+    poll_until 60 2 "status.worker.features populated" _check_worker_features || return 1
   fi
 }
 

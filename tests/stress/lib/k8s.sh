@@ -261,10 +261,22 @@ ensure_mock_llm() {
   if [[ "$STRESS_DRY_RUN" != "1" ]] && kctl -n "$STRESS_NS" get deploy mock-llm >/dev/null 2>&1; then
     return 0
   fi
-  kctl -n "$STRESS_NS" create configmap mock-llm-script \
-    --from-file=mock.py="${SCRIPT_DIR}/mock-llm/mock.py" \
-    --dry-run=client -o yaml | kctl -n "$STRESS_NS" apply -f - >/dev/null
-  kctl apply -f "${SCRIPT_DIR}/manifests/01-mock-llm.yaml" >/dev/null
+  local try ok=0
+  for try in 1 2 3 4 5; do
+    if kctl -n "$STRESS_NS" create configmap mock-llm-script \
+        --from-file=mock.py="${SCRIPT_DIR}/mock-llm/mock.py" \
+        --dry-run=client -o yaml | kctl -n "$STRESS_NS" apply -f - >/dev/null \
+      && kctl apply -f "${SCRIPT_DIR}/manifests/01-mock-llm.yaml" >/dev/null; then
+      ok=1; break
+    fi
+    log_info "mock LLM apply failed (attempt $try), retrying"
+    sleep 5
+  done
+  if [[ "$ok" != "1" ]]; then
+    CASE_FAIL_REASON="mock LLM could not be applied after 5 attempts"
+    log_err "$CASE_FAIL_REASON"
+    return 1
+  fi
   wait_pod_ready "app=mock-llm" 120
 }
 
