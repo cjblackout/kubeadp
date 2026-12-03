@@ -138,17 +138,8 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 			}
 			agent.Status.Worker.Capacity.Running = int32(runMap)
 		}
-		if diskMap, ok := info.Disk["total_bytes"].(float64); ok {
-			if agent.Status.Worker.Disk == nil {
-				agent.Status.Worker.Disk = &kubeadpv1alpha1.WorkerDiskStatus{}
-			}
-			agent.Status.Worker.Disk.TotalBytes = int64(diskMap)
-		}
-		if diskFree, ok := info.Disk["free_bytes"].(float64); ok {
-			if agent.Status.Worker.Disk == nil {
-				agent.Status.Worker.Disk = &kubeadpv1alpha1.WorkerDiskStatus{}
-			}
-			agent.Status.Worker.Disk.FreeBytes = int64(diskFree)
+		if disk := workspaceDisk(info.Disk); disk != nil {
+			agent.Status.Worker.Disk = disk
 		}
 	}
 
@@ -250,4 +241,20 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 	}
 
 	return 30 * time.Second, nil
+}
+
+// workspaceDisk reads the workspace volume usage from the worker's info
+// snapshot, which reports one entry per sampled path
+// ({"workspace_root": {"total_bytes", "available_bytes", ...}, ...}).
+func workspaceDisk(disk map[string]any) *kubeadpv1alpha1.WorkerDiskStatus {
+	root, ok := disk["workspace_root"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	total, totalOK := root["total_bytes"].(float64)
+	free, freeOK := root["available_bytes"].(float64)
+	if !totalOK || !freeOK {
+		return nil
+	}
+	return &kubeadpv1alpha1.WorkerDiskStatus{TotalBytes: int64(total), FreeBytes: int64(free)}
 }

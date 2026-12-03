@@ -1030,8 +1030,8 @@ function AgentDetailPage() {
                   <div className="bg-stone-50 p-3 rounded-lg border border-stone-100">
                     <dt className="text-[11px] text-stone-400">Storage Free</dt>
                     <dd className="mt-1 text-xs font-mono text-stone-800">
-                      {agent.workerStatus.disk?.freeBytes !== undefined
-                        ? `${(agent.workerStatus.disk.freeBytes / 1024 / 1024 / 1024).toFixed(1)} GB`
+                      {agent.workerStatus.disk?.totalBytes !== undefined
+                        ? `${((agent.workerStatus.disk.freeBytes ?? 0) / 1024 / 1024 / 1024).toFixed(1)} GB`
                         : '-'}
                     </dd>
                   </div>
