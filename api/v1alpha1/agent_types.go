@@ -569,7 +569,7 @@ type AgentSpec struct {
 
 	// Projects attaches the Agent to Projects of its namespace. The Agent receives each
 	// Project's repositories, contexts, skills and plugins (before its own), and runs the Jobs
-	// of those Projects. Jobs name their Project in spec.projectRef.
+	// of those Projects. Jobs name their Project in spec.project.
 	//
 	// Every Agent belongs to at least one Project; the default is the Project "default" of the
 	// namespace, which the controller creates when it is missing.

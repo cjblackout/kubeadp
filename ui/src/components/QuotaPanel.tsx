@@ -434,22 +434,20 @@ export const AgentQuotaPanel: React.FC<AgentQuotaPanelProps> = ({ agent, legacyQ
           </div>
           {legacyLoading ? (
             <p className="text-xs text-stone-400">Loading quota...</p>
-          ) : legacyQuota?.groups && Object.keys(legacyQuota.groups).length > 0 ? (
+          ) : legacyQuota?.buckets && legacyQuota.buckets.length > 0 ? (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {Object.entries(legacyQuota.groups).map(([grp, entry]) => (
-                <div key={grp} className="bg-stone-50 border border-stone-200 rounded-lg p-3">
+              {legacyQuota.buckets.map((entry) => (
+                <div key={entry.name} className="bg-stone-50 border border-stone-200 rounded-lg p-3">
                   <div className="flex items-center justify-between gap-3 mb-1">
-                    <span className="text-xs font-medium text-stone-800 font-mono">{grp}</span>
+                    <span className="text-xs font-medium text-stone-800 font-mono">{entry.name}</span>
                     {entry.remaining !== undefined && entry.limit !== undefined && (
                       <span className="text-xs font-mono text-stone-600 font-semibold">
                         {entry.remaining} / {entry.limit}
                       </span>
                     )}
                   </div>
-                  {entry.reset && (
-                    <p className="text-[11px] text-stone-400">
-                      Resets: {new Date(entry.reset).toLocaleString()}
-                    </p>
+                  {entry.percent !== undefined && (
+                    <p className="text-[11px] text-stone-400">{entry.percent.toFixed(0)}% used</p>
                   )}
                 </div>
               ))}

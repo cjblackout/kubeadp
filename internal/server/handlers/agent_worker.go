@@ -87,7 +87,7 @@ func (h *AgentWorkerHandler) Info(w http.ResponseWriter, r *http.Request) {
 
 	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "ResolveError", err.Error())
+		writeResolveError(w, err)
 		return
 	}
 
@@ -107,7 +107,7 @@ func (h *AgentWorkerHandler) Capabilities(w http.ResponseWriter, r *http.Request
 
 	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "ResolveError", err.Error())
+		writeResolveError(w, err)
 		return
 	}
 
@@ -127,7 +127,7 @@ func (h *AgentWorkerHandler) Models(w http.ResponseWriter, r *http.Request) {
 
 	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "ResolveError", err.Error())
+		writeResolveError(w, err)
 		return
 	}
 
@@ -369,7 +369,7 @@ func (h *AgentWorkerHandler) Projects(w http.ResponseWriter, r *http.Request) {
 
 	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "ResolveError", err.Error())
+		writeResolveError(w, err)
 		return
 	}
 
@@ -397,7 +397,7 @@ func (h *AgentWorkerHandler) Jobs(w http.ResponseWriter, r *http.Request) {
 
 	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "ResolveError", err.Error())
+		writeResolveError(w, err)
 		return
 	}
 
@@ -417,7 +417,7 @@ func (h *AgentWorkerHandler) AuthStatus(w http.ResponseWriter, r *http.Request) 
 
 	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "ResolveError", err.Error())
+		writeResolveError(w, err)
 		return
 	}
 
@@ -437,7 +437,7 @@ func (h *AgentWorkerHandler) AuthStart(w http.ResponseWriter, r *http.Request) {
 
 	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "ResolveError", err.Error())
+		writeResolveError(w, err)
 		return
 	}
 
@@ -487,7 +487,7 @@ func (h *AgentWorkerHandler) AuthCancel(w http.ResponseWriter, r *http.Request) 
 
 	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "ResolveError", err.Error())
+		writeResolveError(w, err)
 		return
 	}
 
@@ -506,7 +506,7 @@ func (h *AgentWorkerHandler) RemoteControlStatus(w http.ResponseWriter, r *http.
 
 	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "ResolveError", err.Error())
+		writeResolveError(w, err)
 		return
 	}
 
@@ -526,7 +526,7 @@ func (h *AgentWorkerHandler) RemoteControlEnable(w http.ResponseWriter, r *http.
 
 	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "ResolveError", err.Error())
+		writeResolveError(w, err)
 		return
 	}
 
@@ -545,7 +545,7 @@ func (h *AgentWorkerHandler) RemoteControlDisable(w http.ResponseWriter, r *http
 
 	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "ResolveError", err.Error())
+		writeResolveError(w, err)
 		return
 	}
 
@@ -613,7 +613,7 @@ func (h *AgentWorkerHandler) RepairJobs(w http.ResponseWriter, r *http.Request) 
 
 	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "ResolveError", err.Error())
+		writeResolveError(w, err)
 		return
 	}
 
@@ -633,7 +633,7 @@ func (h *AgentWorkerHandler) JobsetEnd(w http.ResponseWriter, r *http.Request) {
 
 	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "ResolveError", err.Error())
+		writeResolveError(w, err)
 		return
 	}
 

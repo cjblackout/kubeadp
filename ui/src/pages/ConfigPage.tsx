@@ -291,10 +291,10 @@ function ConfigPage() {
                             <dd>{config.jobDefaults.effort}</dd>
                           </div>
                         )}
-                        {config.jobDefaults.timeout && (
+                        {config.jobDefaults.proxy && (
                           <div className="flex justify-between">
-                            <dt className="text-stone-400">Default Timeout:</dt>
-                            <dd>{config.jobDefaults.timeout}</dd>
+                            <dt className="text-stone-400">Default Proxy:</dt>
+                            <dd>{config.jobDefaults.proxy}</dd>
                           </div>
                         )}
                         {config.jobDefaults.sandbox !== undefined && (

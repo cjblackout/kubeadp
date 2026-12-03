@@ -161,6 +161,26 @@ func TestAgentWithoutProjectGetsTheDefaultProject(t *testing.T) {
 	}
 }
 
+// The informer cache can lag behind ensureDefaultProject's create; a NotFound is
+// re-checked against the API server before the Agent is marked InvalidProjects.
+func TestApplyProjectsToleratesCacheLagForTheDefaultProject(t *testing.T) {
+	scheme := kubeadpTestScheme(t)
+	agent := testProjectAgent() // belongs to "default"
+	p := testProject("default")
+	cached := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent).Build() // project not in cache
+	direct := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent, p).Build()
+	cfg := ResolveAgentConfig(agent)
+	if err := applyProjects(context.Background(), confirmMissingReader{Client: cached, APIReader: direct}, agent, &cfg); err != nil {
+		t.Fatalf("cache lag must not fail the reconcile: %v", err)
+	}
+	// A Project missing from both the cache and the API server is still an error.
+	nowhere := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent).Build()
+	cfgMissing := ResolveAgentConfig(agent)
+	if err := applyProjects(context.Background(), confirmMissingReader{Client: cached, APIReader: nowhere}, agent, &cfgMissing); err == nil {
+		t.Fatal("expected an error when the project is missing everywhere")
+	}
+}
+
 func TestExternalSecretFromOpenBaoEntry(t *testing.T) {
 	p := testProject("web")
 	e := kubeadpv1alpha1.ProjectExternalSecret{

@@ -64,7 +64,7 @@ func TestApplyAndDeleteSession(t *testing.T) {
 	}
 	ctx := context.Background()
 
-	payload := map[string]any{"name": "alpha", "work_dir": "/workspace/alpha"}
+	payload := map[string]any{"name": "alpha", "workdir": "/workspace/alpha"}
 
 	// Create
 	res, err := c.ApplySession(ctx, "alpha", payload)

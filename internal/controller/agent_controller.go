@@ -5,6 +5,7 @@ package controller
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -65,6 +66,11 @@ const (
 // CountActiveJobsFunc is the function signature for counting active jobs.
 type CountActiveJobsFunc func(ctx context.Context, agentName, namespace string) (int, error)
 
+// errStatusConflict marks a status write that hit a Conflict: callers requeue
+// quietly instead of returning an error, because the concurrent writer that
+// caused the conflict also triggers a fresh reconcile that retries the write.
+var errStatusConflict = errors.New("status update conflict")
+
 // AgentReconciler reconciles Agent resources.
 // It manages the Deployment and Service for each Agent.
 type AgentReconciler struct {
@@ -74,6 +80,13 @@ type AgentReconciler struct {
 
 	// CountActiveJobsFn counts active jobs. Defaults to r.countActiveJobs.
 	CountActiveJobsFn CountActiveJobsFunc
+
+	// APIReader reads directly from the API server, bypassing the informer
+	// cache. Defaults to nil (cache-only reads); SetupWithManager wires it.
+	// Used to confirm a Project is really absent before reporting
+	// InvalidProjects — the cache can lag behind an ensureDefaultProject
+	// create by a moment.
+	APIReader client.Reader
 
 	// Clock provides current time (defaults to clock.RealClock{}).
 	Clock clock.PassiveClock
@@ -154,6 +167,9 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 		})
 		r.Recorder.Eventf(&agent, nil, corev1.EventTypeWarning, "InvalidWorkspaceDir", "ConfigValidation", "spec.workspaceDir is required")
 		if updateErr := r.Status().Update(ctx, &agent); updateErr != nil {
+			if errors.Is(updateErr, errStatusConflict) {
+				return ctrl.Result{Requeue: true}, nil
+			}
 			logger.Error(updateErr, "Failed to update Agent status after workspaceDir validation failure")
 			return ctrl.Result{}, updateErr
 		}
@@ -170,7 +186,7 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 	if err := ensureDefaultProject(ctx, r.Client, &agent); err != nil {
 		return ctrl.Result{}, err
 	}
-	if err := applyProjects(ctx, r.Client, &agent, &agentCfg); err != nil {
+	if err := applyProjects(ctx, confirmMissingReader{Client: r.Client, APIReader: r.APIReader}, &agent, &agentCfg); err != nil {
 		logger.Error(err, "Failed to apply Agent projects")
 		meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
 			Type:    kubeadpv1alpha1.ConditionTypeConfigValid,
@@ -331,6 +347,9 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 
 	// Update Agent status (needed before reconcileShare to have Ready status)
 	if err := r.updateAgentStatus(ctx, &agent); err != nil {
+		if errors.Is(err, errStatusConflict) {
+			return ctrl.Result{Requeue: true}, nil
+		}
 		logger.Error(err, "Failed to update Agent status")
 		return ctrl.Result{}, err
 	}
@@ -346,6 +365,9 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 
 		// If worker sync updated conditions or ready state, update Agent status again
 		if err := r.updateAgentStatus(ctx, &agent); err != nil {
+			if errors.Is(err, errStatusConflict) {
+				return ctrl.Result{Requeue: true}, nil
+			}
 			logger.Error(err, "Failed to update Agent status after worker sync")
 			return ctrl.Result{}, err
 		}
@@ -367,6 +389,9 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 				prevShareStatus.SecretName != agent.Status.Share.SecretName))
 	if shareChanged {
 		if err := r.Status().Update(ctx, &agent); err != nil {
+			if errors.Is(err, errStatusConflict) {
+				return ctrl.Result{Requeue: true}, nil
+			}
 			logger.Error(err, "Failed to update Agent status after share reconciliation")
 			return ctrl.Result{}, err
 		}
@@ -583,6 +608,9 @@ func (r *AgentReconciler) updateAgentStatus(ctx context.Context, agent *kubeadpv
 
 	// Update the status
 	if err := r.Status().Update(ctx, agent); err != nil {
+		if apierrors.IsConflict(err) {
+			return errStatusConflict
+		}
 		return fmt.Errorf("failed to update Agent status: %w", err)
 	}
 
@@ -1160,11 +1188,36 @@ func (r *AgentReconciler) reconcileKubeadpSecret(ctx context.Context, agent *kub
 	return nil
 }
 
+// confirmMissingReader re-checks a NotFound Get against the API server (when an
+// APIReader is available) before reporting it. ensureDefaultProject creates the
+// default Project right before applyProjects reads it; the informer cache can
+// lag behind that create, which would otherwise mark the Agent InvalidProjects
+// for a Project that exists.
+type confirmMissingReader struct {
+	client.Client
+	APIReader client.Reader
+}
+
+func (r confirmMissingReader) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	err := r.Client.Get(ctx, key, obj, opts...)
+	if apierrors.IsNotFound(err) && r.APIReader != nil {
+		if directErr := r.APIReader.Get(ctx, key, obj, opts...); directErr == nil {
+			return nil
+		}
+	}
+	return err
+}
+
+func (r confirmMissingReader) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	return r.Client.List(ctx, list, opts...)
+}
+
 // SetupWithManager sets up the controller with the Manager.
 func (r *AgentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if r.CountActiveJobsFn == nil {
 		r.CountActiveJobsFn = r.countActiveJobs
 	}
+	r.APIReader = mgr.GetAPIReader()
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&kubeadpv1alpha1.Agent{}, builder.WithPredicates(specOrMetaChangedPredicate())).
 		Owns(&appsv1.Deployment{}).

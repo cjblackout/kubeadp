@@ -2,6 +2,12 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+
+/// Set by the first [`Config::load_with_env`] call in this process so the
+/// job-status startup scan runs once (at daemon/CLI entry), never on the
+/// per-request config reloads.
+static STARTUP_SCAN_DONE: AtomicBool = AtomicBool::new(false);
 
 pub const DEFAULT_WORKSPACE_ROOT: &str = "/workspace";
 pub const DEFAULT_JOBS_DIR_NAME: &str = ".agent-jobs";
@@ -1076,7 +1082,13 @@ impl Config {
         // Ensure the state directory and SQLite state database exist so that any
         // command can auto-create the layout on first use (init is not required).
         crate::core::job::ensure_state_store(&state_root)?;
-        let _ = crate::core::job::startup_scan(&state_root);
+        // The job-status startup scan (recompute non-terminal job statuses
+        // after a crash) is O(all jobs, each with a log-tail read), so run it
+        // once per process on the first config load (the daemon/CLI entry),
+        // not on every per-request config reload.
+        if !STARTUP_SCAN_DONE.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            let _ = crate::core::job::startup_scan(&state_root);
+        }
 
         Ok(Config {
             config_path,

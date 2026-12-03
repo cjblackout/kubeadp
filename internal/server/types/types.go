@@ -115,11 +115,10 @@ type TeamListResponse struct {
 
 // CreateAgentSessionRequest represents a request to create an AgentSession.
 type CreateAgentSessionRequest struct {
-	Name             string `json:"name"`
-	AgentName        string `json:"agentName"`
-	Engine           string `json:"engine,omitempty"`
-	InstructionsFile string `json:"instructionsFile,omitempty"`
-	Sandbox          *bool  `json:"sandbox,omitempty"`
+	Name      string `json:"name"`
+	AgentName string `json:"agentName"`
+	Engine    string `json:"engine,omitempty"`
+	Sandbox   *bool  `json:"sandbox,omitempty"`
 }
 
 // ServerAuthInfo describes the authentication mode of the server
@@ -486,12 +485,14 @@ type AgentListResponse struct {
 
 // ConfigResponse represents the KubeadpConfig in API responses
 type ConfigResponse struct {
-	Name        string             `json:"name"`
-	CreatedAt   time.Time          `json:"createdAt"`
-	SystemImage *SystemImageConfig `json:"systemImage,omitempty"`
-	Cleanup     *CleanupConfig     `json:"cleanup,omitempty"`
-	Proxy       *ProxyConfigInfo   `json:"proxy,omitempty"`
-	Labels      map[string]string  `json:"labels,omitempty"`
+	Name           string                             `json:"name"`
+	CreatedAt      time.Time                          `json:"createdAt"`
+	SystemImage    *SystemImageConfig                 `json:"systemImage,omitempty"`
+	Cleanup        *CleanupConfig                     `json:"cleanup,omitempty"`
+	Proxy          *ProxyConfigInfo                   `json:"proxy,omitempty"`
+	WorkerDefaults *kubeadpv1alpha1.WorkerConfig      `json:"workerDefaults,omitempty"`
+	JobDefaults    *kubeadpv1alpha1.JobDefaultsConfig `json:"jobDefaults,omitempty"`
+	Labels         map[string]string                  `json:"labels,omitempty"`
 }
 
 // SystemImageConfig represents system image configuration

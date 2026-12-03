@@ -105,3 +105,30 @@ func TestAgentWorkerHandler(t *testing.T) {
 		t.Fatalf("expected 200 from worker gc, got %d: %s", wGC.Code, wGC.Body.String())
 	}
 }
+
+func TestAgentWorkerHandlerMissingAgentIs404(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	cl := fake.NewClientBuilder().WithScheme(scheme).Build()
+	h := NewAgentWorkerHandler(cl, "cluster.local")
+
+	r := chi.NewRouter()
+	r.Get("/namespaces/{namespace}/agents/{name}/worker/info", h.Info)
+	r.Get("/namespaces/{namespace}/agents/{name}/worker/projects", h.Projects)
+
+	// A missing Agent is a 404, not a 502: the resolution failed on the
+	// server's own API, there is no upstream to blame.
+	for _, path := range []string{
+		"/namespaces/default/agents/ghost/worker/info",
+		"/namespaces/default/agents/ghost/worker/projects",
+	} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusNotFound {
+			t.Errorf("%s: expected 404 for missing agent, got %d: %s", path, w.Code, w.Body.String())
+		}
+	}
+}

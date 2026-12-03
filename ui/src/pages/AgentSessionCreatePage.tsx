@@ -25,7 +25,6 @@ function AgentSessionCreatePage() {
     paramAgent ? (paramNamespace ? paramAgent : paramAgent) : ''
   );
   const [engine, setEngine] = useState('');
-  const [instructionsFile, setInstructionsFile] = useState('');
   const [sandbox, setSandbox] = useState(true);
 
   useEffect(() => {
@@ -66,7 +65,6 @@ function AgentSessionCreatePage() {
         name,
         agentName: resolvedTarget.agentName,
         engine: engine || undefined,
-        instructionsFile: instructionsFile || undefined,
         sandbox,
       }),
     onSuccess: (session) => {
@@ -165,17 +163,6 @@ function AgentSessionCreatePage() {
                 { value: 'agy', label: 'Antigravity (agy)' },
                 { value: 'claude', label: 'Claude Code' },
               ]}
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold uppercase text-stone-500 mb-1">Instructions File Path (optional)</label>
-            <input
-              type="text"
-              value={instructionsFile}
-              onChange={(e) => setInstructionsFile(e.target.value)}
-              placeholder="/workspace/.agent-instructions.md"
-              className="w-full px-3 py-2 border border-stone-200 rounded-lg text-sm font-mono"
             />
           </div>
 

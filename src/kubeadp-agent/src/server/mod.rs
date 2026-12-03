@@ -1024,11 +1024,26 @@ static QUOTA_REFRESH_LIMITER: std::sync::LazyLock<
 > = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
 
 /// `POST /api/v1/quota/refresh` -- refresh provider quota snapshots (rate-limited 1/5s per account_key).
-async fn quota_refresh(
-    State(config): State<AppState>,
-    body: Option<Json<QuotaRefreshBody>>,
-) -> Response {
-    let req = body.map(|b| b.0).unwrap_or_default();
+async fn quota_refresh(State(config): State<AppState>, body: axum::body::Bytes) -> Response {
+    // An empty body means "defaults" (the Go client always sends `{}`), but a
+    // non-empty malformed body is a client error, not a silent default.
+    let req = if body.is_empty() {
+        QuotaRefreshBody::default()
+    } else {
+        match serde_json::from_slice::<QuotaRefreshBody>(&body) {
+            Ok(v) => v,
+            Err(e) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(serde_json::json!({
+                        "error": format!("invalid refresh body: {e}"),
+                        "code": "invalid_body",
+                    })),
+                )
+                    .into_response();
+            }
+        }
+    };
     let engine = req
         .engine
         .filter(|e| !e.trim().is_empty())
@@ -2067,6 +2082,24 @@ mod tests {
         assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
         let value: Value = serde_json::from_str(&body_string(res.into_body()).await).unwrap();
         assert_eq!(value["code"], "invalid_body");
+    }
+
+    #[tokio::test]
+    async fn test_quota_refresh_malformed_body_is_400() {
+        // A malformed body must be a client error, not a silent refresh with
+        // the default engine/account.
+        let app = test_router();
+        let res = app
+            .oneshot(post_json_request(
+                "/api/v1/quota/refresh",
+                "{\"engine\":\"claude",
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        let value: Value = serde_json::from_str(&body_string(res.into_body()).await).unwrap();
+        assert_eq!(value["code"], "invalid_body");
+        assert!(value["error"].is_string());
     }
 
     #[tokio::test]

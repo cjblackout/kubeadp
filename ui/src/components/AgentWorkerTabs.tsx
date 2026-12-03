@@ -227,14 +227,21 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
         ) : (
           <div className="space-y-2">
             {projects.map((proj) => (
-              <div key={proj.id} className="bg-stone-50 border border-stone-200 rounded-lg p-3 flex items-center justify-between gap-3">
+              <div key={proj.name} className="bg-stone-50 border border-stone-200 rounded-lg p-3 flex items-center justify-between gap-3">
                 <div>
-                  <h4 className="text-xs font-semibold text-stone-800 font-mono">{proj.name || proj.id}</h4>
-                  {proj.path && <p className="text-[11px] text-stone-400 font-mono mt-0.5">{proj.path}</p>}
+                  <h4 className="text-xs font-semibold text-stone-800 font-mono">{proj.name}</h4>
+                  {proj.branch && (
+                    <p className="text-[11px] text-stone-400 font-mono mt-0.5">
+                      {proj.branch}
+                      {proj.head ? ` @ ${proj.head.slice(0, 8)}` : ''}
+                    </p>
+                  )}
                 </div>
-                <span className="text-xs text-stone-500 font-mono bg-stone-100 px-2 py-1 rounded">
-                  {proj.id}
-                </span>
+                {proj.jobs_count !== undefined && (
+                  <span className="text-xs text-stone-500 font-mono bg-stone-100 px-2 py-1 rounded">
+                    {proj.jobs_count} {proj.jobs_count === 1 ? 'job' : 'jobs'}
+                  </span>
+                )}
               </div>
             ))}
           </div>

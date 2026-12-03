@@ -418,13 +418,16 @@ export interface ModelEntry {
 }
 
 export interface QuotaEntry {
+  name: string;
+  used?: number;
   limit?: number;
   remaining?: number;
-  reset?: string;
+  percent?: number;
 }
 
 export interface QuotaResponse {
-  groups?: Record<string, QuotaEntry>;
+  buckets?: QuotaEntry[];
+  fetched_at?: string;
 }
 
 export type QuotaEnforcement = 'Off' | 'Audit' | 'Warn' | 'Strict';
@@ -498,9 +501,12 @@ export interface AgentQuotaSummary {
 }
 
 export interface ProjectEntry {
-  id: string;
   name: string;
-  path?: string;
+  branch?: string;
+  head?: string;
+  shallow?: boolean;
+  checkout_time?: string;
+  jobs_count?: number;
 }
 
 // WorkerJob is a job record of the Agent's kubeadp-agent worker (REST: agents/{name}/worker/jobs).
@@ -739,7 +745,6 @@ export interface CreateAgentSessionRequest {
   name: string;
   agentName: string;
   engine?: string;
-  instructionsFile?: string;
   sandbox?: boolean;
 }
 
@@ -781,9 +786,8 @@ export interface ConfigResponse {
   jobDefaults?: {
     model?: string;
     effort?: string;
-    timeout?: string;
-    plan?: boolean;
     sandbox?: boolean;
+    proxy?: string;
   };
   labels?: Record<string, string>;
 }

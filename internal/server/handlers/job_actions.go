@@ -465,7 +465,7 @@ func (h *JobActionHandler) Export(w http.ResponseWriter, r *http.Request) {
 
 	adpClient, _, jobID, err := h.resolveJobWorker(r.Context(), namespace, jobName)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "ResolveError", err.Error())
+		writeResolveError(w, err)
 		return
 	}
 
@@ -490,7 +490,7 @@ func (h *JobActionHandler) Diff(w http.ResponseWriter, r *http.Request) {
 
 	adpClient, _, jobID, err := h.resolveJobWorker(r.Context(), namespace, jobName)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "ResolveError", err.Error())
+		writeResolveError(w, err)
 		return
 	}
 
@@ -614,7 +614,7 @@ func (h *JobActionHandler) Events(w http.ResponseWriter, r *http.Request) {
 
 	adpClient, _, jobID, err := h.resolveJobWorker(r.Context(), namespace, jobName)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "ResolveError", err.Error())
+		writeResolveError(w, err)
 		return
 	}
 
@@ -656,7 +656,7 @@ func (h *JobActionHandler) Todo(w http.ResponseWriter, r *http.Request) {
 
 	adpClient, _, jobID, err := h.resolveJobWorker(r.Context(), namespace, jobName)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "ResolveError", err.Error())
+		writeResolveError(w, err)
 		return
 	}
 
@@ -676,7 +676,7 @@ func (h *JobActionHandler) Permissions(w http.ResponseWriter, r *http.Request) {
 
 	adpClient, _, jobID, err := h.resolveJobWorker(r.Context(), namespace, jobName)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "ResolveError", err.Error())
+		writeResolveError(w, err)
 		return
 	}
 
