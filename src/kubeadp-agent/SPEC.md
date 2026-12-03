@@ -746,7 +746,11 @@ when all keys satisfied).
 Generated session id = UUIDv5(`kubeadp-<name>`); valid workspace name regex
 `^[a-z0-9][a-z0-9._-]*$`; `CLAUDE_WORKSPACES` list or `auto`,
 `CLAUDE_WORKSPACE_ROOT` default `/workspace`; a file-defined session wins over a
-generated one on name/id conflict. Generated sessions (the legacy default
+generated one on name/id conflict. `CLAUDE_LEGACY_SESSION_PREFIX` (optional,
+unset = no legacy prefix) names the session prefix generated workspaces used
+before the current derivation: a workspace that has stored transcripts or state
+under that prefix keeps its old session id and remote prefix, while new
+workspaces use the current derivation. Generated sessions (the legacy default
 session and every workspace session) take their `sandbox` setting from
 `default_sandbox` (default true), which the `CLAUDE_SANDBOX` environment
 variable overrides; every other per-session option is the built-in generated
@@ -2020,6 +2024,7 @@ sections; they are the separate trusted config of §4.2.
 | `workspaces` | `CLAUDE_WORKSPACES` | list or `auto` |
 | `workspace_root` | `CLAUDE_WORKSPACE_ROOT` | `/workspace` |
 | `remote_prefix` | `CLAUDE_REMOTE_PREFIX` | `kubeadp` |
+| `legacy_session_prefix` | `CLAUDE_LEGACY_SESSION_PREFIX` | unset (no legacy prefix) |
 | `default_session` | `CLAUDE_DEFAULT_SESSION` | boolean |
 | `default_session_id` | `CLAUDE_DEFAULT_SESSION_ID` | uuid |
 | `session_args` | `CLAUDE_SESSION_ARGS` | extra session args |

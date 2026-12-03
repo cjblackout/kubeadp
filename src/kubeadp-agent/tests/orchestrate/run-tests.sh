@@ -17,6 +17,7 @@ export KUBEADP_JOBSET_ROOT_KEY_FILE="${JOBSET_ROOT_KEY_DIR}/jobset-root-key"
 # Unset ambient supervisor and entrypoint environment variables to ensure test hermeticity
 unset AGENT_ORCHESTRATE_CONFIG CLAUDE_SUPERVISOR_CONFIG CLAUDE_DEFAULT_SESSION \
       CLAUDE_DEFAULT_SESSION_ID CLAUDE_WORKSPACES CLAUDE_WORKSPACE_ROOT CLAUDE_REMOTE_PREFIX \
+      CLAUDE_LEGACY_SESSION_PREFIX \
       CLAUDE_SESSION_ARGS CLAUDE_MAX_CRASHES CLAUDE_SANDBOX SUPERVISOR
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -1637,8 +1638,8 @@ test_t23() {
     local has_default=$(grep -q '"name": "default"' "$out_json" && echo 1 || echo 0)
     local has_a=$(grep -q '"name": "a"' "$out_json" && echo 1 || echo 0)
     local has_b=$(grep -q '"name": "b"' "$out_json" && echo 1 || echo 0)
-    local has_rem_a=$(grep -q '"ai-server-a"' "$out_json" && echo 1 || echo 0)
-    local has_rem_b=$(grep -q '"ai-server-b"' "$out_json" && echo 1 || echo 0)
+    local has_rem_a=$(grep -q '"kubeadp-a"' "$out_json" && echo 1 || echo 0)
+    local has_rem_b=$(grep -q '"kubeadp-b"' "$out_json" && echo 1 || echo 0)
     local has_transcripts=$(grep -q '"transcript_path":' "$out_json" && echo 1 || echo 0)
 
     if [ "$has_default" -eq 1 ] && [ "$has_a" -eq 1 ] && [ "$has_b" -eq 1 ] && \
@@ -1687,8 +1688,8 @@ EOF
 
     local ws1_start=$(grep "cwd=$tdir/root/ws1" "$log_file" | head -n 1 || true)
     local ws2_start=$(grep "cwd=$tdir/root/ws2" "$log_file" | head -n 1 || true)
-    local ws1_has_remote=$(echo "$ws1_start" | grep -q -- "--remote-control ai-server-ws1" && echo 1 || echo 0)
-    local ws2_has_remote=$(echo "$ws2_start" | grep -q -- "--remote-control ai-server-ws2" && echo 1 || echo 0)
+    local ws1_has_remote=$(echo "$ws1_start" | grep -q -- "--remote-control kubeadp-ws1" && echo 1 || echo 0)
+    local ws2_has_remote=$(echo "$ws2_start" | grep -q -- "--remote-control kubeadp-ws2" && echo 1 || echo 0)
     local ws1_pid=$(echo "$ws1_start" | awk '{print $2}' | cut -d= -f2 || true)
     local ws2_pid=$(echo "$ws2_start" | awk '{print $2}' | cut -d= -f2 || true)
 
