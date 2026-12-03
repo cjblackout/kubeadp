@@ -172,7 +172,7 @@ impl RunRegistry {
                     Some(e) => e.to_string(),
                     None => "agy".to_string(),
                 };
-                let mut run = Run::from_job(&job, &engine);
+                let mut run = Run::from_job(&job, &engine, &self.state_root);
                 // Lazy import from worktree files if present
                 self.lazy_import_worktree_files(&run);
 
@@ -270,7 +270,7 @@ impl RunRegistry {
                             Some(e) => e.to_string(),
                             None => "agy".to_string(),
                         };
-                        let mut run = Run::from_job(&job, &engine);
+                        let mut run = Run::from_job(&job, &engine, &self.state_root);
                         if let Ok(Some(meta)) = db.runs_meta().get(&job.job_id) {
                             apply_meta_to_run(&mut run, &meta);
                         }

@@ -361,7 +361,7 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
     {
         if let Some(prompt) = retry_prompt.as_mut() {
             let engine = meta.engine.as_deref().unwrap_or("agy").to_string();
-            let run = crate::engine::run::Run::from_job(&meta, &engine);
+            let run = crate::engine::run::Run::from_job(&meta, &engine, &config.state_root);
             match crate::engine::emulate::queue::drain(&run) {
                 Ok(queued) if !queued.is_empty() => {
                     let delivered = format!("\n\n{}", queued.join("\n"));

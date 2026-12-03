@@ -62,7 +62,7 @@ This document lists the architectural constraints, design limitations, and opera
     - *Impact*: Reviewing execution progress directly from terminal output requires reading raw JSON records or piping the stream through external tools.
     - *Workaround*: Filter structured step updates using `jq`: `agent-run log <id> | grep '^{' | jq -c 'select(.event=="step_update") | .step_update | {step_index,state,step_type,tool_name}'`.
 
-13. **`models` and `remote-control` are `agy`-only**
-    - *Statement*: `GET /api/v1/models` and `/api/v1/remote-control/*` invoke `agy` directly rather than dispatching through the `Engine` trait.
-    - *Impact*: Pods without `agy` or running `claude`/`opencode` workloads cannot list models or manage remote control via those endpoints.
-    - *Workaround*: Configure explicit model IDs via `--model` / `AGENT_RUN_DEFAULT_MODEL`.
+13. **Engine-specific model listing and remote-control facility gaps**
+    - *Statement*: `GET /api/v1/models`, `/api/v1/remote-control/*`, and `/api/v1/auth/status` dispatch through the target engine's native facility. `claude` exposes no `models` subcommand or static model catalog (`list_models` reads the `ANTHROPIC_MODEL`/`CLAUDE_MODEL` environment instead), and `claude`/`opencode` remote control and `opencode` auth-restored state depend on the engine's own daemon (`remote-control`) / config, so results vary by engine.
+    - *Impact*: A `claude`-only deployment gets an empty model list through `/api/v1/models`, and remote-control status reflects the engine's own pid-file daemon rather than the agy daemon.
+    - *Workaround*: Configure explicit model IDs via `--model` / `AGENT_RUN_DEFAULT_MODEL`; manage each engine's remote-control daemon through the same endpoints (the worker resolves the configured engine).

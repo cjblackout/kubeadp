@@ -729,6 +729,47 @@ impl Engine for ClaudeEngine {
         }
     }
 
+    fn extract_todos(&self, log: &str) -> Vec<crate::engine::run::TodoItem> {
+        let mut latest: Vec<crate::engine::run::TodoItem> = Vec::new();
+        for line in log.lines() {
+            let Ok(val) = serde_json::from_str::<serde_json::Value>(line) else {
+                continue;
+            };
+            let Some(content_arr) = val
+                .get("message")
+                .and_then(|m| m.get("content"))
+                .and_then(|c| c.as_array())
+                .or_else(|| val.get("content").and_then(|c| c.as_array()))
+            else {
+                continue;
+            };
+            for block in content_arr {
+                if block.get("type").and_then(|v| v.as_str()) == Some("tool_use")
+                    && block.get("name").and_then(|v| v.as_str()) == Some("TodoWrite")
+                {
+                    if let Some(todos) = block
+                        .get("input")
+                        .and_then(|i| i.get("todos"))
+                        .and_then(|t| t.as_array())
+                    {
+                        latest = todos
+                            .iter()
+                            .filter_map(|item| {
+                                let content = item.get("content")?.as_str()?.to_string();
+                                let status = item
+                                    .get("status")
+                                    .and_then(|s| s.as_str())
+                                    .map(|s| s.to_string());
+                                Some(crate::engine::run::TodoItem { content, status })
+                            })
+                            .collect();
+                    }
+                }
+            }
+        }
+        latest
+    }
+
     /// Claude Code does not expose a `models` subcommand or static model catalog
     /// file; returns any configured `ANTHROPIC_MODEL` / `CLAUDE_MODEL` env
     /// override, or an empty list when none is set.
@@ -746,6 +787,59 @@ impl Engine for ClaudeEngine {
             }
         }
         Ok(out)
+    }
+
+    fn supports_remote_control(&self) -> bool {
+        true
+    }
+
+    fn supports_auth(&self) -> bool {
+        true
+    }
+
+    fn auth_status(&self, config: &crate::core::config::Config) -> Result<bool, EngineError> {
+        let program = self.configured_program(config);
+        let out = std::process::Command::new(&program)
+            .args(["auth", "status"])
+            .output()
+            .map_err(|e| EngineError::Internal(format!("claude auth status failed: {e}")))?;
+        Ok(out.status.success())
+    }
+
+    fn remote_control_enable(
+        &self,
+        config: &crate::core::config::Config,
+    ) -> Result<crate::core::output::CommandOutput, EngineError> {
+        let program = self.configured_program(config);
+        let pid_path = config.state_root.join("remote-control-claude.pid");
+        crate::engine::spawn_remote_control_daemon(&program, &["remote-control"], &pid_path)
+    }
+
+    fn remote_control_disable(
+        &self,
+        config: &crate::core::config::Config,
+    ) -> Result<crate::core::output::CommandOutput, EngineError> {
+        let pid_path = config.state_root.join("remote-control-claude.pid");
+        crate::engine::stop_remote_control_daemon(&pid_path)
+    }
+
+    fn remote_control_status(
+        &self,
+        config: &crate::core::config::Config,
+    ) -> Result<crate::core::output::CommandOutput, EngineError> {
+        let pid_path = config.state_root.join("remote-control-claude.pid");
+        crate::engine::status_remote_control_daemon(&pid_path)
+    }
+
+    fn refresh_quota(
+        &self,
+        config: &crate::core::config::Config,
+        _conn: &rusqlite::Connection,
+        account_key: &str,
+    ) -> Result<Vec<crate::core::quota::model::QuotaSnapshot>, EngineError> {
+        crate::core::quota::providers::claude::refresh_claude(config, account_key)
+            .map(|s| vec![s])
+            .map_err(|e| EngineError::Internal(e.to_string()))
     }
 
     fn capabilities(&self) -> CapabilityTable {
@@ -1768,5 +1862,20 @@ exit 0
         for handle in jobs2.values_mut() {
             let _ = handle.child.kill();
         }
+    }
+
+    #[test]
+    fn extract_todos_parses_latest_todowrite_stream_json() {
+        let log = concat!(
+            "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"TodoWrite\",\"input\":{\"todos\":[{\"content\":\"Step 1\",\"status\":\"in_progress\"}]}}]}}\n",
+            "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"TodoWrite\",\"input\":{\"todos\":[{\"content\":\"Step 1\",\"status\":\"completed\"},{\"content\":\"Step 2\",\"status\":\"in_progress\"}]}}]}}\n"
+        );
+        let engine = ClaudeEngine::new(std::path::PathBuf::from("claude"), None);
+        let todos = engine.extract_todos(log);
+        assert_eq!(todos.len(), 2);
+        assert_eq!(todos[0].content, "Step 1");
+        assert_eq!(todos[0].status.as_deref(), Some("completed"));
+        assert_eq!(todos[1].content, "Step 2");
+        assert_eq!(todos[1].status.as_deref(), Some("in_progress"));
     }
 }

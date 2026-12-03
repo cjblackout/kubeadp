@@ -135,7 +135,7 @@ fn resolve_job_run_control(
         Some(e) => e.to_string(),
         None => registry.default_for(RunKind::Job).clone(),
     };
-    let run = Run::from_job(&meta, &engine);
+    let run = Run::from_job(&meta, &engine, &config.state_root);
     let engine = registry
         .emulating(&run.engine)
         .ok_or_else(|| EngineError::UnknownEngine {

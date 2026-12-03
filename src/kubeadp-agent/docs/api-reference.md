@@ -272,7 +272,7 @@ Errors: 400 `path_not_found`, `worktree_not_found`.
 
 - `GET /api/v1/projects`: Returns list of available Git repos with checkout branch, head commit, and job count.
 - `GET /api/v1/info`: Returns server version, roots, memory status, disk space, and toolchain versions.
-- `GET /api/v1/models`: Returns list of models supported by the server agent installation.
+- `GET /api/v1/models`: Returns list of models supported by the configured engine. Dispatches through the target engine's native facility (`agy models`, `opencode models`, or claude's environment-only catalog), resolved from `default_engine`/request engine.
 - `GET /api/v1/quota`: Read-only cached quota snapshots and current policy decision (`{"buckets":[],"fetched_at":null,"pacing":[],"snapshots":[...],"decision":{...}}`). Never calls a provider.
 - `POST /api/v1/quota/refresh`: Optional JSON body `{"engine":"...","account_key":"..."}`. Refreshes provider quota snapshots (rate-limited to 1 request per 5 seconds per `(engine, account_key)`). Returns `{"snapshots":[...]}`.
 - `GET /api/v1/quota/decisions`: Returns `{"decisions":[...]}` with the last 100 quota admission decisions.
@@ -283,16 +283,16 @@ Errors: 400 `path_not_found`, `worktree_not_found`.
 
 ## Remote Control Endpoints
 
-- `POST /api/v1/remote-control/enable`: Starts and registers the `agy remote-control` background daemon under a static name matching the server hostname. Idempotent if already active. Returns 200 with `CommandOutput.data` carrying `active` (true), `pid` (integer), `instance_name` (string), `message` (string). Errors: 403 `remote_control_disabled` (when `AGENT_RUN_REMOTE_CONTROL` is unset or false), 500 `remote_control_failed`.
-- `POST /api/v1/remote-control/disable`: Stops the `agy remote-control` background daemon and unregisters the instance. Idempotent if already inactive. Returns 200 with `CommandOutput.data` carrying `active` (false), optional `instance_name` (string), `message` (string). Errors: 500 `remote_control_failed`.
-- `GET /api/v1/remote-control/status`: Queries the status of the `agy remote-control` background daemon. Returns 200 with `CommandOutput.data` carrying `active` (bool), optional `pid` (integer), optional `instance_name` (string, omitted when not assigned yet), `message` (string). Errors: 500 `remote_control_failed`.
+- `POST /api/v1/remote-control/enable`: Enables and starts the configured engine's remote-control daemon. For `agy` this is the `agy remote-control` background daemon registered under a static name matching the server hostname; for `claude`/`opencode` the engine spawns its own daemon (`claude remote-control`, `opencode serve`) tracked by a pid file under the state root. Dispatches through the target engine (`supports_remote_control` must be true, else `501`). Idempotent if already active. Returns 200 with `CommandOutput.data` carrying `active` (true), `pid` (integer), `instance_name` (string), `message` (string). Errors: 403 `remote_control_disabled` (agy, when `AGENT_RUN_REMOTE_CONTROL` is unset or false), 501 `unsupported` (engine without the surface), 500 `remote_control_failed`.
+- `POST /api/v1/remote-control/disable`: Stops the configured engine's remote-control daemon. Idempotent if already inactive. Returns 200 with `CommandOutput.data` carrying `active` (false), optional `instance_name` (string), `message` (string). Errors: 500 `remote_control_failed`.
+- `GET /api/v1/remote-control/status`: Queries the status of the configured engine's remote-control daemon. Returns 200 with `CommandOutput.data` carrying `active` (bool), optional `pid` (integer), optional `instance_name` (string, omitted when not assigned yet), `message` (string). Errors: 500 `remote_control_failed`.
 
 ---
 
 ## Authentication and Health Endpoints
 
 - **Bearer security**: Every `/api/v1/*` route lives in one authenticated sub-router. Servers refuse to start without a bearer token (`KUBEADP_API_TOKEN_FILE` / `AGENT_ORCHESTRATE_TOKEN_FILE`) unless `KUBEADP_API_ALLOW_UNAUTHENTICATED` is enabled. When a token is configured, every `/api/v1` route -- read and write alike -- requires `Authorization: Bearer <token>` (or jobset identity headers `X-Jobset-Id`, `X-Jobset-Secret`, `X-Agent-Id`, `X-Agent-Proof` on allowed job-control routes) and answers `401 {"error":"unauthorized","code":"unauthorized"}` otherwise; comparison is constant-time and repeated failures are throttled per peer to `429 rate_limited` with `Retry-After`. The `/healthz` and `/readyz` probes are never gated.
-- `GET /api/v1/auth/status`: Returns `{"authenticated": bool}` without spawning agent.
+- `GET /api/v1/auth/status`: Returns `{"authenticated": bool}` by querying the configured engine's native auth surface (`agy` credential file, `claude auth status`, `opencode auth list`) without starting a job.
 - `POST /api/v1/auth`: Starts OAuth flow. Returns 200 with `{authenticated: true}` or `{authenticated: false, oauth_url: "..."}`. Returns 409 `auth_in_progress` if a flow is already parked.
 - `POST /api/v1/auth/code`: Body `{"code": "..."}`. Relays authorization code to parked process. Returns 200 on success. Returns 404 `auth_not_in_progress` if no flow is parked.
 - `POST /api/v1/auth/cancel`: Aborts active OAuth child process. Returns 200 `{cancelled: true}`. Returns 404 `auth_not_in_progress` if no flow is active.

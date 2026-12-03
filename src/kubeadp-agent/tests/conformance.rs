@@ -395,6 +395,59 @@ exit 0
     path
 }
 
+/// Writes an executable fake engine binary that (a) appends every invocation
+/// (`$(basename "$0") :: $*`) to `record` so a test can assert exactly which
+/// engine binary ran for which endpoint, and (b) dispatches on `$1` to emit
+/// the exact stdout each worker parser expects for `models`, `auth`,
+/// `remote-control status|start|stop`, the agy `-p /usage` quota probe, and
+/// the default job event stream (`job_lines`, which embed a todo tool step so
+/// KA-104's todo extraction sees real items for a finished job).
+fn fake_recording_engine(bin: &Path, record: &Path, job_lines: &[&str]) {
+    let rec = record.display().to_string();
+    // The static part is appended verbatim (no `format!`, so the JSON braces
+    // in the `-p ok` probe are not parsed as format placeholders); only the
+    // record path is interpolated between two raw-string fragments.
+    let mut script = String::new();
+    script.push_str(
+        r#"#!/bin/sh
+echo "$(basename "$0") :: $*" >> ""#,
+    );
+    script.push_str(&rec);
+    script.push_str(r#""
+case "$1" in
+  models)
+    printf '%s\t%s\n' 'model-one' 'Model One'
+    printf '%s\t%s\n' 'model-two' 'Model Two'
+    exit 0 ;;
+  auth)
+    exit 0 ;;
+  remote-control)
+    printf '%s\n' 'Daemon status: active (background process, PID 12345)'
+    printf '%s\n' 'Instance name: test-server (find it at https://antigravity.google.com)'
+    printf '%s\n' 'Check logs in: /tmp/remote-control.log'
+    exit 0 ;;
+  -p)
+    if [ "$2" = "ok" ]; then
+      printf '%s\n' '{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1790000000,"rateLimitType":"five_hour","unifiedWindows":{"five_hour":{"utilization":0.22,"resetsAt":1790000000,"status":"allowed"},"seven_day":{"utilization":1.0,"resetsAt":1790500000,"status":"rejected"}}}}'
+    else
+      printf '{"status":"SUCCESS","response":"Gemini Models\tWeekly Limit Remaining\t5%%\t2026-09-30T17:45:53Z"}\n'
+    fi
+    exit 0 ;;
+  *)
+"#);
+    for line in job_lines {
+        script.push_str(&format!("    printf '%s\\n' '{line}'\n"));
+    }
+    script.push_str(
+        r#"    sleep 1
+    exit 0 ;;
+esac
+"#,
+    );
+    std::fs::write(bin, script).unwrap();
+    std::fs::set_permissions(bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
 /// A config with temp state/workspace roots and the fake harness binaries.
 /// The `state_root` must have its state store initialised, and the workspace
 /// root holds `<project>` + `.agent-repos`.
@@ -1749,5 +1802,310 @@ async fn todo_is_always_emulated() {
             Some(Capability::Emulated),
             "engine {id}: todo is always fronted by the emulation layer"
         );
+    }
+}
+
+#[test]
+fn fake_recording_engine_dispatches_and_records() {
+    let dir = TempDir::new().unwrap();
+    let record = dir.path().join("record.txt");
+    let bin = dir.path().join("fake-x");
+    fake_recording_engine(
+        &bin,
+        &record,
+        &[
+            r#"{"type":"step_start","sessionID":"s","part":{"type":"step-start"}}"#,
+            r#"{"type":"step_finish","sessionID":"s","part":{"type":"step-finish","reason":"stop"}}"#,
+        ],
+    );
+    let out = std::process::Command::new(&bin)
+        .arg("models")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        text.contains("model-one\tModel One"),
+        "models output: {text}"
+    );
+    let rec = std::fs::read_to_string(&record).unwrap();
+    assert!(rec.contains("fake-x :: models"), "record: {rec}");
+    let out = std::process::Command::new(&bin)
+        .arg("-p")
+        .arg("/usage")
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.starts_with('{'), "quota output: {text}");
+    let rec = std::fs::read_to_string(&record).unwrap();
+    assert!(rec.contains("fake-x :: -p /usage"), "record: {rec}");
+}
+
+/// KA-103: every engine-dependent worker endpoint must dispatch to the engine
+/// currently being served -- the target engine's own binary, never another
+/// engine's. Three fake binaries record every invocation (`basename :: $*`) to
+/// a shared per-engine record file; the test drives models, auth/status,
+/// remote-control enable+status, quota/refresh and a real job through the
+/// worker, then asserts (a) every endpoint answers the documented 2xx body,
+/// (b) the record for the served engine contains ONLY that engine's binary and
+/// never any other engine's, and (c) the job actually spawned the served
+/// engine's binary.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn engine_native_endpoints_run_only_the_target_engine_binary() {
+    const ENGINES: [(&str, &str); 3] = [
+        ("agy", ""),
+        ("claude", r#","engine":"claude""#),
+        ("opencode", r#","engine":"opencode""#),
+    ];
+    // Point opencode's config discovery (XDG_CONFIG_HOME) at the test root so
+    // the models endpoint falls through to the fake binary spawn rather than a
+    // host config; restore afterwards.
+    let _xdg_guard = ScopedEnv::set("XDG_CONFIG_HOME", "");
+
+    for (engine_name, engine_field) in ENGINES {
+        let root = TempDir::new().unwrap();
+        let record = root.path().join("record.txt");
+        let bin_agy = root.path().join("fake-agy");
+        let bin_claude = root.path().join("fake-claude");
+        let bin_opencode = root.path().join("fake-opencode");
+
+        let agy_job = [
+            r#"{"event":"init","init":{"conversation_id":"c1"}}"#,
+            r#"{"event":"step_update","step_update":{"conversation_id":"c1","step_index":0,"state":"DONE","step_type":"tool","tool_name":"todo_write","tool_info":{"name":"todo_write","parameters":{"todos":[{"content":"Agy todo","status":"in_progress"}]}}}}"#,
+            r#"{"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","response":"conformance done"}}"#,
+        ];
+        let claude_job = [
+            r#"{"type":"system","subtype":"init"}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"TodoWrite","input":{"todos":[{"content":"Claude todo","status":"in_progress"}]}}]}}"#,
+            r#"{"type":"result","subtype":"success","is_error":false,"result":"conformance done","session_id":"fake-session-1"}"#,
+        ];
+        let opencode_job = [
+            r#"{"type":"step_start","sessionID":"fake-session-oc","part":{"type":"step-start"}}"#,
+            r#"{"type":"text","sessionID":"fake-session-oc","part":{"type":"text","text":"conformance done"}}"#,
+            r#"{"type":"tool_use","sessionID":"fake-session-oc","part":{"type":"tool","tool":"todowrite","state":{"status":"completed","input":{"todos":[{"content":"Oc todo","status":"in_progress"}]}}}}"#,
+            r#"{"type":"step_finish","sessionID":"fake-session-oc","part":{"type":"step-finish","reason":"stop"}}"#,
+        ];
+        fake_recording_engine(&bin_agy, &record, &agy_job);
+        fake_recording_engine(&bin_claude, &record, &claude_job);
+        fake_recording_engine(&bin_opencode, &record, &opencode_job);
+
+        let workspace_root = root.path().join(format!("ws-{engine_name}"));
+        let project_dir = workspace_root.join("proj");
+        init_fixture_repo(&project_dir);
+        let state_root = root.path().join(format!("state-{engine_name}"));
+        ensure_state_store(&state_root).unwrap();
+        let config = Arc::new(Config {
+            workspace_root: workspace_root.clone(),
+            repos_root: workspace_root.join(".agent-repos"),
+            state_root: state_root.clone(),
+            agy_path: bin_agy.clone(),
+            claude_path: bin_claude.clone(),
+            opencode_path: bin_opencode.clone(),
+            sandbox_home: workspace_root.join("sandbox-home"),
+            remote_control: true,
+            // The worker's models/remote-control/auth handlers resolve the
+            // engine from `default_engine`; pin it to the engine under test so
+            // they dispatch to THAT engine's binary, never agy's.
+            default_engine: Some(engine_name.to_string()),
+            ..Default::default()
+        });
+        testhook::set_sandbox_passthrough(true);
+        // Register claude with the config path (not the bare "claude" argv) so
+        // the job runner spawns the fake claude binary on disk.
+        let mut registry = kubeadp_agent::engine::AgyEngine::build_registry(Arc::clone(&config));
+        registry.register(Arc::new(kubeadp_agent::engine::claude::ClaudeEngine::new(
+            config.claude_path.clone(),
+            None,
+        )));
+        registry.register(Arc::new(
+            kubeadp_agent::engine::opencode::OpenCodeEngine::new(Arc::clone(&config)),
+        ));
+        registry.attach_config(Arc::clone(&config));
+        registry.enable_all_emulated();
+        let app = obs::add_observability(
+            kubeadp_agent::core::server::router_with_engines(
+                Arc::clone(&config),
+                Arc::new(AuthManager::new()),
+                RemoteControlState::default(),
+                Arc::new(registry),
+            ),
+            kubeadp_agent::core::server::auth::AuthState::none(),
+            Arc::new(|| Ok(())),
+            Arc::new(Vec::new),
+        );
+
+        // models: GET -> 200 with a models array (agy + opencode spawn the
+        // fake; claude answers from env with an empty list -- still 200).
+        let (s, v) = body_json(app.clone().oneshot(get("/api/v1/models")).await.unwrap()).await;
+        assert!(
+            s == StatusCode::OK,
+            "{engine_name} models must be 200: {s} {v}"
+        );
+        assert!(
+            v["data"]["models"].as_array().is_some(),
+            "{engine_name} models data must carry a models array: {v}"
+        );
+
+        // auth/status: GET -> 200 with an authenticated boolean.
+        let (s, v) = body_json(
+            app.clone()
+                .oneshot(get("/api/v1/auth/status"))
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert!(
+            s == StatusCode::OK,
+            "{engine_name} auth/status must be 200: {s} {v}"
+        );
+        assert!(
+            v["data"]["authenticated"].is_boolean(),
+            "{engine_name} auth/status data must carry an authenticated boolean: {v}"
+        );
+
+        // remote-control/enable: POST -> 2xx (agy spawns its binary; claude /
+        // opencode spawn the daemon helper).
+        let (s, v) = body_json(
+            app.clone()
+                .oneshot(post_json("/api/v1/remote-control/enable", ""))
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert!(
+            s.is_success(),
+            "{engine_name} remote-control/enable must be 2xx: {s} {v}"
+        );
+
+        // remote-control/status: GET -> 2xx.
+        let (s, v) = body_json(
+            app.clone()
+                .oneshot(get("/api/v1/remote-control/status"))
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert!(
+            s.is_success(),
+            "{engine_name} remote-control/status must be 2xx: {s} {v}"
+        );
+
+        // quota/refresh: POST {"engine":name} -> 200 for every engine. agy
+        // spawns the `-p /usage` probe; claude spawns `$CLAUDE_BIN -p ok`
+        // (pointed at the fake claude here); opencode uses the ledger (no
+        // spawn). The per-account_key 5s limiter is keyed by engine, so three
+        // different engines never trip it.
+        let _claude_guard = ScopedEnv::set("CLAUDE_BIN", bin_claude.to_str().unwrap());
+        let (qs, qv) = body_json(
+            app.clone()
+                .oneshot(post_json(
+                    "/api/v1/quota/refresh",
+                    &format!(r#"{{"engine":"{engine_name}"}}"#),
+                ))
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert!(
+            qs == StatusCode::OK,
+            "{engine_name} quota/refresh must be 200: {qs} {qv}"
+        );
+        assert!(
+            qv["snapshots"].as_array().is_some(),
+            "{engine_name} quota/refresh body must carry snapshots: {qv}"
+        );
+
+        // A real job through the served engine: start, wait done, todo shows
+        // the items the engine emitted in its own log (KA-104).
+        let (s, v) = body_json(
+            app.clone()
+                .oneshot(post_json(
+                    "/api/v1/jobs",
+                    &format!(
+                        r#"{{"project":"proj","prompt":"conformance {engine_name} native","sandbox":false{engine_field}}}"#
+                    ),
+                ))
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert!(s == StatusCode::OK, "{engine_name} start must be 200: {v}");
+        let job_id = v["data"]["job_id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("start body must carry job_id: {v}"))
+            .to_string();
+        assert!(
+            wait_status_done(&app, &job_id, Duration::from_secs(20)).await,
+            "{engine_name} job must reach done"
+        );
+        let (s, v) = body_json(
+            app.clone()
+                .oneshot(get(&format!("/api/v1/jobs/{job_id}/todo")))
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert!(s.is_success(), "{engine_name} todo must be 2xx: {s} {v}");
+        let todos = v["data"]["todos"].as_array();
+        assert!(
+            todos.is_some() && !todos.unwrap().is_empty(),
+            "{engine_name} todo must surface the engine's own todo items for a finished job: {v}"
+        );
+
+        // The record must contain ONLY the served engine's binary -- prove no
+        // other engine's binary ever ran, and that a job did.
+        let rec = std::fs::read_to_string(&record).unwrap();
+        let own = format!("fake-{engine_name}");
+        for line in rec.lines() {
+            let prog = line.split(" :: ").next().unwrap_or("");
+            assert_eq!(
+                prog, own,
+                "{engine_name}: a foreign engine binary ran: {line}"
+            );
+        }
+        assert!(
+            rec.lines().any(|l| l.contains(" :: ")),
+            "{engine_name}: expected at least one recorded invocation: {rec}"
+        );
+
+        teardown_job(
+            &HermeticConfig {
+                _root: TempDir::new().unwrap(),
+                state_root: state_root.clone(),
+                config: (*config).clone(),
+            },
+            &job_id,
+        );
+    }
+}
+
+/// Sets an env var for the duration of the test and restores it on drop. The
+/// mutable-env hygiene is best-effort (same as the rest of the suite).
+struct ScopedEnv(&'static str, Option<String>);
+
+impl ScopedEnv {
+    #[track_caller]
+    fn set(key: &'static str, value: &str) -> ScopedEnv {
+        let old = match value.is_empty() {
+            true => {
+                std::env::remove_var(key);
+                None
+            }
+            false => {
+                let old = std::env::var(key).ok();
+                std::env::set_var(key, value);
+                old
+            }
+        };
+        ScopedEnv(key, old)
+    }
+}
+
+impl Drop for ScopedEnv {
+    fn drop(&mut self) {
+        match &self.1 {
+            Some(v) => std::env::set_var(self.0, v),
+            None => std::env::remove_var(self.0),
+        }
     }
 }
