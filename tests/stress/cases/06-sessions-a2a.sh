@@ -12,7 +12,6 @@ metadata:
 spec:
   agentRef:
     name: stress-orch
-  prompt: "stress session"
 EOF
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agentsessions/stress-sess-1"
   assert_http_status "200" "GET agentsession" || return 1
@@ -22,7 +21,7 @@ EOF
 # KA-81: AgentSession targeting a worker Agent is rejected with 422
 case_sessions_02_wrong_role_rejected() {
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/agentsessions" \
-    '{"metadata":{"name":"stress-sess-on-worker"},"spec":{"agentRef":{"name":"stress-worker"},"prompt":"hi"}}'
+    '{"metadata":{"name":"stress-sess-on-worker"},"spec":{"agentRef":{"name":"stress-worker"}}}'
   assert_http_status "422" "Session on worker must be rejected with 422" || return 1
 }
 

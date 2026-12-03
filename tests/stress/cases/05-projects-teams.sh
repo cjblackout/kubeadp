@@ -24,11 +24,14 @@ case_projects_05_project_rest_api() {
   assert_http_status "200" "GET project" || return 1
 }
 
+_check_group_secret() {
+  kctl -n "$STRESS_NS" get secret kubeadp-group-stress-team >/dev/null 2>&1
+}
+
 # Verify Team peerGroup shared secret kubeadp-group-<g> and team listing
 case_projects_02_team_peergroup_secret() {
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
-    poll_until 30 2 "kubeadp-group-stress-team secret" \
-      bash -c "kctl -n '$STRESS_NS' get secret kubeadp-group-stress-team >/dev/null 2>&1" || return 1
+    poll_until 30 2 "kubeadp-group-stress-team secret" _check_group_secret || return 1
   fi
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/teams"
   assert_http_status "200" "GET teams" || return 1

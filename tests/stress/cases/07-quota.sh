@@ -9,6 +9,7 @@ case_quota_01_cached_read_no_fresh() {
 
 # Refresh quota endpoint responds and enforces rate limit
 case_quota_02_refresh_endpoint() {
+  require_agent_ready "stress-worker" || return $?
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/quota/refresh" '{}'
   assert_http_in "200 202 429 501" "POST agent quota refresh" || return 1
 }

@@ -160,7 +160,7 @@ rest_call() {
     curl_args+=(-d "$body")
   fi
 
-  REST_STATUS="$(curl "${curl_args[@]}" || echo "000")"
+  REST_STATUS="$(curl "${curl_args[@]}" </dev/null || echo "000")"
   REST_BODY="$(cat "$tmp_body")"
   rm -f "$tmp_body"
 }

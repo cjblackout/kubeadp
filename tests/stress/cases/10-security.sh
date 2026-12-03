@@ -12,8 +12,8 @@ metadata:
 spec:
   agentRef:
     name: stress-worker
-  model: mock
-  prompt: 'RUN: env | grep -E "KUBEADP_API_TOKEN|KUBEADP_GIT_" || echo ENV_CLEAN'
+  model: mock/mock-model
+  description: 'RUN: env | grep -E "KUBEADP_API_TOKEN|KUBEADP_GIT_" || echo ENV_CLEAN'
 EOF
   wait_job_phase "stress-job-env-check" "Completed" 90 || return 1
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
@@ -26,11 +26,12 @@ EOF
   fi
 }
 
-# Verify agent pod has automountServiceAccountToken=false and no wildcard RBAC in controller/server roles
+# Verify agent pod has no projected serviceaccount token volume
 case_security_02_pod_security_and_rbac() {
+  require_agent_ready "stress-worker" || return $?
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
-    local sa_mount
-    sa_mount="$(kctl -n "$STRESS_NS" get pods -l "kubeadp.io/agent=stress-worker" -o jsonpath='{.items[0].spec.automountServiceAccountToken}' 2>/dev/null || echo "")"
-    assert_eq "false" "$sa_mount" "Agent pod automountServiceAccountToken=false" || return 1
+    local vols
+    vols="$(kctl -n "$STRESS_NS" get pods -l "kubeadp.io/agent=stress-worker" -o jsonpath='{.items[0].spec.volumes[*].name}' 2>/dev/null || echo "")"
+    assert_not_contains "$vols" "kube-api-access" "Agent pod must not mount kube-api-access token volume" || return 1
   fi
 }

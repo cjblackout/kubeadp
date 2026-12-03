@@ -598,7 +598,7 @@ website-build: ## Build website for production
 stress-selfcheck: ## Run offline self-check for stress and UI suites
 	bash tests/stress/test-harness.sh
 	bash tests/stress/lint-cases.sh
-	bash tests/stress/run.sh --dry-run >/dev/null
+	bash tests/stress/run.sh --dry-run --per-case-timeout 5 >/dev/null
 	node tests/ui/build-mcp.js --check
 	@for f in tests/ui/.generated/*.js; do node --check "$$f" || exit 1; done
 .PHONY: stress-selfcheck

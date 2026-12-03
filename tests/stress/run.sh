@@ -113,11 +113,23 @@ if (( LIST_ONLY == 1 )); then
   exit 0
 fi
 
+CLEANUP_DONE=0
+REPORTS_WRITTEN=0
+
 cleanup() {
   local rc=$?
+  (( CLEANUP_DONE == 1 )) && exit "$rc"
+  CLEANUP_DONE=1
   stop_port_forward
+  if (( REPORTS_WRITTEN == 0 )) && (( ${#REPORT_IDS[@]} > 0 )); then
+    log_warn "Run interrupted (INCOMPLETE): writing partial reports..."
+    write_reports "$STRESS_JSON_PATH" "$STRESS_JUNIT_PATH" || true
+    print_summary "$STRESS_JSON_PATH" "$STRESS_JUNIT_PATH" "$PEAK_PODS" || true
+    rc=1
+  fi
   if [[ "$STRESS_DRY_RUN" != "1" && "$STRESS_KEEP" != "1" ]]; then
-    log_info "Cleaning up namespace $STRESS_NS and $STRESS_CLUSTER_ROLE..."
+    log_info "Cleaning up resources in $STRESS_NS and $STRESS_CLUSTER_ROLE..."
+    kubectl -n "$STRESS_NS" delete agents.kubeadp.io,jobs.kubeadp.io,cronjobs.kubeadp.io,agentsessions.kubeadp.io --all --wait=true --timeout=60s >/dev/null 2>&1 || true
     kubectl delete clusterrolebinding "$STRESS_CLUSTER_ROLE" --ignore-not-found >/dev/null 2>&1 || true
     kubectl delete clusterrole "$STRESS_CLUSTER_ROLE" --ignore-not-found >/dev/null 2>&1 || true
     kubectl delete namespace "$STRESS_NS" --ignore-not-found --wait=false >/dev/null 2>&1 || true
@@ -154,6 +166,7 @@ preflight() {
     local images
     images="$(kubectl -n "$STRESS_OPERATOR_NS" get deploy "$STRESS_CONTROLLER_DEPLOY" "$STRESS_SERVER_DEPLOY" -o jsonpath='{range .items[*]}{.metadata.name}={.spec.template.spec.containers[0].image}{" "}{end}')"
     log_info "Images under test: $images"
+    [[ -n "$STRESS_AGENT_IMAGE" || -n "$STRESS_EXECUTOR_IMAGE" ]] && log_info "Image overrides: STRESS_AGENT_IMAGE=${STRESS_AGENT_IMAGE:-<default>} STRESS_EXECUTOR_IMAGE=${STRESS_EXECUTOR_IMAGE:-<default>}"
   fi
 }
 
@@ -172,6 +185,65 @@ setup_namespace() {
   ensure_mock_llm
   setup_rest_auth
   start_port_forward
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    rest_call admin GET "/api/v1/info" >/dev/null 2>&1 || true
+    if [[ "$REST_STATUS" != "200" && "$REST_STATUS" != "403" ]]; then
+      log_err "AUTH CHECK FAILED: authenticated GET ${STRESS_BASE_URL}/api/v1/info returned HTTP ${REST_STATUS:-000}, expected an accepted token (role ServiceAccounts/tokens were not provisioned). Aborting before any case runs."
+      CASE_FAIL_REASON="AUTH CHECK FAILED: authenticated GET /api/v1/info returned HTTP ${REST_STATUS:-000}, expected 200"
+      return 1
+    fi
+    log_info "AUTH CHECK OK: token accepted (GET /api/v1/info HTTP $REST_STATUS)"
+  fi
+}
+
+# Cold-start warm-up: the FIRST opencode job on a fresh agent takes ~5 min
+# (image pull + model-provider handshake), later ones ~20 s. Running one small
+# job here, before the real cases, turns that one-time cost from 14+ case
+# timeouts into a single reported "setup_warmup" result. On timeout the
+# dependents (cases that wait on a live job completion) are skipped.
+# Reported as case `setup_warmup`; uses its own 420 s watchdog.
+warmup_worker() {
+  if [[ "$STRESS_DRY_RUN" == "1" || "$FIXTURES_ONLY" == "1" ]]; then
+    STRESS_WARMUP_OK=1
+    return 0
+  fi
+  ensure_worker_agent "stress-worker" "opencode" || true
+  if ! require_agent_ready "stress-worker"; then
+    CASE_FAIL_REASON="warm-up skipped: ${CASE_FAIL_REASON:-worker not ready}"
+    record_result "setup_warmup" "skip" "0" "$CASE_FAIL_REASON"
+    STRESS_WARMUP_OK=0
+    return 1
+  fi
+  local wt0 wt1 wms
+  wt0="$(date +%s%3N)"
+  kctl -n "$STRESS_NS" delete jobs.kubeadp.io stress-warmup --ignore-not-found >/dev/null 2>&1 || true
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: stress-warmup
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-worker
+  model: mock/mock-model
+  description: 'RUN: echo "warmup" > /workspace/warmup.txt'
+EOF
+  if wait_job_phase "stress-warmup" "Completed" "$STRESS_WARMUP_TIMEOUT"; then
+    wt1="$(date +%s%3N)"
+    wms=$(( wt1 - wt0 ))
+    log_info "WARM-UP OK: first job on stress-worker completed (${wms}ms)"
+    record_result "setup_warmup" "pass" "$wms" ""
+    STRESS_WARMUP_OK=1
+    return 0
+  fi
+  wt1="$(date +%s%3N)"
+  wms=$(( wt1 - wt0 ))
+  CASE_FAIL_REASON="setup_warmup timed out after ${wms}ms waiting for first job on a cold agent"
+  log_warn "$CASE_FAIL_REASON"
+  record_result "setup_warmup" "fail" "$wms" "$CASE_FAIL_REASON"
+  STRESS_WARMUP_OK=0
+  return 1
 }
 
 write_fixtures_json() {
@@ -189,27 +261,51 @@ EOF
 }
 
 run_one_case() {
-  local cid="$1"
+  local cid="$1" wd_timeout="${2:-${STRESS_PER_CASE_TIMEOUT}}"
   CURRENT_CASE_ID="$cid"
-  local reason_file
+  local reason_file err_file
   reason_file="$(mktemp)"
-  local t0 t1 ms rc=0
+  err_file="$(mktemp)"
+  local t0 t1 ms rc=0 case_pid wd_pid
+  log_info "START $cid"
   t0="$(date +%s%3N)"
-  if (
+  (
     set -euo pipefail
     CASE_FAIL_REASON=""
     trap '[[ -n "$CASE_FAIL_REASON" ]] && printf "%s" "$CASE_FAIL_REASON" > "'"$reason_file"'"' EXIT
     "$cid"
-  ); then
+  ) 2>"$err_file" &
+  case_pid=$!
+  (
+    sleep "$wd_timeout"
+    if kill -0 "$case_pid" 2>/dev/null; then
+      printf 'case watchdog timeout after %ss' "$wd_timeout" > "$reason_file"
+      kill -TERM "$case_pid" 2>/dev/null || true
+      sleep 2
+      kill -KILL "$case_pid" 2>/dev/null || true
+    fi
+  ) &
+  wd_pid=$!
+  if wait "$case_pid" 2>/dev/null; then
     rc=0
   else
     rc=$?
   fi
+  kill "$wd_pid" 2>/dev/null || true
+  wait "$wd_pid" 2>/dev/null || true
   t1="$(date +%s%3N)"
   ms=$(( t1 - t0 ))
   CASE_FAIL_REASON="$(cat "$reason_file" 2>/dev/null || true)"
-  rm -f "$reason_file"
+  if [[ -z "$CASE_FAIL_REASON" && -s "$err_file" ]]; then
+    CASE_FAIL_REASON="$(tail -n 3 "$err_file" | tr '\n' ' ' | xargs)"
+  fi
+  rm -f "$reason_file" "$err_file"
 
+  if (( rc == 42 )); then
+    log_warn "$cid: ${CASE_FAIL_REASON:-SKIPPED-BECAUSE(prerequisite)}"
+    record_result "$cid" "skip" "$ms" "${CASE_FAIL_REASON:-SKIPPED-BECAUSE(prerequisite)}"
+    return 0
+  fi
   local defect="${KNOWN_DEFECTS[$cid]:-}"
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then
     if (( rc == 0 )); then
@@ -261,15 +357,33 @@ if (( FIXTURES_ONLY == 1 )); then
   exit 0
 fi
 
+STRESS_WARMUP_OK=0
+(( STRESS_DRY_RUN == 1 )) && STRESS_WARMUP_OK=1
+if (( STRESS_WARMUP_OK == 0 )); then
+  # Runs its own 420 s watchdog; reports itself as case setup_warmup.
+  warmup_worker || true
+fi
+
 while IFS=$'\t' read -r cid desc; do
   if [[ -n "$ONLY_FILTER" && "$cid" != *"$ONLY_FILTER"* ]]; then
     continue
   fi
   check_total_timeout || break
+  if [[ "$STRESS_WARMUP_OK" != "1" && "$STRESS_DRY_RUN" != "1" ]]; then
+    case "$cid" in
+      case_jobs_*|case_cronjobs_*|case_security_*) 
+        CASE_FAIL_REASON="SKIPPED-BECAUSE(setup_warmup failed: cold-start job did not complete; dependents skipped)"
+        log_warn "$cid: $CASE_FAIL_REASON"
+        record_result "$cid" "skip" "0" "$CASE_FAIL_REASON"
+        continue
+        ;;
+    esac
+  fi
   run_one_case "$cid"
 done < <(discover_cases)
 
 write_reports "$STRESS_JSON_PATH" "$STRESS_JUNIT_PATH"
+REPORTS_WRITTEN=1
 print_summary "$STRESS_JSON_PATH" "$STRESS_JUNIT_PATH" "$PEAK_PODS"
 
 if [[ "$STRESS_DRY_RUN" == "1" ]]; then
