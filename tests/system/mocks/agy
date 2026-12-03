@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""Mock `agy` engine binary.
+
+Implements the command line and output formats the kubeadp-agent worker
+consumes (src/kubeadp-agent/src/engine/agy.rs + core/job.rs +
+core/commands/models.rs):
+
+  * `agy --dangerously-skip-permissions --mode <m> --output-format stream-json
+     [-p <prompt> | --print '' --input-format stream-json] [--conversation
+     <id> | --continue]` for jobs; the structured final line is either the
+     legacy JSON object with top-level `status` or the stream
+     `{"event":"result","result":{...}}` shape; an `{"event":"init",
+     "conversation_id":...}` line is emitted first so the worker captures the
+     conversation id.
+  * `agy models` -> progress line then `<id>\t<label>` per line.
+  * Every launch is recorded in the mock invocation log.
+
+Work (file writes, shell) happens in the job worktree (cwd), for real.
+"""
+
+import os
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import common  # noqa: E402
+import scenarios  # noqa: E402
+
+
+def cmd_models():
+    common.emit_raw("Fetching available models...")
+    for mid, label in [
+        ("mock-model-a", "Mock Model A"),
+        ("mock-model-b", "Mock Model B"),
+    ]:
+        common.emit_raw("%s\t%s" % (mid, label))
+    return 0
+
+
+def cmd_job(flags, positional):
+    # The prompt was already read (from -p or the live stdin first line) in
+    # main(); it is passed back via MOCK_ENGINE_PROMPT so stdin is consumed
+    # exactly once.
+    prompt = os.environ.get("MOCK_ENGINE_PROMPT") or ""
+    conv_resume = flags.get("--conversation")
+    workdir = common.worktree_from_args(flags, positional, os.getcwd())
+    scen_name = common.scenario_from(prompt) or os.environ.get(
+        "MOCK_ENGINE_SCENARIO"
+    ) or None
+    sc = scenarios.get(scen_name)
+
+    conv_id = conv_resume or common.new_conversation_id()
+    common.emit({"event": "init", "conversation_id": conv_id})
+
+    # Perform the scripted work for real.
+    for entry in sc.get("files", []):
+        rel, content = entry[0], entry[1]
+        common.write_file(workdir, rel, content)
+    if sc.get("shell"):
+        rc, out = common.run_shell(sc["shell"], workdir)
+        if out:
+            common.emit({"event": "tool", "tool": "bash", "output": out})
+
+    usage = common.usage_obj("agy", sc.get("usage") or {})
+    result_text = sc.get("result_text") or ""
+    status = sc.get("status")
+
+    if scen_name == "j2_stall":
+        # emit an init line, then go silent; the product's stall detector
+        # must classify the job, not us.
+        time.sleep(sc.get("stall_after_ms", 1500) / 1000.0)
+        return 0
+
+    if status == "quota":
+        # The quota marker must appear in the log (quota scan, last attempt).
+        common.emit_raw(sc.get("error", "429 Too Many Requests"))
+        common.emit(
+            {
+                "event": "result",
+                "result": {
+                    "conversation_id": conv_id,
+                    "status": "ERROR",
+                    "response": "",
+                    "error": sc.get("error", "quota exceeded"),
+                    "usage": usage,
+                },
+            }
+        )
+        return 1
+    if status == "error":
+        common.emit_raw(sc.get("error", "provider error"))
+        common.emit(
+            {
+                "event": "result",
+                "result": {
+                    "conversation_id": conv_id,
+                    "status": "ERROR",
+                    "response": "",
+                    "error": sc.get("error", "error"),
+                    "usage": usage,
+                },
+            }
+        )
+        return 1
+    if status == "stub-empty":
+        common.emit(
+            {
+                "event": "result",
+                "result": {
+                    "conversation_id": conv_id,
+                    "status": "SUCCESS",
+                    "response": "",
+                    "usage": {},
+                }
+            }
+        )
+        return 0
+    # success
+    if result_text:
+        common.emit({"event": "text", "text": result_text})
+    common.emit(
+        {
+            "event": "result",
+            "result": {
+                "conversation_id": conv_id,
+                "status": "SUCCESS",
+                "response": result_text,
+                "usage": usage,
+            }
+        }
+    )
+    return 0
+
+
+def main():
+    argv = sys.argv[1:]
+    if not argv:
+        common.invocation_log("agy", argv, "help", None, 0)
+        sys.exit(0)
+    if argv[0] == "models":
+        common.invocation_log("agy", argv, "models", None, 0)
+        sys.exit(cmd_models())
+    argv_orig = list(argv)
+    # agy's `-p <prompt>` takes a value (claude's -p is a switch), so pull it
+    # out before the generic parse.
+    prompt = ""
+    if "-p" in argv:
+        i = argv.index("-p")
+        if i + 1 < len(argv):
+            prompt = argv[i + 1]
+            del argv[i : i + 2]
+    flags, positional = common.parse_args(argv)
+    mode = "resume" if ("--conversation" in flags or "--continue" in flags) else "job"
+    if "--print" in flags and not prompt:
+        first = common.read_first_stdin_line()
+        if first:
+            prompt = first
+    scen_name = common.scenario_from(prompt)
+    os.environ["MOCK_ENGINE_SCENARIO"] = scen_name or ""
+    os.environ["MOCK_ENGINE_PROMPT"] = prompt
+    exit_code = cmd_job(flags, positional)
+    common.invocation_log("agy", argv_orig, mode, scen_name, exit_code)
+    sys.exit(exit_code)
+
+
+if __name__ == "__main__":
+    main()

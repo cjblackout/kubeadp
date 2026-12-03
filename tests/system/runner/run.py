@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+"""kubeadp system-test runner (phase 1).
+
+Usage:
+  python3 tests/system/runner/run.py                 # real cluster mode
+  python3 tests/system/runner/run.py --fake          # offline, real mock engines
+  python3 tests/system/runner/run.py --self-proof    # fault-injecting stub; every case MUST fail
+  python3 tests/system/runner/run.py --only J1-05    # subset (substring match on case id)
+
+Modes:
+  real       kubectl + KUBEADP_API_BASE REST. Precondition errors are case errors.
+  --fake     in-memory product (fake_product.py) driving the real mock engine binaries.
+  --self-proof  stub target (stub.py) that answers empty; the run FAILS if any case
+             passes, proving each case detects a broken product.
+
+Exit codes: 0 all pass (self-proof: all fail), 1 failures, 2 usage/env error.
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+import os
+import sys
+import time
+from typing import Any, Dict, List, Optional
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(ROOT, "tests", "system", "mocks"))
+
+import framework  # noqa: E402
+from framework import CaseSpec, CaseResult, discover_cases, run_case  # noqa: E402
+from rest import RestClient, make_real_rest  # noqa: E402
+from truth import Cluster, ClusterError, PodFS  # noqa: E402
+
+JOURNEYS_DIR = os.path.join(HERE, "..", "journeys")
+MOCKS_DIR = os.path.join(HERE, "..", "mocks")
+MATRIX_PATH = os.path.join(HERE, "..", "matrix.yaml")
+
+
+class Environment:
+    """What a case sees: cluster truth, REST, pod exec truth, job factory."""
+
+    def __init__(self, mode: str, namespace: str, cluster: Any, rest: Any, workdir_root: str) -> None:
+        self.mode = mode
+        self.namespace = namespace
+        self.cluster = cluster
+        self.rest = rest
+        self.workdir_root = workdir_root
+
+    def pod_fs(self, job: Dict[str, Any]) -> PodFS:
+        name = job["metadata"]["name"]
+        if self.mode == "stub":
+            from stub import StubPodFS
+
+            return StubPodFS()
+        if self.mode == "fake":
+            from fake_product import FakePodFS
+
+            return FakePodFS(self.cluster.worktrees[name])
+        pod_name = (job.get("status") or {}).get("podName", "")
+        if not pod_name:
+            raise ClusterError("job %s has no status.podName; cannot exec pod truth" % name)
+        return PodFS(self.cluster, pod_name, self.namespace, self.workdir_root)
+
+    def create_job(self, case_id: str, engine: str, scenario: str, prompt: str,
+                   agent: str = "mock-agent", description: str = "") -> Dict[str, Any]:
+        name = "sys-%s-%s-%d" % (case_id.lower().replace("-", ""), engine, int(time.time()) % 100000)
+        spec = {
+            "agentRef": agent,
+            "description": description or ("scenario:%s" % scenario),
+        }
+        job = self.cluster.create_job(name, self.namespace, spec, scenario, engine, prompt)
+        return job
+
+
+def make_env(args: argparse.Namespace) -> Environment:
+    namespace = args.namespace
+    if args.self_proof:
+        from stub import make_stub_env
+
+        cluster, rest, _podfs = make_stub_env(args.workdir)
+        return Environment("stub", namespace, cluster, rest, args.workdir)
+    if args.fake:
+        import scenarios  # noqa: F401  (mocks dir on path)
+        from fake_product import FakeCluster, FakeREST
+
+        cluster = FakeCluster(args.workdir)
+        rest = FakeREST(cluster, namespace)
+        return Environment("fake", namespace, cluster, rest, args.workdir)
+    cluster = Cluster()
+    rest = make_real_rest()
+    return Environment("real", namespace, cluster, rest, args.workdir)
+
+
+def load_journeys() -> List[Any]:
+    mods = []
+    for fn in sorted(os.listdir(JOURNEYS_DIR)):
+        if not fn.endswith(".py") or fn.startswith("_") or fn.startswith("test"):
+            continue
+        path = os.path.join(JOURNEYS_DIR, fn)
+        spec = importlib.util.spec_from_file_location("journey_" + fn[:-3], path)
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = mod
+        spec.loader.exec_module(mod)
+        mods.append(mod)
+    return mods
+
+
+def check_matrix(cases: List[CaseSpec]) -> List[str]:
+    """Gate: the matrix must cover every product surface and reference only
+    real case ids. Returns the list of holes (empty = ok)."""
+    import matrix_check
+
+    case_ids = {c.case_id for c in cases}
+    return matrix_check.check(MATRIX_PATH, ROOT, case_ids)
+
+
+def parse_args(argv: List[str]) -> argparse.Namespace:
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--only", action="append", default=[], help="case id or substring; repeatable")
+    p.add_argument("--self-proof", action="store_true", help="run against the fault-injecting stub; any passing case fails the run")
+    p.add_argument("--fake", action="store_true", help="in-memory product with real mock engine binaries")
+    p.add_argument("--namespace", default="default")
+    p.add_argument("--workdir", default=os.path.join("/tmp", "kubeadp-system-%d" % os.getpid()))
+    p.add_argument("--report-dir", default=os.path.join(HERE, "..", "reports"))
+    p.add_argument("--engines", default="agy,claude,opencode")
+    p.add_argument("--skip-matrix", action="store_true", help="skip the coverage-hole gate (development only)")
+    args = p.parse_args(argv)
+    args.engine_list = [e for e in args.engines.split(",") if e]
+    return args
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    args = parse_args(argv if argv is not None else sys.argv[1:])
+    os.makedirs(args.workdir, exist_ok=True)
+    os.makedirs(args.report_dir, exist_ok=True)
+
+    journey_modules = load_journeys()
+    all_cases = discover_cases(journey_modules)
+    if args.only:
+        selected = [c for c in all_cases if any(f in c.case_id for f in args.only)]
+    else:
+        selected = all_cases
+
+    # Coverage gate (rule 3): always runs unless explicitly skipped. In
+    # self-proof mode the matrix gate still applies (a hole is a hole).
+    holes: List[str] = []
+    if not args.skip_matrix:
+        try:
+            holes = check_matrix(all_cases)
+        except Exception as e:  # noqa: BLE001
+            holes = ["matrix check crashed: %s: %s" % (type(e).__name__, e)]
+
+    results: List[CaseResult] = []
+    mode = "self-proof" if args.self_proof else ("fake" if args.fake else "real")
+    for case in selected:
+        for engine in [e for e in case.engines if e in args.engine_list]:
+            env = make_env(args)
+            result = run_case(case, engine, env)
+            if args.self_proof and result.status == "pass":
+                result.status = "fail"
+                result.failures = ["self-proof violation: case PASSED against the fault-injecting stub"]
+            results.append(result)
+
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    json_path = os.path.join(args.report_dir, "system-%s-%s.json" % (mode, stamp))
+    junit_path = os.path.join(args.report_dir, "system-%s-%s.junit.xml" % (mode, stamp))
+    framework.write_json_report(json_path, results, mode, holes)
+    framework.write_junit_report(junit_path, results, mode)
+
+    summary = framework.summarize(results)
+    print("mode=%s cases=%d pass=%d fail=%d error=%d" % (mode, summary["total"], summary["pass"], summary["fail"], summary["error"]))
+    for r in results:
+        if r.status != "pass":
+            print("  [%s] %s %s: %s" % (r.status.upper(), r.case_id, r.engine, "; ".join(r.failures[:3])))
+    if holes:
+        print("matrix holes:")
+        for h in holes:
+            print("  - " + h)
+
+    if args.self_proof:
+        ok = summary["fail"] == summary["total"] and summary["total"] > 0 and not holes
+        print("self-proof: %s (all %d case runs must FAIL against the stub)" % ("OK" if ok else "BROKEN", summary["total"]))
+    else:
+        ok = summary["fail"] == 0 and summary["error"] == 0 and not holes
+    print("reports: %s ; %s" % (json_path, junit_path))
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

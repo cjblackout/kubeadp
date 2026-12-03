@@ -1,0 +1,311 @@
+"""Lint for the system-test rules 1 and 4 (see tests/system/README.md).
+
+Scope: the journey case code (tests/system/journeys/*.py) and the coverage
+table (tests/system/matrix.yaml). The runner, truth helpers and the mock
+engines are test harness, not cases, so the case rules do not apply to them
+(the harness legitimately uses `subprocess` for real tool calls and plain
+control flow).
+
+Rule 1 -- a case asserts a RESULT against an independent source of truth
+(the cluster, the worker pod filesystem, or what the scripted model was told
+to do) -- never a list of acceptable statuses, a non-empty/length check, a
+source-file grep, or a swallowed failure:
+  R1-1 no `|| true` / `or True` failure-swallowing
+  R1-2 no bare `pass` in `except` (a failure must be re-raised or fail the case)
+  R1-3 no non-empty/length/None-only assertion (compare a value against the
+       expected result or an independent source)
+  R1-4 no acceptable-status list: `x in {"a", "b"}` / `x in (1, 2)`
+  R1-5 no `subprocess.run(..., check=False)` whose result is never inspected
+  R1-6 no early return when a precondition is missing (fail, don't skip)
+  R1-7 a case with zero assertions fails the run (enforced by the runner)
+
+Rule 4 -- no defect/waiver marker without a Vikunja id:
+  R4 any of `known-defect`, `known defect`, `known issue`, `known bug`,
+     `xfail`, `expected failure` in code, comments or strings requires a
+     `KA-<n>` identifier within 5 lines.
+
+Matrix rows: a `status: deferred` row must carry a `KA-<n>` id in its note;
+a `status: unsupported` row must carry the expected status code.
+
+Only stdlib. Run: python3 tests/system/runner/lint.py
+"""
+
+from __future__ import annotations
+
+import ast
+import os
+import re
+import sys
+from typing import List, Tuple
+
+_HERE = os.path.dirname(os.path.abspath(__file__))          # tests/system/runner
+SYS = os.path.dirname(_HERE)                                 # tests/system
+ROOT = os.path.dirname(os.path.dirname(SYS))                 # repo root
+
+VIOLATIONS: List[Tuple[str, int, str]] = []
+
+
+def add(path: str, line: int, code: str, msg: str) -> None:
+    VIOLATIONS.append((path, line, code, msg))
+
+
+# A "marker" is a phrase that declares a known defect / waiver. The bare word
+# "defect" (e.g. "the defect was fixed") is NOT a marker -- only the exemption
+# phrases are.
+MARKERS = re.compile(
+    r"known[- ]defect|known issue|known bug|waived|xfail|expected[- ]failure",
+    re.IGNORECASE)
+KA_ID = re.compile(r"KA-\d+")
+
+
+# ---------------------------------------------------------------------------
+# Rule 1
+# ---------------------------------------------------------------------------
+class Rule1Visitor(ast.NodeVisitor):
+    def __init__(self, path: str) -> None:
+        self.path = path
+        self.proc_unchecked: dict = {}  # lineno -> (node, varname)
+
+    # R1-2: bare `pass` in except
+    def visit_ExceptHandler(self, node: ast.ExceptHandler) -> None:
+        if any(isinstance(s, ast.Pass) for s in node.body):
+            add(self.path, node.lineno, "R1-2",
+                "bare `pass` in except handler (failure silently swallowed)")
+        self.generic_visit(node)
+
+    # R1-1: `or True` / `or not False`
+    def visit_BoolOp(self, node: ast.BoolOp) -> None:
+        if isinstance(node.op, ast.Or):
+            for v in node.values:
+                if isinstance(v, ast.Constant) and v.value is True:
+                    add(self.path, node.lineno, "R1-1", "`or True` swallows failures")
+                if (isinstance(v, ast.UnaryOp) and isinstance(v.op, ast.Not)
+                        and isinstance(v.operand, ast.Constant) and v.operand.value is False):
+                    add(self.path, node.lineno, "R1-1", "`or not False` swallows failures")
+        self.generic_visit(node)
+
+    # R1-1: `|| true` in shell command strings
+    def visit_Constant(self, node: ast.Constant) -> None:
+        if isinstance(node.value, str) and "|| true" in node.value:
+            add(self.path, node.lineno, "R1-1", "`|| true` in a shell command")
+        self.generic_visit(node)
+
+    # R1-4: acceptable-status list as a gate, e.g. `if code in (200, 204)`
+    STATUS_NAMES = re.compile(r"^(code|status|state|phase|rc|ret|exit_?code)$")
+
+    def visit_Compare(self, node: ast.Compare) -> None:
+        if len(node.ops) == 1 and isinstance(node.ops[0], ast.In) and \
+                isinstance(node.left, ast.Name) and self.STATUS_NAMES.match(node.left.id):
+            comp = node.comparators[0]
+            if isinstance(comp, (ast.Set, ast.Tuple, ast.List)) and len(comp.elts) >= 2:
+                if all(isinstance(e, ast.Constant) and isinstance(e.value, (str, int))
+                       for e in comp.elts):
+                    add(self.path, node.lineno, "R1-4",
+                        "branching on a list of acceptable status values "
+                        "(%s in %r); assert the exact expected status"
+                        % (node.left.id, [e.value for e in comp.elts]))
+        self.generic_visit(node)
+
+    # R1-3 / R1-4: assertions that are non-empty/length/None-only, or that
+    # accept a list of values instead of one exact expected result.
+    def visit_Call(self, node: ast.Call) -> None:
+        fn = node.func
+        name = fn.id if isinstance(fn, ast.Name) else (fn.attr if isinstance(fn, ast.Attribute) else "")
+        if name.startswith("assert_"):
+            self._check_assert(node, name)
+        # R1-5: subprocess.run(..., check=False). A result that is never
+        # inspected (unassigned, or assigned but never read) is a swallowed
+        # failure; an assigned-and-read result is fine (the case checks rc).
+        if (isinstance(fn, ast.Attribute) and fn.attr in ("run", "Popen", "call")
+                and isinstance(fn.value, ast.Name) and fn.value.id == "subprocess"):
+            check = None
+            for kw in node.keywords:
+                if kw.arg == "check" and isinstance(kw.value, ast.Constant):
+                    check = kw.value.value
+            if check is False:
+                var = getattr(node, "_assigned_to", None)
+                if var:
+                    self.proc_unchecked[node.lineno] = var
+                else:
+                    add(self.path, node.lineno, "R1-5",
+                        "subprocess.run(check=False) result discarded "
+                        "(the case must inspect the exit code)")
+        self.generic_visit(node)
+
+    # args[0] is always the label. The value under test is:
+    _VUT = {"assert_eq": 1, "assert_in": 1, "assert_not_in": 1,
+            "assert_true": 1, "assert_regex": 2}
+
+    def _check_assert(self, node: ast.Call, name: str) -> None:
+        idx = self._VUT.get(name)
+        if idx is not None and len(node.args) > idx:
+            self._flag_nonempty(node, node.args[idx])
+        # An acceptable-values list is a problem in any value arg (not the label).
+        for a in node.args[1:]:
+            self._flag_acceptable_list(node, a)
+
+    def _flag_nonempty(self, node: ast.Call, a: ast.expr) -> None:
+        # len(...) -> length-only check
+        if (isinstance(a, ast.Call) and isinstance(a.func, ast.Name)
+                and a.func.id == "len"):
+            add(self.path, node.lineno, "R1-3", "length-only assertion on len(...)")
+            return
+        # bool(<not a comparison>) -> non-empty/None-only via a truth wrapper
+        if (isinstance(a, ast.Call) and isinstance(a.func, ast.Name)
+                and a.func.id == "bool" and a.args
+                and not isinstance(a.args[0], ast.Compare)):
+            add(self.path, node.lineno, "R1-3",
+                "bool(...) truthiness assertion (non-empty check); "
+                "compare the value against an expected result instead")
+            return
+        # <x> is None / <x> is not None  -> None-only check
+        if (isinstance(a, ast.Compare) and len(a.ops) == 1
+                and isinstance(a.ops[0], (ast.Is, ast.IsNot))
+                and isinstance(a.comparators[0], ast.Constant)
+                and a.comparators[0].value is None):
+            add(self.path, node.lineno, "R1-3",
+                "`is None`/`is not None` assertion (None-only check)")
+
+    def _flag_acceptable_list(self, node: ast.Call, a: ast.expr) -> None:
+        # R1-4: `x in {"a", "b"}` / `x in (1, 2)` -- an acceptable-values list
+        if (isinstance(a, ast.Compare) and len(a.ops) == 1
+                and isinstance(a.ops[0], ast.In)):
+            comp = a.comparators[0]
+            if isinstance(comp, (ast.Set, ast.Tuple, ast.List)) and len(comp.elts) >= 2:
+                if all(isinstance(e, ast.Constant) and isinstance(e.value, (str, int))
+                       for e in comp.elts):
+                    add(self.path, node.lineno, "R1-4",
+                        "assertion against a list of acceptable values; "
+                        "assert the exact expected result instead")
+
+    # R1-6: early return when a precondition is missing
+    def visit_If(self, node: ast.If) -> None:
+        if (len(node.body) == 1 and isinstance(node.body[0], ast.Return)
+                and node.body[0].value is None and node.orelse == []
+                and self._denotes_missing(node.test)):
+            add(self.path, node.lineno, "R1-6",
+                "early return when a precondition is missing "
+                "(a missing tool/precondition must fail the case)")
+        self.generic_visit(node)
+
+    @staticmethod
+    def _present_check(expr: ast.expr) -> bool:
+        """True if expr is a check that is truthy when a tool/thing is present."""
+        if isinstance(expr, ast.Call) and isinstance(expr.func, ast.Attribute):
+            return expr.func.attr in ("exists", "which", "isdir", "isfile",
+                                       "getenv", "environ_get")
+        if isinstance(expr, ast.Name):
+            return expr.id.lower() in ("available", "present", "found", "exists")
+        return False
+
+    @classmethod
+    def _denotes_missing(cls, expr: ast.expr) -> bool:
+        # `not <present-check>`
+        if (isinstance(expr, ast.UnaryOp) and isinstance(expr.op, ast.Not)
+                and cls._present_check(expr.operand)):
+            return True
+        # `<present-check> is None`  (which()/getenv() -> None when absent)
+        if (isinstance(expr, ast.Compare) and len(expr.ops) == 1
+                and isinstance(expr.ops[0], ast.Is)
+                and isinstance(expr.comparators[0], ast.Constant)
+                and expr.comparators[0].value is None
+                and cls._present_check(expr.left)):
+            return True
+        return False
+
+    # Track assigned subprocess results to report R1-5 at end
+    def visit_Assign(self, node: ast.Assign) -> None:
+        if (len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
+                and isinstance(node.value, ast.Call)):
+            node.value._assigned_to = node.targets[0].id
+        self.generic_visit(node)
+
+
+def _proc_read(tree: ast.AST, var: str) -> bool:
+    """True if `var` is read anywhere (best-effort; a later use counts)."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id == var and isinstance(node.ctx, ast.Load):
+            return True
+    return False
+
+
+def lint_python(path: str) -> None:
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            src = f.read()
+        tree = ast.parse(src, filename=path)
+    except (OSError, SyntaxError) as e:
+        add(path, 0, "R1-0", "cannot parse: %s" % e)
+        return
+    v = Rule1Visitor(path)
+    v.visit(tree)
+    for lineno, var in v.proc_unchecked.items():
+        if not _proc_read(tree, var):
+            add(path, lineno, "R1-5",
+                "subprocess.run(check=False) result %r is never inspected" % var)
+
+
+# ---------------------------------------------------------------------------
+# Rule 4
+# ---------------------------------------------------------------------------
+def lint_rule4(path: str, text: str) -> None:
+    lines = text.splitlines()
+    for i, line in enumerate(lines, 1):
+        if MARKERS.search(line):
+            window = "\n".join(lines[max(0, i - 3): i + 5])  # within 5 lines
+            if not KA_ID.search(window):
+                add(path, i, "R4", "known-defect marker without a Vikunja (KA-<n>) id")
+
+
+# ---------------------------------------------------------------------------
+# Matrix rows: deferred requires a KA id in the row
+# ---------------------------------------------------------------------------
+def lint_matrix(path: str, text: str) -> None:
+    marker = "\n  - kind: "
+    pos = 0
+    while True:
+        idx = text.find(marker, pos)
+        if idx < 0:
+            break
+        start = idx + 1
+        nxt = text.find(marker, start)
+        row = text[start: nxt if nxt >= 0 else len(text)]
+        line = text.count("\n", 0, start) + 1
+        if "status: deferred" in row and not KA_ID.search(row):
+            add(path, line, "R4", "deferred matrix row without a KA-<n> id in its note")
+        if "status: unsupported" in row and "expect:" not in row:
+            add(path, line, "R1-0", "unsupported matrix row without an expected status")
+        pos = start
+
+
+# ---------------------------------------------------------------------------
+def main() -> int:
+    # Case code only: the journeys. The runner/truth/mock harness is excluded
+    # (it is not a case: it makes real tool calls and control-flow decisions).
+    py_files = []
+    journeys = SYS + "/journeys"
+    if os.path.isdir(journeys):
+        for fn in sorted(os.listdir(journeys)):
+            if fn.endswith(".py") and not fn.startswith("_"):
+                py_files.append(os.path.join(journeys, fn))
+    for p in py_files:
+        lint_python(p)
+        with open(p, "r", encoding="utf-8") as f:
+            lint_rule4(p, f.read())
+    matrix = SYS + "/matrix.yaml"
+    if os.path.exists(matrix):
+        with open(matrix, "r", encoding="utf-8") as f:
+            lint_matrix(matrix, f.read())
+
+    if not VIOLATIONS:
+        print("lint: no violations (rules 1 & 4, %d journey files)" % len(py_files))
+        return 0
+    for path, line, code, msg in sorted(VIOLATIONS, key=lambda x: (x[0], x[1])):
+        rel = path[len(ROOT) + 1:] if path.startswith(ROOT) else path
+        print("  [%s] %s:%d %s" % (code, rel, line, msg))
+    print("lint: %d violation(s)" % len(VIOLATIONS))
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

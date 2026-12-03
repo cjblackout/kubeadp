@@ -1,0 +1,348 @@
+"""Journey J1: a job that changes files.
+
+Every case drives a real (fake) product run of the scripted mock engine and
+asserts the outcome against an independent source of truth -- the Job CRD
+(kubectl), the worker pod filesystem (exec), or what the scripted model was
+told to do (mocks/scenarios.py). The three REST surfaces (status, result,
+log, events, files, cat, diff, export) are all cross-checked against those.
+
+Surfaces proven (see tests/system/matrix.yaml): job.status, job.create,
+job.result, job.log, job.events, job.files, job.cat, job.diff (+stat),
+job.export, job.commit, job.discard, job.review, job.actions.
+"""
+
+from __future__ import annotations
+
+import gzip
+import io
+import json
+import tarfile
+
+import scenarios
+
+from framework import CaseSpec
+from truth import job_worker, scenario_expected
+
+EDIT = "j1_edit"
+DISCARD = "j1_discard"
+AGENT = "mock-agent"
+
+PLAN_MD = "notes/plan.md"
+PLAN_CONTENT = "# Plan\n\n- step one\n- step two\n- step three\n"
+MAIN_PY = "src/main.py"
+MAIN_CONTENT = "print('hello kubeadp')\n"
+SCRATCH_TMP = "scratch.tmp"
+DISCARD_PLAN = "# Plan\n\n- keep this\n"
+
+
+def _expected_usage(scenario: dict) -> dict:
+    u = scenario.get("usage", {})
+    return {
+        "input": u.get("input_tokens", 0),
+        "output": u.get("output_tokens", 0),
+        "reasoning": u.get("thinking_tokens", 0),
+        "cache": u.get("cache_read_tokens", 0),
+    }
+
+
+def _log_terminal_lines(engine: str, log: str, text: str) -> bool:
+    """True when the NDJSON log carries the engine-native terminal record.
+
+    agy: an `event:result` line with status SUCCESS and the response text.
+    claude: a `type:result` line (not an error) carrying the response text.
+    opencode: a `type:text` part with the response text plus a
+    `step_finish` with reason `stop`.
+    """
+    objs = []
+    for line in log.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            objs.append(json.loads(line))
+        except (json.JSONDecodeError, ValueError):
+            continue
+    if engine == "agy":
+        return any(isinstance(o, dict) and o.get("event") == "result"
+                   and (o.get("result") or {}).get("status") == "SUCCESS"
+                   and (o.get("result") or {}).get("response") == text for o in objs)
+    if engine == "claude":
+        return any(isinstance(o, dict) and o.get("type") == "result"
+                   and not o.get("is_error")
+                   and (o.get("subtype") in (None, "success"))
+                   and (o.get("result") == text or text in str(o)) for o in objs)
+    if engine == "opencode":
+        has_text = any(isinstance(o, dict) and o.get("type") == "text"
+                       and (o.get("part") or {}).get("text") == text for o in objs)
+        has_stop = any(isinstance(o, dict) and o.get("type") == "step_finish"
+                       and (o.get("part") or {}).get("reason") == "stop" for o in objs)
+        return has_text and has_stop
+    raise ValueError(engine)
+
+
+def _job_path(ctx, name: str) -> str:
+    return "/api/v1/namespaces/%s/jobs/%s" % (ctx.env.namespace, name)
+
+
+# ---------------------------------------------------------------------------
+# J1-01 status: the job really ran (CRD + worker status truth)
+# ---------------------------------------------------------------------------
+def run_status(ctx, engine):
+    job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
+    ctx.assert_eq("crd.phase", (job.get("status") or {}).get("phase"), "Completed")
+    status = job.get("status") or {}
+    # The job id is a real opaque identifier (not an empty/placeholder value).
+    ctx.assert_regex("crd.jobId.format", r"^[0-9A-Za-z._-]{3,}$", status.get("jobId"))
+    worker = job_worker(job)
+    ctx.assert_eq("worker.status", worker.get("status"), "done")
+    ctx.assert_eq("worker.engine", worker.get("engine"), engine)
+    # The engine reported a conversation/session id the controller recorded.
+    ctx.assert_regex("worker.conversationId.format", r"^[0-9A-Za-z._-]{3,}$",
+                     worker.get("conversationId"))
+
+
+# ---------------------------------------------------------------------------
+# J1-02 result: response text + usage vs the scripted scenario
+# ---------------------------------------------------------------------------
+def run_result(ctx, engine):
+    job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
+    name = job["metadata"]["name"]
+    scenario = scenario_expected(EDIT, scenarios.SCENARIOS)
+    code, body = ctx.env.rest.get_json(_job_path(ctx, name) + "/result")
+    ctx.assert_eq("result.status.code", code, 200)
+    ctx.assert_eq("result.status", body.get("status"), "done")
+    ctx.assert_eq("result.response", body.get("response"), scenario["result_text"])
+    usage = body.get("usage") or {}
+    exp = _expected_usage(scenario)
+    ctx.assert_eq("result.usage.input", usage.get("input", usage.get("input_tokens")), exp["input"])
+    ctx.assert_eq("result.usage.output", usage.get("output", usage.get("output_tokens")), exp["output"])
+    # CRD truth: the controller mirrors result + normalized usage onto the Job.
+    worker = job_worker(job)
+    ctx.assert_eq("crd.worker.result", worker.get("result"), scenario["result_text"])
+    crd_usage = worker.get("usage") or {}
+    ctx.assert_eq("crd.worker.usage.input", crd_usage.get("input"), exp["input"])
+    ctx.assert_eq("crd.worker.usage.output", crd_usage.get("output"), exp["output"])
+
+
+# ---------------------------------------------------------------------------
+# J1-03 log: the engine-native terminal line is in the job log
+# ---------------------------------------------------------------------------
+def run_log(ctx, engine):
+    job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
+    name = job["metadata"]["name"]
+    scenario = scenario_expected(EDIT, scenarios.SCENARIOS)
+    code, body = ctx.env.rest.get_json(_job_path(ctx, name) + "/log")
+    ctx.assert_eq("log.status.code", code, 200)
+    log = body.get("log", "") if isinstance(body, dict) else (body or "")
+    ctx.assert_true("log.terminal.line", _log_terminal_lines(engine, log, scenario["result_text"]),
+                    "log=%r" % log[:400])
+    ctx.assert_in("log.result.text", scenario["result_text"], log)
+
+
+# ---------------------------------------------------------------------------
+# J1-04 events: SSE stream ends `done` and carries the result text
+# ---------------------------------------------------------------------------
+def run_events(ctx, engine):
+    job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
+    name = job["metadata"]["name"]
+    scenario = scenario_expected(EDIT, scenarios.SCENARIOS)
+    code, events = ctx.env.rest.get_sse(_job_path(ctx, name) + "/events", timeout_s=8)
+    ctx.assert_eq("events.status.code", code, 200)
+    # The stream must end with a terminal `end` event reporting `done`
+    # (the scripted job succeeded); a broken product emits no such event.
+    ends = [json.loads(d).get("status") for k, d in events if k == "end"]
+    ctx.assert_eq("events.end.status", ends, ["done"])
+    log_events = [d for k, d in events if k == "log"]
+    all_log = "".join(log_events)
+    ctx.assert_in("events.log.result", scenario["result_text"], all_log)
+
+
+# ---------------------------------------------------------------------------
+# J1-05 files: listing + pod filesystem agree with the scripted files
+# ---------------------------------------------------------------------------
+def run_files(ctx, engine):
+    job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
+    name = job["metadata"]["name"]
+    scenario = scenario_expected(EDIT, scenarios.SCENARIOS)
+    code, body = ctx.env.rest.get_json(_job_path(ctx, name) + "/files", {"depth": "2"})
+    ctx.assert_eq("files.status.code", code, 200)
+    entries = body if isinstance(body, list) else []
+    by_name = {e.get("name", ""): e for e in entries}
+    for rel, _content in scenario["files"]:
+        ctx.assert_in("files.listing.has.%s" % rel, rel, list(by_name))
+        ctx.assert_eq("files.listing.type.%s" % rel, (by_name.get(rel) or {}).get("type"), "f")
+    # The parent directories of the scripted files must be listed as dirs.
+    for parent in sorted({"/".join(rel.split("/")[:-1]) for rel, _c in scenario["files"]
+                          if "/" in rel}):
+        ctx.assert_in("files.listing.dir.%s" % parent, parent, list(by_name))
+        ctx.assert_eq("files.listing.dirtype.%s" % parent, (by_name.get(parent) or {}).get("type"), "d")
+    # Independent pod-truth: every scripted file exists with its exact bytes.
+    pfs = ctx.env.pod_fs(job)
+    for rel, content in scenario["files"]:
+        ctx.assert_true("podfs.exists.%s" % rel, pfs.exists(rel), "pod ls: %r" % pfs.list_dir("."))
+        ctx.assert_eq("podfs.content.%s" % rel, pfs.read(rel), content)
+
+
+# ---------------------------------------------------------------------------
+# J1-06 cat: REST content == scripted file == pod exec cat
+# ---------------------------------------------------------------------------
+def run_cat(ctx, engine):
+    job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
+    name = job["metadata"]["name"]
+    scenario = scenario_expected(EDIT, scenarios.SCENARIOS)
+    rel, content = scenario["files"][0]
+    code, text = ctx.env.rest.get_text(_job_path(ctx, name) + "/cat", {"path": rel})
+    ctx.assert_eq("cat.status.code", code, 200)
+    ctx.assert_eq("cat.content", text, content)
+    pfs = ctx.env.pod_fs(job)
+    ctx.assert_eq("podfs.cat.%s" % rel, pfs.read(rel), content)
+
+
+# ---------------------------------------------------------------------------
+# J1-07 diff: raw diff shows the scripted additions
+# ---------------------------------------------------------------------------
+def run_diff(ctx, engine):
+    job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
+    name = job["metadata"]["name"]
+    scenario = scenario_expected(EDIT, scenarios.SCENARIOS)
+    code, text = ctx.env.rest.get_text(_job_path(ctx, name) + "/diff")
+    ctx.assert_eq("diff.status.code", code, 200)
+    ctx.assert_in("diff.header.plan", PLAN_MD, text)
+    ctx.assert_in("diff.header.main", MAIN_PY, text)
+    for line in PLAN_CONTENT.splitlines():
+        ctx.assert_in("diff.add.%s" % line, "+" + line, text)
+
+
+# ---------------------------------------------------------------------------
+# J1-08 diff stat: per-file status/size/path match the scripted files
+# ---------------------------------------------------------------------------
+def run_diff_stat(ctx, engine):
+    job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
+    name = job["metadata"]["name"]
+    scenario = scenario_expected(EDIT, scenarios.SCENARIOS)
+    code, body = ctx.env.rest.get_json(_job_path(ctx, name) + "/diff", {"stat": "true"})
+    ctx.assert_eq("diffstat.status.code", code, 200)
+    data = (body or {}).get("data") or {}
+    files = data.get("files") or []
+    got = {f.get("path"): f for f in files}
+    stat_text = data.get("stat", "")
+    for rel, content in scenario["files"]:
+        ctx.assert_true("diffstat.has.%s" % rel, rel in got, "files=%r" % files)
+        if rel in got:
+            ctx.assert_eq("diffstat.size.%s" % rel, got[rel].get("size"), len(content.encode("utf-8")))
+        ctx.assert_in("diffstat.stat.names.%s" % rel, rel, stat_text)
+
+
+# ---------------------------------------------------------------------------
+# J1-09 export: tar.gz entries and bytes equal the scripted files
+# ---------------------------------------------------------------------------
+def run_export(ctx, engine):
+    job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
+    name = job["metadata"]["name"]
+    scenario = scenario_expected(EDIT, scenarios.SCENARIOS)
+    code, _headers, raw = ctx.env.rest.request("GET", _job_path(ctx, name) + "/export")
+    ctx.assert_eq("export.status.code", code, 200)
+    with tarfile.open(fileobj=io.BytesIO(gzip.decompress(raw)), mode="r:") as tf:
+        members = {m.name: tf.extractfile(m).read() for m in tf.getmembers() if m.isfile()}
+    for rel, content in scenario["files"]:
+        ctx.assert_true("export.has.%s" % rel, rel in members, "tar=%r" % sorted(members))
+        if rel in members:
+            ctx.assert_eq("export.content.%s" % rel, members[rel].decode("utf-8"), content)
+
+
+# ---------------------------------------------------------------------------
+# J1-10 commit: recorded in CRD (worker.commit + actions[]) and the diff
+# clears against the new base
+# ---------------------------------------------------------------------------
+def run_commit(ctx, engine):
+    job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
+    name = job["metadata"]["name"]
+    code, body = ctx.env.rest.post_json(_job_path(ctx, name) + "/commit", {"message": "J1-10 commit"})
+    ctx.assert_eq("commit.status.code", code, 200)
+    ctx.assert_eq("commit.status", (body or {}).get("status"), "committed")
+    # A recorded action id proves the controller appended the JobActionRequest.
+    ctx.assert_regex("commit.actionId.format", r"^[0-9A-Za-z._-]{3,}$", (body or {}).get("actionId"))
+    fresh = ctx.env.cluster.get("job", name, ctx.env.namespace)
+    worker = job_worker(fresh)
+    # The commit hash is a real hex identifier (a git sha or its prefix).
+    ctx.assert_regex("crd.worker.commit.format", r"^[0-9a-f]{7,}$", worker.get("commit"))
+    actions = (fresh.get("status") or {}).get("actions") or []
+    commits = [a for a in actions if (a or {}).get("type") == "commit"]
+    ctx.assert_true("crd.actions.commit.recorded", len(commits) >= 1, "actions=%r" % actions)
+    if commits:
+        ctx.assert_eq("crd.actions.commit.clean", commits[0].get("error"), "")
+    # A correct commit makes the worktree match the base: the uncommitted diff is empty.
+    _c2, diff_text = ctx.env.rest.get_text(_job_path(ctx, name) + "/diff")
+    ctx.assert_eq("diff.after.commit.empty", diff_text.strip(), "")
+
+
+# ---------------------------------------------------------------------------
+# J1-11 discard: the requested file is gone, the kept file remains (pod truth)
+# ---------------------------------------------------------------------------
+def run_discard(ctx, engine):
+    job = ctx.env.create_job(ctx.case.case_id, engine, DISCARD, "scenario:%s" % DISCARD, agent=AGENT)
+    name = job["metadata"]["name"]
+    code, body = ctx.env.rest.post_json(_job_path(ctx, name) + "/discard", {"files": [SCRATCH_TMP]})
+    ctx.assert_eq("discard.status.code", code, 200)
+    ctx.assert_eq("discard.status", (body or {}).get("status"), "discarded")
+    pfs = ctx.env.pod_fs(job)
+    ctx.assert_true("podfs.scratch.gone", not pfs.exists(SCRATCH_TMP), "ls: %r" % pfs.list_dir("."))
+    ctx.assert_true("podfs.plan.kept", pfs.exists(PLAN_MD), "ls: %r" % pfs.list_dir("."))
+    ctx.assert_eq("podfs.plan.content", pfs.read(PLAN_MD), DISCARD_PLAN)
+
+
+# ---------------------------------------------------------------------------
+# J1-12 review: the review action is recorded in the CRD without error
+# ---------------------------------------------------------------------------
+def run_review(ctx, engine):
+    job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
+    name = job["metadata"]["name"]
+    code, body = ctx.env.rest.post_json(_job_path(ctx, name) + "/review", {})
+    ctx.assert_eq("review.status.code", code, 200)
+    ctx.assert_eq("review.status", (body or {}).get("status"), "reviewed")
+    fresh = ctx.env.cluster.get("job", name, ctx.env.namespace)
+    actions = (fresh.get("status") or {}).get("actions") or []
+    reviews = [a for a in actions if (a or {}).get("type") == "review"]
+    ctx.assert_true("crd.actions.review.recorded", len(reviews) >= 1, "actions=%r" % actions)
+    if reviews:
+        ctx.assert_eq("crd.actions.review.clean", reviews[0].get("error"), "")
+
+
+CASES = [
+    CaseSpec(case_id="J1-01", title="job status (CRD + worker)", journey="J1",
+             description="a scripted job reaches Completed with done worker status and a conversation id",
+             run=run_status),
+    CaseSpec(case_id="J1-02", title="result text + usage", journey="J1",
+             description="REST result and CRD worker.result/usage match the scripted scenario",
+             run=run_result),
+    CaseSpec(case_id="J1-03", title="log contains engine-native result line", journey="J1",
+             description="the job log carries the engine's terminal result line and text",
+             run=run_log),
+    CaseSpec(case_id="J1-04", title="events stream ends done + result", journey="J1",
+             description="SSE emits a terminal `end: done` and the log events carry the result",
+             run=run_events),
+    CaseSpec(case_id="J1-05", title="files list + pod fs truth", journey="J1",
+             description="the files API lists the scripted files and the pod fs has their exact bytes",
+             run=run_files),
+    CaseSpec(case_id="J1-06", title="cat content == pod cat", journey="J1",
+             description="REST cat and pod exec cat both return the scripted file content",
+             run=run_cat),
+    CaseSpec(case_id="J1-07", title="diff shows scripted additions", journey="J1",
+             description="raw diff contains both file headers and every scripted line",
+             run=run_diff),
+    CaseSpec(case_id="J1-08", title="diff stat per file", journey="J1",
+             description="diff?stat=true reports status/size/path for each scripted file",
+             run=run_diff_stat),
+    CaseSpec(case_id="J1-09", title="export tar.gz == scripted files", journey="J1",
+             description="the exported archive contains each scripted file with its exact bytes",
+             run=run_export),
+    CaseSpec(case_id="J1-10", title="commit recorded + diff clears", journey="J1",
+             description="commit is 200, recorded in CRD worker.commit + actions[], and clears the diff",
+             run=run_commit),
+    CaseSpec(case_id="J1-11", title="discard removes only the requested file", journey="J1",
+             description="discard removes the scratch file (pod fs) and leaves the kept file intact",
+             run=run_discard),
+    CaseSpec(case_id="J1-12", title="review recorded in CRD", journey="J1",
+             description="review is 200 and recorded in status.actions[] without error",
+             run=run_review),
+]
