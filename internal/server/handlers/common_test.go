@@ -138,6 +138,11 @@ func TestWriteWorkerError(t *testing.T) {
 			err:        &kubeadp.APIError{Status: http.StatusInternalServerError, Message: "boom"},
 			wantStatus: http.StatusBadGateway,
 		},
+		{
+			name:       "503 Service Unavailable passes through",
+			err:        &kubeadp.APIError{Status: http.StatusServiceUnavailable, Message: "not_ready"},
+			wantStatus: http.StatusServiceUnavailable,
+		},
 	}
 
 	for _, tt := range tests {

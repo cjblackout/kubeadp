@@ -37,6 +37,10 @@ pub enum EngineError {
     NotFound { run: RunId },
     /// A state/ordering conflict (one resume at a time, etc.).
     Conflict(String),
+    /// The engine cannot answer yet (e.g. the model listing is still cold
+    /// starting); the HTTP layer answers 503 `{"code":"not_ready"}` so a
+    /// client can tell "not ready yet" from "no models".
+    NotReady(String),
     /// Any other engine failure; maps to 500 `{"code":"internal"}`.
     Internal(String),
 }
@@ -53,6 +57,7 @@ impl fmt::Display for EngineError {
             }
             EngineError::NotFound { run } => write!(f, "no such run: '{run}'"),
             EngineError::Conflict(msg) => write!(f, "{msg}"),
+            EngineError::NotReady(msg) => write!(f, "{msg}"),
             EngineError::Internal(msg) => write!(f, "engine error: {msg}"),
         }
     }
@@ -77,6 +82,7 @@ impl EngineError {
 /// - `UnknownEngine` -> 400 `{"error","code":"unknown_engine","engine"}`,
 /// - `NotFound`    -> 404 `{"error","code":"not_found"}`,
 /// - `Conflict`    -> 409 `{"error","code":"conflict"}`,
+/// - `NotReady`    -> 503 `{"error","code":"not_ready"}`,
 /// - `Internal`    -> 500 `{"error","code":"internal"}`.
 pub fn to_response(err: &EngineError) -> Response {
     match err {
@@ -109,6 +115,11 @@ pub fn to_response(err: &EngineError) -> Response {
         EngineError::Conflict(msg) => (
             StatusCode::CONFLICT,
             Json(json!({ "error": msg, "code": "conflict" })),
+        )
+            .into_response(),
+        EngineError::NotReady(msg) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "error": msg, "code": "not_ready" })),
         )
             .into_response(),
         EngineError::Internal(msg) => (
@@ -153,6 +164,13 @@ mod tests {
 
         let res = to_response(&EngineError::Conflict("locked".to_string()));
         assert_eq!(res.status(), StatusCode::CONFLICT);
+
+        let res = to_response(&EngineError::NotReady("cold".to_string()));
+        assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let value: serde_json::Value =
+            serde_json::from_str(&body_string(res.into_body()).await).unwrap();
+        assert_eq!(value["code"], "not_ready");
+        assert_eq!(value["error"], "cold");
 
         let res = to_response(&EngineError::Internal("boom".to_string()));
         assert_eq!(res.status(), StatusCode::INTERNAL_SERVER_ERROR);

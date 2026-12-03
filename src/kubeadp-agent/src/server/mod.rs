@@ -930,9 +930,7 @@ async fn models_cmd(
             .into_response();
     };
     match run_blocking(move || {
-        let models = engine
-            .list_models(&config)
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        let models = engine.list_models(&config).map_err(anyhow::Error::new)?;
         Ok(commands::models::format_models_output(models))
     })
     .await

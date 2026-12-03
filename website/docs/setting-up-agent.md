@@ -43,6 +43,10 @@ spec:
 
 The `config` field is serialized to a config file inside the container. The `OPENCODE_CONFIG` environment variable is set automatically — you don't need to do anything else.
 
+The worker reads every opencode config file it can find — the Agent's own config file (`OPENCODE_CONFIG`) and the global config (`$XDG_CONFIG_HOME/opencode/opencode.json`, default `~/.config/opencode/opencode.json`) — and merges the models declared in each (as `provider/models/*` or a top-level `model`) with the engine's own `opencode models` listing, de-duplicating by model id. The Models tab and any model dropdown therefore show configured models even before the engine has finished its first (cold) listing.
+
+On a cold start the engine's listing may time out while the worker is still warming up. In that case the worker answers the models endpoint with `503 { "code": "not_ready" }`, the operator passes that through unchanged, and the dashboard shows **"Model list not ready yet"** and retries automatically — it does not claim the worker has no models. A listing that succeeds with no models stays an empty (successful) result.
+
 ### Model Format
 
 Models use the format **`provider/model-id`**:
