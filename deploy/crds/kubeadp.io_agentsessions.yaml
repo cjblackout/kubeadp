@@ -95,22 +95,8 @@ spec:
                   in seconds.
                 format: int32
                 minimum: 1
-                type: integer
-              engine:
-                allOf:
-                - enum:
-                  - opencode
-                  - agy
-                  - claude
-                - enum:
-                  - opencode
-                  - agy
-                  - claude
-                description: |-
-                  Engine specifies the execution engine (claude, agy, opencode).
-                  If omitted, the supervisor's default session engine applies.
-                type: string
-              failedCooldownSecs:
+                 type: integer
+               failedCooldownSecs:
                 description: FailedCooldownSecs specifies how long a failed session
                   stays failed before retrying.
                 format: int32

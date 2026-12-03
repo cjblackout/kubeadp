@@ -465,7 +465,7 @@ fn run_supervisor(config_path: Option<PathBuf>) {
     log_event(
         "supervisor",
         &format!(
-            "Starting Claude Supervisor (pid={}, sessions={})...",
+            "Starting session supervisor (pid={}, sessions={})...",
             std::process::id(),
             config.sessions.len()
         ),
@@ -489,15 +489,13 @@ fn run_supervisor(config_path: Option<PathBuf>) {
     };
     let state_root = core_config.state_root.clone();
 
-    // Initialize session states. Each session records the engine it resolved
-    // (per-session `engine` > `default_session_engine` > "claude", E5)
-    // so the sessions API and a restart keep the engine stable. The default
-    // may come from the supervisor config OR the worker-side core config file
-    // (the same resolution `run_session_iteration` applies at spawn time).
-    let default_session_engine = config
-        .default_session_engine
-        .clone()
-        .or_else(|| core_config.default_session_engine.clone());
+    // Initialize session states. There is no per-session engine and no silent
+    // fallback: every session runs on the Agent's resolved engine, passed by
+    // the operator as `AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE` (core config
+    // `default_session_engine`). This is the single source of truth that
+    // `run_session_iteration` resolves against at spawn time, so the seed
+    // below always agrees with the engine actually launched.
+    let agent_session_engine = core_config.default_session_engine.clone();
 
     // One-time import of the legacy JSON state file (the deprecated
     // `state_file` config key): imported once into the state db, then
@@ -515,7 +513,7 @@ fn run_supervisor(config_path: Option<PathBuf>) {
         }
     }
 
-    let state = {
+    let (state, recorded_session_engines) = {
         // Base state: restore the previous supervisor/session state (the
         // state survives a pod restart -- the real gain over the wiped /tmp
         // JSON file) or start fresh.
@@ -542,6 +540,16 @@ fn run_supervisor(config_path: Option<PathBuf>) {
         restored.supervisor_pid = std::process::id();
         restored.update_heartbeat();
         restored.status = "running".to_string();
+        // Capture the engine each persisted session was last recorded on,
+        // BEFORE the retain below drops state rows of API-applied sessions.
+        // An API session whose recorded engine differs from the Agent's engine
+        // is restarted on the Agent's engine with a fresh conversation (its
+        // engine-specific transcript is untouched -- nothing is deleted).
+        let recorded_session_engines: std::collections::HashMap<String, Option<String>> = restored
+            .sessions
+            .iter()
+            .map(|(name, s)| (name.clone(), s.engine.clone()))
+            .collect();
         restored
             .sessions
             .retain(|name, _| config.sessions.iter().any(|s| &s.name == name));
@@ -556,9 +564,11 @@ fn run_supervisor(config_path: Option<PathBuf>) {
             session_state.uptime_secs = None;
             session_state.last_health_result = None;
             session_state.status = SessionStatus::Starting;
-            session_state.engine = Some(sess.effective_engine(default_session_engine.as_deref()));
+            session_state.engine = agent_session_engine
+                .clone()
+                .filter(|s| !s.trim().is_empty());
         }
-        Arc::new(Mutex::new(restored))
+        (Arc::new(Mutex::new(restored)), recorded_session_engines)
     };
 
     // Write initial state (into the state database)
@@ -616,6 +626,32 @@ fn run_supervisor(config_path: Option<PathBuf>) {
                         &row.config_json,
                     ) {
                         Ok(cfg) => {
+                            // Engine isolation: a persisted session recorded on
+                            // another engine is restarted on the Agent's engine
+                            // with a fresh conversation. Its engine-specific
+                            // transcript is left on disk untouched (no data is
+                            // deleted); because transcripts are per-engine, the
+                            // new engine simply has no conversation to resume.
+                            if let Some(recorded) = recorded_session_engines
+                                .get(&row.name)
+                                .and_then(|e| e.clone())
+                                .filter(|e| !e.trim().is_empty())
+                            {
+                                let agent_eng = agent_session_engine
+                                    .clone()
+                                    .filter(|s| !s.trim().is_empty());
+                                if let Some(agent_eng) = agent_eng {
+                                    if recorded != agent_eng {
+                                        log_event(
+                                            &row.name,
+                                            &format!(
+                                                "Persisted session '{}' was recorded on engine '{}' but the Agent's engine is '{}'; restarting on '{}' with a new conversation (previous conversation kept, not deleted)",
+                                                row.name, recorded, agent_eng, agent_eng
+                                            ),
+                                        );
+                                    }
+                                }
+                            }
                             controls.insert(Arc::new(
                                 crate::orchestrate::session_control::SessionControl::with_source(
                                     cfg,

@@ -507,6 +507,41 @@ struct SessionIterationContext<'a> {
     paused: &'a Arc<AtomicBool>,
 }
 
+/// Resolves the engine a session must run on, enforcing engine isolation.
+///
+/// The session engine is ALWAYS the Agent's resolved engine, which the operator
+/// passes as `AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE` (core config
+/// `default_session_engine`). There is no per-session override and no silent
+/// fallback to another engine (claude/agy/opencode): when the Agent's engine is
+/// missing or empty this returns `Err` instead of defaulting, and an engine the
+/// pod does not register is likewise rejected. Callers log the returned
+/// `EngineError` and treat it as a spawn failure.
+fn resolve_session_engine(
+    core_config: &crate::core::config::Config,
+) -> Result<std::sync::Arc<dyn crate::engine::Engine>, crate::engine::EngineError> {
+    let agent_session_engine = core_config
+        .default_session_engine
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let agent_session_engine = match agent_session_engine {
+        Some(e) => e,
+        None => {
+            return Err(crate::engine::EngineError::Internal(
+                "no Agent engine configured (AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE unset); \
+                 a session always runs on its Agent's engine, never on a fallback"
+                    .to_string(),
+            ));
+        }
+    };
+    let registry = crate::engine::EngineRegistry::with_builtin(core_config);
+    registry.resolve(
+        crate::engine::RunKind::Session,
+        None,
+        Some(agent_session_engine),
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_session_iteration(
     session: &SessionConfig,
@@ -536,31 +571,17 @@ fn run_session_iteration(
         paused,
     };
 
-    // The engine this session runs on (E5 cross-use): per-session
-    // `engine` > `default_session_engine` > "claude". It selects the spawn
-    // args, the setup steps and the message-delivery format. claude is the
-    // historical supervisor PTY path; agy uses its live stream-json mode
+    // The engine this session runs on is ALWAYS the Agent's resolved engine:
+    // there is no per-session override and no silent fallback to another
+    // engine (engine isolation). The operator passes the Agent's engine as
+    // `AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE` (core config
+    // `default_session_engine`); this is the only source. It selects the
+    // spawn args, the setup steps and the message-delivery format. claude is
+    // the historical supervisor PTY path; agy uses its live stream-json mode
     // (`--print "" --input-format stream-json`) reading consecutive turns
     // from the PTY, supervised by the same crash/restart/backoff loop.
-    // `default_session_engine` may come from the supervisor config OR the
-    // worker-side core config file (mirror of `AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE`
-    // on the supervisor side); both are resolved here so the seed below agrees
-    // with the engine actually launched.
-    let default_session_engine = supervisor_config
-        .default_session_engine
-        .clone()
-        .or_else(|| {
-            crate::core::config::Config::load()
-                .ok()
-                .and_then(|c| c.default_session_engine)
-        });
     let core_config = crate::core::config::Config::load().unwrap_or_default();
-    let registry = crate::engine::EngineRegistry::with_builtin(&core_config);
-    let eng = match registry.resolve(
-        crate::engine::RunKind::Session,
-        session.engine.as_deref(),
-        default_session_engine.as_deref(),
-    ) {
+    let eng = match resolve_session_engine(&core_config) {
         Ok(e) => e,
         Err(e) => {
             log_event(
@@ -1870,7 +1891,6 @@ mod tests {
             name: name.to_string(),
             workdir: PathBuf::from("/tmp"),
             session_id: "id-test".to_string(),
-            engine: None,
             claude_binary: PathBuf::from("claude"),
             claude_args: vec![],
             agy_binary: std::path::PathBuf::from("agy"),
@@ -1989,5 +2009,255 @@ mod tests {
         } else {
             std::env::remove_var("A2A_SELF_NAME");
         }
+    }
+
+    // -- Engine isolation: a session always runs on its Agent's engine, and no
+    //    other engine's binary may be launched for it. --
+
+    static ISO_DIR_COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    fn iso_test_dir() -> PathBuf {
+        let cnt = ISO_DIR_COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::SystemTime::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "session_engine_iso_{}_{}_{}",
+            std::process::id(),
+            cnt,
+            nanos
+        ));
+        std::fs::create_dir_all(&dir).expect("create test dir");
+        dir
+    }
+
+    /// A tiny executable shell script that just succeeds (used as a stand-in
+    /// engine binary so `session_command` / spawn can be exercised without a
+    /// real engine).
+    fn iso_fake_binary(dir: &Path, name: &str) -> PathBuf {
+        let bin = dir.join(name);
+        std::fs::write(&bin, "#!/bin/sh\nexit 0\n").expect("write fake engine binary");
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = std::fs::metadata(&bin)
+            .expect("fake engine binary")
+            .permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&bin, perms).expect("chmod fake engine binary");
+        bin
+    }
+
+    /// Same, but records which binary was launched (its `argv[0]`, i.e. the
+    /// full path the engine resolves to) by appending to `record`, then
+    /// succeeds. Lets a test assert exactly WHICH engine binary was invoked.
+    fn iso_fake_binary_record(dir: &Path, name: &str, record: &Path) -> PathBuf {
+        let bin = dir.join(name);
+        let record = record.to_string_lossy().to_string();
+        std::fs::write(
+            &bin,
+            format!("#!/bin/sh\necho \"$0\" >> {record}\nexit 0\n"),
+        )
+        .expect("write recording fake engine binary");
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = std::fs::metadata(&bin)
+            .expect("fake engine binary")
+            .permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&bin, perms).expect("chmod fake engine binary");
+        bin
+    }
+
+    fn iso_session_config(dir: &Path) -> SessionConfig {
+        SessionConfig {
+            name: "iso-session".to_string(),
+            workdir: dir.to_path_buf(),
+            session_id: "iso-1234".to_string(),
+            claude_binary: dir.join("claude"),
+            claude_args: vec![],
+            agy_binary: dir.join("agy"),
+            env: std::collections::HashMap::new(),
+            session_file: None,
+            transcript_path: None,
+            memory_file: None,
+            instructions_file: None,
+            readiness_poll_secs: 5.0,
+            hang_timeout_secs: 0.0,
+            kill_grace_secs: 5.0,
+            pty_eof_grace_secs: 10.0,
+            kill_wait_secs: 15.0,
+            sandbox: true,
+            grants: None,
+            base_backoff_secs: 2.0,
+            max_backoff_secs: 60.0,
+            healthy_run_secs: 30.0,
+            max_crashes: 5,
+            crash_window_secs: 60.0,
+            prefix_output: false,
+            failed_cooldown_secs: 300.0,
+            backoff_window_secs: 600.0,
+            resume_fail_quarantine_after: 5,
+            resume_fail_uptime_secs: 5.0,
+        }
+    }
+
+    /// A core `Config` whose default session engine (the Agent's engine) is
+    /// `engine`, with a distinct fake binary per engine so a cross-engine
+    /// selection would be detectable. `state_root` is the (existing) dir so an
+    /// opencode `serve` state file can be written.
+    fn iso_agent_config(dir: &Path, engine: Option<&str>) -> crate::core::config::Config {
+        crate::core::config::Config {
+            claude_path: iso_fake_binary(dir, "claude"),
+            agy_path: iso_fake_binary(dir, "agy"),
+            opencode_path: iso_fake_binary(dir, "opencode"),
+            state_root: dir.to_path_buf(),
+            default_session_engine: engine.map(str::to_string),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn session_engine_isolation_uses_agent_engine_only() {
+        // For each built-in engine, when the Agent's engine is that engine the
+        // resolved engine MUST be that engine and its launch plan MUST name that
+        // engine's own binary -- never another engine's binary.
+        let dir = iso_test_dir();
+        for engine in ["claude", "agy", "opencode"] {
+            let cfg = iso_agent_config(&dir, Some(engine));
+            let resolved = resolve_session_engine(&cfg).unwrap_or_else(|e| panic!("{engine}: {e}"));
+            assert_eq!(resolved.id(), engine, "resolved engine id");
+
+            // Point the binary this engine launches at a distinct fake; the
+            // other engines' binaries stay distinct, so a cross-engine launch
+            // plan would name one of them.
+            let agent_bin = iso_fake_binary(&dir, &format!("agent-{engine}"));
+            let mut session = iso_session_config(&dir);
+            match engine {
+                "claude" => session.claude_binary = agent_bin.clone(),
+                "agy" => session.agy_binary = agent_bin.clone(),
+                _ => {} // opencode launches config.opencode_path (set in cfg)
+            }
+            let plan = resolved
+                .session_command(&session, crate::engine::ResumeMode::Start)
+                .unwrap_or_else(|e| panic!("{engine}: session_command: {e}"));
+            let plan_program = plan.program.to_string_lossy().to_string();
+
+            // The launch plan names the Agent engine's own binary...
+            if engine == "opencode" {
+                assert_eq!(
+                    plan_program,
+                    cfg.opencode_path.to_string_lossy().to_string(),
+                    "{engine}: plan program"
+                );
+            } else {
+                assert_eq!(
+                    plan_program,
+                    agent_bin.to_string_lossy().to_string(),
+                    "{engine}: plan program"
+                );
+            }
+            // ...and NOT any of the other engines' default binary names.
+            for other in ["claude", "agy", "opencode"] {
+                if other != engine {
+                    assert!(
+                        !plan_program.ends_with(&format!("/{other}")),
+                        "{engine}: launch plan points at another engine's binary: {plan_program}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn session_engine_isolation_invoked_binary_is_the_agent_engine() {
+        // Prove end-to-end (without a real engine) that the resolved engine
+        // launches the Agent engine's binary: the fake records its invocation,
+        // and we assert it is the Agent engine's, not another engine's.
+        let dir = iso_test_dir();
+        let record = dir.join("invoked");
+
+        // Agent engine = claude. Point claude's binary at a fake that records
+        // how it was invoked; agy/opencode stay distinct (and are not invoked).
+        let claude_bin = iso_fake_binary_record(&dir, "claude", &record);
+        let cfg = crate::core::config::Config {
+            claude_path: claude_bin.clone(),
+            agy_path: iso_fake_binary(&dir, "agy"),
+            opencode_path: iso_fake_binary(&dir, "opencode"),
+            state_root: dir.to_path_buf(),
+            default_session_engine: Some("claude".to_string()),
+            ..Default::default()
+        };
+
+        let resolved = resolve_session_engine(&cfg).expect("resolve the agent engine (claude)");
+        assert_eq!(resolved.id(), "claude");
+
+        let mut session = iso_session_config(&dir);
+        session.claude_binary = claude_bin.clone();
+        let plan = resolved
+            .session_command(&session, crate::engine::ResumeMode::Start)
+            .expect("claude session command");
+        assert_eq!(
+            plan.program, claude_bin,
+            "claude must launch the agent engine's (claude) binary"
+        );
+
+        // Run the plan's program once; the fake records its argv[0].
+        let _proc_lock = crate::core::reaper::lock_proc_child_tests();
+        let status = Command::new(&plan.program)
+            .args(&plan.args)
+            .spawn()
+            .expect("spawn claude fake binary")
+            .wait()
+            .expect("wait");
+        assert!(status.success(), "claude fake binary should succeed");
+
+        // The fake recorded the launched program's `argv[0]` (full path). Its
+        // basename MUST be the Agent engine's (claude) binary, and no other
+        // engine's binary may appear in the record.
+        let program_base = plan
+            .program
+            .file_name()
+            .map(|b| b.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let record_text = std::fs::read_to_string(&record).unwrap_or_default();
+        let invoked: Vec<String> = record_text
+            .lines()
+            .map(|p| {
+                std::path::Path::new(p)
+                    .file_name()
+                    .map(|b| b.to_string_lossy().to_string())
+                    .unwrap_or_else(|| p.to_string())
+            })
+            .collect();
+        assert!(
+            invoked.contains(&program_base),
+            "the claude (agent) engine binary must be the one invoked: {invoked:?} (expected {program_base})"
+        );
+        assert!(
+            !invoked.iter().any(|b| b == "agy" || b == "opencode"),
+            "another engine's binary must not be invoked: {invoked:?}"
+        );
+    }
+
+    #[test]
+    fn session_engine_isolation_refuses_without_an_agent_engine() {
+        // No Agent engine (AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE unset): the
+        // session must be refused, NOT silently started on claude/agy/opencode.
+        let dir = iso_test_dir();
+        let record = dir.join("invoked");
+        let cfg = iso_agent_config(&dir, None);
+        let err = resolve_session_engine(&cfg)
+            .err()
+            .expect("must refuse when no Agent engine is configured");
+        assert!(
+            matches!(err, crate::engine::EngineError::Internal(_)),
+            "{err:?}"
+        );
+        // Nothing was launched: the record stays empty (no fallback engine ran).
+        assert!(
+            std::fs::read_to_string(&record)
+                .map(|s| s.trim().is_empty())
+                .unwrap_or(true),
+            "no engine binary may be invoked without an Agent engine"
+        );
     }
 }

@@ -425,7 +425,6 @@ export const mockAgentSessions: AgentSession[] = [
       agentRef: 'orchestrator-agent',
       repoURL: 'https://github.com/cjblackout/kubeadp.git',
       repoRef: 'main',
-      engine: 'opencode',
       sandbox: true,
       readinessPollSecs: 2,
       hangTimeoutSecs: 300,
@@ -454,7 +453,6 @@ export const mockAgentSessions: AgentSession[] = [
     ],
     spec: {
       agentRef: 'orchestrator-agent',
-      engine: 'opencode',
       sandbox: true,
       suspended: false,
     },
