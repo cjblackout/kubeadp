@@ -41,6 +41,7 @@ spec:
     supervisor:
       defaultSandbox: true
       heartbeatIntervalSecs: 30
+      # legacySessionPrefix: old-prefix   # keep pre-scheme session ids/prefixes for old workspaces
 ```
 
 The controller manages the pieces of the orchestrator and keeps them in step with the spec:
@@ -62,7 +63,6 @@ kind: AgentSession
 metadata: {name: homepage, namespace: agents}
 spec:
   agentRef: {name: orchestrator}      # immutable
-  engine: claude
   repo: {url: https://github.com/org/repo.git, ref: main}   # a real clone used as the session's workdir
   sandbox: true
   grants:                             # what a sandboxed session may still use
@@ -76,7 +76,13 @@ spec:
 
 The controller mirrors the session's live state from the supervisor's sessions API (`phase`, `pid`, `uptimeSecs`, `restartCount`, `lastExitReason`, health) into the status. When the orchestrator daemon advertises the `sessions.apply` feature (`Agent.status.worker.features`), the controller applies session configuration live via `PUT /api/v1/sessions/{name}` and deletes it via `DELETE /api/v1/sessions/{name}` without rolling the orchestrator pod (except for changes to `spec.repo` or `spec.instructions`, which require pod resources/mounts). The `Applied` condition reports `Applied`, `AppliedPendingRestart` (during migration from file-defined sessions), `RequiresPodRoll`, or `ApplyFailed`. On older daemons without `sessions.apply`, the controller renders every AgentSession into the orchestrator's supervisor ConfigMap (the pod rolls when it changes). `spec.suspended: true` stops the session without restarting the pod; the supervisor's crash handling (`maxCrashes`, `crashWindowSecs`, `failedCooldownSecs`, `hangTimeoutSecs`) is tunable per session.
 
+A session always runs with the **engine of the Agent it references** — there is no per-session engine override. The Agent's `spec.engine` is the single source of truth (it must match `spec.worker.defaultEngine` when both are set); the session status reports the engine the supervisor actually uses in `status.engine` and whether it is ready in `status.engineReady`.
+
 A session on a `worker` Agent is refused (condition `AgentReady=False`, reason `NotOrchestrator`).
+
+### Legacy session prefix
+
+A workspace that stored its transcripts and state under a pre-scheme prefix can keep its old session id and remote prefix after an upgrade: set `orchestrator.supervisor.legacySessionPrefix` on the orchestrator Agent to the prefix the workspace used. New workspaces always use the current derivation, so only set this on Agents whose sessions were created before the current scheme. The field is unset by default and has no effect on new sessions.
 
 ## Orchestrator and workers: `peerGroup`
 
@@ -216,7 +222,11 @@ When the job messages another agent, `mcp-a2a` presents one of its jobsets. A re
 
 ## From the dashboard
 
-Sessions live on the **Agent page** of the orchestrator they belong to: an **Sessions** tab lists the agent's sessions as collapsible sections, one per session. Each section header shows the session's name, status (phase), engine and the session actions (start/stop, restart, delete). Opening a section expands it and shows a **terminal cockpit** inline; only one section is open at a time, and closing or switching a section disconnects its terminal. The **New session** action in the agent header opens the inline create form. The Agent page also shows the orchestrator's role and settings, and hides the worker-only tabs (jobs). When creating an Agent or AgentTemplate with `role: orchestrator`, worker-only settings (`spec.worker`) do not apply and are hidden in the form; orchestrator-specific settings (`spec.orchestrator`) are shown instead.
+Sessions live on the **Agent page** of the orchestrator they belong to: a **Sessions** tab lists the agent's sessions as collapsible sections, one per session. Each section header shows the session's name, status (phase), engine and the session actions (start/stop, restart, delete). Opening a section expands it and shows a **terminal cockpit** inline; only one section is open at a time, and closing or switching a section disconnects its terminal. The **New session** action in the agent header opens the inline create form. The Agent page also shows the orchestrator's role and settings, and hides the worker-only tabs (jobs). When creating an Agent or AgentTemplate with `role: orchestrator`, worker-only settings (`spec.worker`) do not apply and are hidden in the form; orchestrator-specific settings (`spec.orchestrator`) are shown instead.
+
+### Engine login on the Agent page
+
+Each engine signs in through its **own** login flow, proxied by the server to the Agent's worker surface (`worker/auth/start`, `auth/code`, `auth/cancel`): `agy` opens its OAuth flow, `opencode` uses a device code you enter on the provider page, and `claude` runs a guided flow in the terminal. The **Auth** tab on the Agent page shows the login state per engine (`status.worker.auth`) and walks through the flow of the Agent's engine. A surface an engine does not support answers `501` — there is no fallback to another engine's flow.
 
 The REST API maps Kubernetes API status errors to standard HTTP status codes (`422` for validation/Invalid errors, `409` for AlreadyExists/Conflict, `404` for NotFound, `400` for BadRequest, `403` for Forbidden, `429` for TooManyRequests).
 

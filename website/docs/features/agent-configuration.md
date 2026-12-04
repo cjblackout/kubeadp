@@ -162,6 +162,7 @@ spec:
 |-------|------|---------|-------------|
 | `maxConcurrentJobs` | *int32 | - | Maximum number of Jobs running simultaneously. See [Concurrency & Quota](concurrency-quota.md) |
 | `quota` | *QuotaConfig | - | Rate limiting for Job starts. See [Concurrency & Quota](concurrency-quota.md) |
+| `stallPolicy` | *StallPolicy | - | How stalled Jobs on this Agent are retried and aborted (threshold, retries, backoff). Jobs and the KubeadpConfig can override it. See [Job Actions](job-actions.md#stalled-jobs-automatic-retry-backoff-and-abort) |
 
 ### Persistence and Lifecycle
 

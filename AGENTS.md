@@ -31,6 +31,11 @@ kubeadp brings Agentic AI capabilities into the Kubernetes ecosystem. By leverag
 5. **KubeadpConfig** - Cluster-scoped system-level configuration (optional, singleton named `cluster`)
 6. **AgentSession** - A supervised interactive session on an **orchestrator** Agent (not a Job)
 7. **Registry** - Catalog of images, skills and plugins for assembling Agents
+8. **Project** - Namespaced bundle of shared Agent configuration (display name, Git repos, contexts, skills, plugins, credentials, ExternalSecrets); every Agent belongs to at least one project (`spec.projects`, default `default`, auto-created). The controller only maintains Project status (`Valid` condition); the Agent controller injects the config (prepended to the Agent's own).
+
+### Projects and the workspace layout
+
+Agent workspaces keep repository checkouts under `<workspaceDir>/projects/` (`repo_sync.go`); the default project repository is `<workspaceDir>/projects/workspace`, created once by the server pod (empty initial commit on `main`). A legacy checkout at the old direct path `<workspaceDir>/<name>` (including `<workspaceDir>/workspace`) is moved into the projects directory with the old path kept as a compatibility symlink; sub-path or absolute context mounts are unchanged and a context mount path that would collide with the projects directory is rejected. Job project resolution (`job_submit_pod.go jobProject`): `spec.project` > `kubeadp.io/project` annotation > the Agent Git-context repo when exactly one lives below the workspace dir > default project `workspace` — with several repos none is picked, so name the project explicitly.
 
 ### The Job model (a Job is one worker job)
 
@@ -43,13 +48,18 @@ A `Job` is bound one to one to a job on its Agent's `kubeadp-agent` worker, and 
 - **Lost:** if the worker no longer knows the job (for example a restart without persistence) the Job fails with worker status `lost`; enable Agent persistence to keep jobs across restarts.
 - **State truth:** `syncWorkerJob` and `Reconcile` drive non-terminal Jobs through the pure `decideJobState` function (`job_state.go`), requiring liveness evidence (`status.worker.live`), tracking `status.worker.observedAt`/`bootId`, bounding all non-terminal requeues to `<= 30s`, and re-enqueuing non-terminal Jobs/Sessions on Agent Pod changes and every `60s` (`PeriodicReenqueuer`).
 - **Condition & status resilience:** every condition is normalized with `sanitizeCondition`, status writes use `updateStatusWithFallback` (conflict retry + minimal fallback), and reconcilers are wrapped with `recoverReconcile` (`ReconcileError`).
-- Engine is selectable only on Agent/AgentTemplate (`spec.engine`), never per Job.
+- Engine is selectable only on Agent/AgentTemplate (`spec.engine`), never per Job and never per AgentSession (a session always runs the engine of its Agent; `AgentSession.spec.engine` was removed — `status.engine`/`status.engineReady` report the engine the supervisor uses).
+- **Stalled jobs:** `decideJobState` flags a stalled run (no progress for `stallPolicy.threshold`, no busy child), then retries it with backoff and aborts after `stallPolicy.maxRetries` (`Failed`, reason `JobStalled`); progress lives in `status.stall` and survives restarts. Policy precedence: Job > Agent/template > KubeadpConfig `workerDefaults` > built-in defaults; execution-starting actions (retry) that wait for admission show `ActionQueued` and only time out after 30m when the wait can never progress (suspended Agent / server not ready).
 
 ### Agent roles and sessions
 
 `Agent.spec.role` is `worker` (default; runs `kubeadp-agent worker`, the job API) or `orchestrator` (runs `kubeadp-agent orchestrate`; supervises interactive sessions, A2A, optional ttyd and preview ports; configured by `spec.orchestrator`). `role` is immutable. `AgentSession` resources exist on orchestrator Agents only; when the daemon advertises `sessions.apply` in `Agent.status.worker.features`, `AgentSessionReconciler` applies and deletes sessions live via the daemon API (rolling the pod only for `spec.repo` or `spec.instructions` changes), whereas older daemons fall back to the orchestrator ConfigMap (`orchestrator.go`, `orchestrator_reconcile.go`).
 
 The session terminal cockpit (dashboard session page + `kubeoc session attach`) attaches over WebSocket to `GET /api/v1/namespaces/{ns}/agentsessions/{name}/terminal` (`agentsessions/terminal` subresource; `get` for read-only, `update` additionally for read-write). The server handler (`agentsession_terminal_handler.go`) bridges to the orchestrator's `/api/v1/sessions/{name}/attach` endpoint with the Agent's bearer token, forwarding binary (terminal) and text (state/resize/error) frames both ways.
+
+### Worker status, conditions, instructions and mount visibility
+
+`worker_sync.go` mirrors the worker's `/api/v1/info` view into `Agent.status.worker` (capacity, disk, toolchains, per-engine `capabilities` and `auth`, `models`, `quota`, `projects`, `remoteControl`, `instructions`) and sets the Agent conditions `WorkerReachable`, `WorkerSyncStale`, `InstructionsLoaded` (reasons `Loaded`/`NotConfigured`/`Missing`; `False`+`Missing` raises Warning event `InstructionsMissing`) and `MountsVisible` (`Visible`/`Invisible`). `mount_visibility.go` inspects the Agent/template `podSpec.extraVolumeMounts`, credential mounts and `extraEnv` against what a job sandbox can see (jobs get a private `/tmp` and their own `HOME`; controller-created mounts are always visible and never reported) and names each invisible mount or allow-listed env var in the condition message with the fix. Global-instruction files come from `orchestrator.instructions` (ConfigMap keys `global.md` and `session-<name>.md` mounted at `/etc/kubeadp-agent/instructions`, user-owned ConfigMaps, pod rolls on data change); the worker's view of them is reported in `status.worker.instructions` (`state`/`path`/`reason`/`sizeBytes`).
 
 ### Credentials and trust between Agents
 
@@ -78,7 +88,7 @@ Key behaviors:
 
 ### Agent Configuration (Summary)
 
-Key Agent spec fields: `templateRef`, `profile`, `kubeadpImage` (initializes `/tools` with kubeadp-agent + opencode when provisioning is needed), `executorImage` (worker container; default == kubeadp image), `agentImage`/`attachImage` (deprecated, ignored), `command` (optional, has default), `workspaceDir` (required), `port` (default: 4096), `extraPorts` (additional Service/Deployment ports for DinD, VS Code, etc.), `persistence`, `suspend`, `standby` (automatic suspend/resume lifecycle), `contexts`, `skills` (external SKILL.md sources from Git repos, auto-injects `skills.paths` into OpenCode config), `plugins` (OpenCode plugins installed via npm; controller creates a plugin-init container that runs `npm install` into a shared `/plugins` volume, loads via `file:///plugins/node_modules/<package>` path into OpenCode config's `plugin` array — executor container does not need npm), `config` (inline YAML/JSON object → `/tools/opencode.json`), `credentials`, `caBundle`, `proxy`, `imagePullSecrets`, `podSpec`, `serviceAccountName`, `maxConcurrentJobs`, `quota`, `share` (shareable terminal link).
+Key Agent spec fields: `templateRef`, `profile`, `engine` (opencode|agy|claude; single source of truth, must match `worker.defaultEngine` when both set), `role` (worker|orchestrator, immutable), `projects` (project references; default `default`, MinItems 1), `kubeadpImage` (initializes `/tools` with kubeadp-agent + opencode when provisioning is needed), `executorImage` (worker container; default == kubeadp image), `agentImage`/`attachImage` (deprecated, ignored), `command` (optional, has default), `workspaceDir` (required), `port` (default: 4096), `extraPorts` (additional Service/Deployment ports for DinD, VS Code, etc.), `persistence`, `suspend`, `standby` (automatic suspend/resume lifecycle), `contexts`, `skills` (external SKILL.md sources from Git repos, auto-injects `skills.paths` into OpenCode config), `plugins` (OpenCode plugins installed via npm; controller creates a plugin-init container that runs `npm install` into a shared `/plugins` volume, loads via `file:///plugins/node_modules/<package>` path into OpenCode config's `plugin` array — executor container does not need npm), `config` (inline YAML/JSON object → `/tools/opencode.json`), `credentials`, `caBundle`, `proxy`, `imagePullSecrets`, `podSpec`, `serviceAccountName`, `maxConcurrentJobs`, `quota` (start-rate pair and/or provider enforcement), `worker` (daemon config incl. `sandbox.roPaths`/`envAllow` and `stallPolicy`; forbidden on orchestrators), `share` (shareable terminal link).
 
 > See `website/docs/features.md` for detailed YAML examples of Agent configuration, proxy, credentials, concurrency, quota, persistence, and Git auto-sync.
 
@@ -395,6 +405,7 @@ Rules:
 | `website/docs/getting-started.md` | Helm installation, first-use examples |
 | `CONTRIBUTING.md` | Local development setup, contributor workflow |
 | `website/docs/features.md` | Context, concurrency, quota, pod config, server mode |
+| `website/docs/features/projects.md` | Project CR, projects/ workspace layout, job project resolution |
 | `docs/agent-images.md` | Agent image changes |
 | `website/docs/security.md` | RBAC, credentials |
 | `website/docs/architecture.md` | System design, API reference |

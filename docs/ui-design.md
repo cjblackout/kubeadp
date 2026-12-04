@@ -46,3 +46,20 @@ The `ConfirmDialog` component supports three variants that map to this color sys
 - `default` → `primary-600` (blue)
 - `danger` → `red-600`
 - `warning` → `amber-600`
+
+## Theme (light / dark)
+
+The dashboard is fully themeable and ships three modes: **system** (default, follows
+`prefers-color-scheme`), **light** and **dark**. The switch lives in the header
+(`Layout.tsx`); the choice is stored in `localStorage` under the key `kubeadp-theme`
+(`ui/src/utils/theme.ts`).
+
+- **Class-driven dark mode.** Tailwind runs with `darkMode: 'class'`; `applyTheme` toggles
+  the `dark` class on `document.documentElement`. Every component styles both modes with
+  `dark:` variants — never assume a light-only look.
+- **Terminals and canvases.** Terminal panels (`TerminalPanel`, `SessionTerminal`,
+  `LogViewer`, `JobDiffViewer`, `YamlViewer`) keep their own dark-suitable palettes in both
+  modes so output remains readable.
+- **New components** must carry the `dark:` variant for every background, border and text
+  color they set. The switch buttons in `Layout` carry `data-testid="theme-<mode>"` for
+  tests.

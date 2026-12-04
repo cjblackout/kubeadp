@@ -145,4 +145,21 @@ controller inspects the Agent's (and its template's) `podSpec.extraVolumeMounts`
 
 The dashboard Agent page renders these conditions in plain words.
 
+### All Agent conditions at a glance
+
+| Condition | Meaning |
+|---|---|
+| `ServerReady` / `ServerHealthy` | The server Deployment is rolled out and its API answers. |
+| `Suspended` | The Agent is suspended (`spec.suspend` or standby). |
+| `StandbyConfigWarning` | A standby configuration problem (agent still runs, but the lifecycle is misconfigured). |
+| `WorkerReachable` | The controller can reach the worker API inside the Agent pod. |
+| `WorkerSyncStale` | The worker status the controller mirrors is stale (the worker stopped reporting). |
+| `InstructionsLoaded` | Global instructions state (`Loaded`, `NotConfigured`, `Missing`). |
+| `MountsVisible` | Whether every mount and allow-listed environment variable is visible to jobs (`Visible`, `Invisible`). |
+| `TeamValid` | Peer-group/team membership checks pass (orchestrator peers). |
+| `AdoptionCapped` | An orchestrator stopped adopting peer jobs because `adoption.maxActiveJobs` is reached. |
+| `QuotaOK` | Provider quota state is healthy (flips when quota is exhausted or the provider cannot be reached). |
+
+See [Concurrency & Quota](concurrency-quota.md) for the quota conditions on Jobs (`QuotaWarning`, `QuotaDenied`) and [Job Actions](job-actions.md) for the job lifecycle conditions (`ActionQueued`, `JobStalled`).
+
 See [Getting Started](../getting-started.md) for a complete walkthrough.

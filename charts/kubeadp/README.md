@@ -171,6 +171,7 @@ Agent images are configured in Agent CRDs, not in this Helm chart. The server co
 | `kubeadpConfig.create` | Create default KubeadpConfig | `true` |
 | `kubeadpConfig.systemImage.image` | System image for init containers | `""` (uses controller image) |
 | `kubeadpConfig.systemImage.imagePullPolicy` | System image pull policy | `IfNotPresent` |
+| `kubeadpConfig.workerDefaults.stallPolicy.*` | Cluster-wide defaults for the stalled-job policy (`enabled`, `threshold`, `maxRetries`, `backoff`, `backoffMax`). Jobs whose own `spec.stallPolicy` or Agent/Template `worker.stallPolicy` does not set a field inherit these. Precedence: job > agent/template > these defaults > built-in defaults (`enabled=true`, `threshold=20m`, `maxRetries=2`, `backoff=1m`, `backoffMax=10m`). | unset |
 
 ### Cleanup Configuration
 
@@ -353,6 +354,11 @@ kubeoc job logs <job-name> -n kubeadp-system
 # Describe Job for events
 kubectl describe job <job-name> -n kubeadp-system
 ```
+
+A Job failed with reason `JobStalled` was retried automatically and aborted after
+`stallPolicy.maxRetries` stalled attempts. Raise `threshold`/`maxRetries` on the Job or
+the Agent, or set `stallPolicy.enabled: false` (or `kubeadpConfig.workerDefaults.stallPolicy.enabled: false`)
+to only flag stalls. Check `status.stall` for the attempt history.
 
 ### Agent not ready
 
