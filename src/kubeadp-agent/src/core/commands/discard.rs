@@ -374,6 +374,7 @@ mod tests {
             hindsight_query: None,
             sandbox_info: None,
             engine: None,
+            finished_at: None,
         };
         meta.save(&state_dir).unwrap();
         (state_dir, wt)

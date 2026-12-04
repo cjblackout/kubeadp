@@ -1245,6 +1245,7 @@ async fn dead_pid_job_returns_computed_self_terminated_in_get_and_list() {
         hindsight_query: None,
         sandbox_info: None,
         engine: None,
+        finished_at: None,
     };
     meta.save(&hcfg.config.state_root).unwrap();
 

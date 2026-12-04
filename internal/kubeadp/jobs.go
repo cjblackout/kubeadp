@@ -64,20 +64,28 @@ type StartRequest struct {
 
 // Job represents the job record returned by Start, Get, and List.
 type Job struct {
-	JobID       string          `json:"job_id"`
-	Status      string          `json:"status"`
-	Project     string          `json:"project,omitempty"`
-	Prompt      string          `json:"prompt,omitempty"`
-	Engine      string          `json:"engine,omitempty"`
-	CreatedAt   string          `json:"created_at,omitempty"`
-	StartedAt   string          `json:"started_at,omitempty"`
-	CompletedAt string          `json:"completed_at,omitempty"`
-	ExitCode    *int            `json:"exit_code,omitempty"`
-	Error       string          `json:"error,omitempty"`
-	JobsetID    string          `json:"jobset_id,omitempty"`
-	Origin      string          `json:"origin,omitempty"`
-	Live        *JobLiveness    `json:"live,omitempty"`
-	Raw         json.RawMessage `json:"-"`
+	JobID          string          `json:"job_id"`
+	Status         string          `json:"status"`
+	Project        string          `json:"project,omitempty"`
+	Prompt         string          `json:"prompt,omitempty"`
+	Engine         string          `json:"engine,omitempty"`
+	Model          string          `json:"model,omitempty"`
+	Branch         string          `json:"branch,omitempty"`
+	Worktree       string          `json:"worktree_path,omitempty"`
+	ConversationID string          `json:"conversation_id,omitempty"`
+	CreatedAt      string          `json:"created_at,omitempty"`
+	StartedAt      string          `json:"started_at,omitempty"`
+	CompletedAt    string          `json:"completed_at,omitempty"`
+	FinishedAt     string          `json:"finished_at,omitempty"`
+	ElapsedSeconds int64           `json:"elapsed_seconds,omitempty"`
+	Commit         string          `json:"commit,omitempty"`
+	Commits        []string        `json:"commits,omitempty"`
+	ExitCode       *int            `json:"exit_code,omitempty"`
+	Error          string          `json:"error,omitempty"`
+	JobsetID       string          `json:"jobset_id,omitempty"`
+	Origin         string          `json:"origin,omitempty"`
+	Live           *JobLiveness    `json:"live,omitempty"`
+	Raw            json.RawMessage `json:"-"`
 }
 
 // UnmarshalJSON implements custom unmarshaling to handle { "job": { ... } } or flat { "job_id": ... }
@@ -85,33 +93,49 @@ func (j *Job) UnmarshalJSON(b []byte) error {
 	j.Raw = append(j.Raw[:0], b...)
 	var wrapper struct {
 		Job *struct {
-			JobID       string       `json:"job_id"`
-			Status      string       `json:"status"`
-			Project     string       `json:"project"`
-			Prompt      string       `json:"prompt"`
-			Engine      string       `json:"engine"`
-			CreatedAt   string       `json:"created_at"`
-			StartedAt   string       `json:"started_at"`
-			CompletedAt string       `json:"completed_at"`
-			ExitCode    *int         `json:"exit_code"`
-			Error       string       `json:"error"`
-			JobsetID    string       `json:"jobset_id"`
-			Origin      string       `json:"origin"`
-			Live        *JobLiveness `json:"live"`
+			JobID          string       `json:"job_id"`
+			Status         string       `json:"status"`
+			Project        string       `json:"project"`
+			Prompt         string       `json:"prompt"`
+			Engine         string       `json:"engine"`
+			Model          string       `json:"model"`
+			Branch         string       `json:"branch"`
+			Worktree       string       `json:"worktree_path"`
+			ConversationID string       `json:"conversation_id"`
+			CreatedAt      string       `json:"created_at"`
+			StartedAt      string       `json:"started_at"`
+			CompletedAt    string       `json:"completed_at"`
+			FinishedAt     string       `json:"finished_at"`
+			ElapsedSeconds int64        `json:"elapsed_seconds"`
+			Commit         string       `json:"commit"`
+			Commits        []string     `json:"commits"`
+			ExitCode       *int         `json:"exit_code"`
+			Error          string       `json:"error"`
+			JobsetID       string       `json:"jobset_id"`
+			Origin         string       `json:"origin"`
+			Live           *JobLiveness `json:"live"`
 		} `json:"job"`
-		JobID       string       `json:"job_id"`
-		Status      string       `json:"status"`
-		Project     string       `json:"project"`
-		Prompt      string       `json:"prompt"`
-		Engine      string       `json:"engine"`
-		CreatedAt   string       `json:"created_at"`
-		StartedAt   string       `json:"started_at"`
-		CompletedAt string       `json:"completed_at"`
-		ExitCode    *int         `json:"exit_code"`
-		Error       string       `json:"error"`
-		JobsetID    string       `json:"jobset_id"`
-		Origin      string       `json:"origin"`
-		Live        *JobLiveness `json:"live"`
+		JobID          string       `json:"job_id"`
+		Status         string       `json:"status"`
+		Project        string       `json:"project"`
+		Prompt         string       `json:"prompt"`
+		Engine         string       `json:"engine"`
+		Model          string       `json:"model"`
+		Branch         string       `json:"branch"`
+		Worktree       string       `json:"worktree_path"`
+		ConversationID string       `json:"conversation_id"`
+		CreatedAt      string       `json:"created_at"`
+		StartedAt      string       `json:"started_at"`
+		CompletedAt    string       `json:"completed_at"`
+		FinishedAt     string       `json:"finished_at"`
+		ElapsedSeconds int64        `json:"elapsed_seconds"`
+		Commit         string       `json:"commit"`
+		Commits        []string     `json:"commits"`
+		ExitCode       *int         `json:"exit_code"`
+		Error          string       `json:"error"`
+		JobsetID       string       `json:"jobset_id"`
+		Origin         string       `json:"origin"`
+		Live           *JobLiveness `json:"live"`
 	}
 	if err := json.Unmarshal(b, &wrapper); err != nil {
 		return j.unmarshalTolerant(b)
@@ -122,9 +146,17 @@ func (j *Job) UnmarshalJSON(b []byte) error {
 		j.Project = wrapper.Job.Project
 		j.Prompt = wrapper.Job.Prompt
 		j.Engine = wrapper.Job.Engine
+		j.Model = wrapper.Job.Model
+		j.Branch = wrapper.Job.Branch
+		j.Worktree = wrapper.Job.Worktree
+		j.ConversationID = wrapper.Job.ConversationID
 		j.CreatedAt = wrapper.Job.CreatedAt
 		j.StartedAt = wrapper.Job.StartedAt
 		j.CompletedAt = wrapper.Job.CompletedAt
+		j.FinishedAt = wrapper.Job.FinishedAt
+		j.ElapsedSeconds = wrapper.Job.ElapsedSeconds
+		j.Commit = wrapper.Job.Commit
+		j.Commits = wrapper.Job.Commits
 		j.ExitCode = wrapper.Job.ExitCode
 		j.Error = wrapper.Job.Error
 		j.JobsetID = wrapper.Job.JobsetID
@@ -136,9 +168,17 @@ func (j *Job) UnmarshalJSON(b []byte) error {
 		j.Project = wrapper.Project
 		j.Prompt = wrapper.Prompt
 		j.Engine = wrapper.Engine
+		j.Model = wrapper.Model
+		j.Branch = wrapper.Branch
+		j.Worktree = wrapper.Worktree
+		j.ConversationID = wrapper.ConversationID
 		j.CreatedAt = wrapper.CreatedAt
 		j.StartedAt = wrapper.StartedAt
 		j.CompletedAt = wrapper.CompletedAt
+		j.FinishedAt = wrapper.FinishedAt
+		j.ElapsedSeconds = wrapper.ElapsedSeconds
+		j.Commit = wrapper.Commit
+		j.Commits = wrapper.Commits
 		j.ExitCode = wrapper.ExitCode
 		j.Error = wrapper.Error
 		j.JobsetID = wrapper.JobsetID
@@ -175,9 +215,17 @@ func (j *Job) unmarshalTolerant(b []byte) error {
 	decodeField("project", &j.Project)
 	decodeField("prompt", &j.Prompt)
 	decodeField("engine", &j.Engine)
+	decodeField("model", &j.Model)
+	decodeField("branch", &j.Branch)
+	decodeField("worktree_path", &j.Worktree)
+	decodeField("conversation_id", &j.ConversationID)
 	decodeField("created_at", &j.CreatedAt)
 	decodeField("started_at", &j.StartedAt)
 	decodeField("completed_at", &j.CompletedAt)
+	decodeField("finished_at", &j.FinishedAt)
+	decodeField("elapsed_seconds", &j.ElapsedSeconds)
+	decodeField("commit", &j.Commit)
+	decodeField("commits", &j.Commits)
 	if rawEC, ok := top["exit_code"]; ok && len(rawEC) > 0 && string(rawEC) != "null" {
 		var ec int
 		if err := json.Unmarshal(rawEC, &ec); err == nil {

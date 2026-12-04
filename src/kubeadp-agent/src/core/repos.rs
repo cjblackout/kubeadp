@@ -876,6 +876,7 @@ mod tests {
             hindsight_query: None,
             sandbox_info: None,
             engine: None,
+            finished_at: None,
         }
     }
 

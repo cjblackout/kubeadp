@@ -506,3 +506,99 @@ func TestUnreachableWorkerBeyondGraceMarksJobLostWhenPersistenceOff(t *testing.T
 		t.Fatalf("expected JobLost condition, got %+v", got.Status.Conditions)
 	}
 }
+
+// A worktree that is cleaned after a job reports its commits must not wipe the
+// commit/commits the operator already recorded: the mirror only overwrites on a
+// non-empty value, so an empty report keeps the last known value.
+func TestJobSyncKeepsLastKnownCommitWhenWorktreeCleaned(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	fw := fakeWorker.New("token-xyz")
+	defer fw.Close()
+
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
+		Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
+	}
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName("test-agent"), Namespace: "default"},
+		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("token-xyz")},
+	}
+
+	jobID := "job-keep-commit"
+	finishedAt := "2026-01-01T00:00:00Z"
+	fw.AddJob(&kubeadp.Job{
+		JobID:          jobID,
+		Status:         "running",
+		Engine:         "agy",
+		Commit:         "abc123",
+		Commits:        []string{"abc123"},
+		ElapsedSeconds: 5,
+		FinishedAt:     finishedAt,
+	})
+
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "job-keep", Namespace: "default"},
+		Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "test-agent"}},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase:  kubeadpv1alpha1.JobPhaseRunning,
+			JobID:  jobID,
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{Status: "running"},
+		},
+	}
+
+	cl := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithStatusSubresource(&kubeadpv1alpha1.Job{}).
+		WithObjects(agent, secret, job).
+		Build()
+	r := &JobReconciler{Client: cl, Scheme: scheme}
+
+	if _, err := r.syncWorkerJob(context.Background(), job); err != nil {
+		t.Fatalf("first syncWorkerJob error: %v", err)
+	}
+	got := getTestJob(t, cl, "job-keep")
+	if got.Status.Worker == nil {
+		t.Fatalf("worker status nil after first sync")
+	}
+	if got.Status.Worker.Commit != "abc123" || len(got.Status.Worker.Commits) != 1 || got.Status.Worker.Commits[0] != "abc123" {
+		t.Fatalf("first sync: commit not mirrored, got Commit=%q Commits=%v", got.Status.Worker.Commit, got.Status.Worker.Commits)
+	}
+	if got.Status.Worker.ElapsedSeconds != 5 {
+		t.Fatalf("first sync: ElapsedSeconds = %d, want 5", got.Status.Worker.ElapsedSeconds)
+	}
+	if got.Status.Worker.FinishedAt == nil {
+		t.Fatalf("first sync: FinishedAt not set")
+	}
+
+	// Simulate the worktree being cleaned: the worker now reports no commit
+	// (and no finished time on the cleaned path), but the job is still tracked.
+	fw.AddJob(&kubeadp.Job{
+		JobID:  jobID,
+		Status: "running",
+		Engine: "agy",
+	})
+
+	// Re-read so the second sync starts from the recorded status.
+	var fresh kubeadpv1alpha1.Job
+	_ = cl.Get(context.Background(), types.NamespacedName{Name: "job-keep", Namespace: "default"}, &fresh)
+	if _, err := r.syncWorkerJob(context.Background(), &fresh); err != nil {
+		t.Fatalf("second syncWorkerJob error: %v", err)
+	}
+
+	got = getTestJob(t, cl, "job-keep")
+	if got.Status.Worker == nil {
+		t.Fatalf("worker status nil after second sync")
+	}
+	if got.Status.Worker.Commit != "abc123" || len(got.Status.Worker.Commits) != 1 || got.Status.Worker.Commits[0] != "abc123" {
+		t.Fatalf("second sync: last known commit was clobbered by an empty report, got Commit=%q Commits=%v", got.Status.Worker.Commit, got.Status.Worker.Commits)
+	}
+	if got.Status.Worker.ElapsedSeconds != 5 {
+		t.Fatalf("second sync: ElapsedSeconds clobbered, = %d", got.Status.Worker.ElapsedSeconds)
+	}
+	if got.Status.Worker.FinishedAt == nil {
+		t.Fatalf("second sync: FinishedAt clobbered to nil")
+	}
+}

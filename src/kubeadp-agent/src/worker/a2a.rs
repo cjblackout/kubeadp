@@ -830,6 +830,7 @@ mod tests {
             hindsight_query: None,
             sandbox_info: None,
             engine: None,
+            finished_at: None,
         };
         meta.save(&config.state_root).unwrap();
 
@@ -1172,6 +1173,7 @@ mod tests {
             max_runtime: None,
             started_at: None,
             hindsight_query: None,
+            finished_at: None,
             sandbox_info: None,
             engine: None,
         };
@@ -1243,6 +1245,7 @@ mod tests {
             proxy: None,
             max_runtime: None,
             started_at: None,
+            finished_at: None,
             hindsight_query: None,
             sandbox_info: None,
             engine: None,
@@ -1307,6 +1310,7 @@ mod tests {
             hindsight_bank: None,
             proxy: None,
             max_runtime: None,
+            finished_at: None,
             started_at: None,
             hindsight_query: None,
             sandbox_info: None,
@@ -1798,6 +1802,7 @@ mod tests {
             external_worktree: false,
             hindsight_bank: None,
             proxy: None,
+            finished_at: None,
             max_runtime: None,
             started_at: None,
             hindsight_query: None,

@@ -358,6 +358,7 @@ mod tests {
             hindsight_query: None,
             sandbox_info: None,
             engine: None,
+            finished_at: None,
         };
         meta.save(state_root).unwrap();
         // The log carries a complete structured terminal line, so the job is

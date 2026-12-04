@@ -817,6 +817,45 @@ pub fn count_unmerged_unpushed_commits(repo_dir: &Path, branch: &str, base: &str
     Ok(count)
 }
 
+/// Best-effort commit info for a job worktree, read-only and non-fatal.
+///
+/// Returns the worktree's `HEAD` commit SHA (or `None` if it cannot be
+/// resolved) and the list of commit SHAs the job added on top of `base_ref`
+/// (newest first; empty when `base_ref` is empty or unresolvable). Every git
+/// failure is swallowed to `(None, [])` -- this feeds the status route, which
+/// must never fail because of a missing, detached or freshly created worktree.
+pub fn worktree_job_commits(worktree_path: &Path, base_ref: &str) -> Vec<String> {
+    if !worktree_path.is_dir() || base_ref.is_empty() {
+        return Vec::new();
+    }
+    let dir = worktree_path.to_string_lossy().to_string();
+    // The commits the job added on top of its base (newest first), in a single
+    // read-only git call. The newest of these is the job's own tip; a job that
+    // never committed yields an empty list, so its base commit is never
+    // reported as its own. Best-effort: any git failure degrades to none.
+    let Ok(output) = crate::core::reaper::output_tracked(&mut {
+        let mut c = hardened_git();
+        c.args([
+            "-C",
+            &dir,
+            "log",
+            "--format=%H",
+            &format!("{}..HEAD", base_ref),
+        ]);
+        c
+    }) else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect()
+}
+
 /// Checks whether a worktree contains uncommitted modifications or untracked files.
 pub fn is_worktree_dirty(worktree_path: &Path) -> Result<bool> {
     let output = crate::core::reaper::output_tracked(&mut {

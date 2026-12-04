@@ -126,6 +126,11 @@ const JOBS_V1_COLUMNS: &[(&str, &str)] = &[
     // the configured/role default at read time, so NULL never changes
     // status/retry behaviour.
     ("engine", "TEXT"),
+    // Wall-clock time the job first reached a terminal state. Stored as
+    // epoch nanoseconds (like `created_at`/`started_at`) so ordering is
+    // exact. NULL for rows that never reached a terminal state, and for
+    // pre-migration rows (treated as unknown, never fabricated).
+    ("finished_at", "INTEGER"),
 ];
 
 /// The orchestrator's supervisor and per-session state tables (one

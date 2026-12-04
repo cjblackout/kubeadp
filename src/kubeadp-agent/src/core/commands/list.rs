@@ -363,6 +363,7 @@ mod tests {
             hindsight_query: None,
             sandbox_info: None,
             engine: None,
+            finished_at: None,
         };
         meta.save(state_root).unwrap();
         if let Some(line) = log_line {
@@ -577,6 +578,7 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             sandbox_info: None,
+            finished_at: None,
             engine: engine.map(str::to_string),
         };
         meta.save(state_root).unwrap();
@@ -838,6 +840,16 @@ mod tests {
                     .expect("key must exist")
                     .is_null(),
                 "last_activity_seconds is null for non-running jobs: {job}"
+            );
+            // The worktree git facts are status-route-only: the list route must
+            // not carry them (a git call per job would stall under load).
+            assert!(
+                job.get("commit").is_none(),
+                "list entries must not carry a commit field: {job}"
+            );
+            assert!(
+                job.get("commits").is_none(),
+                "list entries must not carry a commits field: {job}"
             );
         }
     }

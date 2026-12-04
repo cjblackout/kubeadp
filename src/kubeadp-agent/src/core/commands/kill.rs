@@ -743,6 +743,7 @@ mod tests {
             hindsight_query: None,
             sandbox_info: None,
             engine: None,
+            finished_at: None,
         };
         meta.save(&state_dir).unwrap();
 
@@ -959,6 +960,7 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             sandbox_info: None,
+            finished_at: None,
             engine: None,
         };
         meta.save(&state_dir).unwrap();
@@ -1076,6 +1078,7 @@ mod tests {
             max_runtime: None,
             started_at: None,
             hindsight_query: None,
+            finished_at: None,
             sandbox_info: None,
             engine: None,
         };
@@ -1167,6 +1170,7 @@ mod tests {
             proxy: None,
             max_runtime: None,
             started_at: None,
+            finished_at: None,
             hindsight_query: None,
             sandbox_info: None,
             engine: None,
@@ -1253,6 +1257,7 @@ mod tests {
             hindsight_bank: None,
             proxy: None,
             max_runtime: None,
+            finished_at: None,
             started_at: None,
             hindsight_query: None,
             sandbox_info: None,

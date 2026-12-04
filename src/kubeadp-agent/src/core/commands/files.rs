@@ -540,6 +540,7 @@ mod tests {
             hindsight_query: None,
             sandbox_info: None,
             engine: None,
+            finished_at: None,
         };
         let config = Config {
             state_root: temp.path().join("state"),

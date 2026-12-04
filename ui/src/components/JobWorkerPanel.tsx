@@ -17,8 +17,11 @@ export function JobWorkerPanel({ job }: { job: Job }) {
     ['Model', w.model || '-'],
     ['Started', fmt(w.startedAt)],
     ['Finished', fmt(w.finishedAt)],
+    ['Elapsed', w.elapsedSeconds ? `${Math.round(w.elapsedSeconds)}s` : '-'],
     ['Branch', w.branch ? <span className="font-mono">{w.branch}</span> : '-'],
     ['Commit', w.commit ? <span className="font-mono">{w.commit.slice(0, 12)}</span> : '-'],
+    ['Worktree', w.worktree ? <span className="font-mono">{w.worktree}</span> : '-'],
+    ['Conversation', w.conversationId ? <span className="font-mono">{w.conversationId}</span> : '-'],
   ];
   if (w.usage) {
     rows.push(['Tokens', `${w.usage.input ?? 0} in / ${w.usage.output ?? 0} out`]);

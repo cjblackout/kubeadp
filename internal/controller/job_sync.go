@@ -231,6 +231,33 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 		if wjob.Engine != "" {
 			w.Engine = wjob.Engine
 		}
+		if wjob.Model != "" {
+			w.Model = wjob.Model
+		}
+		if wjob.Branch != "" {
+			w.Branch = wjob.Branch
+		}
+		if wjob.Worktree != "" {
+			w.Worktree = wjob.Worktree
+		}
+		if wjob.ConversationID != "" {
+			w.ConversationID = wjob.ConversationID
+		}
+		if wjob.FinishedAt != "" {
+			if t, parseErr := time.Parse(time.RFC3339, wjob.FinishedAt); parseErr == nil {
+				mt := metav1.NewTime(t)
+				w.FinishedAt = &mt
+			}
+		}
+		if wjob.ElapsedSeconds > 0 {
+			w.ElapsedSeconds = wjob.ElapsedSeconds
+		}
+		if wjob.Commit != "" {
+			w.Commit = wjob.Commit
+		}
+		if len(wjob.Commits) > 0 {
+			w.Commits = append([]string(nil), wjob.Commits...)
+		}
 		if wjob.StartedAt != "" {
 			if t, parseErr := time.Parse(time.RFC3339, wjob.StartedAt); parseErr == nil {
 				mt := metav1.NewTime(t)

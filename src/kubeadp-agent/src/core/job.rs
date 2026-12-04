@@ -156,6 +156,14 @@ pub struct JobMetadata {
     /// driver after a server restart (E5).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub engine: Option<String>,
+    /// Wall-clock time the job first reached a terminal state (`done`,
+    /// `error`, `killed`, ...), set on the non-terminal -> terminal
+    /// transition and persisted so it survives server restarts and is the
+    /// operator's `status.worker.finishedAt` source. `None` for a job that
+    /// has not reached a terminal state yet, and for rows written before
+    /// this column existed (treated as "unknown", never fabricated).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finished_at: Option<DateTime<Utc>>,
 }
 
 /// Serde hook for [`JobMetadata::proxy`]: every JSON rendering carries the
@@ -250,6 +258,12 @@ pub(crate) fn row_to_job(row: &Row<'_>) -> rusqlite::Result<JobMetadata> {
             .get::<_, Option<String>>(31)?
             .and_then(|s| serde_json::from_str::<crate::sandbox::SandboxInfo>(&s).ok()),
         engine: row.get(32)?,
+        finished_at: row.get::<_, Option<i64>>(33)?.and_then(|v: i64| {
+            DateTime::from_timestamp(
+                v.div_euclid(1_000_000_000),
+                (v.rem_euclid(1_000_000_000)) as u32,
+            )
+        }),
     })
 }
 
@@ -724,7 +738,35 @@ pub fn job_to_json(
     value["project"] = serde_json::json!(crate::core::workspace_layout::display_project(
         &meta.project
     ));
+
+    // `finished_at` rides along from the record via serde (omitted when unset).
+    // `elapsed_seconds` and the `commit`/`commits` worktree facts are NOT
+    // computed here: this function is shared with the list route, where a git
+    // call per job is unaffordable. The status route adds them itself (see
+    // commands::status).
     Ok(value)
+}
+
+/// Wall-clock seconds a job has run, for the status route's `elapsed_seconds`.
+///
+/// Measures from `started_at` (falling back to `created_at`) to `finished_at`
+/// once the job has a finish time, so the value is stable for a finished job
+/// instead of growing on every poll. A finished job whose record has no
+/// `finished_at` (rows written before the column existed) yields `None` -- the
+/// field is omitted rather than reported as a still-growing number. Running
+/// jobs measure up to `now`. Clamped at zero for clock skew.
+pub fn job_elapsed_seconds(
+    meta: &JobMetadata,
+    status: JobStatus,
+    now: DateTime<Utc>,
+) -> Option<i64> {
+    let start = meta.started_at.unwrap_or(meta.created_at);
+    let end = match meta.finished_at {
+        Some(finished) => finished,
+        None if status.is_terminal() => return None,
+        None => now,
+    };
+    Some(end.signed_duration_since(start).num_seconds().max(0))
 }
 
 /// Scans all persisted jobs at startup and marks any job whose stored status
@@ -2886,6 +2928,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
                 policy_path: "/tmp/roundtrip.policy.json".to_string(),
             }),
             engine: Some("claude".to_string()),
+            finished_at: None,
         };
 
         meta.save(temp_dir.path()).unwrap();
@@ -3229,8 +3272,242 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             started_at: None,
             hindsight_query: None,
             sandbox_info: None,
+            finished_at: None,
             engine: None,
         }
+    }
+
+    #[test]
+    fn test_job_to_json_omits_worktree_and_elapsed_keys() {
+        // job_to_json is shared with the list route, so it must not carry the
+        // worktree git facts (a per-job git call) nor the status-only elapsed
+        // seconds. finished_at is the only record-derived extra and rides along
+        // via serde (omitted while unset).
+        let temp = tempfile::tempdir().unwrap();
+        let meta = make_test_metadata("jtj01", "p", 0);
+        let value = job_to_json(&meta, JobStatus::Running, temp.path()).unwrap();
+        assert!(
+            value.get("elapsed_seconds").is_none(),
+            "no elapsed_seconds in shared json: {value}"
+        );
+        assert!(
+            value.get("commit").is_none(),
+            "no commit in shared json: {value}"
+        );
+        assert!(
+            value.get("commits").is_none(),
+            "no commits in shared json: {value}"
+        );
+        assert!(
+            value.get("finished_at").is_none(),
+            "finished_at absent while unset: {value}"
+        );
+
+        // When the record has a finished time it is serialized (RFC3339).
+        let mut meta = make_test_metadata("jtj01b", "p", 0);
+        meta.finished_at = Some(Utc::now());
+        let value = job_to_json(&meta, JobStatus::Done, temp.path()).unwrap();
+        assert!(
+            value["finished_at"].as_str().is_some(),
+            "finished_at must be serialized when set: {value}"
+        );
+    }
+
+    #[test]
+    fn test_job_elapsed_seconds_stable_and_omitted() {
+        // A running job measures up to `now`.
+        let mut meta = make_test_metadata("els01", "p", 0);
+        meta.created_at = Utc::now() - chrono::Duration::seconds(90);
+        let now = Utc::now();
+        let e = job_elapsed_seconds(&meta, JobStatus::Running, now).expect("running has elapsed");
+        assert!((90..120).contains(&e), "running elapsed ~90s: {e}");
+
+        // A finished job is measured up to finished_at, so the value is stable
+        // (does not grow) no matter how long after it is polled.
+        let mut done = make_test_metadata("els02", "p", 0);
+        let start = Utc::now() - chrono::Duration::seconds(100);
+        done.started_at = Some(start);
+        done.finished_at = Some(start + chrono::Duration::seconds(40));
+        let a = job_elapsed_seconds(&done, JobStatus::Done, Utc::now());
+        let b = job_elapsed_seconds(
+            &done,
+            JobStatus::Done,
+            Utc::now() + chrono::Duration::seconds(60),
+        );
+        assert_eq!(a, Some(40), "elapsed = finished_at - started_at: {a:?}");
+        assert_eq!(
+            a, b,
+            "elapsed must not grow for a finished job: {a:?} vs {b:?}"
+        );
+
+        // Falls back to created_at when started_at is absent.
+        let mut created_only = make_test_metadata("els03", "p", 0);
+        let c0 = Utc::now() - chrono::Duration::seconds(50);
+        created_only.created_at = c0;
+        created_only.finished_at = Some(c0 + chrono::Duration::seconds(30));
+        assert_eq!(
+            job_elapsed_seconds(&created_only, JobStatus::Done, Utc::now()),
+            Some(30),
+            "elapsed = finished_at - created_at"
+        );
+
+        // A finished job with no finished_at (old rows) is omitted, not grown.
+        let mut old = make_test_metadata("els04", "p", 0);
+        old.created_at = Utc::now() - chrono::Duration::seconds(500);
+        assert!(
+            job_elapsed_seconds(&old, JobStatus::Done, Utc::now()).is_none(),
+            "finished job with no finished_at must be omitted"
+        );
+    }
+
+    #[test]
+    fn test_worktree_job_commits_newest_first_omits_base() {
+        // A real git repo standing in for the job worktree: a base commit, then
+        // two commits the job added, so `base_ref..HEAD` has exactly two.
+        fn git_in(dir: &std::path::Path, args: &[&str]) -> Option<std::process::Output> {
+            let out = std::process::Command::new("git")
+                .current_dir(dir)
+                .args(args)
+                .output()
+                .ok()?;
+            if out.status.success() {
+                Some(out)
+            } else {
+                None
+            }
+        }
+        let sha = |o: &std::process::Output| -> String {
+            String::from_utf8_lossy(&o.stdout).trim().to_string()
+        };
+        // CI runs the whole suite in one container with many parallel threads,
+        // so a git call can transiently die from resource pressure (a signal
+        // kill yields an empty stderr). A mid-sequence death corrupts the repo
+        // (e.g. HEAD left on the wrong branch), so `build` is retried from
+        // scratch a few times before giving up.
+        fn build_repo<T, F: Fn() -> std::result::Result<T, ()>>(
+            dir: &std::path::Path,
+            build: F,
+        ) -> T {
+            for attempt in 0..5 {
+                let _ = fs::remove_dir_all(dir);
+                fs::create_dir_all(dir).unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(50 * (attempt + 1)));
+                if let Ok(v) = build() {
+                    return v;
+                }
+            }
+            panic!("could not build a git repo at {dir:?} after 5 attempts");
+        }
+
+        let temp = tempfile::tempdir().unwrap();
+        let wt = temp.path().join("wt");
+
+        // Build a worktree with a base commit and two job commits on top.
+        let (base_sha, tip) = build_repo(&wt, || {
+            git_in(&wt, &["init", "-q", "-b", "main"]).ok_or(())?;
+            git_in(&wt, &["config", "user.name", "t"]).ok_or(())?;
+            git_in(&wt, &["config", "user.email", "t@e.com"]).ok_or(())?;
+            fs::write(wt.join("a.txt"), "a").map_err(|_| ())?;
+            git_in(&wt, &["add", "a.txt"]).ok_or(())?;
+            git_in(&wt, &["commit", "-q", "-m", "base"]).ok_or(())?;
+            let base = sha(&git_in(&wt, &["rev-parse", "HEAD"]).ok_or(())?);
+            git_in(&wt, &["checkout", "-q", "-b", "agent-run/test"]).ok_or(())?;
+            fs::write(wt.join("b.txt"), "b").map_err(|_| ())?;
+            git_in(&wt, &["add", "b.txt"]).ok_or(())?;
+            git_in(&wt, &["commit", "-q", "-m", "work1"]).ok_or(())?;
+            fs::write(wt.join("c.txt"), "c").map_err(|_| ())?;
+            git_in(&wt, &["add", "c.txt"]).ok_or(())?;
+            git_in(&wt, &["commit", "-q", "-m", "work2"]).ok_or(())?;
+            let tip = sha(&git_in(&wt, &["rev-parse", "HEAD"]).ok_or(())?);
+            Ok((base, tip))
+        });
+
+        // Newest first; the newest (== the job's tip) is what becomes `commit`.
+        let commits = crate::core::git::worktree_job_commits(&wt, "main");
+        assert_eq!(commits.len(), 2, "two job commits: {commits:?}");
+        assert_eq!(commits[0], tip, "newest commit is the tip: {commits:?}");
+        // The base commit is never reported as one of the job's commits.
+        assert!(
+            !commits.contains(&base_sha),
+            "base must not be in commits: {commits:?}"
+        );
+
+        // A job with no commits of its own (HEAD == base) reports none.
+        let empty = temp.path().join("wt-empty");
+        build_repo(&empty, || {
+            git_in(&empty, &["init", "-q", "-b", "main"]).ok_or(())?;
+            git_in(&empty, &["config", "user.name", "t"]).ok_or(())?;
+            git_in(&empty, &["config", "user.email", "t@e.com"]).ok_or(())?;
+            fs::write(empty.join("a.txt"), "a").map_err(|_| ())?;
+            git_in(&empty, &["add", "a.txt"]).ok_or(())?;
+            git_in(&empty, &["commit", "-q", "-m", "base"]).ok_or(())?;
+            Ok(())
+        });
+        let none = crate::core::git::worktree_job_commits(&empty, "main");
+        assert!(none.is_empty(), "no job commits -> empty: {none:?}");
+
+        // A missing worktree and an empty base ref both yield none.
+        assert!(
+            crate::core::git::worktree_job_commits(&temp.path().join("nope"), "main").is_empty()
+        );
+        assert!(crate::core::git::worktree_job_commits(&wt, "").is_empty());
+    }
+
+    #[test]
+    fn test_finished_at_stamped_once_on_terminal_transition() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut meta = make_test_metadata("finat01", "p", 0);
+        meta.status = Some(JobStatus::Running);
+        meta.save(temp.path()).unwrap();
+
+        // Transition to terminal stamps finished_at.
+        let applied = save_final_status_unless_killed(
+            temp.path(),
+            "finat01",
+            JobStatus::Done,
+            Some(0),
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(applied, "the terminal transition should apply");
+        let stamped = JobMetadata::load(temp.path(), "finat01")
+            .unwrap()
+            .finished_at;
+        assert!(
+            stamped.is_some(),
+            "finished_at must be set on the terminal transition"
+        );
+
+        // A repeated transition must NOT clobber the first stamp (COALESCE).
+        let applied = save_final_status_unless_killed(
+            temp.path(),
+            "finat01",
+            JobStatus::Done,
+            Some(0),
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(applied);
+        let again = JobMetadata::load(temp.path(), "finat01")
+            .unwrap()
+            .finished_at;
+        assert_eq!(
+            stamped, again,
+            "finished_at must not be clobbered by a later transition"
+        );
+
+        // A retry clears it (the attempt restarts).
+        crate::state::StateDb::open(temp.path())
+            .unwrap()
+            .jobs()
+            .claim_retry_attempt("finat01", 0)
+            .unwrap();
+        let cleared = JobMetadata::load(temp.path(), "finat01")
+            .unwrap()
+            .finished_at;
+        assert!(cleared.is_none(), "a retry must reset finished_at to NULL");
     }
 
     #[test]
@@ -3362,6 +3639,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             proxy: None,
             max_runtime: None,
             started_at: None,
+            finished_at: None,
             hindsight_query: None,
             sandbox_info: None,
             engine: None,
@@ -5017,6 +5295,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             hindsight_bank: None,
             proxy: None,
             max_runtime: None,
+            finished_at: None,
             started_at: Some(Utc::now() - Duration::minutes(10)),
             hindsight_query: None,
             sandbox_info: None,
@@ -5110,6 +5389,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             hindsight_bank: None,
             proxy: None,
             max_runtime: None,
+            finished_at: None,
             started_at: Some(Utc::now() - Duration::minutes(10)),
             hindsight_query: None,
             sandbox_info: None,

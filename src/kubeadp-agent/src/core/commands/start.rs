@@ -598,6 +598,7 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
         // (request > config > role default). Stored so status/retry/kill
         // re-derive the right driver after a restart (E5).
         engine: args.engine.clone(),
+        finished_at: None,
     };
 
     // 9a. Reserve a `max_parallel` slot atomically with inserting the new
@@ -907,6 +908,7 @@ mod tests {
                 started_at: None,
                 hindsight_query: None,
                 sandbox_info: None,
+                finished_at: None,
                 engine: None,
             };
             meta.save(&state_dir).unwrap();
@@ -983,6 +985,7 @@ mod tests {
                         max_runtime: None,
                         started_at: Some(Utc::now()),
                         hindsight_query: None,
+                        finished_at: None,
                         sandbox_info: None,
                         engine: None,
                     };
@@ -1554,6 +1557,7 @@ mod tests {
             external_worktree: false,
             proxy: None,
             max_runtime: None,
+            finished_at: None,
             started_at: None,
             hindsight_query: None,
             sandbox_info: None,

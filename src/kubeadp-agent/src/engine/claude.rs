@@ -1964,6 +1964,7 @@ exit 0
             hindsight_query: None,
             sandbox_info: None,
             engine: Some("claude".to_string()),
+            finished_at: None,
         }
     }
 
