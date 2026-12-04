@@ -104,7 +104,7 @@
 }
 
 .status-running {
-  @apply bg-red-50 text-red-700;
+  @apply bg-blue-50 text-blue-700;
 }
 
 .status-completed {
@@ -222,6 +222,9 @@
 .dark .text-blue-600 { color: rgb(96 165 250); }
 .dark .text-blue-700 { color: rgb(147 197 253); }
 .dark .text-blue-800 { color: rgb(191 219 254); }
+.dark .bg-blue-50\/80 { background-color: rgb(239 246 255 / 0.14); }
+.dark .border-blue-100 { border-color: rgb(219 234 254 / 0.4); }
+.dark .text-blue-900 { color: rgb(191 219 254); }
 .dark .bg-violet-50 { background-color: rgb(245 243 255 / 0.14); }
 .dark .bg-violet-100 { background-color: rgb(237 233 254 / 0.2); }
 .dark .bg-violet-200 { background-color: rgb(221 214 254 / 0.28); }

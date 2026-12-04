@@ -1,0 +1,59 @@
+// Shared job/session status colors.
+//
+// "Running" is blue here, deliberately distinct from the red brand (`primary`)
+// palette, which stays reserved for buttons, nav and accents. Import these
+// everywhere a running job is colored so the blue lives in one place.
+
+export interface JobStatusStyle {
+  bg: string;
+  text: string;
+  dot: string;
+  border: string;
+}
+
+export const jobStatusStyles: Record<string, JobStatusStyle> = {
+  pending: { bg: 'bg-slate-50', text: 'text-slate-600', dot: 'bg-slate-400', border: 'border-slate-200' },
+  queued: { bg: 'bg-amber-50', text: 'text-amber-700', dot: 'bg-amber-400', border: 'border-amber-200' },
+  running: { bg: 'bg-blue-50', text: 'text-blue-700', dot: 'bg-blue-400', border: 'border-blue-200' },
+  completed: { bg: 'bg-emerald-50', text: 'text-emerald-700', dot: 'bg-emerald-400', border: 'border-emerald-200' },
+  failed: { bg: 'bg-red-50', text: 'text-red-700', dot: 'bg-red-400', border: 'border-red-200' },
+};
+
+/** Case-insensitive lookup of a job phase's badge style; unknown phases fall back to pending. */
+export function getJobStatusStyle(phase: string): JobStatusStyle {
+  return jobStatusStyles[phase.toLowerCase()] || jobStatusStyles.pending;
+}
+
+/** Dashboard stat card: the Running card's tinted surface + number accent. */
+export const runningStatCardClasses = {
+  color: 'bg-blue-50/80 border-blue-200 text-blue-700',
+  accent: 'text-blue-900',
+};
+
+/** Big-number accent for running counts (dashboard teams summary, team detail). */
+export const runningNumberClass = 'text-blue-600';
+
+/** Top-bar "N running" pill. */
+export const runningPillClasses = {
+  surface: 'bg-blue-50 border-blue-100',
+  ping: 'bg-blue-400',
+  dot: 'bg-blue-500',
+  text: 'text-blue-700',
+};
+
+/** Success-rate bar segments (also used as the legend swatch colors). */
+export const successRateColors = {
+  completed: 'bg-emerald-400',
+  running: 'bg-blue-400',
+  failed: 'bg-red-400',
+};
+
+/**
+ * Badge classes for a session phase (SessionDrawer). Sessions carry a "Stopped"
+ * phase in addition to the job phases; Running is blue, matching jobs.
+ */
+export function sessionPhaseBadgeClasses(phase: string): string {
+  if (phase === 'Stopped') return 'bg-stone-100 text-stone-600';
+  if (phase === 'Failed') return 'bg-rose-100 text-rose-700';
+  return 'bg-blue-100 text-blue-700';
+}

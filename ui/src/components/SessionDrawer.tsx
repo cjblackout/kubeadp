@@ -4,6 +4,7 @@ import api, { AgentSession, AgentSessionSpec } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import SessionTerminal from './SessionTerminal';
 import ConfirmDialog from './ConfirmDialog';
+import { sessionPhaseBadgeClasses } from '../utils/jobStatus';
 
 type View = 'terminal' | 'log' | 'message' | 'config';
 
@@ -13,13 +14,6 @@ const VIEWS: Array<{ id: View; label: string }> = [
   { id: 'message', label: 'Message' },
   { id: 'config', label: 'Config' },
 ];
-
-function phaseBadgeClasses(phase: string): string {
-  if (phase === 'Running') return 'bg-emerald-100 text-emerald-700';
-  if (phase === 'Stopped') return 'bg-stone-100 text-stone-600';
-  if (phase === 'Failed') return 'bg-rose-100 text-rose-700';
-  return 'bg-blue-100 text-blue-700';
-}
 
 function phaseLabel(phase: string): string {
   if (phase === 'Running') return 'Running';
@@ -366,7 +360,7 @@ export default function SessionDrawer({
                     >
                       <path d="M9 5l7 7-7 7" />
                     </svg>
-                    <span className={`shrink-0 text-xs px-2 py-0.5 rounded font-medium ${phaseBadgeClasses(s.phase)}`}>
+                    <span className={`shrink-0 text-xs px-2 py-0.5 rounded font-medium ${sessionPhaseBadgeClasses(s.phase)}`}>
                       {phaseLabel(s.phase)}
                     </span>
                     <span className="text-sm text-stone-800 font-mono truncate">{s.name}</span>

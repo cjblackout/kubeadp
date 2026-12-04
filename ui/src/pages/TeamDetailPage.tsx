@@ -5,11 +5,12 @@ import api, { TeamMember, TeamSession } from '../api/client';
 import Breadcrumbs from '../components/Breadcrumbs';
 import StatusBadge from '../components/StatusBadge';
 import { DetailSkeleton } from '../components/Skeleton';
+import { runningNumberClass } from '../utils/jobStatus';
 
 function jobStateClass(state: string) {
   switch (state) {
     case 'Running':
-      return 'text-emerald-600';
+      return runningNumberClass;
     case 'Pending':
     case 'Queued':
       return 'text-amber-600';

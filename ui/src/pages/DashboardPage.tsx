@@ -8,6 +8,7 @@ import { DashboardSkeleton } from '../components/Skeleton';
 import TimeAgo from '../components/TimeAgo';
 import { formatCost } from '../components/SessionPanel';
 import { useNamespace } from '../contexts/NamespaceContext';
+import { runningNumberClass, runningStatCardClasses, successRateColors } from '../utils/jobStatus';
 
 function DashboardPage() {
   const { namespace, isAllNamespaces } = useNamespace();
@@ -106,12 +107,28 @@ function DashboardPage() {
     const finishedJobs = jobStats.completed + jobStats.failed;
     const successRate = finishedJobs > 0 ? Math.round((jobStats.completed / finishedJobs) * 100) : 0;
 
-    return { totalCost, totalTokens, jobsWithSession, successRate, finishedJobs };
-  }, [jobs, jobStats.completed, jobStats.failed]);
+    // Bar shares across completed + running + failed (in-flight included).
+    const activeTotal = jobStats.completed + jobStats.running + jobStats.failed;
+    const completedPct = activeTotal > 0 ? (jobStats.completed / activeTotal) * 100 : 0;
+    const runningPct = activeTotal > 0 ? (jobStats.running / activeTotal) * 100 : 0;
+    const failedPct = activeTotal > 0 ? (jobStats.failed / activeTotal) * 100 : 0;
+
+    return {
+      totalCost,
+      totalTokens,
+      jobsWithSession,
+      successRate,
+      finishedJobs,
+      activeTotal,
+      completedPct,
+      runningPct,
+      failedPct,
+    };
+  }, [jobs, jobStats.completed, jobStats.running, jobStats.failed]);
 
   const statCards = [
     { label: 'Total', value: jobStats.total, color: 'bg-slate-50 border-slate-200 text-slate-700', accent: 'text-slate-900' },
-    { label: 'Running', value: jobStats.running, color: 'bg-primary-50/80 border-primary-200 text-primary-700', accent: 'text-primary-900' },
+    { label: 'Running', value: jobStats.running, color: runningStatCardClasses.color, accent: runningStatCardClasses.accent },
     { label: 'Queued', value: jobStats.queued, color: 'bg-amber-50/80 border-amber-200 text-amber-700', accent: 'text-amber-900' },
     { label: 'Completed', value: jobStats.completed, color: 'bg-emerald-50/80 border-emerald-200 text-emerald-700', accent: 'text-emerald-900' },
     { label: 'Failed', value: jobStats.failed, color: 'bg-red-50/80 border-red-200 text-red-700', accent: 'text-red-900' },
@@ -180,7 +197,7 @@ function DashboardPage() {
               <p className="text-xs text-stone-400">ready</p>
             </div>
             <div>
-              <p className="text-2xl font-display font-bold text-primary-600">{teamsSummary.running}</p>
+              <p className={`text-2xl font-display font-bold ${runningNumberClass}`}>{teamsSummary.running}</p>
               <p className="text-xs text-stone-400">running jobs</p>
             </div>
           </div>
@@ -188,7 +205,7 @@ function DashboardPage() {
       )}
 
       {/* Activity Overview */}
-      {!isLoading && jobStats.total > 0 && (
+      {!isLoading && (
         <div className={`grid grid-cols-1 ${aggregateStats.totalCost > 0 ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-3`}>
           {/* Success Rate */}
           <div className="bg-white rounded-xl border-0 shadow-card p-4">
@@ -201,22 +218,38 @@ function DashboardPage() {
                 <span className="text-xs text-stone-400 mb-0.5">{aggregateStats.finishedJobs} finished</span>
               )}
             </div>
-            {aggregateStats.finishedJobs > 0 && (
-              <div className="mt-2 h-1.5 bg-stone-100 rounded-full overflow-hidden flex">
-                <div
-                  className="bg-emerald-400 rounded-full transition-all duration-500"
-                  style={{ width: `${aggregateStats.successRate}%` }}
-                />
-                <div
-                  className="bg-red-400 rounded-full transition-all duration-500"
-                  style={{ width: `${100 - aggregateStats.successRate}%` }}
-                />
-              </div>
-            )}
+            <div className="mt-2 h-1.5 bg-stone-100 rounded-full overflow-hidden flex">
+              <div
+                className={`${successRateColors.completed} rounded-full transition-all duration-500`}
+                style={{ width: `${aggregateStats.completedPct}%` }}
+              />
+              <div
+                className={`${successRateColors.running} transition-all duration-500`}
+                style={{ width: `${aggregateStats.runningPct}%` }}
+              />
+              <div
+                className={`${successRateColors.failed} rounded-full transition-all duration-500`}
+                style={{ width: `${aggregateStats.failedPct}%` }}
+              />
+            </div>
+            <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1">
+              <span className="inline-flex items-center gap-1.5 text-[11px] text-stone-500">
+                <span className={`inline-block w-2 h-2 rounded-full ${successRateColors.completed}`} />
+                {jobStats.completed} completed
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-[11px] text-stone-500">
+                <span className={`inline-block w-2 h-2 rounded-full ${successRateColors.running}`} />
+                {jobStats.running} running
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-[11px] text-stone-500">
+                <span className={`inline-block w-2 h-2 rounded-full ${successRateColors.failed}`} />
+                {jobStats.failed} failed
+              </span>
+            </div>
           </div>
 
           {/* Total Cost - only shown when > 0 */}
-          {aggregateStats.totalCost > 0 && (
+          {jobStats.total > 0 && aggregateStats.totalCost > 0 && (
             <div className="bg-white rounded-xl border-0 shadow-card p-4">
               <p className="text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider">Total Cost</p>
               <div className="mt-2">
@@ -231,22 +264,22 @@ function DashboardPage() {
           )}
 
           {/* Total Tokens */}
-          <div className="bg-white rounded-xl border-0 shadow-card p-4">
-            <p className="text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider">Total Tokens</p>
-            <div className="mt-2">
-              <span className="text-2xl font-display font-bold text-stone-900 font-mono">
-                {aggregateStats.totalTokens > 0
-                  ? aggregateStats.totalTokens >= 1_000_000
-                    ? `${(aggregateStats.totalTokens / 1_000_000).toFixed(1)}M`
-                    : aggregateStats.totalTokens >= 1_000
-                      ? `${(aggregateStats.totalTokens / 1_000).toFixed(1)}k`
-                      : aggregateStats.totalTokens.toString()
-                  : '-'}
-              </span>
+          {jobStats.total > 0 && (
+            <div className="bg-white rounded-xl border-0 shadow-card p-4">
+              <p className="text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider">Total Tokens</p>
+              <div className="mt-2">
+                <span className="text-2xl font-display font-bold text-stone-900 font-mono">
+                  {aggregateStats.totalTokens > 0
+                    ? aggregateStats.totalTokens >= 1_000_000
+                      ? `${(aggregateStats.totalTokens / 1_000_000).toFixed(1)}M`
+                      : aggregateStats.totalTokens >= 1_000
+                        ? `${(aggregateStats.totalTokens / 1_000).toFixed(1)}k`
+                        : aggregateStats.totalTokens.toString()
+                    : '-'}
+                </span>
+              </div>
             </div>
-          </div>
-
-
+          )}
         </div>
       )}
 

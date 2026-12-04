@@ -10,6 +10,7 @@ import { currentSession, FORBIDDEN_EVENT, isSignedIn, logout, SESSION_EVENT } fr
 import { useToast } from '../contexts/ToastContext';
 import { useAuthMode } from './AuthGate';
 import { applyTheme, getStoredTheme, setStoredTheme, type ThemeMode } from '../utils/theme';
+import { runningPillClasses } from '../utils/jobStatus';
 
 function useServerInfo() {
   const { data } = useQuery({
@@ -510,12 +511,12 @@ function Layout() {
           </div>
           <div className="flex-1" />
           {runningCount > 0 && (
-            <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-primary-50 border border-primary-100">
+            <div className={`flex items-center gap-2 px-3 py-1.5 rounded-full border ${runningPillClasses.surface}`}>
               <span className="relative flex h-2 w-2">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary-400 opacity-75" />
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-primary-500" />
+                <span className={`animate-ping absolute inline-flex h-full w-full rounded-full ${runningPillClasses.ping} opacity-75`} />
+                <span className={`relative inline-flex rounded-full h-2 w-2 ${runningPillClasses.dot}`} />
               </span>
-              <span className="text-xs font-medium text-primary-700">
+              <span className={`text-xs font-medium ${runningPillClasses.text}`}>
                 {runningCount} running
               </span>
             </div>
