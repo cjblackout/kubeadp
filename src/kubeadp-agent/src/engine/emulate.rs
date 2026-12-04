@@ -298,9 +298,21 @@ impl EmulatingEngine {
         self.topic_mut(run, |t| t.todos.push(item));
     }
 
-    /// The structured todo list for `run` (from its event stream).
+    /// The structured todo list for `run` (from its event stream, or extracted from its log).
     pub fn todo_for(&self, run: &Run) -> Vec<TodoItem> {
-        self.topic(run).todos
+        let in_mem = self.topic(run).todos;
+        if !in_mem.is_empty() {
+            return in_mem;
+        }
+        if let Some(log) = self.inner_log(run) {
+            return self.inner.extract_todos(&log);
+        }
+        Vec::new()
+    }
+
+    fn inner_log(&self, run: &Run) -> Option<String> {
+        let path = run.meta.get("log_path").and_then(|v| v.as_str())?;
+        std::fs::read_to_string(path).ok()
     }
 
     /// Removes the per-run bookkeeping (called when a run is removed).
@@ -826,6 +838,40 @@ impl Engine for EmulatingEngine {
 
     fn supports_auth(&self) -> bool {
         self.inner.supports_auth()
+    }
+
+    fn auth_status(&self, config: &crate::core::config::Config) -> Result<bool, EngineError> {
+        self.inner.auth_status(config)
+    }
+
+    fn remote_control_enable(
+        &self,
+        config: &crate::core::config::Config,
+    ) -> Result<crate::core::output::CommandOutput, EngineError> {
+        self.inner.remote_control_enable(config)
+    }
+
+    fn remote_control_disable(
+        &self,
+        config: &crate::core::config::Config,
+    ) -> Result<crate::core::output::CommandOutput, EngineError> {
+        self.inner.remote_control_disable(config)
+    }
+
+    fn remote_control_status(
+        &self,
+        config: &crate::core::config::Config,
+    ) -> Result<crate::core::output::CommandOutput, EngineError> {
+        self.inner.remote_control_status(config)
+    }
+
+    fn refresh_quota(
+        &self,
+        config: &crate::core::config::Config,
+        conn: &rusqlite::Connection,
+        account_key: &str,
+    ) -> Result<Vec<crate::core::quota::model::QuotaSnapshot>, EngineError> {
+        self.inner.refresh_quota(config, conn, account_key)
     }
 
     fn capabilities(&self) -> CapabilityTable {

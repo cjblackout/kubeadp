@@ -42,6 +42,28 @@ use std::path::PathBuf;
 /// the capability tables carry).
 pub const AGY_ENGINE_ID: &str = "agy";
 
+/// Maps a `core::commands` result into the engine error type, preserving the
+/// typed status of refusals. The core classifies permission/safety-gate
+/// refusals as `AgentRunError` with `ErrorKind::Forbidden` (e.g.
+/// `remote_control_disabled` when `AGENT_RUN_REMOTE_CONTROL` is unset); those
+/// must survive the engine boundary as [`EngineError::Forbidden`] so the HTTP
+/// layer answers 403 instead of collapsing to a 500. Everything else is an
+/// `Internal` engine error.
+fn map_core_error(e: anyhow::Error) -> EngineError {
+    if let Some(typed) = e
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<crate::core::error::AgentRunError>())
+    {
+        if typed.kind == crate::core::error::ErrorKind::Forbidden {
+            return EngineError::Forbidden {
+                code: typed.code.to_string(),
+                message: typed.message.clone(),
+            };
+        }
+    }
+    EngineError::Internal(e.to_string())
+}
+
 /// The agy job engine: a thin wrapper over the existing agy job driver.
 pub struct AgyEngine {
     config: Arc<Config>,
@@ -134,8 +156,8 @@ impl AgyEngine {
             match value.get("event").and_then(|e| e.as_str()) {
                 Some("init") => events.push(EngineEvent::Status(RunStatus::Running)),
                 Some("step_update") => {
-                    let text_delta = value
-                        .get("step_update")
+                    let step = value.get("step_update");
+                    let text_delta = step
                         .and_then(|s| s.get("text_delta"))
                         .and_then(|t| t.as_str())
                         .unwrap_or_default();
@@ -144,6 +166,36 @@ impl AgyEngine {
                             role: Role::Assistant,
                             text: text_delta.to_string(),
                         });
+                    }
+                    // A `todo_write` tool step surfaces its `todos` array as
+                    // [`EngineEvent::Todo`] items, feeding the emulated todo
+                    // list the same way claude `TodoWrite` and opencode
+                    // `todowrite` do (KA-104).
+                    if step
+                        .and_then(|s| s.get("step_type"))
+                        .and_then(|t| t.as_str())
+                        == Some("tool")
+                    {
+                        if let Some(todos) = step
+                            .and_then(|s| s.get("tool_info"))
+                            .and_then(|ti| ti.get("parameters"))
+                            .and_then(|p| p.get("todos"))
+                            .and_then(|t| t.as_array())
+                        {
+                            for item in todos {
+                                if let Some(content) = item.get("content").and_then(|c| c.as_str())
+                                {
+                                    let status = item
+                                        .get("status")
+                                        .and_then(|s| s.as_str())
+                                        .map(|s| s.to_string());
+                                    events.push(EngineEvent::Todo(crate::engine::run::TodoItem {
+                                        content: content.to_string(),
+                                        status,
+                                    }));
+                                }
+                            }
+                        }
                     }
                 }
                 Some("result") => {
@@ -497,6 +549,41 @@ impl Engine for AgyEngine {
         true
     }
 
+    fn auth_status(&self, _config: &crate::core::config::Config) -> Result<bool, EngineError> {
+        Ok(crate::core::auth::server_credentials_valid())
+    }
+
+    fn remote_control_enable(
+        &self,
+        config: &crate::core::config::Config,
+    ) -> Result<crate::core::output::CommandOutput, EngineError> {
+        crate::core::commands::remote_control::enable(config).map_err(map_core_error)
+    }
+
+    fn remote_control_disable(
+        &self,
+        config: &crate::core::config::Config,
+    ) -> Result<crate::core::output::CommandOutput, EngineError> {
+        crate::core::commands::remote_control::disable(config).map_err(map_core_error)
+    }
+
+    fn remote_control_status(
+        &self,
+        config: &crate::core::config::Config,
+    ) -> Result<crate::core::output::CommandOutput, EngineError> {
+        crate::core::commands::remote_control::status(config).map_err(map_core_error)
+    }
+
+    fn refresh_quota(
+        &self,
+        config: &crate::core::config::Config,
+        _conn: &rusqlite::Connection,
+        account_key: &str,
+    ) -> Result<Vec<crate::core::quota::model::QuotaSnapshot>, EngineError> {
+        crate::core::quota::providers::agy::refresh_agy(config, account_key)
+            .map_err(|e| EngineError::Internal(e.to_string()))
+    }
+
     fn capabilities(&self) -> CapabilityTable {
         // The agy job endpoints are native; the control surface the E4
         // emulation layer fronts (interrupt via kill, the session surface for
@@ -550,6 +637,52 @@ impl Engine for AgyEngine {
 
     fn extract_usage(&self, log: &str) -> Option<crate::engine::JobUsage> {
         crate::core::job::extract_agy_usage(log)
+    }
+
+    fn extract_todos(&self, log: &str) -> Vec<crate::engine::run::TodoItem> {
+        let mut latest: Vec<crate::engine::run::TodoItem> = Vec::new();
+        for line in log.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || !trimmed.starts_with('{') {
+                continue;
+            }
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+                continue;
+            };
+            if value.get("event").and_then(|e| e.as_str()) != Some("step_update") {
+                continue;
+            }
+            let Some(step) = value.get("step_update") else {
+                continue;
+            };
+            if step.get("step_type").and_then(|s| s.as_str()) != Some("tool") {
+                continue;
+            }
+            let Some(tool_info) = step.get("tool_info") else {
+                continue;
+            };
+            let Some(params) = tool_info.get("parameters") else {
+                continue;
+            };
+            let Some(todos) = params.get("todos").and_then(|t| t.as_array()) else {
+                continue;
+            };
+            let parsed: Vec<crate::engine::run::TodoItem> = todos
+                .iter()
+                .filter_map(|item| {
+                    let content = item.get("content")?.as_str()?.to_string();
+                    let status = item
+                        .get("status")
+                        .and_then(|s| s.as_str())
+                        .map(|s| s.to_string());
+                    Some(crate::engine::run::TodoItem { content, status })
+                })
+                .collect();
+            if !parsed.is_empty() {
+                latest = parsed;
+            }
+        }
+        latest
     }
 
     fn configured_program(&self, config: &crate::core::config::Config) -> PathBuf {
@@ -823,6 +956,41 @@ some non-json noise line
                 .iter()
                 .any(|e| matches!(e, EngineEvent::Done { status } if *status == RunStatus::Done)),
             "expected a Done event, got {events:?}"
+        );
+    }
+
+    #[test]
+    fn extract_todos_parses_latest_tool_todo_step() {
+        let engine = AgyEngine::new(Arc::new(Config::default()));
+        let log = "\
+{\"event\":\"init\",\"init\":{\"conversation_id\":\"c1\"}}
+{\"event\":\"step_update\",\"step_update\":{\"conversation_id\":\"c1\",\"step_index\":2,\"state\":\"DONE\",\"step_type\":\"tool\",\"tool_name\":\"todo_write\",\"tool_info\":{\"name\":\"todo_write\",\"parameters\":{\"todos\":[{\"content\":\"First\",\"status\":\"in_progress\"}]}}}}
+{\"event\":\"step_update\",\"step_update\":{\"conversation_id\":\"c1\",\"step_index\":3,\"state\":\"DONE\",\"step_type\":\"tool\",\"tool_name\":\"todo_write\",\"tool_info\":{\"name\":\"todo_write\",\"parameters\":{\"todos\":[{\"content\":\"First\",\"status\":\"completed\"},{\"content\":\"Second\",\"status\":\"pending\"}]}}}}
+{\"event\":\"result\",\"result\":{\"conversation_id\":\"c1\",\"status\":\"SUCCESS\",\"response\":\"done\"}}
+";
+        let todos = engine.extract_todos(log);
+        assert_eq!(
+            todos,
+            vec![
+                crate::engine::run::TodoItem {
+                    content: "First".to_string(),
+                    status: Some("completed".to_string()),
+                },
+                crate::engine::run::TodoItem {
+                    content: "Second".to_string(),
+                    status: Some("pending".to_string()),
+                },
+            ],
+            "agy todo extraction must take the LATEST todo_write step"
+        );
+
+        // Non-tool steps and missing todos arrays are skipped.
+        let plain = engine.extract_todos(
+            "{\"event\":\"step_update\",\"step_update\":{\"step_index\":1,\"state\":\"DONE\",\"step_type\":\"agent_response\",\"text_delta\":\"hi\"}}\n",
+        );
+        assert!(
+            plain.is_empty(),
+            "agent_response steps carry no todos: {plain:?}"
         );
     }
 

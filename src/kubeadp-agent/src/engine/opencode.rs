@@ -437,11 +437,118 @@ impl Engine for OpenCodeEngine {
             .map_err(|e| EngineError::Internal(e.to_string()))
     }
 
+    fn extract_todos(&self, log: &str) -> Vec<crate::engine::run::TodoItem> {
+        let mut latest: Vec<crate::engine::run::TodoItem> = Vec::new();
+        for line in log.lines() {
+            let Ok(val) = serde_json::from_str::<serde_json::Value>(line) else {
+                continue;
+            };
+            if val.get("type").and_then(|v| v.as_str()) != Some("tool_use") {
+                continue;
+            }
+            let Some(part) = val.get("part") else {
+                continue;
+            };
+            if part.get("tool").and_then(|v| v.as_str()) != Some("todowrite") {
+                continue;
+            }
+            let Some(todos) = part
+                .get("state")
+                .and_then(|s| s.get("input"))
+                .and_then(|i| i.get("todos"))
+                .and_then(|t| t.as_array())
+            else {
+                continue;
+            };
+            let parsed: Vec<crate::engine::run::TodoItem> = todos
+                .iter()
+                .filter_map(|item| {
+                    let content = item.get("content")?.as_str()?.to_string();
+                    let status = item
+                        .get("status")
+                        .and_then(|s| s.as_str())
+                        .map(|s| s.to_string());
+                    Some(crate::engine::run::TodoItem { content, status })
+                })
+                .collect();
+            latest = parsed;
+        }
+        latest
+    }
+
     fn list_models(
         &self,
         config: &crate::core::config::Config,
     ) -> Result<Vec<(String, String)>, EngineError> {
         list_opencode_models(config)
+    }
+
+    fn supports_remote_control(&self) -> bool {
+        true
+    }
+
+    fn supports_auth(&self) -> bool {
+        true
+    }
+
+    fn auth_status(&self, config: &crate::core::config::Config) -> Result<bool, EngineError> {
+        let program = self.configured_program(config);
+        let out = std::process::Command::new(&program)
+            .args(["auth", "list"])
+            .output()
+            .map_err(|e| EngineError::Internal(format!("opencode auth list failed: {e}")))?;
+        Ok(out.status.success())
+    }
+
+    fn remote_control_enable(
+        &self,
+        config: &crate::core::config::Config,
+    ) -> Result<crate::core::output::CommandOutput, EngineError> {
+        let program = self.configured_program(config);
+        let pid_path = config.state_root.join("remote-control-opencode.pid");
+        crate::engine::spawn_remote_control_daemon(
+            &program,
+            &["serve", "--hostname", "127.0.0.1", "--port", "0"],
+            &pid_path,
+        )
+    }
+
+    fn remote_control_disable(
+        &self,
+        config: &crate::core::config::Config,
+    ) -> Result<crate::core::output::CommandOutput, EngineError> {
+        let pid_path = config.state_root.join("remote-control-opencode.pid");
+        crate::engine::stop_remote_control_daemon(&pid_path)
+    }
+
+    fn remote_control_status(
+        &self,
+        config: &crate::core::config::Config,
+    ) -> Result<crate::core::output::CommandOutput, EngineError> {
+        let pid_path = config.state_root.join("remote-control-opencode.pid");
+        crate::engine::status_remote_control_daemon(&pid_path)
+    }
+
+    fn refresh_quota(
+        &self,
+        config: &crate::core::config::Config,
+        conn: &rusqlite::Connection,
+        account_key: &str,
+    ) -> Result<Vec<crate::core::quota::model::QuotaSnapshot>, EngineError> {
+        if config.quota.probe_opencode {
+            crate::core::quota::providers::opencode::refresh_opencode(config, account_key)
+                .map_err(|e| EngineError::Internal(e.to_string()))
+        } else {
+            crate::core::quota::providers::ledger::snapshot_from_ledger(
+                conn,
+                "opencode",
+                account_key,
+                &config.quota.budgets,
+                chrono::Utc::now(),
+            )
+            .map(|s| vec![s])
+            .map_err(|e| EngineError::Internal(e.to_string()))
+        }
     }
 
     fn capabilities(&self) -> CapabilityTable {
@@ -1236,6 +1343,21 @@ mod tests {
         }
         let lines = std::fs::read_to_string(&counter).unwrap();
         assert_eq!(lines.lines().count(), 1, "expected single-flight spawn");
+    }
+
+    #[test]
+    fn extract_todos_parses_latest_todowrite_event() {
+        let log = concat!(
+            "{\"type\":\"tool_use\",\"part\":{\"type\":\"tool\",\"tool\":\"todowrite\",\"state\":{\"status\":\"completed\",\"input\":{\"todos\":[{\"content\":\"First\",\"status\":\"in_progress\",\"priority\":\"high\"}]}}}}\n",
+            "{\"type\":\"tool_use\",\"part\":{\"type\":\"tool\",\"tool\":\"todowrite\",\"state\":{\"status\":\"completed\",\"input\":{\"todos\":[{\"content\":\"First\",\"status\":\"completed\",\"priority\":\"high\"},{\"content\":\"Second\",\"status\":\"pending\",\"priority\":\"medium\"}]}}}}\n"
+        );
+        let engine = OpenCodeEngine::new(Arc::new(Config::default()));
+        let todos = engine.extract_todos(log);
+        assert_eq!(todos.len(), 2);
+        assert_eq!(todos[0].content, "First");
+        assert_eq!(todos[0].status.as_deref(), Some("completed"));
+        assert_eq!(todos[1].content, "Second");
+        assert_eq!(todos[1].status.as_deref(), Some("pending"));
     }
 
     #[cfg(unix)]

@@ -28,7 +28,7 @@ use crate::core::args::{
     HindsightFlag, InfoArgs, InitArgs, JobIdArg, ListArgs, ProjectsArgs, RepairArgs, ResultArgs,
     RetryArgs, ReviewArgs, StartArgs, WaitArgs,
 };
-use crate::core::auth::{server_credentials_valid, AuthManager, AuthStart};
+use crate::core::auth::{AuthManager, AuthStart};
 use crate::core::commands;
 use crate::core::config::Config;
 use crate::core::job::JobMetadata;
@@ -1141,26 +1141,18 @@ fn quota_refresh_sync(
     let conn = crate::core::job::open_state_db(&config.state_root)?;
     let now = chrono::Utc::now();
     let now_ts = now.timestamp();
-    let snaps = match engine {
-        "agy" => crate::core::quota::providers::agy::refresh_agy(config, account_key)?,
-        "claude" => vec![crate::core::quota::providers::claude::refresh_claude(
-            config,
-            account_key,
-        )?],
-        "opencode" => {
-            if config.quota.probe_opencode {
-                crate::core::quota::providers::opencode::refresh_opencode(config, account_key)?
-            } else {
-                Vec::new()
-            }
-        }
-        _ => vec![crate::core::quota::providers::ledger::snapshot_from_ledger(
+    let registry = EngineRegistry::with_builtin(config);
+    let snaps = if let Some(eng) = registry.engine(engine) {
+        eng.refresh_quota(config, &conn, account_key)
+            .map_err(|e| anyhow::anyhow!(e.to_string()))?
+    } else {
+        vec![crate::core::quota::providers::ledger::snapshot_from_ledger(
             &conn,
             engine,
             account_key,
             &config.quota.budgets,
             now,
-        )?],
+        )?]
     };
     for s in &snaps {
         let _ = crate::core::quota::ledger::upsert_snapshot(&conn, s, now_ts);
@@ -1177,21 +1169,6 @@ fn unsupported_remote_control_response(engine_id: &str) -> Response {
         })),
     )
         .into_response()
-}
-
-fn check_remote_control_supported(
-    config: &Config,
-    engines: &EngineRegistry,
-) -> Result<(), Box<Response>> {
-    let engine_id = config.default_engine.as_deref().unwrap_or("agy");
-    let supported = engines
-        .engine(engine_id)
-        .map(|e| e.supports_remote_control())
-        .unwrap_or(false);
-    if !supported {
-        return Err(Box::new(unsupported_remote_control_response(engine_id)));
-    }
-    Ok(())
 }
 
 fn unsupported_auth_response(engine_id: &str) -> Response {
@@ -1223,12 +1200,26 @@ async fn remote_control_enable(
     Extension(rc_state): Extension<RemoteControlState>,
     Extension(engines): Extension<Arc<EngineRegistry>>,
 ) -> Response {
-    if let Err(resp) = check_remote_control_supported(&config, &engines) {
-        return *resp;
+    let engine_id = config
+        .default_engine
+        .as_deref()
+        .unwrap_or_else(|| engines.default_for(crate::engine::RunKind::Job).as_str());
+    let engine = match engines.engine(engine_id) {
+        Some(e) => e,
+        None => return unsupported_remote_control_response(engine_id),
+    };
+    if !engine.supports_remote_control() {
+        return unsupported_remote_control_response(engine_id);
     }
     let rc_enabled = config.remote_control;
     let config = Arc::clone(&config);
-    match run_blocking(move || commands::remote_control::enable(&config)).await {
+    match run_blocking(move || {
+        engine
+            .remote_control_enable(&config)
+            .map_err(anyhow::Error::new)
+    })
+    .await
+    {
         Ok(output) => {
             rc_state.suppressed.store(false, Ordering::SeqCst);
             Json(output).into_response()
@@ -1248,11 +1239,25 @@ async fn remote_control_disable(
     Extension(rc_state): Extension<RemoteControlState>,
     Extension(engines): Extension<Arc<EngineRegistry>>,
 ) -> Response {
-    if let Err(resp) = check_remote_control_supported(&config, &engines) {
-        return *resp;
+    let engine_id = config
+        .default_engine
+        .as_deref()
+        .unwrap_or_else(|| engines.default_for(crate::engine::RunKind::Job).as_str());
+    let engine = match engines.engine(engine_id) {
+        Some(e) => e,
+        None => return unsupported_remote_control_response(engine_id),
+    };
+    if !engine.supports_remote_control() {
+        return unsupported_remote_control_response(engine_id);
     }
     let config = Arc::clone(&config);
-    match run_blocking(move || commands::remote_control::disable(&config)).await {
+    match run_blocking(move || {
+        engine
+            .remote_control_disable(&config)
+            .map_err(anyhow::Error::new)
+    })
+    .await
+    {
         Ok(output) => {
             rc_state.suppressed.store(true, Ordering::SeqCst);
             Json(output).into_response()
@@ -1266,11 +1271,25 @@ async fn remote_control_status(
     State(config): State<AppState>,
     Extension(engines): Extension<Arc<EngineRegistry>>,
 ) -> Response {
-    if let Err(resp) = check_remote_control_supported(&config, &engines) {
-        return *resp;
+    let engine_id = config
+        .default_engine
+        .as_deref()
+        .unwrap_or_else(|| engines.default_for(crate::engine::RunKind::Job).as_str());
+    let engine = match engines.engine(engine_id) {
+        Some(e) => e,
+        None => return unsupported_remote_control_response(engine_id),
+    };
+    if !engine.supports_remote_control() {
+        return unsupported_remote_control_response(engine_id);
     }
     let config = Arc::clone(&config);
-    match run_blocking(move || commands::remote_control::status(&config)).await {
+    match run_blocking(move || {
+        engine
+            .remote_control_status(&config)
+            .map_err(anyhow::Error::new)
+    })
+    .await
+    {
         Ok(output) => Json(output).into_response(),
         Err(err) => error_to_response(err),
     }
@@ -1772,10 +1791,25 @@ async fn auth_status(
     State(config): State<AppState>,
     Extension(engines): Extension<Arc<EngineRegistry>>,
 ) -> Response {
-    if let Err(resp) = check_auth_supported(&config, &engines) {
-        return *resp;
+    let engine_id = config
+        .default_engine
+        .as_deref()
+        .unwrap_or_else(|| engines.default_for(crate::engine::RunKind::Job).as_str());
+    let engine = match engines.engine(engine_id) {
+        Some(e) => e,
+        None => return unsupported_auth_response(engine_id),
+    };
+    if !engine.supports_auth() {
+        return unsupported_auth_response(engine_id);
     }
-    match run_blocking(|| Ok(server_credentials_valid())).await {
+    let config = Arc::clone(&config);
+    match run_blocking(move || {
+        engine
+            .auth_status(&config)
+            .map_err(|e| anyhow::anyhow!(e.to_string()))
+    })
+    .await
+    {
         Ok(authenticated) => Json(CommandOutput::new(
             json!({ "authenticated": authenticated }),
         ))

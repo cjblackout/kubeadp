@@ -491,8 +491,11 @@ construction. `a2a.send_message` is reported `emulated` by all three engines
 ladder (§7.14): agy, claude, and opencode all expose `hook`, `tool_result` and
 `idle_turn`. Session control for agy and opencode is the emulated control surface
 (§3.4, §4); message delivery for opencode is handled through its server API.
-`models` (`GET /api/v1/models`), `remote-control/*`, and `auth*` are not yet on
-the `Engine` trait and currently invoke `agy` directly (see Open Points).
+`models` (`GET /api/v1/models`), `remote-control/*`, `auth*`, and
+`quota/refresh` are all on the `Engine` trait and dispatch through the target
+engine (`list_models`, `supports_remote_control`/`remote_control_enable|
+disable|status`, `supports_auth`/`auth_status`, `refresh_quota`). A capability
+question is answered by the target engine, never by assuming agy.
 
 ### 3.6 Emulation layer
 Implements, purely in the shared layer, what the inner engine lacks. Every
@@ -2437,7 +2440,7 @@ Implemented: migrations 1–10 (`jobs`, supervisor and session state, heartbeat 
 | `fork` creating a run | implemented | the job surface clones the source worktree and returns the new run id |
 | `permissions` route | implemented | `GET /api/v1/runs/{run_id}/permissions` and `GET /api/v1/jobs/{job_id}/permissions` return `{"permissions": []}` for engines whose capability is `unsupported` |
 | queue of §3.7 in the `inbox` table | implemented | queued messages in `a2a_message` table with sender `api` |
-| `models` / `remote-control` / `auth*` engine awareness | planned | currently invoke `agy` directly; `list_models` and `supports_remote_control` not yet on `Engine` trait |
+| `models` / `remote-control` / `auth*` / `quota/refresh` engine awareness | implemented | `GET /api/v1/models` dispatches `engine.list_models`, `/api/v1/remote-control/*` dispatches `engine.remote_control_*` behind `supports_remote_control`, `/api/v1/auth/*` dispatches `engine.auth_status` behind `supports_auth`, and `/api/v1/quota/refresh` dispatches `engine.refresh_quota` — each through the target engine's own binary/API, never agy's |
 | conformance suite (§12.6) | implemented | |
 
 ### 13.3 Jobset messaging (§7, §8)
@@ -2455,7 +2458,7 @@ Implemented: the sandbox (§6.1–§6.9 including the per-agent delivery socket)
 - **Logs by plane (KA-92)**: Planned (see Appendix A). Expose `LogPlane` filtering (`?plane=data|control|all`) on `GET /api/v1/jobs/{job_id}/log` and `events`.
 - **Team CR & A2A mesh redesign (KA-75, KA-87)**: Planned (see Appendix A).
 - **Config-driven features endpoint (KA-91)**: Planned (see Appendix A). `GET /api/v1/capabilities` currently derives `features` from compile/mount state rather than config toggles.
-- **`models`, `remote-control`, and `auth*` engine awareness**: `GET /api/v1/models`, `POST /api/v1/remote-control/*`, and `/api/v1/auth*` still invoke `agy` directly; `list_models` and `supports_remote_control` are not yet on the `Engine` trait.
+- **`models`, `remote-control`, `auth*`, `quota/refresh` engine awareness**: `GET /api/v1/models` (`list_models`), `/api/v1/remote-control/*` (`remote_control_enable|disable|status` behind `supports_remote_control`), `/api/v1/auth/*` (`auth_status` behind `supports_auth`) and `/api/v1/quota/refresh` (`refresh_quota`) all dispatch through the target engine's `Engine` trait method and its own native facility; no endpoint runs another engine's binary. Anything an engine cannot natively do answers a typed `501` naming the engine and the surface (evidence captured by the conformance suite).
 - **Bug — `commands::status::run` `data.job.status` staleness**: `status.rs` computes `status = compute_status(&meta, ...)` and returns `data.status`, but serializes `data.job = meta` without updating `meta.status`. After an ungraceful worker crash, `data.job.status` can still read `"running"` while `data.status` reads `"self-terminated"`.
 - **Bug — `POST /api/v1/quota/refresh` 429 body shape**: `quota_refresh` in `server/mod.rs` returns `{"error":{"code":"rate_limited","message":"..."}}` (nested object) instead of the flat `{"error":"...","code":"rate_limited"}` contract used by all other endpoints.
 - **Bug — `[quota]` TOML section rejected**: `core/quota/policy.rs` comments reference `[quota]` in `config.toml`, but `config_file.rs` only accepts `[common]`, `[orchestrator]`, `[worker]`; `KUBEADP_QUOTA_*` are currently env-only.
