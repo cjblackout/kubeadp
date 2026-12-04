@@ -19,15 +19,17 @@
 
 const { test } = require('./fixtures.js');
 const { equal, fail } = require('../lib/assert');
+const { AgentDetailPage } = require('../pages/agentDetail.page');
 
 test.describe('D4 agent detail — session engine', () => {
   test('session rows and the agentsessions endpoint run the agent engine', async ({
     fixture: fx,
     rest,
-    agentDetail,
+    runner,
   }) => {
     const ns = fx.namespace;
-    const agent = fx.agent.name;
+    const agent = fx.orchestratorAgent || fx.agent.name;
+    const agentDetail = new AgentDetailPage(runner, runner.page, ns, agent);
     const wantEngine = fx.agent.engine;
     if (!wantEngine) fail('fixture manifest declares no agent engine (D4 pre-condition missing)');
     const wantSessions = fx.sessions;

@@ -14,19 +14,21 @@
 
 const { test } = require('./fixtures.js');
 const { equal, fail } = require('../lib/assert');
+const { AgentDetailPage } = require('../pages/agentDetail.page');
 
 test.describe('opening a session terminal collapses the previously-open session (UI-12)', () => {
   test('expanding a second session closes the first so only the new one shows a terminal', async ({
     fixture: fx,
     rest,
-    agentDetail,
+    runner,
   }) => {
     const want = fx.sessionCollapse || {};
     if (!want.collapseOthers) {
       fail('fixture does not require a single open session (UI-12 pre-condition)');
     }
     const ns = fx.namespace;
-    const agent = fx.agent.name;
+    const agent = fx.orchestratorAgent || fx.agent.name;
+    const agentDetail = new AgentDetailPage(runner, runner.page, ns, agent);
 
     // ---- API: the sessions exist and belong to the agent ---------------------
     const list = await rest.agentSessions(ns);

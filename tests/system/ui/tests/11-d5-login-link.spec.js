@@ -18,15 +18,17 @@
 
 const { test } = require('./fixtures.js');
 const { equal, fail, match } = require('../lib/assert');
+const { AgentDetailPage } = require('../pages/agentDetail.page');
 
 test.describe('D5 agent detail — login flow link', () => {
   test('starting the login flow yields a link and instructions for the user', async ({
     fixture: fx,
     rest,
-    agentDetail,
+    runner,
   }) => {
     const ns = fx.namespace;
-    const agent = fx.agent.name;
+    const agent = fx.authAgent || fx.agent.name;
+    const agentDetail = new AgentDetailPage(runner, runner.page, ns, agent);
     const wantAuth = fx.auth;
     if (!wantAuth) fail('fixture manifest has no auth manifest (D5 pre-condition missing)');
 

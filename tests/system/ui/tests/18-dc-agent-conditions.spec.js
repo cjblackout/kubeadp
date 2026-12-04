@@ -12,19 +12,21 @@
 
 const { test } = require('./fixtures.js');
 const { equal, fail } = require('../lib/assert');
+const { AgentDetailPage } = require('../pages/agentDetail.page');
 
 test.describe('agent health conditions surface on the Agent page (J6-13/J6-14)', () => {
   test('missing global instructions and invisible mounts show as False conditions on API and overview', async ({
     fixture: fx,
     rest,
-    agentDetail,
+    runner,
   }) => {
     const want = fx.conditions;
     if (!want || !want.length) {
       fail('fixture has no conditions to verify (UI-10 pre-condition missing)');
     }
     const ns = fx.namespace;
-    const agent = fx.agent.name;
+    const agent = fx.conditionsAgent || fx.agent.name;
+    const agentDetail = new AgentDetailPage(runner, runner.page, ns, agent);
 
     // ---- API: the agent must report its real health -------------------------
     const apiAgent = await rest.agent(ns, agent);

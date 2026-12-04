@@ -25,7 +25,7 @@ test.describe('old session deep links open the owning agent page with the sessio
       fail('fixture does not require the redirect to expand the target session (UI-11 pre-condition)');
     }
     const ns = fx.namespace;
-    const agent = fx.agent.name;
+    const agent = fx.orchestratorAgent || fx.agent.name;
 
     // ---- API: the session the old link named must exist and name its agent --
     const target = fx.sessions[0];
