@@ -15,6 +15,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
@@ -377,5 +378,187 @@ func TestExecuteWorkerActionEmitsNewFields(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A finished job is short-circuited before syncWorkerJob runs, so a successful
+// action (commit here) is the only path that refreshes status.worker. The same
+// reconcile that records the action must also re-mirror the worker's new facts,
+// keep the phase where it is, and not lose the already-known result.
+func TestActionRefreshesFinishedWorkerStatus(t *testing.T) {
+	fw := fakekubeadp.New("tok")
+	defer fw.Close()
+
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
+		Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
+	}
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName("test-agent"), Namespace: "default"},
+		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("tok")},
+	}
+
+	const jobID = "job-finished-commit"
+	finishedAt := "2026-01-02T03:04:05Z"
+	// After the commit, the worker reports the new tip as its own commit.
+	fw.AddJob(&kubeadp.Job{
+		JobID:          jobID,
+		Status:         "done",
+		Engine:         "agy",
+		Commit:         "c0ffee123",
+		Commits:        []string{"c0ffee123"},
+		ElapsedSeconds: 42,
+		FinishedAt:     finishedAt,
+	})
+
+	staleObserved := metav1.NewTime(time.Now().Add(-5 * time.Minute))
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-job", Namespace: "default"},
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef:       &kubeadpv1alpha1.AgentReference{Name: "test-agent"},
+			ActionRequests: []kubeadpv1alpha1.JobActionRequest{{ID: "act-commit", Type: "commit", By: "alice"}},
+		},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase: kubeadpv1alpha1.JobPhaseCompleted,
+			JobID: jobID,
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{
+				Status:     "done",
+				Engine:     "agy",
+				Result:     "the job's answer",
+				Usage:      &kubeadpv1alpha1.TokenUsage{Input: 100, Output: 200},
+				Cost:       "0.000015",
+				ObservedAt: &staleObserved,
+			},
+		},
+	}
+
+	cl := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(agent, secret, job).
+		WithStatusSubresource(job).
+		Build()
+	r := &JobReconciler{Client: cl, Scheme: scheme}
+
+	if _, err := r.reconcileJobActions(context.Background(), job); err != nil {
+		t.Fatalf("reconcileJobActions: %v", err)
+	}
+
+	var got kubeadpv1alpha1.Job
+	if err := cl.Get(context.Background(), types.NamespacedName{Name: "test-job", Namespace: "default"}, &got); err != nil {
+		t.Fatalf("get job: %v", err)
+	}
+	w := got.Status.Worker
+	if w == nil {
+		t.Fatal("worker status is nil")
+	}
+	if w.Commit != "c0ffee123" {
+		t.Errorf("commit not refreshed: %q", w.Commit)
+	}
+	if len(w.Commits) != 1 || w.Commits[0] != "c0ffee123" {
+		t.Errorf("commits not refreshed: %v", w.Commits)
+	}
+	if w.ElapsedSeconds != 42 {
+		t.Errorf("elapsedSeconds not refreshed: %d", w.ElapsedSeconds)
+	}
+	if w.FinishedAt == nil || !w.FinishedAt.Time.Equal(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)) {
+		t.Errorf("finishedAt not refreshed: %v", w.FinishedAt)
+	}
+	if w.ObservedAt == nil || !w.ObservedAt.Time.After(staleObserved.Time) {
+		t.Errorf("observedAt did not advance forward: %v", w.ObservedAt)
+	}
+	// The phase must not be revived by the refresh, and the result must survive.
+	if got.Status.Phase != kubeadpv1alpha1.JobPhaseCompleted {
+		t.Errorf("phase changed by a finished-job action: %s", got.Status.Phase)
+	}
+	if w.Result != "the job's answer" || w.Usage == nil || w.Cost != "0.000015" {
+		t.Errorf("result/usage/cost lost by the refresh: %+v", w)
+	}
+}
+
+// If the worker is gone when an action runs, the refresh must not clobber the
+// already-known status and must not fail the action.
+func TestFinishedActionWithGoneWorkerKeepsStatus(t *testing.T) {
+	fw := fakekubeadp.New("tok")
+	defer fw.Close()
+
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
+		Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
+	}
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName("test-agent"), Namespace: "default"},
+		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("tok")},
+	}
+
+	// The commit action succeeds (the job exists in the fake, so the POST is served)
+	// but the worker reports no commit of its own after it (or has lost the job).
+	// The reconcile must not error and must not clobber the already-known commit.
+	const jobID = "job-gone"
+	fw.AddJob(&kubeadp.Job{JobID: jobID, Status: "done", Engine: "agy"})
+	knownObserved := metav1.NewTime(time.Now().Add(-1 * time.Minute))
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-job", Namespace: "default"},
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef:       &kubeadpv1alpha1.AgentReference{Name: "test-agent"},
+			ActionRequests: []kubeadpv1alpha1.JobActionRequest{{ID: "act-commit", Type: "commit", By: "alice"}},
+		},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase: kubeadpv1alpha1.JobPhaseCompleted,
+			JobID: jobID,
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{
+				Status:     "done",
+				Commit:     "known-commit",
+				ObservedAt: &knownObserved,
+			},
+		},
+	}
+
+	cl := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(agent, secret, job).
+		WithStatusSubresource(job).
+		Build()
+	r := &JobReconciler{Client: cl, Scheme: scheme}
+
+	if _, err := r.reconcileJobActions(context.Background(), job); err != nil {
+		t.Fatalf("reconcileJobActions must not error when the worker is gone: %v", err)
+	}
+
+	var got kubeadpv1alpha1.Job
+	if err := cl.Get(context.Background(), types.NamespacedName{Name: "test-job", Namespace: "default"}, &got); err != nil {
+		t.Fatalf("get job: %v", err)
+	}
+	w := got.Status.Worker
+	if w == nil {
+		t.Fatal("worker status is nil")
+	}
+	if w.Commit != "known-commit" {
+		t.Errorf("known commit clobbered with the worker gone: %q", w.Commit)
+	}
+	// The action itself is recorded cleanly: the commit succeeded and any failed
+	// refresh is swallowed, so it must not surface as an action error.
+	var recorded *kubeadpv1alpha1.JobAction
+	for i := range got.Status.Actions {
+		if got.Status.Actions[i].Type == "commit" {
+			recorded = &got.Status.Actions[i]
+			break
+		}
+	}
+	if recorded == nil {
+		t.Fatalf("commit action was not recorded: %+v", got.Status.Actions)
+	}
+	if recorded.Error != "" {
+		t.Errorf("gone worker must not fail the action: %s", recorded.Error)
+	}
+	if recorded.Result != "committed" {
+		t.Errorf("commit result = %q, want committed", recorded.Result)
 	}
 }
