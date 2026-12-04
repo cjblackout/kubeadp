@@ -141,6 +141,12 @@ Agents and AgentTemplates without an explicit `spec.kubeadpImage` get the new de
 
 Apply the CRDs per [Step 4](#step-4-apply-crd-updates-required) before creating resources that use the new fields.
 
+### Known issues in this release
+
+- Ledger budgets (`spec.quota.provider.budgets`) have no effect: they are neither passed to the worker nor evaluated, so `Strict` does not deny on a budget. Provider window limits work.
+- The browser login of the `claude` engine has not been verified against the real command line tool.
+- A job's engine process carries the whole prompt on its command line: a pattern-based kill inside a job can end the job, and the prompt is visible in the pod's process list.
+
 ## Upgrade Steps
 
 ### Step 1: Check Current Version
