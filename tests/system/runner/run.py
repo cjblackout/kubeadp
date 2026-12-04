@@ -232,6 +232,11 @@ def main(argv: Optional[List[str]] = None) -> int:
                 result.status = "fail"
                 result.failures = ["self-proof violation: case PASSED against the fault-injecting stub"]
             results.append(result)
+            if mode == "real":
+                # A real run is long: report each case as it ends, so a run
+                # cut off by a time limit still shows how far it got.
+                print("case %s %s: %s %ds %s" % (result.case_id, result.engine, result.status,
+                      result.duration, "; ".join(result.failures[:2])[:300]), flush=True)
             if mode == "real" and (result.status == "pass" or not args.keep):
                 # Finished Jobs keep their pods, which count against a pod
                 # quota; a case's own Agents (server Deployments) and Projects
