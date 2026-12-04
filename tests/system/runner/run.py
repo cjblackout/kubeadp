@@ -108,7 +108,10 @@ class Environment:
         # Real mode is self-contained: the mock-engine Agents are not
         # pre-installed. Provision the Agent for this (agent, engine) once, and
         # point the Job at the real, per-engine Agent name.
-        if self.mode == "real" and agent is not None:
+        # An Agent the case created itself (with its own limits, quota,
+        # projects, ...) is used under its literal name.
+        if self.mode == "real" and agent is not None \
+                and agent not in self.cluster.created_agents(self.namespace):
             logical, agent = agent, real_agent_name(agent, engine)
             key = (agent, engine)
             if key not in self._provisioned:
@@ -227,6 +230,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     for case in selected:
         for engine in [e for e in case.engines if e in args.engine_list]:
             env = make_env(args)
+            if mode == "real":
+                env.cluster.engine = engine
             result = run_case(case, engine, env)
             if args.self_proof and result.status == "pass":
                 result.status = "fail"

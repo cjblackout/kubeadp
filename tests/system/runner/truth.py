@@ -368,7 +368,8 @@ class Cluster:
         projects, podSpec, ...) is merged with the mock wiring and the per-run
         image. Re-applying is idempotent."""
         spec = dict(spec or {})
-        spec.setdefault("engine", "opencode")
+        # a case that does not care runs its Agent on the engine under test
+        spec.setdefault("engine", getattr(self, "engine", "opencode"))
         self.claim_namespace(namespace)
         sources = []
         for fn in MOCK_FILES:
