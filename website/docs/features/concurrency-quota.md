@@ -146,9 +146,40 @@ spec:
     provider:
       enforcement: Audit
       budgets:
+        fiveHour:
+          tokens: 2000000    # tokens per 5-hour window, accounted locally
+          costUSD: "50"      # optional per-window cost cap
         weekly:
-          tokens: 50000000  # tokens per week, accounted locally
+          tokens: 50000000   # tokens per week, accounted locally
+          costUSD: "500"     # optional per-window cost cap
+        costUSD: "500"       # informational total; not itself enforced
 ```
+
+### How budgets are enforced
+
+Unlike the native `five_hour`/`weekly` windows (which come from a provider
+response), a **budget** is enforced locally against the worker's usage ledger —
+the per-job/per-session token and cost accounting the worker already records.
+When at least one budget is set:
+
+- The operator passes the budget (and the rest of the provider configuration:
+  enforcement, windows, `accountKey`, `minRefreshInterval`, `staleAfter`,
+  `onStale`) to the worker through the rendered worker config (`[quota]`
+  section). Changing a budget changes the worker-config hash and rolls the
+  Agent so the new budget takes effect.
+- The worker computes the engine's quota snapshot **from the ledger** (source
+  `ledger`) and surfaces it as the `five_hour` / `weekly` window — used/
+  remaining percentages, with `provider_status: rejected` once the budget is
+  exhausted. The used percentage is the larger of the token and the cost
+  percentage against the budget, so a per-window `costUSD` cap is enforced as
+  well as the token cap.
+- The operator's provider-quota gate then treats that window like any other
+  provider window and enforces it per mode (below). A held/denied Job's
+  condition and the dashboard name the `five_hour` / `weekly` window and the
+  numbers.
+
+The top-level `budgets.costUSD` has no per-window counterpart on the worker and
+is informational only; use the per-window `costUSD` for an actual cost cap.
 
 ### Modes
 

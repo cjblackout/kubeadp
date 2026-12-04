@@ -163,7 +163,9 @@ type QuotaBudgets struct {
 	// +optional
 	Weekly *QuotaBudget `json:"weekly,omitempty"`
 
-	// CostUSD is the optional total cost budget in US dollars.
+	// CostUSD is the optional total cost budget in US dollars. It is
+	// informational only and is not enforced; use the per-window costUSD
+	// (fiveHour/weekly) for an actual cost cap, which the worker enforces.
 	// +optional
 	// +kubebuilder:validation:Pattern=`^(|[0-9]+(\.[0-9]+)?)$`
 	CostUSD string `json:"costUSD,omitempty"`

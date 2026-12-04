@@ -647,9 +647,21 @@ impl Engine for AgyEngine {
     fn refresh_quota(
         &self,
         config: &Config,
-        _conn: &rusqlite::Connection,
+        conn: &rusqlite::Connection,
         account_key: &str,
     ) -> Result<Vec<crate::core::quota::model::QuotaSnapshot>, EngineError> {
+        let now = chrono::Utc::now();
+        // Configured budgets are enforced locally from the usage ledger; the
+        // native provider probe would otherwise shadow them.
+        if let Some(snap) = crate::core::quota::providers::ledger::ledger_snapshot_if_budgeted(
+            conn,
+            "agy",
+            account_key,
+            &config.quota.budgets,
+            now,
+        ) {
+            return Ok(vec![snap]);
+        }
         crate::core::quota::providers::agy::refresh_agy(config, account_key)
             .map_err(|e| EngineError::Internal(e.to_string()))
     }

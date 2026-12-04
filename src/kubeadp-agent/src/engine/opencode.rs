@@ -885,6 +885,18 @@ impl Engine for OpenCodeEngine {
         conn: &rusqlite::Connection,
         account_key: &str,
     ) -> Result<Vec<crate::core::quota::model::QuotaSnapshot>, EngineError> {
+        let now = chrono::Utc::now();
+        // Configured budgets are enforced locally from the usage ledger; the
+        // native provider probe would otherwise shadow them.
+        if let Some(snap) = crate::core::quota::providers::ledger::ledger_snapshot_if_budgeted(
+            conn,
+            "opencode",
+            account_key,
+            &config.quota.budgets,
+            now,
+        ) {
+            return Ok(vec![snap]);
+        }
         if config.quota.probe_opencode {
             crate::core::quota::providers::opencode::refresh_opencode(config, account_key)
                 .map_err(|e| EngineError::Internal(e.to_string()))
@@ -894,7 +906,7 @@ impl Engine for OpenCodeEngine {
                 "opencode",
                 account_key,
                 &config.quota.budgets,
-                chrono::Utc::now(),
+                now,
             )
             .map(|s| vec![s])
             .map_err(|e| EngineError::Internal(e.to_string()))

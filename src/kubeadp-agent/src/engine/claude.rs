@@ -1161,9 +1161,21 @@ impl Engine for ClaudeEngine {
     fn refresh_quota(
         &self,
         config: &crate::core::config::Config,
-        _conn: &rusqlite::Connection,
+        conn: &rusqlite::Connection,
         account_key: &str,
     ) -> Result<Vec<crate::core::quota::model::QuotaSnapshot>, EngineError> {
+        let now = chrono::Utc::now();
+        // Configured budgets are enforced locally from the usage ledger; the
+        // native provider probe would otherwise shadow them.
+        if let Some(snap) = crate::core::quota::providers::ledger::ledger_snapshot_if_budgeted(
+            conn,
+            "claude",
+            account_key,
+            &config.quota.budgets,
+            now,
+        ) {
+            return Ok(vec![snap]);
+        }
         crate::core::quota::providers::claude::refresh_claude(config, account_key)
             .map(|s| vec![s])
             .map_err(|e| EngineError::Internal(e.to_string()))

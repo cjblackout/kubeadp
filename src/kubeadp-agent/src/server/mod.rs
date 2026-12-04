@@ -1125,11 +1125,38 @@ fn quota_cached_response_with_refreshed(
     config: &Config,
     refreshed: bool,
 ) -> anyhow::Result<serde_json::Value> {
-    let snapshots = match crate::core::job::open_state_db(&config.state_root) {
+    let mut snapshots = match crate::core::job::open_state_db(&config.state_root) {
         Ok(conn) => crate::core::quota::ledger::load_all_snapshots(&conn).unwrap_or_default(),
         Err(_) => Vec::new(),
     };
     let engine = config.default_engine.as_deref().unwrap_or("agy");
+    let account_key = &config.quota.account_key;
+    // When budgets are configured, recompute the ledger snapshot live so the
+    // cached response reflects usage recorded since the last refresh (the
+    // operator's gate may be throttled from a fresh refresh). Persist it so the
+    // stored snapshot stays consistent with what is reported.
+    if config.quota.budgets.has_any() {
+        if let Ok(conn) = crate::core::job::open_state_db(&config.state_root) {
+            if let Ok(snap) = crate::core::quota::providers::ledger::snapshot_from_ledger(
+                &conn,
+                engine,
+                account_key,
+                &config.quota.budgets,
+                chrono::Utc::now(),
+            ) {
+                let now_ts = chrono::Utc::now().timestamp();
+                let _ = crate::core::quota::ledger::upsert_snapshot(&conn, &snap, now_ts);
+                if let Some(pos) = snapshots
+                    .iter()
+                    .position(|s| s.engine == engine && &s.account_key == account_key)
+                {
+                    snapshots[pos] = snap;
+                } else {
+                    snapshots.push(snap);
+                }
+            }
+        }
+    }
     let decision = crate::core::quota::policy::evaluate_snapshots(
         &config.quota,
         engine,

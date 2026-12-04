@@ -5,6 +5,7 @@ package controller
 import (
 	"strings"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -195,5 +196,176 @@ func TestRenderWorkerConfigValidationErrors(t *testing.T) {
 		if !errorKeys[expectedKey] {
 			t.Errorf("expected validation error for key %q, got errors: %+v", expectedKey, rendered.Errors)
 		}
+	}
+}
+
+func TestRenderWorkerConfigQuotaBudgets(t *testing.T) {
+	// An agent with a fully-specified provider budget renders a [quota] section.
+	agent := &kubeadpv1alpha1.Agent{
+		Spec: kubeadpv1alpha1.AgentSpec{
+			Quota: &kubeadpv1alpha1.QuotaConfig{
+				Provider: &kubeadpv1alpha1.QuotaProvider{
+					Enforcement: kubeadpv1alpha1.QuotaEnforcementStrict,
+					Windows: &kubeadpv1alpha1.QuotaWindows{
+						FiveHour: &kubeadpv1alpha1.QuotaWindow{MinRemainingPercent: 10, ReservePercent: 5},
+						Weekly:   &kubeadpv1alpha1.QuotaWindow{MinRemainingPercent: 5, Pacing: true},
+					},
+					AccountKey:         "acct-1",
+					StaleAfter:         metav1.Duration{Duration: 6 * time.Hour},
+					OnStale:            kubeadpv1alpha1.QuotaOnStaleDeny,
+					MinRefreshInterval: metav1.Duration{Duration: 30 * time.Second},
+					Budgets: &kubeadpv1alpha1.QuotaBudgets{
+						FiveHour: &kubeadpv1alpha1.QuotaBudget{Tokens: 2000, CostUSD: "1.5"},
+						Weekly:   &kubeadpv1alpha1.QuotaBudget{Tokens: 50000, CostUSD: "10"},
+					},
+				},
+			},
+		},
+	}
+
+	rendered := RenderWorkerConfig(agent, nil, nil)
+	if len(rendered.Errors) > 0 {
+		t.Fatalf("unexpected validation errors: %+v", rendered.Errors)
+	}
+	tomlStr := string(rendered.ConfigTOML)
+
+	expectedLines := []string{
+		"[quota]",
+		"mode = \"strict\"",
+		"five_hour_min_remaining_percent = 10",
+		"five_hour_reserve_percent = 5",
+		"weekly_min_remaining_percent = 5",
+		"weekly_pacing = true",
+		"five_hour_tokens = 2000",
+		"five_hour_cost_usd = 1.5",
+		"weekly_tokens = 50000",
+		"weekly_cost_usd = 10",
+		"account_key = \"acct-1\"",
+		"stale_after_secs = 21600",
+		"on_stale = \"deny\"",
+		"min_refresh_interval_secs = 30",
+	}
+	for _, line := range expectedLines {
+		if !strings.Contains(tomlStr, line) {
+			t.Errorf("rendered TOML missing line %q\nFull output:\n%s", line, tomlStr)
+		}
+	}
+}
+
+func TestRenderWorkerConfigNoProviderNoQuota(t *testing.T) {
+	// An agent with no provider renders no [quota] section (keeps existing TOML).
+	agent := &kubeadpv1alpha1.Agent{
+		Spec: kubeadpv1alpha1.AgentSpec{
+			Worker: &kubeadpv1alpha1.WorkerConfig{},
+		},
+	}
+	rendered := RenderWorkerConfig(agent, nil, nil)
+	if strings.Contains(string(rendered.ConfigTOML), "[quota]") {
+		t.Errorf("unexpected [quota] section for agent without provider:\n%s", string(rendered.ConfigTOML))
+	}
+
+	// A template provider is used when the agent has none.
+	tmpl := &kubeadpv1alpha1.AgentTemplate{
+		Spec: kubeadpv1alpha1.AgentTemplateSpec{
+			Quota: &kubeadpv1alpha1.QuotaConfig{
+				Provider: &kubeadpv1alpha1.QuotaProvider{
+					Enforcement: kubeadpv1alpha1.QuotaEnforcementWarn,
+					Budgets: &kubeadpv1alpha1.QuotaBudgets{
+						FiveHour: &kubeadpv1alpha1.QuotaBudget{Tokens: 1000},
+					},
+				},
+			},
+		},
+	}
+	rendered2 := RenderWorkerConfig(agent, tmpl, nil)
+	tomlStr := string(rendered2.ConfigTOML)
+	if !strings.Contains(tomlStr, "[quota]") || !strings.Contains(tomlStr, "five_hour_tokens = 1000") {
+		t.Errorf("expected [quota] from template provider:\n%s", tomlStr)
+	}
+
+	// An agent provider wins over a template provider.
+	agentWithProvider := &kubeadpv1alpha1.Agent{
+		Spec: kubeadpv1alpha1.AgentSpec{
+			Quota: &kubeadpv1alpha1.QuotaConfig{
+				Provider: &kubeadpv1alpha1.QuotaProvider{
+					Budgets: &kubeadpv1alpha1.QuotaBudgets{
+						FiveHour: &kubeadpv1alpha1.QuotaBudget{Tokens: 42},
+					},
+				},
+			},
+		},
+	}
+	rendered3 := RenderWorkerConfig(agentWithProvider, tmpl, nil)
+	if !strings.Contains(string(rendered3.ConfigTOML), "five_hour_tokens = 42") {
+		t.Errorf("agent provider should win over template:\n%s", string(rendered3.ConfigTOML))
+	}
+	if strings.Contains(string(rendered3.ConfigTOML), "five_hour_tokens = 1000") {
+		t.Errorf("template provider should not leak into agent render:\n%s", string(rendered3.ConfigTOML))
+	}
+
+	// An agent that sets only enforcement and inherits its budgets from the
+	// template must still render those budgets to the worker (the gate and the
+	// worker config must use the same merged quota).
+	agentOnlyEnforcement := &kubeadpv1alpha1.Agent{
+		Spec: kubeadpv1alpha1.AgentSpec{
+			Quota: &kubeadpv1alpha1.QuotaConfig{
+				Provider: &kubeadpv1alpha1.QuotaProvider{
+					Enforcement: kubeadpv1alpha1.QuotaEnforcementStrict,
+				},
+			},
+		},
+	}
+	tmplBudgets := &kubeadpv1alpha1.AgentTemplate{
+		Spec: kubeadpv1alpha1.AgentTemplateSpec{
+			Quota: &kubeadpv1alpha1.QuotaConfig{
+				Provider: &kubeadpv1alpha1.QuotaProvider{
+					AccountKey: "tmpl-acct",
+					Budgets: &kubeadpv1alpha1.QuotaBudgets{
+						FiveHour: &kubeadpv1alpha1.QuotaBudget{Tokens: 2000},
+						Weekly:   &kubeadpv1alpha1.QuotaBudget{Tokens: 50000},
+					},
+				},
+			},
+		},
+	}
+	rendered4 := RenderWorkerConfig(agentOnlyEnforcement, tmplBudgets, nil)
+	tomlStr4 := string(rendered4.ConfigTOML)
+	for _, want := range []string{
+		"[quota]",
+		"mode = \"strict\"",
+		"account_key = \"tmpl-acct\"",
+		"five_hour_tokens = 2000",
+		"weekly_tokens = 50000",
+	} {
+		if !strings.Contains(tomlStr4, want) {
+			t.Errorf("expected merged provider to render %q to the worker:\n%s", want, tomlStr4)
+		}
+	}
+}
+
+func TestRenderWorkerConfigQuotaBadCost(t *testing.T) {
+	agent := &kubeadpv1alpha1.Agent{
+		Spec: kubeadpv1alpha1.AgentSpec{
+			Quota: &kubeadpv1alpha1.QuotaConfig{
+				Provider: &kubeadpv1alpha1.QuotaProvider{
+					Budgets: &kubeadpv1alpha1.QuotaBudgets{
+						FiveHour: &kubeadpv1alpha1.QuotaBudget{CostUSD: "not-a-number"},
+					},
+				},
+			},
+		},
+	}
+	rendered := RenderWorkerConfig(agent, nil, nil)
+	if len(rendered.Errors) == 0 {
+		t.Fatalf("expected a validation error for bad costUSD")
+	}
+	found := false
+	for _, e := range rendered.Errors {
+		if e.Key == "quota.budgets.fiveHour.costUSD" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("expected error key quota.budgets.fiveHour.costUSD, got %+v", rendered.Errors)
 	}
 }

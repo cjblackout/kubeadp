@@ -561,6 +561,163 @@ func int32Ptr(i int32) *int32 {
 	return &i
 }
 
+func TestMergeQuotaProvider(t *testing.T) {
+	t.Run("template provider inherited when agent has none", func(t *testing.T) {
+		tmpl := &kubeadpv1alpha1.AgentTemplate{
+			Spec: kubeadpv1alpha1.AgentTemplateSpec{
+				Quota: &kubeadpv1alpha1.QuotaConfig{
+					Provider: &kubeadpv1alpha1.QuotaProvider{
+						Enforcement: kubeadpv1alpha1.QuotaEnforcementStrict,
+						Budgets: &kubeadpv1alpha1.QuotaBudgets{
+							FiveHour: &kubeadpv1alpha1.QuotaBudget{Tokens: 2000},
+							Weekly:   &kubeadpv1alpha1.QuotaBudget{Tokens: 50000},
+						},
+					},
+				},
+			},
+		}
+		cfg := MergeAgentWithTemplate(&kubeadpv1alpha1.Agent{}, tmpl)
+		if cfg.quota == nil || cfg.quota.Provider == nil {
+			t.Fatalf("expected template provider, got %+v", cfg.quota)
+		}
+		b := cfg.quota.Provider.Budgets
+		if b == nil || b.FiveHour == nil || b.FiveHour.Tokens != 2000 || b.Weekly == nil || b.Weekly.Tokens != 50000 {
+			t.Fatalf("expected template budgets, got %+v", b)
+		}
+	})
+
+	t.Run("agent provider wins, template fills gaps", func(t *testing.T) {
+		agent := &kubeadpv1alpha1.Agent{
+			Spec: kubeadpv1alpha1.AgentSpec{
+				Quota: &kubeadpv1alpha1.QuotaConfig{
+					Provider: &kubeadpv1alpha1.QuotaProvider{
+						Enforcement: kubeadpv1alpha1.QuotaEnforcementWarn,
+						Budgets: &kubeadpv1alpha1.QuotaBudgets{
+							FiveHour: &kubeadpv1alpha1.QuotaBudget{Tokens: 42},
+						},
+					},
+				},
+			},
+		}
+		tmpl := &kubeadpv1alpha1.AgentTemplate{
+			Spec: kubeadpv1alpha1.AgentTemplateSpec{
+				Quota: &kubeadpv1alpha1.QuotaConfig{
+					Provider: &kubeadpv1alpha1.QuotaProvider{
+						Enforcement: kubeadpv1alpha1.QuotaEnforcementStrict,
+						AccountKey:  "tmpl-acct",
+						Budgets: &kubeadpv1alpha1.QuotaBudgets{
+							FiveHour: &kubeadpv1alpha1.QuotaBudget{Tokens: 2000, CostUSD: "1.5"},
+							Weekly:   &kubeadpv1alpha1.QuotaBudget{Tokens: 50000},
+						},
+					},
+				},
+			},
+		}
+		cfg := MergeAgentWithTemplate(agent, tmpl)
+		p := cfg.quota.Provider
+		if p == nil {
+			t.Fatalf("expected merged provider")
+		}
+		if p.Enforcement != kubeadpv1alpha1.QuotaEnforcementWarn {
+			t.Errorf("agent enforcement should win, got %q", p.Enforcement)
+		}
+		if p.AccountKey != "tmpl-acct" {
+			t.Errorf("template accountKey should fill gap, got %q", p.AccountKey)
+		}
+		b := p.Budgets
+		if b.FiveHour.Tokens != 42 {
+			t.Errorf("agent five_hour tokens should win, got %d", b.FiveHour.Tokens)
+		}
+		if b.FiveHour.CostUSD != "1.5" {
+			t.Errorf("template five_hour costUSD should fill gap, got %q", b.FiveHour.CostUSD)
+		}
+		if b.Weekly == nil || b.Weekly.Tokens != 50000 {
+			t.Errorf("template weekly budget should be inherited, got %+v", b.Weekly)
+		}
+	})
+
+	t.Run("both nil yields nil", func(t *testing.T) {
+		cfg := MergeAgentWithTemplate(&kubeadpv1alpha1.Agent{}, &kubeadpv1alpha1.AgentTemplate{})
+		if cfg.quota != nil {
+			t.Fatalf("expected nil quota, got %+v", cfg.quota)
+		}
+	})
+
+	t.Run("agent window pacing wins over template (can turn off)", func(t *testing.T) {
+		agent := &kubeadpv1alpha1.Agent{
+			Spec: kubeadpv1alpha1.AgentSpec{
+				Quota: &kubeadpv1alpha1.QuotaConfig{
+					Provider: &kubeadpv1alpha1.QuotaProvider{
+						Windows: &kubeadpv1alpha1.QuotaWindows{
+							Weekly: &kubeadpv1alpha1.QuotaWindow{MinRemainingPercent: 5, Pacing: false},
+						},
+					},
+				},
+			},
+		}
+		tmpl := &kubeadpv1alpha1.AgentTemplate{
+			Spec: kubeadpv1alpha1.AgentTemplateSpec{
+				Quota: &kubeadpv1alpha1.QuotaConfig{
+					Provider: &kubeadpv1alpha1.QuotaProvider{
+						Windows: &kubeadpv1alpha1.QuotaWindows{
+							Weekly: &kubeadpv1alpha1.QuotaWindow{MinRemainingPercent: 1, Pacing: true},
+						},
+					},
+				},
+			},
+		}
+		cfg := MergeAgentWithTemplate(agent, tmpl)
+		w := cfg.quota.Provider.Windows.Weekly
+		if w == nil {
+			t.Fatalf("expected weekly window")
+		}
+		if w.Pacing {
+			t.Errorf("agent pacing=false should turn off the template's pacing")
+		}
+		if w.MinRemainingPercent != 5 {
+			t.Errorf("agent minRemainingPercent should win, got %d", w.MinRemainingPercent)
+		}
+	})
+
+	t.Run("template window pacing inherited when agent omits window", func(t *testing.T) {
+		tmpl := &kubeadpv1alpha1.AgentTemplate{
+			Spec: kubeadpv1alpha1.AgentTemplateSpec{
+				Quota: &kubeadpv1alpha1.QuotaConfig{
+					Provider: &kubeadpv1alpha1.QuotaProvider{
+						Windows: &kubeadpv1alpha1.QuotaWindows{
+							Weekly: &kubeadpv1alpha1.QuotaWindow{MinRemainingPercent: 5, Pacing: true},
+						},
+					},
+				},
+			},
+		}
+		cfg := MergeAgentWithTemplate(&kubeadpv1alpha1.Agent{}, tmpl)
+		w := cfg.quota.Provider.Windows.Weekly
+		if w == nil || !w.Pacing {
+			t.Fatalf("expected template weekly window with pacing, got %+v", cfg.quota.Provider.Windows)
+		}
+	})
+
+	t.Run("agent-only provider returned as-is", func(t *testing.T) {
+		agent := &kubeadpv1alpha1.Agent{
+			Spec: kubeadpv1alpha1.AgentSpec{
+				Quota: &kubeadpv1alpha1.QuotaConfig{
+					Provider: &kubeadpv1alpha1.QuotaProvider{
+						Enforcement: kubeadpv1alpha1.QuotaEnforcementStrict,
+						Budgets: &kubeadpv1alpha1.QuotaBudgets{
+							FiveHour: &kubeadpv1alpha1.QuotaBudget{Tokens: 7},
+						},
+					},
+				},
+			},
+		}
+		cfg := MergeAgentWithTemplate(agent, &kubeadpv1alpha1.AgentTemplate{})
+		if cfg.quota.Provider.Budgets.FiveHour.Tokens != 7 {
+			t.Fatalf("expected agent provider as-is, got %+v", cfg.quota.Provider)
+		}
+	})
+}
+
 // Verify that MergeAgentWithTemplate with empty template behaves like ResolveAgentConfig
 func TestMergeWithEmptyTemplateMatchesResolveConfig(t *testing.T) {
 	agent := &kubeadpv1alpha1.Agent{
