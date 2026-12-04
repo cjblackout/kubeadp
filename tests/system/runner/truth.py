@@ -79,9 +79,10 @@ class Cluster:
             return []
         return data.get("items", [])
 
-    def apply(self, obj: Dict[str, Any]) -> Dict[str, Any]:
+    def apply(self, obj: Dict[str, Any], server_side: bool = False) -> Dict[str, Any]:
         rendered = json.dumps(obj)
-        out = self._run("kubectl", "apply", "-f", "-", input_text=rendered)
+        extra = ["--server-side"] if server_side else []
+        out = self._run("kubectl", "apply", *extra, "-f", "-", input_text=rendered)
         return {"stdout": out or ""}
 
     def exec_in_pod(self, pod: str, namespace: str, command: List[str]) -> str:
@@ -112,14 +113,19 @@ class Cluster:
         CRD and deploy/local-dev/agent.yaml.
         """
         self.claim_namespace(namespace)
-        if not self._exists("configmap", MOCK_CONFIGMAP, namespace):
-            data: Dict[str, str] = {}
-            for fn in MOCK_FILES:
-                with open(os.path.join(mocks_dir, fn), "r", encoding="utf-8") as f:
-                    data[fn] = f.read()
+        # One ConfigMap per file keeps every upload small (some API paths drop
+        # large request bodies); server-side apply avoids doubling the size.
+        sources = []
+        for fn in MOCK_FILES:
+            cm = "%s-%s" % (MOCK_CONFIGMAP, re.sub(r"[^a-z0-9]", "-", fn.lower()))
+            sources.append({"configMap": {"name": cm}})
+            if self._exists("configmap", cm, namespace):
+                continue
+            with open(os.path.join(mocks_dir, fn), "r", encoding="utf-8") as f:
+                data = {fn: f.read()}
             self.apply({"apiVersion": "v1", "kind": "ConfigMap",
-                        "metadata": {"name": MOCK_CONFIGMAP, "namespace": namespace},
-                        "data": data})
+                        "metadata": {"name": cm, "namespace": namespace},
+                        "data": data}, server_side=True)
         self.apply({"apiVersion": "v1", "kind": "ServiceAccount",
                     "metadata": {"name": MOCK_SERVICEACCOUNT, "namespace": namespace}})
         self.apply({
@@ -152,8 +158,9 @@ class Cluster:
                         {"name": "AGENT_RUN_OPENCODE_PATH", "value": MOCK_MOUNT + "/opencode"},
                     ],
                     "extraVolumeMounts": [{"name": "mocks", "mountPath": MOCK_MOUNT}],
+                    # 0o755: the engine binaries must be executable
                     "extraVolumes": [{"name": "mocks",
-                                      "configMap": {"name": MOCK_CONFIGMAP}}],
+                                      "projected": {"defaultMode": 0o755, "sources": sources}}],
                 },
             },
         })
