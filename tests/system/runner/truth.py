@@ -90,7 +90,7 @@ def mock_agent_resources() -> Dict[str, Any]:
     """Small limits for Agents that only run mock engines, so a run fits a
     namespace or cluster memory quota. A case may set its own."""
     return {"requests": {"cpu": "50m", "memory": "128Mi"},
-            "limits": {"cpu": "1", "memory": "1Gi"}}
+            "limits": {"cpu": "500m", "memory": "1Gi"}}
 
 
 class Cluster:
