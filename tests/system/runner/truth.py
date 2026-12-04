@@ -14,6 +14,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from typing import Any, Dict, List, Optional
 
 # Real-mode mock delivery (product features only, no test-only switches). The
