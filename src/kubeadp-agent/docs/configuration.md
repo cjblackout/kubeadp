@@ -35,8 +35,9 @@ Parameters are resolved in descending order of precedence:
 | `AGENT_RUN_JOBS_DIR_NAME` | String | `.agent-jobs` | Server/Core | Directory name inside workspace containing job worktrees. |
 | `AGENT_RUN_STATE_ROOT` | Path | `~/.agent-run` | Server/Core | Directory holding `state.sqlite`, `logs/`, and `patches/`. |
 | `AGENT_RUN_AGY_PATH` | Path | `/usr/local/libexec/agy` | Server/Core | Path to the `agy` executable binary. |
-| `AGENT_RUN_CLAUDE_PATH` | Path | `claude` | Server/Core | Path to the `claude` executable binary. |
+| `AGENT_RUN_CLAUDE_PATH` | Path | `/usr/local/bin/claude` | Server/Core | Path to the `claude` executable binary. |
 | `AGENT_RUN_OPENCODE_PATH` | Path | `opencode` | Server/Core | Path to the `opencode` executable binary. |
+| `AGENT_RUN_CONFIG` | Path | `~/.agent-run/config.toml` | Server/Core | Explicit path to the TOML configuration file read by the worker/orchestrator config loader (empty string is an error). |
 | `AGENT_RUN_DEFAULT_ENGINE` | String | `agy` | Server/Core | Default job engine (`agy`, `claude`, `opencode`). |
 | `AGENT_RUN_DEFAULT_MODEL` | String | None | Server/Core | Default model identifier passed to jobs. |
 | `AGENT_RUN_DEFAULT_EFFORT` | String | None | Server/Core | Default reasoning effort (`low`, `medium`, `high`). |
@@ -60,8 +61,8 @@ Parameters are resolved in descending order of precedence:
 | `AGENT_RUN_HTTP_PROXY` | String | None | Server/Core | Proxy URL for outbound HTTP requests from spawned processes. |
 | `AGENT_RUN_HTTPS_PROXY` | String | None | Server/Core | Proxy URL for outbound HTTPS requests from spawned processes. |
 | `AGENT_RUN_NO_PROXY` | String | None | Server/Core | Comma-separated list of destination domains bypassing the proxy. |
-| `AGENT_RUN_REMOTE_CONTROL` | Boolean | `false` | Server/Core | Safety gate enabling agy remote-control daemon lifecycle management (`1`/`true`). The daemon instance name is the server hostname, picked up automatically. |
-| `AGENT_RUN_REMOTE_CONTROL_AUTOSTART` | Boolean | `false` | Server/Core | Automatically start and supervise the agy remote-control daemon on server boot (`1`/`true`). Requires `AGENT_RUN_REMOTE_CONTROL`. |
+| `AGENT_RUN_REMOTE_CONTROL` | Boolean | `false` | Server/Core | Safety gate enabling the engine remote-control daemon lifecycle management (`1`/`true`). The daemon instance name is the server hostname, picked up automatically. |
+| `AGENT_RUN_REMOTE_CONTROL_AUTOSTART` | Boolean | `false` | Server/Core | Automatically start and supervise the engine remote-control daemon on server boot (`1`/`true`). Requires `AGENT_RUN_REMOTE_CONTROL`. |
 | `AGENT_RUN_REMOTE_CONTROL_CHECK_SECS` | Integer | `60` | Server/Core | Interval in seconds between remote-control daemon health checks (minimum `10`). |
 | `KUBEADP_QUOTA_MODE` | String | `off` | Quota | Quota enforcement mode: `off`, `audit`, `warn`, `strict`. |
 | `KUBEADP_QUOTA_FIVE_HOUR_MIN_REMAINING_PERCENT` | Float | `10.0` | Quota | Minimum remaining % for `five_hour` windows. |
@@ -84,12 +85,12 @@ Parameters are resolved in descending order of precedence:
 ## Path Resolution
 
 - Tilde (`~`) prefixes expand to the user's home directory.
-- Relative paths for `state_root`, `agy_path`, and `hindsight_path` resolve against `workspace_root`.
+- Relative paths for `state_root`, `agy_path`, `claude_path`, `opencode_path`, and `hindsight_path` resolve against `workspace_root`.
 - Job worktrees are positioned at `<workspace_root>/<jobs_dir_name>/<project>/<job_id>`.
 
 ## Proxy Configuration
 
-Proxy environment variables apply to all child processes spawned by the server (`agy`, `git`, `gh`, `hindsight`).
+Proxy environment variables apply to all child processes spawned by the server (the engine binary, `git`, `gh`, `hindsight`).
 - Precedence: `AGENT_RUN_*_PROXY` > TOML `*_proxy` > standard system `*_PROXY` / `*_proxy` (case-insensitive).
 - In-cluster endpoints (`localhost`, `127.0.0.1`, `0.0.0.0`, `.cluster.local`, `.svc`) are appended to `NO_PROXY` automatically.
 - Job overrides: The `--proxy <URL|none>` option on `start` overrides proxies for that specific job run (`"none"` disables all proxies).
@@ -106,14 +107,14 @@ Proxy environment variables apply to all child processes spawned by the server (
 - **Parallelism limit**: Bounded by `AGENT_RUN_MAX_PARALLEL` (default 3). Submissions beyond this limit fail immediately with 400 `parallel_limit`.
 - **Prompt argv limit**: Prompts passed to `execve` must not exceed 100,000 bytes (`PROMPT_ARGV_MAX_BYTES`).
 - **File read limit**: `agent-run cat` limits file output to 1,048,576 bytes by default, with a hard maximum of 8,388,608 bytes.
-- **SSE concurrency**: `agent-run-api` restricts concurrent event streams to 64 (`MAX_EVENT_STREAMS`). Subsequent requests receive HTTP 503.
+- **SSE concurrency**: The server restricts concurrent event streams to 64 (`MAX_EVENT_STREAMS`). Subsequent requests receive HTTP 503.
 - **Export limit**: Uncompressed patch or tar exports exceeding 50 MiB are refused unless `--allow-large` is passed.
 
 ## Build and Test Environment Variables
 
 The following variables appear in the codebase for build-time metadata or test suite execution:
 - `AGENT_RUN_BUILD_SHA`: Compile-time Git commit SHA captured via `option_env!("AGENT_RUN_BUILD_SHA")` and reported by `agent-run info`.
-- `AGENT_RUN_API`: Test harness variable holding the path to the `agent-run-api` executable binary.
+- `BIN_DIR`: Test harness variable holding a directory with prebuilt `agent-run` and `kubeadp-agent` binaries (skips cargo compilation).
 - `AGENT_RUN_INIT_TEST_SECRET`: Unit test variable used to verify secret ingestion in `agent-run init --from-env`.
 - `AGENT_RUN_TEST_GH_TOKEN`: Unit test variable verifying credential masking during OAuth subprocess execution.
 - `AGENT_RUN_TEST_HINDSIGHT_URL`: Unit test variable verifying credential masking during OAuth subprocess execution.

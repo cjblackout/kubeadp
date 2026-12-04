@@ -682,11 +682,11 @@ When a launcher exits `125` for a supervised session, the supervisor records the
 
 If repository checkout updates detach worktree references, Git commands inside the worktree fail. Resolve via the CLI:
 ```bash
-agent-run --remote http://agent-run-api:8002 repair <job-id>
+agent-run --remote http://<worker-api>:8002 repair <job-id>
 ```
 To sweep and repair all orphaned worktrees across the host:
 ```bash
-agent-run --remote http://agent-run-api:8002 repair --all
+agent-run --remote http://<worker-api>:8002 repair --all
 ```
 
 ---
@@ -749,16 +749,16 @@ belongs to the CI gate's `cargo test --locked --features a2a,test-hooks`.
 
 ## 9. Test Suites and Black-Box Verification
 
-Both black-box integration test suites (the 90-case `agent-run` CLI suite and the 69-case `agent-orchestrate` session suite) can be executed together via a single documented command:
+Both black-box integration test suites (the `agent-run` CLI suite and the orchestrator/`agent-orchestrate` session suite) can be executed together via a single documented command:
 
 ```bash
 bash src/kubeadp-agent/tests/cli/run-all.sh
 ```
 
-For live cluster smoke testing of the `opencode` engine against a mock LLM pod, see [tests/smoke/opencode/README.md](file:///workspace/.agent-jobs/kubeadp/ffdd0d97/src/kubeadp-agent/tests/smoke/opencode/README.md) and execute `src/kubeadp-agent/tests/smoke/opencode/run.sh`.
+For live cluster smoke testing of the `opencode` engine against a mock LLM pod, see [tests/smoke/opencode/README.md](tests/smoke/opencode/README.md) and execute `src/kubeadp-agent/tests/smoke/opencode/run.sh`.
 
 Environment knobs:
-- `BIN_DIR`: Directory containing prebuilt binaries (`agent-run`, `agent-run-api`, `agent-orchestrate`, `kubeadp-agent`). When set, local cargo rebuilds are skipped and both test suites execute directly against these binaries.
+- `BIN_DIR`: Directory containing prebuilt binaries (`agent-run`, `kubeadp-agent`). When set, local cargo rebuilds are skipped and both test suites execute directly against these binaries.
 - `PORT`: Port for the CLI private mock server (default `18002`).
 - `KEEP=1`: Retains temporary workspace, database, and log files upon exit.
 - `ONLY`: Space-separated list of test IDs to run in the CLI suite (e.g. `ONLY="T02 T07"`).

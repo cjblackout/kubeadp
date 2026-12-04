@@ -1142,13 +1142,14 @@ deterministically), `agent_requests_total{class="<2xx|3xx|4xx|5xx>"}`.
 
 ### 5.8 Remote CLI (`agent-run`)
 `agent-run` dispatches to the same core commands as the server:
-`start`, `status`, `list`, `log`, `tail`, `diff`, `commit`/`pr`, `discard`,
-`result`, `kill`, `clean`, `retry`, `repair`, `gc`, `init`, `info`, `models`,
-`quota`, `wait`, `projects`, `watch`, `shutdown`, remote control
-(`enable`/`disable`/`status`), and interactive real-query introspection modes.
-With `--remote <url>` every command goes over HTTP to the worker; without it the
-same command runs locally. Output formats include `json` (keys incl.
-`elapsed_seconds`, `last_activity_seconds`, `possibly_stalled` for `list`) and
+`init`, `start`, `status`, `log`, `tail`, `diff`, `list`, `projects`, `info`,
+`models`, `quota`, `clean`, `kill`, `retry`, `repair`, `gc`, `wait`, `result`,
+`review`, `commit`, `files`, `cat`, `discard`, `export`, `auth`, `cancel`,
+`watch`, `jobset`, remote control (`enable`/`disable`/`status`), and the job
+control surface (`interrupt`/`pause`/`message`/`fork`/`compact`/`revert`/`todo`).
+With `--remote <url>` every command goes over HTTP to the worker. Output
+formats include `json` (keys incl. `elapsed_seconds`,
+`last_activity_seconds`, `possibly_stalled` for `list`) and
 `stream-json`. `GET /api/v1/quota` (`?fresh=false` default: cached snapshots only; `?fresh=true`:
 runs the same rate-limited 1/5s provider refresh as `POST /api/v1/quota/refresh`
 and returns the refreshed snapshots with `decision.refreshed: true`).
@@ -2124,7 +2125,7 @@ sections; they are the separate trusted config of §4.2.
 | `workspace_root` | `AGENT_RUN_WORKSPACE_ROOT` | `/workspace` |
 | `jobs_dir_name` | `AGENT_RUN_JOBS_DIR_NAME` | `.agent-jobs` |
 | `agy_path` | `AGENT_RUN_AGY_PATH` | `/usr/local/libexec/agy` |
-| `claude_path` | `AGENT_RUN_CLAUDE_PATH` | `claude`; binary for claude jobs |
+| `claude_path` | `AGENT_RUN_CLAUDE_PATH` | `/usr/local/bin/claude`; binary for claude jobs |
 | `opencode_path` | `AGENT_RUN_OPENCODE_PATH` | `opencode`; binary for opencode jobs |
 | `default_model` | `AGENT_RUN_DEFAULT_MODEL` | passed to jobs |
 | `default_effort` | `AGENT_RUN_DEFAULT_EFFORT` | reasoning effort |
@@ -2410,16 +2411,16 @@ a2a,test-hooks`.
   of a newer `user_version`.
 
 ### 12.3 Black-box harnesses
-- **`tests/cli/` (~70 tests)**: a private worker on `127.0.0.1:18002` with a
+- **`tests/cli/` (93 tests)**: a private worker on `127.0.0.1:18002` with a
   scripted fake agy and fresh temp project/state root. Covers start/status/list/
-  log/diff/pr, done/failed/quota/hang classification, no leftover
+  log/diff/commit, done/failed/quota/hang classification, no leftover
   branches/worktrees/processes, projects JOBS column, `watch` SSE exit codes and
   `--timeout`, `--max-runtime` → `killed`, no-limit default, list AGE/ACTIVITY +
   `--json` keys, remote-control enable/status/idempotency, real-query
   introspection, `--hindsight-query`, remote-control autostart/supervision/
   disable, `repair` re-attaching orphaned worktrees, per-run message queue (§3.7)
   contract. Opt-in `real-agy-smoke.sh` against the real `agy`.
-- **`tests/orchestrate/` (~69 tests)**: drives `fake-claude.sh` action scripts.
+- **`tests/orchestrate/` (79 tests)**: drives `fake-claude.sh` action scripts.
   start/resume args, config rewrite idempotency, readiness, crash→restart with
   backoff, N crashes → failed while siblings keep running, hang→kill+restart,
   SIGTERM-ignoring child→SIGKILL, drain on SIGTERM, no zombies, state db +

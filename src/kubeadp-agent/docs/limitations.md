@@ -15,7 +15,7 @@ This document lists the architectural constraints, design limitations, and opera
 3. **Single-server SQLite state repository**
    - *Statement*: Job metadata is stored in a local SQLite file (`state.sqlite`) using WAL mode.
    - *Impact*: The API daemon cannot be scaled horizontally across multiple active replicas; concurrent writes are serialized by file locks.
-   - *Workaround*: Deploy `agent-run-api` as a single-replica Deployment with `strategy: Recreate`.
+   - *Workaround*: Deploy the server (`kubeadp-agent`) as a single-replica Deployment with `strategy: Recreate`.
 
 4. **Synchronous parallel capacity refusal**
    - *Statement*: The server does not maintain a submission queue for jobs exceeding `AGENT_RUN_MAX_PARALLEL`.

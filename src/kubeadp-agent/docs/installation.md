@@ -16,32 +16,29 @@ This document specifies build requirements, container image composition, Kuberne
 - **Toolchain**: Rust stable compiler (edition 2021) and Cargo.
 - **System libraries**: C compiler (`cc`), `pkg-config`, and `libsqlite3` development headers.
 - **Runtime platform**: Linux x86_64 with `procfs` (`/proc/<pid>/stat`, `/proc/<pid>/cmdline`) and `prctl(PR_SET_CHILD_SUBREAPER)` support.
-- **External tools**: Git 2.30+, `agy` executable, and optional `hindsight` CLI.
+- **External tools**: Git 2.30+, an engine executable (the default job engine is `agy`), and optional `hindsight` CLI.
 
 ## Source Build
 
-Build release artifacts for both crates:
+Build the release artifacts for the package:
 
 ```bash
-# Build CLI client shim
-cargo build --release --manifest-path src/kubeadp-agent/Cargo.toml
-
-# Build API server daemon
+# Build CLI client shim and server daemon
 cargo build --release --manifest-path src/kubeadp-agent/Cargo.toml
 ```
 
 Compiled binaries:
 - Client: `src/kubeadp-agent/target/release/agent-run`
-- Server: `src/kubeadp-agent/target/release/agent-run-api`
+- Server: `src/kubeadp-agent/target/release/kubeadp-agent`
 
 ## Container Image
 
-The server container is defined in `docker/agent-run-api/Dockerfile` and published as `ghcr.io/cjblackout/kubeadp/agent-run-api:<TAG>`.
+The server container is defined in `docker/kubeadp-agent/Dockerfile` and published as `ghcr.io/cjblackout/kubeadp-agent:<TAG>`.
 
 Contents:
 - Base system: Debian/Ubuntu Linux containing `git`, `curl`, `ca-certificates`, `procps`, `gcc`, and `libc6-dev`.
-- Agent binary: `agy` installed at `/usr/local/libexec/agy`.
-- Server binary: `agent-run-api` placed at `/usr/local/bin/agent-run-api`.
+- Engine binaries: `agy` installed at `/usr/local/libexec/agy`.
+- Server binary: `kubeadp-agent` placed at `/usr/local/bin/kubeadp-agent`.
 - Shared tools: Mounted at runtime from `ghcr.io/cjblackout/kubeadp/modules:<TAG>` into `/opt/tools`.
 
 ## Kubernetes Deployment
@@ -64,7 +61,7 @@ Key manifest specifications:
 
 ## agy Authentication
 
-The `agy` CLI requires OAuth credentials stored under `/home/agent/.gemini/antigravity-cli`.
+The default job engine `agy` requires OAuth credentials stored under `/home/agent/.gemini/antigravity-cli`.
 
 ### Interactive OAuth Flow
 1. Start authentication:
@@ -103,7 +100,7 @@ Ensure `AGENT_RUN_REMOTE` points to the cluster service or gateway ingress URL.
 
 ## Upgrade Procedures
 
-1. Build and publish a new container image via CI workflow `.github/workflows/build-agent-run-api.yml`.
+1. Build and publish a new container image via CI workflow `.github/workflows/build-kubeadp-agent.yml`.
 2. Update the image tag in the worker manifest.
 3. Apply the manifest through GitOps reconciliation. The Deployment uses `strategy: Recreate` due to RWO volume attachments.
 4. Update local client binaries if command arguments or wire schemas have changed.

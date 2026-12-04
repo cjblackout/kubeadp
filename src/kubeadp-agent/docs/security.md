@@ -4,7 +4,7 @@ This document specifies the security boundaries, network access controls, creden
 
 ## Trust Model
 
-The `agent-run-api` server executes arbitrary code and terminal commands inside local Git worktrees via the `agy` agent running with `--dangerously-skip-permissions`. Callers with access to the API possess full execution privileges within the container environment.
+The `kubeadp-agent` server executes arbitrary code and terminal commands inside local Git worktrees via the `agy` agent running with `--dangerously-skip-permissions`. Callers with access to the API possess full execution privileges within the container environment.
 
 ## Authentication and Network Exposure
 

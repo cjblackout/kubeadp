@@ -1,6 +1,6 @@
 # API Reference
 
-This document specifies the HTTP wire protocols, REST endpoints, Server-Sent Events schemas, and error definitions for agent-run-api.
+This document specifies the HTTP wire protocols, REST endpoints, Server-Sent Events schemas, and error definitions for the kubeadp-agent server.
 
 ## Contents
 - [Transport and conventions](#transport-and-conventions) · [Error model and taxonomy](#error-model-and-taxonomy) · [Endpoint index](#endpoint-index)
@@ -171,9 +171,9 @@ oversized body, or a malformed query/path parameter -- also answers the same
 | `GET` | `/api/v1/quota` | Read cached quota snapshots and policy decision (no provider calls). |
 | `POST` | `/api/v1/quota/refresh` | Refresh provider quota snapshots (rate-limited 1/5s per account). |
 | `GET` | `/api/v1/quota/decisions` | Return the last 100 quota admission decisions. |
-| `POST` | `/api/v1/remote-control/enable` | Enable and start the agy remote-control daemon. |
-| `POST` | `/api/v1/remote-control/disable` | Stop the agy remote-control daemon. |
-| `GET` | `/api/v1/remote-control/status` | Query status of the agy remote-control daemon. |
+| `POST` | `/api/v1/remote-control/enable` | Enable and start the engine remote-control daemon. |
+| `POST` | `/api/v1/remote-control/disable` | Stop the engine remote-control daemon. |
+| `GET` | `/api/v1/remote-control/status` | Query status of the engine remote-control daemon. |
 | `POST` | `/api/v1/auth` | Start the engine's native login flow (`{"provider":"<id>","method":"<label>"}` for `opencode`). |
 | `POST` | `/api/v1/auth/code` | Submit a login/verification code to complete the flow. |
 | `POST` | `/api/v1/auth/cancel` | Abort the parked auth process and free the lock. |
@@ -186,12 +186,12 @@ oversized body, or a malformed query/path parameter -- also answers the same
 ## Job Lifecycle Endpoints
 
 ### `POST /api/v1/jobs`
-Request fields (JSON): `project` (string, required), `prompt` (string, required), `git_ref` (string), `model` (string), `effort` (string), `sandbox` (bool), `add_dirs` (string[]), `print_timeout` (string), `hindsight` (`"on"`\|`"off"`), `hindsight_bank` (string), `hindsight_query` (string), `proxy` (string), `from_worktree` (string), `from_patch_content` (string), `plan` (bool), `max_runtime` (string).
+Request fields (JSON): `project` (string, required), `prompt` (string, required), `git_ref` (string), `model` (string), `effort` (string), `sandbox` (bool), `add_dirs` (string[]), `print_timeout` (string), `hindsight` (`"on"`\|`"off"`), `hindsight_bank` (string), `hindsight_query` (string), `proxy` (string), `from_worktree` (string), `from_patch_content` (string), `plan` (bool), `max_runtime` (string), `jobset_id` (string), `engine` (string).
 Success: 200 OK with `CommandOutput.data` carrying `job_id`, `project`, `branch`, `worktree`, `status`, `pid`.
 Errors: 400 `parallel_limit`, `prompt_empty`, `project_not_found`, `patch_apply_failed`.
 
 ### `GET /api/v1/jobs`
-Query parameters: `project` (string), `status` (string, repeatable or comma-separated).
+Query parameters: `project` (string), `status` (string, repeatable or comma-separated), `engine` (string).
 Success: 200 OK with `CommandOutput.data.jobs` array.
 Errors: 400 `invalid_status`, `invalid_query`.
 
@@ -298,7 +298,7 @@ Errors: 400 `path_not_found`, `worktree_not_found`.
 - `POST /api/v1/auth/cancel`: Aborts the parked auth child process. Returns 200 `{cancelled: true, engine: "<id>"}`. Returns 404 `auth_not_in_progress` if no flow is active.
 - `POST /api/v1/init`: Sets up directories and writes `--from-env` to `--to`.
 - `GET /healthz`: Unauthenticated liveness probe. Returns `{"status": "ok"}`.
-- `GET /readyz`: Unauthenticated readiness probe. Returns `{"status": "ready"}` when the server is ready to serve (for agent-run-api: the workspace/state dir is usable; for agent-orchestrate: the state store / sessions registry is readable). Returns `503` with `{"error":"not ready","code":"not_ready"}` otherwise.
+- `GET /readyz`: Unauthenticated readiness probe. Returns `{"status": "ready"}` when the server is ready to serve (the workspace/state directory is usable). Returns `503` with `{"error":"not ready","code":"not_ready"}` otherwise.
 - `GET /metrics`: Prometheus text format (`agent_process_uptime_seconds`, `agent_state{status="..."}` gauges of jobs by status / sessions by state, and `agent_requests_total{class="..."}` request counters by status class). When a bearer token is configured `/metrics` requires it, exactly like `/api/v1`.
 - **Server-side paths never leak**: the `job_not_found` / `session_not_found` bodies carry only `{"error":"job not found","code":"job_not_found"}` / `{"error":"no session named '...'","code":"session_not_found"}`; the server-side `state.sqlite` path is logged server-side and never sent to the client.
 

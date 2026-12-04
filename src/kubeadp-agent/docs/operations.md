@@ -7,7 +7,7 @@ This document covers operational health diagnostics, retention policies, state r
 - `agent-run info`: Inspects server runtime status, active configuration values, disk space on `/workspace` and state roots, memory allocation, and toolchain versions.
 - `agent-run projects`: Displays repository projects under `/workspace`, showing current tracking branch, HEAD commit hash, and active/total job counts.
 - `agent-run quota`: Reads cached unified quota snapshots (`QuotaSnapshot`) and policy admission decision (`QuotaDecision`) from `GET /api/v1/quota` (read-only; never calls upstream providers). Use `POST /api/v1/quota/refresh` (rate-limited 1/5s per account) to refresh snapshots on demand, or `GET /api/v1/quota/decisions` to inspect the last 100 admission decisions. Pass `--fresh` to `agent-run quota` to bypass the 60-second local CLI cache.
-- `agent-run models`: Queries the underlying `agy` binary to verify model availability and system aliases.
+- `agent-run models`: Queries the underlying engine binary to verify model availability and system aliases.
 
 ## Logs and State Management
 
@@ -40,11 +40,11 @@ This document covers operational health diagnostics, retention policies, state r
   ```
 - **Hung or self-terminated jobs**:
   1. Terminate unresponsive execution: `agent-run kill <job_id>`. Sends SIGTERM, followed by SIGKILL if the process fails to exit within 5 seconds.
-  2. Resume execution: `agent-run retry <job_id> --prompt "Continue execution"`. Relaunches `agy` in the existing worktree with incremented `retry_count`.
+   2. Resume execution: `agent-run retry <job_id> --prompt "Continue execution"`. Relaunches the engine in the existing worktree with incremented `retry_count`.
 
 ## Disk and Resource Considerations
 
-- **Kata VM memory**: The Kata VM RAM backing `agent-run-api` resides in the host node's `/dev/shm`. The memory limit in the worker manifest is set to 4Gi to avoid filling `/dev/shm` on nodes hosting multiple sandboxes.
+- **Kata VM memory**: The Kata VM RAM backing the server resides in the host node's `/dev/shm`. The memory limit in the worker manifest is set to 4Gi to avoid filling `/dev/shm` on nodes hosting multiple sandboxes.
 - **Disk growth**: Long-running test builds or uncleaned worktrees consume space on `/workspace` (50Gi PVC). Regularly run `agent-run gc --older-than 7d` to prune unneeded worktrees.
 
 ## Monitoring Signals
@@ -62,14 +62,14 @@ Deployments use `strategy: Recreate` due to ReadWriteOnce volume attachments:
 
 ## Remote Control Operation
 
-Remote control allows the `agent-run-api` host to appear in the Antigravity instance list:
+Remote control allows the server host to appear in the Antigravity instance list:
 
-- **Deployment configuration**: Enabled by setting `AGENT_RUN_REMOTE_CONTROL="true"` on the `agent-run-api` Deployment container in the worker manifest. The built-in code default remains `false`. Setting the environment variable permits remote control management.
-- **Autostart and supervision**: When `AGENT_RUN_REMOTE_CONTROL_AUTOSTART="true"` is set alongside `AGENT_RUN_REMOTE_CONTROL`, `agent-run-api` launches an asynchronous background supervisor once the server listener is active. The supervisor executes the idempotent enable logic at boot and periodically polls daemon health every `AGENT_RUN_REMOTE_CONTROL_CHECK_SECS` (default 60s, minimum 10s). If the daemon crashes or terminates, the supervisor automatically restarts it. Command errors invoke exponential backoff capped at 5 minutes (300s). Log entries are emitted exclusively on state transitions (`started`, `found inactive and restarted`, `error`), suppressing per-tick output.
+- **Deployment configuration**: Enabled by setting `AGENT_RUN_REMOTE_CONTROL="true"` on the server Deployment container in the worker manifest. The built-in code default remains `false`. Setting the environment variable permits remote control management.
+- **Autostart and supervision**: When `AGENT_RUN_REMOTE_CONTROL_AUTOSTART="true"` is set alongside `AGENT_RUN_REMOTE_CONTROL`, the server launches an asynchronous background supervisor once the server listener is active. The supervisor executes the idempotent enable logic at boot and periodically polls daemon health every `AGENT_RUN_REMOTE_CONTROL_CHECK_SECS` (default 60s, minimum 10s). If the daemon crashes or terminates, the supervisor automatically restarts it. Command errors invoke exponential backoff capped at 5 minutes (300s). Log entries are emitted exclusively on state transitions (`started`, `found inactive and restarted`, `error`), suppressing per-tick output.
 - **Suppression by disable**: A manual `agent-run remote-control disable` request sets an in-memory suppression flag on the API server. While suppressed, the supervisor leaves the daemon stopped. Calling `agent-run remote-control enable` clears the suppression flag and re-arms supervision. Container or server restarts clear the in-memory flag, allowing autostart to bring up the daemon upon reboot.
-- **Cold-start latency**: Initial `agy remote-control start` and `status` invocations following an idle period incur cold-start latency between 30 and 60 seconds (subsequent invocations complete in 1–2 seconds). Internal execution timeouts are set to 180 seconds server-side, and CLI client read timeouts are enforced at a minimum of 200 seconds to prevent premature transport aborts.
-- **Instance naming on rollout**: The instance name is derived from the `agent-run-api` pod hostname (e.g. `agent-run-api-7dd98d589f-9hbdd`) and changes whenever the pod is replaced on rollout. With autostart enabled, the supervisor automatically registers the new pod hostname upon startup.
+- **Cold-start latency**: Initial engine `remote-control` start and `status` invocations following an idle period incur cold-start latency between 30 and 60 seconds (subsequent invocations complete in 1–2 seconds). Internal execution timeouts are set to 180 seconds server-side, and CLI client read timeouts are enforced at a minimum of 200 seconds to prevent premature transport aborts.
+- **Instance naming on rollout**: The instance name is derived from the server pod hostname (e.g. `agent-run-api-7dd98d589f-9hbdd`) and changes whenever the pod is replaced on rollout. With autostart enabled, the supervisor automatically registers the new pod hostname upon startup.
 - **Commands**:
-  - `agent-run remote-control enable`: Starts and registers the background `agy remote-control` daemon under the current pod hostname, clearing supervisor suppression.
+  - `agent-run remote-control enable`: Starts and registers the background engine `remote-control` daemon under the current pod hostname, clearing supervisor suppression.
   - `agent-run remote-control disable`: Stops the background daemon and engages in-memory supervisor suppression.
   - `agent-run remote-control status`: Queries daemon status, reporting active state, PID, assigned instance name, and message.
