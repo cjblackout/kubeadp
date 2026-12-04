@@ -289,11 +289,20 @@ def run_export(ctx, engine):
                     "headers=%r" % headers)
     ctx.assert_true("export.patch.filename", ".patch" in (headers or {}).get("Content-Disposition", ""),
                     "headers=%r" % headers)
-    # The committed worktree has an empty base-ref..HEAD diff, so the patch is
-    # the empty string (a tar of it is impossible); it must still be served as
-    # text and not gzip.
-    ctx.assert_true("export.patch.is.text", isinstance(raw, bytes) and raw == b"",
+    # The committed work is relative to the job's ORIGINAL base (base_ref is
+    # fixed at job creation and the commit does not advance it), so the patch
+    # (git format-patch base..HEAD) is NON-EMPTY: it carries the commit with the
+    # scripted files. It must still be served as raw text, never gzipped.
+    ctx.assert_true("export.patch.is.text", isinstance(raw, bytes) and len(raw) > 0,
                     "patch=%r" % raw[:200])
+    patch_text = raw.decode("utf-8", "replace")
+    for i, (rel, content) in enumerate(scenario["files"]):
+        # The patch is the commit's format-patch: each changed file's path and
+        # its first line are present.
+        ctx.assert_in("export.patch.file.%d" % i, rel, patch_text)
+        first_line = content.splitlines()[0] if content.splitlines() else ""
+        if first_line:
+            ctx.assert_in("export.patch.first.%d" % i, first_line, patch_text)
     # An unknown format is rejected by the operator before reaching the worker.
     code, _body = ctx.env.rest.get_text(_job_path(ctx, name2) + "/export",
                                         params={"format": "bogus", "message": "J1-09 export via message"})
@@ -301,12 +310,15 @@ def run_export(ctx, engine):
 
 
 # ---------------------------------------------------------------------------
-# J1-10 commit: recorded in CRD (worker.commit + actions[]) and the diff
-# clears against the new base
+# J1-10 commit: recorded in CRD (worker.commit + actions[]); the diff stays
+# base-relative (the job's base is fixed, so the committed work remains visible)
 # ---------------------------------------------------------------------------
 def run_commit(ctx, engine):
     job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
     name = job["metadata"]["name"]
+    # The diff is relative to the job's ORIGINAL base. Capture it before the
+    # commit: it shows the scripted work as additions.
+    _cp, pre_diff = ctx.env.rest.get_text(_job_path(ctx, name) + "/diff")
     code, body = ctx.env.rest.post_json(_job_path(ctx, name) + "/commit", {"message": "J1-10 commit"})
     ctx.assert_eq("commit.status.code", code, 200)
     ctx.assert_eq("commit.status", (body or {}).get("status"), "committed")
@@ -321,9 +333,15 @@ def run_commit(ctx, engine):
     ctx.assert_true("crd.actions.commit.recorded", len(commits) >= 1, "actions=%r" % actions)
     if commits:
         ctx.assert_true("crd.actions.commit.clean", not commits[0].get("error"), "action=%r" % commits[0])
-    # A correct commit makes the worktree match the base: the uncommitted diff is empty.
+    # The job's diff is relative to the ORIGINAL base (base_ref is fixed at
+    # creation; a commit does not advance it). So after the commit the worktree
+    # is clean but the diff STILL shows the committed work, identical to what it
+    # showed before the commit (src/kubeadp-agent diff.rs: an empty uncommitted
+    # diff falls back to the committed diff vs base).
     _c2, diff_text = ctx.env.rest.get_text(_job_path(ctx, name) + "/diff")
-    ctx.assert_eq("diff.after.commit.empty", diff_text.strip(), "")
+    ctx.assert_true("diff.after.commit.nonempty", len(diff_text.strip()) > 0,
+                    "diff=%r" % diff_text[:200])
+    ctx.assert_eq("diff.after.commit.same.as.before", diff_text.strip(), pre_diff.strip())
 
 
 # ---------------------------------------------------------------------------
@@ -386,8 +404,9 @@ CASES = [
     CaseSpec(case_id="J1-09", title="export tar.gz == scripted files", journey="J1",
              description="the exported archive contains each scripted file with its exact bytes",
              run=run_export),
-    CaseSpec(case_id="J1-10", title="commit recorded + diff clears", journey="J1",
-             description="commit is 200, recorded in CRD worker.commit + actions[], and clears the diff",
+    CaseSpec(case_id="J1-10", title="commit recorded + diff stays base-relative", journey="J1",
+             description="commit is 200, recorded in CRD worker.commit + actions[], and the diff stays "
+                         "base-relative (committed work remains visible, same as before the commit)",
              run=run_commit),
     CaseSpec(case_id="J1-11", title="discard removes only the requested file", journey="J1",
              description="discard removes the scratch file (pod fs) and leaves the kept file intact",

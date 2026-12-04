@@ -142,6 +142,19 @@ func (w *Worker) SetTodos(jobID string, todos []kubeadp.TodoItem) {
 	w.jobTodos[jobID] = todos
 }
 
+// SetCommit records that the job's worktree has been committed to the given
+// git sha, so a subsequent export without a message no longer answers
+// export_uncommitted (a committed worktree is exportable). This mirrors what
+// the controller's commit action does on the real worker.
+func (w *Worker) SetCommit(jobID, sha string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if sha == "" {
+		sha = "fake-commit"
+	}
+	w.jobCommits[jobID] = sha
+}
+
 // SetDiff sets the diff text for a job.
 func (w *Worker) SetDiff(jobID string, diff string) {
 	w.mu.Lock()

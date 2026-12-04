@@ -182,10 +182,19 @@ func requireCommitCSRF(w http.ResponseWriter, r *http.Request) bool {
 }
 
 func (h *JobActionHandler) appendActionRequest(w http.ResponseWriter, r *http.Request, namespace, jobName string, req kubeadpv1alpha1.JobActionRequest, statusResp string) {
-	// The route was authorized per capability (jobs/<action>) by the authz
-	// middleware; the append itself is done with the server's own client so that
-	// a caller holding only that capability does not also need update on jobs.
-	// The caller's identity is recorded in the request.
+	id, ok := h.appendActionRequestID(w, r, namespace, jobName, req)
+	if !ok {
+		return
+	}
+	h.respondWithActionResult(w, r, namespace, jobName, id, statusResp)
+}
+
+// appendActionRequest appends a JobActionRequest to the job's spec with the
+// server's own client (the route was already authorized per capability by the
+// authz middleware, so the caller does not also need update on jobs) and
+// returns its ID. It writes a NotFound/UpdateError response and returns ok
+// false when the append fails.
+func (h *JobActionHandler) appendActionRequestID(w http.ResponseWriter, r *http.Request, namespace, jobName string, req kubeadpv1alpha1.JobActionRequest) (string, bool) {
 	k8sClient := h.defaultClient
 	if req.ID == "" {
 		req.ID = fmt.Sprintf("%s-%d", req.Type, time.Now().UnixNano())
@@ -204,26 +213,75 @@ func (h *JobActionHandler) appendActionRequest(w http.ResponseWriter, r *http.Re
 	if err != nil {
 		if apierrors.IsNotFound(err) {
 			writeError(w, http.StatusNotFound, "NotFound", fmt.Sprintf("job not found: %v", err))
-			return
+			return "", false
 		}
 		writeError(w, http.StatusInternalServerError, "UpdateError", fmt.Sprintf("failed to append actionRequest: %v", err))
-		return
+		return "", false
 	}
-	h.respondWithActionResult(w, r, namespace, jobName, req.ID, statusResp)
+	return req.ID, true
+}
+
+// pendingCommitActionRequestID returns the ID of a commit action request the controller has not
+// executed yet, or "". Export uses it to wait for an in-flight commit instead of recording a second
+// one: once the first commit runs, the worktree is clean, and committing it again would fail and
+// abort the download.
+func (h *JobActionHandler) pendingCommitActionRequestID(ctx context.Context, namespace, jobName string) string {
+	var job kubeadpv1alpha1.Job
+	if err := h.defaultClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: jobName}, &job); err != nil {
+		return ""
+	}
+	done := make(map[string]bool, len(job.Status.Actions))
+	for _, a := range job.Status.Actions {
+		done[a.ID] = true
+	}
+	for _, req := range job.Spec.ActionRequests {
+		if req.Type == "commit" && !done[req.ID] {
+			return req.ID
+		}
+	}
+	return ""
 }
 
 // actionResultWait is how long an action request waits for the controller to execute it, so that the
 // answer carries the real outcome (a refused retry is an error, not "retried"). Zero answers at once.
 var actionResultWait = 4 * time.Second
 
+// exportResultWait is the longer wait an export with a commit message gives the controller to run the
+// commit it recorded. It is separate from actionResultWait because an export must hand back a file,
+// so it waits for the real outcome and answers an error rather than a queued status. Zero answers at
+// once.
+var exportResultWait = 30 * time.Second
+
 // respondWithActionResult answers 200 with the controller's result, 409 with the worker's error when the
 // action failed, and 202 when the controller has not recorded a result within actionResultWait.
 func (h *JobActionHandler) respondWithActionResult(w http.ResponseWriter, r *http.Request, namespace, jobName, id, statusResp string) {
-	if actionResultWait <= 0 {
+	outcome := h.waitForActionResult(r, namespace, jobName, id, actionResultWait)
+	switch {
+	case !outcome.executed:
+		writeJSON(w, http.StatusAccepted, map[string]string{"status": "queued", "actionId": id})
+	case outcome.statusCode != http.StatusOK:
+		writeError(w, outcome.statusCode, "ActionFailed", outcome.errorText)
+	default:
 		writeJSON(w, http.StatusOK, map[string]string{"status": statusResp, "actionId": id})
-		return
 	}
-	deadline := time.Now().Add(actionResultWait)
+}
+
+// actionOutcome is the result of waiting for the controller to execute an action request: whether it
+// was executed at all (executed false means it is still queued, so nothing may be reported as done),
+// the HTTP status it maps to (200 on success, a 4xx on a recorded error), and the error text.
+type actionOutcome struct {
+	executed   bool
+	statusCode int
+	errorText  string
+}
+
+// waitForActionResult polls status.actions until the action request's result is recorded, the request
+// context is cancelled, or wait elapses (still queued). Zero wait answers executed at once.
+func (h *JobActionHandler) waitForActionResult(r *http.Request, namespace, jobName, id string, wait time.Duration) actionOutcome {
+	if wait <= 0 {
+		return actionOutcome{executed: true, statusCode: http.StatusOK}
+	}
+	deadline := time.Now().Add(wait)
 	for {
 		var job kubeadpv1alpha1.Job
 		if err := h.defaultClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: jobName}, &job); err == nil {
@@ -231,21 +289,19 @@ func (h *JobActionHandler) respondWithActionResult(w http.ResponseWriter, r *htt
 				if a.ID != id {
 					continue
 				}
-				if a.Error != "" {
-					status := http.StatusConflict
-					errLower := strings.ToLower(a.Error)
-					if strings.Contains(errLower, "not found") || strings.Contains(errLower, "status 404") {
-						status = http.StatusNotFound
-					} else if strings.Contains(errLower, "status 409") || strings.Contains(errLower, "already") || strings.Contains(errLower, "conflict") {
-						status = http.StatusConflict
-					} else if strings.Contains(errLower, "invalid") || strings.Contains(errLower, "validation") || strings.Contains(errLower, "bad request") || strings.Contains(errLower, "status 400") {
-						status = http.StatusBadRequest
-					}
-					writeError(w, status, "ActionFailed", a.Error)
-					return
+				if a.Error == "" {
+					return actionOutcome{executed: true, statusCode: http.StatusOK}
 				}
-				writeJSON(w, http.StatusOK, map[string]string{"status": statusResp, "actionId": id})
-				return
+				status := http.StatusConflict
+				errLower := strings.ToLower(a.Error)
+				if strings.Contains(errLower, "not found") || strings.Contains(errLower, "status 404") {
+					status = http.StatusNotFound
+				} else if strings.Contains(errLower, "status 409") || strings.Contains(errLower, "already") || strings.Contains(errLower, "conflict") {
+					status = http.StatusConflict
+				} else if strings.Contains(errLower, "invalid") || strings.Contains(errLower, "validation") || strings.Contains(errLower, "bad request") || strings.Contains(errLower, "status 400") {
+					status = http.StatusBadRequest
+				}
+				return actionOutcome{executed: true, statusCode: status, errorText: a.Error}
 			}
 		}
 		if !time.Now().Before(deadline) {
@@ -253,13 +309,12 @@ func (h *JobActionHandler) respondWithActionResult(w http.ResponseWriter, r *htt
 		}
 		select {
 		case <-r.Context().Done():
-			writeJSON(w, http.StatusAccepted, map[string]string{"status": "queued", "actionId": id})
-			return
+			return actionOutcome{}
 		case <-time.After(200 * time.Millisecond):
 		}
 	}
 	// Not executed yet (the controller is busy or the worker slow): the result appears in status.actions.
-	writeJSON(w, http.StatusAccepted, map[string]string{"status": "queued", "actionId": id})
+	return actionOutcome{}
 }
 
 const maxActionBodyBytes = 1 << 20
@@ -533,7 +588,15 @@ func (h *JobActionHandler) QuotaOverride(w http.ResponseWriter, r *http.Request)
 // A non-empty `message` query parameter commits the job's uncommitted changes
 // with that message before exporting, in both formats; because that is a write
 // to the job's worktree, it requires the same permission as an explicit commit
-// (update on jobs/commit).
+// (update on jobs/commit). The commit is recorded as a JobActionRequest and
+// executed by the controller -- not in the worker mid-export -- so the finished
+// job's status.worker.commit and status.actions are mirrored exactly like an
+// explicit commit. The operator waits (up to ~30s) for that recorded outcome
+// before exporting the now-clean worktree; a commit request that is already
+// pending is waited on instead of recording a second one, and if the controller
+// has not executed the commit in time the operator answers 503 with Retry-After
+// instead of a success status, because a download endpoint must never return
+// anything but the archive.
 func (h *JobActionHandler) Export(w http.ResponseWriter, r *http.Request) {
 	namespace := chi.URLParam(r, "namespace")
 	jobName := chi.URLParam(r, "name")
@@ -549,6 +612,7 @@ func (h *JobActionHandler) Export(w http.ResponseWriter, r *http.Request) {
 	}
 
 	message := r.URL.Query().Get("message")
+	exportMessage := message
 	if strings.TrimSpace(message) != "" {
 		// Committing is a write that a cross-site request must not be able to
 		// trigger; without an Authorization header the browser session cookie
@@ -561,6 +625,40 @@ func (h *JobActionHandler) Export(w http.ResponseWriter, r *http.Request) {
 		if !requireJobCommitAccess(w, r, h.defaultClientset, namespace) {
 			return
 		}
+		// The commit must be executed by the controller (not in the worker, mid-
+		// export) so the finished job's status.worker.commit and status.actions are
+		// mirrored, exactly like an explicit commit. If a commit request is still
+		// pending, wait for that one instead of appending a second: the worktree
+		// will be clean once it runs, and committing again would fail and abort
+		// the download.
+		id := h.pendingCommitActionRequestID(r.Context(), namespace, jobName)
+		if id == "" {
+			var ok bool
+			id, ok = h.appendActionRequestID(w, r, namespace, jobName, kubeadpv1alpha1.JobActionRequest{
+				Type:   "commit",
+				Prompt: message,
+			})
+			if !ok {
+				return
+			}
+		}
+		outcome := h.waitForActionResult(r, namespace, jobName, id, exportResultWait)
+		if !outcome.executed {
+			// The controller has not run the commit within the export wait, so the
+			// worktree is still uncommitted and there is no archive to serve. A
+			// download endpoint must not answer a success status without the file,
+			// so answer 503 and tell the client to retry once the commit lands.
+			w.Header().Set("Retry-After", strconv.Itoa(int(exportResultWait/time.Second)))
+			writeError(w, http.StatusServiceUnavailable, "commit_queued",
+				"The commit is queued and has not been executed yet; the work is not exported until it is. Try again shortly.")
+			return
+		}
+		if outcome.statusCode != http.StatusOK {
+			writeError(w, outcome.statusCode, "ActionFailed", outcome.errorText)
+			return
+		}
+		// The controller committed the worktree; export the clean tree.
+		exportMessage = ""
 	}
 
 	adpClient, _, jobID, err := h.resolveJobWorker(r.Context(), namespace, jobName)
@@ -569,7 +667,7 @@ func (h *JobActionHandler) Export(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	reader, err := adpClient.Export(r.Context(), jobID, format, message)
+	reader, err := adpClient.Export(r.Context(), jobID, format, exportMessage)
 	if err != nil {
 		writeWorkerError(w, err)
 		return

@@ -899,7 +899,7 @@ class FakeCluster:
         for key in ("result", "usage", "commit", "commits", "todo"):
             worker.pop(key, None)
         m = self.meta.setdefault(name, {})
-        for key in ("response", "error", "_base", "forked", "message",
+        for key in ("response", "error", "_base", "_commit_snapshot", "forked", "message",
                     "pre_revert", "compacted", "_retry_prompt"):
             m.pop(key, None)
         worker["status"] = "running"
@@ -1974,11 +1974,16 @@ class FakeREST(RESTMixin):
         # exactly like an explicit /commit action, and exports from the new base.
         committed = bool(((job.get("status") or {}).get("worker") or {}).get("commit"))
         if message and not committed:
+            # The operator turns a message-bearing export into a controller-
+            # executed commit (JobActionRequest) and then exports the clean
+            # tree (job_actions.go Export). The diff/patch base is the job's
+            # ORIGINAL base and is NOT advanced by the commit, so the committed
+            # work stays visible in the patch (mirrors the real worker).
             m = self.cluster.meta.setdefault(name, {})
             worker = job["status"].setdefault("worker", {})
             snapshot = wt.all_files()
             sha = hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()[:12]
-            m["_base"] = snapshot
+            m["_commit_snapshot"] = snapshot
             worker["commit"] = sha
             worker.setdefault("commits", []).append(sha)
             self.cluster.record_action(job, "commit")
@@ -2079,9 +2084,13 @@ class FakeREST(RESTMixin):
         m = self.cluster.meta.setdefault(name, {})
         if action_type == "commit":
             # The commit message is OPTIONAL in the operator's CommitRequest.
+            # The diff/patch base is the job's ORIGINAL base (base_ref, fixed at
+            # creation) and a commit does NOT advance it (src/kubeadp-agent
+            # diff.rs / export.rs): the committed work stays visible. Only the
+            # revert-to-commit snapshot is recorded (as _commit_snapshot).
             snapshot = wt.all_files()
             sha = hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()[:12]
-            m["_base"] = snapshot
+            m["_commit_snapshot"] = snapshot
             worker["commit"] = sha
             worker.setdefault("commits", []).append(sha)
             self.cluster.record_action(job, "commit")
@@ -2167,7 +2176,10 @@ class FakeREST(RESTMixin):
         if action_type == "revert":
             commit = body.get("commit", "")
             if commit:
-                snapshot = m.get("_base")
+                # The revert-to-commit snapshot is the worktree state captured
+                # at the commit (a commit does not advance the diff base, so
+                # this is _commit_snapshot, not _base).
+                snapshot = m.get("_commit_snapshot") or m.get("_base")
                 if not snapshot:
                     return self._err("no such commit", 400)
                 m["pre_revert"] = wt.all_files()

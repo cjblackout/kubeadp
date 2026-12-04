@@ -407,8 +407,12 @@ func TestQuotaOverride(t *testing.T) {
 
 // exportTestHarness builds the handler + route + fake worker used by the
 // export tests. The k8s clientset is required: export with a commit message
-// runs a SubjectAccessReview for jobs/commit.
-func exportTestHarness(t *testing.T, commitAllowed bool) (*fakekubeadp.Worker, *chi.Mux, *k8sfake.Clientset, func(verb, subresource string)) {
+// runs a SubjectAccessReview for jobs/commit. controller models the Job
+// controller's execution of the commit the handler records as an
+// JobActionRequest: it receives the server client and the fake worker and may
+// mirror the commit onto the worker (fw.SetCommit) and record the result in
+// status.actions, exactly like reconcileJobActions does on a real cluster.
+func exportTestHarness(t *testing.T, commitAllowed bool, simulate func(cl client.Client, fw *fakekubeadp.Worker)) (client.Client, *fakekubeadp.Worker, *chi.Mux, *k8sfake.Clientset, func(verb, subresource string)) {
 	t.Helper()
 	fw := fakekubeadp.New("token-123")
 	t.Cleanup(fw.Close)
@@ -432,7 +436,8 @@ func exportTestHarness(t *testing.T, commitAllowed bool) (*fakekubeadp.Worker, *
 		Status:     kubeadpv1alpha1.JobExecutionStatus{JobID: "job-1", Worker: &kubeadpv1alpha1.WorkerJobStatus{}},
 	}
 
-	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent, secret, job).Build()
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).
+		WithObjects(agent, secret, job).Build()
 
 	cs := k8sfake.NewSimpleClientset()
 	sar := sarAllowedFor(cs, "commit", commitAllowed)
@@ -443,11 +448,15 @@ func exportTestHarness(t *testing.T, commitAllowed bool) (*fakekubeadp.Worker, *
 		return false, nil, nil
 	})
 
+	if simulate != nil {
+		simulate(cl, fw)
+	}
+
 	handler := NewJobActionHandler(cl, cs, "cluster.local")
 	r := chi.NewRouter()
 	r.Get("/namespaces/{namespace}/jobs/{name}/export", handler.Export)
 
-	return fw, r, cs, func(verb, subresource string) {
+	return cl, fw, r, cs, func(verb, subresource string) {
 		t.Helper()
 		for _, s := range sars {
 			ra := s.Spec.ResourceAttributes
@@ -459,8 +468,81 @@ func exportTestHarness(t *testing.T, commitAllowed bool) (*fakekubeadp.Worker, *
 	}
 }
 
+// waitForJobActionRequest polls until the job carries an action request of the
+// given type (the handler appends it), or the deadline passes.
+func waitForJobActionRequest(cl client.Client, typ string) (kubeadpv1alpha1.Job, kubeadpv1alpha1.JobActionRequest, bool) {
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		var j kubeadpv1alpha1.Job
+		if err := cl.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "test-job"}, &j); err == nil {
+			for i := range j.Spec.ActionRequests {
+				if j.Spec.ActionRequests[i].Type == typ {
+					return j, j.Spec.ActionRequests[i], true
+				}
+			}
+		}
+		if !time.Now().Before(deadline) {
+			return j, kubeadpv1alpha1.JobActionRequest{}, false
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// exportCommitSimulate models the controller executing the commit the handler
+// recorded: once the commit request appears, it commits the worktree on the
+// fake worker, records the success in status.actions, and mirrors the commit
+// into status.worker (as refreshFinishedWorkerStatus does for a finished job).
+func exportCommitSimulate() func(cl client.Client, fw *fakekubeadp.Worker) {
+	return func(cl client.Client, fw *fakekubeadp.Worker) {
+		go func() {
+			j, req, ok := waitForJobActionRequest(cl, "commit")
+			if !ok {
+				return
+			}
+			fw.SetCommit("job-1", "cafe123")
+			j.Status.Actions = append(j.Status.Actions, kubeadpv1alpha1.JobAction{ID: req.ID, Type: "commit", By: req.By, Result: "committed"})
+			if j.Status.Worker == nil {
+				j.Status.Worker = &kubeadpv1alpha1.WorkerJobStatus{}
+			}
+			j.Status.Worker.Commit = "cafe123"
+			_ = cl.Status().Update(context.Background(), &j)
+		}()
+	}
+}
+
+// exportCommitErrorSimulate models the controller executing a commit that the
+// worker refuses: it records the failure in status.actions without committing
+// the worktree, so the export must answer the error and stream nothing.
+func exportCommitErrorSimulate(errMsg string) func(cl client.Client, fw *fakekubeadp.Worker) {
+	return func(cl client.Client, _ *fakekubeadp.Worker) {
+		go func() {
+			j, req, ok := waitForJobActionRequest(cl, "commit")
+			if !ok {
+				return
+			}
+			j.Status.Actions = append(j.Status.Actions, kubeadpv1alpha1.JobAction{ID: req.ID, Type: "commit", By: req.By, Error: errMsg})
+			_ = cl.Status().Update(context.Background(), &j)
+		}()
+	}
+}
+
+// exportHarnessWithCommit is the message-export variant of exportTestHarness:
+// it lets the handler wait for the controller to execute the commit it records
+// and models that controller (committing the worktree, recording the action,
+// mirroring status.worker), exactly like reconcileJobActions on a real cluster.
+func exportHarnessWithCommit(t *testing.T, commitAllowed bool) (client.Client, *fakekubeadp.Worker, *chi.Mux, *k8sfake.Clientset, func(verb, subresource string)) {
+	t.Helper()
+	restoreAction := setActionResultWait(3 * time.Second)
+	t.Cleanup(restoreAction)
+	// Export with a commit waits exportResultWait (separate, longer in
+	// production) for the controller to run the commit; keep it short in tests.
+	restoreExport := setExportResultWait(3 * time.Second)
+	t.Cleanup(restoreExport)
+	return exportTestHarness(t, commitAllowed, exportCommitSimulate())
+}
+
 func TestJobExportWithoutCommitMessage(t *testing.T) {
-	fw, r, _, _ := exportTestHarness(t, true)
+	_, fw, r, _, _ := exportTestHarness(t, true, nil)
 
 	// The fake worker treats every freshly created job as dirty, so export
 	// without a message answers export_uncommitted; the operator must pass
@@ -481,8 +563,28 @@ func TestJobExportWithoutCommitMessage(t *testing.T) {
 	}
 }
 
+// setActionResultWait lets a test control how long the handler waits for the
+// controller to execute an action; init() sets it to 0 (no controller in unit
+// tests). It returns a restore function.
+func setActionResultWait(d time.Duration) func() {
+	old := actionResultWait
+	actionResultWait = d
+	return func() { actionResultWait = old }
+}
+
+// setExportResultWait is the export-specific counterpart: it controls the
+// longer wait an export with a commit message gives the controller before
+// answering 503 with Retry-After instead of an archive.
+func setExportResultWait(d time.Duration) func() {
+	old := exportResultWait
+	exportResultWait = d
+	return func() { exportResultWait = old }
+}
+
 func TestJobExportWithCommitMessage(t *testing.T) {
-	fw, r, _, assertSAR := exportTestHarness(t, true)
+	// The export records the commit as an action request and waits for the
+	// controller to execute it before streaming the now-clean worktree.
+	cl, fw, r, _, assertSAR := exportHarnessWithCommit(t, true)
 
 	req := httptest.NewRequest(http.MethodGet,
 		"/namespaces/default/jobs/test-job/export?message="+url.QueryEscape("wip: export me"), nil)
@@ -516,21 +618,41 @@ func TestJobExportWithCommitMessage(t *testing.T) {
 
 	assertSAR("update", "commit")
 
+	// The commit is recorded as an action request and mirrored into the job's
+	// worker status, exactly like an explicit commit (J1-09).
+	var got kubeadpv1alpha1.Job
+	if err := cl.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "test-job"}, &got); err != nil {
+		t.Fatalf("re-read job: %v", err)
+	}
+	committed := false
+	for i := range got.Spec.ActionRequests {
+		ar := &got.Spec.ActionRequests[i]
+		if ar.Type == "commit" && ar.Prompt == "wip: export me" {
+			committed = true
+		}
+	}
+	if !committed {
+		t.Fatalf("expected a recorded commit action request, got %+v", got.Spec.ActionRequests)
+	}
+	if got.Status.Worker == nil || got.Status.Worker.Commit != "cafe123" {
+		t.Fatalf("expected status.worker.commit mirrored by the controller, got %+v", got.Status.Worker)
+	}
+
 	reqs := fw.Requests()
 	if len(reqs) == 0 {
 		t.Fatal("expected a worker export request")
 	}
 	last := reqs[len(reqs)-1]
-	if got := last.Query.Get("message"); got != "wip: export me" {
-		t.Fatalf("message not forwarded to worker, got %q", got)
-	}
 	if got := last.Query.Get("format"); got != "tar" {
-		t.Fatalf("format not set to tar, got %q", got)
+		t.Fatalf("format not forwarded as tar, got %q", got)
+	}
+	if got := last.Query.Get("message"); got != "" {
+		t.Fatalf("commit message must not be re-sent to the worker, got %q", got)
 	}
 }
 
 func TestJobExportPatchPassthrough(t *testing.T) {
-	fw, r, _, assertSAR := exportTestHarness(t, true)
+	_, fw, r, _, assertSAR := exportHarnessWithCommit(t, true)
 
 	req := httptest.NewRequest(http.MethodGet,
 		"/namespaces/default/jobs/test-job/export?format=patch&message="+url.QueryEscape("wip: patch export"), nil)
@@ -564,13 +686,13 @@ func TestJobExportPatchPassthrough(t *testing.T) {
 	if got := last.Query.Get("format"); got != "patch" {
 		t.Fatalf("format not forwarded as patch, got %q", got)
 	}
-	if got := last.Query.Get("message"); got != "wip: patch export" {
-		t.Fatalf("message not forwarded, got %q", got)
+	if got := last.Query.Get("message"); got != "" {
+		t.Fatalf("commit message must not be re-sent to the worker, got %q", got)
 	}
 }
 
 func TestJobExportInvalidFormatRejected(t *testing.T) {
-	fw, r, _, _ := exportTestHarness(t, true)
+	_, fw, r, _, _ := exportTestHarness(t, true, nil)
 
 	// Unknown formats are rejected by the operator before any worker call.
 	w := httptest.NewRecorder()
@@ -589,7 +711,7 @@ func TestJobExportInvalidFormatRejected(t *testing.T) {
 }
 
 func TestJobExportTarIsDefault(t *testing.T) {
-	fw, r, _, _ := exportTestHarness(t, true)
+	_, fw, r, _, _ := exportHarnessWithCommit(t, true)
 	// A commit message makes the fresh job exportable; default format is tar.
 	req := httptest.NewRequest(http.MethodGet,
 		"/namespaces/default/jobs/test-job/export?message=default+format", nil)
@@ -617,7 +739,7 @@ func TestJobExportWithoutAuthSkipsCommitCheckWithoutFormat(t *testing.T) {
 	// Regression guard: a user who explicitly requests format=tar without a
 	// message still gets a gzip tar but the worker refuses the dirty worktree,
 	// and that 4xx is passed through.
-	fw, r, _, _ := exportTestHarness(t, true)
+	_, fw, r, _, _ := exportTestHarness(t, true, nil)
 
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet,
@@ -632,7 +754,7 @@ func TestJobExportWithoutAuthSkipsCommitCheckWithoutFormat(t *testing.T) {
 }
 
 func TestJobExportWithCommitMessageRequiresCommitPermission(t *testing.T) {
-	_, r, _, _ := exportTestHarness(t, false)
+	_, _, r, _, _ := exportTestHarness(t, false, nil)
 
 	// A user holding get on jobs/export but not update on jobs/commit must be
 	// refused before any write reaches the worker.
@@ -653,11 +775,12 @@ func TestJobExportWithCommitMessageRequiresCommitPermission(t *testing.T) {
 }
 
 func TestJobExportWithoutAuthSkipsCommitCheck(t *testing.T) {
-	fw, r, _, _ := exportTestHarness(t, false)
+	_, fw, r, _, _ := exportHarnessWithCommit(t, false)
 
 	// With auth disabled there is no UserInfo; the SAR check is skipped and the
-	// message is forwarded to the worker directly. The caller still needs the
-	// CSRF header because the request carries no Authorization header.
+	// commit is still recorded as an action request (the controller executes it).
+	// The caller still needs the CSRF header because the request carries no
+	// Authorization header.
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet,
 		"/namespaces/default/jobs/test-job/export?message=wip", nil)
@@ -668,8 +791,11 @@ func TestJobExportWithoutAuthSkipsCommitCheck(t *testing.T) {
 		t.Fatalf("expected 200 for anonymous (auth disabled), got %d: %s", w.Code, w.Body.String())
 	}
 	reqs := fw.Requests()
-	if len(reqs) == 0 || reqs[len(reqs)-1].Query.Get("message") != "wip" {
-		t.Fatalf("expected message 'wip' forwarded to worker, got %+v", reqs)
+	if len(reqs) == 0 {
+		t.Fatal("expected a worker export request")
+	}
+	if got := reqs[len(reqs)-1].Query.Get("message"); got != "" {
+		t.Fatalf("commit message must not be re-sent to the worker, got %q", got)
 	}
 }
 
@@ -677,7 +803,7 @@ func TestJobExportWithoutAuthAndWithoutCSRFIsRefused(t *testing.T) {
 	// Even with no authenticated user the commit-on-export write is gated on the
 	// CSRF header when no Authorization header is present: a cross-site link
 	// could otherwise lean on an AllowAnonymous setup to commit changes.
-	fw, r, _, _ := exportTestHarness(t, true)
+	_, fw, r, _, _ := exportTestHarness(t, true, nil)
 
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet,
@@ -699,7 +825,7 @@ func TestJobExportCookieStyleWithoutCSRFIsRefused(t *testing.T) {
 	// header. A message-bearing export from such a request must be refused
 	// without the CSRF header: it would otherwise commit the job's uncommitted
 	// changes when a cross-site page simply links to the export URL.
-	fw, r, _, _ := exportTestHarness(t, true)
+	_, fw, r, _, _ := exportTestHarness(t, true, nil)
 
 	req := httptest.NewRequest(http.MethodGet,
 		"/namespaces/default/jobs/test-job/export?message=wip", nil)
@@ -718,8 +844,10 @@ func TestJobExportCookieStyleWithoutCSRFIsRefused(t *testing.T) {
 
 func TestJobExportCookieStyleWithCSRFIsAllowed(t *testing.T) {
 	// The dashboard sends the CSRF header on every API request, so a real
-	// cookie-authenticated export with a commit message goes through.
-	fw, r, _, _ := exportTestHarness(t, true)
+	// cookie-authenticated export with a commit message goes through. The
+	// commit itself is recorded as a JobActionRequest and executed by the
+	// controller (simulated here), so the worker export carries no message.
+	_, fw, r, _, _ := exportHarnessWithCommit(t, true)
 
 	req := httptest.NewRequest(http.MethodGet,
 		"/namespaces/default/jobs/test-job/export?message=wip", nil)
@@ -732,15 +860,17 @@ func TestJobExportCookieStyleWithCSRFIsAllowed(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
 	}
-	if reqs := fw.Requests(); len(reqs) == 0 || reqs[len(reqs)-1].Query.Get("message") != "wip" {
-		t.Fatalf("expected message 'wip' forwarded to worker, got %+v", reqs)
+	if reqs := fw.Requests(); len(reqs) == 0 || reqs[len(reqs)-1].Query.Get("message") != "" {
+		t.Fatalf("expected no message forwarded to worker (commit goes through the action queue), got %+v", reqs)
 	}
 }
 
 func TestJobExportBearerWithoutCSRFIsAllowed(t *testing.T) {
 	// Bearer-token callers (CLI, service accounts) carry no session cookie and
-	// are not browser-driven; they need no CSRF header.
-	fw, r, _, _ := exportTestHarness(t, true)
+	// are not browser-driven; they need no CSRF header. The commit is recorded
+	// as a JobActionRequest executed by the controller (simulated here), so the
+	// worker export carries no message.
+	_, fw, r, _, _ := exportHarnessWithCommit(t, true)
 
 	req := httptest.NewRequest(http.MethodGet,
 		"/namespaces/default/jobs/test-job/export?message=wip", nil)
@@ -753,8 +883,166 @@ func TestJobExportBearerWithoutCSRFIsAllowed(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200 for a bearer caller without CSRF header, got %d: %s", w.Code, w.Body.String())
 	}
-	if reqs := fw.Requests(); len(reqs) == 0 || reqs[len(reqs)-1].Query.Get("message") != "wip" {
-		t.Fatalf("expected message 'wip' forwarded to worker, got %+v", reqs)
+	if reqs := fw.Requests(); len(reqs) == 0 || reqs[len(reqs)-1].Query.Get("message") != "" {
+		t.Fatalf("expected no message forwarded to worker (commit goes through the action queue), got %+v", reqs)
+	}
+}
+
+func TestJobExportWithCommitMessageAnswers503WhenControllerIsSlow(t *testing.T) {
+	// When the controller has not executed the commit the export recorded
+	// within exportResultWait, the worktree is still dirty and there is no
+	// archive to serve. A download endpoint must never answer a success status
+	// without the file, so the operator answers 503 with Retry-After and a
+	// plain message, and makes no worker call at all.
+	cl, fw, r, _, _ := exportTestHarness(t, true, nil)
+	restore := setExportResultWait(200 * time.Millisecond)
+	t.Cleanup(restore)
+
+	req := httptest.NewRequest(http.MethodGet,
+		"/namespaces/default/jobs/test-job/export?message=wip", nil)
+	req = req.WithContext(context.WithValue(req.Context(), authmiddleware.UserInfoKey,
+		&authmiddleware.UserInfo{Username: "alice"}))
+	req.Header.Set(oidc.RefreshHeader, "kubeadp")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 for a still-queued commit, got %d: %s", w.Code, w.Body.String())
+	}
+	if got := w.Header().Get("Retry-After"); got == "" {
+		t.Fatalf("expected a Retry-After header, got none (headers %+v)", w.Header())
+	}
+	body := w.Body.String()
+	if !strings.Contains(body, "queued") || !strings.Contains(body, "Try again") {
+		t.Fatalf("expected a plain queued/retry message in the body, got %s", body)
+	}
+	if reqs := fw.Requests(); len(reqs) != 0 {
+		t.Fatalf("expected no worker call for a queued export, got %+v", reqs)
+	}
+	var got kubeadpv1alpha1.Job
+	if err := cl.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "test-job"}, &got); err != nil {
+		t.Fatalf("re-read job: %v", err)
+	}
+	if len(got.Spec.ActionRequests) != 1 || got.Spec.ActionRequests[0].Type != "commit" || got.Spec.ActionRequests[0].Prompt != "wip" {
+		t.Fatalf("expected a recorded commit action request, got %+v", got.Spec.ActionRequests)
+	}
+}
+
+func TestJobExportWithPendingCommitDoesNotRecordSecond(t *testing.T) {
+	// A retry of an export whose first commit is still pending must wait for
+	// that commit instead of appending a second one: once the first commit
+	// runs, the worktree is clean and a second commit would fail, aborting the
+	// download. No controller simulation here: the commit request stays
+	// pending, and a separate goroutine plays the controller a moment later.
+	cl, fw, r, _, _ := exportTestHarness(t, true, nil)
+	restore := setExportResultWait(3 * time.Second)
+	t.Cleanup(restore)
+
+	newReq := func() *http.Request {
+		req := httptest.NewRequest(http.MethodGet,
+			"/namespaces/default/jobs/test-job/export?message=wip", nil)
+		req = req.WithContext(context.WithValue(req.Context(), authmiddleware.UserInfoKey,
+			&authmiddleware.UserInfo{Username: "alice"}))
+		req.Header.Set(oidc.RefreshHeader, "kubeadp")
+		return req
+	}
+
+	// First export: records the commit request, but with a short export wait
+	// and no controller running it answers 503 and leaves the request pending.
+	setExportResultWait(150 * time.Millisecond)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, newReq())
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("first export: expected 503 for a still-queued commit, got %d: %s", w.Code, w.Body.String())
+	}
+	setExportResultWait(3 * time.Second)
+
+	// The controller now runs the pending commit a moment later. The retry
+	// below starts before it is recorded, so it must find the pending commit
+	// request and wait for it instead of appending a second one.
+	commitDone := make(chan struct{})
+	go func() {
+		defer close(commitDone)
+		time.Sleep(300 * time.Millisecond)
+		fw.SetCommit("job-1", "cafe123")
+		var j kubeadpv1alpha1.Job
+		if err := cl.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "test-job"}, &j); err != nil {
+			return
+		}
+		for _, ar := range j.Spec.ActionRequests {
+			if ar.Type == "commit" {
+				j.Status.Actions = append(j.Status.Actions, kubeadpv1alpha1.JobAction{ID: ar.ID, Type: "commit", By: ar.By, Result: "committed"})
+			}
+		}
+		if j.Status.Worker == nil {
+			j.Status.Worker = &kubeadpv1alpha1.WorkerJobStatus{}
+		}
+		j.Status.Worker.Commit = "cafe123"
+		_ = cl.Status().Update(context.Background(), &j)
+	}()
+
+	// Retry while the first commit is still pending: it waits for it (the
+	// export wait is 3s again) and streams the now-clean worktree.
+	w2 := httptest.NewRecorder()
+	r.ServeHTTP(w2, newReq())
+	if w2.Code != http.StatusOK {
+		t.Fatalf("retry: expected 200 after the commit landed, got %d: %s", w2.Code, w2.Body.String())
+	}
+	gzr, err := gzip.NewReader(w2.Body)
+	if err != nil {
+		t.Fatalf("retry: expected a gzipped body, got %q: %v", w2.Body.String(), err)
+	}
+	if _, err := io.Copy(io.Discard, gzr); err != nil {
+		t.Fatalf("retry: reading body: %v", err)
+	}
+
+	var got kubeadpv1alpha1.Job
+	if err := cl.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "test-job"}, &got); err != nil {
+		t.Fatalf("re-read job: %v", err)
+	}
+	commitRequests := 0
+	for _, ar := range got.Spec.ActionRequests {
+		if ar.Type == "commit" {
+			commitRequests++
+		}
+	}
+	if commitRequests != 1 {
+		t.Fatalf("expected exactly one recorded commit action request after the retry, got %d: %+v", commitRequests, got.Spec.ActionRequests)
+	}
+}
+
+func TestJobExportWithCommitMessageRefusedByWorker(t *testing.T) {
+	// When the controller's commit execution fails, the export must surface the
+	// worker's error (mapped to a 4xx) and stream nothing: the worktree is still
+	// uncommitted, so there is nothing valid to export.
+	cl, fw, r, _, _ := exportTestHarness(t, true,
+		exportCommitErrorSimulate("kubeadp api error (status 400, code export_uncommitted): nothing to commit"))
+	restore := setExportResultWait(3 * time.Second)
+	t.Cleanup(restore)
+
+	req := httptest.NewRequest(http.MethodGet,
+		"/namespaces/default/jobs/test-job/export?message=wip", nil)
+	req = req.WithContext(context.WithValue(req.Context(), authmiddleware.UserInfoKey,
+		&authmiddleware.UserInfo{Username: "alice"}))
+	req.Header.Set(oidc.RefreshHeader, "kubeadp")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for a refused commit, got %d: %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "export_uncommitted") {
+		t.Fatalf("expected export_uncommitted in body, got %s", w.Body.String())
+	}
+	if reqs := fw.Requests(); len(reqs) != 0 {
+		t.Fatalf("expected no worker call for a refused-commit export, got %+v", reqs)
+	}
+	var got kubeadpv1alpha1.Job
+	if err := cl.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "test-job"}, &got); err != nil {
+		t.Fatalf("re-read job: %v", err)
+	}
+	if len(got.Status.Actions) != 1 || got.Status.Actions[0].Type != "commit" || got.Status.Actions[0].Error == "" {
+		t.Fatalf("expected a recorded failed commit action, got %+v", got.Status.Actions)
 	}
 }
 
