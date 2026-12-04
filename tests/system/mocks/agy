@@ -61,12 +61,23 @@ def cmd_job(flags, positional):
         rc, out = common.run_shell(sc["shell"], workdir)
         if out:
             common.emit({"event": "tool", "tool": "bash", "output": out})
+    # The model updates its to-do list: agy surfaces it as a tool step_update
+    # carrying the todo_write parameters (the worker's extract_todos reads the
+    # latest non-empty `todos` array from these lines).
+    todos = common.todo_items(sc)
+    if todos:
+        common.emit({"event": "step_update",
+                     "step_update": {"step_index": 0, "state": "DONE",
+                                     "step_type": "tool",
+                                     "tool_name": "todo_write",
+                                     "tool_info": {"name": "todo_write",
+                                                   "parameters": {"todos": todos}}}})
 
     usage = common.usage_obj("agy", sc.get("usage") or {})
     result_text = sc.get("result_text") or ""
     status = sc.get("status")
 
-    if scen_name == "j2_stall":
+    if status == "stall":
         # emit an init line, then go silent; the product's stall detector
         # must classify the job, not us.
         time.sleep(sc.get("stall_after_ms", 1500) / 1000.0)

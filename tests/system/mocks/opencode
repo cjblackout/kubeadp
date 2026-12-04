@@ -93,6 +93,26 @@ def _run_scenario(sc, workdir, session_id):
                 },
             }
         )
+    # The model updates its to-do list: opencode surfaces it as a todowrite
+    # tool_use; the worker's extract_todos reads the latest part.state.input.todos.
+    todos = common.todo_items(sc)
+    if todos:
+        common.emit(
+            {
+                "type": "tool_use",
+                "timestamp": _ts(),
+                "sessionID": sid,
+                "part": {
+                    "type": "tool",
+                    "tool": "todowrite",
+                    "callID": "call_todo",
+                    "state": {"status": "completed", "input": {"todos": todos}},
+                    "id": "prt_todo",
+                    "sessionID": sid,
+                    "messageID": "msg_2",
+                },
+            }
+        )
 
     if status == "quota":
         common.emit(
