@@ -72,6 +72,56 @@ const j1Job = {
 const jobs = new Map();
 jobs.set(NS + '/j1-job', j1Job);
 
+// Agent worker state served to the agent-detail page and the /worker/* API.
+// Well-formed but DELIBERATELY WRONG vs the fixture manifest (projects, quota),
+// so the J3/J4 cases navigate and then fail on a result comparison.
+const agentProjects = [
+  {
+    name: 'stub-proj',
+    source: 'stub-source',
+    path: '/workspace/stub',
+    branch: 'stub-branch',
+    head: '00000000000000',
+    jobs_count: 7,
+  },
+  {
+    name: 'stub-proj-2',
+    source: 'stub-source-2',
+    path: '/workspace/stub2',
+    branch: 'stub-branch-2',
+    head: '11111111111111',
+    jobs_count: 11,
+  },
+];
+
+const agentQuota = {
+  enforcement: 'Warn',
+  snapshots: [
+    {
+      engine: 'stub',
+      source: 'api',
+      via: 'rest',
+      windows: [
+        {
+          name: 'five_hour',
+          used_percent: 90,
+          remaining_percent: 10,
+          resets_at: new Date(NOW + 5 * 3600 * 1000).toISOString(),
+        },
+      ],
+    },
+  ],
+  decision: { can_use_percent: 5 },
+  status: { fetchedAt: new Date(NOW).toISOString() },
+};
+
+const agentWorkerQuota = {
+  buckets: [
+    { name: 'stub-group', remaining: 1, limit: 2, percent: 80 },
+  ],
+  fetched_at: new Date(NOW).toISOString(),
+};
+
 // A real gzip'd tar (matching the spec's minimal parseTar layout) that contains
 // hello.txt with WRONG content, so archive parsing succeeds but the content
 // comparison against the fixture fails.
@@ -639,11 +689,171 @@ const SPA_HTML = `<!doctype html>
     return m ? m[1] : 'overview';
   }
 
+  // ---- dashboard stat cards ------------------------------------------------
+  function statCards(jobs) {
+    var list = jobs || [];
+    var stats = [
+      { label: 'Total', value: list.length },
+      { label: 'Running', value: list.filter(function (j) { return j.phase === 'Running'; }).length },
+      { label: 'Queued', value: list.filter(function (j) { return j.phase === 'Queued'; }).length },
+      { label: 'Completed', value: list.filter(function (j) { return j.phase === 'Completed'; }).length },
+      { label: 'Failed', value: list.filter(function (j) { return j.phase === 'Failed'; }).length },
+    ];
+    var grid = el('div', { class: 'grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3' });
+    stats.forEach(function (s) {
+      var card = el('div', { class: 'rounded-xl p-4 border' });
+      card.appendChild(el('p', { class: 'text-xs font-medium uppercase tracking-wider opacity-70', text: s.label }));
+      card.appendChild(el('p', { class: 'text-2xl font-display font-bold mt-1', text: String(s.value) }));
+      grid.appendChild(card);
+    });
+    return grid;
+  }
+
+  function loadDashboard() {
+    // Fetch first, then render, so the stat cards carry the API's counts when
+    // the page is considered loaded (no zero-flash the dashboard PO could read).
+    root.innerHTML = '';
+    root.appendChild(el('p', { text: 'Loading...' }));
+    api('/api/v1/jobs').then(function (r) { return r.json(); }).then(function (data) {
+      root.innerHTML = '';
+      root.appendChild(el('h1', { text: 'Dashboard' }));
+      root.appendChild(statCards(data.jobs || []));
+    }).catch(function () {
+      root.innerHTML = '';
+      root.appendChild(el('h1', { text: 'Dashboard' }));
+      root.appendChild(statCards([]));
+    });
+  }
+
+  // ---- agent detail: projects / quota -------------------------------------
+  var AGENT_PROJECTS = ${JSON.stringify(agentProjects)};
+  var AGENT_QUOTA = ${JSON.stringify(agentQuota)};
+
+  function projectsPane(ns, name) {
+    var p = el('div', { class: 'px-6 py-5 space-y-4' });
+    p.appendChild(el('h3', { class: 'text-xs font-display uppercase tracking-wider', text: 'Projects' }));
+    var wrap = el('div');
+    p.appendChild(wrap);
+    api('/api/v1/namespaces/' + enc(ns) + '/agents/' + enc(name) + '/worker/projects')
+      .then(function (r) { return r.json(); })
+      .then(function (projs) {
+        wrap.innerHTML = '';
+        if (!projs || !projs.length) {
+          wrap.appendChild(el('p', { class: 'text-xs text-stone-400 font-mono', text: 'No tracked projects found on worker.' }));
+          return;
+        }
+        var space = el('div', { class: 'space-y-2' });
+        projs.forEach(function (proj) {
+          var card = el('div', { class: 'bg-stone-50 border border-stone-200 rounded-lg p-3 flex items-center justify-between gap-3' });
+          var left = el('div');
+          left.appendChild(el('h4', { class: 'text-xs font-semibold text-stone-800 font-mono', text: proj.name }));
+          if (proj.source) {
+            var sp = el('p', { class: 'text-[11px] text-stone-500 mt-0.5' });
+            sp.appendChild(el('span', { class: 'text-stone-400', text: 'source: ' }));
+            sp.appendChild(el('span', { class: 'font-mono', text: proj.source }));
+            left.appendChild(sp);
+          }
+          if (proj.path) {
+            var pp = el('p', { class: 'text-[11px] text-stone-400 font-mono mt-0.5 break-all' });
+            pp.appendChild(el('span', { class: 'text-stone-300', text: 'path: ' }));
+            pp.appendChild(document.createTextNode(proj.path));
+            left.appendChild(pp);
+          }
+          if (proj.branch) {
+            left.appendChild(el('p', { class: 'text-[11px] text-stone-400 font-mono mt-0.5', text: proj.branch + (proj.head ? ' @ ' + String(proj.head).slice(0, 8) : '') }));
+          }
+          card.appendChild(left);
+          if (proj.jobs_count !== undefined) {
+            card.appendChild(el('span', { class: 'text-xs text-stone-500 font-mono bg-stone-100 px-2 py-1 rounded', text: proj.jobs_count + (proj.jobs_count === 1 ? ' job' : ' jobs') }));
+          }
+          space.appendChild(card);
+        });
+        wrap.appendChild(space);
+      }).catch(function () {});
+    return p;
+  }
+
+  function quotaPane(ns, name) {
+    var p = el('div');
+    api('/api/v1/namespaces/' + enc(ns) + '/agents/' + enc(name) + '/quota')
+      .then(function (r) { return r.json(); })
+      .then(function (q) {
+        p.innerHTML = '';
+        if (!q) { p.appendChild(el('p', { class: 'font-mono', text: 'No quota data reported.' })); return; }
+        var panel = el('div', { class: 'px-6 py-5 space-y-4', 'data-testid': 'quota-panel' });
+        var head = el('div', { class: 'flex items-center gap-2 flex-wrap' });
+        head.appendChild(el('h3', { class: 'text-xs font-display uppercase tracking-wider', text: 'Provider Quota' }));
+        head.appendChild(el('span', { class: 'px-2 py-0.5 rounded-full text-[11px] font-medium border', text: q.enforcement || 'Warn' }));
+        panel.appendChild(head);
+        var snaps = q.snapshots || [];
+        if (snaps.length) {
+          snaps.forEach(function (snap) {
+            var sc = el('div', { class: 'bg-stone-50 border border-stone-200 rounded-lg p-3 space-y-3' });
+            sc.appendChild(el('span', { class: 'text-xs font-mono font-semibold text-stone-800', text: snap.engine }));
+            (snap.windows || []).forEach(function (w) {
+              if (w.name !== 'five_hour' && w.name !== 'weekly') return;
+              var used = Math.max(0, Math.min(100, w.used_percent || 0));
+              var row = el('div', { class: 'space-y-1' });
+              row.appendChild(el('span', { class: 'font-mono font-medium text-stone-800', text: w.name }));
+              row.appendChild(el('span', { class: 'font-mono', text: used + '% used' }));
+              row.appendChild(el('span', { class: 'text-stone-400', text: (w.remaining_percent || 0) + '% left' }));
+              row.appendChild(el('div', { role: 'progressbar', 'aria-valuenow': String(Math.round(used)), 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-label': w.name + ' window: ' + Math.round(used) + ' percent used' }));
+              sc.appendChild(row);
+            });
+            panel.appendChild(sc);
+          });
+        } else {
+          panel.appendChild(el('p', { class: 'font-mono', text: 'No provider quota snapshot reported. See the worker quota buckets below.' }));
+        }
+        p.appendChild(panel);
+      }).catch(function () {});
+    return p;
+  }
+
+  function loadAgentDetail(ns, name, tab) {
+    root.innerHTML = '';
+    root.appendChild(el('p', { text: 'Loading...' }));
+    api('/api/v1/namespaces/' + enc(ns) + '/agents/' + enc(name)).then(function (r) {
+      if (!r.ok) throw new Error('not found');
+      return r.json();
+    }).then(function (agent) {
+      root.innerHTML = '';
+      var head = el('div', { class: 'flex items-center gap-2' });
+      head.appendChild(el('h2', { class: 'font-display', text: agent.name }));
+      head.appendChild(el('span', { text: agent.role || '' }));
+      root.appendChild(head);
+      root.appendChild(el('p', { class: 'font-mono', text: agent.namespace }));
+      var nav = el('nav', { 'aria-label': 'Tabs' });
+      ['Overview', 'Projects', 'Quota'].forEach(function (t) {
+        var b = el('button', { type: 'button', class: 'tab' });
+        b.textContent = t;
+        b.addEventListener('click', function () { location.hash = 'tab=' + t.toLowerCase(); });
+        nav.appendChild(b);
+      });
+      root.appendChild(nav);
+      var wrap = el('div', { id: 'pane' });
+      root.appendChild(wrap);
+      var active = ['overview', 'projects', 'quota'].indexOf(tab) >= 0 ? tab : 'overview';
+      var pane;
+      if (active === 'projects') pane = projectsPane(ns, name);
+      else if (active === 'quota') pane = quotaPane(ns, name);
+      else pane = el('div', { class: 'px-6 py-5' });
+      wrap.appendChild(pane);
+    }).catch(function () {
+      root.innerHTML = '';
+      root.appendChild(el('h3', { text: 'Agent Not Found' }));
+      root.appendChild(el('p', { text: 'The agent "' + name + '" in namespace "' + ns + '" does not exist.' }));
+    });
+  }
+
   function render() {
     var path = location.pathname;
     if (!token) { renderLogin(); return; }
-    if (path === '/' || path === '/jobs') { loadJobs(); return; }
+    if (path === '/') { loadDashboard(); return; }
+    if (path === '/jobs') { loadJobs(); return; }
     if (path === '/jobs/create') { loadCreate(); return; }
+    var am = path.match(/^\\/agents\\/([^/]+)\\/([^/]+)$/);
+    if (am) { loadAgentDetail(am[1], am[2], activeTab()); return; }
     var dm = path.match(/^\\/jobs\\/([^/]+)\\/([^/]+)$/);
     if (dm) { loadDetail(dm[1], dm[2], activeTab()); return; }
     notFoundPage('', '');
@@ -819,6 +1029,15 @@ const server = http.createServer((req, res) => {
     if ((r = p.match(/^\/api\/v1\/namespaces\/([^/]+)\/agents$/))) return json(res, 200, agentList(r[1]));
     if ((r = p.match(/^\/api\/v1\/namespaces\/[^/]+\/agents\/[^/]+\/worker\/capabilities$/))) {
       return json(res, 200, { capabilities: ['stub-capability'] });
+    }
+    if ((r = p.match(/^\/api\/v1\/namespaces\/[^/]+\/agents\/[^/]+\/worker\/projects$/))) {
+      return json(res, 200, agentProjects);
+    }
+    if ((r = p.match(/^\/api\/v1\/namespaces\/[^/]+\/agents\/[^/]+\/quota$/))) {
+      return json(res, 200, agentQuota);
+    }
+    if ((r = p.match(/^\/api\/v1\/namespaces\/[^/]+\/agents\/[^/]+\/worker\/quota$/))) {
+      return json(res, 200, agentWorkerQuota);
     }
     if ((r = p.match(/^\/api\/v1\/namespaces\/([^/]+)\/agents\/([^/]+)$/))) {
       return json(res, 200, { name: r[2], namespace: r[1], role: 'worker', engine: 'stub-engine' });
