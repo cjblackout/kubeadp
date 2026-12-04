@@ -25,8 +25,8 @@ export default function OriginChip({ job }: { job: Job }) {
   }
 
   const link =
-    originSession && job.namespace
-      ? `/sessions/${job.namespace}/${originSession}`
+    originSession && job.namespace && job.agentRef?.name
+      ? `/agents/${job.namespace}/${job.agentRef.name}?session=${originSession}`
       : null;
 
   const cls =
@@ -42,7 +42,6 @@ export default function OriginChip({ job }: { job: Job }) {
       title={title}
     >
       {origin}
-      {originSession && <span className="opacity-70">{originSession}</span>}
     </span>
   );
 

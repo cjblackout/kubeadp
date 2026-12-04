@@ -4,6 +4,8 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
@@ -141,7 +143,14 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 		if disk := workspaceDisk(info.Disk); disk != nil {
 			agent.Status.Worker.Disk = disk
 		}
+		agent.Status.Worker.Instructions = instructionsStatusFromInfo(info.Instructions)
+
+		// Report the global-instructions state on the Agent as a condition.
+		syncInstructionsCondition(r, agent, info.Instructions)
 	}
+
+	// Report mounts and environment variables that a job sandbox cannot see.
+	r.syncMountVisibilityCondition(ctx, agent)
 
 	// 2. Capabilities
 	syncCtx, cancelSync := context.WithTimeout(ctx, workerCallTimeout)
@@ -257,4 +266,130 @@ func workspaceDisk(disk map[string]any) *kubeadpv1alpha1.WorkerDiskStatus {
 		return nil
 	}
 	return &kubeadpv1alpha1.WorkerDiskStatus{TotalBytes: int64(total), FreeBytes: int64(free)}
+}
+
+// instructionsStatusFromInfo mirrors the worker's global-instructions state
+// (from its /api/v1/info "instructions" section) into the Agent status. File
+// contents are never mirrored, only state, path, reason and size.
+func instructionsStatusFromInfo(info map[string]any) *kubeadpv1alpha1.WorkerInstructionsStatus {
+	if len(info) == 0 {
+		return nil
+	}
+	st := &kubeadpv1alpha1.WorkerInstructionsStatus{
+		State:  stringValue(info["state"]),
+		Path:   stringValue(info["path"]),
+		Reason: stringValue(info["reason"]),
+	}
+	if n, ok := numericValue(info["size_bytes"]); ok {
+		st.SizeBytes = n
+	}
+	if st.State == "" && st.Path == "" && st.Reason == "" && st.SizeBytes == 0 {
+		return nil
+	}
+	return st
+}
+
+// syncInstructionsCondition reflects the worker's global-instructions state as
+// the InstructionsLoaded condition: True when the worker loaded the file; False
+// with reason NotConfigured (informational, no event) when nothing is
+// configured; False with reason Missing plus a Warning event when instructions
+// were configured but are missing or unreadable.
+func syncInstructionsCondition(r *AgentReconciler, agent *kubeadpv1alpha1.Agent, info map[string]any) {
+	state := stringValue(info["state"])
+	path := stringValue(info["path"])
+	reason := stringValue(info["reason"])
+
+	cond := metav1.Condition{Type: kubeadpv1alpha1.ConditionTypeInstructionsLoaded}
+	switch state {
+	case "loaded":
+		size := int64(0)
+		if n, ok := numericValue(info["size_bytes"]); ok {
+			size = n
+		}
+		cond.Status = metav1.ConditionTrue
+		cond.Reason = kubeadpv1alpha1.ReasonInstructionsLoaded
+		cond.Message = fmt.Sprintf("Worker loaded global instructions from %s (%d bytes)", path, size)
+	case "", "not_configured":
+		cond.Status = metav1.ConditionFalse
+		cond.Reason = kubeadpv1alpha1.ReasonInstructionsNotConfigured
+		cond.Message = "No global instructions are configured for this worker; jobs run without a global instructions block"
+		meta.SetStatusCondition(&agent.Status.Conditions, cond)
+		return
+	default: // "missing" or "unreadable"
+		cond.Status = metav1.ConditionFalse
+		cond.Reason = kubeadpv1alpha1.ReasonInstructionsMissing
+		if reason != "" {
+			cond.Message = fmt.Sprintf("Global instructions are configured but %s at %s (%s)", state, path, reason)
+		} else {
+			cond.Message = fmt.Sprintf("Global instructions are configured but %s at %s", state, path)
+		}
+	}
+
+	prev := meta.FindStatusCondition(agent.Status.Conditions, kubeadpv1alpha1.ConditionTypeInstructionsLoaded)
+	newlyMissing := !(prev != nil && prev.Status == metav1.ConditionFalse && prev.Reason == kubeadpv1alpha1.ReasonInstructionsMissing)
+	meta.SetStatusCondition(&agent.Status.Conditions, cond)
+	if cond.Status == metav1.ConditionFalse && cond.Reason == kubeadpv1alpha1.ReasonInstructionsMissing && newlyMissing {
+		if r.Recorder != nil {
+			r.Recorder.Eventf(agent, nil, corev1.EventTypeWarning, "InstructionsMissing", "WorkerSync",
+				"Global instructions %s: %s", state, cond.Message)
+		}
+	}
+}
+
+// syncMountVisibilityCondition inspects the resolved Agent configuration for
+// mounts and environment variables a job sandbox cannot see, and reports the
+// result as the MountsVisible condition.
+func (r *AgentReconciler) syncMountVisibilityCondition(ctx context.Context, agent *kubeadpv1alpha1.Agent) {
+	logger := log.FromContext(ctx)
+	cfg, err := ResolveAgentConfigFromTemplate(ctx, r.Client, agent)
+	if err != nil {
+		logger.Error(err, "unable to resolve agent config for mount visibility check", "agent", agent.Name)
+		return
+	}
+	findings := detectMountVisibility(cfg)
+
+	cond := metav1.Condition{Type: kubeadpv1alpha1.ConditionTypeMountsVisible}
+	if len(findings) == 0 {
+		cond.Status = metav1.ConditionTrue
+		cond.Reason = kubeadpv1alpha1.ReasonMountsVisible
+		cond.Message = "All mounted files and environment variables are visible to jobs"
+		meta.SetStatusCondition(&agent.Status.Conditions, cond)
+		return
+	}
+	cond.Status = metav1.ConditionFalse
+	cond.Reason = kubeadpv1alpha1.ReasonMountsVisibleInvisible
+	cond.Message = "Some mounted files or environment variables are invisible to jobs: " + strings.Join(findings, "; ")
+
+	prev := meta.FindStatusCondition(agent.Status.Conditions, kubeadpv1alpha1.ConditionTypeMountsVisible)
+	newlyInvisible := !(prev != nil && prev.Status == metav1.ConditionFalse && prev.Reason == kubeadpv1alpha1.ReasonMountsVisibleInvisible)
+	meta.SetStatusCondition(&agent.Status.Conditions, cond)
+	if newlyInvisible {
+		if r.Recorder != nil {
+			r.Recorder.Eventf(agent, nil, corev1.EventTypeWarning, "MountsInvisible", "WorkerSync",
+				"%d mount(s) or env var(s) are invisible to job sandboxes", len(findings))
+		}
+	}
+}
+
+// stringValue returns the string value of a JSON map entry without a bool ok.
+func stringValue(v any) string {
+	s, _ := v.(string)
+	return s
+}
+
+// numericValue returns the int64 value of a JSON map entry that may be a
+// float64 (JSON numbers) or an int.
+func numericValue(v any) (int64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return int64(n), true
+	case int:
+		return int64(n), true
+	case int64:
+		return n, true
+	case json.Number:
+		i, err := n.Int64()
+		return i, err == nil
+	}
+	return 0, false
 }

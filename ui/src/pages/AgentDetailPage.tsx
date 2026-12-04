@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { useParams, Link, useNavigate, useLocation } from 'react-router-dom';
+import { useParams, Link, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import api, { ShareTokenResponse, Agent, Team, AgentSession } from '../api/client';
+import api, { ShareTokenResponse, Agent, Team } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import Labels from '../components/Labels';
 import AgentStatusBadge from '../components/AgentStatusBadge';
@@ -13,8 +13,37 @@ import TerminalPanel from '../components/TerminalPanel';
 import { AgentWorkerTabs } from '../components/AgentWorkerTabs';
 import { EnforcementBadge } from '../components/QuotaPanel';
 import { DetailSkeleton } from '../components/Skeleton';
+import SessionDrawer from '../components/SessionDrawer';
 
 type TabId = 'overview' | 'sessions' | 'models' | 'quota' | 'projects' | 'jobs' | 'auth' | 'capabilities' | 'maintenance' | 'terminal' | 'share' | 'yaml';
+
+function conditionLabel(condition: { type: string; status: string; reason?: string; message?: string }): string | undefined {
+  switch (condition.type) {
+    case 'InstructionsLoaded': {
+      if (condition.status === 'True') {
+        return 'Global instructions: loaded';
+      }
+      if (condition.reason === 'NotConfigured') {
+        return 'Global instructions: not configured';
+      }
+      if (condition.reason === 'Missing') {
+        return 'Global instructions: configured but unreadable';
+      }
+      return 'Global instructions';
+    }
+    case 'MountsVisible': {
+      if (condition.status === 'True') {
+        return 'Mounted files and env vars: visible to jobs';
+      }
+      if (condition.reason === 'Invisible') {
+        return 'Mounted files or env vars hidden from jobs';
+      }
+      return 'Mounted files and env vars';
+    }
+    default:
+      return condition.type;
+  }
+}
 
 function SuspendResumeButton({ namespace, name, suspended, onSuccess }: { namespace: string; name: string; suspended: boolean; onSuccess: () => void }) {
   const [loading, setLoading] = useState(false);
@@ -556,83 +585,6 @@ function TeamPanel({ agent }: { agent: Agent }) {
   );
 }
 
-function sessionPhaseBadgeClasses(phase: string): string {
-  if (phase === 'Running') return 'bg-emerald-100 text-emerald-700';
-  if (phase === 'Stopped') return 'bg-stone-100 text-stone-600';
-  if (phase === 'Failed') return 'bg-rose-100 text-rose-700';
-  return 'bg-blue-100 text-blue-700';
-}
-
-function OrchestratorSessionsPanel({
-  namespace,
-  agentName,
-  sessions,
-  loading,
-}: {
-  namespace: string;
-  agentName: string;
-  sessions: AgentSession[];
-  loading: boolean;
-}) {
-  if (loading && sessions.length === 0) {
-    return (
-      <div className="px-6 py-5">
-        <p className="text-xs text-stone-400">Loading sessions…</p>
-      </div>
-    );
-  }
-
-  return (
-    <div className="px-6 py-5 space-y-3">
-      <div className="flex items-center justify-between gap-3">
-        <h3 className="text-sm font-medium text-stone-800">Orchestrator Sessions</h3>
-        <Link
-          to="/sessions"
-          className="px-3 py-1.5 text-xs font-medium rounded bg-stone-100 hover:bg-stone-200 text-stone-700 border border-stone-200"
-        >
-          Manage Sessions
-        </Link>
-      </div>
-      {sessions.length === 0 ? (
-        <p className="text-xs text-stone-500">
-          No AgentSessions target <span className="text-stone-800 font-mono">{agentName}</span> in this namespace yet.
-        </p>
-      ) : (
-        <div className="divide-y divide-stone-100 border border-stone-200 rounded-lg overflow-hidden">
-          {sessions.map((s) => (
-            <div key={s.name} className="flex items-center gap-3 px-3 py-2 bg-stone-50">
-              <span
-                className={`shrink-0 text-xs px-2 py-0.5 rounded font-medium ${sessionPhaseBadgeClasses(s.phase)}`}
-              >
-                {s.phase || 'Pending'}
-              </span>
-              <Link
-                to={`/sessions/${s.namespace}/${s.name}`}
-                className="text-sm text-stone-800 font-mono hover:underline truncate"
-                title={`Open ${s.name}`}
-              >
-                {s.name}
-              </Link>
-              <span className="hidden sm:inline text-xs text-stone-500 font-mono truncate">
-                {s.engine || 'default engine'}
-              </span>
-              <span className="ml-auto text-xs text-stone-500 whitespace-nowrap">
-                {s.uptimeSecs != null ? `up ${s.uptimeSecs}s` : ''}
-              </span>
-              <Link
-                to={`/sessions/${s.namespace}/${s.name}`}
-                className="shrink-0 px-2.5 py-1 text-xs font-medium rounded bg-primary-600 hover:bg-primary-700 text-white transition-colors"
-              >
-                Open terminal
-              </Link>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
 function AgentDetailPage() {
   const { namespace, name } = useParams<{ namespace: string; name: string }>();
   const navigate = useNavigate();
@@ -665,15 +617,22 @@ function AgentDetailPage() {
     },
   });
 
-  const { data: sessionsData, isLoading: sessionsLoading } = useQuery({
-    queryKey: ['agentsessions', namespace, 'by-agent', name],
-    queryFn: () => api.listAgentSessions(namespace!),
-    enabled: !!namespace && !!name && agent?.role === 'orchestrator' && activeTab === 'sessions',
-    refetchInterval: 3000,
-  });
-  const agentSessions: AgentSession[] = (sessionsData?.sessions ?? []).filter(
-    (s) => s.agentName === name
-  );
+  const [searchParams] = useSearchParams();
+  const initialSession = searchParams.get('session');
+  const [createSignal, setCreateSignal] = useState(0);
+
+  // A ?session=X in the URL expands that session on the Sessions tab;
+  // ?create=1 opens the "new session" form there.
+  useEffect(() => {
+    const wantsSession = searchParams.get('session');
+    const wantsCreate = searchParams.get('create');
+    if (wantsSession || wantsCreate) {
+      setActiveTab('sessions');
+      if (wantsCreate) setCreateSignal((n) => n + 1);
+      window.history.replaceState(null, '', location.pathname);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   if (isLoading) {
     return <DetailSkeleton />;
@@ -750,12 +709,16 @@ function AgentDetailPage() {
                 />
               )}
               {agent.role === 'orchestrator' ? (
-                <Link
-                  to={`/sessions/create?namespace=${agent.namespace}&agent=${agent.name}`}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('sessions');
+                    setCreateSignal((n) => n + 1);
+                  }}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-primary-700 bg-primary-50 border border-primary-200 rounded-lg hover:bg-primary-100 transition-colors"
                 >
                   New session
-                </Link>
+                </button>
               ) : (
                 <Link
                   to={`/jobs/create?agent=${agent.namespace}/${agent.name}`}
@@ -1138,10 +1101,12 @@ function AgentDetailPage() {
                   {agent.conditions.map((condition, idx) => (
                     <div key={idx} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
                       <div className="flex items-center justify-between gap-3">
-                        <span className="font-medium text-sm text-stone-800">{condition.type}</span>
+                        <span className="font-medium text-sm text-stone-800">{conditionLabel(condition)}</span>
                         <span className={`text-[11px] px-2 py-0.5 rounded-md border font-medium ${
                           condition.status === 'True'
                             ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : condition.type === 'MountsVisible' && condition.reason === 'Invisible'
+                            ? 'bg-red-50 text-red-700 border-red-200'
                             : 'bg-stone-50 text-stone-500 border-stone-200'
                         }`}>
                           {condition.status}
@@ -1338,11 +1303,11 @@ function AgentDetailPage() {
         )}
 
         {activeTab === 'sessions' && agent.role === 'orchestrator' && (
-          <OrchestratorSessionsPanel
+          <SessionDrawer
             namespace={agent.namespace}
             agentName={agent.name}
-            sessions={agentSessions}
-            loading={sessionsLoading}
+            initialOpenSession={initialSession}
+            createSignal={createSignal}
           />
         )}
 

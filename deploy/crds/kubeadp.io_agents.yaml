@@ -7685,6 +7685,28 @@ spec:
                       type: string
                     type: array
                     x-kubernetes-list-type: set
+                  instructions:
+                    description: |-
+                      Instructions reports the state of the worker's global instructions file
+                      as the worker last answered it.
+                    properties:
+                      path:
+                        description: Path is the instructions file the worker resolved.
+                        type: string
+                      reason:
+                        description: Reason explains an unreadable state (directory,
+                          permissions, ...).
+                        type: string
+                      sizeBytes:
+                        description: SizeBytes is the size of the loaded file in bytes.
+                        format: int64
+                        type: integer
+                      state:
+                        description: State is loaded, not_configured, missing or unreadable.
+                        type: string
+                    required:
+                    - state
+                    type: object
                   lastSyncTime:
                     description: LastSyncTime is when status was last refreshed from
                       the worker.

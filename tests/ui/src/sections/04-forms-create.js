@@ -24,11 +24,12 @@ async function runSection(page, h, ctx) {
     }
   });
 
-  await h.step('ui_forms_create_session_all_ns_orchestrators', async () => {
-    await page.goto(`${ctx.baseUrl}/sessions/new`, { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(300);
+  await h.step('ui_forms_create_session_redirects_to_agents', async () => {
+    // Session creation moved into the Agent page; the old URL must redirect.
+    await page.goto(`${ctx.baseUrl}/sessions/create`, { waitUntil: 'domcontentloaded' });
+    await page.waitForURL((url) => url.pathname.startsWith('/agents'), { timeout: 15000 });
     const body = await page.locator('body').innerText();
-    h.assert(body.length > 20, 'Create session page rendered');
+    h.assert(body.length > 20, 'Session create URL redirected to an agents page');
   });
 }
 

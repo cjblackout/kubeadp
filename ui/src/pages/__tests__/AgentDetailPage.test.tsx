@@ -1,10 +1,11 @@
 import { describe, it, expect, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../mocks/server';
 import { renderWithProviders } from '../../test/utils';
 import AgentDetailPage from '../AgentDetailPage';
+import ToastContainer from '../../components/ToastContainer';
 import { Route, Routes } from 'react-router-dom';
 
 vi.mock('../../components/YamlViewer', () => ({
@@ -15,12 +16,21 @@ vi.mock('../../components/TerminalPanel', () => ({
   default: () => <div data-testid="terminal-panel">TerminalPanel</div>,
 }));
 
-function renderAgentDetailPage(namespace: string, name: string) {
+vi.mock('../../components/SessionTerminal', () => ({
+  default: ({ sessionName }: { sessionName: string }) => (
+    <div data-testid={`session-terminal-${sessionName}`}>Terminal for {sessionName}</div>
+  ),
+}));
+
+function renderAgentDetailPage(namespace: string, name: string, query = '') {
   return renderWithProviders(
-    <Routes>
-      <Route path="/agents/:namespace/:name" element={<AgentDetailPage />} />
-    </Routes>,
-    { initialEntries: [`/agents/${namespace}/${name}`] }
+    <>
+      <Routes>
+        <Route path="/agents/:namespace/:name" element={<AgentDetailPage />} />
+      </Routes>
+      <ToastContainer />
+    </>,
+    { initialEntries: [`/agents/${namespace}/${name}${query}`] }
   );
 }
 
@@ -167,6 +177,18 @@ describe('AgentDetailPage', () => {
     });
   });
 
+  it('describes instructions and mount visibility conditions in plain words', async () => {
+    renderAgentDetailPage('test', 'server-agent');
+
+    await waitFor(() => {
+      expect(screen.getByText('Global instructions: loaded')).toBeInTheDocument();
+    });
+
+    expect(screen.getByText(/Worker loaded global instructions from \/etc\/kubeadp-agent\/instructions\/global\.md/)).toBeInTheDocument();
+    expect(screen.getByText('Mounted files or env vars hidden from jobs')).toBeInTheDocument();
+    expect(screen.getByText(/worker\.sandbox\.roPaths/)).toBeInTheDocument();
+  });
+
   it('shows "Create Job" button', async () => {
     renderAgentDetailPage('default', 'opencode-agent');
 
@@ -289,5 +311,162 @@ describe('AgentDetailPage', () => {
 
     expect(screen.getByText(/Ephemeral storage:/)).toBeInTheDocument();
     expect(screen.getByText(/lost when the server Pod restarts/)).toBeInTheDocument();
+  });
+});
+
+describe('AgentDetailPage — session sections (orchestrator)', () => {
+  const clickSessionsTab = async () => {
+    const user = userEvent.setup();
+    const tab = await screen.findByRole('button', { name: /^Orchestrator Sessions$/ });
+    await user.click(tab);
+  };
+
+  const drawer = () => screen.getByTestId('session-drawer');
+
+  it('lists each session as a collapsed section with name, status and engine', async () => {
+    renderAgentDetailPage('default', 'orchestrator-agent');
+    await clickSessionsTab();
+
+    await screen.findByText('sess-1');
+    expect(screen.getByText('sess-2')).toBeInTheDocument();
+    expect(screen.getByText('Running')).toBeInTheDocument();
+    expect(screen.getByText('Stopped')).toBeInTheDocument();
+    // Collapsed by default: the inline terminal is not mounted.
+    expect(screen.queryByTestId('session-terminal-sess-1')).not.toBeInTheDocument();
+  });
+
+  it('opens the session section with the terminal when its header is clicked', async () => {
+    renderAgentDetailPage('default', 'orchestrator-agent');
+    await clickSessionsTab();
+
+    const sess1Header = await screen.findByRole('button', { name: /^Running session sess-1/ });
+    await userEvent.click(sess1Header);
+
+    expect(screen.getByTestId('session-terminal-sess-1')).toBeInTheDocument();
+    expect(sess1Header).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('keeps only one section open at a time', async () => {
+    renderAgentDetailPage('default', 'orchestrator-agent');
+    await clickSessionsTab();
+
+    const sess1Header = await screen.findByRole('button', { name: /^Running session sess-1/ });
+    const sess2Header = screen.getByRole('button', { name: /^Stopped session sess-2/ });
+
+    await userEvent.click(sess1Header);
+    expect(screen.getByTestId('session-terminal-sess-1')).toBeInTheDocument();
+
+    await userEvent.click(sess2Header);
+    expect(screen.getByTestId('session-terminal-sess-2')).toBeInTheDocument();
+    expect(screen.queryByTestId('session-terminal-sess-1')).not.toBeInTheDocument();
+    expect(sess1Header).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('collapses the section (and disconnects the terminal) when closed again', async () => {
+    renderAgentDetailPage('default', 'orchestrator-agent');
+    await clickSessionsTab();
+
+    const sess1Header = await screen.findByRole('button', { name: /^Running session sess-1/ });
+    await userEvent.click(sess1Header);
+    expect(screen.getByTestId('session-terminal-sess-1')).toBeInTheDocument();
+
+    await userEvent.click(sess1Header);
+    expect(screen.queryByTestId('session-terminal-sess-1')).not.toBeInTheDocument();
+    expect(sess1Header).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('shows the log view for an opened session', async () => {
+    renderAgentDetailPage('default', 'orchestrator-agent');
+    await clickSessionsTab();
+
+    await userEvent.click(await screen.findByRole('button', { name: /^Running session sess-1/ }));
+    await userEvent.click(within(drawer()).getByRole('button', { name: 'Log' }));
+
+    await screen.findByText(/session log line/);
+  });
+
+  it('sends a message to an opened session', async () => {
+    renderAgentDetailPage('default', 'orchestrator-agent');
+    await clickSessionsTab();
+
+    await userEvent.click(await screen.findByRole('button', { name: /^Running session sess-1/ }));
+    await userEvent.click(within(drawer()).getByRole('button', { name: 'Message' }));
+
+    const input = screen.getByRole('textbox');
+    await userEvent.type(input, 'hello{enter}');
+    await screen.findByText(/Message delivered to session/);
+  });
+
+  it('shows the config view of an opened session', async () => {
+    renderAgentDetailPage('default', 'orchestrator-agent');
+    await clickSessionsTab();
+
+    await userEvent.click(await screen.findByRole('button', { name: /^Running session sess-1/ }));
+    await userEvent.click(within(drawer()).getByRole('button', { name: 'Config' }));
+
+    expect(screen.getByText('Configuration Fingerprint')).toBeInTheDocument();
+    expect(screen.getByText('cfg-1')).toBeInTheDocument();
+  });
+
+  it('deletes a session from its section', async () => {
+    renderAgentDetailPage('default', 'orchestrator-agent');
+    await clickSessionsTab();
+
+    await userEvent.click(await screen.findByRole('button', { name: /^Running session sess-1/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Delete session sess-1' }));
+
+    const dialog = screen.getByRole('heading', { name: 'Delete Session' }).closest('.relative') as HTMLElement;
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+
+    await screen.findByText(/Session "sess-1" deleted/);
+    // The open section collapsed, disconnecting its terminal.
+    expect(screen.queryByTestId('session-terminal-sess-1')).not.toBeInTheDocument();
+  });
+
+  it('opens the create form from the header "New session" button', async () => {
+    renderAgentDetailPage('default', 'orchestrator-agent');
+    await clickSessionsTab();
+
+    await userEvent.click(within(drawer()).getByRole('button', { name: 'New session' }));
+    await screen.findByRole('heading', { name: 'New session' });
+    expect(screen.getByLabelText('Session Name')).toBeInTheDocument();
+  });
+
+  it('creates a session from the inline form', async () => {
+    renderAgentDetailPage('default', 'orchestrator-agent');
+    await clickSessionsTab();
+
+    await userEvent.click(within(drawer()).getByRole('button', { name: 'New session' }));
+    const nameInput = await screen.findByRole('textbox', { name: 'Session Name' });
+    await userEvent.type(nameInput, 'sess-3');
+    await userEvent.click(screen.getByRole('button', { name: 'Create Session' }));
+
+    await screen.findByText(/Session "sess-3" created/);
+  });
+
+  it('starts a stopped session from its section actions', async () => {
+    renderAgentDetailPage('default', 'orchestrator-agent');
+    await clickSessionsTab();
+
+    const sess2Header = await screen.findByRole('button', { name: /^Stopped session sess-2/ });
+    await userEvent.click(screen.getByRole('button', { name: 'Start session sess-2' }));
+    expect(sess2Header).toBeInTheDocument();
+    await screen.findByText(/Session started/);
+  });
+
+  it('expands the session named in the URL', async () => {
+    renderAgentDetailPage('default', 'orchestrator-agent', '?session=sess-1');
+
+    // The Sessions tab is activated and the named section is expanded.
+    const sess1Header = await screen.findByRole('button', { name: /^Running session sess-1/ });
+    await waitFor(() => expect(sess1Header).toHaveAttribute('aria-expanded', 'true'));
+    expect(screen.getByTestId('session-terminal-sess-1')).toBeInTheDocument();
+  });
+
+  it('does not show the sessions tab for non-orchestrator agents', async () => {
+    renderAgentDetailPage('default', 'opencode-agent');
+
+    await screen.findByRole('heading', { name: 'opencode-agent' });
+    expect(screen.queryByRole('button', { name: /Orchestrator Sessions/i })).not.toBeInTheDocument();
   });
 });
