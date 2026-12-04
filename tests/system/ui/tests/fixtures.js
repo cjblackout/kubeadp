@@ -19,6 +19,8 @@ const { UIRunner } = require('../lib/pagebase');
 const { JobsPage } = require('../pages/jobs.page');
 const { JobCreatePage } = require('../pages/jobCreate.page');
 const { JobDetailPage } = require('../pages/jobDetail.page');
+const { AgentDetailPage } = require('../pages/agentDetail.page');
+const { DashboardPage } = require('../pages/dashboard.page');
 
 let fixtureCache = null;
 function fixture() {
@@ -60,6 +62,14 @@ const test = base.extend({
 
   jobDetail: async ({ runner, page, fixture: fx }, use) => {
     await use(new JobDetailPage(runner, page, fx.namespace, fx.job.name));
+  },
+
+  agentDetail: async ({ runner, page, fixture: fx }, use) => {
+    await use(new AgentDetailPage(runner, page, fx.namespace, fx.agent.name));
+  },
+
+  dashboard: async ({ runner, page }, use) => {
+    await use(new DashboardPage(runner, page));
   },
 });
 

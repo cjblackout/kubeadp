@@ -64,6 +64,13 @@ const rest = {
   agent: (ns, name) => request('GET', `/namespaces/${ns}/agents/${name}`),
   agentWorkerCapabilities: (ns, name) =>
     request('GET', `/namespaces/${ns}/agents/${name}/worker/capabilities`),
+  // agent worker projects / quota (J3/J4)
+  getAgentWorkerProjects: (ns, name) =>
+    request('GET', `/namespaces/${ns}/agents/${name}/worker/projects`),
+  getAgentQuota: (ns, name) =>
+    request('GET', `/namespaces/${ns}/agents/${name}/quota`),
+  getAgentWorkerQuota: (ns, name) =>
+    request('GET', `/namespaces/${ns}/agents/${name}/worker/quota`),
 
   // -- job detail read surfaces ---------------------------------------------
   jobDiff: (ns, name, { stat = false } = {}) =>

@@ -59,6 +59,45 @@ const DEFAULT_FIXTURE = {
     { content: 'edit app.txt', status: 'completed' },
   ],
   log: 'j1-log-start\nwrote hello.txt\nedited app.txt\nj1-log-end\n',
+  // J3: worker projects the agent detail "projects" tab must list verbatim.
+  projects: [
+    {
+      name: 'j1/proj-alpha',
+      source: 'git@example.com:j1/alpha.git',
+      path: '/workspace/alpha',
+      branch: 'j1/job-branch',
+      head: '0123456789abcdef',
+      jobs_count: 3,
+    },
+    {
+      name: 'j1/proj-beta',
+      source: 'git@example.com:j1/beta.git',
+      path: '/workspace/beta',
+      branch: 'main',
+      head: 'abcdef0123456789',
+      jobs_count: 5,
+    },
+  ],
+  // J4: provider quota the agent detail "quota" tab must show.
+  agentQuota: {
+    enforcement: 'Strict',
+    snapshots: [
+      {
+        engine: 'mock',
+        source: 'api',
+        via: 'rest',
+        windows: [
+          {
+            name: 'five_hour',
+            used_percent: 40,
+            remaining_percent: 60,
+            resets_at: '2099-01-01T05:00:00.000Z',
+          },
+        ],
+      },
+    ],
+    decision: { can_use_percent: 55 },
+  },
 };
 
 function load() {
