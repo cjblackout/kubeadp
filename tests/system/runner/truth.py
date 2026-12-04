@@ -86,6 +86,13 @@ def real_agent_name(agent: str, engine: str) -> str:
     return name or "sys-mock"
 
 
+def mock_agent_resources() -> Dict[str, Any]:
+    """Small limits for Agents that only run mock engines, so a run fits a
+    namespace or cluster memory quota. A case may set its own."""
+    return {"requests": {"cpu": "50m", "memory": "128Mi"},
+            "limits": {"cpu": "1", "memory": "1Gi"}}
+
+
 class Cluster:
     """kubectl-backed truth. All calls raise ClusterError on failure."""
 
@@ -224,6 +231,7 @@ class Cluster:
                         {"name": "AGENT_RUN_OPENCODE_PATH", "value": MOCK_MOUNT + "/opencode"},
                     ],
                     "extraVolumeMounts": [{"name": "mocks", "mountPath": MOCK_MOUNT}],
+                    "resources": mock_agent_resources(),
                     # 0o755: the engine binaries must be executable
                     "extraVolumes": [{"name": "mocks",
                                       "projected": {"defaultMode": 0o755, "sources": sources}}],
@@ -398,6 +406,7 @@ class Cluster:
                         {"name": "AGENT_RUN_OPENCODE_PATH", "value": MOCK_MOUNT + "/opencode"},
                     ],
                     "extraVolumeMounts": [{"name": "mocks", "mountPath": MOCK_MOUNT}],
+                    "resources": mock_agent_resources(),
                     "extraVolumes": [{"name": "mocks",
                                       "projected": {"defaultMode": 0o755, "sources": sources}}],
                 },

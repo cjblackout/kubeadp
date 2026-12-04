@@ -232,10 +232,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                 result.status = "fail"
                 result.failures = ["self-proof violation: case PASSED against the fault-injecting stub"]
             results.append(result)
-            if mode == "real" and result.status == "pass":
+            if mode == "real" and (result.status == "pass" or not args.keep):
                 # Finished Jobs keep their pods, which count against a pod
-                # quota; those of failed cases stay for inspection. A case's
-                # own Agents (server Deployments) and Projects too.
+                # quota; a case's own Agents (server Deployments) and Projects
+                # too. With --keep those of failed cases stay for inspection.
                 for name in env.jobs:
                     env.cluster.delete_job(name, env.namespace)
                 for name in env.cluster.created_agents(env.namespace):
