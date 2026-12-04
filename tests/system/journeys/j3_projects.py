@@ -67,6 +67,36 @@ def _repo_readme(repo, ref):
     return "repo %s @ %s\n" % (repo, ref)
 
 
+def _gitea_info(ctx):
+    if ctx.env.mode != "real":
+        return None
+    info = getattr(ctx.env, "_gitea_info", None)
+    if info is None:
+        from gitea import ensure_gitea
+
+        info = ensure_gitea()
+        ctx.env._gitea_info = info
+    return info
+
+
+def _repo_source(ctx, repo):
+    info = _gitea_info(ctx)
+    if info is None:
+        return "mock/%s" % repo
+    base_url, _ = info
+    return "%s/mock/%s.git" % (base_url, repo)
+
+
+def _ensure_priv_secret(ctx, secret_name):
+    info = _gitea_info(ctx)
+    if info is None:
+        return
+    from gitea import ensure_git_secret
+
+    _, creds = info
+    ensure_git_secret(ctx.env.namespace, secret_name, creds)
+
+
 def _repo_dir(repo):
     return "projects/" + repo
 
@@ -104,9 +134,11 @@ def run_default_single_repo(ctx, engine):
 # (with its source) and checked out under projects/.
 # ---------------------------------------------------------------------------
 def run_default_several_repos(ctx, engine):
+    src_b = _repo_source(ctx, REPO_B)
+    src_c = _repo_source(ctx, REPO_C)
     ctx.env.cluster.create_project(PROJ_MULTI, ctx.env.namespace, {"repos": [
-        {"name": REPO_B, "git": {"repository": "mock/%s" % REPO_B, "ref": "HEAD"}},
-        {"name": REPO_C, "git": {"repository": "mock/%s" % REPO_C, "ref": "HEAD"}},
+        {"name": REPO_B, "git": {"repository": src_b, "ref": "HEAD"}},
+        {"name": REPO_C, "git": {"repository": src_c, "ref": "HEAD"}},
     ]})
     ctx.env.cluster.create_agent(MULTI_AGENT, ctx.env.namespace,
                                  {"projects": [{"name": PROJ_MULTI}]})
@@ -115,10 +147,10 @@ def run_default_several_repos(ctx, engine):
     name = job["metadata"]["name"]
     code, entries = _project_entries(ctx, MULTI_AGENT)
     ctx.assert_eq("projects.status.code", code, 200)
-    for repo in (REPO_B, REPO_C):
+    for repo, src in ((REPO_B, src_b), (REPO_C, src_c)):
         ctx.assert_eq("projects.has.%s" % repo, _entry_by_name(entries, repo).get("name"), repo)
         ctx.assert_eq("projects.source.%s" % repo,
-                      _entry_by_name(entries, repo).get("source"), "mock/%s" % repo)
+                      _entry_by_name(entries, repo).get("source"), src)
     pfs = ctx.env.pod_fs(job)
     for repo in (REPO_B, REPO_C):
         ctx.assert_true("podfs.%s.exists" % repo, pfs.exists(_repo_dir(repo) + "/README.md"),
@@ -134,8 +166,8 @@ def run_default_several_repos(ctx, engine):
 # ---------------------------------------------------------------------------
 def run_explicit_project(ctx, engine):
     ctx.env.cluster.create_project(PROJ_MULTI, ctx.env.namespace, {"repos": [
-        {"name": REPO_B, "git": {"repository": "mock/%s" % REPO_B, "ref": "HEAD"}},
-        {"name": REPO_C, "git": {"repository": "mock/%s" % REPO_C, "ref": "HEAD"}},
+        {"name": REPO_B, "git": {"repository": _repo_source(ctx, REPO_B), "ref": "HEAD"}},
+        {"name": REPO_C, "git": {"repository": _repo_source(ctx, REPO_C), "ref": "HEAD"}},
     ]})
     ctx.env.cluster.create_agent(EXPLICIT_AGENT, ctx.env.namespace,
                                  {"projects": [{"name": PROJ_MULTI}]})
@@ -159,8 +191,9 @@ def run_explicit_project(ctx, engine):
 # (status.secrets ready) and the job runs in the credentialed repo.
 # ---------------------------------------------------------------------------
 def run_private_repo_creds(ctx, engine):
+    _ensure_priv_secret(ctx, "ghcr-pat")
     created = ctx.env.cluster.create_project(PROJ_PRIV, ctx.env.namespace, {"repos": [
-        {"name": REPO_D, "git": {"repository": "mock/%s" % REPO_D, "ref": "HEAD",
+        {"name": REPO_D, "git": {"repository": _repo_source(ctx, REPO_D), "ref": "HEAD",
                                  "secretRef": {"name": "ghcr-pat"}}},
     ]})
     ctx.env.cluster.create_agent(PRIV_AGENT, ctx.env.namespace,
@@ -194,8 +227,13 @@ def run_private_repo_creds(ctx, engine):
 # content moves from v1 to v2).
 # ---------------------------------------------------------------------------
 def run_repo_update_picked_up(ctx, engine):
+    src_e = _repo_source(ctx, REPO_E)
+    if ctx.env.mode == "real":
+        ref1, label1, ref2, label2 = "main", "HEAD", "release", "release"
+    else:
+        ref1, label1, ref2, label2 = "v1", "v1", "v2", "v2"
     ctx.env.cluster.create_project(PROJ_UPDATE, ctx.env.namespace, {"repos": [
-        {"name": REPO_E, "git": {"repository": "mock/%s" % REPO_E, "ref": "v1"}},
+        {"name": REPO_E, "git": {"repository": src_e, "ref": ref1}},
     ]})
     ctx.env.cluster.create_agent(UPDATE_AGENT, ctx.env.namespace,
                                  {"projects": [{"name": PROJ_UPDATE}]})
@@ -206,11 +244,11 @@ def run_repo_update_picked_up(ctx, engine):
     ctx.assert_eq("projects.status.code", code, 200)
     ctx.assert_eq("projects.has.repo", _entry_by_name(entries, REPO_E).get("name"), REPO_E)
     ctx.assert_eq("podfs.checkout.before", ctx.env.pod_fs(job1).read(_repo_dir(REPO_E) + "/README.md"),
-                  _repo_readme(REPO_E, "v1"))
-    # A new ref lands: the project's repo now points at v2 and the repo-sync
-    # sidecar re-checks it out; a job run against the project sees v2.
+                  _repo_readme(REPO_E, label1))
+    # A new ref lands: the project's repo now points at ref2 and the repo-sync
+    # sidecar re-checks it out; a job run against the project sees ref2.
     ctx.env.cluster.create_project(PROJ_UPDATE, ctx.env.namespace, {"repos": [
-        {"name": REPO_E, "git": {"repository": "mock/%s" % REPO_E, "ref": "v2"}},
+        {"name": REPO_E, "git": {"repository": src_e, "ref": ref2}},
     ]})
     job2 = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT,
                               agent=UPDATE_AGENT)
@@ -218,7 +256,7 @@ def run_repo_update_picked_up(ctx, engine):
     _c, entries2 = _project_entries(ctx, UPDATE_AGENT)
     ctx.assert_eq("projects.has.repo.after", _entry_by_name(entries2, REPO_E).get("name"), REPO_E)
     ctx.assert_eq("podfs.checkout.after", ctx.env.pod_fs(job2).read(_repo_dir(REPO_E) + "/README.md"),
-                  _repo_readme(REPO_E, "v2"))
+                  _repo_readme(REPO_E, label2))
 
 
 CASES = [
