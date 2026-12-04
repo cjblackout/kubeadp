@@ -149,7 +149,8 @@ def parse_args(argv: List[str]) -> argparse.Namespace:
     p.add_argument("--only", action="append", default=[], help="case id or substring; repeatable")
     p.add_argument("--self-proof", action="store_true", help="run against the fault-injecting stub; any passing case fails the run")
     p.add_argument("--fake", action="store_true", help="in-memory product with real mock engine binaries")
-    p.add_argument("--namespace", default="default")
+    p.add_argument("--namespace", default="kubeadp-system-test",
+                   help="dedicated namespace; a real run creates and deletes it and refuses one it did not create")
     p.add_argument("--workdir", default=os.path.join("/tmp", "kubeadp-system-%d" % os.getpid()))
     p.add_argument("--report-dir", default=os.path.join(HERE, "..", "reports"))
     p.add_argument("--engines", default="agy,claude,opencode")
@@ -182,6 +183,13 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     results: List[CaseResult] = []
     mode = "self-proof" if args.self_proof else ("fake" if args.fake else "real")
+    if mode == "real":
+        # Refuse a namespace that is not ours before any case touches it.
+        try:
+            Cluster().claim_namespace(args.namespace)
+        except ClusterError as e:
+            print("refusing to run: %s" % e)
+            return 2
     for case in selected:
         for engine in [e for e in case.engines if e in args.engine_list]:
             env = make_env(args)

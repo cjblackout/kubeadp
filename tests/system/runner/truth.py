@@ -28,6 +28,16 @@ MOCK_FILES = ["agy", "claude", "opencode", "common.py", "scenarios.py"]
 MOCK_CONFIGMAP = "sys-mock-engines"
 MOCK_SERVICEACCOUNT = "sys-mock-sa"
 MOCK_MOUNT = "/mocks"
+# Only a namespace carrying this label was created by a run and may be reused
+# or deleted by one.
+OWNER_LABEL = "kubeadp.io/system-test"
+
+
+def agent_image() -> Dict[str, str]:
+    """KUBEADP_AGENT_IMAGE selects the agent image under test; unset uses the
+    operator's default."""
+    image = os.environ.get("KUBEADP_AGENT_IMAGE", "")
+    return {"kubeadpImage": image} if image else {}
 
 
 def real_agent_name(agent: str, engine: str) -> str:
@@ -101,8 +111,7 @@ class Cluster:
         is --fake + --self-proof); correct-by-construction against the Agent
         CRD and deploy/local-dev/agent.yaml.
         """
-        self.apply({"apiVersion": "v1", "kind": "Namespace",
-                    "metadata": {"name": namespace}})
+        self.claim_namespace(namespace)
         if not self._exists("configmap", MOCK_CONFIGMAP, namespace):
             data: Dict[str, str] = {}
             for fn in MOCK_FILES:
@@ -132,6 +141,7 @@ class Cluster:
             "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent",
             "metadata": {"name": name, "namespace": namespace},
             "spec": {
+                **agent_image(),
                 "engine": engine,
                 "workspaceDir": "/workspace",
                 "serviceAccountName": MOCK_SERVICEACCOUNT,
@@ -149,9 +159,33 @@ class Cluster:
         })
         return name
 
+    def namespace_state(self, namespace: str) -> str:
+        """"absent", "owned" (created by a run) or "foreign"."""
+        out = self._run("kubectl", "get", "namespace", namespace,
+                        "--ignore-not-found", "-o", "json")
+        if not out or not out.strip():
+            return "absent"
+        labels = json.loads(out).get("metadata", {}).get("labels") or {}
+        return "owned" if labels.get(OWNER_LABEL) == "true" else "foreign"
+
+    def claim_namespace(self, namespace: str) -> None:
+        """Create the run's namespace, or reuse one an earlier run created.
+        A namespace that exists without the label is never touched."""
+        state = self.namespace_state(namespace)
+        if state == "foreign":
+            raise ClusterError("namespace %s exists and was not created by this suite "
+                               "(label %s missing); choose another --namespace" % (namespace, OWNER_LABEL))
+        if state == "absent":
+            # create, not apply: losing a race must fail instead of adopting
+            self._run("kubectl", "create", "-f", "-", input_text=json.dumps(
+                {"apiVersion": "v1", "kind": "Namespace",
+                 "metadata": {"name": namespace, "labels": {OWNER_LABEL: "true"}}}))
+
     def teardown(self, namespace: str) -> None:
-        """Best-effort cleanup of a self-contained run (cascades to everything
-        created in the namespace)."""
+        """Delete the run's namespace (cascades to everything created in it),
+        only when a run of this suite created it."""
+        if self.namespace_state(namespace) != "owned":
+            return
         self._run("kubectl", "delete", "namespace", namespace,
                   "--ignore-not-found", "true", allow_fail=True)
 
