@@ -111,6 +111,22 @@ Shortcut annotations:
 
 A retry that the worker accepts starts a new run of the same worker job: the Job goes back to `Running` and `status.worker` (result, usage, cost, diff, finish time, outcome conditions) is cleared until the new run reports. A refused retry leaves the finished run untouched.
 
+## Stalled jobs: automatic retry, backoff, and abort
+
+A running job whose worker stops reporting activity for a while is considered **stalled**. The controller detects the stall (no progress, no live child process), retries the job automatically, and aborts it when the retries are exhausted.
+
+Each level configures the same fields (`spec.stallPolicy` on the Job, `spec.worker.stallPolicy` on the Agent or AgentTemplate, and `workerDefaults.stallPolicy` in the KubeadpConfig; the most specific wins, and unspecified fields fall through to the built-in defaults):
+
+| Field | Default | Meaning |
+|-------|---------|---------|
+| `enabled` | `true` | Set `false` to only flag a stalled job (the stale condition) without retrying or aborting. |
+| `threshold` | `20m` | How long a job must be inactive before it counts as stalled. A job with a busy child process is never stalled. |
+| `maxRetries` | `2` | How many times a stalled job is retried. `0` aborts on the first stall. |
+| `backoff` | `1m` | Delay before the first retry; it doubles after every retry. |
+| `backoffMax` | `10m` | Upper bound for the doubled backoff. |
+
+After `maxRetries` stalled attempts the job is aborted and marked `Failed` with reason `JobStalled`. Progress (current phase, attempt number, next action time) is kept in `status.stall` and survives a controller restart, so a job that was already stalling continues its schedule after an upgrade. The Agent reports the raw staleness of its jobs with the `WorkerSyncStale` condition on the job.
+
 ## Answers of the REST endpoints
 
 An action endpoint (`POST .../jobs/{name}/retry`, `.../kill`, ...) appends the request and waits a few seconds for the controller to execute it. It answers `200` with the result, maps worker errors to corresponding HTTP 4xx statuses (`409 Conflict` for state conflicts or refusals, for example a retry of a job that finished successfully without a follow-up prompt, `400 Bad Request` for invalid parameters, `404 Not Found` for missing targets) with the worker's own message, and `202` (`"status": "queued"`) when the result is not recorded yet (a retry of a finished Job also answers `202` while it waits for a free slot, see [Concurrency and quota](concurrency-quota.md)); it then appears in `status.actions`. In `status.actions`, `result` is left empty when an action encounters an error.

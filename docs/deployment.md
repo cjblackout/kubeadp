@@ -152,7 +152,6 @@ metadata:
 spec:
   agentRef:
     name: my-orchestrator
-  engine: claude
   sandbox: true
 ```
 

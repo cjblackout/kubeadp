@@ -33,7 +33,7 @@ When configuring an Agent, the controller resolves the server container as follo
 
 ### Default Images
 
-- Server: `ghcr.io/cjblackout/kubeadp-agent:2026.11.64`
+- Server: `ghcr.io/cjblackout/kubeadp-agent:2026.12.4` (the pinned default; agents with an explicit `kubeadpImage` keep theirs)
 - Devbox executor: `ghcr.io/cjblackout/kubeadp-devbox:latest`
 
 ## Building Agent Images
