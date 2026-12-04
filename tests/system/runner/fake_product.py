@@ -1500,6 +1500,11 @@ class FakeREST(RESTMixin):
 
     def _r_get_export(self, job, name, body, params):
         wt = self.cluster.worktrees[name]
+        # the worker refuses to export a worktree with uncommitted changes
+        if wt.all_files() and not ((job.get("status") or {}).get("worker") or {}).get("commit"):
+            return self._ok({"error": "WorkerError",
+                             "message": "kubeadp api error (status 400, code export_uncommitted): "
+                                        "Job has uncommitted changes", "code": 400}, 400)
         buf = io.BytesIO()
         with tarfile.open(fileobj=buf, mode="w") as tf:
             for rel in sorted(wt.all_files().keys()):

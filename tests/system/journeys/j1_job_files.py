@@ -244,6 +244,13 @@ def run_export(ctx, engine):
     job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
     name = job["metadata"]["name"]
     scenario = scenario_expected(EDIT, scenarios.SCENARIOS)
+    # A finished job's changes are uncommitted: export refuses them ...
+    code, _headers, raw = ctx.env.rest.request("GET", _job_path(ctx, name) + "/export")
+    ctx.assert_eq("export.uncommitted.code", code, 400)
+    ctx.assert_in("export.uncommitted.reason", "export_uncommitted", raw.decode("utf-8", "replace"))
+    # ... and delivers exactly them once committed.
+    code, _body = ctx.env.rest.post_json(_job_path(ctx, name) + "/commit", {"message": "J1-09 export"})
+    ctx.assert_eq("export.commit.code", code, 200)
     code, _headers, raw = ctx.env.rest.request("GET", _job_path(ctx, name) + "/export")
     ctx.assert_eq("export.status.code", code, 200)
     with tarfile.open(fileobj=io.BytesIO(gzip.decompress(raw)), mode="r:") as tf:
@@ -274,7 +281,7 @@ def run_commit(ctx, engine):
     commits = [a for a in actions if (a or {}).get("type") == "commit"]
     ctx.assert_true("crd.actions.commit.recorded", len(commits) >= 1, "actions=%r" % actions)
     if commits:
-        ctx.assert_eq("crd.actions.commit.clean", commits[0].get("error"), "")
+        ctx.assert_true("crd.actions.commit.clean", not commits[0].get("error"), "action=%r" % commits[0])
     # A correct commit makes the worktree match the base: the uncommitted diff is empty.
     _c2, diff_text = ctx.env.rest.get_text(_job_path(ctx, name) + "/diff")
     ctx.assert_eq("diff.after.commit.empty", diff_text.strip(), "")
@@ -309,7 +316,7 @@ def run_review(ctx, engine):
     reviews = [a for a in actions if (a or {}).get("type") == "review"]
     ctx.assert_true("crd.actions.review.recorded", len(reviews) >= 1, "actions=%r" % actions)
     if reviews:
-        ctx.assert_eq("crd.actions.review.clean", reviews[0].get("error"), "")
+        ctx.assert_true("crd.actions.review.clean", not reviews[0].get("error"), "action=%r" % reviews[0])
 
 
 CASES = [

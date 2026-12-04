@@ -325,7 +325,9 @@ class PodFS:
         return self._exec(["cat", self._path(rel)])
 
     def exists(self, rel: str) -> bool:
-        return "present" in self._exec(["sh", "-c", "test -f '%s' && echo present" % self._path(rel)])
+        # an absent file is an answer, not a failed exec
+        return self._exec(["sh", "-c", "if test -f '%s'; then echo present; else echo absent; fi"
+                           % self._path(rel)]).strip() == "present"
 
     def list_dir(self, rel: str = ".") -> List[str]:
         out = self._exec(["sh", "-c", "cd '%s' && ls -1" % self._path(rel)])
