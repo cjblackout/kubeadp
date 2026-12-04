@@ -5,6 +5,7 @@ import { render, type RenderOptions } from '@testing-library/react';
 import { MemoryRouter, type MemoryRouterProps } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ToastProvider } from '../contexts/ToastContext';
+import ToastContainer from '../components/ToastContainer';
 import { NamespaceProvider } from '../contexts/NamespaceContext';
 
 interface WrapperOptions {
@@ -35,6 +36,7 @@ function createWrapper(options: WrapperOptions = {}) {
           <NamespaceProvider>
             <MemoryRouter initialEntries={options.initialEntries || ['/']}>
               {children}
+              <ToastContainer />
             </MemoryRouter>
           </NamespaceProvider>
         </ToastProvider>

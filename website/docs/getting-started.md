@@ -74,8 +74,7 @@ Paste the token into the sign-in screen. The UI provides:
 - **Jobs** — List and filter Jobs across namespaces; each Job shows its worker job (id, state, engine, result), its action history, logs, diff, files and todo list, and the actions your permissions allow (retry, kill, message, commit, ...)
 - **Job Create** — Submit new Jobs to Agents, or attach a Job to an existing worker job
 - **CronJobs** — Scheduled Jobs and their execution history
-- **Agents and AgentTemplates** — Configure Agents (worker or orchestrator), see the worker's live state, models, quota, capabilities, terminal and share link
-- **Sessions** — Interactive sessions of orchestrator Agents
+- **Agents and AgentTemplates** — Configure Agents (worker or orchestrator), see the worker's live state, models, quota, capabilities, terminal and share link; orchestrator Agents also list their interactive sessions on the same page, each with a live terminal
 - **Registries and Config** — Asset catalogs and cluster-wide settings
 
 ## Try It Out

@@ -216,19 +216,19 @@ When the job messages another agent, `mcp-a2a` presents one of its jobsets. A re
 
 ## From the dashboard
 
-The **Sessions** page lists and creates sessions; a session page shows its state, restarts, output ring log, lets you send a message into the session and start, stop or restart it. The Agent page shows an orchestrator's role, its settings and its sessions, and hides the worker-only tabs (jobs). When creating an Agent or AgentTemplate with `role: orchestrator`, worker-only settings (`spec.worker`) do not apply and are hidden in the form; orchestrator-specific settings (`spec.orchestrator`) are shown instead.
+Sessions live on the **Agent page** of the orchestrator they belong to: an **Sessions** tab lists the agent's sessions as collapsible sections, one per session. Each section header shows the session's name, status (phase), engine and the session actions (start/stop, restart, delete). Opening a section expands it and shows a **terminal cockpit** inline; only one section is open at a time, and closing or switching a section disconnects its terminal. The **New session** action in the agent header opens the inline create form. The Agent page also shows the orchestrator's role and settings, and hides the worker-only tabs (jobs). When creating an Agent or AgentTemplate with `role: orchestrator`, worker-only settings (`spec.worker`) do not apply and are hidden in the form; orchestrator-specific settings (`spec.orchestrator`) are shown instead.
 
 The REST API maps Kubernetes API status errors to standard HTTP status codes (`422` for validation/Invalid errors, `409` for AlreadyExists/Conflict, `404` for NotFound, `400` for BadRequest, `403` for Forbidden, `429` for TooManyRequests).
 
 ### Session terminal cockpit
 
-The session page opens on a **terminal cockpit** that attaches to the session's live terminal through the server route `GET /api/v1/namespaces/{namespace}/agentsessions/{name}/terminal` (WebSocket). The server proxies the session to the orchestrator's attach endpoint and forwards frames unchanged: the server first replays the session's output ring, then streams live output as binary frames.
+Opening a session's section on the Agent page shows a **terminal cockpit** that attaches to the session's live terminal through the server route `GET /api/v1/namespaces/{namespace}/agentsessions/{name}/terminal` (WebSocket). The server proxies the session to the orchestrator's attach endpoint and forwards frames unchanged: the server first replays the session's output ring, then streams live output as binary frames.
 
 - **Read-only by default.** Keystrokes are dropped while in read-only mode. Toggle **Take control** to attach read-write (`mode=rw`); releasing returns to read-only. If another client already holds write control the terminal stays read-only and shows a banner.
 - **Status line.** The orchestrator pushes `{type: state}` frames (status, pid, restart count, last exit reason, uptime) that render as a status line above the terminal, for example `restarting (3) · last exit: exit status 1`.
 - **Reconnects.** On a dropped connection the cockpit reconnects with exponential backoff (1s to 30s) while the session exists. A not-running or deleted session shows an explanatory empty state with a fallback to the ring log.
-- **Tabs.** The cockpit also hosts the ring **Log** (manual refresh), the **Message** form, and a **Config** tab rendering the session spec, `status.configHash`, and conditions.
-- **Orchestrator Agent page.** The Agent detail page lists an orchestrator's sessions with an **Open terminal** action per session and hides the worker pod-shell terminal tab (workers keep it).
+- **Tabs.** The cockpit also hosts the ring **Log** (manual refresh), the **Message** form, and a **Config** view rendering the session spec, `status.configHash`, and conditions.
+- **One section open at a time.** Expanding one session collapses the others, which disconnects their terminals; only the open section has a live terminal attached. Orchestrator Agents hide the worker pod-shell terminal tab (workers keep it).
 
 From the command line, `kubeoc session attach <session-name> [-n ns] [--rw] [--server URL]` attaches the same terminal over WebSocket using the kubeconfig bearer token (Ctrl-] detaches).
 

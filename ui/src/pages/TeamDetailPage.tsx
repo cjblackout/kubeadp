@@ -24,13 +24,13 @@ function jobStateClass(state: string) {
   }
 }
 
-function SessionNode({ session, ns }: { session: TeamSession; ns: string }) {
+function SessionNode({ session, ns, agentName }: { session: TeamSession; ns: string; agentName: string }) {
   return (
     <li className="relative pl-6">
       <span className="absolute left-0 top-1.5 w-3.5 h-px bg-stone-300" />
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <Link
-          to={`/sessions/${ns}/${session.name}`}
+          to={`/agents/${ns}/${agentName}?session=${session.name}`}
           className="font-medium text-stone-800 hover:text-primary-600 transition-colors focus:outline-none focus:ring-2 focus:ring-primary-500 rounded"
         >
           {session.name}
@@ -89,10 +89,10 @@ function MemberNode({ member, ns }: { member: TeamMember; ns: string }) {
           {member.ready ? 'ready' : 'not ready'} · {member.activeJobs} active job{member.activeJobs === 1 ? '' : 's'}
         </span>
       </div>
-      {(member.sessions?.length ?? 0) > 0 && (
+      {orchestrator && (member.sessions?.length ?? 0) > 0 && (
         <ul className="mt-2 ml-3 border-l border-stone-200 pl-4 space-y-2">
           {member.sessions!.map((s) => (
-            <SessionNode key={s.name} session={s} ns={ns} />
+            <SessionNode key={s.name} session={s} ns={ns} agentName={member.name} />
           ))}
         </ul>
       )}
