@@ -34,19 +34,31 @@ OWNER_LABEL = "kubeadp.io/system-test"
 
 
 def agent_image() -> Dict[str, str]:
-    """KUBEADP_AGENT_IMAGE selects the agent image under test; unset uses the
-    operator's default."""
-    image = os.environ.get("KUBEADP_AGENT_IMAGE", "")
-    return {"kubeadpImage": image} if image else {}
+    """KUBEADP_AGENT_IMAGE selects the agent image under test and
+    KUBEADP_EXECUTOR_IMAGE the executor image, which must provide python3 for
+    the mock engines; unset uses the operator's defaults."""
+    spec: Dict[str, str] = {}
+    for key, var in (("kubeadpImage", "KUBEADP_AGENT_IMAGE"),
+                     ("executorImage", "KUBEADP_EXECUTOR_IMAGE")):
+        if os.environ.get(var):
+            spec[key] = os.environ[var]
+    return spec
 
 
-def duration_str(seconds: float) -> str:
-    """A Job.spec.timeout is a k8s duration STRING (pattern
-    ^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$); never an integer."""
-    s = float(seconds)
-    if s == int(s):
-        return "%ds" % int(s)
-    return ("%.3f" % s).rstrip("0").rstrip(".") + "s"
+# Kinds of this product, always asked for with their group: "job" and
+# "cronjob" alone name the built-in batch resources.
+_OWN_KINDS = {"job": "jobs", "cronjob": "cronjobs", "agent": "agents",
+              "agenttemplate": "agenttemplates", "agentsession": "agentsessions",
+              "project": "projects", "registry": "registries",
+              "kubeadpconfig": "kubeadpconfigs"}
+
+
+def resource(kind: str) -> str:
+    key = kind.lower()
+    for single, plural in _OWN_KINDS.items():
+        if key in (single, plural):
+            return plural + ".kubeadp.io"
+    return kind
 
 
 def real_agent_name(agent: str, engine: str) -> str:
@@ -72,7 +84,7 @@ class Cluster:
 
     def get(self, kind: str, name: str, namespace: str) -> Optional[Dict[str, Any]]:
         out = self._run(
-            "kubectl", "get", kind, name, "-n", namespace, "-o", "json",
+            "kubectl", "get", resource(kind), name, "-n", namespace, "-o", "json",
         )
         if out is None:
             return None
@@ -82,7 +94,7 @@ class Cluster:
             raise ClusterError("kubectl get %s/%s returned non-JSON: %s" % (kind, name, e))
 
     def list(self, kind: str, namespace: str) -> List[Dict[str, Any]]:
-        out = self._run("kubectl", "get", kind, "-n", namespace, "-o", "json")
+        out = self._run("kubectl", "get", resource(kind), "-n", namespace, "-o", "json")
         data = json.loads(out or "null")
         if data is None:
             return []
@@ -135,7 +147,7 @@ class Cluster:
                            % (agent, namespace, len(items)))
 
     def _exists(self, kind: str, name: str, namespace: str) -> bool:
-        out = self._run("kubectl", "get", kind, name, "-n", namespace,
+        out = self._run("kubectl", "get", resource(kind), name, "-n", namespace,
                         "-o", "name", allow_fail=True)
         return out is not None and out.strip() != ""
 

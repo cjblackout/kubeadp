@@ -107,10 +107,12 @@ class Environment:
         # pre-installed. Provision the Agent for this (agent, engine) once, and
         # point the Job at the real, per-engine Agent name.
         if self.mode == "real" and agent is not None:
-            agent = real_agent_name(agent, engine)
+            logical, agent = agent, real_agent_name(agent, engine)
             key = (agent, engine)
             if key not in self._provisioned:
-                self.cluster.provision_agent(self.namespace, agent, engine, self.mocks_dir)
+                # provision_agent derives the real name itself: pass the
+                # logical one so Job and Agent agree
+                self.cluster.provision_agent(self.namespace, logical, engine, self.mocks_dir)
                 self._provisioned.add(key)
         if spec_override is not None:
             # A case supplies the whole spec verbatim (e.g. an incomplete Job
@@ -179,6 +181,7 @@ def parse_args(argv: List[str]) -> argparse.Namespace:
     p.add_argument("--fake", action="store_true", help="in-memory product with real mock engine binaries")
     p.add_argument("--namespace", default="kubeadp-system-test",
                    help="dedicated namespace; a real run creates and deletes it and refuses one it did not create")
+    p.add_argument("--keep", action="store_true", help="real run: keep the namespace for inspection")
     p.add_argument("--workdir", default=os.path.join("/tmp", "kubeadp-system-%d" % os.getpid()))
     p.add_argument("--report-dir", default=os.path.join(HERE, "..", "reports"))
     p.add_argument("--engines", default="agy,claude,opencode")
@@ -249,7 +252,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     else:
         ok = summary["fail"] == 0 and summary["error"] == 0 and not holes
     print("reports: %s ; %s" % (json_path, junit_path))
-    if mode == "real":
+    if mode == "real" and not args.keep:
         # Self-contained run: clean up the namespace the runner provisioned.
         try:
             Cluster().teardown(args.namespace)
