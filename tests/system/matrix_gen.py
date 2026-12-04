@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+from typing import Dict, List
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -147,6 +148,56 @@ J2J4 = {
     ("crd", "Job.spec.timeout"): ["J4-04"],
 }
 
+# Surfaces proven by journey J5 (job failures) and J6 (hand-found defect
+# regressions), keyed (kind, surface) -> case ids, same shape as J1/J2J4. The
+# J6 cases drive the worker's own surfaces (models / auth / quota / info /
+# remote-control / projects / todo / files) through the controller's
+# agent-worker proxy, so a case lands on the proxy surface the product exposes.
+J5J6 = {
+    # J5: job status after failure / stall / restart / lost
+    ("controller", "Get /api/v1/namespaces/{namespace}/jobs/{name}"):
+        ["J5-03", "J5-04", "J5-05", "J5-06", "J5-07"],
+    # J5: /result error text (model 500 + quota 429)
+    ("worker", "GET /api/v1/jobs/{job_id}/result"): ["J5-01", "J5-02"],
+    # J5: a retry held while the Agent is full is waited, not expired
+    ("controller", "Post /api/v1/namespaces/{namespace}/jobs/{name}/retry"): ["J6-09"],
+    # J6: session runs the Agent's engine
+    ("controller", "Get /api/v1/namespaces/{namespace}/jobs/{name}/session"): ["J6-02"],
+    # J6: a job's files are scoped to its own worktree
+    ("controller", "Get /api/v1/namespaces/{namespace}/jobs/{name}/files"): ["J6-05"],
+    # J6: an empty job checklist reports []
+    ("controller", "Get /api/v1/namespaces/{namespace}/jobs/{name}/todo"): ["J6-07"],
+    # J6: the worker's per-engine surfaces (via the agent-worker proxy)
+    ("controller", "Get /api/v1/namespaces/{namespace}/agents/{name}/worker/models"): ["J6-01"],
+    ("controller", "Post /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/start"):
+        ["J6-03"],
+    ("controller", "Get /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/status"):
+        ["J6-03"],
+    ("controller", "Post /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/code"):
+        ["J6-03"],
+    ("controller", "Post /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/cancel"):
+        ["J6-03"],
+    ("controller", "Get /api/v1/namespaces/{namespace}/agents/{name}/worker/projects"):
+        ["J6-04"],
+    ("controller", "Get /api/v1/namespaces/{namespace}/agents/{name}/worker/info"):
+        ["J6-06", "J6-13", "J6-14"],
+    ("controller", "Get /api/v1/namespaces/{namespace}/agents/{name}/worker/capabilities"):
+        ["J6-11"],
+    ("controller", "Post /api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/enable"):
+        ["J6-11"],
+    ("controller", "Post /api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/disable"):
+        ["J6-11"],
+    ("controller", "Post /api/v1/namespaces/{namespace}/agents/{name}/quota/refresh"):
+        ["J6-08"],
+    # J6: CRD spec fields the defect cases exercise
+    ("crd", "Agent.spec.engine"): ["J6-02", "J6-11"],
+    ("crd", "Agent.spec.persistence"): ["J5-04", "J5-05", "J6-10"],
+    ("crd", "Job.spec.stallPolicy"): ["J5-03"],
+    ("crd", "Job.spec.agentRef"): ["J6-12"],
+    ("crd", "Job.spec.project"): ["J6-05"],
+    ("crd", "Agent.spec.projects"): ["J6-05"],
+}
+
 CAPABILITY = {
     ("controller", "Post /api/v1/namespaces/{namespace}/jobs/"): "job.create",
     ("controller", "Get /api/v1/namespaces/{namespace}/jobs/{name}"): "job.status",
@@ -222,6 +273,30 @@ CAPABILITY = {
     ("crd", "Agent.spec.maxConcurrentJobs"): "Agent.maxConcurrentJobs",
     ("cli", "cancel"): "job.cancel",
     ("crd", "Job.spec.timeout"): "Job.timeout",
+    # J5/J6: the worker's own surfaces, proxied by the controller
+    ("controller", "Get /api/v1/namespaces/{namespace}/agents/{name}/worker/models"):
+        "worker.models",
+    ("controller", "Post /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/start"):
+        "worker.auth",
+    ("controller", "Get /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/status"):
+        "worker.auth",
+    ("controller", "Post /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/code"):
+        "worker.auth",
+    ("controller", "Post /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/cancel"):
+        "worker.auth",
+    ("controller", "Get /api/v1/namespaces/{namespace}/agents/{name}/worker/info"): "worker.info",
+    ("controller", "Get /api/v1/namespaces/{namespace}/agents/{name}/worker/capabilities"):
+        "worker.capabilities",
+    ("controller", "Post /api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/enable"):
+        "worker.remote-control",
+    ("controller", "Post /api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/disable"):
+        "worker.remote-control",
+    ("controller", "Post /api/v1/namespaces/{namespace}/agents/{name}/quota/refresh"):
+        "worker.quota",
+    # J5/J6: CRD spec fields
+    ("crd", "Agent.spec.engine"): "Agent.engine",
+    ("crd", "Agent.spec.persistence"): "Agent.persistence",
+    ("crd", "Job.spec.stallPolicy"): "Job.stallPolicy",
 }
 
 DEFER_NOTE = "KA-106 phase 2 (journeys J2-J11 / dashboard suite)"
@@ -266,18 +341,57 @@ J2J4_NOTE = {
     "Job.timeout": "Job.spec.timeout -> worker max_runtime; an outlived run is stopped (Stopped/Timeout)",
 }
 
+# Notes for the J5/J6 capabilities (failure outcomes + worker-surface truth).
+J5J6_NOTE = {
+    "worker.models": "the worker's per-engine model list is non-empty on the first request "
+                     "and never falls back across engines (server/mod.rs models_cmd); a job "
+                     "error/quota 429 is classified distinctly (J5-01/J5-02) via /result",
+    "worker.auth": "auth start returns an oauth link for a supporting engine (agy) or a 501 "
+                   "naming the engine for the others -- never a start with neither link nor "
+                   "code; expected to fail on the real product until native per-engine login "
+                   "lands (KA-123)",
+    "worker.info": "the worker's /info reports disk numbers that match the pod filesystem "
+                   "(df), the global-instructions state (loaded/missing/not_configured), and "
+                   "its mounts -- none of them empty or hidden",
+    "worker.capabilities": "the per-engine capability table drives which surfaces the worker "
+                           "supports; remote control is enabled for its own engine (agy) and "
+                           "a 501 for the others (KA-123)",
+    "worker.remote-control": "remote control enable/disable uses the Agent's OWN engine and is "
+                             "explicitly unsupported (501) for the others -- never another "
+                             "engine's binary; expected to fail on the real product until the "
+                             "per-engine native endpoint lands (KA-123)",
+    "worker.quota": "a quota refresh returns snapshots + a decision (data present), not an "
+                    "empty response",
+    "Agent.engine": "the session/worker runs the engine of its Agent (spec.engine), never "
+                    "another engine's",
+    "Agent.persistence": "with persistence a worker restart re-attaches the job (Running); "
+                         "without it the job is marked lost (Failed/JobLost), never left Running",
+    "Job.stallPolicy": "a stalled job is retried (backoff) and then ABORTED (Failed/JobStalled) "
+                       "after spec.stallPolicy.maxRetries stalled attempts",
+}
+
 
 def build_rows(repo: str) -> list:
     rows = []
 
+    # Merge all journeys' case mappings: a surface may be proven by more than
+    # one journey (e.g. /result by J1 + J5, job status by J1 + J5).
+    CASES: Dict[tuple, List[str]] = {}
+    for _tbl in (J1, J2J4, J5J6):
+        for _k, _v in _tbl.items():
+            CASES.setdefault(_k, []).extend(_v)
+    NOTE = {}
+    NOTE.update(J1_NOTE)
+    NOTE.update(J2J4_NOTE)
+    NOTE.update(J5J6_NOTE)
+
     for method, pattern in mc.controller_routes(repo):
-        key = (method, pattern)
         surface = "%s %s" % (method, pattern)
-        cases = J1.get(("controller", surface)) or J2J4.get(("controller", surface))
+        cases = CASES.get(("controller", surface))
         if cases:
             cap = CAPABILITY[("controller", surface)]
             rows.append({"kind": "controller", "surface": surface, "capability": cap,
-                         "cases": list(cases), "note": J1_NOTE.get(cap) or J2J4_NOTE[cap]})
+                         "cases": list(cases), "note": NOTE[cap]})
         else:
             rows.append({"kind": "controller", "surface": surface,
                          "capability": "unproven.%s" % pattern.strip("/").split("/")[-1],
@@ -285,11 +399,11 @@ def build_rows(repo: str) -> list:
 
     for method, path in mc.worker_routes(repo):
         surface = "%s %s" % (method, path)
-        cases = J1.get(("worker", surface)) or J2J4.get(("worker", surface))
+        cases = CASES.get(("worker", surface))
         if cases:
             cap = CAPABILITY[("worker", surface)]
             rows.append({"kind": "worker", "surface": surface, "capability": cap,
-                         "cases": list(cases), "note": J1_NOTE.get(cap) or J2J4_NOTE[cap]})
+                         "cases": list(cases), "note": NOTE[cap]})
         else:
             rows.append({"kind": "worker", "surface": surface,
                          "capability": "unproven.%s" % path.strip("/").split("/")[-1],
@@ -298,22 +412,22 @@ def build_rows(repo: str) -> list:
     for kind, fields in mc.crd_spec_fields(repo).items():
         for field in fields:
             surface = "%s.spec.%s" % (kind, field)
-            cases = J1.get(("crd", surface)) or J2J4.get(("crd", surface))
+            cases = CASES.get(("crd", surface))
             if cases:
                 cap = CAPABILITY[("crd", surface)]
                 rows.append({"kind": "crd", "surface": surface, "capability": cap,
-                             "cases": list(cases), "note": J1_NOTE.get(cap) or J2J4_NOTE[cap]})
+                             "cases": list(cases), "note": NOTE[cap]})
             else:
                 rows.append({"kind": "crd", "surface": surface,
                              "capability": "unproven.%s" % field,
                              "status": "deferred", "note": DEFER_NOTE})
 
     for cmd in mc.cli_commands(repo):
-        cases = J1.get(("cli", cmd)) or J2J4.get(("cli", cmd))
+        cases = CASES.get(("cli", cmd))
         if cases:
             cap = CAPABILITY[("cli", cmd)]
             rows.append({"kind": "cli", "surface": cmd, "capability": cap,
-                         "cases": list(cases), "note": J1_NOTE.get(cap) or J2J4_NOTE[cap]})
+                         "cases": list(cases), "note": NOTE[cap]})
         else:
             rows.append({"kind": "cli", "surface": cmd,
                          "capability": "unproven.%s" % cmd,

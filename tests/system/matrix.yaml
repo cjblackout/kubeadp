@@ -36,6 +36,11 @@ rows:
     capability: job.status
     cases:
     - J1-01
+    - J5-03
+    - J5-04
+    - J5-05
+    - J5-06
+    - J5-07
     note: status vs Job CRD + worker status; conversation id vs mock invocation log
   - kind: controller
     surface: Delete /api/v1/namespaces/{namespace}/jobs/{name}
@@ -59,6 +64,7 @@ rows:
     capability: job.session
     cases:
     - J2-11
+    - J6-02
     note: session mirrors the worker status, engine and exit code
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/jobs/{name}/session/messages
@@ -71,6 +77,7 @@ rows:
     capability: job.retry
     cases:
     - J2-10
+    - J6-09
     note: retry with a new prompt re-runs the job and replaces the result
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/jobs/{name}/kill
@@ -172,6 +179,7 @@ rows:
     capability: job.files
     cases:
     - J1-05
+    - J6-05
     note: listing vs pod filesystem truth (kubectl exec ls)
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/jobs/{name}/cat
@@ -196,6 +204,7 @@ rows:
     capability: job.todo
     cases:
     - J2-01
+    - J6-07
     note: the /todo endpoint returns the scripted to-do list (read from the job log) + the to-do file
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/jobs/{name}/permissions
@@ -454,24 +463,30 @@ rows:
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/agents/{name}/quota/refresh
-    capability: unproven.refresh
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: worker.quota
+    cases:
+    - J6-08
+    note: a quota refresh returns snapshots + a decision (data present), not an empty response
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/agents/{name}/worker/info
-    capability: unproven.info
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: worker.info
+    cases:
+    - J6-06
+    - J6-13
+    - J6-14
+    note: the worker's /info reports disk numbers that match the pod filesystem (df), the global-instructions state (loaded/missing/not_configured), and its mounts -- none of them empty or hidden
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/agents/{name}/worker/capabilities
-    capability: unproven.capabilities
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: worker.capabilities
+    cases:
+    - J6-11
+    note: the per-engine capability table drives which surfaces the worker supports; remote control is enabled for its own engine (agy) and a 501 for the others (KA-123)
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/agents/{name}/worker/models
-    capability: unproven.models
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: worker.models
+    cases:
+    - J6-01
+    note: the worker's per-engine model list is non-empty on the first request and never falls back across engines (server/mod.rs models_cmd); a job error/quota 429 is classified distinctly (J5-01/J5-02) via /result
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/agents/{name}/worker/quota
     capability: unproven.quota
@@ -485,6 +500,7 @@ rows:
     - J3-02
     - J3-04
     - J3-05
+    - J6-04
     note: worker project listing of the <workspace>/projects repos (wire keys: name/source/branch/head/checked_out_at); the default project (projects/workspace) and stray repos are not listed
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/agents/{name}/worker/jobs
@@ -493,9 +509,10 @@ rows:
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/status
-    capability: unproven.status
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: worker.auth
+    cases:
+    - J6-03
+    note: auth start returns an oauth link for a supporting engine (agy) or a 501 naming the engine for the others -- never a start with neither link nor code; expected to fail on the real product until native per-engine login lands (KA-123)
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/status
     capability: unproven.status
@@ -503,29 +520,34 @@ rows:
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/start
-    capability: unproven.start
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: worker.auth
+    cases:
+    - J6-03
+    note: auth start returns an oauth link for a supporting engine (agy) or a 501 naming the engine for the others -- never a start with neither link nor code; expected to fail on the real product until native per-engine login lands (KA-123)
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/code
-    capability: unproven.code
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: worker.auth
+    cases:
+    - J6-03
+    note: auth start returns an oauth link for a supporting engine (agy) or a 501 naming the engine for the others -- never a start with neither link nor code; expected to fail on the real product until native per-engine login lands (KA-123)
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/cancel
-    capability: unproven.cancel
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: worker.auth
+    cases:
+    - J6-03
+    note: auth start returns an oauth link for a supporting engine (agy) or a 501 naming the engine for the others -- never a start with neither link nor code; expected to fail on the real product until native per-engine login lands (KA-123)
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/enable
-    capability: unproven.enable
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: worker.remote-control
+    cases:
+    - J6-11
+    note: remote control enable/disable uses the Agent's OWN engine and is explicitly unsupported (501) for the others -- never another engine's binary; expected to fail on the real product until the per-engine native endpoint lands (KA-123)
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/disable
-    capability: unproven.disable
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: worker.remote-control
+    cases:
+    - J6-11
+    note: remote control enable/disable uses the Agent's OWN engine and is explicitly unsupported (501) for the others -- never another engine's binary; expected to fail on the real product until the per-engine native endpoint lands (KA-123)
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/agents/{name}/worker/gc
     capability: unproven.gc
@@ -629,6 +651,8 @@ rows:
     capability: job.result
     cases:
     - J1-02
+    - J5-01
+    - J5-02
     note: response text and usage vs the scripted scenario
   - kind: worker
     surface: GET /api/v1/jobs/{job_id}/todo
@@ -914,9 +938,11 @@ rows:
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd
     surface: Agent.spec.engine
-    capability: unproven.engine
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: Agent.engine
+    cases:
+    - J6-02
+    - J6-11
+    note: the session/worker runs the engine of its Agent (spec.engine), never another engine's
   - kind: crd
     surface: Agent.spec.executorImage
     capability: unproven.executorImage
@@ -955,9 +981,12 @@ rows:
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd
     surface: Agent.spec.persistence
-    capability: unproven.persistence
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: Agent.persistence
+    cases:
+    - J5-04
+    - J5-05
+    - J6-10
+    note: with persistence a worker restart re-attaches the job (Running); without it the job is marked lost (Failed/JobLost), never left Running
   - kind: crd
     surface: Agent.spec.plugins
     capability: unproven.plugins
@@ -985,6 +1014,7 @@ rows:
     - J3-01
     - J3-02
     - J3-04
+    - J6-05
     note: Agent -> Project attachment (spec.projects) drives which repos are checked out
   - kind: crd
     surface: Agent.spec.proxy
@@ -1287,6 +1317,7 @@ rows:
     capability: job.status
     cases:
     - J1-01
+    - J6-12
     note: status vs Job CRD + worker status; conversation id vs mock invocation log
   - kind: crd
     surface: Job.spec.attach
@@ -1359,6 +1390,7 @@ rows:
     capability: Job.project
     cases:
     - J3-03
+    - J6-05
     note: Job runs in the named repo (Job.spec.project) -> that repo checkout dir
   - kind: crd
     surface: Job.spec.proxy
@@ -1372,9 +1404,10 @@ rows:
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd
     surface: Job.spec.stallPolicy
-    capability: unproven.stallPolicy
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: Job.stallPolicy
+    cases:
+    - J5-03
+    note: a stalled job is retried (backoff) and then ABORTED (Failed/JobStalled) after spec.stallPolicy.maxRetries stalled attempts
   - kind: crd
     surface: Job.spec.templateRef
     capability: unproven.templateRef

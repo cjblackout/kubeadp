@@ -106,6 +106,34 @@ class StubCluster:
     def worktrees(self, name: str):
         raise KeyError("stub has no worktrees")
 
+    # J5/J6 harness surface (restart / lost-job / disk): the broken product
+    # answers a broken (zero / unchanged) value so the case FAILS on an
+    # assertion, never errors on a missing method (which would break
+    # --self-proof, where a raising case is not a pass).
+    def disk_stats(self, root: str) -> Dict[str, Any]:
+        return {"total_bytes": 0, "used_bytes": 0, "available_bytes": 0,
+                "used_percent": 0.0}
+
+    def default_disk(self) -> Dict[str, Any]:
+        return {"total_bytes": 0, "used_bytes": 0, "available_bytes": 0,
+                "used_percent": 0.0}
+
+    def restart_worker_job(self, name: str, namespace: str,
+                           persist: bool = True) -> Dict[str, Any]:
+        # The broken product does not re-attach: the job keeps its (wrong)
+        # state, so the restart case fails its assertion about recovery/loss.
+        return self.get("job", name, namespace) or {}
+
+    def stall_abort(self, name: str, namespace: str, attempts: int = 2) -> Dict[str, Any]:
+        # The broken product leaves the stalled job in its (wrong) state.
+        return self.get("job", name, namespace) or {}
+
+    def restart_controller(self) -> None:
+        return None
+
+    def purge_job_row(self, name: str, namespace: str) -> None:
+        return None
+
 
 class StubPodFS(PodFS):
     """Pod exec truth that answers nothing: no files, empty reads."""
