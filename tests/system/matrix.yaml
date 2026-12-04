@@ -1604,6 +1604,11 @@ rows:
     - J2-10
     note: retry with a new prompt re-runs the job and replaces the result
   - kind: cli
+    surface: repair
+    capability: unproven.repair
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: cli
     surface: gc
     capability: unproven.gc
     status: deferred
@@ -1674,6 +1679,46 @@ rows:
   - kind: cli
     surface: remote-control
     capability: unproven.remote-control
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: cli
+    surface: jobset
+    capability: unproven.jobset
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: cli
+    surface: interrupt
+    capability: unproven.interrupt
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: cli
+    surface: pause
+    capability: unproven.pause
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: cli
+    surface: message
+    capability: unproven.message
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: cli
+    surface: fork
+    capability: unproven.fork
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: cli
+    surface: compact
+    capability: unproven.compact
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: cli
+    surface: revert
+    capability: unproven.revert
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: cli
+    surface: todo
+    capability: unproven.todo
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: dashboard

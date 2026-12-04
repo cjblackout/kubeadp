@@ -216,6 +216,10 @@ class Cluster:
         })
         return name
 
+    def delete_job(self, name: str, namespace: str) -> None:
+        self._run("kubectl", "delete", resource("job"), name, "-n", namespace,
+                  "--ignore-not-found", "--wait=false", allow_fail=True)
+
     def namespace_state(self, namespace: str) -> str:
         """"absent", "owned" (created by a run) or "foreign"."""
         out = self._run("kubectl", "get", "namespace", namespace,

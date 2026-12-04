@@ -54,6 +54,7 @@ class Environment:
         self.workdir_root = workdir_root
         self.mocks_dir = MOCKS_DIR
         self._provisioned = set()
+        self.jobs: List[str] = []
 
     def pod_fs(self, job: Dict[str, Any]) -> PodFS:
         name = job["metadata"]["name"]
@@ -129,6 +130,7 @@ class Environment:
                 s.update(spec)
         job = self.cluster.create_job(name, self.namespace, s, scenario, engine, prompt,
                                       max_runtime=max_runtime)
+        self.jobs.append(name)
         return job
 
 
@@ -229,6 +231,11 @@ def main(argv: Optional[List[str]] = None) -> int:
                 result.status = "fail"
                 result.failures = ["self-proof violation: case PASSED against the fault-injecting stub"]
             results.append(result)
+            if mode == "real" and result.status == "pass":
+                # Finished Jobs keep their pods, which count against a pod
+                # quota; those of failed cases stay for inspection.
+                for name in env.jobs:
+                    env.cluster.delete_job(name, env.namespace)
 
     stamp = time.strftime("%Y%m%d-%H%M%S")
     json_path = os.path.join(args.report_dir, "system-%s-%s.json" % (mode, stamp))
