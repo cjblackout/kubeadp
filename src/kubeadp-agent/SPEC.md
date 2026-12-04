@@ -904,6 +904,24 @@ does not depend on the `orchestrate` feature.
 
 ### 5.2 Job and Worker API
 Served by both roles (`worker` and `orchestrator`).
+
+Route builders. Both role entry points build this router through the
+`crate::server` module (`core::server` and `orchestrate::server` are
+re-exports of it). Two builders exist, and both declare their paths **relative**
+and nest the whole group under `/api/v1`:
+- `router_with_rc` serves the core job/worker routes. When the crate is built
+  with the `engine` feature it additionally carries `GET /capabilities` and the
+  seven run-scoped run-control routes of §5.4.
+- `router_with_engines_and_runs` (reached via `router_with_engines`) is that
+  same set plus the eight job-scoped run-control routes in the list below
+  (`/jobs/{job_id}/interrupt`, `pause`, `message`, `compact`, `fork`, `revert`,
+  `todo`, `permissions`).
+
+With the `engine` feature, both roles use the engine-aware builder; without it
+they fall back to `router_with_rc` and the run-control routes (here and in §5.4)
+are absent. The list below is therefore the engine-aware superset; the
+`GET /capabilities` and `/runs/{run_id}/...` entries are detailed in §5.4.
+
 ```
 POST   /api/v1/jobs                          start
 GET    /api/v1/jobs[?project=&status=&engine=] list (repeatable status keys, comma allowed; malformed -> 400)
@@ -980,7 +998,12 @@ streams (`503 too_many_streams` when full).
 
 ### 5.4 Run-control and Sessions API
 Run-control routes are served by both roles (`worker` and `orchestrator`) when
-built with the `engine` feature:
+built with the `engine` feature. `GET /capabilities` and the seven run-scoped
+routes below are carried by **both** route builders (under the `engine` feature,
+`router_with_rc` adds them alongside the core routes); the engine-aware builder
+(`router_with_engines_and_runs`) additionally carries the eight job-scoped
+counterparts, which are listed in §5.2. Without the `engine` feature neither
+builder serves any of these routes.
 ```
 GET  /api/v1/capabilities
 POST /api/v1/runs/{run_id}/interrupt
@@ -1000,7 +1023,11 @@ job row on demand via `JobMetadata::resolve`); unknown -> `404 code:"not_found"`
 `CommandOutput` with `{job_id, permissions: []}`) for an engine whose capability
 is `unsupported` (and `404` if unknown).
 
-Session routes are mounted only on the orchestrator (`router_with_sessions`):
+Session routes are mounted only on the orchestrator, via
+`router_with_sessions` merging the `sessions` sub-router. Unlike the `mod.rs`
+builders (relative paths nested under `/api/v1`), the sessions router declares
+its paths **absolute** and is merged at the root, so the full paths shown below
+are what the server actually serves.
 ```
 GET    /api/v1/sessions
 GET    /api/v1/sessions/{name}
@@ -2437,14 +2464,16 @@ a2a,test-hooks`.
 - **`tests/sandbox/` (attack suite R1–R12)**: two agents (victim with in-memory
   secret + worktree file + TCP listener; attacker running case scripts).
   Contract: `sandbox-exec --policy <file|-> -- <cmd>`, runtime autodetected,
-  fail-closed 125. Cases: R01 read_proc, R02 signal, R03 ptrace, R04 worktree,
-  R05 ownenv, R06 secret (own matches, mode 0400; other's must not), R07
-  descendants, R08 exitcodes, R09 failclosed, R10 net (in `relay` mode the pod's own TCP
-  listener is unreachable), R11 priv, R12 delivery (own delivery socket
-  reachable in every backend and network mode; another agent's socket and
-  credential file are not). Runs against a
-  negative-control fake binary: real leaks are hard FAILs; control-only FAILs
-  still pass.
+   fail-closed 125. Cases R01–R11: R01 read_proc, R02 signal, R03 ptrace, R04
+   worktree, R05 ownenv, R06 secret (own matches, mode 0400; other's must not),
+   R07 descendants, R08 exitcodes, R09 failclosed, R10 net (shared network: the
+   attacker reaches the victim's own TCP listener on loopback), R11 priv. R12
+   is described, not wired into the runner: it is the opt-in `"net": "relay"`
+   case, which closes the shared network (no direct egress, an abstract unix
+   socket is unreachable, outside traffic only through the shipped relay
+   proxy). Runs against a
+   negative-control fake binary: real leaks are hard FAILs; control-only FAILs
+   still pass.
 
 ### 12.4 Jobset messaging acceptance (normative)
 The nine criteria of §7.13 are binding. They are run live with real engines
@@ -2486,13 +2515,13 @@ Implemented: migrations 1–10 (`jobs`, supervisor and session state, heartbeat 
 | Item | Status | Note |
 |---|---|---|
 | trait, registry, capability endpoint, error mapping | implemented | |
-| both engines registered by both roles | implemented | |
+| all three engines (agy, claude, opencode) registered by both roles | implemented | worker builds the registry from `build_registry_with_auth` (agy) plus claude and opencode; the orchestrator registers agy, claude and opencode explicitly |
 | agy job mode, claude job mode (`stream_json`), opencode job mode (`--format json`) | implemented | |
 | claude sessions (`pty_remote_control`), agy sessions (live stream-json), opencode sessions (`opencode serve` + `prompt_async`) | partial | work on the orchestrator behind the engine trait; claude `stream_json` sessions planned |
 | engine persisted per run and used by retry/restart | implemented | |
 | built-in default by run kind only | implemented | |
 | capability table of §3.5 | implemented | implemented capability tables match §3.5: `claude` gets native `job.list`/`job.kill`/`job.result`/`workspace.*`, `interrupt`/`pause`/`fork` emulated for all engines; `opencode` gets the same native job/workspace surface with `hook`, `tool_result`, `idle_turn` injection; only `permissions` remains `unsupported` |
-| opencode A2A plugin and mcp.a2a config | partial | experimental.chat.messages.transform hook and mcp.a2a local server config are written into ~/.config/opencode/opencode.json and verified by harness/unit tests, verified by harness/unit tests and by a manual run against opencode 1.19.4 with a fake model endpoint (the text reaches every step of the turn); not part of the automated tests |
+| opencode A2A plugin and mcp.a2a config | implemented | the bundled `a2a` plugin entry and the `mcp.a2a` local server entry are merged into `~/.config/opencode/opencode.json` (idempotent, without clobbering the operator's own config); the write path is unit-tested, and the injection was verified live against opencode 1.19.4 |
 | no `501` because of the engine | implemented | the worker arms the emulation layer for every control endpoint each engine lacks, so no `/api/v1` control route answers `501` because of the engine; run-control route handlers have no hard-coded 501 arm (answers through capability check) |
 | run-control routes resolving real jobs and sessions | implemented | run-control routes resolve real jobs and sessions through `RunRegistry` backed by SQLite and `run_meta` |
 | `fork` creating a run | implemented | the job surface clones the source worktree and returns the new run id |
