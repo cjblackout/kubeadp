@@ -37,6 +37,12 @@ pub enum EngineError {
     NotFound { run: RunId },
     /// A state/ordering conflict (one resume at a time, etc.).
     Conflict(String),
+    /// A typed core error surfaced verbatim (e.g. the agy auth flow's
+    /// 404/409 outcomes: the engine's NATIVE facility reports a no-flow or
+    /// in-progress state as an [`crate::core::error::AgentRunError`]; the
+    /// endpoint layer maps it by its `kind` to the same status/body shape
+    /// the core endpoints produce).
+    AgentRun(crate::core::error::AgentRunError),
     /// The engine cannot answer yet (e.g. the model listing is still cold
     /// starting); the HTTP layer answers 503 `{"code":"not_ready"}` so a
     /// client can tell "not ready yet" from "no models".
@@ -64,6 +70,7 @@ impl fmt::Display for EngineError {
             }
             EngineError::NotFound { run } => write!(f, "no such run: '{run}'"),
             EngineError::Conflict(msg) => write!(f, "{msg}"),
+            EngineError::AgentRun(err) => write!(f, "{}", err),
             EngineError::NotReady(msg) => write!(f, "{msg}"),
             EngineError::Forbidden { message, .. } => write!(f, "{message}"),
             EngineError::Internal(msg) => write!(f, "engine error: {msg}"),
@@ -126,6 +133,15 @@ pub fn to_response(err: &EngineError) -> Response {
             Json(json!({ "error": msg, "code": "conflict" })),
         )
             .into_response(),
+        EngineError::AgentRun(err) => {
+            let status = StatusCode::from_u16(err.kind.status_code())
+                .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+            (
+                status,
+                Json(json!({ "error": err.message, "code": err.code })),
+            )
+                .into_response()
+        }
         EngineError::Forbidden { code, message } => (
             StatusCode::FORBIDDEN,
             Json(json!({ "error": message, "code": code })),

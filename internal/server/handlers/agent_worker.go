@@ -96,17 +96,27 @@ func writeEngineUnsupported(w http.ResponseWriter, surface, engine string) {
 }
 
 // engineSurfaceSupported reports whether the Agent's engine supports the
-// surface identified by `surface`. Auth (OAuth login) is an agy-only
-// behaviour; claude/opencode answer 501 from the worker and the operator
-// short-circuits before proxying. Remote control is NOT gated here: every
-// engine dispatches it natively through the worker's Engine trait, so the
-// operator proxies the request and lets the worker answer.
+// surface identified by `surface`. The auth surface (NATIVE login) is served
+// by agy (its own OAuth flow), opencode (`opencode auth login` device-code
+// flow) and claude (`claude auth login` PTY flow): the worker proxies it and
+// the engine's own login facility answers. Remote control is NOT gated here:
+// every engine dispatches it natively through the worker's Engine trait, so
+// the operator proxies the request and lets the worker answer.
 func engineSurfaceSupported(agent *kubeadpv1alpha1.Agent, surface string) bool {
 	if agent == nil || agent.Spec.Engine == nil {
 		return true
 	}
 	switch surface {
 	case "auth":
+		switch *agent.Spec.Engine {
+		case kubeadpv1alpha1.AgentEngineAgy,
+			kubeadpv1alpha1.AgentEngineOpenCode,
+			kubeadpv1alpha1.AgentEngineClaude:
+			return true
+		default:
+			return false
+		}
+	case "remote-control":
 		return *agent.Spec.Engine == kubeadpv1alpha1.AgentEngineAgy
 	default:
 		return true
@@ -472,6 +482,11 @@ func (h *AgentWorkerHandler) AuthStart(w http.ResponseWriter, r *http.Request) {
 	ns := chi.URLParam(r, "namespace")
 	name := chi.URLParam(r, "name")
 
+	var req kubeadp.AuthStartRequest
+	if !decodeOptionalJSON(w, r, &req) {
+		return
+	}
+
 	client, agent, err := h.resolveAgentClient(r.Context(), ns, name)
 	if err != nil {
 		writeResolveError(w, err)
@@ -482,7 +497,7 @@ func (h *AgentWorkerHandler) AuthStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	startRes, err := client.AuthStart(r.Context())
+	startRes, err := client.AuthStart(r.Context(), req)
 	if err != nil {
 		writeWorkerError(w, err)
 		return

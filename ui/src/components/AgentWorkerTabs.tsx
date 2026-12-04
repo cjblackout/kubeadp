@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import Select from './Select';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import api, { Agent, WorkerJob, ProjectEntry, QuotaResponse, AuthStatusResponse, CapabilitiesResponse, RemoteControlStatusResponse, capabilitiesFor } from '../api/client';
+import api, { Agent, WorkerJob, ProjectEntry, QuotaResponse, AuthStatusResponse, AuthStartResponse, CapabilitiesResponse, RemoteControlStatusResponse, capabilitiesFor } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import { AgentQuotaPanel } from './QuotaPanel';
 
@@ -94,13 +94,21 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
     enabled: tab === 'auth',
   });
   const [authCode, setAuthCode] = useState('');
-  const [authStartResult, setAuthStartResult] = useState<{ url?: string; code?: string } | null>(null);
+  const [authProvider, setAuthProvider] = useState('');
+  const [authMethod, setAuthMethod] = useState('');
+  const [authStartResult, setAuthStartResult] = useState<AuthStartResponse | null>(null);
 
   const startAuthMutation = useMutation({
-    mutationFn: () => api.startAgentWorkerAuth(agent.namespace, agent.name),
+    mutationFn: () =>
+      api.startAgentWorkerAuth(
+        agent.namespace,
+        agent.name,
+        agent.engine === 'opencode' ? { provider: authProvider || undefined, method: authMethod || undefined } : undefined
+      ),
     onSuccess: (res) => {
       setAuthStartResult(res);
-      addToast('Auth session initiated', 'info');
+      const engine = res.engine ? ` (${res.engine})` : '';
+      addToast(`Auth session initiated${engine}`, 'info');
     },
     onError: (err: Error) => addToast(`Failed to start auth: ${err.message}`, 'error'),
   });
@@ -414,16 +422,51 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
 
             <div className="border border-stone-200 rounded-lg p-4 bg-white space-y-3">
               <h4 className="text-xs font-display font-semibold text-stone-700">Interactive Flow</h4>
+              {agent.engine === 'opencode' && !authStartResult && (
+                <div className="space-y-2">
+                  <p className="text-[11px] text-stone-500">
+                    opencode's native login needs a provider and an auth method (e.g. provider{' '}
+                    <code className="font-mono bg-stone-100 px-1 rounded">openai</code>, method{' '}
+                    <code className="font-mono bg-stone-100 px-1 rounded">ChatGPT Pro/Plus (headless)</code>).
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      placeholder="Provider (e.g. openai, anthropic, google)"
+                      value={authProvider}
+                      onChange={(e) => setAuthProvider(e.target.value)}
+                      className="text-xs border border-stone-200 rounded px-3 py-1.5 flex-1 font-mono"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Method (e.g. ChatGPT Pro/Plus (headless))"
+                      value={authMethod}
+                      onChange={(e) => setAuthMethod(e.target.value)}
+                      className="text-xs border border-stone-200 rounded px-3 py-1.5 flex-1 font-mono"
+                    />
+                  </div>
+                </div>
+              )}
               {!authStartResult ? (
                 <button
                   onClick={() => startAuthMutation.mutate()}
-                  disabled={startAuthMutation.isPending}
+                  disabled={startAuthMutation.isPending || (agent.engine === 'opencode' && !authProvider)}
                   className="px-3 py-1.5 text-xs font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 disabled:opacity-50 transition-colors"
                 >
                   {startAuthMutation.isPending ? 'Starting...' : 'Start OAuth Flow'}
                 </button>
               ) : (
                 <div className="space-y-3">
+                  {authStartResult.engine && (
+                    <p className="text-[11px] text-stone-500">
+                      Engine: <span className="font-mono font-semibold text-stone-700">{authStartResult.engine}</span>
+                    </p>
+                  )}
+                  {authStartResult.prompt && (
+                    <div className="p-3 bg-stone-50 border border-stone-200 rounded text-[11px] text-stone-600 whitespace-pre-wrap font-mono">
+                      {authStartResult.prompt}
+                    </div>
+                  )}
                   {authStartResult.url && (
                     <div className="p-3 bg-blue-50 border border-blue-200 rounded text-xs text-blue-800">
                       <p className="font-semibold mb-1">Open this URL in your browser to authorize:</p>
@@ -435,6 +478,21 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
                   {authStartResult.code && (
                     <p className="text-xs font-mono text-stone-600">Verification Code: <span className="font-bold text-stone-900">{authStartResult.code}</span></p>
                   )}
+                  {agent.engine === 'opencode' ? (
+                    <div className="flex items-center gap-2">
+                      <p className="text-[11px] text-stone-500 flex-1">
+                        opencode's device-code flow completes by itself once you authorize at the URL above — there is
+                        nothing to paste back. Cancel below to abort the pending flow.
+                      </p>
+                      <button
+                        onClick={() => cancelAuthMutation.mutate()}
+                        disabled={cancelAuthMutation.isPending}
+                        className="px-3 py-1.5 text-xs font-medium text-stone-600 bg-stone-100 rounded hover:bg-stone-200"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
                   <div className="flex items-center gap-2">
                     <input
                       type="text"
@@ -458,6 +516,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
                       Cancel
                     </button>
                   </div>
+                  )}
                 </div>
               )}
             </div>

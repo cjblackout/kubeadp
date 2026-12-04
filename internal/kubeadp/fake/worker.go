@@ -68,6 +68,7 @@ type Worker struct {
 	serverInfo   *kubeadp.ServerInfo
 	rcStatus     kubeadp.RemoteControlStatus
 	authStatus   kubeadp.AuthStatusResponse
+	authStart    *kubeadp.AuthStartResponse
 	jobsetEpochs map[string]uint64
 }
 
@@ -218,6 +219,14 @@ func (w *Worker) SetAuthStatus(auth kubeadp.AuthStatusResponse) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.authStatus = auth
+}
+
+// SetAuthStart configures the response returned by POST /auth/start. When nil
+// (the default) the worker answers "already authenticated".
+func (w *Worker) SetAuthStart(resp *kubeadp.AuthStartResponse) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.authStart = resp
 }
 
 // InjectFailure sets a forced failure for "METHOD /path".
@@ -421,6 +430,13 @@ func (w *Worker) handleHTTP(rw http.ResponseWriter, req *http.Request) {
 		w.mu.RUnlock()
 		w.writeJSON(rw, http.StatusOK, map[string]any{"data": st})
 	case m == http.MethodPost && p == "/api/v1/auth":
+		w.mu.RLock()
+		start := w.authStart
+		w.mu.RUnlock()
+		if start != nil {
+			w.writeJSON(rw, http.StatusOK, map[string]any{"data": start})
+			break
+		}
 		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"authenticated": true}})
 	case m == http.MethodPost && p == "/api/v1/auth/code":
 		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"authenticated": true}})

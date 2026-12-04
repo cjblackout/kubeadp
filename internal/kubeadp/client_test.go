@@ -487,9 +487,14 @@ func TestSystemAndAuthAndRemote(t *testing.T) {
 	if !authSt.Authenticated {
 		t.Errorf("expected authenticated")
 	}
-	startResp, err := c.AuthStart(ctx)
+	startResp, err := c.AuthStart(ctx, kubeadp.AuthStartRequest{})
 	if err != nil {
 		t.Fatalf("AuthStart() failed: %v", err)
+	}
+	_ = startResp
+	startResp, err = c.AuthStart(ctx, kubeadp.AuthStartRequest{Provider: "openai", Method: "ChatGPT Pro/Plus (headless)"})
+	if err != nil {
+		t.Fatalf("AuthStart(provider/method) failed: %v", err)
 	}
 	_ = startResp
 	if err := c.AuthCode(ctx, "auth-code-123"); err != nil {
@@ -554,7 +559,7 @@ func TestFailureInjectionAndContextCancel(t *testing.T) {
 		Code:    "conflict",
 		Message: "auth in progress",
 	})
-	_, err = c.AuthStart(context.Background())
+	_, err = c.AuthStart(context.Background(), kubeadp.AuthStartRequest{})
 	if err == nil || !kubeadp.IsConflict(err) {
 		t.Fatalf("expected IsConflict(err) = true, got %v", err)
 	}

@@ -844,6 +844,27 @@ impl Engine for EmulatingEngine {
         self.inner.auth_status(config)
     }
 
+    fn auth_start(
+        &self,
+        config: &crate::core::config::Config,
+        provider: Option<&str>,
+        method: Option<&str>,
+    ) -> Result<crate::core::auth::AuthStart, EngineError> {
+        self.inner.auth_start(config, provider, method)
+    }
+
+    fn auth_submit_code(
+        &self,
+        config: &crate::core::config::Config,
+        code: &str,
+    ) -> Result<crate::core::auth::AuthResult, EngineError> {
+        self.inner.auth_submit_code(config, code)
+    }
+
+    fn auth_cancel(&self, config: &crate::core::config::Config) -> Result<(), EngineError> {
+        self.inner.auth_cancel(config)
+    }
+
     fn remote_control_enable(
         &self,
         config: &crate::core::config::Config,

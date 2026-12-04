@@ -550,6 +550,48 @@ export interface AuthStatusResponse {
   engines?: Record<string, string>;
 }
 
+/**
+ * The result of starting a worker's NATIVE engine login flow.
+ *
+ * The worker wire returns the engine's OAuth URL under `oauth_url` (snake
+ * case, matching the agy-era contract); the UI normalizes it to `url`. For a
+ * device-code engine (opencode) `code` is the verification code the user
+ * must enter on the provider's page; `engine` names the engine that owns the
+ * flow so the UI can render engine-specific guidance.
+ */
+export interface AuthStartResponse {
+  /** true when the engine already holds valid credentials (nothing to do). */
+  authenticated?: boolean;
+  /** The OAuth / device URL the user should open (normalized from `oauth_url`). */
+  url?: string;
+  /** The raw snake-case OAuth URL carried by the worker wire (agy-era contract). */
+  oauth_url?: string;
+  /** The device/verification code to enter on the provider's page, when the
+   *  engine's NATIVE flow is a device-code flow (opencode). */
+  code?: string;
+  /** The engine that owns the flow ("agy" | "opencode" | "claude"). */
+  engine?: string;
+  /** Engine guidance / instructions printed during the flow start. */
+  prompt?: string;
+}
+
+export interface AuthStartRequest {
+  provider?: string;
+  method?: string;
+}
+
+/**
+ * Normalizes the worker's `oauth_url` (snake case, agy-era wire contract) into
+ * the camelCase `url` the rest of the UI consumes, so the auth tab can render
+ * the actionable link regardless of engine.
+ */
+export function normalizeAuthStart(res: AuthStartResponse): AuthStartResponse {
+  if (!res.url && res.oauth_url) {
+    res.url = res.oauth_url;
+  }
+  return res;
+}
+
 export interface RemoteControlStatusResponse {
   enabled: boolean;
 }
@@ -1592,8 +1634,11 @@ export const api = {
   getAgentWorkerAuthStatus: (namespace: string, name: string) =>
     request<AuthStatusResponse>(`/namespaces/${namespace}/agents/${name}/worker/auth/status`),
 
-  startAgentWorkerAuth: (namespace: string, name: string) =>
-    request<{ url?: string; code?: string }>(`/namespaces/${namespace}/agents/${name}/worker/auth/start`, { method: 'POST' }),
+  startAgentWorkerAuth: (namespace: string, name: string, req?: AuthStartRequest) =>
+    request<AuthStartResponse>(`/namespaces/${namespace}/agents/${name}/worker/auth/start`, {
+      method: 'POST',
+      body: JSON.stringify(req || {}),
+    }).then((res) => normalizeAuthStart(res)),
 
   submitAgentWorkerAuthCode: (namespace: string, name: string, code: string) =>
     request<{ status: string }>(`/namespaces/${namespace}/agents/${name}/worker/auth/code`, {

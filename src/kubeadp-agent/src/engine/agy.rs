@@ -26,6 +26,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use async_trait::async_trait;
 
+use crate::core::auth::AuthManager;
 use crate::core::config::Config;
 use crate::core::job::{compute_status, JobMetadata, JobStatus};
 use crate::core::runner::launch_background_job;
@@ -67,12 +68,27 @@ fn map_core_error(e: anyhow::Error) -> EngineError {
 /// The agy job engine: a thin wrapper over the existing agy job driver.
 pub struct AgyEngine {
     config: Arc<Config>,
+    /// The agy OAuth flow manager: the single in-progress login slot. The
+    /// engine owns it (KA-113: the login surface is engine-isolated, and the
+    /// agy flow is agy's NATIVE facility).
+    auth: Arc<AuthManager>,
 }
 
 impl AgyEngine {
     /// Constructs the engine over the process-wide config.
     pub fn new(config: Arc<Config>) -> Self {
-        Self { config }
+        Self {
+            config,
+            auth: Arc::new(AuthManager::new()),
+        }
+    }
+
+    /// Constructs the engine sharing the server's injected auth-flow manager
+    /// (KA-113). The API server owns one [`AuthManager`] (extension), and the
+    /// engine must dispatch the `/auth/*` surface through that SAME manager so
+    /// the flow lifetime/deadlines are the server's, not a private copy's.
+    pub fn with_auth(config: Arc<Config>, auth: Arc<AuthManager>) -> Self {
+        Self { config, auth }
     }
 
     /// The process-wide config this engine runs jobs under.
@@ -100,6 +116,26 @@ impl AgyEngine {
         // implementation for (fork/compact/revert; interrupt/todo already
         // emulated by the wrapper's base table). The worker entry point then
         // runs `enable_all_emulated` again -- idempotent.
+        registry.enable_all_emulated();
+        if let Some(default) = config
+            .default_engine
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+        {
+            registry.set_default(crate::engine::RunKind::Job, default);
+        }
+        registry
+    }
+
+    /// [`build_registry`] with the server's shared auth-flow manager (KA-113):
+    /// the agy engine in the registry dispatches `/auth/*` through `auth`
+    /// instead of a private copy.
+    pub fn build_registry_with_auth(
+        config: Arc<Config>,
+        auth: Arc<AuthManager>,
+    ) -> crate::engine::EngineRegistry {
+        let mut registry = crate::engine::EngineRegistry::new();
+        registry.register(Arc::new(Self::with_auth(config.clone(), auth)));
         registry.enable_all_emulated();
         if let Some(default) = config
             .default_engine
@@ -224,6 +260,19 @@ impl AgyEngine {
         }
         Ok(events)
     }
+}
+
+/// Maps an `anyhow` error from the core auth flow to an [`EngineError`],
+/// preserving the typed 404/409 outcomes (no flow / already in progress)
+/// as [`EngineError::AgentRun`] so the endpoint layer answers the same
+/// status/body the pre-engine handlers did; anything else becomes
+/// [`EngineError::Internal`].
+fn map_auth_err(err: anyhow::Error) -> EngineError {
+    #[allow(clippy::needless_return)]
+    if let Some(typed) = err.downcast_ref::<crate::core::error::AgentRunError>() {
+        return EngineError::AgentRun(typed.clone());
+    }
+    EngineError::Internal(err.to_string())
 }
 
 /// Maps the agy job taxonomy to the engine [`RunStatus`]. Total over
@@ -549,34 +598,55 @@ impl Engine for AgyEngine {
         true
     }
 
-    fn auth_status(&self, _config: &crate::core::config::Config) -> Result<bool, EngineError> {
+    fn auth_status(&self, _config: &Config) -> Result<bool, EngineError> {
         Ok(crate::core::auth::server_credentials_valid())
+    }
+
+    fn auth_start(
+        &self,
+        config: &Config,
+        _provider: Option<&str>,
+        _method: Option<&str>,
+    ) -> Result<crate::core::auth::AuthStart, EngineError> {
+        self.auth.start(config).map_err(map_auth_err)
+    }
+
+    fn auth_submit_code(
+        &self,
+        _config: &Config,
+        code: &str,
+    ) -> Result<crate::core::auth::AuthResult, EngineError> {
+        self.auth.submit_code(code).map_err(map_auth_err)
+    }
+
+    fn auth_cancel(&self, _config: &Config) -> Result<(), EngineError> {
+        self.auth.cancel().map_err(map_auth_err)
     }
 
     fn remote_control_enable(
         &self,
-        config: &crate::core::config::Config,
+        config: &Config,
     ) -> Result<crate::core::output::CommandOutput, EngineError> {
         crate::core::commands::remote_control::enable(config).map_err(map_core_error)
     }
 
     fn remote_control_disable(
         &self,
-        config: &crate::core::config::Config,
+        config: &Config,
     ) -> Result<crate::core::output::CommandOutput, EngineError> {
         crate::core::commands::remote_control::disable(config).map_err(map_core_error)
     }
 
     fn remote_control_status(
         &self,
-        config: &crate::core::config::Config,
+        config: &Config,
     ) -> Result<crate::core::output::CommandOutput, EngineError> {
         crate::core::commands::remote_control::status(config).map_err(map_core_error)
     }
 
     fn refresh_quota(
         &self,
-        config: &crate::core::config::Config,
+        config: &Config,
         _conn: &rusqlite::Connection,
         account_key: &str,
     ) -> Result<Vec<crate::core::quota::model::QuotaSnapshot>, EngineError> {
@@ -1520,5 +1590,39 @@ some non-json noise line
         // agy has identical arguments on resume (stream-json idle PTY)
         assert_eq!(plan_resume.args, plan_start.args);
         assert_eq!(plan_resume.program, plan_start.program);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn auth_status_mirrors_home_credentials() {
+        let _lock = crate::test_env_lock();
+        let tmp = tempdir().unwrap();
+        let original_home = std::env::var("HOME").ok();
+        let home = tmp.path().join("home");
+        fs::create_dir_all(home.join(".gemini")).unwrap();
+
+        // No credentials on disk: unauthenticated.
+        std::env::set_var("HOME", &home);
+        let engine = AgyEngine::new(Arc::new(Config::default()));
+        assert!(
+            !engine.auth_status(&Config::default()).expect("status"),
+            "empty home must be unauthenticated"
+        );
+
+        // A valid refresh_token in $HOME/.gemini/oauth_creds.json: authenticated.
+        fs::write(
+            home.join(".gemini/oauth_creds.json"),
+            r#"{"refresh_token":"rt", "access_token":"at"}"#,
+        )
+        .unwrap();
+        assert!(
+            engine.auth_status(&Config::default()).expect("status"),
+            "valid credentials must report authenticated"
+        );
+
+        match original_home {
+            Some(h) => std::env::set_var("HOME", h),
+            None => std::env::remove_var("HOME"),
+        }
     }
 }
