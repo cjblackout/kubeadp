@@ -40,6 +40,15 @@ def agent_image() -> Dict[str, str]:
     return {"kubeadpImage": image} if image else {}
 
 
+def duration_str(seconds: float) -> str:
+    """A Job.spec.timeout is a k8s duration STRING (pattern
+    ^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$); never an integer."""
+    s = float(seconds)
+    if s == int(s):
+        return "%ds" % int(s)
+    return ("%.3f" % s).rstrip("0").rstrip(".") + "s"
+
+
 def real_agent_name(agent: str, engine: str) -> str:
     """A deterministic, k8s-safe Agent name unique per (agent, engine) so each
     case agent the journeys use maps to a real, per-engine Agent in the
@@ -85,8 +94,12 @@ class Cluster:
         out = self._run("kubectl", "apply", *extra, "-f", "-", input_text=rendered)
         return {"stdout": out or ""}
 
-    def exec_in_pod(self, pod: str, namespace: str, command: List[str]) -> str:
-        args = ["kubectl", "exec", pod, "-n", namespace, "--"] + command
+    def exec_in_pod(self, pod: str, namespace: str, command: List[str],
+                    container: Optional[str] = None) -> str:
+        args = ["kubectl", "exec", pod, "-n", namespace]
+        if container:
+            args += ["-c", container]
+        args += ["--"] + command
         return self._run(*args, input_text=None, allow_fail=False) or ""
 
     def pod_for_job(self, job_pod_name: str, namespace: str) -> Optional[str]:
@@ -95,6 +108,31 @@ class Cluster:
         if out is None:
             return None
         return job_pod_name
+
+    def agent_server_pod(self, agent: str, namespace: str) -> tuple:
+        """The Agent's server (executor) pod as (pod_name, container_name).
+
+        Job worktrees live in the Agent server Deployment pod, not in the
+        Job's submit pod (status.podName). The server pod is labelled
+        app.kubernetes.io/component=server + app.kubernetes.io/instance=<agent>
+        + kubeadp.io/agent=<agent>; the executor container is "kubeadp-agent".
+        """
+        out = self._run(
+            "kubectl", "get", "pod", "-n", namespace,
+            "-l", "app.kubernetes.io/component=server,app.kubernetes.io/instance=%s,kubeadp.io/agent=%s" % (agent, agent),
+            "-o", "json", allow_fail=True,
+        )
+        if out is None:
+            raise ClusterError("no server pod found for agent %s in %s" % (agent, namespace))
+        items = (json.loads(out) or {}).get("items", []) or []
+        for pod in items:
+            if (pod.get("status") or {}).get("phase") != "Running":
+                continue
+            for cond in (pod.get("status") or {}).get("conditions", []) or []:
+                if cond.get("type") == "Ready" and cond.get("status") == "True":
+                    return (pod["metadata"]["name"], "kubeadp-agent")
+        raise ClusterError("no ready server pod for agent %s in %s (pods: %d)"
+                           % (agent, namespace, len(items)))
 
     def _exists(self, kind: str, name: str, namespace: str) -> bool:
         out = self._run("kubectl", "get", kind, name, "-n", namespace,
@@ -210,7 +248,7 @@ class Cluster:
 
         spec = dict(spec)
         if max_runtime is not None and not spec.get("timeout"):
-            spec["timeout"] = int(max_runtime)
+            spec["timeout"] = duration_str(max_runtime)
         obj = {
             "apiVersion": "kubeadp.io/v1alpha1",
             "kind": "Job",
@@ -257,26 +295,35 @@ class PodFS:
     """Worker-pod filesystem truth via kubectl exec (the independent source
     a job's file claims must match)."""
 
-    def __init__(self, cluster: Cluster, pod: str, namespace: str, workdir: str) -> None:
+    def __init__(self, cluster: Cluster, pod: str, namespace: str, workdir: str,
+                 workspace_root: str = "", container: str = "") -> None:
         self.cluster = cluster
         self.pod = pod
         self.namespace = namespace
         self.workdir = workdir
+        self.container = container
+        # Project checkouts live at <workspace_root>/projects/<name>, OUTSIDE
+        # the per-job worktree; "projects/..." paths resolve there.
+        self.workspace_root = workspace_root.rstrip("/") if workspace_root else ""
+
+    def _exec(self, command: List[str]) -> str:
+        return self.cluster.exec_in_pod(self.pod, self.namespace, command, self.container or None)
 
     def read(self, rel: str) -> str:
-        out = self.cluster.exec_in_pod(self.pod, self.namespace, ["cat", self._path(rel)])
-        return out
+        return self._exec(["cat", self._path(rel)])
 
     def exists(self, rel: str) -> bool:
-        out = self.cluster.exec_in_pod(self.pod, self.namespace, ["sh", "-c", "test -f '%s' && echo present" % self._path(rel)])
-        return "present" in out
+        return "present" in self._exec(["sh", "-c", "test -f '%s' && echo present" % self._path(rel)])
 
     def list_dir(self, rel: str = ".") -> List[str]:
-        out = self.cluster.exec_in_pod(self.pod, self.namespace, ["sh", "-c", "cd '%s' && ls -1" % self._path(rel)])
+        out = self._exec(["sh", "-c", "cd '%s' && ls -1" % self._path(rel)])
         return [l for l in out.splitlines() if l.strip()]
 
     def _path(self, rel: str) -> str:
-        return self.workdir.rstrip("/") + "/" + rel.lstrip("/")
+        rel = rel.lstrip("/")
+        if rel.startswith("projects/") and self.workspace_root:
+            return self.workspace_root + "/" + rel
+        return self.workdir.rstrip("/") + "/" + rel
 
 
 def scenario_expected(scenario: str, scenarios: Dict[str, Any]) -> Dict[str, Any]:
@@ -287,11 +334,14 @@ def scenario_expected(scenario: str, scenarios: Dict[str, Any]) -> Dict[str, Any
 
 
 def job_spec_agent(job: Dict[str, Any]) -> str:
+    """spec.agentRef/templateRef are OBJECTS ({name}); return the name."""
     spec = job.get("spec", {}) or {}
-    if spec.get("agentRef"):
-        return spec["agentRef"]
-    if spec.get("templateRef"):
-        return spec["templateRef"]
+    for key in ("agentRef", "templateRef"):
+        ref = spec.get(key)
+        if isinstance(ref, dict) and ref.get("name"):
+            return ref["name"]
+        if isinstance(ref, str) and ref:
+            return ref
     return ""
 
 
