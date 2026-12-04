@@ -214,7 +214,18 @@ class Cluster:
                 },
             },
         })
+        self.wait_agent_ready(name, namespace)
         return name
+
+    def wait_agent_ready(self, agent: str, namespace: str, timeout: float = 600.0) -> None:
+        """Wait for the Agent server to roll out, so that a first image pull
+        does not count against the time a case gives its Job."""
+        deadline = time.time() + timeout
+        while self._run("kubectl", "rollout", "status", "deployment/%s-server" % agent,
+                        "-n", namespace, "--timeout=60s", allow_fail=True) is None:
+            if time.time() > deadline:
+                raise ClusterError("Agent %s did not become ready in %ds" % (agent, timeout))
+            time.sleep(5)
 
     def delete_job(self, name: str, namespace: str) -> None:
         self._run("kubectl", "delete", resource("job"), name, "-n", namespace,
