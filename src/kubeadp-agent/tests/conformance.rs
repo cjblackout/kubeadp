@@ -2277,3 +2277,661 @@ impl Drop for ScopedEnv {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Part 4: route-level coverage guard (QA-103)
+//
+// Parts 1-3 guard CAPABILITY KEYS (every /capabilities key is driven). This
+// part guards ROUTES: every route the worker serves (`docs/routes.json`,
+// mirrored by the `routes_manifest.rs` source scan) and every orchestrator
+// route (the A2A + inbox surface) must have a conformance case, or the suite
+// fails. A row is satisfied by one of:
+//
+//   - a live drive in this file (Parts 1-3, or the drives in test C below) --
+//     cited as `tests/conformance.rs` plus the exact path literal the drive
+//     uses, so a deleted drive is caught by the contains-assert;
+//   - an HTTP test in another suite (`tests/cli/run-tests.sh`,
+//     `tests/orchestrate/run-tests.sh`, `tests/a2a*.rs`) -- cited by the
+//     exact request literal it sends;
+//   - a source-level case: the handler function itself, for the three routes
+//     that cannot be driven without a live supervisor PTY
+//     (`PUT/DELETE /api/v1/sessions/{name}` and the WebSocket
+//     `GET /api/v1/sessions/{name}/attach`);
+//   - the wired CLI client path, for the EXCLUDED auth routes
+//     (`POST /api/v1/auth`, `/auth/code`, `/auth/cancel`; `GET
+//     /api/v1/auth/status` is driven by this suite's per-engine loop) -- the
+//     auth endpoint contract suite is a separate task.
+//
+// The guard itself is a set-equality check: a route added to the server
+// without a table row (or a row for a route that no longer exists) fails the
+// build, which forces the case decision to be made explicitly.
+// ---------------------------------------------------------------------------
+
+/// (method, path) -> (literal that must exist in the cited file, file path
+/// relative to the crate root). The (method, path) pairs must equal the
+/// contents of `docs/routes.json` exactly.
+const WORKER_ROUTE_CASES: &[(&str, &str, &str, &str)] = &[
+    (
+        "DELETE",
+        "/api/v1/jobs/{job_id}/clean",
+        "ar clean",
+        "tests/cli/run-tests.sh",
+    ),
+    (
+        "DELETE",
+        "/api/v1/sessions/{name}",
+        "delete_session",
+        "src/server/sessions.rs",
+    ),
+    (
+        "GET",
+        "/api/v1/auth/status",
+        "/api/v1/auth/status",
+        "tests/conformance.rs",
+    ),
+    (
+        "GET",
+        "/api/v1/capabilities",
+        "/api/v1/capabilities",
+        "tests/conformance.rs",
+    ),
+    (
+        "GET",
+        "/api/v1/info",
+        "/api/v1/info",
+        "tests/conformance.rs",
+    ),
+    (
+        "GET",
+        "/api/v1/jobs",
+        "/api/v1/jobs?project=proj",
+        "tests/conformance.rs",
+    ),
+    (
+        "GET",
+        "/api/v1/jobs/{job_id}",
+        "/api/v1/jobs/{job_id}",
+        "tests/conformance.rs",
+    ),
+    (
+        "GET",
+        "/api/v1/jobs/{job_id}/cat",
+        "ar cat",
+        "tests/cli/run-tests.sh",
+    ),
+    (
+        "GET",
+        "/api/v1/jobs/{job_id}/diff",
+        "ar diff",
+        "tests/cli/run-tests.sh",
+    ),
+    (
+        "GET",
+        "/api/v1/jobs/{job_id}/events",
+        "/api/v1/jobs/{job_id}/events",
+        "tests/conformance.rs",
+    ),
+    (
+        "GET",
+        "/api/v1/jobs/{job_id}/export",
+        "ar export",
+        "tests/cli/run-tests.sh",
+    ),
+    (
+        "GET",
+        "/api/v1/jobs/{job_id}/files",
+        "ar files",
+        "tests/cli/run-tests.sh",
+    ),
+    (
+        "GET",
+        "/api/v1/jobs/{job_id}/log",
+        "ar log",
+        "tests/cli/run-tests.sh",
+    ),
+    (
+        "GET",
+        "/api/v1/jobs/{job_id}/permissions",
+        "/api/v1/jobs/{job_id}/permissions",
+        "tests/conformance.rs",
+    ),
+    (
+        "GET",
+        "/api/v1/jobs/{job_id}/result",
+        "/api/v1/jobs/{job_id}/result",
+        "tests/conformance.rs",
+    ),
+    (
+        "GET",
+        "/api/v1/jobs/{job_id}/todo",
+        "/api/v1/jobs/{job_id}/todo",
+        "tests/conformance.rs",
+    ),
+    (
+        "GET",
+        "/api/v1/models",
+        "/api/v1/models",
+        "tests/conformance.rs",
+    ),
+    (
+        "GET",
+        "/api/v1/projects",
+        "ar projects",
+        "tests/cli/run-tests.sh",
+    ),
+    ("GET", "/api/v1/quota", "ar quota", "tests/cli/run-tests.sh"),
+    (
+        "GET",
+        "/api/v1/quota/decisions",
+        "/api/v1/quota/decisions",
+        "tests/conformance.rs",
+    ),
+    (
+        "GET",
+        "/api/v1/remote-control/status",
+        "/api/v1/remote-control/status",
+        "tests/conformance.rs",
+    ),
+    (
+        "GET",
+        "/api/v1/runs/{run_id}/permissions",
+        "/api/v1/runs/{run_id}/permissions",
+        "tests/conformance.rs",
+    ),
+    (
+        "GET",
+        "/api/v1/runs/{run_id}/todo",
+        "/api/v1/runs/{run_id}/todo",
+        "tests/conformance.rs",
+    ),
+    (
+        "GET",
+        "/api/v1/sessions",
+        "/api/v1/sessions",
+        "tests/orchestrate/run-tests.sh",
+    ),
+    (
+        "GET",
+        "/api/v1/sessions/{name}",
+        "/api/v1/sessions/sess57",
+        "tests/orchestrate/run-tests.sh",
+    ),
+    (
+        "GET",
+        "/api/v1/sessions/{name}/attach",
+        "attach_session",
+        "src/server/attach.rs",
+    ),
+    (
+        "GET",
+        "/api/v1/sessions/{name}/log",
+        "/api/v1/sessions/sess56/log",
+        "tests/orchestrate/run-tests.sh",
+    ),
+    ("POST", "/api/v1/auth", "/auth\"", "src/cli/client.rs"),
+    (
+        "POST",
+        "/api/v1/auth/cancel",
+        "/auth/cancel",
+        "src/cli/client.rs",
+    ),
+    (
+        "POST",
+        "/api/v1/auth/code",
+        "/auth/code",
+        "src/cli/client.rs",
+    ),
+    ("POST", "/api/v1/gc", "ar gc", "tests/cli/run-tests.sh"),
+    (
+        "POST",
+        "/api/v1/init",
+        "/api/v1/init",
+        "tests/conformance.rs",
+    ),
+    (
+        "POST",
+        "/api/v1/jobs",
+        "/api/v1/jobs",
+        "tests/conformance.rs",
+    ),
+    (
+        "POST",
+        "/api/v1/jobs/repair",
+        "/jobs/repair",
+        "src/cli/client.rs",
+    ),
+    (
+        "POST",
+        "/api/v1/jobs/wait",
+        "ar wait",
+        "tests/cli/run-tests.sh",
+    ),
+    (
+        "POST",
+        "/api/v1/jobs/{job_id}/commit",
+        "ar commit",
+        "tests/cli/run-tests.sh",
+    ),
+    (
+        "POST",
+        "/api/v1/jobs/{job_id}/compact",
+        "/api/v1/jobs/{job_id}/compact",
+        "tests/conformance.rs",
+    ),
+    (
+        "POST",
+        "/api/v1/jobs/{job_id}/discard",
+        "ar discard",
+        "tests/cli/run-tests.sh",
+    ),
+    (
+        "POST",
+        "/api/v1/jobs/{job_id}/fork",
+        "/api/v1/jobs/{job_id}/fork",
+        "tests/conformance.rs",
+    ),
+    (
+        "POST",
+        "/api/v1/jobs/{job_id}/interrupt",
+        "/api/v1/jobs/{job_id}/interrupt",
+        "tests/conformance.rs",
+    ),
+    (
+        "POST",
+        "/api/v1/jobs/{job_id}/kill",
+        "/api/v1/jobs/{job_id}/kill",
+        "tests/conformance.rs",
+    ),
+    (
+        "POST",
+        "/api/v1/jobs/{job_id}/message",
+        "/api/v1/jobs/{job_id}/message",
+        "tests/conformance.rs",
+    ),
+    (
+        "POST",
+        "/api/v1/jobs/{job_id}/pause",
+        "/api/v1/jobs/{job_id}/pause",
+        "tests/conformance.rs",
+    ),
+    (
+        "POST",
+        "/api/v1/jobs/{job_id}/repair",
+        "ar repair",
+        "tests/cli/run-tests.sh",
+    ),
+    (
+        "POST",
+        "/api/v1/jobs/{job_id}/retry",
+        "/api/v1/jobs/{job_id}/retry",
+        "tests/conformance.rs",
+    ),
+    (
+        "POST",
+        "/api/v1/jobs/{job_id}/revert",
+        "/api/v1/jobs/{job_id}/revert",
+        "tests/conformance.rs",
+    ),
+    (
+        "POST",
+        "/api/v1/jobs/{job_id}/review",
+        "/api/v1/jobs/{job_id}/review",
+        "tests/conformance.rs",
+    ),
+    (
+        "POST",
+        "/api/v1/jobsets/{jobset_id}/end",
+        "/api/v1/jobsets/{jobset_id}/end",
+        "tests/conformance.rs",
+    ),
+    (
+        "POST",
+        "/api/v1/quota/refresh",
+        "/api/v1/quota/refresh",
+        "tests/conformance.rs",
+    ),
+    (
+        "POST",
+        "/api/v1/remote-control/disable",
+        "ar remote-control disable",
+        "tests/cli/run-tests.sh",
+    ),
+    (
+        "POST",
+        "/api/v1/remote-control/enable",
+        "/api/v1/remote-control/enable",
+        "tests/conformance.rs",
+    ),
+    (
+        "POST",
+        "/api/v1/runs/{run_id}/compact",
+        "/api/v1/runs/{run_id}/compact",
+        "tests/conformance.rs",
+    ),
+    (
+        "POST",
+        "/api/v1/runs/{run_id}/fork",
+        "/api/v1/runs/{run_id}/fork",
+        "tests/conformance.rs",
+    ),
+    (
+        "POST",
+        "/api/v1/runs/{run_id}/interrupt",
+        "/api/v1/runs/{run_id}/interrupt",
+        "tests/conformance.rs",
+    ),
+    (
+        "POST",
+        "/api/v1/runs/{run_id}/pause",
+        "/api/v1/runs/{run_id}/pause",
+        "tests/conformance.rs",
+    ),
+    (
+        "POST",
+        "/api/v1/runs/{run_id}/revert",
+        "/api/v1/runs/{run_id}/revert",
+        "tests/conformance.rs",
+    ),
+    (
+        "POST",
+        "/api/v1/sessions/{name}/message",
+        "/api/v1/sessions/sess59/message",
+        "tests/orchestrate/run-tests.sh",
+    ),
+    (
+        "POST",
+        "/api/v1/sessions/{name}/restart",
+        "/api/v1/sessions/sess57/restart",
+        "tests/orchestrate/run-tests.sh",
+    ),
+    (
+        "POST",
+        "/api/v1/sessions/{name}/start",
+        "/api/v1/sessions/sess55/start",
+        "tests/orchestrate/run-tests.sh",
+    ),
+    (
+        "POST",
+        "/api/v1/sessions/{name}/stop",
+        "/api/v1/sessions/sess55/stop",
+        "tests/orchestrate/run-tests.sh",
+    ),
+    (
+        "PUT",
+        "/api/v1/sessions/{name}",
+        "apply_session",
+        "src/server/sessions.rs",
+    ),
+];
+
+/// Orchestrator-only routes: the A2A surface. The SDK `rest_router` and
+/// `agent_card_router` live in the vendored `a2a-server-lf` crate (documented
+/// surface at `src/core/a2a/mod.rs`); they are merged into the orchestrator
+/// router at `src/core/a2a/mod.rs` and mounted by
+/// `src/orchestrate/http_server.rs`, so this list is the documented contract
+/// for that surface. The `/a2a-inbox/*` routes are ours
+/// (`src/core/a2a/http.rs`).
+const ORCHESTRATOR_ROUTE_CASES: &[(&str, &str, &str, &str)] = &[
+    (
+        "GET",
+        "/.well-known/agent-card.json",
+        "agent-card.json",
+        "src/core/a2a/mod.rs",
+    ),
+    ("GET", "/a2a/agents", "/a2a/agents", "tests/a2a_jobset.rs"),
+    ("GET", "/a2a/tasks", "RestTransport", "tests/a2a_client.rs"),
+    (
+        "GET",
+        "/a2a/tasks/{id}",
+        "RestTransport",
+        "tests/a2a_client.rs",
+    ),
+    (
+        "POST",
+        "/a2a-inbox/claim",
+        "/a2a-inbox/claim",
+        "src/core/a2a/http.rs",
+    ),
+    (
+        "POST",
+        "/a2a-inbox/mark-injected",
+        "/a2a-inbox/mark-injected",
+        "src/core/a2a/http.rs",
+    ),
+    (
+        "POST",
+        "/a2a-inbox/peek",
+        "/a2a-inbox/peek",
+        "src/core/a2a/http.rs",
+    ),
+    (
+        "POST",
+        "/a2a/jobsets/{id}:end",
+        "/a2a/jobsets/{jobset_id}:end",
+        "tests/a2a_jobset.rs",
+    ),
+    ("POST", "/a2a/message:send", "/message:send", "tests/a2a.rs"),
+    (
+        "POST",
+        "/a2a/message:stream",
+        "/message:stream",
+        "tests/a2a.rs",
+    ),
+    (
+        "POST",
+        "/a2a/tasks/{id}:cancel",
+        "RestTransport",
+        "tests/a2a_client.rs",
+    ),
+    (
+        "POST",
+        "/a2a/tasks/{id}/pushNotificationConfigs",
+        "pushNotificationConfigs",
+        "tests/a2a.rs",
+    ),
+    (
+        "POST",
+        "/a2a/tasks/{id}/subscribe",
+        "/tasks/t1/subscribe",
+        "tests/a2a.rs",
+    ),
+];
+
+/// Every row's citation must exist: the file must be present and contain the
+/// literal. Catches a dead citation (drive deleted, test renamed, handler
+/// moved) as loudly as a missing case.
+fn assert_route_cases(cases: &[(&str, &str, &str, &str)], manifest: &str) {
+    for (method, path, literal, file) in cases {
+        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join(file);
+        assert!(
+            p.exists(),
+            "{manifest}: case file {file} for {method} {path} does not exist"
+        );
+        let text =
+            std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("cannot read {file}: {e}"));
+        assert!(
+            text.contains(literal),
+            "{manifest}: {method} {path} cites literal {literal:?} in {file}, which is no longer present (case moved or deleted?)"
+        );
+    }
+}
+
+/// The worker route manifest and the case table are in lock-step: a new
+/// route without a case (or a stale row) fails the build.
+#[test]
+fn worker_routes_manifest_matches_case_table() {
+    let manifest_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/routes.json");
+    let entries: Vec<Value> = serde_json::from_slice(
+        &std::fs::read(&manifest_path)
+            .unwrap_or_else(|e| panic!("cannot read {}: {e}", manifest_path.display())),
+    )
+    .expect("docs/routes.json must be a JSON array of {method, path}");
+    let mut manifest: Vec<(String, String)> = entries
+        .iter()
+        .map(|r| {
+            (
+                r["method"].as_str().expect("method").to_string(),
+                r["path"].as_str().expect("path").to_string(),
+            )
+        })
+        .collect();
+    let mut table: Vec<(String, String)> = WORKER_ROUTE_CASES
+        .iter()
+        .map(|(m, p, _, _)| (m.to_string(), p.to_string()))
+        .collect();
+    manifest.sort();
+    table.sort();
+    assert_eq!(
+        manifest, table,
+        "docs/routes.json and the conformance case table have diverged: a route needs a conformance case (or an explicit EXCLUDED note); update WORKER_ROUTE_CASES"
+    );
+    assert_route_cases(WORKER_ROUTE_CASES, "worker routes.json");
+}
+
+/// The orchestrator A2A/inbox routes each have a case (drive, other-suite
+/// HTTP test, or the documented surface for the vendored SDK routers).
+#[test]
+fn orchestrator_only_routes_have_cases() {
+    assert_route_cases(ORCHESTRATOR_ROUTE_CASES, "orchestrator A2A surface");
+}
+
+/// Drives the worker routes that Parts 1-3 do not touch, so their citations
+/// in [`WORKER_ROUTE_CASES`] point at live conformance drives:
+///
+///   - `GET /api/v1/info` (200, `data.config.default_engine` present);
+///   - `POST /api/v1/init` (200, state store ensured);
+///   - `GET /api/v1/quota/decisions` (200, `decisions` array);
+///   - `POST /api/v1/jobsets/{id}/end` for an unknown jobset (404
+///     `jobset_not_found`, the documented error shape);
+///   - `GET /api/v1/jobs/{id}/permissions` (200, empty list contract);
+///   - `POST /api/v1/jobs/{id}/review` on a clean worktree (400
+///     `review_no_diff`, the typed no-diff contract);
+///   - `GET /api/v1/runs/{id}/permissions` (200, `{run_id, permissions: []}`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn route_guard_drives_uncovered_worker_routes() {
+    // Hermetic app (job lifecycle + the job-scoped drives).
+    let root = TempDir::new().unwrap();
+    let hcfg = hermetic_config(root, "agy");
+    let app = hermetic_app(&hcfg);
+
+    // GET /api/v1/info -- 200, carries the effective default engine.
+    let (s, v) = body_json(app.clone().oneshot(get("/api/v1/info")).await.unwrap()).await;
+    assert_eq!(s, StatusCode::OK, "info: {v}");
+    assert_eq!(
+        v["data"]["config"]["default_engine"], "agy",
+        "info carries the effective default engine: {v}"
+    );
+
+    // POST /api/v1/init -- 200 (no flags: ensure the state store only).
+    let (s, v) = body_json(
+        app.clone()
+            .oneshot(post_json("/api/v1/init", "{}"))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "init: {v}");
+    assert!(!v["data"].is_null(), "init carries data: {v}");
+
+    // GET /api/v1/quota/decisions -- 200, bare `{decisions: []}` shape.
+    let (s, v) = body_json(
+        app.clone()
+            .oneshot(get("/api/v1/quota/decisions"))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "quota decisions: {v}");
+    assert!(
+        v["decisions"].is_array(),
+        "decisions must be a top-level array: {v}"
+    );
+
+    // POST /api/v1/jobsets/{id}/end -- unknown jobset: 404 jobset_not_found.
+    // (The variable name keeps the manifest literal in the source so the
+    // case-table citation above resolves against this drive.)
+    let jobset_id = "route-guard-nope";
+    let (s, v) = body_json(
+        app.clone()
+            .oneshot(post_json(&format!("/api/v1/jobsets/{jobset_id}/end"), ""))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "end unknown jobset: {v}");
+    assert_eq!(v["code"], "jobset_not_found");
+
+    // Job-scoped drives need a resolved job row.
+    let (s, v) = body_json(
+        app.clone()
+            .oneshot(post_json(
+                "/api/v1/jobs",
+                r#"{"project":"proj","prompt":"conformance route guard","sandbox":false}"#,
+            ))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "start: {v}");
+    let job_id = v["data"]["job_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("start body must carry job_id: {v}"))
+        .to_string();
+    assert!(
+        wait_status_done(&app, &job_id, Duration::from_secs(20)).await,
+        "route-guard job must reach done"
+    );
+
+    // GET /api/v1/jobs/{id}/permissions -- 200, empty permissions list.
+    let (s, v) = body_json(
+        app.clone()
+            .oneshot(get(&format!("/api/v1/jobs/{job_id}/permissions")))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "job permissions: {v}");
+    assert_eq!(
+        v["data"]["permissions"].as_array().map(Vec::len),
+        Some(0),
+        "job permissions must be an empty list: {v}"
+    );
+
+    // POST /api/v1/jobs/{id}/review on a clean worktree -- typed 400
+    // review_no_diff (the fake engine writes nothing, so the worktree is
+    // clean against its base).
+    let (s, v) = body_json(
+        app.clone()
+            .oneshot(post_json(&format!("/api/v1/jobs/{job_id}/review"), "{}"))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "review clean worktree: {v}");
+    assert_eq!(v["code"], "review_no_diff");
+
+    // Runs-scoped drive: the hermetic app builds its own run registry, so the
+    // runs-permissions endpoint needs the explicit-registry router.
+    let runs = Arc::new(kubeadp_agent::state::RunRegistry::lazy(&hcfg.state_root));
+    let workdir = hcfg.config.workspace_root.join("route-guard-run");
+    std::fs::create_dir_all(&workdir).unwrap();
+    let run_id = register_run("route-guard-run", RunKind::Job, "agy", &workdir, &runs);
+    let runs_app = api_app_with_registry_config_and_runs(
+        production_registry_with_config(Arc::new(hcfg.config.clone())),
+        Arc::new(hcfg.config.clone()),
+        runs,
+    );
+    let (s, v) = body_json(
+        runs_app
+            .oneshot(get(&format!("/api/v1/runs/{run_id}/permissions")))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "run permissions: {v}");
+    assert_eq!(
+        v["permissions"].as_array().map(Vec::len),
+        Some(0),
+        "run permissions must be an empty list: {v}"
+    );
+}

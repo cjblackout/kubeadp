@@ -145,6 +145,23 @@ fn config_section(config: &Config) -> (Value, Vec<String>) {
             .map(|m| m.permissions().mode() & 0o111 != 0)
             .unwrap_or(false);
 
+    // The engine new jobs default to (explicit config, else the job role
+    // default agy) and that engine's binary, probed like the agy one.
+    let default_engine = config
+        .default_engine
+        .clone()
+        .unwrap_or_else(|| "agy".to_string());
+    let default_engine_path: &std::path::Path = match default_engine.as_str() {
+        "claude" => &config.claude_path,
+        "opencode" => &config.opencode_path,
+        _ => &config.agy_path,
+    };
+    let default_engine_exists = default_engine_path.is_file();
+    let default_engine_executable = default_engine_exists
+        && std::fs::metadata(default_engine_path)
+            .map(|m| m.permissions().mode() & 0o111 != 0)
+            .unwrap_or(false);
+
     let mut lines = vec!["config".to_string()];
     lines.push(format!(
         "  workspace_root: {}",
@@ -232,6 +249,20 @@ fn config_section(config: &Config) -> (Value, Vec<String>) {
             "missing"
         }
     ));
+    lines.push(format!(
+        "  default_engine: {} -> {} ({})",
+        default_engine,
+        default_engine_path.display(),
+        if default_engine_exists {
+            if default_engine_executable {
+                "ok"
+            } else {
+                "not executable"
+            }
+        } else {
+            "missing"
+        }
+    ));
 
     let bank_rule = config
         .hindsight_bank
@@ -265,6 +296,10 @@ fn config_section(config: &Config) -> (Value, Vec<String>) {
             "agy_path": config.agy_path.display().to_string(),
             "agy_path_exists": agy_exists,
             "agy_path_executable": agy_executable,
+            "default_engine": default_engine,
+            "default_engine_path": default_engine_path.display().to_string(),
+            "default_engine_path_exists": default_engine_exists,
+            "default_engine_path_executable": default_engine_executable,
         }),
         lines,
     )

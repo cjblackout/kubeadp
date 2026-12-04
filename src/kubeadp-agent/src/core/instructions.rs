@@ -206,8 +206,9 @@ pub enum MaterializeOutcome {
 
 /// Materialises the full hierarchy for a run on an engine.
 ///
-/// `engine` is one of `"claude"` or `"agy"` (anything else is treated as
-/// `"claude"`, the historical driver). `home` is the effective run home
+/// `engine` is a registered engine id (`"agy"`, `"claude"`, `"opencode"`);
+/// an unregistered id falls back to `"agy"`, the job role default (a `None`
+/// job row is agy by the legacy-row convention). `home` is the effective run home
 /// (the process `HOME` for a trusted run, the `<sandbox-home>` path the way
 /// the sandbox exposes it for a sandboxed run). `workdir` is the run's
 /// working directory. `global_text`/`per_session_text` are the already-read
@@ -239,7 +240,7 @@ pub fn materialize(
     } else if let Ok(eng) = registry.resolve(crate::engine::RunKind::Session, Some(engine), None) {
         eng.materialize_instructions(home, workdir, global_text, per_session_text, &mut log)
     } else {
-        materialize_claude(home, workdir, global_text, per_session_text, &mut log)
+        materialize_agy(home, global_text, per_session_text, &mut log)
     };
     let outcome = if written {
         MaterializeOutcome::Written
@@ -747,7 +748,7 @@ pub fn job_materialize(
     meta: &crate::core::job::JobMetadata,
     log_path: &Path,
 ) {
-    let engine = meta.engine.as_deref().unwrap_or("claude");
+    let engine = meta.engine.as_deref().unwrap_or("agy");
     use crate::core::hindsight::append_to_log_file;
     let global = match read(&global_instructions_path()) {
         ReadOutcome::None => None,

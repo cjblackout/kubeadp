@@ -87,40 +87,43 @@ Sessions API endpoints (`/api/v1/sessions/*`) are dynamically attached via `rout
 
 Endpoints are classified as `native`, `emulated`, or `unsupported`:
 
-| Endpoint Key | Job | Session | `agy` Capability | `claude` Capability | Notes |
-|---|---|---|---|---|---|
-| `job.start` | Yes | No | Native | Native | Starts a job run |
-| `job.status` | Yes | No | Native | Native | Retrieves job state and metadata |
-| `job.list` | Yes | No | Native | Native | Lists existing jobs |
-| `job.kill` | Yes | No | Native | Native | Terminates active job run |
-| `job.retry` | Yes | No | Native | Native | Retries/resumes job on worktree |
-| `job.events` | Yes | No | Native | Native | Structured JSON event stream |
-| `job.result` | Yes | No | Native | Native | Returns final execution summary |
-| `session.start` | No | Yes | Emulated | Native | Initializes interactive session |
-| `session.stop` | No | Yes | Emulated | Native | Gracefully halts session |
-| `session.restart` | No | Yes | Emulated | Native | Restarts session process group |
-| `session.log` | No | Yes | Emulated | Native | Retrieves sanitized session log |
-| `session.message` | No | Yes | Emulated | Native | Delivers text message to session |
-| `interrupt` | Yes | Yes | Emulated | Emulated | Halts active execution turn (emulated for both after S2) |
-| `pause` | Yes | Yes | Emulated | Emulated | Freezes/unfreezes execution state (per-run flag + queue) |
-| `fork` | Yes | Yes | Emulated | Emulated | Copies worktree context to new run |
-| `compact` | Yes | Yes | Emulated | Emulated | Summarize history and restart |
-| `revert` | Yes | Yes | Emulated | Emulated | Restores worktree to checkpoint |
-| `todo` | Yes | Yes | Emulated | Emulated | Returns structured task todo list |
-| `workspace.*` | Yes | Yes | Native | Native | File inspection, diff, cat |
-| `a2a.send_message` | Yes | Yes | Emulated | Emulated | Sends outbound A2A message (queued to `.engine-message-queue` on the job surface) |
-| `a2a.inject` | Yes | Yes | Native | Native | Harness injects inbound A2A messages into the model context |
-| `permissions` | Yes | Yes | Unsupported | Unsupported | Returns `{"permissions": []}` (headless auto-approve); never a 501 |
+| Endpoint Key | Job | Session | `agy` Capability | `claude` Capability | `opencode` Capability | Notes |
+|---|---|---|---|---|---|---|
+| `job.start` | Yes | No | Native | Native | Native | Starts a job run |
+| `job.status` | Yes | No | Native | Native | Native | Retrieves job state and metadata |
+| `job.list` | Yes | No | Native | Native | Native | Lists existing jobs |
+| `job.kill` | Yes | No | Native | Native | Native | Terminates active job run |
+| `job.retry` | Yes | No | Native | Native | Native | Retries/resumes job on worktree |
+| `job.events` | Yes | No | Native | Native | Native | Structured JSON event stream |
+| `job.result` | Yes | No | Native | Native | Native | Returns final execution summary |
+| `session.start` | No | Yes | Emulated | Native | Emulated | Initializes interactive session |
+| `session.stop` | No | Yes | Emulated | Native | Emulated | Gracefully halts session |
+| `session.restart` | No | Yes | Emulated | Native | Emulated | Restarts session process group |
+| `session.log` | No | Yes | Emulated | Native | Emulated | Retrieves sanitized session log |
+| `session.message` | No | Yes | Emulated | Native | Emulated | Delivers text message to session |
+| `interrupt` | Yes | Yes | Emulated | Emulated | Emulated | Halts active execution turn (emulated for all three after S2) |
+| `pause` | Yes | Yes | Emulated | Emulated | Emulated | Freezes/unfreezes execution state (per-run flag + queue) |
+| `fork` | Yes | Yes | Emulated | Emulated | Emulated | Copies worktree context to new run |
+| `compact` | Yes | Yes | Emulated | Emulated | Emulated | Summarize history and restart |
+| `revert` | Yes | Yes | Emulated | Emulated | Emulated | Restores worktree to checkpoint |
+| `todo` | Yes | Yes | Emulated | Emulated | Emulated | Returns structured task todo list |
+| `workspace.*` | Yes | Yes | Native | Native | Native | File inspection, diff, cat |
+| `a2a.send_message` | Yes | Yes | Emulated | Emulated | Emulated | Sends outbound A2A message (queued to `.engine-message-queue` on the job surface) |
+| `a2a.inject` | Yes | Yes | Native | Native | Native | Harness injects inbound A2A messages into the model context |
+| `permissions` | Yes | Yes | Unsupported | Unsupported | Unsupported | Returns `{"permissions": []}` (headless auto-approve); never a 501 |
 
 > The `interrupt`/`pause`/`fork`/`a2a.send_message` rows above show the
-> *effective* (post-S2 emulation) values. SPEC.md §5.5, a locked normative
-> table, still records the historical values for `agy.pause` (native),
-> `agy.fork` (unsupported), `claude.interrupt` (native), `claude.pause`
-> (unsupported), `claude.fork` (unsupported) and `claude.a2a.send_message`
-> (native); those SPEC.md rows are the KNOWN_GAPS the conformance suite pins
-> (see §8) and are not edited here. In SPEC.md §3.4, the normative table matches:
-> claude has native `job.list`, `job.kill`, `job.result`, and `workspace.*`;
-> `interrupt`, `pause`, and `fork` are emulated for both engines; `permissions`
+> *effective* (post-S2 emulation) values. The `opencode` column mirrors the
+> `agy` column (opencode has no native session surface; its session mode is a
+> supervised headless `opencode serve` driven through the same emulation
+> layer). SPEC.md §5.5, a locked normative table, still records the
+> historical values for `agy.pause` (native), `agy.fork` (unsupported),
+> `claude.interrupt` (native), `claude.pause` (unsupported), `claude.fork`
+> (unsupported) and `claude.a2a.send_message` (native); those SPEC.md rows
+> are the KNOWN_GAPS the conformance suite pins (see §8) and are not edited
+> here. In SPEC.md §3.4, the normative table matches: claude has native
+> `job.list`, `job.kill`, `job.result`, and `workspace.*`; `interrupt`,
+> `pause`, and `fork` are emulated for all three engines; `permissions`
 > route answers 200 with an empty list; run-control route handlers have no
 > hard-coded 501 arm.
 

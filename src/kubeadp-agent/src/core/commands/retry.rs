@@ -13,15 +13,26 @@ use crate::core::hindsight::{
     append_to_log_file, execute_recall, extract_prompt_text, parse_recall_response,
     prepend_recalled_context, validate_hindsight_config, validate_hindsight_query,
 };
-use crate::core::job::{
-    compute_status, extract_conversation_id_from_log, restore_conversation_id, JobMetadata,
-    JobStatus,
-};
+#[cfg(not(feature = "engine"))]
+use crate::core::job::extract_conversation_id_from_log;
+use crate::core::job::{compute_status, restore_conversation_id, JobMetadata, JobStatus};
 use crate::core::output::CommandOutput;
 use crate::core::runner::{launch_background_job, PROMPT_ARGV_MAX_BYTES};
 
 pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
     let mut meta = JobMetadata::resolve(&config.state_root, &args.job_id)?;
+
+    // The engine this job runs on: the recorded engine, else the job role
+    // default (a `None` row is agy by the legacy-row convention). Drives
+    // engine-specific conversation recovery, the E4 drain and quota
+    // admission below.
+    #[cfg(feature = "engine")]
+    let job_engine: std::sync::Arc<dyn crate::engine::Engine> = {
+        let registry = crate::engine::EngineRegistry::with_builtin(config);
+        registry
+            .for_job(&meta)
+            .unwrap_or_else(|_| registry.engine("agy").expect("agy is a builtin engine"))
+    };
     let status = compute_status(&meta, &config.state_root);
 
     // A follow-up turn: continue the same conversation with a NEW prompt
@@ -157,9 +168,15 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
         "pid": serde_json::Value::Null,
     }));
 
-    // Look for conversation ID from previous log if not already recorded
+    // Look for a conversation ID from the previous run if not already
+    // recorded. Dispatched through the job's engine: agy and opencode
+    // parse their run log, claude keeps its row-only convention.
     if meta.conversation_id.is_none() {
-        if let Some(conv_id) = extract_conversation_id_from_log(&log_path) {
+        #[cfg(feature = "engine")]
+        let conv_id = job_engine.conversation_id(&meta);
+        #[cfg(not(feature = "engine"))]
+        let conv_id = extract_conversation_id_from_log(&log_path);
+        if let Some(conv_id) = conv_id {
             output.push_out(format!(
                 "Discovered conversation ID '{}' from previous run log.",
                 conv_id
@@ -172,8 +189,14 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
     // never landed (agy was killed mid-run). Before refusing, search agy's
     // own conversation store for the conversation this prompt started; a
     // recovered ID is only used when exactly one candidate conversation
-    // contains the prompt (never a guess).
-    if meta.conversation_id.is_none() {
+    // contains the prompt (never a guess). The store lives under agy's home,
+    // so this recovery only applies to agy jobs.
+    #[cfg(feature = "engine")]
+    let is_agy_job = job_engine.id() == "agy";
+    #[cfg(not(feature = "engine"))]
+    let is_agy_job = meta.engine.is_none() || meta.engine.as_deref() == Some("agy");
+    let mut searched_agy_store = false;
+    if meta.conversation_id.is_none() && is_agy_job {
         // The conversation on disk was started by the ORIGINAL prompt
         // (a follow-up prompt was never sent to agy), so the marker always
         // comes from the stored prompt, not from `--prompt`.
@@ -191,6 +214,7 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
             if let Some(dir) =
                 agy_conversations::effective_conversations_dir(config.agy_home.as_deref())
             {
+                searched_agy_store = true;
                 let claimed = agy_conversations::claimed_conversation_ids(&config.state_root);
                 if let Some(conv_id) = agy_conversations::find_conversation_id(
                     &dir,
@@ -225,19 +249,31 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
     // resolution without an explicit conversation ID. Refuse cleanly here rather than launching
     // a background process that cannot proceed.
     if meta.conversation_id.is_none() {
-        return Err(crate::core::error::AgentRunError::invalid(
-            "retry_no_conversation",
+        // Only claim the store search actually ran: it is agy-specific, and
+        // a claude/opencode job was never searched.
+        let message = if searched_agy_store {
             format!(
                 "Cannot retry job '{}': no conversation ID was captured from the previous run \
-                 (also searched agy's conversation files), and \
-                 agent-run currently requires an explicit conversation ID to resume a session headlessly. \
-                 This job cannot be resumed automatically; inspect its log with 'agent-run log {}' and \
-                 start a fresh job with 'agent-run start' instead.",
+                  (also searched agy's conversation files), and \
+                  agent-run currently requires an explicit conversation ID to resume a session headlessly. \
+                  This job cannot be resumed automatically; inspect its log with 'agent-run log {}' and \
+                  start a fresh job with 'agent-run start' instead.",
                 args.job_id,
                 args.job_id
-            ),
-        )
-        .into());
+            )
+        } else {
+            format!(
+                "Cannot retry job '{}': no conversation ID was captured from the previous run, and \
+                  agent-run currently requires an explicit conversation ID to resume a session headlessly. \
+                  This job cannot be resumed automatically; inspect its log with 'agent-run log {}' and \
+                  start a fresh job with 'agent-run start' instead.",
+                args.job_id,
+                args.job_id
+            )
+        };
+        return Err(
+            crate::core::error::AgentRunError::invalid("retry_no_conversation", message).into(),
+        );
     }
 
     // Captured before the in-memory bump below: the conditional claim UPDATE
@@ -360,8 +396,8 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
     #[cfg(feature = "engine")]
     {
         if let Some(prompt) = retry_prompt.as_mut() {
-            let engine = meta.engine.as_deref().unwrap_or("agy").to_string();
-            let run = crate::engine::run::Run::from_job(&meta, &engine, &config.state_root);
+            let run =
+                crate::engine::run::Run::from_job(&meta, &job_engine.id(), &config.state_root);
             match crate::engine::emulate::queue::drain(&run) {
                 Ok(queued) if !queued.is_empty() => {
                     let delivered = format!("\n\n{}", queued.join("\n"));
@@ -434,6 +470,11 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
     {
         let _slot_guard = crate::core::commands::start::parallel_slot_lock();
         check_parallel_limit(config)?;
+        #[cfg(feature = "engine")]
+        let quota_engine_id = job_engine.id();
+        #[cfg(feature = "engine")]
+        let quota_engine = quota_engine_id.as_str();
+        #[cfg(not(feature = "engine"))]
         let quota_engine = meta
             .engine
             .as_deref()
