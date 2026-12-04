@@ -5,6 +5,7 @@ import { http, HttpResponse } from 'msw';
 import { server } from '../../mocks/server';
 import { renderWithProviders } from '../../test/utils';
 import AgentDetailPage from '../AgentDetailPage';
+import ToastContainer from '../../components/ToastContainer';
 import { Route, Routes } from 'react-router-dom';
 
 vi.mock('../../components/YamlViewer', () => ({
@@ -23,9 +24,12 @@ vi.mock('../../components/SessionTerminal', () => ({
 
 function renderAgentDetailPage(namespace: string, name: string, query = '') {
   return renderWithProviders(
-    <Routes>
-      <Route path="/agents/:namespace/:name" element={<AgentDetailPage />} />
-    </Routes>,
+    <>
+      <Routes>
+        <Route path="/agents/:namespace/:name" element={<AgentDetailPage />} />
+      </Routes>
+      <ToastContainer />
+    </>,
     { initialEntries: [`/agents/${namespace}/${name}${query}`] }
   );
 }
