@@ -71,9 +71,10 @@ class Environment:
         return PodFS(self.cluster, pod_name, self.namespace, self.workdir_root)
 
     def create_job(self, case_id: str, engine: str, scenario: str, prompt: str,
-                   agent: str = "mock-agent", description: str = "",
+                   agent: Optional[str] = "mock-agent", description: str = "",
                    spec: Optional[Dict[str, Any]] = None,
-                   max_runtime: Optional[float] = None) -> Dict[str, Any]:
+                   max_runtime: Optional[float] = None,
+                   spec_override: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         # A monotonically-increasing suffix keeps job names unique even when a
         # case creates several jobs in the same second (a collision would make
         # them overwrite one another in the cluster object store and mask the
@@ -85,18 +86,23 @@ class Environment:
         # Real mode is self-contained: the mock-engine Agents are not
         # pre-installed. Provision the Agent for this (agent, engine) once, and
         # point the Job at the real, per-engine Agent name.
-        if self.mode == "real":
+        if self.mode == "real" and agent is not None:
             agent = real_agent_name(agent, engine)
             key = (agent, engine)
             if key not in self._provisioned:
                 self.cluster.provision_agent(self.namespace, agent, engine, self.mocks_dir)
                 self._provisioned.add(key)
-        s = {
-            "agentRef": agent,
-            "description": description or ("scenario:%s" % scenario),
-        }
-        if spec:
-            s.update(spec)
+        if spec_override is not None:
+            # A case supplies the whole spec verbatim (e.g. an incomplete Job
+            # CR with no agentRef to exercise admission rejection).
+            s = dict(spec_override)
+        else:
+            s = {
+                "agentRef": agent,
+                "description": description or ("scenario:%s" % scenario),
+            }
+            if spec:
+                s.update(spec)
         job = self.cluster.create_job(name, self.namespace, s, scenario, engine, prompt,
                                       max_runtime=max_runtime)
         return job

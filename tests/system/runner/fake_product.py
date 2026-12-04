@@ -65,6 +65,52 @@ QUOTA_MARKERS = [
 ]
 
 
+# ---------------------------------------------------------------------------
+# J5/J6 engine capability matrix.
+# Flags mirror src/kubeadp-agent/src/engine/mod.rs: only agy supports native
+# auth and remote control. The model list is per engine and never falls back
+# across engines (server/mod.rs models_cmd: "never a cross-engine fallback").
+# ---------------------------------------------------------------------------
+ENGINE_MODELS = {
+    "agy": [("mock-model-a", "Mock Model A"), ("mock-model-b", "Mock Model B")],
+    "claude": [("mock-model-a", "Mock Model A")],
+    "opencode": [("mock/provider-a", "Mock Provider A"),
+                 ("mock/provider-b", "Mock Provider B")],
+}
+ENGINE_SUPPORTS = {
+    "agy": {"auth": True, "remote_control": True},
+    "claude": {"auth": False, "remote_control": False},
+    "opencode": {"auth": False, "remote_control": False},
+}
+
+
+def disk_stats(root: str) -> Dict[str, Any]:
+    """Mirror the worker's disk_usage (core/commands/info.rs, statvfs)."""
+    st = os.statvfs(root)
+    frsize = st.f_frsize or 1
+    total = st.f_blocks * frsize
+    free = st.f_bfree * frsize
+    avail = st.f_bavail * frsize
+    used = total - free
+    pct = (used / total * 100.0) if total else 0.0
+    return {"total_bytes": total, "used_bytes": used, "available_bytes": avail,
+            "used_percent": pct}
+
+
+def _instructions_state() -> Dict[str, Any]:
+    """Mirror core/commands/info.rs instructions_section: whether the worker's
+    global instruction file is loaded, and if not, why (content never exposed)."""
+    env = os.environ.get("KUBEADP_INSTRUCTIONS_FILE", "")
+    if env:
+        if os.path.isfile(env):
+            return {"state": "loaded", "path": env, "size_bytes": os.path.getsize(env)}
+        return {"state": "missing", "path": env}
+    default = "/etc/kubeadp-agent/instructions/global.md"
+    if os.path.isfile(default):
+        return {"state": "loaded", "path": default, "size_bytes": os.path.getsize(default)}
+    return {"state": "not_configured", "path": default}
+
+
 def _engine_mock(engine: str) -> str:
     return os.path.join(MOCKS_DIR, engine)
 
@@ -601,6 +647,21 @@ class FakeCluster:
             },
         }
         self.apply(obj)
+        # Admission rejects an incomplete Job CR (api/v1alpha1/job_types.go):
+        # a Job without an agentRef (or templateRef) cannot be scheduled, so it
+        # is marked invalid up front -- never left dangling or silently running.
+        if not ((spec or {}).get("agentRef") or (spec or {}).get("templateRef")):
+            job = self.get("job", name, namespace)
+            job["status"]["phase"] = "Failed"
+            job["status"]["reason"] = "InvalidSpec"
+            job["status"]["message"] = "Job spec is incomplete: agentRef is required"
+            job["status"]["completionTime"] = time.strftime("%Y-%m-%dT%H:%M:%SZ")
+            job["status"]["conditions"] = [{
+                "type": "Valid", "status": "False", "reason": "MissingAgentRef",
+                "message": "Job spec is incomplete: agentRef is required"}]
+            job["status"].pop("podName", None)
+            self.objects[("job", namespace, name)] = job
+            return job
         seed_project_repos(wt, self._project_for(spec, namespace))
         # Admission (job_controller.go: capacity then quota): an Agent with
         # maxConcurrentJobs keeps at most that many jobs Running; the rest
@@ -790,6 +851,100 @@ class FakeCluster:
     def pod_for_job(self, pod_name: str, namespace: str) -> Optional[str]:
         return pod_name
 
+    # -- J5: failure / restart / lost-job mechanics -------------------------
+    def disk_stats(self, root: str) -> Dict[str, Any]:
+        return disk_stats(root)
+
+    def default_disk(self) -> Dict[str, Any]:
+        """The filesystem the fake worker pod mounts: the fake workdir root."""
+        return disk_stats(self.root)
+
+    def restart_worker_job(self, name: str, namespace: str,
+                           persist: bool = True) -> Dict[str, Any]:
+        """Simulate the worker pod restarting for a job.
+
+        With persistence the job's state root (conversationId, worker log and
+        result written to disk) survives and the job re-enters Running (the
+        controller re-attaches to the persisted run). Without persistence the
+        worker comes back with no state for the job: the controller cannot
+        verify liveness and marks it lost (Phase Failed, Reason JobLost,
+        worker.status 'lost') -- it never stays Running forever
+        (internal/controller/job_state.go: JobDecisionLost)."""
+        job = self.get("job", name, namespace)
+        if job is None:
+            raise ClusterError("no such job %s" % name)
+        worker = job["status"].setdefault("worker", {})
+        if persist:
+            # A running job's state survives on disk: the controller re-attaches
+            # and it simply keeps Running (a lost job re-enters Running here).
+            if worker.get("status") == "lost":
+                worker["status"] = "running"
+                job["status"]["phase"] = "Running"
+                job["status"].pop("reason", None)
+                job["status"].pop("message", None)
+                job["status"]["conditions"] = []
+        else:
+            worker["status"] = "lost"
+            job["status"]["phase"] = "Failed"
+            job["status"]["reason"] = "JobLost"
+            job["status"]["message"] = ("Job %s lost: no positive liveness evidence "
+                                        "within max staleness" % name)
+            job["status"]["completionTime"] = time.strftime("%Y-%m-%dT%H:%M:%SZ")
+            job["status"]["conditions"] = []
+        self.objects[("job", namespace, name)] = job
+        return job
+
+    def stall_abort(self, name: str, namespace: str, attempts: int = 2) -> Dict[str, Any]:
+        """The controller's final stall decision (job_state.go: after
+        spec.stallPolicy.maxRetries stalled attempts the job is ABORTED, not
+        left Running): Phase Failed, Reason JobStalled, the run is incomplete.
+        The earlier backoff/restarts are the intermediate Waiting/Restarting
+        phases; this is the terminal outcome a stalled job must reach."""
+        job = self.get("job", name, namespace)
+        if job is None:
+            raise ClusterError("no such job %s" % name)
+        worker = job["status"].setdefault("worker", {})
+        worker["status"] = "stalled"
+        job["status"]["phase"] = "Failed"
+        job["status"]["reason"] = "JobStalled"
+        job["status"]["message"] = "aborted after %d stalled attempts" % attempts
+        job["status"]["completionTime"] = time.strftime("%Y-%m-%dT%H:%M:%SZ")
+        job["status"]["conditions"] = [{
+            "type": "Stalled", "status": "True", "reason": "Aborted",
+            "message": "aborted after %d stalled attempts" % attempts}]
+        self.objects[("job", namespace, name)] = job
+        return job
+
+    def restart_controller(self) -> None:
+        """Simulate the operator restarting: no state is lost (the API server is
+        the source of truth), so a job mid-run keeps running; nothing changes
+        for a job already at a terminal phase."""
+        for obj in self.objects.values():
+            if obj.get("kind") != "Job":
+                continue
+            status = obj.get("status") or {}
+            if status.get("phase") == "Running" and \
+                    (status.get("worker") or {}).get("status") not in ("running", "paused", "lost"):
+                raise ClusterError("controller restart lost a running job's state")
+
+    def purge_job_row(self, name: str, namespace: str) -> None:
+        """Simulate the worker losing its in-memory row for a job (the worker
+        restarts without persistence and forgets the job). The Job CR stays,
+        so the controller must classify the job as lost -- it cannot keep it
+        Running with no reachable worker state."""
+        job = self.get("job", name, namespace)
+        if job is None:
+            raise ClusterError("no such job %s" % name)
+        worker = job["status"].setdefault("worker", {})
+        worker["status"] = "lost"
+        job["status"]["phase"] = "Failed"
+        job["status"]["reason"] = "JobLost"
+        job["status"]["message"] = ("Job %s lost: no positive liveness evidence "
+                                    "within max staleness" % name)
+        job["status"]["completionTime"] = time.strftime("%Y-%m-%dT%H:%M:%SZ")
+        job["status"]["conditions"] = []
+        self.objects[("job", namespace, name)] = job
+
     def _run_job(self, job: Dict[str, Any], scenario: str, engine: str, prompt: str,
                  max_runtime: Optional[float] = None) -> None:
         name = job["metadata"]["name"]
@@ -885,6 +1040,31 @@ class FakeREST(RESTMixin):
         if m and method == "GET":
             agent = m.group(1)
             return self._ok(self.cluster.worker_projects(agent, self.namespace))
+        m = re.match(
+            r"^/api/v1/namespaces/[^/]+/agents/([^/]+)/worker/"
+            r"(models|auth/status|auth/start|auth/code|auth/cancel|quota|quota/refresh"
+            r"|info|capabilities|remote-control/status|remote-control/enable|remote-control/disable)$",
+            path)
+        if m:
+            agent, sub = m.group(1), m.group(2)
+            handler = {
+                "models": self._w_models,
+                "auth/status": self._w_auth_status,
+                "auth/start": self._w_auth_start,
+                "auth/code": self._w_auth_code,
+                "auth/cancel": self._w_auth_cancel,
+                "quota": self._w_quota,
+                "quota/refresh": self._w_quota_refresh,
+                "info": self._w_info,
+                "capabilities": self._w_capabilities,
+                "remote-control/status": self._w_rc_status,
+                "remote-control/enable": self._w_rc_enable,
+                "remote-control/disable": self._w_rc_disable,
+            }[sub]
+            return handler(agent, body, params)
+        m = re.match(r"^/api/v1/namespaces/[^/]+/agents/([^/]+)/quota/refresh$", path)
+        if m and method == "POST":
+            return self._w_quota_refresh(m.group(1), body, params)
         m = re.match(r"^/api/v1/namespaces/[^/]+/jobs/([^/]+)$", path)
         if m and method == "GET":
             job = self._job(m.group(1))
@@ -929,6 +1109,108 @@ class FakeREST(RESTMixin):
         if data_lines:
             events.append((kind, "\n".join(data_lines)))
         return status, events
+
+    # -- agent-worker proxy routes (J6: the worker's own surfaces) --------
+    # The controller proxies these to the agent's worker; the engine is the
+    # agent's spec.engine (never another agent's, never a cross-engine
+    # fallback -- server/mod.rs models_cmd / check_auth_supported /
+    # check_remote_control_supported).
+    def _agent_engine(self, agent: str) -> str:
+        agent_obj = self.cluster.get("agent", agent, self.namespace)
+        engine = ((agent_obj or {}).get("spec") or {}).get("engine", "") or "agy"
+        return engine
+
+    def _w_unsupported(self, kind: str, engine: str):
+        return self._ok({"error": "%s is not supported by engine %s" % (kind, engine),
+                         "code": "unsupported"}, 501)
+
+    def _w_models(self, agent, body, params):
+        engine = self._agent_engine(agent)
+        models = [{"id": mid, "label": label} for mid, label in ENGINE_MODELS.get(engine, [])]
+        return self._ok({"stdout_lines": [], "stderr_lines": [], "exit_code": 0,
+                         "data": {"models": models}})
+
+    def _w_auth_status(self, agent, body, params):
+        engine = self._agent_engine(agent)
+        if not ENGINE_SUPPORTS.get(engine, {}).get("auth"):
+            return self._w_unsupported("auth", engine)
+        return self._ok({"data": {"authenticated": False}})
+
+    def _w_auth_start(self, agent, body, params):
+        engine = self._agent_engine(agent)
+        if not ENGINE_SUPPORTS.get(engine, {}).get("auth"):
+            return self._w_unsupported("auth", engine)
+        return self._ok({"data": {"authenticated": False,
+                                  "oauth_url": "https://auth.mock/%s/start" % engine}})
+
+    def _w_auth_code(self, agent, body, params):
+        engine = self._agent_engine(agent)
+        if not ENGINE_SUPPORTS.get(engine, {}).get("auth"):
+            return self._w_unsupported("auth", engine)
+        return self._ok({"data": {"authenticated": True}})
+
+    def _w_auth_cancel(self, agent, body, params):
+        engine = self._agent_engine(agent)
+        if not ENGINE_SUPPORTS.get(engine, {}).get("auth"):
+            return self._w_unsupported("auth", engine)
+        return self._ok({"cancelled": True})
+
+    def _w_quota(self, agent, body, params):
+        engine = self._agent_engine(agent)
+        return self._ok({"buckets": [{"name": "requests", "limit": 1000, "used": 12}],
+                         "fetched_at": "2026-01-01T10:00:00Z",
+                         "pacing": {"active": False},
+                         "snapshots": [{"engine": engine, "account": "mock",
+                                         "requests": {"limit": 1000, "used": 12}}],
+                         "decision": {"allowed": True, "reason": "within quota"}})
+
+    def _w_quota_refresh(self, agent, body, params):
+        engine = self._agent_engine(agent)
+        if isinstance(body, dict) and body:
+            bad = body.get("engine", "")
+            if bad and bad not in ("agy", "claude", "opencode"):
+                return self._ok({"error": "unknown engine %s" % bad,
+                                 "code": "invalid_engine"}, 400)
+        return self._ok({"snapshots": [{"engine": engine, "account": "mock",
+                                         "requests": {"limit": 1000, "used": 12}}],
+                         "decision": {"allowed": True, "reason": "within quota"},
+                         "fetched_at": "2026-01-01T10:00:01Z"})
+
+    def _w_info(self, agent, body, params):
+        engine = self._agent_engine(agent)
+        disk = self.cluster.default_disk()
+        return self._ok({"stdout_lines": [], "stderr_lines": [], "exit_code": 0,
+                         "data": {"engine": engine,
+                                  "disk": {"workspace_root": dict(disk),
+                                           "state_root": dict(disk)},
+                                  "instructions": _instructions_state(),
+                                  "mounts": ["/workspace", "/mocks"],
+                                  "workspace_root": self.cluster.root}})
+
+    def _w_capabilities(self, agent, body, params):
+        engine = self._agent_engine(agent)
+        sup = ENGINE_SUPPORTS.get(engine, {})
+        return self._ok({"data": {engine: {"auth": sup.get("auth", False),
+                                           "remote_control": sup.get("remote_control", False),
+                                           "models": "native"}}})
+
+    def _w_rc_status(self, agent, body, params):
+        engine = self._agent_engine(agent)
+        if not ENGINE_SUPPORTS.get(engine, {}).get("remote_control"):
+            return self._w_unsupported("remote control", engine)
+        return self._ok({"data": {"enabled": False}})
+
+    def _w_rc_enable(self, agent, body, params):
+        engine = self._agent_engine(agent)
+        if not ENGINE_SUPPORTS.get(engine, {}).get("remote_control"):
+            return self._w_unsupported("remote control", engine)
+        return self._ok({"data": {"enabled": True}})
+
+    def _w_rc_disable(self, agent, body, params):
+        engine = self._agent_engine(agent)
+        if not ENGINE_SUPPORTS.get(engine, {}).get("remote_control"):
+            return self._w_unsupported("remote control", engine)
+        return self._ok({"data": {"enabled": False}})
 
     # -- GET subresources (J1) --------------------------------------------
     def _r_get_log(self, job, name, body, params):

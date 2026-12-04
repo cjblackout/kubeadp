@@ -183,6 +183,25 @@ SCENARIOS = {
         },
         "model": "mock-model-b",
     },
+    # J6-07 (KA-123): a job whose model writes NO to-do list. The structured
+    # /todo endpoint must return an empty list (not a stale/foreign list and not
+    # an error). The model does one bit of file work and reports it.
+    "j6_todo_empty": {
+        "description": "do file work but never write a to-do list",
+        "files": [
+            ("todo-empty.md", "work without a todo list\n"),
+        ],
+        "result_text": "Worked without a to-do list.",
+        "status": "success",
+        "usage": {
+            "input_tokens": 200,
+            "output_tokens": 40,
+            "thinking_tokens": 0,
+            "cache_read_tokens": 0,
+            "total_tokens": 240,
+        },
+        "model": "mock-model-a",
+    },
     # J10: question - the model asks a question (no terminal result).
     "j10_question": {
         "description": "ask a question, no final answer",
