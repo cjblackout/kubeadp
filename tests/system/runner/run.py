@@ -34,11 +34,13 @@ sys.path.insert(0, os.path.join(ROOT, "tests", "system", "mocks"))
 import framework  # noqa: E402
 from framework import CaseSpec, CaseResult, discover_cases, run_case  # noqa: E402
 from rest import RestClient, make_real_rest  # noqa: E402
-from truth import Cluster, ClusterError, PodFS  # noqa: E402
+from truth import Cluster, ClusterError, PodFS, real_agent_name  # noqa: E402
 
 JOURNEYS_DIR = os.path.join(HERE, "..", "journeys")
 MOCKS_DIR = os.path.join(HERE, "..", "mocks")
 MATRIX_PATH = os.path.join(HERE, "..", "matrix.yaml")
+
+_JOB_SEQ = 0  # per-process job-name suffix (keeps same-second jobs distinct)
 
 
 class Environment:
@@ -50,6 +52,8 @@ class Environment:
         self.cluster = cluster
         self.rest = rest
         self.workdir_root = workdir_root
+        self.mocks_dir = MOCKS_DIR
+        self._provisioned = set()
 
     def pod_fs(self, job: Dict[str, Any]) -> PodFS:
         name = job["metadata"]["name"]
@@ -67,13 +71,34 @@ class Environment:
         return PodFS(self.cluster, pod_name, self.namespace, self.workdir_root)
 
     def create_job(self, case_id: str, engine: str, scenario: str, prompt: str,
-                   agent: str = "mock-agent", description: str = "") -> Dict[str, Any]:
-        name = "sys-%s-%s-%d" % (case_id.lower().replace("-", ""), engine, int(time.time()) % 100000)
-        spec = {
+                   agent: str = "mock-agent", description: str = "",
+                   spec: Optional[Dict[str, Any]] = None,
+                   max_runtime: Optional[float] = None) -> Dict[str, Any]:
+        # A monotonically-increasing suffix keeps job names unique even when a
+        # case creates several jobs in the same second (a collision would make
+        # them overwrite one another in the cluster object store and mask the
+        # capacity admission the queueing cases rely on).
+        global _JOB_SEQ
+        _JOB_SEQ += 1
+        name = "sys-%s-%s-%d-%d" % (case_id.lower().replace("-", ""), engine,
+                                    int(time.time()) % 100000, _JOB_SEQ)
+        # Real mode is self-contained: the mock-engine Agents are not
+        # pre-installed. Provision the Agent for this (agent, engine) once, and
+        # point the Job at the real, per-engine Agent name.
+        if self.mode == "real":
+            agent = real_agent_name(agent, engine)
+            key = (agent, engine)
+            if key not in self._provisioned:
+                self.cluster.provision_agent(self.namespace, agent, engine, self.mocks_dir)
+                self._provisioned.add(key)
+        s = {
             "agentRef": agent,
             "description": description or ("scenario:%s" % scenario),
         }
-        job = self.cluster.create_job(name, self.namespace, spec, scenario, engine, prompt)
+        if spec:
+            s.update(spec)
+        job = self.cluster.create_job(name, self.namespace, s, scenario, engine, prompt,
+                                      max_runtime=max_runtime)
         return job
 
 
@@ -124,7 +149,8 @@ def parse_args(argv: List[str]) -> argparse.Namespace:
     p.add_argument("--only", action="append", default=[], help="case id or substring; repeatable")
     p.add_argument("--self-proof", action="store_true", help="run against the fault-injecting stub; any passing case fails the run")
     p.add_argument("--fake", action="store_true", help="in-memory product with real mock engine binaries")
-    p.add_argument("--namespace", default="default")
+    p.add_argument("--namespace", default="kubeadp-system-test",
+                   help="dedicated namespace; a real run creates and deletes it and refuses one it did not create")
     p.add_argument("--workdir", default=os.path.join("/tmp", "kubeadp-system-%d" % os.getpid()))
     p.add_argument("--report-dir", default=os.path.join(HERE, "..", "reports"))
     p.add_argument("--engines", default="agy,claude,opencode")
@@ -157,6 +183,13 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     results: List[CaseResult] = []
     mode = "self-proof" if args.self_proof else ("fake" if args.fake else "real")
+    if mode == "real":
+        # Refuse a namespace that is not ours before any case touches it.
+        try:
+            Cluster().claim_namespace(args.namespace)
+        except ClusterError as e:
+            print("refusing to run: %s" % e)
+            return 2
     for case in selected:
         for engine in [e for e in case.engines if e in args.engine_list]:
             env = make_env(args)
@@ -188,6 +221,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     else:
         ok = summary["fail"] == 0 and summary["error"] == 0 and not holes
     print("reports: %s ; %s" % (json_path, junit_path))
+    if mode == "real":
+        # Self-contained run: clean up the namespace the runner provisioned.
+        try:
+            Cluster().teardown(args.namespace)
+        except Exception as e:  # noqa: BLE001
+            print("teardown: %s: %s" % (type(e).__name__, e))
     return 0 if ok else 1
 
 

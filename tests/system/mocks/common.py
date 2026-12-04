@@ -217,6 +217,13 @@ def write_file(base, rel, content):
         f.write(content)
 
 
+def todo_items(sc):
+    """The scenario's to-do list as the engines' native TodoWrite input: a list
+    of {content, status} (the native format has no per-item id)."""
+    return [{"content": t.get("content", ""), "status": t.get("status", "")}
+            for t in (sc or {}).get("todos") or []]
+
+
 def new_session_id(prefix):
     return prefix + uuid.uuid4().hex[:12]
 

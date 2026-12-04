@@ -97,10 +97,10 @@ describe('JobsPage', () => {
       expect(screen.getByText('gen-api-docs')).toBeInTheDocument();
     });
 
-    // Both adopted jobs render an origin chip that links to their session
+    // Both adopted jobs render an origin chip that links to the owning agent's session
     const sessionLinks = screen
       .getAllByRole('link')
-      .filter((a) => a.getAttribute('href') === '/sessions/test/s1');
+      .filter((a) => a.getAttribute('href') === '/agents/test/pod-agent?session=s1');
     expect(sessionLinks.length).toBe(2);
 
     // Direct job (no origin label): plain "direct" text, not a link

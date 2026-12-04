@@ -42,8 +42,8 @@ MATRIX_PATH = os.path.join(HERE, "matrix.yaml")
 
 J1 = {
     # job creation + status (case J1-01)
-    ("controller", "POST /api/v1/namespaces/{namespace}/jobs/"): ["J1-01"],
-    ("controller", "GET /api/v1/namespaces/{namespace}/jobs/{name}"): ["J1-01"],
+    ("controller", "Post /api/v1/namespaces/{namespace}/jobs/"): ["J1-01"],
+    ("controller", "Get /api/v1/namespaces/{namespace}/jobs/{name}"): ["J1-01"],
     ("worker", "GET /api/v1/jobs/{job_id}"): ["J1-01"],
     ("cli", "status"): ["J1-01"],
     ("crd", "Job.spec.agentRef"): ["J1-01"],
@@ -52,83 +52,176 @@ J1 = {
     ("worker", "GET /api/v1/jobs/{job_id}/result"): ["J1-02"],
     ("cli", "result"): ["J1-02"],
     # log (J1-03)
-    ("controller", "GET /api/v1/namespaces/{namespace}/jobs/{name}/job-log"): ["J1-03"],
-    ("controller", "GET /api/v1/namespaces/{namespace}/jobs/{name}/logs"): ["J1-03"],
+    ("controller", "Get /api/v1/namespaces/{namespace}/jobs/{name}/job-log"): ["J1-03"],
+    ("controller", "Get /api/v1/namespaces/{namespace}/jobs/{name}/logs"): ["J1-03"],
     ("worker", "GET /api/v1/jobs/{job_id}/log"): ["J1-03"],
     ("cli", "log"): ["J1-03"],
     ("cli", "tail"): ["J1-03"],
     # events (J1-04)
-    ("controller", "GET /api/v1/namespaces/{namespace}/jobs/{name}/events"): ["J1-04"],
+    ("controller", "Get /api/v1/namespaces/{namespace}/jobs/{name}/events"): ["J1-04"],
     ("worker", "GET /api/v1/jobs/{job_id}/events"): ["J1-04"],
     # files (J1-05)
-    ("controller", "GET /api/v1/namespaces/{namespace}/jobs/{name}/files"): ["J1-05"],
+    ("controller", "Get /api/v1/namespaces/{namespace}/jobs/{name}/files"): ["J1-05"],
     ("worker", "GET /api/v1/jobs/{job_id}/files"): ["J1-05"],
     ("cli", "files"): ["J1-05"],
     # cat (J1-06)
-    ("controller", "GET /api/v1/namespaces/{namespace}/jobs/{name}/cat"): ["J1-06"],
+    ("controller", "Get /api/v1/namespaces/{namespace}/jobs/{name}/cat"): ["J1-06"],
     ("worker", "GET /api/v1/jobs/{job_id}/cat"): ["J1-06"],
     ("cli", "cat"): ["J1-06"],
     # diff + diff stat (J1-07, J1-08)
-    ("controller", "GET /api/v1/namespaces/{namespace}/jobs/{name}/diff"): ["J1-07", "J1-08"],
+    ("controller", "Get /api/v1/namespaces/{namespace}/jobs/{name}/diff"): ["J1-07", "J1-08"],
     ("worker", "GET /api/v1/jobs/{job_id}/diff"): ["J1-07", "J1-08"],
     ("cli", "diff"): ["J1-07", "J1-08"],
     # export (J1-09)
-    ("controller", "GET /api/v1/namespaces/{namespace}/jobs/{name}/export"): ["J1-09"],
+    ("controller", "Get /api/v1/namespaces/{namespace}/jobs/{name}/export"): ["J1-09"],
     ("worker", "GET /api/v1/jobs/{job_id}/export"): ["J1-09"],
     ("cli", "export"): ["J1-09"],
     # commit (J1-10)
-    ("controller", "POST /api/v1/namespaces/{namespace}/jobs/{name}/commit"): ["J1-10"],
+    ("controller", "Post /api/v1/namespaces/{namespace}/jobs/{name}/commit"): ["J1-10"],
     ("worker", "POST /api/v1/jobs/{job_id}/commit"): ["J1-10"],
     ("cli", "commit"): ["J1-10"],
     ("crd", "Job.spec.actionRequests"): ["J1-10"],
     # discard (J1-11)
-    ("controller", "POST /api/v1/namespaces/{namespace}/jobs/{name}/discard"): ["J1-11"],
+    ("controller", "Post /api/v1/namespaces/{namespace}/jobs/{name}/discard"): ["J1-11"],
     ("worker", "POST /api/v1/jobs/{job_id}/discard"): ["J1-11"],
     ("cli", "discard"): ["J1-11"],
     # review (J1-12)
-    ("controller", "POST /api/v1/namespaces/{namespace}/jobs/{name}/review"): ["J1-12"],
+    ("controller", "Post /api/v1/namespaces/{namespace}/jobs/{name}/review"): ["J1-12"],
     ("worker", "POST /api/v1/jobs/{job_id}/review"): ["J1-12"],
     ("cli", "review"): ["J1-12"],
 }
 
+# Surfaces proven by journeys J2 (run-control actions), J3 (projects) and
+# J4 (capacity / queueing), keyed (kind, surface) -> case ids, same shape as J1.
+J2J4 = {
+    # J2: to-dos
+    ("controller", "Get /api/v1/namespaces/{namespace}/jobs/{name}/todo"): ["J2-01"],
+    ("worker", "GET /api/v1/jobs/{job_id}/todo"): ["J2-01"],
+    # J2: messages
+    ("controller", "Post /api/v1/namespaces/{namespace}/jobs/{name}/message"): ["J2-02"],
+    ("worker", "POST /api/v1/jobs/{job_id}/message"): ["J2-02"],
+    # J2: compact
+    ("controller", "Post /api/v1/namespaces/{namespace}/jobs/{name}/compact"): ["J2-03"],
+    ("worker", "POST /api/v1/jobs/{job_id}/compact"): ["J2-03"],
+    # J2: fork
+    ("controller", "Post /api/v1/namespaces/{namespace}/jobs/{name}/fork"): ["J2-04"],
+    ("worker", "POST /api/v1/jobs/{job_id}/fork"): ["J2-04"],
+    # J2: revert / unrevert
+    ("controller", "Post /api/v1/namespaces/{namespace}/jobs/{name}/revert"): ["J2-05"],
+    ("controller", "Post /api/v1/namespaces/{namespace}/jobs/{name}/unrevert"): ["J2-05"],
+    ("worker", "POST /api/v1/jobs/{job_id}/revert"): ["J2-05"],
+    # J2: interrupt
+    ("controller", "Post /api/v1/namespaces/{namespace}/jobs/{name}/interrupt"): ["J2-06"],
+    ("worker", "POST /api/v1/jobs/{job_id}/interrupt"): ["J2-06"],
+    # J2: pause / resume
+    ("controller", "Post /api/v1/namespaces/{namespace}/jobs/{name}/pause"): ["J2-07"],
+    ("controller", "Post /api/v1/namespaces/{namespace}/jobs/{name}/resume"): ["J2-07"],
+    ("worker", "POST /api/v1/jobs/{job_id}/pause"): ["J2-07"],
+    # J2: stop
+    ("controller", "Post /api/v1/namespaces/{namespace}/jobs/{name}/stop"): ["J2-08"],
+    # J2: kill
+    ("controller", "Post /api/v1/namespaces/{namespace}/jobs/{name}/kill"): ["J2-09"],
+    ("worker", "POST /api/v1/jobs/{job_id}/kill"): ["J2-09"],
+    ("cli", "kill"): ["J2-09"],
+    # J2: retry with a new prompt
+    ("controller", "Post /api/v1/namespaces/{namespace}/jobs/{name}/retry"): ["J2-10"],
+    ("worker", "POST /api/v1/jobs/{job_id}/retry"): ["J2-10"],
+    ("cli", "retry"): ["J2-10"],
+    # J2: session + session messages
+    ("controller", "Get /api/v1/namespaces/{namespace}/jobs/{name}/session"): ["J2-11"],
+    ("controller", "Get /api/v1/namespaces/{namespace}/jobs/{name}/session/messages"): ["J2-12"],
+    # J3: worker project listing (all project cases exercise the wire)
+    ("controller", "Get /api/v1/namespaces/{namespace}/agents/{name}/worker/projects"):
+        ["J3-01", "J3-02", "J3-04", "J3-05"],
+    ("cli", "projects"): ["J3-01", "J3-02", "J3-04", "J3-05"],
+    # J3: Agent -> Project attachment + repo checkout
+    ("crd", "Agent.spec.projects"): ["J3-01", "J3-02", "J3-04"],
+    ("crd", "Project.spec.repos"): ["J3-02", "J3-04", "J3-05"],
+    # J3: a job runs in the named repo
+    ("crd", "Job.spec.project"): ["J3-03"],
+    # J4: capacity + queueing
+    ("crd", "Agent.spec.maxConcurrentJobs"): ["J4-01"],
+    # J4: cancel a queued retry
+    ("cli", "cancel"): ["J4-03"],
+    # J4: timeout / max runtime
+    ("crd", "Job.spec.timeout"): ["J4-04"],
+}
+
 CAPABILITY = {
-    ("controller", "POST /api/v1/namespaces/{namespace}/jobs/"): "job.create",
-    ("controller", "GET /api/v1/namespaces/{namespace}/jobs/{name}"): "job.status",
+    ("controller", "Post /api/v1/namespaces/{namespace}/jobs/"): "job.create",
+    ("controller", "Get /api/v1/namespaces/{namespace}/jobs/{name}"): "job.status",
     ("worker", "GET /api/v1/jobs/{job_id}"): "job.status",
     ("cli", "status"): "job.status",
     ("crd", "Job.spec.agentRef"): "job.status",
     ("crd", "Job.spec.description"): "job.status",
     ("worker", "GET /api/v1/jobs/{job_id}/result"): "job.result",
     ("cli", "result"): "job.result",
-    ("controller", "GET /api/v1/namespaces/{namespace}/jobs/{name}/job-log"): "job.log",
-    ("controller", "GET /api/v1/namespaces/{namespace}/jobs/{name}/logs"): "job.log",
+    ("controller", "Get /api/v1/namespaces/{namespace}/jobs/{name}/job-log"): "job.log",
+    ("controller", "Get /api/v1/namespaces/{namespace}/jobs/{name}/logs"): "job.log",
     ("worker", "GET /api/v1/jobs/{job_id}/log"): "job.log",
     ("cli", "log"): "job.log",
     ("cli", "tail"): "job.log",
-    ("controller", "GET /api/v1/namespaces/{namespace}/jobs/{name}/events"): "job.events",
+    ("controller", "Get /api/v1/namespaces/{namespace}/jobs/{name}/events"): "job.events",
     ("worker", "GET /api/v1/jobs/{job_id}/events"): "job.events",
-    ("controller", "GET /api/v1/namespaces/{namespace}/jobs/{name}/files"): "job.files",
+    ("controller", "Get /api/v1/namespaces/{namespace}/jobs/{name}/files"): "job.files",
     ("worker", "GET /api/v1/jobs/{job_id}/files"): "job.files",
     ("cli", "files"): "job.files",
-    ("controller", "GET /api/v1/namespaces/{namespace}/jobs/{name}/cat"): "job.cat",
+    ("controller", "Get /api/v1/namespaces/{namespace}/jobs/{name}/cat"): "job.cat",
     ("worker", "GET /api/v1/jobs/{job_id}/cat"): "job.cat",
     ("cli", "cat"): "job.cat",
-    ("controller", "GET /api/v1/namespaces/{namespace}/jobs/{name}/diff"): "job.diff",
+    ("controller", "Get /api/v1/namespaces/{namespace}/jobs/{name}/diff"): "job.diff",
     ("worker", "GET /api/v1/jobs/{job_id}/diff"): "job.diff",
     ("cli", "diff"): "job.diff",
-    ("controller", "GET /api/v1/namespaces/{namespace}/jobs/{name}/export"): "job.export",
+    ("controller", "Get /api/v1/namespaces/{namespace}/jobs/{name}/export"): "job.export",
     ("worker", "GET /api/v1/jobs/{job_id}/export"): "job.export",
     ("cli", "export"): "job.export",
-    ("controller", "POST /api/v1/namespaces/{namespace}/jobs/{name}/commit"): "job.commit",
+    ("controller", "Post /api/v1/namespaces/{namespace}/jobs/{name}/commit"): "job.commit",
     ("worker", "POST /api/v1/jobs/{job_id}/commit"): "job.commit",
     ("cli", "commit"): "job.commit",
     ("crd", "Job.spec.actionRequests"): "job.actions",
-    ("controller", "POST /api/v1/namespaces/{namespace}/jobs/{name}/discard"): "job.discard",
+    ("controller", "Post /api/v1/namespaces/{namespace}/jobs/{name}/discard"): "job.discard",
     ("worker", "POST /api/v1/jobs/{job_id}/discard"): "job.discard",
     ("cli", "discard"): "job.discard",
-    ("controller", "POST /api/v1/namespaces/{namespace}/jobs/{name}/review"): "job.review",
+    ("controller", "Post /api/v1/namespaces/{namespace}/jobs/{name}/review"): "job.review",
     ("worker", "POST /api/v1/jobs/{job_id}/review"): "job.review",
     ("cli", "review"): "job.review",
+    # J2: to-dos / messages / compact / fork / revert / interrupt / pause /
+    # stop / kill / retry / session
+    ("controller", "Get /api/v1/namespaces/{namespace}/jobs/{name}/todo"): "job.todo",
+    ("worker", "GET /api/v1/jobs/{job_id}/todo"): "job.todo",
+    ("controller", "Post /api/v1/namespaces/{namespace}/jobs/{name}/message"): "job.message",
+    ("worker", "POST /api/v1/jobs/{job_id}/message"): "job.message",
+    ("controller", "Post /api/v1/namespaces/{namespace}/jobs/{name}/compact"): "job.compact",
+    ("worker", "POST /api/v1/jobs/{job_id}/compact"): "job.compact",
+    ("controller", "Post /api/v1/namespaces/{namespace}/jobs/{name}/fork"): "job.fork",
+    ("worker", "POST /api/v1/jobs/{job_id}/fork"): "job.fork",
+    ("controller", "Post /api/v1/namespaces/{namespace}/jobs/{name}/revert"): "job.revert",
+    ("controller", "Post /api/v1/namespaces/{namespace}/jobs/{name}/unrevert"): "job.unrevert",
+    ("worker", "POST /api/v1/jobs/{job_id}/revert"): "job.revert",
+    ("controller", "Post /api/v1/namespaces/{namespace}/jobs/{name}/interrupt"): "job.interrupt",
+    ("worker", "POST /api/v1/jobs/{job_id}/interrupt"): "job.interrupt",
+    ("controller", "Post /api/v1/namespaces/{namespace}/jobs/{name}/pause"): "job.pause",
+    ("controller", "Post /api/v1/namespaces/{namespace}/jobs/{name}/resume"): "job.resume",
+    ("worker", "POST /api/v1/jobs/{job_id}/pause"): "job.pause",
+    ("controller", "Post /api/v1/namespaces/{namespace}/jobs/{name}/stop"): "job.stop",
+    ("controller", "Post /api/v1/namespaces/{namespace}/jobs/{name}/kill"): "job.kill",
+    ("worker", "POST /api/v1/jobs/{job_id}/kill"): "job.kill",
+    ("cli", "kill"): "job.kill",
+    ("controller", "Post /api/v1/namespaces/{namespace}/jobs/{name}/retry"): "job.retry",
+    ("worker", "POST /api/v1/jobs/{job_id}/retry"): "job.retry",
+    ("cli", "retry"): "job.retry",
+    ("controller", "Get /api/v1/namespaces/{namespace}/jobs/{name}/session"): "job.session",
+    ("controller", "Get /api/v1/namespaces/{namespace}/jobs/{name}/session/messages"): "job.session.messages",
+    # J3: projects
+    ("controller", "Get /api/v1/namespaces/{namespace}/agents/{name}/worker/projects"): "job.projects",
+    ("cli", "projects"): "job.projects",
+    ("crd", "Agent.spec.projects"): "Agent.projects",
+    ("crd", "Project.spec.repos"): "Project.repos",
+    ("crd", "Job.spec.project"): "Job.project",
+    # J4: capacity + queueing + timeout
+    ("crd", "Agent.spec.maxConcurrentJobs"): "Agent.maxConcurrentJobs",
+    ("cli", "cancel"): "job.cancel",
+    ("crd", "Job.spec.timeout"): "Job.timeout",
 }
 
 DEFER_NOTE = "KA-106 phase 2 (journeys J2-J11 / dashboard suite)"
@@ -148,6 +241,31 @@ J1_NOTE = {
     "job.review": "review recorded in status.actions[] without error",
 }
 
+J2J4_NOTE = {
+    "job.todo": "the /todo endpoint returns the scripted to-do list (read from the "
+                "job log) + the to-do file",
+    "job.message": "a message is 200, recorded in status.actions[] and carried on the worker",
+    "job.compact": "compact records the compaction on the worker and in status.actions[]",
+    "job.fork": "fork creates a child Job CR labelled kubeadp.io/forked-from with attach.jobId",
+    "job.revert": "revert clears the worktree back to the base; unrevert restores it",
+    "job.unrevert": "unrevert restores exactly the files the job wrote",
+    "job.interrupt": "interrupt a running job records a Stopped/UserStopped condition",
+    "job.pause": "pause a running job sets the worker status to paused; resume restores running",
+    "job.resume": "resume a paused job sets the worker status back to running",
+    "job.stop": "stop a running job: Completed + Stopped/UserStopped; a second stop is 400",
+    "job.kill": "kill sets the worker status to killed and the job to Completed",
+    "job.retry": "retry with a new prompt re-runs the job and replaces the result",
+    "job.session": "session mirrors the worker status, engine and exit code",
+    "job.session.messages": "the plain-text transcript carries the scripted result",
+    "job.cancel": "cancel a queued retry -> recorded cancelled while waiting, not run",
+    "job.projects": "worker project listing of the <workspace>/projects repos (wire keys: name/source/branch/head/checked_out_at); the default project (projects/workspace) and stray repos are not listed",
+    "Agent.projects": "Agent -> Project attachment (spec.projects) drives which repos are checked out",
+    "Project.repos": "Project repos[] each check out to ${WORKSPACE_DIR}/projects/<name> with the given git ref; the default project (projects/workspace) is not listed",
+    "Job.project": "Job runs in the named repo (Job.spec.project) -> that repo checkout dir",
+    "Agent.maxConcurrentJobs": "Agent concurrency limit -> Jobs beyond it wait Queued/AgentAtCapacity, admitted FIFO",
+    "Job.timeout": "Job.spec.timeout -> worker max_runtime; an outlived run is stopped (Stopped/Timeout)",
+}
+
 
 def build_rows(repo: str) -> list:
     rows = []
@@ -155,11 +273,11 @@ def build_rows(repo: str) -> list:
     for method, pattern in mc.controller_routes(repo):
         key = (method, pattern)
         surface = "%s %s" % (method, pattern)
-        cases = J1.get(("controller", surface))
+        cases = J1.get(("controller", surface)) or J2J4.get(("controller", surface))
         if cases:
             cap = CAPABILITY[("controller", surface)]
             rows.append({"kind": "controller", "surface": surface, "capability": cap,
-                         "cases": list(cases), "note": J1_NOTE[cap]})
+                         "cases": list(cases), "note": J1_NOTE.get(cap) or J2J4_NOTE[cap]})
         else:
             rows.append({"kind": "controller", "surface": surface,
                          "capability": "unproven.%s" % pattern.strip("/").split("/")[-1],
@@ -167,11 +285,11 @@ def build_rows(repo: str) -> list:
 
     for method, path in mc.worker_routes(repo):
         surface = "%s %s" % (method, path)
-        cases = J1.get(("worker", surface))
+        cases = J1.get(("worker", surface)) or J2J4.get(("worker", surface))
         if cases:
             cap = CAPABILITY[("worker", surface)]
             rows.append({"kind": "worker", "surface": surface, "capability": cap,
-                         "cases": list(cases), "note": J1_NOTE[cap]})
+                         "cases": list(cases), "note": J1_NOTE.get(cap) or J2J4_NOTE[cap]})
         else:
             rows.append({"kind": "worker", "surface": surface,
                          "capability": "unproven.%s" % path.strip("/").split("/")[-1],
@@ -180,22 +298,22 @@ def build_rows(repo: str) -> list:
     for kind, fields in mc.crd_spec_fields(repo).items():
         for field in fields:
             surface = "%s.spec.%s" % (kind, field)
-            cases = J1.get(("crd", surface))
+            cases = J1.get(("crd", surface)) or J2J4.get(("crd", surface))
             if cases:
                 cap = CAPABILITY[("crd", surface)]
                 rows.append({"kind": "crd", "surface": surface, "capability": cap,
-                             "cases": list(cases), "note": J1_NOTE[cap]})
+                             "cases": list(cases), "note": J1_NOTE.get(cap) or J2J4_NOTE[cap]})
             else:
                 rows.append({"kind": "crd", "surface": surface,
                              "capability": "unproven.%s" % field,
                              "status": "deferred", "note": DEFER_NOTE})
 
     for cmd in mc.cli_commands(repo):
-        cases = J1.get(("cli", cmd))
+        cases = J1.get(("cli", cmd)) or J2J4.get(("cli", cmd))
         if cases:
             cap = CAPABILITY[("cli", cmd)]
             rows.append({"kind": "cli", "surface": cmd, "capability": cap,
-                         "cases": list(cases), "note": J1_NOTE[cap]})
+                         "cases": list(cases), "note": J1_NOTE.get(cap) or J2J4_NOTE[cap]})
         else:
             rows.append({"kind": "cli", "surface": cmd,
                          "capability": "unproven.%s" % cmd,
@@ -210,6 +328,25 @@ def build_rows(repo: str) -> list:
     return rows
 
 
+def render(repo: str = ROOT) -> str:
+    """The full matrix document, freshly derived from the product sources."""
+    return mc.dump_matrix({
+        "meta": {
+            "version": "1",
+            "generated_by": "tests/system/matrix_gen.py",
+            "sources": "charts/kubeadp/crds/*.yaml, internal/server/authz.go, "
+                       "src/kubeadp-agent/docs/routes.json, "
+                       "src/kubeadp-agent/docs/cli-reference.md, ui/src/App.tsx",
+            "phase1_journey": "J1 (journeys/j1_job_files.py); all other rows deferred to KA-106 phase 2",
+            "mock_fidelity": "unverified (no recorded real-engine samples exist under "
+                             "mocks/samples/ and real engines were not run); mock wire "
+                             "formats are derived from src/kubeadp-agent/src/engine "
+                             "consumption code, which may drift from the real binaries",
+        },
+        "rows": build_rows(repo),
+    })
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--check", action="store_true", help="check the existing matrix, do not rewrite")
@@ -217,24 +354,10 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
 
     if not args.check:
+        text = render(ROOT)
         rows = build_rows(ROOT)
-        doc = {
-            "meta": {
-                "version": "1",
-                "generated_by": "tests/system/matrix_gen.py",
-                "sources": "charts/kubeadp/crds/*.yaml, internal/server/authz.go, "
-                           "src/kubeadp-agent/docs/routes.json, "
-                           "src/kubeadp-agent/docs/cli-reference.md, ui/src/App.tsx",
-                "phase1_journey": "J1 (journeys/j1_job_files.py); all other rows deferred to KA-106 phase 2",
-                "mock_fidelity": "unverified (no recorded real-engine samples exist under "
-                                 "mocks/samples/ and real engines were not run); mock wire "
-                                 "formats are derived from src/kubeadp-agent/src/engine "
-                                 "consumption code, which may drift from the real binaries",
-            },
-            "rows": rows,
-        }
         with open(MATRIX_PATH, "w") as f:
-            f.write(mc.dump_matrix(doc))
+            f.write(text)
         print("wrote %s (%d rows)" % (MATRIX_PATH, len(rows)))
 
     # Re-parse from disk: the gate must validate the file, not the memory copy.

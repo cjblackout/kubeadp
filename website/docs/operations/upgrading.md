@@ -51,6 +51,26 @@ Roll back by keeping the old release running until step 5; nothing in steps 1 to
 - **RBAC.** `web-user` gains `jobs/resume` and `jobs/unrevert` and can only read the cluster configuration; the controller role no longer lists the legacy CRDs.
 - **Agent image.** Jobs no longer see the Git credentials or the secret file paths in their environment (see [Security](../security.md)); rotate Git tokens that were configured on Agents before this release.
 
+## Jobs and the sandbox: files under `/tmp` or the old `HOME` are no longer visible
+
+Job processes run in an isolated sandbox that gives every job **its own private `/tmp` and
+its own `HOME`**. If you previously expected a job to read files the Agent pod placed under
+`/tmp`, or to find configuration in the server container's `HOME`, those files are **not
+visible to jobs** — the job has its own ephemeral `/tmp` and a `HOME` of its own
+(`/data/sessions/home` with `persistence.sessions`, else a private `/tmp`).
+
+Migrate such files:
+
+1. Mount the file at a stable path **outside** `/tmp` (and outside the sandbox `HOME`),
+   for example `/etc/...` or `/srv/...`, via `podSpec.extraVolumes` +
+   `podSpec.extraVolumeMounts`.
+2. List its directory in `worker.sandbox.roPaths` so the job sandbox mounts it read-only.
+3. If a tool needs it through an environment variable, set the variable with
+   `podSpec.extraEnv` and add the variable *name* to `worker.sandbox.envAllow`.
+
+See [Agent Configuration → Job Sandbox Visibility](../features/agent-configuration.md).
+The upgrade itself is otherwise unchanged.
+
 ## Upgrade Steps
 
 ### Step 1: Check Current Version

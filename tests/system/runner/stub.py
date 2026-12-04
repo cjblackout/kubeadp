@@ -46,10 +46,58 @@ class StubCluster:
         return {"stdout": ""}
 
     def create_job(self, name: str, namespace: str, spec: Dict[str, Any],
-                   scenario: str, engine: str, prompt: str) -> Dict[str, Any]:
+                   scenario: str, engine: str, prompt: str,
+                   max_runtime: Optional[float] = None) -> Dict[str, Any]:
         return self.get("job", name, namespace) or {}
 
     def record_action(self, job: Dict[str, Any], action_type: str, err: str = "") -> str:
+        return ""
+
+    # J3/J4 harness surface: the broken product has none of this, so every
+    # call answers a broken (empty / unlimited) value. A case must FAIL on an
+    # assertion about these, not error on a missing method (which would break
+    # --self-proof, where a case that raises is not a pass).
+    def create_project(self, name: str, namespace: str, spec: Dict[str, Any]) -> Dict[str, Any]:
+        return {"metadata": {"name": name, "namespace": namespace}, "spec": {},
+                "status": {"secrets": [], "agents": [], "conditions": []}}
+
+    def create_agent(self, name: str, namespace: str, spec: Dict[str, Any]) -> Dict[str, Any]:
+        return {"metadata": {"name": name, "namespace": namespace}, "spec": {},
+                "status": {"conditions": []}}
+
+    def list_labeled(self, kind: str, namespace: str, label_key: str,
+                     label_value: str) -> List[Dict[str, Any]]:
+        return []
+
+    def worker_projects(self, agent: str, namespace: str) -> List[Dict[str, Any]]:
+        return []
+
+    def running_count(self, namespace: str, agent: str, except_name: str = "") -> int:
+        return 0
+
+    def first_repo(self, project: Dict[str, Any]) -> Dict[str, Any]:
+        return {}
+
+    def _agent_max(self, namespace: str, spec: Dict[str, Any]) -> int:
+        return 0
+
+    def free_job(self, name: str, namespace: str) -> Dict[str, Any]:
+        return {}
+
+    def dequeue(self, namespace: str, agent: str) -> List[Dict[str, Any]]:
+        return []
+
+    def retry_job(self, job: Dict[str, Any], prompt: str,
+                  engine: Optional[str] = None) -> Dict[str, Any]:
+        return job
+
+    def cancel_retry(self, job: Dict[str, Any]) -> None:
+        return None
+
+    def promote_retry(self, job: Dict[str, Any]) -> Dict[str, Any]:
+        return job
+
+    def fork_job(self, job: Dict[str, Any], namespace: str) -> str:
         return ""
 
     def pod_for_job(self, pod_name: str, namespace: str) -> Optional[str]:

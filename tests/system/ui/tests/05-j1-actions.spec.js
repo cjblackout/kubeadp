@@ -1,0 +1,208 @@
+'use strict';
+
+// J1 dashboard journey, step 5: the action bar. Each action is operated through
+// the UI and its durable effect is verified through the REST API and the
+// kubectl CR (never from the toast alone). Order matters: the mutating actions
+// run last; the fixture is re-established between device/theme projects by
+// run.sh (CONTRACT.md §8), so this spec may safely leave the job killed.
+//
+//   export tar.gz -> archive contents == fixture file contents
+//   Review        -> action request recorded (type review), state done
+//   Commit        -> worker commit changes / commits[] grows (API + CR agree)
+//   Discard       -> untracked file gone from API /files and pod filesystem
+//   Retry         -> phase leaves Completed toward Queued/Running, retry recorded
+//   Kill          -> phase Failed / condition Stopped, worker status killed
+
+const { test } = require('./fixtures.js');
+const { equal, includes, fail } = require('../lib/assert');
+
+test.describe('J1 job detail — actions', () => {
+  test('export, review, commit, discard, retry, kill each have verified effect', async ({
+    fixture: fx,
+    rest,
+    k8s,
+    runner,
+    jobDetail,
+  }) => {
+    const ns = fx.namespace;
+    const name = fx.job.name;
+
+    // Load the detail page (overview tab) so the action bar is present before
+    // the first action is operated.
+    await jobDetail.open('overview');
+
+    // ================= export tar.gz =================
+    {
+      const fs = require('fs');
+      const dl = await jobDetail.exportArchive();
+      includes(dl.suggestedName, `${name}.tar.gz`, 'export download file name');
+      // the browser download must be a readable archive containing the fixture file
+      const dlBytes = fs.readFileSync(await dl.download.path());
+      let entries = parseTar(dlBytes);
+      let hit = entries.find((e) => e.name.endsWith('hello.txt'));
+      if (!hit) {
+        // try gzip first (export is .tar.gz)
+        try {
+          const zlib = require('zlib');
+          const gunz = zlib.gunzipSync(dlBytes);
+          entries = parseTar(gunz);
+          hit = entries.find((e) => e.name.endsWith('hello.txt'));
+        } catch (e) {
+          fail(`export archive is neither raw tar nor gzip: ${e.message}`);
+        }
+      }
+      if (!hit) fail(`export archive does not contain hello.txt; entries=${JSON.stringify(entries.map((e) => e.name))}`);
+      equal(hit.content.toString('utf8'), fx.files[0].content, 'export archive hello.txt content vs fixture');
+
+      // the REST export must contain the same file (independent of the browser)
+      const apiExport = await rest.exportJob(ns, name);
+      let apiEntries = parseTar(apiExport.bytes);
+      if (!apiEntries.some((e) => e.name.endsWith('hello.txt'))) {
+        const zlib = require('zlib');
+        apiEntries = parseTar(zlib.gunzipSync(apiExport.bytes));
+      }
+      const apiHit = apiEntries.find((e) => e.name.endsWith('hello.txt'));
+      if (!apiHit) fail('REST export archive does not contain hello.txt');
+      equal(apiHit.content.toString('utf8'), fx.files[0].content, 'REST export hello.txt content vs fixture');
+    }
+
+    // ================= review =================
+    {
+      const before = await rest.job(ns, name);
+      const beforeReqCount = (before.actionRequests || []).length;
+      await jobDetail.switchTab('overview');
+      await jobDetail.actionButton('Review').click({ timeout: 10000 });
+      const toast = await runner.toastText(/review/i).catch(() => null);
+      if (!toast) fail('no review success toast after clicking Review');
+      const after = await rest.job(ns, name);
+      const reviews = (after.actionRequests || []).filter((r) => r.type === 'review');
+      if (reviews.length <= Math.max(0, (before.actionRequests || []).filter((r) => r.type === 'review').length)) {
+        fail(`review action not recorded via API; before=${beforeReqCount} after requests=${JSON.stringify((after.actionRequests || []).map((r) => r.type))}`);
+      }
+      const cr = await k8s.jobCR(ns, name);
+      const crReviews = ((cr.spec && cr.spec.actionRequests) || []).filter((r) => r.type === 'review');
+      if (!crReviews.length) fail('CR spec.actionRequests has no review entry after the action');
+      // the actions panel now shows the review entry
+      await jobDetail.reload();
+      const panel = await jobDetail.actionsPanel();
+      const reviewLine = (panel || []).find((l) => l.includes('review'));
+      if (!reviewLine) fail(`actions panel does not show the review entry; panel=${JSON.stringify(panel)}`);
+      includes(reviewLine, 'done', 'review action state is done');
+    }
+
+    // ================= commit =================
+    {
+      const before = (await rest.job(ns, name)).worker || {};
+      await jobDetail.switchTab('overview');
+      await jobDetail.submitPromptModal('commit', 'j1-ui: commit changes');
+      const toast = await runner.toastText(/committed/i).catch(() => null);
+      if (!toast) fail('no commit success toast after submitting the commit modal');
+      const after = (await rest.job(ns, name)).worker || {};
+      const changed =
+        (after.commit && before.commit && after.commit !== before.commit) ||
+        ((after.commits || []).length > (before.commits || []).length);
+      if (!changed) {
+        fail(`commit had no durable effect: before commit=${before.commit} commits=${(before.commits || []).length}; after commit=${after.commit} commits=${(after.commits || []).length}`);
+      }
+      const cr = await k8s.jobCR(ns, name);
+      equal(
+        (cr.status.worker && cr.status.worker.commit) || '',
+        after.commit || '',
+        'CR worker.commit vs API worker.commit after commit',
+      );
+    }
+
+    // ================= discard =================
+    {
+      // an untracked file is one the API lists but the fixture does not
+      const apiFiles = await rest.jobFiles(ns, name);
+      const fixturePaths = new Set(fx.files.map((f) => f.path));
+      const untracked = (apiFiles || []).find((f) => f.type !== 'd' && !fixturePaths.has(f.path));
+      if (!untracked) fail('no untracked file available to discard (journey pre-condition missing)');
+      await jobDetail.switchTab('overview');
+      await jobDetail.submitPromptModal('discard', untracked.path || untracked.name);
+      const toast = await runner.toastText(/discarded/i).catch(() => null);
+      if (!toast) fail('no discard success toast after submitting the discard modal');
+      const afterFiles = await rest.jobFiles(ns, name);
+      if ((afterFiles || []).some((f) => (f.path || f.name) === (untracked.path || untracked.name))) {
+        fail(`discarded file ${untracked.path || untracked.name} still listed by API /files`);
+      }
+      const pod = await k8s.jobPod(ns, name);
+      const p = `${(fx.worktree || '').replace(/\/$/, '')}/${untracked.path || untracked.name}`;
+      if (await k8s.podFileExists(ns, pod.metadata.name, p)) {
+        fail(`discarded file ${p} still present on the agent pod filesystem`);
+      }
+    }
+
+    // ================= retry =================
+    {
+      const before = await rest.job(ns, name);
+      if (!['Completed', 'Failed'].includes(before.phase)) {
+        fail(`precondition for retry: expected Completed/Failed, got ${before.phase}`);
+      }
+      await jobDetail.switchTab('overview');
+      await jobDetail.submitPromptModal('retry', 'j1-ui retry probe: re-run the job');
+      const toast = await runner.toastText(/retried/i).catch(() => null);
+      if (!toast) fail('no retry success toast after submitting the retry modal');
+      await runner.waitFor(async () => {
+        const j = await rest.job(ns, name).catch(() => null);
+        return j && ['Queued', 'Running'].includes(j.phase);
+      }, { timeout: 60000, message: 'retry to move the job phase toward Queued/Running' });
+      const after = await rest.job(ns, name);
+      if (['Completed'].includes(after.phase) && (after.actionRequests || []).every((r) => r.type !== 'retry')) {
+        fail('retry was not recorded and phase is still Completed');
+      }
+      if (!(after.actionRequests || []).some((r) => r.type === 'retry')) {
+        fail(`retry action not recorded via API; requests=${JSON.stringify((after.actionRequests || []).map((r) => r.type))}`);
+      }
+      const cr = await k8s.jobCR(ns, name);
+      equal(cr.status.phase, after.phase, 'CR phase vs API phase after retry');
+    }
+
+    // ================= kill =================
+    {
+      // the job must now be Queued/Running for Kill to be offered
+      const st = await rest.job(ns, name);
+      if (!['Queued', 'Running'].includes(st.phase)) {
+        fail(`precondition for kill: expected Queued/Running, got ${st.phase}`);
+      }
+      await jobDetail.reload();
+      await jobDetail.confirmKill();
+      const toast = await runner.toastText(/killed/i).catch(() => null);
+      if (!toast) fail('no kill success toast after confirming Kill');
+      await runner.waitFor(async () => {
+        const j = await rest.job(ns, name).catch(() => null);
+        return j && (j.phase === 'Failed' || (j.worker || {}).status === 'killed');
+      }, { timeout: 60000, message: 'kill to take effect (phase Failed / worker killed)' });
+      const after = await rest.job(ns, name);
+      if (after.phase !== 'Failed') fail(`phase after kill is ${after.phase}, expected Failed`);
+      equal((after.worker || {}).status, 'killed', 'worker status after kill');
+      const stopped = (after.conditions || []).find((c) => c.type === 'Stopped');
+      if (!stopped || !stopped.status) fail('no Stopped condition (status True) after kill');
+      const cr = await k8s.jobCR(ns, name);
+      equal(cr.status.phase, after.phase, 'CR phase vs API phase after kill');
+      equal(
+        (cr.status.worker && cr.status.worker.status) || '',
+        (after.worker || {}).status,
+        'CR worker.status vs API worker.status after kill',
+      );
+    }
+  });
+});
+
+// Minimal tar reader: returns [{name, content}] for regular files.
+function parseTar(buf) {
+  const out = [];
+  for (let off = 0; off + 512 <= buf.length; off += 512) {
+    const name = buf.slice(off, off + 100).toString('utf8').replace(/\0.*$/, '');
+    if (!name) break;
+    const sizeOct = buf.slice(off + 12, off + 12 + 12).toString('utf8').replace(/\0.*$/, '').trim();
+    const size = parseInt(sizeOct, 8) || 0;
+    const type = String.fromCharCode(buf[off + 156]);
+    if (type === '0' || type === '\0') {
+      out.push({ name, content: buf.slice(off + 512, off + 512 + size) });
+    }
+    off += Math.ceil(size / 512) * 512;
+  }
+  return out;
+}

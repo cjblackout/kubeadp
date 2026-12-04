@@ -142,6 +142,27 @@ const (
 	ReasonReconcileError = "ReconcileError"
 	// ReasonReconcilePanic is the CamelCase reason when Reconcile recovered from a panic.
 	ReasonReconcilePanic = "ReconcilePanic"
+	// ConditionTypeInstructionsLoaded reports the state of the worker's global
+	// instructions file. True when the worker loaded it; False with reason
+	// NotConfigured (informational, no event) or Missing (configured but not
+	// readable, with a Warning event).
+	ConditionTypeInstructionsLoaded = "InstructionsLoaded"
+	// ReasonInstructionsNotConfigured is the reason when no global instructions are configured.
+	ReasonInstructionsNotConfigured = "NotConfigured"
+	// ReasonInstructionsMissing is the reason when instructions are configured but unreadable/missing.
+	ReasonInstructionsMissing = "Missing"
+	// ReasonInstructionsLoaded is the reason when the worker loaded its global instructions.
+	ReasonInstructionsLoaded = "Loaded"
+	// ConditionTypeMountsVisible reports volume mounts or environment variables
+	// a job cannot see: mounted under the sandbox /tmp or under the server HOME
+	// without being covered by worker.sandbox.roPaths / envAllow.
+	ConditionTypeMountsVisible = "MountsVisible"
+	// ReasonMountsVisibleInvisible is the reason when files/env a job is expected
+	// to use are not visible inside the job sandbox.
+	ReasonMountsVisibleInvisible = "Invisible"
+	// ReasonMountsVisible is the reason when all mounted files and environment
+	// variables are visible inside the job sandbox.
+	ReasonMountsVisible = "Visible"
 	// ReasonAdoptedByKey is the CamelCase reason when a Job re-attached by idempotency key.
 	ReasonAdoptedByKey = "AdoptedByKey"
 	// ReasonAdoptedExternal is the CamelCase reason when an external worker job was adopted.

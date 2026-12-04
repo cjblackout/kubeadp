@@ -279,6 +279,30 @@ def lint_matrix(path: str, text: str) -> None:
 
 
 # ---------------------------------------------------------------------------
+def _check_matrix_drift(matrix: str, committed: str) -> None:
+    """matrix.yaml is GENERATED (make system-matrix -> tests/system/matrix_gen.py).
+
+    Hand edits are wiped on regeneration, so the J2-J4 capability->case mappings
+    must live in matrix_gen.py. Fail the lint run when the committed file differs
+    from the freshly generated one (catches both hand edits and a stale file)."""
+    sys.path.insert(0, SYS)
+    try:
+        import matrix_gen
+    except (ImportError, OSError, SyntaxError) as e:
+        add(matrix, 0, "R1-0", "cannot import matrix_gen to check drift: %s" % e)
+        return
+    try:
+        generated = matrix_gen.render(ROOT)
+    except Exception as e:  # noqa: BLE001 - a generator crash is a lint failure
+        add(matrix, 0, "R1-0", "matrix_gen.render failed: %s" % e)
+        return
+    if generated != committed:
+        add(matrix, 0, "MATRIX-DRIFT",
+            "matrix.yaml differs from the generated output (hand edit? run "
+            "`make system-matrix` or move the mapping into matrix_gen.py)")
+
+
+# ---------------------------------------------------------------------------
 def main() -> int:
     # Case code only: the journeys. The runner/truth/mock harness is excluded
     # (it is not a case: it makes real tool calls and control-flow decisions).
@@ -295,7 +319,9 @@ def main() -> int:
     matrix = SYS + "/matrix.yaml"
     if os.path.exists(matrix):
         with open(matrix, "r", encoding="utf-8") as f:
-            lint_matrix(matrix, f.read())
+            text = f.read()
+        lint_matrix(matrix, text)
+        _check_matrix_drift(matrix, text)
 
     if not VIOLATIONS:
         print("lint: no violations (rules 1 & 4, %d journey files)" % len(py_files))

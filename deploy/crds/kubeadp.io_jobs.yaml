@@ -992,17 +992,17 @@ spec:
                     description: Live summarizes the worker's liveness evidence for
                       this job.
                     properties:
-                      busyChild:
-                        description: |-
-                          BusyChild is true when the job has at least one live descendant
-                          process (positive evidence it is working even though the activity
-                          log is idle). Nil when /proc is unavailable.
-                        type: boolean
                       childCount:
                         description: ChildCount is the number of live descendant processes
                           of the job, when the host exposes /proc (else null).
                         format: int32
                         type: integer
+                      hasBusyChild:
+                        description: |-
+                          HasBusyChild is true when the job has at least one live descendant
+                          process (positive evidence it is working even though the activity
+                          log is idle). Nil when /proc is unavailable.
+                        type: boolean
                       lastActivityAt:
                         description: LastActivityAt is the last time the worker observed
                           activity for the job.

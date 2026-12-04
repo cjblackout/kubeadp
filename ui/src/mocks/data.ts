@@ -608,6 +608,18 @@ export const mockAgents: Agent[] = [
     conditions: [
       { type: 'ServerReady', status: 'True', reason: 'DeploymentReady' },
       { type: 'ServerHealthy', status: 'True', reason: 'HealthCheckPassed' },
+      {
+        type: 'InstructionsLoaded',
+        status: 'True',
+        reason: 'Loaded',
+        message: 'Worker loaded global instructions from /etc/kubeadp-agent/instructions/global.md (412 bytes)',
+      },
+      {
+        type: 'MountsVisible',
+        status: 'False',
+        reason: 'Invisible',
+        message: 'Some mounted files or environment variables are invisible to jobs: mount is under /tmp, which jobs replace with a private tmpfs; add its directory to worker.sandbox.roPaths or move it outside /tmp',
+      },
     ],
     credentials: [
       { name: 'anthropic-key', secretRef: 'opencode-credentials', env: 'ANTHROPIC_API_KEY' },

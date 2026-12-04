@@ -1,0 +1,169 @@
+# Coverage table for the J1 dashboard suite (tests/system/ui).
+#
+# Format contract (checked by lint-matrix.js):
+#   version: 1
+#   engine: dashboard
+#   surfaces: [dashboard, rest, crd, fs]
+#   cases:  case-id -> spec file (bijection with tests/*.spec.js)
+#   routes: every dashboard route in scope -> case id or unsupported
+#   detail_tabs: every J1 job-detail tab -> case id
+#   crd_fields: every Job CR field the suite reads -> case id
+#   controls: every dashboard control in scope -> case id or unsupported
+#   rows: one row per capability, exactly 4 cells (dashboard, rest, crd, fs),
+#         each cell a case id or `unsupported` (unsupported requires a # reason)
+#
+# A capability is "covered" on a surface when the named case compares the
+# value shown/produced on that surface against an independent source of
+# truth (the cluster via kubectl, the worker pod filesystem via exec, the
+# REST API, or the scripted mock engine's fixture manifest). `unsupported`
+# means the J1 fixture does not exercise that capability at all — it must
+# say why, and the suite must not silently treat it as covered.
+
+version: 1
+engine: dashboard
+surfaces: [dashboard, rest, crd, fs]
+
+cases:
+  case-00: 00-restore.spec.js
+  case-01: 01-j1-create.spec.js
+  case-02: 02-j1-overview.spec.js
+  case-03: 03-j1-diff-files-todo.spec.js
+  case-04: 04-j1-logs-yaml.spec.js
+  case-05: 05-j1-actions.spec.js
+  case-06: 06-j2-message.spec.js
+  case-07: 07-j3-projects.spec.js
+  case-08: 08-j4-capacity-queue.spec.js
+
+routes:
+  /jobs: case-01
+  /jobs/create: case-01
+  /jobs/{ns}/{name}: case-02
+  /: case-08
+  /agents/{ns}/{name}: case-07
+
+detail_tabs:
+  overview: case-02
+  diff: case-03
+  files: case-03
+  todo: case-03
+  logs: case-04
+  yaml: case-04
+
+crd_fields:
+  metadata.name: case-01
+  metadata.namespace: case-01
+  spec.description: case-01
+  spec.agentRef.name: case-01
+  status.phase: case-02
+  status.jobId: case-02
+  status.podName: case-02
+  status.worker.status: case-02
+  status.worker.commit: case-05
+
+controls:
+  tab-nav: case-02
+  create-form-namespace: case-01
+  create-form-name: case-01
+  create-form-agent: case-01
+  create-form-description: case-01
+  create-form-submit: case-01
+  create-form-timeout: unsupported # J1 does not set a custom timeout; the field renders but is out of the journey scope
+  job-stop: unsupported # the J1 fixture job is Completed; Stop is only legal while Running and the journey keeps the job finished
+  job-delete: case-01
+  jobs-filter: unsupported # the suite compares rows it creates itself; the filter input is a view-only aid
+  action-retry: case-05
+  action-message: case-06
+  action-interrupt: unsupported # needs a live, in-flight worker turn; J1 is deterministic and finished
+  action-kill: case-05
+  action-commit: case-05
+  action-discard: case-05
+  action-review: case-05
+  action-compact: unsupported # context compaction is engine-internal; no observable durable effect for a mock run
+  action-fork: unsupported # fork spawns a second worker job the journey does not clean up
+  action-pause: unsupported # needs a live worker turn; J1 is finished
+  action-resume: unsupported # needs a live paused worker turn; J1 is finished
+  action-unrevert: unsupported # needs a prior revert; J1 never reverts
+  action-clean: unsupported # clean wipes the worktree, destroying the fixture the other cases still read
+  action-export: case-05
+  theme-toggle: case-02
+
+rows:
+  # create-job: form creates a j1-ui-* job; verified via REST and CR
+  - { capability: create-job, dashboard: case-01, rest: case-01, crd: case-01, fs: unsupported } # fs: creating a job does not touch the worktree
+  # list-jobs: the created job appears in the list with name/phase; CR cross-check
+  - { capability: list-jobs, dashboard: case-01, rest: case-01, crd: case-01, fs: unsupported } # fs: the list is not a filesystem surface
+  # delete-job: suite-created job deleted; CR gone (404 + kubectl)
+  - { capability: delete-job, dashboard: case-01, rest: case-01, crd: case-01, fs: unsupported } # fs: deletion is cluster-side
+  # fixture-restore: journey fixture is back at Completed/done before each project
+  - { capability: fixture-restore, dashboard: case-00, rest: case-00, crd: unsupported, fs: unsupported } # crd: the hook asserts via REST, not kubectl, so the runner needs no job-read RBAC for it
+  # job-status-phase: header badge equals API phase equals CR phase
+  - { capability: job-status-phase, dashboard: case-02, rest: case-02, crd: case-02, fs: unsupported } # fs: phase is a control-plane fact
+  # job-duration-times: Duration grid value, Start/Completion relative times vs API timestamps
+  - { capability: job-duration-times, dashboard: case-02, rest: case-02, crd: unsupported, fs: unsupported } # crd: duration/times are derived in status, compared via REST
+  # job-pod: Pod grid cell equals ns/podName from API and CR
+  - { capability: job-pod, dashboard: case-02, rest: case-02, crd: case-02, fs: unsupported } # fs: pod identity is cluster-side
+  # job-description: verbatim in dashboard, REST, CR
+  - { capability: job-description, dashboard: case-02, rest: case-02, crd: case-02, fs: unsupported } # fs: description is metadata, not worktree content
+  # job-agent-ref: agent link + agent exists in REST and CR
+  - { capability: job-agent-ref, dashboard: case-02, rest: case-02, crd: case-02, fs: unsupported } # fs: agent is cluster-side
+  # worker-job-id: worker panel Job ID equals CR status.jobId
+  - { capability: worker-job-id, dashboard: case-02, rest: case-02, crd: case-02, fs: unsupported } # fs: worker job id is not on the filesystem
+  # worker-status: worker panel Status equals CR status.worker.status
+  - { capability: worker-status, dashboard: case-02, rest: case-02, crd: case-02, fs: unsupported } # fs: worker status is reported via the control plane
+  # worker-engine-model: panel Engine/Model equal fixture values
+  - { capability: worker-engine-model, dashboard: case-02, rest: case-02, crd: unsupported, fs: unsupported } # crd: engine/model live in the fixture manifest, not a Job CR field
+  # worker-branch: panel Branch equals fixture branch
+  - { capability: worker-branch, dashboard: case-02, rest: case-02, crd: unsupported, fs: unsupported } # crd: branch is fixture data, not a CR field
+  # worker-commit: panel Commit (12 chars) equals CR status.worker.commit
+  - { capability: worker-commit, dashboard: case-02, rest: case-02, crd: case-02, fs: unsupported } # fs: the commit id is a git fact on the pod, covered via CR
+  # worker-tokens: panel Tokens 'N in / M out' equals fixture usage
+  - { capability: worker-tokens, dashboard: case-02, rest: case-02, crd: unsupported, fs: unsupported } # crd: usage is fixture-reported, compared via REST
+  # worker-cost: panel Cost equals fixture cost
+  - { capability: worker-cost, dashboard: case-02, rest: case-02, crd: unsupported, fs: unsupported } # crd: cost is fixture-reported, compared via REST
+  # worker-result: panel result pre equals fixture result verbatim
+  - { capability: worker-result, dashboard: case-02, rest: case-02, crd: unsupported, fs: unsupported } # crd: the scripted result text is fixture data, not a CR field
+  # worker-commits: panel Commits line (8-char slices) equals fixture commits
+  - { capability: worker-commits, dashboard: case-02, rest: case-02, crd: case-05, fs: unsupported } # crd: the commit list grows on commit, checked in the action case
+  # worker-started-finished: panel Started/Finished parse as valid timestamps matching API
+  - { capability: worker-started-finished, dashboard: case-02, rest: case-02, crd: unsupported, fs: unsupported } # crd: worker timestamps are fixture/REST data
+  # conditions: every API condition rendered with type, status chip, reason
+  - { capability: conditions, dashboard: case-02, rest: case-02, crd: unsupported, fs: unsupported } # crd: conditions are read via REST and cross-checked where the case mutates (case-05)
+  # diff-text: diff tab line-for-line equals fixture diff, equals REST diff
+  - { capability: diff-text, dashboard: case-03, rest: case-03, crd: unsupported, fs: unsupported } # crd: the unified diff is worker output, compared via REST + fixture
+  # diff-stat: stat summary numbers equal worker.diff triple equal fixture
+  - { capability: diff-stat, dashboard: case-03, rest: case-03, crd: unsupported, fs: unsupported } # crd: stat triple is worker-reported via REST
+  # files-list: files tab lists exactly the fixture entries (plus dirs)
+  - { capability: files-list, dashboard: case-03, rest: case-03, crd: unsupported, fs: case-03 } # fs: pod file listing is the independent third source
+  # file-content: opened file content equals fixture, equals REST cat, equals pod file
+  - { capability: file-content, dashboard: case-03, rest: case-03, crd: unsupported, fs: case-03 } # crd: file bytes are not a CR field
+  # todo: todo tab items equal fixture todos, equal REST todo
+  - { capability: todo, dashboard: case-03, rest: case-03, crd: unsupported, fs: unsupported } # crd: todos are worker-reported via REST
+  # logs: logs tab shows every fixture log line in order
+  - { capability: logs, dashboard: case-04, rest: case-04, crd: unsupported, fs: unsupported } # crd: log text is pod log output, not a CR field
+  # yaml: YAML tab renders the CR as served; identity fields match CR
+  - { capability: yaml, dashboard: case-04, rest: case-04, crd: case-04, fs: unsupported } # fs: yaml is a projection of the CR
+  # export: downloaded tar.gz contains the fixture file bytes
+  - { capability: export, dashboard: case-05, rest: case-05, crd: unsupported, fs: unsupported } # fs: the archive is compared against the fixture manifest
+  # review: review action recorded in REST actionRequests and CR, shown in actions panel
+  - { capability: review, dashboard: case-05, rest: case-05, crd: case-05, fs: unsupported } # fs: review is a control-plane action record
+  # commit: commit action changes worker.commit in REST and CR
+  - { capability: commit, dashboard: case-05, rest: case-05, crd: case-05, fs: unsupported } # fs: the commit is verified via the CR commit id (journey keeps the pod)
+  # discard: discard action removes the file from REST files and from the pod worktree
+  - { capability: discard, dashboard: case-05, rest: case-05, crd: unsupported, fs: case-05 } # crd: discard has no CR field of its own; the file is gone on disk + REST
+  # retry: retry action leaves Completed, action request recorded in REST and CR
+  - { capability: retry, dashboard: case-05, rest: case-05, crd: case-05, fs: unsupported } # fs: retry is a control-plane state change
+  # kill: kill action ends the job Failed/killed in REST and CR with Stopped condition
+  - { capability: kill, dashboard: case-05, rest: case-05, crd: case-05, fs: unsupported } # fs: kill is a control-plane state change
+  # message: message action records a durable action request with the typed prompt in REST and CR, shown in the panel
+  - { capability: message, dashboard: case-06, rest: case-06, crd: case-06, fs: unsupported } # fs: the message is a control-plane action record, not worktree content
+  # projects: agent-detail Projects tab cards and the worker /projects endpoint match the fixture
+  - { capability: projects, dashboard: case-07, rest: case-07, crd: unsupported, fs: unsupported } # crd: worker projects are worker-reported state, not a Job/Agent CR field; fs: project dirs live on the worker repos root, not the job pod worktree the suite reads
+  # queueing-stats: dashboard stat cards (Total/Running/Queued/Completed/Failed) match REST job-phase counts
+  - { capability: queueing-stats, dashboard: case-08, rest: case-08, crd: unsupported, fs: unsupported } # crd: the counts are derived from live job phases, not a CR field; fs: not a filesystem surface
+  # agent-quota: agent-detail Quota tab enforcement + five_hour window usage match the fixture
+  - { capability: agent-quota, dashboard: case-08, rest: case-08, crd: unsupported, fs: unsupported } # crd: provider quota is worker/provider-reported, not a CR field the suite reads; fs: not a filesystem surface
+  # device-theme-matrix: the suite runs on 4 projects; each project re-runs the
+  # value assertions, so every surface cell is the same case on every viewport
+  - { capability: device-theme-matrix, dashboard: case-02, rest: case-02, crd: case-02, fs: case-03 } # the mobile/dark projects re-execute the same cases, incl. the fs comparison
+  # page-hygiene: zero console errors and no failed/unexpected >=400 requests on every page
+  - { capability: page-hygiene, dashboard: case-01, rest: unsupported, crd: unsupported, fs: unsupported } # hygiene is a browser-surface concern only

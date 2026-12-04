@@ -27,14 +27,16 @@ rows:
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/jobs/
-    capability: unproven.jobs
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: job.create
+    cases:
+    - J1-01
+    note: creation via POST; the job reaches the proven status
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/jobs/{name}
-    capability: unproven.{name}
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: job.status
+    cases:
+    - J1-01
+    note: status vs Job CRD + worker status; conversation id vs mock invocation log
   - kind: controller
     surface: Delete /api/v1/namespaces/{namespace}/jobs/{name}
     capability: unproven.{name}
@@ -42,44 +44,52 @@ rows:
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/jobs/{name}/stop
-    capability: unproven.stop
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: job.stop
+    cases:
+    - J2-08
+    note: stop a running job: Completed + Stopped/UserStopped; a second stop is 400
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/jobs/{name}/logs
-    capability: unproven.logs
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: job.log
+    cases:
+    - J1-03
+    note: log contains the engine-native result line
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/jobs/{name}/session
-    capability: unproven.session
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: job.session
+    cases:
+    - J2-11
+    note: session mirrors the worker status, engine and exit code
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/jobs/{name}/session/messages
-    capability: unproven.messages
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: job.session.messages
+    cases:
+    - J2-12
+    note: the plain-text transcript carries the scripted result
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/jobs/{name}/retry
-    capability: unproven.retry
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: job.retry
+    cases:
+    - J2-10
+    note: retry with a new prompt re-runs the job and replaces the result
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/jobs/{name}/kill
-    capability: unproven.kill
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: job.kill
+    cases:
+    - J2-09
+    note: kill sets the worker status to killed and the job to Completed
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/jobs/{name}/commit
-    capability: unproven.commit
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: job.commit
+    cases:
+    - J1-10
+    note: commit recorded in CRD status.worker.commit + actions[]
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/jobs/{name}/discard
-    capability: unproven.discard
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: job.discard
+    cases:
+    - J1-11
+    note: discarded file gone, kept file remains (pod fs truth)
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/jobs/{name}/clean
     capability: unproven.clean
@@ -87,49 +97,58 @@ rows:
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/jobs/{name}/review
-    capability: unproven.review
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: job.review
+    cases:
+    - J1-12
+    note: review recorded in status.actions[] without error
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/jobs/{name}/message
-    capability: unproven.message
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: job.message
+    cases:
+    - J2-02
+    note: a message is 200, recorded in status.actions[] and carried on the worker
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/jobs/{name}/interrupt
-    capability: unproven.interrupt
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: job.interrupt
+    cases:
+    - J2-06
+    note: interrupt a running job records a Stopped/UserStopped condition
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/jobs/{name}/pause
-    capability: unproven.pause
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: job.pause
+    cases:
+    - J2-07
+    note: pause a running job sets the worker status to paused; resume restores running
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/jobs/{name}/resume
-    capability: unproven.resume
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: job.resume
+    cases:
+    - J2-07
+    note: resume a paused job sets the worker status back to running
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/jobs/{name}/unrevert
-    capability: unproven.unrevert
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: job.unrevert
+    cases:
+    - J2-05
+    note: unrevert restores exactly the files the job wrote
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/jobs/{name}/compact
-    capability: unproven.compact
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: job.compact
+    cases:
+    - J2-03
+    note: compact records the compaction on the worker and in status.actions[]
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/jobs/{name}/fork
-    capability: unproven.fork
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: job.fork
+    cases:
+    - J2-04
+    note: fork creates a child Job CR labelled kubeadp.io/forked-from with attach.jobId
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/jobs/{name}/revert
-    capability: unproven.revert
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: job.revert
+    cases:
+    - J2-05
+    note: revert clears the worktree back to the base; unrevert restores it
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/jobs/{name}/quota-override
     capability: unproven.quota-override
@@ -137,39 +156,47 @@ rows:
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/jobs/{name}/export
-    capability: unproven.export
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: job.export
+    cases:
+    - J1-09
+    note: tar.gz entries and bytes vs scripted files
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/jobs/{name}/diff
-    capability: unproven.diff
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: job.diff
+    cases:
+    - J1-07
+    - J1-08
+    note: diff text and stat vs scripted file contents
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/jobs/{name}/files
-    capability: unproven.files
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: job.files
+    cases:
+    - J1-05
+    note: listing vs pod filesystem truth (kubectl exec ls)
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/jobs/{name}/cat
-    capability: unproven.cat
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: job.cat
+    cases:
+    - J1-06
+    note: content vs scripted file + pod exec cat
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/jobs/{name}/job-log
-    capability: unproven.job-log
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: job.log
+    cases:
+    - J1-03
+    note: log contains the engine-native result line
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/jobs/{name}/events
-    capability: unproven.events
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: job.events
+    cases:
+    - J1-04
+    note: SSE carries one event per written file + Result
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/jobs/{name}/todo
-    capability: unproven.todo
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: job.todo
+    cases:
+    - J2-01
+    note: the /todo endpoint returns the scripted to-do list (read from the job log) + the to-do file
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/jobs/{name}/permissions
     capability: unproven.permissions
@@ -452,9 +479,13 @@ rows:
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/agents/{name}/worker/projects
-    capability: unproven.projects
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: job.projects
+    cases:
+    - J3-01
+    - J3-02
+    - J3-04
+    - J3-05
+    note: worker project listing of the <workspace>/projects repos (wire keys: name/source/branch/head/checked_out_at); the default project (projects/workspace) and stray repos are not listed
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/agents/{name}/worker/jobs
     capability: unproven.jobs
@@ -601,9 +632,10 @@ rows:
     note: response text and usage vs the scripted scenario
   - kind: worker
     surface: GET /api/v1/jobs/{job_id}/todo
-    capability: unproven.todo
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: job.todo
+    cases:
+    - J2-01
+    note: the /todo endpoint returns the scripted to-do list (read from the job log) + the to-do file
   - kind: worker
     surface: GET /api/v1/models
     capability: unproven.models
@@ -707,9 +739,10 @@ rows:
     note: commit recorded in CRD status.worker.commit + actions[]
   - kind: worker
     surface: POST /api/v1/jobs/{job_id}/compact
-    capability: unproven.compact
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: job.compact
+    cases:
+    - J2-03
+    note: compact records the compaction on the worker and in status.actions[]
   - kind: worker
     surface: POST /api/v1/jobs/{job_id}/discard
     capability: job.discard
@@ -718,29 +751,34 @@ rows:
     note: discarded file gone, kept file remains (pod fs truth)
   - kind: worker
     surface: POST /api/v1/jobs/{job_id}/fork
-    capability: unproven.fork
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: job.fork
+    cases:
+    - J2-04
+    note: fork creates a child Job CR labelled kubeadp.io/forked-from with attach.jobId
   - kind: worker
     surface: POST /api/v1/jobs/{job_id}/interrupt
-    capability: unproven.interrupt
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: job.interrupt
+    cases:
+    - J2-06
+    note: interrupt a running job records a Stopped/UserStopped condition
   - kind: worker
     surface: POST /api/v1/jobs/{job_id}/kill
-    capability: unproven.kill
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: job.kill
+    cases:
+    - J2-09
+    note: kill sets the worker status to killed and the job to Completed
   - kind: worker
     surface: POST /api/v1/jobs/{job_id}/message
-    capability: unproven.message
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: job.message
+    cases:
+    - J2-02
+    note: a message is 200, recorded in status.actions[] and carried on the worker
   - kind: worker
     surface: POST /api/v1/jobs/{job_id}/pause
-    capability: unproven.pause
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: job.pause
+    cases:
+    - J2-07
+    note: pause a running job sets the worker status to paused; resume restores running
   - kind: worker
     surface: POST /api/v1/jobs/{job_id}/repair
     capability: unproven.repair
@@ -748,14 +786,16 @@ rows:
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: worker
     surface: POST /api/v1/jobs/{job_id}/retry
-    capability: unproven.retry
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: job.retry
+    cases:
+    - J2-10
+    note: retry with a new prompt re-runs the job and replaces the result
   - kind: worker
     surface: POST /api/v1/jobs/{job_id}/revert
-    capability: unproven.revert
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: job.revert
+    cases:
+    - J2-05
+    note: revert clears the worktree back to the base; unrevert restores it
   - kind: worker
     surface: POST /api/v1/jobs/{job_id}/review
     capability: job.review
@@ -899,9 +939,10 @@ rows:
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd
     surface: Agent.spec.maxConcurrentJobs
-    capability: unproven.maxConcurrentJobs
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: Agent.maxConcurrentJobs
+    cases:
+    - J4-01
+    note: Agent concurrency limit -> Jobs beyond it wait Queued/AgentAtCapacity, admitted FIFO
   - kind: crd
     surface: Agent.spec.orchestrator
     capability: unproven.orchestrator
@@ -939,9 +980,12 @@ rows:
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd
     surface: Agent.spec.projects
-    capability: unproven.projects
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: Agent.projects
+    cases:
+    - J3-01
+    - J3-02
+    - J3-04
+    note: Agent -> Project attachment (spec.projects) drives which repos are checked out
   - kind: crd
     surface: Agent.spec.proxy
     capability: unproven.proxy
@@ -1010,11 +1054,6 @@ rows:
   - kind: crd
     surface: AgentSession.spec.crashWindowSecs
     capability: unproven.crashWindowSecs
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: crd
-    surface: AgentSession.spec.engine
-    capability: unproven.engine
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd
@@ -1317,9 +1356,10 @@ rows:
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd
     surface: Job.spec.project
-    capability: unproven.project
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: Job.project
+    cases:
+    - J3-03
+    note: Job runs in the named repo (Job.spec.project) -> that repo checkout dir
   - kind: crd
     surface: Job.spec.proxy
     capability: unproven.proxy
@@ -1331,15 +1371,21 @@ rows:
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd
+    surface: Job.spec.stallPolicy
+    capability: unproven.stallPolicy
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: crd
     surface: Job.spec.templateRef
     capability: unproven.templateRef
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd
     surface: Job.spec.timeout
-    capability: unproven.timeout
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: Job.timeout
+    cases:
+    - J4-04
+    note: Job.spec.timeout -> worker max_runtime; an outlived run is stopped (Stopped/Timeout)
   - kind: crd
     surface: KubeadpConfig.spec.cleanup
     capability: unproven.cleanup
@@ -1407,9 +1453,12 @@ rows:
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd
     surface: Project.spec.repos
-    capability: unproven.repos
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: Project.repos
+    cases:
+    - J3-02
+    - J3-04
+    - J3-05
+    note: Project repos[] each check out to ${WORKSPACE_DIR}/projects/<name> with the given git ref; the default project (projects/workspace) is not listed
   - kind: crd
     surface: Project.spec.skills
     capability: unproven.skills
@@ -1482,9 +1531,13 @@ rows:
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: cli
     surface: projects
-    capability: unproven.projects
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: job.projects
+    cases:
+    - J3-01
+    - J3-02
+    - J3-04
+    - J3-05
+    note: worker project listing of the <workspace>/projects repos (wire keys: name/source/branch/head/checked_out_at); the default project (projects/workspace) and stray repos are not listed
   - kind: cli
     surface: info
     capability: unproven.info
@@ -1507,14 +1560,16 @@ rows:
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: cli
     surface: kill
-    capability: unproven.kill
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: job.kill
+    cases:
+    - J2-09
+    note: kill sets the worker status to killed and the job to Completed
   - kind: cli
     surface: retry
-    capability: unproven.retry
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: job.retry
+    cases:
+    - J2-10
+    note: retry with a new prompt re-runs the job and replaces the result
   - kind: cli
     surface: gc
     capability: unproven.gc
@@ -1574,9 +1629,10 @@ rows:
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: cli
     surface: cancel
-    capability: unproven.cancel
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: job.cancel
+    cases:
+    - J4-03
+    note: cancel a queued retry -> recorded cancelled while waiting, not run
   - kind: cli
     surface: watch
     capability: unproven.watch

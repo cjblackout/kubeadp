@@ -2,9 +2,24 @@
 
 It is NOT a fake answer key: it launches the real mock engine binaries with
 the exact argv/env the worker uses, in a real temp worktree, captures their
-stdout as the job log, and serves the J1 REST routes from that state. Cases
-therefore exercise the same assertion code paths as real mode without a
+stdout as the job log, and serves the J1/J2/J3/J4 REST routes from that state.
+Cases therefore exercise the same assertion code paths as real mode without a
 cluster. The stub (stub.py) is the opposite: it answers everything empty.
+
+J2 run-control actions mirror the operator's declarative actionRequests
+(internal/server/handlers/job_actions.go + internal/controller/job_actions.go):
+a successful action answers 200 {status:<verb>,actionId} and is recorded in
+status.actions[] + status.worker.lastAction. Stop mirrors handleStop /
+handleQueuedJob. Fork creates a child Job CR <parent>-fork-<12ch> labelled
+kubeadp.io/forked-from. A job's structured /todo is empty (KA-104): the worker
+never feeds the emulated todo store for jobs.
+
+J3 mirrors the Project CR + repo-sync sidecar: a project's repos are checked
+out under the worktree at <repo.name>/; a job without spec.project runs in the
+first repo, a job with spec.project runs in that repo.
+
+J4 mirrors admission (job_controller.go: capacity then quota) and the
+handleTimeout / ActionQueued state machines.
 """
 
 from __future__ import annotations
@@ -27,7 +42,27 @@ from rest import RESTMixin
 from truth import ClusterError, PodFS
 
 MOCKS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "mocks")
-QUOTA_MARKERS = ["insufficient_quota", "quota exceeded", "rate limit", "429"]
+# Mirror the product's quota classification (src/kubeadp-agent/src/core/job.rs):
+# matched case-insensitively, and "429" is ONLY matched through full phrases
+# (never a bare "429", which would false-positive on a hex session id).
+QUOTA_MARKERS = [
+    "resource_exhausted",
+    "insufficient_quota",
+    "quota exceeded",
+    "quota-exhausted",
+    "quota limit",
+    "exceeded your quota",
+    "rate limit",
+    "too many requests",
+    "429 too many requests",
+    "http/1.1 429",
+    "http/2 429",
+    "http 429",
+    "status 429",
+    "status: 429",
+    "status=429",
+    "status code 429",
+]
 
 
 def _engine_mock(engine: str) -> str:
@@ -64,7 +99,7 @@ def build_job_argv(engine: str, prompt: str, workdir: str, resume: bool = False)
 def classify_log(engine: str, log: str, rc: int) -> str:
     """Mimic the worker's status classification over the captured log."""
     last = log.split("==================== RETRY AT")[-1]
-    if any(m in last for m in QUOTA_MARKERS):
+    if any(m in last.lower() for m in QUOTA_MARKERS):
         return "quota-exhausted"
     if engine == "agy":
         if '"status":"ERROR"' in last or '"status": "ERROR"' in last:
@@ -164,6 +199,14 @@ def model_for(scenario: str) -> str:
         return ""
 
 
+def scenario_status(scenario: str) -> str:
+    try:
+        import scenarios
+        return (scenarios.get(scenario).get("status") or "")
+    except Exception:
+        return ""
+
+
 def normalize_usage(engine: str, usage: Dict[str, Any]) -> Dict[str, Any]:
     """Map engine-native usage onto the CRD TokenUsage {input,output,reasoning,cache}."""
     def _get(*keys):
@@ -221,6 +264,101 @@ def extract_conversation_id(engine: str, log: str) -> str:
     return ""
 
 
+def extract_todos(engine: str, log: str) -> List[Dict[str, Any]]:
+    """Mirror the worker's per-engine `extract_todos` (origin/native): read the
+    job's native log and return the to-do list the model last wrote, as
+    {content, status?} (the native format has no per-item id). agy keeps the
+    LATEST non-empty `todos` array from a tool `step_update`; claude and
+    opencode take the latest matching TodoWrite block (an empty list resets it)."""
+
+    def _item(raw: Any) -> Optional[Dict[str, Any]]:
+        if not isinstance(raw, dict):
+            return None
+        content = raw.get("content")
+        if not isinstance(content, str) or content == "":
+            return None
+        item: Dict[str, Any] = {"content": content}
+        status = raw.get("status")
+        if isinstance(status, str) and status != "":
+            item["status"] = status
+        return item
+
+    latest: List[Dict[str, Any]] = []
+    for line in log.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            obj = json.loads(line)
+        except (json.JSONDecodeError, ValueError):
+            continue
+        if not isinstance(obj, dict):
+            continue
+        if engine == "agy":
+            su = obj.get("step_update")
+            if obj.get("event") == "step_update" and isinstance(su, dict) \
+                    and su.get("step_type") == "tool":
+                params = ((su.get("tool_info") or {}).get("parameters")) or {}
+                todos = params.get("todos")
+                if isinstance(todos, list):
+                    parsed = [it for it in (_item(t) for t in todos) if it is not None]
+                    if parsed:
+                        latest = parsed
+        elif engine == "claude":
+            content = (obj.get("message") or {}).get("content")
+            if not isinstance(content, list):
+                content = obj.get("content")
+            if isinstance(content, list):
+                for block in content:
+                    if isinstance(block, dict) and block.get("type") == "tool_use" \
+                            and block.get("name") == "TodoWrite":
+                        raw = (block.get("input") or {}).get("todos")
+                        if isinstance(raw, list):
+                            latest = [it for it in (_item(t) for t in raw) if it is not None]
+        elif engine == "opencode":
+            part = obj.get("part")
+            if obj.get("type") == "tool_use" and isinstance(part, dict) \
+                    and part.get("tool") == "todowrite":
+                raw = ((part.get("state") or {}).get("input") or {}).get("todos")
+                if isinstance(raw, list):
+                    latest = [it for it in (_item(t) for t in raw) if it is not None]
+        else:
+            raise ValueError(engine)
+    return latest
+
+
+def seed_project_repos(wt: FakeWorktree, project: Optional[Dict[str, Any]]) -> None:
+    """Materialize a project's repo checkouts before the job runs, mirroring the
+    repo-sync sidecar + the workspace layout (core/workspace_layout.rs): every
+    repo is checked out at ${WORKSPACE_DIR}/projects/<repo.name> (a real git
+    repo, so the worker's projects listing picks it up), carrying the ref it was
+    synced at. A job with no project runs on the default project, checked out at
+    ${WORKSPACE_DIR}/projects/workspace (which the listing deliberately skips).
+    The job's own writes land at the worktree root, outside projects/."""
+    repos: List[Dict[str, Any]] = []
+    if project:
+        repos = ((project.get("spec") or {}).get("repos") or [])
+    for repo in repos:
+        _seed_repo(wt, repo.get("name", ""), (repo.get("git") or {}).get("ref", "HEAD"))
+    if not repos:
+        _seed_repo(wt, "workspace", "HEAD")
+
+
+def _seed_repo(wt: FakeWorktree, rname: str, ref: str) -> None:
+    if not rname:
+        return
+    base = os.path.join(wt.root, "projects", rname)
+    head = os.path.join(base, ".git", "HEAD")
+    os.makedirs(os.path.dirname(head), exist_ok=True)
+    if not os.path.exists(head):
+        with open(head, "w", encoding="utf-8") as f:
+            f.write("ref: refs/heads/main\n")
+    # The repo-sync sidecar always checks the ref out at its current state, so
+    # re-syncing a repo to a new ref updates the checkout (latest ref wins).
+    with open(os.path.join(base, "README.md"), "w", encoding="utf-8") as f:
+        f.write("repo %s @ %s\n" % (rname, ref))
+
+
 class FakeWorktree:
     """A real directory standing in for the worker pod's worktree."""
 
@@ -250,6 +388,32 @@ class FakeWorktree:
                     out[rel] = f.read()
         return out
 
+    def write(self, rel: str, content: str) -> None:
+        path = os.path.join(self.root, rel)
+        d = os.path.dirname(path)
+        if d:
+            os.makedirs(d, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(content)
+
+    def remove(self, rel: str) -> None:
+        path = os.path.join(self.root, rel)
+        if os.path.isfile(path):
+            os.remove(path)
+
+    def clear(self) -> None:
+        for dirpath, dirnames, filenames in os.walk(self.root, topdown=False):
+            for fn in filenames:
+                try:
+                    os.remove(os.path.join(dirpath, fn))
+                except OSError:
+                    pass
+            for dn in dirnames:
+                try:
+                    os.rmdir(os.path.join(dirpath, dn))
+                except OSError:
+                    pass
+
 
 class FakePodFS(PodFS):
     """PodFS-compatible view over the fake worktree (same methods)."""
@@ -273,11 +437,34 @@ class FakeCluster:
         self.objects: Dict[Tuple[str, str, str], Dict[str, Any]] = {}  # (kind, ns, name)
         self.worktrees: Dict[str, FakeWorktree] = {}
 
+    # -- generic object store --------------------------------------------
     def get(self, kind: str, name: str, namespace: str) -> Optional[Dict[str, Any]]:
         return self.objects.get((kind, namespace, name))
 
     def list(self, kind: str, namespace: str) -> List[Dict[str, Any]]:
         return [o for (k, ns, _n), o in self.objects.items() if k == kind and ns == namespace]
+
+    def list_labeled(self, kind: str, namespace: str, label_key: str,
+                     label_value: str) -> List[Dict[str, Any]]:
+        out = []
+        for o in self.list(kind, namespace):
+            labels = ((o.get("metadata") or {}).get("labels") or {})
+            if labels.get(label_key) == label_value:
+                out.append(o)
+        return out
+
+    def running_count(self, namespace: str, agent: str,
+                      except_name: str = "") -> int:
+        """Jobs of `agent` currently in phase Running (the controller's
+        agentLoad, read from the API server; a done/failed job frees its
+        slot the moment its phase changes)."""
+        n = 0
+        for o in self.list("job", namespace):
+            if ((o.get("spec") or {}).get("agentRef") == agent
+                    and (o.get("status") or {}).get("phase") == "Running"
+                    and o["metadata"]["name"] != except_name):
+                n += 1
+        return n
 
     def apply(self, obj: Dict[str, Any]) -> Dict[str, Any]:
         kind = obj["kind"].lower()
@@ -289,8 +476,113 @@ class FakeCluster:
     def put(self, obj: Dict[str, Any]) -> Dict[str, Any]:
         return self.apply(obj)
 
+    # -- J3: Project / Agent ---------------------------------------------
+    def create_project(self, name: str, namespace: str, spec: Dict[str, Any]) -> Dict[str, Any]:
+        secrets = []
+        for repo in spec.get("repos") or []:
+            secret_ref = ((repo.get("git") or {}).get("secretRef") or {}).get("name", "")
+            if secret_ref:
+                secrets.append({"name": "git-%s" % repo.get("name", ""),
+                                "secretName": secret_ref, "ready": True})
+        obj = {
+            "apiVersion": "kubeadp.io/v1alpha1",
+            "kind": "Project",
+            "metadata": {"name": name, "namespace": namespace, "uid": str(uuid.uuid4())},
+            "spec": spec,
+            "status": {"secrets": secrets, "agents": [],
+                        "conditions": [{"type": "Valid", "status": "True",
+                                        "reason": "Valid", "message": "project is valid"}]},
+        }
+        self.apply(obj)
+        return obj
+
+    def create_agent(self, name: str, namespace: str, spec: Dict[str, Any]) -> Dict[str, Any]:
+        obj = {
+            "apiVersion": "kubeadp.io/v1alpha1",
+            "kind": "Agent",
+            "metadata": {"name": name, "namespace": namespace, "uid": str(uuid.uuid4())},
+            "spec": spec,
+            "status": {"conditions": [{"type": "Ready", "status": "True"}]},
+        }
+        self.apply(obj)
+        return obj
+
+    def first_repo(self, project: Dict[str, Any]) -> Dict[str, Any]:
+        repos = ((project or {}).get("spec") or {}).get("repos") or []
+        return repos[0] if repos else {"name": "repo-a", "git": {"repository": "mock/repo-a", "ref": "HEAD"}}
+
+    def _agent_projects(self, agent: str, namespace: str) -> List[Dict[str, Any]]:
+        agent_obj = self.get("agent", agent, namespace)
+        projects: List[Dict[str, Any]] = []
+        for ref in ((agent_obj or {}).get("spec") or {}).get("projects") or []:
+            p = self.get("project", ref.get("name", ""), namespace)
+            if p:
+                projects.append(p)
+        if not projects:
+            p = self.get("project", "default", namespace)
+            if p:
+                projects.append(p)
+        if not projects:
+            # A job with no attached project runs on the default project, whose
+            # checkout is <workspace>/projects/workspace (workspace_layout.rs);
+            # it is never listed by the worker (see worker_projects).
+            projects = [{"spec": {"repos": [{"name": "workspace",
+                                               "git": {"repository": "", "ref": "HEAD"}}]}}]
+        return projects
+
+    def _project_for(self, spec: Dict[str, Any], namespace: str) -> Optional[Dict[str, Any]]:
+        """The project a job runs in: the repo named by spec.project when the
+        job names one (checked out under <repo.name>/), else the Agent's
+        project (the job runs in the first repo)."""
+        project_name = (spec or {}).get("project", "")
+        if project_name:
+            for p in self.list("project", namespace):
+                for repo in ((p.get("spec") or {}).get("repos") or []):
+                    if repo.get("name") == project_name:
+                        return p
+        return self._agent_projects((spec or {}).get("agentRef", ""), namespace)[0]
+
+    def worker_projects(self, agent: str, namespace: str) -> List[Dict[str, Any]]:
+        """The worker's GET /api/v1/projects data.projects[] entries
+        (core/commands/projects.rs): the real git repos directly under
+        <workspace>/projects/, with the default `workspace` project, the
+        `projects` dir itself, dot-dirs and non-repos all skipped."""
+        out: List[Dict[str, Any]] = []
+        for p in self._agent_projects(agent, namespace):
+            for repo in (p.get("spec") or {}).get("repos") or []:
+                name = repo.get("name", "")
+                if not name or name.startswith(".") or name in ("projects", "workspace"):
+                    continue
+                git = repo.get("git") or {}
+                if not git.get("repository"):
+                    continue
+                out.append({
+                    "name": name,
+                    "source": git.get("repository", "created in the workspace"),
+                    "branch": "main",
+                    "head": "abc1234",
+                    "head_date": "2026-01-01T00:00:00Z",
+                    "head_subject": "initial commit",
+                    "shallow": bool(git.get("depth", 1) == 1),
+                    "checked_out_at": "2026-01-01 10:00:00",
+                    "jobs_running": self.running_count(namespace, agent),
+                    "jobs_total": 0,
+                })
+        return out
+
+    # -- J4: capacity admission ------------------------------------------
+    def _agent_max(self, namespace: str, spec: Dict[str, Any]) -> int:
+        agent_name = (spec or {}).get("agentRef", "")
+        if not agent_name:
+            return 0
+        agent = self.get("agent", agent_name, namespace)
+        if not agent:
+            return 0
+        return int(((agent.get("spec") or {}).get("maxConcurrentJobs")) or 0)
+
     def create_job(self, name: str, namespace: str, spec: Dict[str, Any],
-                   scenario: str, engine: str, prompt: str) -> Dict[str, Any]:
+                   scenario: str, engine: str, prompt: str,
+                   max_runtime: Optional[float] = None) -> Dict[str, Any]:
         wt_root = os.path.join(self.root, "worktrees", name)
         os.makedirs(wt_root, exist_ok=True)
         wt = FakeWorktree(wt_root)
@@ -309,10 +601,197 @@ class FakeCluster:
             },
         }
         self.apply(obj)
-        self._run_job(obj, scenario, engine, prompt)
+        seed_project_repos(wt, self._project_for(spec, namespace))
+        # Admission (job_controller.go: capacity then quota): an Agent with
+        # maxConcurrentJobs keeps at most that many jobs Running; the rest
+        # wait Queued (AgentAtCapacity).
+        agent = (spec or {}).get("agentRef", "")
+        maxc = self._agent_max(namespace, spec)
+        if maxc and self.running_count(namespace, agent, name) >= maxc:
+            obj["status"]["phase"] = "Queued"
+            obj["status"]["conditions"] = [{
+                "type": "Queued", "status": "True", "reason": "AgentAtCapacity",
+                "message": 'Waiting for agent "%s" capacity (max: %d)' % (agent, maxc),
+            }]
+            key = ("job", namespace, name)
+            self.objects[key] = obj
+            return obj
+        self._run_job(obj, scenario, engine, prompt, max_runtime=max_runtime)
         return obj
 
-    def _run_job(self, job: Dict[str, Any], scenario: str, engine: str, prompt: str) -> None:
+    def free_job(self, name: str, namespace: str) -> Dict[str, Any]:
+        """Adjudicate a Running job (its engine process ended): its phase
+        change to Completed frees the capacity slot, so queued jobs can be
+        admitted."""
+        job = self.get("job", name, namespace)
+        if job is None:
+            raise ClusterError("no such job %s" % name)
+        job["status"]["phase"] = "Completed"
+        job["status"]["completionTime"] = time.strftime("%Y-%m-%dT%H:%M:%SZ")
+        worker = job["status"].setdefault("worker", {})
+        if worker.get("status") in ("running", "paused"):
+            worker["status"] = "done"
+        key = ("job", namespace, name)
+        self.objects[key] = job
+        return job
+
+    def dequeue(self, namespace: str, agent: str) -> List[Dict[str, Any]]:
+        """handleQueuedJob: admit waiting Queued jobs FIFO while capacity
+        allows; NoLimits (an agent with no limit) runs immediately."""
+        maxc = self._agent_max(namespace, {"agentRef": agent})
+        if not maxc:
+            return []
+        waited = [j for j in self.list("job", namespace)
+                  if (j.get("spec") or {}).get("agentRef") == agent
+                  and (j.get("status") or {}).get("phase") == "Queued"]
+        admitted: List[Dict[str, Any]] = []
+        for job in waited:
+            if maxc and self.running_count(namespace, agent, job["metadata"]["name"]) >= maxc:
+                break
+            self._admit(job, agent, maxc)
+            admitted.append(job)
+        return admitted
+
+    def _admit(self, job: Dict[str, Any], agent: str, maxc: int) -> None:
+        name = job["metadata"]["name"]
+        scenario = ""
+        prompt = ((job.get("spec") or {}).get("description") or "")
+        m = re.search(r"scenario:([a-z0-9_-]+)", prompt)
+        if m:
+            scenario = m.group(1)
+        engine = (job.get("status") or {}).get("worker", {}).get("engine") or "agy"
+        job["status"]["conditions"] = []
+        job["status"]["startTime"] = time.strftime("%Y-%m-%dT%H:%M:%SZ")
+        self._run_job(job, scenario or "noop", engine, "scenario:%s" % scenario)
+
+    # -- J2: retry / fork / stop / cancel --------------------------------
+    def retry_job(self, job: Dict[str, Any], prompt: str,
+                  engine: Optional[str] = None) -> Dict[str, Any]:
+        """resetForRetry + re-run the mock engine with the new prompt."""
+        name = job["metadata"]["name"]
+        namespace = job["metadata"]["namespace"]
+        worker = job["status"].setdefault("worker", {})
+        for key in ("result", "response", "usage", "error", "commit", "commits",
+                    "_base", "todo", "forked", "message", "pre_revert", "paused",
+                    "compacted", "_retry_prompt"):
+            worker.pop(key, None)
+        worker["status"] = "running"
+        job["status"]["phase"] = "Running"
+        job["status"].pop("completionTime", None)
+        job["status"]["conditions"] = []
+        agent = (job.get("spec") or {}).get("agentRef", "")
+        maxc = self._agent_max(namespace, job.get("spec") or {})
+        if maxc and self.running_count(namespace, agent, name) >= maxc:
+            # admitRetry: no free slot -> the retry WAITS (ActionQueued), it
+            # is NOT executed and NOT expired here (KA-117). Remember the
+            # retry prompt so it runs when capacity frees (promote_retry).
+            worker["_retry_prompt"] = prompt if prompt else "scenario:noop"
+            job["status"]["conditions"] = [{
+                "type": "ActionQueued", "status": "True", "reason": "WaitingForCapacity",
+                "message": 'Agent "%s" runs %d of %d Jobs, waiting ahead'
+                           % (agent, self.running_count(namespace, agent, name), maxc),
+            }]
+            self.objects[("job", namespace, name)] = job
+            return job
+        eng = engine or worker.get("engine") or "agy"
+        scenario = ""
+        m = re.search(r"scenario:([a-z0-9_-]+)", prompt or "")
+        if m:
+            scenario = m.group(1)
+        self._run_job(job, scenario or "noop", eng, prompt)
+        return job
+
+    def cancel_retry(self, job: Dict[str, Any]) -> None:
+        """kill/stop cancels a still-waiting retry (job_actions.go:191-193)."""
+        namespace = job["metadata"]["namespace"]
+        agent = (job.get("spec") or {}).get("agentRef", "")
+        job["status"]["conditions"] = []
+        job["status"]["actions"].append({"id": str(uuid.uuid4())[:8], "type": "retry",
+                                         "error": "cancelled while waiting"})
+        job["status"]["phase"] = "Completed"
+        job["status"]["completionTime"] = time.strftime("%Y-%m-%dT%H:%M:%SZ")
+        worker = job["status"].setdefault("worker", {})
+        if worker.get("status") in ("running", "paused"):
+            worker["status"] = "killed"
+        self.objects[("job", namespace, job["metadata"]["name"])] = job
+
+    def promote_retry(self, job: Dict[str, Any]) -> Dict[str, Any]:
+        """A waiting retry runs once capacity frees up (the ActionQueued
+        condition clears and the job executes the retry prompt)."""
+        name = job["metadata"]["name"]
+        namespace = job["metadata"]["namespace"]
+        worker = job["status"].setdefault("worker", {})
+        # The held retry re-runs the prompt it was given (worker._retry_prompt);
+        # fall back to the job description for a retry with no custom prompt.
+        prompt = worker.pop("_retry_prompt", None) or \
+            ((job.get("spec") or {}).get("description") or "scenario:noop")
+        eng = worker.get("engine") or "agy"
+        scenario = ""
+        m = re.search(r"scenario:([a-z0-9_-]+)", prompt)
+        if m:
+            scenario = m.group(1)
+        job["status"]["conditions"] = []
+        self._run_job(job, scenario or "noop", eng, prompt)
+        return job
+
+    def fork_job(self, job: Dict[str, Any], namespace: str) -> str:
+        """Fork a finished job: a child Job CR <parent>-fork-<12ch> carrying
+        the kubeadp.io/forked-from label and spec.attach.jobId."""
+        parent = job["metadata"]["name"]
+        worker = job["status"].setdefault("worker", {})
+        if worker.get("status") not in ("done", "failed"):
+            raise ClusterError("cannot fork job %s: worker status %r" % (parent, worker.get("status")))
+        suffix = uuid.uuid4().hex[:12]
+        child_name = "%s-fork-%s" % (parent, suffix)
+        worker["forked"] = child_name
+        child = {
+            "apiVersion": "kubeadp.io/v1alpha1",
+            "kind": "Job",
+            "metadata": {"name": child_name, "namespace": namespace, "uid": str(uuid.uuid4()),
+                         "labels": {"kubeadp.io/forked-from": parent}},
+            "spec": dict(job.get("spec") or {}),
+            "status": {
+                "phase": "Running",
+                "jobId": child_name,
+                "podName": "agent-worker-%s" % child_name,
+                "worker": {"status": "running",
+                           "engine": worker.get("engine", ""),
+                           "conversationId": worker.get("conversationId", "")},
+                "actions": [],
+            },
+        }
+        child["spec"]["attach"] = {"jobId": parent}
+        self.apply(child)
+        return child_name
+
+    def stop_job(self, job: Dict[str, Any]) -> None:
+        """The controller's handleStop (running) or handleQueuedJob (queued):
+        delete the pod, phase Completed, Stopped/UserStopped condition."""
+        job["status"]["phase"] = "Completed"
+        job["status"]["completionTime"] = time.strftime("%Y-%m-%dT%H:%M:%SZ")
+        conditions = job["status"].setdefault("conditions", [])
+        conditions[:] = [c for c in conditions if c.get("type") != "Stopped"]
+        conditions.append({"type": "Stopped", "status": "True", "reason": "UserStopped",
+                           "message": "Job stopped by user via kubeadp.io/stop annotation"})
+        worker = job["status"].setdefault("worker", {})
+        if worker.get("status") in ("running", "paused"):
+            worker["status"] = "incomplete"
+        self.objects[("job", job["metadata"]["namespace"], job["metadata"]["name"])] = job
+
+    # -- run engine -------------------------------------------------------
+    def record_action(self, job: Dict[str, Any], action_type: str, err: str = "") -> str:
+        action = {"id": str(uuid.uuid4())[:8], "type": action_type, "error": err}
+        actions = job["status"].setdefault("actions", [])
+        actions.append(action)
+        worker = job["status"].setdefault("worker", {})
+        worker["lastAction"] = action_type
+        return action["id"]
+
+    def pod_for_job(self, pod_name: str, namespace: str) -> Optional[str]:
+        return pod_name
+
+    def _run_job(self, job: Dict[str, Any], scenario: str, engine: str, prompt: str,
+                 max_runtime: Optional[float] = None) -> None:
         name = job["metadata"]["name"]
         wt = self.worktrees[name]
         argv, stdin_line = build_job_argv(engine, prompt, wt.root)
@@ -331,7 +810,6 @@ class FakeCluster:
         status = classify_log(engine, log, rc)
         resp, usage = extract_response_and_usage(engine, log)
         worker = job["status"]["worker"]
-        worker["status"] = status
         worker["engine"] = engine
         worker["model"] = model_for(scenario)
         worker["conversationId"] = extract_conversation_id(engine, log)
@@ -340,24 +818,46 @@ class FakeCluster:
         worker["response"] = resp
         if usage:
             worker["usage"] = normalize_usage(engine, usage)
+        # A silent run (the scripted model went quiet) keeps the engine
+        # process alive: classify_log reports "incomplete", but the scenario
+        # contract says the run never reached a terminal state. If it also
+        # outlives Job.spec.timeout the controller stops it (handleTimeout:
+        # Stopped/Timeout); otherwise the Job stays Running (the product's
+        # stall detector is a later phase).
+        if scenario_status(scenario) == "stall":
+            worker["status"] = "running"
+            if max_runtime is not None:
+                self._set_terminal(job, status, max_runtime)
+                return
+            job["status"]["phase"] = "Running"
+            job["status"]["conditions"] = [{"type": "Running", "status": "True"}]
+            return
+        worker["status"] = status
         if status in ("failed", "quota-exhausted"):
             worker["error"] = _first_error_text(log)
+        self._set_terminal(job, status, max_runtime)
+
+    def _set_terminal(self, job: Dict[str, Any], status: str,
+                      max_runtime: Optional[float] = None) -> None:
+        worker = job["status"]["worker"]
+        if max_runtime is not None:
+            # the run outlived Job.spec.timeout: the controller deletes the
+            # pod and marks Stopped/Timeout (handleTimeout).
+            worker["status"] = "incomplete"
+            job["status"]["phase"] = "Completed"
+            job["status"]["conditions"] = [{
+                "type": "Stopped", "status": "True", "reason": "Timeout",
+                "message": "Job stopped: exceeded max runtime %ss" % int(max_runtime),
+            }]
+            return
         job["status"]["phase"] = "Completed" if status == "done" else "Failed"
         job["status"]["completionTime"] = time.strftime("%Y-%m-%dT%H:%M:%SZ")
-        key = ("job", job["metadata"]["namespace"], name)
+        key = ("job", job["metadata"]["namespace"], job["metadata"]["name"])
         self.objects[key] = job
-
-    def record_action(self, job: Dict[str, Any], action_type: str, err: str = "") -> str:
-        action = {"id": str(uuid.uuid4())[:8], "type": action_type, "error": err}
-        job["status"].setdefault("actions", []).append(action)
-        return action["id"]
-
-    def pod_for_job(self, pod_name: str, namespace: str) -> Optional[str]:
-        return pod_name
 
 
 class FakeREST(RESTMixin):
-    """Implements the J1 controller routes against a FakeCluster."""
+    """Implements the J1-J4 controller routes against a FakeCluster."""
 
     def __init__(self, cluster: FakeCluster, namespace: str) -> None:
         self.cluster = cluster
@@ -381,12 +881,24 @@ class FakeREST(RESTMixin):
     def request(self, method: str, path: str, body: Optional[Any] = None,
                 params: Optional[Dict[str, str]] = None) -> Tuple[int, Dict[str, str], bytes]:
         params = params or {}
+        m = re.match(r"^/api/v1/namespaces/[^/]+/agents/([^/]+)/worker/projects$", path)
+        if m and method == "GET":
+            agent = m.group(1)
+            return self._ok(self.cluster.worker_projects(agent, self.namespace))
         m = re.match(r"^/api/v1/namespaces/[^/]+/jobs/([^/]+)$", path)
         if m and method == "GET":
             job = self._job(m.group(1))
             if job is None:
                 return self._err("job not found", 404)
             return self._ok(job)
+        # /session/messages is a two-segment subresource (the generic name
+        # capture below would swallow "session" as part of the job name).
+        m = re.match(r"^/api/v1/namespaces/[^/]+/jobs/([^/]+)/session/messages$", path)
+        if m and method == "GET":
+            job = self._job(m.group(1))
+            if job is None:
+                return self._err("job not found", 404)
+            return self._r_get_session_messages(job, m.group(1), {}, params)
         m = re.match(r"^/api/v1/namespaces/[^/]+/jobs/([^/]+)/(\w+)$", path)
         if not m:
             return self._err("unknown route %s %s" % (method, path), 404)
@@ -418,9 +930,8 @@ class FakeREST(RESTMixin):
             events.append((kind, "\n".join(data_lines)))
         return status, events
 
-    # -- GET subresources ----------------------------------------------------
+    # -- GET subresources (J1) --------------------------------------------
     def _r_get_log(self, job, name, body, params):
-        wt = self.cluster.worktrees[name]
         joblog = (job["status"].get("worker") or {}).get("log", "")
         return self._ok({"log": joblog, "next_offset": 0})
 
@@ -529,7 +1040,54 @@ class FakeREST(RESTMixin):
             data["usage"] = worker["usage"]
         return self._ok(data)
 
-    # -- POST actions --------------------------------------------------------
+    # -- GET subresources (J2/J3) -----------------------------------------
+    def _r_get_todo(self, job, name, body, params):
+        # The job's structured /todo, mirroring the fixed worker (KA-104): the
+        # emulated todo store is empty for jobs, so the worker falls back to
+        # extract_todos over the job's native log (the model's last TodoWrite).
+        # The operator unwraps the worker's data to a bare JSON array.
+        worker = job["status"].get("worker") or {}
+        todos = extract_todos(worker.get("engine", "agy"), worker.get("log", ""))
+        return self._ok(todos)
+
+    def _r_get_session(self, job, name, body, params):
+        worker = job["status"].get("worker") or {}
+        spec = job.get("spec") or {}
+        phase = (job.get("status") or {}).get("phase", "")
+        status = worker.get("status", "running")
+        exit_code = 0 if status in ("done", "incomplete") else 1
+        return self._ok({
+            "job_id": (job.get("status") or {}).get("jobId") or name,
+            "status": status,
+            "project": spec.get("project", ""),
+            "prompt": spec.get("description", ""),
+            "engine": worker.get("engine", ""),
+            "created_at": (job.get("metadata") or {}).get("creationTimestamp", ""),
+            "started_at": (job.get("status") or {}).get("startTime", ""),
+            "completed_at": (job.get("status") or {}).get("completionTime", ""),
+            "exit_code": exit_code,
+            "error": worker.get("error", ""),
+            "origin": "job",
+            "live": {"pid_alive": phase == "Running",
+                     "pid_start_time_match": phase == "Running",
+                     "last_activity_at": worker.get("finishedAt", "")},
+        })
+
+    def _r_get_session_messages(self, job, name, body, params):
+        # The worker /log proxy: plain text.
+        worker = job["status"].get("worker") or {}
+        return self._text(worker.get("log", ""))
+
+    # -- POST: stop (J2) ----------------------------------------------------
+    def _r_post_stop(self, job, name, body, params):
+        phase = (job.get("status") or {}).get("phase", "")
+        if phase not in ("Running", "Queued"):
+            return self._err("Job is not running", 400)
+        self.cluster.stop_job(job)
+        self.cluster.record_action(job, "stop")
+        return self._ok(job)
+
+    # -- POST actions (J1 + J2) -------------------------------------------
     def _do_action(self, job, name, action_type: str, body: Dict[str, Any]) -> Tuple[int, Dict[str, str], bytes]:
         wt = self.cluster.worktrees[name]
         worker = job["status"].setdefault("worker", {})
@@ -548,17 +1106,107 @@ class FakeREST(RESTMixin):
             if not files:
                 return self._err("files required", 400)
             for rel in files:
-                p = os.path.join(wt.root, rel)
-                if os.path.isfile(p):
-                    os.remove(p)
+                wt.remove(rel)
             self.cluster.record_action(job, "discard")
             return self._ok({"status": "discarded", "actionId": str(uuid.uuid4())[:8]})
         if action_type == "review":
             self.cluster.record_action(job, "review")
             return self._ok({"status": "reviewed", "actionId": str(uuid.uuid4())[:8]})
         if action_type == "retry":
+            prompt = body.get("prompt", "")
+            self.cluster.retry_job(job, prompt or ("scenario:%s" % (body.get("scenario") or "noop")))
             self.cluster.record_action(job, "retry")
             return self._ok({"status": "retried", "actionId": str(uuid.uuid4())[:8]})
+        if action_type == "kill":
+            worker["status"] = "killed"
+            job["status"]["phase"] = "Completed"
+            job["status"]["completionTime"] = time.strftime("%Y-%m-%dT%H:%M:%SZ")
+            self.cluster.record_action(job, "kill")
+            # Killing cancels a still-waiting retry (job_actions.go:191-193):
+            # the held ActionQueued retry is recorded as cancelled, not run.
+            if any((c or {}).get("type") == "ActionQueued"
+                   for c in (job["status"].get("conditions") or [])):
+                job["status"]["actions"].append({"id": str(uuid.uuid4())[:8],
+                                                 "type": "retry",
+                                                 "error": "cancelled while waiting"})
+                job["status"]["conditions"] = []
+            return self._ok({"status": "killed", "actionId": str(uuid.uuid4())[:8]})
+        if action_type == "interrupt":
+            if worker.get("status") not in ("running", "paused"):
+                return self._err("job is not running", 409)
+            # The interrupt terminates the engine process but the Job does not
+            # complete (the run is incomplete, not done): the worker status
+            # flips to incomplete and the Job keeps its Running phase, with a
+            # Stopped/UserStopped condition recorded.
+            worker["status"] = "incomplete"
+            job["status"]["conditions"] = [{"type": "Stopped", "status": "True",
+                                            "reason": "UserStopped",
+                                            "message": "Job interrupted by user"}]
+            self.cluster.record_action(job, "interrupt")
+            return self._ok({"status": "interrupted", "actionId": str(uuid.uuid4())[:8]})
+        if action_type == "pause":
+            if worker.get("status") not in ("running", "paused"):
+                return self._err("job is not running", 409)
+            worker["status"] = "paused"
+            worker["paused"] = True
+            self.cluster.record_action(job, "pause")
+            return self._ok({"status": "paused", "actionId": str(uuid.uuid4())[:8]})
+        if action_type == "resume":
+            if worker.get("status") not in ("running", "paused"):
+                return self._err("job is not running", 409)
+            worker["status"] = "running"
+            worker["paused"] = False
+            self.cluster.record_action(job, "resume")
+            return self._ok({"status": "resumed", "actionId": str(uuid.uuid4())[:8]})
+        if action_type == "message":
+            text = body.get("text", "")
+            if not text:
+                return self._err("text required", 400)
+            worker.setdefault("message", []).append(text)
+            self.cluster.record_action(job, "message")
+            return self._ok({"status": "sent", "actionId": str(uuid.uuid4())[:8]})
+        if action_type == "compact":
+            worker["compacted"] = True
+            self.cluster.record_action(job, "compact")
+            return self._ok({"status": "compacted", "actionId": str(uuid.uuid4())[:8]})
+        if action_type == "fork":
+            try:
+                self.cluster.fork_job(job, self.namespace)
+            except ClusterError as e:
+                return self._err(str(e), 409)
+            self.cluster.record_action(job, "fork")
+            return self._ok({"status": "fork requested", "actionId": str(uuid.uuid4())[:8]})
+        if action_type == "revert":
+            commit = body.get("commit", "")
+            if commit:
+                snapshot = worker.get("_base")
+                if not snapshot:
+                    return self._err("no such commit", 400)
+                pre_revert = wt.all_files()
+                wt.clear()
+                for rel, content in snapshot.items():
+                    wt.write(rel, content)
+                worker["pre_revert"] = pre_revert
+                worker["commit"] = commit
+                self.cluster.record_action(job, "revert")
+                return self._ok({"status": "reverted", "actionId": str(uuid.uuid4())[:8]})
+            # revert with no commit: back to the pre-job base (empty)
+            pre_revert = wt.all_files()
+            wt.clear()
+            worker["pre_revert"] = pre_revert
+            worker["_base"] = {}
+            self.cluster.record_action(job, "revert")
+            return self._ok({"status": "reverted", "actionId": str(uuid.uuid4())[:8]})
+        if action_type == "unrevert":
+            pre_revert = worker.get("pre_revert")
+            if not pre_revert:
+                return self._err("nothing to unrevert", 409)
+            wt.clear()
+            for rel, content in pre_revert.items():
+                wt.write(rel, content)
+            worker.pop("pre_revert", None)
+            self.cluster.record_action(job, "unrevert")
+            return self._ok({"status": "unreverted", "actionId": str(uuid.uuid4())[:8]})
         return self._err("unsupported fake action %s" % action_type, 501)
 
     def _r_post_commit(self, job, name, body, params):
@@ -572,3 +1220,34 @@ class FakeREST(RESTMixin):
 
     def _r_post_retry(self, job, name, body, params):
         return self._do_action(job, name, "retry", body if isinstance(body, dict) else {})
+
+    def _r_post_kill(self, job, name, body, params):
+        return self._do_action(job, name, "kill", body if isinstance(body, dict) else {})
+
+    def _r_post_interrupt(self, job, name, body, params):
+        return self._do_action(job, name, "interrupt", body if isinstance(body, dict) else {})
+
+    def _r_post_pause(self, job, name, body, params):
+        b = body if isinstance(body, dict) else {}
+        # the operator maps POST /pause{paused:false} to the resume action
+        if b.get("paused") is False:
+            return self._do_action(job, name, "resume", b)
+        return self._do_action(job, name, "pause", b)
+
+    def _r_post_resume(self, job, name, body, params):
+        return self._do_action(job, name, "resume", body if isinstance(body, dict) else {})
+
+    def _r_post_message(self, job, name, body, params):
+        return self._do_action(job, name, "message", body if isinstance(body, dict) else {})
+
+    def _r_post_compact(self, job, name, body, params):
+        return self._do_action(job, name, "compact", body if isinstance(body, dict) else {})
+
+    def _r_post_fork(self, job, name, body, params):
+        return self._do_action(job, name, "fork", body if isinstance(body, dict) else {})
+
+    def _r_post_revert(self, job, name, body, params):
+        return self._do_action(job, name, "revert", body if isinstance(body, dict) else {})
+
+    def _r_post_unrevert(self, job, name, body, params):
+        return self._do_action(job, name, "unrevert", body if isinstance(body, dict) else {})
