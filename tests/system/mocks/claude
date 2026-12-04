@@ -102,6 +102,23 @@ def _run(sc, workdir, session_id):
                 },
             }
         )
+    # The model updates its to-do list: claude surfaces it as a TodoWrite
+    # tool_use; the worker's extract_todos reads the latest `input.todos`.
+    todos = common.todo_items(sc)
+    if todos:
+        common.emit(
+            {
+                "type": "assistant",
+                "session_id": sid,
+                "message": {
+                    "role": "assistant",
+                    "content": [
+                        {"type": "tool_use", "id": "tu_todo", "name": "TodoWrite",
+                         "input": {"todos": todos}}
+                    ],
+                },
+            }
+        )
 
     if status == "quota":
         common.emit(

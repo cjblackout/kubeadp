@@ -100,9 +100,9 @@ describe('TeamDetailPage', () => {
     const orch = await screen.findByText('server-agent');
     expect(orch.closest('a')).toHaveAttribute('href', '/agents/test/server-agent');
 
-    // Session node links to the session page and shows restarts
+    // Session node links to the owning agent's page with the session expanded
     const s1 = await screen.findByText('s1');
-    expect(s1.closest('a')).toHaveAttribute('href', '/sessions/test/s1');
+    expect(s1.closest('a')).toHaveAttribute('href', '/agents/test/server-agent?session=s1');
     expect(screen.getByText('1 restarts')).toBeInTheDocument();
 
     // Adopted jobs of the session link to their job pages

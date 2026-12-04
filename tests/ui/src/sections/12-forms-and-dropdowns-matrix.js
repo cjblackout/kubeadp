@@ -6,7 +6,6 @@ async function runSection(page, h, ctx) {
     ['template', '/templates/new'],
     ['job', '/jobs/new'],
     ['cronjob', '/cronjobs/new'],
-    ['session', '/sessions/new'],
     ['project', '/projects/new'],
     ['team', '/teams/new'],
   ];

@@ -103,6 +103,29 @@ SCENARIOS = {
         "usage": {"input_tokens": 100, "output_tokens": 0},
         "model": "mock-model-a",
     },
+    # J4: a job that holds its capacity slot (the engine goes silent and the
+    # run stays Running) so capacity/queueing can be observed deterministically.
+    "j4_busy": {
+        "description": "stay running (hold the capacity slot)",
+        "files": [],
+        "result_text": None,
+        "status": "stall",
+        "stall_after_ms": 100,
+        "usage": {"input_tokens": 100, "output_tokens": 0},
+        "model": "mock-model-a",
+    },
+    # J4: timeout - a long-running job (the engine goes silent, the run never
+    # reaches a terminal status) that outlives Job.spec.timeout. The controller
+    # must stop it (Stopped/Timeout), not let it run forever.
+    "j4_timeout": {
+        "description": "run long (silent), outlives the job timeout",
+        "files": [],
+        "result_text": None,
+        "status": "stall",
+        "stall_after_ms": 1500,
+        "usage": {"input_tokens": 100, "output_tokens": 0},
+        "model": "mock-model-a",
+    },
     # J5: model 500 error.
     "j5_model_error": {
         "description": "fail with a provider 500",
