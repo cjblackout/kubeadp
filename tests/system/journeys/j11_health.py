@@ -137,7 +137,11 @@ def run_health_ready(ctx, engine):
     code, body = ctx.env.rest.get_json("/health")
     ctx.assert_eq("health.code", code, 200)
     ctx.assert_eq("health.status", (body or {}).get("status"), "ok")
-    ctx.assert_eq("health.version", (body or {}).get("version"), "dev")
+    # The version is the build/image version (handlers.Version), not a
+    # literal the case can hardcode; it must be a non-empty string.
+    version = (body or {}).get("version")
+    ctx.assert_true("health.version.nonempty", isinstance(version, str) and len(version) > 0,
+                    "version=%r" % (version,))
     code, body = ctx.env.rest.get_json("/ready")
     ctx.assert_eq("ready.code", code, 200)
     ctx.assert_eq("ready.status", (body or {}).get("status"), "ok")
@@ -160,8 +164,8 @@ CASES = [
                          "200/Completed within %.0fs" % (ROUNDS, CONCURRENCY, BOUND),
              run=run_api_latency_under_load),
     CaseSpec(case_id="J11-04", title="/health and /ready answer ok without auth",
-             journey="J11",
-             description="GET /health -> 200 {status:ok, version:dev}; GET /ready -> 200 "
-                         "{status:ok}",
-             run=run_health_ready),
+              journey="J11",
+              description="GET /health -> 200 {status:ok, version:<non-empty build version>}; "
+                          "GET /ready -> 200 {status:ok}",
+              run=run_health_ready),
 ]

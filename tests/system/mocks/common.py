@@ -36,6 +36,26 @@ SCENARIO_RE = re.compile(r"scenario:([a-z0-9_\-]+)")
 
 MOCK_VERSIONS = {"agy": "0.0.0-mock-1", "opencode": "1.19.4", "claude": "1.0.52"}
 
+# A stalled engine does not exit: it stays alive and silent until the product
+# stops/kills it. The mock therefore HOLDS the process for the stall's duration
+# (not a short sleep that exits clean). MOCK_ENGINE_HOLD_S overrides the hold in
+# seconds (the in-memory fake sets it to 0 so its synchronous subprocess does not
+# block); with no override the hold is a long bound so a real job stays Running
+# until the case acts on it.
+DEFAULT_STALL_HOLD_S = 3600.0
+
+
+def stall_hold(scenario):
+    """Block the engine process while the run is stalled. Returns the exit code
+    once the hold elapses (a clean exit only happens if nothing killed us)."""
+    try:
+        hold = float(os.environ.get("MOCK_ENGINE_HOLD_S", DEFAULT_STALL_HOLD_S))
+    except (TypeError, ValueError):
+        hold = DEFAULT_STALL_HOLD_S
+    if hold > 0:
+        time.sleep(hold)
+    return 0
+
 
 def log_path():
     return os.environ.get(

@@ -59,7 +59,8 @@ class StubCluster:
 
     def create_job(self, name: str, namespace: str, spec: Dict[str, Any],
                    scenario: str, engine: str, prompt: str,
-                   max_runtime: Optional[float] = None) -> Dict[str, Any]:
+                   max_runtime: Optional[float] = None,
+                   wait_terminal: bool = True) -> Dict[str, Any]:
         return self.get("job", name, namespace) or {}
 
     def record_action(self, job: Dict[str, Any], action_type: str, err: str = "") -> str:

@@ -78,10 +78,10 @@ def cmd_job(flags, positional):
     status = sc.get("status")
 
     if status == "stall":
-        # emit an init line, then go silent; the product's stall detector
-        # must classify the job, not us.
-        time.sleep(sc.get("stall_after_ms", 1500) / 1000.0)
-        return 0
+        # emit an init line, then go silent and stay alive; the product's stall
+        # detector must classify the job, not us (a clean exit would let the
+        # run finish, not stall).
+        return common.stall_hold(sc)
 
     if status == "quota":
         # The quota marker must appear in the log (quota scan, last attempt).

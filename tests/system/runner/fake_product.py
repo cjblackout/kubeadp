@@ -741,7 +741,11 @@ class FakeCluster:
 
     def create_job(self, name: str, namespace: str, spec: Dict[str, Any],
                    scenario: str, engine: str, prompt: str,
-                   max_runtime: Optional[float] = None) -> Dict[str, Any]:
+                   max_runtime: Optional[float] = None,
+                   wait_terminal: bool = True) -> Dict[str, Any]:
+        # wait_terminal is accepted for parity with the real Cluster: the fake
+        # already answers the equivalent state synchronously (a stall job is
+        # returned Running, every other job at its terminal phase).
         wt_root = os.path.join(self.root, "worktrees", name)
         os.makedirs(wt_root, exist_ok=True)
         wt = FakeWorktree(wt_root)
@@ -1127,6 +1131,10 @@ class FakeCluster:
         env = dict(os.environ)
         env["MOCK_ENGINE_SCENARIO"] = scenario
         env["MOCK_ENGINE_PROMPT"] = prompt
+        # The fake sets the Job's CR state itself (the stall branch below); its
+        # synchronous subprocess must not hold, so the scripted mock exits at
+        # once instead of the long real-mode stall hold.
+        env["MOCK_ENGINE_HOLD_S"] = "0"
         env["HOME"] = os.path.join(self.root, "home", name)
         os.makedirs(env["HOME"], exist_ok=True)
         try:
@@ -1180,9 +1188,10 @@ class FakeCluster:
                       max_runtime: Optional[float] = None) -> None:
         worker = job["status"]["worker"]
         if max_runtime is not None:
-            # the run outlived Job.spec.timeout: the controller deletes the
-            # pod and marks Stopped/Timeout (handleTimeout).
-            worker["status"] = "incomplete"
+            # the run outlived Job.spec.timeout: the controller kills the worker
+            # (killWorkerJob -> worker status "killed") and marks Stopped/Timeout
+            # (handleTimeout).
+            worker["status"] = "killed"
             job["status"]["phase"] = "Completed"
             job["status"]["completionTime"] = _now()
             self._set_cond(job, "Stopped", "True", "Timeout",
@@ -2112,12 +2121,14 @@ class FakeREST(RESTMixin):
         if action_type == "interrupt":
             if worker.get("status") != "running":
                 return self._err("job is not running", 409, error="ActionFailed")
-            # The interrupt terminates the engine process but the Job does not
-            # complete (the run is incomplete, not done): the worker status
-            # flips to incomplete and the Job keeps its Running phase, with a
-            # Stopped/UserStopped condition recorded.
+            # The interrupt terminates the engine process group; the run ends as
+            # an incomplete exit (not done). job_sync maps worker status
+            # "incomplete" to Completed + Succeeded=False/Incomplete -- NOT the
+            # Stopped/UserStopped path that a user /stop takes.
             worker["status"] = "incomplete"
-            self.cluster._set_cond(job, "Stopped", "True", "UserStopped", "Job interrupted by user")
+            job["status"]["phase"] = "Completed"
+            job["status"]["completionTime"] = _now()
+            self.cluster._set_cond(job, "Succeeded", "False", "Incomplete", "Job interrupted")
             self.cluster.record_action(job, "interrupt")
             return self._ok({"status": "interrupted", "actionId": str(uuid.uuid4())[:8]})
         if action_type == "pause":
@@ -2166,12 +2177,10 @@ class FakeREST(RESTMixin):
                 worker["commit"] = commit
                 self.cluster.record_action(job, "revert")
                 return self._ok({"status": "reverted", "actionId": str(uuid.uuid4())[:8]})
-            # revert with no commit: back to the pre-job base (empty)
-            m["pre_revert"] = wt.all_files()
-            wt.clear()
-            m["_base"] = {}
-            self.cluster.record_action(job, "revert")
-            return self._ok({"status": "reverted", "actionId": str(uuid.uuid4())[:8]})
+            # revert with no commit (and no mid-turn checkpoint): a plain
+            # finished batch run never took an engine checkpoint, so the worker
+            # answers a 409 Conflict and the worktree is untouched.
+            return self._err("no engine checkpoint exists", 409, error="Conflict")
         if action_type == "unrevert":
             pre_revert = m.get("pre_revert")
             if not pre_revert:

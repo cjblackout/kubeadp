@@ -147,8 +147,9 @@ def _run(sc, workdir, session_id):
         )
         return 1
     if status == "stall":
-        time.sleep(sc.get("stall_after_ms", 1500) / 1000.0)
-        return 0
+        # The stalled engine stays alive and silent until the product stops or
+        # kills it (a clean exit would let the run finish, not stall).
+        return common.stall_hold(sc)
     if status == "stub-empty":
         common.emit(
             {

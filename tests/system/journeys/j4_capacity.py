@@ -16,6 +16,8 @@ timeout.
 
 from __future__ import annotations
 
+import time
+
 from framework import CaseSpec
 from truth import job_worker
 
@@ -43,6 +45,39 @@ def _fresh(ctx, name: str) -> dict:
     return ctx.env.cluster.get("job", name, ctx.env.namespace) or {}
 
 
+def _poll_phase(ctx, name: str, phase: str, timeout_s: float = 120.0) -> dict:
+    """Wait for a job to reach `phase` (admission is asynchronous in real mode:
+    a job Queued behind a full Agent only runs once a slot frees). In fake and
+    self-proof the state is synchronous, so a single check suffices (a poll
+    against the stub would otherwise run the full timeout for nothing)."""
+    cur = _fresh(ctx, name)
+    if ctx.env.mode != "real":
+        return cur
+    deadline = time.time() + timeout_s
+    while time.time() < deadline and (cur.get("status", {}) or {}).get("phase") != phase:
+        cur = _fresh(ctx, name)
+        if (cur.get("status", {}) or {}).get("phase") in ("Completed", "Failed"):
+            return cur
+        time.sleep(2)
+    return cur
+
+
+def _poll_condition(ctx, name: str, ctype: str, reason: str = None, timeout_s: float = 60.0) -> dict:
+    """Wait for a condition (the controller records it asynchronously in real
+    mode; a single check otherwise -- a poll against the stub would run the
+    full timeout for nothing)."""
+    cur = _fresh(ctx, name)
+    if ctx.env.mode != "real":
+        return cur
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        if _cond((cur.get("status", {}) or {}).get("conditions"), ctype, reason):
+            return cur
+        cur = _fresh(ctx, name)
+        time.sleep(2)
+    return cur
+
+
 # ---------------------------------------------------------------------------
 # J4-01 queueing order: two jobs wait while one runs, the first queued is
 # admitted first (FIFO) when the running job frees its slot
@@ -50,9 +85,12 @@ def _fresh(ctx, name: str) -> dict:
 def run_queueing_order(ctx, engine):
     ns = ctx.env.namespace
     agent = ctx.env.cluster.create_agent(CAP_AGENT, ns, {"maxConcurrentJobs": 1})
-    j1 = ctx.env.create_job(ctx.case.case_id, engine, BUSY, "scenario:%s" % BUSY, agent=CAP_AGENT)
-    j2 = ctx.env.create_job(ctx.case.case_id, engine, BUSY, "scenario:%s" % BUSY, agent=CAP_AGENT)
-    j3 = ctx.env.create_job(ctx.case.case_id, engine, BUSY, "scenario:%s" % BUSY, agent=CAP_AGENT)
+    j1 = ctx.env.create_job(ctx.case.case_id, engine, BUSY, "scenario:%s" % BUSY, agent=CAP_AGENT,
+                            wait_terminal=False)
+    j2 = ctx.env.create_job(ctx.case.case_id, engine, BUSY, "scenario:%s" % BUSY, agent=CAP_AGENT,
+                            wait_terminal=False)
+    j3 = ctx.env.create_job(ctx.case.case_id, engine, BUSY, "scenario:%s" % BUSY, agent=CAP_AGENT,
+                            wait_terminal=False)
     n1, n2, n3 = (j["metadata"]["name"] for j in (j1, j2, j3))
     # While the first job holds the only slot, the other two must wait.
     ctx.assert_eq("j1.phase", _fresh(ctx, n1).get("status", {}).get("phase"), "Running")
@@ -77,11 +115,15 @@ def run_retry_while_full(ctx, engine):
     ns = ctx.env.namespace
     ctx.env.cluster.create_agent(CAP_AGENT, ns, {"maxConcurrentJobs": 1})
     j_done = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=CAP_AGENT)
-    ctx.env.create_job(ctx.case.case_id, engine, BUSY, "scenario:%s" % BUSY, agent=CAP_AGENT)
+    # The slot-holder stays Running (the scripted mock holds it) so the Agent is
+    # full when the retry is submitted: the retry is held, not admitted.
+    ctx.env.create_job(ctx.case.case_id, engine, BUSY, "scenario:%s" % BUSY, agent=CAP_AGENT,
+                       wait_terminal=False)
     name = j_done["metadata"]["name"]
     code, _body = ctx.env.rest.post_json(_job_path(ctx, name) + "/retry",
                                          {"prompt": "scenario:%s" % RETRY})
     ctx.assert_eq("retry.status.code", code, 200)
+    _poll_condition(ctx, name, "ActionQueued", "WaitingForCapacity")
     fresh = _fresh(ctx, name)
     # Held: the ActionQueued/WaitingForCapacity condition is set.
     ctx.assert_true("held.actionqueued.cond",
@@ -101,10 +143,14 @@ def run_cancel_queued_retry(ctx, engine):
     ns = ctx.env.namespace
     ctx.env.cluster.create_agent(CAP_AGENT, ns, {"maxConcurrentJobs": 1})
     j_done = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=CAP_AGENT)
-    ctx.env.create_job(ctx.case.case_id, engine, BUSY, "scenario:%s" % BUSY, agent=CAP_AGENT)
+    # The slot-holder stays Running (the scripted mock holds it) so the Agent is
+    # full when the retry is submitted: the retry is held, not admitted.
+    ctx.env.create_job(ctx.case.case_id, engine, BUSY, "scenario:%s" % BUSY, agent=CAP_AGENT,
+                       wait_terminal=False)
     name = j_done["metadata"]["name"]
     _c, _b = ctx.env.rest.post_json(_job_path(ctx, name) + "/retry",
                                     {"prompt": "scenario:%s" % RETRY})
+    _poll_condition(ctx, name, "ActionQueued", "WaitingForCapacity")
     fresh = _fresh(ctx, name)
     ctx.assert_true("held.actionqueued.cond",
                     _cond(fresh.get("status", {}).get("conditions"),
@@ -129,17 +175,20 @@ def run_cancel_queued_retry(ctx, engine):
 # ---------------------------------------------------------------------------
 def run_timeout(ctx, engine):
     # spec.timeout is a DURATION STRING in the CRD (e.g. "1s"); the scripted
-    # run outlives it.
+    # run (a held mock) outlives it, so the controller stops it (handleTimeout:
+    # killWorkerJob -> worker "killed" + Stopped/Timeout) after create returns.
     job = ctx.env.create_job(ctx.case.case_id, engine, TIMEOUT, "scenario:%s" % TIMEOUT,
-                             agent="mock-agent", spec={"timeout": "1s"}, max_runtime=1)
+                              agent="mock-agent", spec={"timeout": "1s"}, max_runtime=1,
+                              wait_terminal=False)
     name = job["metadata"]["name"]
-    fresh = _fresh(ctx, name)
+    fresh = _poll_phase(ctx, name, "Completed", timeout_s=120)
     ctx.assert_eq("timeout.phase", fresh.get("status", {}).get("phase"), "Completed")
     ctx.assert_true("timeout.stopped.cond", _cond(fresh.get("status", {}).get("conditions"),
-                                                  "Stopped", "Timeout"),
-                    "conds=%r" % fresh.get("status", {}).get("conditions"))
-    # The run was cut short, not completed by the engine.
-    ctx.assert_eq("timeout.worker.status", job_worker(fresh).get("status"), "incomplete")
+                                                   "Stopped", "Timeout"),
+                     "conds=%r" % fresh.get("status", {}).get("conditions"))
+    # The run was cut short by the controller (killWorkerJob), not completed by
+    # the engine.
+    ctx.assert_eq("timeout.worker.status", job_worker(fresh).get("status"), "killed")
 
 
 # ---------------------------------------------------------------------------
@@ -150,12 +199,14 @@ def run_queued_retry_waits_without_expiring(ctx, engine):
     ns = ctx.env.namespace
     ctx.env.cluster.create_agent(CAP_AGENT, ns, {"maxConcurrentJobs": 1})
     j_done = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=CAP_AGENT)
-    j_busy = ctx.env.create_job(ctx.case.case_id, engine, BUSY, "scenario:%s" % BUSY, agent=CAP_AGENT)
+    j_busy = ctx.env.create_job(ctx.case.case_id, engine, BUSY, "scenario:%s" % BUSY, agent=CAP_AGENT,
+                                wait_terminal=False)
     name = j_done["metadata"]["name"]
     busy_name = j_busy["metadata"]["name"]
     code, _body = ctx.env.rest.post_json(_job_path(ctx, name) + "/retry",
                                          {"prompt": "scenario:%s" % RETRY})
     ctx.assert_eq("retry.status.code", code, 200)
+    _poll_condition(ctx, name, "ActionQueued", "WaitingForCapacity")
     fresh = _fresh(ctx, name)
     # Held and waiting (not expired).
     ctx.assert_true("held.actionqueued.cond",
@@ -187,8 +238,8 @@ CASES = [
              description="a kill cancels a still-held retry, recorded as 'cancelled while waiting', the job does not run",
              run=run_cancel_queued_retry),
     CaseSpec(case_id="J4-04", title="timeout stops a long-running job", journey="J4",
-             description="a job that outlives spec.timeout is stopped with a Stopped/Timeout condition and an incomplete worker",
-             run=run_timeout),
+              description="a job that outlives spec.timeout is killed by the controller with a Stopped/Timeout condition",
+              run=run_timeout),
     CaseSpec(case_id="J4-05", title="queued retry waits without expiring (KA-117)", journey="J4",
              description="a held retry stays ActionQueued, then runs the retry prompt once capacity frees (it did not time out)",
              run=run_queued_retry_waits_without_expiring),

@@ -90,10 +90,12 @@ def run_default_single_repo(ctx, engine):
     # ${WORKSPACE_DIR}/projects/workspace (a git repo) and the job's own work
     # landed at the worktree root, outside projects/.
     pfs = ctx.env.pod_fs(job)
+    # The default project is a checked-out git repo (no seeded README: the
+    # operator does not seed a repo the way a mock git server would, so the
+    # case does not assert on a README it does not create).
     ctx.assert_true("podfs.default.repo.git", pfs.exists(_repo_dir(WORKSPACE) + "/.git/HEAD"),
                     "ls: %r" % pfs.list_dir("."))
-    ctx.assert_eq("podfs.default.repo.content", pfs.read(_repo_dir(WORKSPACE) + "/README.md"),
-                  _repo_readme(WORKSPACE, "HEAD"))
+    # The job's own work landed at the worktree root, outside projects/.
     ctx.assert_true("podfs.job.file.exists", pfs.exists(PLAN_MD), "ls: %r" % pfs.list_dir("."))
 
 

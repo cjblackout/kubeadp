@@ -18,6 +18,12 @@ source-file grep, or a swallowed failure:
   R1-5 no `subprocess.run(..., check=False)` whose result is never inspected
   R1-6 no early return when a precondition is missing (fail, don't skip)
   R1-7 a case with zero assertions fails the run (enforced by the runner)
+  R1-8 a case may only call operations on the environment (the cluster, the
+       REST client, the pod filesystem) that BOTH the real harness
+       (truth.Cluster / truth.PodFS / rest.RESTMixin+RestClient) and the
+       simulated one (fake_product.FakeCluster / FakePodFS / FakeREST)
+       define with a compatible signature -- a case that leans on a
+       simulation-only helper would not run on a real cluster
 
 Rule 4 -- no defect/waiver marker without a Vikunja id:
   R4 any of `known-defect`, `known defect`, `known issue`, `known bug`,
@@ -226,7 +232,140 @@ def _proc_read(tree: ast.AST, var: str) -> bool:
     for node in ast.walk(tree):
         if isinstance(node, ast.Name) and node.id == var and isinstance(node.ctx, ast.Load):
             return True
-    return False
+
+
+# ---------------------------------------------------------------------------
+# Rule 1, R1-8: a case may only use environment operations (cluster / rest /
+# pod filesystem) that BOTH the real harness and the simulated one define, with
+# a compatible signature. A call that exists only on the fake would make the
+# case unrunnable on a real cluster; a keyword the real signature lacks is the
+# same class of bug. The allowed sets are the union of the real and fake
+# method names (a helper that is on both is fine); signature compat is checked
+# against the REAL signature (keywords must be real params, and the positional
+# count must fit the real params).
+# ---------------------------------------------------------------------------
+_REALFIT_CACHE = {}
+
+
+def _realfit_load():
+    if _REALFIT_CACHE:
+        return _REALFIT_CACHE
+    sys.path.insert(0, _HERE)
+    import inspect
+
+    import fake_product
+    import rest
+    import truth
+
+    def spec_of(cls, name):
+        """(min positional, set of keyword names) for cls.name, or None if it is
+        not a plain function on cls (e.g. a property)."""
+        try:
+            sig = inspect.signature(getattr(cls, name))
+        except (TypeError, ValueError, AttributeError):
+            return None
+        ps = [p for n, p in sig.parameters.items() if n != "self"]
+        required = sum(1 for p in ps if p.default is inspect.Parameter.empty
+                       and p.kind in (inspect.Parameter.POSITIONAL_ONLY,
+                                      inspect.Parameter.POSITIONAL_OR_KEYWORD))
+        named = {p.name for p in ps if p.kind in
+                 (inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                  inspect.Parameter.KEYWORD_ONLY)}
+        return (required, named)
+
+    def names(cls):
+        return {n for n in dir(cls)
+                if not n.startswith("_") and callable(getattr(cls, n, None))}
+
+    # A method is usable by a case only if BOTH the real harness and the
+    # simulated one define it; the call's arguments must fit BOTH signatures
+    # (the positional count must satisfy the stricter of the two, and every
+    # keyword must be a parameter of both).
+    def build(real_classes, fake_class):
+        real_names = set()
+        for c in real_classes:
+            real_names |= names(c)
+        fake_names = names(fake_class)
+        table = {}
+        for n in real_names & fake_names:
+            real_specs = [spec_of(c, n) for c in real_classes]
+            fake_spec = spec_of(fake_class, n)
+            specs = [s for s in real_specs + [fake_spec] if s is not None]
+            if not specs:
+                table[n] = (0, None)      # not a plain function anywhere
+                continue
+            required = max(s[0] for s in specs)
+            named = set.intersection(*[s[1] for s in specs])
+            table[n] = (required, named)
+        return real_names & fake_names, table
+
+    _REALFIT_CACHE.update({
+        "cluster": build([truth.Cluster], fake_product.FakeCluster),
+        "rest": build([rest.RESTMixin, rest.RestClient], fake_product.FakeREST),
+        "podfs": build([truth.PodFS], fake_product.FakePodFS),
+    })
+    return _REALFIT_CACHE
+
+
+def _realfit_podfs_vars(tree: ast.AST) -> set:
+    """Names bound to a `ctx.env.pod_fs(...)` call result."""
+    names = set()
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Assign) and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name)
+                and isinstance(node.value, ast.Call)
+                and isinstance(node.value.func, ast.Attribute)
+                and node.value.func.attr == "pod_fs"):
+            names.add(node.targets[0].id)
+    return names
+
+
+def _realfit_kind(v: ast.expr) -> str:
+    """Which environment object a Call's receiver refers to ('' if none)."""
+    if isinstance(v, ast.Attribute) and v.attr in ("cluster", "rest", "pod_fs"):
+        if isinstance(v.value, ast.Attribute) and v.value.attr == "env":
+            return v.attr
+        return ""
+    if isinstance(v, ast.Name):
+        return v.id if v.id in ("cluster", "rest") else ""
+    if (isinstance(v, ast.Call) and isinstance(v.func, ast.Attribute)
+            and v.func.attr == "pod_fs"):
+        return "podfs"
+    return ""
+
+
+def _check_realfit(node: ast.Call, path: str, podfs_vars: set) -> None:
+    if not isinstance(node.func, ast.Attribute):
+        return
+    # The receiver is an environment object: ctx.env.<obj>, a bare cluster/rest
+    # local, a pod_fs() result, or a name bound to pod_fs().
+    v = node.func.value
+    kind = _realfit_kind(v)
+    if not kind and isinstance(v, ast.Name) and v.id in podfs_vars:
+        kind = "podfs"
+    if not kind:
+        return
+    _realfit_load()
+    allowed, table = _REALFIT_CACHE[kind]
+    method = node.func.attr
+    if method not in allowed:
+        add(path, node.lineno, "R1-8",
+            "%s.%s is not defined by both the real and the simulated harness"
+            % (kind, method))
+        return
+    required, named = table.get(method, (0, None))
+    npos = sum(1 for a in node.args
+               if not isinstance(a, ast.Starred))
+    if npos < required:
+        add(path, node.lineno, "R1-8",
+            "%s.%s: %d positional argument(s), the real signature requires %d"
+            % (kind, method, npos, required))
+    if named is not None:
+        for kw in node.keywords:
+            if kw.arg is not None and kw.arg not in named:
+                add(path, node.lineno, "R1-8",
+                    "%s.%s: keyword %r is not a parameter of the real signature"
+                    % (kind, method, kw.arg))
 
 
 def lint_python(path: str) -> None:
@@ -243,6 +382,10 @@ def lint_python(path: str) -> None:
         if not _proc_read(tree, var):
             add(path, lineno, "R1-5",
                 "subprocess.run(check=False) result %r is never inspected" % var)
+    podfs_vars = _realfit_podfs_vars(tree)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            _check_realfit(node, path, podfs_vars)
 
 
 # ---------------------------------------------------------------------------

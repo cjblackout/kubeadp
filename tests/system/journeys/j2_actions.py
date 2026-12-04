@@ -15,6 +15,8 @@ pause / resume / retry / compact / fork / revert / unrevert.
 
 from __future__ import annotations
 
+import time
+
 import scenarios
 
 from framework import CaseSpec
@@ -99,7 +101,8 @@ def run_todo(ctx, engine):
 # carried on the worker.
 # ---------------------------------------------------------------------------
 def run_message(ctx, engine):
-    job = ctx.env.create_job(ctx.case.case_id, engine, STALL, "scenario:%s" % STALL, agent=AGENT)
+    job = ctx.env.create_job(ctx.case.case_id, engine, STALL, "scenario:%s" % STALL, agent=AGENT,
+                             wait_terminal=False)
     name = job["metadata"]["name"]
     code, body = ctx.env.rest.post_json(_job_path(ctx, name) + "/message", {"text": "please continue"})
     ctx.assert_eq("message.status.code", code, 200)
@@ -109,14 +112,16 @@ def run_message(ctx, engine):
     ctx.assert_true("crd.actions.message.recorded", len(recs) >= 1, "actions=%r"
                     % ((fresh.get("status") or {}).get("actions")))
     if recs:
-        ctx.assert_eq("crd.actions.message.clean", recs[0].get("error"), "")
+        # record() sets an Error field only on failure; absent = clean.
+        ctx.assert_eq("crd.actions.message.clean", recs[0].get("error") or "", "")
 
 
 # ---------------------------------------------------------------------------
 # J2-03 compact: compaction is 200 and recorded on the worker + CRD.
 # ---------------------------------------------------------------------------
 def run_compact(ctx, engine):
-    job = ctx.env.create_job(ctx.case.case_id, engine, STALL, "scenario:%s" % STALL, agent=AGENT)
+    job = ctx.env.create_job(ctx.case.case_id, engine, STALL, "scenario:%s" % STALL, agent=AGENT,
+                             wait_terminal=False)
     name = job["metadata"]["name"]
     code, body = ctx.env.rest.post_json(_job_path(ctx, name) + "/compact", {})
     ctx.assert_eq("compact.status.code", code, 200)
@@ -156,43 +161,44 @@ def run_fork(ctx, engine):
 
 
 # ---------------------------------------------------------------------------
-# J2-05 revert + unrevert: reverting to the committed base clears the
-# worktree; unreverting restores exactly what the job wrote.
+# J2-05 revert: a finished batch run holds NO engine checkpoint (checkpoints
+# exist only after a mid-turn send/compact/interrupt/fork/resume), so a revert
+# is a 409 state conflict and leaves the worktree untouched. The pod
+# filesystem is the independent truth that nothing was cleared.
 # ---------------------------------------------------------------------------
 def run_revert_unrevert(ctx, engine):
-    # The job's own writes are uncommitted, so a revert (back to the pre-job
-    # base) removes them and an unrevert restores them. Pod filesystem is the
-    # source of truth for both transitions.
     job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
     name = job["metadata"]["name"]
     scenario = scenario_expected(EDIT, scenarios.SCENARIOS)
     pfs = ctx.env.pod_fs(job)
     ctx.assert_eq("podfs.plan.before", pfs.read(PLAN_MD), scenario["files"][0][1])
-    _c, rbody = ctx.env.rest.post_json(_job_path(ctx, name) + "/revert", {})
-    ctx.assert_eq("revert.code", _c, 200)
-    ctx.assert_eq("revert.status", (rbody or {}).get("status"), "reverted")
-    ctx.assert_true("podfs.plan.gone.after.revert", not pfs.exists(PLAN_MD),
+    _c, _rbody = ctx.env.rest.post_json(_job_path(ctx, name) + "/revert", {})
+    ctx.assert_eq("revert.code", _c, 409)
+    # The revert was a no-op: the worktree is exactly as the run left it.
+    ctx.assert_true("podfs.plan.still.after.revert", pfs.exists(PLAN_MD),
                     "ls: %r" % pfs.list_dir("."))
-    _c, ubody = ctx.env.rest.post_json(_job_path(ctx, name) + "/unrevert", {})
-    ctx.assert_eq("unrevert.code", _c, 200)
-    ctx.assert_eq("unrevert.status", (ubody or {}).get("status"), "unreverted")
-    ctx.assert_eq("podfs.plan.after.unrevert", pfs.read(PLAN_MD), scenario["files"][0][1])
+    ctx.assert_eq("podfs.plan.unchanged", pfs.read(PLAN_MD), scenario["files"][0][1])
 
 
 # ---------------------------------------------------------------------------
-# J2-06 interrupt: interrupting a running job is 200 and records a Stopped
-# (UserStopped) condition on the CRD.
+# J2-06 interrupt: interrupting a running job is 200 and ends the run as an
+# incomplete exit (the worker reports 'incomplete'; the controller maps it to
+# Succeeded=False/Incomplete). This is NOT the user-stop path, so no
+# Stopped/UserStopped condition is recorded.
 # ---------------------------------------------------------------------------
 def run_interrupt(ctx, engine):
-    job = ctx.env.create_job(ctx.case.case_id, engine, STALL, "scenario:%s" % STALL, agent=AGENT)
+    job = ctx.env.create_job(ctx.case.case_id, engine, STALL, "scenario:%s" % STALL, agent=AGENT,
+                             wait_terminal=False)
     name = job["metadata"]["name"]
     code, body = ctx.env.rest.post_json(_job_path(ctx, name) + "/interrupt", {})
     ctx.assert_eq("interrupt.status.code", code, 200)
     ctx.assert_eq("interrupt.status", (body or {}).get("status"), "interrupted")
     fresh = ctx.env.cluster.get("job", name, ctx.env.namespace)
-    ctx.assert_true("crd.cond.Stopped.UserStopped",
-                    _cond((fresh.get("status") or {}).get("conditions"), "Stopped", "UserStopped"),
-                    "conds=%r" % ((fresh.get("status") or {}).get("conditions")))
+    conds = (fresh.get("status") or {}).get("conditions")
+    sc = _cond_obj(conds, "Succeeded")
+    ctx.assert_true("crd.cond.Succeeded.False.Incomplete",
+                    (sc or {}).get("status") == "False" and (sc or {}).get("reason") == "Incomplete",
+                    "conds=%r" % conds)
     ctx.assert_eq("crd.worker.status.incomplete", job_worker(fresh).get("status"), "incomplete")
 
 
@@ -201,7 +207,8 @@ def run_interrupt(ctx, engine):
 # the worker status tracks it.
 # ---------------------------------------------------------------------------
 def run_pause_resume(ctx, engine):
-    job = ctx.env.create_job(ctx.case.case_id, engine, STALL, "scenario:%s" % STALL, agent=AGENT)
+    job = ctx.env.create_job(ctx.case.case_id, engine, STALL, "scenario:%s" % STALL, agent=AGENT,
+                             wait_terminal=False)
     name = job["metadata"]["name"]
     code, body = ctx.env.rest.post_json(_job_path(ctx, name) + "/pause", {"paused": True})
     ctx.assert_eq("pause.status.code", code, 200)
@@ -226,7 +233,8 @@ def run_pause_resume(ctx, engine):
 # a second stop of the now-finished job is 400.
 # ---------------------------------------------------------------------------
 def run_stop(ctx, engine):
-    job = ctx.env.create_job(ctx.case.case_id, engine, STALL, "scenario:%s" % STALL, agent=AGENT)
+    job = ctx.env.create_job(ctx.case.case_id, engine, STALL, "scenario:%s" % STALL, agent=AGENT,
+                             wait_terminal=False)
     name = job["metadata"]["name"]
     code, _b = ctx.env.rest.post_json(_job_path(ctx, name) + "/stop", {})
     ctx.assert_eq("stop.status.code", code, 200)
@@ -243,7 +251,8 @@ def run_stop(ctx, engine):
 # J2-09 kill: killing a job is 200 and the worker status becomes killed.
 # ---------------------------------------------------------------------------
 def run_kill(ctx, engine):
-    job = ctx.env.create_job(ctx.case.case_id, engine, STALL, "scenario:%s" % STALL, agent=AGENT)
+    job = ctx.env.create_job(ctx.case.case_id, engine, STALL, "scenario:%s" % STALL, agent=AGENT,
+                             wait_terminal=False)
     name = job["metadata"]["name"]
     code, body = ctx.env.rest.post_json(_job_path(ctx, name) + "/kill", {})
     ctx.assert_eq("kill.status.code", code, 200)
@@ -265,7 +274,16 @@ def run_retry(ctx, engine):
     code, body = ctx.env.rest.post_json(_job_path(ctx, name) + "/retry", {"prompt": "scenario:%s" % RETRY})
     ctx.assert_eq("retry.status.code", code, 200)
     ctx.assert_eq("retry.status", (body or {}).get("status"), "retried")
-    fresh = ctx.env.cluster.get("job", name, ctx.env.namespace)
+    # The re-run is asynchronous in real mode: the controller admits and runs
+    # it after the handler returns, so poll until the worker reports done. In
+    # fake/self-proof the run is synchronous (a poll against the stub would
+    # otherwise run the full timeout for nothing).
+    fresh = ctx.env.cluster.get("job", name, ctx.env.namespace) or {}
+    if ctx.env.mode == "real":
+        deadline = time.time() + 120
+        while time.time() < deadline and job_worker(fresh).get("status") != "done":
+            fresh = ctx.env.cluster.get("job", name, ctx.env.namespace) or {}
+            time.sleep(2)
     ctx.assert_eq("crd.worker.status.retried", job_worker(fresh).get("status"), "done")
     ctx.assert_eq("crd.worker.result.retried", job_worker(fresh).get("result"), RETRY_RESULT)
     ctx.assert_true("crd.actions.retry.recorded", len(_recorded_actions(fresh, "retry")) >= 1,
@@ -312,12 +330,12 @@ CASES = [
     CaseSpec(case_id="J2-04", title="fork creates a child Job CR", journey="J2",
              description="fork is 200 and a child Job CR with the forked-from label + attach.jobId exists",
              run=run_fork),
-    CaseSpec(case_id="J2-05", title="revert to commit + unrevert", journey="J2",
-             description="revert clears the worktree and unrevert restores exactly what the job wrote",
-             run=run_revert_unrevert),
+    CaseSpec(case_id="J2-05", title="revert a finished run (no checkpoint)", journey="J2",
+              description="a finished batch run has no engine checkpoint, so revert is a 409 and the worktree is untouched",
+              run=run_revert_unrevert),
     CaseSpec(case_id="J2-06", title="interrupt a running job", journey="J2",
-             description="interrupt is 200 and records a Stopped/UserStopped condition",
-             run=run_interrupt),
+              description="interrupt is 200 and the run ends as an incomplete exit (Succeeded False/Incomplete)",
+              run=run_interrupt),
     CaseSpec(case_id="J2-07", title="pause then resume a running job", journey="J2",
              description="pause/resume are 200 and the worker status tracks paused -> running",
              run=run_pause_resume),

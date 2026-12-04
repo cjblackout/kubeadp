@@ -95,7 +95,8 @@ class Environment:
                    agent: Optional[str] = "mock-agent", description: str = "",
                    spec: Optional[Dict[str, Any]] = None,
                    max_runtime: Optional[float] = None,
-                   spec_override: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+                   spec_override: Optional[Dict[str, Any]] = None,
+                   wait_terminal: bool = True) -> Dict[str, Any]:
         # A monotonically-increasing suffix keeps job names unique even when a
         # case creates several jobs in the same second (a collision would make
         # them overwrite one another in the cluster object store and mask the
@@ -129,7 +130,7 @@ class Environment:
             if spec:
                 s.update(spec)
         job = self.cluster.create_job(name, self.namespace, s, scenario, engine, prompt,
-                                      max_runtime=max_runtime)
+                                       max_runtime=max_runtime, wait_terminal=wait_terminal)
         self.jobs.append(name)
         return job
 
@@ -233,9 +234,14 @@ def main(argv: Optional[List[str]] = None) -> int:
             results.append(result)
             if mode == "real" and result.status == "pass":
                 # Finished Jobs keep their pods, which count against a pod
-                # quota; those of failed cases stay for inspection.
+                # quota; those of failed cases stay for inspection. A case's
+                # own Agents (server Deployments) and Projects too.
                 for name in env.jobs:
                     env.cluster.delete_job(name, env.namespace)
+                for name in env.cluster.created_agents(env.namespace):
+                    env.cluster.delete_agent(name, env.namespace)
+                for name in env.cluster.created_projects(env.namespace):
+                    env.cluster.delete_project(name, env.namespace)
 
     stamp = time.strftime("%Y%m%d-%H%M%S")
     json_path = os.path.join(args.report_dir, "system-%s-%s.json" % (mode, stamp))
