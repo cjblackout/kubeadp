@@ -1106,11 +1106,13 @@ mod tests {
         assert!(!agy.supports_legacy_memory_file());
         assert!(claude.supports_legacy_memory_file());
 
-        // 5a. Remote control + auth surface support (agy only for both)
+        // 5a. Remote control + auth surface (agy and claude both support the
+        // native surfaces; claude's `remote-control` daemon and `auth status`
+        // were wired in as part of the engine-native endpoints work).
         assert!(agy.supports_remote_control());
-        assert!(!claude.supports_remote_control());
+        assert!(claude.supports_remote_control());
         assert!(agy.supports_auth());
-        assert!(!claude.supports_auth());
+        assert!(claude.supports_auth());
 
         // 6. PTY framing
         let msg = b"hello agent";

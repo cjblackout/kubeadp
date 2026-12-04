@@ -42,6 +42,28 @@ use std::path::PathBuf;
 /// the capability tables carry).
 pub const AGY_ENGINE_ID: &str = "agy";
 
+/// Maps a `core::commands` result into the engine error type, preserving the
+/// typed status of refusals. The core classifies permission/safety-gate
+/// refusals as `AgentRunError` with `ErrorKind::Forbidden` (e.g.
+/// `remote_control_disabled` when `AGENT_RUN_REMOTE_CONTROL` is unset); those
+/// must survive the engine boundary as [`EngineError::Forbidden`] so the HTTP
+/// layer answers 403 instead of collapsing to a 500. Everything else is an
+/// `Internal` engine error.
+fn map_core_error(e: anyhow::Error) -> EngineError {
+    if let Some(typed) = e
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<crate::core::error::AgentRunError>())
+    {
+        if typed.kind == crate::core::error::ErrorKind::Forbidden {
+            return EngineError::Forbidden {
+                code: typed.code.to_string(),
+                message: typed.message.clone(),
+            };
+        }
+    }
+    EngineError::Internal(e.to_string())
+}
+
 /// The agy job engine: a thin wrapper over the existing agy job driver.
 pub struct AgyEngine {
     config: Arc<Config>,
@@ -535,24 +557,21 @@ impl Engine for AgyEngine {
         &self,
         config: &crate::core::config::Config,
     ) -> Result<crate::core::output::CommandOutput, EngineError> {
-        crate::core::commands::remote_control::enable(config)
-            .map_err(|e| EngineError::Internal(e.to_string()))
+        crate::core::commands::remote_control::enable(config).map_err(map_core_error)
     }
 
     fn remote_control_disable(
         &self,
         config: &crate::core::config::Config,
     ) -> Result<crate::core::output::CommandOutput, EngineError> {
-        crate::core::commands::remote_control::disable(config)
-            .map_err(|e| EngineError::Internal(e.to_string()))
+        crate::core::commands::remote_control::disable(config).map_err(map_core_error)
     }
 
     fn remote_control_status(
         &self,
         config: &crate::core::config::Config,
     ) -> Result<crate::core::output::CommandOutput, EngineError> {
-        crate::core::commands::remote_control::status(config)
-            .map_err(|e| EngineError::Internal(e.to_string()))
+        crate::core::commands::remote_control::status(config).map_err(map_core_error)
     }
 
     fn refresh_quota(

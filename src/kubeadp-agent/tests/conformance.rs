@@ -430,7 +430,7 @@ case "$1" in
     if [ "$2" = "ok" ]; then
       printf '%s\n' '{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1790000000,"rateLimitType":"five_hour","unifiedWindows":{"five_hour":{"utilization":0.22,"resetsAt":1790000000,"status":"allowed"},"seven_day":{"utilization":1.0,"resetsAt":1790500000,"status":"rejected"}}}}'
     else
-      printf '{"status":"SUCCESS","response":"Gemini Models\tWeekly Limit Remaining\t5%%\t2026-09-30T17:45:53Z"}\n'
+      printf '{"status":"SUCCESS","response":"Gemini Models\\tWeekly Limit Remaining\\t5%%\\t2026-09-30T17:45:53Z"}\n'
     fi
     exit 0 ;;
   *)

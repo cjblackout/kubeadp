@@ -1216,7 +1216,7 @@ async fn remote_control_enable(
     match run_blocking(move || {
         engine
             .remote_control_enable(&config)
-            .map_err(|e| anyhow::anyhow!(e.to_string()))
+            .map_err(anyhow::Error::new)
     })
     .await
     {
@@ -1254,7 +1254,7 @@ async fn remote_control_disable(
     match run_blocking(move || {
         engine
             .remote_control_disable(&config)
-            .map_err(|e| anyhow::anyhow!(e.to_string()))
+            .map_err(anyhow::Error::new)
     })
     .await
     {
@@ -1286,7 +1286,7 @@ async fn remote_control_status(
     match run_blocking(move || {
         engine
             .remote_control_status(&config)
-            .map_err(|e| anyhow::anyhow!(e.to_string()))
+            .map_err(anyhow::Error::new)
     })
     .await
     {
