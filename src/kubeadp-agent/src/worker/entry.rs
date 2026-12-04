@@ -217,7 +217,10 @@ pub async fn run() -> Result<()> {
             // the engine-aware runner and reports its capabilities) so
             // /api/v1/jobs and /api/v1/capabilities resolve them through the
             // trait (E3/E5).
-            let mut registry = crate::engine::AgyEngine::build_registry(Arc::clone(&state));
+            let mut registry = crate::engine::AgyEngine::build_registry_with_auth(
+                Arc::clone(&state),
+                Arc::clone(&auth),
+            );
             // The claude job engine's capabilities and registry presence come
             // from the trait; the launcher is the engine-aware runner
             // (`meta.engine == "claude"`), not the trait's in-memory driver.

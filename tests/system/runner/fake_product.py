@@ -77,10 +77,14 @@ ENGINE_MODELS = {
     "opencode": [("mock/provider-a", "Mock Provider A"),
                  ("mock/provider-b", "Mock Provider B")],
 }
+# Every engine has a native login (agy OAuth flow, claude `auth login`, opencode
+# `auth login` device flow) -- the worker's auth surfaces are engine-native, not
+# an agy-only fallback (KA-123). remote_control mirrors the product's per-engine
+# native endpoint.
 ENGINE_SUPPORTS = {
     "agy": {"auth": True, "remote_control": True},
-    "claude": {"auth": False, "remote_control": False},
-    "opencode": {"auth": False, "remote_control": False},
+    "claude": {"auth": True, "remote_control": False},
+    "opencode": {"auth": True, "remote_control": False},
 }
 
 

@@ -512,7 +512,7 @@ rows:
     capability: worker.auth
     cases:
     - J6-03
-    note: auth start returns an oauth link for a supporting engine (agy) or a 501 naming the engine for the others -- never a start with neither link nor code; expected to fail on the real product until native per-engine login lands (KA-123)
+    note: auth start returns an oauth link the user can act on for every engine (agy, claude, opencode all have a native login) -- never a start with neither link nor code (KA-123)
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/status
     capability: unproven.status
@@ -523,19 +523,19 @@ rows:
     capability: worker.auth
     cases:
     - J6-03
-    note: auth start returns an oauth link for a supporting engine (agy) or a 501 naming the engine for the others -- never a start with neither link nor code; expected to fail on the real product until native per-engine login lands (KA-123)
+    note: auth start returns an oauth link the user can act on for every engine (agy, claude, opencode all have a native login) -- never a start with neither link nor code (KA-123)
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/code
     capability: worker.auth
     cases:
     - J6-03
-    note: auth start returns an oauth link for a supporting engine (agy) or a 501 naming the engine for the others -- never a start with neither link nor code; expected to fail on the real product until native per-engine login lands (KA-123)
+    note: auth start returns an oauth link the user can act on for every engine (agy, claude, opencode all have a native login) -- never a start with neither link nor code (KA-123)
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/cancel
     capability: worker.auth
     cases:
     - J6-03
-    note: auth start returns an oauth link for a supporting engine (agy) or a 501 naming the engine for the others -- never a start with neither link nor code; expected to fail on the real product until native per-engine login lands (KA-123)
+    note: auth start returns an oauth link the user can act on for every engine (agy, claude, opencode all have a native login) -- never a start with neither link nor code (KA-123)
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/enable
     capability: worker.remote-control

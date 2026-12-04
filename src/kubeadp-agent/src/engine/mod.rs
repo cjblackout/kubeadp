@@ -335,13 +335,45 @@ pub trait Engine: Send + Sync {
         false
     }
 
-    /// Checks whether the engine currently holds valid authentication credentials.
-    fn auth_status(&self, config: &crate::core::config::Config) -> Result<bool, EngineError> {
-        let _ = config;
-        Err(EngineError::Unsupported {
-            engine: self.id(),
-            endpoint: "auth_status",
-        })
+    /// Whether the server's own home already holds valid credentials for
+    /// this engine's account surface (no engine spawn). Default:
+    /// unsupported -- engines without a native credential store answer 501.
+    fn auth_status(&self, _config: &crate::core::config::Config) -> Result<bool, EngineError> {
+        Err(EngineError::unsupported(self.id(), "auth"))
+    }
+
+    /// Starts (or no-ops) the engine's NATIVE login flow.
+    ///
+    /// `provider` and `method` are engine-specific selectors (e.g. opencode's
+    /// provider id and method label); `None` means "the engine's default /
+    /// interactive selection". Returns either "already authenticated" or a
+    /// parked in-progress flow carrying the actionable URL (+ optional device
+    /// code) and any guidance the engine printed. Default: unsupported.
+    fn auth_start(
+        &self,
+        _config: &crate::core::config::Config,
+        _provider: Option<&str>,
+        _method: Option<&str>,
+    ) -> Result<crate::core::auth::AuthStart, EngineError> {
+        Err(EngineError::unsupported(self.id(), "auth"))
+    }
+
+    /// Submits the user's code/verification to the in-progress NATIVE flow and
+    /// waits for it to finish. A device-code flow that auto-completes without
+    /// a user-typed code returns the engine's post-start guidance. Default:
+    /// unsupported.
+    fn auth_submit_code(
+        &self,
+        _config: &crate::core::config::Config,
+        _code: &str,
+    ) -> Result<crate::core::auth::AuthResult, EngineError> {
+        Err(EngineError::unsupported(self.id(), "auth"))
+    }
+
+    /// Cancels the in-progress NATIVE flow (kills the parked engine child /
+    /// device-code poller). Default: unsupported.
+    fn auth_cancel(&self, _config: &crate::core::config::Config) -> Result<(), EngineError> {
+        Err(EngineError::unsupported(self.id(), "auth"))
     }
 
     /// Enables and starts the engine's native remote-control daemon.
@@ -599,6 +631,30 @@ impl EngineRegistry {
     pub fn with_builtin(config: &crate::core::config::Config) -> Self {
         let mut reg = Self::new();
         reg.register(Arc::new(AgyEngine::new(Arc::new(config.clone()))));
+        reg.register(Arc::new(claude::ClaudeEngine::new(
+            config.claude_path.clone(),
+            None,
+        )));
+        reg.register(Arc::new(opencode::OpenCodeEngine::new(Arc::new(
+            config.clone(),
+        ))));
+        reg
+    }
+
+    /// [`with_builtin`] with the agy engine sharing the server's injected
+    /// auth-flow manager (KA-113): the API server owns the single
+    /// [`AuthManager`] extension, and the agy engine dispatches `/auth/*`
+    /// through it instead of a private copy, so flow lifetime and deadlines
+    /// are the server's.
+    pub fn with_builtin_auth(
+        config: &crate::core::config::Config,
+        auth: Arc<crate::core::auth::AuthManager>,
+    ) -> Self {
+        let mut reg = Self::new();
+        reg.register(Arc::new(AgyEngine::with_auth(
+            Arc::new(config.clone()),
+            auth,
+        )));
         reg.register(Arc::new(claude::ClaudeEngine::new(
             config.claude_path.clone(),
             None,
@@ -1076,6 +1132,8 @@ mod tests {
         };
         let agy = AgyEngine::new(std::sync::Arc::new(config.clone()));
         let claude = crate::engine::claude::ClaudeEngine::new(config.claude_path.clone(), None);
+        let opencode =
+            crate::engine::opencode::OpenCodeEngine::new(std::sync::Arc::new(config.clone()));
 
         // 1. Display name
         assert_eq!(agy.display_name(), "agy");
@@ -1108,11 +1166,13 @@ mod tests {
 
         // 5a. Remote control + auth surface (agy and claude both support the
         // native surfaces; claude's `remote-control` daemon and `auth status`
-        // were wired in as part of the engine-native endpoints work).
+        // were wired in as part of the engine-native endpoints work; opencode
+        // supports auth natively).
         assert!(agy.supports_remote_control());
         assert!(claude.supports_remote_control());
         assert!(agy.supports_auth());
         assert!(claude.supports_auth());
+        assert!(opencode.supports_auth());
 
         // 6. PTY framing
         let msg = b"hello agent";

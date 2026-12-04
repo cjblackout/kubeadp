@@ -346,10 +346,9 @@ J5J6_NOTE = {
     "worker.models": "the worker's per-engine model list is non-empty on the first request "
                      "and never falls back across engines (server/mod.rs models_cmd); a job "
                      "error/quota 429 is classified distinctly (J5-01/J5-02) via /result",
-    "worker.auth": "auth start returns an oauth link for a supporting engine (agy) or a 501 "
-                   "naming the engine for the others -- never a start with neither link nor "
-                   "code; expected to fail on the real product until native per-engine login "
-                   "lands (KA-123)",
+    "worker.auth": "auth start returns an oauth link the user can act on for every engine "
+                   "(agy, claude, opencode all have a native login) -- never a start with "
+                   "neither link nor code (KA-123)",
     "worker.info": "the worker's /info reports disk numbers that match the pod filesystem "
                    "(df), the global-instructions state (loaded/missing/not_configured), and "
                    "its mounts -- none of them empty or hidden",

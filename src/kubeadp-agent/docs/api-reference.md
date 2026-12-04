@@ -165,7 +165,7 @@ oversized body, or a malformed query/path parameter -- also answers the same
 | `GET` | `/api/v1/projects` | List available workspace repository projects. |
 | `POST` | `/api/v1/gc` | Garbage collect terminal jobs. |
 | `POST` | `/api/v1/init` | Verify/initialize state and extract secret files. |
-| `GET` | `/api/v1/auth/status` | Query validity of stored agent credentials. |
+| `GET` | `/api/v1/auth/status` | Query whether the engine's stored credentials are valid. |
 | `GET` | `/api/v1/info` | Snapshot server capability, config, and disk health. |
 | `GET` | `/api/v1/models` | List supported agent model aliases. |
 | `GET` | `/api/v1/quota` | Read cached quota snapshots and policy decision (no provider calls). |
@@ -174,9 +174,9 @@ oversized body, or a malformed query/path parameter -- also answers the same
 | `POST` | `/api/v1/remote-control/enable` | Enable and start the agy remote-control daemon. |
 | `POST` | `/api/v1/remote-control/disable` | Stop the agy remote-control daemon. |
 | `GET` | `/api/v1/remote-control/status` | Query status of the agy remote-control daemon. |
-| `POST` | `/api/v1/auth` | Initiate interactive OAuth login flow. |
-| `POST` | `/api/v1/auth/code` | Submit OAuth verification code to complete login. |
-| `POST` | `/api/v1/auth/cancel` | Abort active OAuth process and free lock. |
+| `POST` | `/api/v1/auth` | Start the engine's native login flow (`{"provider":"<id>","method":"<label>"}` for `opencode`). |
+| `POST` | `/api/v1/auth/code` | Submit a login/verification code to complete the flow. |
+| `POST` | `/api/v1/auth/cancel` | Abort the parked auth process and free the lock. |
 | `GET` | `/healthz` | Unauthenticated liveness probe. |
 | `GET` | `/readyz` | Unauthenticated readiness probe: `{"status": "ready"}` when the server can serve, else `503` `not_ready`. |
 | `GET` | `/metrics` | Prometheus text metrics. When a bearer token is configured it sits behind the same auth as `/api/v1`. |
@@ -292,10 +292,10 @@ Errors: 400 `path_not_found`, `worktree_not_found`.
 ## Authentication and Health Endpoints
 
 - **Bearer security**: Every `/api/v1/*` route lives in one authenticated sub-router. Servers refuse to start without a bearer token (`KUBEADP_API_TOKEN_FILE` / `AGENT_ORCHESTRATE_TOKEN_FILE`) unless `KUBEADP_API_ALLOW_UNAUTHENTICATED` is enabled. When a token is configured, every `/api/v1` route -- read and write alike -- requires `Authorization: Bearer <token>` (or jobset identity headers `X-Jobset-Id`, `X-Jobset-Secret`, `X-Agent-Id`, `X-Agent-Proof` on allowed job-control routes) and answers `401 {"error":"unauthorized","code":"unauthorized"}` otherwise; comparison is constant-time and repeated failures are throttled per peer to `429 rate_limited` with `Retry-After`. The `/healthz` and `/readyz` probes are never gated.
-- `GET /api/v1/auth/status`: Returns `{"authenticated": bool}` by querying the configured engine's native auth surface (`agy` credential file, `claude auth status`, `opencode auth list`) without starting a job.
-- `POST /api/v1/auth`: Starts OAuth flow. Returns 200 with `{authenticated: true}` or `{authenticated: false, oauth_url: "..."}`. Returns 409 `auth_in_progress` if a flow is already parked.
-- `POST /api/v1/auth/code`: Body `{"code": "..."}`. Relays authorization code to parked process. Returns 200 on success. Returns 404 `auth_not_in_progress` if no flow is parked.
-- `POST /api/v1/auth/cancel`: Aborts active OAuth child process. Returns 200 `{cancelled: true}`. Returns 404 `auth_not_in_progress` if no flow is active.
+- `GET /api/v1/auth/status`: Returns `{"authenticated": bool, "engine": "<id>"}` without spawning an agent. The engine resolved is the default for job runs unless one is configured. Answered by the engine: `agy` checks the stored credentials in the home, `opencode` runs `opencode auth list --pure`, `claude` runs `claude auth status` (0 = logged in).
+- `POST /api/v1/auth`: Starts the engine's native login flow. Returns 200 with `{"authenticated": true, "engine": "<id>"}` when the engine is already authenticated (no-op), or `{"authenticated": false, "engine": "<id>", "oauth_url": "...", "code": "..."}` plus `stdout_lines` carrying the engine's prompt. `agy` runs the OAuth device flow manager; `opencode` requires `{"provider": "<id>", "method": "<label>"}` in the body and runs `opencode auth login -p <provider> -m <method> --pure` (the flow is a self-completing browser/device-code flow); `claude` runs `claude auth login` on a PTY (the browser flow prints a login URL and, where the browser shows a code instead of redirecting, a "Paste code here if prompted" prompt — the pasted code is handed to the child's PTY). Returns 409 `auth_in_progress` if a flow is already parked. An engine without auth support answers `501 {"error":"...","code":"unsupported","engine":"<id>"}`.
+- `POST /api/v1/auth/code`: Body `{"code": "..."}`. `agy` relays the authorization code to the parked process and returns `{"authenticated": true, "engine": "<id>"}`. `claude` hands the code to the parked `claude auth login` PTY and waits for the child to exit ("Login successful"). `opencode`'s flow is self-completing (nothing to paste); the call reports that and must not be used to cancel. Returns 404 `auth_not_in_progress` if no flow is parked.
+- `POST /api/v1/auth/cancel`: Aborts the parked auth child process. Returns 200 `{cancelled: true, engine: "<id>"}`. Returns 404 `auth_not_in_progress` if no flow is active.
 - `POST /api/v1/init`: Sets up directories and writes `--from-env` to `--to`.
 - `GET /healthz`: Unauthenticated liveness probe. Returns `{"status": "ok"}`.
 - `GET /readyz`: Unauthenticated readiness probe. Returns `{"status": "ready"}` when the server is ready to serve (for agent-run-api: the workspace/state dir is usable; for agent-orchestrate: the state store / sessions registry is readable). Returns `503` with `{"error":"not ready","code":"not_ready"}` otherwise.

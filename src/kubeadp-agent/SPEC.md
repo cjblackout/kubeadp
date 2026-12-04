@@ -354,7 +354,8 @@ and secrets.
   `ResumeMode` distinguishes fresh starts (`Start`) from resumes (`Resume`).
   No launcher or command outside the engine may branch on an engine name, and no
   engine-independent endpoint may require another engine's binary (see Open Points
-  for `models`, `remote-control`, and `auth*`, which are currently `agy`-only).
+  for `models` and `remote-control`, which are currently `agy`-only; the `auth*`
+  surface is engine-native per §5.4.1).
 
 ### 3.2 agy engine (`"agy"`)
 - **Job mode** delegates to the core commands and runner: byte-identical job
@@ -495,7 +496,12 @@ ladder (§7.14): agy, claude, and opencode all expose `hook`, `tool_result` and
 `quota/refresh` are all on the `Engine` trait and dispatch through the target
 engine (`list_models`, `supports_remote_control`/`remote_control_enable|
 disable|status`, `supports_auth`/`auth_status`, `refresh_quota`). A capability
-question is answered by the target engine, never by assuming agy.
+question is answered by the target engine, never by assuming agy. The
+`auth*` surface (§5.4.1): every engine answers `supports_auth` and
+`auth_status`; `auth_start`/`auth_submit_code`/`auth_cancel` are native for
+all three engines — `agy` (the OAuth flow manager of §5.4.1), `opencode` (the
+native device-code login) and `claude` (the `claude auth login` PTY flow) —
+all documented in §5.4.1.
 
 ### 3.6 Emulation layer
 Implements, purely in the shared layer, what the inner engine lacks. Every
@@ -935,10 +941,10 @@ POST   /api/v1/quota/refresh                 refresh quota snapshots (1/5s rate 
 GET    /api/v1/quota/decisions               last 100 quota admission decisions
 POST   /api/v1/gc
 POST   /api/v1/init
-GET    /api/v1/auth/status
-POST   /api/v1/auth
-POST   /api/v1/auth/code
-POST   /api/v1/auth/cancel
+GET    /api/v1/auth/status              engine auth status (§5.4.1)
+POST   /api/v1/auth                     start native login (§5.4.1)
+POST   /api/v1/auth/code                submit login code (§5.4.1)
+POST   /api/v1/auth/cancel              cancel parked login (§5.4.1)
 POST   /api/v1/remote-control/enable
 POST   /api/v1/remote-control/disable
 GET    /api/v1/remote-control/status
@@ -1018,6 +1024,57 @@ by default):
   and text JSON `{"type":"error","code":"...","message":"..."}`.
 - Client-to-server frames (in `rw` mode): binary stdin bytes and text JSON
   `{"type":"resize","cols":n,"rows":n}` (clamped to `1..=500`).
+
+### 5.4.1 Engine auth (native login per engine)
+The auth surface lets a client log an engine into its provider backend through
+its **native** CLI facility, on the `Engine` trait (`supports_auth`,
+`auth_status`, `auth_start`, `auth_submit_code`, `auth_cancel`) rather than a
+shared bespoke flow:
+```
+GET  /api/v1/auth/status                                  → {"authenticated":bool,"engine":"<id>"}
+POST /api/v1/auth    body {"provider":"<id>","method":"<label>"}   → {"authenticated":bool,"engine":"<id>","oauth_url":"...","code":"...","prompt_lines":[...]}
+POST /api/v1/auth/code  body {"code":"<code>"}                       → {"authenticated":true,"engine":"<id>","stdout_lines":[...]}
+POST /api/v1/auth/cancel                                              → {"cancelled":true,"engine":"<id>"}
+```
+The engine answering is resolved like every engine-driven endpoint (§3.1):
+explicit/configured default, else the built-in default (`agy`), and only if
+`supports_auth()`; otherwise the route answers `501` `{"code":"unsupported",
+"engine":"<id>"}`. The routes are API-bearer-gated (§5.6) and never available
+on the jobset identity (§5.6.1 → `403 jobset_route_forbidden`).
+
+Per engine:
+- **agy** — the OAuth device flow manager (`core/auth.rs`): spawns
+  `<agy> --print agent-run auth`, waits for its HTTPS URL, accepts the pasted
+  code on the child PTY, and records the provider credentials
+  (`~/.gemini/oauth_creds.json` etc.). `auth_status` reports whether valid
+  credentials already exist in the home; `auth_start` answers
+  `{"authenticated":true,...}` when they do (no-op) and parks a URL/code flow
+  otherwise. Timeouts: 120 s to first URL/code, 15 min parked
+  (`auth_*`/`parked_*`).
+- **opencode** — native device-code login: spawns
+  `opencode auth login -p <provider> -m <method> --pure`, requires both
+  `provider` and `method` in the request body (a missing one → `500 internal`,
+  message naming the field), parks the flow, and reports the URL and any
+  `Enter code: <CODE>` line from the transcript. The flow is
+  self-completing (browser device code): `POST /auth/code` only reports that
+  and must not be used to cancel; `POST /auth/cancel` kills the parked child.
+  `auth_status` parses `opencode auth list --pure` ("N credentials").
+- **claude** — native interactive login driven over a PTY (the same pattern as
+  agy): `auth_status` runs `claude auth status` and reports its exit code
+  (0 = logged in). `auth_start` spawns `claude auth login` on a PTY, waits for
+  the printed login URL, and parks the flow (120 s to first URL, 15 min
+  parked). `auth_submit_code` hands the pasted code to the child's PTY
+  (Claude Code's browser flow presents "Paste code here if prompted" and ends
+  with "Login successful") and waits for the child to exit; success is exit 0
+  (or the "Login successful" marker). `auth_cancel` kills the parked child
+  tree. No flags are passed: the browser flow is the only documented login
+  (see the CLI reference for `claude auth login` / `claude auth status`).
+
+Response bodies are the standard `CommandOutput` wrapper (`stdout_lines`
+carry the engine's prompt / login transcript for display). A single auth flow
+per engine is enforced (`409 auth_in_progress`); an engine with no flow in
+progress answers `404 auth_not_in_progress` on `auth/code` and `auth/cancel`
+(except cancelling through the recorded pidfile, which succeeds).
 
 ### 5.5 Capability endpoint
 `GET /api/v1/capabilities` answers:
@@ -2440,7 +2497,7 @@ Implemented: migrations 1–10 (`jobs`, supervisor and session state, heartbeat 
 | `fork` creating a run | implemented | the job surface clones the source worktree and returns the new run id |
 | `permissions` route | implemented | `GET /api/v1/runs/{run_id}/permissions` and `GET /api/v1/jobs/{job_id}/permissions` return `{"permissions": []}` for engines whose capability is `unsupported` |
 | queue of §3.7 in the `inbox` table | implemented | queued messages in `a2a_message` table with sender `api` |
-| `models` / `remote-control` / `auth*` / `quota/refresh` engine awareness | implemented | `GET /api/v1/models` dispatches `engine.list_models`, `/api/v1/remote-control/*` dispatches `engine.remote_control_*` behind `supports_remote_control`, `/api/v1/auth/*` dispatches `engine.auth_status` behind `supports_auth`, and `/api/v1/quota/refresh` dispatches `engine.refresh_quota` — each through the target engine's own binary/API, never agy's |
+| `models` / `remote-control` / `auth*` / `quota/refresh` engine awareness | implemented | `GET /api/v1/models` dispatches `engine.list_models`, `/api/v1/remote-control/*` dispatches `engine.remote_control_*` behind `supports_remote_control`, `/api/v1/auth/*` dispatches `engine.auth_status`/`auth_start`/`auth_submit_code`/`auth_cancel` behind `supports_auth` (native login per engine: `agy` OAuth flow manager, `opencode` native `auth login` device-code, `claude` `auth login` PTY flow — §5.4.1), and `/api/v1/quota/refresh` dispatches `engine.refresh_quota` — each through the target engine's own binary/API, never agy's |
 | conformance suite (§12.6) | implemented | |
 
 ### 13.3 Jobset messaging (§7, §8)
@@ -2458,7 +2515,7 @@ Implemented: the sandbox (§6.1–§6.9 including the per-agent delivery socket)
 - **Logs by plane (KA-92)**: Planned (see Appendix A). Expose `LogPlane` filtering (`?plane=data|control|all`) on `GET /api/v1/jobs/{job_id}/log` and `events`.
 - **Team CR & A2A mesh redesign (KA-75, KA-87)**: Planned (see Appendix A).
 - **Config-driven features endpoint (KA-91)**: Planned (see Appendix A). `GET /api/v1/capabilities` currently derives `features` from compile/mount state rather than config toggles.
-- **`models`, `remote-control`, `auth*`, `quota/refresh` engine awareness**: `GET /api/v1/models` (`list_models`), `/api/v1/remote-control/*` (`remote_control_enable|disable|status` behind `supports_remote_control`), `/api/v1/auth/*` (`auth_status` behind `supports_auth`) and `/api/v1/quota/refresh` (`refresh_quota`) all dispatch through the target engine's `Engine` trait method and its own native facility; no endpoint runs another engine's binary. Anything an engine cannot natively do answers a typed `501` naming the engine and the surface (evidence captured by the conformance suite).
+- **`models`, `remote-control`, `auth*`, `quota/refresh` engine awareness**: `GET /api/v1/models` (`list_models`), `/api/v1/remote-control/*` (`remote_control_enable|disable|status` behind `supports_remote_control`), `/api/v1/auth/*` (`auth_status`/`auth_start`/`auth_submit_code`/`auth_cancel` behind `supports_auth`, native login per engine — §5.4.1) and `/api/v1/quota/refresh` (`refresh_quota`) all dispatch through the target engine's `Engine` trait method and its own native facility; no endpoint runs another engine's binary. Anything an engine cannot natively do answers a typed `501` naming the engine and the surface (evidence captured by the conformance suite).
 - **Bug — `commands::status::run` `data.job.status` staleness**: `status.rs` computes `status = compute_status(&meta, ...)` and returns `data.status`, but serializes `data.job = meta` without updating `meta.status`. After an ungraceful worker crash, `data.job.status` can still read `"running"` while `data.status` reads `"self-terminated"`.
 - **Bug — `POST /api/v1/quota/refresh` 429 body shape**: `quota_refresh` in `server/mod.rs` returns `{"error":{"code":"rate_limited","message":"..."}}` (nested object) instead of the flat `{"error":"...","code":"rate_limited"}` contract used by all other endpoints.
 - **Bug — `[quota]` TOML section rejected**: `core/quota/policy.rs` comments reference `[quota]` in `config.toml`, but `config_file.rs` only accepts `[common]`, `[orchestrator]`, `[worker]`; `KUBEADP_QUOTA_*` are currently env-only.

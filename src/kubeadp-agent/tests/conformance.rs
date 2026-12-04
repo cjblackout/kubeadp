@@ -421,18 +421,59 @@ case "$1" in
     printf '%s\t%s\n' 'model-two' 'Model Two'
     exit 0 ;;
   auth)
+    # Engine-native login surface. `auth status` -> 0 (logged in);
+    # `auth list` -> a credentials count (opencode); `auth login` drives the
+    # interactive flow: opencode (it always passes the `-p` provider flag, so
+    # `$3` is set) prints the device-code URL and then polls (do not exit);
+    # claude (bare `auth login`, so `$3` is empty) prints the browser URL,
+    # reads the pasted code and confirms.
+    case "$2" in
+      status)
+        exit 0 ;;
+      list)
+        printf '%s\n' '1 credentials' ;;
+      login)
+        if [ -n "$3" ]; then
+          printf '%s\n' 'Go to https://opencode.example.com/authorize'
+          printf '%s\n' 'Enter code: FAKECODE123'
+          sleep 30
+          exit 0
+        fi
+        printf '%s\n' 'Sign in at https://claude.ai/login?session=fake123'
+        read _code
+        printf '%s\n' 'Login successful'
+        exit 0
+        ;;
+    esac
+    exit 0 ;;
+  --print)
+    # The agy OAuth login is spawned with the LONG print flag and the prompt as
+    # a single argument: `agy --print "agent-run auth"` (PTY stdin) -- prints
+    # the URL, reads the pasted code, confirms. The agy JOB uses the short `-p`
+    # form instead.
+    if [ "$2" = "agent-run auth" ]; then
+      printf '%s\n' 'Visit https://example.com/oauth/start to sign in'
+      read _code
+      printf '%s\n' 'authentication completed'
+      exit 0
+    fi
+    exit 0 ;;
+  -p)
+    # Short print flag: the agy job (first arg is the prompt) and the quota
+    # probes (agy `-p /usage --output-format json`, claude `-p ok ...`).
+    case "$2" in
+      /usage)
+        printf '{"status":"SUCCESS","response":"Gemini Models\\tWeekly Limit Remaining\\t5%%\\t2026-09-30T17:45:53Z"}\n' ;;
+      ok)
+        printf '%s\n' '{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1790000000,"rateLimitType":"five_hour","unifiedWindows":{"five_hour":{"utilization":0.22,"resetsAt":1790000000,"status":"allowed"},"seven_day":{"utilization":1.0,"resetsAt":1790500000,"status":"rejected"}}}}' ;;
+      *)
+        exit 0 ;;
+    esac
     exit 0 ;;
   remote-control)
     printf '%s\n' 'Daemon status: active (background process, PID 12345)'
     printf '%s\n' 'Instance name: test-server (find it at https://antigravity.google.com)'
     printf '%s\n' 'Check logs in: /tmp/remote-control.log'
-    exit 0 ;;
-  -p)
-    if [ "$2" = "ok" ]; then
-      printf '%s\n' '{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1790000000,"rateLimitType":"five_hour","unifiedWindows":{"five_hour":{"utilization":0.22,"resetsAt":1790000000,"status":"allowed"},"seven_day":{"utilization":1.0,"resetsAt":1790500000,"status":"rejected"}}}}'
-    else
-      printf '{"status":"SUCCESS","response":"Gemini Models\\tWeekly Limit Remaining\\t5%%\\t2026-09-30T17:45:53Z"}\n'
-    fi
     exit 0 ;;
   *)
 "#);
@@ -1962,6 +2003,132 @@ async fn engine_native_endpoints_run_only_the_target_engine_binary() {
         assert!(
             v["data"]["authenticated"].is_boolean(),
             "{engine_name} auth/status data must carry an authenticated boolean: {v}"
+        );
+
+        // Login endpoints (the NATIVE per-engine flow): POST /api/v1/auth
+        // (start), /auth/code (submit), /auth/cancel. Every engine now has a
+        // native login, so each start must reach 200 and hand back an
+        // oauth_url from the engine's OWN binary (not 501). opencode's device
+        // flow needs a provider + method; agy/claude take an empty body.
+        let start_body = if engine_name == "opencode" {
+            r#"{"provider":"openai","method":"Fake (headless)"}"#
+        } else {
+            "{}"
+        };
+        let (s, v) = body_json(
+            app.clone()
+                .oneshot(post_json("/api/v1/auth", start_body))
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert!(
+            s == StatusCode::OK,
+            "{engine_name} auth start must be 200 (native login, not 501): {s} {v}"
+        );
+        assert!(
+            v["data"]["oauth_url"]
+                .as_str()
+                .is_some_and(|u| u.contains("://")),
+            "{engine_name} auth start must carry an oauth_url: {v}"
+        );
+        assert_eq!(
+            v["data"]["engine"].as_str(),
+            Some(engine_name),
+            "{engine_name} auth start engine field: {v}"
+        );
+        // Submit the code: agy/claude hand it to the parked PTY and end the
+        // flow (slot cleared); opencode's self-completing device flow only
+        // reports that the flow is live (child stays parked). Both 200.
+        let (s, v) = body_json(
+            app.clone()
+                .oneshot(post_json(
+                    "/api/v1/auth/code",
+                    r#"{"code":"conformance-code"}"#,
+                ))
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert!(
+            s == StatusCode::OK,
+            "{engine_name} auth/code must be 200: {s} {v}"
+        );
+        assert!(
+            v["data"]["authenticated"].as_bool() == Some(true),
+            "{engine_name} auth/code must report authenticated: {v}"
+        );
+        // Clear whatever flow is live: agy/claude already ended theirs via the
+        // code (this 404s); opencode's device flow is still parked (this 200s
+        // and kills it). Either outcome is the correct per-engine behaviour.
+        let (s, _) = body_json(
+            app.clone()
+                .oneshot(post_json("/api/v1/auth/cancel", ""))
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert!(
+            s.is_success() || s == StatusCode::NOT_FOUND,
+            "{engine_name} auth/cancel must be 2xx (flow live) or 404 (flow ended): {s}"
+        );
+        // Prove the cancel path on a LIVE flow for every engine: a fresh start
+        // parks a flow, cancel must 200 it, and the tail 404s confirm the
+        // slot is empty again.
+        let (s, v) = body_json(
+            app.clone()
+                .oneshot(post_json("/api/v1/auth", start_body))
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert!(
+            s == StatusCode::OK,
+            "{engine_name} second auth start must be 200: {s} {v}"
+        );
+        assert!(
+            v["data"]["oauth_url"]
+                .as_str()
+                .is_some_and(|u| u.contains("://")),
+            "{engine_name} second auth start must carry an oauth_url: {v}"
+        );
+        let (s, v) = body_json(
+            app.clone()
+                .oneshot(post_json("/api/v1/auth/cancel", ""))
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert!(
+            s == StatusCode::OK,
+            "{engine_name} auth/cancel of a live flow must be 200: {s} {v}"
+        );
+        assert!(
+            v["data"]["cancelled"].as_bool() == Some(true),
+            "{engine_name} auth/cancel must report cancelled: {v}"
+        );
+        // No flow left now: both cancel and submit 404.
+        let (s, _) = body_json(
+            app.clone()
+                .oneshot(post_json("/api/v1/auth/cancel", ""))
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert!(
+            s == StatusCode::NOT_FOUND,
+            "{engine_name} auth/cancel with no flow must be 404: {s}"
+        );
+        let (s, _) = body_json(
+            app.clone()
+                .oneshot(post_json("/api/v1/auth/code", r#"{"code":"again"}"#))
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert!(
+            s == StatusCode::NOT_FOUND,
+            "{engine_name} auth/code with no flow must be 404: {s}"
         );
 
         // remote-control/enable: POST -> 2xx (agy spawns its binary; claude /

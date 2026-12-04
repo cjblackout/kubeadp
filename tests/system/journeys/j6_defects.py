@@ -5,10 +5,9 @@ driven through the same surfaces the product exposes: the Job CRD, the worker
 pod filesystem, and the worker's own REST surfaces (models / auth / quota /
 info / remote-control / projects / todo / files) via the controller's
 agent-worker proxy. The assertions encode INTENDED behaviour -- what the
-product must do once the defect is fixed. Where the intended behaviour depends
-on a feature not yet on the release fork (native per-engine login, the remote
-control's per-engine native endpoint), the case is written to that intended
-behaviour and is expected to fail on the real product until the feature merges
+product must do once the defect is fixed. The worker's native per-engine
+surfaces (login for agy/claude/opencode, and remote control) are now
+implemented on the release fork, so these cases assert that behaviour directly
 (KA-123).
 
 Defect map (KA-123): J6-01 empty model list on a fresh worker; J6-02 a session
@@ -111,24 +110,19 @@ def run_session_engine_matches_agent(ctx, engine):
 
 
 # ---------------------------------------------------------------------------
-# J6-03 login start returns a link (agy) or is explicitly unsupported (the
-# other engines) -- never a start with neither a link nor a code
+# J6-03 login start returns a link. Every engine (agy, claude, opencode) has a
+# native login (KA-123), so auth/start must hand back a link the user can act
+# on -- never a start with neither a link nor a code, and never a 501.
 # ---------------------------------------------------------------------------
 def run_login_start_link_or_code(ctx, engine):
     _agent(ctx, AUTH_AGENT, {"engine": engine})
     start = _agent_worker_path(ctx, AUTH_AGENT, "auth/start")
-    if engine == "agy":
-        code, body = ctx.env.rest.post_json(start, {})
-        ctx.assert_eq("auth.start.code", code, 200)
-        data = (body or {}).get("data") or {}
-        ctx.assert_eq("auth.start.authenticated", data.get("authenticated"), False)
-        # A supported engine returns a link the user can act on.
-        ctx.assert_in("auth.start.oauth.url", "/start", data.get("oauth_url", ""))
-    else:
-        code, body = ctx.env.rest.post_json(start, {})
-        ctx.assert_eq("auth.start.unsupported.code", code, 501)
-        ctx.assert_eq("auth.start.unsupported.engine", (body or {}).get("error"),
-                      "auth is not supported by engine %s" % engine)
+    code, body = ctx.env.rest.post_json(start, {})
+    ctx.assert_eq("auth.start.code", code, 200)
+    data = (body or {}).get("data") or {}
+    ctx.assert_eq("auth.start.authenticated", data.get("authenticated"), False)
+    # Every engine has a native login, so it returns a link the user can act on.
+    ctx.assert_in("auth.start.oauth.url", "/start", data.get("oauth_url", ""))
 
 
 # ---------------------------------------------------------------------------
@@ -381,10 +375,10 @@ CASES = [
     CaseSpec(case_id="J6-02", title="session runs the Agent's engine", journey="J6",
              description="a session/worker reports the engine of its Agent, never another engine",
              run=run_session_engine_matches_agent),
-    CaseSpec(case_id="J6-03", title="login start returns a link or explicit 501", journey="J6",
-             description="auth start returns an oauth link (agy) or a 501 naming the engine "
-                         "(others) -- never a start with neither link nor code; expected to "
-                         "fail on the real product until native per-engine login lands (KA-123)",
+    CaseSpec(case_id="J6-03", title="login start returns a link (every engine)", journey="J6",
+             description="auth start returns an oauth link the user can act on for every engine "
+                         "(agy, claude, opencode all have a native login, KA-123) -- never a start "
+                         "with neither link nor code",
              run=run_login_start_link_or_code),
     CaseSpec(case_id="J6-04", title="empty default workspace not listed as a project", journey="J6",
              description="an agent with no named project lists no projects; the default "

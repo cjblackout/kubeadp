@@ -77,23 +77,59 @@ fn session_name_from_workdir(workdir: &std::path::Path) -> String {
     run_id_from_workdir(workdir)
 }
 
+/// A parked opencode login flow: the device-code/hangup-spinner child that
+/// `opencode auth login` leaves running while the user authorizes in a
+/// browser (KA-113). The child polls the provider and exits by itself once
+/// the flow completes; `cancel` kills it.
+struct OpencodeAuthFlow {
+    child: std::process::Child,
+    /// The child's pid, mirrored because the slot may outlive the parked
+    /// `Child` handle (the reaper reaps the zombie).
+    pid: u32,
+}
+
 /// The opencode engine: a thin adapter over the opencode `run` CLI driven by
 /// the engine-aware job runner.
 pub struct OpenCodeEngine {
     config: Arc<Config>,
     pty: Option<ClaudePtyAdapter>,
+    /// The at-most-one in-progress native `opencode auth login` flow. The
+    /// engine owns it (the device-code flow is opencode's NATIVE facility);
+    /// unlike agy's PTY flow the opencode CLI has no code-submission
+    /// subcommand, so the child is parked until authorized or cancelled.
+    auth_slot: std::sync::Mutex<Option<OpencodeAuthFlow>>,
+}
+
+/// How long `auth_start` waits for `opencode auth login` to print the
+/// device-code lines before failing (the CLI can spend a moment initialising
+/// its first-run dependency install).
+const OPENCODE_AUTH_URL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// Where the parked opencode auth child's pid lives (survives the engine's
+/// in-memory slot across restarts; the pidfile is how `cancel` finds a flow
+/// the current process did not start).
+fn opencode_auth_pidfile(config: &Config) -> PathBuf {
+    config.state_root.join("opencode-auth.pid")
 }
 
 impl OpenCodeEngine {
     /// Constructs the engine over the process-wide config.
     pub fn new(config: Arc<Config>) -> Self {
-        Self { config, pty: None }
+        Self {
+            config,
+            pty: None,
+            auth_slot: std::sync::Mutex::new(None),
+        }
     }
 
     /// Constructs the engine with an optional supervisor-adapter (`pty`) and config.
     /// `None` disables session mode operations (answering `unsupported`).
     pub fn with_pty(config: Arc<Config>, pty: Option<ClaudePtyAdapter>) -> Self {
-        Self { config, pty }
+        Self {
+            config,
+            pty,
+            auth_slot: std::sync::Mutex::new(None),
+        }
     }
 
     fn adapter(&self, endpoint: &'static str) -> Result<&ClaudePtyAdapter, EngineError> {
@@ -488,16 +524,330 @@ impl Engine for OpenCodeEngine {
     }
 
     fn supports_auth(&self) -> bool {
+        // opencode's NATIVE auth surface is `opencode auth login [--provider
+        // --method]` (device-code + browser flows, verified against opencode
+        // 1.19.4) and `opencode auth list` for status.
         true
     }
 
     fn auth_status(&self, config: &crate::core::config::Config) -> Result<bool, EngineError> {
         let program = self.configured_program(config);
-        let out = std::process::Command::new(&program)
-            .args(["auth", "list"])
+        let mut cmd = std::process::Command::new(&program);
+        let output = cmd
+            .arg("auth")
+            .arg("list")
+            .arg("--pure")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
             .output()
-            .map_err(|e| EngineError::Internal(format!("opencode auth list failed: {e}")))?;
-        Ok(out.status.success())
+            .map_err(|e| {
+                EngineError::Internal(format!(
+                    "failed to run `{} auth list --pure`: {e}",
+                    program.display()
+                ))
+            })?;
+        if !output.status.success() {
+            return Ok(false);
+        }
+        let text =
+            crate::core::job::strip_ansi_escapes(std::str::from_utf8(&output.stdout).unwrap_or(""));
+        // `opencode auth list` always exits 0 and prints a line like
+        // `└  0 credentials` / `└  1 credentials` (or an `●  <Provider> <type>`
+        // row per credential); "N credentials" is the count line.
+        let mut count = 0usize;
+        for line in text.lines() {
+            let cleaned = line.trim();
+            let Some(credentials) = cleaned.strip_suffix(" credentials").map(str::trim) else {
+                continue;
+            };
+            if let Some(n) = credentials.rsplit(' ').next().and_then(|tok| {
+                tok.chars()
+                    .all(|c| c.is_ascii_digit())
+                    .then(|| tok.parse::<usize>().unwrap_or(0))
+            }) {
+                count = n;
+            }
+        }
+        Ok(count > 0)
+    }
+
+    fn auth_start(
+        &self,
+        config: &crate::core::config::Config,
+        provider: Option<&str>,
+        method: Option<&str>,
+    ) -> Result<crate::core::auth::AuthStart, EngineError> {
+        let program = self.configured_program(config);
+
+        // opencode's `auth login` has no single default provider: an omitted
+        // `-p` opens an interactive provider picker (a hung prompt on a
+        // non-TTY) and an unknown/invalid `-m` exits with
+        // `Error: Unknown method "X" for <provider>. Available: ...`.
+        // Both must therefore be supplied by the caller.
+        let provider = provider.unwrap_or_default();
+        if provider.is_empty() {
+            return Err(EngineError::Internal(
+                "opencode `auth login` requires a provider (`-p <id>`, e.g. openai); \
+                 pass provider in the request body"
+                    .to_string(),
+            ));
+        }
+        let method = method.unwrap_or_default();
+        if method.is_empty() {
+            return Err(EngineError::Internal(
+                "opencode `auth login` requires an auth method (`-m <label>`, e.g. \
+                 \"ChatGPT Pro/Plus (headless)\"); pass method in the request body"
+                    .to_string(),
+            ));
+        }
+
+        // One flow per engine instance (mirrors the agy single-slot contract).
+        {
+            let mut slot = self.auth_slot.lock().unwrap();
+            if let Some(flow) = slot.as_mut() {
+                let dead = flow
+                    .child
+                    .try_wait()
+                    .map(|st| st.is_some())
+                    .unwrap_or(false);
+                if !dead {
+                    return Err(EngineError::AgentRun(
+                        crate::core::error::AgentRunError::conflict(
+                            "auth_in_progress",
+                            "authentication is already in progress on this server",
+                        ),
+                    ));
+                }
+            }
+            // A stale (dead) parked flow is cleared below by taking the slot.
+        }
+
+        let home = std::env::var("HOME").unwrap_or_else(|_| "/home/coder".to_string());
+        // Sleep briefly so a PID that was already going away has exited.
+        let mut cmd = std::process::Command::new(&program);
+        cmd.arg("auth")
+            .arg("login")
+            .arg("-p")
+            .arg(provider)
+            .arg("-m")
+            .arg(method)
+            .arg("--pure")
+            .env_clear()
+            .envs(crate::core::auth::auth_flow_env(
+                std::path::Path::new(&home),
+                config,
+            ))
+            .current_dir(&home)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        crate::core::runner::detached_session(&mut cmd);
+        let mut child = crate::core::spawn::spawn_command_tracked(&mut cmd, "opencode auth")
+            .map_err(|e| {
+                EngineError::Internal(format!(
+                    "Failed to spawn opencode for the auth flow (configured path: {}): {e}",
+                    program.display()
+                ))
+            })?;
+        let _tracked = crate::core::reaper::TrackedChild::new(child.id());
+        let pid = child.id();
+        let stdout = child.stdout.take().expect("stdout was piped");
+        let stderr = child.stderr.take().expect("stderr was piped");
+
+        // Capture the child's output line-by-line (ANSI stripped) so we can
+        // surface the printed URL/code lines as the "prompt" guidance.
+        let out_lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let err_lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        spawn_auth_line_reader(stdout, out_lines.clone());
+        spawn_auth_line_reader(stderr, err_lines.clone());
+
+        // Wait for the device-code lines. The opencode child *polls* (it does
+        // not exit) until the user authorizes or it is cancelled, so we watch
+        // the transcript for `●  Enter code: <CODE>` rather than process exit.
+        let deadline = std::time::Instant::now() + OPENCODE_AUTH_URL_TIMEOUT;
+        let mut found_code: Option<String> = None;
+        let mut url: Option<String> = None;
+        loop {
+            let all = {
+                let o = out_lines.lock().unwrap();
+                let e = err_lines.lock().unwrap();
+                let mut v = o.clone();
+                v.extend(e.iter().cloned());
+                v
+            };
+            for line in &all {
+                let trimmed = line.trim();
+                if url.is_none() {
+                    if let Some(u) = extract_url_from_line(trimmed) {
+                        url = Some(u);
+                    }
+                }
+                if found_code.is_none() {
+                    if let Some(tail) = trimmed.split_once("Enter code:").map(|(_, t)| t.trim()) {
+                        if !tail.is_empty() {
+                            found_code = Some(tail.to_string());
+                        }
+                    }
+                }
+            }
+            if found_code.is_some() {
+                break;
+            }
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    // The child exited before printing a code: the method was
+                    // probably rejected (e.g. unknown method).
+                    return Err(EngineError::Internal(format!(
+                        "opencode auth login exited before printing a device code (exit code {}):\n{}",
+                        status.code().unwrap_or(-1),
+                        all.join("\n")
+                    )));
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    return Err(EngineError::Internal(format!(
+                        "Failed to poll the opencode auth child: {e}"
+                    )));
+                }
+            }
+            if std::time::Instant::now() >= deadline {
+                kill_child_tree(&mut child);
+                return Err(EngineError::Internal(format!(
+                    "opencode auth login timed out waiting for the device code ({}s). Output so far:\n{}",
+                    OPENCODE_AUTH_URL_TIMEOUT.as_secs(),
+                    all.join("\n")
+                )));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+
+        // If we never saw a "Go to:" URL line, try to extract any https URL
+        // from the transcript as the fallback.
+        let oauth_url = url.clone().unwrap_or_else(|| {
+            let all = {
+                let o = out_lines.lock().unwrap();
+                let e = err_lines.lock().unwrap();
+                let mut v = o.clone();
+                v.extend(e.iter().cloned());
+                v
+            };
+            all.iter()
+                .find_map(|l| extract_url_from_line(l.trim()))
+                .unwrap_or_default()
+        });
+        let prompt_lines = {
+            let o = out_lines.lock().unwrap();
+            let e = err_lines.lock().unwrap();
+            let mut v = o.clone();
+            v.extend(e.iter().cloned());
+            v
+        };
+
+        // Park the flow; a parallel start that won the slot first wins.
+        let flow = OpencodeAuthFlow { child, pid };
+        {
+            let mut taken = None;
+            {
+                let mut slot = self.auth_slot.lock().unwrap();
+                if let Some(prev) = slot.as_mut() {
+                    let dead = prev
+                        .child
+                        .try_wait()
+                        .map(|st| st.is_some())
+                        .unwrap_or(false);
+                    if !dead {
+                        taken = slot.take();
+                    }
+                }
+                *slot = Some(flow);
+            }
+            if let Some(mut taken) = taken {
+                kill_child_tree(&mut taken.child);
+            }
+        }
+        let _ = std::fs::write(opencode_auth_pidfile(config), format!("{pid}\n"));
+
+        Ok(crate::core::auth::AuthStart::Pending {
+            oauth_url,
+            engine: OPENCODE_ENGINE_ID.to_string(),
+            code: found_code,
+            prompt_lines,
+        })
+    }
+
+    fn auth_submit_code(
+        &self,
+        config: &crate::core::config::Config,
+        _code: &str,
+    ) -> Result<crate::core::auth::AuthResult, EngineError> {
+        let no_flow = || {
+            EngineError::AgentRun(crate::core::error::AgentRunError::not_found(
+                "auth_not_in_progress",
+                "no authentication is in progress on this server",
+            ))
+        };
+        // opencode's NATIVE OAuth is the device/browser flow: there is no
+        // code-submission subcommand (`opencode auth --help` exposes only
+        // `list`/`login [url]`/`logout`), so this endpoint only reports that
+        // the flow is self-completing. It does not kill the parked child.
+        let mut slot = self.auth_slot.lock().unwrap();
+        if let Some(flow) = slot.as_mut() {
+            let dead = flow
+                .child
+                .try_wait()
+                .map(|st| st.is_some())
+                .unwrap_or(false);
+            if dead {
+                return Err(no_flow());
+            }
+            let _ = config;
+            return Ok(crate::core::auth::AuthResult {
+                engine: OPENCODE_ENGINE_ID.to_string(),
+                stdout_lines: vec![
+                    "opencode uses the device-code/browser flow: complete authorization at the \
+                     shown URL and the flow completes itself. There is no code to paste."
+                        .to_string(),
+                ],
+                stderr_lines: Vec::new(),
+            });
+        }
+        Err(no_flow())
+    }
+
+    fn auth_cancel(&self, config: &crate::core::config::Config) -> Result<(), EngineError> {
+        let no_flow = || {
+            EngineError::AgentRun(crate::core::error::AgentRunError::not_found(
+                "auth_not_in_progress",
+                "no authentication is in progress on this server",
+            ))
+        };
+        let mut slot = self.auth_slot.lock().unwrap();
+        match slot.take() {
+            Some(mut flow) => {
+                let _ = flow.pid;
+                kill_child_tree(&mut flow.child);
+                let _ = std::fs::remove_file(opencode_auth_pidfile(config));
+                Ok(())
+            }
+            None => {
+                // Fall back to the persisted pidfile (a flow started by a
+                // previous process).
+                let pidfile = opencode_auth_pidfile(config);
+                let pid = std::fs::read_to_string(&pidfile)
+                    .ok()
+                    .and_then(|s| s.trim().parse::<i32>().ok());
+                match pid {
+                    Some(pid) => {
+                        // SAFETY: `kill` takes only integers.
+                        let _ = unsafe { libc::kill(-pid, libc::SIGTERM) };
+                        let _ = std::fs::remove_file(&pidfile);
+                        Ok(())
+                    }
+                    None => Err(no_flow()),
+                }
+            }
+        }
     }
 
     fn remote_control_enable(
@@ -1078,9 +1428,94 @@ pub fn warm_opencode_models_cache(config: &crate::core::config::Config) {
         .ok();
 }
 
+/// Maximum lines retained per stream (stdout/stderr) during an opencode auth
+/// flow so a misbehaving child cannot grow the in-memory transcript without
+/// bound.
+const MAX_OPENCODE_AUTH_TRANSCRIPT_LINES: usize = 512;
+
+/// Captures one pipe line-by-line on a detached thread, appending each
+/// line (ANSI-stripped) to the shared transcript up to the cap.
+fn spawn_auth_line_reader<R>(pipe: R, lines: std::sync::Arc<std::sync::Mutex<Vec<String>>>)
+where
+    R: std::io::Read + Send + 'static,
+{
+    std::thread::spawn(move || {
+        use std::io::BufRead;
+        let reader = std::io::BufReader::new(pipe);
+        for line in reader.lines() {
+            match line {
+                Ok(text) => {
+                    let cleaned = crate::core::job::strip_ansi_escapes(&text);
+                    let mut guard = lines.lock().unwrap();
+                    if guard.len() < MAX_OPENCODE_AUTH_TRANSCRIPT_LINES {
+                        guard.push(cleaned);
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+    });
+}
+
+/// The first `https://`/`http://` URL in one transcript line (trailing
+/// sentence punctuation trimmed).
+fn extract_url_from_line(line: &str) -> Option<String> {
+    let mut from = 0;
+    while from < line.len() {
+        let rest = &line[from..];
+        let plain = rest.find("http://").map(|i| from + i);
+        let secure = rest.find("https://").map(|i| from + i);
+        match (plain, secure) {
+            (Some(a), Some(b)) => from = a.min(b),
+            (Some(a), None) => from = a,
+            (None, Some(b)) => from = b,
+            (None, None) => return None,
+        }
+        let token = line[from..].split_whitespace().next().unwrap_or("");
+        let url = token.trim_end_matches(['.', ',', ';', ':', ')', ']', '"', '\'', '!', '?']);
+        if !url.is_empty() {
+            return Some(url.to_string());
+        }
+        from += 1;
+    }
+    None
+}
+
+/// Kills the child's process group (SIGTERM, 2s grace, then SIGKILL) and
+/// reaps it: the same pattern the agy auth flow uses (the child is a session
+/// leader via `runner::detached_session`).
+fn kill_child_tree(child: &mut std::process::Child) {
+    let pid = child.id() as i32;
+    // SAFETY: `kill` takes only integer arguments; the kernel dereferences
+    // nothing. ESRCH (group gone) is expected and ignored.
+    if unsafe { libc::kill(-pid, libc::SIGTERM) } == -1 {
+        // SAFETY: as above; single-pid signal.
+        let _ = unsafe { libc::kill(pid, libc::SIGTERM) };
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => return,
+            Ok(None) => {}
+            Err(_) => return, // already reaped
+        }
+        if std::time::Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    // SAFETY: as above.
+    if unsafe { libc::kill(-pid, libc::SIGKILL) } == -1 {
+        // SAFETY: as above; single-pid signal.
+        let _ = unsafe { libc::kill(pid, libc::SIGKILL) };
+    }
+    let _ = child.wait();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::auth::AuthStart;
     use crate::engine::capability::Capability;
     use crate::orchestrate::session_control::SessionControlRegistry;
     use crate::orchestrate::session_log::SessionLogs;
@@ -1540,5 +1975,266 @@ mod tests {
                 "deepseek-r1".to_string()
             )]
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn auth_status_reflects_credentials_count() {
+        let _lock = crate::test_env_lock();
+        let _env = EnvGuard::capture();
+        let dir = tempfile::tempdir().unwrap();
+
+        let authed = fake_opencode_script(
+            &dir,
+            "case \"$1\" in auth) if [ \"$2\" = list ]; then echo '└  1 credentials'; exit 0; fi;; esac\nexit 0\n",
+        );
+        let cfg = Config {
+            opencode_path: authed,
+            ..Default::default()
+        };
+        let engine = OpenCodeEngine::new(Arc::new(cfg));
+        assert!(
+            engine.auth_status(&engine.config).expect("status probe"),
+            "one credential must report authenticated"
+        );
+
+        let unauth = fake_opencode_script(
+            &dir,
+            "case \"$1\" in auth) if [ \"$2\" = list ]; then echo '└  0 credentials'; exit 0; fi;; esac\nexit 0\n",
+        );
+        let cfg2 = Config {
+            opencode_path: unauth,
+            ..Default::default()
+        };
+        let engine2 = OpenCodeEngine::new(Arc::new(cfg2));
+        assert!(
+            !engine2.auth_status(&engine2.config).expect("status probe"),
+            "zero credentials must report unauthenticated"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn auth_status_false_when_probe_fails() {
+        let _lock = crate::test_env_lock();
+        let _env = EnvGuard::capture();
+        let dir = tempfile::tempdir().unwrap();
+        let op = fake_opencode_script(&dir, "exit 1\n");
+        let cfg = Config {
+            opencode_path: op,
+            ..Default::default()
+        };
+        let engine = OpenCodeEngine::new(Arc::new(cfg));
+        assert!(
+            !engine.auth_status(&engine.config).expect("status probe"),
+            "a failing `auth list` probe must report unauthenticated"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn auth_start_requires_provider_and_method() {
+        let _lock = crate::test_env_lock();
+        let _env = EnvGuard::capture();
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        EnvGuard::set("HOME", &home);
+
+        let op = fake_opencode_script(&dir, "exit 0\n");
+        let cfg = Arc::new(Config {
+            opencode_path: op,
+            ..Default::default()
+        });
+        let engine = OpenCodeEngine::new(cfg);
+
+        let no_provider = engine
+            .auth_start(&engine.config, None, Some("method"))
+            .unwrap_err();
+        match no_provider {
+            EngineError::Internal(msg) => {
+                assert!(msg.contains("requires a provider"), "unexpected: {msg}")
+            }
+            other => panic!("expected Internal for missing provider, got {other:?}"),
+        }
+
+        let no_method = engine
+            .auth_start(&engine.config, Some("openai"), None)
+            .unwrap_err();
+        match no_method {
+            EngineError::Internal(msg) => {
+                assert!(msg.contains("requires an auth method"), "unexpected: {msg}")
+            }
+            other => panic!("expected Internal for missing method, got {other:?}"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn auth_start_parks_pending_flow_with_url_and_code() {
+        let _lock = crate::test_env_lock();
+        let _env = EnvGuard::capture();
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let state = dir.path().join("state");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&state).unwrap();
+        EnvGuard::set("HOME", &home);
+
+        let op = fake_opencode_script(
+            &dir,
+            "case \"$1\" in auth)\n  if [ \"$2\" = login ]; then\n    echo 'Go to https://auth.example/device and sign in'\n    echo '●  Enter code: ABCD-EFGH'\n    sleep 30\n  fi\n;;esac\nexit 0\n",
+        );
+        let cfg = Arc::new(Config {
+            opencode_path: op,
+            state_root: state.clone(),
+            ..Default::default()
+        });
+        let engine = OpenCodeEngine::new(cfg);
+
+        let start = engine
+            .auth_start(
+                &engine.config,
+                Some("openai"),
+                Some("ChatGPT Pro/Plus (headless)"),
+            )
+            .expect("auth start");
+        let AuthStart::Pending {
+            oauth_url,
+            engine: engine_id,
+            code,
+            prompt_lines,
+        } = start
+        else {
+            panic!("expected a Pending flow, got {start:?}");
+        };
+        assert_eq!(engine_id, "opencode");
+        assert_eq!(oauth_url, "https://auth.example/device");
+        assert_eq!(code.as_deref(), Some("ABCD-EFGH"));
+        assert!(
+            prompt_lines.iter().any(|l| l.contains("auth.example")),
+            "prompt must surface the URL: {prompt_lines:?}"
+        );
+
+        // The flow is parked: a second start conflicts (409) until cancelled.
+        let conflict = engine
+            .auth_start(
+                &engine.config,
+                Some("openai"),
+                Some("ChatGPT Pro/Plus (headless)"),
+            )
+            .expect_err("second start must conflict");
+        match conflict {
+            EngineError::AgentRun(err) => {
+                assert_eq!(err.kind, crate::core::error::ErrorKind::Conflict);
+                assert_eq!(err.code, "auth_in_progress");
+            }
+            other => panic!("expected AgentRun conflict, got {other:?}"),
+        }
+
+        // submit_code reports the self-completing device flow.
+        let result = engine
+            .auth_submit_code(&engine.config, "ignored")
+            .expect("submit code");
+        assert_eq!(result.engine, "opencode");
+        assert!(
+            result
+                .stdout_lines
+                .iter()
+                .any(|l| l.contains("device-code/browser flow")),
+            "unexpected stdout: {:?}",
+            result.stdout_lines
+        );
+
+        // The pidfile was written under state_root.
+        let pid: u32 = std::fs::read_to_string(state.join("opencode-auth.pid"))
+            .expect("pidfile written")
+            .trim()
+            .parse()
+            .expect("numeric pid");
+
+        // Cancel kills the parked child and removes the pidfile.
+        engine.auth_cancel(&engine.config).expect("cancel");
+        let leftover = state.join("opencode-auth.pid").exists();
+        assert!(!leftover, "pidfile must be removed on cancel");
+        let killed = std::process::Command::new("kill")
+            .arg("-0")
+            .arg(pid.to_string())
+            .status()
+            .map(|s| !s.success())
+            .unwrap_or(true);
+        assert!(killed, "parked child pid {pid} must be gone after cancel");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn auth_start_reports_child_exit_before_code() {
+        let _lock = crate::test_env_lock();
+        let _env = EnvGuard::capture();
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        EnvGuard::set("HOME", &home);
+
+        // The login "fails" (unknown method) and exits before printing a code.
+        let op = fake_opencode_script(
+            &dir,
+            "case \"$1\" in auth)\n  if [ \"$2\" = login ]; then\n    echo 'Error: Unknown method \"bogus\" for openai. Available: ...'\n    exit 1\n  fi\n;;esac\nexit 0\n",
+        );
+        let cfg = Arc::new(Config {
+            opencode_path: op,
+            ..Default::default()
+        });
+        let engine = OpenCodeEngine::new(cfg);
+        let err = engine
+            .auth_start(&engine.config, Some("openai"), Some("bogus"))
+            .expect_err("child exit before code must error");
+        match err {
+            EngineError::Internal(msg) => {
+                assert!(
+                    msg.contains("exited before printing a device code"),
+                    "unexpected: {msg}"
+                );
+                assert!(msg.contains("Unknown method"), "transcript missing: {msg}");
+            }
+            other => panic!("expected Internal, got {other:?}"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn auth_submit_code_and_cancel_without_flow_404() {
+        let _lock = crate::test_env_lock();
+        let _env = EnvGuard::capture();
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state");
+        std::fs::create_dir_all(&state).unwrap();
+        let op = fake_opencode_script(&dir, "exit 0\n");
+        let cfg = Arc::new(Config {
+            opencode_path: op,
+            state_root: state,
+            ..Default::default()
+        });
+        let engine = OpenCodeEngine::new(cfg);
+
+        let no_submit = engine
+            .auth_submit_code(&engine.config, "x")
+            .expect_err("no flow");
+        match no_submit {
+            EngineError::AgentRun(err) => {
+                assert_eq!(err.code, "auth_not_in_progress");
+                assert_eq!(err.kind, crate::core::error::ErrorKind::NotFound);
+            }
+            other => panic!("expected auth_not_in_progress, got {other:?}"),
+        }
+
+        let no_cancel = engine.auth_cancel(&engine.config).expect_err("no flow");
+        match no_cancel {
+            EngineError::AgentRun(err) => {
+                assert_eq!(err.code, "auth_not_in_progress");
+                assert_eq!(err.kind, crate::core::error::ErrorKind::NotFound);
+            }
+            other => panic!("expected auth_not_in_progress, got {other:?}"),
+        }
     }
 }
