@@ -30,6 +30,9 @@ rows:
     capability: job.create
     cases:
     - J1-01
+    - J10-01
+    - J10-02
+    - J10-03
     note: creation via POST; the job reaches the proven status
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/jobs/{name}
@@ -158,9 +161,10 @@ rows:
     note: revert clears the worktree back to the base; unrevert restores it
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/jobs/{name}/quota-override
-    capability: unproven.quota-override
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: job.quota-override
+    cases:
+    - J9-04
+    note: a warn-held Job: the override sets the kubeadp.io/quota-override annotation (200 {overridden:true}); the Job is released to run
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/jobs/{name}/export
     capability: job.export
@@ -223,14 +227,25 @@ rows:
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/cronjobs/
-    capability: unproven.cronjobs
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: cronjob.create
+    cases:
+    - J8-01
+    - J8-02
+    - J8-03
+    - J8-04
+    - J8-05
+    - J8-06
+    - J8-07
+    - J8-08
+    - J8-09
+    note: POST creates the CRD; a valid 5-field schedule + agentRef are recorded; an invalid schedule/policy or a missing ref is 400 and no CRD is created
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/cronjobs/{name}
-    capability: unproven.{name}
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: cronjob.read
+    cases:
+    - J8-01
+    - J8-09
+    note: GET returns the CRD fields (schedule, jobTemplate) and 404s after delete
   - kind: controller
     surface: Put /api/v1/namespaces/{namespace}/cronjobs/{name}
     capability: unproven.{name}
@@ -238,29 +253,40 @@ rows:
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: controller
     surface: Delete /api/v1/namespaces/{namespace}/cronjobs/{name}
-    capability: unproven.{name}
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: cronjob.delete
+    cases:
+    - J8-09
+    note: DELETE -> 204; the CronJob CRD and its child Jobs are gone (GC)
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/cronjobs/{name}/suspend
-    capability: unproven.suspend
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: cronjob.suspend
+    cases:
+    - J8-07
+    note: suspend sets spec.suspend (a trigger creates no child)
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/cronjobs/{name}/resume
-    capability: unproven.resume
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: cronjob.resume
+    cases:
+    - J8-07
+    note: resume clears spec.suspend (the next trigger creates a child)
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/cronjobs/{name}/trigger
-    capability: unproven.trigger
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: cronjob.trigger
+    cases:
+    - J8-03
+    - J8-04
+    - J8-05
+    - J8-06
+    - J8-07
+    - J8-08
+    - J8-09
+    note: a trigger creates a labeled child Job (kubeadp.io/cronjob) and increments totalExecutions; Forbid/Replace/suspended/maxRetained gates are honored (child Jobs are the source of truth)
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/cronjobs/{name}/history
-    capability: unproven.history
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: cronjob.history
+    cases:
+    - J8-08
+    note: the child Jobs the CronJob created, newest first, with the template agentRef
   - kind: controller
     surface: Get /api/v1/agenttemplates
     capability: unproven.agenttemplates
@@ -303,44 +329,56 @@ rows:
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/agentsessions/
-    capability: unproven.agentsessions
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: session.create
+    cases:
+    - J7-01
+    - J7-02
+    - J7-06
+    note: POST create on an orchestrator agent -> 201; a worker agent -> 422 ('sessions run on orchestrator agents') with no CRD; the converged CRD status carries phase Pending + the agent's engine (Agent CRD truth)
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/agentsessions/{name}
-    capability: unproven.{name}
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: session.read
+    cases:
+    - J7-03
+    - J7-09
+    note: GET returns the session; the CRD status carries the deterministic UUIDv5 sessionId + the <agent>-<name> remoteName (orchestrator.go formula)
   - kind: controller
     surface: Delete /api/v1/namespaces/{namespace}/agentsessions/{name}
-    capability: unproven.{name}
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: session.delete
+    cases:
+    - J7-08
+    note: DELETE -> 204; the session then 404s and the CRD is gone
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/agentsessions/{name}/start
-    capability: unproven.start
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: session.start
+    cases:
+    - J7-05
+    note: start -> 200; CRD status.phase Running
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/agentsessions/{name}/stop
-    capability: unproven.stop
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: session.stop
+    cases:
+    - J7-05
+    note: stop -> 200; CRD status.phase Stopped
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/agentsessions/{name}/restart
-    capability: unproven.restart
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: session.restart
+    cases:
+    - J7-05
+    note: restart -> 200; CRD status.phase Running + restartCount incremented
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/agentsessions/{name}/log
-    capability: unproven.log
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: session.log
+    cases:
+    - J7-04
+    - J7-07
+    note: the session log carries injected message lines; tail keeps the last N lines
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/agentsessions/{name}/message
-    capability: unproven.message
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: session.message
+    cases:
+    - J7-04
+    note: a non-empty message -> 202 and appears in the session log; empty -> 400
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/agentsessions/{name}/terminal
     capability: unproven.terminal
@@ -403,19 +441,23 @@ rows:
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/agents/
-    capability: unproven.agents
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: access.agent-list
+    cases:
+    - J10-03
+    note: a role may list agents iff its ClusterRole grants agents list; the list carries the agents the role can see
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/agents/
-    capability: unproven.agents
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: access.agent-create
+    cases:
+    - J10-02
+    - J10-03
+    note: a role may create an agent iff its ClusterRole grants agents create (viewer/operator denied 403 and no agent is created; admin 201)
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/agents/{name}
-    capability: unproven.{name}
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: access.agent-read
+    cases:
+    - J10-03
+    note: a role may get an agent iff its ClusterRole grants agents get
   - kind: controller
     surface: Put /api/v1/namespaces/{namespace}/agents/{name}
     capability: unproven.{name}
@@ -438,19 +480,28 @@ rows:
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/agents/{name}/share
-    capability: unproven.share
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: access.share-read
+    cases:
+    - J10-04
+    - J10-05
+    - J10-06
+    - J10-08
+    note: GET the agent's share config: enabled/active/allowedIPs + the token and its /s/<token> path (from the retained token Secret)
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/agents/{name}/share
-    capability: unproven.share
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: access.share-update
+    cases:
+    - J10-04
+    - J10-05
+    - J10-06
+    - J10-08
+    note: POST the share config: validates allowedIPs + expiresIn, enables the link and issues a token (400 on bad input, 404 on no agent)
   - kind: controller
     surface: Delete /api/v1/namespaces/{namespace}/agents/{name}/share
-    capability: unproven.share
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: access.share-delete
+    cases:
+    - J10-08
+    note: DELETE disables the share link (spec.share cleared, active false); the old token stops resolving
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/agents/{name}/terminal
     capability: unproven.terminal
@@ -458,9 +509,10 @@ rows:
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/agents/{name}/quota
-    capability: unproven.quota
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: agent.quota-view
+    cases:
+    - J9-06
+    note: the operator's QuotaV2 view reports the enforcement level plus the provider's snapshots and decision for the Agent's current ledger
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/agents/{name}/quota/refresh
     capability: worker.quota
@@ -489,9 +541,10 @@ rows:
     note: the worker's per-engine model list is non-empty on the first request and never falls back across engines (server/mod.rs models_cmd); a job error/quota 429 is classified distinctly (J5-01/J5-02) via /result
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/agents/{name}/worker/quota
-    capability: unproven.quota
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: worker.quota-ledger
+    cases:
+    - J9-06
+    note: the worker's /quota reports ledger windows (used/remaining percent, provider_status) summed from the usage the model reported, plus the mode-dependent decision (strict over-budget -> denied)
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/agents/{name}/worker/projects
     capability: job.projects
@@ -994,9 +1047,11 @@ rows:
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd
     surface: Agent.spec.podSpec
-    capability: unproven.podSpec
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: Agent.podSpec
+    cases:
+    - J11-01
+    - J11-02
+    note: spec.podSpec.resources.limits.cpu (and memory) are the worker pod's limits; the case-set smallest CPU limit round-trips to the CRD, and concurrent jobs on that agent all complete sharing one stable worker.bootId (no pod restart), with the job-status API staying 200/Completed within the latency bound under load
   - kind: crd
     surface: Agent.spec.port
     capability: unproven.port
@@ -1023,9 +1078,14 @@ rows:
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd
     surface: Agent.spec.quota
-    capability: unproven.quota
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: Agent.quota
+    cases:
+    - J9-02
+    - J9-03
+    - J9-04
+    - J9-05
+    - J9-06
+    note: spec.quota.provider budget + enforcement: strict over-budget is Failed (QuotaDenied), warn holds (QuotaWarning) until override, audit runs and stamps the would-deny reasons; the ledger counts input+output only
   - kind: crd
     surface: Agent.spec.role
     capability: unproven.role
@@ -1038,9 +1098,13 @@ rows:
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd
     surface: Agent.spec.share
-    capability: unproven.share
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: Agent.share
+    cases:
+    - J10-04
+    - J10-05
+    - J10-06
+    - J10-08
+    note: spec.share {enabled, allowedIPs, expiresAt} drives the link: an IP outside allowedIPs is 403, a lapsed expiresAt voids the token (404), and disabling the link voids it
   - kind: crd
     surface: Agent.spec.skills
     capability: unproven.skills
@@ -1073,9 +1137,12 @@ rows:
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd
     surface: AgentSession.spec.agentRef
-    capability: unproven.agentRef
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: AgentSession.agentRef
+    cases:
+    - J7-01
+    - J7-02
+    - J7-06
+    note: spec.agentRef names the orchestrator Agent; create is denied for a worker
   - kind: crd
     surface: AgentSession.spec.claudeArgs
     capability: unproven.claudeArgs
@@ -1133,9 +1200,10 @@ rows:
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd
     surface: AgentSession.spec.sandbox
-    capability: unproven.sandbox
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: AgentSession.sandbox
+    cases:
+    - J7-01
+    note: spec.sandbox (bool) is set on create and read back by the API
   - kind: crd
     surface: AgentSession.spec.sessionId
     capability: unproven.sessionId
@@ -1143,9 +1211,10 @@ rows:
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd
     surface: AgentSession.spec.suspended
-    capability: unproven.suspended
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: AgentSession.suspended
+    cases:
+    - J7-09
+    note: spec.suspended set on the CRD is reported by the API and persists
   - kind: crd
     surface: AgentTemplate.spec.agentImage
     capability: unproven.agentImage
@@ -1268,24 +1337,31 @@ rows:
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd
     surface: CronJob.spec.concurrencyPolicy
-    capability: unproven.concurrencyPolicy
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: CronJob.concurrencyPolicy
+    cases:
+    - J8-03
+    - J8-04
+    - J8-05
+    note: Forbid skips while a child is active; Replace stops actives and creates a new one; default Allow creates in parallel
   - kind: crd
     surface: CronJob.spec.jobTemplate
-    capability: unproven.jobTemplate
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: CronJob.jobTemplate
+    cases:
+    - J8-01
+    note: spec.jobTemplate.spec drives the created child Jobs (agentRef, description)
   - kind: crd
     surface: CronJob.spec.maxRetainedJobs
-    capability: unproven.maxRetainedJobs
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: CronJob.maxRetainedJobs
+    cases:
+    - J8-06
+    note: a trigger at the retained limit is skipped (no new child)
   - kind: crd
     surface: CronJob.spec.schedule
-    capability: unproven.schedule
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: CronJob.schedule
+    cases:
+    - J8-01
+    - J8-02
+    note: spec.schedule is the validated cron expression
   - kind: crd
     surface: CronJob.spec.startingDeadlineSeconds
     capability: unproven.startingDeadlineSeconds
@@ -1293,9 +1369,10 @@ rows:
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd
     surface: CronJob.spec.suspend
-    capability: unproven.suspend
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+    capability: CronJob.suspend
+    cases:
+    - J8-07
+    note: spec.suspend stops scheduling while set
   - kind: crd
     surface: CronJob.spec.timeZone
     capability: unproven.timeZone

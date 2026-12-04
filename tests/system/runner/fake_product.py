@@ -574,6 +574,7 @@ class FakeCluster:
         # in the Job CR, so the fake must not stash them in status.worker
         # either -- the CRD schema rejects unknown worker fields.
         self.meta: Dict[str, Dict[str, Any]] = {}
+        self._agent_boot: Dict[str, str] = {}  # J11: agent -> stable worker bootId
 
     def _cond(self, ctype: str, status: str, reason: str, message: str) -> Dict[str, Any]:
         """A k8s condition exactly as the CRD requires: all five fields set."""
@@ -778,13 +779,65 @@ class FakeCluster:
             key = ("job", namespace, name)
             self.objects[key] = obj
             return obj
+        # Provider quota admission (quota_gate.go + admitJobProviderQuota): a
+        # Job is admitted against the agent's CURRENT ledger -- the input+output
+        # the agent's earlier jobs' models reported. Strict + would-deny -> the
+        # Job is Failed (QuotaDenied/ProviderQuotaDenied); Warn + would-deny ->
+        # held Pending (QuotaWarning/HeldForQuota, label kubeadp.io/quota-warning);
+        # Audit + would-deny -> the Job runs, the reasons recorded on the
+        # kubeadp.io/quota-audit annotation.
+        agent_obj = self.get("agent", agent, namespace)
+        from fake_j9 import (provider_admit, ANNOTATION_QUOTA_AUDIT,
+                             CONDITION_QUOTA_DENIED, REASON_PROVIDER_QUOTA_DENIED,
+                             CONDITION_QUOTA_WARNING, REASON_HELD_FOR_QUOTA,
+                             LABEL_QUOTA_WARNING)
+        used = self._agent_ledger(namespace, agent)
+        verdict, info = provider_admit(agent_obj, used)
+        if verdict in ("failed", "held"):
+            can = info["can_use_percent"]
+            window = info["window"]
+            reasons = "; ".join(info["reasons"])
+            obj["status"]["phase"] = "Failed" if verdict == "failed" else "Pending"
+            obj["status"]["completionTime"] = _now()
+            if verdict == "failed":
+                self._set_cond(obj, CONDITION_QUOTA_DENIED, "True",
+                               REASON_PROVIDER_QUOTA_DENIED,
+                               "Provider quota denied: can use %s%%, window %r, reasons: %s"
+                               % (can, window, reasons))
+            else:
+                obj["metadata"].setdefault("labels", {})[LABEL_QUOTA_WARNING] = window
+                self._set_cond(obj, CONDITION_QUOTA_WARNING, "True",
+                               REASON_HELD_FOR_QUOTA,
+                               "Provider quota warning: can use %s%%, reasons: %s"
+                               % (can, reasons))
+            obj["status"].pop("podName", None)
+            key = ("job", namespace, name)
+            self.objects[key] = obj
+            return obj
+        audit_reasons = list(info.get("reasons") or []) if verdict == "run" else []
         obj["metadata"]["creationTimestamp"] = _now()
         # Store first: _run_job mutates this same object in place (it may end
         # a stall run still Running without writing the store itself), so the
         # job must exist in the object store from the moment it is admitted.
         self.objects[("job", namespace, name)] = obj
         self._run_job(obj, scenario, engine, prompt, max_runtime=max_runtime)
+        if audit_reasons:
+            job = self.get("job", name, namespace)
+            job["metadata"].setdefault("annotations", {})[ANNOTATION_QUOTA_AUDIT] = "; ".join(audit_reasons)
+            key = ("job", namespace, name)
+            self.objects[key] = job
         return obj
+
+    def _agent_ledger(self, namespace: str, agent: str) -> int:
+        """The agent's current ledger: the sum of the input+output tokens its
+        jobs' models reported (thinking and cache are not billed)."""
+        total = 0
+        for job in self.list("job", namespace):
+            if _agent_name(job.get("spec") or {}) != agent:
+                continue
+            usage = (((job.get("status") or {}).get("worker") or {}).get("usage")) or {}
+            total += int(usage.get("input", 0)) + int(usage.get("output", 0))
+        return total
 
     def free_job(self, name: str, namespace: str) -> Dict[str, Any]:
         """Adjudicate a Running job (its engine process ended): its phase
@@ -1088,6 +1141,13 @@ class FakeCluster:
         worker = job["status"]["worker"]
         worker["engine"] = engine
         worker["model"] = model_for(scenario)
+        # J11: every job the agent's worker pod serves carries the pod's bootId;
+        # a pod restart would mint a new one. Stable across concurrent jobs.
+        ref = _agent_name(job.get("spec") or {})
+        if ref:
+            bid = self._agent_boot.get(ref) or ("boot-" + ref[:12] + "-0001")
+            self._agent_boot[ref] = bid
+            worker["bootId"] = bid
         worker["conversationId"] = extract_conversation_id(engine, log)
         worker["result"] = resp
         if usage:
@@ -1158,6 +1218,16 @@ class FakeREST(RESTMixin):
     def __init__(self, cluster: FakeCluster, namespace: str) -> None:
         self.cluster = cluster
         self.namespace = namespace
+        from fake_j7 import FakeSessionBackend
+        from fake_j8 import FakeCronBackend
+
+        self._sessions = FakeSessionBackend(cluster, namespace)
+        self._cron = FakeCronBackend(cluster, namespace)
+        # J10: the caller's role (chart ClusterRole name) and client IP. The
+        # journey sets these per request; the product impersonates the user and
+        # answers each request as that role. Default admin: everything allowed.
+        self._role = "admin"
+        self._client_ip = "127.0.0.1"
 
     # -- helpers -----------------------------------------------------------
     def _job(self, name: str) -> Optional[Dict[str, Any]]:
@@ -1183,10 +1253,229 @@ class FakeREST(RESTMixin):
                          "message": "kubeadp api error (status %d, code unsupported): %s" % (status, msg),
                          "code": status}, status)
 
+    # -- J10: RBAC gate + agent/share routes --------------------------------
+    def _r_authz(self, resource: str, verb: str, subresource: str = ""):
+        """403 if the current role lacks the (resource, verb, subresource)
+        grant; else None. Mirrors the chart's example ClusterRoles (viewer/
+        operator/admin) via fake_j10.allowed."""
+        import fake_j10
+        if not fake_j10.allowed(self._role, resource, verb, subresource):
+            return self._err(
+                "Forbidden: missing permission %s on %s (kubeadp.io) in namespace %s"
+                % (verb, resource, self.namespace), 403)
+        return None
+
+    def _agent_resp(self, agent: Dict[str, Any]) -> Dict[str, Any]:
+        meta = agent.get("metadata") or {}
+        spec = agent.get("spec") or {}
+        share = spec.get("share")
+        sshare = (agent.get("status") or {}).get("share") or {}
+        resp: Dict[str, Any] = {
+            "name": meta.get("name", ""),
+            "namespace": meta.get("namespace", ""),
+            "engine": spec.get("engine") or "agy",
+            "role": spec.get("role") or "worker",
+            "createdAt": "2026-01-01T00:00:00Z",
+        }
+        if share is not None:
+            rshare: Dict[str, Any] = {"enabled": bool(share.get("enabled", False)),
+                                      "allowedIPs": share.get("allowedIPs") or []}
+            if share.get("expiresAt"):
+                rshare["expiresAt"] = share["expiresAt"]
+            resp["share"] = rshare
+        if sshare:
+            resp["serverStatus"] = {"ready": not agent.get("status", {}).get("suspended", False),
+                                    "suspended": agent.get("status", {}).get("suspended", False)}
+        return resp
+
+    def _r_agent(self, method: str, name: Optional[str], body: Optional[Any]) -> Tuple[int, Dict[str, str], bytes]:
+        body = body or {}
+        if method == "POST" and name is None:
+            denied = self._r_authz("agents", "create")
+            if denied:
+                return denied
+            if not body.get("name"):
+                return self._err("Name is required", 400)
+            if not body.get("templateRef") and (not body.get("workspaceDir")
+                                                or not body.get("serviceAccountName")):
+                return self._err("WorkspaceDir is required when no template is specified", 400)
+            if self.cluster.get("agent", body["name"], self.namespace) is not None:
+                return self._err("Agent already exists", 409)
+            agent = self.cluster.create_agent(body["name"], self.namespace, {
+                "engine": body.get("engine") or "agy",
+                "workspaceDir": body.get("workspaceDir", ""),
+                "serviceAccountName": body.get("serviceAccountName", ""),
+            })
+            return self._ok(self._agent_resp(agent), 201)
+        agent = self.cluster.get("agent", name, self.namespace)
+        if agent is None:
+            return self._err("Agent %q not found" % name, 404)
+        if method == "GET":
+            return self._ok(self._agent_resp(agent))
+        if method == "PUT":
+            denied = self._r_authz("agents", "update")
+            if denied:
+                return denied
+            agent.setdefault("spec", {}).update(body)
+            self.cluster.put(agent)
+            return self._ok(self._agent_resp(agent))
+        if method == "DELETE":
+            denied = self._r_authz("agents", "delete")
+            if denied:
+                return denied
+            self.cluster.objects.pop(("agent", self.namespace, name), None)
+            return self._ok(None)
+        return self._err("unsupported fake route %s /agents/%s" % (method, name), 501)
+
+    def _r_agent_list(self, method: str, body: Optional[Any] = None) -> Tuple[int, Dict[str, str], bytes]:
+        if method == "POST":
+            return self._r_agent("POST", None, body)
+        denied = self._r_authz("agents", "list")
+        if denied:
+            return denied
+        denied = self._r_authz("agents", "list")
+        if denied:
+            return denied
+        agents = self.cluster.list("agent", self.namespace)
+        return self._ok({"agents": [self._agent_resp(a) for a in agents], "total": len(agents)})
+
+    def _share_token(self, name: str) -> str:
+        sec = self.cluster.get("secret", name + "-share", self.namespace)
+        return (((sec or {}).get("data")) or {}).get("token", "")
+
+    def _r_share(self, method: str, name: str, body: Optional[Any]) -> Tuple[int, Dict[str, str], bytes]:
+        import fake_j10
+        agent = self.cluster.get("agent", name, self.namespace)
+        if agent is None:
+            return self._err("Agent %q not found" % name, 404)
+        spec = agent.setdefault("spec", {})
+        status = agent.setdefault("status", {})
+        if method == "GET":
+            denied = self._r_authz("agents", "get", "share")
+            if denied:
+                return denied
+            share = spec.get("share")
+            sshare = status.get("share") or {}
+            resp: Dict[str, Any] = {"enabled": bool(share and share.get("enabled"))}
+            if share:
+                if share.get("allowedIPs"):
+                    resp["allowedIPs"] = share["allowedIPs"]
+                if share.get("expiresAt"):
+                    resp["expiresAt"] = share["expiresAt"]
+            resp["active"] = bool(sshare.get("active"))
+            tok = self._share_token(name)
+            if tok:
+                resp["token"] = tok
+                resp["path"] = "/s/" + tok
+            return self._ok(resp)
+        if method == "DELETE":
+            denied = self._r_authz("agents", "update", "share")
+            if denied:
+                return denied
+            # DeleteShare nils spec.share (omitted in the CR) but retains the
+            # token Secret; the controller marks the share inactive.
+            spec.pop("share", None)
+            status["share"] = {"active": False, "secretName": name + "-share"}
+            self.cluster.put(agent)
+            return self._ok(self._agent_resp(agent))
+        # POST: enable / update the share config.
+        import datetime
+        import uuid
+        denied = self._r_authz("agents", "update", "share")
+        if denied:
+            return denied
+        body = body or {}
+        for ip in body.get("allowedIPs") or []:
+            if not self._valid_ip(ip):
+                return self._err("Invalid allowedIPs entry", 400)
+        config: Dict[str, Any] = {"enabled": bool(body.get("enabled")),
+                                  "allowedIPs": body.get("allowedIPs") or []}
+        if body.get("expiresIn"):
+            secs = fake_j10.parse_duration(str(body["expiresIn"]))
+            if secs is None:
+                return self._err("Invalid expiresIn format", 400)
+            now = datetime.datetime.now(datetime.timezone.utc)
+            exp = now + datetime.timedelta(seconds=secs)
+            config["expiresAt"] = exp.strftime("%Y-%m-%dT%H:%M:%SZ")
+        # The token is a Secret named <agent>-share (retained across re-enable).
+        secret = self.cluster.get("secret", name + "-share", self.namespace)
+        if not secret or not ((secret.get("data") or {}).get("token")):
+            secret = {"apiVersion": "v1", "kind": "Secret",
+                      "metadata": {"name": name + "-share", "namespace": self.namespace},
+                      "data": {"token": uuid.uuid4().hex}}
+            self.cluster.objects[("secret", self.namespace, name + "-share")] = secret
+        spec["share"] = config
+        # status.share carries only active/secretName (the token stays in the Secret).
+        status["share"] = {"active": bool(config.get("enabled")),
+                           "secretName": name + "-share"}
+        self.cluster.put(agent)
+        return self._ok(self._agent_resp(agent))
+
+    def _valid_ip(self, ip: str) -> bool:
+        import ipaddress
+        try:
+            ipaddress.ip_network(ip, strict=False)
+            return True
+        except ValueError:
+            try:
+                ipaddress.ip_address(ip)
+                return True
+            except ValueError:
+                return False
+
+    def _share_token_agent(self, token: str) -> Optional[Dict[str, Any]]:
+        for o in self.cluster.list("secret", self.namespace):
+            if ((o.get("data") or {}).get("token")) == token:
+                aname = o["metadata"]["name"]
+                return self.cluster.get("agent", aname[:-len("-share")], self.namespace)
+        return None
+
+    def _r_share_info(self, token: str) -> Tuple[int, Dict[str, str], bytes]:
+        import datetime
+        import fake_j10
+        agent = self._share_token_agent(token)
+        now = datetime.datetime.now(datetime.timezone.utc)
+
+        def _invalid() -> Tuple[int, Dict[str, str], bytes]:
+            return self._ok({"Error": "Not found",
+                             "Message": "Invalid or expired share link", "Code": 404}, 404)
+        if agent is None:
+            return _invalid()
+        spec = agent.get("spec") or {}
+        share = spec.get("share")
+        if not share or not share.get("enabled"):
+            return _invalid()
+        if (agent.get("status") or {}).get("suspended"):
+            return _invalid()
+        sshare = (agent.get("status") or {}).get("share") or {}
+        # The controller marks the share inactive once its expiry lapses (the
+        # token Secret is retained, so GET /share still returns the token).
+        if share.get("expiresAt"):
+            try:
+                exp = datetime.datetime.strptime(share["expiresAt"], "%Y-%m-%dT%H:%M:%SZ")
+                exp = exp.replace(tzinfo=datetime.timezone.utc)
+                if now >= exp:
+                    sshare["active"] = False
+            except ValueError:
+                pass
+        if not sshare.get("active", True):
+            return _invalid()
+        if not fake_j10.ip_allowed(share.get("allowedIPs") or [], self._client_ip):
+            return self._err("client IP %s not allowed" % self._client_ip, 403)
+        resp: Dict[str, Any] = {"agentName": agent["metadata"]["name"],
+                                "namespace": agent["metadata"]["namespace"],
+                                "profile": spec.get("profile") or ""}
+        if share.get("expiresAt"):
+            resp["expiresAt"] = share["expiresAt"]
+        return self._ok(resp)
+
     # -- routes ------------------------------------------------------------
     def request(self, method: str, path: str, body: Optional[Any] = None,
                 params: Optional[Dict[str, str]] = None) -> Tuple[int, Dict[str, str], bytes]:
         params = params or {}
+        # J11: health + ready (mounted before auth in the product; no authz).
+        if method == "GET" and path in ("/health", "/ready"):
+            return self._ok({"status": "ok", "version": "dev", "uptime": "0s"})
         m = re.match(r"^/api/v1/namespaces/[^/]+/agents/([^/]+)/worker/projects$", path)
         if m and method == "GET":
             agent = m.group(1)
@@ -1216,6 +1505,46 @@ class FakeREST(RESTMixin):
         m = re.match(r"^/api/v1/namespaces/[^/]+/agents/([^/]+)/quota/refresh$", path)
         if m and method == "POST":
             return self._w_quota_refresh(m.group(1), body, params)
+        m = re.match(r"^/api/v1/namespaces/[^/]+/agents/([^/]+)/quota$", path)
+        if m and method == "GET":
+            return self._agent_quota_v2(m.group(1))
+        # J10: share links (public, token-based) + RBAC-gated agent/job routes.
+        # /s/{token} is mounted at the root (outside /api/v1) in the product.
+        m = re.match(r"^/s/([^/]+)/info$", path)
+        if m and method == "GET":
+            return self._r_share_info(m.group(1))
+        m = re.match(r"^/api/v1/namespaces/[^/]+/agents/([^/]+)/share$", path)
+        if m and method in ("GET", "POST", "DELETE"):
+            return self._r_share(method, m.group(1), body)
+        m = re.match(r"^/api/v1/namespaces/[^/]+/agents/?$", path)
+        if m and method in ("GET", "POST"):
+            return self._r_agent_list(method, body)
+        m = re.match(r"^/api/v1/namespaces/[^/]+/agents/([^/]+)$", path)
+        if m and method in ("GET", "PUT", "DELETE"):
+            return self._r_agent(method, m.group(1), body)
+        m = re.match(r"^/api/v1/namespaces/[^/]+/jobs/?$", path)
+        if m and method == "POST":
+            denied = self._r_authz("jobs", "create")
+            if denied:
+                return denied
+            spec = (body or {}) if isinstance(body, dict) else {}
+            if not spec.get("agentRef"):
+                return self._err("agentRef is required", 400)
+            import uuid as _uuid
+            jname = "j10-%s" % _uuid.uuid4().hex[:12]
+            job = self.cluster.create_job(jname, self.namespace, spec, "noop",
+                                          spec.get("engine") or "opencode",
+                                          spec.get("description", ""),
+                                          max_runtime=None)
+            return self._ok(job, 201)
+        # J7: AgentSession lifecycle (before the jobs block; "agentsessions"
+        # would otherwise fall through to the 404 unknown-route branch).
+        # J8: CronJob lifecycle (before the jobs block; "cronjobs" would
+        # otherwise fall through to the 404 unknown-route branch).
+        if "/cronjobs" in path:
+            return self._r_cron(method, path, body, params)
+        if path.startswith("/api/v1/agentsessions") or "/agentsessions" in path:
+            return self._r_session(method, path, body, params)
         m = re.match(r"^/api/v1/namespaces/[^/]+/jobs$", path)
         if m and method == "GET":
             jobs = self.cluster.list("job", self.namespace)
@@ -1240,6 +1569,14 @@ class FakeREST(RESTMixin):
                 return self._err("job not found", 404)
             return self._r_get_session_messages(job, m.group(1), {}, params)
         m = re.match(r"^/api/v1/namespaces/[^/]+/jobs/([^/]+)/([A-Za-z0-9_-]+)$", path)
+        if m and method == "POST" and m.group(2) == "quota-override":
+            from fake_j9 import ANNOTATION_QUOTA_OVERRIDE
+            job = self._job(m.group(1))
+            if job is None:
+                return self._err("job not found", 404)
+            job["metadata"].setdefault("annotations", {})[ANNOTATION_QUOTA_OVERRIDE] = "true"
+            self.cluster.objects[("job", self.namespace, m.group(1))] = job
+            return self._ok({"overridden": True})
         if not m:
             return self._err("unknown route %s %s" % (method, path), 404)
         name, sub = m.group(1), m.group(2)
@@ -1279,6 +1616,97 @@ class FakeREST(RESTMixin):
     # agent's spec.engine (never another agent's, never a cross-engine
     # fallback -- server/mod.rs models_cmd / check_auth_supported /
     # check_remote_control_supported).
+    def _r_session(self, method: str, path: str, body: Optional[Any],
+                   params: Dict[str, str]) -> Tuple[int, Dict[str, str], bytes]:
+        """J7 AgentSession routes -> runner/fake_j7.FakeSessionBackend. The
+        backend returns {code, obj} (JSON), {code, obj:None} (204), or
+        {code, text} (log, text/plain)."""
+        b = self._sessions
+        if re.match(r"^/api/v1/agentsessions$", path) and method == "GET":
+            res = b.list()
+        elif re.match(r"^/api/v1/namespaces/[^/]+/agentsessions/?$", path):
+            if method == "GET":
+                res = b.list()
+            elif method == "POST":
+                res = b.create(body or {})
+            else:
+                return self._err("method not allowed", 405)
+        else:
+            m = re.match(r"^/api/v1/namespaces/[^/]+/agentsessions/([^/]+)$", path)
+            if m and method == "GET":
+                res = b.get(m.group(1))
+            elif m and method == "DELETE":
+                res = b.delete(m.group(1))
+            else:
+                m = re.match(r"^/api/v1/namespaces/[^/]+/agentsessions/([^/]+)/(\w+)$", path)
+                if m and method == "POST":
+                    sub = m.group(2)
+                    if sub == "start":
+                        res = b.start(m.group(1))
+                    elif sub == "stop":
+                        res = b.stop(m.group(1))
+                    elif sub == "restart":
+                        res = b.restart(m.group(1))
+                    elif sub == "message":
+                        res = b.message(m.group(1), body or {})
+                    else:
+                        return self._err("unknown session subresource %s" % sub, 404)
+                elif m and method == "GET" and m.group(2) == "log":
+                    res = b.log(m.group(1), params or {})
+                else:
+                    return self._err("unknown session route %s %s" % (method, path), 404)
+        code = res["code"]
+        if "text" in res:
+            return code, {"Content-Type": "text/plain; charset=utf-8"}, res["text"].encode("utf-8")
+        obj = res.get("obj")
+        if obj is None:
+            return code, {}, b""
+        return self._ok(obj, code)
+
+    def _r_cron(self, method: str, path: str, body: Optional[Any],
+                params: Dict[str, str]) -> Tuple[int, Dict[str, str], bytes]:
+        """J8 CronJob routes -> runner/fake_j8.FakeCronBackend. The backend
+        returns {code, obj} (JSON) or {code, obj:None} (204)."""
+        b = self._cron
+        if re.match(r"^/api/v1/cronjobs$", path) and method == "GET":
+            res = b.list()
+        elif re.match(r"^/api/v1/namespaces/[^/]+/cronjobs/?$", path):
+            if method == "GET":
+                res = b.list()
+            elif method == "POST":
+                res = b.create(body or {})
+            else:
+                return self._err("method not allowed", 405)
+        else:
+            m = re.match(r"^/api/v1/namespaces/[^/]+/cronjobs/([^/]+)$", path)
+            if m and method == "GET":
+                res = b.get(m.group(1))
+            elif m and method == "PUT":
+                res = b.update(m.group(1), body or {})
+            elif m and method == "DELETE":
+                res = b.delete(m.group(1))
+            else:
+                m = re.match(r"^/api/v1/namespaces/[^/]+/cronjobs/([^/]+)/(\w+)$", path)
+                if m and method == "POST":
+                    sub = m.group(2)
+                    if sub == "suspend":
+                        res = b.suspend(m.group(1))
+                    elif sub == "resume":
+                        res = b.resume(m.group(1))
+                    elif sub == "trigger":
+                        res = b.trigger(m.group(1))
+                    else:
+                        return self._err("unknown cronjob subresource %s" % sub, 404)
+                elif m and method == "GET" and m.group(2) == "history":
+                    res = b.history(m.group(1))
+                else:
+                    return self._err("unknown cronjob route %s %s" % (method, path), 404)
+        code = res["code"]
+        obj = res.get("obj")
+        if obj is None:
+            return code, {}, b""
+        return self._ok(obj, code)
+
     def _agent_engine(self, agent: str) -> str:
         agent_obj = self.cluster.get("agent", agent, self.namespace)
         engine = ((agent_obj or {}).get("spec") or {}).get("engine", "") or "agy"
@@ -1321,25 +1749,48 @@ class FakeREST(RESTMixin):
             return self._w_unsupported("auth", engine)
         return self._ok({"status": "cancelled"})
 
+    def _quota_view(self, agent: str) -> Dict[str, Any]:
+        """The worker's GET /api/v1/quota for the agent: the ledger-backed view
+        when the Agent configures a provider, else the legacy request-count
+        shape (J6-08)."""
+        import fake_j9
+        agent_obj = self.cluster.get("agent", agent, self.namespace)
+        if fake_j9._provider(agent_obj):
+            used = self.cluster._agent_ledger(self.namespace, agent)
+            return fake_j9.quota_response(agent_obj, used)
+        return fake_j9.legacy_quota_response(agent_obj)
+
     def _w_quota(self, agent, body, params):
-        engine = self._agent_engine(agent)
-        # /worker/quota writeJSONs the raw QuotaResponse.
-        return self._ok({"buckets": [{"name": "requests", "limit": 1000, "used": 12}],
-                         "fetched_at": "2026-01-01T10:00:00Z",
-                         "pacing": {"active": False},
-                         "snapshots": [{"engine": engine, "provider": "mock"}],
-                         "decision": {"mode": "requests", "allowed": True,
-                                       "reasons": ["within quota"]}})
+        # /worker/quota writeJSONs the raw QuotaResponse. With a provider set
+        # it is the ledger-backed view (J9); without one it is the legacy
+        # request-count shape with data present (J6-08).
+        return self._ok(self._quota_view(agent))
 
     def _w_quota_refresh(self, agent, body, params):
-        engine = self._agent_engine(agent)
-        # /agents/{n}/quota and /agents/{n}/quota/refresh return the operator's
-        # quotaV2Response {enforcement, snapshots, decision, status}.
-        return self._ok({"enforcement": "Off",
-                         "snapshots": [{"engine": engine, "provider": "mock",
-                                        "fetched_at": "2026-01-01T10:00:01Z"}],
-                         "decision": {"allowed": True, "reasons": ["within quota"]},
-                         "status": "ok"})
+        if isinstance(body, dict) and body:
+            bad = body.get("engine", "")
+            if bad and bad not in ("agy", "claude", "opencode"):
+                return self._ok({"error": "unknown engine %s" % bad,
+                                 "code": "invalid_engine"}, 400)
+        view = self._quota_view(agent)
+        view["fetched_at"] = "2026-01-01T10:00:01Z"
+        for snap in view.get("snapshots") or []:
+            snap["fetched_at"] = "2026-01-01T10:00:01Z"
+        return self._ok(view)
+
+    def _agent_quota_v2(self, agent: str):
+        """GET /agents/{name}/quota (QuotaV2): the enforcement level + the
+        provider snapshots and decision the operator last cached."""
+        import fake_j9
+        agent_obj = self.cluster.get("agent", agent, self.namespace)
+        provider = fake_j9._provider(agent_obj)
+        if provider is None:
+            return self._ok({"enforcement": "Off", "snapshots": [], "decision": {}})
+        used = self.cluster._agent_ledger(self.namespace, agent)
+        view = fake_j9.quota_response(agent_obj, used)
+        return self._ok({"enforcement": provider.get("enforcement") or "Warn",
+                         "snapshots": view["snapshots"],
+                         "decision": view["decision"]})
 
     def _w_info(self, agent, body, params):
         # /worker/info writeJSONs the raw ServerInfo (src/kubeadp-agent

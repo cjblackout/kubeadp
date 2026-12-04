@@ -198,6 +198,77 @@ J5J6 = {
     ("crd", "Agent.spec.projects"): ["J6-05"],
 }
 
+# Surfaces proven by journey J8 (CronJobs), keyed (kind, surface) -> case ids,
+# same shape as J1/J2J4/J5J6. A trigger creates a labeled child Job; the cases
+# assert the child Jobs (label kubeadp.io/cronjob) + the CronJob CRD status.
+J8 = {
+    # J8: create + read back
+    ("controller", "Post /api/v1/namespaces/{namespace}/cronjobs/"):
+        ["J8-01", "J8-02", "J8-03", "J8-04", "J8-05", "J8-06", "J8-07", "J8-08", "J8-09"],
+    ("controller", "Get /api/v1/namespaces/{namespace}/cronjobs/{name}"):
+        ["J8-01", "J8-09"],
+    # J8: trigger
+    ("controller", "Post /api/v1/namespaces/{namespace}/cronjobs/{name}/trigger"):
+        ["J8-03", "J8-04", "J8-05", "J8-06", "J8-07", "J8-08", "J8-09"],
+    # J8: suspend / resume
+    ("controller", "Post /api/v1/namespaces/{namespace}/cronjobs/{name}/suspend"): ["J8-07"],
+    ("controller", "Post /api/v1/namespaces/{namespace}/cronjobs/{name}/resume"): ["J8-07"],
+    # J8: history
+    ("controller", "Get /api/v1/namespaces/{namespace}/cronjobs/{name}/history"): ["J8-08"],
+    # J8: delete
+    ("controller", "Delete /api/v1/namespaces/{namespace}/cronjobs/{name}"): ["J8-09"],
+    # J8: CRD spec fields the cases exercise
+    ("crd", "CronJob.spec.schedule"): ["J8-01", "J8-02"],
+    ("crd", "CronJob.spec.jobTemplate"): ["J8-01"],
+    ("crd", "CronJob.spec.concurrencyPolicy"): ["J8-03", "J8-04", "J8-05"],
+    ("crd", "CronJob.spec.maxRetainedJobs"): ["J8-06"],
+    ("crd", "CronJob.spec.suspend"): ["J8-07"],
+}
+
+# Surfaces proven by journey J9 (quota & usage), keyed (kind, surface) -> case
+# ids. A Job is admitted against the Agent's provider budget and the usage the
+# model reported; strict/warn/audit each surface the decision differently, and
+# the worker's /quota reports the ledger math.
+J9 = {
+    # J9: quota-override releases a warn-held Job
+    ("controller", "Post /api/v1/namespaces/{namespace}/jobs/{name}/quota-override"): ["J9-04"],
+    # J9: the operator's QuotaV2 view (enforcement + provider snapshots/decision)
+    ("controller", "Get /api/v1/namespaces/{namespace}/agents/{name}/quota"): ["J9-06"],
+    # J9: the worker's ledger-backed /quota (snapshots + decision)
+    ("controller", "Get /api/v1/namespaces/{namespace}/agents/{name}/worker/quota"): ["J9-06"],
+    # J9: the Agent's provider budget the admission is judged against
+    ("crd", "Agent.spec.quota"): ["J9-02", "J9-03", "J9-04", "J9-05", "J9-06"],
+}
+
+# Surfaces proven by journey J10 (access: RBAC roles + agent share links), keyed
+# (kind, surface) -> case ids, same shape as J1-J9. A role does EXACTLY what its
+# chart ClusterRole allows: an allowed action succeeds, a denied one changes
+# nothing, and a share link honours expiry + IP allow-list. The independent
+# truth is the chart's example ClusterRoles (viewer/operator/admin).
+J10 = {
+    # J10: job create is RBAC-gated (viewer denied, operator/admin allowed)
+    ("controller", "Post /api/v1/namespaces/{namespace}/jobs/"): ["J10-01", "J10-02", "J10-03"],
+    # J10: agent read (viewer allowed) + create (viewer/operator denied, admin allowed)
+    ("controller", "Get /api/v1/namespaces/{namespace}/agents/"): ["J10-03"],
+    ("controller", "Get /api/v1/namespaces/{namespace}/agents/{name}"): ["J10-03"],
+    ("controller", "Post /api/v1/namespaces/{namespace}/agents/"): ["J10-02", "J10-03"],
+    # J10: agent share link config (get/update) + the CRD field
+    ("controller", "Get /api/v1/namespaces/{namespace}/agents/{name}/share"):
+        ["J10-04", "J10-05", "J10-06", "J10-08"],
+    ("controller", "Post /api/v1/namespaces/{namespace}/agents/{name}/share"):
+        ["J10-04", "J10-05", "J10-06", "J10-08"],
+    ("controller", "Delete /api/v1/namespaces/{namespace}/agents/{name}/share"): ["J10-08"],
+    ("crd", "Agent.spec.share"): ["J10-04", "J10-05", "J10-06", "J10-08"],
+}
+
+# Surfaces proven by journey J11 (health under load). The worker pod's CPU
+# limit is set on the Agent (spec.podSpec.resources.limits), not the Job.
+J11 = {
+    # J11: the smallest CPU limit round-trips to the Agent CRD + a CPU-limited
+    # agent serving concurrent jobs (no restarts, stable bootId)
+    ("crd", "Agent.spec.podSpec"): ["J11-01", "J11-02"],
+}
+
 CAPABILITY = {
     ("controller", "Post /api/v1/namespaces/{namespace}/jobs/"): "job.create",
     ("controller", "Get /api/v1/namespaces/{namespace}/jobs/{name}"): "job.status",
@@ -297,6 +368,79 @@ CAPABILITY = {
     ("crd", "Agent.spec.engine"): "Agent.engine",
     ("crd", "Agent.spec.persistence"): "Agent.persistence",
     ("crd", "Job.spec.stallPolicy"): "Job.stallPolicy",
+    # J7: orchestrator AgentSession lifecycle
+    ("controller", "Post /api/v1/namespaces/{namespace}/agentsessions/"): "session.create",
+    ("controller", "Get /api/v1/namespaces/{namespace}/agentsessions/{name}"): "session.read",
+    ("controller", "Post /api/v1/namespaces/{namespace}/agentsessions/{name}/start"): "session.start",
+    ("controller", "Post /api/v1/namespaces/{namespace}/agentsessions/{name}/stop"): "session.stop",
+    ("controller", "Post /api/v1/namespaces/{namespace}/agentsessions/{name}/restart"): "session.restart",
+    ("controller", "Get /api/v1/namespaces/{namespace}/agentsessions/{name}/log"): "session.log",
+    ("controller", "Post /api/v1/namespaces/{namespace}/agentsessions/{name}/message"): "session.message",
+    ("controller", "Delete /api/v1/namespaces/{namespace}/agentsessions/{name}"): "session.delete",
+    ("crd", "AgentSession.spec.agentRef"): "AgentSession.agentRef",
+    ("crd", "AgentSession.spec.sandbox"): "AgentSession.sandbox",
+    ("crd", "AgentSession.spec.suspended"): "AgentSession.suspended",
+    # J8: CronJobs
+    ("controller", "Post /api/v1/namespaces/{namespace}/cronjobs/"): "cronjob.create",
+    ("controller", "Get /api/v1/namespaces/{namespace}/cronjobs/{name}"): "cronjob.read",
+    ("controller", "Post /api/v1/namespaces/{namespace}/cronjobs/{name}/trigger"): "cronjob.trigger",
+    ("controller", "Post /api/v1/namespaces/{namespace}/cronjobs/{name}/suspend"): "cronjob.suspend",
+    ("controller", "Post /api/v1/namespaces/{namespace}/cronjobs/{name}/resume"): "cronjob.resume",
+    ("controller", "Get /api/v1/namespaces/{namespace}/cronjobs/{name}/history"): "cronjob.history",
+    ("controller", "Delete /api/v1/namespaces/{namespace}/cronjobs/{name}"): "cronjob.delete",
+    ("crd", "CronJob.spec.schedule"): "CronJob.schedule",
+    ("crd", "CronJob.spec.jobTemplate"): "CronJob.jobTemplate",
+    ("crd", "CronJob.spec.concurrencyPolicy"): "CronJob.concurrencyPolicy",
+    ("crd", "CronJob.spec.maxRetainedJobs"): "CronJob.maxRetainedJobs",
+    ("crd", "CronJob.spec.suspend"): "CronJob.suspend",
+    # J9: quota & usage
+    ("controller", "Post /api/v1/namespaces/{namespace}/jobs/{name}/quota-override"): "job.quota-override",
+    ("controller", "Get /api/v1/namespaces/{namespace}/agents/{name}/quota"): "agent.quota-view",
+    ("controller", "Get /api/v1/namespaces/{namespace}/agents/{name}/worker/quota"): "worker.quota-ledger",
+    ("crd", "Agent.spec.quota"): "Agent.quota",
+    # J10: RBAC-gated agent routes + share link (jobs create reuses job.create)
+    ("controller", "Get /api/v1/namespaces/{namespace}/agents/"): "access.agent-list",
+    ("controller", "Get /api/v1/namespaces/{namespace}/agents/{name}"): "access.agent-read",
+    ("controller", "Post /api/v1/namespaces/{namespace}/agents/"): "access.agent-create",
+    ("controller", "Get /api/v1/namespaces/{namespace}/agents/{name}/share"): "access.share-read",
+    ("controller", "Post /api/v1/namespaces/{namespace}/agents/{name}/share"): "access.share-update",
+    ("controller", "Delete /api/v1/namespaces/{namespace}/agents/{name}/share"): "access.share-delete",
+    ("crd", "Agent.spec.share"): "Agent.share",
+    # J11: the worker pod's CPU/memory limit lives on the Agent
+    ("crd", "Agent.spec.podSpec"): "Agent.podSpec",
+}
+
+# Surfaces proven by journey J7 (orchestrator AgentSession lifecycle), keyed
+# (kind, surface) -> case ids, same shape as J1/J2J4/J5J6. The terminal
+# (WebSocket) and the per-agent A2A surface are not on the harness REST path
+# and stay deferred.
+J7 = {
+    # J7: create (orchestrator + deny + duplicate)
+    ("controller", "Post /api/v1/namespaces/{namespace}/agentsessions/"):
+        ["J7-01", "J7-02", "J7-06"],
+    # J7: read back + suspended flag
+    ("controller", "Get /api/v1/namespaces/{namespace}/agentsessions/{name}"):
+        ["J7-03", "J7-09"],
+    # J7: lifecycle
+    ("controller", "Post /api/v1/namespaces/{namespace}/agentsessions/{name}/start"):
+        ["J7-05"],
+    ("controller", "Post /api/v1/namespaces/{namespace}/agentsessions/{name}/stop"):
+        ["J7-05"],
+    ("controller", "Post /api/v1/namespaces/{namespace}/agentsessions/{name}/restart"):
+        ["J7-05"],
+    # J7: log
+    ("controller", "Get /api/v1/namespaces/{namespace}/agentsessions/{name}/log"):
+        ["J7-04", "J7-07"],
+    # J7: message
+    ("controller", "Post /api/v1/namespaces/{namespace}/agentsessions/{name}/message"):
+        ["J7-04"],
+    # J7: delete
+    ("controller", "Delete /api/v1/namespaces/{namespace}/agentsessions/{name}"):
+        ["J7-08"],
+    # J7: CRD spec fields the cases exercise
+    ("crd", "AgentSession.spec.agentRef"): ["J7-01", "J7-02", "J7-06"],
+    ("crd", "AgentSession.spec.sandbox"): ["J7-01"],
+    ("crd", "AgentSession.spec.suspended"): ["J7-09"],
 }
 
 DEFER_NOTE = "KA-106 phase 2 (journeys J2-J11 / dashboard suite)"
@@ -366,7 +510,88 @@ J5J6_NOTE = {
     "Agent.persistence": "with persistence a worker restart re-attaches the job (Running); "
                          "without it the job is marked lost (Failed/JobLost), never left Running",
     "Job.stallPolicy": "a stalled job is retried (backoff) and then ABORTED (Failed/JobStalled) "
-                       "after spec.stallPolicy.maxRetries stalled attempts",
+                        "after spec.stallPolicy.maxRetries stalled attempts",
+}
+
+# Notes for the J7 capabilities (orchestrator AgentSession lifecycle; each case
+# asserts the REST outcome against the Agent/AgentSession CRD or the product's
+# own deterministic-id formula).
+J7_NOTE = {
+    "session.create": "POST create on an orchestrator agent -> 201; a worker agent -> 422 "
+                      "('sessions run on orchestrator agents') with no CRD; the converged "
+                      "CRD status carries phase Pending + the agent's engine (Agent CRD truth)",
+    "session.read": "GET returns the session; the CRD status carries the deterministic "
+                    "UUIDv5 sessionId + the <agent>-<name> remoteName (orchestrator.go formula)",
+    "session.start": "start -> 200; CRD status.phase Running",
+    "session.stop": "stop -> 200; CRD status.phase Stopped",
+    "session.restart": "restart -> 200; CRD status.phase Running + restartCount incremented",
+    "session.log": "the session log carries injected message lines; tail keeps the last N lines",
+    "session.message": "a non-empty message -> 202 and appears in the session log; empty -> 400",
+    "session.delete": "DELETE -> 204; the session then 404s and the CRD is gone",
+    "AgentSession.agentRef": "spec.agentRef names the orchestrator Agent; create is denied for a worker",
+    "AgentSession.sandbox": "spec.sandbox (bool) is set on create and read back by the API",
+    "AgentSession.suspended": "spec.suspended set on the CRD is reported by the API and persists",
+}
+
+# Notes for the J8 capabilities (CronJob scheduling against child-Job truth).
+J8_NOTE = {
+    "cronjob.create": "POST creates the CRD; a valid 5-field schedule + agentRef are recorded; "
+                      "an invalid schedule/policy or a missing ref is 400 and no CRD is created",
+    "cronjob.read": "GET returns the CRD fields (schedule, jobTemplate) and 404s after delete",
+    "cronjob.trigger": "a trigger creates a labeled child Job (kubeadp.io/cronjob) and "
+                       "increments totalExecutions; Forbid/Replace/suspended/maxRetained "
+                       "gates are honored (child Jobs are the source of truth)",
+    "cronjob.suspend": "suspend sets spec.suspend (a trigger creates no child)",
+    "cronjob.resume": "resume clears spec.suspend (the next trigger creates a child)",
+    "cronjob.history": "the child Jobs the CronJob created, newest first, with the template agentRef",
+    "cronjob.delete": "DELETE -> 204; the CronJob CRD and its child Jobs are gone (GC)",
+    "CronJob.schedule": "spec.schedule is the validated cron expression",
+    "CronJob.jobTemplate": "spec.jobTemplate.spec drives the created child Jobs (agentRef, description)",
+    "CronJob.concurrencyPolicy": "Forbid skips while a child is active; Replace stops actives "
+                                 "and creates a new one; default Allow creates in parallel",
+    "CronJob.maxRetainedJobs": "a trigger at the retained limit is skipped (no new child)",
+    "CronJob.suspend": "spec.suspend stops scheduling while set",
+}
+
+# Notes for the J9 capabilities (provider quota judged against model-reported usage).
+J9_NOTE = {
+    "job.quota-override": "a warn-held Job: the override sets the kubeadp.io/quota-override "
+                          "annotation (200 {overridden:true}); the Job is released to run",
+    "agent.quota-view": "the operator's QuotaV2 view reports the enforcement level plus the "
+                        "provider's snapshots and decision for the Agent's current ledger",
+    "worker.quota-ledger": "the worker's /quota reports ledger windows (used/remaining percent, "
+                           "provider_status) summed from the usage the model reported, plus the "
+                           "mode-dependent decision (strict over-budget -> denied)",
+    "Agent.quota": "spec.quota.provider budget + enforcement: strict over-budget is Failed "
+                    "(QuotaDenied), warn holds (QuotaWarning) until override, audit runs and "
+                    "stamps the would-deny reasons; the ledger counts input+output only",
+}
+
+# Notes for the J10 capabilities (RBAC roles vs the chart ClusterRoles + share links).
+J10_NOTE = {
+    "access.agent-list": "a role may list agents iff its ClusterRole grants agents list; the "
+                         "list carries the agents the role can see",
+    "access.agent-read": "a role may get an agent iff its ClusterRole grants agents get",
+    "access.agent-create": "a role may create an agent iff its ClusterRole grants agents create "
+                           "(viewer/operator denied 403 and no agent is created; admin 201)",
+    "access.share-read": "GET the agent's share config: enabled/active/allowedIPs + the token and "
+                         "its /s/<token> path (from the retained token Secret)",
+    "access.share-update": "POST the share config: validates allowedIPs + expiresIn, enables the "
+                           "link and issues a token (400 on bad input, 404 on no agent)",
+    "access.share-delete": "DELETE disables the share link (spec.share cleared, active false); "
+                           "the old token stops resolving",
+    "Agent.share": "spec.share {enabled, allowedIPs, expiresAt} drives the link: an IP outside "
+                    "allowedIPs is 403, a lapsed expiresAt voids the token (404), and disabling "
+                    "the link voids it",
+}
+
+# Notes for the J11 capability (health under load).
+J11_NOTE = {
+    "Agent.podSpec": "spec.podSpec.resources.limits.cpu (and memory) are the worker pod's "
+                     "limits; the case-set smallest CPU limit round-trips to the CRD, and "
+                     "concurrent jobs on that agent all complete sharing one stable "
+                     "worker.bootId (no pod restart), with the job-status API staying "
+                     "200/Completed within the latency bound under load",
 }
 
 
@@ -376,13 +601,18 @@ def build_rows(repo: str) -> list:
     # Merge all journeys' case mappings: a surface may be proven by more than
     # one journey (e.g. /result by J1 + J5, job status by J1 + J5).
     CASES: Dict[tuple, List[str]] = {}
-    for _tbl in (J1, J2J4, J5J6):
+    for _tbl in (J1, J2J4, J5J6, J7, J8, J9, J10, J11):
         for _k, _v in _tbl.items():
             CASES.setdefault(_k, []).extend(_v)
     NOTE = {}
     NOTE.update(J1_NOTE)
     NOTE.update(J2J4_NOTE)
     NOTE.update(J5J6_NOTE)
+    NOTE.update(J7_NOTE)
+    NOTE.update(J8_NOTE)
+    NOTE.update(J9_NOTE)
+    NOTE.update(J10_NOTE)
+    NOTE.update(J11_NOTE)
 
     for method, pattern in mc.controller_routes(repo):
         surface = "%s %s" % (method, pattern)

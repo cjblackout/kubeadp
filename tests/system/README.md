@@ -1,4 +1,4 @@
-# tests/system — second-generation test suite (KA-106, phase 1)
+# tests/system — second-generation test suite (KA-106)
 
 This suite replaces the old stress/dashboard suites. A case passes only if
 it asserts a **result** against an **independent source of truth** (the
@@ -19,14 +19,28 @@ tests/system/
     truth.py         cluster (kubectl) access, pod filesystem, scenario expectations
     rest.py          REST client (real + shared mixin for fake/stub)
     fake_product.py  offline fake: real worktrees + mock binaries, controller-shaped REST
+    fake_j7..j10.py  fake backends for the J7-J10 surfaces (sessions, cronjobs,
+                      provider quota, RBAC/share) mounted by fake_product.py
     stub.py          fault-injecting stub for --self-proof (answers empty/zero/204/501)
+    stub_j7..j10.py  stub backends for the same surfaces (all answers broken)
     matrix_check.py  matrix.yaml parser + hole check
     lint.py          rules 1 and 4 over journeys + matrix.yaml
   matrix_gen.py      regenerates matrix.yaml from the product; --check / --no-deferred
   matrix.yaml        capability x surface coverage table (generated)
   journeys/
-    j1_job_files.py  journey J1, 12 cases (status/result/log/events/files/cat/
-                     diff/diff-stat/export/commit/discard/review)
+    j1_job_files.py  J1, 12 cases (status/result/log/events/files/cat/diff/
+                      diff-stat/export/commit/discard/review)
+    j2_actions.py    J2, 12 cases (to-dos/messages/compact/fork/revert/interrupt/
+                      pause/stop/kill/retry/session)
+    j3_projects.py   J3, 5 cases (worker project listing, Agent->Project attach)
+    j4_capacity.py   J4, 5 cases (maxConcurrentJobs queueing, cancel, timeout)
+    j5_failures.py   J5, 7 cases (model error, quota 429, stall, lost, restart)
+    j6_defects.py    J6, 15 cases (worker surfaces via the agent-worker proxy)
+    j7_sessions.py   J7, 9 cases (orchestrator AgentSession lifecycle)
+    j8_cronjobs.py   J8, 9 cases (CronJob schedule/concurrency/history/trigger)
+    j9_quota.py      J9, 6 cases (provider quota strict/warn/audit + ledger)
+    j10_access.py    J10, 8 cases (viewer/operator/admin RBAC + share links)
+    j11_health.py    J11, 4 cases (CPU limit, concurrency, no restarts, latency)
   mocks/
     agy claude opencode   mock engine binaries (real CLI + HTTP + output formats)
     common.py scenarios.py
@@ -81,19 +95,20 @@ against a real expected value, not against "did the request succeed".
 A release passes the gate when, against the release images:
 `--self-proof` passes, the matrix has no hole
 (`matrix_gen.py --check --no-deferred`), both suites are green, and the
-report lists capability x engine pass/fail. Phase 1 ships J1 plus the
-framework; the gate is not yet satisfiable end-to-end because the rows
-below are deferred.
+report lists capability x engine pass/fail. All eleven journeys (J1-J11)
+are implemented and green offline (`--fake` + `--self-proof`); the gate
+is not yet satisfiable end-to-end because the deferred rows below remain
+`status: deferred` with a `KA-106` note.
 
-## What is NOT done (phase 1 scope)
+## What is NOT done
 
-- Journeys J2–J11 (to-dos/sessions, projects, capacity, failures, agents,
-  orchestrator sessions, cronjobs, quota, access, load) — every
-  non-J1 row in `matrix.yaml` is `status: deferred` with a `KA-106` note.
+- The remaining deferred surfaces: a subset of controller/worker routes,
+  CRD spec fields, and CLI commands that no journey asserts yet —
+  `status: deferred` with a `KA-106` note in `matrix.yaml`.
 - The dashboard Playwright suite (in-cluster, against the real server).
-- Real-cluster execution: only `--fake` and `--self-proof` were exercised
-  in phase 1; the real kubectl/REST paths are unverified against a live
-  cluster.
+- Real-cluster execution: only `--fake` and `--self-proof` have been
+  exercised so far; the real kubectl/REST paths are unverified against a
+  live cluster.
 - Mock format verification: no recorded real-engine samples exist yet, so
   all mock output formats are marked **unverified**
   (`meta.mock_fidelity` in `matrix.yaml`; `mocks/samples/README.md`).

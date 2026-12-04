@@ -311,6 +311,7 @@ def _check(node, schema, path, errors):
             _check(node, sub, path, errors)
             if len(errors) == saved:
                 return
+            del errors[saved:]  # a failed branch must not leak into the next
         errors.append("%s: value does not match any allowed type" % path)
         return
     if "allOf" in schema:

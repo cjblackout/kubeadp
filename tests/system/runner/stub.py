@@ -11,9 +11,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from rest import RESTMixin
+from stub_j7 import StubSessionBackend
+from stub_j8 import StubCronBackend
 from truth import PodFS
 
 STUB_POD = "stub-worker-pod"
@@ -44,6 +47,15 @@ class StubCluster:
 
     def apply(self, obj: Dict[str, Any]) -> Dict[str, Any]:
         return {"stdout": ""}
+
+    def put(self, obj: Dict[str, Any]) -> Dict[str, Any]:
+        # The broken product does not persist the write: a later get still
+        # answers an empty object, so a case asserting on it fails.
+        return obj
+
+    def delete(self, kind: str, name: str, namespace: str) -> None:
+        # The broken product does not delete: a later get still answers.
+        return None
 
     def create_job(self, name: str, namespace: str, spec: Dict[str, Any],
                    scenario: str, engine: str, prompt: str,
@@ -157,12 +169,140 @@ class StubREST(RESTMixin):
     def __init__(self, cluster: StubCluster, namespace: str) -> None:
         self.cluster = cluster
         self.namespace = namespace
+        self._sessions = StubSessionBackend(namespace)
+        self._cron = StubCronBackend(namespace)
+        # J10: the stub product denies every role-gated mutation and answers
+        # share surfaces broken, so every J10 assertion fails in --self-proof.
+        self._role = "viewer"
+        self._client_ip = "127.0.0.1"
 
     def _empty_json(self, status: int = 200) -> Tuple[int, Dict[str, str], bytes]:
         return status, {"Content-Type": "application/json"}, b"{}"
 
+    def _r_cron(self, method: str, path: str, body: Optional[Any],
+                params: Dict[str, str]) -> Tuple[int, Dict[str, str], bytes]:
+        """J8 CronJob routes -> broken (empty) answers (stub_j8)."""
+        b = self._cron
+        if re.match(r"^/api/v1/cronjobs$", path) and method == "GET":
+            res = b.list()
+        elif re.match(r"^/api/v1/namespaces/[^/]+/cronjobs/?$", path):
+            if method == "GET":
+                res = b.list()
+            elif method == "POST":
+                res = b.create(body or {})
+            else:
+                return 405, {}, b"{}"
+        else:
+            m = re.match(r"^/api/v1/namespaces/[^/]+/cronjobs/([^/]+)$", path)
+            if m and method == "GET":
+                res = b.get(m.group(1))
+            elif m and method == "PUT":
+                res = b.update(m.group(1), body or {})
+            elif m and method == "DELETE":
+                res = b.delete(m.group(1))
+            else:
+                m = re.match(r"^/api/v1/namespaces/[^/]+/cronjobs/([^/]+)/(\w+)$", path)
+                if m and method == "POST":
+                    sub = m.group(2)
+                    if sub == "suspend":
+                        res = b.suspend(m.group(1))
+                    elif sub == "resume":
+                        res = b.resume(m.group(1))
+                    elif sub == "trigger":
+                        res = b.trigger(m.group(1))
+                    else:
+                        return 404, {}, b"{}"
+                elif m and method == "GET" and m.group(2) == "history":
+                    res = b.history(m.group(1))
+                else:
+                    return 404, {}, b"{}"
+        code = res["code"]
+        obj = res.get("obj")
+        if obj is None:
+            return code, {}, b""
+        return code, {"Content-Type": "application/json"}, json.dumps(obj).encode("utf-8")
+
+    def _r_session(self, method: str, path: str, body: Optional[Any],
+                   params: Dict[str, str]) -> Tuple[int, Dict[str, str], bytes]:
+        """J7 AgentSession routes -> broken (empty) answers (stub_j7)."""
+        b = self._sessions
+        if re.match(r"^/api/v1/agentsessions$", path) and method == "GET":
+            res = b.list()
+        elif re.match(r"^/api/v1/namespaces/[^/]+/agentsessions/?$", path):
+            if method == "GET":
+                res = b.list()
+            elif method == "POST":
+                res = b.create(body or {})
+            else:
+                return 405, {}, b"{}"
+        else:
+            m = re.match(r"^/api/v1/namespaces/[^/]+/agentsessions/([^/]+)$", path)
+            if m and method == "GET":
+                res = b.get(m.group(1))
+            elif m and method == "DELETE":
+                res = b.delete(m.group(1))
+            else:
+                m = re.match(r"^/api/v1/namespaces/[^/]+/agentsessions/([^/]+)/(\w+)$", path)
+                if m and method == "POST":
+                    sub = m.group(2)
+                    if sub == "start":
+                        res = b.start(m.group(1))
+                    elif sub == "stop":
+                        res = b.stop(m.group(1))
+                    elif sub == "restart":
+                        res = b.restart(m.group(1))
+                    elif sub == "message":
+                        res = b.message(m.group(1), body or {})
+                    else:
+                        return 404, {}, b"{}"
+                elif m and method == "GET" and m.group(2) == "log":
+                    res = b.log(m.group(1), params or {})
+                else:
+                    return 404, {}, b"{}"
+        code = res["code"]
+        if "text" in res:
+            return code, {"Content-Type": "text/plain; charset=utf-8"}, res["text"].encode("utf-8")
+        obj = res.get("obj")
+        if obj is None:
+            return code, {}, b""
+        return code, {"Content-Type": "application/json"}, json.dumps(obj).encode("utf-8")
+
+    def _r_j10(self, method: str, path: str) -> Tuple[int, Dict[str, str], bytes]:
+        """J10 routes -> broken answers: share /s/ + agent-share 404, role-gated
+        mutations 403, everything else empty, so J10 assertions fail cleanly."""
+        if re.match(r"^/s/[^/]+/info$", path):
+            return 404, {"Content-Type": "application/json"}, b'{}'
+        if re.match(r"^/api/v1/namespaces/[^/]+/agents/[^/]+/share$", path):
+            return 404, {"Content-Type": "application/json"}, b'{}'
+        if re.match(r"^/api/v1/namespaces/[^/]+/agents/?$", path) and method == "POST":
+            return 403, {"Content-Type": "application/json"}, b'{}'
+        if re.match(r"^/api/v1/namespaces/[^/]+/agents/[^/]+$", path) and method in ("PUT", "DELETE"):
+            return 403, {"Content-Type": "application/json"}, b'{}'
+        if re.match(r"^/api/v1/namespaces/[^/]+/jobs/?$", path) and method == "POST":
+            return 403, {"Content-Type": "application/json"}, b'{}'
+        return self._empty_json()
+
     def request(self, method: str, path: str, body: Optional[Any] = None,
                 params: Optional[Dict[str, str]] = None) -> Tuple[int, Dict[str, str], bytes]:
+        # J11: health + ready are broken (not ready) in the stub.
+        if method == "GET" and path in ("/health", "/ready"):
+            return self._empty_json(503)
+        if re.match(r"^/s/[^/]+/info$", path):
+            return self._r_j10(method, path)
+        # J10 agent share + agent CRUD only (worker proxy / quota routes for J6
+        # must still fall through to their own broken answers).
+        if re.match(r"^/api/v1/namespaces/[^/]+/agents/[^/]+/share$", path):
+            return self._r_j10(method, path)
+        if re.match(r"^/api/v1/namespaces/[^/]+/agents/?$", path) and method in ("GET", "POST"):
+            return self._r_j10(method, path)
+        if re.match(r"^/api/v1/namespaces/[^/]+/agents/[^/]+$", path):
+            return self._r_j10(method, path)
+        if re.match(r"^/api/v1/namespaces/[^/]+/jobs/?$", path) and method == "POST":
+            return self._r_j10(method, path)
+        if "/cronjobs" in path:
+            return self._r_cron(method, path, body, params or {})
+        if "/agentsessions" in path:
+            return self._r_session(method, path, body, params or {})
         if method == "GET":
             if path.rstrip("/").endswith(("/log", "/job-log")):
                 return self._empty_json()

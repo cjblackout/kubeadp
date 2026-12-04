@@ -1,0 +1,324 @@
+"""Fake CronJob backend for --fake (J8).
+
+Simulates the CronJob REST handler (internal/server/handlers/cronjob_handler.go)
+and the CronJob controller (internal/controller/cronjob_controller.go) against
+the shared FakeCluster object store. Child Jobs created by a trigger are real
+lightweight (engine-free) Job CRs labelled ``kubeadp.io/cronjob=<name>``; those
+labeled CRs are the independent source of truth the J8 cases read back via
+cluster.get / cluster.list_labeled.
+"""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any, Dict, List, Optional
+
+CRON_LABEL = "kubeadp.io/cronjob"
+TRIGGER_ANN = "kubeadp.io/trigger"
+STOP_ANN = "kubeadp.io/stop"
+CRON_POLICIES = {"Allow", "Forbid", "Replace"}
+DONE_PHASES = ("Completed", "Failed")
+
+
+def _valid_cron(schedule: str) -> bool:
+    """A 5-field cron expression (Minute|Hour|Dom|Month|Dow), mirroring the
+    handler's ``cron.NewParser``. Enforces the numeric range of each field so
+    an out-of-range value (e.g. minute ``99``) is rejected, as the real parser
+    does."""
+    parts = (schedule or "").split()
+    if len(parts) != 5:
+        return False
+    bounds = ((0, 59), (0, 23), (1, 31), (1, 12), (0, 7))
+    for p, (lo, hi) in zip(parts, bounds):
+        if not p:
+            return False
+        for part in p.split(","):
+            if part == "":
+                return False
+            if "/" in part:
+                part = part.split("/", 1)[0]
+            if part in ("*", "?"):
+                continue
+            for piece in part.split("-"):
+                if not piece.isdigit():
+                    return False
+                if not (lo <= int(piece) <= hi):
+                    return False
+    return True
+
+
+def to_response(crd: Dict[str, Any]) -> Dict[str, Any]:
+    spec = crd.get("spec") or {}
+    st = crd.get("status") or {}
+    jt = (spec.get("jobTemplate") or {}).get("spec") or {}
+    resp: Dict[str, Any] = {
+        "name": crd["metadata"]["name"],
+        "namespace": crd["metadata"]["namespace"],
+        "schedule": spec.get("schedule", ""),
+        "concurrencyPolicy": spec.get("concurrencyPolicy", ""),
+        "suspend": bool(spec.get("suspend")),
+        "active": st.get("active", 0),
+        "totalExecutions": st.get("totalExecutions", 0),
+        "createdAt": crd["metadata"].get("creationTimestamp", ""),
+        "labels": crd["metadata"].get("labels") or {},
+        "jobTemplate": {"description": jt.get("description") or ""},
+    }
+    if spec.get("timeZone"):
+        resp["timeZone"] = spec["timeZone"]
+    if spec.get("maxRetainedJobs") is not None:
+        resp["maxRetainedJobs"] = spec["maxRetainedJobs"]
+    if spec.get("startingDeadlineSeconds") is not None:
+        resp["startingDeadlineSeconds"] = spec["startingDeadlineSeconds"]
+    if st.get("lastScheduleTime"):
+        resp["lastScheduleTime"] = st["lastScheduleTime"]
+    if st.get("lastSuccessfulTime"):
+        resp["lastSuccessfulTime"] = st["lastSuccessfulTime"]
+    if st.get("nextScheduleTime"):
+        resp["nextScheduleTime"] = st["nextScheduleTime"]
+    if st.get("conditions"):
+        resp["conditions"] = st["conditions"]
+    if jt.get("agentRef"):
+        resp["jobTemplate"]["agentRef"] = {"name": (jt["agentRef"] or {}).get("name", "")}
+    if jt.get("templateRef"):
+        resp["jobTemplate"]["templateRef"] = {"name": (jt["templateRef"] or {}).get("name", "")}
+    return resp
+
+
+class FakeCronBackend:
+    def __init__(self, cluster: Any, namespace: str) -> None:
+        self.cluster = cluster
+        self.namespace = namespace
+        self._seq = 0
+
+    def _key(self, name: str):
+        return ("cronjob", self.namespace, name)
+
+    def _crd(self, name: str) -> Optional[Dict[str, Any]]:
+        return self.cluster.get("cronjob", name, self.namespace)
+
+    def _ts(self) -> str:
+        self._seq += 1
+        return "2026-01-01T00:00:%02dZ" % (self._seq % 60)
+
+    def _err(self, err: str, status: int, message: str = "") -> Dict[str, Any]:
+        return {"code": status, "obj": {"Error": err, "Message": message, "Code": status}}
+
+    # -- REST handlers -----------------------------------------------------
+    def create(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        body = body or {}
+        schedule = body.get("schedule", "")
+        name = body.get("name") or ("cronjob-" + uuid.uuid4().hex[:8])
+        if schedule == "":
+            return self._err("Schedule is required", 400)
+        if not _valid_cron(schedule):
+            return self._err("Invalid cron schedule", 400)
+        cp = body.get("concurrencyPolicy", "")
+        if cp and cp not in CRON_POLICIES:
+            return self._err("Invalid concurrencyPolicy", 400,
+                             "must be one of: Allow, Forbid, Replace")
+        agent_ref = body.get("agentRef")
+        template_ref = body.get("templateRef")
+        if agent_ref is None and template_ref is None:
+            return self._err("Invalid request", 400,
+                             "either agentRef or templateRef must be specified in jobTemplate")
+        if agent_ref is not None and template_ref is not None:
+            return self._err("Invalid request", 400,
+                             "only one of agentRef or templateRef can be specified")
+        if self._crd(name) is not None:
+            return self._err("CronJob already exists", 409)
+
+        jt: Dict[str, Any] = {}
+        if body.get("description"):
+            jt["description"] = body["description"]
+        if agent_ref is not None:
+            jt["agentRef"] = {"name": (agent_ref or {}).get("name", "")}
+        if template_ref is not None:
+            jt["templateRef"] = {"name": (template_ref or {}).get("name", "")}
+        spec: Dict[str, Any] = {"schedule": schedule, "jobTemplate": {"spec": jt}}
+        if cp:
+            spec["concurrencyPolicy"] = cp
+        if body.get("timeZone"):
+            spec["timeZone"] = body["timeZone"]
+        if body.get("suspend"):
+            spec["suspend"] = True
+        if body.get("maxRetainedJobs") is not None:
+            spec["maxRetainedJobs"] = body["maxRetainedJobs"]
+        if body.get("startingDeadlineSeconds") is not None:
+            spec["startingDeadlineSeconds"] = body["startingDeadlineSeconds"]
+
+        crd = {
+            "apiVersion": "kubeadp.io/v1alpha1",
+            "kind": "CronJob",
+            "metadata": {"name": name, "namespace": self.namespace,
+                         "uid": str(uuid.uuid4()), "creationTimestamp": self._ts(),
+                         "labels": {}},
+            "spec": spec,
+            "status": {"active": 0, "totalExecutions": 0,
+                       "nextScheduleTime": self._ts(), "conditions": []},
+        }
+        self.cluster.apply(crd)
+        return {"code": 201, "obj": to_response(self._crd(name))}
+
+    def get(self, name: str) -> Dict[str, Any]:
+        crd = self._crd(name)
+        if crd is None:
+            return self._err("CronJob not found", 404)
+        return {"code": 200, "obj": to_response(crd)}
+
+    def list(self) -> Dict[str, Any]:
+        items = [to_response(o) for o in self.cluster.list("cronjob", self.namespace)]
+        return {"code": 200, "obj": {"cronJobs": items, "total": len(items)}}
+
+    def update(self, name: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        crd = self._crd(name)
+        if crd is None:
+            return self._err("CronJob not found", 404)
+        body = body or {}
+        spec = crd["spec"]
+        if body.get("schedule"):
+            if not _valid_cron(body["schedule"]):
+                return self._err("Invalid cron schedule", 400)
+            spec["schedule"] = body["schedule"]
+        if body.get("timeZone") is not None:
+            spec["timeZone"] = body["timeZone"]
+        if body.get("concurrencyPolicy"):
+            if body["concurrencyPolicy"] not in CRON_POLICIES:
+                return self._err("Invalid concurrencyPolicy", 400,
+                                 "must be one of: Allow, Forbid, Replace")
+            spec["concurrencyPolicy"] = body["concurrencyPolicy"]
+        if body.get("suspend") is not None:
+            spec["suspend"] = body["suspend"]
+        if body.get("maxRetainedJobs") is not None:
+            spec["maxRetainedJobs"] = body["maxRetainedJobs"]
+        if body.get("startingDeadlineSeconds") is not None:
+            spec["startingDeadlineSeconds"] = body["startingDeadlineSeconds"]
+        if body.get("description") is not None:
+            spec["jobTemplate"]["spec"]["description"] = body["description"]
+        self.cluster.apply(crd)
+        return {"code": 200, "obj": to_response(self._crd(name))}
+
+    def delete(self, name: str) -> Dict[str, Any]:
+        crd = self._crd(name)
+        if crd is None:
+            return self._err("CronJob not found", 404)
+        # Child Jobs carry an OwnerReference to the CronJob (createJob), so the
+        # API server's garbage collector removes them with the parent.
+        for j in self._children(name):
+            self.cluster.objects.pop(("job", self.namespace,
+                                      (j.get("metadata") or {}).get("name", "")), None)
+        self.cluster.objects.pop(self._key(name), None)
+        return {"code": 204, "obj": None}
+
+    def _set_suspend(self, name: str, val: bool) -> Dict[str, Any]:
+        crd = self._crd(name)
+        if crd is None:
+            return self._err("CronJob not found", 404)
+        crd["spec"]["suspend"] = val
+        crd["status"]["nextScheduleTime"] = None if val else self._ts()
+        self.cluster.apply(crd)
+        return {"code": 200, "obj": to_response(self._crd(name))}
+
+    def suspend(self, name: str) -> Dict[str, Any]:
+        return self._set_suspend(name, True)
+
+    def resume(self, name: str) -> Dict[str, Any]:
+        return self._set_suspend(name, False)
+
+    def trigger(self, name: str) -> Dict[str, Any]:
+        crd = self._crd(name)
+        if crd is None:
+            return self._err("CronJob not found", 404)
+        # Handler sets the annotation; the controller removes it + reconciles.
+        crd.setdefault("metadata", {}).setdefault("annotations", {})[TRIGGER_ANN] = "true"
+        self.cluster.apply(crd)
+        self._reconcile(name)
+        return {"code": 200, "obj": {"message": 'CronJob "%s" triggered' % name}}
+
+    def history(self, name: str) -> Dict[str, Any]:
+        crd = self._crd(name)
+        if crd is None:
+            return self._err("CronJob not found", 404)
+        items = sorted(self._children(name),
+                       key=lambda j: (j.get("metadata") or {}).get("creationTimestamp", ""),
+                       reverse=True)
+        jobs = [{"name": (j.get("metadata") or {}).get("name", ""),
+                 "namespace": (j.get("metadata") or {}).get("namespace", ""),
+                 "phase": (j.get("status") or {}).get("phase", ""),
+                 "agentRef": (j.get("spec") or {}).get("agentRef", "")} for j in items]
+        return {"code": 200, "obj": {"jobs": jobs, "total": len(items)}}
+
+    # -- controller --------------------------------------------------------
+    def _children(self, name: str) -> List[Dict[str, Any]]:
+        return self.cluster.list_labeled("job", self.namespace, CRON_LABEL, name)
+
+    def _active(self, crd: Dict[str, Any]) -> List[Dict[str, Any]]:
+        name = crd["metadata"]["name"]
+        return [j for j in self._children(name)
+                if (j.get("status") or {}).get("phase") not in DONE_PHASES]
+
+    def _at_retained(self, crd: Dict[str, Any]) -> bool:
+        mrj = (crd.get("spec") or {}).get("maxRetainedJobs")
+        if mrj is None:
+            return False
+        return len(self._children(crd["metadata"]["name"])) >= mrj
+
+    def _create_child(self, crd: Dict[str, Any]) -> Dict[str, Any]:
+        name = crd["metadata"]["name"]
+        jt = (crd.get("spec", {}).get("jobTemplate", {}).get("spec", {})) or {}
+        agent = (jt.get("agentRef") or {}).get("name", "")
+        self._seq += 1
+        jobname = "%s-%d" % (name, 1000000000 + self._seq)
+        job = {
+            "apiVersion": "kubeadp.io/v1alpha1",
+            "kind": "Job",
+            "metadata": {"name": jobname, "namespace": self.namespace,
+                         "uid": str(uuid.uuid4()), "creationTimestamp": self._ts(),
+                         "labels": {CRON_LABEL: name}, "annotations": {}},
+            "spec": {"agentRef": {"name": agent}},
+            "status": {"phase": "Running", "jobId": jobname},
+        }
+        self.cluster.apply(job)
+        return job
+
+    def _set_cond(self, crd: Dict[str, Any], reason: str, msg: str) -> None:
+        st = crd["status"]
+        st["conditions"] = [c for c in st.get("conditions", []) if c.get("reason") != reason]
+        st["conditions"].append({"type": "Ready", "status": "True",
+                                 "reason": reason, "message": msg})
+
+    def _reconcile(self, name: str) -> None:
+        crd = self._crd(name)
+        if crd is None:
+            return
+        (crd.get("metadata", {}).get("annotations") or {}).pop(TRIGGER_ANN, None)
+        spec = crd["spec"]
+        st = crd["status"]
+        if spec.get("suspend"):
+            st["nextScheduleTime"] = None
+            self._set_cond(crd, "Suspended", "CronJob is suspended")
+            self.cluster.apply(crd)
+            return
+        if self._at_retained(crd):
+            self._set_cond(crd, "MaxRetainedJobsReached",
+                           "retained limit reached, no new Job created")
+            self.cluster.apply(crd)
+            return
+        actives = self._active(crd)
+        policy = spec.get("concurrencyPolicy", "")
+        if actives:
+            if policy == "Forbid":
+                self._set_cond(crd, "ActiveJobExists",
+                               "Skipped due to concurrencyPolicy Forbid")
+                self.cluster.apply(crd)
+                return
+            if policy == "Replace":
+                for j in actives:
+                    (j.setdefault("metadata", {}).setdefault("annotations", {}))[STOP_ANN] = "true"
+                    j["status"]["phase"] = "Completed"
+                    self.cluster.apply(j)
+        self._create_child(crd)
+        st["lastScheduleTime"] = self._ts()
+        st["totalExecutions"] = st.get("totalExecutions", 0) + 1
+        st["active"] = len(self._active(crd))
+        self._set_cond(crd, "Scheduled", "Job created successfully")
+        self.cluster.apply(crd)
