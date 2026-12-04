@@ -194,7 +194,11 @@ def _run_scenario(sc, workdir, session_id):
 
 def cmd_run(flags, positional):
     workdir = flags.get("--dir") or os.getcwd()
-    prompt = positional[0] if positional else (os.environ.get("MOCK_ENGINE_SCENARIO") or "")
+    # like the real binary: the message is the positional argument and/or,
+    # when stdin is not a terminal, the text piped in
+    piped = "" if sys.stdin is None or sys.stdin.isatty() else sys.stdin.read()
+    prompt = "\n".join(t for t in [positional[0] if positional else "", piped.strip()] if t)
+    prompt = prompt or os.environ.get("MOCK_ENGINE_SCENARIO") or ""
     scen_name = common.scenario_from(prompt) or os.environ.get("MOCK_ENGINE_SCENARIO")
     sc = scenarios.get(scen_name)
     resume = flags.get("--session")
