@@ -64,13 +64,29 @@ const rest = {
   agent: (ns, name) => request('GET', `/namespaces/${ns}/agents/${name}`),
   agentWorkerCapabilities: (ns, name) =>
     request('GET', `/namespaces/${ns}/agents/${name}/worker/capabilities`),
+  // agent worker models (defect UI-1: empty model list on a fresh engine)
+  agentWorkerModels: (ns, name) =>
+    request('GET', `/namespaces/${ns}/agents/${name}/worker/models`),
   // agent worker projects / quota (J3/J4)
   getAgentWorkerProjects: (ns, name) =>
     request('GET', `/namespaces/${ns}/agents/${name}/worker/projects`),
   getAgentQuota: (ns, name) =>
     request('GET', `/namespaces/${ns}/agents/${name}/quota`),
+  refreshAgentQuota: (ns, name) =>
+    request('POST', `/namespaces/${ns}/agents/${name}/quota/refresh`),
   getAgentWorkerQuota: (ns, name) =>
     request('GET', `/namespaces/${ns}/agents/${name}/worker/quota`),
+  // agent sessions (defect UI-2: a session must run the engine of its agent).
+  // The dashboard SessionDrawer lists them per orchestrator agent; each
+  // session's engine must equal the agent's engine.
+  agentSessions: (ns) => request('GET', `/namespaces/${ns}/agentsessions`),
+  agentSession: (ns, name) => request('GET', `/namespaces/${ns}/agentsessions/${name}`),
+  // worker auth status / start (defect UI-3: a login flow started must show a
+  // link/code the user can act on, for every engine).
+  agentWorkerAuthStatus: (ns, name) =>
+    request('GET', `/namespaces/${ns}/agents/${name}/worker/auth/status`),
+  startAgentWorkerAuth: (ns, name, req) =>
+    request('POST', `/namespaces/${ns}/agents/${name}/worker/auth/start`, { body: req || {} }),
 
   // -- job detail read surfaces ---------------------------------------------
   jobDiff: (ns, name, { stat = false } = {}) =>

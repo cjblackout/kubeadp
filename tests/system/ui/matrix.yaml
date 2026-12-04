@@ -33,6 +33,18 @@ cases:
   case-06: 06-j2-message.spec.js
   case-07: 07-j3-projects.spec.js
   case-08: 08-j4-capacity-queue.spec.js
+  case-09: 09-d3-models.spec.js
+  case-10: 10-d4-session-engine.spec.js
+  case-11: 11-d5-login-link.spec.js
+  case-12: 12-d6-terminal-clip.spec.js
+  case-13: 13-d7-workspace-project.spec.js
+  case-14: 14-d8-files-scope.spec.js
+  case-15: 15-d9-storage-dash.spec.js
+  case-16: 16-da-checklist.spec.js
+  case-17: 17-db-quota-refresh.spec.js
+  case-18: 18-dc-agent-conditions.spec.js
+  case-19: 19-dd-sessions-redirect.spec.js
+  case-20: 20-de-session-collapse.spec.js
 
 routes:
   /jobs: case-01
@@ -158,6 +170,30 @@ rows:
   - { capability: message, dashboard: case-06, rest: case-06, crd: case-06, fs: unsupported } # fs: the message is a control-plane action record, not worktree content
   # projects: agent-detail Projects tab cards and the worker /projects endpoint match the fixture
   - { capability: projects, dashboard: case-07, rest: case-07, crd: unsupported, fs: unsupported } # crd: worker projects are worker-reported state, not a Job/Agent CR field; fs: project dirs live on the worker repos root, not the job pod worktree the suite reads
+  # models: agent-detail Models tab list + heading count equal the fixture, equal the /worker/models endpoint
+  - { capability: models, dashboard: case-09, rest: case-09, crd: unsupported, fs: unsupported } # crd: the model list is worker-reported state (ENGINE_MODELS on the worker), not a CR field; fs: models are not a filesystem surface
+  # session-engine: an orchestrator's session rows show/run the agent's own engine on the Sessions tab and in agentsessions
+  - { capability: session-engine, dashboard: case-10, rest: case-10, crd: unsupported, fs: unsupported } # crd: the session engine is orchestrator/worker-reported state, not a Job/Agent CR field the suite reads; fs: sessions are not a filesystem surface
+  # login-flow: starting an OAuth/device flow must show a link/code + instructions on the Auth tab and in auth/start
+  - { capability: login-flow, dashboard: case-11, rest: case-11, crd: unsupported, fs: unsupported } # crd: auth flow state is worker-reported, not a CR field the suite reads; fs: auth is not a filesystem surface
+  # terminal-error-clip: the session terminal error panel must keep its actions inside the box (desktop AND phone)
+  - { capability: terminal-error-clip, dashboard: case-12, rest: unsupported, crd: unsupported, fs: unsupported } # rest/crd/fs: clipping is a pure browser-geometry concern; there is no non-browser source of truth, so only the dashboard surface is covered
+  # default-workspace-list: the empty default workspace checkout must NOT be listed as a tracked project
+  - { capability: default-workspace-list, dashboard: case-13, rest: case-13, crd: unsupported, fs: unsupported } # crd: project listings are worker-reported, not a Job CR field; fs: the workspace checkout existence is not asserted here, only its absence from the listing
+  # job-files-scope: a job's file listing must be scoped to its own worktree, never another project's
+  - { capability: job-files-scope, dashboard: case-14, rest: case-14, crd: unsupported, fs: unsupported } # crd: the file listing is worker-reported, not a Job CR field; fs: the leaks are detected from the listing itself, no pod exec needed
+  # worker-storage-free: the agent's storage free must be reported as "N.N GB", never a dash
+  - { capability: worker-storage-free, dashboard: case-15, rest: case-15, crd: unsupported, fs: unsupported } # crd: disk figures are worker-reported, not a CR field the suite reads; fs: the free/total figures come from the worker report, not a filesystem surface
+  # empty-job-checklist: a job that kept no to-do list reports an EMPTY checklist on /todo and the Todo tab
+  - { capability: empty-job-checklist, dashboard: case-16, rest: case-16, crd: unsupported, fs: unsupported } # crd: the checklist is worker-reported, not a CR field the suite reads; fs: the checklist is not exposed as files
+  # quota-refresh-data: refreshing the provider quota must keep reporting the five_hour window usage
+  - { capability: quota-refresh-data, dashboard: case-17, rest: case-17, crd: unsupported, fs: unsupported } # crd: provider quota is worker/provider-reported, not a CR field the suite reads; fs: not a filesystem surface
+  # agent-health-conditions: the Agent overview must surface missing global instructions and invisible mounts as False conditions
+  - { capability: agent-health-conditions, dashboard: case-18, rest: case-18, crd: unsupported, fs: unsupported } # crd: agent health conditions are worker-reported health, not a Job CR field the suite reads; fs: not a filesystem surface
+  # session-deeplink-redirect: old /sessions/<ns>/<name> links must land on the owning agent page with the target session expanded
+  - { capability: session-deeplink-redirect, dashboard: case-19, rest: case-19, crd: unsupported, fs: unsupported } # crd: the session lookup is an agentsessions REST fact, not a CR field the suite reads; fs: not a filesystem surface
+  # session-single-open: the orchestrator Sessions drawer keeps one session open at a time; opening a second collapses the first (one terminal on screen). Keeping both expanded is the defect (pure dashboard interaction state)
+  - { capability: session-single-open, dashboard: case-20, rest: unsupported, crd: unsupported, fs: unsupported } # rest: expansion is client-side interaction state, no API records it; crd: no CR field; fs: not a filesystem surface
   # queueing-stats: dashboard stat cards (Total/Running/Queued/Completed/Failed) match REST job-phase counts
   - { capability: queueing-stats, dashboard: case-08, rest: case-08, crd: unsupported, fs: unsupported } # crd: the counts are derived from live job phases, not a CR field; fs: not a filesystem surface
   # agent-quota: agent-detail Quota tab enforcement + five_hour window usage match the fixture

@@ -109,6 +109,64 @@ do
   fi
 done
 
+# 6b. the SPA <script> the stub actually serves must parse -------------------
+# A regex literal like /^\/sessions\/.../ written inside the SPA_HTML template
+# literal loses its backslashes at serve time (\/ is a template escape), which
+# ships a <script> that fails to parse and DIEs every case in setup. The served
+# output is what matters, so start the stub, fetch /, extract the <script> body
+# and node --check it. (Extracting the raw source would miss this: node --check
+# of the file passes, the served text does not.)
+stub_port=$((19000 + RANDOM % 500))
+stub_pid=''
+serve_log="${TMPDIR:-/tmp}/stub-lint-$$.log"
+served_script="${TMPDIR:-/tmp}/stub-lint-$$.js"
+cleanup_stub() {
+  if [ -n "$stub_pid" ]; then
+    kill "$stub_pid" 2>/dev/null || true
+  fi
+  rm -f "$serve_log" "$served_script"
+}
+trap cleanup_stub EXIT INT TERM
+STUB_PORT="$stub_port" STUB_HOST=127.0.0.1 node stub/server.js >"$serve_log" 2>&1 &
+stub_pid=$!
+up=0
+for _ in $(seq 1 40); do
+  if node -e "require('http').get('http://127.0.0.1:$stub_port/healthz',function(r){process.exit(r.statusCode===200?0:1)}).on('error',function(){process.exit(1)})" 2>/dev/null; then
+    up=1
+    break
+  fi
+  sleep 0.25
+done
+if [ "$up" -ne 1 ]; then
+  note "stub did not become ready for the served-<script> lint (see $serve_log)"
+else
+  if node -e "
+    var http = require('http');
+    var fs = require('fs');
+    http.get('http://127.0.0.1:$stub_port/', function (res) {
+      var d = '';
+      res.on('data', function (c) { d += c; });
+      res.on('end', function () {
+        var m = d.match(/<script>([\s\S]*?)<\/script>/);
+        if (!m) process.exit(3);
+        fs.writeFileSync(process.argv[1], m[1]);
+        process.exit(0);
+      });
+    }).on('error', function () { process.exit(2); });
+  " "$served_script"; then
+    if node --check "$served_script" 2>/dev/null; then
+      ok "served SPA <script> parses"
+    else
+      note "stub serves a <script> that fails node --check (template-escape bug?)"
+    fi
+  else
+    note "could not fetch the stub page for the served-<script> lint"
+  fi
+fi
+kill "$stub_pid" 2>/dev/null || true
+stub_pid=''
+trap - EXIT INT TERM
+
 # 7. coverage table ---------------------------------------------------------
 node lint-matrix.js || note "matrix.yaml coverage check failed"
 

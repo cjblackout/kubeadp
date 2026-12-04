@@ -72,6 +72,280 @@ class AgentDetailPage {
     return out;
   }
 
+  // ---------- models tab ----------
+  // The worker Models tab shows a count heading, then either the model cards
+  // (each a box with a truncate id span and an optional provider chip) or the
+  // "No models configured" empty marker.
+  async modelsState() {
+    await this.switchTab('Models');
+    const p = this.page;
+    await this.r.waitFor(async () => {
+      const h3 = p.locator('h3', { hasText: /Available Models/ });
+      if (!(await h3.count())) return false;
+      if (await p.locator('text=/No models configured for this engine/').count()) return true;
+      if (await p.locator('div.grid > div').count()) return true;
+      return false;
+    }, { timeout: 30000, message: 'models pane to render' });
+    const h3 = (await p.locator('h3', { hasText: /Available Models/ }).first().innerText().catch(() => '')).trim();
+    const m = h3.match(/\((\d+)\)/);
+    const count = m ? parseInt(m[1], 10) : 0;
+    if (await p.locator('text=/No models configured for this engine/').count()) {
+      return { count, models: [], emptyMarker: true };
+    }
+    const cards = p.locator('div.grid > div');
+    const n = await cards.count();
+    const models = [];
+    for (let i = 0; i < n; i++) {
+      const card = cards.nth(i);
+      const idEl = card.locator('span.truncate').first();
+      const id = (await idEl.count()) ? (await idEl.innerText()).trim() : ((await card.innerText().catch(() => '')).trim());
+      const provEl = card.locator('span').nth(1);
+      const provider = (await provEl.count()) ? (await provEl.innerText()).trim() : null;
+      models.push({ id, provider });
+    }
+    return { count, models, emptyMarker: false };
+  }
+
+  // ---------- sessions tab ----------
+  // The Orchestrator Sessions tab renders a SessionDrawer with one row per
+  // session. Each collapsed row carries a toggle button (aria-controls
+  // session-body-<name>) plus the session metadata; the engine span is only
+  // visible at >=sm width, so the reader falls back to the row's full text on
+  // narrow viewports.
+  async sessionRows() {
+    await this.switchTab('Orchestrator Sessions');
+    const p = this.page;
+    const drawer = p.locator('[data-testid="session-drawer"]');
+    await drawer.waitFor({ state: 'visible', timeout: 15000 });
+    await p.locator('h3', { hasText: 'Sessions' }).first().waitFor({ state: 'visible', timeout: 15000 });
+    // Session rows load asynchronously (the drawer queries the agentsessions
+    // API); wait until rows or the empty state render before counting.
+    await this.r.waitFor(async () => {
+      if (await drawer.locator('button[aria-controls^="session-body-"]').count()) return true;
+      if (await drawer.locator('text=/No sessions for this agent yet/').count()) return true;
+      return false;
+    }, { timeout: 30000, message: 'session rows to render' });
+    const toggles = drawer.locator('button[aria-controls^="session-body-"]');
+    const n = await toggles.count();
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      const tog = toggles.nth(i);
+      const nameAttr = (await tog.getAttribute('aria-controls')) || '';
+      const name = nameAttr.replace(/^session-body-/, '');
+      const ariaLabel = (await tog.getAttribute('aria-label')) || '';
+      const phase = (ariaLabel.replace(/\s+session\s.*$/, '')).trim();
+      const rowText = ((await tog.innerText().catch(() => '')) || '').replace(/\s+/g, ' ').trim();
+      // The engine chip is a `span.hidden` inside the toggle, hidden below sm
+      // width; read it where visible (desktop-reader), else fall back to the
+      // toggle's own text so the mobile projects still exercise a comparison.
+      let engine = null;
+      const chip = tog.locator('span.hidden').first();
+      if (await chip.count()) {
+        engine = ((await chip.innerText().catch(() => '')) || '').trim() || null;
+      } else {
+        // narrow viewport: engine is not separately rendered; keep the full text
+        // so callers can still compare (the desktop project is the strict gate)
+        engine = null;
+      }
+      out.push({ name, phase, engine, rowText });
+    }
+    return out;
+  }
+
+  // ---------- sessions drawer: collapse behavior (UI-12) ----------
+  // The orchestrator Sessions drawer keeps a single open slot: opening one
+  // session's terminal collapses the previously-open session (one terminal on
+  // screen at a time). Reports the expanded state of the first two session rows
+  // before and after opening a second session, so a case can assert that the
+  // first collapses (correct) or that both stay open (the defect).
+  async sessionCollapse() {
+    await this.switchTab('Orchestrator Sessions');
+    const p = this.page;
+    const drawer = p.locator('[data-testid="session-drawer"]');
+    await drawer.waitFor({ state: 'visible', timeout: 15000 });
+    await p.locator('h3', { hasText: 'Sessions' }).first().waitFor({ state: 'visible', timeout: 15000 });
+    await this.r.waitFor(async () => {
+      const c = await drawer.locator('button[aria-controls^="session-body-"]').count();
+      return c >= 2;
+    }, { timeout: 30000, message: 'at least two session rows to render' });
+    const toggles = drawer.locator('button[aria-controls^="session-body-"]');
+    const first = toggles.nth(0);
+    const second = toggles.nth(1);
+    const firstName = ((await first.getAttribute('aria-controls')) || '').replace(/^session-body-/, '');
+    const secondName = ((await second.getAttribute('aria-controls')) || '').replace(/^session-body-/, '');
+    await first.click();
+    await this.r.waitFor(async () => (await first.getAttribute('aria-expanded')) === 'true', {
+      timeout: 10000,
+      message: 'first session to expand',
+    });
+    const aAfterFirst = await first.getAttribute('aria-expanded');
+    const bAfterFirst = await second.getAttribute('aria-expanded');
+    await second.click();
+    await this.r.waitFor(async () => (await second.getAttribute('aria-expanded')) === 'true', {
+      timeout: 10000,
+      message: 'second session to expand',
+    });
+    const aAfterSecond = await first.getAttribute('aria-expanded');
+    const bAfterSecond = await second.getAttribute('aria-expanded');
+    return {
+      firstName,
+      secondName,
+      aAfterFirst,
+      bAfterFirst,
+      aAfterSecond,
+      bAfterSecond,
+    };
+  }
+
+  // ---------- sessions: deep-link redirect (UI-11) ----------
+  // Visits an old-style /sessions/<ns>/<name> deep link (navigation *without*
+  // the page object's hash appending) and reports where it landed. A correct
+  // dashboard redirects to the owning Agent's page and expands the target
+  // session; the defect is landing on the agent page with the session still
+  // collapsed.
+  async sessionsRedirect(link) {
+    await this.r.goto(link);
+    const p = this.page;
+    const drawer = p.locator('[data-testid="session-drawer"]');
+    // Agents with sessions render the drawer; where the redirect landed on
+    // something else there is no drawer at all.
+    const onAgent = await drawer.count();
+    if (!onAgent) return { landedOnAgent: false, path: await p.evaluate(() => location.pathname + location.search) };
+    await drawer.waitFor({ state: 'visible', timeout: 15000 });
+    await this.r.waitFor(async () => {
+      if (await drawer.locator('button[aria-controls^="session-body-"]').count()) return true;
+      if (await drawer.locator('text=/No sessions for this agent yet/').count()) return true;
+      return false;
+    }, { timeout: 30000, message: 'session rows to render after redirect' });
+    const toggles = drawer.locator('button[aria-controls^="session-body-"]');
+    const n = await toggles.count();
+    const expanded = [];
+    for (let i = 0; i < n; i++) {
+      const tog = toggles.nth(i);
+      const name = ((await tog.getAttribute('aria-controls')) || '').replace(/^session-body-/, '');
+      const expandedAttr = (await tog.getAttribute('aria-expanded')) || 'false';
+      expanded.push({ name, expanded: expandedAttr === 'true' });
+    }
+    return {
+      landedOnAgent: true,
+      path: await p.evaluate(() => location.pathname + location.search),
+      expanded,
+    };
+  }
+
+  // ---------- sessions: terminal error panel (UI-4) ----------
+  // Opens the first session row and measures the terminal error panel geometry.
+  // Returns { visibleActions, actionBoxes, allInViewport }. The defect is the
+  // panel being clipped: an action (or the error text) whose box falls outside
+  // the container's visible area.
+  async terminalErrorPanel() {
+    await this.switchTab('Orchestrator Sessions');
+    const p = this.page;
+    const drawer = p.locator('[data-testid="session-drawer"]');
+    await drawer.waitFor({ state: 'visible', timeout: 15000 });
+    await this.r.waitFor(async () => {
+      return await drawer.locator('button[aria-controls^="session-body-"]').count();
+    }, { timeout: 30000, message: 'session rows to render' });
+    const firstTog = drawer.locator('button[aria-controls^="session-body-"]').first();
+    await firstTog.click();
+    // Wait for the terminal error panel to render in the expanded body.
+    const pane = drawer.locator('text=/Session is not running/');
+    await pane.first().waitFor({ state: 'visible', timeout: 15000 });
+    const outer = pane.first().locator('xpath=ancestor::div[contains(@class,"always-dark")][1]');
+    const measure = await outer.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const actions = Array.from(el.querySelectorAll('button'));
+      const visible = actions.filter((b) => {
+        const r = b.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && r.bottom <= box.bottom + 1 && r.top >= box.top - 1
+          && r.right <= box.right + 1 && r.left >= box.left - 1;
+      });
+      return {
+        box: { top: box.top, bottom: box.bottom, left: box.left, right: box.right, height: box.height },
+        buttons: actions.length,
+        visibleActions: visible.length,
+        allInViewport: visible.length === actions.length,
+      };
+    });
+    return measure;
+  }
+
+  // ---------- auth tab ----------
+  // The Auth tab shows worker auth status plus an "Interactive Flow" that, after
+  // "Start OAuth Flow", must expose an actionable link (and/or code) plus
+  // instructions. The reader returns the visible pieces; the test compares them
+  // against the fixture auth manifest.
+  async authState() {
+    await this.switchTab('Auth');
+    const p = this.page;
+    await p.locator('h3', { hasText: 'Worker Authentication & OAuth' }).first().waitFor({ state: 'visible', timeout: 15000 });
+    const statusBadge = p.locator('span', { hasText: /^(Authenticated|Unauthenticated)$/ }).first();
+    const overallStatus = (await statusBadge.count()) ? (await statusBadge.innerText()).trim() : null;
+    const startBtn = p.locator('button', { hasText: 'Start OAuth Flow' }).first();
+    const hasStart = await startBtn.count();
+    let engine = null;
+    let url = null;
+    let code = null;
+    let prompt = null;
+    if (hasStart) {
+      await startBtn.click();
+      // After a successful start the panel shows the engine/prompt/url/code.
+      const pEl = p.locator('p', { hasText: 'Engine:' }).first();
+      if (await pEl.count()) engine = ((await pEl.innerText()).replace('Engine:', '').trim()) || null;
+      const link = p.locator('a[href^="http"]').first();
+      if (await link.count()) url = ((await link.getAttribute('href')) || '').trim();
+      const codeP = p.locator('p', { hasText: 'Verification Code:' }).first();
+      if (await codeP.count()) code = ((await codeP.innerText()).replace('Verification Code:', '').trim()) || null;
+      const promptEl = p.locator('div.whitespace-pre-wrap').first();
+      if (await promptEl.count()) prompt = ((await promptEl.innerText()).trim()) || null;
+    }
+    return { overallStatus, hadStart: !!hasStart, engine, url, code, prompt };
+  }
+
+  // ---------- overview: Worker Live State storage free (UI-7) ----------
+  // Reads the "Storage Free" dd from the Worker Live State section on the
+  // overview tab. A correct worker reports the free space as "N.N GB"; the
+  // defect (J6-06 surface) is a dash ("-") standing in for a missing figure.
+  async storageFree() {
+    await this.switchTab('Overview');
+    const p = this.page;
+    await p.locator('h3', { hasText: 'Worker Live State' }).first().waitFor({ state: 'visible', timeout: 15000 });
+    // The Storage Free cell: its dt carries the label, its adjacent dd the value.
+    const dt = p.locator('dt', { hasText: /^Storage Free$/ }).first();
+    await dt.waitFor({ state: 'visible', timeout: 15000 });
+    return ((await dt.locator('xpath=following-sibling::dd[1]').innerText()).trim()) || null;
+  }
+
+  // ---------- overview: worker health conditions (UI-10) ----------
+  // The Agent overview "Conditions" section must surface the agent's health:
+  // missing global instructions and invisible mounts are conditions that must
+  // show with their real (False) outcome plus the reason. The reader returns
+  // the rendered label/status/reason per condition card.
+  async conditionsState() {
+    await this.switchTab('Overview');
+    const p = this.page;
+    await p.locator('h3', { hasText: 'Worker Live State' }).first().waitFor({ state: 'visible', timeout: 15000 });
+    const cblock = p.locator('h3', { hasText: 'Conditions' });
+    if (!(await cblock.count())) return [];
+    // Cards live below the Conditions heading; each is a bordered box with a
+    // label span, a status chip (span text True/False) and optional reason.
+    const cards = cblock.locator('xpath=following-sibling::div[contains(@class,"space-y-2")][1]/div[contains(@class,"bg-stone-50")]');
+    const n = await cards.count();
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      const card = cards.nth(i);
+      const label = ((await card.locator('span.font-medium').first().innerText().catch(() => '')).trim());
+      const chip = card.locator('span', { hasText: /^(True|False)$/ }).first();
+      const status = (await chip.count()) ? (await chip.innerText()).trim() : null;
+      const reasonP = card.locator('p', { hasText: /^Reason:/ }).first();
+      const reason = (await reasonP.count())
+        ? (((await reasonP.innerText()).replace(/^Reason:\s*/, '')).trim())
+        : null;
+      out.push({ label, status, reason });
+    }
+    return out;
+  }
+
   // ---------- quota tab ----------
   // [data-testid=quota-panel] header carries the enforcement badge (a span); the
   // first five_hour/weekly window is a progressbar whose label encodes usage.
@@ -100,6 +374,26 @@ class AgentDetailPage {
       if (await remEl.count()) remaining = parseInt(((await remEl.innerText()).trim() || '').replace('% left', ''), 10) || null;
     }
     return { enforcement, windowName, used, remaining, hasSnapshot: !!(await bar.count()) };
+  }
+
+  // Defect case (UI-9): refresh the provider quota on the Quota tab and report
+  // what the panel shows AFTER the refresh completes. A correct refresh keeps
+  // the usage bars; a refresh that yields no data drops them.
+  async quotaRefreshState() {
+    await this.switchTab('Quota');
+    const p = this.page;
+    const panel = p.locator('[data-testid="quota-panel"]');
+    await panel.waitFor({ state: 'visible', timeout: 20000 });
+    const refreshBtn = panel.locator('button', { hasText: 'Refresh' }).first();
+    await refreshBtn.waitFor({ state: 'visible', timeout: 15000 });
+    await refreshBtn.click();
+    // wait for the refresh round-trip: the button flips to Refreshing and then
+    // back to Refresh once the fresh quota is rendered.
+    await this.r.waitFor(async () => (await panel.locator('button', { hasText: 'Refreshing' }).count()) === 0, {
+      timeout: 30000,
+      message: 'quota refresh to complete',
+    });
+    return this.quotaState();
   }
 }
 
