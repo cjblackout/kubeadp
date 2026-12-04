@@ -27,6 +27,7 @@ import (
 	"github.com/cjblackout/kubeadp/internal/controller"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
 	authmiddleware "github.com/cjblackout/kubeadp/internal/server/middleware"
+	"github.com/cjblackout/kubeadp/internal/server/oidc"
 )
 
 var actionLog = ctrl.Log.WithName("job-actions")
@@ -156,6 +157,28 @@ func requireJobCommitAccess(w http.ResponseWriter, r *http.Request, clientset ku
 		return false
 	}
 	return true
+}
+
+// requireCommitCSRF protects the commit-on-export write against cross-site
+// requests from a browser. The session cookie is SameSite=Lax and the export
+// endpoint is a GET, so the auth middleware's CSRF gate (which only guards
+// unsafe methods) does not block a cross-site link that would otherwise make
+// this endpoint commit a job's uncommitted changes with an attacker-chosen
+// message. Callers that present an Authorization header (bearer/service-account
+// tokens) are not browser-driven and never carry the session cookie, so they
+// are exempt. Every other caller of a message-bearing export must send the same
+// custom header the auth middleware requires for state changes; the dashboard
+// already sends it on every API request.
+func requireCommitCSRF(w http.ResponseWriter, r *http.Request) bool {
+	if r.Header.Get("Authorization") != "" {
+		return true
+	}
+	if r.Header.Get(oidc.RefreshHeader) != "" {
+		return true
+	}
+	writeError(w, http.StatusForbidden, "Forbidden",
+		fmt.Sprintf("missing %s header when exporting a job with a commit message", oidc.RefreshHeader))
+	return false
 }
 
 func (h *JobActionHandler) appendActionRequest(w http.ResponseWriter, r *http.Request, namespace, jobName string, req kubeadpv1alpha1.JobActionRequest, statusResp string) {
@@ -527,6 +550,12 @@ func (h *JobActionHandler) Export(w http.ResponseWriter, r *http.Request) {
 
 	message := r.URL.Query().Get("message")
 	if strings.TrimSpace(message) != "" {
+		// Committing is a write that a cross-site request must not be able to
+		// trigger; without an Authorization header the browser session cookie
+		// backs the identity, so the CSRF header is required too.
+		if !requireCommitCSRF(w, r) {
+			return
+		}
 		// Always run SubjectAccessReview with the server's own clientset, never the
 		// caller's impersonated clientset (non-admin users cannot create SARs).
 		if !requireJobCommitAccess(w, r, h.defaultClientset, namespace) {

@@ -28,6 +28,7 @@ import (
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
 	fakekubeadp "github.com/cjblackout/kubeadp/internal/kubeadp/fake"
 	authmiddleware "github.com/cjblackout/kubeadp/internal/server/middleware"
+	"github.com/cjblackout/kubeadp/internal/server/oidc"
 )
 
 func TestJobActionHandler(t *testing.T) {
@@ -487,6 +488,7 @@ func TestJobExportWithCommitMessage(t *testing.T) {
 		"/namespaces/default/jobs/test-job/export?message="+url.QueryEscape("wip: export me"), nil)
 	req = req.WithContext(context.WithValue(req.Context(), authmiddleware.UserInfoKey,
 		&authmiddleware.UserInfo{Username: "alice", Groups: []string{"viewers"}}))
+	req.Header.Set(oidc.RefreshHeader, "kubeadp")
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 
@@ -534,6 +536,7 @@ func TestJobExportPatchPassthrough(t *testing.T) {
 		"/namespaces/default/jobs/test-job/export?format=patch&message="+url.QueryEscape("wip: patch export"), nil)
 	req = req.WithContext(context.WithValue(req.Context(), authmiddleware.UserInfoKey,
 		&authmiddleware.UserInfo{Username: "alice", Groups: []string{"viewers"}}))
+	req.Header.Set(oidc.RefreshHeader, "kubeadp")
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 
@@ -592,6 +595,7 @@ func TestJobExportTarIsDefault(t *testing.T) {
 		"/namespaces/default/jobs/test-job/export?message=default+format", nil)
 	req = req.WithContext(context.WithValue(req.Context(), authmiddleware.UserInfoKey,
 		&authmiddleware.UserInfo{Username: "alice"}))
+	req.Header.Set(oidc.RefreshHeader, "kubeadp")
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 
@@ -636,6 +640,7 @@ func TestJobExportWithCommitMessageRequiresCommitPermission(t *testing.T) {
 		"/namespaces/default/jobs/test-job/export?message=wip", nil)
 	req = req.WithContext(context.WithValue(req.Context(), authmiddleware.UserInfoKey,
 		&authmiddleware.UserInfo{Username: "viewer"}))
+	req.Header.Set(oidc.RefreshHeader, "kubeadp")
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 
@@ -651,16 +656,104 @@ func TestJobExportWithoutAuthSkipsCommitCheck(t *testing.T) {
 	fw, r, _, _ := exportTestHarness(t, false)
 
 	// With auth disabled there is no UserInfo; the SAR check is skipped and the
-	// message is forwarded to the worker directly.
+	// message is forwarded to the worker directly. The caller still needs the
+	// CSRF header because the request carries no Authorization header.
 	w := httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet,
-		"/namespaces/default/jobs/test-job/export?message=wip", nil))
+	req := httptest.NewRequest(http.MethodGet,
+		"/namespaces/default/jobs/test-job/export?message=wip", nil)
+	req.Header.Set(oidc.RefreshHeader, "kubeadp")
+	r.ServeHTTP(w, req)
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200 for anonymous (auth disabled), got %d: %s", w.Code, w.Body.String())
 	}
 	reqs := fw.Requests()
 	if len(reqs) == 0 || reqs[len(reqs)-1].Query.Get("message") != "wip" {
+		t.Fatalf("expected message 'wip' forwarded to worker, got %+v", reqs)
+	}
+}
+
+func TestJobExportWithoutAuthAndWithoutCSRFIsRefused(t *testing.T) {
+	// Even with no authenticated user the commit-on-export write is gated on the
+	// CSRF header when no Authorization header is present: a cross-site link
+	// could otherwise lean on an AllowAnonymous setup to commit changes.
+	fw, r, _, _ := exportTestHarness(t, true)
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet,
+		"/namespaces/default/jobs/test-job/export?message=wip", nil))
+
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for a message export without CSRF header, got %d: %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), oidc.RefreshHeader) {
+		t.Fatalf("expected the CSRF header name in the 403 message, got %s", w.Body.String())
+	}
+	if reqs := fw.Requests(); len(reqs) != 0 {
+		t.Fatalf("expected no worker call for a refused CSRF export, got %+v", reqs)
+	}
+}
+
+func TestJobExportCookieStyleWithoutCSRFIsRefused(t *testing.T) {
+	// A signed-in browser request sends the session cookie but no Authorization
+	// header. A message-bearing export from such a request must be refused
+	// without the CSRF header: it would otherwise commit the job's uncommitted
+	// changes when a cross-site page simply links to the export URL.
+	fw, r, _, _ := exportTestHarness(t, true)
+
+	req := httptest.NewRequest(http.MethodGet,
+		"/namespaces/default/jobs/test-job/export?message=wip", nil)
+	req = req.WithContext(context.WithValue(req.Context(), authmiddleware.UserInfoKey,
+		&authmiddleware.UserInfo{Username: "alice"}))
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for a cookie-style message export without CSRF header, got %d: %s", w.Code, w.Body.String())
+	}
+	if reqs := fw.Requests(); len(reqs) != 0 {
+		t.Fatalf("expected no worker call, got %+v", reqs)
+	}
+}
+
+func TestJobExportCookieStyleWithCSRFIsAllowed(t *testing.T) {
+	// The dashboard sends the CSRF header on every API request, so a real
+	// cookie-authenticated export with a commit message goes through.
+	fw, r, _, _ := exportTestHarness(t, true)
+
+	req := httptest.NewRequest(http.MethodGet,
+		"/namespaces/default/jobs/test-job/export?message=wip", nil)
+	req = req.WithContext(context.WithValue(req.Context(), authmiddleware.UserInfoKey,
+		&authmiddleware.UserInfo{Username: "alice"}))
+	req.Header.Set(oidc.RefreshHeader, "kubeadp")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	if reqs := fw.Requests(); len(reqs) == 0 || reqs[len(reqs)-1].Query.Get("message") != "wip" {
+		t.Fatalf("expected message 'wip' forwarded to worker, got %+v", reqs)
+	}
+}
+
+func TestJobExportBearerWithoutCSRFIsAllowed(t *testing.T) {
+	// Bearer-token callers (CLI, service accounts) carry no session cookie and
+	// are not browser-driven; they need no CSRF header.
+	fw, r, _, _ := exportTestHarness(t, true)
+
+	req := httptest.NewRequest(http.MethodGet,
+		"/namespaces/default/jobs/test-job/export?message=wip", nil)
+	req = req.WithContext(context.WithValue(req.Context(), authmiddleware.UserInfoKey,
+		&authmiddleware.UserInfo{Username: "svc"}))
+	req.Header.Set("Authorization", "Bearer token-123")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200 for a bearer caller without CSRF header, got %d: %s", w.Code, w.Body.String())
+	}
+	if reqs := fw.Requests(); len(reqs) == 0 || reqs[len(reqs)-1].Query.Get("message") != "wip" {
 		t.Fatalf("expected message 'wip' forwarded to worker, got %+v", reqs)
 	}
 }
