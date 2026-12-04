@@ -410,7 +410,8 @@ fn fake_recording_engine(bin: &Path, record: &Path, job_lines: &[&str]) {
     let mut script = String::new();
     script.push_str(
         r#"#!/bin/sh
-echo "$(basename "$0") :: $*" >> ""#,
+# one line per invocation: prompts carry newlines
+printf '%s :: %s\n' "$(basename "$0")" "$(printf '%s' "$*" | tr '\n' ' ')" >> ""#,
     );
     script.push_str(&rec);
     script.push_str(r#""
