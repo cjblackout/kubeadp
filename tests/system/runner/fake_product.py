@@ -1500,11 +1500,50 @@ class FakeREST(RESTMixin):
 
     def _r_get_export(self, job, name, body, params):
         wt = self.cluster.worktrees[name]
-        # the worker refuses to export a worktree with uncommitted changes
-        if wt.all_files() and not ((job.get("status") or {}).get("worker") or {}).get("commit"):
+        message = params.get("message", "")
+        fmt = params.get("format", "")
+        # The operator (job_actions.go Export) accepts only tar/patch and
+        # rejects anything else with 400 before reaching the worker; the fake
+        # mirrors the real worker's format semantics (default patch, tar as
+        # documented).
+        if fmt not in ("", "tar", "patch"):
+            return self._ok({"error": "WorkerError",
+                             "message": 'unsupported export format %r' % fmt, "code": 400}, 400)
+        # The worker refuses to export a worktree with uncommitted changes,
+        # unless a commit message is given: then it commits first (export.rs),
+        # exactly like an explicit /commit action, and exports from the new base.
+        committed = bool(((job.get("status") or {}).get("worker") or {}).get("commit"))
+        if message and not committed:
+            m = self.cluster.meta.setdefault(name, {})
+            worker = job["status"].setdefault("worker", {})
+            snapshot = wt.all_files()
+            sha = hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()[:12]
+            m["_base"] = snapshot
+            worker["commit"] = sha
+            worker.setdefault("commits", []).append(sha)
+            self.cluster.record_action(job, "commit")
+            committed = True
+        if wt.all_files() and not committed:
             return self._ok({"error": "WorkerError",
                              "message": "kubeadp api error (status 400, code export_uncommitted): "
                                         "Job has uncommitted changes", "code": 400}, 400)
+        if fmt == "patch":
+            # A git format-patch stream, passed through by the operator as
+            # text/x-patch without gzip (job_actions.go Export).
+            base = self.cluster.meta.get(name, {}).get("_base", {})
+            current = wt.all_files()
+            diff_lines = []
+            for rel in sorted(set(base) | set(current)):
+                a = base.get(rel, "").splitlines(keepends=True)
+                b = current.get(rel, "").splitlines(keepends=True)
+                if a == b:
+                    continue
+                diff_lines.extend(difflib.unified_diff(a, b, fromfile="a/" + rel, tofile="b/" + rel))
+            patch_text = "".join(diff_lines)
+            job_id = (job.get("status") or {}).get("jobId") or name
+            return 200, {"Content-Type": "text/x-patch; charset=utf-8",
+                         "Content-Disposition": 'attachment; filename="%s-%s.patch"' % (name, job_id)}, \
+                patch_text.encode("utf-8")
         buf = io.BytesIO()
         with tarfile.open(fileobj=buf, mode="w") as tf:
             for rel in sorted(wt.all_files().keys()):

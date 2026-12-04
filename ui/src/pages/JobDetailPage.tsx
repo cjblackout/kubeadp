@@ -312,6 +312,7 @@ function JobDetailPage() {
               engine={job.worker?.engine}
               workerStatus={job.worker?.status}
               isCompleted={job.phase === 'Completed' || job.phase === 'Failed'}
+              hasUncommitted={(job.worker?.diff?.files ?? 0) > 0}
             />
             {/* Labels */}
             {job.labels && Object.keys(job.labels).length > 0 && (

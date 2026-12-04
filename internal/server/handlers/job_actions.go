@@ -3,6 +3,7 @@
 package handlers
 
 import (
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -13,8 +14,10 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	authzv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -112,6 +115,47 @@ func callerIdentity(r *http.Request) string {
 		return u.Username
 	}
 	return "anonymous"
+}
+
+// requireJobCommitAccess checks whether the current user may commit changes
+// to a job, i.e. update on the jobs/commit subresource (kubeadp.io). Export
+// with a commit message commits the job's uncommitted changes upstream, so
+// that path needs the same permission as an explicit commit.
+//
+// Like requireSessionTerminalAccess, the handlers package cannot import the
+// server package (import cycle), so this mirrors server.CheckSubjectAccessReview
+// for this single check.
+func requireJobCommitAccess(w http.ResponseWriter, r *http.Request, clientset kubernetes.Interface, namespace string) bool {
+	userInfo := authmiddleware.GetUserInfo(r.Context())
+	if userInfo == nil {
+		// Auth disabled or anonymous allowed.
+		return true
+	}
+	sar := &authzv1.SubjectAccessReview{
+		Spec: authzv1.SubjectAccessReviewSpec{
+			User:   userInfo.Username,
+			UID:    userInfo.UID,
+			Groups: userInfo.Groups,
+			ResourceAttributes: &authzv1.ResourceAttributes{
+				Namespace:   namespace,
+				Verb:        "update",
+				Group:       "kubeadp.io",
+				Resource:    "jobs",
+				Subresource: "commit",
+			},
+		},
+	}
+	res, err := clientset.AuthorizationV1().SubjectAccessReviews().Create(r.Context(), sar, metav1.CreateOptions{})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Authorization check failed", err.Error())
+		return false
+	}
+	if !res.Status.Allowed {
+		writeError(w, http.StatusForbidden, "Forbidden",
+			fmt.Sprintf("missing permission update on jobs/commit (kubeadp.io) in namespace %s", namespace))
+		return false
+	}
+	return true
 }
 
 func (h *JobActionHandler) appendActionRequest(w http.ResponseWriter, r *http.Request, namespace, jobName string, req kubeadpv1alpha1.JobActionRequest, statusResp string) {
@@ -458,10 +502,37 @@ func (h *JobActionHandler) QuotaOverride(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, map[string]bool{"overridden": true})
 }
 
-// Export handles GET .../jobs/{name}/export
+// Export handles GET .../jobs/{name}/export. The default (and format=tar)
+// export asks the worker for a tar stream and gzips it, served as
+// "<jobName>-<jobID>.tar.gz" with Content-Type application/gzip; format=patch
+// streams the worker's git patch through unchanged as "<jobName>-<jobID>.patch"
+// with Content-Type text/x-patch; any other format value is rejected with 400.
+// A non-empty `message` query parameter commits the job's uncommitted changes
+// with that message before exporting, in both formats; because that is a write
+// to the job's worktree, it requires the same permission as an explicit commit
+// (update on jobs/commit).
 func (h *JobActionHandler) Export(w http.ResponseWriter, r *http.Request) {
 	namespace := chi.URLParam(r, "namespace")
 	jobName := chi.URLParam(r, "name")
+
+	format := r.URL.Query().Get("format")
+	if format == "" {
+		format = "tar"
+	}
+	if format != "tar" && format != "patch" {
+		writeError(w, http.StatusBadRequest, "invalid_export_format",
+			fmt.Sprintf("unsupported export format %q: supported formats are \"tar\" and \"patch\"", format))
+		return
+	}
+
+	message := r.URL.Query().Get("message")
+	if strings.TrimSpace(message) != "" {
+		// Always run SubjectAccessReview with the server's own clientset, never the
+		// caller's impersonated clientset (non-admin users cannot create SARs).
+		if !requireJobCommitAccess(w, r, h.defaultClientset, namespace) {
+			return
+		}
+	}
 
 	adpClient, _, jobID, err := h.resolveJobWorker(r.Context(), namespace, jobName)
 	if err != nil {
@@ -469,16 +540,25 @@ func (h *JobActionHandler) Export(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	reader, err := adpClient.Export(r.Context(), jobID)
+	reader, err := adpClient.Export(r.Context(), jobID, format, message)
 	if err != nil {
 		writeWorkerError(w, err)
 		return
 	}
 	defer reader.Close()
 
+	if format == "patch" {
+		w.Header().Set("Content-Type", "text/x-patch; charset=utf-8")
+		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s-%s.patch\"", jobName, jobID))
+		_, _ = io.Copy(w, reader)
+		return
+	}
+
 	w.Header().Set("Content-Type", "application/gzip")
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s-%s.tar.gz\"", jobName, jobID))
-	_, _ = io.Copy(w, reader)
+	gz := gzip.NewWriter(w)
+	_, _ = io.Copy(gz, reader)
+	_ = gz.Close()
 }
 
 // Diff handles GET .../jobs/{name}/diff

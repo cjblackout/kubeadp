@@ -58,6 +58,7 @@ type Worker struct {
 	jobFiles     map[string][]string
 	jobTodos     map[string][]kubeadp.TodoItem
 	jobDiffs     map[string]string
+	jobCommits   map[string]string
 	sessions     map[string]*kubeadp.Session
 	sessionLogs  map[string]string
 	models       []kubeadp.ModelEntry
@@ -93,6 +94,7 @@ func New(token string) *Worker {
 		jobFiles:     make(map[string][]string),
 		jobTodos:     make(map[string][]kubeadp.TodoItem),
 		jobDiffs:     make(map[string]string),
+		jobCommits:   make(map[string]string),
 		sessions:     make(map[string]*kubeadp.Session),
 		sessionLogs:  make(map[string]string),
 		jobsetEpochs: make(map[string]uint64),
@@ -631,6 +633,11 @@ func (w *Worker) handleJobSubroute(rw http.ResponseWriter, req *http.Request, p,
 	case m == http.MethodPost && action == "repair":
 		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"repaired": true}})
 	case m == http.MethodPost && action == "commit":
+		w.mu.Lock()
+		if _, ok := w.jobCommits[jobID]; !ok {
+			w.jobCommits[jobID] = "fake-commit"
+		}
+		w.mu.Unlock()
 		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"committed": true}})
 	case m == http.MethodPost && action == "discard":
 		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"discarded": true}})
@@ -697,9 +704,33 @@ func (w *Worker) handleJobSubroute(rw http.ResponseWriter, req *http.Request, p,
 			"data":         map[string]any{"path": filePath, "content": fmt.Sprintf("content of %s\n", filePath), "truncated": false},
 		})
 	case m == http.MethodGet && action == "export":
+		// The real worker refuses to export a dirty worktree without a commit
+		// message and commits it first when one is given (command export.rs).
+		// The fake mirrors that: uncommitted + no message -> export_uncommitted;
+		// a message commits (records a commit) and then exports.
+		w.mu.Lock()
+		_, alreadyCommitted := w.jobCommits[jobID]
+		commitMsg := req.URL.Query().Get("message")
+		if commitMsg != "" && !alreadyCommitted {
+			w.jobCommits[jobID] = commitMsg
+			alreadyCommitted = true
+		}
+		uncommitted := !alreadyCommitted
+		w.mu.Unlock()
+		if uncommitted {
+			w.writeError(rw, http.StatusBadRequest, "export_uncommitted",
+				"Job has uncommitted changes: pass a commit message to export them")
+			return
+		}
 		rw.Header().Set("Content-Type", "application/octet-stream")
 		rw.WriteHeader(http.StatusOK)
-		_, _ = rw.Write([]byte("fake-tar-export-content"))
+		body := "fake-tar-export-content"
+		if req.URL.Query().Get("format") != "tar" {
+			// The real worker treats any non-"tar" format as a git patch
+			// stream (format=patch is the default).
+			body = "fake-patch-content"
+		}
+		_, _ = rw.Write([]byte(body))
 	case m == http.MethodGet && action == "events":
 		w.handleSSEEvents(rw, req, job)
 	case m == http.MethodPost && action == "interrupt":

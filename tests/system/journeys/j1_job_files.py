@@ -259,6 +259,45 @@ def run_export(ctx, engine):
         ctx.assert_true("export.has.%s" % rel, rel in members, "tar=%r" % sorted(members))
         if rel in members:
             ctx.assert_eq("export.content.%s" % rel, members[rel].decode("utf-8"), content)
+    # A second, still-uncommitted job exports in one step when the dashboard
+    # passes a commit message on the export URL: the worker commits first and
+    # the operator's export with ?message= requires update on jobs/commit.
+    job2 = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
+    name2 = job2["metadata"]["name"]
+    code, _headers, raw = ctx.env.rest.request(
+        "GET", _job_path(ctx, name2) + "/export", params={"message": "J1-09 export via message"})
+    ctx.assert_eq("export.msg.status.code", code, 200)
+    with tarfile.open(fileobj=io.BytesIO(gzip.decompress(raw)), mode="r:") as tf:
+        members2 = {m.name: tf.extractfile(m).read() for m in tf.getmembers() if m.isfile()}
+    for rel, content in scenario["files"]:
+        ctx.assert_true("export.msg.has.%s" % rel, rel in members2, "tar=%r" % sorted(members2))
+        if rel in members2:
+            ctx.assert_eq("export.msg.content.%s" % rel, members2[rel].decode("utf-8"), content)
+    # The implicit commit is recorded on the job's worker status like an
+    # explicit commit would be.
+    fresh2 = ctx.env.cluster.get("job", name2, ctx.env.namespace)
+    ctx.assert_regex("export.msg.worker.commit", r"^[0-9a-f]{7,}$", job_worker(fresh2).get("commit"))
+
+    # format=patch streams the git patch through instead of a gzip tar: raw
+    # text, never gzipped, and the .patch filename (job_actions.go Export).
+    code, headers, raw = ctx.env.rest.request(
+        "GET", _job_path(ctx, name2) + "/export",
+        params={"format": "patch", "message": "J1-09 export via message"})
+    ctx.assert_eq("export.patch.status.code", code, 200)
+    ctx.assert_true("export.patch.not.gzip", not (len(raw) >= 2 and raw[:2] == b"\x1f\x8b"), "gzip magic")
+    ctx.assert_true("export.patch.content.type", "text/x-patch" in (headers or {}).get("Content-Type", ""),
+                    "headers=%r" % headers)
+    ctx.assert_true("export.patch.filename", ".patch" in (headers or {}).get("Content-Disposition", ""),
+                    "headers=%r" % headers)
+    # The committed worktree has an empty base-ref..HEAD diff, so the patch is
+    # the empty string (a tar of it is impossible); it must still be served as
+    # text and not gzip.
+    ctx.assert_true("export.patch.is.text", isinstance(raw, bytes) and raw == b"",
+                    "patch=%r" % raw[:200])
+    # An unknown format is rejected by the operator before reaching the worker.
+    code, _body = ctx.env.rest.get_text(_job_path(ctx, name2) + "/export",
+                                        params={"format": "bogus", "message": "J1-09 export via message"})
+    ctx.assert_eq("export.invalid.status.code", code, 400)
 
 
 # ---------------------------------------------------------------------------

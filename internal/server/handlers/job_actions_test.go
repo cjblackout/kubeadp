@@ -3,17 +3,23 @@
 package handlers
 
 import (
+	"compress/gzip"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	authzv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	k8sfake "k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
@@ -21,6 +27,7 @@ import (
 	"github.com/cjblackout/kubeadp/internal/controller"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
 	fakekubeadp "github.com/cjblackout/kubeadp/internal/kubeadp/fake"
+	authmiddleware "github.com/cjblackout/kubeadp/internal/server/middleware"
 )
 
 func TestJobActionHandler(t *testing.T) {
@@ -394,6 +401,267 @@ func TestQuotaOverride(t *testing.T) {
 	}
 	if got := updated.Annotations["kubeadp.io/quota-override"]; got != "true" {
 		t.Fatalf("expected quota-override annotation set to true, got %q", got)
+	}
+}
+
+// exportTestHarness builds the handler + route + fake worker used by the
+// export tests. The k8s clientset is required: export with a commit message
+// runs a SubjectAccessReview for jobs/commit.
+func exportTestHarness(t *testing.T, commitAllowed bool) (*fakekubeadp.Worker, *chi.Mux, *k8sfake.Clientset, func(verb, subresource string)) {
+	t.Helper()
+	fw := fakekubeadp.New("token-123")
+	t.Cleanup(fw.Close)
+	fw.AddJob(&kubeadp.Job{JobID: "job-1", Status: "done", Engine: "opencode"})
+
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
+		Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
+	}
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: controller.KubeadpSecretName("test-agent"), Namespace: "default"},
+		Data:       map[string][]byte{controller.KubeadpAPITokenKey: []byte("token-123")},
+	}
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-job", Namespace: "default"},
+		Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "test-agent"}},
+		Status:     kubeadpv1alpha1.JobExecutionStatus{JobID: "job-1", Worker: &kubeadpv1alpha1.WorkerJobStatus{}},
+	}
+
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent, secret, job).Build()
+
+	cs := k8sfake.NewSimpleClientset()
+	sar := sarAllowedFor(cs, "commit", commitAllowed)
+	// Record the SARs the handler creates so a test can assert what was asked.
+	var sars []authzv1.SubjectAccessReview
+	sar.PrependReactor("create", "subjectaccessreviews", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		sars = append(sars, *action.(k8stesting.CreateAction).GetObject().(*authzv1.SubjectAccessReview))
+		return false, nil, nil
+	})
+
+	handler := NewJobActionHandler(cl, cs, "cluster.local")
+	r := chi.NewRouter()
+	r.Get("/namespaces/{namespace}/jobs/{name}/export", handler.Export)
+
+	return fw, r, cs, func(verb, subresource string) {
+		t.Helper()
+		for _, s := range sars {
+			ra := s.Spec.ResourceAttributes
+			if ra != nil && ra.Subresource == subresource && ra.Verb == verb {
+				return
+			}
+		}
+		t.Fatalf("no SubjectAccessReview for %s on jobs/%s was created", verb, subresource)
+	}
+}
+
+func TestJobExportWithoutCommitMessage(t *testing.T) {
+	fw, r, _, _ := exportTestHarness(t, true)
+
+	// The fake worker treats every freshly created job as dirty, so export
+	// without a message answers export_uncommitted; the operator must pass
+	// the worker's 4xx through to the client.
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/namespaces/default/jobs/test-job/export", nil))
+
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 export_uncommitted pass-through, got %d: %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "export_uncommitted") {
+		t.Fatalf("expected export_uncommitted in body, got %s", w.Body.String())
+	}
+
+	reqs := fw.Requests()
+	if len(reqs) == 0 || reqs[len(reqs)-1].Path != "/api/v1/jobs/job-1/export" {
+		t.Fatalf("expected a worker export request, got %+v", reqs)
+	}
+}
+
+func TestJobExportWithCommitMessage(t *testing.T) {
+	fw, r, _, assertSAR := exportTestHarness(t, true)
+
+	req := httptest.NewRequest(http.MethodGet,
+		"/namespaces/default/jobs/test-job/export?message="+url.QueryEscape("wip: export me"), nil)
+	req = req.WithContext(context.WithValue(req.Context(), authmiddleware.UserInfoKey,
+		&authmiddleware.UserInfo{Username: "alice", Groups: []string{"viewers"}}))
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	// The operator gzips the worker's raw tar stream.
+	gzr, err := gzip.NewReader(w.Body)
+	if err != nil {
+		t.Fatalf("expected a gzipped response body, got %q: %v", w.Body.String(), err)
+	}
+	uncompressed, err := io.ReadAll(gzr)
+	if err != nil {
+		t.Fatalf("decompressing response: %v", err)
+	}
+	if string(uncompressed) != "fake-tar-export-content" {
+		t.Fatalf("unexpected decompressed export body %q", string(uncompressed))
+	}
+	if got := w.Header().Get("Content-Disposition"); !strings.Contains(got, "test-job-job-1.tar.gz") {
+		t.Fatalf("unexpected Content-Disposition %q", got)
+	}
+	if got := w.Header().Get("Content-Type"); got != "application/gzip" {
+		t.Fatalf("unexpected Content-Type %q", got)
+	}
+
+	assertSAR("update", "commit")
+
+	reqs := fw.Requests()
+	if len(reqs) == 0 {
+		t.Fatal("expected a worker export request")
+	}
+	last := reqs[len(reqs)-1]
+	if got := last.Query.Get("message"); got != "wip: export me" {
+		t.Fatalf("message not forwarded to worker, got %q", got)
+	}
+	if got := last.Query.Get("format"); got != "tar" {
+		t.Fatalf("format not set to tar, got %q", got)
+	}
+}
+
+func TestJobExportPatchPassthrough(t *testing.T) {
+	fw, r, _, assertSAR := exportTestHarness(t, true)
+
+	req := httptest.NewRequest(http.MethodGet,
+		"/namespaces/default/jobs/test-job/export?format=patch&message="+url.QueryEscape("wip: patch export"), nil)
+	req = req.WithContext(context.WithValue(req.Context(), authmiddleware.UserInfoKey,
+		&authmiddleware.UserInfo{Username: "alice", Groups: []string{"viewers"}}))
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	// A patch is streamed through unchanged: not gzipped, exact body.
+	if w.Body.String() != "fake-patch-content" {
+		t.Fatalf("unexpected patch body %q", w.Body.String())
+	}
+	if got := w.Header().Get("Content-Disposition"); !strings.Contains(got, "test-job-job-1.patch") {
+		t.Fatalf("unexpected Content-Disposition %q", got)
+	}
+	if got := w.Header().Get("Content-Type"); !strings.Contains(got, "text/x-patch") {
+		t.Fatalf("unexpected Content-Type %q", got)
+	}
+
+	assertSAR("update", "commit")
+
+	reqs := fw.Requests()
+	if len(reqs) == 0 {
+		t.Fatal("expected a worker export request")
+	}
+	last := reqs[len(reqs)-1]
+	if got := last.Query.Get("format"); got != "patch" {
+		t.Fatalf("format not forwarded as patch, got %q", got)
+	}
+	if got := last.Query.Get("message"); got != "wip: patch export" {
+		t.Fatalf("message not forwarded, got %q", got)
+	}
+}
+
+func TestJobExportInvalidFormatRejected(t *testing.T) {
+	fw, r, _, _ := exportTestHarness(t, true)
+
+	// Unknown formats are rejected by the operator before any worker call.
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet,
+		"/namespaces/default/jobs/test-job/export?format=bogus", nil))
+
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for an unknown format, got %d: %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "invalid_export_format") {
+		t.Fatalf("expected invalid_export_format in body, got %s", w.Body.String())
+	}
+	if reqs := fw.Requests(); len(reqs) != 0 {
+		t.Fatalf("expected no worker request for an invalid format, got %+v", reqs)
+	}
+}
+
+func TestJobExportTarIsDefault(t *testing.T) {
+	fw, r, _, _ := exportTestHarness(t, true)
+	// A commit message makes the fresh job exportable; default format is tar.
+	req := httptest.NewRequest(http.MethodGet,
+		"/namespaces/default/jobs/test-job/export?message=default+format", nil)
+	req = req.WithContext(context.WithValue(req.Context(), authmiddleware.UserInfoKey,
+		&authmiddleware.UserInfo{Username: "alice"}))
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	if got := w.Header().Get("Content-Type"); got != "application/gzip" {
+		t.Fatalf("expected application/gzip for the default format, got %q", got)
+	}
+	if got := w.Header().Get("Content-Disposition"); !strings.Contains(got, ".tar.gz") {
+		t.Fatalf("expected .tar.gz download for the default format, got %q", got)
+	}
+	if reqs := fw.Requests(); len(reqs) == 0 || reqs[len(reqs)-1].Query.Get("format") != "tar" {
+		t.Fatalf("expected the worker asked for format=tar, got %+v", reqs)
+	}
+}
+
+func TestJobExportWithoutAuthSkipsCommitCheckWithoutFormat(t *testing.T) {
+	// Regression guard: a user who explicitly requests format=tar without a
+	// message still gets a gzip tar but the worker refuses the dirty worktree,
+	// and that 4xx is passed through.
+	fw, r, _, _ := exportTestHarness(t, true)
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet,
+		"/namespaces/default/jobs/test-job/export?format=tar", nil))
+
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 from the dirty worktree, got %d: %s", w.Code, w.Body.String())
+	}
+	if reqs := fw.Requests(); len(reqs) == 0 || reqs[len(reqs)-1].Query.Get("format") != "tar" {
+		t.Fatalf("expected worker asked for format=tar, got %+v", reqs)
+	}
+}
+
+func TestJobExportWithCommitMessageRequiresCommitPermission(t *testing.T) {
+	_, r, _, _ := exportTestHarness(t, false)
+
+	// A user holding get on jobs/export but not update on jobs/commit must be
+	// refused before any write reaches the worker.
+	req := httptest.NewRequest(http.MethodGet,
+		"/namespaces/default/jobs/test-job/export?message=wip", nil)
+	req = req.WithContext(context.WithValue(req.Context(), authmiddleware.UserInfoKey,
+		&authmiddleware.UserInfo{Username: "viewer"}))
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for caller without jobs/commit, got %d: %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "jobs/commit") {
+		t.Fatalf("expected jobs/commit in the 403 message, got %s", w.Body.String())
+	}
+}
+
+func TestJobExportWithoutAuthSkipsCommitCheck(t *testing.T) {
+	fw, r, _, _ := exportTestHarness(t, false)
+
+	// With auth disabled there is no UserInfo; the SAR check is skipped and the
+	// message is forwarded to the worker directly.
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet,
+		"/namespaces/default/jobs/test-job/export?message=wip", nil))
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200 for anonymous (auth disabled), got %d: %s", w.Code, w.Body.String())
+	}
+	reqs := fw.Requests()
+	if len(reqs) == 0 || reqs[len(reqs)-1].Query.Get("message") != "wip" {
+		t.Fatalf("expected message 'wip' forwarded to worker, got %+v", reqs)
 	}
 }
 

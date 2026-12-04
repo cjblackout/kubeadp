@@ -588,10 +588,25 @@ func (c *Client) Review(ctx context.Context, jobID string, reviewerModel string)
 	return err
 }
 
-// Export streams the exported git archive/patch of the job. Caller must close the returned io.ReadCloser.
-func (c *Client) Export(ctx context.Context, jobID string) (io.ReadCloser, error) {
+// Export streams the exported change set of the job as raw bytes. `format` is
+// one of "tar" (a git archive tar stream, which the operator gzips and serves
+// as "<job>-<jobID>.tar.gz") or "patch" (a git format-patch stream served as
+// "<job>-<jobID>.patch"); any other value is rejected by the operator before
+// the worker is called, so pass only known formats. A non-empty message
+// commits the job's uncommitted changes with that message before exporting
+// (the worker refuses an export of a dirty worktree without one); it is
+// forwarded to the worker in both formats. Caller must close the returned
+// io.ReadCloser.
+func (c *Client) Export(ctx context.Context, jobID, format, message string) (io.ReadCloser, error) {
 	path := fmt.Sprintf("/api/v1/jobs/%s/export", url.PathEscape(jobID))
-	reqURL := c.BaseURL + path
+	q := url.Values{}
+	if format != "" {
+		q.Set("format", format)
+	}
+	if message != "" {
+		q.Set("message", message)
+	}
+	reqURL := c.BaseURL + path + "?" + q.Encode()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {

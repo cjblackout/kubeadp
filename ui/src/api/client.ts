@@ -1230,8 +1230,12 @@ export const api = {
   getJobPermissions: (namespace: string, name: string) =>
     request<string[]>(`/namespaces/${namespace}/jobs/${name}/permissions`),
 
-  getJobExportUrl: (namespace: string, name: string) =>
-    `${API_BASE}/namespaces/${namespace}/jobs/${name}/export`,
+  getJobExportUrl: (namespace: string, name: string, message?: string) => {
+    const p = new URLSearchParams();
+    if (message) p.set('message', message);
+    const q = p.toString();
+    return `${API_BASE}/namespaces/${namespace}/jobs/${name}/export${q ? `?${q}` : ''}`;
+  },
 
   getJobEventsUrl: (namespace: string, name: string) =>
     `${API_BASE}/namespaces/${namespace}/jobs/${name}/events`,
