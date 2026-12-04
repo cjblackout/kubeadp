@@ -56,17 +56,19 @@ def run_model_error(ctx, engine):
     fresh = _fresh(ctx, name)
     status = fresh.get("status", {})
     worker = job_worker(fresh)
-    ctx.assert_eq("model.phase", status.get("phase"), "Failed")
+    # A failed engine run is a COMPLETED job whose Succeeded condition is
+    # False (the CRD has no status.reason; the classification lives in the
+    # condition reason + worker status).
+    ctx.assert_eq("model.phase", status.get("phase"), "Completed")
     ctx.assert_eq("model.worker.status", worker.get("status"), "failed")
     # A model 500 is NOT quota exhaustion (a distinct classification).
     ctx.assert_true("model.not.quota", worker.get("status") == "failed",
                     "worker.status=%r" % worker.get("status"))
-    # The provider error text survives to the worker and the /result endpoint.
-    ctx.assert_regex("model.worker.error.500", "500", worker.get("error", ""))
-    code, body = ctx.env.rest.get_json(_job_path(ctx, name) + "/result")
-    ctx.assert_eq("model.result.code", code, 200)
-    ctx.assert_eq("model.result.status", (body or {}).get("status"), "failed")
-    ctx.assert_regex("model.result.error.500", "500", (body or {}).get("error", ""))
+    # The provider error text survives on the worker session (the raw worker
+    # job carries its error; there is no /result REST route).
+    code, body = ctx.env.rest.get_json(_job_path(ctx, name) + "/session")
+    ctx.assert_eq("model.session.code", code, 200)
+    ctx.assert_regex("model.session.error.500", "500", (body or {}).get("error", ""))
 
 
 # ---------------------------------------------------------------------------
@@ -82,14 +84,13 @@ def run_quota(ctx, engine):
     fresh = _fresh(ctx, name)
     status = fresh.get("status", {})
     worker = job_worker(fresh)
-    ctx.assert_eq("quota.phase", status.get("phase"), "Failed")
+    ctx.assert_eq("quota.phase", status.get("phase"), "Completed")
     # Quota exhaustion is its own worker status, not the generic failed one.
     ctx.assert_eq("quota.worker.status", worker.get("status"), "quota-exhausted")
-    ctx.assert_regex("quota.worker.error.429", "429", worker.get("error", ""))
-    code, body = ctx.env.rest.get_json(_job_path(ctx, name) + "/result")
-    ctx.assert_eq("quota.result.code", code, 200)
-    ctx.assert_eq("quota.result.status", (body or {}).get("status"), "quota-exhausted")
-    ctx.assert_regex("quota.result.error.429", "429", (body or {}).get("error", ""))
+    # The quota marker survives on the worker session (no /result REST route).
+    code, body = ctx.env.rest.get_json(_job_path(ctx, name) + "/session")
+    ctx.assert_eq("quota.session.code", code, 200)
+    ctx.assert_regex("quota.session.error.429", "429", (body or {}).get("error", ""))
 
 
 # ---------------------------------------------------------------------------
@@ -112,9 +113,13 @@ def run_stall_abort(ctx, engine):
     fresh = _fresh(ctx, name)
     status = fresh.get("status", {})
     ctx.assert_eq("stall.aborted.phase", status.get("phase"), "Failed")
-    ctx.assert_eq("stall.aborted.reason", status.get("reason"), "JobStalled")
-    ctx.assert_eq("stall.aborted.worker.status", job_worker(fresh).get("status"), "stalled")
-    # The job did NOT reach a terminal-by-completion state.
+    # The abort is a JobStalled condition (the CRD has no status.reason) and a
+    # Succeeded condition that is False.
+    conds = status.get("conditions") or []
+    stalled = [c for c in conds if (c or {}).get("type") == "JobStalled"]
+    ctx.assert_true("stall.aborted.cond", len(stalled) >= 1, "conds=%r" % conds)
+    if stalled:
+        ctx.assert_eq("stall.aborted.cond.reason", stalled[0].get("reason"), "JobStalled")
     ctx.assert_true("stall.not.completed", status.get("phase") != "Completed",
                     "phase=%r" % status.get("phase"))
 
@@ -125,7 +130,8 @@ def run_stall_abort(ctx, engine):
 # ---------------------------------------------------------------------------
 def run_worker_restart_persist(ctx, engine):
     ns = ctx.env.namespace
-    _agent(ctx, PERSIST_AGENT, {"engine": engine, "persistence": True})
+    _agent(ctx, PERSIST_AGENT, {"engine": engine,
+                                "persistence": {"sessions": {}, "workspace": {}}})
     job = ctx.env.create_job(ctx.case.case_id, engine, STALL, "scenario:%s" % STALL,
                              agent=PERSIST_AGENT)
     name = job["metadata"]["name"]
@@ -136,7 +142,8 @@ def run_worker_restart_persist(ctx, engine):
     status = fresh.get("status", {})
     ctx.assert_eq("persist.phase.running", status.get("phase"), "Running")
     ctx.assert_eq("persist.worker.status", job_worker(fresh).get("status"), "running")
-    ctx.assert_eq("persist.reason.cleared", status.get("reason"), None)
+    ctx.assert_true("persist.not.lost", job_worker(fresh).get("status") != "lost",
+                    "worker.status=%r" % job_worker(fresh).get("status"))
 
 
 # ---------------------------------------------------------------------------
@@ -145,7 +152,9 @@ def run_worker_restart_persist(ctx, engine):
 # ---------------------------------------------------------------------------
 def run_worker_restart_lost(ctx, engine):
     ns = ctx.env.namespace
-    _agent(ctx, LOST_AGENT, {"engine": engine, "persistence": False})
+    # No persistence configured: the server pod uses EmptyDir, so a restart
+    # has no on-disk state to re-attach to (Agent.spec.persistence omitted).
+    _agent(ctx, LOST_AGENT, {"engine": engine})
     job = ctx.env.create_job(ctx.case.case_id, engine, STALL, "scenario:%s" % STALL,
                              agent=LOST_AGENT)
     name = job["metadata"]["name"]
@@ -155,7 +164,10 @@ def run_worker_restart_lost(ctx, engine):
     fresh = _fresh(ctx, name)
     status = fresh.get("status", {})
     ctx.assert_eq("lost.phase", status.get("phase"), "Failed")
-    ctx.assert_eq("lost.reason", status.get("reason"), "JobLost")
+    # Loss is a JobLost condition (the CRD has no status.reason).
+    conds = status.get("conditions") or []
+    lost = [c for c in conds if (c or {}).get("type") == "JobLost"]
+    ctx.assert_true("lost.cond", len(lost) >= 1, "conds=%r" % conds)
     ctx.assert_eq("lost.worker.status", job_worker(fresh).get("status"), "lost")
     ctx.assert_true("lost.not.running", status.get("phase") != "Running",
                     "phase=%r" % status.get("phase"))
@@ -178,7 +190,6 @@ def run_controller_restart(ctx, engine):
     status = fresh.get("status", {})
     ctx.assert_eq("ctrl.after.running", status.get("phase"), "Running")
     ctx.assert_eq("ctrl.worker.status", job_worker(fresh).get("status"), "running")
-    ctx.assert_eq("ctrl.reason", status.get("reason"), None)
     ctx.assert_true("ctrl.not.lost", job_worker(fresh).get("status") != "lost",
                     "worker.status=%r" % job_worker(fresh).get("status"))
 
@@ -199,7 +210,9 @@ def run_lost_job(ctx, engine):
     fresh = _fresh(ctx, name)
     status = fresh.get("status", {})
     ctx.assert_eq("gone.phase", status.get("phase"), "Failed")
-    ctx.assert_eq("gone.reason", status.get("reason"), "JobLost")
+    gone = [c for c in (status.get("conditions") or []) if (c or {}).get("type") == "JobLost"]
+    ctx.assert_true("gone.cond", len(gone) >= 1,
+                    "conds=%r" % status.get("conditions"))
     ctx.assert_eq("gone.worker.status", job_worker(fresh).get("status"), "lost")
     ctx.assert_true("gone.not.running", status.get("phase") != "Running",
                     "phase=%r" % status.get("phase"))

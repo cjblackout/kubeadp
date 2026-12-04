@@ -128,9 +128,10 @@ def run_cancel_queued_retry(ctx, engine):
 # J4-04 timeout: a job that outlives spec.timeout is stopped (Stopped/Timeout)
 # ---------------------------------------------------------------------------
 def run_timeout(ctx, engine):
-    # spec.timeout (mapped to the worker max_runtime): the scripted run outlives it.
+    # spec.timeout is a DURATION STRING in the CRD (e.g. "1s"); the scripted
+    # run outlives it.
     job = ctx.env.create_job(ctx.case.case_id, engine, TIMEOUT, "scenario:%s" % TIMEOUT,
-                             agent="mock-agent", spec={"timeout": 1}, max_runtime=1)
+                             agent="mock-agent", spec={"timeout": "1s"}, max_runtime=1)
     name = job["metadata"]["name"]
     fresh = _fresh(ctx, name)
     ctx.assert_eq("timeout.phase", fresh.get("status", {}).get("phase"), "Completed")

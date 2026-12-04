@@ -105,23 +105,22 @@ def run_status(ctx, engine):
 # J1-02 result: response text + usage vs the scripted scenario
 # ---------------------------------------------------------------------------
 def run_result(ctx, engine):
+    # There is no /result REST route: the result + normalized usage the
+    # controller mirrors onto the Job CR (status.worker) are the REST truth,
+    # and the engine-native terminal line is the log truth.
     job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
     name = job["metadata"]["name"]
     scenario = scenario_expected(EDIT, scenarios.SCENARIOS)
-    code, body = ctx.env.rest.get_json(_job_path(ctx, name) + "/result")
-    ctx.assert_eq("result.status.code", code, 200)
-    ctx.assert_eq("result.status", body.get("status"), "done")
-    ctx.assert_eq("result.response", body.get("response"), scenario["result_text"])
-    usage = body.get("usage") or {}
-    exp = _expected_usage(scenario)
-    ctx.assert_eq("result.usage.input", usage.get("input", usage.get("input_tokens")), exp["input"])
-    ctx.assert_eq("result.usage.output", usage.get("output", usage.get("output_tokens")), exp["output"])
-    # CRD truth: the controller mirrors result + normalized usage onto the Job.
     worker = job_worker(job)
     ctx.assert_eq("crd.worker.result", worker.get("result"), scenario["result_text"])
     crd_usage = worker.get("usage") or {}
+    exp = _expected_usage(scenario)
     ctx.assert_eq("crd.worker.usage.input", crd_usage.get("input"), exp["input"])
     ctx.assert_eq("crd.worker.usage.output", crd_usage.get("output"), exp["output"])
+    code, body = ctx.env.rest.get_json(_job_path(ctx, name) + "/job-log")
+    ctx.assert_eq("joblog.status.code", code, 200)
+    log = body.get("log", "") if isinstance(body, dict) else (body or "")
+    ctx.assert_in("joblog.result.text", scenario["result_text"], log)
 
 
 # ---------------------------------------------------------------------------
@@ -131,12 +130,12 @@ def run_log(ctx, engine):
     job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
     name = job["metadata"]["name"]
     scenario = scenario_expected(EDIT, scenarios.SCENARIOS)
-    code, body = ctx.env.rest.get_json(_job_path(ctx, name) + "/log")
-    ctx.assert_eq("log.status.code", code, 200)
+    code, body = ctx.env.rest.get_json(_job_path(ctx, name) + "/job-log")
+    ctx.assert_eq("joblog.status.code", code, 200)
     log = body.get("log", "") if isinstance(body, dict) else (body or "")
-    ctx.assert_true("log.terminal.line", _log_terminal_lines(engine, log, scenario["result_text"]),
+    ctx.assert_true("joblog.terminal.line", _log_terminal_lines(engine, log, scenario["result_text"]),
                     "log=%r" % log[:400])
-    ctx.assert_in("log.result.text", scenario["result_text"], log)
+    ctx.assert_in("joblog.result.text", scenario["result_text"], log)
 
 
 # ---------------------------------------------------------------------------
@@ -217,20 +216,25 @@ def run_diff(ctx, engine):
 # J1-08 diff stat: per-file status/size/path match the scripted files
 # ---------------------------------------------------------------------------
 def run_diff_stat(ctx, engine):
+    # /diff?stat=true is plain text (the worker's stat listing), NOT JSON:
+    # one `{status}  {size}  {path}` line per changed file, size right-aligned.
     job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
     name = job["metadata"]["name"]
     scenario = scenario_expected(EDIT, scenarios.SCENARIOS)
-    code, body = ctx.env.rest.get_json(_job_path(ctx, name) + "/diff", {"stat": "true"})
+    code, text = ctx.env.rest.get_text(_job_path(ctx, name) + "/diff", {"stat": "true"})
     ctx.assert_eq("diffstat.status.code", code, 200)
-    data = (body or {}).get("data") or {}
-    files = data.get("files") or []
-    got = {f.get("path"): f for f in files}
-    stat_text = data.get("stat", "")
+    got = {}
+    for line in (text or "").splitlines():
+        parts = line.split()
+        if len(parts) >= 3:
+            try:
+                got[parts[-1]] = int(parts[1])
+            except ValueError:
+                continue
     for rel, content in scenario["files"]:
-        ctx.assert_true("diffstat.has.%s" % rel, rel in got, "files=%r" % files)
+        ctx.assert_true("diffstat.has.%s" % rel, rel in got, "stat=%r" % (text or "")[:400])
         if rel in got:
-            ctx.assert_eq("diffstat.size.%s" % rel, got[rel].get("size"), len(content.encode("utf-8")))
-        ctx.assert_in("diffstat.stat.names.%s" % rel, rel, stat_text)
+            ctx.assert_eq("diffstat.size.%s" % rel, got[rel], len(content.encode("utf-8")))
 
 
 # ---------------------------------------------------------------------------

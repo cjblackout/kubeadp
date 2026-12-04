@@ -88,8 +88,8 @@ def run_models_nonempty(ctx, engine):
     _agent(ctx, MODELS_AGENT, {"engine": engine})
     code, body = ctx.env.rest.get_json(_agent_worker_path(ctx, MODELS_AGENT, "models"))
     ctx.assert_eq("models.code", code, 200)
-    data = (body or {}).get("data") or {}
-    models = data.get("models") or []
+    # /worker/models writeJSONs the worker's bare model array (no envelope).
+    models = body if isinstance(body, list) else []
     ids = [m.get("id", "") for m in models]
     ctx.assert_eq("models.ids", sorted(ids),
                   sorted(mid for mid, _label in ENGINE_MODELS.get(engine, [])))
@@ -119,10 +119,11 @@ def run_login_start_link_or_code(ctx, engine):
     start = _agent_worker_path(ctx, AUTH_AGENT, "auth/start")
     code, body = ctx.env.rest.post_json(start, {})
     ctx.assert_eq("auth.start.code", code, 200)
-    data = (body or {}).get("data") or {}
-    ctx.assert_eq("auth.start.authenticated", data.get("authenticated"), False)
-    # Every engine has a native login, so it returns a link the user can act on.
-    ctx.assert_in("auth.start.oauth.url", "/start", data.get("oauth_url", ""))
+    # The operator writeJSONs the raw worker AuthStartResponse (no data
+    # envelope). Every engine has a native login, so it returns a link the
+    # user can act on.
+    ctx.assert_eq("auth.start.authenticated", (body or {}).get("authenticated"), False)
+    ctx.assert_in("auth.start.oauth.url", "/start", (body or {}).get("oauth_url", ""))
 
 
 # ---------------------------------------------------------------------------
@@ -145,8 +146,8 @@ def run_default_workspace_not_listed(ctx, engine):
 
 
 # ---------------------------------------------------------------------------
-# J6-05 a job's file listing is scoped to its own worktree; another project's
-# files are not shown
+# J6-05 a job's file listing is scoped to its own worktree (a git checkout of
+# the project's repo); another project's files never surface in it
 # ---------------------------------------------------------------------------
 def run_job_files_scoped(ctx, engine):
     ns = ctx.env.namespace
@@ -170,17 +171,11 @@ def run_job_files_scoped(ctx, engine):
 
     names_a = _names(name_a)
     names_b = _names(name_b)
-    # Each job shows its own work ...
+    # Each job shows its own work at the worktree root ...
     ctx.assert_true("files.a.own.work", PLAN_MD in names_a, "a=%r" % names_a)
     ctx.assert_true("files.b.own.work", PLAN_MD in names_b, "b=%r" % names_b)
-    # ... and each is checked out in ITS project's repo, not the other one's: a
-    # job's /files must not surface another project's files.
-    ctx.assert_true("files.a.in.repo_a",
-                    any(n.startswith("projects/%s/" % REPO_A) for n in names_a),
-                    "a=%r" % names_a)
-    ctx.assert_true("files.b.in.repo_b",
-                    any(n.startswith("projects/%s/" % REPO_B) for n in names_b),
-                    "b=%r" % names_b)
+    # ... and the worktree is scoped to its own project's checkout: a job's
+    # /files must not surface another project's files.
     ctx.assert_true("files.a.no.repo_b",
                     all(not n.startswith("projects/%s/" % REPO_B) for n in names_a),
                     "a=%r" % names_a)
@@ -196,7 +191,8 @@ def run_storage_matches_df(ctx, engine):
     _agent(ctx, INFO_AGENT, {"engine": engine})
     code, body = ctx.env.rest.get_json(_agent_worker_path(ctx, INFO_AGENT, "info"))
     ctx.assert_eq("info.code", code, 200)
-    disk = (((body or {}).get("data") or {}).get("disk") or {}).get("workspace_root") or {}
+    # /worker/info writeJSONs the raw ServerInfo (no data envelope).
+    disk = (((body or {}).get("disk") or {}).get("workspace_root") or {})
     ctx.assert_eq("info.disk.available", disk.get("available_bytes"),
                   ctx.env.cluster.default_disk().get("available_bytes"))
     ctx.assert_eq("info.disk.total", disk.get("total_bytes"),
@@ -263,7 +259,9 @@ def run_queued_retry_not_expired(ctx, engine):
 # ---------------------------------------------------------------------------
 def run_no_stuck_running_after_restart(ctx, engine):
     ns = ctx.env.namespace
-    _agent(ctx, RETRY_AGENT, {"engine": engine, "persistence": False})
+    # No persistence configured (Agent.spec.persistence omitted): the restart
+    # has no on-disk state to re-attach to.
+    _agent(ctx, RETRY_AGENT, {"engine": engine})
     job = ctx.env.create_job(ctx.case.case_id, engine, STALL, "scenario:%s" % STALL,
                              agent=RETRY_AGENT)
     name = job["metadata"]["name"]
@@ -287,12 +285,18 @@ def run_remote_control_own_engine(ctx, engine):
     if engine == "agy":
         code, body = ctx.env.rest.post_json(enable, {})
         ctx.assert_eq("rc.enable.code", code, 200)
-        ctx.assert_eq("rc.enable.enabled", ((body or {}).get("data") or {}).get("enabled"), True)
+        # The operator replies {"status": "enabled"} for a successful
+        # remote-control toggle (agent_worker.go), not a data envelope.
+        ctx.assert_eq("rc.enable.status", (body or {}).get("status"), "enabled")
     else:
         code, body = ctx.env.rest.post_json(enable, {})
         ctx.assert_eq("rc.enable.unsupported.code", code, 501)
-        ctx.assert_eq("rc.enable.unsupported.engine", (body or {}).get("error"),
-                      "remote control is not supported by engine %s" % engine)
+        # writeWorkerError: {error: "WorkerError", message: "kubeadp api error
+        # (status 501, code unsupported): <worker msg>", code: 501}.
+        ctx.assert_eq("rc.enable.unsupported.error", (body or {}).get("error"), "WorkerError")
+        ctx.assert_in("rc.enable.unsupported.message",
+                      "remote control is not supported by engine %s" % engine,
+                      (body or {}).get("message", ""))
 
 
 # ---------------------------------------------------------------------------
@@ -302,21 +306,20 @@ def run_remote_control_own_engine(ctx, engine):
 def run_incomplete_crd_rejected(ctx, engine):
     ns = ctx.env.namespace
     _agent(ctx, INCOMPLETE_AGENT, {"engine": engine})
-    # A Job CR with no agentRef (an incomplete / unparsable spec) -- the
-    # admission must reject it, not leave it dangling or run it.
-    job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT,
-                             agent=INCOMPLETE_AGENT,
-                             spec_override={"description": "scenario:%s" % EDIT})
-    name = job["metadata"]["name"]
-    fresh = _fresh(ctx, name)
-    status = fresh.get("status", {})
-    ctx.assert_eq("incomplete.phase", status.get("phase"), "Failed")
-    ctx.assert_eq("incomplete.reason", status.get("reason"), "InvalidSpec")
-    ctx.assert_true("incomplete.cond.invalid",
-                    _cond(status.get("conditions"), "Valid", "MissingAgentRef"),
-                    "conds=%r" % status.get("conditions"))
-    ctx.assert_true("incomplete.not.running", status.get("phase") != "Running",
-                    "phase=%r" % status.get("phase"))
+    # A Job CR with no agentRef violates the CRD's CEL rule (exactly one of
+    # agentRef/templateRef): the API server rejects the create with a 422,
+    # so the create call fails and no Job is stored, dangling or running.
+    rejected = False
+    try:
+        ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT,
+                           agent=INCOMPLETE_AGENT,
+                           spec_override={"description": "scenario:%s" % EDIT})
+    except Exception as exc:
+        rejected = True
+        ctx.assert_in("incomplete.rejects.agentref", "agentRef", str(exc))
+    ctx.assert_true("incomplete.rejected", rejected,
+                    "a Job without agentRef was accepted; the API server "
+                    "must reject it with a 422 before it is stored")
 
 
 # ---------------------------------------------------------------------------
@@ -327,7 +330,9 @@ def run_instructions_visible(ctx, engine):
     _agent(ctx, INFO_AGENT, {"engine": engine})
     code, body = ctx.env.rest.get_json(_agent_worker_path(ctx, INFO_AGENT, "info"))
     ctx.assert_eq("info.code", code, 200)
-    inst = ((body or {}).get("data") or {}).get("instructions") or {}
+    # /worker/info writeJSONs the raw worker ServerInfo: the instructions
+    # section sits at the top level, not under a data envelope.
+    inst = (body or {}).get("instructions") or {}
     # The worker surfaces the state of its global instruction file (loaded, or
     # exactly why it is not) -- a non-empty state, not a hidden/empty field.
     ctx.assert_true("info.instructions.state.surfaced",
@@ -337,15 +342,17 @@ def run_instructions_visible(ctx, engine):
 
 
 # ---------------------------------------------------------------------------
-# J6-14 mounts invisible to jobs are reported (the worker lists its mounts on
-# /info, not an empty list)
+# J6-14 the job workspace the worker runs in is reported on /info (the
+# worker's config names its workspace_root, not an empty/hidden field)
 # ---------------------------------------------------------------------------
 def run_mounts_reported(ctx, engine):
     _agent(ctx, INFO_AGENT, {"engine": engine})
     code, body = ctx.env.rest.get_json(_agent_worker_path(ctx, INFO_AGENT, "info"))
     ctx.assert_eq("info.code", code, 200)
-    mounts = ((body or {}).get("data") or {}).get("mounts") or []
-    ctx.assert_eq("info.mounts.first", (mounts[0] if mounts else ""), "/workspace")
+    # The raw worker ServerInfo has no "mounts" field; its config section
+    # reports the workspace root where jobs and projects live.
+    cfg = (body or {}).get("config") or {}
+    ctx.assert_eq("info.config.workspace_root", cfg.get("workspace_root"), "/workspace")
 
 
 # ---------------------------------------------------------------------------

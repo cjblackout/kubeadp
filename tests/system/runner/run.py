@@ -65,10 +65,30 @@ class Environment:
             from fake_product import FakePodFS
 
             return FakePodFS(self.cluster.worktrees[name])
-        pod_name = (job.get("status") or {}).get("podName", "")
-        if not pod_name:
-            raise ClusterError("job %s has no status.podName; cannot exec pod truth" % name)
-        return PodFS(self.cluster, pod_name, self.namespace, self.workdir_root)
+        # The worktree lives in the AGENT SERVER pod (the executor), not in the
+        # Job's submit pod (status.podName, container "agent"), which only
+        # POSTs the job and exits.
+        from truth import job_spec_agent
+
+        agent = job_spec_agent(job)
+        if not agent:
+            raise ClusterError("job %s has no spec.agentRef; cannot resolve its server pod" % name)
+        status = job.get("status") or {}
+        worktree = status.get("worker", {}).get("worktree", "")
+        if not worktree:
+            # Fallback: <workspaceDir>/.agent-jobs/<project>/<jobId>
+            agent_cr = self.cluster.get("agent", agent, self.namespace) or {}
+            ws = (agent_cr.get("spec") or {}).get("workspaceDir") or "/workspace"
+            project = (job.get("spec") or {}).get("project") or "workspace"
+            worktree = "%s/.agent-jobs/%s/%s" % (ws, project, status.get("jobId") or "")
+        pod, container = self.cluster.agent_server_pod(agent, self.namespace)
+        return PodFS(self.cluster, pod, self.namespace, worktree,
+                     workspace_root=self._agent_workspace_root(agent),
+                     container=container)
+
+    def _agent_workspace_root(self, agent: str) -> str:
+        agent_cr = self.cluster.get("agent", agent, self.namespace) or {}
+        return (agent_cr.get("spec") or {}).get("workspaceDir") or "/workspace"
 
     def create_job(self, case_id: str, engine: str, scenario: str, prompt: str,
                    agent: Optional[str] = "mock-agent", description: str = "",
@@ -98,7 +118,9 @@ class Environment:
             s = dict(spec_override)
         else:
             s = {
-                "agentRef": agent,
+                # spec.agentRef is an OBJECT {name} per the Job CRD (a bare
+                # string is rejected: "spec.agentRef in body must be of type object")
+                "agentRef": {"name": agent},
                 "description": description or ("scenario:%s" % scenario),
             }
             if spec:
