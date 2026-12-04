@@ -648,7 +648,7 @@ impl Engine for EmulatingEngine {
         // prompt (the agy queue: messages written while paused or mid-turn are
         // delivered at the next turn boundary). The queue is drained first and
         // its messages are passed along with the prompt, so a real agy resume
-        // naturally carries them via `-p`.
+        // naturally carries them in the same turn input.
         let queued = queue::drain(run).map_err(|e| {
             EngineError::Internal(format!(
                 "failed to drain message queue for run '{}': {e}",

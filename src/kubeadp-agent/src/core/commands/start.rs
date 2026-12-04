@@ -536,7 +536,7 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
         crate::core::agy_conversations::normalize_ref_prompt(&agy_prompt, &job_id, 0);
     if final_prompt.len() > crate::core::runner::PROMPT_ARGV_MAX_BYTES {
         let message = format!(
-            "prompt is {} bytes, longer than the {} byte limit for prompts passed to agy as an argv element (execve would fail with E2BIG); provide the prompt via a file (@path) or shorten it",
+            "prompt is {} bytes, longer than the {} byte limit for a single turn prompt; provide the prompt via a file (@path) or shorten it",
             final_prompt.len(),
             crate::core::runner::PROMPT_ARGV_MAX_BYTES
         );
@@ -1813,12 +1813,6 @@ mod tests {
             "the FINAL prompt (with recalled context) must be size-checked: {}",
             err
         );
-        assert!(
-            err.to_string().contains("(execve would fail with E2BIG)"),
-            "got: {}",
-            err
-        );
-
         // The refusal must happen BEFORE the row insert: no job record at
         // all, and no leaked worktree or branch.
         assert!(

@@ -360,18 +360,24 @@ and secrets.
 ### 3.2 agy engine (`"agy"`)
 - **Job mode** delegates to the core commands and runner: byte-identical job
   bodies to the plain `agent-run` path, the same status taxonomy (137/143
-  exit-code mapping), the same sandbox wrapping and launch handshake. Start
-  flags: `-p <prompt normalized with the job's turn-0 reference line>`,
+  exit-code mapping), the same sandbox wrapping and launch handshake. Flags:
   `--dangerously-skip-permissions`, `--mode <mode>`, `--output-format
   stream-json`, `--model <model>`, `--effort <effort>`, `--sandbox` (when
   sandboxed), `--add-dir <worktree>` (always first, then caller `add_dirs`),
-  `--print-timeout <t>`. No privilege-separation remnants (`env`/`gosu`) may leak
-  into the command.
+  `--print-timeout <t>`, and (a retry) `--conversation <id>` / `--continue`.
+  No privilege-separation remnants (`env`/`gosu`) may leak into the command.
+- **Prompt transport (argv-free)**: the prompt NEVER appears on the command
+  line (so it is invisible in the process list and a pattern kill on a prompt
+  word cannot hit the engine). The job always takes an empty `--print ""`
+  placeholder plus `--input-format stream-json`, and the prompt (normalized
+  with the job's per-turn reference line) travels as the FIRST NDJSON user
+  envelope over the piped stdin. For a non-live job the runner writes that
+  framed first line then closes the pipe; for a live job the same line is the
+  channel's initial `deliver_line` and the pipe stays open.
 - **Live mode** (a job that is a jobset member, `[worker] a2a_live_stdin` on):
-  the invocation becomes `--print "" --input-format stream-json`; the job's
-  prompt travels as the FIRST NDJSON line over the piped stdin; every other
-  element is unchanged. The pipe is the agy `idle_turn` transport of §7.14; agy
-  reads it only between turns.
+  identical argv to a non-live job (`--print "" --input-format stream-json`);
+  the pipe is the agy `idle_turn` transport of §7.14 (the prompt is its first
+  line), and agy reads it only between turns.
 - **Session mode** runs the same live stream-json transport inside the
   supervisor PTY (§4.1), reading turns as NDJSON lines.
 - Message injection uses the native agy plugin hooks of §7.14.
@@ -395,12 +401,14 @@ and secrets.
 
 ### 3.4 opencode engine (`"opencode"`)
 - **Job mode** invokes headless `opencode run --format json [--model
-  provider/model] [--session <id>] --auto --dir <worktree> <prompt>`. The
-  prompt is a positional argv element (opencode's CLI contract), a retry
-  resumes the harness conversation via `--session <conversation_id>` (the
-  `sessionID` carried on every JSON event, captured into the job row), and
-  the run directory is `--dir <worktree>` (explicit for opencode, which may
-  be launched with a different cwd by the sandbox wrapper).
+  provider/model] [--session <id>] --auto --dir <worktree>`. The prompt is
+  delivered over piped stdin (closed after writing; `opencode run` reads
+  `Bun.stdin.text()` when stdin is not a TTY and accepts an empty positional
+  message when stdin has text), so it never appears on argv. A retry resumes
+  the harness conversation via `--session <conversation_id>` (the `sessionID`
+  carried on every JSON event, captured into the job row), and the run
+  directory is `--dir <worktree>` (explicit for opencode, which may be
+  launched with a different cwd by the sandbox wrapper).
 - **Events**: `opencode run --format json` emits one NDJSON event per line:
   `step_start`, `text`, `tool_use`, `step_finish` and (on failure, before
   exit 1) `error` (verified live against opencode 1.19.4 in-cluster). The

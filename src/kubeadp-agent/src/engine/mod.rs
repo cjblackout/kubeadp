@@ -246,6 +246,13 @@ pub trait Engine: Send + Sync {
     /// Extracts or returns the engine-specific conversation context identifier.
     fn conversation_id(&self, job: &JobMetadata) -> Option<ContextId>;
 
+    /// Whether the engine's job mode speaks `stream-json` over a live stdin
+    /// pipe (so A2A messages can be delivered into a running process without
+    /// closing stdin). Engines that read stdin until EOF must return `false`.
+    fn supports_live_stdin(&self) -> bool {
+        false
+    }
+
     // ---- A2A idle step (design §7.14, stream-3 C3) -----------------
 
     /// Whether the run is idle at a turn boundary -- the `idle_turn` step of

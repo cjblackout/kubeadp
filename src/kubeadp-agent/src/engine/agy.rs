@@ -407,16 +407,15 @@ impl Engine for AgyEngine {
         Err(EngineError::unsupported(self.id(), "session.stop"))
     }
 
+    fn supports_live_stdin(&self) -> bool {
+        true
+    }
+
     fn job_command(
         &self,
         job: &JobMetadata,
         turn: TurnInput<'_>,
     ) -> Result<LaunchPlan, EngineError> {
-        let live = turn.is_live()
-            || (self.config.a2a_live_stdin
-                && (crate::core::jobset::host_jobset().is_some()
-                    || crate::core::a2a_live::live_member(&self.config.state_root, &job.job_id)));
-
         let mut args: Vec<String> = vec![
             "--dangerously-skip-permissions".to_string(),
             "--mode".to_string(),
@@ -425,58 +424,38 @@ impl Engine for AgyEngine {
             "stream-json".to_string(),
         ];
 
-        let stdin = match turn {
-            TurnInput::Start { prompt, .. } => {
-                if live {
-                    args.push("--print".to_string());
-                    args.push("".to_string());
-                    args.push("--input-format".to_string());
-                    args.push("stream-json".to_string());
-                    StdinMode::Pipe {
-                        first_line: if prompt.is_empty() {
-                            None
-                        } else {
-                            Some(prompt.to_string())
-                        },
-                    }
-                } else {
-                    if !prompt.is_empty() {
-                        args.push("-p".to_string());
-                        args.push(prompt.to_string());
-                    }
-                    StdinMode::Null
-                }
-            }
+        // The prompt never travels on the command line: it is written to the
+        // child's stdin as the first NDJSON user envelope (the SAME framing the
+        // live A2A path uses, so argv is identical for live and non-live jobs
+        // and the prompt is invisible in the process list). agy therefore
+        // always takes an empty `--print ""` placeholder plus
+        // `--input-format stream-json`; the runner keeps stdin open for live
+        // jobs and writes the framed first line (then EOF) for non-live ones.
+        let (prompt, conversation) = match turn {
+            TurnInput::Start { prompt, .. } => (prompt, None),
             TurnInput::Resume {
                 prompt,
                 conversation,
                 ..
-            } => {
-                if let Some(conv_id) = conversation {
-                    args.push("--conversation".to_string());
-                    args.push(conv_id.to_string());
-                } else {
-                    args.push("--continue".to_string());
-                }
-                if live {
-                    args.push("--print".to_string());
-                    args.push("".to_string());
-                    args.push("--input-format".to_string());
-                    args.push("stream-json".to_string());
-                    StdinMode::Pipe {
-                        first_line: if prompt.is_empty() {
-                            None
-                        } else {
-                            Some(prompt.to_string())
-                        },
-                    }
-                } else {
-                    if !prompt.is_empty() {
-                        args.push("-p".to_string());
-                        args.push(prompt.to_string());
-                    }
-                    StdinMode::Null
-                }
+            } => (prompt, conversation),
+        };
+
+        if let Some(conv_id) = conversation {
+            args.push("--conversation".to_string());
+            args.push(conv_id.to_string());
+        } else if matches!(turn, TurnInput::Resume { .. }) {
+            args.push("--continue".to_string());
+        }
+
+        let stdin = if prompt.is_empty() {
+            StdinMode::Null
+        } else {
+            args.push("--print".to_string());
+            args.push("".to_string());
+            args.push("--input-format".to_string());
+            args.push("stream-json".to_string());
+            StdinMode::Pipe {
+                first_line: Some(crate::core::a2a_live::frame_user_line(prompt)),
             }
         };
 
@@ -1150,13 +1129,13 @@ some non-json noise line
             args.contains(&"--dangerously-skip-permissions"),
             "agy argv missing --dangerously-skip-permissions: {args:?}"
         );
+        // The prompt must NOT appear on the command line (no -p, and no argv
+        // element carrying the prompt text): it travels as the framed first
+        // stdin line.
+        assert!(!args.contains(&"-p"), "agy argv must not pass -p: {args:?}");
         assert!(
-            args.iter()
-                .position(|a| *a == "-p")
-                .and_then(|i| args.get(i + 1).copied())
-                .map(|s| s.contains("do the thing"))
-                .unwrap_or(false),
-            "agy argv must pass -p <prompt>: {args:?}"
+            !args.iter().any(|a| a.contains("do the thing")),
+            "agy argv must not carry the prompt: {args:?}"
         );
         assert!(
             args.iter()
@@ -1324,8 +1303,10 @@ some non-json noise line
                 "normal",
                 "--output-format",
                 "stream-json",
-                "-p",
-                "initial task prompt",
+                "--print",
+                "",
+                "--input-format",
+                "stream-json",
                 "--model",
                 "gemini-2.5-flash",
                 "--effort",
@@ -1340,7 +1321,19 @@ some non-json noise line
             ]
         );
         assert_eq!(plan.env, Vec::<(String, String)>::new());
-        assert_eq!(plan.stdin, StdinMode::Null);
+        // The prompt travels as the framed first stdin line, never on argv.
+        match &plan.stdin {
+            StdinMode::Pipe { first_line } => {
+                let line = first_line.as_deref().expect("framed first line");
+                assert!(
+                    line.contains("initial task prompt"),
+                    "argv-free prompt: {line}"
+                );
+                assert!(line.ends_with('\n'));
+            }
+            _ => panic!("agy must deliver the prompt via StdinMode::Pipe"),
+        }
+        assert!(!plan.args.iter().any(|a| a.contains("initial task prompt")));
         assert!(!plan.pty);
     }
 
@@ -1377,13 +1370,30 @@ some non-json noise line
                 "stream-json",
                 "--conversation",
                 "conv-12345",
-                "-p",
-                "continue with next step",
+                "--print",
+                "",
+                "--input-format",
+                "stream-json",
                 "--add-dir",
                 "/tmp/wt",
             ]
         );
-        assert_eq!(plan.stdin, StdinMode::Null);
+        // The prompt travels as the framed first stdin line, never on argv.
+        match &plan.stdin {
+            StdinMode::Pipe { first_line } => {
+                let line = first_line.as_deref().expect("framed first line");
+                assert!(
+                    line.contains("continue with next step"),
+                    "argv-free prompt: {line}"
+                );
+                assert!(line.ends_with('\n'));
+            }
+            _ => panic!("agy must deliver the prompt via StdinMode::Pipe"),
+        }
+        assert!(!plan
+            .args
+            .iter()
+            .any(|a| a.contains("continue with next step")));
         assert!(!plan.pty);
     }
 
@@ -1418,13 +1428,24 @@ some non-json noise line
                 "--output-format",
                 "stream-json",
                 "--continue",
-                "-p",
-                "continue prompt",
+                "--print",
+                "",
+                "--input-format",
+                "stream-json",
                 "--add-dir",
                 "/tmp/wt",
             ]
         );
-        assert_eq!(plan.stdin, StdinMode::Null);
+        // The prompt travels as the framed first stdin line, never on argv.
+        match &plan.stdin {
+            StdinMode::Pipe { first_line } => {
+                let line = first_line.as_deref().expect("framed first line");
+                assert!(line.contains("continue prompt"), "argv-free prompt: {line}");
+                assert!(line.ends_with('\n'));
+            }
+            _ => panic!("agy must deliver the prompt via StdinMode::Pipe"),
+        }
+        assert!(!plan.args.iter().any(|a| a.contains("continue prompt")));
     }
 
     #[test]
@@ -1471,10 +1492,13 @@ some non-json noise line
                 "/tmp/wt",
             ]
         );
+        // The prompt is the framed first stdin line (argv is identical for
+        // live and non-live; framing is stripped by agy, so the content the
+        // model sees is the raw prompt).
         assert_eq!(
             plan.stdin,
             StdinMode::Pipe {
-                first_line: Some("live mesh prompt".to_string()),
+                first_line: Some(crate::core::a2a_live::frame_user_line("live mesh prompt")),
             }
         );
     }

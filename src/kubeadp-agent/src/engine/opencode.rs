@@ -4,14 +4,14 @@
 //! opencode harness:
 //!
 //! - **job mode** invokes headless `opencode run --format json [--model
-//!   provider/model] [--session <id>] [--auto] --dir <worktree> <prompt>`.
-//!   The prompt is a positional argv element (opencode's CLI contract;
-//!   verified live against the in-cluster binary), and a retry resumes the
-//!   harness conversation via `--session <conversation_id>`.
-//! - **session mode** runs `opencode run -i --format json --auto --dir
-//!   <workdir> <start-message>` inside the supervisor PTY, mirroring the agy
-//!   live-stream approach: the interactive opencode process reads follow-up
-//!   turns as user lines typed on the PTY.
+//!   provider/model] [--session <id>] [--auto] --dir <worktree>`.
+//!   The prompt is delivered over piped stdin (closed after writing;
+//!   `opencode run` reads `Bun.stdin.text()` when stdin is not a TTY) so it
+//!   never appears on argv. A retry resumes the harness conversation via
+//!   `--session <conversation_id>`.
+//! - **session mode** supervises `opencode serve --hostname 127.0.0.1 --port
+//!   <free port>` and delivers messages via `POST /session/{id}/prompt_async`
+//!   (`opencode run -i` is not used).
 //!
 //! opencode has no Claude-format hooks, so its A2A injection channels (KA-7,
 //! SPEC §7.14) are carried by the harness's opencode plugin and config
@@ -354,9 +354,16 @@ impl Engine for OpenCodeEngine {
         args.push("--dir".to_string());
         args.push(job.worktree_path.to_string_lossy().to_string());
 
-        if !prompt.is_empty() {
-            args.push(prompt);
-        }
+        // Deliver the prompt over piped stdin (closed after writing) so it never
+        // appears on argv; `opencode run` reads `Bun.stdin.text()` when stdin
+        // is not a TTY.
+        let stdin = if prompt.is_empty() {
+            StdinMode::Null
+        } else {
+            StdinMode::Pipe {
+                first_line: Some(prompt),
+            }
+        };
 
         Ok(LaunchPlan {
             program: self.config.opencode_path.clone(),
@@ -368,7 +375,7 @@ impl Engine for OpenCodeEngine {
                 ),
                 ("OPENCODE_DISABLE_AUTOUPDATE".to_string(), "1".to_string()),
             ],
-            stdin: StdinMode::Null,
+            stdin,
             pty: false,
         })
     }
@@ -1538,6 +1545,10 @@ mod tests {
     #[test]
     fn id_is_stable() {
         let engine = OpenCodeEngine::new(Arc::new(Config::default()));
+        assert!(
+            !engine.supports_live_stdin(),
+            "opencode reads stdin until EOF and must not use live stdin"
+        );
         assert_eq!(engine.id(), "opencode");
     }
 
@@ -1560,6 +1571,10 @@ mod tests {
     #[test]
     fn session_ops_without_supervisor_answer_unsupported() {
         let engine = OpenCodeEngine::new(Arc::new(Config::default()));
+        assert!(
+            !engine.supports_live_stdin(),
+            "opencode reads stdin until EOF and must not use live stdin"
+        );
         let mut ctx = crate::engine::EmptyEngineCtx;
         let spec = SessionSpec {
             workdir: PathBuf::from("/workspace/proj"),
@@ -1740,6 +1755,10 @@ mod tests {
     #[test]
     fn capabilities_honest_transport_and_keys() {
         let engine = OpenCodeEngine::new(Arc::new(Config::default()));
+        assert!(
+            !engine.supports_live_stdin(),
+            "opencode reads stdin until EOF and must not use live stdin"
+        );
         let table = engine.capabilities();
         assert_eq!(table.engine, "opencode");
         assert_eq!(table.transport, None);
@@ -1799,6 +1818,10 @@ mod tests {
             "{\"type\":\"tool_use\",\"part\":{\"type\":\"tool\",\"tool\":\"todowrite\",\"state\":{\"status\":\"completed\",\"input\":{\"todos\":[{\"content\":\"First\",\"status\":\"completed\",\"priority\":\"high\"},{\"content\":\"Second\",\"status\":\"pending\",\"priority\":\"medium\"}]}}}}\n"
         );
         let engine = OpenCodeEngine::new(Arc::new(Config::default()));
+        assert!(
+            !engine.supports_live_stdin(),
+            "opencode reads stdin until EOF and must not use live stdin"
+        );
         let todos = engine.extract_todos(log);
         assert_eq!(todos.len(), 2);
         assert_eq!(todos[0].content, "First");
@@ -2248,5 +2271,115 @@ mod tests {
             }
             other => panic!("expected auth_not_in_progress, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn job_command_delivers_prompt_via_piped_stdin_not_argv() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let engine = OpenCodeEngine::new(Arc::new(Config::default()));
+        assert!(
+            !engine.supports_live_stdin(),
+            "opencode reads stdin until EOF and must not use live stdin"
+        );
+        let job = JobMetadata {
+            job_id: "job-1".to_string(),
+            project: "project-a".to_string(),
+            prompt: "Test prompt".to_string(),
+            resolved_prompt: "Test prompt".to_string(),
+            model: Some("openai/gpt-5".to_string()),
+            effort: None,
+            sandbox: false,
+            mode: "accept-edits".to_string(),
+            add_dirs: vec![],
+            print_timeout: None,
+            created_at: chrono::Utc::now(),
+            worktree_path: dir.path().to_path_buf(),
+            branch: "agent-run/job-1".to_string(),
+            base_ref: "main".to_string(),
+            conversation_id: None,
+            retry_count: 0,
+            pid: None,
+            pid_start_time: None,
+            exit_code: None,
+            status: None,
+            hindsight: None,
+            auto_recall: None,
+            auto_retain: None,
+            retry_prompt: None,
+            read_only: false,
+            external_worktree: false,
+            hindsight_bank: None,
+            proxy: None,
+            max_runtime: None,
+            started_at: None,
+            hindsight_query: None,
+            sandbox_info: None,
+            engine: Some("opencode".to_string()),
+            finished_at: None,
+        };
+
+        let start_plan = engine
+            .job_command(
+                &job,
+                TurnInput::Start {
+                    prompt: "hello from start",
+                    live: false,
+                },
+            )
+            .expect("job_command Start");
+        assert!(
+            !start_plan
+                .args
+                .iter()
+                .any(|a| a.contains("hello from start")),
+            "start prompt must not appear on argv: {:?}",
+            start_plan.args
+        );
+        assert_eq!(
+            start_plan.stdin,
+            StdinMode::Pipe {
+                first_line: Some("hello from start".to_string()),
+            }
+        );
+
+        let resume_plan = engine
+            .job_command(
+                &job,
+                TurnInput::Resume {
+                    prompt: "hello from retry",
+                    conversation: Some("ses_123"),
+                    live: false,
+                },
+            )
+            .expect("job_command Resume");
+        assert!(
+            !resume_plan
+                .args
+                .iter()
+                .any(|a| a.contains("hello from retry")),
+            "resume prompt must not appear on argv: {:?}",
+            resume_plan.args
+        );
+        assert!(resume_plan
+            .args
+            .windows(2)
+            .any(|w| w == ["--session", "ses_123"]));
+        assert_eq!(
+            resume_plan.stdin,
+            StdinMode::Pipe {
+                first_line: Some("hello from retry".to_string()),
+            }
+        );
+
+        let empty_plan = engine
+            .job_command(
+                &job,
+                TurnInput::Start {
+                    prompt: "",
+                    live: false,
+                },
+            )
+            .expect("job_command empty");
+        assert_eq!(empty_plan.stdin, StdinMode::Null);
     }
 }

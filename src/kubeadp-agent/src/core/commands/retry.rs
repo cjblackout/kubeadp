@@ -155,7 +155,7 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
         }
         if raw.len() > PROMPT_ARGV_MAX_BYTES {
             bail!(
-                "prompt is {} bytes, longer than the {} byte limit for prompts passed to agy as an argv element (execve would fail with E2BIG); provide the prompt via a file (@path) or shorten it",
+                "prompt is {} bytes, longer than the {} byte limit for a single turn prompt; provide the prompt via a file (@path) or shorten it",
                 raw.len(),
                 PROMPT_ARGV_MAX_BYTES
             );
@@ -376,7 +376,7 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
             agy_conversations::normalize_ref_prompt(final_prompt, &meta.job_id, meta.retry_count);
         if with_ref.len() > PROMPT_ARGV_MAX_BYTES {
             bail!(
-                "prompt is {} bytes, longer than the {} byte limit for prompts passed to agy as an argv element (execve would fail with E2BIG); provide the prompt via a file (@path) or shorten it",
+                "prompt is {} bytes, longer than the {} byte limit for a single turn prompt; provide the prompt via a file (@path) or shorten it",
                 with_ref.len(),
                 PROMPT_ARGV_MAX_BYTES
             );
@@ -893,19 +893,43 @@ mod tests {
     }
 
     /// Writes an executable fake `agy` whose recorded argv lands in
-    /// `worktree/argv.txt` (the runner sets the child's cwd to the worktree)
+    /// `worktree/argv.txt` and whose recorded stdin (the framed prompt line,
+    /// one element per line plus the first stdin line) lands in
+    /// `worktree/stdin.txt` (the runner sets the child's cwd to the worktree)
     /// and which then emits a structured SUCCESS line for its turn.
     fn fake_agy(bin: &std::path::Path, worktree: &std::path::Path, response: &str) {
         std::fs::write(
             bin,
             format!(
-                "#!/bin/sh\n{{ printf '%s\\n' \"$@\" > {argv}; echo '{{\"status\":\"SUCCESS\",\"response\":\"{response}\"}}'\n}}\n",
+                "#!/bin/sh\n{{ printf '%s\\n' \"$@\" > {argv}; head -n 1 > {stdin} 2>/dev/null; cat >/dev/null 2>&1; echo '{{\"status\":\"SUCCESS\",\"response\":\"{response}\"}}'\n}}\n",
                 argv = worktree.join("argv.txt").display(),
+                stdin = worktree.join("stdin.txt").display(),
                 response = response,
             ),
         )
         .unwrap();
         std::fs::set_permissions(bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// Decodes the framed first stdin line the fake agy recorded into
+    /// `worktree/stdin.txt` and returns its user message content. The runner
+    /// sends the turn prompt as a `{"event":"user","message":{"content":..}}`
+    /// line (one physical line; embedded newlines are JSON-escaped), so the
+    /// content is compared after decoding, never as a raw substring.
+    fn framed_first_stdin_content(worktree: &std::path::Path) -> String {
+        let raw = std::fs::read_to_string(worktree.join("stdin.txt"))
+            .expect("the fake agy must record its stdin");
+        let v: serde_json::Value =
+            serde_json::from_str(raw.trim_end()).expect("the framed first stdin line must be JSON");
+        assert_eq!(
+            v["event"].as_str(),
+            Some("user"),
+            "the framed line must be a user event: {raw}"
+        );
+        v["message"]["content"]
+            .as_str()
+            .expect("the framed line must carry a text message.content: {raw}")
+            .to_string()
     }
 
     /// Saves a job whose row classifies as `done` (exit 0 + structured
@@ -1181,10 +1205,9 @@ mod tests {
         let err = run(&config, &retry_args("jfailed", Some(huge.as_str()))).unwrap_err();
         let msg = err.to_string();
         assert!(
-            msg.contains("byte limit for prompts passed to agy as an argv element"),
+            msg.contains("longer than the 100000 byte limit"),
             "the same size bound as start must apply, got: {msg}"
         );
-        assert!(msg.contains("(execve would fail with E2BIG)"), "got: {msg}");
 
         // Both refusals happen before anything is claimed: row untouched.
         let after = JobMetadata::load(&config.state_root, "jfailed").unwrap();
@@ -1313,17 +1336,22 @@ mod tests {
         let lines: Vec<&str> = argv.lines().collect();
         assert!(lines.contains(&"--conversation"), "argv: {argv}");
         assert!(lines.contains(&CONV), "argv: {argv}");
-        let pi = lines
-            .iter()
-            .position(|l| *l == "-p")
-            .expect("the follow-up prompt must be passed with -p: {argv}");
-        // The -p element is the follow-up text stamped with the attempt's
-        // reference line (turn 1); the stamped element spans argv-log lines
-        // (one arg per line), so check the joined text.
-        assert_eq!(lines.get(pi + 1), Some(&PROMPT), "argv: {argv}");
+        // The follow-up prompt must NOT appear on the command line (no -p, and
+        // no argv element carrying the prompt text): it travels as the framed
+        // first stdin line.
         assert!(
-            argv.contains(&format!("{PROMPT}\n\n[agent-run ref jdone2#1]")),
-            "argv: {argv}"
+            !lines.contains(&"-p"),
+            "prompt must not be an argv element: {argv}"
+        );
+        assert!(
+            !argv.contains(&format!("{PROMPT}\n\n[agent-run ref jdone2#1]")),
+            "the stamped prompt must not be an argv element: {argv}"
+        );
+        let content = framed_first_stdin_content(&worktree);
+        assert_eq!(
+            content,
+            format!("{PROMPT}\n\n[agent-run ref jdone2#1]"),
+            "the follow-up prompt (stamped for turn 1) must arrive as the framed first stdin line"
         );
     }
 
@@ -1410,18 +1438,20 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(50));
         };
         let lines: Vec<&str> = argv.lines().collect();
-        let pi = lines
-            .iter()
-            .position(|l| *l == "-p")
-            .expect("the stored prompt must be passed with -p: {argv}");
-        // The -p element is the stored prompt re-stamped for this attempt
-        // (turn 1); the stamped element spans argv-log lines (one arg per
-        // line), so the line after -p is the prompt's first line and the
-        // full element follows in the joined text.
-        assert_eq!(lines.get(pi + 1), Some(&"p"), "argv: {argv}");
+        // The stored prompt (re-stamped for this attempt, turn 1) must NOT
+        // appear on the command line: it travels as the framed first stdin line.
         assert!(
-            argv.contains("p\n\n[agent-run ref jfail#1]"),
+            !lines.contains(&"-p"),
+            "prompt must not be an argv element: {argv}"
+        );
+        assert!(
+            !argv.contains("p\n\n[agent-run ref jfail#1]"),
             "argv: {argv}"
+        );
+        let content = framed_first_stdin_content(&worktree);
+        assert_eq!(
+            content, "p\n\n[agent-run ref jfail#1]",
+            "the stored prompt (stamped for turn 1) must arrive as the framed first stdin line"
         );
     }
 
@@ -1484,21 +1514,21 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(50));
         };
         let lines: Vec<&str> = argv.lines().collect();
-        let pi = lines
-            .iter()
-            .position(|l| *l == "-p")
-            .expect("the retry prompt must be passed with -p: {argv}");
-        // Legacy-shaped stored retry prompt (never tokenized): the plain
-        // retry still launches it, and the launcher stamps it for this
-        // attempt (turn 1).
-        assert_eq!(
-            lines.get(pi + 1),
-            Some(&"the failed follow-up"),
-            "argv: {argv}"
+        // The (legacy-shaped, never tokenized) stored retry prompt must NOT
+        // appear on the command line: it travels as the framed first stdin line,
+        // stamped for this attempt (turn 1).
+        assert!(
+            !lines.contains(&"-p"),
+            "prompt must not be an argv element: {argv}"
         );
         assert!(
-            argv.contains("the failed follow-up\n\n[agent-run ref jfu#1]"),
+            !argv.contains("the failed follow-up\n\n[agent-run ref jfu#1]"),
             "argv: {argv}"
+        );
+        let content = framed_first_stdin_content(&worktree);
+        assert_eq!(
+            content, "the failed follow-up\n\n[agent-run ref jfu#1]",
+            "the retry prompt (stamped for turn 1) must arrive as the framed first stdin line"
         );
     }
 
@@ -1650,10 +1680,9 @@ mod tests {
         let err = run(&config, &args).unwrap_err();
         let msg = err.to_string();
         assert!(
-            msg.contains("byte limit for prompts passed to agy as an argv element"),
+            msg.contains("longer than the 100000 byte limit"),
             "the FINAL prompt (with recalled context) must be size-checked, got: {msg}"
         );
-        assert!(msg.contains("(execve would fail with E2BIG)"), "got: {msg}");
 
         // The refusal happens before the claim: the row is untouched.
         let after = JobMetadata::load(&config.state_root, "jbig").unwrap();

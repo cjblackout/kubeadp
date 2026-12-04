@@ -610,6 +610,10 @@ impl Engine for ClaudeEngine {
         adapter.stop(&run.id, restart)
     }
 
+    fn supports_live_stdin(&self) -> bool {
+        true
+    }
+
     fn job_command(
         &self,
         job: &JobMetadata,
