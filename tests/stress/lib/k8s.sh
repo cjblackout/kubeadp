@@ -289,7 +289,7 @@ mock_config() {
 }
 
 ensure_worker_agent() {
-  local name="${1:-stress-worker}" engine="${2:-opencode}"
+  local name="${1:-stress-worker}" engine="${2:-opencode}" workspace_dir="${3:-/workspace}"
   if [[ "$STRESS_DRY_RUN" != "1" ]] && kctl -n "$STRESS_NS" get agents.kubeadp.io "$name" >/dev/null 2>&1; then
     return 0
   fi
@@ -305,7 +305,7 @@ metadata:
   name: ${name}
   namespace: ${STRESS_NS}
 spec:
-  workspaceDir: /workspace
+  workspaceDir: ${workspace_dir}
   engine: ${engine}${img_yaml}
   config: $(mock_config)
   maxConcurrentJobs: 2

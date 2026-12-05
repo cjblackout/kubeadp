@@ -140,3 +140,25 @@ case_jobs_12_wrong_role_rejected() {
     '{"metadata":{"name":"stress-job-on-orch"},"spec":{"agentRef":{"name":"stress-orch"},"description":"hi"}}'
   assert_http_status "422" "Job on orchestrator must be rejected with 422" || return 1
 }
+
+# KA-153: Job on Agent with non-default workspaceDir (/ws) succeeds
+case_jobs_13_custom_workspace_dir() {
+  ensure_worker_agent "stress-worker-ws" "opencode" "/ws" || return $?
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: stress-job-ws
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-worker-ws
+  model: mock/mock-model
+  description: "custom workspaceDir test"
+EOF
+  local rc=0
+  wait_job_phase "stress-job-ws" "Completed" 120 || rc=$?
+  kctl -n "$STRESS_NS" delete jobs.kubeadp.io stress-job-ws --ignore-not-found >/dev/null 2>&1 || true
+  kctl -n "$STRESS_NS" delete agents.kubeadp.io stress-worker-ws --ignore-not-found >/dev/null 2>&1 || true
+  return "$rc"
+}

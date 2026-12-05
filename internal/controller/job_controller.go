@@ -1373,7 +1373,7 @@ func (r *JobReconciler) processAllContexts(ctx context.Context, job *kubeadpv1al
 	jobMdPath := cfg.workspaceDir + "/job.md"
 	if len(jobMdParts) > 0 {
 		jobMdContent := strings.Join(jobMdParts, "\n\n")
-		configMapData["workspace-job.md"] = jobMdContent
+		configMapData[sanitizeConfigMapKey(jobMdPath)] = jobMdContent
 		fileMounts = append(fileMounts, fileMount{filePath: jobMdPath})
 	}
 
