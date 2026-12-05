@@ -612,6 +612,7 @@ Top-level keys:
 | `repos` | required (non-empty) | Array of repository tables, one per repository. |
 | `token_env` | none | Name of the environment variable holding the git token. |
 | `token_file` | none | Path to a file whose trimmed content is the git token (re-read every cycle for rotation). |
+| `username_env` | none (`git-sync`) | Name of the environment variable holding the git username (optional; unset or empty falls back to `git-sync`). |
 | `max_failures` | `0` | Consecutive per-repo failures before `--loop` aborts (`0` = any failure exits, negative = retry forever). |
 
 Per-repository keys:
@@ -626,6 +627,7 @@ Per-repository keys:
 | `period_secs` | `300` (minimum `30`) | Sync period for `--loop`. |
 | `depth` | `0` (full history) | Positive value makes the fetch shallow; an automatic `--unshallow` restores full history when depth drops back to `0`. |
 | `token_env` | file-level token | Name of the environment variable holding THIS repository's token; it overrides the file-level `token_env`/`token_file`, so repositories on different Git hosts use different tokens. An unset or empty variable is an error naming it (never an anonymous fetch of a private repository). |
+| `username_env` | file-level `username_env` (`git-sync`) | Name of the environment variable holding THIS repository's git username; it overrides the file-level `username_env`. An unset or empty variable falls back to `git-sync` (never an error). |
 
 Unknown keys are a hard error. Environment overrides (environment always wins): `KUBEADP_REPO_SYNC_TOKEN_ENV`, `KUBEADP_REPO_SYNC_TOKEN_FILE`, `KUBEADP_REPO_SYNC_PERIOD_SECS`, `KUBEADP_REPO_SYNC_FETCH_TIMEOUT_SECS`, `KUBEADP_REPO_SYNC_MAX_FAILURES`.
 

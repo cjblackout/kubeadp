@@ -76,6 +76,7 @@ type repoSyncRepo struct {
 	periodSecs                 int64
 	depth                      int
 	tokenEnv                   string // env var with this repo's token (empty: anonymous)
+	usernameEnv                string // env var with this repo's username (empty: default)
 	gm                         gitMount
 }
 
@@ -126,6 +127,7 @@ func planRepoSync(workspaceDir string, gms []gitMount) *repoSyncPlan {
 		if gm.secretName != "" {
 			if c, ok := credentialFor(plan.creds, gm.repository); ok {
 				repo.tokenEnv = c.tokenEnv()
+				repo.usernameEnv = c.usernameEnv()
 			}
 		}
 		plan.repos = append(plan.repos, repo)
@@ -175,6 +177,9 @@ func (p *repoSyncPlan) renderConfig() string {
 			strconv.Quote(r.root), strconv.Quote(r.link), r.periodSecs, r.depth)
 		if r.tokenEnv != "" {
 			fmt.Fprintf(&b, "token_env = %s\n", strconv.Quote(r.tokenEnv))
+		}
+		if r.usernameEnv != "" {
+			fmt.Fprintf(&b, "username_env = %s\n", strconv.Quote(r.usernameEnv))
 		}
 	}
 	return b.String()

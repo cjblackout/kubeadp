@@ -78,15 +78,26 @@ func TestRepoSyncUsesTheTokenOfEachReposHost(t *testing.T) {
 	if !strings.Contains(blocks[0], `token_env = "KUBEADP_GIT_TOKEN_0"`) || !strings.Contains(blocks[1], `token_env = "KUBEADP_GIT_TOKEN_1"`) || strings.Contains(blocks[2], "token_env") {
 		t.Fatalf("per-repo token_env wrong:\n%s", cfg)
 	}
-	c := buildRepoSyncContainer("--loop", "/bin/kubeadp-agent", "img", plan, "/workspace", nil, agentConfig{})
-	var names []string
-	for _, e := range c.Env {
-		if strings.HasPrefix(e.Name, GitTokenEnvPrefix) {
-			names = append(names, e.Name+"<-"+e.ValueFrom.SecretKeyRef.LocalObjectReference.Name+"/"+e.ValueFrom.SecretKeyRef.Key)
-		}
+	if !strings.Contains(blocks[0], `username_env = "KUBEADP_GIT_USERNAME_0"`) || !strings.Contains(blocks[1], `username_env = "KUBEADP_GIT_USERNAME_1"`) || strings.Contains(blocks[2], "username_env") {
+		t.Fatalf("per-repo username_env wrong:\n%s", cfg)
 	}
-	if strings.Join(names, ",") != "KUBEADP_GIT_TOKEN_0<-gh-token/password,KUBEADP_GIT_TOKEN_1<-gl-token/password" {
-		t.Fatalf("token env of the sidecar: %v", names)
+	for _, mode := range []string{"--once", "--loop"} {
+		c := buildRepoSyncContainer(mode, "/bin/kubeadp-agent", "img", plan, "/workspace", nil, agentConfig{})
+		var tokens, users []string
+		for _, e := range c.Env {
+			if strings.HasPrefix(e.Name, GitTokenEnvPrefix) {
+				tokens = append(tokens, e.Name+"<-"+e.ValueFrom.SecretKeyRef.LocalObjectReference.Name+"/"+e.ValueFrom.SecretKeyRef.Key)
+			}
+			if strings.HasPrefix(e.Name, GitUsernameEnvPrefix) {
+				users = append(users, e.Name+"<-"+e.ValueFrom.SecretKeyRef.LocalObjectReference.Name+"/"+e.ValueFrom.SecretKeyRef.Key)
+			}
+		}
+		if strings.Join(tokens, ",") != "KUBEADP_GIT_TOKEN_0<-gh-token/password,KUBEADP_GIT_TOKEN_1<-gl-token/password" {
+			t.Fatalf("token env of %s: %v", mode, tokens)
+		}
+		if strings.Join(users, ",") != "KUBEADP_GIT_USERNAME_0<-gh-token/username,KUBEADP_GIT_USERNAME_1<-gl-token/username" {
+			t.Fatalf("username env of %s: %v", mode, users)
+		}
 	}
 }
 

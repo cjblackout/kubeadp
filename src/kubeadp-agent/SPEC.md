@@ -2267,8 +2267,8 @@ or a member proof.
 checkouts via atomic worktrees + symlink flips. Config via
 `KUBEADP_REPO_SYNC_CONFIG` (default `/etc/kubeadp-agent/repo-sync.toml` if it
 exists; absent = env-only). Top-level: `repos` (required, non-empty),
-`token_env`, `token_file` (re-read per cycle), `max_failures` (0 = any failure
-exits; negative = retry forever). Per-repo: `name` (required, unique), `token_env` (this repo's token variable; overrides the file-level token), `url`
+`token_env`, `token_file` (re-read per cycle), `username_env` (optional; unset or empty falls back to `git-sync`), `max_failures` (0 = any failure
+exits; negative = retry forever). Per-repo: `name` (required, unique), `token_env` (this repo's token variable; overrides the file-level token), `username_env` (this repo's username variable; overrides the file-level `username_env`, unset or empty falls back to `git-sync`), `url`
 (embedded userinfo stripped), `ref` (`main`), `root`
 (`/workspace/.roots/<name>`; `~`/`{name}`/`{workspace_root}` expanded), `link`
 (required, absolute; for a Git context with a relative single-component mount
