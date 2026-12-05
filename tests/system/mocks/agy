@@ -149,6 +149,20 @@ def main():
     if not argv:
         common.invocation_log("agy", argv, "help", None, 0)
         sys.exit(0)
+    if argv[0] == "auth":
+        sub = argv[1] if len(argv) > 1 else ""
+        if sub == "status":
+            common.invocation_log("agy", argv, "auth-status", None, 1)
+            sys.exit(1)
+        if sub == "login":
+            common.invocation_log("agy", argv, "auth-login", None, 0)
+            sys.stdout.write("https://oauth.example.com/agy/start?code=MOCK-AGY-1\n")
+            sys.stdout.flush()
+            try:
+                sys.stdin.readline()
+            except Exception:
+                pass
+            sys.exit(0)
     if argv[0] == "models":
         common.invocation_log("agy", argv, "models", None, 0)
         sys.exit(cmd_models())

@@ -86,7 +86,8 @@ def run_strict_deny(ctx, engine):
     f1 = _fresh(ctx, first["metadata"]["name"])
     ctx.assert_eq("first.phase", f1.get("status", {}).get("phase"), "Completed")
     # The second job is admitted against the ledger (2304) and denied.
-    second = ctx.env.create_job(ctx.case.case_id, ENGINE, NOOP, "scenario:%s" % NOOP, agent=agent_name)
+    second = ctx.env.create_job(ctx.case.case_id, ENGINE, NOOP, "scenario:%s" % NOOP, agent=agent_name,
+                                wait_terminal=False)
     crd = _fresh(ctx, second["metadata"]["name"])
     status = crd.get("status", {})
     ctx.assert_eq("second.phase", status.get("phase"), "Failed")
@@ -106,7 +107,8 @@ def run_strict_allow(ctx, engine):
     first = ctx.env.create_job(ctx.case.case_id, ENGINE, USAGE, "scenario:%s" % USAGE, agent=agent_name)
     f1 = _fresh(ctx, first["metadata"]["name"])
     ctx.assert_eq("first.phase", f1.get("status", {}).get("phase"), "Completed")
-    second = ctx.env.create_job(ctx.case.case_id, ENGINE, NOOP, "scenario:%s" % NOOP, agent=agent_name)
+    second = ctx.env.create_job(ctx.case.case_id, ENGINE, NOOP, "scenario:%s" % NOOP, agent=agent_name,
+                                wait_terminal=False)
     crd = _fresh(ctx, second["metadata"]["name"])
     status = crd.get("status", {})
     ctx.assert_eq("second.phase", status.get("phase"), "Completed")
@@ -127,7 +129,8 @@ def run_warn_hold_override(ctx, engine):
     first = ctx.env.create_job(ctx.case.case_id, ENGINE, USAGE, "scenario:%s" % USAGE, agent=agent_name)
     f1 = _fresh(ctx, first["metadata"]["name"])
     ctx.assert_eq("first.phase", f1.get("status", {}).get("phase"), "Completed")
-    second = ctx.env.create_job(ctx.case.case_id, ENGINE, NOOP, "scenario:%s" % NOOP, agent=agent_name)
+    second = ctx.env.create_job(ctx.case.case_id, ENGINE, NOOP, "scenario:%s" % NOOP, agent=agent_name,
+                                wait_terminal=False)
     name = second["metadata"]["name"]
     crd = _fresh(ctx, name)
     status = crd.get("status", {})
@@ -151,7 +154,8 @@ def run_audit_runs_stamps(ctx, engine):
     first = ctx.env.create_job(ctx.case.case_id, ENGINE, USAGE, "scenario:%s" % USAGE, agent=agent_name)
     f1 = _fresh(ctx, first["metadata"]["name"])
     ctx.assert_eq("first.phase", f1.get("status", {}).get("phase"), "Completed")
-    second = ctx.env.create_job(ctx.case.case_id, ENGINE, NOOP, "scenario:%s" % NOOP, agent=agent_name)
+    second = ctx.env.create_job(ctx.case.case_id, ENGINE, NOOP, "scenario:%s" % NOOP, agent=agent_name,
+                                wait_terminal=False)
     crd = _fresh(ctx, second["metadata"]["name"])
     status = crd.get("status", {})
     ctx.assert_eq("second.phase", status.get("phase"), "Completed")

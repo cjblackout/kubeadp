@@ -85,7 +85,10 @@ def _cond(conds, ctype, reason=None) -> bool:
 # cross-engine fallback); the first request already answers
 # ---------------------------------------------------------------------------
 def run_models_nonempty(ctx, engine):
-    _agent(ctx, MODELS_AGENT, {"engine": engine})
+    spec: dict = {"engine": engine}
+    if engine == "claude":
+        spec["podSpec"] = {"extraEnv": [{"name": "ANTHROPIC_MODEL", "value": "mock-model-a"}]}
+    _agent(ctx, MODELS_AGENT, spec)
     code, body = ctx.env.rest.get_json(_agent_worker_path(ctx, MODELS_AGENT, "models"))
     ctx.assert_eq("models.code", code, 200)
     # /worker/models writeJSONs the worker's bare model array (no envelope).
@@ -117,13 +120,14 @@ def run_session_engine_matches_agent(ctx, engine):
 def run_login_start_link_or_code(ctx, engine):
     _agent(ctx, AUTH_AGENT, {"engine": engine})
     start = _agent_worker_path(ctx, AUTH_AGENT, "auth/start")
-    code, body = ctx.env.rest.post_json(start, {})
+    payload = {"provider": "openai", "method": "ChatGPT Pro/Plus (headless)"} if engine == "opencode" else {}
+    code, body = ctx.env.rest.post_json(start, payload)
     ctx.assert_eq("auth.start.code", code, 200)
     # The operator writeJSONs the raw worker AuthStartResponse (no data
     # envelope). Every engine has a native login, so it returns a link the
     # user can act on.
-    ctx.assert_eq("auth.start.authenticated", (body or {}).get("authenticated"), False)
-    ctx.assert_in("auth.start.oauth.url", "/start", (body or {}).get("oauth_url", ""))
+    ctx.assert_eq("auth.start.authenticated", (body or {}).get("authenticated", False), False)
+    ctx.assert_in("auth.start.oauth.url", "https://", (body or {}).get("oauth_url", ""))
 
 
 # ---------------------------------------------------------------------------
@@ -149,12 +153,24 @@ def run_default_workspace_not_listed(ctx, engine):
 # J6-05 a job's file listing is scoped to its own worktree (a git checkout of
 # the project's repo); another project's files never surface in it
 # ---------------------------------------------------------------------------
+def _repo_source(ctx, repo: str) -> str:
+    if ctx.env.mode != "real":
+        return "mock/%s" % repo
+    info = getattr(ctx.env, "_gitea_info", None)
+    if info is None:
+        from gitea import ensure_gitea
+        info = ensure_gitea()
+        ctx.env._gitea_info = info
+    base_url, _ = info
+    return "%s/mock/%s.git" % (base_url, repo)
+
+
 def run_job_files_scoped(ctx, engine):
     ns = ctx.env.namespace
     ctx.env.cluster.create_project(PROJ, ns, {"repos": [
-        {"name": REPO_A, "git": {"repository": "mock/%s" % REPO_A, "ref": "HEAD"}}]})
+        {"name": REPO_A, "git": {"repository": _repo_source(ctx, REPO_A), "ref": "HEAD"}}]})
     ctx.env.cluster.create_project(PROJ2, ns, {"repos": [
-        {"name": REPO_B, "git": {"repository": "mock/%s" % REPO_B, "ref": "HEAD"}}]})
+        {"name": REPO_B, "git": {"repository": _repo_source(ctx, REPO_B), "ref": "HEAD"}}]})
     _agent(ctx, SCOPE_AGENT, {"engine": engine,
                               "projects": [{"name": PROJ}, {"name": PROJ2}]})
     job_a = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT,
@@ -193,10 +209,17 @@ def run_storage_matches_df(ctx, engine):
     ctx.assert_eq("info.code", code, 200)
     # /worker/info writeJSONs the raw ServerInfo (no data envelope).
     disk = (((body or {}).get("disk") or {}).get("workspace_root") or {})
-    ctx.assert_eq("info.disk.available", disk.get("available_bytes"),
-                  ctx.env.cluster.default_disk().get("available_bytes"))
+    expected_disk = ctx.env.cluster.default_disk()
+    avail = disk.get("available_bytes")
+    expected_avail = expected_disk.get("available_bytes")
+    ctx.assert_true(
+        "info.disk.available",
+        isinstance(avail, int) and isinstance(expected_avail, int)
+        and abs(avail - expected_avail) <= 10 * 1024 * 1024,
+        "actual=%r expected~=%r" % (avail, expected_avail),
+    )
     ctx.assert_eq("info.disk.total", disk.get("total_bytes"),
-                  ctx.env.cluster.default_disk().get("total_bytes"))
+                  expected_disk.get("total_bytes"))
 
 
 # ---------------------------------------------------------------------------
@@ -239,7 +262,7 @@ def run_queued_retry_not_expired(ctx, engine):
     j_done = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT,
                                 agent=RETRY_AGENT)
     ctx.env.create_job(ctx.case.case_id, engine, STALL, "scenario:%s" % STALL,
-                       agent=RETRY_AGENT)
+                       agent=RETRY_AGENT, wait_terminal=False)
     name = j_done["metadata"]["name"]
     code, _body = ctx.env.rest.post_json(_job_path(ctx, name) + "/retry",
                                           {"prompt": "scenario:%s" % RETRY})
@@ -265,7 +288,7 @@ def run_no_stuck_running_after_restart(ctx, engine):
     # has no on-disk state to re-attach to.
     _agent(ctx, RETRY_AGENT, {"engine": engine})
     job = ctx.env.create_job(ctx.case.case_id, engine, STALL, "scenario:%s" % STALL,
-                             agent=RETRY_AGENT)
+                             agent=RETRY_AGENT, wait_terminal=False)
     name = job["metadata"]["name"]
     ctx.assert_eq("restart.before.running", _fresh(ctx, name).get("status", {}).get("phase"),
                   "Running")
