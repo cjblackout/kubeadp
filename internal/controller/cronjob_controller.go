@@ -164,7 +164,26 @@ func (r *CronJobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	scheduledTime, missedCount := r.getMostRecentScheduleTime(cronJob, sched, now)
 
 	if scheduledTime == nil {
-		// No schedule due yet
+		// No schedule due yet. Preserve an active blocking condition
+		// (ActiveJobExists / MaxRetainedJobsReached) until the block clears.
+		if cond := meta.FindStatusCondition(cronJob.Status.Conditions, ConditionReady); cond != nil &&
+			(cond.Reason == "ActiveJobExists" || cond.Reason == "MaxRetainedJobsReached") {
+			reason, message, err := r.decideJobCreation(ctx, cronJob, childJobs)
+			if err != nil {
+				return ctrl.Result{}, err
+			}
+			if reason != "" {
+				status := metav1.ConditionTrue
+				if reason == "MaxRetainedJobsReached" {
+					status = metav1.ConditionFalse
+				}
+				r.setCondition(cronJob, ConditionReady, status, reason, message)
+				if statusErr := r.Status().Update(ctx, cronJob); statusErr != nil {
+					return ctrl.Result{}, statusErr
+				}
+				return ctrl.Result{RequeueAfter: time.Until(nextScheduleTime)}, nil
+			}
+		}
 		r.setCondition(cronJob, ConditionReady, metav1.ConditionTrue, "Scheduled", "Waiting for next schedule")
 		if statusErr := r.Status().Update(ctx, cronJob); statusErr != nil {
 			return ctrl.Result{}, statusErr

@@ -378,12 +378,13 @@ func (h *CronJobHandler) Trigger(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	orig := cronJob.DeepCopy()
 	if cronJob.Annotations == nil {
 		cronJob.Annotations = make(map[string]string)
 	}
 	cronJob.Annotations[kubeadpv1alpha1.CronJobTriggerAnnotation] = "true"
 
-	if err := k8sClient.Update(r.Context(), &cronJob); err != nil {
+	if err := k8sClient.Patch(r.Context(), &cronJob, client.MergeFrom(orig)); err != nil {
 		writeK8sError(w, "Failed to trigger CronJob", err)
 		return
 	}

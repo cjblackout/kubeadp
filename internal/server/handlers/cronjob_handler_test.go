@@ -587,3 +587,66 @@ func TestCronJobHandler_Trigger(t *testing.T) {
 		})
 	}
 }
+
+type concurrentUpdateClient struct {
+	client.Client
+	bumped bool
+}
+
+func (c *concurrentUpdateClient) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if err := c.Client.Get(ctx, key, obj, opts...); err != nil {
+		return err
+	}
+	// Simulate a concurrent controller write after Trigger reads the CronJob.
+	if !c.bumped {
+		if cj, ok := obj.(*kubeadpv1alpha1.CronJob); ok {
+			c.bumped = true
+			latest := cj.DeepCopy()
+			latest.Status.Active = 1
+			_ = c.Client.Status().Update(ctx, latest)
+		}
+	}
+	return nil
+}
+
+func TestCronJobHandlerTriggerConcurrentUpdate(t *testing.T) {
+	cj := &kubeadpv1alpha1.CronJob{
+		ObjectMeta: metav1.ObjectMeta{Name: "my-ct", Namespace: "default"},
+		Spec: kubeadpv1alpha1.CronJobSpec{
+			Schedule:          "*/5 * * * *",
+			ConcurrencyPolicy: kubeadpv1alpha1.AllowConcurrent,
+			JobTemplate: kubeadpv1alpha1.JobTemplateSpec{
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"},
+				},
+			},
+		},
+	}
+	baseClient := fake.NewClientBuilder().
+		WithScheme(newCronJobTestScheme(t)).
+		WithObjects(cj).
+		WithStatusSubresource(cj).
+		Build()
+	wrapped := &concurrentUpdateClient{Client: baseClient}
+
+	handler := NewCronJobHandler(wrapped, nil)
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodPost, "/", nil)
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("namespace", "default")
+	rctx.URLParams.Add("name", "my-ct")
+	r = r.WithContext(context.WithValue(r.Context(), chi.RouteCtxKey, rctx))
+
+	handler.Trigger(w, r)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK on concurrent update, got %d: %s", w.Code, w.Body.String())
+	}
+	var got kubeadpv1alpha1.CronJob
+	if err := baseClient.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "my-ct"}, &got); err != nil {
+		t.Fatalf("failed to get cronjob: %v", err)
+	}
+	if got.Annotations[kubeadpv1alpha1.CronJobTriggerAnnotation] != "true" {
+		t.Errorf("expected trigger annotation to be set, got %v", got.Annotations)
+	}
+}

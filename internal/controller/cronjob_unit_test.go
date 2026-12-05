@@ -405,3 +405,149 @@ func TestUpdateLastSuccessfulTime(t *testing.T) {
 		}
 	})
 }
+
+func TestReconcilePreservesBlockingConditionAfterSkippedTrigger(t *testing.T) {
+	scheme := newTestScheme(t)
+	now := metav1.Now()
+	one := int32(1)
+
+	t.Run("ActiveJobExists persists until active job finishes", func(t *testing.T) {
+		cj := &kubeadpv1alpha1.CronJob{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:        "forbid-cj",
+				Namespace:   "default",
+				Annotations: map[string]string{kubeadpv1alpha1.CronJobTriggerAnnotation: "true"},
+			},
+			Spec: kubeadpv1alpha1.CronJobSpec{
+				Schedule:          "0 * * * *",
+				ConcurrencyPolicy: kubeadpv1alpha1.ForbidConcurrent,
+				JobTemplate: kubeadpv1alpha1.JobTemplateSpec{
+					Spec: kubeadpv1alpha1.JobSpec{
+						AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"},
+					},
+				},
+			},
+			Status: kubeadpv1alpha1.CronJobStatus{
+				LastScheduleTime: &now,
+			},
+		}
+		activeJob := &kubeadpv1alpha1.Job{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "forbid-cj-1",
+				Namespace: "default",
+				Labels:    map[string]string{kubeadpv1alpha1.CronJobLabelKey: "forbid-cj"},
+			},
+			Status: kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning},
+		}
+
+		c := fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithObjects(cj, activeJob).
+			WithStatusSubresource(cj, activeJob).
+			Build()
+		r := &CronJobReconciler{Client: c, Scheme: scheme, Recorder: events.NewFakeRecorder(10)}
+		req := ctrl.Request{NamespacedName: types.NamespacedName{Name: "forbid-cj", Namespace: "default"}}
+
+		// Reconcile 1: consumes trigger annotation, sets ActiveJobExists.
+		if _, err := r.Reconcile(context.Background(), req); err != nil {
+			t.Fatalf("reconcile 1: %v", err)
+		}
+		// Reconcile 2: annotation gone, no schedule due; ActiveJobExists must stay.
+		if _, err := r.Reconcile(context.Background(), req); err != nil {
+			t.Fatalf("reconcile 2: %v", err)
+		}
+		var got kubeadpv1alpha1.CronJob
+		if err := c.Get(context.Background(), req.NamespacedName, &got); err != nil {
+			t.Fatalf("get: %v", err)
+		}
+		cond := meta.FindStatusCondition(got.Status.Conditions, ConditionReady)
+		if cond == nil || cond.Reason != "ActiveJobExists" {
+			t.Fatalf("expected Ready reason ActiveJobExists while job active, got %+v", cond)
+		}
+
+		// Complete the active job, then Reconcile 3: block clears -> Scheduled.
+		activeJob.Status.Phase = kubeadpv1alpha1.JobPhaseCompleted
+		if err := c.Status().Update(context.Background(), activeJob); err != nil {
+			t.Fatalf("update job: %v", err)
+		}
+		if _, err := r.Reconcile(context.Background(), req); err != nil {
+			t.Fatalf("reconcile 3: %v", err)
+		}
+		if err := c.Get(context.Background(), req.NamespacedName, &got); err != nil {
+			t.Fatalf("get after completion: %v", err)
+		}
+		cond = meta.FindStatusCondition(got.Status.Conditions, ConditionReady)
+		if cond == nil || cond.Reason != "Scheduled" {
+			t.Fatalf("expected Ready reason Scheduled after block cleared, got %+v", cond)
+		}
+	})
+
+	t.Run("MaxRetainedJobsReached persists until retained job is deleted", func(t *testing.T) {
+		cj := &kubeadpv1alpha1.CronJob{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:        "retained-cj",
+				Namespace:   "default",
+				Annotations: map[string]string{kubeadpv1alpha1.CronJobTriggerAnnotation: "true"},
+			},
+			Spec: kubeadpv1alpha1.CronJobSpec{
+				Schedule:        "0 * * * *",
+				MaxRetainedJobs: &one,
+				JobTemplate: kubeadpv1alpha1.JobTemplateSpec{
+					Spec: kubeadpv1alpha1.JobSpec{
+						AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"},
+					},
+				},
+			},
+			Status: kubeadpv1alpha1.CronJobStatus{
+				LastScheduleTime: &now,
+			},
+		}
+		retainedJob := &kubeadpv1alpha1.Job{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "retained-cj-1",
+				Namespace: "default",
+				Labels:    map[string]string{kubeadpv1alpha1.CronJobLabelKey: "retained-cj"},
+			},
+			Status: kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseCompleted},
+		}
+
+		c := fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithObjects(cj, retainedJob).
+			WithStatusSubresource(cj, retainedJob).
+			Build()
+		r := &CronJobReconciler{Client: c, Scheme: scheme, Recorder: events.NewFakeRecorder(10)}
+		req := ctrl.Request{NamespacedName: types.NamespacedName{Name: "retained-cj", Namespace: "default"}}
+
+		// Reconcile 1 + 2: MaxRetainedJobsReached must persist.
+		if _, err := r.Reconcile(context.Background(), req); err != nil {
+			t.Fatalf("reconcile 1: %v", err)
+		}
+		if _, err := r.Reconcile(context.Background(), req); err != nil {
+			t.Fatalf("reconcile 2: %v", err)
+		}
+		var got kubeadpv1alpha1.CronJob
+		if err := c.Get(context.Background(), req.NamespacedName, &got); err != nil {
+			t.Fatalf("get: %v", err)
+		}
+		cond := meta.FindStatusCondition(got.Status.Conditions, ConditionReady)
+		if cond == nil || cond.Reason != "MaxRetainedJobsReached" || cond.Status != metav1.ConditionFalse {
+			t.Fatalf("expected Ready=False MaxRetainedJobsReached, got %+v", cond)
+		}
+
+		// Delete the retained job, then Reconcile 3: block clears -> Scheduled.
+		if err := c.Delete(context.Background(), retainedJob); err != nil {
+			t.Fatalf("delete job: %v", err)
+		}
+		if _, err := r.Reconcile(context.Background(), req); err != nil {
+			t.Fatalf("reconcile 3: %v", err)
+		}
+		if err := c.Get(context.Background(), req.NamespacedName, &got); err != nil {
+			t.Fatalf("get after delete: %v", err)
+		}
+		cond = meta.FindStatusCondition(got.Status.Conditions, ConditionReady)
+		if cond == nil || cond.Reason != "Scheduled" || cond.Status != metav1.ConditionTrue {
+			t.Fatalf("expected Ready=True Scheduled after block cleared, got %+v", cond)
+		}
+	})
+}

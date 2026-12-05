@@ -149,6 +149,20 @@ def run_two_triggers(ctx, engine):
     ctx.assert_eq("allow.totalExecutions", _wait_total(ctx, name, 2), 2)
 
 
+def _wait_condition(ctx, name: str, reason: str, timeout: float = 15.0) -> list[str]:
+    if getattr(ctx.env, "mode", "") == "stub":
+        timeout = min(timeout, 1.0)
+    deadline = time.time() + timeout
+    conds: list[str] = []
+    while time.time() < deadline:
+        conds = [c.get("reason") for c in
+                 ((_cron(ctx, name).get("status") or {}).get("conditions") or [])]
+        if reason in conds:
+            return conds
+        time.sleep(0.5)
+    return conds
+
+
 # ---------------------------------------------------------------------------
 # J8-04 Forbid: a trigger while a child is active is skipped (no new child)
 # ---------------------------------------------------------------------------
@@ -163,8 +177,7 @@ def run_forbid_trigger(ctx, engine):
     code = _trigger(ctx, name)
     ctx.assert_eq("forbid.trigger2.code", code, 409)
     ctx.assert_eq("forbid.child_count", _child_count(ctx, name), 1)
-    conds = [c.get("reason") for c in
-             ((_cron(ctx, name).get("status") or {}).get("conditions") or [])]
+    conds = _wait_condition(ctx, name, "ActiveJobExists")
     ctx.assert_in("forbid.activejob.cond", "ActiveJobExists", conds)
 
 
@@ -219,8 +232,7 @@ def run_max_retained(ctx, engine):
     code = _trigger(ctx, name)
     ctx.assert_eq("retained.trigger2.code", code, 409)
     ctx.assert_eq("retained.child_count_unchanged", _child_count(ctx, name), 1)
-    conds = [c.get("reason") for c in
-             ((_cron(ctx, name).get("status") or {}).get("conditions") or [])]
+    conds = _wait_condition(ctx, name, "MaxRetainedJobsReached")
     ctx.assert_in("retained.maxreached.cond", "MaxRetainedJobsReached", conds)
 
 
