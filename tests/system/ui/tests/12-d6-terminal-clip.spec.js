@@ -18,15 +18,17 @@
 
 const { test } = require('./fixtures.js');
 const { equal, fail } = require('../lib/assert');
+const { AgentDetailPage } = require('../pages/agentDetail.page');
 
 test.describe('D6 agent detail — terminal error panel clipping', () => {
   test('the terminal error panel keeps its actions on screen (desktop and phone)', async ({
     fixture: fx,
-    agentDetail,
+    runner,
   }) => {
     const want = fx.terminalPanel;
     if (!want) fail('fixture manifest has no terminalPanel manifest (D6 pre-condition missing)');
 
+    const agentDetail = new AgentDetailPage(runner, runner.page, fx.namespace, fx.orchestratorAgent || fx.agent.name);
     await agentDetail.open('sessions');
     const m = await agentDetail.terminalErrorPanel();
 

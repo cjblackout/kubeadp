@@ -325,6 +325,12 @@ class JobDetailPage {
     await btn.waitFor({ state: 'visible', timeout: 10000 });
     const download = this.page.waitForEvent('download', { timeout: 30000 });
     await btn.click();
+    const modalHeading = this.page.locator('h3:text-is("Commit changes to export")');
+    if (await modalHeading.isVisible({ timeout: 2000 }).catch(() => false)) {
+      const modal = this.page.locator('div', { has: modalHeading }).last();
+      await modal.locator('input, textarea').first().fill('export uncommitted changes');
+      await modal.locator('button[type="submit"], button:has-text("Commit"), button:has-text("Export")').last().click();
+    }
     const dl = await download;
     return { suggestedName: dl.suggestedFilename(), download: dl };
   }

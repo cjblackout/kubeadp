@@ -13,12 +13,13 @@
 
 const { test } = require('./fixtures.js');
 const { equal, fail } = require('../lib/assert');
+const { AgentDetailPage } = require('../pages/agentDetail.page');
 
 test.describe('old session deep links open the owning agent page with the session (UI-11)', () => {
   test('redirecting /sessions/<ns>/<name> lands on the agent page and keeps the target session expanded', async ({
     fixture: fx,
     rest,
-    agentDetail,
+    runner,
   }) => {
     const want = fx.sessionsRedirect || {};
     if (!want.expandsSession) {
@@ -26,6 +27,7 @@ test.describe('old session deep links open the owning agent page with the sessio
     }
     const ns = fx.namespace;
     const agent = fx.orchestratorAgent || fx.agent.name;
+    const agentDetail = new AgentDetailPage(runner, runner.page, ns, agent);
 
     // ---- API: the session the old link named must exist and name its agent --
     const target = fx.sessions[0];

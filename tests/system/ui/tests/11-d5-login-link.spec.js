@@ -32,7 +32,8 @@ test.describe('D5 agent detail — login flow link', () => {
     const wantAuth = fx.auth;
     if (!wantAuth) fail('fixture manifest has no auth manifest (D5 pre-condition missing)');
 
-    // ================= REST auth/status =================
+    try {
+      // ================= REST auth/status =================
     const status = await rest.agentWorkerAuthStatus(ns, agent);
     if (status.authenticated) {
       fail(`REST auth/status reports authenticated=true; the fresh agent must be unauthenticated so the flow can run`);
@@ -84,6 +85,9 @@ test.describe('D5 agent detail — login flow link', () => {
     const restLink = start.oauth_url || start.url;
     if (dashLink && restLink) {
       equal(dashLink, restLink, `auth/start link (dashboard vs REST)`);
+    }
+    } finally {
+      await rest.cancelAgentWorkerAuth(ns, agent).catch(() => {});
     }
   });
 });

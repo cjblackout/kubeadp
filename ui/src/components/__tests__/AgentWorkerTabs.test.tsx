@@ -156,4 +156,27 @@ describe('AgentWorkerTabs', () => {
     // The paste-code box must be absent for the opencode device flow.
     expect(screen.queryByPlaceholderText('Paste callback / auth code here...')).not.toBeInTheDocument();
   });
+
+  it('offers cancel control when auth/start returns 409 auth_in_progress', async () => {
+    vi.mocked(api.getAgentWorkerAuthStatus).mockResolvedValue({ authenticated: false });
+    vi.mocked(api.startAgentWorkerAuth).mockRejectedValueOnce(new Error('auth_in_progress'));
+    vi.mocked(api.cancelAgentWorkerAuth).mockResolvedValueOnce({ status: 'cancelled' });
+
+    renderWithProviders(<AgentWorkerTabs agent={{ ...mockAgent, engine: 'claude' }} tab="auth" />);
+
+    await waitFor(() => expect(screen.getByText('Unauthenticated')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start OAuth Flow' }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/An authentication flow is already in progress/)).toBeInTheDocument();
+    });
+
+    const cancelButton = screen.getByRole('button', { name: 'Cancel In-Progress Flow' });
+    fireEvent.click(cancelButton);
+
+    await waitFor(() => {
+      expect(api.cancelAgentWorkerAuth).toHaveBeenCalledWith('default', 'qwen-3-8-27b-nested');
+    });
+  });
 });

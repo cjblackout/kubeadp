@@ -87,6 +87,8 @@ const rest = {
     request('GET', `/namespaces/${ns}/agents/${name}/worker/auth/status`),
   startAgentWorkerAuth: (ns, name, req) =>
     request('POST', `/namespaces/${ns}/agents/${name}/worker/auth/start`, { body: req || {} }),
+  cancelAgentWorkerAuth: (ns, name) =>
+    request('POST', `/namespaces/${ns}/agents/${name}/worker/auth/cancel`, { body: {} }),
 
   // -- job detail read surfaces ---------------------------------------------
   jobDiff: (ns, name, { stat = false } = {}) =>

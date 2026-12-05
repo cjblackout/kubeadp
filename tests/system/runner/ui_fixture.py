@@ -14,6 +14,7 @@ _HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE))
 sys.path.insert(0, str(_HERE.parent / "mocks"))
 
+import gitea
 import rest as rest_mod
 import truth
 
@@ -56,10 +57,25 @@ def _ensure_agent(
 ) -> None:
     existing = cluster.get("Agent", agent_name, namespace)
     if existing is None:
+        gitea_url, creds = gitea.ensure_gitea()
+        repo_url = f"{gitea_url}/{creds[0]}/j1-proj.git" if creds else f"{gitea_url}/j1-proj.git"
         imgs = truth.agent_image()
         spec: Dict[str, Any] = {
             "engine": "agy",
             "workspaceDir": workdir,
+            "contexts": [
+                {
+                    "name": "j1-proj",
+                    "type": "Git",
+                    "git": {"url": repo_url},
+                }
+            ],
+            "quota": {
+                "provider": {
+                    "enforcement": "audit",
+                    "budgets": {"fiveHour": {"tokens": 100000}},
+                }
+            },
             **imgs,
         }
         cluster.create_agent(agent_name, namespace, spec)
@@ -230,18 +246,24 @@ def _collect_fixture(
     _, todos_api = client.get_json(f"/api/v1/namespaces/{namespace}/jobs/{job_name}/todo")
     todos_list = todos_api if isinstance(todos_api, list) else (todos_api or {}).get("todos", [])
 
-    _, raw_log_text = client.get_text(f"/api/v1/namespaces/{namespace}/jobs/{job_name}/logs")
+    _, raw_log_text = client.get_text(f"/api/v1/namespaces/{namespace}/jobs/{job_name}/logs?follow=false")
     log_lines = []
     for raw_line in raw_log_text.splitlines():
+        if not raw_line or raw_line.startswith(("event:", "id:", "retry:", ":")):
+            continue
         if raw_line.startswith("data: "):
             try:
                 ev = json.loads(raw_line[6:])
                 if isinstance(ev, dict):
                     if ev.get("type") == "log" and "line" in ev:
                         log_lines.append(str(ev["line"]))
+                    elif "text" in ev:
+                        log_lines.append(str(ev["text"]).rstrip("\n"))
                     continue
             except Exception:
                 pass
+            log_lines.append(raw_line[6:])
+            continue
         log_lines.append(raw_line)
     log_text = "\n".join(log_lines)
 

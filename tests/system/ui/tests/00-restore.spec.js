@@ -48,7 +48,7 @@ test.describe('fixture restore (between projects)', () => {
       execFileSync('sh', ['-c', cmd], {
         encoding: 'utf8',
         stdio: ['pipe', 'pipe', 'pipe'],
-        timeout: 300000,
+        timeout: 360000,
       });
     } catch (e) {
       const stderr = ((e.stderr || '') + '\n' + (e.stdout || '')).toString().slice(0, 800);

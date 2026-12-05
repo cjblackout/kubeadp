@@ -97,6 +97,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
   const [authProvider, setAuthProvider] = useState('');
   const [authMethod, setAuthMethod] = useState('');
   const [authStartResult, setAuthStartResult] = useState<AuthStartResponse | null>(null);
+  const [authInProgress, setAuthInProgress] = useState(false);
 
   const startAuthMutation = useMutation({
     mutationFn: () =>
@@ -106,11 +107,19 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
         agent.engine === 'opencode' ? { provider: authProvider || undefined, method: authMethod || undefined } : undefined
       ),
     onSuccess: (res) => {
+      setAuthInProgress(false);
       setAuthStartResult(res);
       const engine = res.engine ? ` (${res.engine})` : '';
       addToast(`Auth session initiated${engine}`, 'info');
     },
-    onError: (err: Error) => addToast(`Failed to start auth: ${err.message}`, 'error'),
+    onError: (err: Error) => {
+      if (err.message.includes('auth_in_progress')) {
+        setAuthInProgress(true);
+        addToast('An auth flow is already in progress. Cancel it to start a new one.', 'info');
+        return;
+      }
+      addToast(`Failed to start auth: ${err.message}`, 'error');
+    },
   });
 
   const submitCodeMutation = useMutation({
@@ -129,6 +138,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
     onSuccess: () => {
       addToast('Auth flow cancelled', 'info');
       setAuthStartResult(null);
+      setAuthInProgress(false);
       refetchAuth();
     },
     onError: (err: Error) => addToast(`Failed to cancel auth: ${err.message}`, 'error'),
@@ -448,13 +458,27 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
                 </div>
               )}
               {!authStartResult ? (
-                <button
-                  onClick={() => startAuthMutation.mutate()}
-                  disabled={startAuthMutation.isPending || (agent.engine === 'opencode' && !authProvider)}
-                  className="px-3 py-1.5 text-xs font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 disabled:opacity-50 transition-colors"
-                >
-                  {startAuthMutation.isPending ? 'Starting...' : 'Start OAuth Flow'}
-                </button>
+                <div className="space-y-3">
+                  {authInProgress && (
+                    <div className="p-3 bg-amber-50 border border-amber-200 rounded text-xs text-amber-800 flex items-center justify-between gap-2">
+                      <span>An authentication flow is already in progress. Cancel it before starting a new flow.</span>
+                      <button
+                        onClick={() => cancelAuthMutation.mutate()}
+                        disabled={cancelAuthMutation.isPending}
+                        className="px-3 py-1.5 text-xs font-medium text-amber-900 bg-amber-100 rounded hover:bg-amber-200 shrink-0"
+                      >
+                        {cancelAuthMutation.isPending ? 'Cancelling...' : 'Cancel In-Progress Flow'}
+                      </button>
+                    </div>
+                  )}
+                  <button
+                    onClick={() => startAuthMutation.mutate()}
+                    disabled={startAuthMutation.isPending || (agent.engine === 'opencode' && !authProvider)}
+                    className="px-3 py-1.5 text-xs font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 disabled:opacity-50 transition-colors"
+                  >
+                    {startAuthMutation.isPending ? 'Starting...' : 'Start OAuth Flow'}
+                  </button>
+                </div>
               ) : (
                 <div className="space-y-3">
                   {authStartResult.engine && (

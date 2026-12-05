@@ -147,7 +147,8 @@ for idx, name in enumerate(cm_names):
 restore_cmd = (
     f"kubectl -n {ns} delete job.kubeadp.io j1-job --ignore-not-found && "
     f"kubectl -n {ns} apply -f /work/j1-job-restore.json && "
-    f"kubectl -n {ns} wait --for=jsonpath='{{.status.phase}}'=Completed job.kubeadp.io/j1-job --timeout=180s"
+    f"(kubectl -n {ns} wait --for=jsonpath='{{.status.phase}}'=Completed job.kubeadp.io/j1-job --timeout=300s || "
+    f"(kubectl -n {ns} get job.kubeadp.io j1-job -o jsonpath='phase={{.status.phase}} conditions={{.status.conditions}}{{\"\\n\"}}' >&2; exit 1))"
 )
 
 pod_script = (
