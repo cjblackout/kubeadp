@@ -164,7 +164,8 @@ def run_stall_abort(ctx, engine):
     _agent(ctx, LOST_AGENT, {"engine": engine})
     job = ctx.env.create_job(ctx.case.case_id, engine, STALL, "scenario:%s" % STALL,
                               agent=LOST_AGENT,
-                              spec={"stallPolicy": {"enabled": True, "maxRetries": 1}},
+                              spec={"stallPolicy": {"enabled": True, "maxRetries": 1,
+                                            "threshold": "60s", "backoff": "10s"}},
                               wait_terminal=False)
     name = job["metadata"]["name"]
     # The scripted run is silent (stalled) and holds no terminal state yet. A
@@ -173,11 +174,8 @@ def run_stall_abort(ctx, engine):
     phase = _wait_running(ctx, name)
     ctx.assert_eq("stall.while.running", phase, "Running")
     # The controller's final stall decision after maxRetries stalled attempts:
-    # ABORTED (not left Running, not silently completed). On a real cluster the
-    # product only detects a stall after the hardcoded 20m idle threshold
-    # (job_state.go:421 reads the const, not spec.stallPolicy.threshold), so a
-    # maxRetries=1 job is aborted far beyond stall_abort's 600s window -- this
-    # check fails on real and surfaces that product defect (KA-124).
+    # ABORTED (not left Running, not silently completed), within the policy's
+    # own threshold and backoff.
     ctx.env.cluster.stall_abort(name, ns, attempts=1)
     fresh = _fresh(ctx, name)
     status = fresh.get("status", {})
