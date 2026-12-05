@@ -7,8 +7,8 @@ use crate::core::args::JobIdArg;
 use crate::core::config::Config;
 use crate::core::git::worktree_job_commits;
 use crate::core::job::{
-    compute_and_persist_status, extract_conversation_id_from_log, job_elapsed_seconds, job_to_json,
-    JobMetadata, JobStatus,
+    compute_and_persist_status, extract_conversation_id_from_log, job_elapsed_seconds, JobMetadata,
+    JobStatus,
 };
 use crate::core::output::CommandOutput;
 
@@ -34,7 +34,12 @@ pub fn run(config: &Config, args: &JobIdArg) -> Result<CommandOutput> {
 
     // Job record only: the worktree facts are status-route-only, so the list
     // route (shared job_to_json) stays free of per-job git calls.
-    let mut job = job_to_json(&meta, status, &config.state_root)?;
+    let mut job = crate::core::job::job_to_json_with_home(
+        &meta,
+        status,
+        &config.state_root,
+        Some(&config.sandbox_home),
+    )?;
     if let Some(elapsed) = job_elapsed_seconds(&meta, status, now) {
         job["elapsed_seconds"] = json!(elapsed);
     }
@@ -164,7 +169,13 @@ fn fill_running_activity(output: &mut CommandOutput, config: &Config, meta: &Job
         .unwrap_or(std::time::UNIX_EPOCH);
     let threshold = std::time::Duration::from_secs(config.stall_minutes * 60);
 
-    let act = activity::collect_activity(&log_path, &meta.worktree_path, meta.pid, fallback);
+    let act = activity::collect_activity_with_home(
+        &log_path,
+        &meta.worktree_path,
+        meta.pid,
+        fallback,
+        Some(&config.sandbox_home),
+    );
     let stall = activity::assess_stall(
         act.last_activity,
         fallback,

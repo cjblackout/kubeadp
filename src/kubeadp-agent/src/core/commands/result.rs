@@ -59,7 +59,7 @@ pub fn run(config: &Config, args: &ResultArgs) -> Result<CommandOutput> {
     let mut data = json!({
         "job_id": meta.job_id,
         "status": status.as_str(),
-        "live": crate::core::job::compute_live_info(&meta, status, &config.state_root),
+        "live": crate::core::job::compute_live_info_with_home(&meta, status, &config.state_root, Some(&config.sandbox_home)),
         "response": response,
         "error": error_text,
     });

@@ -6,9 +6,7 @@ use serde_json::json;
 use crate::core::activity;
 use crate::core::args::ListArgs;
 use crate::core::config::Config;
-use crate::core::job::{
-    compute_and_persist_status, job_to_json, list_jobs, JobMetadata, JobStatus,
-};
+use crate::core::job::{compute_and_persist_status, list_jobs, JobMetadata, JobStatus};
 use crate::core::output::CommandOutput;
 
 /// The engines a job row can report. Legacy rows (written before engine
@@ -215,7 +213,13 @@ pub fn run_filtered(
                 ))
                 .unwrap_or(std::time::UNIX_EPOCH);
             let log_path = JobMetadata::log_path(&config.state_root, &job.job_id);
-            let act = activity::collect_activity(&log_path, &job.worktree_path, job.pid, fallback);
+            let act = activity::collect_activity_with_home(
+                &log_path,
+                &job.worktree_path,
+                job.pid,
+                fallback,
+                Some(&config.sandbox_home),
+            );
             let threshold = std::time::Duration::from_secs(config.stall_minutes * 60);
             let stall = activity::assess_stall(
                 act.last_activity,
@@ -293,7 +297,12 @@ pub fn run_filtered(
             truncated_prompt
         ));
 
-        let mut entry = job_to_json(job, status, &config.state_root)?;
+        let mut entry = crate::core::job::job_to_json_with_home(
+            job,
+            status,
+            &config.state_root,
+            Some(&config.sandbox_home),
+        )?;
         // Additive keys for every job (old clients ignore them): elapsed
         // since creation, seconds since the last activity anchor (null when
         // the job is not running or has no anchor), and the stall flag

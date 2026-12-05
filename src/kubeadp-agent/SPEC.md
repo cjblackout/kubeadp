@@ -2580,7 +2580,7 @@ The kubeadp `Task` CRD (`api/v1alpha1/task_types.go`), the typed client (`intern
 - `GET /api/v1/info` and `GET /api/v1/capabilities` include `boot_id` (a per-process UUIDv4 generated at startup, stable within the process).
 - `GET /api/v1/info` includes an `instructions` section (alongside `server`, `config`, `capacity`, `disk`, `auth`, `toolchains`, `sandbox`) reporting the global-instructions state WITHOUT file contents: `state` is `loaded`, `not_configured`, `missing` or `unreadable`; `path` is the resolved global path (`KUBEADP_INSTRUCTIONS_FILE` or the default `/etc/kubeadp-agent/instructions/global.md`); `size_bytes` is present only when `loaded`; `reason` only when `unreadable`. `not_configured` means the default path is absent and no `KUBEADP_INSTRUCTIONS_FILE` is set; `missing` means the variable is set but the file is absent. The operator mirrors this into the `Agent` status worker block and the condition state (KA-120).
 - At startup, a scan transitions any job whose stored status is non-terminal but whose process is gone to `self-terminated` (write-through).
-- Non-terminal job objects include `live`: `{ pid_alive, pid_start_time_match, last_activity_at }`; terminal jobs report `live: null`.
+- Non-terminal job objects include `live`: `{ pid_alive, pid_start_time_match, last_activity_at, child_count, busy_child }`; terminal jobs report `live: null`. `child_count` and `busy_child` (`child_count > 0`, or `null` when `/proc` is unavailable) count only live non-zombie tool processes spawned under the engine process: the `sandbox-exec` wrapper chain, the engine process itself, and long-lived MCP server processes (the injected `mcp-a2a` server and configured stdio MCP servers, including their descendants) are excluded.
 
 ---
 
