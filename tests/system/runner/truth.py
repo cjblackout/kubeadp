@@ -171,6 +171,9 @@ class Cluster:
         for pod in items:
             if (pod.get("status") or {}).get("phase") != "Running":
                 continue
+            # A pod being replaced by a rollout still reads Running and Ready.
+            if (pod.get("metadata") or {}).get("deletionTimestamp"):
+                continue
             for cond in (pod.get("status") or {}).get("conditions", []) or []:
                 if cond.get("type") == "Ready" and cond.get("status") == "True":
                     return (pod["metadata"]["name"], "kubeadp-agent")
