@@ -611,6 +611,22 @@ pub fn compute_status(meta: &JobMetadata, state_root: &Path) -> JobStatus {
         return JobStatus::Running;
     }
 
+    // 2c. Process just exited (pid is gone, exit_code not yet recorded) while
+    //     the runner monitor thread is still finishing its post-exit save.
+    //     Only applies when a waiter in this process is actively tracking the
+    //     pid (`reaper::is_tracked(pid)`), so tests/launch paths without a
+    //     waiter and jobs after a worker restart classify immediately.
+    if let Some(pid) = meta.pid {
+        if meta.exit_code.is_none()
+            && meta.status == Some(JobStatus::Running)
+            && crate::core::reaper::is_tracked(pid)
+        {
+            return JobStatus::Running;
+        }
+    }
+
+    let log_path = JobMetadata::log_path(state_root, &meta.job_id);
+
     // 3. Use the recorded exit code from the job record.
     //
     // The log is a raw capture of agy's stdout/stderr (plus appended retry
@@ -620,7 +636,6 @@ pub fn compute_status(meta: &JobMetadata, state_root: &Path) -> JobStatus {
     // classify a cleanly-finished job as Incomplete. Decode lossily instead,
     // and bound the read to the tail so large logs do not blow up memory on
     // repeated status checks.
-    let log_path = JobMetadata::log_path(state_root, &meta.job_id);
     let log_content = read_log_tail(&log_path, COMPUTE_STATUS_LOG_TAIL_BYTES);
 
     // 3b. Engine-aware classification. The recorded `engine` selects the
@@ -1349,10 +1364,10 @@ pub fn determine_status_from_signals(exit_code: Option<i32>, log: &str) -> JobSt
         return JobStatus::QuotaExhausted;
     }
 
-    // agy terminated pending background tasks on exit: the work is not
-    // actually done, so the job is Incomplete regardless of the recorded
-    // exit code or structured status.
-    if pending_bg_task {
+    // agy terminated pending background tasks on exit, or the engine
+    // emulation interrupted the run: the work is not actually done, so the
+    // job is Incomplete regardless of the recorded exit code or structured status.
+    if pending_bg_task || has_engine_interrupt_signal(current) {
         return JobStatus::Incomplete;
     }
 
@@ -1381,6 +1396,13 @@ pub fn determine_status_from_signals(exit_code: Option<i32>, log: &str) -> JobSt
             JobStatus::SelfTerminated
         }
     }
+}
+
+/// True when `log` (already scoped to the last attempt) contains an
+/// `[engine interrupt]` line written by `emulate::emulated_interrupt`.
+fn has_engine_interrupt_signal(log: &str) -> bool {
+    log.lines()
+        .any(|line| line.trim_start().starts_with("[engine interrupt]"))
 }
 
 /// A claude stream-json terminal outcome, read from a `result` line.
@@ -1614,6 +1636,10 @@ pub fn determine_status_from_claude(exit_code: Option<i32>, log: &str) -> JobSta
         return JobStatus::QuotaExhausted;
     }
 
+    if has_engine_interrupt_signal(last_attempt_log(log)) {
+        return JobStatus::Incomplete;
+    }
+
     match exit_code {
         Some(0) => {
             // Clean exit but no terminal success result.
@@ -1673,6 +1699,10 @@ pub fn determine_status_from_opencode(exit_code: Option<i32>, log: &str) -> JobS
     // signal (same markers and last-attempt scoping as the other engines).
     if has_quota_exhaustion_signal(current) {
         return JobStatus::QuotaExhausted;
+    }
+
+    if has_engine_interrupt_signal(current) {
+        return JobStatus::Incomplete;
     }
 
     // The terminal `error` event (present when opencode exits 1 on a failed
@@ -5577,5 +5607,70 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
         assert_eq!(u.input_tokens, 500);
         assert_eq!(u.output_tokens, 50);
         assert_eq!(u.cost, Some(0.5));
+    }
+
+    #[test]
+    fn engine_interrupt_marker_classifies_as_incomplete_across_engines() {
+        let log = "[engine interrupt] job 'j1' (PID 42) interrupted (engine emulation).\n";
+        assert_eq!(
+            determine_status_from_signals(Some(143), log),
+            JobStatus::Incomplete
+        );
+        assert_eq!(
+            determine_status_from_claude(Some(143), log),
+            JobStatus::Incomplete
+        );
+        assert_eq!(
+            determine_status_from_opencode(Some(143), log),
+            JobStatus::Incomplete
+        );
+    }
+
+    #[test]
+    fn compute_status_waits_for_exit_code_while_fresh_then_converges_after_restart() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let state_root = tmp.path();
+
+        for (engine, log_line) in [
+            (
+                "claude",
+                "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false}\n",
+            ),
+            (
+                "opencode",
+                "{\"type\":\"step_finish\",\"part\":{\"reason\":\"stop\"}}\n",
+            ),
+        ] {
+            let job_id = format!("job-{engine}");
+            let log_path = JobMetadata::log_path(state_root, &job_id);
+            std::fs::create_dir_all(log_path.parent().unwrap()).unwrap();
+            std::fs::write(&log_path, log_line).unwrap();
+
+            // Job started an hour ago whose waiter is still tracked (child just
+            // exited, exit_code not yet persisted): must stay Running.
+            let fake_pid = 999_999;
+            crate::core::reaper::track_child(fake_pid);
+            let mut long_running = make_test_metadata(&job_id, "workspace", 0);
+            long_running.created_at = Utc::now() - Duration::hours(1);
+            long_running.started_at = Some(long_running.created_at);
+            long_running.engine = Some(engine.to_string());
+            long_running.pid = Some(fake_pid);
+            long_running.status = Some(JobStatus::Running);
+            long_running.exit_code = None;
+            assert_eq!(
+                compute_status(&long_running, state_root),
+                JobStatus::Running,
+                "{engine} must stay Running while waiter is tracked and exit_code is not yet recorded"
+            );
+
+            // Same job once no waiter is tracked (e.g. after a worker restart
+            // where exit_code can never be known): must converge to Done.
+            crate::core::reaper::untrack_child(fake_pid);
+            assert_eq!(
+                compute_status(&long_running, state_root),
+                JobStatus::Done,
+                "{engine} must converge to Done when no waiter is tracked after worker restart"
+            );
+        }
     }
 }

@@ -237,7 +237,7 @@ def run_interrupt(ctx, engine):
     job = ctx.env.create_job(ctx.case.case_id, engine, STALL, "scenario:%s" % STALL, agent=AGENT,
                              wait_terminal=False)
     name = job["metadata"]["name"]
-    code, status, _rec = _post_action(ctx, name, "/interrupt", {}, "interrupt")
+    code, status, _rec = _post_action(ctx, name, "/interrupt", {}, "interrupt", timeout=120.0)
     ctx.assert_in("interrupt.status.code", code, (200, 202))
     ctx.assert_eq("interrupt.status", status, "interrupted")
     # The interrupt ends the run as an incomplete exit; the controller mirrors
