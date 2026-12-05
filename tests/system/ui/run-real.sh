@@ -62,8 +62,21 @@ kubectl -n "$TEST_NAMESPACE" apply -f "$DIR/manifests/ui-runner-rbac.yaml" >/dev
 
 # Upload tests/system/ui as chunked ConfigMaps (<= 28000 bytes each) + fixture
 CM_NAMES="$(python3 - "$DIR" "$TEST_NAMESPACE" "$FIXTURE_FILE" <<'PY'
-import base64, json, os, subprocess, sys
+import base64, json, os, subprocess, sys, time
 from pathlib import Path
+
+def apply(obj):
+    # a ConfigMap upload can lose its connection to the API server: try again
+    for attempt in range(1, 6):
+        try:
+            subprocess.run(["kubectl", "apply", "--server-side", "--force-conflicts", "-f", "-"],
+                           input=json.dumps(obj).encode("utf-8"), check=True,
+                           stdout=subprocess.DEVNULL, timeout=90)
+            return
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            if attempt == 5:
+                raise
+            time.sleep(5 * attempt)
 
 ui_dir = Path(sys.argv[1])
 ns = sys.argv[2]
@@ -102,12 +115,7 @@ for idx, chunk in enumerate(chunks):
         "metadata": {"name": name, "namespace": ns},
         "binaryData": chunk,
     }
-    subprocess.run(
-        ["kubectl", "apply", "-f", "-"],
-        input=json.dumps(cm).encode("utf-8"),
-        check=True,
-        stdout=subprocess.DEVNULL,
-    )
+    apply(cm)
     cm_names.append(name)
 
 fx_cm = {
@@ -116,12 +124,7 @@ fx_cm = {
     "metadata": {"name": "ui-fixture-manifest", "namespace": ns},
     "data": {"j1.json": fixture_file.read_text(encoding="utf-8")},
 }
-subprocess.run(
-    ["kubectl", "apply", "-f", "-"],
-    input=json.dumps(fx_cm).encode("utf-8"),
-    check=True,
-    stdout=subprocess.DEVNULL,
-)
+apply(fx_cm)
 print(" ".join(cm_names))
 PY
 )"
