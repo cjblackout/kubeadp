@@ -43,7 +43,7 @@ var rootCmd = &cobra.Command{
 	Long: `kubeoc is the kubeadp CLI for managing agents and jobs.
 
 Commands:
-  get agents|jobs|cronjobs|agenttemplates|agentsessions|registries   List resources
+  get agents|jobs|cronjobs|projects|agenttemplates|agentsessions|registries   List resources
   agent attach|suspend|resume|share|unshare|quota   Interact with agents
   job stop|logs                               Manage jobs
   cronjob trigger|suspend|resume             Manage CronJobs

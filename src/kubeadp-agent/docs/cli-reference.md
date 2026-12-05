@@ -4,7 +4,7 @@ This document specifies the command-line interface, global options, environment 
 
 ## Contents
 - [Global options](#global-options) · [Environment variables](#environment-variables) · [Exit status conventions](#exit-status-conventions) · [Output modes](#output-modes)
-- Subcommands: [init](#init) · [start](#start) · [status](#status) · [log](#log) · [tail](#tail) · [diff](#diff) · [list](#list) · [projects](#projects) · [info](#info) · [models](#models) · [quota](#quota) · [clean](#clean) · [kill](#kill) · [retry](#retry) · [gc](#gc) · [wait](#wait) · [result](#result) · [review](#review) · [commit](#commit) · [files](#files) · [cat](#cat) · [discard](#discard) · [export](#export) · [auth](#auth) · [cancel](#cancel) · [watch](#watch) · [remote-control](#remote-control)
+- Subcommands: [init](#init) · [start](#start) · [status](#status) · [log](#log) · [tail](#tail) · [diff](#diff) · [list](#list) · [projects](#projects) · [info](#info) · [models](#models) · [quota](#quota) · [clean](#clean) · [kill](#kill) · [retry](#retry) · [repair](#repair) · [gc](#gc) · [wait](#wait) · [result](#result) · [review](#review) · [commit](#commit) · [files](#files) · [cat](#cat) · [discard](#discard) · [export](#export) · [auth](#auth) · [cancel](#cancel) · [watch](#watch) · [remote-control](#remote-control) · [jobset](#jobset) · [interrupt](#interrupt) · [pause](#pause) · [message](#message) · [fork](#fork) · [compact](#compact) · [revert](#revert) · [todo](#todo)
 
 ## Global Options
 
@@ -12,7 +12,7 @@ These options apply across all subcommands:
 
 | Option | Argument | Default | Meaning |
 | :--- | :--- | :--- | :--- |
-| `--remote` | `<REMOTE>` | None | Base URL of the agent-run-api server (required, or `AGENT_RUN_REMOTE`). |
+| `--remote` | `<REMOTE>` | None | Base URL of the API server (required, or `AGENT_RUN_REMOTE`). |
 | `--json` | None | Disabled | Output JSON data payload on stdout; on failure, prints JSON error to stderr. |
 | `-h, --help` | None | None | Print help information. |
 | `-V, --version` | None | None | Print version string. |
@@ -63,14 +63,15 @@ Example: `agent-run init --from-env SECRET_KEY --to /home/agent/.secrets/key`
 agent-run start [OPTIONS] <PROJECT> <PROMPT>
 ```
 
-Creates an isolated Git worktree and launches an `agy` agent in the background.
+Creates an isolated Git worktree and launches the configured engine (`agy` by default) in the background.
 
 | Option | Argument | Default | Meaning |
 | :--- | :--- | :--- | :--- |
 | `--ref` | `<REF>` | `HEAD` | Git ref or branch to branch worktree from. |
-| `--model` | `<MODEL>` | Server default | Model identifier passed to `agy`. |
+| `--model` | `<MODEL>` | Server default | Model identifier passed to the engine. |
 | `--effort` | `<EFFORT>` | Server default | Reasoning effort (`low`, `medium`, `high`). |
-| `--sandbox` | None | Disabled | Run `agy` in sandbox mode with restricted terminal access. |
+| `--engine` | `<ENGINE>` | Server default (`agy`) | Engine to run the job on (`agy`, `claude`, `opencode`, or an emulated backend). |
+| `--sandbox` | None | Disabled | Run the engine in sandbox mode with restricted terminal access. |
 | `--add-dir` | `<ADD_DIR>` | None | Additional directory to add to workspace (repeatable). |
 | `--print-timeout` | `<PRINT_TIMEOUT>` | None | Optional time limit for print mode. |
 | `--hindsight` | `<on\|off>` | Server default | Enable or disable Hindsight memory recall and retain for this job. |
@@ -81,9 +82,10 @@ Creates an isolated Git worktree and launches an `agy` agent in the background.
 | `--from-patch` | `<FROM_PATCH>` | None | Apply local Git patch file before starting agent. |
 | `--plan` | None | Disabled | Read-only mode; agent is instructed not to modify files. |
 | `--max-runtime` | `<MAX_RUNTIME>` | None (unlimited) unless `AGENT_RUN_MAX_RUNTIME` is set | Maximum wall-clock runtime (e.g. `30m`, `2h`) before SIGTERM/SIGKILL. |
+| `--jobset` | `<JOBSET>` | None | Jobset id the job belongs to; requires jobset creator credentials. |
 
 Exit status: 0 on success, 1 on error.
-Example: `agent-run start project-a "Fix tests" --model gemini-3.8-flash-medium --max-runtime 1h`
+Example: `agent-run start project-a "Fix tests" --max-runtime 1h`
 Example: `agent-run start project-a "Refactor the retry path to resume cleanly" --hindsight-query "retry resume worktree"`
 
 ## `status`
@@ -103,7 +105,7 @@ Example: `agent-run status a1b2c3d4`
 agent-run log [OPTIONS] <JOB_ID>
 ```
 
-Streams the entire captured stdout and stderr log of the job to stdout. Output is emitted raw without pretty rendering, mixing `agent-run` prefixed lines (`[<timestamp>] [<component>] ...`) with `agy` stream-json NDJSON event objects. The output updates live while the job is running as the agent executes steps. Structured step records can be extracted from the stream using `agent-run log <id> | grep '^{' | jq -c 'select(.event=="step_update") | .step_update | {step_index,state,step_type,tool_name}'`.
+Streams the entire captured stdout and stderr log of the job to stdout. Output is emitted raw without pretty rendering, mixing `agent-run` prefixed lines (`[<timestamp>] [<component>] ...`) with engine stream-json NDJSON event objects. The output updates live while the job is running as the agent executes steps. Structured step records can be extracted from the stream using `agent-run log <id> | grep '^{' | jq -c 'select(.event=="step_update") | .step_update | {step_index,state,step_type,tool_name}'`.
 
 Exit status: 0 on success, 1 on error.
 Example: `agent-run log a1b2c3d4`
@@ -114,7 +116,7 @@ Example: `agent-run log a1b2c3d4`
 agent-run tail [OPTIONS] <JOB_ID>
 ```
 
-Polls and streams the job's log output live until execution reaches a terminal state. Output is emitted raw without pretty rendering, mixing `agent-run` prefixed lines with `agy` stream-json NDJSON events. Because `agy` emits step records incrementally as work occurs, the stream updates live during execution.
+Polls and streams the job's log output live until execution reaches a terminal state. Output is emitted raw without pretty rendering, mixing `agent-run` prefixed lines with engine stream-json NDJSON events. Because the engine emits step records incrementally as work occurs, the stream updates live during execution.
 
 | Option | Argument | Default | Meaning |
 | :--- | :--- | :--- | :--- |
@@ -152,6 +154,7 @@ Lists known jobs with project name, creation age, status, and prompt preview.
 | Option | Argument | Default | Meaning |
 | :--- | :--- | :--- | :--- |
 | `--project` | `<PROJECT>` | None | Filter displayed jobs by project name. |
+| `--engine` | `<ENGINE>` | None | Filter displayed jobs by engine (`agy`, `claude`, `opencode`). |
 | `--status` | `<STATUS>` | None | Filter by job status (repeatable, comma-separated). |
 
 Exit status: 0 on success, 1 on error.
@@ -185,7 +188,7 @@ Example: `agent-run info`
 agent-run models [OPTIONS]
 ```
 
-Queries the server's `agy` binary and outputs supported model aliases and labels.
+Queries the server's configured engine binary and outputs supported model aliases and labels.
 
 Exit status: 0 on success, 1 on error.
 Example: `agent-run models`
@@ -204,7 +207,7 @@ Displays remaining model provider request quotas and reset windows.
 
 ### Daily Pacing
 
-For each bucket whose limit name contains `weekly`, `quota` computes the daily pace after the table rows: one text line `pacing: <group> weekly: used <U>%, day <N> of 7, allowance <A>% -> OVER PACE` (or `-> within pace`, `A` with one decimal). The JSON payload gains a `pacing` array of `{group, used_percent, window_day, allowance_percent (one decimal), over_pace}` objects, one per weekly bucket. Each over-pace entry also emits the stderr warning `warning: <group> weekly quota is over its daily pace (used <U>%, allowance <A>% on day <N> of 7): delegate to a Qwen task instead`; the low-remaining (<=10%) warnings are unchanged.
+For each bucket whose limit name contains `weekly`, `quota` computes the daily pace after the table rows: one text line `pacing: <group> weekly: used <U>%, day <N> of 7, allowance <A>% -> OVER PACE` (or `-> within pace`, `A` with one decimal). The JSON payload gains a `pacing` array of `{group, used_percent, window_day, allowance_percent (one decimal), over_pace}` objects, one per weekly bucket. Each over-pace entry also emits the stderr warning `warning: <group> weekly quota is over its daily pace (used <U>%, allowance <A>% on day <N> of 7): delegate to a Qwen task instead`; the low-remaining (<=10%) warnings are unchanged. When talking to a unified-quota worker (`quota.v2`), `quota` also prints `decision: mode=<mode>, can_use=<x.x>%, allowed=<bool> [(<reasons>)]` and passes through the `snapshots` and `decision` fields in `--json`.
 
 The allowance is the day-of-window times 100/7 percent, where the day-of-window is `7 -` whole days until the reset time, clamped to 1..=7 (a missing or unparseable reset time yields no pacing entry; `used_percent` is `100 - remaining_percent`). A bucket is over pace when its used percent is at or above the allowance.
 
@@ -244,7 +247,7 @@ Example: `agent-run kill a1b2c3d4`
 agent-run retry [OPTIONS] <JOB_ID>
 ```
 
-Relaunches `agy` in the existing worktree, resuming the conversation session.
+Relaunches the engine in the existing worktree, resuming the conversation session.
 
 | Option | Argument | Default | Meaning |
 | :--- | :--- | :--- | :--- |
@@ -254,6 +257,25 @@ Relaunches `agy` in the existing worktree, resuming the conversation session.
 
 Exit status: 0 on success, 1 on error.
 Example: `agent-run retry a1b2c3d4 --prompt "Fix compilation error in main.rs"`
+
+## `repair`
+
+```bash
+agent-run repair [OPTIONS] <JOB_ID>
+agent-run repair --all
+```
+
+Repairs a job's orphaned Git worktree, re-attaching it to agent-run's private repository; `--all` repairs every dangling worktree.
+
+| Option | Argument | Default | Meaning |
+| :--- | :--- | :--- | :--- |
+| `--all` | None | Disabled | Repair every dangling worktree instead of a single job (conflicts with `<JOB_ID>`). |
+
+Per job, the outcome is one of `repaired`, `healthy` (already attached), or `failed` with a reason; jobs started with `--from-worktree` are not managed and cannot be repaired. With `--all`, one line is printed per job and the JSON payload carries a `results` array of `{job_id, result, reason?}` objects.
+
+Exit status: 0 on success, 1 on error.
+Example: `agent-run repair a1b2c3d4`
+Example: `agent-run repair --all`
 
 ## `gc`
 
@@ -315,7 +337,7 @@ Spawns a new plan-mode agent in the target job's worktree to review its diff.
 | `--reviewer-model` | `<REVIEWER_MODEL>` | Server default | Model override for the reviewer agent. |
 
 Exit status: 0 on success, 1 on error.
-Example: `agent-run review a1b2c3d4 --reviewer-model claude-3-5-sonnet`
+Example: `agent-run review a1b2c3d4 --reviewer-model reviewer-model-x`
 
 ## `commit`
 
@@ -403,7 +425,7 @@ Example: `agent-run export a1b2c3d4 --out ./changes.patch`
 agent-run auth [OPTIONS]
 ```
 
-Initiates or completes an interactive OAuth flow for the server's `agy` binary.
+Initiates or completes an interactive OAuth flow for the server's configured engine.
 
 | Option | Argument | Default | Meaning |
 | :--- | :--- | :--- | :--- |
@@ -444,9 +466,9 @@ Example: `agent-run watch a1b2c3d4 --timeout 45m`
 agent-run remote-control <enable|disable|status>
 ```
 
-Manages the lifecycle of the `agy` remote-control daemon on the API server.
+Manages the lifecycle of the configured engine's remote-control daemon on the API server (`agy remote-control`, `claude remote-control`; an engine without native remote control answers 501).
 
-The instance name is picked up automatically from the hostname of the `agent-run-api` pod (for example `agent-run-api-7dd98d589f-9hbdd`); it cannot be set per call. It changes whenever the pod is replaced, so run `enable` again after a rollout. The commands require `AGENT_RUN_REMOTE_CONTROL` to be enabled on the server (see [Configuration](configuration.md)); otherwise the server answers 403 `remote_control_disabled`.
+The instance name is picked up automatically from the hostname of the API pod (for example `agent-run-api-7dd98d589f-9hbdd`); it cannot be set per call. It changes whenever the pod is replaced, so run `enable` again after a rollout. The commands require `AGENT_RUN_REMOTE_CONTROL` to be enabled on the server (see [Configuration](configuration.md)); otherwise the server answers 403 `remote_control_disabled`.
 
 | Option | Argument | Default | Meaning |
 | :--- | :--- | :--- | :--- |
@@ -454,4 +476,101 @@ The instance name is picked up automatically from the hostname of the `agent-run
 
 Exit status: 0 on success, 1 on error.
 Example: `agent-run remote-control status`
+
+## `jobset`
+
+```bash
+agent-run jobset <JOBSET_ID>
+```
+
+Ends a jobset named by its id: bumps its epoch, marks it ended (old credentials stop verifying) and persists the membership store. Requires the operator bearer token.
+
+Exit status: 0 on success, 1 on error.
+Example: `agent-run jobset my-prod-run`
+
+## `interrupt`
+
+```bash
+agent-run interrupt <JOB_ID>
+```
+
+Interrupts a running job (emulated process-group SIGTERM then SIGKILL). Unlike `kill`, no kill bookkeeping is recorded; the job stays resumable with `retry`.
+
+Exit status: 0 on success, 1 on error.
+Example: `agent-run interrupt a1b2c3d4`
+
+## `pause`
+
+```bash
+agent-run pause [OPTIONS] <JOB_ID>
+```
+
+Pauses or resumes a job's E4 emulation flag; messages queue while paused.
+
+| Option | Argument | Default | Meaning |
+| :--- | :--- | :--- | :--- |
+| `--paused` | `<true\|false>` | `true` | `true` pauses, `false` resumes. Given without a value it defaults to `true`. |
+
+Exit status: 0 on success, 1 on error.
+Example: `agent-run pause a1b2c3d4`
+Example: `agent-run pause a1b2c3d4 --paused false`
+
+## `message`
+
+```bash
+agent-run message <JOB_ID> <MESSAGE>
+```
+
+Delivers a message to a running job. Engines without a native mid-run channel (the batch harnesses) queue it to the job worktree's `.engine-message-queue`, delivered at the next turn.
+
+Exit status: 0 on success, 1 on error.
+Example: `agent-run message a1b2c3d4 "please fix the build error"`
+
+## `fork`
+
+```bash
+agent-run fork <JOB_ID>
+```
+
+Forks a job's worktree into a new run (emulated worktree copy seeded from the source job's worktree), returning the new run id.
+
+Exit status: 0 on success, 1 on error.
+Example: `agent-run fork a1b2c3d4`
+
+## `compact`
+
+```bash
+agent-run compact <JOB_ID>
+```
+
+Compacts a job's context (emulated summarise-then-restart).
+
+Exit status: 0 on success, 1 on error.
+Example: `agent-run compact a1b2c3d4`
+
+## `revert`
+
+```bash
+agent-run revert [OPTIONS] <JOB_ID>
+```
+
+Reverts a job's worktree to its latest engine checkpoint; an empty commit unreverts.
+
+| Option | Argument | Default | Meaning |
+| :--- | :--- | :--- | :--- |
+| `--commit` | `<COMMIT>` | Empty | Commit to revert to; empty restores the work `revert` discarded. |
+
+Exit status: 0 on success, 1 on error.
+Example: `agent-run revert a1b2c3d4 --commit aabbccdd`
+
+## `todo`
+
+```bash
+agent-run todo <JOB_ID>
+```
+
+Returns the job's structured todo list, collected from its event stream by the emulation layer.
+
+Exit status: 0 on success, 1 on error.
+Example: `agent-run todo a1b2c3d4`
 

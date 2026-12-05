@@ -271,12 +271,11 @@ async fn proxy_inner(state: TapState, provider_id: String, rest: String, req: Re
         if is_hop_by_hop(&name) {
             continue;
         }
-        if let Some(val) = resp.header(&name) {
-            if let (Ok(hn), Ok(hv)) = (
-                HeaderName::from_bytes(name.as_bytes()),
-                HeaderValue::from_str(val),
-            ) {
-                resp_headers.insert(hn, hv);
+        if let Ok(hn) = HeaderName::from_bytes(name.as_bytes()) {
+            for val in resp.all(&name) {
+                if let Ok(hv) = HeaderValue::from_str(val) {
+                    resp_headers.append(hn.clone(), hv);
+                }
             }
         }
     }
@@ -371,27 +370,26 @@ pub async fn spawn_opencode_tap_if_enabled(config: &crate::core::config::Config)
     {
         return None;
     }
-    let config_path = if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
-        if !xdg.trim().is_empty() {
-            PathBuf::from(xdg).join("opencode").join("opencode.json")
-        } else {
-            return None;
-        }
-    } else if let Ok(home) = std::env::var("HOME") {
-        PathBuf::from(home)
-            .join(".config")
-            .join("opencode")
-            .join("opencode.json")
-    } else {
-        return None;
-    };
     let mut providers_map = HashMap::new();
-    if let Ok(raw) = std::fs::read_to_string(&config_path) {
-        if let Ok(val) = serde_json::from_str::<Value>(&raw) {
-            for entry in crate::core::quota::providers::opencode::parse_opencode_providers(&val) {
-                providers_map.insert(entry.id.clone(), entry);
+    for config_path in crate::core::quota::providers::opencode::opencode_config_paths() {
+        let Ok(raw) = std::fs::read_to_string(&config_path) else {
+            continue;
+        };
+        let Ok(val) = serde_json::from_str::<Value>(&raw) else {
+            continue;
+        };
+        for entry in crate::core::quota::providers::opencode::parse_opencode_providers(&val) {
+            // Never treat a loopback URL (e.g. from a prior tap rewrite) as an upstream.
+            if entry.base_url.starts_with("http://127.0.0.1:")
+                || entry.base_url.starts_with("http://localhost:")
+            {
+                continue;
             }
+            providers_map.insert(entry.id.clone(), entry);
         }
+    }
+    if providers_map.is_empty() {
+        return None;
     }
     let tap_state = TapState::new(
         providers_map,
@@ -409,23 +407,23 @@ mod tests {
     fn rewrite_opencode_base_urls_golden() {
         let mut cfg = serde_json::json!({
             "provider": {
-                "chat-hydra": {
+                "chat-provider": {
                     "npm": "@ai-sdk/openai-compatible",
                     "options": {
-                        "baseURL": "https://chat-api.hydra1.hlrs.de/v1",
-                        "apiKey": "{env:HYDRA_API_KEY}"
+                        "baseURL": "https://chat.litellm.example.com/v1",
+                        "apiKey": "{env:CHAT_PROVIDER_API_KEY}"
                     }
                 }
             }
         });
         rewrite_opencode_base_urls(&mut cfg, 18080);
         assert_eq!(
-            cfg["provider"]["chat-hydra"]["options"]["baseURL"],
-            "http://127.0.0.1:18080/chat-hydra"
+            cfg["provider"]["chat-provider"]["options"]["baseURL"],
+            "http://127.0.0.1:18080/chat-provider"
         );
         assert_eq!(
-            cfg["provider"]["chat-hydra"]["options"]["apiKey"],
-            "{env:HYDRA_API_KEY}"
+            cfg["provider"]["chat-provider"]["options"]["apiKey"],
+            "{env:CHAT_PROVIDER_API_KEY}"
         );
     }
 }

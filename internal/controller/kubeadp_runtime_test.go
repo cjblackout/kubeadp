@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -25,6 +26,9 @@ import (
 func kubeadpTestScheme(t *testing.T) *runtime.Scheme {
 	t.Helper()
 	s := runtime.NewScheme()
+	if err := appsv1.AddToScheme(s); err != nil {
+		t.Fatal(err)
+	}
 	if err := corev1.AddToScheme(s); err != nil {
 		t.Fatal(err)
 	}
@@ -173,6 +177,13 @@ func TestBuildServerDeployment_ExplicitExecutorUsesKubeadpInit(t *testing.T) {
 		!strings.Contains(icCmd, "/tools/kubeadp-agent") ||
 		!strings.Contains(icCmd, "/tools/opencode") {
 		t.Errorf("kubeadp-init must copy kubeadp-agent, agent-run and opencode to /tools from the kubeadp image: %+v", podSpec.InitContainers[0])
+	}
+	// The prebaked @opencode-ai/plugin dependency tree must be copied to
+	// /tools too, so an explicit-executor worker can seed ~/.config/opencode
+	// without a multi-minute npm install (the 15 s models probe would kill
+	// it mid-flight).
+	if !strings.Contains(icCmd, OpenCodeDepsSrcPath) || !strings.Contains(icCmd, OpenCodeDepsDstPath) {
+		t.Errorf("kubeadp-init must copy the prebaked opencode dependency tree %s to %s: %s", OpenCodeDepsSrcPath, OpenCodeDepsDstPath, icCmd)
 	}
 
 	var c *corev1.Container

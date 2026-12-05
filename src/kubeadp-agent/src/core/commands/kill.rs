@@ -128,9 +128,9 @@ pub(crate) fn cmdline_matches_expected_targets(cmdline: &[u8], expected: &[&str]
 ///
 /// Verifies `/proc/<pid>/cmdline` or `/proc/<pid>/exe` still looks like an expected
 /// agent process: the engine the job actually used (`agy` for agy jobs, the
-/// `claude` harness for claude jobs), the always-on `sandbox-exec` wrapper both
-/// engines run under, the `agent-run`/`kubeadp-agent` launchers, or test
-/// runner processes like `sleep`.
+/// `claude` harness for claude jobs, `opencode` for opencode jobs), the
+/// always-on `sandbox-exec` wrapper every engine runs under, the
+/// `agent-run`/`kubeadp-agent` launchers, or test runner processes like `sleep`.
 ///
 /// Command basenames are compared against the launch-target tokens, so a
 /// `claude` job whose recorded PID is the `sandbox-exec` wrapper
@@ -141,9 +141,11 @@ pub(crate) fn cmdline_matches_expected_targets(cmdline: &[u8], expected: &[&str]
 pub(crate) fn is_pid_plausible_job_process(config: &Config, pid: u32) -> bool {
     let agy_stem = engine_stem(&config.agy_path);
     let claude_stem = engine_stem(&config.claude_path);
+    let opencode_stem = engine_stem(&config.opencode_path);
     let mut expected: Vec<&str> = vec![
         "agy",
         "claude",
+        "opencode",
         "sandbox-exec",
         "agent-run",
         "kubeadp-agent",
@@ -156,6 +158,9 @@ pub(crate) fn is_pid_plausible_job_process(config: &Config, pid: u32) -> bool {
     }
     if !claude_stem.is_empty() {
         expected.push(claude_stem.as_str());
+    }
+    if !opencode_stem.is_empty() {
+        expected.push(opencode_stem.as_str());
     }
 
     let cmdline_path = format!("/proc/{}/cmdline", pid);
@@ -738,6 +743,9 @@ mod tests {
             hindsight_query: None,
             sandbox_info: None,
             engine: None,
+            finished_at: None,
+
+            forked_from: None,
         };
         meta.save(&state_dir).unwrap();
 
@@ -954,7 +962,10 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             sandbox_info: None,
+            finished_at: None,
             engine: None,
+
+            forked_from: None,
         };
         meta.save(&state_dir).unwrap();
 
@@ -1071,8 +1082,11 @@ mod tests {
             max_runtime: None,
             started_at: None,
             hindsight_query: None,
+            finished_at: None,
             sandbox_info: None,
             engine: None,
+
+            forked_from: None,
         };
         meta.save(&state_dir).unwrap();
 
@@ -1162,9 +1176,12 @@ mod tests {
             proxy: None,
             max_runtime: None,
             started_at: None,
+            finished_at: None,
             hindsight_query: None,
             sandbox_info: None,
             engine: None,
+
+            forked_from: None,
         };
         meta.save(&state_dir).unwrap();
 
@@ -1248,10 +1265,13 @@ mod tests {
             hindsight_bank: None,
             proxy: None,
             max_runtime: None,
+            finished_at: None,
             started_at: None,
             hindsight_query: None,
             sandbox_info: None,
             engine: None,
+
+            forked_from: None,
         };
         meta.save(&state_dir).unwrap();
 

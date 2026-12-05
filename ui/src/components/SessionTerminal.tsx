@@ -1,10 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
-import { ClipboardAddon } from '@xterm/addon-clipboard';
-import { WebglAddon } from '@xterm/addon-webgl';
-import { WebLinksAddon } from '@xterm/addon-web-links';
-import '@xterm/xterm/css/xterm.css';
+import { createXterm } from '../utils/terminal';
 import { getToken } from '../auth';
 
 export interface SessionState {
@@ -137,7 +134,9 @@ function SessionTerminal({ namespace, sessionName, exists = true, phase, control
       attemptsRef.current = 0;
       setConnected(true);
       setReconnecting(false);
-      setBanner(null);
+      if (m === 'rw') {
+        setBanner(null);
+      }
       const dims = fitAddonRef.current?.proposeDimensions();
       if (dims && ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ type: 'resize', cols: dims.cols, rows: dims.rows }));
@@ -185,44 +184,27 @@ function SessionTerminal({ namespace, sessionName, exists = true, phase, control
     ws.onerror = () => {
       // Handshake failure; onclose follows and drives the failure handling.
     };
-
-    // Keystrokes: only a rw writer may send terminal input.
-    terminalRef.current?.onData((data) => {
-      if (modeRef.current !== 'rw') return;
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.send(new TextEncoder().encode(data));
-      }
-    });
   };
 
   // Initialize the xterm instance once.
   useEffect(() => {
+    unmountRef.current = false;
     if (!termRef.current) return;
 
-    const term = new Terminal({
-      cursorBlink: true,
-      fontSize: 13,
-      fontFamily: 'ui-monospace, "SF Mono", Menlo, Monaco, "Cascadia Mono", monospace',
-      theme: {
-        background: '#0c0a09',
-        foreground: '#e7e5e4',
-        cursor: '#10b981',
-        selectionBackground: '#44403c',
-      },
-    });
-
-    const fitAddon = new FitAddon();
-    term.loadAddon(fitAddon);
-    term.loadAddon(new ClipboardAddon());
-    term.loadAddon(new WebLinksAddon());
-    term.open(termRef.current);
-    try { term.loadAddon(new WebglAddon()); } catch { /* fallback to canvas renderer */ }
-    fitAddon.fit();
+    const { term, fitAddon } = createXterm(termRef.current);
 
     terminalRef.current = term;
     fitAddonRef.current = fitAddon;
 
-    term.onResize(({ cols, rows }) => {
+    const dataDisposable = term.onData((data) => {
+      if (modeRef.current !== 'rw') return;
+      const ws = wsRef.current;
+      if (ws?.readyState === WebSocket.OPEN) {
+        ws.send(new TextEncoder().encode(data));
+      }
+    });
+
+    const resizeDisposable = term.onResize(({ cols, rows }) => {
       const ws = wsRef.current;
       if (ws?.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ type: 'resize', cols, rows }));
@@ -233,6 +215,8 @@ function SessionTerminal({ namespace, sessionName, exists = true, phase, control
       unmountRef.current = true;
       genRef.current += 1;
       clearReconnectTimer();
+      dataDisposable?.dispose();
+      resizeDisposable?.dispose();
       if (wsRef.current) {
         const old = wsRef.current;
         old.onopen = old.onmessage = old.onclose = old.onerror = null;
@@ -268,20 +252,21 @@ function SessionTerminal({ namespace, sessionName, exists = true, phase, control
       setAttachError({ code: 'not_running' });
       return;
     }
-    const dialKey = `${mode}|${exists}|${running}`;
+    const dialKey = `${namespace}|${sessionName}|${mode}|${exists}|${running}`;
     if (dialKeyRef.current === dialKey && wsRef.current) return;
     dialKeyRef.current = dialKey;
     clearReconnectTimer();
     setReconnecting(false);
     connectFor(mode, genRef.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, exists, phase]);
+  }, [namespace, sessionName, mode, exists, phase]);
 
   // Retry button: drop the sticky error and dial again.
   const retry = () => {
     attemptsRef.current = 0;
     dialKeyRef.current = '';
     setAttachError(null);
+    setBanner(null);
     setReconnecting(false);
     connectFor(modeRef.current, genRef.current);
   };
@@ -325,48 +310,59 @@ function SessionTerminal({ namespace, sessionName, exists = true, phase, control
       ].filter(Boolean).join(' · ')
     : null;
 
-  const terminalBody = showEmptyState ? (
-    <div className="flex-1 min-h-0 flex items-center justify-center p-6">
-      <div className="max-w-md text-center space-y-3">
-        <div className="w-10 h-10 mx-auto rounded-full bg-amber-500/10 border border-amber-500/20 flex items-center justify-center">
-          <svg className="w-5 h-5 text-amber-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M12 9v4M12 17h.01" />
-            <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z" />
-          </svg>
+  // Keep the xterm container mounted so transitioning out of the empty state
+  // does not detach xterm from the DOM.
+  useEffect(() => {
+    if (!showEmptyState) {
+      fitAddonRef.current?.fit();
+    }
+  }, [showEmptyState]);
+
+  const terminalBody = (
+    <div className="flex-1 min-h-0 flex flex-col min-w-0 w-full">
+      {showEmptyState && (
+        <div className="flex-1 min-h-0 flex items-center justify-center p-6 w-full min-w-0">
+          <div className="w-full max-w-md text-center space-y-3">
+            <div className="w-10 h-10 mx-auto rounded-full bg-amber-500/10 border border-amber-500/20 flex items-center justify-center">
+              <svg className="w-5 h-5 text-amber-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 9v4M12 17h.01" />
+                <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z" />
+              </svg>
+            </div>
+            <div>
+              <p className="text-sm font-medium text-stone-200">
+                {attachError.code === 'session_not_found' && 'Session not found'}
+                {attachError.code === 'not_running' && 'Session is not running'}
+              </p>
+              <p className="text-xs text-stone-500 mt-1">
+                {attachError.code === 'not_running'
+                  ? 'Start the session to attach a terminal. The ring log keeps working meanwhile.'
+                  : 'The session was deleted or never existed.'}
+              </p>
+            </div>
+            <div className="flex items-center justify-center gap-2">
+              {attachError.code !== 'session_not_found' && (
+                <button
+                  onClick={retry}
+                  className="px-3 py-1.5 text-xs font-medium text-white bg-emerald-600 rounded-lg hover:bg-emerald-700"
+                >
+                  Retry
+                </button>
+              )}
+              {onViewLog && (
+                <button
+                  onClick={onViewLog}
+                  className="px-3 py-1.5 text-xs font-medium text-stone-300 bg-stone-800 border border-stone-700 rounded-lg hover:bg-stone-700"
+                >
+                  View Log
+                </button>
+              )}
+            </div>
+          </div>
         </div>
-        <div>
-          <p className="text-sm font-medium text-stone-200">
-            {attachError.code === 'session_not_found' && 'Session not found'}
-            {attachError.code === 'not_running' && 'Session is not running'}
-          </p>
-          <p className="text-xs text-stone-500 mt-1">
-            {attachError.code === 'not_running'
-              ? 'Start the session to attach a terminal. The ring log keeps working meanwhile.'
-              : 'The session was deleted or never existed.'}
-          </p>
-        </div>
-        <div className="flex items-center justify-center gap-2">
-          {attachError.code !== 'session_not_found' && (
-            <button
-              onClick={retry}
-              className="px-3 py-1.5 text-xs font-medium text-white bg-emerald-600 rounded-lg hover:bg-emerald-700"
-            >
-              Retry
-            </button>
-          )}
-          {onViewLog && (
-            <button
-              onClick={onViewLog}
-              className="px-3 py-1.5 text-xs font-medium text-stone-300 bg-stone-800 border border-stone-700 rounded-lg hover:bg-stone-700"
-            >
-              View Log
-            </button>
-          )}
-        </div>
-      </div>
+      )}
+      <div ref={termRef} className={showEmptyState ? 'hidden' : 'flex-1 min-h-0 min-w-0 w-full'} />
     </div>
-  ) : (
-    <div ref={termRef} className="flex-1 min-h-0" />
   );
 
   return (
@@ -379,7 +375,7 @@ function SessionTerminal({ namespace, sessionName, exists = true, phase, control
         className={
           maximized
             ? 'always-dark fixed inset-3 z-50 bg-stone-950 flex flex-col rounded-2xl overflow-hidden shadow-2xl ring-1 ring-white/10'
-            : 'always-dark bg-stone-950 rounded-xl overflow-hidden border border-stone-800 flex flex-col'
+            : 'always-dark bg-stone-950 rounded-xl overflow-hidden border border-stone-800 flex flex-col w-full min-w-0 max-w-full'
         }
         style={maximized ? { animation: 'panel-maximize 0.2s cubic-bezier(0.16, 1, 0.3, 1)' } : undefined}
       >
@@ -461,7 +457,7 @@ function SessionTerminal({ namespace, sessionName, exists = true, phase, control
 
         {/* Terminal container */}
         <div
-          className={maximized ? 'flex-1 min-h-0 flex flex-col' : 'flex flex-col'}
+          className={maximized ? 'flex-1 min-h-0 flex flex-col w-full min-w-0' : 'flex flex-col w-full min-w-0 max-w-full'}
           style={maximized ? undefined : { height: '480px' }}
         >
           {terminalBody}

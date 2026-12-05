@@ -87,6 +87,25 @@ export interface WorkerJobStatus {
   todo?: TodoItem[];
   pendingPermissions?: number;
   lastAction?: JobAction;
+  live?: {
+    pidAlive?: boolean;
+    pidStartTimeMatch?: boolean;
+    lastActivityAt?: string;
+    childCount?: number;
+    busyChild?: boolean;
+  };
+}
+
+export interface JobStallStatus {
+  enabled?: boolean;
+  phase?: string;
+  attempt?: number;
+  maxRetries?: number;
+  lastStalledAt?: string;
+  nextActionAt?: string;
+  lastRecoveredAt?: string;
+  abortedAt?: string;
+  message?: string;
 }
 
 export interface Job {
@@ -101,6 +120,7 @@ export interface Job {
   session?: SessionInfo;
   jobId?: string;
   worker?: WorkerJobStatus;
+  stall?: JobStallStatus;
   actionRequests?: JobActionRequest[];
   actions?: JobAction[];
   startTime?: string;
@@ -418,13 +438,16 @@ export interface ModelEntry {
 }
 
 export interface QuotaEntry {
+  name: string;
+  used?: number;
   limit?: number;
   remaining?: number;
-  reset?: string;
+  percent?: number;
 }
 
 export interface QuotaResponse {
-  groups?: Record<string, QuotaEntry>;
+  buckets?: QuotaEntry[];
+  fetched_at?: string;
 }
 
 export type QuotaEnforcement = 'Off' | 'Audit' | 'Warn' | 'Strict';
@@ -498,9 +521,14 @@ export interface AgentQuotaSummary {
 }
 
 export interface ProjectEntry {
-  id: string;
   name: string;
   path?: string;
+  source?: string;
+  branch?: string;
+  head?: string;
+  shallow?: boolean;
+  checkout_time?: string;
+  jobs_count?: number;
 }
 
 // WorkerJob is a job record of the Agent's kubeadp-agent worker (REST: agents/{name}/worker/jobs).
@@ -520,6 +548,48 @@ export interface AuthStatusResponse {
   authenticated: boolean;
   user?: string;
   engines?: Record<string, string>;
+}
+
+/**
+ * The result of starting a worker's NATIVE engine login flow.
+ *
+ * The worker wire returns the engine's OAuth URL under `oauth_url` (snake
+ * case, matching the agy-era contract); the UI normalizes it to `url`. For a
+ * device-code engine (opencode) `code` is the verification code the user
+ * must enter on the provider's page; `engine` names the engine that owns the
+ * flow so the UI can render engine-specific guidance.
+ */
+export interface AuthStartResponse {
+  /** true when the engine already holds valid credentials (nothing to do). */
+  authenticated?: boolean;
+  /** The OAuth / device URL the user should open (normalized from `oauth_url`). */
+  url?: string;
+  /** The raw snake-case OAuth URL carried by the worker wire (agy-era contract). */
+  oauth_url?: string;
+  /** The device/verification code to enter on the provider's page, when the
+   *  engine's NATIVE flow is a device-code flow (opencode). */
+  code?: string;
+  /** The engine that owns the flow ("agy" | "opencode" | "claude"). */
+  engine?: string;
+  /** Engine guidance / instructions printed during the flow start. */
+  prompt?: string;
+}
+
+export interface AuthStartRequest {
+  provider?: string;
+  method?: string;
+}
+
+/**
+ * Normalizes the worker's `oauth_url` (snake case, agy-era wire contract) into
+ * the camelCase `url` the rest of the UI consumes, so the auth tab can render
+ * the actionable link regardless of engine.
+ */
+export function normalizeAuthStart(res: AuthStartResponse): AuthStartResponse {
+  if (!res.url && res.oauth_url) {
+    res.url = res.oauth_url;
+  }
+  return res;
 }
 
 export interface RemoteControlStatusResponse {
@@ -613,6 +683,7 @@ export interface Agent {
   conditions?: Condition[];
   serverStatus?: ServerStatusInfo;
   workerStatus?: WorkerStatus;
+  persistence?: CreatePersistenceConfig;
 }
 
 export interface AgentTemplate {
@@ -648,15 +719,14 @@ export interface AgentSessionSpec {
   repoRef?: string;
   sessionID?: string;
   remoteName?: string;
-  engine?: string;
-  claudeArgs?: string;
+  claudeArgs?: string[];
   instructionsName?: string;
   instructionsKey?: string;
   sandbox?: boolean;
-  grantsServiceAccount?: string;
+  grantsServiceAccount?: boolean;
   grantsROPaths?: string[];
   grantsRWPaths?: string[];
-  grantsEnv?: Record<string, string>;
+  grantsEnv?: string[];
   readinessPollSecs?: number;
   hangTimeoutSecs?: number;
   killGraceSecs?: number;
@@ -738,8 +808,6 @@ export interface TeamListResponse {
 export interface CreateAgentSessionRequest {
   name: string;
   agentName: string;
-  engine?: string;
-  instructionsFile?: string;
   sandbox?: boolean;
 }
 
@@ -781,9 +849,8 @@ export interface ConfigResponse {
   jobDefaults?: {
     model?: string;
     effort?: string;
-    timeout?: string;
-    plan?: boolean;
     sandbox?: boolean;
+    proxy?: string;
   };
   labels?: Record<string, string>;
 }
@@ -1163,8 +1230,12 @@ export const api = {
   getJobPermissions: (namespace: string, name: string) =>
     request<string[]>(`/namespaces/${namespace}/jobs/${name}/permissions`),
 
-  getJobExportUrl: (namespace: string, name: string) =>
-    `${API_BASE}/namespaces/${namespace}/jobs/${name}/export`,
+  getJobExportUrl: (namespace: string, name: string, message?: string) => {
+    const p = new URLSearchParams();
+    if (message) p.set('message', message);
+    const q = p.toString();
+    return `${API_BASE}/namespaces/${namespace}/jobs/${name}/export${q ? `?${q}` : ''}`;
+  },
 
   getJobEventsUrl: (namespace: string, name: string) =>
     `${API_BASE}/namespaces/${namespace}/jobs/${name}/events`,
@@ -1567,8 +1638,11 @@ export const api = {
   getAgentWorkerAuthStatus: (namespace: string, name: string) =>
     request<AuthStatusResponse>(`/namespaces/${namespace}/agents/${name}/worker/auth/status`),
 
-  startAgentWorkerAuth: (namespace: string, name: string) =>
-    request<{ url?: string; code?: string }>(`/namespaces/${namespace}/agents/${name}/worker/auth/start`, { method: 'POST' }),
+  startAgentWorkerAuth: (namespace: string, name: string, req?: AuthStartRequest) =>
+    request<AuthStartResponse>(`/namespaces/${namespace}/agents/${name}/worker/auth/start`, {
+      method: 'POST',
+      body: JSON.stringify(req || {}),
+    }).then((res) => normalizeAuthStart(res)),
 
   submitAgentWorkerAuthCode: (namespace: string, name: string, code: string) =>
     request<{ status: string }>(`/namespaces/${namespace}/agents/${name}/worker/auth/code`, {

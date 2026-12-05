@@ -33,6 +33,19 @@ pub async fn run() -> Result<()> {
         );
     }
 
+    // Migrate a pre-upgrade ("flat") workspace to the projects/ layout: move
+    // repositories still checked out directly under the workspace root into
+    // projects/ (keeping a compat symlink at the old path). Best effort, never
+    // fatal; repo-sync checkouts are re-pointed, data is never deleted.
+    match crate::core::workspace_layout::migrate_workspace_layout(&config.workspace_root) {
+        Ok(0) => {}
+        Ok(n) => eprintln!(
+            "agent-run-api: workspace layout: migrated {n} project checkout(s) into {}",
+            crate::core::workspace_layout::projects_dir(&config.workspace_root).display()
+        ),
+        Err(e) => eprintln!("agent-run-api: warning: workspace layout migration: {e} (continuing)"),
+    }
+
     // agy's home (~/.gemini/config) is created here as the server's uid, so a root-owned
     // directory created by a kubelet subPath mount cannot block agy. Never fatal.
     let home = std::path::PathBuf::from(
@@ -204,7 +217,10 @@ pub async fn run() -> Result<()> {
             // the engine-aware runner and reports its capabilities) so
             // /api/v1/jobs and /api/v1/capabilities resolve them through the
             // trait (E3/E5).
-            let mut registry = crate::engine::AgyEngine::build_registry(Arc::clone(&state));
+            let mut registry = crate::engine::AgyEngine::build_registry_with_auth(
+                Arc::clone(&state),
+                Arc::clone(&auth),
+            );
             // The claude job engine's capabilities and registry presence come
             // from the trait; the launcher is the engine-aware runner
             // (`meta.engine == "claude"`), not the trait's in-memory driver.
@@ -228,6 +244,10 @@ pub async fn run() -> Result<()> {
             // /api/v1/jobs control route answers 501 because of the engine.
             registry.enable_all_emulated();
             let engines = std::sync::Arc::new(registry);
+            // Warm the opencode models cache in the background so the first
+            // client /api/v1/models call does not pay a cold-start probe and
+            // answer 503 not_ready (KA-111).
+            crate::engine::opencode::warm_opencode_models_cache(&state);
             server::obs::add_observability(
                 server::router_with_engines(state.clone(), auth, rc_state.clone(), engines),
                 auth_state.clone(),
@@ -303,8 +323,11 @@ pub async fn run() -> Result<()> {
         .await
         .with_context(|| format!("failed to bind {listen}"))?;
 
-    let (start_supervisor, warning) =
-        supervisor::should_start_supervisor(state.remote_control, state.remote_control_autostart);
+    let (start_supervisor, warning) = supervisor::should_start_supervisor(
+        state.remote_control,
+        state.remote_control_autostart,
+        state.default_engine.as_deref(),
+    );
     if let Some(msg) = warning {
         eprintln!("agent-run-api: warning: {msg}");
     }

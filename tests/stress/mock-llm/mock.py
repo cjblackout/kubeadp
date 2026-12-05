@@ -1,0 +1,52 @@
+import json,time,sys
+from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+class H(BaseHTTPRequestHandler):
+    def log_message(s, *a):
+        code = a[2] if len(a) > 2 else 0
+        sys.stderr.write("%s %s -> %s\n" % (s.command, s.path, code))
+    def _j(s,o,c=200):
+        b=json.dumps(o).encode();s.send_response(c);s.send_header('content-type','application/json');s.send_header('content-length',str(len(b)));s.end_headers();s.wfile.write(b)
+    def do_GET(s):
+        s._j({"object":"list","data":[{"id":"mock","object":"model"}]})
+    def do_POST(s):
+        n=int(s.headers.get('content-length',0));req=json.loads(s.rfile.read(n) or b'{}')
+        txt="MOCK-OK"
+        import re
+        msgs=req.get('messages',[])
+        def text_of(m):
+            c=m.get('content')
+            return c if isinstance(c,str) else " ".join(p.get('text','') for p in (c or []) if isinstance(p,dict))
+        cmd=None
+        tool=None
+        for i in range(len(msgs)-1,-1,-1):
+            m=msgs[i]
+            if m['role']=='tool': break
+            if m['role']=='user':
+                mm=re.search(r'RUN: (.*)',text_of(m))
+                if mm: cmd=mm.group(1).strip().rstrip('"').replace('\\"','"')
+                mt=re.search(r'(?m)^"?TOOL: (\S+) (\{.*\})',text_of(m))
+                if mt: tool=(mt.group(1),mt.group(2).strip().replace('\\"','"'))
+                break
+        open('/tmp/req.log','a').write(json.dumps({"cmd":cmd,"tool":tool,"tools":[t.get('function',{}).get('name') for t in req.get('tools',[])][:40],"last":[(m['role'],text_of(m)[:(2500 if m['role']=='tool' else 300)]) for m in msgs[-3:]]})+"\n")
+        if "SLOW" in json.dumps(req): time.sleep(180)
+        if "FAIL500" in json.dumps(req):
+            s._j({"error": {"message": "mock-llm simulated 500", "type": "server_error"}}, 500)
+            return
+        if req.get('stream'):
+            s.send_response(200);s.send_header('content-type','text/event-stream');s.end_headers()
+            def ev(d): s.wfile.write(b"data: "+json.dumps(d).encode()+b"\n\n");s.wfile.flush()
+            base={"id":"c1","object":"chat.completion.chunk","created":int(time.time()),"model":"mock"}
+            if tool and any(t.get('function',{}).get('name')==tool[0] for t in req.get('tools',[])):
+                ev({**base,"choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_2","type":"function","function":{"name":tool[0],"arguments":tool[1]}}]},"finish_reason":None}]})
+                ev({**base,"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}})
+            elif cmd and any(t.get('function',{}).get('name')=='bash' for t in req.get('tools',[])):
+                ev({**base,"choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"bash","arguments":json.dumps({"command":cmd,"description":"run"})}}]},"finish_reason":None}]})
+                ev({**base,"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}})
+            else:
+                ev({**base,"choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":None}]})
+                ev({**base,"choices":[{"index":0,"delta":{"content":txt},"finish_reason":None}]})
+                ev({**base,"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}})
+            s.wfile.write(b"data: [DONE]\n\n")
+        else:
+            s._j({"id":"c1","object":"chat.completion","model":"mock","choices":[{"index":0,"message":{"role":"assistant","content":txt},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}})
+ThreadingHTTPServer(('0.0.0.0',8000),H).serve_forever()

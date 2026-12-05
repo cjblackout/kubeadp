@@ -105,7 +105,7 @@ func (h *JobSessionHandler) GetSession(w http.ResponseWriter, r *http.Request) {
 	serverURL, sessionID, token, err := h.resolveJobSessionURL(ctx, namespace, jobName)
 	if err != nil {
 		sessionLog.Error(err, "Failed to resolve session", "namespace", namespace, "job", jobName)
-		writeError(w, http.StatusBadGateway, "Cannot resolve job session", err.Error())
+		writeResolveError(w, err)
 		return
 	}
 
@@ -136,7 +136,7 @@ func (h *JobSessionHandler) GetSessionMessages(w http.ResponseWriter, r *http.Re
 	serverURL, sessionID, token, err := h.resolveJobSessionURL(ctx, namespace, jobName)
 	if err != nil {
 		sessionLog.Error(err, "Failed to resolve session", "namespace", namespace, "job", jobName)
-		writeError(w, http.StatusBadGateway, "Cannot resolve job session", err.Error())
+		writeResolveError(w, err)
 		return
 	}
 

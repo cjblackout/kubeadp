@@ -17,6 +17,7 @@ import (
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
 	fakekubeadp "github.com/cjblackout/kubeadp/internal/kubeadp/fake"
+	"github.com/cjblackout/kubeadp/internal/teams"
 	ctrl "sigs.k8s.io/controller-runtime"
 )
 
@@ -132,7 +133,7 @@ func TestAdoptionCreatesJobCR(t *testing.T) {
 	if got.Spec.AgentRef == nil || got.Spec.AgentRef.Name != "worker" {
 		t.Fatalf("unexpected agentRef %+v", got.Spec.AgentRef)
 	}
-	if got.Labels["origin"] != "session" || got.Labels["team"] != "team" || got.Labels[AdoptionLabelApp] != "true" {
+	if got.Labels[teams.OriginLabel] != "session" || got.Labels[teams.TeamLabel] != "team" || got.Labels[teams.OriginSessionLabel] != "jobset-1" || got.Labels[AdoptionLabelApp] != "true" {
 		t.Fatalf("unexpected labels %+v", got.Labels)
 	}
 	if got.Annotations[kubeadpv1alpha1.AnnotationAdoptedFrom] != "jobset-1" {

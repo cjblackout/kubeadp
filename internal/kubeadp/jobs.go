@@ -12,7 +12,33 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 )
+
+// TolerantDecodeFallbacks counts how many times worker JSON decoding fell back
+// to field-by-field tolerant decoding due to a wrong-typed optional field.
+var TolerantDecodeFallbacks atomic.Uint64
+
+// TolerantDecodeFallbackCount returns the total number of tolerant decode fallbacks.
+func TolerantDecodeFallbackCount() uint64 {
+	return TolerantDecodeFallbacks.Load()
+}
+
+// JobLiveness carries optional liveness evidence reported by the worker.
+// Nil pointer fields represent "unknown", never "false".
+type JobLiveness struct {
+	PIDAlive          *bool  `json:"pid_alive,omitempty"`
+	PIDStartTimeMatch *bool  `json:"pid_start_time_match,omitempty"`
+	LastActivityAt    string `json:"last_activity_at,omitempty"`
+	// HasBusyChild is true when the worker observed at least one live
+	// (non-zombie) descendant process at the sample time. A job with a busy
+	// child is never considered stalled even when idle. Nil means the worker
+	// could not assess children (e.g. /proc unavailable) -- stall detection
+	// then falls back to the idle-time rule and treats the job conservatively.
+	HasBusyChild *bool `json:"busy_child,omitempty"`
+	// ChildCount is the number of live descendant processes observed, when known.
+	ChildCount *int32 `json:"child_count,omitempty"`
+}
 
 // StartRequest is the request body for POST /api/v1/jobs.
 type StartRequest struct {
@@ -38,19 +64,28 @@ type StartRequest struct {
 
 // Job represents the job record returned by Start, Get, and List.
 type Job struct {
-	JobID       string          `json:"job_id"`
-	Status      string          `json:"status"`
-	Project     string          `json:"project,omitempty"`
-	Prompt      string          `json:"prompt,omitempty"`
-	Engine      string          `json:"engine,omitempty"`
-	CreatedAt   string          `json:"created_at,omitempty"`
-	StartedAt   string          `json:"started_at,omitempty"`
-	CompletedAt string          `json:"completed_at,omitempty"`
-	ExitCode    *int            `json:"exit_code,omitempty"`
-	Error       string          `json:"error,omitempty"`
-	JobsetID    string          `json:"jobset_id,omitempty"`
-	Origin      string          `json:"origin,omitempty"`
-	Raw         json.RawMessage `json:"-"`
+	JobID          string          `json:"job_id"`
+	Status         string          `json:"status"`
+	Project        string          `json:"project,omitempty"`
+	Prompt         string          `json:"prompt,omitempty"`
+	Engine         string          `json:"engine,omitempty"`
+	Model          string          `json:"model,omitempty"`
+	Branch         string          `json:"branch,omitempty"`
+	Worktree       string          `json:"worktree_path,omitempty"`
+	ConversationID string          `json:"conversation_id,omitempty"`
+	CreatedAt      string          `json:"created_at,omitempty"`
+	StartedAt      string          `json:"started_at,omitempty"`
+	CompletedAt    string          `json:"completed_at,omitempty"`
+	FinishedAt     string          `json:"finished_at,omitempty"`
+	ElapsedSeconds int64           `json:"elapsed_seconds,omitempty"`
+	Commit         string          `json:"commit,omitempty"`
+	Commits        []string        `json:"commits,omitempty"`
+	ExitCode       *int            `json:"exit_code,omitempty"`
+	Error          string          `json:"error,omitempty"`
+	JobsetID       string          `json:"jobset_id,omitempty"`
+	Origin         string          `json:"origin,omitempty"`
+	Live           *JobLiveness    `json:"live,omitempty"`
+	Raw            json.RawMessage `json:"-"`
 }
 
 // UnmarshalJSON implements custom unmarshaling to handle { "job": { ... } } or flat { "job_id": ... }
@@ -58,34 +93,52 @@ func (j *Job) UnmarshalJSON(b []byte) error {
 	j.Raw = append(j.Raw[:0], b...)
 	var wrapper struct {
 		Job *struct {
-			JobID       string `json:"job_id"`
-			Status      string `json:"status"`
-			Project     string `json:"project"`
-			Prompt      string `json:"prompt"`
-			Engine      string `json:"engine"`
-			CreatedAt   string `json:"created_at"`
-			StartedAt   string `json:"started_at"`
-			CompletedAt string `json:"completed_at"`
-			ExitCode    *int   `json:"exit_code"`
-			Error       string `json:"error"`
-			JobsetID    string `json:"jobset_id"`
-			Origin      string `json:"origin"`
+			JobID          string       `json:"job_id"`
+			Status         string       `json:"status"`
+			Project        string       `json:"project"`
+			Prompt         string       `json:"prompt"`
+			Engine         string       `json:"engine"`
+			Model          string       `json:"model"`
+			Branch         string       `json:"branch"`
+			Worktree       string       `json:"worktree_path"`
+			ConversationID string       `json:"conversation_id"`
+			CreatedAt      string       `json:"created_at"`
+			StartedAt      string       `json:"started_at"`
+			CompletedAt    string       `json:"completed_at"`
+			FinishedAt     string       `json:"finished_at"`
+			ElapsedSeconds int64        `json:"elapsed_seconds"`
+			Commit         string       `json:"commit"`
+			Commits        []string     `json:"commits"`
+			ExitCode       *int         `json:"exit_code"`
+			Error          string       `json:"error"`
+			JobsetID       string       `json:"jobset_id"`
+			Origin         string       `json:"origin"`
+			Live           *JobLiveness `json:"live"`
 		} `json:"job"`
-		JobID       string `json:"job_id"`
-		Status      string `json:"status"`
-		Project     string `json:"project"`
-		Prompt      string `json:"prompt"`
-		Engine      string `json:"engine"`
-		CreatedAt   string `json:"created_at"`
-		StartedAt   string `json:"started_at"`
-		CompletedAt string `json:"completed_at"`
-		ExitCode    *int   `json:"exit_code"`
-		Error       string `json:"error"`
-		JobsetID    string `json:"jobset_id"`
-		Origin      string `json:"origin"`
+		JobID          string       `json:"job_id"`
+		Status         string       `json:"status"`
+		Project        string       `json:"project"`
+		Prompt         string       `json:"prompt"`
+		Engine         string       `json:"engine"`
+		Model          string       `json:"model"`
+		Branch         string       `json:"branch"`
+		Worktree       string       `json:"worktree_path"`
+		ConversationID string       `json:"conversation_id"`
+		CreatedAt      string       `json:"created_at"`
+		StartedAt      string       `json:"started_at"`
+		CompletedAt    string       `json:"completed_at"`
+		FinishedAt     string       `json:"finished_at"`
+		ElapsedSeconds int64        `json:"elapsed_seconds"`
+		Commit         string       `json:"commit"`
+		Commits        []string     `json:"commits"`
+		ExitCode       *int         `json:"exit_code"`
+		Error          string       `json:"error"`
+		JobsetID       string       `json:"jobset_id"`
+		Origin         string       `json:"origin"`
+		Live           *JobLiveness `json:"live"`
 	}
 	if err := json.Unmarshal(b, &wrapper); err != nil {
-		return err
+		return j.unmarshalTolerant(b)
 	}
 	if wrapper.Job != nil {
 		j.JobID = wrapper.Job.JobID
@@ -93,31 +146,146 @@ func (j *Job) UnmarshalJSON(b []byte) error {
 		j.Project = wrapper.Job.Project
 		j.Prompt = wrapper.Job.Prompt
 		j.Engine = wrapper.Job.Engine
+		j.Model = wrapper.Job.Model
+		j.Branch = wrapper.Job.Branch
+		j.Worktree = wrapper.Job.Worktree
+		j.ConversationID = wrapper.Job.ConversationID
 		j.CreatedAt = wrapper.Job.CreatedAt
 		j.StartedAt = wrapper.Job.StartedAt
 		j.CompletedAt = wrapper.Job.CompletedAt
+		j.FinishedAt = wrapper.Job.FinishedAt
+		j.ElapsedSeconds = wrapper.Job.ElapsedSeconds
+		j.Commit = wrapper.Job.Commit
+		j.Commits = wrapper.Job.Commits
 		j.ExitCode = wrapper.Job.ExitCode
 		j.Error = wrapper.Job.Error
 		j.JobsetID = wrapper.Job.JobsetID
 		j.Origin = wrapper.Job.Origin
+		j.Live = wrapper.Job.Live
 	} else {
 		j.JobID = wrapper.JobID
 		j.Status = wrapper.Status
 		j.Project = wrapper.Project
 		j.Prompt = wrapper.Prompt
 		j.Engine = wrapper.Engine
+		j.Model = wrapper.Model
+		j.Branch = wrapper.Branch
+		j.Worktree = wrapper.Worktree
+		j.ConversationID = wrapper.ConversationID
 		j.CreatedAt = wrapper.CreatedAt
 		j.StartedAt = wrapper.StartedAt
 		j.CompletedAt = wrapper.CompletedAt
+		j.FinishedAt = wrapper.FinishedAt
+		j.ElapsedSeconds = wrapper.ElapsedSeconds
+		j.Commit = wrapper.Commit
+		j.Commits = wrapper.Commits
 		j.ExitCode = wrapper.ExitCode
 		j.Error = wrapper.Error
 		j.JobsetID = wrapper.JobsetID
 		j.Origin = wrapper.Origin
+		j.Live = wrapper.Live
 	}
 	return nil
 }
 
-// ListFilter specifies filtering options for listing jobs.
+// unmarshalTolerant decodes a Job JSON object field-by-field so wrong-typed
+// optional fields become zero/unknown instead of failing the whole decode.
+func (j *Job) unmarshalTolerant(b []byte) error {
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(b, &top); err != nil {
+		return err
+	}
+	if rawJob, ok := top["job"]; ok && len(rawJob) > 0 && string(rawJob) != "null" {
+		var nested map[string]json.RawMessage
+		if err := json.Unmarshal(rawJob, &nested); err == nil {
+			top = nested
+		}
+	}
+	decodeField := func(key string, dst any) {
+		raw, ok := top[key]
+		if !ok || len(raw) == 0 || string(raw) == "null" {
+			return
+		}
+		if err := json.Unmarshal(raw, dst); err != nil {
+			TolerantDecodeFallbacks.Add(1)
+		}
+	}
+	decodeField("job_id", &j.JobID)
+	decodeField("status", &j.Status)
+	decodeField("project", &j.Project)
+	decodeField("prompt", &j.Prompt)
+	decodeField("engine", &j.Engine)
+	decodeField("model", &j.Model)
+	decodeField("branch", &j.Branch)
+	decodeField("worktree_path", &j.Worktree)
+	decodeField("conversation_id", &j.ConversationID)
+	decodeField("created_at", &j.CreatedAt)
+	decodeField("started_at", &j.StartedAt)
+	decodeField("completed_at", &j.CompletedAt)
+	decodeField("finished_at", &j.FinishedAt)
+	decodeField("elapsed_seconds", &j.ElapsedSeconds)
+	decodeField("commit", &j.Commit)
+	decodeField("commits", &j.Commits)
+	if rawEC, ok := top["exit_code"]; ok && len(rawEC) > 0 && string(rawEC) != "null" {
+		var ec int
+		if err := json.Unmarshal(rawEC, &ec); err == nil {
+			j.ExitCode = &ec
+		} else {
+			TolerantDecodeFallbacks.Add(1)
+		}
+	}
+	decodeField("error", &j.Error)
+	decodeField("jobset_id", &j.JobsetID)
+	decodeField("origin", &j.Origin)
+	if rawLive, ok := top["live"]; ok && len(rawLive) > 0 && string(rawLive) != "null" {
+		var liveObj map[string]json.RawMessage
+		if err := json.Unmarshal(rawLive, &liveObj); err != nil {
+			TolerantDecodeFallbacks.Add(1)
+		} else {
+			l := &JobLiveness{}
+			if r, ok := liveObj["pid_alive"]; ok {
+				var v bool
+				if err := json.Unmarshal(r, &v); err == nil {
+					l.PIDAlive = &v
+				} else {
+					TolerantDecodeFallbacks.Add(1)
+				}
+			}
+			if r, ok := liveObj["pid_start_time_match"]; ok {
+				var v bool
+				if err := json.Unmarshal(r, &v); err == nil {
+					l.PIDStartTimeMatch = &v
+				} else {
+					TolerantDecodeFallbacks.Add(1)
+				}
+			}
+			if r, ok := liveObj["last_activity_at"]; ok {
+				if err := json.Unmarshal(r, &l.LastActivityAt); err != nil {
+					TolerantDecodeFallbacks.Add(1)
+				}
+			}
+			if r, ok := liveObj["busy_child"]; ok {
+				var v bool
+				if err := json.Unmarshal(r, &v); err == nil {
+					l.HasBusyChild = &v
+				} else {
+					TolerantDecodeFallbacks.Add(1)
+				}
+			}
+			if r, ok := liveObj["child_count"]; ok {
+				var v int32
+				if err := json.Unmarshal(r, &v); err == nil {
+					l.ChildCount = &v
+				} else {
+					TolerantDecodeFallbacks.Add(1)
+				}
+			}
+			j.Live = l
+		}
+	}
+	return nil
+}
+
 type ListFilter struct {
 	Project string
 	Status  []string
@@ -468,10 +636,25 @@ func (c *Client) Review(ctx context.Context, jobID string, reviewerModel string)
 	return err
 }
 
-// Export streams the exported git archive/patch of the job. Caller must close the returned io.ReadCloser.
-func (c *Client) Export(ctx context.Context, jobID string) (io.ReadCloser, error) {
+// Export streams the exported change set of the job as raw bytes. `format` is
+// one of "tar" (a git archive tar stream, which the operator gzips and serves
+// as "<job>-<jobID>.tar.gz") or "patch" (a git format-patch stream served as
+// "<job>-<jobID>.patch"); any other value is rejected by the operator before
+// the worker is called, so pass only known formats. A non-empty message
+// commits the job's uncommitted changes with that message before exporting
+// (the worker refuses an export of a dirty worktree without one); it is
+// forwarded to the worker in both formats. Caller must close the returned
+// io.ReadCloser.
+func (c *Client) Export(ctx context.Context, jobID, format, message string) (io.ReadCloser, error) {
 	path := fmt.Sprintf("/api/v1/jobs/%s/export", url.PathEscape(jobID))
-	reqURL := c.BaseURL + path
+	q := url.Values{}
+	if format != "" {
+		q.Set("format", format)
+	}
+	if message != "" {
+		q.Set("message", message)
+	}
+	reqURL := c.BaseURL + path + "?" + q.Encode()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {

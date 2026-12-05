@@ -261,6 +261,9 @@ mod tests {
             hindsight_query: None,
             sandbox_info: None,
             engine: None,
+            finished_at: None,
+
+            forked_from: None,
         };
         meta.save(&state_dir).unwrap();
 
@@ -329,7 +332,10 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             sandbox_info: None,
+            finished_at: None,
             engine: None,
+
+            forked_from: None,
         };
         meta.save(state_dir).unwrap();
         meta.job_id

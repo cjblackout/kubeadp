@@ -14,30 +14,30 @@ This document describes the architectural model, process lifecycle, worktree iso
 
 ## Components and Boundaries
 
-The system consists of the agent-run crates communicating over HTTP and POSIX process interfaces:
+The system consists of the `kubeadp-agent` package's binaries communicating over HTTP and POSIX process interfaces:
 
 ```text
 +------------------+         HTTP (REST / SSE)         +--------------------+
-|  agent-run (CLI) | --------------------------------> |   agent-run-api    |
+|  agent-run (CLI) | --------------------------------> |   kubeadp-agent    |
++------------------+                                   |   (server/worker)  |
 +------------------+                                   +--------------------+
-                                                                  |
-                                                         fork / exec / setsid
-                                                                  v
-                                                       +--------------------+
-                                                       |     agy agent      |
-                                                       +--------------------+
-                                                                  |
-                                                         reads / writes / git
-                                                                  v
-                                                       +--------------------+
-                                                       | Git Worktree (.git)|
-                                                       +--------------------+
+                                                               |
+                                                      fork / exec / setsid
+                                                               v
+                                                    +--------------------+
+                                                    | engine (agy/claude |
+                                                    | /opencode)         |
+                                                    +--------------------+
+                                                               |
+                                                      reads / writes / git
+                                                               v
+                                                    +--------------------+
+                                                    | Git Worktree (.git)|
+                                                    +--------------------+
 ```
 
-- `agent-run-cli`: Stateless remote command client that parses CLI arguments, sends HTTP requests, and formats server responses.
-- `agent-run-api`: Long-running HTTP service that coordinates execution, manages SQLite state, and manages child processes. Its HTTP router and handlers live in `agent-core` (module `agent_core::server`, feature `server`) and are re-exported here.
-- `agent-orchestrate`: Process orchestrator for the orchestrator pod's agent sessions; it re-exports the same `agent_core::server` HTTP routes so the `agent-run` CLI works against it unchanged.
-- `agent-core`: Shared engine implementing the job lifecycle, Git worktree operations, process spawning, Hindsight logic, and the axum-based HTTP server module.
+- `agent-run` (`src/bin/agent-run.rs`, feature `cli`): Stateless remote command client that parses CLI arguments, sends HTTP requests, and formats server responses.
+- `kubeadp-agent` (`src/bin/kubeadp-agent.rs`, features `server`/`cli`/`a2a`): Long-running HTTP service that coordinates execution, manages SQLite state, and manages child processes. The same binary dispatches to roles (`orchestrator`, `worker`) and helper subcommands (`sandbox-exec`, `sandbox-probe`, `repo-sync`, ...) via `KUBEADP_ROLE` or a subcommand. Both binaries build from the one `kubeadp-agent` package; its modules (`src/core/`, `src/engine/`, `src/sandbox/`, `src/state/`, `src/server/`) implement the job lifecycle, the multi-engine `Engine` trait (`agy`, `claude`, `opencode`, plus the emulated wrapper), Git worktree operations, sandbox isolation, Hindsight logic, unified quota policy, A2A jobset messaging, and the axum-based HTTP server module.
 
 ## Job Lifecycle and State Machine
 
@@ -53,7 +53,7 @@ A job transitions through distinct operational and terminal states computed by `
 | `self-terminated` | Terminal | Process exited with signal 137/143 without structured error JSON, or terminated unrecorded without structured error. |
 | `failed` | Terminal | Process exited with non-zero exit code (other than bare 137/143) or log contains structured error JSON (`status: "ERROR"` / `"FAILED"`). |
 
-Any terminal job can transition back to `running` via `agent-run retry`, which re-launches `agy` in the existing worktree with an incremented `retry_count`.
+Any terminal job can transition back to `running` via `agent-run retry`, which re-launches the engine in the existing worktree with an incremented `retry_count`.
 
 ## Worktree and Branch Model
 
@@ -93,8 +93,8 @@ Database access runs with SQLite WAL mode and a 5-second busy timeout.
 
 ## Process Supervision Model
 
-- **Session isolation**: Spawned `agy` processes call `setsid()` in a `pre_exec` hook, creating an independent session and process group (`pgid == pid`).
-- **Child subreaper**: The server designates itself as a child subreaper via `prctl(PR_SET_CHILD_SUBREAPER, 1)` to adopt background processes spawned by `agy`.
+- **Session isolation**: Spawned engine processes call `setsid()` in a `pre_exec` hook, creating an independent session and process group (`pgid == pid`).
+- **Child subreaper**: The server designates itself as a child subreaper via `prctl(PR_SET_CHILD_SUBREAPER, 1)` to adopt background processes spawned by the engine.
 - **Zombie reaper**: When running as PID 1, a server background thread executes `waitpid(-1, WNOHANG)` every 100ms. Tracked child PIDs awaiting `Child::wait()` are skipped.
 - **Launch handshake**: Coordination between launcher and monitor threads uses an atomic state machine (`LAUNCH_STATE_PENDING` -> `RUNNING` or `CANCELLED`). If PID confirmation exceeds `launch_timeout_secs` (default 20s), the launcher transitions to `CANCELLED`, kills the child process group, and cleans up.
 - **Runtime enforcement**: An enforcer ticker evaluates active jobs every 10 seconds against `--max-runtime` or `AGENT_RUN_MAX_RUNTIME`. Exceeded jobs receive SIGTERM followed by SIGKILL.
@@ -103,7 +103,9 @@ Database access runs with SQLite WAL mode and a 5-second busy timeout.
 
 ## Job Log Format
 
-`agent-run` invokes `agy` with `--output-format stream-json`. Captured job log files (`/home/agent/.agent-run/logs/<job>.log` on the server, viewed with `agent-run log <id>` and streamed with `agent-run tail <id>`) combine stdout and stderr into a single raw file. The log consists of two line types:
+The captured job log combines stdout and stderr into a single raw file. The engine and its event schema vary per backend: `agy` (the default job engine) is invoked with `--output-format stream-json`, and `claude` job runs use headless `claude -p --input-format stream-json --output-format stream-json`; `opencode` jobs communicate over HTTP. The concrete stream-json shapes below describe the agy engine:
+
+Captured job log files (`/home/agent/.agent-run/logs/<job>.log` on the server, viewed with `agent-run log <id>` and streamed with `agent-run tail <id>`) combine stdout and stderr into a single raw file. The log consists of two line types:
 
 1. **`agent-run` lifecycle lines**: Prefixed with `[<RFC3339 timestamp>] [<component>] message` (for example, `[hindsight] Successfully recalled context from bank ...` or `[agy] Recovered conversation ID ...`).
 2. **`agy` NDJSON event stream**: Single-line JSON objects emitted sequentially by `agy`:
@@ -111,14 +113,14 @@ Database access runs with SQLite WAL mode and a 5-second busy timeout.
    - `step_update`: Emitted continuously as agent turns execute: `{"event":"step_update","step_update":{conversation_id,step_index,state:ACTIVE|DONE,step_type:user_input|agent_response|tool,tool_name (tool steps),duration_seconds,usage,...}}`. Because these events stream incrementally during user prompts, tool executions, and assistant responses, the log remains live while the job is running.
    - `result`: Emitted upon execution completion: `{"event":"result","result":{conversation_id,status:SUCCESS|ERROR,response,error,...}}`.
 
-An `agy` failure prior to executing any steps (such as invalid CLI options or model selection errors) produces a single `result` event with status `ERROR`, an empty `conversation_id`, and failure details in `error`, without preceding `init` or `step_update` events.
+An engine failure prior to executing any steps (such as invalid CLI options or model selection errors) produces a single `result` event with status `ERROR`, an empty `conversation_id`, and failure details in `error`, without preceding `init` or `step_update` events.
 
 `agent-run` derives runtime state, metrics, and terminal artifacts directly from the stream:
 - **Conversation tracking**: The session UUID is extracted from the top-level `conversation_id` field of the initial `init` event at the start of the log.
 - **Terminal results**: `agent-run result` extracts the final response text from `response` on success, or the failure message from `error` on failure, directly from the terminal `result` event.
 - **Status determination**: Terminal classification evaluates the nested `result.status` field (`SUCCESS` maps to `done`, `ERROR` maps to `failed`).
 - **Background task notices**: `agy` background-task wait notices ("terminating ... background task(s) on exit") appear as plain text on stderr. All JSON lines—including `step_update` lines whose text deltas quote the notice—are ignored by background-task detection to prevent agent text from triggering an `incomplete` status.
-- **Quota exhaustion filtering**: Upstream rate-limit and quota detection ignores all `step_update` lines. Agent dialogue, tool output, or documentation references that merely mention rate limits cannot flag the job as `quota-exhausted`.
+- **Quota exhaustion filtering (Data vs. Control planes)**: Upstream rate-limit and quota detection (`classify_log_line`) scans only Control-plane lines (plain non-JSON stderr, `[agent-run:ctl] ` lines, opencode `type:"error"`, claude error `result` / rejected `system` events, agy failing `event:"result"`). Data-plane lines (`step_update`, model dialogue, tool output, non-error `result` events) are never scanned.
 - **Raw stream inspection**: Both `log` and `tail` print output lines raw without pretty rendering (none is planned). Structured step records can be filtered with `jq`:
   ```bash
   agent-run log <id> | grep '^{' | jq -c 'select(.event=="step_update") | .step_update | {step_index,state,step_type,tool_name}'
@@ -126,7 +128,7 @@ An `agy` failure prior to executing any steps (such as invalid CLI options or mo
 
 ## Hindsight Memory Integration
 
-- **Auto-recall**: Executed prior to launching `agy` when `auto_recall` is active. Calls `hindsight -o json memory recall <bank> "<query>"` with the recall query: the complete prompt text by default, or the `--hindsight-query` text when provided (stored per job and reused by `retry`). The response is wrapped in `<recalled-context>` blocks and prepended to the prompt; the prompt itself is not modified.
+- **Auto-recall**: Executed prior to launching the engine when `auto_recall` is active. Calls `hindsight -o json memory recall <bank> "<query>"` with the recall query: the complete prompt text by default, or the `--hindsight-query` text when provided (stored per job and reused by `retry`). The response is wrapped in `<recalled-context>` blocks and prepended to the prompt; the prompt itself is not modified.
 - **Query length limit**: The upstream Hindsight API rejects search queries longer than 500 tokens (about 2,000 characters). The query is the prompt by default, or the `--hindsight-query` text when provided; when the resulting query exceeds the limit, recall is skipped, the system logs a warning and proceeds with the unmodified prompt.
 - **Auto-retain**: Executed asynchronously upon job completion only when `status` is `Done`. Sends a 200-character summary and the final 2000 characters of the log via `hindsight -o json memory retain <bank> "<finding>" --document-tags agent-run --context "<context>" --async`.
 
@@ -136,4 +138,4 @@ An `agy` failure prior to executing any steps (such as invalid CLI options or mo
 2. **Server admission**: Validates project existence, ensures prompt length <= 100,000 bytes (`PROMPT_ARGV_MAX_BYTES`), and checks active jobs against `max_parallel`.
 3. **Worktree preparation**: Creates Git branch `agent-run/<job_id>` and worktree at `<workspace_root>/.agent-jobs/<project>/<job_id>`. Applies patch if present.
 4. **Memory recall**: If enabled, invokes Hindsight recall and injects context into the prompt.
-5. **Process execution**: Launches `agy` in detached process group, saves metadata row to SQLite, starts monitoring thread, and returns `CommandOutput`.
+5. **Process execution**: Launches the engine in detached process group, saves metadata row to SQLite, starts monitoring thread, and returns `CommandOutput`.

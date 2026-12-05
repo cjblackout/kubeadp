@@ -73,6 +73,15 @@ var (
 		},
 		[]string{"mode", "result"},
 	)
+
+	// JobStateDecisionsTotal counts pure decideJobState outcomes by decision kind.
+	JobStateDecisionsTotal = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "kubeadp_job_state_decisions_total",
+			Help: "Number of job state decisions by decision kind",
+		},
+		[]string{"decision"},
+	)
 )
 
 func init() {
@@ -84,5 +93,6 @@ func init() {
 		QuotaRemainingPercent,
 		QuotaCanUsePercent,
 		QuotaDecisionsTotal,
+		JobStateDecisionsTotal,
 	)
 }

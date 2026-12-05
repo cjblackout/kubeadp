@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import api from '../api/client';
-import SearchableSelect from './SearchableSelect';
+import Select from './Select';
 
 interface Props {
   outputKind: 'agent' | 'template';
@@ -45,7 +45,7 @@ function RegistryAssemblerBanner({ outputKind }: Props) {
         </p>
       </div>
       <div className="w-full sm:w-64">
-        <SearchableSelect
+        <Select
           id="assembler-registry"
           value={selected}
           onChange={setSelected}

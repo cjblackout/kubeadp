@@ -42,6 +42,7 @@
 //!   workspaces              -> CLAUDE_WORKSPACES
 //!   workspace_root          -> CLAUDE_WORKSPACE_ROOT
 //!   remote_prefix           -> CLAUDE_REMOTE_PREFIX
+//!   legacy_session_prefix   -> CLAUDE_LEGACY_SESSION_PREFIX
 //!   default_session         -> CLAUDE_DEFAULT_SESSION
 //!   default_session_id      -> CLAUDE_DEFAULT_SESSION_ID
 //!   session_args            -> CLAUDE_SESSION_ARGS
@@ -88,11 +89,12 @@
 //!
 //! ## Engine selection defaults (E1)
 //!
-//! The engine registry's per-role default (selection precedence level 3) is
-//! configured with `[worker] default_engine` (jobs) and
-//! `[orchestrator] default_session_engine` (sessions). Like every other key
-//! these are lower-case scalars mapping 1:1 to environment variables; they
-//! are unused until E3/E5 route jobs/sessions behind the engine trait.
+//! The engine registry default is configured with `[worker] default_engine`
+//! (jobs). `[orchestrator] default_session_engine` is the Agent's engine: the
+//! operator always passes it (`AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE`) and
+//! the daemon runs every session on it — there is no per-session override and
+//! no silent fallback to another engine. Like every other key these are
+//! lower-case scalars mapping 1:1 to environment variables.
 //!
 //! ## Secrets
 //!
@@ -291,6 +293,12 @@ fn var_for_section_key(section: &str, key: &str) -> Option<String> {
         ("orchestrator", "workspaces") => Some("CLAUDE_WORKSPACES".to_string()),
         ("orchestrator", "workspace_root") => Some("CLAUDE_WORKSPACE_ROOT".to_string()),
         ("orchestrator", "remote_prefix") => Some("CLAUDE_REMOTE_PREFIX".to_string()),
+        // The legacy session prefix: a workspace that stored transcripts or
+        // state under it before the switch to the current derivation keeps
+        // its old session id and remote prefix.
+        ("orchestrator", "legacy_session_prefix") => {
+            Some("CLAUDE_LEGACY_SESSION_PREFIX".to_string())
+        }
         ("orchestrator", "default_session") => Some("CLAUDE_DEFAULT_SESSION".to_string()),
         ("orchestrator", "default_session_id") => Some("CLAUDE_DEFAULT_SESSION_ID".to_string()),
         ("orchestrator", "session_args") => Some("CLAUDE_SESSION_ARGS".to_string()),
@@ -345,6 +353,34 @@ fn var_for_section_key(section: &str, key: &str) -> Option<String> {
         ("worker", "a2a_mcp_enabled") => Some("AGENT_RUN_A2A_MCP_ENABLED".to_string()),
         ("worker", "a2a_echo") => Some("AGENT_RUN_A2A_ECHO".to_string()),
 
+        // --- [quota]: provider quota policy and enforcement (both roles) ---
+        ("quota", "mode") => Some("KUBEADP_QUOTA_MODE".to_string()),
+        ("quota", "five_hour_min_remaining_percent") => {
+            Some("KUBEADP_QUOTA_FIVE_HOUR_MIN_REMAINING_PERCENT".to_string())
+        }
+        ("quota", "weekly_min_remaining_percent") => {
+            Some("KUBEADP_QUOTA_WEEKLY_MIN_REMAINING_PERCENT".to_string())
+        }
+        ("quota", "weekly_pacing") => Some("KUBEADP_QUOTA_WEEKLY_PACING".to_string()),
+        ("quota", "five_hour_reserve_percent") => {
+            Some("KUBEADP_QUOTA_FIVE_HOUR_RESERVE_PERCENT".to_string())
+        }
+        ("quota", "weekly_reserve_percent") => {
+            Some("KUBEADP_QUOTA_WEEKLY_RESERVE_PERCENT".to_string())
+        }
+        ("quota", "five_hour_tokens") => Some("KUBEADP_QUOTA_FIVE_HOUR_TOKENS".to_string()),
+        ("quota", "five_hour_cost_usd") => Some("KUBEADP_QUOTA_FIVE_HOUR_COST_USD".to_string()),
+        ("quota", "weekly_tokens") => Some("KUBEADP_QUOTA_WEEKLY_TOKENS".to_string()),
+        ("quota", "weekly_cost_usd") => Some("KUBEADP_QUOTA_WEEKLY_COST_USD".to_string()),
+        ("quota", "account_key") => Some("KUBEADP_QUOTA_ACCOUNT_KEY".to_string()),
+        ("quota", "min_refresh_interval_secs") => {
+            Some("KUBEADP_QUOTA_MIN_REFRESH_INTERVAL_SECS".to_string())
+        }
+        ("quota", "stale_after_secs") => Some("KUBEADP_QUOTA_STALE_AFTER_SECS".to_string()),
+        ("quota", "on_stale") => Some("KUBEADP_QUOTA_ON_STALE".to_string()),
+        ("quota", "opencode_tap") => Some("KUBEADP_QUOTA_OPENCODE_TAP".to_string()),
+        ("quota", "probe_opencode") => Some("KUBEADP_QUOTA_PROBE_OPENCODE".to_string()),
+
         _ => None,
     }
 }
@@ -396,7 +432,7 @@ fn resolve_section_filter(
 /// The canonical TOML `section` for a mapped variable (the inverse of
 /// [`var_for_section_key`]). Returns `None` for variables without a TOML key.
 fn section_and_key_for_var(var: &str) -> Option<(&'static str, String)> {
-    const SECTIONS: &[&str] = &["common", "orchestrator", "worker"];
+    const SECTIONS: &[&str] = &["common", "orchestrator", "worker", "quota"];
     for &section in SECTIONS {
         for key in section_keys(section) {
             if var_for_section_key(section, key) == Some(var.to_string()) {
@@ -429,6 +465,7 @@ fn section_keys(section: &str) -> Vec<&'static str> {
             "workspaces",
             "workspace_root",
             "remote_prefix",
+            "legacy_session_prefix",
             "default_session",
             "default_session_id",
             "session_args",
@@ -474,6 +511,24 @@ fn section_keys(section: &str) -> Vec<&'static str> {
             "a2a_live_idle_secs",
             "a2a_mcp_enabled",
             "a2a_echo",
+        ],
+        "quota" => vec![
+            "mode",
+            "five_hour_min_remaining_percent",
+            "weekly_min_remaining_percent",
+            "weekly_pacing",
+            "five_hour_reserve_percent",
+            "weekly_reserve_percent",
+            "five_hour_tokens",
+            "five_hour_cost_usd",
+            "weekly_tokens",
+            "weekly_cost_usd",
+            "account_key",
+            "min_refresh_interval_secs",
+            "stale_after_secs",
+            "on_stale",
+            "opencode_tap",
+            "probe_opencode",
         ],
         _ => Vec::new(),
     }
@@ -1027,6 +1082,19 @@ a2a_echo = false
             vars.get("AGENT_RUN_OPENCODE_PATH").map(|s| s.as_str()),
             Some("/opt/opencode/bin/opencode")
         );
+    }
+
+    #[test]
+    fn test_legacy_session_prefix_key_maps_to_env() {
+        let vars = parse("[orchestrator]\nlegacy_session_prefix = \"old-prefix\"\n");
+        assert_eq!(
+            vars.get("CLAUDE_LEGACY_SESSION_PREFIX").map(|s| s.as_str()),
+            Some("old-prefix")
+        );
+        // Inverse mapping recovers the key over the table.
+        let (section, key) = section_and_key_for_var("CLAUDE_LEGACY_SESSION_PREFIX").unwrap();
+        assert_eq!(section, "orchestrator");
+        assert_eq!(key, "legacy_session_prefix");
     }
 
     #[test]

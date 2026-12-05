@@ -108,22 +108,31 @@ pub enum AuthStart {
     Pending {
         /// The OAuth URL the user should open in a browser.
         oauth_url: String,
-        /// Everything agy printed to stdout/stderr so far (up to and
+        /// The engine that owns the flow (used by the server layer to tag
+        /// the response and let the client render engine-specific guidance).
+        engine: String,
+        /// An optional device/verification code the user must enter on the
+        /// provider's device page (engines with a device-code NATIVE flow,
+        /// e.g. opencode). `None` for the classic agy copy-paste flow.
+        code: Option<String>,
+        /// Everything the engine printed to stdout/stderr so far (up to and
         /// including the URL line; the "paste the code" prompt may arrive
         /// with it). The client prints this verbatim, exactly once.
         prompt_lines: Vec<String>,
     },
 }
 
-/// Result of a successful code submission: the tail of agy's post-code
+/// Result of a successful code submission: the tail of the engine's post-code
 /// output. agy has already written the credential files into its own home
 /// -- the server (and this struct) carry no credential bytes.
 #[derive(Debug)]
 pub struct AuthResult {
-    /// agy's stdout after the code was submitted (the start response
+    /// The engine that owns the flow.
+    pub engine: String,
+    /// The engine's stdout after the code was submitted (the start response
     /// already carried the earlier lines, so they are not repeated).
     pub stdout_lines: Vec<String>,
-    /// agy's stderr after the code was submitted (may be empty).
+    /// The engine's stderr after the code was submitted (may be empty).
     pub stderr_lines: Vec<String>,
 }
 
@@ -366,6 +375,8 @@ impl AuthManager {
         *slot = Some(in_progress);
         Ok(AuthStart::Pending {
             oauth_url: url,
+            engine: "agy".to_string(),
+            code: None,
             prompt_lines,
         })
     }
@@ -529,6 +540,7 @@ impl AuthManager {
         }
 
         Ok(AuthResult {
+            engine: "agy".to_string(),
             stdout_lines,
             stderr_lines,
         })
@@ -613,14 +625,20 @@ pub fn server_credentials_valid() -> bool {
     dirs::home_dir().is_some_and(|home| credentials_valid(&home))
 }
 
-/// The minimal environment for the auth child: PATH/HOME/TERM/LANG plus the
+/// The minimal environment for an auth child: PATH/HOME/TERM/LANG plus the
 /// resolved proxy variables (see [`crate::core::proxy::resolved_proxy_env`]).
 /// Deliberately NO git credentials (no GH tokens) and NO hindsight vars --
 /// the child may only do OAuth. The proxy variables are re-injected because
 /// the child runs with `env_clear()`: without them the OAuth token exchange
-/// could not reach an agy backend that sits behind a proxy, even though job
-/// children in the same deployment get the proxy via their inherited env.
-fn auth_env(home: &Path, config: &Config) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+/// could not reach an engine backend that sits behind a proxy, even though
+/// job children in the same deployment get the proxy via their inherited env.
+///
+/// This is the engine-neutral auth environment: any engine's NATIVE login
+/// child (agy, opencode, ...) runs with it.
+pub fn auth_flow_env(
+    home: &Path,
+    config: &Config,
+) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
     let mut env = Vec::new();
     for var in ["PATH", "TERM", "LANG"] {
         if let Ok(value) = std::env::var(var) {
@@ -643,6 +661,11 @@ fn auth_env(home: &Path, config: &Config) -> Vec<(std::ffi::OsString, std::ffi::
         ));
     }
     env
+}
+
+/// Alias kept for the agy flow (which historically called `auth_env`).
+fn auth_env(home: &Path, config: &Config) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+    auth_flow_env(home, config)
 }
 
 /// Allocates a pseudoterminal and returns `(master, slave)`.
@@ -1157,6 +1180,7 @@ mod tests {
             AuthStart::Pending {
                 oauth_url,
                 prompt_lines,
+                ..
             } => (oauth_url, prompt_lines),
             other => panic!("expected an in-progress flow, got {other:?}"),
         }

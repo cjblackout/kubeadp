@@ -156,6 +156,21 @@ pub struct JobMetadata {
     /// driver after a server restart (E5).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub engine: Option<String>,
+    /// Wall-clock time the job first reached a terminal state (`done`,
+    /// `error`, `killed`, ...), set on the non-terminal -> terminal
+    /// transition and persisted so it survives server restarts and is the
+    /// operator's `status.worker.finishedAt` source. `None` for a job that
+    /// has not reached a terminal state yet, and for rows written before
+    /// this column existed (treated as "unknown", never fabricated).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finished_at: Option<DateTime<Utc>>,
+    /// The job id this row was forked from. `Some` only for fork job records:
+    /// a finished, idle copy of the source worktree with its own worktree and
+    /// branch, no conversation of its own. A follow-up retry on a fork starts
+    /// a fresh conversation whose first prompt is the compact summary of the
+    /// source job (SPEC 3.6). `None` for every non-fork job.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forked_from: Option<String>,
 }
 
 /// Serde hook for [`JobMetadata::proxy`]: every JSON rendering carries the
@@ -250,6 +265,13 @@ pub(crate) fn row_to_job(row: &Row<'_>) -> rusqlite::Result<JobMetadata> {
             .get::<_, Option<String>>(31)?
             .and_then(|s| serde_json::from_str::<crate::sandbox::SandboxInfo>(&s).ok()),
         engine: row.get(32)?,
+        finished_at: row.get::<_, Option<i64>>(33)?.and_then(|v: i64| {
+            DateTime::from_timestamp(
+                v.div_euclid(1_000_000_000),
+                (v.rem_euclid(1_000_000_000)) as u32,
+            )
+        }),
+        forked_from: row.get(34)?,
     })
 }
 
@@ -536,11 +558,23 @@ pub(crate) fn is_job_process_cmdline(pid: u32) -> bool {
     crate::core::commands::kill::cmdline_matches_expected_targets(&bytes, EXPECTED)
 }
 
+/// Returns `true` when `meta` has a tracked PID whose waiter in this process
+/// has not yet recorded `exit_code`.
+pub fn is_exit_pending_in_waiter(meta: &JobMetadata) -> bool {
+    meta.pid.is_some_and(|pid| {
+        meta.exit_code.is_none()
+            && meta.status == Some(JobStatus::Running)
+            && crate::core::reaper::is_tracked(pid)
+    })
+}
+
 /// Computes the live job status.
 ///
 /// Precedence:
 /// 1. If PID is recorded and alive in `/proc/<pid>`, status is `JobStatus::Running`.
 /// 2. If the job was explicitly marked as `JobStatus::Killed`, status is `JobStatus::Killed`.
+///    (2c) If `is_exit_pending_in_waiter(meta)` holds (PID is tracked by a waiter in this
+///    process and `exit_code` is not yet recorded), status stays `JobStatus::Running`.
 /// 3. Otherwise (PID dead or unrecorded), the status is derived from the
 ///    recorded exit code and the captured log (`determine_status_from_signals`):
 ///    - A structured SUCCESS with non-empty response text is the only thing
@@ -581,6 +615,17 @@ pub fn compute_status(meta: &JobMetadata, state_root: &Path) -> JobStatus {
         return JobStatus::Killed;
     }
 
+    // 2a. A fork job record is a finished, idle copy of the source worktree:
+    //     it has no engine log of its own (an empty log with exit 0 would
+    //     classify Incomplete, which wrongly lets a bare retry re-run it).
+    //     Until its first retry it is simply `done` -- a finished, idle job
+    //     that takes no parallel slot and is refused for a bare retry exactly
+    //     like any other done job (SPEC 3.6). Once retried (retry_count > 0)
+    //     it classifies from its own log like any job.
+    if meta.forked_from.is_some() && meta.retry_count == 0 && meta.pid.is_none() {
+        return JobStatus::Done;
+    }
+
     // 2b. A freshly created (or freshly re-claimed) job has no pid yet -- the
     //     monitor writes it only after the process actually starts. During
     //     that gap the row would otherwise classify from the empty log /
@@ -597,6 +642,17 @@ pub fn compute_status(meta: &JobMetadata, state_root: &Path) -> JobStatus {
         return JobStatus::Running;
     }
 
+    // 2c. Process just exited (pid is gone, exit_code not yet recorded) while
+    //     the runner monitor thread is still finishing its post-exit save.
+    //     Only applies when a waiter in this process is actively tracking the
+    //     pid (`reaper::is_tracked(pid)`), so tests/launch paths without a
+    //     waiter and jobs after a worker restart classify immediately.
+    if is_exit_pending_in_waiter(meta) {
+        return JobStatus::Running;
+    }
+
+    let log_path = JobMetadata::log_path(state_root, &meta.job_id);
+
     // 3. Use the recorded exit code from the job record.
     //
     // The log is a raw capture of agy's stdout/stderr (plus appended retry
@@ -606,7 +662,6 @@ pub fn compute_status(meta: &JobMetadata, state_root: &Path) -> JobStatus {
     // classify a cleanly-finished job as Incomplete. Decode lossily instead,
     // and bound the read to the tail so large logs do not blow up memory on
     // repeated status checks.
-    let log_path = JobMetadata::log_path(state_root, &meta.job_id);
     let log_content = read_log_tail(&log_path, COMPUTE_STATUS_LOG_TAIL_BYTES);
 
     // 3b. Engine-aware classification. The recorded `engine` selects the
@@ -620,24 +675,232 @@ pub fn compute_status(meta: &JobMetadata, state_root: &Path) -> JobStatus {
     }
 }
 
+/// Computes the live status of a job and, when it transitions from a
+/// non-terminal stored status (or `None`) to a terminal computed status,
+/// atomically persists the computed terminal status back to the metadata store.
+/// Never overwrites an already-terminal stored status.
+pub fn compute_and_persist_status(meta: &mut JobMetadata, state_root: &Path) -> JobStatus {
+    let status = compute_status(meta, state_root);
+    let stored_is_terminal = meta.status.is_some_and(|s| s.is_terminal());
+    if status.is_terminal() && !stored_is_terminal {
+        if let Ok(true) = save_final_status_unless_killed(
+            state_root,
+            &meta.job_id,
+            status,
+            meta.exit_code,
+            meta.conversation_id.as_deref(),
+            Some(meta.retry_count),
+        ) {
+            meta.status = Some(status);
+            // The job has reached a terminal state and its final status was
+            // newly persisted: record its usage into the quota ledger exactly
+            // once for this (job_id, retry_count) attempt. This covers the
+            // daemon's startup_scan (jobs found terminal by a restarting
+            // supervisor) as well as the CLI status/list/wait paths. The
+            // `run_internal_runner` daemon monitor records separately (it
+            // does not pass through here); `record_usage`'s per-attempt dedup
+            // makes any overlap harmless.
+            crate::core::quota::ledger::record_terminal_job_usage(
+                state_root,
+                meta,
+                &JobMetadata::log_path(state_root, &meta.job_id),
+            );
+        }
+    }
+    status
+}
+
+/// Live process and activity snapshot for non-terminal jobs.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct LiveJobInfo {
+    pub pid_alive: bool,
+    pub pid_start_time_match: bool,
+    pub last_activity_at: Option<String>,
+    /// Number of non-zombie descendant processes of the job's PID, when the
+    /// host exposes `/proc` (else `None`). A busy child (any live descendant)
+    /// is positive evidence that the job is working even when the activity
+    /// log is idle, so the operator must not treat an idle job with a live
+    /// child as stalled.
+    pub child_count: Option<u32>,
+    /// `Some(true)` when at least one live descendant exists; `Some(false)`
+    /// when the job has no live descendants; `None` when `/proc` is
+    /// unavailable. This is the busy-child evidence the operator consumes.
+    pub busy_child: Option<bool>,
+}
+
+/// Computes live process and activity info for non-terminal jobs; returns `None`
+/// (serialized as `null`) for terminal jobs.
+pub fn compute_live_info_with_home(
+    meta: &JobMetadata,
+    status: JobStatus,
+    state_root: &Path,
+    job_home: Option<&Path>,
+) -> Option<LiveJobInfo> {
+    if status.is_terminal() {
+        return None;
+    }
+    let exit_pending = is_exit_pending_in_waiter(meta);
+    let raw_pid_alive = meta.pid.is_some_and(is_pid_alive) || exit_pending;
+    let pid_start_time_match = if exit_pending {
+        true
+    } else {
+        match (meta.pid, meta.pid_start_time) {
+            (Some(pid), Some(stored)) if raw_pid_alive => {
+                get_process_start_time(pid) == Some(stored)
+            }
+            (Some(_), None) if raw_pid_alive => true,
+            _ => false,
+        }
+    };
+    let pid_alive = raw_pid_alive && (meta.pid_start_time.is_none() || pid_start_time_match);
+    let log_path = JobMetadata::log_path(state_root, &meta.job_id);
+    let last_activity_at = fs::metadata(&log_path)
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .map(|t| DateTime::<Utc>::from(t).to_rfc3339());
+    let ctx = crate::core::activity::McpLookupContext {
+        job_home,
+        worktree_path: Some(&meta.worktree_path),
+    };
+    let child_count = meta
+        .pid
+        .and_then(|pid| crate::core::activity::live_children_in_proc_with_context(pid, &ctx));
+    let busy_child = child_count.map(|c| c > 0);
+    Some(LiveJobInfo {
+        pid_alive,
+        pid_start_time_match,
+        last_activity_at,
+        child_count,
+        busy_child,
+    })
+}
+
+pub fn compute_live_info(
+    meta: &JobMetadata,
+    status: JobStatus,
+    state_root: &Path,
+) -> Option<LiveJobInfo> {
+    compute_live_info_with_home(meta, status, state_root, None)
+}
+
+/// Serializes `JobMetadata` to JSON with `status` set to the computed
+/// `JobStatus` and `live` set to `compute_live_info_with_home`.
+pub fn job_to_json_with_home(
+    meta: &JobMetadata,
+    status: JobStatus,
+    state_root: &Path,
+    job_home: Option<&Path>,
+) -> Result<serde_json::Value> {
+    let mut value = serde_json::to_value(meta)?;
+    value["status"] = serde_json::json!(status.as_str());
+    value["live"] = serde_json::to_value(compute_live_info_with_home(
+        meta, status, state_root, job_home,
+    ))?;
+    // The empty default repository is not a listed project: jobs that run on
+    // it are shown as having no project (the stored name is kept in the state
+    // store and still accepted for worktree resolution).
+    value["project"] = serde_json::json!(crate::core::workspace_layout::display_project(
+        &meta.project
+    ));
+
+    // `finished_at` rides along from the record via serde (omitted when unset).
+    // `elapsed_seconds` and the `commit`/`commits` worktree facts are NOT
+    // computed here: this function is shared with the list route, where a git
+    // call per job is unaffordable. The status route adds them itself (see
+    // commands::status).
+    Ok(value)
+}
+
+/// Serializes `JobMetadata` to JSON with `status` set to the computed
+/// `JobStatus` and `live` set to `compute_live_info`.
+pub fn job_to_json(
+    meta: &JobMetadata,
+    status: JobStatus,
+    state_root: &Path,
+) -> Result<serde_json::Value> {
+    job_to_json_with_home(meta, status, state_root, None)
+}
+
+/// Wall-clock seconds a job has run, for the status route's `elapsed_seconds`.
+///
+/// Measures from `started_at` (falling back to `created_at`) to `finished_at`
+/// once the job has a finish time, so the value is stable for a finished job
+/// instead of growing on every poll. A finished job whose record has no
+/// `finished_at` (rows written before the column existed) yields `None` -- the
+/// field is omitted rather than reported as a still-growing number. Running
+/// jobs measure up to `now`. Clamped at zero for clock skew.
+pub fn job_elapsed_seconds(
+    meta: &JobMetadata,
+    status: JobStatus,
+    now: DateTime<Utc>,
+) -> Option<i64> {
+    let start = meta.started_at.unwrap_or(meta.created_at);
+    let end = match meta.finished_at {
+        Some(finished) => finished,
+        None if status.is_terminal() => return None,
+        None => now,
+    };
+    Some(end.signed_duration_since(start).num_seconds().max(0))
+}
+
+/// Scans all persisted jobs at startup and marks any job whose stored status
+/// is non-terminal (or `None`) but whose process is no longer running as
+/// terminal via write-through persistence. Returns the number of jobs updated.
+pub fn startup_scan(state_root: &Path) -> usize {
+    let Ok(mut jobs) = list_jobs(state_root, None) else {
+        return 0;
+    };
+    let mut updated = 0;
+    for job in &mut jobs {
+        let was_non_terminal = !job.status.is_some_and(|s| s.is_terminal());
+        if was_non_terminal {
+            let status = compute_and_persist_status(job, state_root);
+            if status.is_terminal() {
+                updated += 1;
+            }
+        }
+    }
+    updated
+}
+
 /// Maximum number of trailing bytes read from a job log during `compute_status`.
 const COMPUTE_STATUS_LOG_TAIL_BYTES: u64 = 256 * 1024;
 
 /// Reads at most the last `max_bytes` of `path`, decoding lossily as UTF-8.
+///
+/// When the file is larger than `max_bytes` (truncated), the seek may land in
+/// the middle of a line or a multi-byte UTF-8 character, so the incomplete
+/// leading line up to and including the first `'\n'` is dropped. If the
+/// truncated tail contains no `'\n'` at all, an empty string is returned.
 fn read_log_tail(path: &Path, max_bytes: u64) -> String {
     use std::io::{Read, Seek, SeekFrom};
     let Ok(mut file) = fs::File::open(path) else {
         return String::new();
     };
     let len = file.metadata().map(|m| m.len()).unwrap_or(0);
-    if len > max_bytes {
+    let truncated = len > max_bytes;
+    if truncated {
         let _ = file.seek(SeekFrom::End(-(max_bytes as i64)));
     }
     let mut buf = Vec::with_capacity(len.min(max_bytes) as usize);
     if file.read_to_end(&mut buf).is_err() {
         return String::new();
     }
-    String::from_utf8_lossy(&buf).into_owned()
+    let slice = if truncated {
+        let Some(pos) = buf.iter().position(|&b| b == b'\n') else {
+            return String::new();
+        };
+        &buf[pos + 1..]
+    } else {
+        &buf[..]
+    };
+    String::from_utf8_lossy(slice).into_owned()
+}
+
+/// Public shim over [`read_log_tail`] for quota-ledger usage extraction, using
+/// the same 256 KB bound as status classification.
+pub fn read_log_tail_pub(path: &Path) -> String {
+    read_log_tail(path, COMPUTE_STATUS_LOG_TAIL_BYTES)
 }
 
 /// Cached builtin `EngineRegistry` used by `compute_status` so repeated status
@@ -648,6 +911,13 @@ fn cached_status_engine_registry() -> &'static crate::engine::EngineRegistry {
     REGISTRY.get_or_init(|| {
         crate::engine::EngineRegistry::with_builtin(&crate::core::config::Config::default())
     })
+}
+
+/// Public accessor for the cached status engine registry, used by the quota
+/// ledger to resolve a job's engine for usage extraction without rebuilding a
+/// registry on every terminal transition.
+pub fn cached_status_engine_registry_pub() -> &'static crate::engine::EngineRegistry {
+    cached_status_engine_registry()
 }
 
 /// Status classification from structured agy JSON output.
@@ -766,7 +1036,6 @@ fn value_has_429(val: &serde_json::Value) -> bool {
 fn json_field_has_quota_signal(val: &serde_json::Value) -> bool {
     match val {
         serde_json::Value::String(s) => text_has_quota_marker(s),
-        serde_json::Value::Number(n) => n.as_u64() == Some(429) || n.as_i64() == Some(429),
         serde_json::Value::Array(arr) => arr.iter().any(json_field_has_quota_signal),
         serde_json::Value::Object(map) => {
             for (k, v) in map {
@@ -831,8 +1100,25 @@ fn classify_log_line(line: &str) -> LogPlane {
         };
     }
 
-    // (b2) claude `system` api_retry / rate_limit_event with rejected/exhausted status
-    if val.get("type").and_then(|t| t.as_str()) == Some("system") {
+    // (b2) claude `system` api_retry / rate_limit_event or top-level `rate_limit_event` with rejected/exhausted status
+    let event_type = val.get("type").and_then(|t| t.as_str());
+    if event_type == Some("rate_limit_event") {
+        let status_rejected = val
+            .get("status")
+            .and_then(|s| s.as_str())
+            .is_some_and(|s| matches!(s, "rejected" | "exhausted" | "error"));
+        let info_rejected = val
+            .get("rate_limit_info")
+            .and_then(|r| r.get("status"))
+            .and_then(|s| s.as_str())
+            .is_some_and(|s| matches!(s, "rejected" | "exhausted" | "error"));
+        return if status_rejected || info_rejected {
+            LogPlane::Control
+        } else {
+            LogPlane::Data
+        };
+    }
+    if event_type == Some("system") {
         let subtype = val.get("subtype").and_then(|s| s.as_str());
         if matches!(subtype, Some("api_retry" | "rate_limit_event")) {
             let status_rejected = val
@@ -853,7 +1139,10 @@ fn classify_log_line(line: &str) -> LogPlane {
 
     // (c) agy `event:"result"` or legacy top-level `status` with a failing status
     if let Some((status, _)) = structured_value(line) {
-        return if !status.eq_ignore_ascii_case("SUCCESS") && !status.eq_ignore_ascii_case("OK") {
+        return if !status.eq_ignore_ascii_case("SUCCESS")
+            && !status.eq_ignore_ascii_case("OK")
+            && !status.eq_ignore_ascii_case("DONE")
+        {
             LogPlane::Control
         } else {
             LogPlane::Data
@@ -891,7 +1180,18 @@ fn control_line_has_quota_signal(line: &str) -> bool {
         }
         return false;
     }
-    if val.get("type").and_then(|t| t.as_str()) == Some("system") {
+    if matches!(
+        val.get("type").and_then(|t| t.as_str()),
+        Some("system" | "rate_limit_event")
+    ) {
+        if val
+            .get("rate_limit_info")
+            .and_then(|r| r.get("status"))
+            .and_then(|s| s.as_str())
+            .is_some_and(|s| matches!(s, "rejected" | "exhausted"))
+        {
+            return true;
+        }
         for key in ["error", "message", "subtype", "status", "rate_limit_info"] {
             if let Some(field) = val.get(key) {
                 if json_field_has_quota_signal(field) {
@@ -1097,10 +1397,10 @@ pub fn determine_status_from_signals(exit_code: Option<i32>, log: &str) -> JobSt
         return JobStatus::QuotaExhausted;
     }
 
-    // agy terminated pending background tasks on exit: the work is not
-    // actually done, so the job is Incomplete regardless of the recorded
-    // exit code or structured status.
-    if pending_bg_task {
+    // agy terminated pending background tasks on exit, or the engine
+    // emulation interrupted the run: the work is not actually done, so the
+    // job is Incomplete regardless of the recorded exit code or structured status.
+    if pending_bg_task || has_engine_interrupt_signal(current) {
         return JobStatus::Incomplete;
     }
 
@@ -1129,6 +1429,13 @@ pub fn determine_status_from_signals(exit_code: Option<i32>, log: &str) -> JobSt
             JobStatus::SelfTerminated
         }
     }
+}
+
+/// True when `log` (already scoped to the last attempt) contains an
+/// `[engine interrupt]` line written by `emulate::emulated_interrupt`.
+fn has_engine_interrupt_signal(log: &str) -> bool {
+    log.lines()
+        .any(|line| line.trim_start().starts_with("[engine interrupt]"))
 }
 
 /// A claude stream-json terminal outcome, read from a `result` line.
@@ -1362,6 +1669,10 @@ pub fn determine_status_from_claude(exit_code: Option<i32>, log: &str) -> JobSta
         return JobStatus::QuotaExhausted;
     }
 
+    if has_engine_interrupt_signal(last_attempt_log(log)) {
+        return JobStatus::Incomplete;
+    }
+
     match exit_code {
         Some(0) => {
             // Clean exit but no terminal success result.
@@ -1413,14 +1724,18 @@ pub fn determine_status_from_opencode(exit_code: Option<i32>, log: &str) -> JobS
     let current = last_attempt_log(log);
     let done = scan_opencode_completed(current);
 
+    if done {
+        return JobStatus::Done;
+    }
+
     // Quota/rate-limit exhaustion wins over every other "didn't finish"
     // signal (same markers and last-attempt scoping as the other engines).
     if has_quota_exhaustion_signal(current) {
         return JobStatus::QuotaExhausted;
     }
 
-    if done {
-        return JobStatus::Done;
+    if has_engine_interrupt_signal(current) {
+        return JobStatus::Incomplete;
     }
 
     // The terminal `error` event (present when opencode exits 1 on a failed
@@ -1604,6 +1919,99 @@ pub fn extract_opencode_usage(log: &str) -> Option<crate::engine::JobUsage> {
         cache_tokens,
         cost,
     })
+}
+
+/// Extracts token usage from an agy job log.
+///
+/// agy's structured result object (in either the legacy whole-line shape or
+/// the stream `{"event":"result","result":{...}}` shape, both recognised by
+/// [`structured_value`]) carries a `usage` object with `input_tokens`,
+/// `output_tokens`, `thinking_tokens`, `cache_read_tokens` and
+/// `total_tokens`. The `usage` is the run TOTAL, so the LAST result line
+/// that carries a `usage` object wins (never summed across lines). Only the
+/// last attempt is considered ([`last_attempt_log`]). Returns `None` when no
+/// structured result with usage is found.
+pub fn extract_agy_usage(log: &str) -> Option<crate::engine::JobUsage> {
+    let mut found: Option<crate::engine::JobUsage> = None;
+    for line in last_attempt_log(log).lines() {
+        let Some((_, value)) = structured_value(line) else {
+            continue;
+        };
+        let Some(usage) = value.get("usage") else {
+            continue;
+        };
+        let input_tokens = usage
+            .get("input_tokens")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        let output_tokens = usage
+            .get("output_tokens")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        let reasoning_tokens = usage.get("thinking_tokens").and_then(|v| v.as_u64());
+        let cache_tokens = usage.get("cache_read_tokens").and_then(|v| v.as_u64());
+        found = Some(crate::engine::JobUsage {
+            input_tokens,
+            output_tokens,
+            reasoning_tokens,
+            cache_tokens,
+            cost: None,
+        });
+    }
+    found
+}
+
+/// Extracts token usage and cost from a claude stream-json job log.
+///
+/// claude Code's final `{"type":"result","subtype":"success",...}` line (the
+/// last attempt only, [`last_attempt_log`]) carries the run's cumulative
+/// `usage` object (`input_tokens`, `output_tokens`, `cache_creation_input_tokens`,
+/// `cache_read_input_tokens`) and a top-level `total_cost_usd`. The LAST
+/// result line that carries a `usage` object wins (claude reports run-total
+/// usage, never per-line increments). Returns `None` when no result line
+/// with usage is found.
+pub fn extract_claude_usage(log: &str) -> Option<crate::engine::JobUsage> {
+    let mut found: Option<crate::engine::JobUsage> = None;
+    for line in last_attempt_log(log).lines() {
+        let Some(value) = json_object_line(line) else {
+            continue;
+        };
+        if value.get("type").and_then(|t| t.as_str()) != Some("result") {
+            continue;
+        }
+        let Some(usage) = value.get("usage") else {
+            continue;
+        };
+        let input_tokens = usage
+            .get("input_tokens")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        let output_tokens = usage
+            .get("output_tokens")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        let cache_creation = usage
+            .get("cache_creation_input_tokens")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        let cache_read = usage
+            .get("cache_read_input_tokens")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        let cache_tokens = cache_creation.saturating_add(cache_read);
+        let cost = value
+            .get("total_cost_usd")
+            .and_then(|v| v.as_f64())
+            .or_else(|| usage.get("cost").and_then(|v| v.as_f64()));
+        found = Some(crate::engine::JobUsage {
+            input_tokens,
+            output_tokens,
+            reasoning_tokens: None,
+            cache_tokens: Some(cache_tokens),
+            cost,
+        });
+    }
+    found
 }
 
 /// Strips ANSI escape sequences (CSI codes like `\x1b[32m`, OSC codes, etc.) from `input`.
@@ -2623,6 +3031,9 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
                 policy_path: "/tmp/roundtrip.policy.json".to_string(),
             }),
             engine: Some("claude".to_string()),
+            finished_at: None,
+
+            forked_from: None,
         };
 
         meta.save(temp_dir.path()).unwrap();
@@ -2966,8 +3377,244 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             started_at: None,
             hindsight_query: None,
             sandbox_info: None,
+            finished_at: None,
             engine: None,
+
+            forked_from: None,
         }
+    }
+
+    #[test]
+    fn test_job_to_json_omits_worktree_and_elapsed_keys() {
+        // job_to_json is shared with the list route, so it must not carry the
+        // worktree git facts (a per-job git call) nor the status-only elapsed
+        // seconds. finished_at is the only record-derived extra and rides along
+        // via serde (omitted while unset).
+        let temp = tempfile::tempdir().unwrap();
+        let meta = make_test_metadata("jtj01", "p", 0);
+        let value = job_to_json(&meta, JobStatus::Running, temp.path()).unwrap();
+        assert!(
+            value.get("elapsed_seconds").is_none(),
+            "no elapsed_seconds in shared json: {value}"
+        );
+        assert!(
+            value.get("commit").is_none(),
+            "no commit in shared json: {value}"
+        );
+        assert!(
+            value.get("commits").is_none(),
+            "no commits in shared json: {value}"
+        );
+        assert!(
+            value.get("finished_at").is_none(),
+            "finished_at absent while unset: {value}"
+        );
+
+        // When the record has a finished time it is serialized (RFC3339).
+        let mut meta = make_test_metadata("jtj01b", "p", 0);
+        meta.finished_at = Some(Utc::now());
+        let value = job_to_json(&meta, JobStatus::Done, temp.path()).unwrap();
+        assert!(
+            value["finished_at"].as_str().is_some(),
+            "finished_at must be serialized when set: {value}"
+        );
+    }
+
+    #[test]
+    fn test_job_elapsed_seconds_stable_and_omitted() {
+        // A running job measures up to `now`.
+        let mut meta = make_test_metadata("els01", "p", 0);
+        meta.created_at = Utc::now() - chrono::Duration::seconds(90);
+        let now = Utc::now();
+        let e = job_elapsed_seconds(&meta, JobStatus::Running, now).expect("running has elapsed");
+        assert!((90..120).contains(&e), "running elapsed ~90s: {e}");
+
+        // A finished job is measured up to finished_at, so the value is stable
+        // (does not grow) no matter how long after it is polled.
+        let mut done = make_test_metadata("els02", "p", 0);
+        let start = Utc::now() - chrono::Duration::seconds(100);
+        done.started_at = Some(start);
+        done.finished_at = Some(start + chrono::Duration::seconds(40));
+        let a = job_elapsed_seconds(&done, JobStatus::Done, Utc::now());
+        let b = job_elapsed_seconds(
+            &done,
+            JobStatus::Done,
+            Utc::now() + chrono::Duration::seconds(60),
+        );
+        assert_eq!(a, Some(40), "elapsed = finished_at - started_at: {a:?}");
+        assert_eq!(
+            a, b,
+            "elapsed must not grow for a finished job: {a:?} vs {b:?}"
+        );
+
+        // Falls back to created_at when started_at is absent.
+        let mut created_only = make_test_metadata("els03", "p", 0);
+        let c0 = Utc::now() - chrono::Duration::seconds(50);
+        created_only.created_at = c0;
+        created_only.finished_at = Some(c0 + chrono::Duration::seconds(30));
+        assert_eq!(
+            job_elapsed_seconds(&created_only, JobStatus::Done, Utc::now()),
+            Some(30),
+            "elapsed = finished_at - created_at"
+        );
+
+        // A finished job with no finished_at (old rows) is omitted, not grown.
+        let mut old = make_test_metadata("els04", "p", 0);
+        old.created_at = Utc::now() - chrono::Duration::seconds(500);
+        assert!(
+            job_elapsed_seconds(&old, JobStatus::Done, Utc::now()).is_none(),
+            "finished job with no finished_at must be omitted"
+        );
+    }
+
+    #[test]
+    fn test_worktree_job_commits_newest_first_omits_base() {
+        // A real git repo standing in for the job worktree: a base commit, then
+        // two commits the job added, so `base_ref..HEAD` has exactly two.
+        fn git_in(dir: &std::path::Path, args: &[&str]) -> Option<std::process::Output> {
+            let out = std::process::Command::new("git")
+                .current_dir(dir)
+                .args(args)
+                .output()
+                .ok()?;
+            if out.status.success() {
+                Some(out)
+            } else {
+                None
+            }
+        }
+        let sha = |o: &std::process::Output| -> String {
+            String::from_utf8_lossy(&o.stdout).trim().to_string()
+        };
+        // CI runs the whole suite in one container with many parallel threads,
+        // so a git call can transiently die from resource pressure (a signal
+        // kill yields an empty stderr). A mid-sequence death corrupts the repo
+        // (e.g. HEAD left on the wrong branch), so `build` is retried from
+        // scratch a few times before giving up.
+        fn build_repo<T, F: Fn() -> std::result::Result<T, ()>>(
+            dir: &std::path::Path,
+            build: F,
+        ) -> T {
+            for attempt in 0..5 {
+                let _ = fs::remove_dir_all(dir);
+                fs::create_dir_all(dir).unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(50 * (attempt + 1)));
+                if let Ok(v) = build() {
+                    return v;
+                }
+            }
+            panic!("could not build a git repo at {dir:?} after 5 attempts");
+        }
+
+        let temp = tempfile::tempdir().unwrap();
+        let wt = temp.path().join("wt");
+
+        // Build a worktree with a base commit and two job commits on top.
+        let (base_sha, tip) = build_repo(&wt, || {
+            git_in(&wt, &["init", "-q", "-b", "main"]).ok_or(())?;
+            git_in(&wt, &["config", "user.name", "t"]).ok_or(())?;
+            git_in(&wt, &["config", "user.email", "t@e.com"]).ok_or(())?;
+            fs::write(wt.join("a.txt"), "a").map_err(|_| ())?;
+            git_in(&wt, &["add", "a.txt"]).ok_or(())?;
+            git_in(&wt, &["commit", "-q", "-m", "base"]).ok_or(())?;
+            let base = sha(&git_in(&wt, &["rev-parse", "HEAD"]).ok_or(())?);
+            git_in(&wt, &["checkout", "-q", "-b", "agent-run/test"]).ok_or(())?;
+            fs::write(wt.join("b.txt"), "b").map_err(|_| ())?;
+            git_in(&wt, &["add", "b.txt"]).ok_or(())?;
+            git_in(&wt, &["commit", "-q", "-m", "work1"]).ok_or(())?;
+            fs::write(wt.join("c.txt"), "c").map_err(|_| ())?;
+            git_in(&wt, &["add", "c.txt"]).ok_or(())?;
+            git_in(&wt, &["commit", "-q", "-m", "work2"]).ok_or(())?;
+            let tip = sha(&git_in(&wt, &["rev-parse", "HEAD"]).ok_or(())?);
+            Ok((base, tip))
+        });
+
+        // Newest first; the newest (== the job's tip) is what becomes `commit`.
+        let commits = crate::core::git::worktree_job_commits(&wt, "main");
+        assert_eq!(commits.len(), 2, "two job commits: {commits:?}");
+        assert_eq!(commits[0], tip, "newest commit is the tip: {commits:?}");
+        // The base commit is never reported as one of the job's commits.
+        assert!(
+            !commits.contains(&base_sha),
+            "base must not be in commits: {commits:?}"
+        );
+
+        // A job with no commits of its own (HEAD == base) reports none.
+        let empty = temp.path().join("wt-empty");
+        build_repo(&empty, || {
+            git_in(&empty, &["init", "-q", "-b", "main"]).ok_or(())?;
+            git_in(&empty, &["config", "user.name", "t"]).ok_or(())?;
+            git_in(&empty, &["config", "user.email", "t@e.com"]).ok_or(())?;
+            fs::write(empty.join("a.txt"), "a").map_err(|_| ())?;
+            git_in(&empty, &["add", "a.txt"]).ok_or(())?;
+            git_in(&empty, &["commit", "-q", "-m", "base"]).ok_or(())?;
+            Ok(())
+        });
+        let none = crate::core::git::worktree_job_commits(&empty, "main");
+        assert!(none.is_empty(), "no job commits -> empty: {none:?}");
+
+        // A missing worktree and an empty base ref both yield none.
+        assert!(
+            crate::core::git::worktree_job_commits(&temp.path().join("nope"), "main").is_empty()
+        );
+        assert!(crate::core::git::worktree_job_commits(&wt, "").is_empty());
+    }
+
+    #[test]
+    fn test_finished_at_stamped_once_on_terminal_transition() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut meta = make_test_metadata("finat01", "p", 0);
+        meta.status = Some(JobStatus::Running);
+        meta.save(temp.path()).unwrap();
+
+        // Transition to terminal stamps finished_at.
+        let applied = save_final_status_unless_killed(
+            temp.path(),
+            "finat01",
+            JobStatus::Done,
+            Some(0),
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(applied, "the terminal transition should apply");
+        let stamped = JobMetadata::load(temp.path(), "finat01")
+            .unwrap()
+            .finished_at;
+        assert!(
+            stamped.is_some(),
+            "finished_at must be set on the terminal transition"
+        );
+
+        // A repeated transition must NOT clobber the first stamp (COALESCE).
+        let applied = save_final_status_unless_killed(
+            temp.path(),
+            "finat01",
+            JobStatus::Done,
+            Some(0),
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(applied);
+        let again = JobMetadata::load(temp.path(), "finat01")
+            .unwrap()
+            .finished_at;
+        assert_eq!(
+            stamped, again,
+            "finished_at must not be clobbered by a later transition"
+        );
+
+        // A retry clears it (the attempt restarts).
+        crate::state::StateDb::open(temp.path())
+            .unwrap()
+            .jobs()
+            .claim_retry_attempt("finat01", 0)
+            .unwrap();
+        let cleared = JobMetadata::load(temp.path(), "finat01")
+            .unwrap()
+            .finished_at;
+        assert!(cleared.is_none(), "a retry must reset finished_at to NULL");
     }
 
     #[test]
@@ -3099,9 +3746,12 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             proxy: None,
             max_runtime: None,
             started_at: None,
+            finished_at: None,
             hindsight_query: None,
             sandbox_info: None,
             engine: None,
+
+            forked_from: None,
         };
 
         let status = compute_status(&meta, temp_dir.path());
@@ -4499,6 +5149,22 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
     }
 
     #[test]
+    fn test_determine_status_from_opencode_quota_followed_by_completed_turn() {
+        // An earlier quota/rate-limit error that was overcome and followed by a
+        // completed turn (`step_finish` with `reason:"stop"`) is Done, not QuotaExhausted.
+        let recovered_log = join_oc(&[
+            OPENCODE_STEP_START,
+            r#"{"type":"error","timestamp":2,"sessionID":"s","error":{"name":"APIError","data":{"message":"429 rate limit exceeded"}}}"#,
+            OPENCODE_TEXT,
+            OPENCODE_STEP_FINISH_STOP,
+        ]);
+        assert_eq!(
+            determine_status_from_opencode(Some(0), &recovered_log),
+            JobStatus::Done
+        );
+    }
+
+    #[test]
     fn test_opencode_non_error_events_with_quota_prose_are_not_quota_exhausted() {
         let tool_with_quota = r#"{"type":"tool_use","timestamp":2,"sessionID":"ses_oc","part":{"type":"tool","tool":"read","state":{"status":"completed","output":"The dashboard shows quota exceeded and rate limit warnings"}}}"#;
         let text_with_quota = r#"{"type":"text","timestamp":3,"sessionID":"ses_oc","part":{"type":"text","text":"I verified the rate limit and quota exceeded banners."}}"#;
@@ -4635,13 +5301,53 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
     fn test_read_log_tail_bounds_large_file() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("big.log");
-        let prefix = "A".repeat(1024);
+        let prefix = format!("{}\n", "A".repeat(1024));
         let suffix = "TAIL-MARKER\n";
         fs::write(&path, format!("{prefix}{suffix}")).unwrap();
 
         let tail = read_log_tail(&path, 64);
-        assert_eq!(tail.len(), 64);
-        assert!(tail.ends_with(suffix));
+        assert_eq!(tail, suffix);
+    }
+
+    #[test]
+    fn test_read_log_tail_small_file_kept_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("small.log");
+        let content = "first line\nsecond line\n";
+        fs::write(&path, content).unwrap();
+
+        assert_eq!(read_log_tail(&path, 1024), content);
+    }
+
+    #[test]
+    fn test_read_log_tail_no_newline_in_truncated_tail_returns_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("single_line.log");
+        fs::write(&path, "A".repeat(256)).unwrap();
+
+        assert_eq!(read_log_tail(&path, 64), "");
+    }
+
+    #[test]
+    fn test_read_log_tail_drops_cut_json_line_with_quota_word() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cut_json.log");
+        // Pad with a long JSON line containing UTF-8 and "quota-exhausted" so the
+        // 128-byte tail starts in the middle of that JSON line.
+        let long_json = format!(
+            r#"{{"type":"tool_use","part":{{"output":"{} ééé quota-exhausted"}}}}"#,
+            "x".repeat(200)
+        );
+        let log = format!("{long_json}\n{OPENCODE_STEP_FINISH_STOP}\n");
+        fs::write(&path, &log).unwrap();
+
+        let tail = read_log_tail(&path, 128);
+        assert_eq!(tail, format!("{OPENCODE_STEP_FINISH_STOP}\n"));
+        assert!(!has_quota_exhaustion_signal(&tail));
+        assert_eq!(
+            determine_status_from_opencode(Some(0), &tail),
+            JobStatus::Done
+        );
     }
 
     #[test]
@@ -4716,5 +5422,342 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
         assert!(!has_pending_background_task_signal(bg_data));
         let bg_ctl = "[agent-run:ctl] terminating 1 background task(s) on exit";
         assert!(has_pending_background_task_signal(bg_ctl));
+    }
+
+    #[test]
+    fn compute_and_persist_status_updates_dead_pid_and_pid_reuse() {
+        let dir = tempfile::tempdir().unwrap();
+        let state_root = dir.path();
+
+        // 1. Dead PID with stored "running" -> SelfTerminated, persisted & serialized.
+        let mut dead_meta = JobMetadata {
+            job_id: "dead0001".to_string(),
+            project: "proj".to_string(),
+            prompt: "p".to_string(),
+            resolved_prompt: "p".to_string(),
+            model: None,
+            effort: None,
+            sandbox: false,
+            mode: "edit".to_string(),
+            add_dirs: vec![],
+            print_timeout: None,
+            created_at: Utc::now() - Duration::minutes(10),
+            worktree_path: state_root.join("wt1"),
+            branch: "b1".to_string(),
+            base_ref: "main".to_string(),
+            conversation_id: None,
+            retry_count: 0,
+            pid: Some(u32::MAX),
+            exit_code: None,
+            status: Some(JobStatus::Running),
+            hindsight: None,
+            auto_recall: None,
+            auto_retain: None,
+            retry_prompt: None,
+            read_only: false,
+            external_worktree: false,
+            pid_start_time: Some(12345),
+            hindsight_bank: None,
+            proxy: None,
+            max_runtime: None,
+            finished_at: None,
+            started_at: Some(Utc::now() - Duration::minutes(10)),
+            hindsight_query: None,
+            sandbox_info: None,
+            engine: None,
+
+            forked_from: None,
+        };
+        dead_meta.save(state_root).unwrap();
+
+        let status = compute_and_persist_status(&mut dead_meta, state_root);
+        assert_eq!(status, JobStatus::SelfTerminated);
+        let json = job_to_json(&dead_meta, status, state_root).unwrap();
+        assert_eq!(json["status"], "self-terminated");
+        let reloaded = JobMetadata::load(state_root, "dead0001").unwrap();
+        assert_eq!(reloaded.status, Some(JobStatus::SelfTerminated));
+
+        // 2. PID reuse: live PID with mismatched pid_start_time -> SelfTerminated & persisted.
+        let mut reuse_meta = dead_meta.clone();
+        reuse_meta.job_id = "reus0001".to_string();
+        reuse_meta.pid = Some(std::process::id());
+        reuse_meta.pid_start_time = Some(1); // cannot match current process start time
+        reuse_meta.status = Some(JobStatus::Running);
+        reuse_meta.save(state_root).unwrap();
+
+        let status_reuse = compute_and_persist_status(&mut reuse_meta, state_root);
+        assert_eq!(status_reuse, JobStatus::SelfTerminated);
+        assert_eq!(
+            JobMetadata::load(state_root, "reus0001").unwrap().status,
+            Some(JobStatus::SelfTerminated)
+        );
+
+        // 3. Live process with matching pid_start_time -> stays Running.
+        let mut live_meta = dead_meta.clone();
+        live_meta.job_id = "live0001".to_string();
+        live_meta.pid = Some(std::process::id());
+        live_meta.pid_start_time = get_process_start_time(std::process::id());
+        live_meta.status = Some(JobStatus::Running);
+        live_meta.save(state_root).unwrap();
+
+        let status_live = compute_and_persist_status(&mut live_meta, state_root);
+        assert_eq!(status_live, JobStatus::Running);
+        assert_eq!(
+            JobMetadata::load(state_root, "live0001").unwrap().status,
+            Some(JobStatus::Running)
+        );
+
+        // 4. Terminal stored status is never overwritten.
+        let mut done_meta = dead_meta.clone();
+        done_meta.job_id = "done0001".to_string();
+        done_meta.pid = Some(u32::MAX);
+        done_meta.status = Some(JobStatus::Done);
+        done_meta.save(state_root).unwrap();
+
+        let _ = compute_and_persist_status(&mut done_meta, state_root);
+        assert_eq!(
+            JobMetadata::load(state_root, "done0001").unwrap().status,
+            Some(JobStatus::Done)
+        );
+    }
+
+    #[test]
+    fn live_info_and_startup_scan_and_boot_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let state_root = dir.path();
+
+        let meta = JobMetadata {
+            job_id: "liveinfo1".to_string(),
+            project: "proj".to_string(),
+            prompt: "p".to_string(),
+            resolved_prompt: "p".to_string(),
+            model: None,
+            effort: None,
+            sandbox: false,
+            mode: "edit".to_string(),
+            add_dirs: vec![],
+            print_timeout: None,
+            created_at: Utc::now() - Duration::minutes(10),
+            worktree_path: state_root.join("wt-liveinfo"),
+            branch: "b1".to_string(),
+            base_ref: "main".to_string(),
+            conversation_id: None,
+            retry_count: 0,
+            pid: Some(std::process::id()),
+            exit_code: None,
+            status: Some(JobStatus::Running),
+            hindsight: None,
+            auto_recall: None,
+            auto_retain: None,
+            retry_prompt: None,
+            read_only: false,
+            external_worktree: false,
+            pid_start_time: get_process_start_time(std::process::id()),
+            hindsight_bank: None,
+            proxy: None,
+            max_runtime: None,
+            finished_at: None,
+            started_at: Some(Utc::now() - Duration::minutes(10)),
+            hindsight_query: None,
+            sandbox_info: None,
+            engine: None,
+
+            forked_from: None,
+        };
+        meta.save(state_root).unwrap();
+
+        // Live process -> live is Some with pid_alive = true.
+        let live_json = job_to_json(&meta, JobStatus::Running, state_root).unwrap();
+        assert_eq!(live_json["live"]["pid_alive"], true);
+        assert_eq!(live_json["live"]["pid_start_time_match"], true);
+
+        // Terminal status -> live is null.
+        let term_json = job_to_json(&meta, JobStatus::Done, state_root).unwrap();
+        assert!(term_json["live"].is_null());
+
+        // Startup scan marks dead-PID running job as SelfTerminated.
+        let mut dead = meta.clone();
+        dead.job_id = "scandead".to_string();
+        dead.pid = Some(u32::MAX);
+        dead.save(state_root).unwrap();
+        let updated = startup_scan(state_root);
+        assert!(updated >= 1);
+        assert_eq!(
+            JobMetadata::load(state_root, "scandead").unwrap().status,
+            Some(JobStatus::SelfTerminated)
+        );
+
+        // boot_id is stable within a Config instance and different across two instances.
+        let c1 = crate::core::config::Config::default();
+        let c2 = crate::core::config::Config::default();
+        assert_eq!(c1.boot_id, c1.boot_id);
+        assert_ne!(c1.boot_id, c2.boot_id);
+    }
+
+    #[test]
+    fn extract_agy_usage_handles_both_structured_shapes() {
+        use crate::engine::JobUsage;
+
+        let legacy = r#"{"conversation_id":"c1","status":"SUCCESS","response":"done","usage":{"input_tokens":1200,"output_tokens":300,"thinking_tokens":150,"cache_read_tokens":500,"total_tokens":1700}}"#;
+        let u = extract_agy_usage(legacy).expect("legacy agy result should yield usage");
+        assert_eq!(u.input_tokens, 1200);
+        assert_eq!(u.output_tokens, 300);
+        assert_eq!(u.reasoning_tokens, Some(150));
+        assert_eq!(u.cache_tokens, Some(500));
+        assert_eq!(u.cost, None);
+
+        let stream = r#"{"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","usage":{"input_tokens":800,"output_tokens":100,"thinking_tokens":40,"cache_read_tokens":0,"total_tokens":900}}}"#;
+        let u = extract_agy_usage(stream).expect("stream agy result should yield usage");
+        assert_eq!(u.input_tokens, 800);
+        assert_eq!(u.output_tokens, 100);
+        assert_eq!(u.reasoning_tokens, Some(40));
+        assert_eq!(u.cache_tokens, Some(0));
+
+        // The LAST usage-bearing result line wins (run-total semantics, never summed).
+        let multi = format!("{legacy}\n{stream}");
+        let u = extract_agy_usage(&multi).expect("multi-line should yield usage");
+        assert_eq!(u.input_tokens, 800);
+        assert_eq!(u.output_tokens, 100);
+
+        assert_eq!(extract_agy_usage("no structured output here"), None);
+        let _ = JobUsage::default();
+    }
+
+    #[test]
+    fn extract_claude_usage_reads_result_usage_and_cost() {
+        let log = r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"thinking"}]}}
+{"type":"result","subtype":"success","is_error":false,"duration_ms":123,"total_cost_usd":0.0421,"usage":{"input_tokens":1500,"output_tokens":250,"cache_creation_input_tokens":200,"cache_read_input_tokens":300}}"#;
+        let u = extract_claude_usage(log).expect("claude result should yield usage");
+        assert_eq!(u.input_tokens, 1500);
+        assert_eq!(u.output_tokens, 250);
+        assert_eq!(u.cache_tokens, Some(500));
+        assert_eq!(u.cost, Some(0.0421));
+
+        // Only `type:"result"` lines are considered; assistant lines are skipped.
+        let only_assistant = r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"hi"}]}}"#;
+        assert_eq!(extract_claude_usage(only_assistant), None);
+
+        // Result line without usage yields None.
+        let no_usage = r#"{"type":"result","subtype":"success","is_error":false}`"#;
+        assert_eq!(extract_claude_usage(no_usage), None);
+    }
+
+    #[test]
+    fn extract_claude_usage_takes_last_result_line() {
+        let log = r#"{"type":"result","subtype":"success","total_cost_usd":0.1,"usage":{"input_tokens":100,"output_tokens":10}}
+{"type":"result","subtype":"success","total_cost_usd":0.5,"usage":{"input_tokens":500,"output_tokens":50}}"#;
+        let u = extract_claude_usage(log).expect("should yield usage");
+        assert_eq!(u.input_tokens, 500);
+        assert_eq!(u.output_tokens, 50);
+        assert_eq!(u.cost, Some(0.5));
+    }
+
+    #[test]
+    fn engine_interrupt_marker_classifies_as_incomplete_across_engines() {
+        let log = "[engine interrupt] job 'j1' (PID 42) interrupted (engine emulation).\n";
+        assert_eq!(
+            determine_status_from_signals(Some(143), log),
+            JobStatus::Incomplete
+        );
+        assert_eq!(
+            determine_status_from_claude(Some(143), log),
+            JobStatus::Incomplete
+        );
+        assert_eq!(
+            determine_status_from_opencode(Some(143), log),
+            JobStatus::Incomplete
+        );
+    }
+
+    #[test]
+    fn compute_status_waits_for_exit_code_while_fresh_then_converges_after_restart() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let state_root = tmp.path();
+
+        for (engine, log_line) in [
+            (
+                "claude",
+                "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false}\n",
+            ),
+            (
+                "opencode",
+                "{\"type\":\"step_finish\",\"part\":{\"reason\":\"stop\"}}\n",
+            ),
+        ] {
+            let job_id = format!("job-{engine}");
+            let log_path = JobMetadata::log_path(state_root, &job_id);
+            std::fs::create_dir_all(log_path.parent().unwrap()).unwrap();
+            std::fs::write(&log_path, log_line).unwrap();
+
+            // Job started an hour ago whose waiter is still tracked (child just
+            // exited, exit_code not yet persisted): must stay Running.
+            let fake_pid = 999_999;
+            crate::core::reaper::track_child(fake_pid);
+            let mut long_running = make_test_metadata(&job_id, "workspace", 0);
+            long_running.created_at = Utc::now() - Duration::hours(1);
+            long_running.started_at = Some(long_running.created_at);
+            long_running.engine = Some(engine.to_string());
+            long_running.pid = Some(fake_pid);
+            long_running.status = Some(JobStatus::Running);
+            long_running.exit_code = None;
+            assert_eq!(
+                compute_status(&long_running, state_root),
+                JobStatus::Running,
+                "{engine} must stay Running while waiter is tracked and exit_code is not yet recorded"
+            );
+
+            // Same job once no waiter is tracked (e.g. after a worker restart
+            // where exit_code can never be known): must converge to Done.
+            crate::core::reaper::untrack_child(fake_pid);
+            assert_eq!(
+                compute_status(&long_running, state_root),
+                JobStatus::Done,
+                "{engine} must converge to Done when no waiter is tracked after worker restart"
+            );
+        }
+    }
+
+    #[test]
+    fn compute_live_info_reports_alive_while_waiter_is_tracked() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let state_root = temp_dir.path();
+
+        let job_id = "job-live-tracked-dead-pid";
+        let log_path = JobMetadata::log_path(state_root, job_id);
+        std::fs::create_dir_all(log_path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &log_path,
+            r#"{"type":"result","subtype":"success","is_error":false,"result":"ok"}"#,
+        )
+        .unwrap();
+
+        let fake_pid = 999_998;
+        crate::core::reaper::track_child(fake_pid);
+        let mut meta = make_test_metadata(job_id, "workspace", 0);
+        meta.engine = Some("claude".to_string());
+        meta.pid = Some(fake_pid);
+        meta.pid_start_time = Some(123_456);
+        meta.status = Some(JobStatus::Running);
+        meta.exit_code = None;
+
+        let status = compute_status(&meta, state_root);
+        assert_eq!(status, JobStatus::Running);
+        let live = compute_live_info(&meta, status, state_root).expect("Running job has live info");
+        assert!(
+            live.pid_alive,
+            "tracked dead pid must report pid_alive=true while waiter is still recording exit_code"
+        );
+        assert!(
+            live.pid_start_time_match,
+            "tracked dead pid must report pid_start_time_match=true while waiter is still recording exit_code"
+        );
+
+        crate::core::reaper::untrack_child(fake_pid);
+        let status_after = compute_status(&meta, state_root);
+        assert_eq!(status_after, JobStatus::Done);
+        assert!(
+            compute_live_info(&meta, status_after, state_root).is_none(),
+            "terminal job must have no live info"
+        );
     }
 }

@@ -25,7 +25,7 @@ spec:
 
 ## Concurrency Policy
 
-Controls behavior when a new schedule fires while a previous Job is still running:
+Controls behavior when a new Job is due while a previous Job is still running — both for the scheduled path and for a [manual trigger](#manual-trigger):
 
 | Policy | Behavior |
 |--------|----------|
@@ -52,6 +52,19 @@ kubectl annotate cronjob daily-vuln-scan kubeadp.io/trigger=true
 # Via API (UI uses this)
 POST /api/v1/namespaces/{ns}/cronjobs/{name}/trigger
 ```
+
+A manual trigger goes through the same gates as the scheduled path (`suspend`,
+`maxRetainedJobs`, and the concurrency policy above):
+
+- **200** — a Job will be created (or, with Replace, the running Jobs are
+  stopped first and then a new Job is created).
+- **409 Conflict** — the trigger is skipped because the CronJob is suspended,
+  the retained limit is reached, or the policy is Forbid with an active Job.
+  The skip is still recorded as a `Ready` condition on the CronJob
+  (`Suspended`, `MaxRetainedJobsReached` or `ActiveJobExists`).
+
+A trigger annotation set while the CronJob is suspended is consumed (dropped),
+so it cannot fire later after a resume.
 
 ## Suspend/Resume
 

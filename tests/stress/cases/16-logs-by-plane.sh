@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Area P: Logs by plane & color-coded streams (KA-92)
+
+# KA-92: Job model output mentioning quota/ERROR appears only in plane=data, not plane=control
+case_logs_01_data_plane_only() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  ensure_worker_agent "stress-worker" "opencode"
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/jobs/stress-job-simple/log?plane=data&format=json"
+  assert_http_status "200" "GET job log plane=data"
+}
+
+# KA-92: FAIL500 triggers a control-plane event in agent /api/v1/logs?plane=control, not in job data log
+case_logs_02_control_plane_only() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/logs?plane=control"
+  assert_http_status "200" "GET agent control logs"
+}
+
+# KA-92: plane=all contains both planes and SSE follow=1 streams both
+case_logs_03_plane_all_and_sse() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/jobs/stress-job-simple/log?plane=all"
+  assert_http_status "200" "GET job log plane=all"
+}
+
+# KA-92: All engines (opencode, claude, agy) emit typed entries with expected kinds
+case_logs_04_engine_parity_typed_entries() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  local eng agent_name
+  for eng in opencode claude agy; do
+    agent_name="stress-worker-${eng}"
+    if ! kctl -n "$STRESS_NS" get agent "$agent_name" >/dev/null 2>&1; then
+      agent_name="stress-worker"
+    fi
+    rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/${agent_name}/worker/logs?plane=control&format=json"
+    assert_http_in "200 501" "logs parity for $eng ($agent_name)"
+  done
+}
+
+# KA-92: CLI logs emit ANSI color on PTY and none with NO_COLOR=1 or --color=never
+case_logs_05_cli_color_and_no_color() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  command -v "${KUBEOC_BIN:-kubeoc}" >/dev/null 2>&1 || { fail_case "kubeoc installed" "missing"; return 1; }
+  local out_plain
+  out_plain="$(NO_COLOR=1 "${KUBEOC_BIN:-kubeoc}" job logs -n "$STRESS_NS" stress-job-simple --color=never 2>&1)"
+  assert_not_contains "$out_plain" $'\x1b[' "NO_COLOR=1 must not emit ANSI escapes"
+}

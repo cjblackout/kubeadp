@@ -44,7 +44,31 @@ const (
 
 	// IdleRepoSyncPeriodSeconds is the period of contexts without sync.enabled (one refresh per day).
 	IdleRepoSyncPeriodSeconds = 86400
+
+	// ProjectsDirName is the directory below the workspace root that holds the
+	// checkouts of Git contexts with a relative mount path and of the default
+	// project. The old direct path <workspaceDir>/<name> is kept as a symlink
+	// to <workspaceDir>/projects/<name> so existing references keep working.
+	ProjectsDirName = "projects"
 )
+
+// ProjectsDir is the directory that holds the project checkouts of the
+// workspace.
+func ProjectsDir(workspaceDir string) string {
+	return path.Join(workspaceDir, ProjectsDirName)
+}
+
+// isRelativeProjectsMount reports whether a Git context checkout lives in the
+// projects directory: its mount path is a single relative component resolved
+// directly under the workspace root. Sub-path mounts (a deeper relative path)
+// and absolute mount paths are not moved.
+func isRelativeProjectsMount(workspaceDir, mountPath string) bool {
+	rel := strings.TrimPrefix(path.Clean(mountPath), path.Clean(workspaceDir)+"/")
+	if rel == path.Clean(mountPath) || rel == "" {
+		return false
+	}
+	return !strings.ContainsRune(rel, '/')
+}
 
 // repoSyncRepo is one repository of the repo-sync configuration.
 type repoSyncRepo struct {
@@ -83,6 +107,12 @@ func planRepoSync(workspaceDir string, gms []gitMount) *repoSyncPlan {
 		link := gm.mountPath
 		if gm.repoPath != "" || len(gm.names) > 0 {
 			link = path.Join(workspaceDir, ".repos", name)
+		} else if isRelativeProjectsMount(workspaceDir, gm.mountPath) {
+			// A relative single-component mount: the checkout lives in the
+			// projects directory (named by the mount's basename, which is the
+			// project name Jobs use); symlinkScript keeps the old path as a
+			// compatibility symlink to it.
+			link = path.Join(ProjectsDir(workspaceDir), path.Base(gm.mountPath))
 		}
 		period := int64(IdleRepoSyncPeriodSeconds)
 		if gm.syncEnabled {
@@ -128,6 +158,9 @@ func validateRepoSync(workspaceDir string, gms []gitMount) error {
 		if path.Dir(path.Clean(gm.mountPath)) == "/" && !isUnderPath(gm.mountPath, workspaceDir) {
 			return fmt.Errorf("git context %q: mountPath %q must not be a direct child of /", gm.contextName, gm.mountPath)
 		}
+		if path.Clean(gm.mountPath) == ProjectsDir(workspaceDir) {
+			return fmt.Errorf("git context %q: mountPath %q is the projects directory and cannot be a project name; use a different name", gm.contextName, gm.mountPath)
+		}
 	}
 	return nil
 }
@@ -149,6 +182,8 @@ func (p *repoSyncPlan) renderConfig() string {
 
 // symlinkScript links mountPaths that point into a subdirectory of a repository
 // (repoPath or names) to the repo-sync link; plain mounts are linked by repo-sync itself.
+// A checkout linked into the projects directory is additionally linked from the
+// legacy direct path (the relative mount path) to the projects checkout.
 func (p *repoSyncPlan) symlinkScript() string {
 	var cmds []string
 	for _, r := range p.repos {

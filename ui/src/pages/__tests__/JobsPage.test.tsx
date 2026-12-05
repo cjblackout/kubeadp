@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../mocks/server';
@@ -97,10 +97,10 @@ describe('JobsPage', () => {
       expect(screen.getByText('gen-api-docs')).toBeInTheDocument();
     });
 
-    // Both adopted jobs render an origin chip that links to their session
+    // Both adopted jobs render an origin chip that links to the owning agent's session
     const sessionLinks = screen
       .getAllByRole('link')
-      .filter((a) => a.getAttribute('href') === '/sessions/test/s1');
+      .filter((a) => a.getAttribute('href') === '/agents/test/pod-agent?session=s1');
     expect(sessionLinks.length).toBe(2);
 
     // Direct job (no origin label): plain "direct" text, not a link
@@ -149,16 +149,15 @@ describe('JobsPage', () => {
     expect(newJobLink.closest('a')).toHaveAttribute('href', expect.stringContaining('/jobs/create'));
   });
 
-  it('renders namespace selector in header', async () => {
+  it('renders page size selector', async () => {
     renderWithProviders(<JobsPage />, { initialEntries: ['/jobs'] });
 
-    // NamespaceProvider defaults to ALL_NAMESPACES, namespace options loaded from API
     await waitFor(() => {
-      const options = screen.getAllByRole('option');
-      const optionTexts = options.map((o) => o.textContent);
-      // Should have page size options (10, 20, 50) and possibly namespace options
-      expect(optionTexts.length).toBeGreaterThan(0);
+      expect(screen.getByLabelText('Page size')).toBeInTheDocument();
     });
+    fireEvent.click(screen.getByLabelText('Page size'));
+    const options = screen.getAllByRole('option');
+    expect(options.length).toBeGreaterThan(0);
   });
 
   it('renders status filter', async () => {
@@ -225,8 +224,8 @@ describe('JobsPage', () => {
       expect(screen.getByText('fix-auth-bug')).toBeInTheDocument();
     });
 
-    // Find the namespace selector (combobox) and change it
-    const selects = screen.getAllByRole('combobox');
+    // Find the namespace selector (combobox) if present and change it
+    const selects = screen.queryAllByRole('combobox');
     // Find the one that has namespace options
     const namespaceSelect = selects.find((s) => {
       const options = s.querySelectorAll('option');

@@ -14,10 +14,19 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
+	"k8s.io/client-go/util/workqueue"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller"
+	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+	"sigs.k8s.io/controller-runtime/pkg/source"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
@@ -26,9 +35,10 @@ import (
 // AgentSessionReconciler reconciles AgentSession resources.
 type AgentSessionReconciler struct {
 	client.Client
-	Scheme   *runtime.Scheme
-	Recorder events.EventRecorder
-	Gate     *QuotaGate
+	Scheme          *runtime.Scheme
+	Recorder        events.EventRecorder
+	Gate            *QuotaGate
+	ReenqueueEvents <-chan event.GenericEvent
 }
 
 // +kubebuilder:rbac:groups=kubeadp.io,resources=agentsessions,verbs=get;list;watch;create;update;patch;delete
@@ -50,6 +60,14 @@ const (
 // validates the session, mirrors the state the supervisor reports for it and
 // applies spec.suspended through the supervisor sessions API.
 func (r *AgentSessionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	return recoverReconcile(ctx, "AgentSession", req, r.Client, &kubeadpv1alpha1.AgentSession{}, func(obj client.Object, cond metav1.Condition) {
+		setStatusConditionSanitized(&obj.(*kubeadpv1alpha1.AgentSession).Status.Conditions, cond)
+	}, r.Recorder, func() (ctrl.Result, error) {
+		return r.reconcileAgentSession(ctx, req)
+	})
+}
+
+func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
 
 	var session kubeadpv1alpha1.AgentSession
@@ -80,6 +98,13 @@ func (r *AgentSessionReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	if !IsOrchestrator(&agent) {
 		return pending(SessionConditionAgentReady, metav1.ConditionFalse, "NotOrchestrator",
 			fmt.Sprintf("Agent %s has role %s; sessions need an orchestrator Agent", agent.Name, agentRole(&agent)), 30*time.Second)
+	}
+	if AgentHasFeature(&agent, kubeadp.FeatureSessionsApply) {
+		// Ensure the finalizer BEFORE mutating session.Status: r.Update refreshes
+		// session from the API server, which would otherwise wipe in-memory status changes.
+		if err := r.ensureSessionFinalizer(ctx, &session); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 	meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{Type: SessionConditionAgentReady, Status: metav1.ConditionTrue, Reason: "Orchestrator", Message: "Agent is an orchestrator", ObservedGeneration: session.Generation})
 
@@ -237,8 +262,54 @@ func buildWorkerClientForAgent(ctx context.Context, c client.Client, agent *kube
 	}
 	return kubeadp.New(agent.Status.URL, token)
 }
+
+const sessionAgentRefIndexField = "spec.agentRef.name"
+
 func (r *AgentSessionReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewControllerManagedBy(mgr).
-		For(&kubeadpv1alpha1.AgentSession{}).
-		Complete(r)
+	if err := mgr.GetFieldIndexer().IndexField(context.Background(), &kubeadpv1alpha1.AgentSession{}, sessionAgentRefIndexField, func(obj client.Object) []string {
+		s, ok := obj.(*kubeadpv1alpha1.AgentSession)
+		if !ok || s.Spec.AgentRef.Name == "" {
+			return nil
+		}
+		return []string{s.Spec.AgentRef.Name}
+	}); err != nil {
+		return fmt.Errorf("indexing AgentSession %s: %w", sessionAgentRefIndexField, err)
+	}
+
+	b := ctrl.NewControllerManagedBy(mgr).
+		For(&kubeadpv1alpha1.AgentSession{}, builder.WithPredicates(specOrMetaChangedPredicate())).
+		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(r.enqueueSessionsForAgentPod), builder.WithPredicates(predicate.ResourceVersionChangedPredicate{})).
+		WithOptions(controller.Options{
+			MaxConcurrentReconciles: 4,
+			RateLimiter:             workqueue.NewTypedItemExponentialFailureRateLimiter[reconcile.Request](time.Second, 30*time.Second),
+		})
+	if r.ReenqueueEvents != nil {
+		b = b.WatchesRawSource(source.Channel(r.ReenqueueEvents, &handler.EnqueueRequestForObject{}))
+	}
+	return b.Complete(r)
+}
+
+func (r *AgentSessionReconciler) enqueueSessionsForAgentPod(ctx context.Context, obj client.Object) []reconcile.Request {
+	labels := obj.GetLabels()
+	if labels == nil || labels["app.kubernetes.io/component"] != "server" {
+		return nil
+	}
+	agentName := labels[AgentLabelKey]
+	if agentName == "" {
+		return nil
+	}
+	var sessions kubeadpv1alpha1.AgentSessionList
+	if err := r.List(ctx, &sessions, client.InNamespace(obj.GetNamespace()), client.MatchingFields{sessionAgentRefIndexField: agentName}); err != nil {
+		if err := r.List(ctx, &sessions, client.InNamespace(obj.GetNamespace())); err != nil {
+			return nil
+		}
+	}
+	var reqs []reconcile.Request
+	for i := range sessions.Items {
+		s := &sessions.Items[i]
+		if s.Spec.AgentRef.Name == agentName {
+			reqs = append(reqs, reconcile.Request{NamespacedName: types.NamespacedName{Namespace: s.Namespace, Name: s.Name}})
+		}
+	}
+	return reqs
 }

@@ -33,6 +33,9 @@ rules:
     - "agentsessions/logs"
     - "agentsessions/terminal"
   verbs: ["get"]
+- apiGroups: ["kubeadp.io"]
+  resources: ["agents/teams"]
+  verbs: ["get", "list"]
 - apiGroups: [""]
   resources: ["pods", "pods/log"]
   verbs: ["get", "list"]
@@ -85,14 +88,19 @@ rules:
     - "jobs/message"
     - "jobs/interrupt"
     - "jobs/pause"
+    - "jobs/resume"
     - "jobs/compact"
     - "jobs/fork"
     - "jobs/revert"
+    - "jobs/unrevert"
     - "jobs/quota-override"
     - "agentsessions/input"
     - "agentsessions/terminal"
     - "agents/quota"
   verbs: ["update"]
+- apiGroups: ["kubeadp.io"]
+  resources: ["agents/teams"]
+  verbs: ["get", "list"]
 - apiGroups: ["kubeadp.io"]
   resources: ["cronjobs/trigger"]
   verbs: ["create"]

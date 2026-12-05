@@ -2,28 +2,15 @@ import React from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import api, { TeamMember, TeamSession } from '../api/client';
+import Breadcrumbs from '../components/Breadcrumbs';
+import StatusBadge from '../components/StatusBadge';
 import { DetailSkeleton } from '../components/Skeleton';
-
-function phaseClass(phase: string) {
-  switch (phase) {
-    case 'Running':
-      return 'bg-emerald-100 text-emerald-700';
-    case 'Stopped':
-    case 'Succeeded':
-    case 'Completed':
-      return 'bg-stone-100 text-stone-600';
-    case 'Failed':
-    case 'Error':
-      return 'bg-rose-100 text-rose-700';
-    default:
-      return 'bg-blue-100 text-blue-700';
-  }
-}
+import { runningNumberClass } from '../utils/jobStatus';
 
 function jobStateClass(state: string) {
   switch (state) {
     case 'Running':
-      return 'text-emerald-600';
+      return runningNumberClass;
     case 'Pending':
     case 'Queued':
       return 'text-amber-600';
@@ -38,20 +25,18 @@ function jobStateClass(state: string) {
   }
 }
 
-function SessionNode({ session, ns }: { session: TeamSession; ns: string }) {
+function SessionNode({ session, ns, agentName }: { session: TeamSession; ns: string; agentName: string }) {
   return (
     <li className="relative pl-6">
       <span className="absolute left-0 top-1.5 w-3.5 h-px bg-stone-300" />
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <Link
-          to={`/sessions/${ns}/${session.name}`}
+          to={`/agents/${ns}/${agentName}?session=${session.name}`}
           className="font-medium text-stone-800 hover:text-primary-600 transition-colors focus:outline-none focus:ring-2 focus:ring-primary-500 rounded"
         >
           {session.name}
         </Link>
-        <span className={`px-2 py-0.5 rounded text-xs font-semibold uppercase font-mono ${phaseClass(session.phase)}`}>
-          {session.phase}
-        </span>
+        <StatusBadge phase={session.phase} />
         {session.engine && <span className="text-xs font-mono text-stone-400">{session.engine}</span>}
         {(session.restarts ?? 0) > 0 && (
           <span className="text-xs text-stone-400">{session.restarts} restarts</span>
@@ -105,10 +90,10 @@ function MemberNode({ member, ns }: { member: TeamMember; ns: string }) {
           {member.ready ? 'ready' : 'not ready'} · {member.activeJobs} active job{member.activeJobs === 1 ? '' : 's'}
         </span>
       </div>
-      {(member.sessions?.length ?? 0) > 0 && (
+      {orchestrator && (member.sessions?.length ?? 0) > 0 && (
         <ul className="mt-2 ml-3 border-l border-stone-200 pl-4 space-y-2">
           {member.sessions!.map((s) => (
-            <SessionNode key={s.name} session={s} ns={ns} />
+            <SessionNode key={s.name} session={s} ns={ns} agentName={member.name} />
           ))}
         </ul>
       )}
@@ -154,12 +139,12 @@ function TeamDetailPage() {
 
   return (
     <div className="space-y-6 animate-fade-in">
+      <Breadcrumbs items={[{ label: 'Teams', to: '/teams' }, { label: team.group }]} />
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <h2 className="font-display text-2xl font-bold text-stone-900 tracking-tight">{team.group}</h2>
           <p className="mt-1 text-sm text-stone-500">
-            {team.members.length} member{team.members.length === 1 ? '' : 's'} · shared secret{' '}
-            <span className="font-mono">{team.secretName}</span>
+            {team.members.length} member{team.members.length === 1 ? '' : 's'} · {namespace}
           </p>
         </div>
         <button
@@ -175,8 +160,11 @@ function TeamDetailPage() {
         <div className="bg-white rounded-xl shadow-card p-4">
           <p className="text-xs text-stone-500">Health</p>
           <p className={`font-display text-lg font-semibold ${team.valid ? 'text-emerald-600' : 'text-amber-600'}`}>
-            {team.valid ? 'All ready' : 'Not ready'}
+            {team.valid ? 'Valid' : 'Invalid'}
           </p>
+          {!team.valid && team.conditions && team.conditions.length > 0 && (
+            <p className="mt-1 text-xs text-stone-500">{team.conditions.map((c) => c.message || c.reason).filter(Boolean).join('; ')}</p>
+          )}
         </div>
         <div className="bg-white rounded-xl shadow-card p-4">
           <p className="text-xs text-stone-500">Running jobs</p>

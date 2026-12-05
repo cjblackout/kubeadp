@@ -17,6 +17,7 @@ export KUBEADP_JOBSET_ROOT_KEY_FILE="${JOBSET_ROOT_KEY_DIR}/jobset-root-key"
 # Unset ambient supervisor and entrypoint environment variables to ensure test hermeticity
 unset AGENT_ORCHESTRATE_CONFIG CLAUDE_SUPERVISOR_CONFIG CLAUDE_DEFAULT_SESSION \
       CLAUDE_DEFAULT_SESSION_ID CLAUDE_WORKSPACES CLAUDE_WORKSPACE_ROOT CLAUDE_REMOTE_PREFIX \
+      CLAUDE_LEGACY_SESSION_PREFIX \
       CLAUDE_SESSION_ARGS CLAUDE_MAX_CRASHES CLAUDE_SANDBOX SUPERVISOR
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -1489,7 +1490,7 @@ except Exception:
 
 test_t21() {
     if ! grep -aq CLAUDE_SUPERVISOR_TEST_PANIC_ONCE "$BIN"; then
-        rec T21 PASS "skipped: the binary is built without the test-hooks feature (the hydra gates run this path in the unit tests)"
+        rec T21 PASS "skipped: the binary is built without the test-hooks feature (the gates run this path in the unit tests)"
         return
     fi
     local tdir="${TEST_TMP}/t21"
@@ -1567,7 +1568,7 @@ EOF
 # ==============================================================================
 test_t22() {
     if ! grep -aq CLAUDE_SUPERVISOR_TEST_THREAD_DIE "$BIN"; then
-        rec T22 PASS "skipped: the binary is built without the test-hooks feature (the hydra gates run this path in the unit tests)"
+        rec T22 PASS "skipped: the binary is built without the test-hooks feature (the gates run this path in the unit tests)"
         return
     fi
     local tdir="${TEST_TMP}/t22"
@@ -1637,8 +1638,8 @@ test_t23() {
     local has_default=$(grep -q '"name": "default"' "$out_json" && echo 1 || echo 0)
     local has_a=$(grep -q '"name": "a"' "$out_json" && echo 1 || echo 0)
     local has_b=$(grep -q '"name": "b"' "$out_json" && echo 1 || echo 0)
-    local has_rem_a=$(grep -q '"ai-server-a"' "$out_json" && echo 1 || echo 0)
-    local has_rem_b=$(grep -q '"ai-server-b"' "$out_json" && echo 1 || echo 0)
+    local has_rem_a=$(grep -q '"kubeadp-a"' "$out_json" && echo 1 || echo 0)
+    local has_rem_b=$(grep -q '"kubeadp-b"' "$out_json" && echo 1 || echo 0)
     local has_transcripts=$(grep -q '"transcript_path":' "$out_json" && echo 1 || echo 0)
 
     if [ "$has_default" -eq 1 ] && [ "$has_a" -eq 1 ] && [ "$has_b" -eq 1 ] && \
@@ -1687,8 +1688,8 @@ EOF
 
     local ws1_start=$(grep "cwd=$tdir/root/ws1" "$log_file" | head -n 1 || true)
     local ws2_start=$(grep "cwd=$tdir/root/ws2" "$log_file" | head -n 1 || true)
-    local ws1_has_remote=$(echo "$ws1_start" | grep -q -- "--remote-control ai-server-ws1" && echo 1 || echo 0)
-    local ws2_has_remote=$(echo "$ws2_start" | grep -q -- "--remote-control ai-server-ws2" && echo 1 || echo 0)
+    local ws1_has_remote=$(echo "$ws1_start" | grep -q -- "--remote-control kubeadp-ws1" && echo 1 || echo 0)
+    local ws2_has_remote=$(echo "$ws2_start" | grep -q -- "--remote-control kubeadp-ws2" && echo 1 || echo 0)
     local ws1_pid=$(echo "$ws1_start" | awk '{print $2}' | cut -d= -f2 || true)
     local ws2_pid=$(echo "$ws2_start" | awk '{print $2}' | cut -d= -f2 || true)
 
@@ -4667,8 +4668,8 @@ EOF
 EOF
 
     HOME="$tdir/home" \
-    EXAMPLE_URL="http://vikunja.local:3456" \
-    EXAMPLE_API_TOKEN="secret-vik-tok" \
+    EXAMPLE_URL="http://tracker.example.local:3456" \
+    EXAMPLE_API_TOKEN="secret-trk-tok" \
     SOME_UNGRANTED_VAR="secret-ungranted" \
         "$BIN" run --config "$cfg_file" > "$sup_log" 2>&1 &
     local spid=$!
@@ -4676,7 +4677,7 @@ EOF
 
     local ok=0
     for _ in $(seq 1 100); do
-        if grep -q "EXAMPLE_TOKEN=secret-vik-tok" "$log_file" 2>/dev/null; then
+        if grep -q "EXAMPLE_TOKEN=secret-trk-tok" "$log_file" 2>/dev/null; then
             ok=1
             break
         fi

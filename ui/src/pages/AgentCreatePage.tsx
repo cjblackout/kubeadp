@@ -1,11 +1,11 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { useQuery, useMutation } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api, { CreateAgentRequest } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import { useNamespace } from '../contexts/NamespaceContext';
 import Breadcrumbs from '../components/Breadcrumbs';
-import SearchableSelect from '../components/SearchableSelect';
+import Select from '../components/Select';
 import RegistryAssemblerBanner from '../components/RegistryAssemblerBanner';
 
 function AgentCreatePage() {
@@ -14,13 +14,15 @@ function AgentCreatePage() {
   const [searchParams] = useSearchParams();
   const { namespace: globalNamespace, isAllNamespaces } = useNamespace();
 
+  const [selectedNamespace, setSelectedNamespace] = useState(isAllNamespaces ? '' : globalNamespace);
+
   // Basic fields
   const [name, setName] = useState('');
   const [role, setRole] = useState<'worker' | 'orchestrator'>('worker');
   const [engine, setEngine] = useState<'opencode' | 'agy' | 'claude' | ''>('');
   const [profile, setProfile] = useState('');
-  const [workspaceDir, setWorkspaceDir] = useState('');
-  const [serviceAccountName, setServiceAccountName] = useState('');
+  const [workspaceDir, setWorkspaceDir] = useState('/workspace');
+  const [serviceAccountName, setServiceAccountName] = useState('default');
   // selectedTemplate stores "namespace/name" or "" for no template
   const [selectedTemplate, setSelectedTemplate] = useState('');
 
@@ -126,9 +128,13 @@ function AgentCreatePage() {
     setExecutorImage('');
   }, [selectedTemplate]);
 
+  const queryClient = useQueryClient();
   const createMutation = useMutation({
-    mutationFn: (agent: CreateAgentRequest) => api.createAgent(namespace, agent),
+    mutationFn: (agent: CreateAgentRequest) => api.createAgent(effectiveNamespace, agent),
     onSuccess: (agent) => {
+      queryClient.invalidateQueries({ queryKey: ['agents'] });
+      queryClient.invalidateQueries({ queryKey: ['all-agents'] });
+      queryClient.invalidateQueries({ queryKey: ['agents-for-session-create'] });
       addToast(`Agent "${agent.name}" created successfully`, 'success');
       navigate(`/agents/${agent.namespace}/${agent.name}`);
     },
@@ -245,17 +251,32 @@ function AgentCreatePage() {
     createMutation.mutate(agent);
   };
 
-  // Validation: name is always required; workspaceDir and serviceAccountName
+  const { data: namespacesData } = useQuery({
+    queryKey: ['namespaces'],
+    queryFn: () => api.getNamespaces(),
+  });
+
+  // Validation: namespace & name are always required; workspaceDir and serviceAccountName
   // are required only when no template provides them
+  const effectiveNamespace = hasTemplate ? selectedTemplate.split('/')[0] : selectedNamespace;
   const effectiveWorkspaceDir = workspaceDir || templateDetail?.workspaceDir || '';
   const effectiveServiceAccount = serviceAccountName || templateDetail?.serviceAccountName || '';
-  const isValid = name && (hasTemplate || (effectiveWorkspaceDir && effectiveServiceAccount));
+  const isValid = Boolean(effectiveNamespace && name && (hasTemplate || (effectiveWorkspaceDir && effectiveServiceAccount)));
+  const missingReason = !effectiveNamespace
+    ? 'Select a namespace'
+    : !name
+      ? 'Enter an agent name'
+      : !hasTemplate && !effectiveWorkspaceDir
+        ? 'Enter a workspace directory'
+        : !hasTemplate && !effectiveServiceAccount
+          ? 'Enter a service account'
+          : '';
 
   const labelClass = 'block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5';
-  const inputClass = 'block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 placeholder:text-stone-300';
+  const inputClass = 'block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 placeholder:text-stone-300 dark:placeholder:text-stone-400';
   const monoInputClass = `${inputClass} font-mono placeholder:font-body`;
   const inheritedHint = hasTemplate ? (
-    <span className="normal-case tracking-normal text-stone-300"> (inherited from template)</span>
+    <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400"> (inherited from template)</span>
   ) : null;
 
   return (
@@ -277,9 +298,9 @@ function AgentCreatePage() {
           {/* Template Selection */}
           <div>
             <label htmlFor="template" className={labelClass}>
-              Template <span className="normal-case tracking-normal text-stone-300">(optional)</span>
+              Template <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400">(optional)</span>
             </label>
-            <SearchableSelect
+            <Select
               id="template"
               value={selectedTemplate}
               onChange={setSelectedTemplate}
@@ -295,8 +316,25 @@ function AgentCreatePage() {
             <p className="mt-1.5 text-xs text-stone-400">
               {allTemplates.length === 0
                 ? 'No templates available.'
-                : `Agent will be created in namespace "${namespace}".`}
+                : effectiveNamespace
+                  ? `Agent will be created in namespace "${effectiveNamespace}".`
+                  : 'Select a namespace below.'}
             </p>
+          </div>
+
+          {/* Namespace */}
+          <div>
+            <label htmlFor="agent-namespace" className={labelClass}>
+              Namespace <span className="text-red-500">*</span>
+            </label>
+            <Select
+              id="agent-namespace"
+              disabled={hasTemplate}
+              value={effectiveNamespace}
+              onChange={setSelectedNamespace}
+              placeholder="Select a namespace..."
+              options={(namespacesData?.namespaces || []).map((ns) => ({ value: ns, label: ns }))}
+            />
           </div>
 
           {/* Name & Engine */}
@@ -323,31 +361,32 @@ function AgentCreatePage() {
               <label htmlFor="role" className={labelClass}>
                 Role
               </label>
-              <select
+              <Select
                 id="role"
                 value={role}
-                onChange={(e) => handleRoleChange(e.target.value as 'worker' | 'orchestrator')}
-                className={inputClass}
-              >
-                <option value="worker">worker</option>
-                <option value="orchestrator">orchestrator</option>
-              </select>
+                onChange={(v) => handleRoleChange(v as 'worker' | 'orchestrator')}
+                options={[
+                  { value: 'worker', label: 'worker' },
+                  { value: 'orchestrator', label: 'orchestrator' },
+                ]}
+              />
             </div>
             <div>
               <label htmlFor="engine" className={labelClass}>
-                AI Engine <span className="normal-case tracking-normal text-stone-300">(default: opencode)</span>
+                AI Engine
               </label>
-              <select
+              <Select
                 id="engine"
                 value={engine}
-                onChange={(e) => setEngine(e.target.value as any)}
-                className={inputClass}
-              >
-                <option value="">Default (opencode)</option>
-                <option value="opencode">OpenCode</option>
-                <option value="agy">Antigravity (agy)</option>
-                <option value="claude">Claude Code</option>
-              </select>
+                onChange={(v) => setEngine(v as any)}
+                placeholder="Default (OpenCode)"
+                options={[
+                  { value: '', label: 'Default (OpenCode)' },
+                  { value: 'opencode', label: 'OpenCode' },
+                  { value: 'agy', label: 'Antigravity (agy)' },
+                  { value: 'claude', label: 'Claude Code' },
+                ]}
+              />
             </div>
           </div>
 
@@ -388,21 +427,20 @@ function AgentCreatePage() {
             <div>
               <label htmlFor="kubeadpImage" className={labelClass}>
                 KubeADP Image{inheritedHint}
-                <span className="normal-case tracking-normal text-stone-300"> (worker daemon & tool bundle)</span>
               </label>
               <input
                 type="text"
                 id="kubeadpImage"
                 value={kubeadpImage}
                 onChange={(e) => setKubeadpImage(e.target.value)}
-                placeholder={hasTemplate && (templateDetail?.kubeadpImage || templateDetail?.agentImage) ? (templateDetail.kubeadpImage || templateDetail.agentImage) : 'ghcr.io/cjblackout/kubeadp-agent:2026.12.3'}
+                placeholder={hasTemplate && (templateDetail?.kubeadpImage || templateDetail?.agentImage) ? (templateDetail.kubeadpImage || templateDetail.agentImage) : 'ghcr.io/cjblackout/kubeadp-agent:2026.12.4'}
                 className={monoInputClass}
               />
             </div>
             <div>
               <label htmlFor="executorImage" className={labelClass}>
                 Executor Image{inheritedHint}
-                <span className="normal-case tracking-normal text-stone-300"> (custom tools / runtime)</span>
+                <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400"> (custom tools / runtime)</span>
               </label>
               <input
                 type="text"
@@ -418,7 +456,7 @@ function AgentCreatePage() {
           {/* Profile */}
           <div>
             <label htmlFor="profile" className={labelClass}>
-              Profile <span className="normal-case tracking-normal text-stone-300">(optional)</span>
+              Profile <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400">(optional)</span>
             </label>
             <textarea
               id="profile"
@@ -439,7 +477,7 @@ function AgentCreatePage() {
             <div className="grid grid-cols-2 gap-4 mb-4">
               <div>
                 <label htmlFor="maxConcurrentJobs" className={labelClass}>
-                  Max Concurrent Jobs <span className="normal-case tracking-normal text-stone-300">(optional)</span>
+                  Max Concurrent Jobs <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400">(optional)</span>
                 </label>
                 <input
                   type="number"
@@ -453,7 +491,7 @@ function AgentCreatePage() {
               </div>
               <div>
                 <label htmlFor="standbyIdleTimeout" className={labelClass}>
-                  Standby <span className="normal-case tracking-normal text-stone-300">(optional)</span>
+                  Standby <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400">(optional)</span>
                 </label>
                 <input
                   type="text"
@@ -471,7 +509,7 @@ function AgentCreatePage() {
             {role === 'worker' && (
             <div className="mt-4 border-t border-stone-100 pt-4">
               <h4 className="text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider mb-3">
-                Worker Daemon Configuration
+                Worker Configuration
               </h4>
               <div className="grid grid-cols-3 gap-4 mb-3">
                 <div>
@@ -549,7 +587,7 @@ function AgentCreatePage() {
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label htmlFor="sandboxROPaths" className={labelClass}>
-                    Sandbox Read-Only Paths <span className="normal-case tracking-normal text-stone-300">(one per line)</span>
+                    Sandbox Read-Only Paths <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400">(one per line)</span>
                   </label>
                   <textarea
                     id="sandboxROPaths"
@@ -562,7 +600,7 @@ function AgentCreatePage() {
                 </div>
                 <div>
                   <label htmlFor="sandboxEnvAllow" className={labelClass}>
-                    Sandbox Allowed Env <span className="normal-case tracking-normal text-stone-300">(one per line)</span>
+                    Sandbox Allowed Env <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400">(one per line)</span>
                   </label>
                   <textarea
                     id="sandboxEnvAllow"
@@ -606,7 +644,7 @@ function AgentCreatePage() {
                       min="1"
                       max="65535"
                       placeholder="8443"
-                      className="w-24 px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 font-mono placeholder:text-stone-300 placeholder:font-body"
+                      className="w-24 px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 font-mono placeholder:text-stone-300 dark:placeholder:text-stone-400 placeholder:font-body"
                     />
                   )}
                 </div>
@@ -640,7 +678,7 @@ function AgentCreatePage() {
                 </div>
                 <div>
                   <label htmlFor="a2aLabels" className={labelClass}>
-                    A2A Service Labels <span className="normal-case tracking-normal text-stone-300">(optional, key=value per line)</span>
+                    A2A Service Labels <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400">(optional, key=value per line)</span>
                   </label>
                   <textarea
                     id="a2aLabels"
@@ -675,7 +713,7 @@ function AgentCreatePage() {
                     value={sessionsSize}
                     onChange={(e) => setSessionsSize(e.target.value)}
                     placeholder="1Gi"
-                    className="w-24 px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 font-mono placeholder:text-stone-300 placeholder:font-body"
+                    className="w-24 px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 font-mono placeholder:text-stone-300 dark:placeholder:text-stone-400 placeholder:font-body"
                   />
                 )}
               </div>
@@ -699,7 +737,7 @@ function AgentCreatePage() {
                     value={workspacePersistSize}
                     onChange={(e) => setWorkspacePersistSize(e.target.value)}
                     placeholder="10Gi"
-                    className="w-24 px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 font-mono placeholder:text-stone-300 placeholder:font-body"
+                    className="w-24 px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 font-mono placeholder:text-stone-300 dark:placeholder:text-stone-400 placeholder:font-body"
                   />
                 )}
               </div>
@@ -730,7 +768,7 @@ function AgentCreatePage() {
                 {/* Port */}
                 <div className="max-w-xs">
                   <label htmlFor="port" className={labelClass}>
-                    Server Port <span className="normal-case tracking-normal text-stone-300">(default: 4096)</span>
+                    Server Port <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400">(default: 4096)</span>
                   </label>
                   <input
                     type="number"
@@ -747,7 +785,7 @@ function AgentCreatePage() {
                 {/* Proxy */}
                 <div>
                   <span className={labelClass}>
-                    Proxy <span className="normal-case tracking-normal text-stone-300">(optional)</span>
+                    Proxy <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400">(optional)</span>
                   </span>
                   <div className="grid grid-cols-2 gap-4 mt-1.5">
                     <div>
@@ -793,20 +831,25 @@ function AgentCreatePage() {
           )}
 
           {/* Actions */}
-          <div className="flex justify-end space-x-3 pt-2">
-            <Link
-              to="/agents"
-              className="px-4 py-2.5 text-sm font-medium text-stone-600 bg-white shadow-ring rounded-lg hover:shadow-card transition-all"
-            >
-              Cancel
-            </Link>
-            <button
-              type="submit"
-              disabled={createMutation.isPending || !isValid}
-              className="px-5 py-2.5 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-            >
-              {createMutation.isPending ? 'Creating...' : 'Create Agent'}
-            </button>
+          <div className="pt-2">
+            <div className="flex justify-end space-x-3">
+              <Link
+                to="/agents"
+                className="px-4 py-2.5 text-sm font-medium text-stone-600 bg-white shadow-ring rounded-lg hover:shadow-card transition-all"
+              >
+                Cancel
+              </Link>
+              <button
+                type="submit"
+                disabled={createMutation.isPending || !isValid}
+                className="px-5 py-2.5 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              >
+                {createMutation.isPending ? 'Creating...' : 'Create Agent'}
+              </button>
+            </div>
+            {!isValid && !createMutation.isPending && missingReason && (
+              <p className="text-xs text-stone-500 text-right mt-1.5">{missingReason}</p>
+            )}
           </div>
         </form>
       </div>

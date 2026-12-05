@@ -281,7 +281,14 @@ pub fn spawn_http_server_with_state(
     let thread = std::thread::Builder::new()
         .name("http-server".to_string())
         .spawn(move || {
+            // A fixed worker-thread floor (like the worker role): the queries
+            // here -- /healthz, /readyz, /metrics and the kubelet probes --
+            // must not stall because `available_parallelism()` reports 1 under
+            // a CPU quota and one handler (a session PTY delivery, a blocking
+            // opencode HTTP poll) wedges the sole worker. Serve the merged
+            // agent-run + sessions surface on >=4 workers.
             let rt = match tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(4)
                 .enable_all()
                 .build()
             {

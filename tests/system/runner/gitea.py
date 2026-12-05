@@ -1,0 +1,249 @@
+"""Throwaway Gitea provisioning and seeding for real-mode system tests (J3)."""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import secrets
+import socket
+import subprocess
+import time
+import urllib.error
+import urllib.request
+from typing import Any, Dict, Optional, Tuple
+
+_MANIFEST_PATH = os.path.normpath(
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "manifests", "gitea.yaml")
+)
+_DEFAULT_NAMESPACE = "test-git"
+_ADMIN_SECRET = "gitea-admin"
+_ORG = "mock"
+_REPOS = [
+    ("repo-a", False),
+    ("repo-b", False),
+    ("repo-c", False),
+    ("repo-d", True),
+    ("repo-e", False),
+]
+
+
+def git_namespace() -> str:
+    return os.environ.get("KUBEADP_TEST_GIT_NAMESPACE") or _DEFAULT_NAMESPACE
+
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _kubectl(args: list, input_text: Optional[str] = None, check: bool = True) -> subprocess.CompletedProcess:
+    proc = subprocess.run(
+        ["kubectl"] + args,
+        input=input_text,
+        text=True,
+        capture_output=True,
+    )
+    if check and proc.returncode != 0:
+        raise RuntimeError("kubectl %s failed (%d): %s" % (" ".join(args), proc.returncode, proc.stderr.strip()))
+    return proc
+
+
+def _api_request(base_url: str, path: str, auth_header: str, method: str = "GET",
+                 body: Optional[Dict[str, Any]] = None) -> Tuple[int, Any]:
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    headers = {"Authorization": auth_header, "Accept": "application/json"}
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(base_url + path, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            raw = resp.read().decode("utf-8")
+            return resp.status, (json.loads(raw) if raw else {})
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode("utf-8", errors="replace")
+        try:
+            parsed = json.loads(raw) if raw else {}
+        except ValueError:
+            parsed = {"raw": raw}
+        return e.code, parsed
+
+
+def _ensure_admin_secret(ns: str) -> Tuple[str, str]:
+    proc = _kubectl(["get", "secret", _ADMIN_SECRET, "-n", ns, "-o", "json"], check=False)
+    if proc.returncode == 0:
+        data = (json.loads(proc.stdout) or {}).get("data") or {}
+        if data.get("username") and data.get("password"):
+            user = base64.b64decode(data["username"]).decode("utf-8")
+            pw = base64.b64decode(data["password"]).decode("utf-8")
+            return user, pw
+
+    user = "gitea-admin"
+    pw = secrets.token_urlsafe(24)
+    secret_obj = {
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "metadata": {"name": _ADMIN_SECRET, "namespace": ns},
+        "type": "Opaque",
+        "stringData": {"username": user, "password": pw},
+    }
+    _kubectl(["apply", "-f", "-"], input_text=json.dumps(secret_obj))
+    return user, pw
+
+
+def _ensure_admin_user(ns: str, user: str, pw: str) -> None:
+    proc = _kubectl(
+        [
+            "exec", "-n", ns, "deployment/gitea", "--",
+            "gitea", "admin", "user", "create",
+            "--username", user,
+            "--password", pw,
+            "--email", "admin@test.local",
+            "--admin",
+            "--must-change-password=false",
+        ],
+        check=False,
+    )
+    if proc.returncode != 0:
+        combined = (proc.stdout + "\n" + proc.stderr).lower()
+        if "already exists" not in combined:
+            raise RuntimeError("gitea admin user create failed: %s" % proc.stderr.strip())
+
+
+def _seed_repos(base_url: str, user: str, pw: str) -> None:
+    token = base64.b64encode(("%s:%s" % (user, pw)).encode("utf-8")).decode("ascii")
+    auth = "Basic " + token
+
+    code, _ = _api_request(base_url, "/api/v1/orgs", auth, method="POST", body={"username": _ORG})
+    if code not in (200, 201, 409, 422):
+        raise RuntimeError("failed to create org %s: status=%d" % (_ORG, code))
+
+    for repo, private in _REPOS:
+        code, _ = _api_request(
+            base_url,
+            "/api/v1/orgs/%s/repos" % _ORG,
+            auth,
+            method="POST",
+            body={"name": repo, "private": private, "auto_init": False, "default_branch": "main"},
+        )
+        if code not in (200, 201, 409):
+            raise RuntimeError("failed to create repo %s/%s: status=%d" % (_ORG, repo, code))
+
+        readme_main = "repo %s @ HEAD\n" % repo
+        code, body = _api_request(base_url, "/api/v1/repos/%s/%s/contents/README.md?ref=main" % (_ORG, repo), auth)
+        # an empty repository answers 200 with an empty list instead of 404
+        if code == 404 or (code == 200 and not isinstance(body, dict)):
+            code, _ = _api_request(
+                base_url,
+                "/api/v1/repos/%s/%s/contents/README.md" % (_ORG, repo),
+                auth,
+                method="POST",
+                body={
+                    "content": base64.b64encode(readme_main.encode("utf-8")).decode("ascii"),
+                    "message": "init",
+                    "branch": "main",
+                },
+            )
+            if code not in (200, 201):
+                raise RuntimeError("failed to seed README.md on %s/main: status=%d" % (repo, code))
+
+        code, _ = _api_request(base_url, "/api/v1/repos/%s/%s/branches/release" % (_ORG, repo), auth)
+        if code == 404:
+            code, _ = _api_request(
+                base_url,
+                "/api/v1/repos/%s/%s/branches" % (_ORG, repo),
+                auth,
+                method="POST",
+                body={"new_branch_name": "release", "old_branch_name": "main"},
+            )
+            if code not in (200, 201, 409):
+                raise RuntimeError("failed to create release branch on %s: status=%d" % (repo, code))
+
+    # repo-e's release branch has distinct README content.
+    target = "repo repo-e @ release\n"
+    code, body = _api_request(base_url, "/api/v1/repos/%s/repo-e/contents/README.md?ref=release" % _ORG, auth)
+    if code == 200 and isinstance(body, dict):
+        current = base64.b64decode(body.get("content", "")).decode("utf-8", errors="replace")
+        if current != target:
+            code, _ = _api_request(
+                base_url,
+                "/api/v1/repos/%s/repo-e/contents/README.md" % _ORG,
+                auth,
+                method="PUT",
+                body={
+                    "content": base64.b64encode(target.encode("utf-8")).decode("ascii"),
+                    "message": "release readme",
+                    "branch": "release",
+                    "sha": body.get("sha", ""),
+                },
+            )
+            if code not in (200, 201):
+                raise RuntimeError("failed to update repo-e release README.md: status=%d" % code)
+
+
+def ensure_gitea() -> Tuple[str, Optional[Tuple[str, str]]]:
+    """Ensure the throwaway Gitea server is running and seeded.
+
+    Returns (base_url, (username, password)) where credentials are None if
+    KUBEADP_TEST_GIT_URL is set externally.
+    """
+    override = os.environ.get("KUBEADP_TEST_GIT_URL", "").strip()
+    if override:
+        return override.rstrip("/"), None
+
+    ns = git_namespace()
+    proc = _kubectl(["get", "deployment", "gitea", "-n", ns], check=False)
+    if proc.returncode != 0:
+        with open(_MANIFEST_PATH, "r", encoding="utf-8") as f:
+            manifest = f.read()
+        if ns != _DEFAULT_NAMESPACE:
+            manifest = manifest.replace(_DEFAULT_NAMESPACE, ns)
+        _kubectl(["apply", "-f", "-"], input_text=manifest)
+
+    _kubectl(["rollout", "status", "deployment/gitea", "-n", ns, "--timeout=180s"])
+    user, pw = _ensure_admin_secret(ns)
+    _ensure_admin_user(ns, user, pw)
+
+    port = _free_port()
+    pf = subprocess.Popen(
+        ["kubectl", "port-forward", "-n", ns, "svc/gitea", "%d:3000" % port],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        local_url = "http://127.0.0.1:%d" % port
+        deadline = time.time() + 30.0
+        while time.time() < deadline:
+            try:
+                with urllib.request.urlopen(local_url + "/api/healthz", timeout=2) as resp:
+                    if resp.status == 200:
+                        break
+            except Exception:
+                time.sleep(0.5)
+        else:
+            raise RuntimeError("timed out waiting for gitea port-forward")
+        _seed_repos(local_url, user, pw)
+    finally:
+        pf.terminate()
+        try:
+            pf.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pf.kill()
+
+    return "http://gitea.%s.svc.cluster.local:3000" % ns, (user, pw)
+
+
+def ensure_git_secret(run_namespace: str, secret_name: str, creds: Optional[Tuple[str, str]]) -> None:
+    """Create or update a username/password Secret in run_namespace for private repo access."""
+    if creds is None:
+        return
+    user, pw = creds
+    secret_obj = {
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "metadata": {"name": secret_name, "namespace": run_namespace},
+        "type": "Opaque",
+        "stringData": {"username": user, "password": pw},
+    }
+    _kubectl(["apply", "-f", "-"], input_text=json.dumps(secret_obj))

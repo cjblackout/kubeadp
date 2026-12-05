@@ -144,13 +144,15 @@ func TestLoadAllComputesTeam(t *testing.T) {
 		t.Errorf("w2 = %+v, want not ready activeJobs=1", w2)
 	}
 
-	// team-b is fully ready and has no jobs.
+	// team-b has one ready worker and no orchestrator: every member is ready, but the team is
+	// not formed correctly. The REST view must agree with the Agents' TeamValid condition
+	// (the same shared shape function), so it is invalid with reason NoOrchestrator.
 	tb := all[1]
-	if !tb.Valid || tb.Jobs.Adopted != 0 || len(tb.Members) != 1 {
-		t.Errorf("team-b = %+v, want valid with no jobs", tb)
+	if tb.Valid || tb.Jobs.Adopted != 0 || len(tb.Members) != 1 {
+		t.Errorf("team-b = %+v, want invalid (no orchestrator) with no jobs", tb)
 	}
-	if tb.Conditions[0].Reason != "AllMembersReady" {
-		t.Errorf("team-b condition reason = %q", tb.Conditions[0].Reason)
+	if tb.Conditions[0].Reason != "NoOrchestrator" {
+		t.Errorf("team-b condition reason = %q, want NoOrchestrator", tb.Conditions[0].Reason)
 	}
 }
 

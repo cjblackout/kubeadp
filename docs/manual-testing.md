@@ -6,7 +6,7 @@ Run `make local-dev-reload` to deploy the latest code before testing.
 
 ---
 
-## Connection-Aware Standby (ADR 0028)
+## Connection-Aware Standby
 
 These tests verify that standby auto-suspend is deferred while users have active connections.
 
@@ -170,7 +170,7 @@ kubectl get agent test-short-timeout -o jsonpath='{.status.conditions}' | jq '.[
 
 ---
 
-## Git Auto-Sync (ADR 0027)
+## Git Auto-Sync
 
 These tests require a real Git repository that you can push to.
 

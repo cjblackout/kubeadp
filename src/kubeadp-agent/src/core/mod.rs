@@ -41,6 +41,7 @@ pub mod repos;
 pub mod reposync;
 pub mod runner;
 pub mod spawn;
+pub mod workspace_layout;
 
 #[cfg(feature = "server")]
 pub mod server;

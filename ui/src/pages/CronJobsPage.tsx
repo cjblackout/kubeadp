@@ -5,6 +5,7 @@ import api from '../api/client';
 import TimeAgo from '../components/TimeAgo';
 import ResourceFilter from '../components/ResourceFilter';
 import MultiSelect from '../components/MultiSelect';
+import Select from '../components/Select';
 import SortableHeader from '../components/SortableHeader';
 import EmptyState, { CronIcon } from '../components/EmptyState';
 import { TableSkeleton } from '../components/Skeleton';
@@ -273,18 +274,20 @@ function CronJobsPage() {
                     {' '}of{' '}
                     <span className="font-medium text-stone-600">{data.pagination.totalCount}</span>
                   </p>
-                  <select
-                    value={pageSize}
-                    onChange={(e) => {
-                      setPageSize(Number(e.target.value));
+                  <Select
+                    size="sm"
+                    aria-label="Page size"
+                    className="w-20"
+                    value={String(pageSize)}
+                    onChange={(v) => {
+                      setPageSize(Number(v));
                       setCurrentPage(1);
                     }}
-                    className="block w-16 rounded-lg border-stone-200 text-xs text-stone-600 focus:border-primary-500 focus:ring-primary-500"
-                  >
-                    {PAGE_SIZE_OPTIONS.map((size) => (
-                      <option key={size} value={size}>{size}</option>
-                    ))}
-                  </select>
+                    options={PAGE_SIZE_OPTIONS.map((size) => ({
+                      value: String(size),
+                      label: String(size),
+                    }))}
+                  />
                 </div>
                 <div className="flex items-center space-x-1">
                   <button

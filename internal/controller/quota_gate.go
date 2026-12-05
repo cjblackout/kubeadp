@@ -155,7 +155,7 @@ func EvaluateQuota(provider *kubeadpv1alpha1.QuotaProvider, snapshot *kubeadp.Qu
 		}
 
 		usable := int32(-1)
-		if eval.Usable > 0 {
+		if eval.Usable >= 0 {
 			usable = eval.Usable
 		}
 		if usable >= 0 {
@@ -253,7 +253,7 @@ func effectiveEnforcement(provider *kubeadpv1alpha1.QuotaProvider) kubeadpv1alph
 // rules (snapshot older than staleAfter -> onStale Allow|Deny, default Allow).
 func (g *QuotaGate) Check(ctx context.Context, worker *kubeadp.Client, agent *kubeadpv1alpha1.Agent, provider *kubeadpv1alpha1.QuotaProvider, kind QuotaKind, recorder events.EventRecorder) (QuotaDecision, error) {
 	dec := QuotaDecision{Mode: effectiveEnforcement(provider)}
-	if provider == nil || worker == nil || agent == nil {
+	if provider == nil || worker == nil || agent == nil || dec.Mode == kubeadpv1alpha1.QuotaEnforcementOff {
 		dec.Allowed = true
 		return dec, nil
 	}
@@ -263,20 +263,18 @@ func (g *QuotaGate) Check(ctx context.Context, worker *kubeadp.Client, agent *ku
 	if accountKey == "" {
 		accountKey = "default"
 	}
+	refreshKey := fmt.Sprintf("%s/%s/%s", agent.Namespace, agent.Name, accountKey)
 
 	var snap *kubeadp.QuotaSnapshot
 	var decision *kubeadp.QuotaDecision
 
-	// Refresh before deciding: at most once per minRefreshInterval per account key.
-	if g.refreshDue(ctx, accountKey, provider) {
+	// Refresh before deciding: at most once per minRefreshInterval per agent/account key.
+	if g.refreshDue(ctx, refreshKey, provider) {
 		out, err := worker.RefreshQuota(ctx, kubeadp.RefreshQuotaRequest{Engine: "", AccountKey: accountKey})
 		if err == nil && out != nil {
 			dec.Refreshed = true
-			g.rememberRefresh(accountKey, provider, out)
-			if len(out.Snapshots) > 0 {
-				s := out.Snapshots[0]
-				snap = &s
-			}
+			g.rememberRefresh(refreshKey, provider, out)
+			snap = selectQuotaSnapshot(out.Snapshots, agentEngineString(agent), provider.AccountKey)
 			decision = out.Decision
 		} else {
 			// Failed refresh falls back to the cached snapshot below.
@@ -286,7 +284,7 @@ func (g *QuotaGate) Check(ctx context.Context, worker *kubeadp.Client, agent *ku
 
 	// Fetch the cached snapshot when the refresh did not produce one.
 	if snap == nil || decision == nil {
-		cached, cachedDecision, err := g.cachedSnapshot(ctx, worker, agent)
+		cached, cachedDecision, err := g.cachedSnapshot(ctx, worker, agent, provider.AccountKey)
 		if err != nil {
 			return dec, err
 		}
@@ -312,7 +310,11 @@ func (g *QuotaGate) Check(ctx context.Context, worker *kubeadp.Client, agent *ku
 
 	// Staleness rules on the cached path.
 	if dec.Stale {
-		if staleAfter := provider.StaleAfter.Duration; staleAfter > 0 && snapshotAge(snap) > staleAfter {
+		staleAfter := 6 * time.Hour
+		if provider.StaleAfter.Duration > 0 {
+			staleAfter = provider.StaleAfter.Duration
+		}
+		if snapshotAge(snap) > staleAfter {
 			switch provider.OnStale {
 			case kubeadpv1alpha1.QuotaOnStaleDeny:
 				dec.WouldDeny = true
@@ -362,7 +364,7 @@ func recordQuotaEvent(r events.EventRecorder, agent *kubeadpv1alpha1.Agent, reas
 
 // cachedSnapshot fetches the provider quota via the worker's GET /quota (cache
 // only, never calls a provider).
-func (g *QuotaGate) cachedSnapshot(ctx context.Context, worker *kubeadp.Client, agent *kubeadpv1alpha1.Agent) (*kubeadp.QuotaSnapshot, *kubeadp.QuotaDecision, error) {
+func (g *QuotaGate) cachedSnapshot(ctx context.Context, worker *kubeadp.Client, agent *kubeadpv1alpha1.Agent, accountKey string) (*kubeadp.QuotaSnapshot, *kubeadp.QuotaDecision, error) {
 	q, err := worker.Quota(ctx, false)
 	if err != nil {
 		return nil, nil, err
@@ -370,12 +372,48 @@ func (g *QuotaGate) cachedSnapshot(ctx context.Context, worker *kubeadp.Client, 
 	if q == nil {
 		return nil, nil, nil
 	}
-	var snap *kubeadp.QuotaSnapshot
-	if len(q.Snapshots) > 0 {
-		s := q.Snapshots[0]
-		snap = &s
+	return selectQuotaSnapshot(q.Snapshots, agentEngineString(agent), accountKey), q.Decision, nil
+}
+
+func agentEngineString(agent *kubeadpv1alpha1.Agent) string {
+	if agent == nil || agent.Spec.Engine == nil {
+		return ""
 	}
-	return snap, q.Decision, nil
+	return string(*agent.Spec.Engine)
+}
+
+// selectQuotaSnapshot picks the snapshot matching engine and accountKey when available,
+// falling back to engine-only, accountKey-only, or the first snapshot.
+func selectQuotaSnapshot(snaps []kubeadp.QuotaSnapshot, engine, accountKey string) *kubeadp.QuotaSnapshot {
+	if len(snaps) == 0 {
+		return nil
+	}
+	if engine != "" && accountKey != "" {
+		for i := range snaps {
+			if snaps[i].Engine == engine && snaps[i].AccountKey == accountKey {
+				s := snaps[i]
+				return &s
+			}
+		}
+	}
+	if accountKey != "" {
+		for i := range snaps {
+			if snaps[i].AccountKey == accountKey {
+				s := snaps[i]
+				return &s
+			}
+		}
+	}
+	if engine != "" {
+		for i := range snaps {
+			if snaps[i].Engine == engine {
+				s := snaps[i]
+				return &s
+			}
+		}
+	}
+	s := snaps[0]
+	return &s
 }
 
 // refreshDue reports whether an explicit refresh should be issued now given

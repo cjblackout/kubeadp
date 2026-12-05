@@ -680,6 +680,10 @@ pub fn is_env_denied(var_name: &str) -> bool {
     if var_name.starts_with("KUBEADP_API_TOKEN")
         || var_name.starts_with("KUBEADP_JOBSET_ROOT_KEY")
         || var_name.starts_with("KUBEADP_GIT_")
+        || var_name == "AGENT_ORCHESTRATE_TOKEN"
+        || var_name == "OPENCODE_SERVER_PASSWORD"
+        || var_name == "KUBEADP_REPO_SYNC_TOKEN"
+        || var_name == "KUBEADP_A2A_INBOX_TOKEN"
         || var_name.ends_with("_TOKEN_FILE")
         || var_name.ends_with("_ROOT_KEY_FILE")
     {
@@ -692,14 +696,20 @@ pub fn is_env_denied(var_name: &str) -> bool {
             let p = Path::new(val_trimmed);
             if let Some(token_p) = operator_token_file_path() {
                 if p == token_p
-                    || std::fs::canonicalize(p).ok() == std::fs::canonicalize(&token_p).ok()
+                    || matches!(
+                        (std::fs::canonicalize(p), std::fs::canonicalize(&token_p)),
+                        (Ok(a), Ok(b)) if a == b
+                    )
                 {
                     return true;
                 }
             }
             if let Some(root_p) = jobset_root_key_file_path() {
                 if p == root_p
-                    || std::fs::canonicalize(p).ok() == std::fs::canonicalize(&root_p).ok()
+                    || matches!(
+                        (std::fs::canonicalize(p), std::fs::canonicalize(&root_p)),
+                        (Ok(a), Ok(b)) if a == b
+                    )
                 {
                     return true;
                 }

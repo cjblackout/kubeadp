@@ -236,7 +236,14 @@ func TestJobsLifecycle(t *testing.T) {
 		t.Errorf("unexpected Cat output: %s", catOut)
 	}
 
-	exportRdr, err := c.Export(ctx, job.JobID)
+	// A freshly started job's worktree is dirty: exporting it without a commit
+	// message is refused (export_uncommitted), with a message it commits first
+	// and then streams the archive.
+	if _, err := c.Export(ctx, job.JobID, "tar", ""); err == nil {
+		t.Errorf("expected export of an uncommitted worktree without a message to fail")
+	}
+
+	exportRdr, err := c.Export(ctx, job.JobID, "tar", "export after verification")
 	if err != nil {
 		t.Fatalf("Export() failed: %v", err)
 	}
@@ -244,6 +251,17 @@ func TestJobsLifecycle(t *testing.T) {
 	exportBytes, _ := io.ReadAll(exportRdr)
 	if len(exportBytes) == 0 {
 		t.Errorf("expected non-empty export bytes")
+	}
+
+	// The patch format streams the git format-patch text instead.
+	patchRdr, err := c.Export(ctx, job.JobID, "patch", "")
+	if err != nil {
+		t.Fatalf("Export() patch failed: %v", err)
+	}
+	defer func() { _ = patchRdr.Close() }()
+	patchBytes, _ := io.ReadAll(patchRdr)
+	if len(patchBytes) == 0 {
+		t.Errorf("expected non-empty patch bytes")
 	}
 
 	// 10. Kill, Retry, Repair, Commit, Discard, Clean
@@ -487,9 +505,14 @@ func TestSystemAndAuthAndRemote(t *testing.T) {
 	if !authSt.Authenticated {
 		t.Errorf("expected authenticated")
 	}
-	startResp, err := c.AuthStart(ctx)
+	startResp, err := c.AuthStart(ctx, kubeadp.AuthStartRequest{})
 	if err != nil {
 		t.Fatalf("AuthStart() failed: %v", err)
+	}
+	_ = startResp
+	startResp, err = c.AuthStart(ctx, kubeadp.AuthStartRequest{Provider: "openai", Method: "ChatGPT Pro/Plus (headless)"})
+	if err != nil {
+		t.Fatalf("AuthStart(provider/method) failed: %v", err)
 	}
 	_ = startResp
 	if err := c.AuthCode(ctx, "auth-code-123"); err != nil {
@@ -554,7 +577,7 @@ func TestFailureInjectionAndContextCancel(t *testing.T) {
 		Code:    "conflict",
 		Message: "auth in progress",
 	})
-	_, err = c.AuthStart(context.Background())
+	_, err = c.AuthStart(context.Background(), kubeadp.AuthStartRequest{})
 	if err == nil || !kubeadp.IsConflict(err) {
 		t.Fatalf("expected IsConflict(err) = true, got %v", err)
 	}

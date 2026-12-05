@@ -4,6 +4,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/kubeadp"
 	fakekubeadp "github.com/cjblackout/kubeadp/internal/kubeadp/fake"
 )
 
@@ -135,5 +137,21 @@ func TestSyncAgentWorker_Unreachable(t *testing.T) {
 	}
 	if !foundReachableFalse {
 		t.Errorf("expected WorkerReachable=False condition")
+	}
+}
+
+// The shape is the one GET /api/v1/info of kubeadp-agent returns.
+func TestWorkspaceDisk(t *testing.T) {
+	var info kubeadp.ServerInfo
+	body := `{"disk":{"workspace_root":{"total_bytes":1000,"used_bytes":1000,"available_bytes":0,"used_percent":100},"state_root":{"total_bytes":5,"available_bytes":5}}}`
+	if err := json.Unmarshal([]byte(body), &info); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	got := workspaceDisk(info.Disk)
+	if got == nil || got.TotalBytes != 1000 || got.FreeBytes != 0 {
+		t.Fatalf("workspaceDisk = %+v, want total 1000 free 0", got)
+	}
+	if got := workspaceDisk(nil); got != nil {
+		t.Errorf("workspaceDisk(nil) = %+v, want nil", got)
 	}
 }

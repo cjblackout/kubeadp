@@ -536,6 +536,9 @@ mod tests {
             hindsight_query: None,
             sandbox_info: None,
             engine: None,
+            finished_at: None,
+
+            forked_from: None,
         };
         meta.insert_new(&state_root).unwrap();
         (config, meta)

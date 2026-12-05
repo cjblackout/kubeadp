@@ -1,7 +1,7 @@
 # kubeadp-agent image
 
 One container image that replaces the two images built today from the same
-cargo package (`docker/ai-server/Dockerfile` for the orchestrator pod,
+cargo package (the previous orchestrator image for the orchestrator pod,
 `docker/agent-run-api/Dockerfile` for the worker pod). Built by
 `.github/workflows/build-kubeadp-agent.yml` and pushed to
 `ghcr.io/cjblackout/kubeadp-agent` (public GHCR, like the other
@@ -22,14 +22,15 @@ parts:
   - `agent-run` — the remote CLI client.
 - Both harness engines:
   - claude-code (npm `@anthropic-ai/claude-code`) plus its node runtime, built
-    exactly as `docker/ai-server/Dockerfile`'s `tools-builder` stage does;
+    exactly as the previous orchestrator image's `tools-builder` stage does;
   - agy at the core's default `agy_path` `/usr/local/libexec/agy`, installed
     as `docker/agent-run-api/Dockerfile` does.
-- ttyd `1.7.7`, pinned with its release checksum, as in `docker/ai-server/` —
+- ttyd `1.7.7`, pinned with its release checksum, as in the previous
+  orchestrator image —
   the orchestrator pod runs its interactive OAuth shell as a ttyd sidecar from
   this same image.
 - Runtime packages: the union of both images' lists
-  (`git curl ca-certificates procps rsync gcc libc6-dev make pkg-config`, plus `openssh-client patch zsh less psmisc wget nano vim-tiny htop git-lfs bash-completion` that the old ai-server image had), tini
+   (`git curl ca-certificates procps rsync gcc libc6-dev make pkg-config`, plus `openssh-client patch zsh less psmisc wget nano vim-tiny htop git-lfs bash-completion` that the previous orchestrator image had), tini
   as PID 1, and `agent` (uid/gid 1000, `/bin/bash`) as the container user.
 - The toolchains/CLIs are **not** baked in: they come from the read-only tools
   image volume `/opt/tools` (`docker/modules`), mounted by the pod manifests as
@@ -39,7 +40,7 @@ parts:
 
 ## Base image
 
-`debian:bookworm-slim`. The two old images disagreed (ai-server:
+`debian:bookworm-slim`. The two old images disagreed (previous orchestrator:
 `codercom/code-server:4.138.0`, agent-run-api: `debian:bookworm-slim`);
 `debian:bookworm-slim` is the code-server base too, it is what the worker runs
 today, and nothing the orchestrator pod needs comes from code-server itself

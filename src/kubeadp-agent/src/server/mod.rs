@@ -21,20 +21,20 @@ pub mod runs;
 pub mod sessions;
 pub mod token;
 
-pub use reject::{ApiJson, ApiPath, ApiQuery};
+pub use reject::{ApiJson, ApiPath, ApiQuery, OptionalJson};
 
 use crate::core::args::{
     CatArgs, CleanArgs, CommitArgs, DiffArgs, DiscardArgs, ExportArgs, FilesArgs, GcArgs,
-    HindsightFlag, InfoArgs, InitArgs, JobIdArg, ListArgs, ModelsArgs, ProjectsArgs, RepairArgs,
-    ResultArgs, RetryArgs, ReviewArgs, StartArgs, WaitArgs,
+    HindsightFlag, InfoArgs, InitArgs, JobIdArg, ListArgs, ProjectsArgs, RepairArgs, ResultArgs,
+    RetryArgs, ReviewArgs, StartArgs, WaitArgs,
 };
-use crate::core::auth::{server_credentials_valid, AuthManager, AuthStart};
+use crate::core::auth::{AuthManager, AuthStart};
 use crate::core::commands;
 use crate::core::config::Config;
 use crate::core::job::JobMetadata;
 use crate::core::output::CommandOutput;
 #[cfg(feature = "engine")]
-use crate::engine::EngineRegistry;
+use crate::engine::{Engine, EngineRegistry};
 use anyhow::{Context, Result};
 use axum::extract::{RawQuery, State};
 use axum::http::StatusCode;
@@ -140,7 +140,8 @@ pub fn router_with_rc(
         .route("/auth/cancel", post(cancel_auth))
         .fallback(api_v1_not_found)
         .with_state(state.clone())
-        .layer(Extension(auth))
+        .layer(Extension(state.clone()))
+        .layer(Extension(auth.clone()))
         .layer(Extension(rc_state));
 
     #[cfg(feature = "engine")]
@@ -156,7 +157,10 @@ pub fn router_with_rc(
         .layer(Extension(Arc::new(crate::state::RunRegistry::lazy(
             &state.state_root,
         ))))
-        .layer(Extension(Arc::new(EngineRegistry::with_builtin(&state))));
+        .layer(Extension(Arc::new(EngineRegistry::with_builtin_auth(
+            &state,
+            Arc::clone(&auth),
+        ))));
 
     Router::new().nest("/api/v1", api_v1)
 }
@@ -269,6 +273,7 @@ pub fn router_with_engines_and_runs(
         .layer(Extension(runs))
         .fallback(api_v1_not_found)
         .with_state(state.clone())
+        .layer(Extension(state.clone()))
         .layer(Extension(auth))
         .layer(Extension(rc_state))
         .layer(Extension(engines));
@@ -735,6 +740,17 @@ struct AuthCodeRequest {
     code: String,
 }
 
+/// `POST /api/v1/auth` body: the engine-specific login selectors (e.g.
+/// opencode's provider id and method label). Both optional: `None` asks the
+/// engine for its default / interactive selection. agy ignores them.
+#[derive(Debug, Default, Deserialize)]
+struct AuthStartRequest {
+    #[serde(default)]
+    provider: Option<String>,
+    #[serde(default)]
+    method: Option<String>,
+}
+
 // ---------------------------------------------------------------------------
 // Handlers
 // ---------------------------------------------------------------------------
@@ -906,19 +922,106 @@ async fn projects_cmd(State(config): State<AppState>) -> Response {
     }
 }
 
-/// `GET /api/v1/models` -- list the models the server's agy can use.
-async fn models_cmd(State(config): State<AppState>) -> Response {
+/// `GET /api/v1/models` -- list the models the server's active engine can use.
+async fn models_cmd(
+    State(config): State<AppState>,
+    Extension(engines): Extension<Arc<EngineRegistry>>,
+) -> Response {
     let config = Arc::clone(&config);
-    match run_blocking(move || commands::models::run(&config, &ModelsArgs {})).await {
+    // The model list must come from the daemon's own engine, never another
+    // engine's binary. On an orchestrator that is the Agent's session engine
+    // (operator-passed `default_session_engine`); on a worker it is the job
+    // default engine. Never a cross-engine fallback.
+    let engine_id = config
+        .default_session_engine
+        .clone()
+        .or_else(|| config.default_engine.clone())
+        .unwrap_or_else(|| "agy".to_string());
+    let Some(engine) = engines.engine(&engine_id) else {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({
+                "error": format!("engine `{engine_id}` is not registered"),
+                "code": "internal"
+            })),
+        )
+            .into_response();
+    };
+    match run_blocking(move || {
+        let models = engine.list_models(&config).map_err(anyhow::Error::new)?;
+        Ok(commands::models::format_models_output(models))
+    })
+    .await
+    {
         Ok(output) => Json(output).into_response(),
         Err(err) => error_to_response(err),
     }
 }
 
-/// `GET /api/v1/quota` -- read-only cached quota (never calls a provider).
-async fn quota_cmd(State(config): State<AppState>) -> Response {
+#[derive(Debug, Deserialize, Default)]
+struct QuotaQuery {
+    #[serde(default)]
+    fresh: bool,
+}
+
+fn check_quota_refresh_rate_limit(engine: &str, account_key: &str) -> Result<(), Box<Response>> {
+    let key = (engine.to_string(), account_key.to_string());
+    let mut guard = QUOTA_REFRESH_LIMITER
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let now = std::time::Instant::now();
+    let window = std::time::Duration::from_secs(5);
+    guard.retain(|_, ts| now.saturating_duration_since(*ts) < window);
+    if let Some(last) = guard.get(&key) {
+        let elapsed = now.saturating_duration_since(*last);
+        if elapsed < window {
+            let retry_after = (5 - elapsed.as_secs()).max(1);
+            return Err(Box::new(
+                (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    [("Retry-After", retry_after.to_string())],
+                    Json(serde_json::json!({
+                        "error": format!("quota refresh rate-limited; retry after {retry_after}s"),
+                        "code": "rate_limited",
+                    })),
+                )
+                    .into_response(),
+            ));
+        }
+    }
+    guard.insert(key, now);
+    Ok(())
+}
+
+/// `GET /api/v1/quota` -- cached quota by default (`fresh=false`), or live
+/// provider refresh when `fresh=true` (rate-limited 1/5s per account_key).
+async fn quota_cmd(
+    State(config): State<AppState>,
+    ApiQuery(query): ApiQuery<QuotaQuery>,
+) -> Response {
+    if query.fresh {
+        let engine = config
+            .default_engine
+            .clone()
+            .unwrap_or_else(|| "agy".to_string());
+        let account_key = config.quota.account_key.clone();
+        if let Err(resp) = check_quota_refresh_rate_limit(&engine, &account_key) {
+            return *resp;
+        }
+        let config = Arc::clone(&config);
+        return match run_blocking(move || {
+            quota_refresh_sync(&config, &engine, &account_key)?;
+            quota_cached_response_with_refreshed(&config, true)
+        })
+        .await
+        {
+            Ok(val) => Json(val).into_response(),
+            Err(err) => error_to_response(err),
+        };
+    }
+
     let config = Arc::clone(&config);
-    match run_blocking(move || quota_cached_response(&config)).await {
+    match run_blocking(move || quota_cached_response_with_refreshed(&config, false)).await {
         Ok(val) => Json(val).into_response(),
         Err(err) => error_to_response(err),
     }
@@ -937,50 +1040,75 @@ static QUOTA_REFRESH_LIMITER: std::sync::LazyLock<
 > = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
 
 /// `POST /api/v1/quota/refresh` -- refresh provider quota snapshots (rate-limited 1/5s per account_key).
-async fn quota_refresh(
-    State(config): State<AppState>,
-    body: Option<Json<QuotaRefreshBody>>,
-) -> Response {
-    let req = body.map(|b| b.0).unwrap_or_default();
-    let engine = req.engine.unwrap_or_else(|| {
-        config
-            .default_engine
-            .clone()
-            .unwrap_or_else(|| "agy".to_string())
-    });
-    let account_key = req
-        .account_key
-        .unwrap_or_else(|| config.quota.account_key.clone());
-
-    {
-        let mut guard = QUOTA_REFRESH_LIMITER
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
-        let key = (engine.clone(), account_key.clone());
-        let now = std::time::Instant::now();
-        if let Some(last) = guard.get(&key) {
-            let elapsed = now.saturating_duration_since(*last);
-            if elapsed < std::time::Duration::from_secs(5) {
-                let retry_after = (5 - elapsed.as_secs()).max(1);
+async fn quota_refresh(State(config): State<AppState>, body: axum::body::Bytes) -> Response {
+    // An empty body means "defaults" (the Go client always sends `{}`), but a
+    // non-empty malformed body is a client error, not a silent default.
+    let req = if body.is_empty() {
+        QuotaRefreshBody::default()
+    } else {
+        match serde_json::from_slice::<QuotaRefreshBody>(&body) {
+            Ok(v) => v,
+            Err(e) => {
                 return (
-                    StatusCode::TOO_MANY_REQUESTS,
-                    [("Retry-After", retry_after.to_string())],
+                    StatusCode::BAD_REQUEST,
                     Json(serde_json::json!({
-                        "error": {
-                            "code": "rate_limited",
-                            "message": format!("quota refresh rate-limited; retry after {retry_after}s"),
-                        }
+                        "error": format!("invalid refresh body: {e}"),
+                        "code": "invalid_body",
                     })),
                 )
                     .into_response();
             }
         }
-        guard.insert(key, now);
+    };
+    let engine = req
+        .engine
+        .filter(|e| !e.trim().is_empty())
+        .unwrap_or_else(|| {
+            config
+                .default_engine
+                .clone()
+                .unwrap_or_else(|| "agy".to_string())
+        });
+    if !matches!(engine.as_str(), "agy" | "claude" | "opencode") {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "error": format!("unknown engine '{engine}'"),
+                "code": "invalid_engine",
+            })),
+        )
+            .into_response();
+    }
+    let account_key = req
+        .account_key
+        .filter(|k| !k.trim().is_empty())
+        .unwrap_or_else(|| config.quota.account_key.clone());
+
+    if let Err(resp) = check_quota_refresh_rate_limit(&engine, &account_key) {
+        return *resp;
     }
 
     let config = Arc::clone(&config);
-    match run_blocking(move || quota_refresh_sync(&config, &engine, &account_key)).await {
-        Ok(snaps) => Json(serde_json::json!({ "snapshots": snaps })).into_response(),
+    match run_blocking(move || {
+        let snaps = quota_refresh_sync(&config, &engine, &account_key)?;
+        let now = chrono::Utc::now();
+        let decision = crate::core::quota::policy::evaluate_snapshots(
+            &config.quota,
+            &engine,
+            config.default_model.as_deref(),
+            &snaps,
+            true,
+            now,
+        );
+        Ok::<_, anyhow::Error>(serde_json::json!({
+            "snapshots": snaps,
+            "decision": decision,
+            "fetched_at": now.to_rfc3339(),
+        }))
+    })
+    .await
+    {
+        Ok(val) => Json(val).into_response(),
         Err(err) => error_to_response(err),
     }
 }
@@ -993,24 +1121,54 @@ async fn quota_decisions() -> Response {
     .into_response()
 }
 
-fn quota_cached_response(config: &Config) -> anyhow::Result<serde_json::Value> {
-    let snapshots = match crate::core::job::open_state_db(&config.state_root) {
+fn quota_cached_response_with_refreshed(
+    config: &Config,
+    refreshed: bool,
+) -> anyhow::Result<serde_json::Value> {
+    let mut snapshots = match crate::core::job::open_state_db(&config.state_root) {
         Ok(conn) => crate::core::quota::ledger::load_all_snapshots(&conn).unwrap_or_default(),
         Err(_) => Vec::new(),
     };
     let engine = config.default_engine.as_deref().unwrap_or("agy");
+    let account_key = &config.quota.account_key;
+    // When budgets are configured, recompute the ledger snapshot live so the
+    // cached response reflects usage recorded since the last refresh (the
+    // operator's gate may be throttled from a fresh refresh). Persist it so the
+    // stored snapshot stays consistent with what is reported.
+    if config.quota.budgets.has_any() {
+        if let Ok(conn) = crate::core::job::open_state_db(&config.state_root) {
+            if let Ok(snap) = crate::core::quota::providers::ledger::snapshot_from_ledger(
+                &conn,
+                engine,
+                account_key,
+                &config.quota.budgets,
+                chrono::Utc::now(),
+            ) {
+                let now_ts = chrono::Utc::now().timestamp();
+                let _ = crate::core::quota::ledger::upsert_snapshot(&conn, &snap, now_ts);
+                if let Some(pos) = snapshots
+                    .iter()
+                    .position(|s| s.engine == engine && &s.account_key == account_key)
+                {
+                    snapshots[pos] = snap;
+                } else {
+                    snapshots.push(snap);
+                }
+            }
+        }
+    }
     let decision = crate::core::quota::policy::evaluate_snapshots(
         &config.quota,
         engine,
         config.default_model.as_deref(),
         &snapshots,
-        false,
+        refreshed,
         chrono::Utc::now(),
     );
     Ok(serde_json::json!({
         "buckets": [],
         "fetched_at": serde_json::Value::Null,
-        "pacing": [],
+        "pacing": {},
         "snapshots": snapshots,
         "decision": decision,
     }))
@@ -1024,26 +1182,18 @@ fn quota_refresh_sync(
     let conn = crate::core::job::open_state_db(&config.state_root)?;
     let now = chrono::Utc::now();
     let now_ts = now.timestamp();
-    let snaps = match engine {
-        "agy" => crate::core::quota::providers::agy::refresh_agy(config, account_key)?,
-        "claude" => vec![crate::core::quota::providers::claude::refresh_claude(
-            config,
-            account_key,
-        )?],
-        "opencode" => {
-            if config.quota.probe_opencode {
-                crate::core::quota::providers::opencode::refresh_opencode(config, account_key)?
-            } else {
-                Vec::new()
-            }
-        }
-        _ => vec![crate::core::quota::providers::ledger::snapshot_from_ledger(
+    let registry = EngineRegistry::with_builtin(config);
+    let snaps = if let Some(eng) = registry.engine(engine) {
+        eng.refresh_quota(config, &conn, account_key)
+            .map_err(|e| anyhow::anyhow!(e.to_string()))?
+    } else {
+        vec![crate::core::quota::providers::ledger::snapshot_from_ledger(
             &conn,
             engine,
             account_key,
             &config.quota.budgets,
             now,
-        )?],
+        )?]
     };
     for s in &snaps {
         let _ = crate::core::quota::ledger::upsert_snapshot(&conn, s, now_ts);
@@ -1051,14 +1201,54 @@ fn quota_refresh_sync(
     Ok(snaps)
 }
 
+fn unsupported_remote_control_response(engine_id: &str) -> Response {
+    (
+        StatusCode::NOT_IMPLEMENTED,
+        Json(json!({
+            "error": format!("remote control is not supported by engine {engine_id}"),
+            "code": "unsupported"
+        })),
+    )
+        .into_response()
+}
+
+fn unsupported_auth_response(engine_id: &str) -> Response {
+    (
+        StatusCode::NOT_IMPLEMENTED,
+        Json(json!({
+            "error": format!("auth is not supported by engine {engine_id}"),
+            "code": "unsupported"
+        })),
+    )
+        .into_response()
+}
+
 /// `POST /api/v1/remote-control/enable` -- enable and start the remote-control daemon.
 async fn remote_control_enable(
     State(config): State<AppState>,
     Extension(rc_state): Extension<RemoteControlState>,
+    Extension(engines): Extension<Arc<EngineRegistry>>,
 ) -> Response {
+    let engine_id = config
+        .default_engine
+        .as_deref()
+        .unwrap_or_else(|| engines.default_for(crate::engine::RunKind::Job).as_str());
+    let engine = match engines.engine(engine_id) {
+        Some(e) => e,
+        None => return unsupported_remote_control_response(engine_id),
+    };
+    if !engine.supports_remote_control() {
+        return unsupported_remote_control_response(engine_id);
+    }
     let rc_enabled = config.remote_control;
     let config = Arc::clone(&config);
-    match run_blocking(move || commands::remote_control::enable(&config)).await {
+    match run_blocking(move || {
+        engine
+            .remote_control_enable(&config)
+            .map_err(anyhow::Error::new)
+    })
+    .await
+    {
         Ok(output) => {
             rc_state.suppressed.store(false, Ordering::SeqCst);
             Json(output).into_response()
@@ -1076,9 +1266,27 @@ async fn remote_control_enable(
 async fn remote_control_disable(
     State(config): State<AppState>,
     Extension(rc_state): Extension<RemoteControlState>,
+    Extension(engines): Extension<Arc<EngineRegistry>>,
 ) -> Response {
+    let engine_id = config
+        .default_engine
+        .as_deref()
+        .unwrap_or_else(|| engines.default_for(crate::engine::RunKind::Job).as_str());
+    let engine = match engines.engine(engine_id) {
+        Some(e) => e,
+        None => return unsupported_remote_control_response(engine_id),
+    };
+    if !engine.supports_remote_control() {
+        return unsupported_remote_control_response(engine_id);
+    }
     let config = Arc::clone(&config);
-    match run_blocking(move || commands::remote_control::disable(&config)).await {
+    match run_blocking(move || {
+        engine
+            .remote_control_disable(&config)
+            .map_err(anyhow::Error::new)
+    })
+    .await
+    {
         Ok(output) => {
             rc_state.suppressed.store(true, Ordering::SeqCst);
             Json(output).into_response()
@@ -1088,9 +1296,29 @@ async fn remote_control_disable(
 }
 
 /// `GET /api/v1/remote-control/status` -- status of the remote-control daemon.
-async fn remote_control_status(State(config): State<AppState>) -> Response {
+async fn remote_control_status(
+    State(config): State<AppState>,
+    Extension(engines): Extension<Arc<EngineRegistry>>,
+) -> Response {
+    let engine_id = config
+        .default_engine
+        .as_deref()
+        .unwrap_or_else(|| engines.default_for(crate::engine::RunKind::Job).as_str());
+    let engine = match engines.engine(engine_id) {
+        Some(e) => e,
+        None => return unsupported_remote_control_response(engine_id),
+    };
+    if !engine.supports_remote_control() {
+        return unsupported_remote_control_response(engine_id);
+    }
     let config = Arc::clone(&config);
-    match run_blocking(move || commands::remote_control::status(&config)).await {
+    match run_blocking(move || {
+        engine
+            .remote_control_status(&config)
+            .map_err(anyhow::Error::new)
+    })
+    .await
+    {
         Ok(output) => Json(output).into_response(),
         Err(err) => error_to_response(err),
     }
@@ -1585,44 +1813,95 @@ async fn end_jobset_job(ApiPath(jobset_id): ApiPath<String>) -> Response {
     }
 }
 
+/// Resolves the active auth engine (the configured default engine, else the
+/// registry's job default) and 501s when that engine has no auth surface.
+///
+/// Returns the engine and its id so handlers can dispatch and tag responses.
+fn auth_engine(
+    config: &Config,
+    engines: &EngineRegistry,
+) -> Result<(Arc<dyn Engine>, String), Box<Response>> {
+    let engine_id = config
+        .default_engine
+        .as_deref()
+        .unwrap_or_else(|| engines.default_for(crate::engine::RunKind::Job).as_str());
+    match engines.engine(engine_id) {
+        Some(engine) if engine.supports_auth() => Ok((engine, engine_id.to_string())),
+        _ => Err(Box::new(unsupported_auth_response(engine_id))),
+    }
+}
+
 /// `GET /api/v1/auth/status` -- whether the server's home already holds
-/// valid agy credentials (no agy spawn).
-async fn auth_status() -> Response {
-    match run_blocking(|| Ok(server_credentials_valid())).await {
-        Ok(authenticated) => Json(CommandOutput::new(
-            json!({ "authenticated": authenticated }),
-        ))
+/// valid credentials for the active engine (no engine spawn). 501 when the
+/// active engine does not support the auth surface.
+async fn auth_status(
+    State(config): State<AppState>,
+    Extension(engines): Extension<Arc<EngineRegistry>>,
+) -> Response {
+    let (engine, engine_id) = match auth_engine(&config, &engines) {
+        Ok(pair) => pair,
+        Err(resp) => return *resp,
+    };
+    match run_blocking(move || engine.auth_status(&config).map_err(anyhow::Error::from)).await {
+        Ok(authenticated) => Json(CommandOutput::new(json!({
+            "authenticated": authenticated,
+            "engine": engine_id,
+        })))
         .into_response(),
         Err(err) => error_to_response(err),
     }
 }
 
-/// `POST /api/v1/auth` -- start (or no-op) the agy OAuth flow. Empty body:
-/// the core decides between "already authenticated" (the server's home
-/// already holds valid credentials -- no agy spawn) and an in-progress
-/// interactive flow (`oauth_url` + the prompt/URL lines agy printed so
-/// far). A second start while a flow is already in progress -> 409;
-/// spawn failure / URL deadline -> 500 with the captured output.
+/// `POST /api/v1/auth` -- start (or no-op) the active engine's NATIVE login
+/// flow. Empty or `{}` body: the engine decides between "already
+/// authenticated" and an in-progress interactive flow (`oauth_url`, an
+/// optional device `code`, `engine`, and the prompt lines the engine printed
+/// so far). `provider`/`method` select the engine-specific login (opencode
+/// requires both). A second start while a flow is already in progress -> 409;
+/// spawn failure / URL deadline -> 500 with the captured output. 501 when the
+/// active engine does not support the auth surface.
 async fn start_auth(
     State(config): State<AppState>,
-    Extension(auth): Extension<Arc<AuthManager>>,
+    Extension(engines): Extension<Arc<EngineRegistry>>,
+    OptionalJson(req): OptionalJson<AuthStartRequest>,
 ) -> Response {
-    let config = Arc::clone(&config);
-    match run_blocking(move || auth.start(&config)).await {
+    let (engine, engine_id) = match auth_engine(&config, &engines) {
+        Ok(pair) => pair,
+        Err(resp) => return *resp,
+    };
+    let provider = req.as_ref().and_then(|r| r.provider.clone());
+    let method = req.as_ref().and_then(|r| r.method.clone());
+    match run_blocking(move || {
+        engine
+            .auth_start(&config, provider.as_deref(), method.as_deref())
+            .map_err(anyhow::Error::from)
+    })
+    .await
+    {
         Err(err) => error_to_response(err),
         Ok(AuthStart::AlreadyAuthenticated) => {
-            let mut output = CommandOutput::new(json!({ "authenticated": true }));
-            output.push_out("Already authenticated (valid agy credentials found).".to_string());
+            let mut output = CommandOutput::new(json!({
+                "authenticated": true,
+                "engine": engine_id,
+            }));
+            output.push_out("Already authenticated (valid credentials found).".to_string());
             Json(output).into_response()
         }
         Ok(AuthStart::Pending {
             oauth_url,
+            code,
             prompt_lines,
+            ..
         }) => {
-            let mut output = CommandOutput::new(json!({
+            let mut data = json!({
                 "authenticated": false,
+                "engine": engine_id,
                 "oauth_url": oauth_url,
-            }));
+            });
+            if let Some(code) = code {
+                data["code"] = json!(code);
+            }
+            let mut output = CommandOutput::new(data);
             for line in prompt_lines {
                 output.push_out(line);
             }
@@ -1631,20 +1910,34 @@ async fn start_auth(
     }
 }
 
-/// `POST /api/v1/auth/code` -- relay the user's code to the in-progress
-/// agy child and wait for it to finish (fixed path, no session id). On
-/// success agy has written its own credential files into the server's
-/// home: the post-code output tail is the confirmation, and nothing
-/// comes back over the wire. No flow in progress -> 404; agy
-/// failure/timeout -> 500 with its output surfaced.
+/// `POST /api/v1/auth/code` -- relay the user's code to the active engine's
+/// in-progress NATIVE flow and wait for it to finish (fixed path, no session
+/// id). On success the engine has written its own credential files into the
+/// server's home: the post-code output tail is the confirmation, and nothing
+/// comes back over the wire. No flow in progress -> 404. 501 when the active
+/// engine does not support the auth surface.
 async fn submit_auth_code(
-    Extension(auth): Extension<Arc<AuthManager>>,
+    State(config): State<AppState>,
+    Extension(engines): Extension<Arc<EngineRegistry>>,
     ApiJson(req): ApiJson<AuthCodeRequest>,
 ) -> Response {
+    let (engine, engine_id) = match auth_engine(&config, &engines) {
+        Ok(pair) => pair,
+        Err(resp) => return *resp,
+    };
     let code = req.code;
-    match run_blocking(move || auth.submit_code(&code)).await {
+    match run_blocking(move || {
+        engine
+            .auth_submit_code(&config, &code)
+            .map_err(anyhow::Error::from)
+    })
+    .await
+    {
         Ok(result) => {
-            let mut output = CommandOutput::new(json!({ "authenticated": true }));
+            let mut output = CommandOutput::new(json!({
+                "authenticated": true,
+                "engine": engine_id,
+            }));
             for line in result.stdout_lines {
                 output.push_out(line);
             }
@@ -1657,14 +1950,25 @@ async fn submit_auth_code(
     }
 }
 
-/// `POST /api/v1/auth/cancel` -- kill the parked agy child (the whole
-/// process tree) and clear the slot so a fresh flow can start. The
-/// success payload is `{cancelled: true}`; no flow in progress -> 404
-/// (the exact error text the code relay reports).
-async fn cancel_auth(Extension(auth): Extension<Arc<AuthManager>>) -> Response {
-    let auth = Arc::clone(&auth);
-    match run_blocking(move || auth.cancel()).await {
-        Ok(()) => Json(CommandOutput::new(json!({ "cancelled": true }))).into_response(),
+/// `POST /api/v1/auth/cancel` -- cancel the active engine's in-progress
+/// NATIVE flow (kills the parked engine child / device-code poller) and
+/// clears the slot so a fresh flow can start. The success payload is
+/// `{cancelled: true}`; no flow in progress -> 404. 501 when the active
+/// engine does not support the auth surface.
+async fn cancel_auth(
+    State(config): State<AppState>,
+    Extension(engines): Extension<Arc<EngineRegistry>>,
+) -> Response {
+    let (engine, engine_id) = match auth_engine(&config, &engines) {
+        Ok(pair) => pair,
+        Err(resp) => return *resp,
+    };
+    match run_blocking(move || engine.auth_cancel(&config).map_err(anyhow::Error::from)).await {
+        Ok(()) => Json(CommandOutput::new(json!({
+            "cancelled": true,
+            "engine": engine_id,
+        })))
+        .into_response(),
         Err(err) => error_to_response(err),
     }
 }
@@ -1927,6 +2231,24 @@ mod tests {
         assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
         let value: Value = serde_json::from_str(&body_string(res.into_body()).await).unwrap();
         assert_eq!(value["code"], "invalid_body");
+    }
+
+    #[tokio::test]
+    async fn test_quota_refresh_malformed_body_is_400() {
+        // A malformed body must be a client error, not a silent refresh with
+        // the default engine/account.
+        let app = test_router();
+        let res = app
+            .oneshot(post_json_request(
+                "/api/v1/quota/refresh",
+                "{\"engine\":\"claude",
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        let value: Value = serde_json::from_str(&body_string(res.into_body()).await).unwrap();
+        assert_eq!(value["code"], "invalid_body");
+        assert!(value["error"].is_string());
     }
 
     #[tokio::test]
@@ -2537,6 +2859,9 @@ mod tests {
             hindsight_query: None,
             sandbox_info: None,
             engine: None,
+            finished_at: None,
+
+            forked_from: None,
         }
     }
 
@@ -3171,7 +3496,7 @@ mod tests {
             assert_eq!(value["exit_code"], 0);
             assert_eq!(
                 json_lines(&value, "stdout_lines"),
-                vec!["Already authenticated (valid agy credentials found).".to_string()]
+                vec!["Already authenticated (valid credentials found).".to_string()]
             );
             assert_eq!(value["data"]["authenticated"], true);
             assert!(value["data"].get("oauth_url").is_none());
@@ -3696,6 +4021,275 @@ mod tests {
 
     #[tokio::test]
     #[cfg(feature = "engine")]
+    async fn test_models_and_remote_control_engine_aware() {
+        struct FakeEngineWithModels {
+            id: &'static str,
+            models: Vec<(String, String)>,
+            rc: bool,
+        }
+        #[async_trait::async_trait]
+        impl crate::engine::Engine for FakeEngineWithModels {
+            fn id(&self) -> crate::engine::run::EngineId {
+                self.id.into()
+            }
+            async fn start_job(
+                &self,
+                _: crate::engine::JobSpec,
+                _: &mut dyn crate::engine::EngineCtx,
+            ) -> Result<crate::engine::run::RunId, crate::engine::errors::EngineError> {
+                unimplemented!()
+            }
+            async fn resume_job(
+                &self,
+                _: &crate::engine::run::Run,
+                _: &str,
+            ) -> Result<(), crate::engine::errors::EngineError> {
+                unimplemented!()
+            }
+            async fn job_status(
+                &self,
+                _: &crate::engine::run::Run,
+            ) -> Result<crate::engine::run::RunStatus, crate::engine::errors::EngineError>
+            {
+                unimplemented!()
+            }
+            async fn start_session(
+                &self,
+                _: crate::engine::SessionSpec,
+                _: &mut dyn crate::engine::EngineCtx,
+            ) -> Result<crate::engine::run::RunId, crate::engine::errors::EngineError> {
+                unimplemented!()
+            }
+            async fn send_message(
+                &self,
+                _: &crate::engine::run::Run,
+                _: &str,
+            ) -> Result<(), crate::engine::errors::EngineError> {
+                unimplemented!()
+            }
+            async fn stop_session(
+                &self,
+                _: &crate::engine::run::Run,
+                _: bool,
+            ) -> Result<(), crate::engine::errors::EngineError> {
+                unimplemented!()
+            }
+            fn job_command(
+                &self,
+                _: &crate::core::job::JobMetadata,
+                _: crate::engine::TurnInput<'_>,
+            ) -> Result<crate::engine::LaunchPlan, crate::engine::errors::EngineError> {
+                unimplemented!()
+            }
+            fn session_command(
+                &self,
+                _: &crate::engine::SessionDef,
+                _: crate::engine::ResumeMode,
+            ) -> Result<crate::engine::LaunchPlan, crate::engine::errors::EngineError> {
+                unimplemented!()
+            }
+            fn classify_exit(
+                &self,
+                _: crate::engine::ExitInfo,
+                _: &[u8],
+            ) -> crate::core::job::JobStatus {
+                unimplemented!()
+            }
+            fn conversation_id(
+                &self,
+                _: &crate::core::job::JobMetadata,
+            ) -> Option<crate::engine::ContextId> {
+                None
+            }
+            fn capabilities(&self) -> crate::engine::capability::CapabilityTable {
+                crate::engine::capability::CapabilityTable::builder(self.id).build()
+            }
+            fn list_models(
+                &self,
+                _: &Config,
+            ) -> Result<Vec<(String, String)>, crate::engine::errors::EngineError> {
+                Ok(self.models.clone())
+            }
+            fn supports_remote_control(&self) -> bool {
+                self.rc
+            }
+        }
+
+        let mut reg = crate::engine::EngineRegistry::new();
+        reg.register(std::sync::Arc::new(FakeEngineWithModels {
+            id: "opencode",
+            models: vec![("vllm/qwen-3-8-27b".to_string(), "Qwen 3.8 27B".to_string())],
+            rc: false,
+        }));
+        let config = Config {
+            default_engine: Some("opencode".to_string()),
+            ..Default::default()
+        };
+        let app = crate::server::router_with_engines(
+            Arc::new(config),
+            Arc::new(AuthManager::new()),
+            RemoteControlState::default(),
+            Arc::new(reg),
+        );
+
+        let models_res = app
+            .clone()
+            .oneshot(get_request("/api/v1/models"))
+            .await
+            .unwrap();
+        assert_eq!(models_res.status(), StatusCode::OK);
+        let models_val: Value =
+            serde_json::from_str(&body_string(models_res.into_body()).await).unwrap();
+        assert_eq!(models_val["data"]["models"][0]["id"], "vllm/qwen-3-8-27b");
+        assert_eq!(models_val["data"]["models"][0]["label"], "Qwen 3.8 27B");
+
+        let rc_res = app
+            .oneshot(get_request("/api/v1/remote-control/status"))
+            .await
+            .unwrap();
+        assert_eq!(rc_res.status(), StatusCode::NOT_IMPLEMENTED);
+        let rc_val: Value = serde_json::from_str(&body_string(rc_res.into_body()).await).unwrap();
+        assert_eq!(rc_val["code"], "unsupported");
+        assert_eq!(
+            rc_val["error"],
+            "remote control is not supported by engine opencode"
+        );
+    }
+
+    #[tokio::test]
+    #[cfg(feature = "engine")]
+    async fn test_auth_gated_per_engine() {
+        struct FakeNoAuthEngine {
+            id: &'static str,
+        }
+        #[async_trait::async_trait]
+        impl crate::engine::Engine for FakeNoAuthEngine {
+            fn id(&self) -> crate::engine::run::EngineId {
+                self.id.into()
+            }
+            async fn start_job(
+                &self,
+                _: crate::engine::JobSpec,
+                _: &mut dyn crate::engine::EngineCtx,
+            ) -> Result<crate::engine::run::RunId, crate::engine::errors::EngineError> {
+                unimplemented!()
+            }
+            async fn resume_job(
+                &self,
+                _: &crate::engine::run::Run,
+                _: &str,
+            ) -> Result<(), crate::engine::errors::EngineError> {
+                unimplemented!()
+            }
+            async fn job_status(
+                &self,
+                _: &crate::engine::run::Run,
+            ) -> Result<crate::engine::run::RunStatus, crate::engine::errors::EngineError>
+            {
+                unimplemented!()
+            }
+            async fn start_session(
+                &self,
+                _: crate::engine::SessionSpec,
+                _: &mut dyn crate::engine::EngineCtx,
+            ) -> Result<crate::engine::run::RunId, crate::engine::errors::EngineError> {
+                unimplemented!()
+            }
+            async fn send_message(
+                &self,
+                _: &crate::engine::run::Run,
+                _: &str,
+            ) -> Result<(), crate::engine::errors::EngineError> {
+                unimplemented!()
+            }
+            async fn stop_session(
+                &self,
+                _: &crate::engine::run::Run,
+                _: bool,
+            ) -> Result<(), crate::engine::errors::EngineError> {
+                unimplemented!()
+            }
+            fn job_command(
+                &self,
+                _: &crate::core::job::JobMetadata,
+                _: crate::engine::TurnInput<'_>,
+            ) -> Result<crate::engine::LaunchPlan, crate::engine::errors::EngineError> {
+                unimplemented!()
+            }
+            fn session_command(
+                &self,
+                _: &crate::engine::SessionDef,
+                _: crate::engine::ResumeMode,
+            ) -> Result<crate::engine::LaunchPlan, crate::engine::errors::EngineError> {
+                unimplemented!()
+            }
+            fn classify_exit(
+                &self,
+                _: crate::engine::ExitInfo,
+                _: &[u8],
+            ) -> crate::core::job::JobStatus {
+                unimplemented!()
+            }
+            fn conversation_id(
+                &self,
+                _: &crate::core::job::JobMetadata,
+            ) -> Option<crate::engine::ContextId> {
+                None
+            }
+            fn capabilities(&self) -> crate::engine::capability::CapabilityTable {
+                crate::engine::capability::CapabilityTable::builder(self.id).build()
+            }
+        }
+
+        // An engine that does not opt into the auth surface: every /auth*
+        // endpoint answers 501 `{"code":"unsupported"}`.
+        let mut reg = crate::engine::EngineRegistry::new();
+        reg.register(std::sync::Arc::new(FakeNoAuthEngine { id: "opencode" }));
+        let config = Config {
+            default_engine: Some("opencode".to_string()),
+            ..Default::default()
+        };
+        let app = crate::server::router_with_engines(
+            Arc::new(config),
+            Arc::new(AuthManager::new()),
+            RemoteControlState::default(),
+            Arc::new(reg),
+        );
+
+        for path in [
+            "/api/v1/auth/status",
+            "/api/v1/auth",
+            "/api/v1/auth/code",
+            "/api/v1/auth/cancel",
+        ] {
+            let method = match path {
+                "/api/v1/auth/status" => "GET",
+                _ => "POST",
+            };
+            let (method, body): (&str, Option<&str>) = (method, {
+                if path == "/api/v1/auth/code" {
+                    Some("{\"code\":\"abc\"}")
+                } else {
+                    None
+                }
+            });
+            let request = match method {
+                "GET" => get_request(path),
+                _ => post_json_request(path, body.unwrap_or("{}")),
+            };
+            let res = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(res.status(), StatusCode::NOT_IMPLEMENTED, "path {path}");
+            let val: Value = serde_json::from_str(&body_string(res.into_body()).await).unwrap();
+            assert_eq!(val["code"], "unsupported", "path {path}");
+            assert_eq!(
+                val["error"], "auth is not supported by engine opencode",
+                "path {path}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    #[cfg(feature = "engine")]
     async fn test_capabilities_requires_token_when_configured() {
         // /capabilities is registered inside the /api/v1 sub-router, so it is
         // behind the same bearer layer as /jobs and /info: 401 without the
@@ -3767,6 +4361,53 @@ mod tests {
         assert!(features.iter().any(|v| v == "quota.v2"));
         assert!(features.iter().any(|v| v == "sessions.apply"));
         assert!(features.iter().any(|v| v == "session.attach"));
+    }
+
+    #[tokio::test]
+    async fn test_quota_fresh_false_is_cached_and_fresh_true_refreshes() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake_agy = dir.path().join("fake-agy");
+        let script = r#"#!/bin/sh
+printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Models\tWeekly Limit Remaining\t80%\t2026-10-05T17:45:53Z\n","duration_seconds":0,"num_turns":0,"usage":{}}'
+"#;
+        crate::core::spawn::write_executable_script(&fake_agy, script).unwrap();
+
+        let mut cfg = Config {
+            agy_path: fake_agy,
+            state_root: dir.path().join("state"),
+            workspace_root: dir.path().to_path_buf(),
+            default_engine: Some("agy".to_string()),
+            ..Default::default()
+        };
+        cfg.quota.account_key = format!("test-{}", std::process::id());
+
+        let app = super::router_with_rc(
+            Arc::new(cfg),
+            Arc::new(crate::core::auth::AuthManager::new()),
+            Default::default(),
+        );
+
+        // 1. fresh=false never invokes provider -> empty snapshots, refreshed=false
+        let res = app
+            .clone()
+            .oneshot(get_request("/api/v1/quota?fresh=false"))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let v: Value = serde_json::from_str(&body_string(res.into_body()).await).unwrap();
+        assert_eq!(v["snapshots"].as_array().unwrap().len(), 0);
+        assert_eq!(v["decision"]["refreshed"], false);
+
+        // 2. fresh=true runs provider refresh -> populates snapshots, refreshed=true
+        let res = app
+            .oneshot(get_request("/api/v1/quota?fresh=true"))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let v: Value = serde_json::from_str(&body_string(res.into_body()).await).unwrap();
+        assert_eq!(v["snapshots"].as_array().unwrap().len(), 1);
+        assert_eq!(v["snapshots"][0]["engine"], "agy");
+        assert_eq!(v["decision"]["refreshed"], true);
     }
 
     #[tokio::test]
@@ -4079,5 +4720,119 @@ mod tests {
             text.contains("jobset_creator_required"),
             "expected jobset_creator_required, got: {text}"
         );
+    }
+
+    #[tokio::test]
+    #[cfg(feature = "engine")]
+    #[cfg(unix)]
+    async fn test_opencode_auth_routes_drive_real_engine() {
+        // The opencode engine is NATIVE for auth: with a fake opencode binary
+        // the /auth* routes must drive it end to end (status probe, start with
+        // provider/method, submit_code self-completing note, cancel).
+        let _lock = test_lock();
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let state = dir.path().join("state");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&state).unwrap();
+        let original_home = std::env::var("HOME").ok();
+        set_test_home(&home);
+
+        // A fake opencode: `auth list` reports 0 credentials; `auth login -p
+        // openai -m X --pure` prints a URL + device code and then sleeps
+        // (parked flow).
+        let opencode = dir.path().join("fake-opencode");
+        let script = "#!/bin/sh\ncase \"$1\" in\n  auth)\n    if [ \"$2\" = \"list\" ]; then\n      echo '└  0 credentials'\n      exit 0\n    fi\n    if [ \"$2\" = \"login\" ]; then\n      echo 'Go to https://auth.example/device and sign in'\n      echo '●  Enter code: WXYZ-9876'\n      sleep 30\n    fi\n    ;;\nesac\nexit 0\n";
+        crate::core::spawn::write_executable_script(&opencode, script).unwrap();
+
+        let cfg = Config {
+            workspace_root: dir.path().join("ws"),
+            state_root: state.clone(),
+            agy_path: dir.path().join("no-agy"),
+            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            opencode_path: opencode,
+            default_engine: Some("opencode".to_string()),
+            ..Default::default()
+        };
+        let mut reg = crate::engine::EngineRegistry::new();
+        reg.register(std::sync::Arc::new(
+            crate::engine::opencode::OpenCodeEngine::new(Arc::new(cfg.clone())),
+        ));
+        let app = crate::server::router_with_engines(
+            Arc::new(cfg.clone()),
+            Arc::new(AuthManager::new()),
+            RemoteControlState::default(),
+            Arc::new(reg),
+        );
+
+        // 1. Status: 0 credentials before login.
+        let res = app
+            .clone()
+            .oneshot(get_request("/api/v1/auth/status"))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let v: Value = serde_json::from_str(&body_string(res.into_body()).await).unwrap();
+        assert_eq!(v["data"]["authenticated"], false);
+        assert_eq!(v["data"]["engine"], "opencode");
+
+        // 2. Start: provider+method in the body start an opencode login.
+        let res = app
+            .clone()
+            .oneshot(post_json_request(
+                "/api/v1/auth",
+                r#"{"provider":"openai","method":"ChatGPT Pro/Plus (headless)"}"#,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let v: Value = serde_json::from_str(&body_string(res.into_body()).await).unwrap();
+        assert_eq!(v["data"]["authenticated"], false);
+        assert_eq!(v["data"]["engine"], "opencode");
+        assert_eq!(v["data"]["oauth_url"], "https://auth.example/device");
+        assert_eq!(v["data"]["code"], "WXYZ-9876");
+
+        // 3. submit_code: the device flow is self-completing.
+        let res = app
+            .clone()
+            .oneshot(post_json_request("/api/v1/auth/code", r#"{"code":"x"}"#))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK, "submit_code must not 404");
+        let v: Value = serde_json::from_str(&body_string(res.into_body()).await).unwrap();
+        assert_eq!(v["data"]["authenticated"], true);
+        assert_eq!(v["data"]["engine"], "opencode");
+
+        // 4. Cancel: kills the parked child and removes the pidfile.
+        let res = app
+            .clone()
+            .oneshot(post_json_request("/api/v1/auth/cancel", "{}"))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let v: Value = serde_json::from_str(&body_string(res.into_body()).await).unwrap();
+        assert_eq!(v["data"]["cancelled"], true);
+        assert_eq!(v["data"]["engine"], "opencode");
+
+        // 5. A missing provider is refused with a 500/Internal (request body
+        // validation happens inside the engine; the handler surfaces it).
+        let res = app
+            .oneshot(post_json_request("/api/v1/auth", r#"{"method":"X"}"#))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let v: Value = serde_json::from_str(&body_string(res.into_body()).await).unwrap();
+        assert!(
+            v["error"]
+                .as_str()
+                .unwrap_or("")
+                .contains("requires a provider"),
+            "expected provider-required error, got {v}"
+        );
+
+        match original_home {
+            Some(h) => std::env::set_var("HOME", h),
+            None => std::env::remove_var("HOME"),
+        }
     }
 }

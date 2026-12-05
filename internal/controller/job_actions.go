@@ -60,6 +60,12 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 	}
 
 	if len(pending) == 0 {
+		if setActionQueued(job, nil, 0) {
+			if err := r.Status().Update(ctx, job); err != nil {
+				return false, err
+			}
+			return true, nil
+		}
 		return false, nil
 	}
 
@@ -114,7 +120,12 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 				record(req, "", errors.New("cancelled: the Job is stopped"))
 				continue
 			}
-			if since, ok := waiterSince(job); ok && actionQueued(job) && time.Since(since) > actionQueueTimeout {
+			// A retry waits until the Agent admits it. Only a wait that can never
+			// make progress is time-boxed (Agent suspended / server not ready);
+			// a retry waiting because the Agent is otherwise busy lasts without
+			// limit like a Queued Job, stays visible in the ActionQueued
+			// condition and remains cancellable (see job_scheduling.go).
+			if since, ok := waiterSince(job); ok && actionQueued(job) && actionWaitIsPointless(job) && time.Since(since) > actionQueueTimeout {
 				record(req, "", fmt.Errorf("timed out after %s waiting for the Agent", actionQueueTimeout))
 				continue
 			}
@@ -178,6 +189,14 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 			r.recordActionFailure(job, req, actionErr)
 		}
 
+		// A finished job is short-circuited before syncWorkerJob runs, so without this its
+		// status.worker is never re-read after an action (commit/discard/review/revert/clean all
+		// change what the worker reports). Re-mirror it in the same reconcile that persists the
+		// action, so the new commit/finishedAt/elapsed are visible the moment the action lands.
+		if actionErr == nil && req.Type != "retry" && isJobFinished(job.Status.Phase) {
+			r.refreshFinishedWorkerStatus(ctx, job, wc)
+		}
+
 		// Persist status.actions after EACH executed action, so a conflict or a restart cannot run it twice.
 		if err := r.Status().Update(ctx, job); err != nil {
 			return changed, err
@@ -189,7 +208,7 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 
 	if setActionQueued(job, blocked, len(waiting)) {
 		changed = true
-		if blocked != nil {
+		if blocked != nil && r.Recorder != nil {
 			r.Recorder.Eventf(job, nil, corev1.EventTypeNormal, "ActionQueued", "Queued", "%d retry request(s) wait: %s", len(waiting), blocked.message)
 		}
 	}
@@ -200,6 +219,71 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 		}
 	}
 	return changed, nil
+}
+
+// refreshFinishedWorkerStatus re-reads the worker job after an action ran on a finished job and
+// mirrors the changed facts (commit, finishedAt, elapsedSeconds and friends) into status.worker.
+// A finished job is short-circuited before syncWorkerJob, so this is the only path that refreshes
+// status.worker once the job is terminal. It only overwrites on a non-empty value (so an empty
+// report never clobbers an already-known value), forces ObservedAt forward, and never touches the
+// phase or the result fields -- the job stays where it is. A worker that is gone is not an error:
+// the action still succeeds and the status is left as it was.
+func (r *JobReconciler) refreshFinishedWorkerStatus(ctx context.Context, job *kubeadpv1alpha1.Job, wc *kubeadp.Client) {
+	jobID := job.Status.JobID
+	if jobID == "" {
+		return
+	}
+	callCtx, cancel := context.WithTimeout(ctx, workerCallTimeout)
+	defer cancel()
+	wjob, err := wc.Get(callCtx, jobID)
+	if err != nil {
+		log.FromContext(ctx).V(1).Info("cannot refresh a finished job's worker status; the worker is gone", "job", job.Name, "error", err)
+		return
+	}
+	w := ensureWorkerStatus(job)
+	nowMeta := metav1.NewTime(r.now())
+	if wjob.Status != "" {
+		w.Status = wjob.Status
+	}
+	if wjob.Engine != "" {
+		w.Engine = wjob.Engine
+	}
+	if wjob.Model != "" {
+		w.Model = wjob.Model
+	}
+	if wjob.Branch != "" {
+		w.Branch = wjob.Branch
+	}
+	if wjob.Worktree != "" {
+		w.Worktree = wjob.Worktree
+	}
+	if wjob.ConversationID != "" {
+		w.ConversationID = wjob.ConversationID
+	}
+	if wjob.FinishedAt != "" {
+		if t, parseErr := time.Parse(time.RFC3339, wjob.FinishedAt); parseErr == nil {
+			mt := metav1.NewTime(t)
+			w.FinishedAt = &mt
+		}
+	}
+	if wjob.ElapsedSeconds > 0 {
+		w.ElapsedSeconds = wjob.ElapsedSeconds
+	}
+	if wjob.Commit != "" {
+		w.Commit = wjob.Commit
+	}
+	if len(wjob.Commits) > 0 {
+		w.Commits = append([]string(nil), wjob.Commits...)
+	}
+	if wjob.StartedAt != "" {
+		if t, parseErr := time.Parse(time.RFC3339, wjob.StartedAt); parseErr == nil {
+			mt := metav1.NewTime(t)
+			w.StartedAt = &mt
+		}
+	}
+	// An explicit refresh: ObservedAt always advances here, bypassing the 30s throttle that the
+	// running sync uses, so a finished job's lastAction and worker facts are visibly fresh.
+	w.ObservedAt = &nowMeta
 }
 
 // resetForRetry clears what describes the finished run (result, usage, diff, outcome conditions) when a
@@ -221,7 +305,7 @@ func resetForRetry(job *kubeadpv1alpha1.Job) {
 	now := metav1.Now()
 	w.StartedAt = &now
 	job.Status.StartTime = &now
-	for _, t := range []string{kubeadpv1alpha1.ConditionTypeSucceeded, kubeadpv1alpha1.ConditionTypeStopped, kubeadpv1alpha1.ReasonJobLost} {
+	for _, t := range []string{kubeadpv1alpha1.ConditionTypeSucceeded, kubeadpv1alpha1.ConditionTypeStopped, kubeadpv1alpha1.ConditionTypeJobLost} {
 		meta.RemoveStatusCondition(&job.Status.Conditions, t)
 	}
 	if job.Status.Phase == kubeadpv1alpha1.JobPhaseCompleted || job.Status.Phase == kubeadpv1alpha1.JobPhaseFailed {

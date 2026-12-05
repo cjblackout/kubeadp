@@ -32,13 +32,26 @@
 use kubeadp_agent::config_file::{apply_to_env, config_file_map};
 use std::process::exit;
 
+/// Minimum number of tokio worker threads for the worker role's runtime.
+///
+/// Without this the multi-thread runtime sizes its worker pool from
+/// `available_parallelism()`, which reports 1 inside a container with a CPU
+/// quota of 1 (the production deployment). A single worker thread means one
+/// blocking call on a worker (a PTY write, a subprocess wait, a synchronous
+/// opencode HTTP poll) stalls every other async task on the runtime --
+/// including the /healthz and /readyz handlers the kubelet probes -- so the
+/// kubelet liveness-kills the container. Keep the pool at a fixed floor so
+/// the HTTP surface stays responsive even while a job command blocks inside
+/// `spawn_blocking`.
+const WORKER_MIN_WORKER_THREADS: usize = 4;
+
 /// Applies the TOML configuration file for the given role: `[common]` plus
 /// the role's own section. The environment always wins; an absent file is
 /// environment-only configuration. Any configuration error is fatal.
 fn apply_config_for(role: &str) {
     let sections: &[&str] = match role {
-        "orchestrator" => &["common", "orchestrator"],
-        "worker" => &["common", "worker"],
+        "orchestrator" => &["common", "orchestrator", "quota"],
+        "worker" => &["common", "worker", "quota"],
         _ => &["common"],
     };
     if let Err(e) = config_file_map().map(|map| apply_to_env(&map, sections)) {
@@ -53,12 +66,30 @@ fn run_orchestrator(args: &[String]) -> ! {
     exit(0);
 }
 
-fn run_worker() -> ! {
-    apply_config_for("worker");
-    let rt = tokio::runtime::Builder::new_multi_thread()
+/// Builds the worker role's tokio runtime with a fixed worker-thread floor.
+///
+/// Factored out of [`run_worker`] so the pool sizing is unit-testable: the
+/// test asserts that a worker-thread blocking load does not starve a
+/// concurrently spawned async task (the failure mode of a single-worker
+/// runtime under a CPU quota of 1).
+fn build_worker_runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread()
+        // The container's CPU quota is 1, so `available_parallelism()` would
+        // give the runtime a single worker thread: one blocking call on a
+        // worker (a PTY write, a subprocess wait, a sync HTTP poll) would
+        // then stall every other async task -- including the /healthz and
+        // /readyz handlers the kubelet probes. Pin the worker pool to a
+        // fixed minimum so the HTTP surface stays responsive even while a
+        // job command blocks inside `spawn_blocking`.
+        .worker_threads(WORKER_MIN_WORKER_THREADS)
         .enable_all()
         .build()
-        .expect("failed to build tokio runtime");
+        .expect("failed to build tokio runtime")
+}
+
+fn run_worker() -> ! {
+    apply_config_for("worker");
+    let rt = build_worker_runtime();
     if let Err(e) = rt.block_on(kubeadp_agent::worker::entry::run()) {
         eprintln!("kubeadp-agent (worker): {e:#}");
         exit(1);
@@ -203,5 +234,47 @@ fn run_repo_sync() -> Result<i32, anyhow::Error> {
     } else {
         reposync::run_loop(&cfg)?;
         Ok(0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    /// The /healthz-in-live-service invariant, proven at the runtime level:
+    /// while N-1 workers sit in a direct blocking call, an async task (the
+    /// healthz handler's future) must still be scheduled on the remaining
+    /// worker. A single-worker runtime (the pre-fix `available_parallelism()`
+    /// default under a CPU quota of 1) stalls that task for the whole sleep.
+    #[test]
+    fn worker_runtime_serves_async_tasks_while_workers_are_blocked() {
+        let rt = build_worker_runtime();
+        let heartbeat = Arc::new(AtomicBool::new(false));
+        let hb = Arc::clone(&heartbeat);
+        // Occupy all but one worker thread with a long direct `thread::sleep`
+        // (simulating a blocking closure a handler runs inline). With the
+        // pool pinned to WORKER_MIN_WORKER_THREADS the last worker stays free
+        // to poll the heartbeat task.
+        for _ in 0..(WORKER_MIN_WORKER_THREADS.saturating_sub(1)) {
+            rt.spawn(async {
+                std::thread::sleep(Duration::from_secs(60));
+            });
+        }
+        rt.spawn(async move {
+            hb.store(true, Ordering::SeqCst);
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !heartbeat.load(Ordering::SeqCst) {
+            assert!(
+                Instant::now() < deadline,
+                "no worker thread was free to run the async task while {} workers were blocked \
+                 (the runtime's worker pool has no floor)",
+                WORKER_MIN_WORKER_THREADS - 1
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 }

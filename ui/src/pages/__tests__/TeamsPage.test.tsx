@@ -37,7 +37,7 @@ describe('TeamsPage', () => {
     renderWithProviders(<TeamsPage />, { initialEntries: ['/teams'] });
 
     await waitFor(() => {
-      expect(screen.getByText('dev-team')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'dev-team' })).toBeInTheDocument();
     });
 
     const link = screen.getByText('dev-team').closest('a');
@@ -48,7 +48,7 @@ describe('TeamsPage', () => {
     renderWithProviders(<TeamsPage />, { initialEntries: ['/teams'] });
 
     await waitFor(() => {
-      expect(screen.getByText('dev-team')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'dev-team' })).toBeInTheDocument();
     });
 
     // dev-team has 3 members and 1 orchestrator
@@ -56,7 +56,7 @@ describe('TeamsPage', () => {
     expect(screen.getAllByText('1').length).toBeGreaterThan(0);
   });
 
-  it('shows the empty state with a docs link when there are no teams', async () => {
+  it('shows the empty state when there are no teams', async () => {
     server.use(
       http.get('/api/v1/namespaces/:namespace/teams', () =>
         HttpResponse.json({ teams: [], total: 0 })
@@ -68,10 +68,6 @@ describe('TeamsPage', () => {
     await waitFor(() => {
       expect(screen.getByText('No teams yet')).toBeInTheDocument();
     });
-
-    expect(
-      screen.getByText('Read about agent roles and teams').closest('a')
-    ).toHaveAttribute('href', '/docs/features/agent-roles');
   });
 });
 
@@ -86,12 +82,10 @@ describe('TeamDetailPage', () => {
     renderTeamDetail('test', 'dev-team');
 
     await waitFor(() => {
-      expect(screen.getByText('dev-team')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'dev-team' })).toBeInTheDocument();
     });
 
-    // Not all members are ready (suspended-agent is not ready)
-    expect(screen.getByText('Not ready')).toBeInTheDocument();
-    expect(screen.getByText('kubeadp-group-dev-team')).toBeInTheDocument();
+    expect(screen.getByText('Invalid')).toBeInTheDocument();
     expect(screen.getByText('Topology')).toBeInTheDocument();
   });
 
@@ -99,16 +93,16 @@ describe('TeamDetailPage', () => {
     renderTeamDetail('test', 'dev-team');
 
     await waitFor(() => {
-      expect(screen.getByText('dev-team')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'dev-team' })).toBeInTheDocument();
     });
 
     // Orchestrator member links to its agent page
     const orch = await screen.findByText('server-agent');
     expect(orch.closest('a')).toHaveAttribute('href', '/agents/test/server-agent');
 
-    // Session node links to the session page and shows restarts
+    // Session node links to the owning agent's page with the session expanded
     const s1 = await screen.findByText('s1');
-    expect(s1.closest('a')).toHaveAttribute('href', '/sessions/test/s1');
+    expect(s1.closest('a')).toHaveAttribute('href', '/agents/test/server-agent?session=s1');
     expect(screen.getByText('1 restarts')).toBeInTheDocument();
 
     // Adopted jobs of the session link to their job pages

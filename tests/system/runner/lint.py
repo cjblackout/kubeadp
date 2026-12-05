@@ -1,0 +1,480 @@
+"""Lint for the system-test rules 1 and 4 (see tests/system/README.md).
+
+Scope: the journey case code (tests/system/journeys/*.py) and the coverage
+table (tests/system/matrix.yaml). The runner, truth helpers and the mock
+engines are test harness, not cases, so the case rules do not apply to them
+(the harness legitimately uses `subprocess` for real tool calls and plain
+control flow).
+
+Rule 1 -- a case asserts a RESULT against an independent source of truth
+(the cluster, the worker pod filesystem, or what the scripted model was told
+to do) -- never a list of acceptable statuses, a non-empty/length check, a
+source-file grep, or a swallowed failure:
+  R1-1 no `|| true` / `or True` failure-swallowing
+  R1-2 no bare `pass` in `except` (a failure must be re-raised or fail the case)
+  R1-3 no non-empty/length/None-only assertion (compare a value against the
+       expected result or an independent source)
+  R1-4 no acceptable-status list: `x in {"a", "b"}` / `x in (1, 2)`
+  R1-5 no `subprocess.run(..., check=False)` whose result is never inspected
+  R1-6 no early return when a precondition is missing (fail, don't skip)
+  R1-7 a case with zero assertions fails the run (enforced by the runner)
+  R1-8 a case may only call operations on the environment (the cluster, the
+       REST client, the pod filesystem) that BOTH the real harness
+       (truth.Cluster / truth.PodFS / rest.RESTMixin+RestClient) and the
+       simulated one (fake_product.FakeCluster / FakePodFS / FakeREST)
+       define with a compatible signature -- a case that leans on a
+       simulation-only helper would not run on a real cluster
+
+Rule 4 -- no defect/waiver marker without a Vikunja id:
+  R4 any of `known-defect`, `known defect`, `known issue`, `known bug`,
+     `xfail`, `expected failure` in code, comments or strings requires a
+     `KA-<n>` identifier within 5 lines.
+
+Matrix rows: a `status: deferred` row must carry a `KA-<n>` id in its note;
+a `status: unsupported` row must carry the expected status code.
+
+Only stdlib. Run: python3 tests/system/runner/lint.py
+"""
+
+from __future__ import annotations
+
+import ast
+import os
+import re
+import sys
+from typing import List, Tuple
+
+_HERE = os.path.dirname(os.path.abspath(__file__))          # tests/system/runner
+SYS = os.path.dirname(_HERE)                                 # tests/system
+ROOT = os.path.dirname(os.path.dirname(SYS))                 # repo root
+
+VIOLATIONS: List[Tuple[str, int, str]] = []
+
+
+def add(path: str, line: int, code: str, msg: str) -> None:
+    VIOLATIONS.append((path, line, code, msg))
+
+
+# A "marker" is a phrase that declares a known defect / waiver. The bare word
+# "defect" (e.g. "the defect was fixed") is NOT a marker -- only the exemption
+# phrases are.
+MARKERS = re.compile(
+    r"known[- ]defect|known issue|known bug|waived|xfail|expected[- ]failure",
+    re.IGNORECASE)
+KA_ID = re.compile(r"KA-\d+")
+
+
+# ---------------------------------------------------------------------------
+# Rule 1
+# ---------------------------------------------------------------------------
+class Rule1Visitor(ast.NodeVisitor):
+    def __init__(self, path: str) -> None:
+        self.path = path
+        self.proc_unchecked: dict = {}  # lineno -> (node, varname)
+
+    # R1-2: bare `pass` in except
+    def visit_ExceptHandler(self, node: ast.ExceptHandler) -> None:
+        if any(isinstance(s, ast.Pass) for s in node.body):
+            add(self.path, node.lineno, "R1-2",
+                "bare `pass` in except handler (failure silently swallowed)")
+        self.generic_visit(node)
+
+    # R1-1: `or True` / `or not False`
+    def visit_BoolOp(self, node: ast.BoolOp) -> None:
+        if isinstance(node.op, ast.Or):
+            for v in node.values:
+                if isinstance(v, ast.Constant) and v.value is True:
+                    add(self.path, node.lineno, "R1-1", "`or True` swallows failures")
+                if (isinstance(v, ast.UnaryOp) and isinstance(v.op, ast.Not)
+                        and isinstance(v.operand, ast.Constant) and v.operand.value is False):
+                    add(self.path, node.lineno, "R1-1", "`or not False` swallows failures")
+        self.generic_visit(node)
+
+    # R1-1: `|| true` in shell command strings
+    def visit_Constant(self, node: ast.Constant) -> None:
+        if isinstance(node.value, str) and "|| true" in node.value:
+            add(self.path, node.lineno, "R1-1", "`|| true` in a shell command")
+        self.generic_visit(node)
+
+    # R1-4: acceptable-status list as a gate, e.g. `if code in (200, 204)`
+    STATUS_NAMES = re.compile(r"^(code|status|state|phase|rc|ret|exit_?code)$")
+
+    def visit_Compare(self, node: ast.Compare) -> None:
+        if len(node.ops) == 1 and isinstance(node.ops[0], ast.In) and \
+                isinstance(node.left, ast.Name) and self.STATUS_NAMES.match(node.left.id):
+            comp = node.comparators[0]
+            if isinstance(comp, (ast.Set, ast.Tuple, ast.List)) and len(comp.elts) >= 2:
+                if all(isinstance(e, ast.Constant) and isinstance(e.value, (str, int))
+                       for e in comp.elts):
+                    add(self.path, node.lineno, "R1-4",
+                        "branching on a list of acceptable status values "
+                        "(%s in %r); assert the exact expected status"
+                        % (node.left.id, [e.value for e in comp.elts]))
+        self.generic_visit(node)
+
+    # R1-3 / R1-4: assertions that are non-empty/length/None-only, or that
+    # accept a list of values instead of one exact expected result.
+    def visit_Call(self, node: ast.Call) -> None:
+        fn = node.func
+        name = fn.id if isinstance(fn, ast.Name) else (fn.attr if isinstance(fn, ast.Attribute) else "")
+        if name.startswith("assert_"):
+            self._check_assert(node, name)
+        # R1-5: subprocess.run(..., check=False). A result that is never
+        # inspected (unassigned, or assigned but never read) is a swallowed
+        # failure; an assigned-and-read result is fine (the case checks rc).
+        if (isinstance(fn, ast.Attribute) and fn.attr in ("run", "Popen", "call")
+                and isinstance(fn.value, ast.Name) and fn.value.id == "subprocess"):
+            check = None
+            for kw in node.keywords:
+                if kw.arg == "check" and isinstance(kw.value, ast.Constant):
+                    check = kw.value.value
+            if check is False:
+                var = getattr(node, "_assigned_to", None)
+                if var:
+                    self.proc_unchecked[node.lineno] = var
+                else:
+                    add(self.path, node.lineno, "R1-5",
+                        "subprocess.run(check=False) result discarded "
+                        "(the case must inspect the exit code)")
+        self.generic_visit(node)
+
+    # args[0] is always the label. The value under test is:
+    _VUT = {"assert_eq": 1, "assert_in": 1, "assert_not_in": 1,
+            "assert_true": 1, "assert_regex": 2}
+
+    def _check_assert(self, node: ast.Call, name: str) -> None:
+        idx = self._VUT.get(name)
+        if idx is not None and len(node.args) > idx:
+            self._flag_nonempty(node, node.args[idx])
+        # An acceptable-values list is a problem in any value arg (not the label).
+        for a in node.args[1:]:
+            self._flag_acceptable_list(node, a)
+
+    def _flag_nonempty(self, node: ast.Call, a: ast.expr) -> None:
+        # len(...) -> length-only check
+        if (isinstance(a, ast.Call) and isinstance(a.func, ast.Name)
+                and a.func.id == "len"):
+            add(self.path, node.lineno, "R1-3", "length-only assertion on len(...)")
+            return
+        # bool(<not a comparison>) -> non-empty/None-only via a truth wrapper
+        if (isinstance(a, ast.Call) and isinstance(a.func, ast.Name)
+                and a.func.id == "bool" and a.args
+                and not isinstance(a.args[0], ast.Compare)):
+            add(self.path, node.lineno, "R1-3",
+                "bool(...) truthiness assertion (non-empty check); "
+                "compare the value against an expected result instead")
+            return
+        # <x> is None / <x> is not None  -> None-only check
+        if (isinstance(a, ast.Compare) and len(a.ops) == 1
+                and isinstance(a.ops[0], (ast.Is, ast.IsNot))
+                and isinstance(a.comparators[0], ast.Constant)
+                and a.comparators[0].value is None):
+            add(self.path, node.lineno, "R1-3",
+                "`is None`/`is not None` assertion (None-only check)")
+
+    def _flag_acceptable_list(self, node: ast.Call, a: ast.expr) -> None:
+        # R1-4: `x in {"a", "b"}` / `x in (1, 2)` -- an acceptable-values list
+        if (isinstance(a, ast.Compare) and len(a.ops) == 1
+                and isinstance(a.ops[0], ast.In)):
+            comp = a.comparators[0]
+            if isinstance(comp, (ast.Set, ast.Tuple, ast.List)) and len(comp.elts) >= 2:
+                if all(isinstance(e, ast.Constant) and isinstance(e.value, (str, int))
+                       for e in comp.elts):
+                    add(self.path, node.lineno, "R1-4",
+                        "assertion against a list of acceptable values; "
+                        "assert the exact expected result instead")
+
+    # R1-6: early return when a precondition is missing
+    def visit_If(self, node: ast.If) -> None:
+        if (len(node.body) == 1 and isinstance(node.body[0], ast.Return)
+                and node.body[0].value is None and node.orelse == []
+                and self._denotes_missing(node.test)):
+            add(self.path, node.lineno, "R1-6",
+                "early return when a precondition is missing "
+                "(a missing tool/precondition must fail the case)")
+        self.generic_visit(node)
+
+    @staticmethod
+    def _present_check(expr: ast.expr) -> bool:
+        """True if expr is a check that is truthy when a tool/thing is present."""
+        if isinstance(expr, ast.Call) and isinstance(expr.func, ast.Attribute):
+            return expr.func.attr in ("exists", "which", "isdir", "isfile",
+                                       "getenv", "environ_get")
+        if isinstance(expr, ast.Name):
+            return expr.id.lower() in ("available", "present", "found", "exists")
+        return False
+
+    @classmethod
+    def _denotes_missing(cls, expr: ast.expr) -> bool:
+        # `not <present-check>`
+        if (isinstance(expr, ast.UnaryOp) and isinstance(expr.op, ast.Not)
+                and cls._present_check(expr.operand)):
+            return True
+        # `<present-check> is None`  (which()/getenv() -> None when absent)
+        if (isinstance(expr, ast.Compare) and len(expr.ops) == 1
+                and isinstance(expr.ops[0], ast.Is)
+                and isinstance(expr.comparators[0], ast.Constant)
+                and expr.comparators[0].value is None
+                and cls._present_check(expr.left)):
+            return True
+        return False
+
+    # Track assigned subprocess results to report R1-5 at end
+    def visit_Assign(self, node: ast.Assign) -> None:
+        if (len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
+                and isinstance(node.value, ast.Call)):
+            node.value._assigned_to = node.targets[0].id
+        self.generic_visit(node)
+
+
+def _proc_read(tree: ast.AST, var: str) -> bool:
+    """True if `var` is read anywhere (best-effort; a later use counts)."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id == var and isinstance(node.ctx, ast.Load):
+            return True
+
+
+# ---------------------------------------------------------------------------
+# Rule 1, R1-8: a case may only use environment operations (cluster / rest /
+# pod filesystem) that BOTH the real harness and the simulated one define, with
+# a compatible signature. A call that exists only on the fake would make the
+# case unrunnable on a real cluster; a keyword the real signature lacks is the
+# same class of bug. The allowed sets are the union of the real and fake
+# method names (a helper that is on both is fine); signature compat is checked
+# against the REAL signature (keywords must be real params, and the positional
+# count must fit the real params).
+# ---------------------------------------------------------------------------
+_REALFIT_CACHE = {}
+
+
+def _realfit_load():
+    if _REALFIT_CACHE:
+        return _REALFIT_CACHE
+    sys.path.insert(0, _HERE)
+    import inspect
+
+    import fake_product
+    import rest
+    import truth
+
+    def spec_of(cls, name):
+        """(min positional, set of keyword names) for cls.name, or None if it is
+        not a plain function on cls (e.g. a property)."""
+        try:
+            sig = inspect.signature(getattr(cls, name))
+        except (TypeError, ValueError, AttributeError):
+            return None
+        ps = [p for n, p in sig.parameters.items() if n != "self"]
+        required = sum(1 for p in ps if p.default is inspect.Parameter.empty
+                       and p.kind in (inspect.Parameter.POSITIONAL_ONLY,
+                                      inspect.Parameter.POSITIONAL_OR_KEYWORD))
+        named = {p.name for p in ps if p.kind in
+                 (inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                  inspect.Parameter.KEYWORD_ONLY)}
+        return (required, named)
+
+    def names(cls):
+        return {n for n in dir(cls)
+                if not n.startswith("_") and callable(getattr(cls, n, None))}
+
+    # A method is usable by a case only if BOTH the real harness and the
+    # simulated one define it; the call's arguments must fit BOTH signatures
+    # (the positional count must satisfy the stricter of the two, and every
+    # keyword must be a parameter of both).
+    def build(real_classes, fake_class):
+        real_names = set()
+        for c in real_classes:
+            real_names |= names(c)
+        fake_names = names(fake_class)
+        table = {}
+        for n in real_names & fake_names:
+            real_specs = [spec_of(c, n) for c in real_classes]
+            fake_spec = spec_of(fake_class, n)
+            specs = [s for s in real_specs + [fake_spec] if s is not None]
+            if not specs:
+                table[n] = (0, None)      # not a plain function anywhere
+                continue
+            required = max(s[0] for s in specs)
+            named = set.intersection(*[s[1] for s in specs])
+            table[n] = (required, named)
+        return real_names & fake_names, table
+
+    _REALFIT_CACHE.update({
+        "cluster": build([truth.Cluster], fake_product.FakeCluster),
+        "rest": build([rest.RESTMixin, rest.RestClient], fake_product.FakeREST),
+        "podfs": build([truth.PodFS], fake_product.FakePodFS),
+    })
+    return _REALFIT_CACHE
+
+
+def _realfit_podfs_vars(tree: ast.AST) -> set:
+    """Names bound to a `ctx.env.pod_fs(...)` call result."""
+    names = set()
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Assign) and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name)
+                and isinstance(node.value, ast.Call)
+                and isinstance(node.value.func, ast.Attribute)
+                and node.value.func.attr == "pod_fs"):
+            names.add(node.targets[0].id)
+    return names
+
+
+def _realfit_kind(v: ast.expr) -> str:
+    """Which environment object a Call's receiver refers to ('' if none)."""
+    if isinstance(v, ast.Attribute) and v.attr in ("cluster", "rest", "pod_fs"):
+        if isinstance(v.value, ast.Attribute) and v.value.attr == "env":
+            return v.attr
+        return ""
+    if isinstance(v, ast.Name):
+        return v.id if v.id in ("cluster", "rest") else ""
+    if (isinstance(v, ast.Call) and isinstance(v.func, ast.Attribute)
+            and v.func.attr == "pod_fs"):
+        return "podfs"
+    return ""
+
+
+def _check_realfit(node: ast.Call, path: str, podfs_vars: set) -> None:
+    if not isinstance(node.func, ast.Attribute):
+        return
+    # The receiver is an environment object: ctx.env.<obj>, a bare cluster/rest
+    # local, a pod_fs() result, or a name bound to pod_fs().
+    v = node.func.value
+    kind = _realfit_kind(v)
+    if not kind and isinstance(v, ast.Name) and v.id in podfs_vars:
+        kind = "podfs"
+    if not kind:
+        return
+    _realfit_load()
+    allowed, table = _REALFIT_CACHE[kind]
+    method = node.func.attr
+    if method not in allowed:
+        add(path, node.lineno, "R1-8",
+            "%s.%s is not defined by both the real and the simulated harness"
+            % (kind, method))
+        return
+    required, named = table.get(method, (0, None))
+    npos = sum(1 for a in node.args
+               if not isinstance(a, ast.Starred))
+    if npos < required:
+        add(path, node.lineno, "R1-8",
+            "%s.%s: %d positional argument(s), the real signature requires %d"
+            % (kind, method, npos, required))
+    if named is not None:
+        for kw in node.keywords:
+            if kw.arg is not None and kw.arg not in named:
+                add(path, node.lineno, "R1-8",
+                    "%s.%s: keyword %r is not a parameter of the real signature"
+                    % (kind, method, kw.arg))
+
+
+def lint_python(path: str) -> None:
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            src = f.read()
+        tree = ast.parse(src, filename=path)
+    except (OSError, SyntaxError) as e:
+        add(path, 0, "R1-0", "cannot parse: %s" % e)
+        return
+    v = Rule1Visitor(path)
+    v.visit(tree)
+    for lineno, var in v.proc_unchecked.items():
+        if not _proc_read(tree, var):
+            add(path, lineno, "R1-5",
+                "subprocess.run(check=False) result %r is never inspected" % var)
+    podfs_vars = _realfit_podfs_vars(tree)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            _check_realfit(node, path, podfs_vars)
+
+
+# ---------------------------------------------------------------------------
+# Rule 4
+# ---------------------------------------------------------------------------
+def lint_rule4(path: str, text: str) -> None:
+    lines = text.splitlines()
+    for i, line in enumerate(lines, 1):
+        if MARKERS.search(line):
+            window = "\n".join(lines[max(0, i - 3): i + 5])  # within 5 lines
+            if not KA_ID.search(window):
+                add(path, i, "R4", "known-defect marker without a Vikunja (KA-<n>) id")
+
+
+# ---------------------------------------------------------------------------
+# Matrix rows: deferred requires a KA id in the row
+# ---------------------------------------------------------------------------
+def lint_matrix(path: str, text: str) -> None:
+    marker = "\n  - kind: "
+    pos = 0
+    while True:
+        idx = text.find(marker, pos)
+        if idx < 0:
+            break
+        start = idx + 1
+        nxt = text.find(marker, start)
+        row = text[start: nxt if nxt >= 0 else len(text)]
+        line = text.count("\n", 0, start) + 1
+        if "status: deferred" in row and not KA_ID.search(row):
+            add(path, line, "R4", "deferred matrix row without a KA-<n> id in its note")
+        if "status: unsupported" in row and "expect:" not in row:
+            add(path, line, "R1-0", "unsupported matrix row without an expected status")
+        pos = start
+
+
+# ---------------------------------------------------------------------------
+def _check_matrix_drift(matrix: str, committed: str) -> None:
+    """matrix.yaml is GENERATED (make system-matrix -> tests/system/matrix_gen.py).
+
+    Hand edits are wiped on regeneration, so the J2-J4 capability->case mappings
+    must live in matrix_gen.py. Fail the lint run when the committed file differs
+    from the freshly generated one (catches both hand edits and a stale file)."""
+    sys.path.insert(0, SYS)
+    try:
+        import matrix_gen
+    except (ImportError, OSError, SyntaxError) as e:
+        add(matrix, 0, "R1-0", "cannot import matrix_gen to check drift: %s" % e)
+        return
+    try:
+        generated = matrix_gen.render(ROOT)
+    except Exception as e:  # noqa: BLE001 - a generator crash is a lint failure
+        add(matrix, 0, "R1-0", "matrix_gen.render failed: %s" % e)
+        return
+    if generated != committed:
+        add(matrix, 0, "MATRIX-DRIFT",
+            "matrix.yaml differs from the generated output (hand edit? run "
+            "`make system-matrix` or move the mapping into matrix_gen.py)")
+
+
+# ---------------------------------------------------------------------------
+def main() -> int:
+    # Case code only: the journeys. The runner/truth/mock harness is excluded
+    # (it is not a case: it makes real tool calls and control-flow decisions).
+    py_files = []
+    journeys = SYS + "/journeys"
+    if os.path.isdir(journeys):
+        for fn in sorted(os.listdir(journeys)):
+            if fn.endswith(".py") and not fn.startswith("_"):
+                py_files.append(os.path.join(journeys, fn))
+    for p in py_files:
+        lint_python(p)
+        with open(p, "r", encoding="utf-8") as f:
+            lint_rule4(p, f.read())
+    matrix = SYS + "/matrix.yaml"
+    if os.path.exists(matrix):
+        with open(matrix, "r", encoding="utf-8") as f:
+            text = f.read()
+        lint_matrix(matrix, text)
+        _check_matrix_drift(matrix, text)
+
+    if not VIOLATIONS:
+        print("lint: no violations (rules 1 & 4, %d journey files)" % len(py_files))
+        return 0
+    for path, line, code, msg in sorted(VIOLATIONS, key=lambda x: (x[0], x[1])):
+        rel = path[len(ROOT) + 1:] if path.startswith(ROOT) else path
+        print("  [%s] %s:%d %s" % (code, rel, line, msg))
+    print("lint: %d violation(s)" % len(VIOLATIONS))
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

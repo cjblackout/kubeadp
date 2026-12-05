@@ -131,6 +131,8 @@ type GitSync struct {
 	// Interval is the polling interval for checking remote changes.
 	// Default: "5m"; the minimum is 30s.
 	// +optional
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:Pattern=`^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
 	Interval metav1.Duration `json:"interval,omitempty"`
 
 	// Policy determines how changes are applied.
@@ -167,6 +169,7 @@ type URLContext struct {
 	// Source is the URL to fetch content from.
 	// Must be a valid HTTP or HTTPS URL.
 	// +required
+	// +kubebuilder:validation:Pattern=`^https?://.+$`
 	Source string `json:"source"`
 
 	// Headers specifies HTTP headers to include in the request.
@@ -194,6 +197,7 @@ type URLContext struct {
 	// Defaults to 30 seconds if not specified.
 	// +optional
 	// +kubebuilder:default=30
+	// +kubebuilder:validation:Minimum=1
 	Timeout *int32 `json:"timeout,omitempty"`
 }
 

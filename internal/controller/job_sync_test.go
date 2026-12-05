@@ -23,6 +23,15 @@ import (
 	fakeWorker "github.com/cjblackout/kubeadp/internal/kubeadp/fake"
 )
 
+func getTestJob(t *testing.T, cl client.Client, name string) *kubeadpv1alpha1.Job {
+	t.Helper()
+	var j kubeadpv1alpha1.Job
+	if err := cl.Get(context.Background(), types.NamespacedName{Name: name, Namespace: "default"}, &j); err != nil {
+		t.Fatalf("getTestJob(%s): %v", name, err)
+	}
+	return &j
+}
+
 func TestJobSyncTransitions(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = corev1.AddToScheme(scheme)
@@ -94,8 +103,9 @@ func TestJobSyncTransitions(t *testing.T) {
 		t.Errorf("expected 5s requeue for running job, got %v", res.RequeueAfter)
 	}
 
-	if len(job.Status.Worker.Todo) != 1 || job.Status.Worker.Todo[0].Content != "Implement sync" {
-		t.Errorf("unexpected todos: %+v", job.Status.Worker.Todo)
+	gotRunning := getTestJob(t, client, "job-1")
+	if len(gotRunning.Status.Worker.Todo) != 1 || gotRunning.Status.Worker.Todo[0].Content != "Implement sync" {
+		t.Errorf("unexpected todos: %+v", gotRunning.Status.Worker.Todo)
 	}
 
 	// Test 2: Terminal done with result and diff stat
@@ -142,14 +152,15 @@ func TestJobSyncTransitions(t *testing.T) {
 	if res.RequeueAfter != 0 {
 		t.Errorf("expected no requeue for terminal job, got %v", res.RequeueAfter)
 	}
-	if jobDone.Status.Phase != kubeadpv1alpha1.JobPhaseCompleted {
-		t.Errorf("expected phase Completed, got %s", jobDone.Status.Phase)
+	gotDone := getTestJob(t, client, "job-done")
+	if gotDone.Status.Phase != kubeadpv1alpha1.JobPhaseCompleted {
+		t.Errorf("expected phase Completed, got %s", gotDone.Status.Phase)
 	}
-	if jobDone.Status.Worker.Diff == nil || jobDone.Status.Worker.Diff.Files != 2 || jobDone.Status.Worker.Diff.Additions != 10 {
-		t.Errorf("expected parsed diff stat files=2 adds=10, got %+v", jobDone.Status.Worker.Diff)
+	if gotDone.Status.Worker.Diff == nil || gotDone.Status.Worker.Diff.Files != 2 || gotDone.Status.Worker.Diff.Additions != 10 {
+		t.Errorf("expected parsed diff stat files=2 adds=10, got %+v", gotDone.Status.Worker.Diff)
 	}
-	if jobDone.Status.Session == nil || jobDone.Status.Session.Summary == nil || jobDone.Status.Session.Summary.TokenUsage.Input != 100 {
-		t.Errorf("expected session token usage summary, got %+v", jobDone.Status.Session)
+	if gotDone.Status.Session == nil || gotDone.Status.Session.Summary == nil || gotDone.Status.Session.Summary.TokenUsage.Input != 100 {
+		t.Errorf("expected session token usage summary, got %+v", gotDone.Status.Session)
 	}
 
 	// Test 3: Lost job (404 from worker)
@@ -175,8 +186,9 @@ func TestJobSyncTransitions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("syncWorkerJob lost returned error: %v", err)
 	}
-	if jobLost.Status.Worker.Status != "lost" {
-		t.Errorf("expected job status 'lost', got %s", jobLost.Status.Worker.Status)
+	gotLost := getTestJob(t, client, "job-lost")
+	if gotLost.Status.Worker.Status != "lost" {
+		t.Errorf("expected job status 'lost', got %s", gotLost.Status.Worker.Status)
 	}
 
 	// Test 4: Unreachable worker sets WorkerReachable=False and does not fail job
@@ -217,17 +229,18 @@ func TestJobSyncTransitions(t *testing.T) {
 	if res.RequeueAfter != 10*time.Second {
 		t.Errorf("expected 10s backoff for unreachable worker, got %v", res.RequeueAfter)
 	}
+	gotUnreach := getTestJob(t, client, "job-unreach")
 	foundWorkerReachableFalse := false
-	for _, c := range jobUnreach.Status.Conditions {
+	for _, c := range gotUnreach.Status.Conditions {
 		if c.Type == kubeadpv1alpha1.ConditionTypeWorkerReachable && c.Status == metav1.ConditionFalse {
 			foundWorkerReachableFalse = true
 		}
 	}
 	if !foundWorkerReachableFalse {
-		t.Errorf("expected WorkerReachable=False condition on unreachable worker, got: %+v", jobUnreach.Status.Conditions)
+		t.Errorf("expected WorkerReachable=False condition on unreachable worker, got: %+v", gotUnreach.Status.Conditions)
 	}
-	if jobUnreach.Status.Phase != kubeadpv1alpha1.JobPhaseRunning {
-		t.Errorf("job phase must not change on unreachable worker, got: %s", jobUnreach.Status.Phase)
+	if gotUnreach.Status.Phase != kubeadpv1alpha1.JobPhaseRunning {
+		t.Errorf("job phase must not change on unreachable worker, got: %s", gotUnreach.Status.Phase)
 	}
 }
 
@@ -378,12 +391,20 @@ func TestWorkerSyncNeverWritesAnEmptyWorkerStatus(t *testing.T) {
 	enum := map[string]bool{"running": true, "done": true, "failed": true, "self-terminated": true, "killed": true, "incomplete": true, "quota-exhausted": true, "lost": true}
 	var written []*kubeadpv1alpha1.Job
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).
-		WithInterceptorFuncs(interceptor.Funcs{SubResourceUpdate: func(ctx context.Context, c client.Client, sub string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
-			if j, ok := obj.(*kubeadpv1alpha1.Job); ok {
-				written = append(written, j.DeepCopy())
-			}
-			return c.SubResource(sub).Update(ctx, obj, opts...)
-		}}).WithObjects(append(objs, job)...).Build()
+		WithInterceptorFuncs(interceptor.Funcs{
+			SubResourceUpdate: func(ctx context.Context, c client.Client, sub string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
+				if j, ok := obj.(*kubeadpv1alpha1.Job); ok {
+					written = append(written, j.DeepCopy())
+				}
+				return c.SubResource(sub).Update(ctx, obj, opts...)
+			},
+			SubResourcePatch: func(ctx context.Context, c client.Client, sub string, obj client.Object, patch client.Patch, opts ...client.SubResourcePatchOption) error {
+				if j, ok := obj.(*kubeadpv1alpha1.Job); ok {
+					written = append(written, j.DeepCopy())
+				}
+				return c.SubResource(sub).Patch(ctx, obj, patch, opts...)
+			},
+		}).WithObjects(append(objs, job)...).Build()
 	r := &JobReconciler{Client: cl, Scheme: scheme}
 	key := types.NamespacedName{Name: "j", Namespace: "default"}
 	sync := func() {
@@ -456,7 +477,7 @@ func TestUnreachableWorkerBeyondGraceMarksJobLostWhenPersistenceOff(t *testing.T
 					Type:               kubeadpv1alpha1.ConditionTypeWorkerReachable,
 					Status:             metav1.ConditionFalse,
 					Reason:             kubeadpv1alpha1.ReasonWorkerUnreachable,
-					LastTransitionTime: metav1.NewTime(time.Now().Add(-3 * time.Minute)), // 3 mins ago (> 2m grace)
+					LastTransitionTime: metav1.NewTime(time.Now().Add(-6 * time.Minute)), // 6 mins ago (> 5m grace)
 				},
 			},
 		},
@@ -483,5 +504,101 @@ func TestUnreachableWorkerBeyondGraceMarksJobLostWhenPersistenceOff(t *testing.T
 	}
 	if c := meta.FindStatusCondition(got.Status.Conditions, kubeadpv1alpha1.ConditionTypeJobLost); c == nil || c.Status != metav1.ConditionTrue {
 		t.Fatalf("expected JobLost condition, got %+v", got.Status.Conditions)
+	}
+}
+
+// A worktree that is cleaned after a job reports its commits must not wipe the
+// commit/commits the operator already recorded: the mirror only overwrites on a
+// non-empty value, so an empty report keeps the last known value.
+func TestJobSyncKeepsLastKnownCommitWhenWorktreeCleaned(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	fw := fakeWorker.New("token-xyz")
+	defer fw.Close()
+
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
+		Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
+	}
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName("test-agent"), Namespace: "default"},
+		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("token-xyz")},
+	}
+
+	jobID := "job-keep-commit"
+	finishedAt := "2026-01-01T00:00:00Z"
+	fw.AddJob(&kubeadp.Job{
+		JobID:          jobID,
+		Status:         "running",
+		Engine:         "agy",
+		Commit:         "abc123",
+		Commits:        []string{"abc123"},
+		ElapsedSeconds: 5,
+		FinishedAt:     finishedAt,
+	})
+
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "job-keep", Namespace: "default"},
+		Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "test-agent"}},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase:  kubeadpv1alpha1.JobPhaseRunning,
+			JobID:  jobID,
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{Status: "running"},
+		},
+	}
+
+	cl := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithStatusSubresource(&kubeadpv1alpha1.Job{}).
+		WithObjects(agent, secret, job).
+		Build()
+	r := &JobReconciler{Client: cl, Scheme: scheme}
+
+	if _, err := r.syncWorkerJob(context.Background(), job); err != nil {
+		t.Fatalf("first syncWorkerJob error: %v", err)
+	}
+	got := getTestJob(t, cl, "job-keep")
+	if got.Status.Worker == nil {
+		t.Fatalf("worker status nil after first sync")
+	}
+	if got.Status.Worker.Commit != "abc123" || len(got.Status.Worker.Commits) != 1 || got.Status.Worker.Commits[0] != "abc123" {
+		t.Fatalf("first sync: commit not mirrored, got Commit=%q Commits=%v", got.Status.Worker.Commit, got.Status.Worker.Commits)
+	}
+	if got.Status.Worker.ElapsedSeconds != 5 {
+		t.Fatalf("first sync: ElapsedSeconds = %d, want 5", got.Status.Worker.ElapsedSeconds)
+	}
+	if got.Status.Worker.FinishedAt == nil {
+		t.Fatalf("first sync: FinishedAt not set")
+	}
+
+	// Simulate the worktree being cleaned: the worker now reports no commit
+	// (and no finished time on the cleaned path), but the job is still tracked.
+	fw.AddJob(&kubeadp.Job{
+		JobID:  jobID,
+		Status: "running",
+		Engine: "agy",
+	})
+
+	// Re-read so the second sync starts from the recorded status.
+	var fresh kubeadpv1alpha1.Job
+	_ = cl.Get(context.Background(), types.NamespacedName{Name: "job-keep", Namespace: "default"}, &fresh)
+	if _, err := r.syncWorkerJob(context.Background(), &fresh); err != nil {
+		t.Fatalf("second syncWorkerJob error: %v", err)
+	}
+
+	got = getTestJob(t, cl, "job-keep")
+	if got.Status.Worker == nil {
+		t.Fatalf("worker status nil after second sync")
+	}
+	if got.Status.Worker.Commit != "abc123" || len(got.Status.Worker.Commits) != 1 || got.Status.Worker.Commits[0] != "abc123" {
+		t.Fatalf("second sync: last known commit was clobbered by an empty report, got Commit=%q Commits=%v", got.Status.Worker.Commit, got.Status.Worker.Commits)
+	}
+	if got.Status.Worker.ElapsedSeconds != 5 {
+		t.Fatalf("second sync: ElapsedSeconds clobbered, = %d", got.Status.Worker.ElapsedSeconds)
+	}
+	if got.Status.Worker.FinishedAt == nil {
+		t.Fatalf("second sync: FinishedAt clobbered to nil")
 	}
 }

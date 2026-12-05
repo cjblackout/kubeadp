@@ -9,6 +9,8 @@ import logoImg from '../assets/logo.png';
 import { currentSession, FORBIDDEN_EVENT, isSignedIn, logout, SESSION_EVENT } from '../auth';
 import { useToast } from '../contexts/ToastContext';
 import { useAuthMode } from './AuthGate';
+import { applyTheme, getStoredTheme, setStoredTheme, type ThemeMode } from '../utils/theme';
+import { runningPillClasses } from '../utils/jobStatus';
 
 function useServerInfo() {
   const { data } = useQuery({
@@ -22,7 +24,17 @@ function useServerInfo() {
 function Layout() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [theme, setTheme] = useState<ThemeMode>(() => getStoredTheme());
   const { addToast } = useToast();
+
+  useEffect(() => {
+    applyTheme(theme);
+    if (theme !== 'system' || typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = () => applyTheme('system');
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, [theme]);
   const [signedIn, setSignedIn] = useState(isSignedIn());
   useEffect(() => {
     const onForbidden = (e: Event) => {
@@ -190,24 +202,6 @@ function Layout() {
         </NavLink>
 
         <NavLink
-          to="/sessions"
-          className={({ isActive }) =>
-            `flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-all ${
-              isActive || location.pathname.startsWith('/sessions/')
-                ? 'bg-primary-50 text-primary-700 font-medium'
-                : 'text-sidebar-muted hover:text-sidebar-text hover:bg-sidebar-hover'
-            }`
-          }
-          onClick={() => setMobileSidebarOpen(false)}
-        >
-          <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-            <polyline points="4 17 10 11 4 5" />
-            <line x1="12" y1="19" x2="20" y2="19" />
-          </svg>
-          <span className="flex-1">Sessions</span>
-        </NavLink>
-
-        <NavLink
           to="/templates"
           className={({ isActive }) =>
             `flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-all ${
@@ -269,7 +263,30 @@ function Layout() {
       </div>
 
       {/* Footer */}
-      <div className="px-4 py-3 shadow-[0_-1px_0_0_rgba(0,0,0,0.06)] flex-shrink-0">
+      <div className="px-4 py-3 shadow-[0_-1px_0_0_rgba(0,0,0,0.06)] flex-shrink-0 space-y-2">
+        <div className="flex items-center justify-between gap-2 text-[11px] text-sidebar-muted">
+          <span>Theme</span>
+          <div className="inline-flex rounded border border-sidebar-border overflow-hidden" role="group" aria-label="Theme">
+            {(['system', 'light', 'dark'] as ThemeMode[]).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                data-testid={`theme-${mode}`}
+                onClick={() => {
+                  setTheme(mode);
+                  setStoredTheme(mode);
+                }}
+                className={`px-1.5 py-0.5 capitalize ${
+                  theme === mode
+                    ? 'bg-sidebar-active text-sidebar-text font-semibold'
+                    : 'hover:text-sidebar-text'
+                }`}
+              >
+                {mode}
+              </button>
+            ))}
+          </div>
+        </div>
         <div className="flex items-center justify-between gap-2 text-[11px] text-sidebar-muted">
           <div className="flex items-center gap-2 min-w-0">
             <div className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
@@ -291,7 +308,7 @@ function Layout() {
   );
 
   return (
-    <div className="h-screen flex overflow-hidden bg-surface-50 font-body">
+    <div className="h-screen flex overflow-hidden bg-surface-50 dark:bg-slate-950 font-body">
       {/* Mobile sidebar backdrop */}
       {mobileSidebarOpen && (
         <div
@@ -427,19 +444,6 @@ function Layout() {
               </svg>
             </NavLink>
             <NavLink
-              to="/sessions"
-              className={({ isActive }) =>
-                `w-9 h-9 rounded-lg flex items-center justify-center transition-colors ${
-                  isActive ? 'text-primary-700 bg-primary-50' : 'text-sidebar-muted hover:text-sidebar-text hover:bg-sidebar-hover'
-                }`
-              }
-              title="Sessions"
-            >
-              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M4 17l6-6-6-6M12 19h8" />
-              </svg>
-            </NavLink>
-            <NavLink
               to="/registries"
               className={({ isActive }) =>
                 `w-9 h-9 rounded-lg flex items-center justify-center transition-colors ${
@@ -486,7 +490,7 @@ function Layout() {
           </div>
         )}
         {/* Top bar - mobile only + breadcrumb area */}
-        <header className="h-14 flex items-center justify-between gap-3 px-4 lg:px-6 shadow-[0_1px_0_0_rgba(0,0,0,0.06)] bg-white/60 backdrop-blur-sm flex-shrink-0 relative z-20">
+        <header className="h-14 flex items-center justify-between gap-3 px-4 lg:px-6 shadow-[0_1px_0_0_rgba(0,0,0,0.06)] dark:shadow-[0_1px_0_0_rgba(255,255,255,0.08)] bg-white/60 backdrop-blur-sm flex-shrink-0 relative z-20">
           <button
             onClick={() => setMobileSidebarOpen(true)}
             aria-label="Open navigation menu"
@@ -507,12 +511,12 @@ function Layout() {
           </div>
           <div className="flex-1" />
           {runningCount > 0 && (
-            <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-primary-50 border border-primary-100">
+            <div className={`flex items-center gap-2 px-3 py-1.5 rounded-full border ${runningPillClasses.surface}`}>
               <span className="relative flex h-2 w-2">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary-400 opacity-75" />
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-primary-500" />
+                <span className={`animate-ping absolute inline-flex h-full w-full rounded-full ${runningPillClasses.ping} opacity-75`} />
+                <span className={`relative inline-flex rounded-full h-2 w-2 ${runningPillClasses.dot}`} />
               </span>
-              <span className="text-xs font-medium text-primary-700">
+              <span className={`text-xs font-medium ${runningPillClasses.text}`}>
                 {runningCount} running
               </span>
             </div>

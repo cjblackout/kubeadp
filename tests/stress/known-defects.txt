@@ -1,0 +1,35 @@
+# Known defects (xfail).
+# Format: <tracker-id> <case-id> # <short description>
+# Both tests/stress/run.sh and tests/ui/ read this file.
+# An xfail case that unexpectedly passes FAILS the run ("remove the xfail").
+
+KA-87 case_teams_01_create_team_cr # Team CR create
+KA-87 case_teams_02_agent_requires_teamref # Agent requires teamRef
+KA-87 case_teams_03_delete_blocked_with_members # Team delete blocked while members exist
+KA-91 case_features_01_get_features # GET /api/v1/features reflects config
+KA-91 case_features_02_worker_capabilities # GET /api/v1/features for worker
+KA-81 case_jobs_12_wrong_role_rejected # Job on orchestrator rejected with 422
+KA-81 case_sessions_02_wrong_role_rejected # Session on worker rejected with 422
+
+# UI known defects
+KA-85-ui-lost ui_jobs_lost_explanation # Dashboard job detail shows explanation for status lost without 404 errors
+KA-85-ui-storage ui_agents_storage_free # Storage free shows a value in worker live state
+KA-85-ui-exec ui_agents_executor_image_name # Executor image shown is never a kubeopencode name
+KA-85-ui-theme ui_theme_switch_desktop_mobile # Dark/light theme switch exists on desktop and mobile
+KA-85-ui-contrast ui_a11y_dark_mode_contrast # No text contrast failures in dark mode
+KA-85-ui-dropdown ui_forms_dropdown_consistency # Template/registry dropdowns match all other dropdowns
+KA-85-ui-defaults ui_forms_prefill_and_disabled_reason # Create forms prefill defaults and explain disabled submit
+KA-85-ui-sessions ui_forms_create_session_all_ns_orchestrators # Create Session lists orchestrators of every namespace
+KA-85-ui-quota ui_quota_tab_no_fresh_on_open # Quota tab never sends fresh=true on open
+KA-92 case_logs_01_data_plane_only # Job data-plane log excludes control-plane lines
+KA-92 case_logs_02_control_plane_only # Agent control-plane log captures FAIL500 event
+KA-92 case_logs_03_plane_all_and_sse # plane=all and SSE follow=1 stream both planes
+KA-92 case_logs_04_engine_parity_typed_entries # Typed log entries across opencode/claude/agy
+KA-92 case_logs_05_cli_color_and_no_color # CLI color on PTY and none with NO_COLOR/--color=never
+KA-92 ui_logs_job_tab_transcript_only # Job Logs tab shows transcript only
+KA-92 ui_logs_agent_tab_control_plane # Agent Logs tab shows control plane
+KA-92 ui_logs_prefiltered_link_from_job # Job header links to prefiltered Agent Logs tab
+KA-92 ui_logs_color_coded_kinds_distinct # Color-coded log kinds with contrast >= 4.5:1
+KA-92 ui_logs_collapsible_tools_and_folded_reasoning # Collapsible tool calls and folded reasoning
+KA-92 ui_logs_search_jump_error_follow_tail # Log search, jump-to-next-error, follow-tail
+KA-87 case_projects_05_project_rest_api # Project REST API routes (/namespaces/{ns}/projects)

@@ -1,4 +1,5 @@
 import React from 'react';
+import Select from './Select';
 
 /** Worker job options shared by the Job and CronJob create forms. */
 export interface JobOptions {
@@ -95,16 +96,16 @@ export default function JobOptionsForm({ value, onChange }: Props) {
   const tri = (key: 'sandbox' | 'hindsight', label: string) => (
     <div>
       <label className={labelClass} htmlFor={`job-${key}`}>{label}</label>
-      <select
+      <Select
         id={`job-${key}`}
         value={value[key]}
-        onChange={(e) => set(key, e.target.value as '' | 'true' | 'false')}
-        className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm text-sm text-stone-700"
-      >
-        <option value="">Default</option>
-        <option value="true">On</option>
-        <option value="false">Off</option>
-      </select>
+        onChange={(v) => set(key, v as '' | 'true' | 'false')}
+        options={[
+          { value: '', label: 'Default' },
+          { value: 'true', label: 'On' },
+          { value: 'false', label: 'Off' },
+        ]}
+      />
     </div>
   );
 

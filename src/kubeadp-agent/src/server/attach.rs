@@ -15,7 +15,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -367,7 +367,18 @@ pub async fn attach_session(
         );
     };
 
-    let engine = control.config.engine.as_deref().unwrap_or("");
+    // The runtime engine is always the Agent's engine (engine isolation): it
+    // is seeded into the session state at spawn. Read it from there -- there
+    // is no per-session engine on the config to fall back to.
+    let runtime_engine = state
+        .supervisor_state
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .sessions
+        .get(&name)
+        .and_then(|s| s.engine.clone())
+        .unwrap_or_default();
+    let engine = runtime_engine.as_str();
     let agy_available = if engine == "agy" && agy_interactive_enabled() {
         probe_agy_interactive(&control.config.agy_binary)
     } else {
@@ -485,17 +496,28 @@ pub async fn attach_session(
 struct OpencodeChildGuard {
     pid: u32,
     start_time: Option<u64>,
+    stop: Arc<AtomicBool>,
+    child: Option<std::process::Child>,
+    reader: Option<std::thread::JoinHandle<()>>,
     _pty: Pty,
 }
 
 impl Drop for OpencodeChildGuard {
     fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
         let _ = kill_process_group_with_grace(
             self.pid,
             self.start_time,
             Duration::from_secs(2),
             Duration::from_secs(2),
         );
+        if let Some(mut c) = self.child.take() {
+            let _ = c.wait();
+        }
+        // Join the reader thread before `_pty` drops and closes `master_fd`.
+        if let Some(h) = self.reader.take() {
+            let _ = h.join();
+        }
     }
 }
 
@@ -534,7 +556,7 @@ async fn handle_ws(
         Arc<Mutex<PtyInput>>,
         Option<OpencodeChildGuard>,
     ) = if let Some(plan) = opencode_plan {
-        let pty = match Pty::open() {
+        let mut pty = match Pty::open() {
             Ok(p) => p,
             Err(e) => {
                 let _ = socket
@@ -565,17 +587,20 @@ async fn handle_ws(
                 return;
             }
         };
+        pty.close_slave();
         let pid = child.id();
         let start_time = crate::core::job::get_process_start_time(pid);
         let child_pty_input = Arc::new(Mutex::new(PtyInput::new(pty.master)));
         let broadcaster = Arc::new(PtyBroadcaster::default());
         let rx = broadcaster.subscribe();
         let master_fd = pty.master;
-        std::thread::Builder::new()
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_reader = Arc::clone(&stop);
+        let reader = std::thread::Builder::new()
             .name(format!("opencode-attach-{name}"))
             .spawn(move || {
                 let mut buf = [0u8; 4096];
-                loop {
+                while !stop_reader.load(Ordering::Relaxed) {
                     match poll_and_read_pty(master_fd, &mut buf, 100) {
                         Ok(Some(0)) | Err(_) => break,
                         Ok(Some(n)) => broadcaster.broadcast(&buf[..n]),
@@ -587,6 +612,9 @@ async fn handle_ws(
         let child_guard = OpencodeChildGuard {
             pid,
             start_time,
+            stop,
+            child: Some(child),
+            reader,
             _pty: pty,
         };
         (rx, child_pty_input, Some(child_guard))

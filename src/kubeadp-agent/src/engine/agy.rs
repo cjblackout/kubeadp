@@ -26,6 +26,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use async_trait::async_trait;
 
+use crate::core::auth::AuthManager;
 use crate::core::config::Config;
 use crate::core::job::{compute_status, JobMetadata, JobStatus};
 use crate::core::runner::launch_background_job;
@@ -42,15 +43,52 @@ use std::path::PathBuf;
 /// the capability tables carry).
 pub const AGY_ENGINE_ID: &str = "agy";
 
+/// Maps a `core::commands` result into the engine error type, preserving the
+/// typed status of refusals. The core classifies permission/safety-gate
+/// refusals as `AgentRunError` with `ErrorKind::Forbidden` (e.g.
+/// `remote_control_disabled` when `AGENT_RUN_REMOTE_CONTROL` is unset); those
+/// must survive the engine boundary as [`EngineError::Forbidden`] so the HTTP
+/// layer answers 403 instead of collapsing to a 500. Everything else is an
+/// `Internal` engine error.
+fn map_core_error(e: anyhow::Error) -> EngineError {
+    if let Some(typed) = e
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<crate::core::error::AgentRunError>())
+    {
+        if typed.kind == crate::core::error::ErrorKind::Forbidden {
+            return EngineError::Forbidden {
+                code: typed.code.to_string(),
+                message: typed.message.clone(),
+            };
+        }
+    }
+    EngineError::Internal(e.to_string())
+}
+
 /// The agy job engine: a thin wrapper over the existing agy job driver.
 pub struct AgyEngine {
     config: Arc<Config>,
+    /// The agy OAuth flow manager: the single in-progress login slot. The
+    /// engine owns it (KA-113: the login surface is engine-isolated, and the
+    /// agy flow is agy's NATIVE facility).
+    auth: Arc<AuthManager>,
 }
 
 impl AgyEngine {
     /// Constructs the engine over the process-wide config.
     pub fn new(config: Arc<Config>) -> Self {
-        Self { config }
+        Self {
+            config,
+            auth: Arc::new(AuthManager::new()),
+        }
+    }
+
+    /// Constructs the engine sharing the server's injected auth-flow manager
+    /// (KA-113). The API server owns one [`AuthManager`] (extension), and the
+    /// engine must dispatch the `/auth/*` surface through that SAME manager so
+    /// the flow lifetime/deadlines are the server's, not a private copy's.
+    pub fn with_auth(config: Arc<Config>, auth: Arc<AuthManager>) -> Self {
+        Self { config, auth }
     }
 
     /// The process-wide config this engine runs jobs under.
@@ -78,6 +116,26 @@ impl AgyEngine {
         // implementation for (fork/compact/revert; interrupt/todo already
         // emulated by the wrapper's base table). The worker entry point then
         // runs `enable_all_emulated` again -- idempotent.
+        registry.enable_all_emulated();
+        if let Some(default) = config
+            .default_engine
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+        {
+            registry.set_default(crate::engine::RunKind::Job, default);
+        }
+        registry
+    }
+
+    /// [`build_registry`] with the server's shared auth-flow manager (KA-113):
+    /// the agy engine in the registry dispatches `/auth/*` through `auth`
+    /// instead of a private copy.
+    pub fn build_registry_with_auth(
+        config: Arc<Config>,
+        auth: Arc<AuthManager>,
+    ) -> crate::engine::EngineRegistry {
+        let mut registry = crate::engine::EngineRegistry::new();
+        registry.register(Arc::new(Self::with_auth(config.clone(), auth)));
         registry.enable_all_emulated();
         if let Some(default) = config
             .default_engine
@@ -134,8 +192,8 @@ impl AgyEngine {
             match value.get("event").and_then(|e| e.as_str()) {
                 Some("init") => events.push(EngineEvent::Status(RunStatus::Running)),
                 Some("step_update") => {
-                    let text_delta = value
-                        .get("step_update")
+                    let step = value.get("step_update");
+                    let text_delta = step
                         .and_then(|s| s.get("text_delta"))
                         .and_then(|t| t.as_str())
                         .unwrap_or_default();
@@ -144,6 +202,36 @@ impl AgyEngine {
                             role: Role::Assistant,
                             text: text_delta.to_string(),
                         });
+                    }
+                    // A `todo_write` tool step surfaces its `todos` array as
+                    // [`EngineEvent::Todo`] items, feeding the emulated todo
+                    // list the same way claude `TodoWrite` and opencode
+                    // `todowrite` do (KA-104).
+                    if step
+                        .and_then(|s| s.get("step_type"))
+                        .and_then(|t| t.as_str())
+                        == Some("tool")
+                    {
+                        if let Some(todos) = step
+                            .and_then(|s| s.get("tool_info"))
+                            .and_then(|ti| ti.get("parameters"))
+                            .and_then(|p| p.get("todos"))
+                            .and_then(|t| t.as_array())
+                        {
+                            for item in todos {
+                                if let Some(content) = item.get("content").and_then(|c| c.as_str())
+                                {
+                                    let status = item
+                                        .get("status")
+                                        .and_then(|s| s.as_str())
+                                        .map(|s| s.to_string());
+                                    events.push(EngineEvent::Todo(crate::engine::run::TodoItem {
+                                        content: content.to_string(),
+                                        status,
+                                    }));
+                                }
+                            }
+                        }
                     }
                 }
                 Some("result") => {
@@ -172,6 +260,19 @@ impl AgyEngine {
         }
         Ok(events)
     }
+}
+
+/// Maps an `anyhow` error from the core auth flow to an [`EngineError`],
+/// preserving the typed 404/409 outcomes (no flow / already in progress)
+/// as [`EngineError::AgentRun`] so the endpoint layer answers the same
+/// status/body the pre-engine handlers did; anything else becomes
+/// [`EngineError::Internal`].
+fn map_auth_err(err: anyhow::Error) -> EngineError {
+    #[allow(clippy::needless_return)]
+    if let Some(typed) = err.downcast_ref::<crate::core::error::AgentRunError>() {
+        return EngineError::AgentRun(typed.clone());
+    }
+    EngineError::Internal(err.to_string())
 }
 
 /// Maps the agy job taxonomy to the engine [`RunStatus`]. Total over
@@ -306,16 +407,15 @@ impl Engine for AgyEngine {
         Err(EngineError::unsupported(self.id(), "session.stop"))
     }
 
+    fn supports_live_stdin(&self) -> bool {
+        true
+    }
+
     fn job_command(
         &self,
         job: &JobMetadata,
         turn: TurnInput<'_>,
     ) -> Result<LaunchPlan, EngineError> {
-        let live = turn.is_live()
-            || (self.config.a2a_live_stdin
-                && (crate::core::jobset::host_jobset().is_some()
-                    || crate::core::a2a_live::live_member(&self.config.state_root, &job.job_id)));
-
         let mut args: Vec<String> = vec![
             "--dangerously-skip-permissions".to_string(),
             "--mode".to_string(),
@@ -324,58 +424,38 @@ impl Engine for AgyEngine {
             "stream-json".to_string(),
         ];
 
-        let stdin = match turn {
-            TurnInput::Start { prompt, .. } => {
-                if live {
-                    args.push("--print".to_string());
-                    args.push("".to_string());
-                    args.push("--input-format".to_string());
-                    args.push("stream-json".to_string());
-                    StdinMode::Pipe {
-                        first_line: if prompt.is_empty() {
-                            None
-                        } else {
-                            Some(prompt.to_string())
-                        },
-                    }
-                } else {
-                    if !prompt.is_empty() {
-                        args.push("-p".to_string());
-                        args.push(prompt.to_string());
-                    }
-                    StdinMode::Null
-                }
-            }
+        // The prompt never travels on the command line: it is written to the
+        // child's stdin as the first NDJSON user envelope (the SAME framing the
+        // live A2A path uses, so argv is identical for live and non-live jobs
+        // and the prompt is invisible in the process list). agy therefore
+        // always takes an empty `--print ""` placeholder plus
+        // `--input-format stream-json`; the runner keeps stdin open for live
+        // jobs and writes the framed first line (then EOF) for non-live ones.
+        let (prompt, conversation) = match turn {
+            TurnInput::Start { prompt, .. } => (prompt, None),
             TurnInput::Resume {
                 prompt,
                 conversation,
                 ..
-            } => {
-                if let Some(conv_id) = conversation {
-                    args.push("--conversation".to_string());
-                    args.push(conv_id.to_string());
-                } else {
-                    args.push("--continue".to_string());
-                }
-                if live {
-                    args.push("--print".to_string());
-                    args.push("".to_string());
-                    args.push("--input-format".to_string());
-                    args.push("stream-json".to_string());
-                    StdinMode::Pipe {
-                        first_line: if prompt.is_empty() {
-                            None
-                        } else {
-                            Some(prompt.to_string())
-                        },
-                    }
-                } else {
-                    if !prompt.is_empty() {
-                        args.push("-p".to_string());
-                        args.push(prompt.to_string());
-                    }
-                    StdinMode::Null
-                }
+            } => (prompt, conversation),
+        };
+
+        if let Some(conv_id) = conversation {
+            args.push("--conversation".to_string());
+            args.push(conv_id.to_string());
+        } else if matches!(turn, TurnInput::Resume { .. }) {
+            args.push("--continue".to_string());
+        }
+
+        let stdin = if prompt.is_empty() {
+            StdinMode::Null
+        } else {
+            args.push("--print".to_string());
+            args.push("".to_string());
+            args.push("--input-format".to_string());
+            args.push("stream-json".to_string());
+            StdinMode::Pipe {
+                first_line: Some(crate::core::a2a_live::frame_user_line(prompt)),
             }
         };
 
@@ -481,6 +561,90 @@ impl Engine for AgyEngine {
             .map_err(|e| EngineError::Internal(e.to_string()))
     }
 
+    fn list_models(
+        &self,
+        config: &crate::core::config::Config,
+    ) -> Result<Vec<(String, String)>, EngineError> {
+        crate::core::commands::models::list_agy_models(config)
+            .map_err(|e| EngineError::Internal(e.to_string()))
+    }
+
+    fn supports_remote_control(&self) -> bool {
+        true
+    }
+
+    fn supports_auth(&self) -> bool {
+        true
+    }
+
+    fn auth_status(&self, _config: &Config) -> Result<bool, EngineError> {
+        Ok(crate::core::auth::server_credentials_valid())
+    }
+
+    fn auth_start(
+        &self,
+        config: &Config,
+        _provider: Option<&str>,
+        _method: Option<&str>,
+    ) -> Result<crate::core::auth::AuthStart, EngineError> {
+        self.auth.start(config).map_err(map_auth_err)
+    }
+
+    fn auth_submit_code(
+        &self,
+        _config: &Config,
+        code: &str,
+    ) -> Result<crate::core::auth::AuthResult, EngineError> {
+        self.auth.submit_code(code).map_err(map_auth_err)
+    }
+
+    fn auth_cancel(&self, _config: &Config) -> Result<(), EngineError> {
+        self.auth.cancel().map_err(map_auth_err)
+    }
+
+    fn remote_control_enable(
+        &self,
+        config: &Config,
+    ) -> Result<crate::core::output::CommandOutput, EngineError> {
+        crate::core::commands::remote_control::enable(config).map_err(map_core_error)
+    }
+
+    fn remote_control_disable(
+        &self,
+        config: &Config,
+    ) -> Result<crate::core::output::CommandOutput, EngineError> {
+        crate::core::commands::remote_control::disable(config).map_err(map_core_error)
+    }
+
+    fn remote_control_status(
+        &self,
+        config: &Config,
+    ) -> Result<crate::core::output::CommandOutput, EngineError> {
+        crate::core::commands::remote_control::status(config).map_err(map_core_error)
+    }
+
+    fn refresh_quota(
+        &self,
+        config: &Config,
+        conn: &rusqlite::Connection,
+        account_key: &str,
+    ) -> Result<Vec<crate::core::quota::model::QuotaSnapshot>, EngineError> {
+        let now = chrono::Utc::now();
+        // Configured budgets are enforced locally from the usage ledger; the
+        // native provider probe would otherwise shadow them.
+        if let Some(snap) = crate::core::quota::providers::ledger::ledger_snapshot_if_budgeted(
+            conn,
+            "agy",
+            account_key,
+            &config.quota.budgets,
+            now,
+        ) {
+            return Ok(vec![snap]);
+        }
+        crate::core::quota::providers::agy::refresh_agy(config, account_key)
+            .map_err(|e| EngineError::Internal(e.to_string()))
+    }
+
     fn capabilities(&self) -> CapabilityTable {
         // The agy job endpoints are native; the control surface the E4
         // emulation layer fronts (interrupt via kill, the session surface for
@@ -530,6 +694,56 @@ impl Engine for AgyEngine {
 
     fn normalize_prompt(&self, prompt: &str, job_id: &str, retry_count: u32) -> String {
         crate::core::agy_conversations::normalize_ref_prompt(prompt, job_id, retry_count)
+    }
+
+    fn extract_usage(&self, log: &str) -> Option<crate::engine::JobUsage> {
+        crate::core::job::extract_agy_usage(log)
+    }
+
+    fn extract_todos(&self, log: &str) -> Vec<crate::engine::run::TodoItem> {
+        let mut latest: Vec<crate::engine::run::TodoItem> = Vec::new();
+        for line in log.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || !trimmed.starts_with('{') {
+                continue;
+            }
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+                continue;
+            };
+            if value.get("event").and_then(|e| e.as_str()) != Some("step_update") {
+                continue;
+            }
+            let Some(step) = value.get("step_update") else {
+                continue;
+            };
+            if step.get("step_type").and_then(|s| s.as_str()) != Some("tool") {
+                continue;
+            }
+            let Some(tool_info) = step.get("tool_info") else {
+                continue;
+            };
+            let Some(params) = tool_info.get("parameters") else {
+                continue;
+            };
+            let Some(todos) = params.get("todos").and_then(|t| t.as_array()) else {
+                continue;
+            };
+            let parsed: Vec<crate::engine::run::TodoItem> = todos
+                .iter()
+                .filter_map(|item| {
+                    let content = item.get("content")?.as_str()?.to_string();
+                    let status = item
+                        .get("status")
+                        .and_then(|s| s.as_str())
+                        .map(|s| s.to_string());
+                    Some(crate::engine::run::TodoItem { content, status })
+                })
+                .collect();
+            if !parsed.is_empty() {
+                latest = parsed;
+            }
+        }
+        latest
     }
 
     fn configured_program(&self, config: &crate::core::config::Config) -> PathBuf {
@@ -643,6 +857,9 @@ mod tests {
             hindsight_query: None,
             sandbox_info: None,
             engine: None,
+            finished_at: None,
+
+            forked_from: None,
         }
     }
 
@@ -806,6 +1023,41 @@ some non-json noise line
         );
     }
 
+    #[test]
+    fn extract_todos_parses_latest_tool_todo_step() {
+        let engine = AgyEngine::new(Arc::new(Config::default()));
+        let log = "\
+{\"event\":\"init\",\"init\":{\"conversation_id\":\"c1\"}}
+{\"event\":\"step_update\",\"step_update\":{\"conversation_id\":\"c1\",\"step_index\":2,\"state\":\"DONE\",\"step_type\":\"tool\",\"tool_name\":\"todo_write\",\"tool_info\":{\"name\":\"todo_write\",\"parameters\":{\"todos\":[{\"content\":\"First\",\"status\":\"in_progress\"}]}}}}
+{\"event\":\"step_update\",\"step_update\":{\"conversation_id\":\"c1\",\"step_index\":3,\"state\":\"DONE\",\"step_type\":\"tool\",\"tool_name\":\"todo_write\",\"tool_info\":{\"name\":\"todo_write\",\"parameters\":{\"todos\":[{\"content\":\"First\",\"status\":\"completed\"},{\"content\":\"Second\",\"status\":\"pending\"}]}}}}
+{\"event\":\"result\",\"result\":{\"conversation_id\":\"c1\",\"status\":\"SUCCESS\",\"response\":\"done\"}}
+";
+        let todos = engine.extract_todos(log);
+        assert_eq!(
+            todos,
+            vec![
+                crate::engine::run::TodoItem {
+                    content: "First".to_string(),
+                    status: Some("completed".to_string()),
+                },
+                crate::engine::run::TodoItem {
+                    content: "Second".to_string(),
+                    status: Some("pending".to_string()),
+                },
+            ],
+            "agy todo extraction must take the LATEST todo_write step"
+        );
+
+        // Non-tool steps and missing todos arrays are skipped.
+        let plain = engine.extract_todos(
+            "{\"event\":\"step_update\",\"step_update\":{\"step_index\":1,\"state\":\"DONE\",\"step_type\":\"agent_response\",\"text_delta\":\"hi\"}}\n",
+        );
+        assert!(
+            plain.is_empty(),
+            "agent_response steps carry no todos: {plain:?}"
+        );
+    }
+
     #[cfg(feature = "test-hooks")]
     fn poll_until(deadline_ms: u64, mut check: impl FnMut() -> bool) -> bool {
         let deadline = std::time::Instant::now() + std::time::Duration::from_millis(deadline_ms);
@@ -879,13 +1131,13 @@ some non-json noise line
             args.contains(&"--dangerously-skip-permissions"),
             "agy argv missing --dangerously-skip-permissions: {args:?}"
         );
+        // The prompt must NOT appear on the command line (no -p, and no argv
+        // element carrying the prompt text): it travels as the framed first
+        // stdin line.
+        assert!(!args.contains(&"-p"), "agy argv must not pass -p: {args:?}");
         assert!(
-            args.iter()
-                .position(|a| *a == "-p")
-                .and_then(|i| args.get(i + 1).copied())
-                .map(|s| s.contains("do the thing"))
-                .unwrap_or(false),
-            "agy argv must pass -p <prompt>: {args:?}"
+            !args.iter().any(|a| a.contains("do the thing")),
+            "agy argv must not carry the prompt: {args:?}"
         );
         assert!(
             args.iter()
@@ -1053,8 +1305,10 @@ some non-json noise line
                 "normal",
                 "--output-format",
                 "stream-json",
-                "-p",
-                "initial task prompt",
+                "--print",
+                "",
+                "--input-format",
+                "stream-json",
                 "--model",
                 "gemini-2.5-flash",
                 "--effort",
@@ -1069,7 +1323,19 @@ some non-json noise line
             ]
         );
         assert_eq!(plan.env, Vec::<(String, String)>::new());
-        assert_eq!(plan.stdin, StdinMode::Null);
+        // The prompt travels as the framed first stdin line, never on argv.
+        match &plan.stdin {
+            StdinMode::Pipe { first_line } => {
+                let line = first_line.as_deref().expect("framed first line");
+                assert!(
+                    line.contains("initial task prompt"),
+                    "argv-free prompt: {line}"
+                );
+                assert!(line.ends_with('\n'));
+            }
+            _ => panic!("agy must deliver the prompt via StdinMode::Pipe"),
+        }
+        assert!(!plan.args.iter().any(|a| a.contains("initial task prompt")));
         assert!(!plan.pty);
     }
 
@@ -1106,13 +1372,30 @@ some non-json noise line
                 "stream-json",
                 "--conversation",
                 "conv-12345",
-                "-p",
-                "continue with next step",
+                "--print",
+                "",
+                "--input-format",
+                "stream-json",
                 "--add-dir",
                 "/tmp/wt",
             ]
         );
-        assert_eq!(plan.stdin, StdinMode::Null);
+        // The prompt travels as the framed first stdin line, never on argv.
+        match &plan.stdin {
+            StdinMode::Pipe { first_line } => {
+                let line = first_line.as_deref().expect("framed first line");
+                assert!(
+                    line.contains("continue with next step"),
+                    "argv-free prompt: {line}"
+                );
+                assert!(line.ends_with('\n'));
+            }
+            _ => panic!("agy must deliver the prompt via StdinMode::Pipe"),
+        }
+        assert!(!plan
+            .args
+            .iter()
+            .any(|a| a.contains("continue with next step")));
         assert!(!plan.pty);
     }
 
@@ -1147,13 +1430,24 @@ some non-json noise line
                 "--output-format",
                 "stream-json",
                 "--continue",
-                "-p",
-                "continue prompt",
+                "--print",
+                "",
+                "--input-format",
+                "stream-json",
                 "--add-dir",
                 "/tmp/wt",
             ]
         );
-        assert_eq!(plan.stdin, StdinMode::Null);
+        // The prompt travels as the framed first stdin line, never on argv.
+        match &plan.stdin {
+            StdinMode::Pipe { first_line } => {
+                let line = first_line.as_deref().expect("framed first line");
+                assert!(line.contains("continue prompt"), "argv-free prompt: {line}");
+                assert!(line.ends_with('\n'));
+            }
+            _ => panic!("agy must deliver the prompt via StdinMode::Pipe"),
+        }
+        assert!(!plan.args.iter().any(|a| a.contains("continue prompt")));
     }
 
     #[test]
@@ -1200,10 +1494,13 @@ some non-json noise line
                 "/tmp/wt",
             ]
         );
+        // The prompt is the framed first stdin line (argv is identical for
+        // live and non-live; framing is stripped by agy, so the content the
+        // model sees is the raw prompt).
         assert_eq!(
             plan.stdin,
             StdinMode::Pipe {
-                first_line: Some("live mesh prompt".to_string()),
+                first_line: Some(crate::core::a2a_live::frame_user_line("live mesh prompt")),
             }
         );
     }
@@ -1269,7 +1566,6 @@ some non-json noise line
             name: "test-sess".to_string(),
             workdir: PathBuf::from("/workspace/repo"),
             session_id: "sid-123".to_string(),
-            engine: Some("agy".to_string()),
             claude_binary: PathBuf::from("claude"),
             claude_args: vec![],
             agy_binary: PathBuf::from("/opt/tools/agy"),
@@ -1333,5 +1629,39 @@ some non-json noise line
         // agy has identical arguments on resume (stream-json idle PTY)
         assert_eq!(plan_resume.args, plan_start.args);
         assert_eq!(plan_resume.program, plan_start.program);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn auth_status_mirrors_home_credentials() {
+        let _lock = crate::test_env_lock();
+        let tmp = tempdir().unwrap();
+        let original_home = std::env::var("HOME").ok();
+        let home = tmp.path().join("home");
+        fs::create_dir_all(home.join(".gemini")).unwrap();
+
+        // No credentials on disk: unauthenticated.
+        std::env::set_var("HOME", &home);
+        let engine = AgyEngine::new(Arc::new(Config::default()));
+        assert!(
+            !engine.auth_status(&Config::default()).expect("status"),
+            "empty home must be unauthenticated"
+        );
+
+        // A valid refresh_token in $HOME/.gemini/oauth_creds.json: authenticated.
+        fs::write(
+            home.join(".gemini/oauth_creds.json"),
+            r#"{"refresh_token":"rt", "access_token":"at"}"#,
+        )
+        .unwrap();
+        assert!(
+            engine.auth_status(&Config::default()).expect("status"),
+            "valid credentials must report authenticated"
+        );
+
+        match original_home {
+            Some(h) => std::env::set_var("HOME", h),
+            None => std::env::remove_var("HOME"),
+        }
     }
 }

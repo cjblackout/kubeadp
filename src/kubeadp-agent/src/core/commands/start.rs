@@ -229,7 +229,11 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
     // 2a. Enforce the max-parallel limit before creating any state.
     check_parallel_limit(config)?;
 
-    let quota_engine = config.default_engine.as_deref().unwrap_or("agy");
+    let quota_engine = args
+        .engine
+        .as_deref()
+        .or(config.default_engine.as_deref())
+        .unwrap_or("agy");
     let quota_model = args.model.as_deref().or(config.default_model.as_deref());
     let quota_decision = crate::core::quota::admit(config, quota_engine, quota_model);
     if !quota_decision.allowed {
@@ -532,7 +536,7 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
         crate::core::agy_conversations::normalize_ref_prompt(&agy_prompt, &job_id, 0);
     if final_prompt.len() > crate::core::runner::PROMPT_ARGV_MAX_BYTES {
         let message = format!(
-            "prompt is {} bytes, longer than the {} byte limit for prompts passed to agy as an argv element (execve would fail with E2BIG); provide the prompt via a file (@path) or shorten it",
+            "prompt is {} bytes, longer than the {} byte limit for a single turn prompt; provide the prompt via a file (@path) or shorten it",
             final_prompt.len(),
             crate::core::runner::PROMPT_ARGV_MAX_BYTES
         );
@@ -594,6 +598,9 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
         // (request > config > role default). Stored so status/retry/kill
         // re-derive the right driver after a restart (E5).
         engine: args.engine.clone(),
+        finished_at: None,
+
+        forked_from: None,
     };
 
     // 9a. Reserve a `max_parallel` slot atomically with inserting the new
@@ -903,7 +910,10 @@ mod tests {
                 started_at: None,
                 hindsight_query: None,
                 sandbox_info: None,
+                finished_at: None,
                 engine: None,
+
+                forked_from: None,
             };
             meta.save(&state_dir).unwrap();
         }
@@ -979,8 +989,11 @@ mod tests {
                         max_runtime: None,
                         started_at: Some(Utc::now()),
                         hindsight_query: None,
+                        finished_at: None,
                         sandbox_info: None,
                         engine: None,
+
+                        forked_from: None,
                     };
                     meta.insert_new(&cfg.state_root)?;
                     Ok::<(), anyhow::Error>(())
@@ -1550,10 +1563,13 @@ mod tests {
             external_worktree: false,
             proxy: None,
             max_runtime: None,
+            finished_at: None,
             started_at: None,
             hindsight_query: None,
             sandbox_info: None,
             engine: None,
+
+            forked_from: None,
         };
 
         // A failed insert of a worktree this start created must tear the
@@ -1805,12 +1821,6 @@ mod tests {
             "the FINAL prompt (with recalled context) must be size-checked: {}",
             err
         );
-        assert!(
-            err.to_string().contains("(execve would fail with E2BIG)"),
-            "got: {}",
-            err
-        );
-
         // The refusal must happen BEFORE the row insert: no job record at
         // all, and no leaked worktree or branch.
         assert!(

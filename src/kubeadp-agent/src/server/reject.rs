@@ -8,6 +8,7 @@
 //! chose (400 invalid body / query, 413 too large, 415 unsupported media
 //! type, 422 well-formed JSON with bad fields).
 
+use axum::extract::rejection::JsonRejection;
 use axum::extract::rejection::{PathRejection, QueryRejection};
 use axum::extract::{FromRequest, FromRequestParts, Path, Query, Request};
 use axum::http::StatusCode;
@@ -114,6 +115,32 @@ where
             .await
             .map_err(ApiError::from_json)?;
         Ok(ApiJson(value))
+    }
+}
+
+/// An optional `Json<T>` extraction: `None` when the request carries no
+/// JSON body (no `Content-Type` header, or an empty body), the parsed value
+/// when it is `application/json` (with `ApiError`-shaped rejections for a
+/// malformed/oversized body). Handlers use this for a request body that
+/// every client may omit (e.g. the auth provider/method selectors).
+pub struct OptionalJson<T>(pub Option<T>);
+
+impl<S, T> FromRequest<S> for OptionalJson<T>
+where
+    S: Send + Sync,
+    T: DeserializeOwned,
+    Json<T>: axum::extract::OptionalFromRequest<S, Rejection = JsonRejection>,
+{
+    type Rejection = ApiError;
+
+    async fn from_request(req: Request, state: &S) -> Result<Self, Self::Rejection> {
+        match Option::<Json<T>>::from_request(req, state)
+            .await
+            .map_err(ApiError::from_json)?
+        {
+            Some(Json(value)) => Ok(OptionalJson(Some(value))),
+            None => Ok(OptionalJson(None)),
+        }
     }
 }
 

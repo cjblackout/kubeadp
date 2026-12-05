@@ -3,8 +3,7 @@
 The **session terminal** lets you attach to the terminal of one live, supervised
 [`AgentSession`](agent-roles.md) — watch it work in real time, and when authorized, type
 into it. It is per-session, not per-pod: you see (and can write to) exactly the session you
-attach to, through a WebSocket served by the orchestrator's `kubeadp-agent` daemon
-(see [ADR 0045](../../../docs/adr/0045-session-terminal.md)).
+attach to, through a WebSocket served by the orchestrator's `kubeadp-agent` daemon.
 
 ## What it does
 
@@ -54,7 +53,7 @@ The server proxies the terminal at
 
 Every attach is audited with the `X-Kubeadp-Caller` header, which the proxy sets to your
 identity. The Agent page shell remains for [worker Agents](agent-roles.md) only; the session
-terminal lives on the AgentSession page.
+terminal lives inside the session's section on the owning Agent's page.
 
 ## CLI
 
@@ -63,10 +62,8 @@ same RBAC:
 
 ```bash
 # Read-only (default)
-kubeoc session attach <agent> <session-name>
-```
+kubeoc session attach <session-name> -n <namespace>
 
-:::note
-Attaching read-only is the stable default. Explicitly requesting write mode from the CLI
-lands with the feature; the flag shape is planned.
-:::
+# Read-write (requires update permission on agentsessions/terminal)
+kubeoc session attach <session-name> -n <namespace> --rw
+```

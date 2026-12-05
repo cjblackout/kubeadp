@@ -15,7 +15,7 @@
 //! per-run config > per-role default.
 
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// A run's identity, unique within its registry. Today the job API uses the
 /// job id (`core/job.rs`) and the sessions API the session name
@@ -203,7 +203,7 @@ impl Run {
     /// `meta` carries the process identity (`pid`/`pid_start_time`/`retry_count`)
     /// plus the worktree + conversation id so the emulation layer can drive
     /// real process/state control (S2).
-    pub fn from_job(meta: &crate::core::job::JobMetadata, engine: &str) -> Self {
+    pub fn from_job(meta: &crate::core::job::JobMetadata, engine: &str, state_root: &Path) -> Self {
         let status = match meta.status {
             Some(crate::core::job::JobStatus::Running) => RunStatus::Running,
             Some(crate::core::job::JobStatus::Done) => RunStatus::Done,
@@ -220,6 +220,7 @@ impl Run {
             code: Some(code),
             signal: None,
         });
+        let log_path = crate::core::job::JobMetadata::log_path(state_root, &job_id);
         let meta_value = serde_json::json!({
             "pid": meta.pid,
             "pid_start_time": meta.pid_start_time,
@@ -227,6 +228,7 @@ impl Run {
             "conversation_id": context_id,
             "job_id": job_id,
             "project": meta.project,
+            "log_path": log_path,
         });
         Self {
             id: job_id,

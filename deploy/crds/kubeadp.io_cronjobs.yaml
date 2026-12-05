@@ -360,6 +360,7 @@ spec:
                                       description: |-
                                         Interval is the polling interval for checking remote changes.
                                         Default: "5m"; the minimum is 30s.
+                                      pattern: ^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                                       type: string
                                     policy:
                                       default: HotReload
@@ -457,6 +458,7 @@ spec:
                                   description: |-
                                     Source is the URL to fetch content from.
                                     Must be a valid HTTP or HTTPS URL.
+                                  pattern: ^https?://.+$
                                   type: string
                                 timeout:
                                   default: 30
@@ -464,6 +466,7 @@ spec:
                                     Timeout specifies the request timeout in seconds.
                                     Defaults to 30 seconds if not specified.
                                   format: int32
+                                  minimum: 1
                                   type: integer
                               required:
                               - source
@@ -581,6 +584,7 @@ spec:
                         description: |-
                           MaxRuntime specifies the maximum runtime for the worker job (maps to max_runtime).
                           If set, takes precedence over Timeout for the worker's max_runtime parameter.
+                        pattern: ^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                         type: string
                       model:
                         description: |-
@@ -597,6 +601,7 @@ spec:
                         description: |-
                           PrintTimeout specifies the timeout for printing job output.
                           Maps to POST /api/v1/jobs print_timeout.
+                        pattern: ^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                         type: string
                       project:
                         description: |-
@@ -615,6 +620,45 @@ spec:
                           Sandbox toggles OS sandbox isolation for this job.
                           Maps to POST /api/v1/jobs sandbox.
                         type: boolean
+                      stallPolicy:
+                        description: |-
+                          StallPolicy controls how a stalled (alive but inactive) job run is handled.
+                          When enabled the controller waits the backoff after a stall, then stops the run and
+                          retries the same worker job with a follow-up prompt; after maxRetries stalled
+                          attempts the job is aborted (Failed, reason JobStalled). A job with a busy child
+                          process is never treated as stalled.
+                          Precedence: job stallPolicy > agent/template worker stallPolicy > cluster
+                          workerDefaults stallPolicy > built-in defaults.
+                        properties:
+                          backoff:
+                            description: |-
+                              Backoff is the initial delay after a stall before acting. It doubles after each
+                              stalled attempt up to backoffMax. Default 1m.
+                            pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
+                            type: string
+                          backoffMax:
+                            description: BackoffMax caps the doubled backoff delay. Default 10m.
+                            pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
+                            type: string
+                          enabled:
+                            description: Enabled turns stalled-job handling on (default true).
+                              When false the job only gets a warning on stall, exactly as before.
+                            type: boolean
+                          maxRetries:
+                            description: |-
+                              MaxRetries is the number of stalled attempts after which the job is aborted.
+                              Default 2, max 10. Zero aborts on the first stall.
+                            format: int32
+                            maximum: 10
+                            minimum: 0
+                            type: integer
+                          threshold:
+                            description: |-
+                              Threshold is the inactivity duration after which an alive job is considered
+                              stalled. Default 20m.
+                            pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
+                            type: string
+                        type: object
                       templateRef:
                         description: |-
                           TemplateRef references an AgentTemplate in the same namespace.
@@ -639,6 +683,7 @@ spec:
                           If not set, the Job runs indefinitely (no timeout).
 
                           Example: "30m", "1h", "2h30m"
+                        pattern: ^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                         type: string
                     type: object
                     x-kubernetes-validations:

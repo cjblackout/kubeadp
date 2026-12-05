@@ -178,6 +178,7 @@ start_server() {
       KUBEADP_ARGV_LOG="$FAKE_HOME/argv.log" \
       KUBEADP_CONVMAP_LOG="$FAKE_HOME/convmap.log" \
       KUBEADP_ROLE=worker \
+      KUBEADP_STDIN_LOG="$FAKE_HOME/stdin.log" \
       "$KUBEADP_AGENT" >"$logname" 2>&1
   ) &
   SERVER_PID=$!
@@ -2073,32 +2074,42 @@ t_t36() {
     rec T36 FAIL "follow-up attempt did not finish done (last: $st)"
     return
   }
-  # The engine must have passed the NEW prompt to agy via -p: find the argv
-  # line that carries the tag and check the argument after -p.
-  local argv wt argvf
+  # The follow-up prompt travels to agy over stdin (never on the command
+  # line): the framed user envelope in the stdin log carries the tag, and the
+  # argv log line for the retry is prompt-free but resumes the conversation.
+  local argv wt argvf stdinf stdin_line i
   wt="$WORKSPACE/.agent-jobs/proj/$id"
   argvf="$wt/.fake-argv"
+  stdinf="$FAKE_HOME/stdin.log"
+  for i in $(seq 1 20); do
+    [ -s "$stdinf" ] && break
+    sleep 0.5
+  done
+  stdin_line=$(grep -F "please apply $tag now" "$stdinf" 2>/dev/null | tail -n 1)
+  if [ -z "$stdin_line" ]; then
+    cleanup_job "$id"
+    rec T36 FAIL "the follow-up prompt never reached agy over stdin (stdin log tail: $(tail -n 3 "$stdinf" 2>/dev/null))"
+    return
+  fi
+  # The prompt must NOT appear anywhere on the command line.
+  if grep -F "please apply $tag now" "$argvf" 2>/dev/null | grep -q .; then
+    cleanup_job "$id"
+    rec T36 FAIL "the follow-up prompt leaked onto agy's argv: $(grep -F "please apply $tag now" "$argvf")"
+    return
+  fi
   if [ ! -f "$argvf" ]; then
     cleanup_job "$id"
     rec T36 FAIL "fake-agy argv log missing ($argvf not created)"
     return
   fi
-  argv=$(grep -F "please apply $tag now" "$argvf" | tail -n 1)
+  # And it continued the original conversation (the retry line carries
+  # --conversation; the start turn line has none, so take the last one).
+  argv=$(grep -F -- "--conversation" "$argvf" | tail -n 1)
   if [ -z "$argv" ]; then
     cleanup_job "$id"
-    rec T36 FAIL "the follow-up prompt never reached agy (argv log: $(tail -n 3 "$argvf"))"
+    rec T36 FAIL "follow-up argv has no --conversation (argv log: $(tail -n 3 "$argvf"))"
     return
   fi
-  # argv layout: ... -p <prompt> --add-dir <wt>: the tag follows -p.
-  case "$argv" in
-    *$'-p\tplease apply '"$(printf '%s' "$tag")"' now'*) ;;
-    *) cleanup_job "$id"; rec T36 FAIL "follow-up prompt not the -p argument in argv: $argv"; return ;;
-  esac
-  # And it continued the original conversation.
-  case "$argv" in
-    *--conversation*) ;;
-    *) cleanup_job "$id"; rec T36 FAIL "follow-up argv has no --conversation: $argv"; return ;;
-  esac
   # The log keeps the follow-up banner with its size annotation.
   local log
   log=$(ar log "$id" 2>&1)
@@ -2107,7 +2118,7 @@ t_t36() {
     *) cleanup_job "$id"; rec T36 FAIL "log has no follow-up retry banner: $log"; return ;;
   esac
   cleanup_job "$id"
-  rec T36 PASS "retry --prompt on a done job launches a follow-up turn: agy receives the NEW prompt via -p with --conversation, banner annotated, job ends done (job $id)"
+  rec T36 PASS "retry --prompt on a done job launches a follow-up turn: agy receives the NEW prompt over stdin (absent from argv) and resumes via --conversation, banner annotated, job ends done (job $id)"
 }
 
 t_t37() {
@@ -2152,7 +2163,7 @@ t_t37() {
   esac
   # A follow-up retry must now use the recovered conversation id: the command
   # reports it, and the agy argv carries --conversation <recovered-id>.
-  local r1 argv2
+  local r1 stdin_line convline
   r1=$(ar retry "$id" --prompt "t37 follow-up turn" 2>&1)
   rc=$?
   case "$r1" in
@@ -2168,16 +2179,25 @@ t_t37() {
     rec T37 FAIL "follow-up retry did not finish done (last: $st)"
     return
   }
-  argv2=$(grep -F "t37 follow-up turn" "$FAKE_HOME/argv.log" | tail -n 1)
-  if [ -z "$argv2" ]; then
+  # The follow-up prompt travels over stdin (framed); the argv log carries
+  # only the flags, including the recovered --conversation <id>.
+  stdin_line=$(grep -F "t37 follow-up turn" "$FAKE_HOME/stdin.log" 2>/dev/null | tail -n 1)
+  if [ -z "$stdin_line" ]; then
     cleanup_job "$id"
-    rec T37 FAIL "the follow-up prompt never reached agy (argv log tail: $(tail -n 3 "$FAKE_HOME/argv.log"))"
+    rec T37 FAIL "the follow-up prompt never reached agy over stdin (stdin log tail: $(tail -n 3 "$FAKE_HOME/stdin.log" 2>/dev/null))"
     return
   fi
-  case "$argv2" in
-    *"--conversation	$conv"*) ;;
-    *) cleanup_job "$id"; rec T37 FAIL "retried argv carries no '--conversation <recovered id>': $argv2"; return ;;
-  esac
+  if grep -F "t37 follow-up turn" "$FAKE_HOME/argv.log" 2>/dev/null | grep -q .; then
+    cleanup_job "$id"
+    rec T37 FAIL "the follow-up prompt leaked onto agy's argv: $(grep -F "t37 follow-up turn" "$FAKE_HOME/argv.log")"
+    return
+  fi
+  convline=$(grep -F -- "--conversation	$conv" "$FAKE_HOME/argv.log" | tail -n 1)
+  if [ -z "$convline" ]; then
+    cleanup_job "$id"
+    rec T37 FAIL "retried argv carries no '--conversation <recovered id>' (argv log tail: $(tail -n 3 "$FAKE_HOME/argv.log"))"
+    return
+  fi
   cleanup_job "$id"
   rec T37 PASS "SUCCESS with an empty conversation_id recovers the id from the agy conversation db: status shows 'Conversation: <uuid>', log has the recovery note, and a retry --prompt resumes via --conversation <uuid> (job $id)"
 }
@@ -2432,8 +2452,9 @@ t_t42() {
     rec T42 FAIL "job B's recovered id '$b_conv' is not the conversation embedding B's own token (convmap says '$b_db')"
     return
   fi
-  # (d) retry --prompt on one of them resumes ITS conversation (argv log shows --conversation <that id>)
-  local r1 argv
+  # (d) retry --prompt on one of them resumes ITS conversation: the prompt
+  # travels over stdin, and the argv log shows --conversation <that id>.
+  local r1 argv stdin_line
   r1=$(ar retry "$a_id" --prompt "t42 resume turn" 2>&1)
   if [ $? -ne 0 ]; then
     cleanup_job "$a_id"; cleanup_job "$b_id"
@@ -2441,16 +2462,23 @@ t_t42() {
     return
   fi
   wait_state "$a_id" terminal 60 >/dev/null
-  argv=$(grep -F -- $'\tt42 resume turn' "$FAKE_HOME/argv.log" 2>/dev/null | tail -n 1)
-  if [ -z "$argv" ]; then
+  stdin_line=$(grep -F -- "t42 resume turn" "$FAKE_HOME/stdin.log" 2>/dev/null | tail -n 1)
+  if [ -z "$stdin_line" ]; then
     cleanup_job "$a_id"; cleanup_job "$b_id"
-    rec T42 FAIL "the resume prompt never reached agy (argv log tail: $(tail -n 3 "$FAKE_HOME/argv.log"))"
+    rec T42 FAIL "the resume prompt never reached agy over stdin (stdin log tail: $(tail -n 3 "$FAKE_HOME/stdin.log" 2>/dev/null))"
     return
   fi
-  case "$argv" in
-    *"--conversation	$a_conv"*) ;;
-    *) cleanup_job "$a_id"; cleanup_job "$b_id"; rec T42 FAIL "resume argv carries no --conversation <recovered id '$a_conv'>: $argv"; return ;;
-  esac
+  if grep -F -- "t42 resume turn" "$FAKE_HOME/argv.log" 2>/dev/null | grep -q .; then
+    cleanup_job "$a_id"; cleanup_job "$b_id"
+    rec T42 FAIL "the resume prompt leaked onto agy's argv: $(grep -F -- "t42 resume turn" "$FAKE_HOME/argv.log")"
+    return
+  fi
+  argv=$(grep -F -- "--conversation	$a_conv" "$FAKE_HOME/argv.log" 2>/dev/null | tail -n 1)
+  if [ -z "$argv" ]; then
+    cleanup_job "$a_id"; cleanup_job "$b_id"
+    rec T42 FAIL "resume argv carries no --conversation <recovered id '$a_conv'> (argv log tail: $(tail -n 3 "$FAKE_HOME/argv.log"))"
+    return
+  fi
   cleanup_job "$a_id"
   cleanup_job "$b_id"
   rec T42 PASS "twin jobs sharing ~200 prompt bytes each recover their OWN distinct conversation (token match, cross-checked; list shows clean prompt; retry resumes its conversation) (jobs $a_id/$b_id)"
@@ -2498,8 +2526,9 @@ t_t43() {
     *) cleanup_job "$id"; rec T43 FAIL "log has no recovery note for '$conv' (tail): $(tail -n 5 "$log")"; return ;;
   esac
   # A retry --prompt must resume EXACTLY the recovered conversation: the
-  # command reports it and the agy argv carries --conversation <id>.
-  local r1 argv
+  # command reports it, the prompt travels over stdin, and the agy argv
+  # carries --conversation <id>.
+  local r1 argv stdin_line
   r1=$(ar retry "$id" --prompt "t43 resume turn" 2>&1)
   rc=$?
   case "$r1" in
@@ -2507,16 +2536,23 @@ t_t43() {
     *) cleanup_job "$id"; rec T43 FAIL "retry --prompt did not launch (rc $rc): $r1"; return ;;
   esac
   wait_state "$id" terminal 60 >/dev/null
-  argv=$(grep -F -- $'\tt43 resume turn' "$FAKE_HOME/argv.log" 2>/dev/null | tail -n 1)
-  if [ -z "$argv" ]; then
+  stdin_line=$(grep -F -- "t43 resume turn" "$FAKE_HOME/stdin.log" 2>/dev/null | tail -n 1)
+  if [ -z "$stdin_line" ]; then
     cleanup_job "$id"
-    rec T43 FAIL "the resume prompt never reached agy (argv log tail: $(tail -n 3 "$FAKE_HOME/argv.log"))"
+    rec T43 FAIL "the resume prompt never reached agy over stdin (stdin log tail: $(tail -n 3 "$FAKE_HOME/stdin.log" 2>/dev/null))"
     return
   fi
-  case "$argv" in
-    *"--conversation	$conv"*) ;;
-    *) cleanup_job "$id"; rec T43 FAIL "resume argv carries no --conversation <recovered id '$conv'>: $argv"; return ;;
-  esac
+  if grep -F -- "t43 resume turn" "$FAKE_HOME/argv.log" 2>/dev/null | grep -q .; then
+    cleanup_job "$id"
+    rec T43 FAIL "the resume prompt leaked onto agy's argv: $(grep -F -- "t43 resume turn" "$FAKE_HOME/argv.log")"
+    return
+  fi
+  argv=$(grep -F -- "--conversation	$conv" "$FAKE_HOME/argv.log" 2>/dev/null | tail -n 1)
+  if [ -z "$argv" ]; then
+    cleanup_job "$id"
+    rec T43 FAIL "resume argv carries no --conversation <recovered id '$conv'> (argv log tail: $(tail -n 3 "$FAKE_HOME/argv.log"))"
+    return
+  fi
   # ...and the row still reports the same id afterwards.
   if [ "$(status_conv "$id")" != "$conv" ]; then
     cleanup_job "$id"

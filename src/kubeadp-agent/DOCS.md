@@ -75,10 +75,9 @@ Engines build their process launch parameters and dispatch lifecycle operations 
 
 ### 2.3 Engine Selection Precedence
 
-Engine resolution (`EngineRegistry::resolve(kind, request, configured)`) follows a strict three-tier precedence independent of pod role:
-1. **Explicit Request**: Specified via `--engine <name>` on `agent-run start`, the `engine` string in `POST /api/v1/jobs`, or the `engine` field in a session definition.
-2. **Configuration**: Configured via `default_engine` (for jobs) or `default_session_engine` (for sessions).
-3. **Kind Default**: Built-in fallback defaulting to `agy` for `RunKind::Job` and `claude` for `RunKind::Session`.
+Engine resolution (`EngineRegistry::resolve(kind, request, configured)`) is strict and independent of pod role:
+- **Jobs**: explicit request (`--engine <name>` on `agent-run start`, the `engine` string in `POST /api/v1/jobs`) > configured `default_engine` > kind default `agy`.
+- **Sessions**: no explicit request and no kind default. Every session runs on the Agent's engine — the configured `default_session_engine`, which the operator always passes (`AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE`). The daemon uses it for every session, refuses a per-session `engine` override in the sessions API with a clear `400`, and has no silent `claude`/`agy`/`opencode` fallback.
 
 If an unknown or unregistered engine identifier is requested, the API returns HTTP 400 (`{"code": "unknown_engine"}`). If a known engine lacks support for the requested operation, the API returns HTTP 501 (`{"code": "unsupported", "engine": "<name>"}`).
 
@@ -88,40 +87,43 @@ Sessions API endpoints (`/api/v1/sessions/*`) are dynamically attached via `rout
 
 Endpoints are classified as `native`, `emulated`, or `unsupported`:
 
-| Endpoint Key | Job | Session | `agy` Capability | `claude` Capability | Notes |
-|---|---|---|---|---|---|
-| `job.start` | Yes | No | Native | Native | Starts a job run |
-| `job.status` | Yes | No | Native | Native | Retrieves job state and metadata |
-| `job.list` | Yes | No | Native | Native | Lists existing jobs |
-| `job.kill` | Yes | No | Native | Native | Terminates active job run |
-| `job.retry` | Yes | No | Native | Native | Retries/resumes job on worktree |
-| `job.events` | Yes | No | Native | Native | Structured JSON event stream |
-| `job.result` | Yes | No | Native | Native | Returns final execution summary |
-| `session.start` | No | Yes | Emulated | Native | Initializes interactive session |
-| `session.stop` | No | Yes | Emulated | Native | Gracefully halts session |
-| `session.restart` | No | Yes | Emulated | Native | Restarts session process group |
-| `session.log` | No | Yes | Emulated | Native | Retrieves sanitized session log |
-| `session.message` | No | Yes | Emulated | Native | Delivers text message to session |
-| `interrupt` | Yes | Yes | Emulated | Emulated | Halts active execution turn (emulated for both after S2) |
-| `pause` | Yes | Yes | Emulated | Emulated | Freezes/unfreezes execution state (per-run flag + queue) |
-| `fork` | Yes | Yes | Emulated | Emulated | Copies worktree context to new run |
-| `compact` | Yes | Yes | Emulated | Emulated | Summarize history and restart |
-| `revert` | Yes | Yes | Emulated | Emulated | Restores worktree to checkpoint |
-| `todo` | Yes | Yes | Emulated | Emulated | Returns structured task todo list |
-| `workspace.*` | Yes | Yes | Native | Native | File inspection, diff, cat |
-| `a2a.send_message` | Yes | Yes | Emulated | Emulated | Sends outbound A2A message (queued to `.engine-message-queue` on the job surface) |
-| `a2a.inject` | Yes | Yes | Native | Native | Harness injects inbound A2A messages into the model context |
-| `permissions` | Yes | Yes | Unsupported | Unsupported | Returns `{"permissions": []}` (headless auto-approve); never a 501 |
+| Endpoint Key | Job | Session | `agy` Capability | `claude` Capability | `opencode` Capability | Notes |
+|---|---|---|---|---|---|---|
+| `job.start` | Yes | No | Native | Native | Native | Starts a job run |
+| `job.status` | Yes | No | Native | Native | Native | Retrieves job state and metadata |
+| `job.list` | Yes | No | Native | Native | Native | Lists existing jobs |
+| `job.kill` | Yes | No | Native | Native | Native | Terminates active job run |
+| `job.retry` | Yes | No | Native | Native | Native | Retries/resumes job on worktree |
+| `job.events` | Yes | No | Native | Native | Native | Structured JSON event stream |
+| `job.result` | Yes | No | Native | Native | Native | Returns final execution summary |
+| `session.start` | No | Yes | Emulated | Native | Emulated | Initializes interactive session |
+| `session.stop` | No | Yes | Emulated | Native | Emulated | Gracefully halts session |
+| `session.restart` | No | Yes | Emulated | Native | Emulated | Restarts session process group |
+| `session.log` | No | Yes | Emulated | Native | Emulated | Retrieves sanitized session log |
+| `session.message` | No | Yes | Emulated | Native | Emulated | Delivers text message to session |
+| `interrupt` | Yes | Yes | Emulated | Emulated | Emulated | Halts active execution turn (emulated for all three after S2) |
+| `pause` | Yes | Yes | Emulated | Emulated | Emulated | Freezes/unfreezes execution state (per-run flag + queue) |
+| `fork` | Yes | Yes | Emulated | Emulated | Emulated | Copies worktree context to new run |
+| `compact` | Yes | Yes | Emulated | Emulated | Emulated | Summarize history and restart |
+| `revert` | Yes | Yes | Emulated | Emulated | Emulated | Restores worktree to checkpoint |
+| `todo` | Yes | Yes | Emulated | Emulated | Emulated | Returns structured task todo list |
+| `workspace.*` | Yes | Yes | Native | Native | Native | File inspection, diff, cat |
+| `a2a.send_message` | Yes | Yes | Emulated | Emulated | Emulated | Sends outbound A2A message (queued to `.engine-message-queue` on the job surface) |
+| `a2a.inject` | Yes | Yes | Native | Native | Native | Harness injects inbound A2A messages into the model context |
+| `permissions` | Yes | Yes | Unsupported | Unsupported | Unsupported | Returns `{"permissions": []}` (headless auto-approve); never a 501 |
 
 > The `interrupt`/`pause`/`fork`/`a2a.send_message` rows above show the
-> *effective* (post-S2 emulation) values. SPEC.md §5.5, a locked normative
-> table, still records the historical values for `agy.pause` (native),
-> `agy.fork` (unsupported), `claude.interrupt` (native), `claude.pause`
-> (unsupported), `claude.fork` (unsupported) and `claude.a2a.send_message`
-> (native); those SPEC.md rows are the KNOWN_GAPS the conformance suite pins
-> (see §8) and are not edited here. In SPEC.md §3.4, the normative table matches:
-> claude has native `job.list`, `job.kill`, `job.result`, and `workspace.*`;
-> `interrupt`, `pause`, and `fork` are emulated for both engines; `permissions`
+> *effective* (post-S2 emulation) values. The `opencode` column mirrors the
+> `agy` column (opencode has no native session surface; its session mode is a
+> supervised headless `opencode serve` driven through the same emulation
+> layer). SPEC.md §5.5, a locked normative table, still records the
+> historical values for `agy.pause` (native), `agy.fork` (unsupported),
+> `claude.interrupt` (native), `claude.pause` (unsupported), `claude.fork`
+> (unsupported) and `claude.a2a.send_message` (native); those SPEC.md rows
+> are the KNOWN_GAPS the conformance suite pins (see §8) and are not edited
+> here. In SPEC.md §3.4, the normative table matches: claude has native
+> `job.list`, `job.kill`, `job.result`, and `workspace.*`; `interrupt`,
+> `pause`, and `fork` are emulated for all three engines; `permissions`
 > route answers 200 with an empty list; run-control route handlers have no
 > hard-coded 501 arm.
 
@@ -130,7 +132,7 @@ Endpoints are classified as `native`, `emulated`, or `unsupported`:
 - **`interrupt`**: When an engine lacks native mid-turn cancellation, execution is terminated via process group signaling (SIGTERM escalated to SIGKILL). The underlying Git worktree checkpoint is preserved for continuation.
 - **`pause`**: Tracks pause state per run. Messages received while paused accumulate in an on-disk queue (`<workdir>/.engine-message-queue`) and are delivered on continuation.
 - **`compact`**: Extracts worktree diffs and interaction history into a continuation prompt, records a summary in `.engine-compact.json`, and launches a fresh run retaining the conversation identifier.
-- **`fork`**: Clones the source worktree directory (excluding `.git` internals) to a new path and allocates an independent run identifier.
+- **`fork`**: Allocates an independent run identifier and seeds its worktree from the source. A fork of a **job** (`POST /api/v1/jobs/{id}/fork`) creates a **real git worktree** for the fork on a new branch `agent-run/<id>` at the source worktree's HEAD and carries the source's uncommitted state over (modified, staged, deleted and untracked files), and writes a finished idle **job record** for it — `forked_from` = the source job id, no conversation, no parallel slot — so it is readable (diff, files, commit, review, log) via `GET /api/v1/jobs/{id}`; a retry with a prompt starts a fresh conversation whose first prompt is the source's compact summary followed by the new prompt, and `clean` removes the fork's worktree, branch and record. A source whose worktree is not a git worktree cannot be forked as a job (a clear error). The `/runs` fork stays a plain directory copy and a run only.
 - **`revert`**: Restores the worktree to the most recent turn checkpoint (`refs/engine-checkpoints/<run-id>`). Supplying an empty commit (`{"commit": ""}`) performs an *unrevert*, restoring discarded changes.
 - **`queue`**: Manages FIFO message queuing inside `.engine-message-queue` for engines without streaming input channels.
 
@@ -378,6 +380,7 @@ queued -> injection at the next boundary of any available channel (the hook
 #### 4.6.2 The agy plugin and the Claude Code hook settings
 
 - **agy**: the worker installs a NATIVE agy plugin (`worker/agy_plugin.rs`, `agy plugin install <dir>` into the job's agy home; never touches the user's other plugins). The plugin root holds `.antigravity-plugin/plugin.json` plus `hooks.json` AT THE PLUGIN ROOT with flat handler lists: `{"a2a":{"PreInvocation":[{"type":"command","command":"<abs> a2a-hook pre-invocation"}],"PostInvocation":[...],"Stop":[...]}}`. Hook commands run via `sh -c` with cwd = the plugin dir, so the binary path is absolute. Install is best effort (logged, never fatal); the hook channel then simply never fires and `tool_result` still delivers.
+- **Busy-child detection (`status`, `list`, `live.busy_child`)**: `live_children_in` resolves the engine PID past any `sandbox-exec` wrapper chain and counts only live non-zombie tool descendants under the engine, excluding the engine itself and long-lived MCP servers (`mcp-a2a` and configured stdio servers plus their descendants).
 - **Claude Code**: the supervisor merges the A2A hooks into the session settings (`~/.claude/settings.json`, `orchestrate/claude_config.rs`): `PostToolUse`, `UserPromptSubmit` and `Stop` entries pointing at `<abs> a2a-hook <event>`, keeping every existing hook entry and setting (idempotent: when all three are present the file is not rewritten).
 - **Residual risk of the agy hook channel (accepted)**: on agy the untrusted message reaches the model as a `systemMessage` (`injectSteps` system message printed by the `a2a-hook` invocations; Claude Code instead delivers the same text as `hookSpecificOutput.additionalContext`, a lower-authority context injection). The text is framed as untrusted data from the sender whose A2A connection was verified (the sender identity itself is only claimed), length-capped (`MAX_INJECT_BYTES`, 16 KiB per boundary) and control-character-stripped before framing. This residual risk — a system-role message carrying untrusted content — is accepted because agy has no other hook output: it parses the stdout of every hook invocation and offers no additionalContext-equivalent channel, so the verified plugin's `injectSteps` system message is the only way to reach the model from a hook. The user-visible echo (3.7) does not add to this: it is a TOP-LEVEL `systemMessage` to the TRANSCRIPT (Claude Code only, the same universal top-level field Claude Code shows for any hook; never extra model input), and the echoed content is capped and sanitized.
 
@@ -519,7 +522,9 @@ The `kubeadp-agent orchestrator status` probe exits `0` (healthy), `1` (heartbea
 
 Beyond the file-defined sessions, the supervisor generates sessions from the environment: the legacy default session (`CLAUDE_DEFAULT_SESSION`, on by default) and one session per `CLAUDE_WORKSPACES` entry (`auto` discovers every direct child of `CLAUDE_WORKSPACE_ROOT` containing a `.git` entry; explicit names map to `<workspace_root>/<name>`). A file-defined session with the same name or session id wins, and a conflicting generated session is skipped with a warning.
 
-A generated session runs the engine binary found on the supervisor's `PATH` in the workspace directory with the generated UUIDv5 session id (`ai-server-<name>` namespace) and the built-in generated defaults (`readiness_poll_secs` 30.0, `max_crashes` 0 = unlimited, base backoff 2.0). Its `sandbox` setting comes from the supervisor config's `default_sandbox` (default `true`), which the `CLAUDE_SANDBOX` environment variable overrides; file-defined sessions always use their own `sandbox` key. A generated sandboxed session only gets its workspace directory granted read-write, so a binary outside the granted paths (a repo checkout or `/tmp`) cannot be executed by it — set `default_sandbox: false` in the supervisor config or `CLAUDE_SANDBOX=0` in the environment for test harnesses and trusted hosts.
+A generated session runs the engine binary found on the supervisor's `PATH` in the workspace directory with the generated UUIDv5 session id (`kubeadp-<name>` namespace) and the built-in generated defaults (`readiness_poll_secs` 30.0, `max_crashes` 0 = unlimited, base backoff 2.0). Its `sandbox` setting comes from the supervisor config's `default_sandbox` (default `true`), which the `CLAUDE_SANDBOX` environment variable overrides; file-defined sessions always use their own `sandbox` key. A generated sandboxed session only gets its workspace directory granted read-write, so a binary outside the granted paths (a repo checkout or `/tmp`) cannot be executed by it — set `default_sandbox: false` in the supervisor config or `CLAUDE_SANDBOX=0` in the environment for test harnesses and trusted hosts.
+
+`CLAUDE_LEGACY_SESSION_PREFIX` (config key `[orchestrator] legacy_session_prefix`, Agent CRD `spec.orchestrator.supervisor.legacySessionPrefix`) names the session prefix generated workspaces used before the current derivation. When unset, every workspace derives its session id from `kubeadp-<name>` and its remote name from `remote_prefix`. When set, a workspace that has stored transcripts (`$HOME/.claude/projects/<workdir-slug>/<legacy-id>.jsonl`) or state (a `<legacy-id>.json` marker next to the state file) under the legacy prefix keeps its old session id and its legacy remote prefix, so its sessions resume where they left off; workspaces without stored state use the current derivation. **Upgrade step:** deployments with workspace sessions created before this change must set `legacy_session_prefix` once (e.g. `spec.orchestrator.supervisor.legacySessionPrefix` in the Agent) so the pre-existing sessions keep their session ids and remote names.
 
 ### 5.5.2 Instruction-file hierarchy
 
@@ -681,11 +686,11 @@ When a launcher exits `125` for a supervised session, the supervisor records the
 
 If repository checkout updates detach worktree references, Git commands inside the worktree fail. Resolve via the CLI:
 ```bash
-agent-run --remote http://agent-run-api:8002 repair <job-id>
+agent-run --remote http://<worker-api>:8002 repair <job-id>
 ```
 To sweep and repair all orphaned worktrees across the host:
 ```bash
-agent-run --remote http://agent-run-api:8002 repair --all
+agent-run --remote http://<worker-api>:8002 repair --all
 ```
 
 ---
@@ -741,23 +746,22 @@ What the suite pins:
   emulated); explicit `--engine agy` runs the agy driver with the row's
   `engine` field set.
 
-The suite is a companion to `PARITY.md` (the agy-vs-claude parity record) and
-belongs to the CI gate's `cargo test --locked --features a2a,test-hooks`.
+The suite belongs to the CI gate's `cargo test --locked --features a2a,test-hooks`.
 
 ---
 
 ## 9. Test Suites and Black-Box Verification
 
-Both black-box integration test suites (the 90-case `agent-run` CLI suite and the 69-case `agent-orchestrate` session suite) can be executed together via a single documented command:
+Both black-box integration test suites (the `agent-run` CLI suite and the orchestrator/`agent-orchestrate` session suite) can be executed together via a single documented command:
 
 ```bash
 bash src/kubeadp-agent/tests/cli/run-all.sh
 ```
 
-For live cluster smoke testing of the `opencode` engine against a mock LLM pod, see [tests/smoke/opencode/README.md](file:///workspace/.agent-jobs/kubeadp/ffdd0d97/src/kubeadp-agent/tests/smoke/opencode/README.md) and execute `src/kubeadp-agent/tests/smoke/opencode/run.sh`.
+For live cluster smoke testing of the `opencode` engine against a mock LLM pod, see [tests/smoke/opencode/README.md](tests/smoke/opencode/README.md) and execute `src/kubeadp-agent/tests/smoke/opencode/run.sh`.
 
 Environment knobs:
-- `BIN_DIR`: Directory containing prebuilt binaries (`agent-run`, `agent-run-api`, `agent-orchestrate`, `kubeadp-agent`). When set, local cargo rebuilds are skipped and both test suites execute directly against these binaries.
+- `BIN_DIR`: Directory containing prebuilt binaries (`agent-run`, `kubeadp-agent`). When set, local cargo rebuilds are skipped and both test suites execute directly against these binaries.
 - `PORT`: Port for the CLI private mock server (default `18002`).
 - `KEEP=1`: Retains temporary workspace, database, and log files upon exit.
 - `ONLY`: Space-separated list of test IDs to run in the CLI suite (e.g. `ONLY="T02 T07"`).

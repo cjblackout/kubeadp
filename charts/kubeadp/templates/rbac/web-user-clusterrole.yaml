@@ -86,6 +86,7 @@ rules:
     - "jobs/fork"
     - "jobs/revert"
     - "jobs/unrevert"
+    - "jobs/quota-override"
   verbs: ["update"]
 # CronJob trigger
 - apiGroups: ["kubeadp.io"]
@@ -118,6 +119,7 @@ rules:
     - "agents/worker/auth"
     - "agents/worker/maintenance"
     - "agents/worker/jobs"
+    - "agents/quota"
   verbs: ["update"]
 # AgentSession subresources
 - apiGroups: ["kubeadp.io"]
@@ -128,7 +130,7 @@ rules:
   verbs: ["update"]
 - apiGroups: ["kubeadp.io"]
   resources: ["agentsessions/terminal"]
-  verbs: ["get"]
+  verbs: ["get", "update"]
 # View pod status (required by job detail page)
 - apiGroups: [""]
   resources: ["pods"]

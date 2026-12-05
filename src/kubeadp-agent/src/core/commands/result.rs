@@ -5,7 +5,7 @@ use std::fs;
 use crate::core::args::ResultArgs;
 use crate::core::config::Config;
 use crate::core::job::{
-    compute_status, extract_final_response, structured_value, JobMetadata, JobStatus,
+    compute_and_persist_status, extract_final_response, structured_value, JobMetadata, JobStatus,
 };
 use crate::core::output::CommandOutput;
 
@@ -13,8 +13,8 @@ use crate::core::output::CommandOutput;
 // removed ONLY by an explicit `agent-run clean <id>` or `agent-run gc`.
 
 pub fn run(config: &Config, args: &ResultArgs) -> Result<CommandOutput> {
-    let meta = JobMetadata::resolve(&config.state_root, &args.job_id)?;
-    let status = compute_status(&meta, &config.state_root);
+    let mut meta = JobMetadata::resolve(&config.state_root, &args.job_id)?;
+    let status = compute_and_persist_status(&mut meta, &config.state_root);
 
     if status == JobStatus::Running {
         let pid_str = meta
@@ -59,10 +59,33 @@ pub fn run(config: &Config, args: &ResultArgs) -> Result<CommandOutput> {
     let mut data = json!({
         "job_id": meta.job_id,
         "status": status.as_str(),
+        "live": crate::core::job::compute_live_info_with_home(&meta, status, &config.state_root, Some(&config.sandbox_home)),
         "response": response,
         "error": error_text,
     });
     if let Some(u) = usage {
+        if status.is_terminal() {
+            if let Ok(_db) = crate::state::StateDb::open(&config.state_root) {
+                if let Ok(conn) =
+                    rusqlite::Connection::open(crate::state::StateDb::db_path(&config.state_root))
+                {
+                    let engine_name = meta.engine.as_deref().unwrap_or("unknown");
+                    let model_name = meta.model.as_deref().unwrap_or("");
+                    let cost_usd = u.cost;
+                    let _ = crate::core::quota::ledger::record_usage(
+                        &conn,
+                        chrono::Utc::now().timestamp(),
+                        engine_name,
+                        model_name,
+                        u.input_tokens,
+                        u.output_tokens,
+                        cost_usd,
+                        Some(&meta.job_id),
+                        Some(meta.retry_count),
+                    );
+                }
+            }
+        }
         if let Some(obj) = data.as_object_mut() {
             obj.insert(
                 "usage".to_string(),
@@ -167,6 +190,7 @@ pub fn final_error_text(log: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::job::compute_status;
     use tempfile::tempdir;
 
     #[test]
@@ -334,6 +358,9 @@ mod tests {
             hindsight_query: None,
             sandbox_info: None,
             engine: None,
+            finished_at: None,
+
+            forked_from: None,
         };
         meta.save(state_root).unwrap();
         // The log carries a complete structured terminal line, so the job is
