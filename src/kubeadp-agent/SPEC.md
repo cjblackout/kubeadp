@@ -527,10 +527,22 @@ emulation touches only the run's own worktree and state rows.
   preserved under `refs/engine-checkpoints-work/<run id>` (outside the checkpoint
   namespace). An empty commit `{"commit":""}` is an *unrevert* restoring the
   discarded changes.
-- **fork**: clones the source worktree (excluding Git internals) to a new path
-  and creates a new run with an independent run id, the same engine and
-  `run_meta.forked_from` = the source run id. The fork starts without a
-  conversation; its first prompt is the compact summary of the source.
+- **fork**: creates a new run with an independent run id, the same engine and
+  `run_meta.forked_from` = the source run id. A fork of a **job**
+  (`/api/v1/jobs/{job_id}/fork`) creates a **real git worktree** for the fork on
+  a new branch `agent-run/<id>` at the source worktree's HEAD, carrying the
+  source's uncommitted state over (modified, staged, deleted and untracked
+  files — ignored files are not copied), and writes a **job record** for the
+  fork: `jobs.forked_from` = the source job id, no conversation of its own,
+  status `done` and finished — a finished, idle job that takes no parallel
+  slot. It is readable like any job (`GET /api/v1/jobs/{id}`: status, result,
+  files, diff, log); a retry without a prompt is refused like any done job, and
+  a retry **with** a prompt starts a **fresh** conversation whose first prompt
+  is the compact summary of the source worktree followed by the new prompt;
+  `clean` on the fork removes its worktree, branch and record. A source whose
+  worktree is not a git worktree cannot be forked as a job (a clear error). The
+  `/runs` fork (`/api/v1/runs/{run_id}/fork`) clones the source worktree
+  directory (excluding Git internals) and stays a run only.
 - **todo**: structured todo list extracted from the run's event stream.
 - **session.\*** for an engine without a native session process model: the
   session supervisor (§4) drives the engine's live transport in a PTY.
@@ -1027,6 +1039,8 @@ production `RunRegistry` is empty and `/api/v1/jobs/{job_id}/...` resolves the
 job row on demand via `JobMetadata::resolve`); unknown -> `404 code:"not_found"`.
 `/runs/{run_id}/fork` answers `{"run_id":"<new id>","forked_from":"<run_id>"}`
 (`/jobs/{job_id}/fork` wraps `{job_id, run_id, forked_from}` in `CommandOutput`).
+On the job surface the `run_id` is the id of the new **job record** (§3.6), so
+`GET /api/v1/jobs/{run_id}` resolves it.
 `permissions` answers `{"run_id":"...","permissions":[]}` (or
 `CommandOutput` with `{job_id, permissions: []}`) for an engine whose capability
 is `unsupported` (and `404` if unknown).
@@ -2532,7 +2546,7 @@ Implemented: migrations 1–10 (`jobs`, supervisor and session state, heartbeat 
 | opencode A2A plugin and mcp.a2a config | implemented | the bundled `a2a` plugin entry and the `mcp.a2a` local server entry are merged into `~/.config/opencode/opencode.json` (idempotent, without clobbering the operator's own config); the write path is unit-tested, and the injection was verified live against opencode 1.19.4 |
 | no `501` because of the engine | implemented | the worker arms the emulation layer for every control endpoint each engine lacks, so no `/api/v1` control route answers `501` because of the engine; run-control route handlers have no hard-coded 501 arm (answers through capability check) |
 | run-control routes resolving real jobs and sessions | implemented | run-control routes resolve real jobs and sessions through `RunRegistry` backed by SQLite and `run_meta` |
-| `fork` creating a run | implemented | the job surface clones the source worktree and returns the new run id |
+| `fork` creating a run | implemented | a job fork creates a real git worktree on `agent-run/<id>` at the source HEAD (uncommitted state carried over) and writes a finished idle job record (`jobs.forked_from`) readable via `GET /api/v1/jobs/{run_id}`; the `/runs` fork stays a run only |
 | `permissions` route | implemented | `GET /api/v1/runs/{run_id}/permissions` and `GET /api/v1/jobs/{job_id}/permissions` return `{"permissions": []}` for engines whose capability is `unsupported` |
 | queue of §3.7 in the `inbox` table | implemented | queued messages in `a2a_message` table with sender `api` |
 | `models` / `remote-control` / `auth*` / `quota/refresh` engine awareness | implemented | `GET /api/v1/models` dispatches `engine.list_models`, `/api/v1/remote-control/*` dispatches `engine.remote_control_*` behind `supports_remote_control`, `/api/v1/auth/*` dispatches `engine.auth_status`/`auth_start`/`auth_submit_code`/`auth_cancel` behind `supports_auth` (native login per engine: `agy` OAuth flow manager, `opencode` native `auth login` device-code, `claude` `auth login` PTY flow — §5.4.1), and `/api/v1/quota/refresh` dispatches `engine.refresh_quota` — each through the target engine's own binary/API, never agy's |

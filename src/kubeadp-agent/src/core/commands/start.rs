@@ -599,6 +599,8 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
         // re-derive the right driver after a restart (E5).
         engine: args.engine.clone(),
         finished_at: None,
+
+        forked_from: None,
     };
 
     // 9a. Reserve a `max_parallel` slot atomically with inserting the new
@@ -910,6 +912,8 @@ mod tests {
                 sandbox_info: None,
                 finished_at: None,
                 engine: None,
+
+                forked_from: None,
             };
             meta.save(&state_dir).unwrap();
         }
@@ -988,6 +992,8 @@ mod tests {
                         finished_at: None,
                         sandbox_info: None,
                         engine: None,
+
+                        forked_from: None,
                     };
                     meta.insert_new(&cfg.state_root)?;
                     Ok::<(), anyhow::Error>(())
@@ -1562,6 +1568,8 @@ mod tests {
             hindsight_query: None,
             sandbox_info: None,
             engine: None,
+
+            forked_from: None,
         };
 
         // A failed insert of a worktree this start created must tear the

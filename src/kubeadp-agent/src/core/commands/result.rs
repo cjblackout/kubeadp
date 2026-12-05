@@ -359,6 +359,8 @@ mod tests {
             sandbox_info: None,
             engine: None,
             finished_at: None,
+
+            forked_from: None,
         };
         meta.save(state_root).unwrap();
         // The log carries a complete structured terminal line, so the job is

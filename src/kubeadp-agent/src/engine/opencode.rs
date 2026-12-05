@@ -2316,6 +2316,8 @@ mod tests {
             sandbox_info: None,
             engine: Some("opencode".to_string()),
             finished_at: None,
+
+            forked_from: None,
         };
 
         let start_plan = engine

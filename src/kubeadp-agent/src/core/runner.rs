@@ -1055,7 +1055,15 @@ pub fn run_internal_runner(
         engine.normalize_prompt(&meta.resolved_prompt, &meta.job_id, 0)
     };
 
-    let turn_input = if meta.retry_count > 0 {
+    // A retry normally RESUMES the job's conversation. A fork's first retry is
+    // the one exception: it has no conversation id yet (its worktree is a fresh
+    // copy, not a git worktree of the source), so it must START a fresh
+    // conversation whose first prompt already carries the source's compact
+    // summary. Once that first fork turn captures a conversation id, later
+    // retries resume it like any other job. (Normal retries always have a
+    // conversation id -- retry refuses a bare resume without one -- so this
+    // only changes fresh-fork behaviour.)
+    let turn_input = if meta.retry_count > 0 && meta.conversation_id.is_some() {
         TurnInput::Resume {
             prompt: &prompt_text,
             conversation: meta.conversation_id.as_deref(),
@@ -1686,6 +1694,8 @@ mod tests {
             sandbox_info: None,
             engine: None,
             finished_at: None,
+
+            forked_from: None,
         }
     }
 

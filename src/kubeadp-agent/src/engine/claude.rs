@@ -1981,6 +1981,8 @@ exit 0
             sandbox_info: None,
             engine: Some("claude".to_string()),
             finished_at: None,
+
+            forked_from: None,
         }
     }
 

@@ -373,6 +373,8 @@ mod tests {
             sandbox_info: None,
             engine: None,
             finished_at: None,
+
+            forked_from: None,
         };
         meta.save(state_root).unwrap();
         if let Some(line) = log_line {
@@ -589,6 +591,8 @@ mod tests {
             sandbox_info: None,
             finished_at: None,
             engine: engine.map(str::to_string),
+
+            forked_from: None,
         };
         meta.save(state_root).unwrap();
     }

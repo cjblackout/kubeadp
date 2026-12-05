@@ -178,9 +178,13 @@ func (r *JobReconciler) killWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 		return
 	}
 	// The Job is finished from here on and is no longer synced: record the kill in the mirror.
-	if job.Status.Worker != nil {
-		job.Status.Worker.Status = "killed"
+	// A Job that timed out before the worker job was ever mirrored (status.worker still nil)
+	// must still end up with status.worker.status = "killed", so create the mirror with the
+	// minimum valid fields (every WorkerJobStatus field is optional in the CRD).
+	if job.Status.Worker == nil {
+		job.Status.Worker = &kubeadpv1alpha1.WorkerJobStatus{}
 	}
+	job.Status.Worker.Status = "killed"
 }
 
 func isWorkerNotFound(err error) bool {

@@ -270,6 +270,66 @@ func TestStopAnnotationStopsRunningJobAndKillsWorkerJob(t *testing.T) {
 	}
 }
 
+// A timed-out Job whose worker job was never mirrored (status.worker still nil)
+// must still end up with status.worker.status = "killed" after the kill, so the
+// finished Job records that its worker job was stopped.
+func TestTimeoutWithNoWorkerMirrorRecordsKilled(t *testing.T) {
+	fw, scheme, objs := lifecycleFixture(t)
+	fw.AddJob(&kubeadp.Job{JobID: "w-timeout", Status: "running", Engine: "opencode"})
+
+	past := metav1.NewTime(time.Now().Add(-10 * time.Minute))
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:       "j-timeout-nomirror",
+			Namespace:  "default",
+			Finalizers: []string{kubeadpv1alpha1.WorkerJobFinalizer},
+		},
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"},
+			Timeout:  &metav1.Duration{Duration: 5 * time.Minute},
+		},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase:     kubeadpv1alpha1.JobPhaseRunning,
+			JobID:     "w-timeout",
+			StartTime: &past,
+			// A fully-running job has a Pod; without one, Reconcile treats a
+			// Running job as incomplete and initializes it instead of reaching
+			// the timeout path.
+			PodName: "j-timeout-nomirror-pod",
+			// No Worker mirror: the worker job id is known but the status was never read.
+		},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).WithObjects(append(objs, job)...).Build()
+	r := &JobReconciler{Client: cl, Scheme: scheme, Recorder: events.NewFakeRecorder(10)}
+	key := types.NamespacedName{Name: "j-timeout-nomirror", Namespace: "default"}
+
+	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: key}); err != nil {
+		t.Fatal(err)
+	}
+	var got kubeadpv1alpha1.Job
+	if err := cl.Get(context.Background(), key, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Status.Phase != kubeadpv1alpha1.JobPhaseCompleted {
+		t.Fatalf("expected timed-out Job Completed, got %q: %+v", got.Status.Phase, got.Status.Conditions)
+	}
+	if c := meta.FindStatusCondition(got.Status.Conditions, kubeadpv1alpha1.ConditionTypeStopped); c == nil || c.Reason != kubeadpv1alpha1.ReasonTimeout {
+		t.Fatalf("expected Stopped/Timeout condition, got %+v", got.Status.Conditions)
+	}
+	if got.Status.Worker == nil || got.Status.Worker.Status != "killed" {
+		t.Fatalf("the timed-out Job must mirror worker.status=killed even without a prior mirror: %+v", got.Status.Worker)
+	}
+	killed := false
+	for _, rec := range fw.Requests() {
+		if rec.Method == "POST" && strings.HasSuffix(rec.Path, "/jobs/w-timeout/kill") {
+			killed = true
+		}
+	}
+	if !killed {
+		t.Fatalf("the worker job was not killed; requests: %+v", fw.Requests())
+	}
+}
+
 func TestAttachedJobHonorsStopAnnotationAndTimeout(t *testing.T) {
 	fw, scheme, objs := lifecycleFixture(t)
 	fw.AddJob(&kubeadp.Job{JobID: "w-attached", Status: "running", Engine: "opencode"})

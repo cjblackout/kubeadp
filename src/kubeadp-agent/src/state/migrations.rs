@@ -131,6 +131,12 @@ const JOBS_V1_COLUMNS: &[(&str, &str)] = &[
     // exact. NULL for rows that never reached a terminal state, and for
     // pre-migration rows (treated as unknown, never fabricated).
     ("finished_at", "INTEGER"),
+    // The job this one was forked from (its job id). NULL for every job that
+    // was not created by a fork. A fork row has no conversation of its own:
+    // it is a finished, idle copy of the source worktree, and a follow-up
+    // retry on it starts a FRESH conversation whose first prompt is the
+    // compact summary of the source (SPEC 3.6).
+    ("forked_from", "TEXT"),
 ];
 
 /// The orchestrator's supervisor and per-session state tables (one

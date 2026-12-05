@@ -29,7 +29,7 @@ stack. It mirrors the capability tables in `src/engine/agy.rs`,
 | `interrupt` | emulated | emulated | emulated | process-group SIGTERM→SIGKILL via `core::commands::kill`, no kill bookkeeping (`[engine interrupt]` log lines) | T183 |
 | `pause` / `resume` | emulated | emulated | emulated | per-run in-process flag + `.engine-message-queue` in the worktree | T183 (agy) |
 | `a2a.send_message` (job) | emulated | emulated | emulated | queue to `.engine-message-queue`, drained on the next resume turn (`core/commands/retry.rs`, `[cfg(feature="engine")]`) | T184 |
-| `fork` | emulated | emulated | emulated | worktree copy `<parent>/<id>-fork-<seq>` | T185 |
+| `fork` | emulated | emulated | emulated | real git worktree `agent-run/<id>` at the source HEAD with the source's uncommitted state carried over; a job fork also writes a finished idle jobs row (`forked_from`) | T185 |
 | `compact` | emulated | emulated | emulated | checkpoint + summarise-and-write, then restart via `core::commands::retry` | T185 |
 | `revert` (non-empty commit) / unrevert (empty) | emulated | emulated | emulated | `engine/emulate/revert.rs`: checkpoint refs, `reset --hard`, `clean`; unrevert-without-revert is a graceful no-op | T185 |
 | `todo` | emulated | emulated | emulated | structured todo list collected from the run's event stream | T186 |

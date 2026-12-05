@@ -168,10 +168,20 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
         "pid": serde_json::Value::Null,
     }));
 
+    // A fork job record has no conversation of its own: it is a fresh, idle
+    // copy of the source worktree. Its FIRST retry starts a fresh
+    // conversation whose first prompt is the compact summary of the source
+    // job followed by the new prompt (SPEC 3.6). Only the first retry is
+    // fresh (retry_count == 0, no conversation captured yet); after it the
+    // fork behaves like any other job (the engine captures a conversation id
+    // into its own log and later retries resume it normally).
+    let fork_fresh = meta.forked_from.is_some() && meta.conversation_id.is_none();
+
     // Look for a conversation ID from the previous run if not already
     // recorded. Dispatched through the job's engine: agy and opencode
-    // parse their run log, claude keeps its row-only convention.
-    if meta.conversation_id.is_none() {
+    // parse their run log, claude keeps its row-only convention. A fresh
+    // fork deliberately has none and must not be refused for it.
+    if !fork_fresh && meta.conversation_id.is_none() {
         #[cfg(feature = "engine")]
         let conv_id = job_engine.conversation_id(&meta);
         #[cfg(not(feature = "engine"))]
@@ -247,8 +257,9 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
     // bare `agy --continue` (without -p) opens an interactive session picker requiring a TTY (which
     // fails in detached background runs), and agent-run does not currently implement headless session
     // resolution without an explicit conversation ID. Refuse cleanly here rather than launching
-    // a background process that cannot proceed.
-    if meta.conversation_id.is_none() {
+    // a background process that cannot proceed. A fresh fork is the one deliberate
+    // exception: it starts a fresh conversation instead of resuming one.
+    if !fork_fresh && meta.conversation_id.is_none() {
         // Only claim the store search actually ran: it is agy-specific, and
         // a claude/opencode job was never searched.
         let message = if searched_agy_store {
@@ -308,6 +319,31 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
             ),
             true,
         ),
+    };
+    let prompt_text = if fork_fresh {
+        // The fork's first retry opens a fresh conversation; its first prompt
+        // is the compact summary of the source job's worktree (the fork's own
+        // worktree is a copy of it) followed by the new prompt (SPEC 3.6). The
+        // summary is best-effort: if the source worktree is gone the fork is
+        // still retryable with the bare prompt.
+        match meta.forked_from.as_ref() {
+            Some(src_id) => {
+                let summary = crate::core::job::JobMetadata::load(&config.state_root, src_id)
+                    .ok()
+                    .and_then(|src| {
+                        crate::engine::emulate::compact::source_fork_summary(&src.worktree_path)
+                    });
+                match summary {
+                    Some(s) => format!(
+                        "[context of the forked source job {src_id} -- compact summary of its worktree]\n\n{s}\n\n{prompt_text}"
+                    ),
+                    None => prompt_text,
+                }
+            }
+            None => prompt_text,
+        }
+    } else {
+        prompt_text
     };
     let mut retry_prompt: Option<String> = Some(prompt_text.clone());
 
@@ -451,17 +487,21 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
         meta.hindsight_query = Some(query);
     }
 
-    // Guaranteed Some: the bail! above refuses the retry otherwise.
-    let conv_id = meta
-        .conversation_id
-        .as_ref()
-        .expect("conversation_id checked above");
-    output.push_out(format!(
-        "Retrying job '{}' in worktree {} using conversation ID '{}'...",
-        args.job_id,
-        meta.worktree_path.display(),
-        conv_id
-    ));
+    // A fresh fork has no conversation yet (its first retry starts one); every
+    // other retry is guaranteed a conversation id by the bail! above.
+    match meta.conversation_id.as_ref() {
+        Some(conv_id) => output.push_out(format!(
+            "Retrying job '{}' in worktree {} using conversation ID '{}'...",
+            args.job_id,
+            meta.worktree_path.display(),
+            conv_id
+        )),
+        None => output.push_out(format!(
+            "Retrying forked job '{}' in worktree {} in a fresh conversation (first prompt: source summary + new prompt)...",
+            args.job_id,
+            meta.worktree_path.display(),
+        )),
+    }
 
     // Enforce the same max-parallel limit `start` applies and reserve the slot
     // atomically with claiming + persisting the `Running` row (with cleared
@@ -662,8 +702,173 @@ mod tests {
             sandbox_info: None,
             engine: None,
             finished_at: None,
+
+            forked_from: None,
         };
         meta.save(state_root).unwrap();
+    }
+
+    /// Saves a finished, idle FORK job record (KA-138): no conversation of its
+    /// own, `forked_from` set, exit 0, status done. A fresh fork must classify
+    /// as Done (so it takes no parallel slot and a bare retry is refused like
+    /// any other done job) until it is retried with a prompt.
+    fn save_fork_job(
+        state_root: &std::path::Path,
+        job_id: &str,
+        source_id: &str,
+        worktree: &std::path::Path,
+    ) {
+        crate::core::job::ensure_state_store(state_root).unwrap();
+        let meta = JobMetadata {
+            job_id: job_id.to_string(),
+            project: "p".to_string(),
+            prompt: "build it".to_string(),
+            resolved_prompt: "build it".to_string(),
+            model: None,
+            effort: None,
+            sandbox: false,
+            mode: "accept-edits".to_string(),
+            add_dirs: vec![],
+            print_timeout: None,
+            created_at: chrono::Utc::now(),
+            worktree_path: worktree.to_path_buf(),
+            branch: format!("agent-run/{job_id}"),
+            base_ref: "main".to_string(),
+            conversation_id: None,
+            retry_count: 0,
+            pid: None,
+            pid_start_time: None,
+            exit_code: Some(0),
+            status: Some(JobStatus::Done),
+            hindsight: Some(false),
+            auto_recall: None,
+            auto_retain: None,
+            retry_prompt: None,
+            read_only: false,
+            external_worktree: false,
+            hindsight_bank: None,
+            proxy: None,
+            max_runtime: None,
+            started_at: None,
+            hindsight_query: None,
+            sandbox_info: None,
+            engine: None,
+            finished_at: None,
+            forked_from: Some(source_id.to_string()),
+        };
+        meta.save(state_root).unwrap();
+    }
+
+    #[test]
+    fn test_fork_retry_without_prompt_refused_like_done_job() {
+        let temp = tempdir().unwrap();
+        let worktree = temp.path().join("forkwt");
+        std::fs::create_dir_all(&worktree).unwrap();
+        let config = Config {
+            state_root: temp.path().join("state"),
+            repos_root: temp.path().join("ws").join(".agent-repos"),
+            workspace_root: temp.path().join("ws"),
+            max_parallel: 4,
+            ..Default::default()
+        };
+        // A fresh fork job record: finished, idle, no conversation of its own.
+        save_fork_job(&config.state_root, "ffork", "fsrc", &worktree);
+
+        // A retry without a prompt is refused exactly like any other done job.
+        let err = run(
+            &config,
+            &RetryArgs {
+                job_id: "ffork".to_string(),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("already completed successfully"),
+            "a fresh fork retried without a prompt must be refused like a done job, got: {}",
+            err
+        );
+        // The refused retry must leave the fork row untouched.
+        let after = JobMetadata::load(&config.state_root, "ffork").unwrap();
+        assert_eq!(after.retry_count, 0);
+        assert_eq!(after.status, Some(JobStatus::Done));
+    }
+
+    #[test]
+    fn test_fork_retry_with_prompt_starts_fresh_conversation() {
+        // A fresh fork has no conversation of its own. A retry WITH a prompt
+        // must start a fresh conversation whose first prompt is the compact
+        // summary of the source worktree followed by the new prompt (SPEC 3.6).
+        let temp = tempdir().unwrap();
+        let forkwt = temp.path().join("forkwt");
+        // The source worktree the fork was copied from: a plain directory, not
+        // a git repo (the fork copy skips .git), so its summary is the
+        // no-history / clean form.
+        let srcwt = temp.path().join("srcwt");
+        std::fs::create_dir_all(&forkwt).unwrap();
+        std::fs::create_dir_all(&srcwt).unwrap();
+        let config = Config {
+            state_root: temp.path().join("state"),
+            repos_root: temp.path().join("ws").join(".agent-repos"),
+            workspace_root: temp.path().join("ws"),
+            agy_path: temp.path().join("fake-agy"),
+            max_parallel: 4,
+            ..Default::default()
+        };
+        // The source job, so the fork's first retry can build its summary.
+        save_job(
+            &config.state_root,
+            "fsrc",
+            None,
+            Some(0),
+            Some("11111111-1111-1111-1111-111111111111"),
+            &srcwt,
+        );
+        // The fresh FORK record (no conversation of its own).
+        save_fork_job(&config.state_root, "ffork2", "fsrc", &forkwt);
+        fake_agy(&config.agy_path, &forkwt, "forked turn");
+
+        const PROMPT: &str = "now continue the build";
+        let output = run(&config, &retry_args("ffork2", Some(PROMPT)))
+            .expect("a fork retried with a prompt must launch a fresh conversation");
+        assert!(
+            output.data["pid"].is_u64(),
+            "the launch must report the agy pid, got: {}",
+            output.data
+        );
+
+        let after = JobMetadata::load(&config.state_root, "ffork2").unwrap();
+        assert_eq!(after.retry_count, 1, "retry_count must be incremented");
+        assert!(
+            after.conversation_id.is_none(),
+            "the fork must start a FRESH conversation, not resume one"
+        );
+        let rp = after
+            .retry_prompt
+            .as_deref()
+            .expect("the fork retry must store its first prompt");
+        assert!(
+            rp.contains(
+                "[context of the forked source job fsrc -- compact summary of its worktree]"
+            ),
+            "the first prompt must lead with the source summary context header: {rp}"
+        );
+        assert!(
+            rp.contains("history: (no commits yet)"),
+            "the source summary must be embedded: {rp}"
+        );
+        assert!(
+            rp.contains("worktree: clean"),
+            "the source summary must be embedded: {rp}"
+        );
+        assert!(
+            rp.contains(PROMPT),
+            "the new prompt must follow the summary: {rp}"
+        );
+        assert!(
+            rp.contains("[agent-run ref ffork2#1]"),
+            "the attempt reference line must be stamped: {rp}"
+        );
     }
 
     #[test]

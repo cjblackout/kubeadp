@@ -438,23 +438,107 @@ impl EmulatingEngine {
 
     /// Emulated fork: a new run seeded from the source run's context (fresh
     /// id, the source's conversation id, a copied worktree), registered in the
-    /// run registry. Returns the new run id.
+    /// run registry. When the source is a real job (its id resolves to a job
+    /// row), the fork also gets its own finished, idle job record so the
+    /// operator's controller can create a child Job and the fork is readable
+    /// like any job (SPEC 3.6). Returns the new run/job id.
     async fn emulated_fork(&self, from: &Run) -> Result<RunId, EngineError> {
         let seq = self.fork_seq.fetch_add(1, Ordering::Relaxed);
         let new_id = format!("{}-fork-{seq}", from.id);
-
         let new_workdir = fork_workdir(&from.workdir, &new_id)?;
-        copy_worktree(&from.workdir, &new_workdir).map_err(|e| {
-            EngineError::Internal(format!(
-                "failed to copy worktree for fork '{}': {e}",
-                new_id
-            ))
-        })?;
+
+        // The state root is needed before the new run exists (to read the
+        // source job row): derive it from the source run, falling back to the
+        // attached worker config.
+        let state_root =
+            find_state_root(from).or_else(|| self.config().map(|c| c.state_root.clone()));
+        // Read the source job row up front (if any): a fork of a real job is a
+        // real job again, and the fork's worktree is built as a linked git
+        // worktree of the project repository at the source HEAD, carrying the
+        // source's uncommitted state over (SPEC 3.6).
+        let src_meta = state_root
+            .as_deref()
+            .and_then(|r| crate::core::job::JobMetadata::load(r, &from.id).ok());
+        let src = src_meta.as_ref();
+
+        // Capture the source's uncommitted tracked changes (modified/staged/
+        // deleted) before the new worktree exists; empty for a clean or
+        // non-git source.
+        let carried = crate::core::git::worktree_carried_changes(&from.workdir).unwrap_or_default();
+
+        let (new_workdir, base_ref) = match src {
+            // A JOB fork needs a real git worktree: the source must be a git
+            // worktree with a HEAD, and the project repository must hold that
+            // commit. A source that is not a git worktree is a hard error --
+            // there is no faithful way to fork it as a job.
+            Some(src) => {
+                let head = crate::core::git::worktree_head_sha(&from.workdir).ok_or_else(|| {
+                    EngineError::AgentRun(crate::core::error::AgentRunError::invalid(
+                        "fork_source_not_git",
+                        format!(
+                            "cannot fork job '{}': its worktree at {} is not a git worktree (no HEAD). Forks require a git source.",
+                            from.id,
+                            from.workdir.display()
+                        ),
+                    ))
+                })?;
+                let config = self.config().ok_or_else(|| {
+                    EngineError::Internal(format!(
+                        "cannot fork job '{}': no worker configuration available to resolve its repository",
+                        from.id
+                    ))
+                })?;
+                let repo_dir = crate::core::repos::project_git_repo(&config, &src.project);
+                // create_worktree validates `head` against `repo_dir`, resolves
+                // it to a SHA and runs `git worktree add -b agent-run/<new_id>`;
+                // on any failure it tears the partial state down here so the
+                // branch / destination do not leak.
+                let resolved = (|| -> anyhow::Result<()> {
+                    let _resolved_sha = crate::core::git::create_worktree(
+                        &repo_dir,
+                        &new_workdir,
+                        &format!("agent-run/{new_id}"),
+                        &head,
+                    )?;
+                    // The worktree is checked out at the same commit as the
+                    // source HEAD, so the source's uncommitted diff applies
+                    // cleanly and the fork keeps the exact staged/unstaged/
+                    // deleted state, plus every untracked file.
+                    crate::core::git::worktree_apply_carried(&new_workdir, &carried)?;
+                    crate::core::git::worktree_copy_untracked(&from.workdir, &new_workdir)?;
+                    Ok(())
+                })();
+                if let Err(e) = resolved {
+                    let _ =
+                        crate::core::git::delete_branch(&repo_dir, &format!("agent-run/{new_id}"));
+                    let _ = std::fs::remove_dir_all(&new_workdir);
+                    return Err(EngineError::Internal(format!(
+                        "failed to build fork worktree for '{}': {e:#}",
+                        new_id
+                    )));
+                }
+                // The fork's base is the concrete commit it sits on (the source
+                // HEAD): storing the literal ref would re-resolve to the fork's
+                // own moving HEAD and hide the carried work on diff/review.
+                (new_workdir.clone(), head)
+            }
+            // A bare run (no source job row) is forked as before: a plain
+            // directory copy, registered as a run only (no job record).
+            None => {
+                copy_worktree(&from.workdir, &new_workdir).map_err(|e| {
+                    EngineError::Internal(format!(
+                        "failed to copy worktree for fork '{}': {e}",
+                        new_id
+                    ))
+                })?;
+                (new_workdir.clone(), String::new())
+            }
+        };
 
         let mut new_run = from.clone();
         new_run.id = new_id.clone();
         new_run.status = RunStatus::Pending;
-        new_run.workdir = new_workdir;
+        new_run.workdir = new_workdir.clone();
         new_run.started_at = None;
         new_run.ended_at = None;
         new_run.exit = None;
@@ -464,9 +548,58 @@ impl EmulatingEngine {
             "forked_from_context": from.context_id,
         });
         self.runs.register(new_run.clone());
-        if let Some(state_root) = find_state_root(&new_run) {
-            if let Ok(db) = crate::state::StateDb::open(&state_root) {
+        if let Some(state_root) = &state_root {
+            if let Ok(db) = crate::state::StateDb::open(state_root) {
                 let _ = db.runs().register(new_run);
+            }
+            // A fork of a real job is itself a real, finished, idle job: write
+            // its own job record (own worktree + branch, `forked_from` the
+            // source, no conversation) so it is readable via the job API and
+            // the operator can create a child Job for it.
+            if let Some(src) = src_meta {
+                let fork = crate::core::job::JobMetadata {
+                    job_id: new_id.clone(),
+                    project: src.project,
+                    prompt: src.prompt,
+                    resolved_prompt: src.resolved_prompt,
+                    model: src.model,
+                    effort: src.effort,
+                    sandbox: src.sandbox,
+                    mode: src.mode,
+                    add_dirs: src.add_dirs,
+                    print_timeout: src.print_timeout,
+                    created_at: chrono::Utc::now(),
+                    worktree_path: new_workdir,
+                    branch: format!("agent-run/{new_id}"),
+                    base_ref,
+                    conversation_id: None,
+                    retry_count: 0,
+                    pid: None,
+                    exit_code: Some(0),
+                    status: Some(crate::core::job::JobStatus::Done),
+                    hindsight: src.hindsight,
+                    auto_recall: src.auto_recall,
+                    auto_retain: src.auto_retain,
+                    retry_prompt: None,
+                    read_only: src.read_only,
+                    external_worktree: false,
+                    pid_start_time: None,
+                    hindsight_bank: src.hindsight_bank,
+                    proxy: src.proxy,
+                    max_runtime: src.max_runtime,
+                    started_at: None,
+                    hindsight_query: src.hindsight_query,
+                    sandbox_info: None,
+                    engine: src.engine,
+                    finished_at: Some(chrono::Utc::now()),
+                    forked_from: Some(from.id.to_string()),
+                };
+                if let Err(e) = fork.insert_new(state_root) {
+                    eprintln!(
+                        "agent-run: fork '{}': failed to record the fork job: {e}",
+                        new_id
+                    );
+                }
             }
         }
         Ok(new_id)
@@ -1403,6 +1536,506 @@ mod tests {
         assert!(
             !forked.workdir.join(".git").exists(),
             "the fork must not carry the source .git dir"
+        );
+    }
+
+    /// Build the production job layout for a fork test: a private bare repo
+    /// (`<repos_root>/proj.git`), the source job worktree as a *linked* worktree
+    /// of that repo (so its HEAD commit lives in the repo the fork is created
+    /// from), a job row for it, and a state db at a separate `state/` root that
+    /// the engine's attached config resolves (the production path, where the
+    /// source workdir's parent does not itself hold the state db). Returns the
+    /// engine (with the config attached) plus the paths the tests assert on.
+    async fn fork_job_fixture(
+        job_id: &str,
+    ) -> (
+        Arc<EngineRunRegistry>,
+        EmulatingEngine,
+        tempfile::TempDir,
+        PathBuf, // state_root
+        PathBuf, // source worktree
+        PathBuf, // bare repo
+        String,  // source HEAD sha (before the fork)
+    ) {
+        use crate::core::job::{JobMetadata, JobStatus};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let state_root = root.join("state");
+        let workspace_root = root.join("ws");
+        let repos_root = root.join("repos");
+        let src = root.join("work");
+        let repo = repos_root.join("proj.git");
+        for d in [
+            &state_root,
+            &workspace_root,
+            &repos_root,
+            src.parent().unwrap(),
+        ] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .args([
+                    "-c",
+                    "user.name=emulate-fork-test",
+                    "-c",
+                    "user.email=fork@test.local",
+                ])
+                .args(args)
+                .env("GIT_AUTHOR_NAME", "emulate-fork-test")
+                .env("GIT_AUTHOR_EMAIL", "fork@test.local")
+                .env("GIT_COMMITTER_NAME", "emulate-fork-test")
+                .env("GIT_COMMITTER_EMAIL", "fork@test.local")
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "git {args:?} failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+
+        // Private bare repo with a `main` branch carrying one commit.
+        git(&[
+            "init",
+            "--bare",
+            "-b",
+            "main",
+            repo.to_string_lossy().as_ref(),
+        ]);
+        git(&[
+            "init",
+            "-b",
+            "main",
+            workspace_root.to_string_lossy().as_ref(),
+        ]);
+        std::fs::write(workspace_root.join("a.txt"), "a\n").unwrap();
+        std::fs::write(workspace_root.join("b.txt"), "b\n").unwrap();
+        git(&["-C", workspace_root.to_string_lossy().as_ref(), "add", "-A"]);
+        git(&[
+            "-C",
+            workspace_root.to_string_lossy().as_ref(),
+            "commit",
+            "-m",
+            "init",
+        ]);
+        git(&[
+            "-C",
+            workspace_root.to_string_lossy().as_ref(),
+            "push",
+            repo.to_string_lossy().as_ref(),
+            "main",
+        ]);
+        // The source job worktree: a linked worktree of the private repo.
+        git(&[
+            "-C",
+            repo.to_string_lossy().as_ref(),
+            "worktree",
+            "add",
+            "-b",
+            "agent-run/r-fork",
+            src.to_string_lossy().as_ref(),
+            "main",
+        ]);
+
+        // The state db (resolved by the attached config's state_root).
+        crate::state::StateDb::open(&state_root).unwrap();
+        let source = JobMetadata {
+            job_id: job_id.to_string(),
+            project: "proj".to_string(),
+            prompt: "build it".to_string(),
+            resolved_prompt: "build it".to_string(),
+            model: Some("m-1".to_string()),
+            effort: Some("high".to_string()),
+            sandbox: true,
+            mode: "code".to_string(),
+            add_dirs: vec![],
+            print_timeout: None,
+            created_at: chrono::Utc::now(),
+            worktree_path: src.clone(),
+            branch: "agent-run/r-fork".to_string(),
+            base_ref: "main".to_string(),
+            conversation_id: Some("ctx-f".to_string()),
+            retry_count: 0,
+            pid: None,
+            exit_code: Some(0),
+            status: Some(JobStatus::Done),
+            hindsight: None,
+            auto_recall: None,
+            auto_retain: None,
+            retry_prompt: None,
+            read_only: false,
+            external_worktree: false,
+            pid_start_time: None,
+            hindsight_bank: None,
+            proxy: None,
+            max_runtime: None,
+            started_at: None,
+            hindsight_query: None,
+            sandbox_info: None,
+            engine: Some("mock".to_string()),
+            finished_at: None,
+            forked_from: None,
+        };
+        source.insert_new(&state_root).unwrap();
+
+        let config = crate::core::config::Config {
+            state_root,
+            workspace_root,
+            repos_root,
+            ..Default::default()
+        };
+        let runs = Arc::new(EngineRunRegistry::default());
+        let calls: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let inner = Arc::new(MockInner::new("mock", &[], &[], calls));
+        let engine = EmulatingEngine::new_over_with(inner, Arc::clone(&runs));
+        engine.set_config(Arc::new(config));
+
+        let src_head = git(&["-C", src.to_string_lossy().as_ref(), "rev-parse", "HEAD"]);
+        let state_ret = root.join("state");
+        (runs, engine, tmp, state_ret, src, repo, src_head)
+    }
+
+    /// A job fork builds a REAL git worktree on `agent-run/<id>` at the source
+    /// HEAD and carries the source's uncommitted state (tracked diff + untracked
+    /// files) over; it also writes a finished/idle job record (KA-138).
+    #[tokio::test]
+    async fn emulated_fork_of_a_job_creates_a_git_worktree_and_job_record() {
+        use crate::core::job::{JobMetadata, JobStatus};
+
+        let (runs, engine, _tmp, state_root, src, repo, src_head) =
+            fork_job_fixture("r-fork").await;
+        // The source has uncommitted state: a tracked modification, a tracked
+        // deletion and a new untracked file.
+        std::fs::write(src.join("a.txt"), "a\nforked\n").unwrap();
+        std::fs::remove_file(src.join("b.txt")).unwrap();
+        std::fs::write(src.join("untracked.txt"), "new\n").unwrap();
+
+        let mut from = Run::new("r-fork", RunKind::Job, &src);
+        from.context_id = Some("ctx-f".to_string());
+        from.engine = "mock".to_string();
+        let placeholder = Run::new("r-fork:pending", RunKind::Job, &src);
+        let new_id = engine.fork(&placeholder, &from).await.unwrap();
+        assert!(new_id.starts_with("r-fork-fork-"), "{new_id}");
+
+        let forked = runs.lookup(&new_id).expect("forked run must be registered");
+        let fwt = &forked.workdir;
+
+        // The fork worktree is a real git worktree (not a plain copy).
+        let gitout = |args: &[&str]| -> String {
+            let out = std::process::Command::new("git")
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "git {args:?} failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        assert_eq!(
+            gitout(&[
+                "-C",
+                fwt.to_string_lossy().as_ref(),
+                "rev-parse",
+                "--abbrev-ref",
+                "HEAD",
+            ]),
+            format!("agent-run/{new_id}"),
+            "the fork worktree must be checked out on its own branch"
+        );
+        // The carried tracked diff (modified + deleted) and the untracked file.
+        let diff = gitout(&["-C", fwt.to_string_lossy().as_ref(), "diff", "HEAD"]);
+        assert!(
+            diff.contains("forked"),
+            "the carried modification must be present in the fork diff: {diff}"
+        );
+        assert!(
+            !fwt.join("b.txt").exists(),
+            "the carried deletion must be present (b.txt removed)"
+        );
+        assert!(
+            fwt.join("untracked.txt").exists(),
+            "the untracked file must be copied to the fork"
+        );
+
+        // The job record: finished/idle, its own worktree + branch, forked_from
+        // the source, base pinned at the source HEAD.
+        let row = JobMetadata::load(&state_root, &new_id).expect("fork job record must exist");
+        assert_eq!(row.forked_from.as_deref(), Some("r-fork"));
+        assert_eq!(row.status, Some(JobStatus::Done));
+        assert_eq!(row.exit_code, Some(0));
+        assert_eq!(
+            row.conversation_id, None,
+            "a fork starts without a conversation"
+        );
+        assert_eq!(row.retry_count, 0);
+        assert_eq!(row.branch, format!("agent-run/{new_id}"));
+        assert_eq!(row.worktree_path, forked.workdir);
+        assert_eq!(row.project, "proj");
+        assert_eq!(row.model.as_deref(), Some("m-1"));
+        assert_eq!(row.engine.as_deref(), Some("mock"));
+        assert_eq!(
+            row.base_ref, src_head,
+            "the fork is pinned at the source HEAD"
+        );
+        assert!(
+            gitout(&[
+                "-C",
+                repo.to_string_lossy().as_ref(),
+                "rev-parse",
+                "--verify",
+                &format!("refs/heads/agent-run/{new_id}"),
+            ])
+            .chars()
+            .all(|c| c.is_ascii_hexdigit()),
+            "the fork branch must be a real ref in the project repo"
+        );
+    }
+
+    /// A commit on the fork's branch lands on the fork only: the source
+    /// worktree, its branch and its uncommitted state are untouched (KA-138).
+    #[tokio::test]
+    async fn emulated_fork_commit_is_isolated_from_the_source() {
+        let (_runs, engine, _tmp, _state_root, src, repo, src_head) =
+            fork_job_fixture("r-fork").await;
+        std::fs::write(src.join("a.txt"), "a\nforked\n").unwrap();
+        std::fs::write(src.join("untracked.txt"), "new\n").unwrap();
+
+        let mut from = Run::new("r-fork", RunKind::Job, &src);
+        from.engine = "mock".to_string();
+        let placeholder = Run::new("r-fork:pending", RunKind::Job, &src);
+        let new_id = engine.fork(&placeholder, &from).await.unwrap();
+        let fwt = _runs
+            .lookup(&new_id)
+            .expect("forked run must be registered")
+            .workdir;
+
+        // Commit the fork's carried changes on its own branch.
+        assert!(
+            crate::core::git::commit_uncommitted_changes(&fwt, &new_id, "carry").unwrap(),
+            "the fork's uncommitted work must be committable"
+        );
+        let rev = |args: &[&str]| -> String {
+            let out = std::process::Command::new("git")
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "git {args:?} failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        let fork_tip = rev(&[
+            "-C",
+            repo.to_string_lossy().as_ref(),
+            "rev-parse",
+            &format!("refs/heads/agent-run/{new_id}"),
+        ]);
+        assert_ne!(
+            fork_tip, src_head,
+            "the fork branch must move past the source HEAD"
+        );
+
+        // The source is untouched: same HEAD, same branch tip, same file state.
+        let src_head_after = rev(&["-C", src.to_string_lossy().as_ref(), "rev-parse", "HEAD"]);
+        assert_eq!(src_head_after, src_head, "the source HEAD must not move");
+        let src_branch_tip = rev(&[
+            "-C",
+            repo.to_string_lossy().as_ref(),
+            "rev-parse",
+            "refs/heads/agent-run/r-fork",
+        ]);
+        assert_eq!(
+            src_branch_tip, src_head,
+            "the source branch tip must not move"
+        );
+        assert_eq!(
+            std::fs::read_to_string(src.join("a.txt")).unwrap(),
+            "a\nforked\n",
+            "the source worktree file must be unchanged"
+        );
+        assert!(
+            src.join("untracked.txt").exists(),
+            "the source untracked file must remain"
+        );
+    }
+
+    /// `clean <fork> --force` removes the fork worktree and its branch, and the
+    /// source job's worktree, branch and record survive (KA-138).
+    #[tokio::test]
+    async fn emulated_fork_clean_removes_only_the_fork() {
+        use crate::core::job::JobMetadata;
+
+        let (_runs, engine, _tmp, state_root, src, repo, _src_head) =
+            fork_job_fixture("r-fork").await;
+        std::fs::write(src.join("a.txt"), "a\nforked\n").unwrap();
+        std::fs::write(src.join("untracked.txt"), "new\n").unwrap();
+
+        let mut from = Run::new("r-fork", RunKind::Job, &src);
+        from.engine = "mock".to_string();
+        let placeholder = Run::new("r-fork:pending", RunKind::Job, &src);
+        let new_id = engine.fork(&placeholder, &from).await.unwrap();
+        let fwt = _runs
+            .lookup(&new_id)
+            .expect("forked run registered")
+            .workdir
+            .clone();
+        let fork_branch = format!("agent-run/{new_id}");
+        let config = engine.config().expect("config attached");
+
+        // The fork is dirty (carried uncommitted work), so a plain clean is
+        // refused; --force removes it.
+        let plain = crate::core::commands::clean::run(
+            &config,
+            &crate::core::args::CleanArgs {
+                job_id: new_id.clone(),
+                force: false,
+                purge_log: false,
+            },
+        );
+        assert!(
+            plain.is_err(),
+            "a dirty fork must not be removed without --force"
+        );
+
+        crate::core::commands::clean::run(
+            &config,
+            &crate::core::args::CleanArgs {
+                job_id: new_id.clone(),
+                force: true,
+                purge_log: false,
+            },
+        )
+        .unwrap();
+
+        assert!(!fwt.exists(), "the fork worktree must be removed");
+        assert!(
+            !crate::core::git::git_ref_exists(&repo, &fork_branch).unwrap(),
+            "the fork branch must be deleted"
+        );
+        assert!(
+            JobMetadata::load(&state_root, &new_id).is_err(),
+            "the fork job record must be removed"
+        );
+
+        // The source job is untouched: worktree, branch and record intact.
+        assert!(src.exists() && src.join("a.txt").exists());
+        assert!(
+            crate::core::git::git_ref_exists(&repo, "agent-run/r-fork").unwrap(),
+            "the source branch must survive"
+        );
+        let src_row = JobMetadata::load(&state_root, "r-fork").expect("source record intact");
+        assert_eq!(src_row.worktree_path, src);
+    }
+
+    /// A job whose worktree is not a git worktree cannot be forked as a job: a
+    /// clear, actionable error (KA-138).
+    #[tokio::test]
+    async fn emulated_fork_of_a_non_git_source_is_an_error() {
+        use crate::core::job::{JobMetadata, JobStatus};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let state_root = tmp.path().to_path_buf();
+        let src = tmp.path().join("work");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("a.txt"), "a\n").unwrap();
+        crate::state::StateDb::open(&state_root).unwrap();
+        let source = JobMetadata {
+            job_id: "r-plain".to_string(),
+            project: "proj".to_string(),
+            prompt: "build it".to_string(),
+            resolved_prompt: "build it".to_string(),
+            model: Some("m-1".to_string()),
+            effort: Some("high".to_string()),
+            sandbox: true,
+            mode: "code".to_string(),
+            add_dirs: vec![],
+            print_timeout: None,
+            created_at: chrono::Utc::now(),
+            worktree_path: src.clone(),
+            branch: "agent-run/r-plain".to_string(),
+            base_ref: "main".to_string(),
+            conversation_id: Some("ctx-f".to_string()),
+            retry_count: 0,
+            pid: None,
+            exit_code: Some(0),
+            status: Some(JobStatus::Done),
+            hindsight: None,
+            auto_recall: None,
+            auto_retain: None,
+            retry_prompt: None,
+            read_only: false,
+            external_worktree: false,
+            pid_start_time: None,
+            hindsight_bank: None,
+            proxy: None,
+            max_runtime: None,
+            started_at: None,
+            hindsight_query: None,
+            sandbox_info: None,
+            engine: Some("mock".to_string()),
+            finished_at: None,
+            forked_from: None,
+        };
+        source.insert_new(&state_root).unwrap();
+
+        let runs = Arc::new(EngineRunRegistry::default());
+        let calls: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let inner = Arc::new(MockInner::new("mock", &[], &[], calls));
+        let engine = EmulatingEngine::new_over_with(inner, Arc::clone(&runs));
+        engine.set_config(Arc::new(crate::core::config::Config {
+            state_root: state_root.clone(),
+            ..Default::default()
+        }));
+
+        let mut from = Run::new("r-plain", RunKind::Job, &src);
+        from.engine = "mock".to_string();
+        let placeholder = Run::new("r-plain:pending", RunKind::Job, &src);
+        let err = engine.fork(&placeholder, &from).await.unwrap_err();
+        assert!(
+            err.to_string().contains("not a git worktree"),
+            "a non-git source must give a clear error, got: {err}"
+        );
+        assert!(
+            runs.lookup("r-plain-fork-0").is_none(),
+            "a failed fork must not register a run"
+        );
+    }
+
+    /// A bare run fork (no resolvable jobs row) stays run-only: no job record.
+    #[tokio::test]
+    async fn emulated_fork_without_a_job_row_creates_no_record() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state_root = tmp.path().to_path_buf();
+        let src = state_root.join("work");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("a.txt"), "a\n").unwrap();
+        crate::state::StateDb::open(&state_root).unwrap();
+
+        let calls: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let inner = Arc::new(MockInner::new("mock", &[], &[], Arc::clone(&calls)));
+        let runs = Arc::new(EngineRunRegistry::default());
+        let engine = EmulatingEngine::new_over_with(inner, Arc::clone(&runs));
+
+        let mut from = Run::new("r-bare", RunKind::Job, &src);
+        from.engine = "mock".to_string();
+        let placeholder = Run::new("r-bare:pending", RunKind::Job, &src);
+        let new_id = engine.fork(&placeholder, &from).await.unwrap();
+
+        assert!(
+            runs.lookup(&new_id).is_some(),
+            "the fork run is still registered"
+        );
+        assert!(
+            crate::core::job::JobMetadata::load(&state_root, &new_id).is_err(),
+            "a run with no jobs row must not gain one from a fork"
         );
     }
 

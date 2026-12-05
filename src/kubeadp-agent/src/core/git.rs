@@ -98,6 +98,213 @@ pub fn diff_hardened<'c>(
     cmd
 }
 
+/// The worktree's current HEAD as a concrete commit SHA (the source's work
+/// state a fork branches from), or `None` when the directory is not a git
+/// worktree / has no HEAD (e.g. an empty repository with no commits).
+pub fn worktree_head_sha(worktree: &Path) -> Option<String> {
+    let out = crate::core::reaper::output_tracked(&mut {
+        let mut c = hardened_git();
+        c.args(["-C", &worktree.to_string_lossy(), "rev-parse", "HEAD"]);
+        c
+    })
+    .ok()?;
+    if out.status.success() {
+        let sha = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if !sha.is_empty() {
+            return Some(sha);
+        }
+    }
+    None
+}
+
+/// The worktree's uncommitted state for tracked paths (modified, staged and
+/// deleted files) as a patch: `git diff HEAD` covers index+worktree against
+/// HEAD, which is exactly the state a fork worktree branched at the same HEAD
+/// must carry over. Untracked files are NOT part of a diff; [`worktree_copy_untracked`]
+/// carries those.
+pub fn worktree_carried_changes(worktree: &Path) -> Result<String> {
+    let out = crate::core::reaper::output_tracked(&mut {
+        let mut c = hardened_git();
+        c.args([
+            "-C",
+            &worktree.to_string_lossy(),
+            "diff",
+            "HEAD",
+            "--no-ext-diff",
+        ]);
+        c
+    })
+    .with_context(|| {
+        format!(
+            "failed to read uncommitted changes in worktree {}",
+            worktree.display()
+        )
+    })?;
+    if !out.status.success() {
+        bail!(
+            "git diff HEAD failed in worktree {}: {}",
+            worktree.display(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).to_string())
+}
+
+/// Applies a carried-over change patch (from [`worktree_carried_changes`]) to
+/// a fork worktree at the same base commit, restoring the exact staged /
+/// unstaged / deleted state. An empty patch is a no-op.
+pub fn worktree_apply_carried(worktree: &Path, patch: &str) -> Result<()> {
+    if patch.trim().is_empty() {
+        return Ok(());
+    }
+    // `git apply --index -` would read the patch from stdin, but the reaper's
+    // `output_tracked` leaves stdin inherited (it only pipes stdout/stderr).
+    // Write the patch to a temp file in the worktree and apply it by path, the
+    // same way `start --from-patch` applies a patch. The file is removed on
+    // every path (a temp entry, not part of the carried state).
+    let patch_path = worktree.join(format!(".agent-fork-carry-{}", std::process::id()));
+    std::fs::write(&patch_path, patch).with_context(|| {
+        format!(
+            "failed to write carried-changes patch into {}",
+            worktree.display()
+        )
+    })?;
+    let result = (|| {
+        let out = crate::core::reaper::output_tracked(&mut {
+            let mut c = hardened_git();
+            c.args([
+                "-C",
+                &worktree.to_string_lossy(),
+                "apply",
+                "--whitespace=nowarn",
+                "--index",
+                &patch_path.to_string_lossy(),
+            ]);
+            c
+        })
+        .context("failed to run 'git apply' for a fork")?;
+        if !out.status.success() {
+            bail!(
+                "failed to carry uncommitted changes into fork worktree {}: {}",
+                worktree.display(),
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+        }
+        Ok(())
+    })();
+    let _ = std::fs::remove_file(&patch_path);
+    result
+}
+
+/// Copies every untracked file of `worktree` into `dst` (preserving the
+/// relative path). Git-ignored files are deliberately skipped. A missing
+/// source entry (a race) is ignored; a failed copy of an existing entry is a
+/// hard error.
+pub fn worktree_copy_untracked(worktree: &Path, dst: &Path) -> Result<()> {
+    let out = crate::core::reaper::output_tracked(&mut {
+        let mut c = hardened_git();
+        c.args([
+            "-C",
+            &worktree.to_string_lossy(),
+            "status",
+            "--porcelain",
+            "-z",
+        ]);
+        c
+    })
+    .with_context(|| {
+        format!(
+            "failed to list untracked files in worktree {}",
+            worktree.display()
+        )
+    })?;
+    if !out.status.success() {
+        bail!(
+            "git status failed in worktree {}: {}",
+            worktree.display(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    // NUL-separated porcelain records; an untracked file is `?? <path>`
+    // (or `?? <src> -> <dst>` when the status rename heuristic pairs two
+    // untracked files -- then only `<dst>` is the real path).
+    for record in out.stdout.split(|&b| b == 0) {
+        if record.is_empty() {
+            continue;
+        }
+        if &record[0..2] != b"??" {
+            continue;
+        }
+        let path_bytes = &record[3..];
+        let path_str = std::str::from_utf8(path_bytes).with_context(|| {
+            format!(
+                "untracked path in worktree {} is not valid UTF-8",
+                worktree.display()
+            )
+        })?;
+        let rel = path_str
+            .rsplit(" -> ")
+            .next()
+            .map(Path::new)
+            .ok_or_else(|| anyhow::anyhow!("malformed untracked path: {path_str}"))?;
+        if rel.has_root() {
+            continue;
+        }
+        let from = worktree.join(rel);
+        if !from.exists()
+            && !from
+                .symlink_metadata()
+                .map(|m| m.file_type().is_symlink())
+                .unwrap_or(false)
+        {
+            continue;
+        }
+        copy_tree_entry(&from, &dst.join(rel)).with_context(|| {
+            format!(
+                "failed to copy untracked {} into fork worktree {}",
+                rel.display(),
+                dst.display()
+            )
+        })?;
+    }
+    Ok(())
+}
+
+/// Recursive copy of a single untracked tree entry, recreating symlinks as
+/// symlinks (never following them) and skipping any nested `.git` entry.
+fn copy_tree_entry(from: &Path, to: &Path) -> std::io::Result<()> {
+    let meta = std::fs::symlink_metadata(from)?;
+    let ft = meta.file_type();
+    if ft.is_symlink() {
+        let target = std::fs::read_link(from)?;
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&target, to)?;
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = target;
+        }
+    } else if ft.is_dir() {
+        for entry in std::fs::read_dir(from)? {
+            let entry = entry?;
+            if entry.file_name() == ".git" {
+                continue;
+            }
+            copy_tree_entry(&entry.path(), &to.join(entry.file_name()))?;
+        }
+    } else if ft.is_file() {
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::copy(from, to)?;
+    }
+    Ok(())
+}
+
 /// Reads the `gitdir:` target of a worktree's `.git` file when it is a file
 /// (a linked worktree) whose first line has the expected shape. Returns
 /// `None` for a directory `.git`, a missing/malformed file, or a line that is

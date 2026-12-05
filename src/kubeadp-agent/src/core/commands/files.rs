@@ -541,6 +541,8 @@ mod tests {
             sandbox_info: None,
             engine: None,
             finished_at: None,
+
+            forked_from: None,
         };
         let config = Config {
             state_root: temp.path().join("state"),

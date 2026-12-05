@@ -164,6 +164,13 @@ pub struct JobMetadata {
     /// this column existed (treated as "unknown", never fabricated).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finished_at: Option<DateTime<Utc>>,
+    /// The job id this row was forked from. `Some` only for fork job records:
+    /// a finished, idle copy of the source worktree with its own worktree and
+    /// branch, no conversation of its own. A follow-up retry on a fork starts
+    /// a fresh conversation whose first prompt is the compact summary of the
+    /// source job (SPEC 3.6). `None` for every non-fork job.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forked_from: Option<String>,
 }
 
 /// Serde hook for [`JobMetadata::proxy`]: every JSON rendering carries the
@@ -264,6 +271,7 @@ pub(crate) fn row_to_job(row: &Row<'_>) -> rusqlite::Result<JobMetadata> {
                 (v.rem_euclid(1_000_000_000)) as u32,
             )
         }),
+        forked_from: row.get(34)?,
     })
 }
 
@@ -593,6 +601,17 @@ pub fn compute_status(meta: &JobMetadata, state_root: &Path) -> JobStatus {
     // 2. If the job was explicitly marked as killed, retain that distinct status
     if meta.status == Some(JobStatus::Killed) {
         return JobStatus::Killed;
+    }
+
+    // 2a. A fork job record is a finished, idle copy of the source worktree:
+    //     it has no engine log of its own (an empty log with exit 0 would
+    //     classify Incomplete, which wrongly lets a bare retry re-run it).
+    //     Until its first retry it is simply `done` -- a finished, idle job
+    //     that takes no parallel slot and is refused for a bare retry exactly
+    //     like any other done job (SPEC 3.6). Once retried (retry_count > 0)
+    //     it classifies from its own log like any job.
+    if meta.forked_from.is_some() && meta.retry_count == 0 && meta.pid.is_none() {
+        return JobStatus::Done;
     }
 
     // 2b. A freshly created (or freshly re-claimed) job has no pid yet -- the
@@ -2999,6 +3018,8 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             }),
             engine: Some("claude".to_string()),
             finished_at: None,
+
+            forked_from: None,
         };
 
         meta.save(temp_dir.path()).unwrap();
@@ -3344,6 +3365,8 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             sandbox_info: None,
             finished_at: None,
             engine: None,
+
+            forked_from: None,
         }
     }
 
@@ -3713,6 +3736,8 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             hindsight_query: None,
             sandbox_info: None,
             engine: None,
+
+            forked_from: None,
         };
 
         let status = compute_status(&meta, temp_dir.path());
@@ -5426,6 +5451,8 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             hindsight_query: None,
             sandbox_info: None,
             engine: None,
+
+            forked_from: None,
         };
         dead_meta.save(state_root).unwrap();
 
@@ -5520,6 +5547,8 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             hindsight_query: None,
             sandbox_info: None,
             engine: None,
+
+            forked_from: None,
         };
         meta.save(state_root).unwrap();
 

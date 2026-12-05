@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -753,7 +754,33 @@ func (w *Worker) handleJobSubroute(rw http.ResponseWriter, req *http.Request, p,
 	case m == http.MethodPost && action == "compact":
 		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"compacted": true}})
 	case m == http.MethodPost && action == "fork":
-		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"run_id": "fork-123"}})
+		// A job fork creates a real worker job record: a finished, idle git
+		// worktree on its own branch (agent-run/<id>) at the source HEAD,
+		// carrying the source's uncommitted state. The controller then reads
+		// the record via GET and creates the child Job CR.
+		w.mu.Lock()
+		seq := atomic.AddUint64(&w.jobSeq, 1)
+		forkID := fmt.Sprintf("%s-fork-%08x", job.JobID, seq)
+		fork := *job
+		fork.JobID = forkID
+		fork.Status = "done"
+		fork.ConversationID = ""
+		fork.StartedAt = ""
+		fork.CompletedAt = job.CompletedAt
+		fork.FinishedAt = job.FinishedAt
+		fork.Origin = "fork"
+		fork.Live = nil
+		fork.Branch = "agent-run/" + forkID
+		if src := job.Worktree; src != "" {
+			fork.Worktree = filepath.Join(filepath.Dir(src), filepath.Base(src)+"-fork")
+		}
+		w.jobs[forkID] = &fork
+		w.mu.Unlock()
+		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{
+			"job_id":      job.JobID,
+			"run_id":      forkID,
+			"forked_from": job.JobID,
+		}})
 	case m == http.MethodPost && action == "revert":
 		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"reverted": true}})
 	case m == http.MethodGet && action == "todo":

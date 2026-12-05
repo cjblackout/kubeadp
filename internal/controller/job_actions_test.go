@@ -5,6 +5,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -255,6 +256,89 @@ func TestForkOfEngineSessionCreatesNoJob(t *testing.T) {
 		}
 	}
 	if got := job.Status.Actions[len(job.Status.Actions)-1].Result; !strings.Contains(got, "child-fork-12345") || !strings.Contains(got, "no Job created") {
+		t.Fatalf("fork result = %q", got)
+	}
+}
+
+// A fork that produces a real worker job record (readable via GET /jobs/<id>)
+// must create the bound child Job CR, labelled kubeadp.io/forked-from with the
+// fork's job id attached.
+func TestForkOfWorkerJobCreatesChildJob(t *testing.T) {
+	const forkID = "childfork12345"
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/fork"):
+			_, _ = w.Write([]byte(fmt.Sprintf(`{"data":{"job_id":"parent-w-job","run_id":"%s","forked_from":"parent-w-job"}}`, forkID)))
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/jobs/"+forkID):
+			_, _ = w.Write([]byte(fmt.Sprintf(`{"job":{"job_id":"%s","status":"done"}}`, forkID)))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
+		Status:     kubeadpv1alpha1.AgentStatus{URL: srv.URL},
+	}
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "kubeadp-default-test-agent", Namespace: "default"},
+		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("token")},
+	}
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "parent-job", Namespace: "default"},
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "test-agent"},
+			ActionRequests: []kubeadpv1alpha1.JobActionRequest{
+				{ID: "fork-1", Type: "fork"},
+			},
+		},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase: kubeadpv1alpha1.JobPhaseRunning,
+			JobID: "parent-w-job",
+		},
+	}
+
+	cl := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(agent, secret, job).
+		WithStatusSubresource(job).
+		Build()
+
+	reconciler := &JobReconciler{Client: cl, Scheme: scheme}
+	changed, err := reconciler.reconcileJobActions(context.Background(), job)
+	if err != nil {
+		t.Fatalf("reconcileJobActions failed: %v", err)
+	}
+	if !changed {
+		t.Fatalf("expected changed=true")
+	}
+
+	var child *kubeadpv1alpha1.Job
+	childList := &kubeadpv1alpha1.JobList{}
+	if err := cl.List(context.Background(), childList); err != nil {
+		t.Fatalf("List jobs failed: %v", err)
+	}
+	for i := range childList.Items {
+		if childList.Items[i].Name != "parent-job" {
+			child = &childList.Items[i]
+		}
+	}
+	if child == nil {
+		t.Fatalf("expected a child Job CR for the forked worker job; got %+v", childList.Items)
+	}
+	if child.Labels[kubeadpv1alpha1.LabelForkedFrom] != "parent-job" {
+		t.Fatalf("child Job missing forked-from label: %v", child.Labels)
+	}
+	if child.Spec.Attach == nil || child.Spec.Attach.JobID != forkID {
+		t.Fatalf("child Job must attach the forked worker job %s, got %+v", forkID, child.Spec.Attach)
+	}
+	if got := job.Status.Actions[len(job.Status.Actions)-1].Result; !strings.Contains(got, "forked: "+forkID) || strings.Contains(got, "no Job created") {
 		t.Fatalf("fork result = %q", got)
 	}
 }

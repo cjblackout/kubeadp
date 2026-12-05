@@ -151,6 +151,8 @@ Be specific: cite file and line. If the diff is fine, say so.\n\n\
         // reviews (an agy review of a claude job must drive claude).
         engine: target.engine.clone(),
         finished_at: None,
+
+        forked_from: None,
     };
 
     // Enforce the same max-parallel limit `start` applies before

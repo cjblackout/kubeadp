@@ -1246,6 +1246,7 @@ async fn dead_pid_job_returns_computed_self_terminated_in_get_and_list() {
         sandbox_info: None,
         engine: None,
         finished_at: None,
+        forked_from: None,
     };
     meta.save(&hcfg.config.state_root).unwrap();
 
@@ -1447,6 +1448,9 @@ async fn job_control_surface_answers_usable_bodies() {
 
         // The fork registered a new run; drop it and tear the job down.
         let _ = StateDb::open(&hcfg.state_root).map(|db| db.runs().unregister(&forked));
+        // The fork also created a job record (KA-138): a real git worktree with
+        // its own branch, so tear it down the same way (worktree + branch + row).
+        teardown_job(&hcfg, &forked);
         teardown_job(&hcfg, &job_id);
     }
 }

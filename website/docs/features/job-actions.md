@@ -79,7 +79,7 @@ spec:
     - id: act-5
       type: compact
     - id: act-6
-      type: fork                       # creates a new worker job (and a new Job if the worker keeps a record for it)
+      type: fork                       # creates a new worker job record (finished idle, forked_from = this job) and a new Job bound to it
     - id: act-7
       type: review
       model: anthropic/claude-3-7-sonnet

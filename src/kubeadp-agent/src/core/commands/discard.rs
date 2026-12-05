@@ -375,6 +375,8 @@ mod tests {
             sandbox_info: None,
             engine: None,
             finished_at: None,
+
+            forked_from: None,
         };
         meta.save(&state_dir).unwrap();
         (state_dir, wt)

@@ -831,6 +831,8 @@ mod tests {
             sandbox_info: None,
             engine: None,
             finished_at: None,
+
+            forked_from: None,
         };
         meta.save(&config.state_root).unwrap();
 
@@ -1204,6 +1206,8 @@ mod tests {
             finished_at: None,
             sandbox_info: None,
             engine: None,
+
+            forked_from: None,
         };
         meta.save(&state_root).unwrap();
         let log_path = JobMetadata::log_path(&state_root, job_id);
@@ -1277,6 +1281,8 @@ mod tests {
             hindsight_query: None,
             sandbox_info: None,
             engine: None,
+
+            forked_from: None,
         };
         meta.save(&state_root).unwrap();
 
@@ -1343,6 +1349,8 @@ mod tests {
             hindsight_query: None,
             sandbox_info: None,
             engine: None,
+
+            forked_from: None,
         };
         meta.save(&state_root).unwrap();
 
@@ -1837,6 +1845,8 @@ mod tests {
             hindsight_query: None,
             sandbox_info: None,
             engine: None,
+
+            forked_from: None,
         };
         meta.save(&config.state_root).unwrap();
         let log_path = JobMetadata::log_path(&config.state_root, job_id);
