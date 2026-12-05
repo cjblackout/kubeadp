@@ -377,7 +377,7 @@ impl Engine for ClaudeEngine {
             &self.binary,
             &self.mode,
             &run,
-            None,
+            spec.conversation_id.as_deref(),
             &spec.prompt,
             events.clone(),
             session_id.clone(),

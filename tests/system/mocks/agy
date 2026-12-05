@@ -47,12 +47,16 @@ def cmd_job(flags, positional):
     workdir = common.worktree_from_args(flags, positional, os.getcwd())
     if prompt == "/usage":
         common.invocation_log("agy", argv_orig, "quota-usage", None, 0)
-        sys.stdout.write(
+        usage_text = (
             "Gemini Models\tWeekly Limit Remaining\t95%\t2026-09-30T17:45:53Z\n"
             "Gemini Models\tFive Hour Limit Remaining\t100%\t2026-09-30T21:31:52Z\n"
             "Claude and GPT models\tWeekly Limit Remaining\t100%\t2026-10-07T16:52:58Z\n"
             "Claude and GPT models\tFive Hour Limit Remaining\t100%\t2026-09-30T21:52:58Z\n"
         )
+        if flags.get("--output-format") == "json":
+            sys.stdout.write(json.dumps({"status": "SUCCESS", "response": usage_text}) + "\n")
+        else:
+            sys.stdout.write(usage_text)
         sys.stdout.flush()
         sys.exit(0)
     scen_name = common.scenario_from(prompt) or os.environ.get(
@@ -203,12 +207,16 @@ def main():
             prompt = first
     if prompt == "/usage":
         common.invocation_log("agy", argv_orig, "quota-usage", None, 0)
-        sys.stdout.write(
+        usage_text = (
             "Gemini Models\tWeekly Limit Remaining\t95%\t2026-09-30T17:45:53Z\n"
             "Gemini Models\tFive Hour Limit Remaining\t100%\t2026-09-30T21:31:52Z\n"
             "Claude and GPT models\tWeekly Limit Remaining\t100%\t2026-10-07T16:52:58Z\n"
             "Claude and GPT models\tFive Hour Limit Remaining\t100%\t2026-09-30T21:52:58Z\n"
         )
+        if flags.get("--output-format") == "json":
+            sys.stdout.write(json.dumps({"status": "SUCCESS", "response": usage_text}) + "\n")
+        else:
+            sys.stdout.write(usage_text)
         sys.stdout.flush()
         sys.exit(0)
     scen_name = common.scenario_from(prompt)
