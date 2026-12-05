@@ -1314,14 +1314,15 @@ pub fn run_internal_runner(
     let exit_status = match child.wait() {
         Ok(s) => s,
         Err(e) if e.raw_os_error() == Some(libc::ECHILD) => {
-            crate::core::reaper::untrack_child(pid);
-            crate::core::reaper::wait_stashed_exit(pid, Duration::from_secs(10))
-                .map(|reaped| reaped.into_exit_status())
-                .ok_or_else(|| {
-                    anyhow::anyhow!(
+            match crate::core::reaper::wait_stashed_exit(pid, Duration::from_secs(10)) {
+                Some(reaped) => reaped.into_exit_status(),
+                None => {
+                    crate::core::reaper::untrack_child(pid);
+                    return Err(anyhow::anyhow!(
                         "child {pid} was reaped by the concurrent zombie reaper before its exit status was recorded"
-                    )
-                })?
+                    ));
+                }
+            }
         }
         Err(e) => {
             return Err(anyhow::anyhow!("Failed to wait on child process: {e}"));
@@ -1346,9 +1347,6 @@ pub fn run_internal_runner(
     // by now; anything still running is left behind and reparents to the
     // next reaping ancestor when this monitor exits.
     drain_orphans();
-    // The monitor no longer owns this pid: from here on the reaper may reap
-    // anything (idempotent if the ECHILD arm above already untracked it).
-    crate::core::reaper::untrack_child(pid);
 
     // Update metadata with final results
     meta.exit_code = Some(exit_code);
@@ -1410,6 +1408,10 @@ pub fn run_internal_runner(
             false
         }
     };
+    // Keep the child tracked until `save_final_status_unless_killed` has
+    // persisted `exit_code` so readers never observe an untracked child with
+    // `exit_code == None`.
+    crate::core::reaper::untrack_child(pid);
     // If the update was skipped, the row already carries `killed` (or a newer
     // retry attempt owns it) -- keep the in-memory status consistent with
     // what is on disk for the code below (retain gating, log messages). A

@@ -558,11 +558,23 @@ pub(crate) fn is_job_process_cmdline(pid: u32) -> bool {
     crate::core::commands::kill::cmdline_matches_expected_targets(&bytes, EXPECTED)
 }
 
+/// Returns `true` when `meta` has a tracked PID whose waiter in this process
+/// has not yet recorded `exit_code`.
+pub fn is_exit_pending_in_waiter(meta: &JobMetadata) -> bool {
+    meta.pid.is_some_and(|pid| {
+        meta.exit_code.is_none()
+            && meta.status == Some(JobStatus::Running)
+            && crate::core::reaper::is_tracked(pid)
+    })
+}
+
 /// Computes the live job status.
 ///
 /// Precedence:
 /// 1. If PID is recorded and alive in `/proc/<pid>`, status is `JobStatus::Running`.
 /// 2. If the job was explicitly marked as `JobStatus::Killed`, status is `JobStatus::Killed`.
+///    (2c) If `is_exit_pending_in_waiter(meta)` holds (PID is tracked by a waiter in this
+///    process and `exit_code` is not yet recorded), status stays `JobStatus::Running`.
 /// 3. Otherwise (PID dead or unrecorded), the status is derived from the
 ///    recorded exit code and the captured log (`determine_status_from_signals`):
 ///    - A structured SUCCESS with non-empty response text is the only thing
@@ -635,13 +647,8 @@ pub fn compute_status(meta: &JobMetadata, state_root: &Path) -> JobStatus {
     //     Only applies when a waiter in this process is actively tracking the
     //     pid (`reaper::is_tracked(pid)`), so tests/launch paths without a
     //     waiter and jobs after a worker restart classify immediately.
-    if let Some(pid) = meta.pid {
-        if meta.exit_code.is_none()
-            && meta.status == Some(JobStatus::Running)
-            && crate::core::reaper::is_tracked(pid)
-        {
-            return JobStatus::Running;
-        }
+    if is_exit_pending_in_waiter(meta) {
+        return JobStatus::Running;
     }
 
     let log_path = JobMetadata::log_path(state_root, &meta.job_id);
@@ -732,11 +739,18 @@ pub fn compute_live_info_with_home(
     if status.is_terminal() {
         return None;
     }
-    let raw_pid_alive = meta.pid.is_some_and(is_pid_alive);
-    let pid_start_time_match = match (meta.pid, meta.pid_start_time) {
-        (Some(pid), Some(stored)) if raw_pid_alive => get_process_start_time(pid) == Some(stored),
-        (Some(_), None) if raw_pid_alive => true,
-        _ => false,
+    let exit_pending = is_exit_pending_in_waiter(meta);
+    let raw_pid_alive = meta.pid.is_some_and(is_pid_alive) || exit_pending;
+    let pid_start_time_match = if exit_pending {
+        true
+    } else {
+        match (meta.pid, meta.pid_start_time) {
+            (Some(pid), Some(stored)) if raw_pid_alive => {
+                get_process_start_time(pid) == Some(stored)
+            }
+            (Some(_), None) if raw_pid_alive => true,
+            _ => false,
+        }
     };
     let pid_alive = raw_pid_alive && (meta.pid_start_time.is_none() || pid_start_time_match);
     let log_path = JobMetadata::log_path(state_root, &meta.job_id);
@@ -5701,5 +5715,49 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
                 "{engine} must converge to Done when no waiter is tracked after worker restart"
             );
         }
+    }
+
+    #[test]
+    fn compute_live_info_reports_alive_while_waiter_is_tracked() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let state_root = temp_dir.path();
+
+        let job_id = "job-live-tracked-dead-pid";
+        let log_path = JobMetadata::log_path(state_root, job_id);
+        std::fs::create_dir_all(log_path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &log_path,
+            r#"{"type":"result","subtype":"success","is_error":false,"result":"ok"}"#,
+        )
+        .unwrap();
+
+        let fake_pid = 999_998;
+        crate::core::reaper::track_child(fake_pid);
+        let mut meta = make_test_metadata(job_id, "workspace", 0);
+        meta.engine = Some("claude".to_string());
+        meta.pid = Some(fake_pid);
+        meta.pid_start_time = Some(123_456);
+        meta.status = Some(JobStatus::Running);
+        meta.exit_code = None;
+
+        let status = compute_status(&meta, state_root);
+        assert_eq!(status, JobStatus::Running);
+        let live = compute_live_info(&meta, status, state_root).expect("Running job has live info");
+        assert!(
+            live.pid_alive,
+            "tracked dead pid must report pid_alive=true while waiter is still recording exit_code"
+        );
+        assert!(
+            live.pid_start_time_match,
+            "tracked dead pid must report pid_start_time_match=true while waiter is still recording exit_code"
+        );
+
+        crate::core::reaper::untrack_child(fake_pid);
+        let status_after = compute_status(&meta, state_root);
+        assert_eq!(status_after, JobStatus::Done);
+        assert!(
+            compute_live_info(&meta, status_after, state_root).is_none(),
+            "terminal job must have no live info"
+        );
     }
 }
