@@ -9,7 +9,7 @@ A kubeadp release produces the following artifacts:
 | Artifact | Registry | Example |
 |----------|----------|---------|
 | Controller image | `ghcr.io/cjblackout/kubeadp` | `:v0.1.0` |
-| kubeadp-agent server image | `ghcr.io/cjblackout/kubeadp-agent` | `:2026.11.64` |
+| kubeadp-agent server image | `ghcr.io/cjblackout/kubeadp-agent` | `:2026.12.4` |
 | Agent Devbox image | `ghcr.io/cjblackout/kubeadp-devbox` | `:v0.1.0` |
 | Helm chart | `oci://ghcr.io/cjblackout/helm-charts/kubeadp` | `0.1.0` |
 | GitHub Release | github.com/cjblackout/kubeadp/releases | `v0.1.0` |

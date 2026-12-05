@@ -2,10 +2,10 @@
 
 This document lists the architectural constraints, design limitations, and operational boundaries of the agent-run system.
 
-1. **No HTTP authentication**
-   - *Statement*: The HTTP API server implements no native authentication or authorization mechanisms.
-   - *Impact*: Any process capable of routing traffic to port 8002 can submit commands and launch jobs.
-   - *Workaround*: Enforce strict access control via Kubernetes `CiliumNetworkPolicy` and network segmentation.
+1. **Optional unauthenticated mode (`KUBEADP_API_ALLOW_UNAUTHENTICATED`)**
+   - *Statement*: By default, servers refuse to start without a bearer token (`KUBEADP_API_TOKEN_FILE` / `AGENT_ORCHESTRATE_TOKEN_FILE`). Setting `KUBEADP_API_ALLOW_UNAUTHENTICATED=true` disables bearer enforcement on `/api/v1` and `/metrics` (A2A routes still require jobset HMAC credentials).
+   - *Impact*: When `api_allow_unauthenticated` is enabled, any process capable of routing traffic to port 8002 can call `/api/v1`.
+   - *Workaround*: Provide `KUBEADP_API_TOKEN_FILE` in production and enforce Kubernetes `CiliumNetworkPolicy`.
 
 2. **agy self-termination (`self-terminated` state)**
    - *Statement*: `agy` has been observed to exit cleanly after about 4.5-5 minutes while blocked on a long-running shell command, with no error and no signal received. A process that ends with exit status 137/143 and no structured error JSON is classified `self-terminated`, distinct from `failed`.
@@ -15,7 +15,7 @@ This document lists the architectural constraints, design limitations, and opera
 3. **Single-server SQLite state repository**
    - *Statement*: Job metadata is stored in a local SQLite file (`state.sqlite`) using WAL mode.
    - *Impact*: The API daemon cannot be scaled horizontally across multiple active replicas; concurrent writes are serialized by file locks.
-   - *Workaround*: Deploy `agent-run-api` as a single-replica Deployment with `strategy: Recreate`.
+   - *Workaround*: Deploy the server (`kubeadp-agent`) as a single-replica Deployment with `strategy: Recreate`.
 
 4. **Synchronous parallel capacity refusal**
    - *Statement*: The server does not maintain a submission queue for jobs exceeding `AGENT_RUN_MAX_PARALLEL`.
@@ -61,3 +61,8 @@ This document lists the architectural constraints, design limitations, and opera
     - *Statement*: `agent-run log` and `agent-run tail` emit captured job logs as raw text combining `agent-run` prefixed lines and `agy` NDJSON event streams. Neither the CLI nor the server performs human-readable formatting or pretty-printing, and none is planned.
     - *Impact*: Reviewing execution progress directly from terminal output requires reading raw JSON records or piping the stream through external tools.
     - *Workaround*: Filter structured step updates using `jq`: `agent-run log <id> | grep '^{' | jq -c 'select(.event=="step_update") | .step_update | {step_index,state,step_type,tool_name}'`.
+
+13. **Engine-specific model listing and remote-control facility gaps**
+    - *Statement*: `GET /api/v1/models`, `/api/v1/remote-control/*`, and `/api/v1/auth/status` dispatch through the target engine's native facility. `claude` exposes no `models` subcommand or static model catalog (`list_models` reads the `ANTHROPIC_MODEL`/`CLAUDE_MODEL` environment instead), and `claude`/`opencode` remote control and `opencode` auth-restored state depend on the engine's own daemon (`remote-control`) / config, so results vary by engine.
+    - *Impact*: A `claude`-only deployment gets an empty model list through `/api/v1/models`, and remote-control status reflects the engine's own pid-file daemon rather than the agy daemon.
+    - *Workaround*: Configure explicit model IDs via `--model` / `AGENT_RUN_DEFAULT_MODEL`; manage each engine's remote-control daemon through the same endpoints (the worker resolves the configured engine).

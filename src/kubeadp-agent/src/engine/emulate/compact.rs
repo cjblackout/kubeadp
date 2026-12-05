@@ -99,17 +99,17 @@ pub fn worktree_changes(workdir: &Path, limit: usize) -> Result<Vec<String>> {
         .collect())
 }
 
-/// Produces the emulated compact summary for `run` and writes the compact
-/// record to `run_meta` table (and file next to worktree). Returns the summary.
-pub fn summarise_and_write(run: &Run, restarted_prompt: Option<&str>) -> Result<CompactSummary> {
-    let checkpoints = crate::engine::emulate::revert::checkpoint_sha(run)?;
-    let commits = recent_commits(&run.workdir, 30)?;
-    let changes = worktree_changes(&run.workdir, 50)?;
+/// Builds the emulated compact summary for a worktree: the commit history on
+/// its branch plus its current uncommitted state, one short line per entry.
+/// Pure read; does not touch the run registry or state database. A directory
+/// that is not a git worktree yields an empty list (its state line reads
+/// "no git history"), so a plain copied fork worktree still produces a
+/// usable summary.
+pub fn build_summary(workdir: &Path) -> Result<String> {
+    let commits = recent_commits(workdir, 30)?;
+    let changes = worktree_changes(workdir, 50)?;
 
     let mut lines: Vec<String> = Vec::new();
-    if let Some(ck) = &checkpoints {
-        lines.push(format!("checkpoint: {ck}"));
-    }
     if commits.is_empty() {
         lines.push("history: (no commits yet)".to_string());
     } else {
@@ -126,7 +126,30 @@ pub fn summarise_and_write(run: &Run, restarted_prompt: Option<&str>) -> Result<
             lines.push(format!("  {c}"));
         }
     }
-    let summary = lines.join("\n");
+    Ok(lines.join("\n"))
+}
+
+/// The compact summary of the worktree a fork job was copied from, used as the
+/// first-prompt context of a fork's first retry (SPEC 3.6). Returns `None`
+/// when the source worktree is gone or unreadable rather than failing: the
+/// fork must still be retryable without the context.
+pub fn source_fork_summary(workdir: &Path) -> Option<String> {
+    let summary = build_summary(workdir).ok()?;
+    if summary.trim().is_empty() {
+        return None;
+    }
+    Some(summary)
+}
+
+/// Produces the emulated compact summary for `run` and writes the compact
+/// record to `run_meta` table (and file next to worktree). Returns the summary.
+pub fn summarise_and_write(run: &Run, restarted_prompt: Option<&str>) -> Result<CompactSummary> {
+    let checkpoints = crate::engine::emulate::revert::checkpoint_sha(run)?;
+    let body = build_summary(&run.workdir)?;
+    let summary = match &checkpoints {
+        Some(ck) => format!("checkpoint: {ck}\n{body}"),
+        None => body,
+    };
 
     let continuation = restarted_prompt.unwrap_or("continue").trim();
     let next_prompt = format!("{COMPACT_PROMPT_PREFIX}\n\n{summary}\n\n{continuation}");

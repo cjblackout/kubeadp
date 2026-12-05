@@ -78,15 +78,26 @@ func TestRepoSyncUsesTheTokenOfEachReposHost(t *testing.T) {
 	if !strings.Contains(blocks[0], `token_env = "KUBEADP_GIT_TOKEN_0"`) || !strings.Contains(blocks[1], `token_env = "KUBEADP_GIT_TOKEN_1"`) || strings.Contains(blocks[2], "token_env") {
 		t.Fatalf("per-repo token_env wrong:\n%s", cfg)
 	}
-	c := buildRepoSyncContainer("--loop", "/bin/kubeadp-agent", "img", plan, "/workspace", nil, agentConfig{})
-	var names []string
-	for _, e := range c.Env {
-		if strings.HasPrefix(e.Name, GitTokenEnvPrefix) {
-			names = append(names, e.Name+"<-"+e.ValueFrom.SecretKeyRef.LocalObjectReference.Name+"/"+e.ValueFrom.SecretKeyRef.Key)
-		}
+	if !strings.Contains(blocks[0], `username_env = "KUBEADP_GIT_USERNAME_0"`) || !strings.Contains(blocks[1], `username_env = "KUBEADP_GIT_USERNAME_1"`) || strings.Contains(blocks[2], "username_env") {
+		t.Fatalf("per-repo username_env wrong:\n%s", cfg)
 	}
-	if strings.Join(names, ",") != "KUBEADP_GIT_TOKEN_0<-gh-token/password,KUBEADP_GIT_TOKEN_1<-gl-token/password" {
-		t.Fatalf("token env of the sidecar: %v", names)
+	for _, mode := range []string{"--once", "--loop"} {
+		c := buildRepoSyncContainer(mode, "/bin/kubeadp-agent", "img", plan, "/workspace", nil, agentConfig{})
+		var tokens, users []string
+		for _, e := range c.Env {
+			if strings.HasPrefix(e.Name, GitTokenEnvPrefix) {
+				tokens = append(tokens, e.Name+"<-"+e.ValueFrom.SecretKeyRef.LocalObjectReference.Name+"/"+e.ValueFrom.SecretKeyRef.Key)
+			}
+			if strings.HasPrefix(e.Name, GitUsernameEnvPrefix) {
+				users = append(users, e.Name+"<-"+e.ValueFrom.SecretKeyRef.LocalObjectReference.Name+"/"+e.ValueFrom.SecretKeyRef.Key)
+			}
+		}
+		if strings.Join(tokens, ",") != "KUBEADP_GIT_TOKEN_0<-gh-token/password,KUBEADP_GIT_TOKEN_1<-gl-token/password" {
+			t.Fatalf("token env of %s: %v", mode, tokens)
+		}
+		if strings.Join(users, ",") != "KUBEADP_GIT_USERNAME_0<-gh-token/username,KUBEADP_GIT_USERNAME_1<-gl-token/username" {
+			t.Fatalf("username env of %s: %v", mode, users)
+		}
 	}
 }
 
@@ -158,5 +169,36 @@ func TestAgentShowsWhyItsContextsAreRejected(t *testing.T) {
 	cond := meta.FindStatusCondition(got.Status.Conditions, kubeadpv1alpha1.ConditionTypeConfigValid)
 	if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != "InvalidContexts" || !strings.Contains(cond.Message, "one Secret per Git host") {
 		t.Fatalf("ConfigValid condition = %+v", cond)
+	}
+}
+
+// An Agent without a resolvable workspaceDir (no value on the Agent and no
+// templateRef) must land in a clear ConfigValid=False/InvalidWorkspaceDir
+// condition instead of looping on the Deployment "mountPath: Required value".
+func TestAgentWithoutWorkspaceDirHasInvalidWorkspaceDirCondition(t *testing.T) {
+	scheme := kubeadpTestScheme(t)
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "ag", Namespace: "ns", UID: "u"},
+		Spec:       kubeadpv1alpha1.AgentSpec{ServiceAccountName: "sa"},
+	}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Agent{}).WithObjects(agent).Build()
+	r := &AgentReconciler{Client: c, Scheme: scheme, Recorder: events.NewFakeRecorder(10)}
+	res, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: "ag", Namespace: "ns"}})
+	if err != nil {
+		t.Fatalf("a missing workspaceDir is not a reconcile error (it would be retried with backoff): %v", err)
+	}
+	if res.RequeueAfter <= 0 {
+		t.Fatalf("expected a slow requeue, got %+v", res)
+	}
+	var got kubeadpv1alpha1.Agent
+	if err := c.Get(context.Background(), types.NamespacedName{Name: "ag", Namespace: "ns"}, &got); err != nil {
+		t.Fatal(err)
+	}
+	cond := meta.FindStatusCondition(got.Status.Conditions, kubeadpv1alpha1.ConditionTypeConfigValid)
+	if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != "InvalidWorkspaceDir" {
+		t.Fatalf("ConfigValid condition = %+v", cond)
+	}
+	if !strings.Contains(cond.Message, "workspaceDir") {
+		t.Fatalf("message should name workspaceDir, got %q", cond.Message)
 	}
 }

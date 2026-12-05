@@ -40,7 +40,6 @@ type AgentSessionSpecResponse struct {
 	RepoRef              string   `json:"repoRef,omitempty"`
 	SessionID            string   `json:"sessionID,omitempty"`
 	RemoteName           string   `json:"remoteName,omitempty"`
-	Engine               string   `json:"engine,omitempty"`
 	ClaudeArgs           []string `json:"claudeArgs,omitempty"`
 	InstructionsName     string   `json:"instructionsName,omitempty"`
 	InstructionsKey      string   `json:"instructionsKey,omitempty"`
@@ -114,12 +113,11 @@ type TeamListResponse struct {
 }
 
 // CreateAgentSessionRequest represents a request to create an AgentSession.
+// The engine is always the Agent's resolved engine; it is not settable here.
 type CreateAgentSessionRequest struct {
-	Name             string `json:"name"`
-	AgentName        string `json:"agentName"`
-	Engine           string `json:"engine,omitempty"`
-	InstructionsFile string `json:"instructionsFile,omitempty"`
-	Sandbox          *bool  `json:"sandbox,omitempty"`
+	Name      string `json:"name"`
+	AgentName string `json:"agentName"`
+	Sandbox   *bool  `json:"sandbox,omitempty"`
 }
 
 // ServerAuthInfo describes the authentication mode of the server
@@ -229,9 +227,10 @@ type CreateAgentRequest struct {
 	Plugins []kubeadpv1alpha1.PluginSpec  `json:"plugins,omitempty"`
 
 	// Engine & Worker configuration
-	Engine *kubeadpv1alpha1.AgentEngine  `json:"engine,omitempty"`
-	Role   *kubeadpv1alpha1.AgentRole    `json:"role,omitempty"`
-	Worker *kubeadpv1alpha1.WorkerConfig `json:"worker,omitempty"`
+	Engine       *kubeadpv1alpha1.AgentEngine        `json:"engine,omitempty"`
+	Role         *kubeadpv1alpha1.AgentRole          `json:"role,omitempty"`
+	Worker       *kubeadpv1alpha1.WorkerConfig       `json:"worker,omitempty"`
+	Orchestrator *kubeadpv1alpha1.OrchestratorConfig `json:"orchestrator,omitempty"`
 }
 
 // CreatePersistenceConfig represents persistence settings in create request
@@ -268,6 +267,8 @@ type JobResponse struct {
 	JobID string `json:"jobId,omitempty"`
 	// Worker mirrors status.worker (the kubeadp-agent worker job state).
 	Worker *kubeadpv1alpha1.WorkerJobStatus `json:"worker,omitempty"`
+	// Stall mirrors status.stall (the stalled-job retry state).
+	Stall *kubeadpv1alpha1.JobStallStatus `json:"stall,omitempty"`
 	// ActionRequests are the declared actions (spec.actionRequests).
 	ActionRequests []kubeadpv1alpha1.JobActionRequest `json:"actionRequests,omitempty"`
 	// Actions is the history of executed actionRequests (status.actions).
@@ -332,8 +333,8 @@ type CredentialInfo struct {
 
 // QuotaInfo represents quota configuration
 type QuotaInfo struct {
-	MaxJobStarts  int32 `json:"maxJobStarts,omitempty"`
-	WindowSeconds int32 `json:"windowSeconds,omitempty"`
+	MaxJobStarts  *int32 `json:"maxJobStarts,omitempty"`
+	WindowSeconds *int32 `json:"windowSeconds,omitempty"`
 }
 
 // SkillInfo represents a skill source in API responses
@@ -357,38 +358,50 @@ type PluginInfo struct {
 	Options map[string]interface{} `json:"options,omitempty"`
 }
 
+// AgentQuotaSummary is a compact provider quota view attached to Agent responses.
+type AgentQuotaSummary struct {
+	Enforcement   kubeadpv1alpha1.QuotaEnforcement `json:"enforcement,omitempty"`
+	CanUsePercent *int32                           `json:"canUsePercent,omitempty"`
+	Violation     bool                             `json:"violation,omitempty"`
+}
+
 // AgentResponse represents an agent in API responses
 type AgentResponse struct {
-	Name               string                        `json:"name"`
-	Namespace          string                        `json:"namespace"`
-	Profile            string                        `json:"profile,omitempty"`
-	TemplateRef        *AgentReference               `json:"templateRef,omitempty"`
-	ExecutorImage      string                        `json:"executorImage,omitempty"`
-	KubeadpImage       string                        `json:"kubeadpImage,omitempty"`
-	AgentImage         string                        `json:"agentImage,omitempty"`
-	WorkspaceDir       string                        `json:"workspaceDir,omitempty"`
-	ServiceAccountName string                        `json:"serviceAccountName,omitempty"`
-	ContextsCount      int                           `json:"contextsCount"`
-	CredentialsCount   int                           `json:"credentialsCount"`
-	SkillsCount        int                           `json:"skillsCount"`
-	PluginsCount       int                           `json:"pluginsCount"`
-	MaxConcurrentJobs  *int32                        `json:"maxConcurrentJobs,omitempty"`
-	Quota              *QuotaInfo                    `json:"quota,omitempty"`
-	Credentials        []CredentialInfo              `json:"credentials,omitempty"`
-	Contexts           []ContextItem                 `json:"contexts,omitempty"`
-	Skills             []SkillInfo                   `json:"skills,omitempty"`
-	Plugins            []PluginInfo                  `json:"plugins,omitempty"`
-	Config             map[string]interface{}        `json:"config,omitempty"`
-	CreatedAt          time.Time                     `json:"createdAt"`
-	Labels             map[string]string             `json:"labels,omitempty"`
-	Standby            *StandbyInfo                  `json:"standby,omitempty"`
-	Share              *ShareStatusInfo              `json:"share,omitempty"`
-	Conditions         []Condition                   `json:"conditions,omitempty"`
-	ServerStatus       *ServerStatusInfo             `json:"serverStatus,omitempty"`
-	Engine             *kubeadpv1alpha1.AgentEngine  `json:"engine,omitempty"`
-	Role               *kubeadpv1alpha1.AgentRole    `json:"role,omitempty"`
-	Worker             *kubeadpv1alpha1.WorkerConfig `json:"worker,omitempty"`
-	WorkerStatus       *kubeadpv1alpha1.WorkerStatus `json:"workerStatus,omitempty"`
+	Name               string                              `json:"name"`
+	Namespace          string                              `json:"namespace"`
+	Profile            string                              `json:"profile,omitempty"`
+	TemplateRef        *AgentReference                     `json:"templateRef,omitempty"`
+	ExecutorImage      string                              `json:"executorImage,omitempty"`
+	KubeadpImage       string                              `json:"kubeadpImage,omitempty"`
+	AgentImage         string                              `json:"agentImage,omitempty"`
+	WorkspaceDir       string                              `json:"workspaceDir,omitempty"`
+	ServiceAccountName string                              `json:"serviceAccountName,omitempty"`
+	ContextsCount      int                                 `json:"contextsCount"`
+	CredentialsCount   int                                 `json:"credentialsCount"`
+	SkillsCount        int                                 `json:"skillsCount"`
+	PluginsCount       int                                 `json:"pluginsCount"`
+	MaxConcurrentJobs  *int32                              `json:"maxConcurrentJobs,omitempty"`
+	Quota              *QuotaInfo                          `json:"quota,omitempty"`
+	Credentials        []CredentialInfo                    `json:"credentials,omitempty"`
+	Contexts           []ContextItem                       `json:"contexts,omitempty"`
+	Skills             []SkillInfo                         `json:"skills,omitempty"`
+	Plugins            []PluginInfo                        `json:"plugins,omitempty"`
+	Config             map[string]interface{}              `json:"config,omitempty"`
+	CreatedAt          time.Time                           `json:"createdAt"`
+	Labels             map[string]string                   `json:"labels,omitempty"`
+	Standby            *StandbyInfo                        `json:"standby,omitempty"`
+	Share              *ShareStatusInfo                    `json:"share,omitempty"`
+	Conditions         []Condition                         `json:"conditions,omitempty"`
+	ServerStatus       *ServerStatusInfo                   `json:"serverStatus,omitempty"`
+	Engine             *kubeadpv1alpha1.AgentEngine        `json:"engine,omitempty"`
+	Role               *kubeadpv1alpha1.AgentRole          `json:"role,omitempty"`
+	PeerGroup          string                              `json:"peerGroup,omitempty"`
+	Worker             *kubeadpv1alpha1.WorkerConfig       `json:"worker,omitempty"`
+	WorkerStatus       *kubeadpv1alpha1.WorkerStatus       `json:"workerStatus,omitempty"`
+	Orchestrator       *kubeadpv1alpha1.OrchestratorConfig `json:"orchestrator,omitempty"`
+	OrchestratorStatus *kubeadpv1alpha1.OrchestratorStatus `json:"orchestratorStatus,omitempty"`
+	QuotaStatus        *AgentQuotaSummary                  `json:"quotaStatus,omitempty"`
+	Persistence        *kubeadpv1alpha1.PersistenceConfig  `json:"persistence,omitempty"`
 }
 
 // AgentTemplateResponse represents an agent template in API responses
@@ -474,12 +487,14 @@ type AgentListResponse struct {
 
 // ConfigResponse represents the KubeadpConfig in API responses
 type ConfigResponse struct {
-	Name        string             `json:"name"`
-	CreatedAt   time.Time          `json:"createdAt"`
-	SystemImage *SystemImageConfig `json:"systemImage,omitempty"`
-	Cleanup     *CleanupConfig     `json:"cleanup,omitempty"`
-	Proxy       *ProxyConfigInfo   `json:"proxy,omitempty"`
-	Labels      map[string]string  `json:"labels,omitempty"`
+	Name           string                             `json:"name"`
+	CreatedAt      time.Time                          `json:"createdAt"`
+	SystemImage    *SystemImageConfig                 `json:"systemImage,omitempty"`
+	Cleanup        *CleanupConfig                     `json:"cleanup,omitempty"`
+	Proxy          *ProxyConfigInfo                   `json:"proxy,omitempty"`
+	WorkerDefaults *kubeadpv1alpha1.WorkerConfig      `json:"workerDefaults,omitempty"`
+	JobDefaults    *kubeadpv1alpha1.JobDefaultsConfig `json:"jobDefaults,omitempty"`
+	Labels         map[string]string                  `json:"labels,omitempty"`
 }
 
 // SystemImageConfig represents system image configuration
@@ -577,9 +592,10 @@ type CreateAgentTemplateRequest struct {
 	Plugins []kubeadpv1alpha1.PluginSpec  `json:"plugins,omitempty"`
 
 	// Engine & Worker configuration
-	Engine *kubeadpv1alpha1.AgentEngine  `json:"engine,omitempty"`
-	Role   *kubeadpv1alpha1.AgentRole    `json:"role,omitempty"`
-	Worker *kubeadpv1alpha1.WorkerConfig `json:"worker,omitempty"`
+	Engine       *kubeadpv1alpha1.AgentEngine        `json:"engine,omitempty"`
+	Role         *kubeadpv1alpha1.AgentRole          `json:"role,omitempty"`
+	Worker       *kubeadpv1alpha1.WorkerConfig       `json:"worker,omitempty"`
+	Orchestrator *kubeadpv1alpha1.OrchestratorConfig `json:"orchestrator,omitempty"`
 }
 
 // ShareTokenResponse is returned by GET /agents/{name}/share with the actual token value

@@ -20,7 +20,7 @@ spec:
 When the limit is reached:
 - New Jobs enter `Queued` phase instead of `Running`
 - Queued Jobs automatically transition to `Running` when capacity becomes available
-- Jobs are processed in approximate FIFO order
+- Jobs are processed in FIFO order by the time they started to wait (`status.queuedAt`, stable for the whole wait); Jobs that started to wait in the same second are ordered by creation time, then by name
 
 ## Quota (Rate Limiting)
 
@@ -41,13 +41,18 @@ spec:
     windowSeconds: 3600   # Per hour (sliding window)
 ```
 
+The start-rate window needs **both** `maxJobStarts` and `windowSeconds`; they must be
+set together or not at all. A `quota` that sets only `provider` (no
+`maxJobStarts`/`windowSeconds`) configures the provider quota without any start-rate
+limit, so an Agent can be provider-enforced without a sliding window.
+
 ## Retries and the queue
 
 A `retry` of a finished Job starts execution again, so it needs a slot like a new Job. New Jobs and retries share one queue per Agent:
 
 - A Job (new, or a finished Job with a retry) starts only when the running Jobs plus the Jobs that have waited longer are fewer than `maxConcurrentJobs`. A younger Job never overtakes an older one, and a free slot is not left unused behind a waiter.
 - A retry also waits for the Agent's start quota (and counts as a start once it runs), for a suspended Agent to resume (a waiting retry counts as work for `standby`) and for the worker's own `max_parallel` (a worker that answers `parallel_limit` is a wait, not a failure).
-- A waiting retry stays in `spec.actionRequests` without a `status.actions` entry; the Job shows the condition `ActionQueued=True` with the reason (`WaitingForCapacity`, `WaitingForQuota`, `WaitingForAgent`, `WaitingForWorker`) and is not cleaned up while it waits. It runs in the order it was requested and is recorded as failed after 30 minutes without a slot.
+- A waiting retry stays in `spec.actionRequests` without a `status.actions` entry; the Job shows the condition `ActionQueued=True` with the reason (`WaitingForCapacity`, `WaitingForQuota`, `WaitingForAgent`, `WaitingForWorker`) and is not cleaned up while it waits. It runs in the order it was requested. As long as the wait can still progress — the Agent is merely busy — it lasts without a time limit and can be cancelled; only a wait that can never progress (a suspended Agent or a server that is not ready) is recorded as failed after 30 minutes.
 - A `kill` or the `kubeadp.io/stop` annotation cancels the retries that wait; a retry requested after the kill is a new request. Every other action (commit, discard, message, ...) is never held back.
 - Keep the worker's `max_parallel` at or above `maxConcurrentJobs`; with a lower value Jobs the operator starts wait or fail at the worker.
 
@@ -109,8 +114,7 @@ From the CLI, `kubeoc agent quota <name> -n <ns> [--refresh]` prints the start-r
 
 The start-rate quota above answers "may another Job start now". **Provider quota** answers a
 different question: "does this Agent still have provider capacity to spend?" It normalises
-provider usage across engines into one snapshot model and enforces it at Job start
-(see [ADR 0046](../../../docs/adr/0046-unified-provider-quota.md)). Configure it under
+provider usage across engines into one snapshot model and enforces it at Job start. Configure it under
 `spec.quota.provider`:
 
 ```yaml
@@ -119,23 +123,62 @@ spec:
     maxJobStarts: 10        # start-rate quota, unchanged and independent
     windowSeconds: 3600
     provider:
-      mode: Warn            # Off | Audit | Warn | Strict (Warn is the default)
+      enforcement: Warn     # Off | Audit | Warn | Strict (Warn is the default)
       minRefreshInterval: 60s
-      reserve: 10           # percent of every window held back
+      staleAfter: 6h
+      onStale: Allow        # Allow | Deny (Allow is the default)
+      windows:
+        fiveHour:
+          minRemainingPercent: 10
+          reservePercent: 10
+        weekly:
+          minRemainingPercent: 5
+          pacing: true
+          reservePercent: 10
 ```
 
-The **ledger** (opt-in) adds locally enforced budgets:
+The **ledger** (opt-in) adds locally accounted budgets:
 
 ```yaml
 spec:
   quota:
     provider:
-      mode: Audit
-      ledger:
-        budgets:
-          - window: weekly
-            limit: 50000000 # tokens per week, accounted locally
+      enforcement: Audit
+      budgets:
+        fiveHour:
+          tokens: 2000000    # tokens per 5-hour window, accounted locally
+          costUSD: "50"      # optional per-window cost cap
+        weekly:
+          tokens: 50000000   # tokens per week, accounted locally
+          costUSD: "500"     # optional per-window cost cap
+        costUSD: "500"       # informational total; not itself enforced
 ```
+
+### How budgets are enforced
+
+Unlike the native `five_hour`/`weekly` windows (which come from a provider
+response), a **budget** is enforced locally against the worker's usage ledger —
+the per-job/per-session token and cost accounting the worker already records.
+When at least one budget is set:
+
+- The operator passes the budget (and the rest of the provider configuration:
+  enforcement, windows, `accountKey`, `minRefreshInterval`, `staleAfter`,
+  `onStale`) to the worker through the rendered worker config (`[quota]`
+  section). Changing a budget changes the worker-config hash and rolls the
+  Agent so the new budget takes effect.
+- The worker computes the engine's quota snapshot **from the ledger** (source
+  `ledger`) and surfaces it as the `five_hour` / `weekly` window — used/
+  remaining percentages, with `provider_status: rejected` once the budget is
+  exhausted. The used percentage is the larger of the token and the cost
+  percentage against the budget, so a per-window `costUSD` cap is enforced as
+  well as the token cap.
+- The operator's provider-quota gate then treats that window like any other
+  provider window and enforces it per mode (below). A held/denied Job's
+  condition and the dashboard name the `five_hour` / `weekly` window and the
+  numbers.
+
+The top-level `budgets.costUSD` has no per-window counterpart on the worker and
+is informational only; use the per-window `costUSD` for an actual cost cap.
 
 ### Modes
 

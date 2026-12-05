@@ -326,7 +326,7 @@ export const mockJobs: Job[] = [
     name: 'gen-api-docs',
     namespace: 'test',
     phase: 'Running',
-    description: 'Generate API documentation from OpenAPI spec (adopted from session s1)',
+    description: 'Generate API documentation from OpenAPI spec',
     agentRef: { name: 'pod-agent' },
     podName: 'gen-api-docs-pod',
     startTime: '2026-03-31T08:30:00Z',
@@ -342,7 +342,7 @@ export const mockJobs: Job[] = [
     name: 'run-e2e-sweep',
     namespace: 'test',
     phase: 'Queued',
-    description: 'Run end-to-end test sweep (adopted from session s1)',
+    description: 'Run end-to-end test sweep',
     agentRef: { name: 'pod-agent' },
     createdAt: '2026-03-31T08:35:00Z',
     labels: {
@@ -425,7 +425,6 @@ export const mockAgentSessions: AgentSession[] = [
       agentRef: 'orchestrator-agent',
       repoURL: 'https://github.com/cjblackout/kubeadp.git',
       repoRef: 'main',
-      engine: 'opencode',
       sandbox: true,
       readinessPollSecs: 2,
       hangTimeoutSecs: 300,
@@ -454,7 +453,6 @@ export const mockAgentSessions: AgentSession[] = [
     ],
     spec: {
       agentRef: 'orchestrator-agent',
-      engine: 'opencode',
       sandbox: true,
       suspended: false,
     },
@@ -589,6 +587,10 @@ export const mockAgents: Agent[] = [
     kubeadpImage: 'ghcr.io/cjblackout/kubeadp-agent:2026.11.64',
     agentImage: 'ghcr.io/cjblackout/kubeadp-agent:2026.11.64',
     workspaceDir: '/workspace',
+    persistence: {
+      sessions: { size: '2Gi' },
+      workspace: { size: '20Gi', storageClassName: 'standard' },
+    },
     contextsCount: 1,
     credentialsCount: 1,
     skillsCount: 0,
@@ -606,6 +608,18 @@ export const mockAgents: Agent[] = [
     conditions: [
       { type: 'ServerReady', status: 'True', reason: 'DeploymentReady' },
       { type: 'ServerHealthy', status: 'True', reason: 'HealthCheckPassed' },
+      {
+        type: 'InstructionsLoaded',
+        status: 'True',
+        reason: 'Loaded',
+        message: 'Worker loaded global instructions from /etc/kubeadp-agent/instructions/global.md (412 bytes)',
+      },
+      {
+        type: 'MountsVisible',
+        status: 'False',
+        reason: 'Invisible',
+        message: 'Some mounted files or environment variables are invisible to jobs: mount is under /tmp, which jobs replace with a private tmpfs; add its directory to worker.sandbox.roPaths or move it outside /tmp',
+      },
     ],
     credentials: [
       { name: 'anthropic-key', secretRef: 'opencode-credentials', env: 'ANTHROPIC_API_KEY' },
@@ -786,6 +800,12 @@ export const mockAgents: Agent[] = [
     pluginsCount: 0,
     maxConcurrentJobs: 4,
     orchestrator: { webTerminal: { enabled: true } },
+    orchestratorStatus: {
+      deploymentReady: true,
+      repoSyncReady: true,
+      services: ['orchestrator-agent'],
+      pvcs: ['orchestrator-agent-server-sessions'],
+    },
     createdAt: '2026-02-25T00:00:00Z',
     serverStatus: {
       deploymentName: 'orchestrator-agent-server',

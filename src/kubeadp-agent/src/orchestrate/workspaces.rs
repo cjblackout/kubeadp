@@ -14,6 +14,7 @@ pub struct EnvConfig {
     pub workspaces: Option<String>,
     pub workspace_root: Option<PathBuf>,
     pub remote_prefix: Option<String>,
+    pub legacy_session_prefix: Option<String>,
     pub default_session: Option<String>,
     pub default_session_id: Option<String>,
     pub session_args: Option<String>,
@@ -39,6 +40,7 @@ impl EnvConfig {
             workspaces: get_non_empty_env("CLAUDE_WORKSPACES"),
             workspace_root: get_non_empty_env("CLAUDE_WORKSPACE_ROOT").map(PathBuf::from),
             remote_prefix: get_non_empty_env("CLAUDE_REMOTE_PREFIX"),
+            legacy_session_prefix: get_non_empty_env("CLAUDE_LEGACY_SESSION_PREFIX"),
             default_session: get_non_empty_env("CLAUDE_DEFAULT_SESSION"),
             default_session_id: get_non_empty_env("CLAUDE_DEFAULT_SESSION_ID"),
             session_args: get_non_empty_env("CLAUDE_SESSION_ARGS"),
@@ -52,10 +54,31 @@ impl EnvConfig {
     }
 }
 
-/// Generates a stable UUIDv5 for a workspace session based on the string `ai-server-<name>`.
-/// Note: Always uses `ai-server-<name>` rather than any custom prefix, ensuring IDs remain stable.
+/// Returns true if a legacy transcript or state file exists for `legacy_id`.
+fn legacy_session_exists(state_root: &Path, workdir: &Path, legacy_id: &str) -> bool {
+    if let Ok(home) = std::env::var("HOME") {
+        let encoded = workdir.to_string_lossy().replace('/', "-");
+        let transcript = PathBuf::from(&home)
+            .join(".claude")
+            .join("projects")
+            .join(encoded)
+            .join(format!("{legacy_id}.jsonl"));
+        if transcript.exists() {
+            return true;
+        }
+    }
+    let marker = state_root.join(format!("{legacy_id}.json"));
+    marker.exists()
+}
+
+/// Generates a stable UUIDv5 for a workspace session based on `kubeadp-<name>`.
 pub fn generate_workspace_session_id(workspace_name: &str) -> String {
-    let input = format!("ai-server-{}", workspace_name);
+    generate_workspace_session_id_with_prefix(workspace_name, "kubeadp")
+}
+
+/// Generates a stable UUIDv5 for a workspace session using an explicit prefix.
+pub fn generate_workspace_session_id_with_prefix(workspace_name: &str, prefix: &str) -> String {
+    let input = format!("{}-{}", prefix, workspace_name);
     let id = Uuid::new_v5(&WORKSPACE_NAMESPACE, input.as_bytes());
     id.to_string()
 }
@@ -231,7 +254,7 @@ pub fn resolve_supervisor_config_with_env(
         .as_deref()
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())
-        .unwrap_or("ai-server")
+        .unwrap_or("kubeadp")
         .to_string();
 
     let extra_args: Vec<String> = env
@@ -274,7 +297,6 @@ pub fn resolve_supervisor_config_with_env(
             name: "default".to_string(),
             workdir: home,
             session_id: default_session_id,
-            engine: None,
             claude_binary: PathBuf::from("claude"),
             claude_args: args,
             agy_binary: PathBuf::from("agy"),
@@ -322,8 +344,33 @@ pub fn resolve_supervisor_config_with_env(
             };
 
             for (ws_name, ws_path) in discovered {
-                let session_id = generate_workspace_session_id(&ws_name);
-                let remote_name = format!("{}-{}", remote_prefix, ws_name);
+                let state_root = base
+                    .state_file
+                    .parent()
+                    .unwrap_or_else(|| Path::new("/tmp"));
+                let legacy_prefix = env
+                    .legacy_session_prefix
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let (session_id, effective_prefix) = match legacy_prefix {
+                    Some(prefix) => {
+                        let legacy_id = generate_workspace_session_id_with_prefix(&ws_name, prefix);
+                        if legacy_session_exists(state_root, &ws_path, &legacy_id) {
+                            (legacy_id, prefix.to_string())
+                        } else {
+                            (
+                                generate_workspace_session_id(&ws_name),
+                                remote_prefix.clone(),
+                            )
+                        }
+                    }
+                    None => (
+                        generate_workspace_session_id(&ws_name),
+                        remote_prefix.clone(),
+                    ),
+                };
+                let remote_name = format!("{}-{}", effective_prefix, ws_name);
                 let mut args = vec![
                     "--dangerously-skip-permissions".to_string(),
                     "--remote-control".to_string(),
@@ -335,7 +382,6 @@ pub fn resolve_supervisor_config_with_env(
                     name: ws_name,
                     workdir: ws_path,
                     session_id,
-                    engine: None,
                     claude_binary: PathBuf::from("claude"),
                     claude_args: args,
                     agy_binary: PathBuf::from("agy"),
@@ -447,7 +493,7 @@ mod tests {
         let id2 = generate_workspace_session_id("project-a");
         assert_eq!(id1, id2);
 
-        let id_nested = generate_workspace_session_id("nested-operator");
+        let id_nested = generate_workspace_session_id("my-repo");
         assert_ne!(id1, id_nested);
     }
 
@@ -455,7 +501,7 @@ mod tests {
     fn test_name_validation() {
         // Valid
         assert!(is_valid_workspace_name("project-a"));
-        assert!(is_valid_workspace_name("nested-operator"));
+        assert!(is_valid_workspace_name("my-repo"));
         assert!(is_valid_workspace_name("repo.v1"));
         assert!(is_valid_workspace_name("repo_2"));
         assert!(is_valid_workspace_name("123-repo"));
@@ -574,9 +620,133 @@ mod tests {
             .contains(&"custom-agent-my-workspace".to_string()));
         assert!(ws_sess.claude_args.contains(&"--verbose".to_string()));
 
-        // UUIDv5 must match ai-server-my-workspace regardless of custom-agent prefix
+        // UUIDv5 must match kubeadp-my-workspace regardless of custom-agent prefix
         let expected_uuid = generate_workspace_session_id("my-workspace");
         assert_eq!(ws_sess.session_id, expected_uuid);
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_legacy_prefix_unset_uses_current_derivation() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("test_ws_legacy_unset_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_dir);
+        let ws_dir = temp_dir.join("proj-x");
+        fs::create_dir_all(&ws_dir).unwrap();
+
+        let base = SupervisorConfig::default();
+        let env = EnvConfig {
+            default_session: Some("off".to_string()),
+            workspaces: Some(ws_dir.display().to_string()),
+            ..Default::default()
+        };
+
+        let cfg = resolve_supervisor_config_with_env(base, &env).unwrap();
+        assert_eq!(cfg.sessions.len(), 1);
+        let sess = &cfg.sessions[0];
+        assert_eq!(sess.name, "proj-x");
+        assert_eq!(sess.session_id, generate_workspace_session_id("proj-x"));
+        assert!(sess.claude_args.contains(&"kubeadp-proj-x".to_string()));
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_legacy_prefix_keeps_stored_state() {
+        let _guard = crate::test_env_lock();
+        let temp_dir =
+            std::env::temp_dir().join(format!("test_ws_legacy_kept_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_dir);
+        let state_dir = temp_dir.join("state");
+        let home = temp_dir.join("home");
+        fs::create_dir_all(&state_dir).unwrap();
+        fs::create_dir_all(&home).unwrap();
+
+        let ws_b = temp_dir.join("ws-b");
+        let ws_c = temp_dir.join("ws-c");
+        let ws_d = temp_dir.join("ws-d");
+        fs::create_dir_all(&ws_b).unwrap();
+        fs::create_dir_all(&ws_c).unwrap();
+        fs::create_dir_all(&ws_d).unwrap();
+
+        let base = SupervisorConfig {
+            state_file: state_dir.join("state.json"),
+            ..Default::default()
+        };
+
+        let legacy_b = generate_workspace_session_id_with_prefix("ws-b", "old-prefix");
+        let legacy_c = generate_workspace_session_id_with_prefix("ws-c", "old-prefix");
+        // ws-b has a legacy state marker, ws-c a legacy transcript under HOME, ws-d nothing.
+        fs::write(state_dir.join(format!("{legacy_b}.json")), "{}").unwrap();
+        let slug_c = ws_c.to_string_lossy().replace('/', "-");
+        let projects_c = home.join(".claude").join("projects").join(&slug_c);
+        fs::create_dir_all(&projects_c).unwrap();
+        fs::write(projects_c.join(format!("{legacy_c}.jsonl")), "{}").unwrap();
+
+        let saved_home = std::env::var("HOME").ok();
+        std::env::set_var("HOME", &home);
+
+        let env = EnvConfig {
+            default_session: Some("off".to_string()),
+            workspaces: Some(format!(
+                "{},{},{}",
+                ws_b.display(),
+                ws_c.display(),
+                ws_d.display()
+            )),
+            legacy_session_prefix: Some("old-prefix".to_string()),
+            ..Default::default()
+        };
+
+        let cfg = resolve_supervisor_config_with_env(base, &env).unwrap();
+        assert_eq!(cfg.sessions.len(), 3);
+
+        let sess_b = cfg.sessions.iter().find(|s| s.name == "ws-b").unwrap();
+        assert_eq!(sess_b.session_id, legacy_b);
+        assert!(sess_b.claude_args.contains(&"old-prefix-ws-b".to_string()));
+
+        let sess_c = cfg.sessions.iter().find(|s| s.name == "ws-c").unwrap();
+        assert_eq!(sess_c.session_id, legacy_c);
+        assert!(sess_c.claude_args.contains(&"old-prefix-ws-c".to_string()));
+
+        let sess_d = cfg.sessions.iter().find(|s| s.name == "ws-d").unwrap();
+        assert_eq!(sess_d.session_id, generate_workspace_session_id("ws-d"));
+        assert!(sess_d.claude_args.contains(&"kubeadp-ws-d".to_string()));
+
+        match saved_home {
+            Some(val) => std::env::set_var("HOME", val),
+            None => std::env::remove_var("HOME"),
+        }
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_legacy_prefix_without_stored_state_uses_current_derivation() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("test_ws_legacy_none_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_dir);
+        let ws_dir = temp_dir.join("proj-y");
+        fs::create_dir_all(&ws_dir).unwrap();
+
+        let base = SupervisorConfig {
+            state_file: temp_dir.join("state").join("state.json"),
+            ..Default::default()
+        };
+
+        let env = EnvConfig {
+            default_session: Some("off".to_string()),
+            workspaces: Some(ws_dir.display().to_string()),
+            legacy_session_prefix: Some("old-prefix".to_string()),
+            ..Default::default()
+        };
+
+        let cfg = resolve_supervisor_config_with_env(base, &env).unwrap();
+        assert_eq!(cfg.sessions.len(), 1);
+        let sess = &cfg.sessions[0];
+        assert_eq!(sess.name, "proj-y");
+        assert_eq!(sess.session_id, generate_workspace_session_id("proj-y"));
+        assert!(sess.claude_args.contains(&"kubeadp-proj-y".to_string()));
 
         let _ = fs::remove_dir_all(&temp_dir);
     }
@@ -611,7 +781,6 @@ mod tests {
             name: "file-sess".to_string(),
             workdir: PathBuf::from("/tmp"),
             session_id: "10000000-0000-4000-8000-000000000001".to_string(), // Same ID as default!
-            engine: None,
             claude_binary: PathBuf::from("claude"),
             claude_args: vec![],
             agy_binary: std::path::PathBuf::from("agy"),
@@ -654,7 +823,6 @@ mod tests {
             name: "default".to_string(), // Same name as default session!
             workdir: PathBuf::from("/custom/workdir"),
             session_id: "custom-file-id-123".to_string(),
-            engine: None,
             claude_binary: PathBuf::from("claude"),
             claude_args: vec![],
             agy_binary: std::path::PathBuf::from("agy"),
@@ -696,7 +864,6 @@ mod tests {
             name: "dup-file".to_string(),
             workdir: PathBuf::from("/tmp/1"),
             session_id: "id-1".to_string(),
-            engine: None,
             claude_binary: PathBuf::from("claude"),
             claude_args: vec![],
             agy_binary: std::path::PathBuf::from("agy"),
@@ -746,7 +913,6 @@ mod tests {
             name: "file-1".to_string(),
             workdir: PathBuf::from("/tmp/1"),
             session_id: "same-id".to_string(),
-            engine: None,
             claude_binary: PathBuf::from("claude"),
             claude_args: vec![],
             agy_binary: std::path::PathBuf::from("agy"),
@@ -949,7 +1115,6 @@ mod tests {
             name: "explicit-session".to_string(),
             workdir: PathBuf::from("/tmp"),
             session_id: "id-explicit".to_string(),
-            engine: None,
             claude_binary: PathBuf::from("claude"),
             claude_args: vec![],
             agy_binary: std::path::PathBuf::from("agy"),

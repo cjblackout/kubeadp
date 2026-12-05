@@ -352,6 +352,17 @@ impl A2aClientCtx {
         interceptors
     }
 
+    /// The jobset credentials to try for a request to `target`, in order; `None` is the process's
+    /// default credential (the jobset of the environment). With at most one jobset there is nothing
+    /// to choose. With several: the one the local registry or store knows `target` in, then the
+    /// jobsets of other agents (the starter's), the agent's own default jobset last.
+    fn jobset_candidates(
+        &self,
+        target: &str,
+    ) -> Vec<Option<(String, crate::core::jobset::CredentialEntry)>> {
+        jobset_candidates_from(crate::core::jobset::credential_file_from_env(), target)
+    }
+
     fn client_for(&self, entry: &AgentEntry) -> Result<A2AClient<RestTransport>, String> {
         self.client_for_jobset(entry, None)
     }
@@ -468,7 +479,7 @@ impl A2aClientCtx {
         // target fills it (so a reply to `<worker>/<job>` addresses that job).
         let task_id = task_id.or(suffix_task);
 
-        let mut message = self.build_send_message(text, context_id, task_id, incoming_hop)?;
+        let message = self.build_send_message(text, context_id, task_id, incoming_hop)?;
         // The outgoing hop the message carries (the sender's summary).
         let hop = message
             .metadata
@@ -477,69 +488,58 @@ impl A2aClientCtx {
             .and_then(|h| h.as_u64())
             .unwrap_or(0) as u32;
 
-        // Multi-jobset selection: if credential file has multiple jobsets and recipient is known,
-        // select the matching jobset credential.
-        let cred_file = crate::core::jobset::credential_file_from_env();
-        let selected_entry = if let Some(ref file) = cred_file {
-            if file.jobsets.len() > 1 {
-                let target_name = &agent;
-                let mut found = None;
-                // Check if target is member of any of our jobsets in local store/registry
-                let registry = crate::core::jobset::global_registry();
-                for e in &file.jobsets {
-                    if registry.is_member(target_name, &e.jobset_id) {
-                        found = Some(e.clone());
-                        break;
-                    }
-                    if let Some(dir) = registry.data_dir() {
-                        if let Ok(store) = crate::state::jobsets::JobsetStore::open_path(&dir) {
-                            if store.is_member(&e.jobset_id, target_name).unwrap_or(false) {
-                                found = Some(e.clone());
-                                break;
-                            }
+        // A member of several jobsets (an agent started by another agent holds its own default jobset
+        // and the starter's) must present the one the RECIPIENT knows. The sender cannot tell which
+        // that is from its own registry (a peer on another pod is known by name, memberships by agent
+        // id), so the candidates are tried in order: a locally known shared jobset first, then the
+        // jobsets of other agents (the starter's), the agent's own default last. A refused credential
+        // never charges the recipient's message budget (the credential check runs first), so trying
+        // the next one is free.
+        let candidates = self.jobset_candidates(agent);
+        let mut last_err = String::new();
+        let mut resp = None;
+        for cand in &candidates {
+            let mut attempt = message.clone();
+            let client = match cand {
+                Some((agent_id, e)) => {
+                    let interceptor: Arc<dyn CallInterceptor> =
+                        Arc::new(JobsetCredentialInterceptor::from_entry(agent_id, e));
+                    // Resign the hop token with this jobset's secret.
+                    if !e.secret.is_empty() {
+                        let token = crate::core::a2a::ingress::issue_hop_token(
+                            hop,
+                            &attempt.message_id,
+                            e.secret.as_bytes(),
+                            crate::core::a2a::inbox::now_unix(),
+                        );
+                        if let Some(ref mut meta) = attempt.metadata {
+                            meta.insert(META_HOP_TOKEN.to_string(), serde_json::json!(token));
                         }
                     }
+                    self.client_for_jobset(entry, Some(interceptor))?
                 }
-                found
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-
-        let client = if let (Some(ref file), Some(ref e)) = (&cred_file, &selected_entry) {
-            let interceptor: Arc<dyn CallInterceptor> =
-                Arc::new(JobsetCredentialInterceptor::from_entry(&file.agent_id, e));
-            let client = self.client_for_jobset(entry, Some(interceptor))?;
-            // Resign hop token with this jobset's secret
-            if !e.secret.is_empty() {
-                let token = crate::core::a2a::ingress::issue_hop_token(
-                    hop,
-                    &message.message_id,
-                    e.secret.as_bytes(),
-                    crate::core::a2a::inbox::now_unix(),
-                );
-                if let Some(ref mut meta) = message.metadata {
-                    meta.insert(META_HOP_TOKEN.to_string(), serde_json::json!(token));
+                None => self.client_for(entry)?,
+            };
+            let req = SendMessageRequest {
+                message: attempt,
+                configuration: None,
+                metadata: None,
+                tenant: None,
+            };
+            match client.send_message(&req).await {
+                Ok(r) => {
+                    resp = Some(r);
+                    break;
+                }
+                Err(e) => {
+                    last_err = format!("send_message to {agent}: {e}");
+                    if !is_jobset_refusal(&last_err) {
+                        return Err(last_err);
+                    }
                 }
             }
-            client
-        } else {
-            self.client_for(entry)?
-        };
-
-        let req = SendMessageRequest {
-            message,
-            configuration: None,
-            metadata: None,
-            tenant: None,
-        };
-
-        let resp = client
-            .send_message(&req)
-            .await
-            .map_err(|e| format!("send_message to {agent}: {e}"))?;
+        }
+        let resp = resp.ok_or(last_err)?;
         // The fixed-shape success summary: the message WAS delivered, so the
         // result must never depend on the peer task's history/artifact size
         // (an oversized full task once replaced a delivered message with the
@@ -570,16 +570,36 @@ impl A2aClientCtx {
             suffix_task.ok_or_else(|| "task_id must not be empty".to_string())?
         };
 
-        let client = self.client_for(entry)?;
         let req = GetTaskRequest {
             id: task_id,
             history_length: None,
             tenant: None,
         };
-        let task = client
-            .get_task(&req)
-            .await
-            .map_err(|e| format!("get_task on {agent}: {e}"))?;
+        let mut last_err = String::new();
+        let mut task = None;
+        for cand in &self.jobset_candidates(agent) {
+            let client = match cand {
+                Some((agent_id, e)) => {
+                    let interceptor: Arc<dyn CallInterceptor> =
+                        Arc::new(JobsetCredentialInterceptor::from_entry(agent_id, e));
+                    self.client_for_jobset(entry, Some(interceptor))?
+                }
+                None => self.client_for(entry)?,
+            };
+            match client.get_task(&req).await {
+                Ok(t) => {
+                    task = Some(t);
+                    break;
+                }
+                Err(e) => {
+                    last_err = format!("get_task on {agent}: {e}");
+                    if !is_jobset_refusal(&last_err) {
+                        return Err(last_err);
+                    }
+                }
+            }
+        }
+        let task = task.ok_or(last_err)?;
         // The bounded result: task state plus at most the last N history
         // entries, every text truncated with an explicit marker (never the
         // response-cap error for a valid task).
@@ -590,6 +610,62 @@ impl A2aClientCtx {
             serde_json::to_value(task).map_err(|e| format!("failed to encode task: {e}"))?;
         Ok(bound_task(value, history_length))
     }
+}
+
+/// The ordered jobset credentials to try for a request to `target`: with at most one jobset the
+/// process default (`None`); with several, see [`jobset_order`].
+fn jobset_candidates_from(
+    file: Option<crate::core::jobset::CredentialFile>,
+    target: &str,
+) -> Vec<Option<(String, crate::core::jobset::CredentialEntry)>> {
+    let Some(file) = file else {
+        return vec![None];
+    };
+    if file.jobsets.len() < 2 {
+        return vec![None];
+    }
+    let registry = crate::core::jobset::global_registry();
+    let store = registry
+        .data_dir()
+        .and_then(|dir| crate::state::jobsets::JobsetStore::open_path(&dir).ok());
+    let known = |e: &crate::core::jobset::CredentialEntry| {
+        registry.is_member(target, &e.jobset_id)
+            || store
+                .as_ref()
+                .is_some_and(|s| s.is_member(&e.jobset_id, target).unwrap_or(false))
+    };
+    jobset_order(&file, known)
+        .into_iter()
+        .map(|e| Some((file.agent_id.clone(), e)))
+        .collect()
+}
+
+/// The order of the credential entries: those `known` to hold the recipient first, then the jobsets of
+/// other agents (the starter's), the agent's own default jobset last.
+fn jobset_order(
+    file: &crate::core::jobset::CredentialFile,
+    known: impl Fn(&crate::core::jobset::CredentialEntry) -> bool,
+) -> Vec<crate::core::jobset::CredentialEntry> {
+    let mut ordered: Vec<crate::core::jobset::CredentialEntry> = Vec::new();
+    ordered.extend(file.jobsets.iter().filter(|e| known(e)).cloned());
+    for own in [false, true] {
+        ordered.extend(
+            file.jobsets
+                .iter()
+                .filter(|e| !known(e) && (e.jobset_id == file.agent_id) == own)
+                .cloned(),
+        );
+    }
+    ordered
+}
+
+/// Whether a peer refused the presented jobset credential (unknown or wrong jobset, or the recipient
+/// is not a member): the caller may present another jobset it holds.
+fn is_jobset_refusal(err: &str) -> bool {
+    err.contains("authentication required")
+        || err.contains("not a member of the presented jobset")
+        || err.contains("UNAUTHENTICATED")
+        || err.contains("NO_SHARED_JOBSET")
 }
 
 /// The process-wide shared HTTP client for peer A2A traffic (`mcp-a2a`).
@@ -1610,6 +1686,44 @@ mod tests {
         );
         assert!(err.contains("send_message to stuck"), "{err}");
         holder.abort();
+    }
+
+    #[test]
+    fn jobset_order_prefers_a_known_jobset_then_the_starters_then_the_own_default() {
+        let entry = |id: &str| crate::core::jobset::CredentialEntry {
+            jobset_id: id.to_string(),
+            epoch: crate::core::jobset::EPOCH_ZERO,
+            secret: "s".repeat(64),
+            member_proof: "p".repeat(64),
+        };
+        let file = crate::core::jobset::CredentialFile {
+            agent_id: "me".to_string(),
+            jobsets: vec![entry("me"), entry("starter"), entry("other")],
+        };
+        let ids = |v: Vec<crate::core::jobset::CredentialEntry>| -> Vec<String> {
+            v.into_iter().map(|e| e.jobset_id).collect()
+        };
+        // Nothing known: the other agents' jobsets first, the own default last.
+        assert_eq!(
+            ids(jobset_order(&file, |_| false)),
+            ["starter", "other", "me"]
+        );
+        // A locally known shared jobset leads.
+        assert_eq!(
+            ids(jobset_order(&file, |e| e.jobset_id == "other")),
+            ["other", "starter", "me"]
+        );
+    }
+
+    #[test]
+    fn a_refused_jobset_credential_is_recognised() {
+        assert!(is_jobset_refusal(
+            "send_message to o: authentication required"
+        ));
+        assert!(is_jobset_refusal(
+            "recipient is not a member of the presented jobset"
+        ));
+        assert!(!is_jobset_refusal("send_message to o: connection refused"));
     }
 
     #[tokio::test]

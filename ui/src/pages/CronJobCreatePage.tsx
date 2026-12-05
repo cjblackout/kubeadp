@@ -6,7 +6,7 @@ import JobOptionsForm, { JobOptions, emptyJobOptions, jobOptionsToRequest } from
 import { useToast } from '../contexts/ToastContext';
 import { useNamespace } from '../contexts/NamespaceContext';
 import Breadcrumbs from '../components/Breadcrumbs';
-import SearchableSelect from '../components/SearchableSelect';
+import Select from '../components/Select';
 import CronScheduleEditor from '../components/CronScheduleEditor';
 import QuotaCreateWarning from '../components/QuotaCreateWarning';
 
@@ -17,7 +17,7 @@ function CronJobCreatePage() {
   const { addToast } = useToast();
   const { namespace: globalNamespace, isAllNamespaces, setNamespace: setGlobalNamespace } = useNamespace();
   const [namespace, setNamespace] = useState(() => {
-    return isAllNamespaces ? 'default' : globalNamespace;
+    return isAllNamespaces ? '' : globalNamespace;
   });
   const [name, setName] = useState('');
   const [schedule, setSchedule] = useState('');
@@ -49,7 +49,7 @@ function CronJobCreatePage() {
 
   const availableAgents = useMemo(() => {
     if (!agentsData?.agents) return [];
-    return agentsData.agents.filter((agent) => agent.namespace === namespace);
+    return agentsData.agents.filter((agent) => agent.namespace === namespace && agent.role !== 'orchestrator');
   }, [agentsData?.agents, namespace]);
 
   const selectedAgentObj = useMemo(() => {
@@ -177,7 +177,7 @@ function CronJobCreatePage() {
               >
                 Namespace
               </label>
-              <SearchableSelect
+              <Select
                 id="namespace"
                 value={namespace}
                 onChange={handleNamespaceChange}
@@ -191,7 +191,7 @@ function CronJobCreatePage() {
                 htmlFor="name"
                 className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5"
               >
-                Name <span className="normal-case tracking-normal text-stone-300">(optional)</span>
+                Name <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400">(optional)</span>
               </label>
               <input
                 type="text"
@@ -199,7 +199,7 @@ function CronJobCreatePage() {
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Auto-generated if empty"
-                className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 placeholder:text-stone-300"
+                className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 placeholder:text-stone-300 dark:placeholder:text-stone-400"
               />
             </div>
           </div>
@@ -230,7 +230,7 @@ function CronJobCreatePage() {
               value={timeZone}
               onChange={(e) => setTimeZone(e.target.value)}
               placeholder="UTC"
-              className="block w-full max-w-xs px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 placeholder:text-stone-300"
+              className="block w-full max-w-xs px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 placeholder:text-stone-300 dark:placeholder:text-stone-400"
             />
           </div>
 
@@ -241,16 +241,16 @@ function CronJobCreatePage() {
             >
               Concurrency Policy
             </label>
-            <select
+            <Select
               id="concurrencyPolicy"
               value={concurrencyPolicy}
-              onChange={(e) => setConcurrencyPolicy(e.target.value)}
-              className="block w-full px-3 py-2 rounded-lg border border-stone-200 bg-white shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700"
-            >
-              <option value="Forbid">Forbid - Skip new if previous is still running</option>
-              <option value="Allow">Allow - Allow concurrent executions</option>
-              <option value="Replace">Replace - Cancel previous, start new</option>
-            </select>
+              onChange={setConcurrencyPolicy}
+              options={[
+                { value: 'Forbid', label: 'Forbid - Skip new if previous is still running' },
+                { value: 'Allow', label: 'Allow - Allow concurrent executions' },
+                { value: 'Replace', label: 'Replace - Cancel previous, start new' },
+              ]}
+            />
           </div>
 
           <div>
@@ -292,7 +292,7 @@ function CronJobCreatePage() {
                 >
                   Agent
                 </label>
-                <SearchableSelect
+                <Select
                   id="agent"
                   value={selectedAgent}
                   onChange={setSelectedAgent}
@@ -317,7 +317,7 @@ function CronJobCreatePage() {
                 >
                   Agent Template
                 </label>
-                <SearchableSelect
+                <Select
                   id="template"
                   value={selectedTemplate}
                   onChange={setSelectedTemplate}
@@ -350,7 +350,7 @@ function CronJobCreatePage() {
               onChange={(e) => setDescription(e.target.value)}
               rows={6}
               placeholder="Describe what you want the AI agent to do on each run..."
-              className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 font-mono placeholder:text-stone-300 placeholder:font-body"
+              className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 font-mono placeholder:text-stone-300 dark:placeholder:text-stone-400 placeholder:font-body"
             />
             <p className="mt-1.5 text-xs text-stone-400">
               This will be the instruction for each scheduled job execution
@@ -414,7 +414,7 @@ function CronJobCreatePage() {
                       onChange={(e) => setStartingDeadlineSeconds(e.target.value ? Number(e.target.value) : '')}
                       min={0}
                       placeholder="No deadline"
-                      className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 placeholder:text-stone-300"
+                      className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 placeholder:text-stone-300 dark:placeholder:text-stone-400"
                     />
                     <p className="mt-1.5 text-xs text-stone-400">
                       Deadline for starting a missed scheduled job

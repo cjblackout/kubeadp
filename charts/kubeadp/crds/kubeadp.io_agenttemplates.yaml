@@ -282,6 +282,7 @@ spec:
                               description: |-
                                 Interval is the polling interval for checking remote changes.
                                 Default: "5m"; the minimum is 30s.
+                              pattern: ^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                               type: string
                             policy:
                               default: HotReload
@@ -379,6 +380,7 @@ spec:
                           description: |-
                             Source is the URL to fetch content from.
                             Must be a valid HTTP or HTTPS URL.
+                          pattern: ^https?://.+$
                           type: string
                         timeout:
                           default: 30
@@ -386,6 +388,7 @@ spec:
                             Timeout specifies the request timeout in seconds.
                             Defaults to 30 seconds if not specified.
                           format: int32
+                          minimum: 1
                           type: integer
                       required:
                       - source
@@ -558,7 +561,7 @@ spec:
                   bundled opencode CLI; it runs the worker as the server container by
                   default, and carries the kubeadp-init container that copies the binaries
                   to /tools when an explicit executorImage is used.
-                  If not specified, defaults to "ghcr.io/cjblackout/kubeadp-agent:2026.11.64".
+                  If not specified, defaults to "ghcr.io/cjblackout/kubeadp-agent:2026.12.4".
                 type: string
               maxConcurrentJobs:
                 description: |-
@@ -701,21 +704,20 @@ spec:
                         description: DefaultSandbox is the sandbox setting of generated
                           sessions.
                         type: boolean
-                      defaultSessionEngine:
-                        description: |-
-                          DefaultSessionEngine is the engine of sessions that do not set one
-                          (default_session_engine). Falls back to spec.engine.
-                        enum:
-                        - opencode
-                        - agy
-                        - claude
-                        type: string
                       heartbeatIntervalSecs:
                         description: HeartbeatIntervalSecs is the heartbeat write
                           interval.
                         format: int32
                         minimum: 1
                         type: integer
+                      legacySessionPrefix:
+                        description: |-
+                          LegacySessionPrefix is the session prefix generated sessions used before
+                          the current derivation (CLAUDE_LEGACY_SESSION_PREFIX). When set, a
+                          workspace that stored transcripts or state under it keeps its old session
+                          id and remote prefix; new workspaces use the current derivation.
+                        maxLength: 256
+                        type: string
                       shutdownGraceSecs:
                         description: ShutdownGraceSecs is the grace before SIGKILL
                           on supervisor shutdown.
@@ -6147,8 +6149,11 @@ spec:
                   Agents can override this value in their own spec.
                 properties:
                   maxJobStarts:
-                    description: MaxJobStarts is the maximum number of Job starts
-                      allowed within the window.
+                    description: |-
+                      MaxJobStarts is the maximum number of Job starts allowed within the window.
+                      It is optional so that an Agent can configure only the provider quota; the
+                      start-rate window is enabled only when both MaxJobStarts and WindowSeconds
+                      are set.
                     format: int32
                     minimum: 1
                     type: integer
@@ -6174,7 +6179,10 @@ spec:
                         properties:
                           costUSD:
                             description: CostUSD is the optional total cost budget
-                              in US dollars.
+                              in US dollars. It is informational only and is not
+                              enforced; use the per-window costUSD (fiveHour/weekly)
+                              for an actual cost cap, which the worker enforces.
+                            pattern: ^(|[0-9]+(\.[0-9]+)?)$
                             type: string
                           fiveHour:
                             description: FiveHour is the token budget for the five-hour
@@ -6182,6 +6190,7 @@ spec:
                             properties:
                               costUSD:
                                 description: CostUSD is the cost budget in US dollars.
+                                pattern: ^(|[0-9]+(\.[0-9]+)?)$
                                 type: string
                               tokens:
                                 description: Tokens is the token budget for the window.
@@ -6195,6 +6204,7 @@ spec:
                             properties:
                               costUSD:
                                 description: CostUSD is the cost budget in US dollars.
+                                pattern: ^(|[0-9]+(\.[0-9]+)?)$
                                 type: string
                               tokens:
                                 description: Tokens is the token budget for the window.
@@ -6220,6 +6230,7 @@ spec:
                           MinRefreshInterval is the minimum interval between automatic refresh
                           probes per account. Defaults to 60s. A refresh is only issued when
                           more than this much time has passed since the last one.
+                        pattern: ^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                         type: string
                       onStale:
                         default: Allow
@@ -6235,6 +6246,7 @@ spec:
                         description: |-
                           StaleAfter is how old a snapshot may be before it is considered stale.
                           Defaults to 6h.
+                        pattern: ^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                         type: string
                       windows:
                         description: Windows configures per-window thresholds used
@@ -6298,14 +6310,21 @@ spec:
                     description: |-
                       WindowSeconds defines the sliding window duration in seconds.
                       For example, 3600 (1 hour) means "max N jobs per hour".
+                      Like MaxJobStarts it is optional; the start-rate window is enabled only
+                      when both fields are set.
                     format: int32
                     maximum: 86400
                     minimum: 60
                     type: integer
-                required:
-                - maxJobStarts
-                - windowSeconds
                 type: object
+                x-kubernetes-validations:
+                - message: spec.quota.maxJobStarts and spec.quota.windowSeconds must
+                    be set together
+                  rule: '!has(self.maxJobStarts) && !has(self.windowSeconds) || has(self.maxJobStarts)
+                    && has(self.windowSeconds)'
+                - message: spec.quota requires either the (maxJobStarts, windowSeconds)
+                    pair or a provider
+                  rule: has(self.maxJobStarts) || has(self.windowSeconds) || has(self.provider)
               role:
                 default: worker
                 description: Role is the default role of Agents using this template
@@ -6788,6 +6807,44 @@ spec:
                     format: int32
                     minimum: 1
                     type: integer
+                  stallPolicy:
+                    description: |-
+                      StallPolicy controls how a stalled (alive but inactive) job run is handled by the
+                      operator for jobs of a template agent: when enabled the controller waits the backoff
+                      after a stall, then stops the run and retries the same worker job with a follow-up
+                      prompt; after maxRetries stalled attempts the job is aborted. Precedence: job
+                      stallPolicy > agent/template worker stallPolicy > cluster workerDefaults stallPolicy >
+                      built-in defaults.
+                    properties:
+                      backoff:
+                        description: |-
+                          Backoff is the initial delay after a stall before acting. It doubles after each
+                          stalled attempt up to backoffMax. Default 1m.
+                        pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
+                        type: string
+                      backoffMax:
+                        description: BackoffMax caps the doubled backoff delay. Default 10m.
+                        pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
+                        type: string
+                      enabled:
+                        description: Enabled turns stalled-job handling on (default true).
+                          When false the job only gets a warning on stall, exactly as before.
+                        type: boolean
+                      maxRetries:
+                        description: |-
+                          MaxRetries is the number of stalled attempts after which the job is aborted.
+                          Default 2, max 10. Zero aborts on the first stall.
+                        format: int32
+                        maximum: 10
+                        minimum: 0
+                        type: integer
+                      threshold:
+                        description: |-
+                          Threshold is the inactivity duration after which an alive job is considered
+                          stalled. Default 20m.
+                        pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
+                        type: string
+                    type: object
                 type: object
               workspaceDir:
                 description: |-

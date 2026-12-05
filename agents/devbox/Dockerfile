@@ -238,6 +238,11 @@ RUN mkdir -p /tmp/.config /tmp/.cache /tmp/.local/share \
     /tmp/.go /tmp/.gomodcache /tmp/.cache/go-build \
     && chmod -R 777 /tmp/.config /tmp/.cache /tmp/.local /tmp/.go /tmp/.gomodcache
 
+# A passwd entry for the default UID: tools such as ssh refuse to run for a
+# user that getpwuid() cannot resolve.
+RUN useradd --no-create-home --uid 1000 --gid 0 --home-dir /tmp --shell /bin/bash agent \
+    && getent passwd 1000
+
 # Switch to non-root user (any UID works with /tmp as HOME)
 USER 1000:0
 

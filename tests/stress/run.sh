@@ -1,0 +1,396 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+
+# shellcheck source=lib/common.sh
+source "${SCRIPT_DIR}/lib/common.sh"
+# shellcheck source=lib/k8s.sh
+source "${SCRIPT_DIR}/lib/k8s.sh"
+# shellcheck source=lib/rest.sh
+source "${SCRIPT_DIR}/lib/rest.sh"
+# shellcheck source=lib/assert.sh
+source "${SCRIPT_DIR}/lib/assert.sh"
+# shellcheck source=lib/report.sh
+source "${SCRIPT_DIR}/lib/report.sh"
+
+ONLY_FILTER=""
+LIST_ONLY=0
+FIXTURES_ONLY=0
+CLEANUP_ONLY=0
+STRESS_REPORT_DIR="${SCRIPT_DIR}/reports"
+STRESS_JSON_PATH=""
+STRESS_JUNIT_PATH=""
+
+usage() {
+  cat <<EOF
+Usage: $(basename "$0") [options]
+  --only <area|id>         Run only cases matching area or case id substring
+  --list                   List all cases and exit
+  --dry-run                Use recording shims for kubectl/curl (offline check)
+  --keep                   Do not delete kubeadp-stress namespace on exit
+  --fixtures-only          Create UI fixtures in kubeadp-stress, write fixtures.json, and exit
+  --cleanup                Delete kubeadp-stress namespace and exit
+  --report-dir <dir>       Output directory for report.json and junit.xml
+  --json <path>            Explicit path for JSON report
+  --junit <path>           Explicit path for JUnit XML report
+  --timeout <sec>          Total suite timeout in seconds (default: 1500)
+  --per-case-timeout <sec> Per-case timeout in seconds (default: 180)
+  -h, --help               Show this help
+EOF
+}
+
+while (( $# > 0 )); do
+  case "$1" in
+    --only) ONLY_FILTER="${2:-}"; shift 2 ;;
+    --list) LIST_ONLY=1; shift ;;
+    --dry-run) STRESS_DRY_RUN=1; shift ;;
+    --keep) STRESS_KEEP=1; shift ;;
+    --fixtures-only) FIXTURES_ONLY=1; STRESS_KEEP=1; shift ;;
+    --cleanup) CLEANUP_ONLY=1; shift ;;
+    --report-dir) STRESS_REPORT_DIR="${2:-}"; shift 2 ;;
+    --json) STRESS_JSON_PATH="${2:-}"; shift 2 ;;
+    --junit) STRESS_JUNIT_PATH="${2:-}"; shift 2 ;;
+    --timeout) STRESS_TIMEOUT="${2:-}"; shift 2 ;;
+    --per-case-timeout) STRESS_PER_CASE_TIMEOUT="${2:-}"; shift 2 ;;
+    -h|--help) usage; exit 0 ;;
+    *) log_err "Unknown option: $1"; usage; exit 2 ;;
+  esac
+done
+
+STRESS_JSON_PATH="${STRESS_JSON_PATH:-${STRESS_REPORT_DIR}/report.json}"
+STRESS_JUNIT_PATH="${STRESS_JUNIT_PATH:-${STRESS_REPORT_DIR}/junit.xml}"
+
+if [[ "$STRESS_DRY_RUN" == "1" ]]; then
+  rm -f /tmp/dryrun-pod-deleted
+  PATH="${SCRIPT_DIR}/dryrun-bin:${PATH}"
+  export PATH
+  log_info "dry-run: xfail not evaluated"
+fi
+
+if (( CLEANUP_ONLY == 1 )); then
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    kubectl delete namespace "$STRESS_NS" --ignore-not-found --wait=true --timeout=120s || true
+  fi
+  log_info "Cleanup complete"
+  exit 0
+fi
+
+load_known_defects "${SCRIPT_DIR}/known-defects.txt"
+
+for f in "${SCRIPT_DIR}"/cases/*.sh; do
+  [[ -f "$f" ]] && source "$f"
+done
+
+discover_cases() {
+  python3 - "${SCRIPT_DIR}/cases" <<'PY'
+import glob, os, re, sys
+cases_dir = sys.argv[1]
+for path in sorted(glob.glob(os.path.join(cases_dir, "*.sh"))):
+    with open(path) as f:
+        lines = f.readlines()
+    for i, line in enumerate(lines):
+        m = re.match(r'^(case_[a-z0-9_]+)\(\)\s*\{', line)
+        if m:
+            cid = m.group(1)
+            desc = ""
+            if i > 0 and lines[i-1].lstrip().startswith("#"):
+                desc = lines[i-1].lstrip("# \t\n").strip()
+            print(f"{cid}\t{desc}")
+PY
+}
+
+if (( LIST_ONLY == 1 )); then
+  while IFS=$'\t' read -r cid desc; do
+    xf="${KNOWN_DEFECTS[$cid]:-}"
+    if [[ -n "$xf" ]]; then
+      printf '%-54s [xfail:%s] %s\n' "$cid" "$xf" "$desc"
+    else
+      printf '%-54s %s\n' "$cid" "$desc"
+    fi
+  done < <(discover_cases)
+  exit 0
+fi
+
+CLEANUP_DONE=0
+REPORTS_WRITTEN=0
+
+cleanup() {
+  local rc=$?
+  (( CLEANUP_DONE == 1 )) && exit "$rc"
+  CLEANUP_DONE=1
+  stop_port_forward
+  if (( REPORTS_WRITTEN == 0 )) && (( ${#REPORT_IDS[@]} > 0 )); then
+    log_warn "Run interrupted (INCOMPLETE): writing partial reports..."
+    write_reports "$STRESS_JSON_PATH" "$STRESS_JUNIT_PATH" || true
+    print_summary "$STRESS_JSON_PATH" "$STRESS_JUNIT_PATH" "$PEAK_PODS" || true
+    rc=1
+  fi
+  if [[ "$STRESS_DRY_RUN" != "1" && "$STRESS_KEEP" != "1" ]]; then
+    log_info "Cleaning up resources in $STRESS_NS and $STRESS_CLUSTER_ROLE..."
+    kubectl -n "$STRESS_NS" delete agents.kubeadp.io,jobs.kubeadp.io,cronjobs.kubeadp.io,agentsessions.kubeadp.io --all --wait=true --timeout=60s >/dev/null 2>&1 || true
+    kubectl delete clusterrolebinding "$STRESS_CLUSTER_ROLE" --ignore-not-found >/dev/null 2>&1 || true
+    kubectl delete clusterrole "$STRESS_CLUSTER_ROLE" --ignore-not-found >/dev/null 2>&1 || true
+    kubectl delete namespace "$STRESS_NS" --ignore-not-found --wait=false >/dev/null 2>&1 || true
+  fi
+  exit "$rc"
+}
+trap cleanup EXIT INT TERM
+
+preflight() {
+  log_info "Running preflight checks (dry_run=$STRESS_DRY_RUN)..."
+  local tool
+  for tool in kubectl curl jq python3; do
+    command -v "$tool" >/dev/null 2>&1 || { log_err "Missing required tool: $tool"; exit 1; }
+  done
+  [[ "$STRESS_DRY_RUN" == "1" ]] && : > "$DRY_RUN_LOG"
+  discover_operator
+
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    kubectl version --client >/dev/null 2>&1 || { log_err "kubectl not usable"; exit 1; }
+    kubectl -n "$STRESS_OPERATOR_NS" get deploy "$STRESS_CONTROLLER_DEPLOY" >/dev/null 2>&1 || {
+      log_err "Operator controller deployment '$STRESS_CONTROLLER_DEPLOY' not found in '$STRESS_OPERATOR_NS'"; exit 1;
+    }
+    local ctrl_ready srv_ready
+    ctrl_ready="$(kubectl -n "$STRESS_OPERATOR_NS" get deploy "$STRESS_CONTROLLER_DEPLOY" -o jsonpath='{.status.readyReplicas}' 2>/dev/null || echo 0)"
+    srv_ready="$(kubectl -n "$STRESS_OPERATOR_NS" get deploy "$STRESS_SERVER_DEPLOY" -o jsonpath='{.status.readyReplicas}' 2>/dev/null || echo 0)"
+    if [[ "${ctrl_ready:-0}" -lt 1 || "${srv_ready:-0}" -lt 1 ]]; then
+      log_err "Operator not healthy (controller ready=${ctrl_ready:-0}, server ready=${srv_ready:-0})"
+      exit 1
+    fi
+    local crd
+    for crd in agents.kubeadp.io jobs.kubeadp.io cronjobs.kubeadp.io agenttemplates.kubeadp.io agentsessions.kubeadp.io registries.kubeadp.io projects.kubeadp.io kubeadpconfigs.kubeadp.io; do
+      kubectl get crd "$crd" >/dev/null 2>&1 || { log_err "Missing CRD: $crd"; exit 1; }
+    done
+    local images
+    images="$(kubectl -n "$STRESS_OPERATOR_NS" get deploy "$STRESS_CONTROLLER_DEPLOY" "$STRESS_SERVER_DEPLOY" -o jsonpath='{range .items[*]}{.metadata.name}={.spec.template.spec.containers[0].image}{" "}{end}')"
+    log_info "Images under test: $images"
+    [[ -n "$STRESS_AGENT_IMAGE" || -n "$STRESS_EXECUTOR_IMAGE" ]] && log_info "Image overrides: STRESS_AGENT_IMAGE=${STRESS_AGENT_IMAGE:-<default>} STRESS_EXECUTOR_IMAGE=${STRESS_EXECUTOR_IMAGE:-<default>}"
+  fi
+}
+
+setup_namespace() {
+  log_info "Setting up namespace $STRESS_NS..."
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    if kubectl get namespace "$STRESS_NS" >/dev/null 2>&1; then
+      log_warn "Leftover namespace $STRESS_NS found; deleting and waiting up to 180s..."
+      kubectl delete namespace "$STRESS_NS" --wait=true --timeout=180s || true
+      poll_until 180 2 "namespace $STRESS_NS fully terminated" \
+        bash -c "! kubectl get namespace '$STRESS_NS' >/dev/null 2>&1" || return 1
+    fi
+  fi
+  kctl create namespace "$STRESS_NS" >/dev/null
+  kctl apply -f "${SCRIPT_DIR}/manifests/00-namespace-quota.yaml" >/dev/null
+  ensure_mock_llm
+  setup_rest_auth
+  start_port_forward
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    rest_call admin GET "/api/v1/info" >/dev/null 2>&1 || true
+    if [[ "$REST_STATUS" != "200" && "$REST_STATUS" != "403" ]]; then
+      log_err "AUTH CHECK FAILED: authenticated GET ${STRESS_BASE_URL}/api/v1/info returned HTTP ${REST_STATUS:-000}, expected an accepted token (role ServiceAccounts/tokens were not provisioned). Aborting before any case runs."
+      CASE_FAIL_REASON="AUTH CHECK FAILED: authenticated GET /api/v1/info returned HTTP ${REST_STATUS:-000}, expected 200"
+      return 1
+    fi
+    log_info "AUTH CHECK OK: token accepted (GET /api/v1/info HTTP $REST_STATUS)"
+  fi
+}
+
+# Cold-start warm-up: the FIRST opencode job on a fresh agent takes ~5 min
+# (image pull + model-provider handshake), later ones ~20 s. Running one small
+# job here, before the real cases, turns that one-time cost from 14+ case
+# timeouts into a single reported "setup_warmup" result. On timeout the
+# dependents (cases that wait on a live job completion) are skipped.
+# Reported as case `setup_warmup`; uses its own 420 s watchdog.
+warmup_worker() {
+  if [[ "$STRESS_DRY_RUN" == "1" || "$FIXTURES_ONLY" == "1" ]]; then
+    STRESS_WARMUP_OK=1
+    return 0
+  fi
+  ensure_worker_agent "stress-worker" "opencode" || true
+  if ! require_agent_ready "stress-worker"; then
+    CASE_FAIL_REASON="warm-up skipped: ${CASE_FAIL_REASON:-worker not ready}"
+    record_result "setup_warmup" "skip" "0" "$CASE_FAIL_REASON"
+    STRESS_WARMUP_OK=0
+    return 1
+  fi
+  local wt0 wt1 wms
+  wt0="$(date +%s%3N)"
+  kctl -n "$STRESS_NS" delete jobs.kubeadp.io stress-warmup --ignore-not-found >/dev/null 2>&1 || true
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: stress-warmup
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-worker
+  model: mock/mock-model
+  description: 'RUN: echo "warmup" > /workspace/warmup.txt'
+EOF
+  if wait_job_phase "stress-warmup" "Completed" "$STRESS_WARMUP_TIMEOUT"; then
+    wt1="$(date +%s%3N)"
+    wms=$(( wt1 - wt0 ))
+    log_info "WARM-UP OK: first job on stress-worker completed (${wms}ms)"
+    record_result "setup_warmup" "pass" "$wms" ""
+    STRESS_WARMUP_OK=1
+    return 0
+  fi
+  wt1="$(date +%s%3N)"
+  wms=$(( wt1 - wt0 ))
+  CASE_FAIL_REASON="setup_warmup timed out after ${wms}ms waiting for first job on a cold agent"
+  log_warn "$CASE_FAIL_REASON"
+  record_result "setup_warmup" "fail" "$wms" "$CASE_FAIL_REASON"
+  STRESS_WARMUP_OK=0
+  return 1
+}
+
+write_fixtures_json() {
+  ensure_worker_agent "stress-worker" "opencode"
+  ensure_orchestrator "stress-orch" "stress-team"
+  cat > "${SCRIPT_DIR}/fixtures.json" <<EOF
+{
+  "namespace": "${STRESS_NS}",
+  "worker": "stress-worker",
+  "orchestrator": "stress-orch",
+  "team": "stress-team"
+}
+EOF
+  log_info "Wrote UI fixtures to ${SCRIPT_DIR}/fixtures.json"
+}
+
+run_one_case() {
+  local cid="$1" wd_timeout="${2:-${STRESS_PER_CASE_TIMEOUT}}"
+  CURRENT_CASE_ID="$cid"
+  local reason_file err_file
+  reason_file="$(mktemp)"
+  err_file="$(mktemp)"
+  local t0 t1 ms rc=0 case_pid wd_pid
+  log_info "START $cid"
+  t0="$(date +%s%3N)"
+  (
+    set -euo pipefail
+    CASE_FAIL_REASON=""
+    trap '[[ -n "$CASE_FAIL_REASON" ]] && printf "%s" "$CASE_FAIL_REASON" > "'"$reason_file"'"' EXIT
+    "$cid"
+  ) 2>"$err_file" &
+  case_pid=$!
+  (
+    sleep "$wd_timeout"
+    if kill -0 "$case_pid" 2>/dev/null; then
+      printf 'case watchdog timeout after %ss' "$wd_timeout" > "$reason_file"
+      kill -TERM "$case_pid" 2>/dev/null || true
+      sleep 2
+      kill -KILL "$case_pid" 2>/dev/null || true
+    fi
+  ) &
+  wd_pid=$!
+  if wait "$case_pid" 2>/dev/null; then
+    rc=0
+  else
+    rc=$?
+  fi
+  kill "$wd_pid" 2>/dev/null || true
+  wait "$wd_pid" 2>/dev/null || true
+  t1="$(date +%s%3N)"
+  ms=$(( t1 - t0 ))
+  CASE_FAIL_REASON="$(cat "$reason_file" 2>/dev/null || true)"
+  if [[ -z "$CASE_FAIL_REASON" && -s "$err_file" ]]; then
+    CASE_FAIL_REASON="$(tail -n 3 "$err_file" | tr '\n' ' ' | xargs)"
+  fi
+  rm -f "$reason_file" "$err_file"
+
+  if (( rc == 42 )); then
+    log_warn "$cid: ${CASE_FAIL_REASON:-SKIPPED-BECAUSE(prerequisite)}"
+    record_result "$cid" "skip" "$ms" "${CASE_FAIL_REASON:-SKIPPED-BECAUSE(prerequisite)}"
+    return 0
+  fi
+  local defect="${KNOWN_DEFECTS[$cid]:-}"
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then
+    if (( rc == 0 )); then
+      log_pass "$cid (${ms}ms)"
+      record_result "$cid" "pass" "$ms" ""
+    else
+      log_fail "$cid [${ms}ms]: ${CASE_FAIL_REASON:-failed}"
+      record_result "$cid" "fail" "$ms" "${CASE_FAIL_REASON:-failed}"
+    fi
+    return 0
+  fi
+  if (( rc == 0 )); then
+    if [[ -n "$defect" ]]; then
+      log_xpass "$cid ($defect) [${ms}ms] — known defect passed unexpectedly; remove the xfail!"
+      record_result "$cid" "xpass" "$ms" "Known defect $defect passed unexpectedly; remove the xfail"
+    else
+      log_pass "$cid (${ms}ms)"
+      record_result "$cid" "pass" "$ms" ""
+    fi
+  else
+    if [[ -n "$defect" ]]; then
+      log_xfail "$cid ($defect) [${ms}ms]: ${CASE_FAIL_REASON:-failed}"
+      record_result "$cid" "xfail" "$ms" "Known defect $defect: ${CASE_FAIL_REASON:-failed}"
+    else
+      log_fail "$cid [${ms}ms]: ${CASE_FAIL_REASON:-failed}"
+      record_result "$cid" "fail" "$ms" "${CASE_FAIL_REASON:-failed}"
+    fi
+  fi
+}
+
+setup_fail() {
+  local err="$1"
+  local diag=""
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    diag="$(kubectl -n "$STRESS_NS" get events --sort-by='.lastTimestamp' 2>/dev/null | tail -n 15 || true)"
+  fi
+  log_fail "setup: ${err}"
+  record_result "setup" "fail" "0" "${err}${diag:+ | events: $diag}"
+  write_reports "$STRESS_JSON_PATH" "$STRESS_JUNIT_PATH"
+  print_summary "$STRESS_JSON_PATH" "$STRESS_JUNIT_PATH" "$PEAK_PODS"
+  exit 1
+}
+
+preflight || setup_fail "preflight failed"
+setup_namespace || setup_fail "${CASE_FAIL_REASON:-setup_namespace failed}"
+
+if (( FIXTURES_ONLY == 1 )); then
+  write_fixtures_json
+  exit 0
+fi
+
+STRESS_WARMUP_OK=0
+(( STRESS_DRY_RUN == 1 )) && STRESS_WARMUP_OK=1
+if (( STRESS_WARMUP_OK == 0 )); then
+  # Runs its own 420 s watchdog; reports itself as case setup_warmup.
+  warmup_worker || true
+fi
+
+while IFS=$'\t' read -r cid desc; do
+  if [[ -n "$ONLY_FILTER" && "$cid" != *"$ONLY_FILTER"* ]]; then
+    continue
+  fi
+  check_total_timeout || break
+  if [[ "$STRESS_WARMUP_OK" != "1" && "$STRESS_DRY_RUN" != "1" ]]; then
+    case "$cid" in
+      case_jobs_*|case_cronjobs_*|case_security_*) 
+        CASE_FAIL_REASON="SKIPPED-BECAUSE(setup_warmup failed: cold-start job did not complete; dependents skipped)"
+        log_warn "$cid: $CASE_FAIL_REASON"
+        record_result "$cid" "skip" "0" "$CASE_FAIL_REASON"
+        continue
+        ;;
+    esac
+  fi
+  run_one_case "$cid"
+done < <(discover_cases)
+
+write_reports "$STRESS_JSON_PATH" "$STRESS_JUNIT_PATH"
+REPORTS_WRITTEN=1
+print_summary "$STRESS_JSON_PATH" "$STRESS_JUNIT_PATH" "$PEAK_PODS"
+
+if [[ "$STRESS_DRY_RUN" == "1" ]]; then
+  (( COUNT_FAIL > 0 )) && exit 1
+  exit 0
+fi
+if (( COUNT_FAIL > 0 || COUNT_XPASS > 0 )); then
+  exit 1
+fi
+exit 0

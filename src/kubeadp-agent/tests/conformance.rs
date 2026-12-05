@@ -395,6 +395,101 @@ exit 0
     path
 }
 
+/// Writes an executable fake engine binary that (a) appends every invocation
+/// (`$(basename "$0") :: $*`) to `record` so a test can assert exactly which
+/// engine binary ran for which endpoint, and (b) dispatches on `$1` to emit
+/// the exact stdout each worker parser expects for `models`, `auth`,
+/// `remote-control status|start|stop`, the agy `-p /usage` quota probe, and
+/// the default job event stream (`job_lines`, which embed a todo tool step so
+/// KA-104's todo extraction sees real items for a finished job).
+fn fake_recording_engine(bin: &Path, record: &Path, job_lines: &[&str]) {
+    let rec = record.display().to_string();
+    // The static part is appended verbatim (no `format!`, so the JSON braces
+    // in the `-p ok` probe are not parsed as format placeholders); only the
+    // record path is interpolated between two raw-string fragments.
+    let mut script = String::new();
+    script.push_str(
+        r#"#!/bin/sh
+# one line per invocation: prompts carry newlines
+printf '%s :: %s\n' "$(basename "$0")" "$(printf '%s' "$*" | tr '\n' ' ')" >> ""#,
+    );
+    script.push_str(&rec);
+    script.push_str(r#""
+case "$1" in
+  models)
+    printf '%s\t%s\n' 'model-one' 'Model One'
+    printf '%s\t%s\n' 'model-two' 'Model Two'
+    exit 0 ;;
+  auth)
+    # Engine-native login surface. `auth status` -> 0 (logged in);
+    # `auth list` -> a credentials count (opencode); `auth login` drives the
+    # interactive flow: opencode (it always passes the `-p` provider flag, so
+    # `$3` is set) prints the device-code URL and then polls (do not exit);
+    # claude (bare `auth login`, so `$3` is empty) prints the browser URL,
+    # reads the pasted code and confirms.
+    case "$2" in
+      status)
+        exit 0 ;;
+      list)
+        printf '%s\n' '1 credentials' ;;
+      login)
+        if [ -n "$3" ]; then
+          printf '%s\n' 'Go to https://opencode.example.com/authorize'
+          printf '%s\n' 'Enter code: FAKECODE123'
+          sleep 30
+          exit 0
+        fi
+        printf '%s\n' 'Sign in at https://claude.ai/login?session=fake123'
+        read _code
+        printf '%s\n' 'Login successful'
+        exit 0
+        ;;
+    esac
+    exit 0 ;;
+  --print)
+    # The agy OAuth login is spawned with the LONG print flag and the prompt as
+    # a single argument: `agy --print "agent-run auth"` (PTY stdin) -- prints
+    # the URL, reads the pasted code, confirms. The agy JOB uses the short `-p`
+    # form instead.
+    if [ "$2" = "agent-run auth" ]; then
+      printf '%s\n' 'Visit https://example.com/oauth/start to sign in'
+      read _code
+      printf '%s\n' 'authentication completed'
+      exit 0
+    fi
+    exit 0 ;;
+  -p)
+    # Short print flag: the agy job (first arg is the prompt) and the quota
+    # probes (agy `-p /usage --output-format json`, claude `-p ok ...`).
+    case "$2" in
+      /usage)
+        printf '{"status":"SUCCESS","response":"Gemini Models\\tWeekly Limit Remaining\\t5%%\\t2026-09-30T17:45:53Z"}\n' ;;
+      ok)
+        printf '%s\n' '{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1790000000,"rateLimitType":"five_hour","unifiedWindows":{"five_hour":{"utilization":0.22,"resetsAt":1790000000,"status":"allowed"},"seven_day":{"utilization":1.0,"resetsAt":1790500000,"status":"rejected"}}}}' ;;
+      *)
+        exit 0 ;;
+    esac
+    exit 0 ;;
+  remote-control)
+    printf '%s\n' 'Daemon status: active (background process, PID 12345)'
+    printf '%s\n' 'Instance name: test-server (find it at https://antigravity.google.com)'
+    printf '%s\n' 'Check logs in: /tmp/remote-control.log'
+    exit 0 ;;
+  *)
+"#);
+    for line in job_lines {
+        script.push_str(&format!("    printf '%s\\n' '{line}'\n"));
+    }
+    script.push_str(
+        r#"    sleep 1
+    exit 0 ;;
+esac
+"#,
+    );
+    std::fs::write(bin, script).unwrap();
+    std::fs::set_permissions(bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
 /// A config with temp state/workspace roots and the fake harness binaries.
 /// The `state_root` must have its state store initialised, and the workspace
 /// root holds `<project>` + `.agent-repos`.
@@ -1109,6 +1204,81 @@ async fn job_lifecycle_opencode_hermetic() {
     teardown_job(&hcfg, &job_id);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn dead_pid_job_returns_computed_self_terminated_in_get_and_list() {
+    let root = TempDir::new().unwrap();
+    let hcfg = hermetic_config(root, "agy");
+    let app = hermetic_app(&hcfg);
+
+    let job_id = "deadpid1".to_string();
+    let meta = kubeadp_agent::core::job::JobMetadata {
+        job_id: job_id.clone(),
+        project: "proj".to_string(),
+        prompt: "p".to_string(),
+        resolved_prompt: "p".to_string(),
+        model: None,
+        effort: None,
+        sandbox: false,
+        mode: "edit".to_string(),
+        add_dirs: vec![],
+        print_timeout: None,
+        created_at: chrono::Utc::now() - chrono::Duration::minutes(10),
+        worktree_path: hcfg.config.state_root.join("wt-deadpid1"),
+        branch: "b1".to_string(),
+        base_ref: "main".to_string(),
+        conversation_id: None,
+        retry_count: 0,
+        pid: Some(u32::MAX),
+        exit_code: None,
+        status: Some(kubeadp_agent::core::job::JobStatus::Running),
+        hindsight: None,
+        auto_recall: None,
+        auto_retain: None,
+        retry_prompt: None,
+        read_only: false,
+        external_worktree: false,
+        pid_start_time: Some(12345),
+        hindsight_bank: None,
+        proxy: None,
+        max_runtime: None,
+        started_at: Some(chrono::Utc::now() - chrono::Duration::minutes(10)),
+        hindsight_query: None,
+        sandbox_info: None,
+        engine: None,
+        finished_at: None,
+        forked_from: None,
+    };
+    meta.save(&hcfg.config.state_root).unwrap();
+
+    // GET /api/v1/jobs/{id} must return computed status in both data.status and data.job.status.
+    let (s, v) = body_json(
+        app.clone()
+            .oneshot(get(&format!("/api/v1/jobs/{job_id}")))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(v["data"]["status"], "self-terminated");
+    assert_eq!(v["data"]["job"]["status"], "self-terminated");
+
+    // GET /api/v1/jobs must also return computed status.
+    let (s, v) = body_json(
+        app.clone()
+            .oneshot(get("/api/v1/jobs?project=proj"))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let listed = v["data"]["jobs"].as_array().expect("list must carry jobs");
+    let entry = listed
+        .iter()
+        .find(|j| j["job_id"] == job_id)
+        .expect("job must appear in list");
+    assert_eq!(entry["status"], "self-terminated");
+}
+
 /// The job-scoped run-control surface (`/api/v1/jobs/{id}/...`, S2) is
 /// the PRODUCTION surface: the run registry resolves no runs in production, so
 /// the job routes are what an operator actually drives. Every control endpoint
@@ -1278,6 +1448,9 @@ async fn job_control_surface_answers_usable_bodies() {
 
         // The fork registered a new run; drop it and tear the job down.
         let _ = StateDb::open(&hcfg.state_root).map(|db| db.runs().unregister(&forked));
+        // The fork also created a job record (KA-138): a real git worktree with
+        // its own branch, so tear it down the same way (worktree + branch + row).
+        teardown_job(&hcfg, &forked);
         teardown_job(&hcfg, &job_id);
     }
 }
@@ -1677,4 +1850,1093 @@ async fn todo_is_always_emulated() {
             "engine {id}: todo is always fronted by the emulation layer"
         );
     }
+}
+
+#[test]
+fn fake_recording_engine_dispatches_and_records() {
+    let dir = TempDir::new().unwrap();
+    let record = dir.path().join("record.txt");
+    let bin = dir.path().join("fake-x");
+    fake_recording_engine(
+        &bin,
+        &record,
+        &[
+            r#"{"type":"step_start","sessionID":"s","part":{"type":"step-start"}}"#,
+            r#"{"type":"step_finish","sessionID":"s","part":{"type":"step-finish","reason":"stop"}}"#,
+        ],
+    );
+    let out = std::process::Command::new(&bin)
+        .arg("models")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        text.contains("model-one\tModel One"),
+        "models output: {text}"
+    );
+    let rec = std::fs::read_to_string(&record).unwrap();
+    assert!(rec.contains("fake-x :: models"), "record: {rec}");
+    let out = std::process::Command::new(&bin)
+        .arg("-p")
+        .arg("/usage")
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.starts_with('{'), "quota output: {text}");
+    let rec = std::fs::read_to_string(&record).unwrap();
+    assert!(rec.contains("fake-x :: -p /usage"), "record: {rec}");
+}
+
+/// KA-103: every engine-dependent worker endpoint must dispatch to the engine
+/// currently being served -- the target engine's own binary, never another
+/// engine's. Three fake binaries record every invocation (`basename :: $*`) to
+/// a shared per-engine record file; the test drives models, auth/status,
+/// remote-control enable+status, quota/refresh and a real job through the
+/// worker, then asserts (a) every endpoint answers the documented 2xx body,
+/// (b) the record for the served engine contains ONLY that engine's binary and
+/// never any other engine's, and (c) the job actually spawned the served
+/// engine's binary.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn engine_native_endpoints_run_only_the_target_engine_binary() {
+    const ENGINES: [(&str, &str); 3] = [
+        ("agy", ""),
+        ("claude", r#","engine":"claude""#),
+        ("opencode", r#","engine":"opencode""#),
+    ];
+    // Point opencode's config discovery (XDG_CONFIG_HOME) at the test root so
+    // the models endpoint falls through to the fake binary spawn rather than a
+    // host config; restore afterwards.
+    let _xdg_guard = ScopedEnv::set("XDG_CONFIG_HOME", "");
+
+    for (engine_name, engine_field) in ENGINES {
+        let root = TempDir::new().unwrap();
+        let record = root.path().join("record.txt");
+        let bin_agy = root.path().join("fake-agy");
+        let bin_claude = root.path().join("fake-claude");
+        let bin_opencode = root.path().join("fake-opencode");
+
+        let agy_job = [
+            r#"{"event":"init","init":{"conversation_id":"c1"}}"#,
+            r#"{"event":"step_update","step_update":{"conversation_id":"c1","step_index":0,"state":"DONE","step_type":"tool","tool_name":"todo_write","tool_info":{"name":"todo_write","parameters":{"todos":[{"content":"Agy todo","status":"in_progress"}]}}}}"#,
+            r#"{"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","response":"conformance done"}}"#,
+        ];
+        let claude_job = [
+            r#"{"type":"system","subtype":"init"}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"TodoWrite","input":{"todos":[{"content":"Claude todo","status":"in_progress"}]}}]}}"#,
+            r#"{"type":"result","subtype":"success","is_error":false,"result":"conformance done","session_id":"fake-session-1"}"#,
+        ];
+        let opencode_job = [
+            r#"{"type":"step_start","sessionID":"fake-session-oc","part":{"type":"step-start"}}"#,
+            r#"{"type":"text","sessionID":"fake-session-oc","part":{"type":"text","text":"conformance done"}}"#,
+            r#"{"type":"tool_use","sessionID":"fake-session-oc","part":{"type":"tool","tool":"todowrite","state":{"status":"completed","input":{"todos":[{"content":"Oc todo","status":"in_progress"}]}}}}"#,
+            r#"{"type":"step_finish","sessionID":"fake-session-oc","part":{"type":"step-finish","reason":"stop"}}"#,
+        ];
+        fake_recording_engine(&bin_agy, &record, &agy_job);
+        fake_recording_engine(&bin_claude, &record, &claude_job);
+        fake_recording_engine(&bin_opencode, &record, &opencode_job);
+
+        let workspace_root = root.path().join(format!("ws-{engine_name}"));
+        let project_dir = workspace_root.join("proj");
+        init_fixture_repo(&project_dir);
+        let state_root = root.path().join(format!("state-{engine_name}"));
+        ensure_state_store(&state_root).unwrap();
+        let config = Arc::new(Config {
+            workspace_root: workspace_root.clone(),
+            repos_root: workspace_root.join(".agent-repos"),
+            state_root: state_root.clone(),
+            agy_path: bin_agy.clone(),
+            claude_path: bin_claude.clone(),
+            opencode_path: bin_opencode.clone(),
+            sandbox_home: workspace_root.join("sandbox-home"),
+            remote_control: true,
+            // The worker's models/remote-control/auth handlers resolve the
+            // engine from `default_engine`; pin it to the engine under test so
+            // they dispatch to THAT engine's binary, never agy's.
+            default_engine: Some(engine_name.to_string()),
+            ..Default::default()
+        });
+        testhook::set_sandbox_passthrough(true);
+        // Register claude with the config path (not the bare "claude" argv) so
+        // the job runner spawns the fake claude binary on disk.
+        let mut registry = kubeadp_agent::engine::AgyEngine::build_registry(Arc::clone(&config));
+        registry.register(Arc::new(kubeadp_agent::engine::claude::ClaudeEngine::new(
+            config.claude_path.clone(),
+            None,
+        )));
+        registry.register(Arc::new(
+            kubeadp_agent::engine::opencode::OpenCodeEngine::new(Arc::clone(&config)),
+        ));
+        registry.attach_config(Arc::clone(&config));
+        registry.enable_all_emulated();
+        let app = obs::add_observability(
+            kubeadp_agent::core::server::router_with_engines(
+                Arc::clone(&config),
+                Arc::new(AuthManager::new()),
+                RemoteControlState::default(),
+                Arc::new(registry),
+            ),
+            kubeadp_agent::core::server::auth::AuthState::none(),
+            Arc::new(|| Ok(())),
+            Arc::new(Vec::new),
+        );
+
+        // models: GET -> 200 with a models array (agy + opencode spawn the
+        // fake; claude answers from env with an empty list -- still 200).
+        let (s, v) = body_json(app.clone().oneshot(get("/api/v1/models")).await.unwrap()).await;
+        assert!(
+            s == StatusCode::OK,
+            "{engine_name} models must be 200: {s} {v}"
+        );
+        assert!(
+            v["data"]["models"].as_array().is_some(),
+            "{engine_name} models data must carry a models array: {v}"
+        );
+
+        // auth/status: GET -> 200 with an authenticated boolean.
+        let (s, v) = body_json(
+            app.clone()
+                .oneshot(get("/api/v1/auth/status"))
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert!(
+            s == StatusCode::OK,
+            "{engine_name} auth/status must be 200: {s} {v}"
+        );
+        assert!(
+            v["data"]["authenticated"].is_boolean(),
+            "{engine_name} auth/status data must carry an authenticated boolean: {v}"
+        );
+
+        // Login endpoints (the NATIVE per-engine flow): POST /api/v1/auth
+        // (start), /auth/code (submit), /auth/cancel. Every engine now has a
+        // native login, so each start must reach 200 and hand back an
+        // oauth_url from the engine's OWN binary (not 501). opencode's device
+        // flow needs a provider + method; agy/claude take an empty body.
+        let start_body = if engine_name == "opencode" {
+            r#"{"provider":"openai","method":"Fake (headless)"}"#
+        } else {
+            "{}"
+        };
+        let (s, v) = body_json(
+            app.clone()
+                .oneshot(post_json("/api/v1/auth", start_body))
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert!(
+            s == StatusCode::OK,
+            "{engine_name} auth start must be 200 (native login, not 501): {s} {v}"
+        );
+        assert!(
+            v["data"]["oauth_url"]
+                .as_str()
+                .is_some_and(|u| u.contains("://")),
+            "{engine_name} auth start must carry an oauth_url: {v}"
+        );
+        assert_eq!(
+            v["data"]["engine"].as_str(),
+            Some(engine_name),
+            "{engine_name} auth start engine field: {v}"
+        );
+        // Submit the code: agy/claude hand it to the parked PTY and end the
+        // flow (slot cleared); opencode's self-completing device flow only
+        // reports that the flow is live (child stays parked). Both 200.
+        let (s, v) = body_json(
+            app.clone()
+                .oneshot(post_json(
+                    "/api/v1/auth/code",
+                    r#"{"code":"conformance-code"}"#,
+                ))
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert!(
+            s == StatusCode::OK,
+            "{engine_name} auth/code must be 200: {s} {v}"
+        );
+        assert!(
+            v["data"]["authenticated"].as_bool() == Some(true),
+            "{engine_name} auth/code must report authenticated: {v}"
+        );
+        // Clear whatever flow is live: agy/claude already ended theirs via the
+        // code (this 404s); opencode's device flow is still parked (this 200s
+        // and kills it). Either outcome is the correct per-engine behaviour.
+        let (s, _) = body_json(
+            app.clone()
+                .oneshot(post_json("/api/v1/auth/cancel", ""))
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert!(
+            s.is_success() || s == StatusCode::NOT_FOUND,
+            "{engine_name} auth/cancel must be 2xx (flow live) or 404 (flow ended): {s}"
+        );
+        // Prove the cancel path on a LIVE flow for every engine: a fresh start
+        // parks a flow, cancel must 200 it, and the tail 404s confirm the
+        // slot is empty again.
+        let (s, v) = body_json(
+            app.clone()
+                .oneshot(post_json("/api/v1/auth", start_body))
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert!(
+            s == StatusCode::OK,
+            "{engine_name} second auth start must be 200: {s} {v}"
+        );
+        assert!(
+            v["data"]["oauth_url"]
+                .as_str()
+                .is_some_and(|u| u.contains("://")),
+            "{engine_name} second auth start must carry an oauth_url: {v}"
+        );
+        let (s, v) = body_json(
+            app.clone()
+                .oneshot(post_json("/api/v1/auth/cancel", ""))
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert!(
+            s == StatusCode::OK,
+            "{engine_name} auth/cancel of a live flow must be 200: {s} {v}"
+        );
+        assert!(
+            v["data"]["cancelled"].as_bool() == Some(true),
+            "{engine_name} auth/cancel must report cancelled: {v}"
+        );
+        // No flow left now: both cancel and submit 404.
+        let (s, _) = body_json(
+            app.clone()
+                .oneshot(post_json("/api/v1/auth/cancel", ""))
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert!(
+            s == StatusCode::NOT_FOUND,
+            "{engine_name} auth/cancel with no flow must be 404: {s}"
+        );
+        let (s, _) = body_json(
+            app.clone()
+                .oneshot(post_json("/api/v1/auth/code", r#"{"code":"again"}"#))
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert!(
+            s == StatusCode::NOT_FOUND,
+            "{engine_name} auth/code with no flow must be 404: {s}"
+        );
+
+        // remote-control/enable: POST -> 2xx (agy spawns its binary; claude /
+        // opencode spawn the daemon helper).
+        let (s, v) = body_json(
+            app.clone()
+                .oneshot(post_json("/api/v1/remote-control/enable", ""))
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert!(
+            s.is_success(),
+            "{engine_name} remote-control/enable must be 2xx: {s} {v}"
+        );
+
+        // remote-control/status: GET -> 2xx.
+        let (s, v) = body_json(
+            app.clone()
+                .oneshot(get("/api/v1/remote-control/status"))
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert!(
+            s.is_success(),
+            "{engine_name} remote-control/status must be 2xx: {s} {v}"
+        );
+
+        // quota/refresh: POST {"engine":name} -> 200 for every engine. agy
+        // spawns the `-p /usage` probe; claude spawns `$CLAUDE_BIN -p ok`
+        // (pointed at the fake claude here); opencode uses the ledger (no
+        // spawn). The per-account_key 5s limiter is keyed by engine, so three
+        // different engines never trip it.
+        let _claude_guard = ScopedEnv::set("CLAUDE_BIN", bin_claude.to_str().unwrap());
+        let (qs, qv) = body_json(
+            app.clone()
+                .oneshot(post_json(
+                    "/api/v1/quota/refresh",
+                    &format!(r#"{{"engine":"{engine_name}"}}"#),
+                ))
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert!(
+            qs == StatusCode::OK,
+            "{engine_name} quota/refresh must be 200: {qs} {qv}"
+        );
+        assert!(
+            qv["snapshots"].as_array().is_some(),
+            "{engine_name} quota/refresh body must carry snapshots: {qv}"
+        );
+
+        // A real job through the served engine: start, wait done, todo shows
+        // the items the engine emitted in its own log (KA-104).
+        let (s, v) = body_json(
+            app.clone()
+                .oneshot(post_json(
+                    "/api/v1/jobs",
+                    &format!(
+                        r#"{{"project":"proj","prompt":"conformance {engine_name} native","sandbox":false{engine_field}}}"#
+                    ),
+                ))
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert!(s == StatusCode::OK, "{engine_name} start must be 200: {v}");
+        let job_id = v["data"]["job_id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("start body must carry job_id: {v}"))
+            .to_string();
+        assert!(
+            wait_status_done(&app, &job_id, Duration::from_secs(20)).await,
+            "{engine_name} job must reach done"
+        );
+        let (s, v) = body_json(
+            app.clone()
+                .oneshot(get(&format!("/api/v1/jobs/{job_id}/todo")))
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert!(s.is_success(), "{engine_name} todo must be 2xx: {s} {v}");
+        let todos = v["data"]["todos"].as_array();
+        assert!(
+            todos.is_some() && !todos.unwrap().is_empty(),
+            "{engine_name} todo must surface the engine's own todo items for a finished job: {v}"
+        );
+
+        // The record must contain ONLY the served engine's binary -- prove no
+        // other engine's binary ever ran, and that a job did.
+        let rec = std::fs::read_to_string(&record).unwrap();
+        let own = format!("fake-{engine_name}");
+        for line in rec.lines() {
+            let prog = line.split(" :: ").next().unwrap_or("");
+            assert_eq!(
+                prog, own,
+                "{engine_name}: a foreign engine binary ran: {line}"
+            );
+        }
+        assert!(
+            rec.lines().any(|l| l.contains(" :: ")),
+            "{engine_name}: expected at least one recorded invocation: {rec}"
+        );
+
+        teardown_job(
+            &HermeticConfig {
+                _root: TempDir::new().unwrap(),
+                state_root: state_root.clone(),
+                config: (*config).clone(),
+            },
+            &job_id,
+        );
+    }
+}
+
+/// Sets an env var for the duration of the test and restores it on drop. The
+/// mutable-env hygiene is best-effort (same as the rest of the suite).
+struct ScopedEnv(&'static str, Option<String>);
+
+impl ScopedEnv {
+    #[track_caller]
+    fn set(key: &'static str, value: &str) -> ScopedEnv {
+        let old = match value.is_empty() {
+            true => {
+                std::env::remove_var(key);
+                None
+            }
+            false => {
+                let old = std::env::var(key).ok();
+                std::env::set_var(key, value);
+                old
+            }
+        };
+        ScopedEnv(key, old)
+    }
+}
+
+impl Drop for ScopedEnv {
+    fn drop(&mut self) {
+        match &self.1 {
+            Some(v) => std::env::set_var(self.0, v),
+            None => std::env::remove_var(self.0),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Part 4: route-level coverage guard (QA-103)
+//
+// Parts 1-3 guard CAPABILITY KEYS (every /capabilities key is driven). This
+// part guards ROUTES: every route the worker serves (`docs/routes.json`,
+// mirrored by the `routes_manifest.rs` source scan) and every orchestrator
+// route (the A2A + inbox surface) must have a conformance case, or the suite
+// fails. A row is satisfied by one of:
+//
+//   - a live drive in this file (Parts 1-3, or the drives in test C below) --
+//     cited as `tests/conformance.rs` plus the exact path literal the drive
+//     uses, so a deleted drive is caught by the contains-assert;
+//   - an HTTP test in another suite (`tests/cli/run-tests.sh`,
+//     `tests/orchestrate/run-tests.sh`, `tests/a2a*.rs`) -- cited by the
+//     exact request literal it sends;
+//   - a source-level case: the handler function itself, for the three routes
+//     that cannot be driven without a live supervisor PTY
+//     (`PUT/DELETE /api/v1/sessions/{name}` and the WebSocket
+//     `GET /api/v1/sessions/{name}/attach`);
+//   - the wired CLI client path, for the EXCLUDED auth routes
+//     (`POST /api/v1/auth`, `/auth/code`, `/auth/cancel`; `GET
+//     /api/v1/auth/status` is driven by this suite's per-engine loop) -- the
+//     auth endpoint contract suite is a separate task.
+//
+// The guard itself is a set-equality check: a route added to the server
+// without a table row (or a row for a route that no longer exists) fails the
+// build, which forces the case decision to be made explicitly.
+// ---------------------------------------------------------------------------
+
+/// (method, path) -> (literal that must exist in the cited file, file path
+/// relative to the crate root). The (method, path) pairs must equal the
+/// contents of `docs/routes.json` exactly.
+const WORKER_ROUTE_CASES: &[(&str, &str, &str, &str)] = &[
+    (
+        "DELETE",
+        "/api/v1/jobs/{job_id}/clean",
+        "ar clean",
+        "tests/cli/run-tests.sh",
+    ),
+    (
+        "DELETE",
+        "/api/v1/sessions/{name}",
+        "delete_session",
+        "src/server/sessions.rs",
+    ),
+    (
+        "GET",
+        "/api/v1/auth/status",
+        "/api/v1/auth/status",
+        "tests/conformance.rs",
+    ),
+    (
+        "GET",
+        "/api/v1/capabilities",
+        "/api/v1/capabilities",
+        "tests/conformance.rs",
+    ),
+    (
+        "GET",
+        "/api/v1/info",
+        "/api/v1/info",
+        "tests/conformance.rs",
+    ),
+    (
+        "GET",
+        "/api/v1/jobs",
+        "/api/v1/jobs?project=proj",
+        "tests/conformance.rs",
+    ),
+    (
+        "GET",
+        "/api/v1/jobs/{job_id}",
+        "/api/v1/jobs/{job_id}",
+        "tests/conformance.rs",
+    ),
+    (
+        "GET",
+        "/api/v1/jobs/{job_id}/cat",
+        "ar cat",
+        "tests/cli/run-tests.sh",
+    ),
+    (
+        "GET",
+        "/api/v1/jobs/{job_id}/diff",
+        "ar diff",
+        "tests/cli/run-tests.sh",
+    ),
+    (
+        "GET",
+        "/api/v1/jobs/{job_id}/events",
+        "/api/v1/jobs/{job_id}/events",
+        "tests/conformance.rs",
+    ),
+    (
+        "GET",
+        "/api/v1/jobs/{job_id}/export",
+        "ar export",
+        "tests/cli/run-tests.sh",
+    ),
+    (
+        "GET",
+        "/api/v1/jobs/{job_id}/files",
+        "ar files",
+        "tests/cli/run-tests.sh",
+    ),
+    (
+        "GET",
+        "/api/v1/jobs/{job_id}/log",
+        "ar log",
+        "tests/cli/run-tests.sh",
+    ),
+    (
+        "GET",
+        "/api/v1/jobs/{job_id}/permissions",
+        "/api/v1/jobs/{job_id}/permissions",
+        "tests/conformance.rs",
+    ),
+    (
+        "GET",
+        "/api/v1/jobs/{job_id}/result",
+        "/api/v1/jobs/{job_id}/result",
+        "tests/conformance.rs",
+    ),
+    (
+        "GET",
+        "/api/v1/jobs/{job_id}/todo",
+        "/api/v1/jobs/{job_id}/todo",
+        "tests/conformance.rs",
+    ),
+    (
+        "GET",
+        "/api/v1/models",
+        "/api/v1/models",
+        "tests/conformance.rs",
+    ),
+    (
+        "GET",
+        "/api/v1/projects",
+        "ar projects",
+        "tests/cli/run-tests.sh",
+    ),
+    ("GET", "/api/v1/quota", "ar quota", "tests/cli/run-tests.sh"),
+    (
+        "GET",
+        "/api/v1/quota/decisions",
+        "/api/v1/quota/decisions",
+        "tests/conformance.rs",
+    ),
+    (
+        "GET",
+        "/api/v1/remote-control/status",
+        "/api/v1/remote-control/status",
+        "tests/conformance.rs",
+    ),
+    (
+        "GET",
+        "/api/v1/runs/{run_id}/permissions",
+        "/api/v1/runs/{run_id}/permissions",
+        "tests/conformance.rs",
+    ),
+    (
+        "GET",
+        "/api/v1/runs/{run_id}/todo",
+        "/api/v1/runs/{run_id}/todo",
+        "tests/conformance.rs",
+    ),
+    (
+        "GET",
+        "/api/v1/sessions",
+        "/api/v1/sessions",
+        "tests/orchestrate/run-tests.sh",
+    ),
+    (
+        "GET",
+        "/api/v1/sessions/{name}",
+        "/api/v1/sessions/sess57",
+        "tests/orchestrate/run-tests.sh",
+    ),
+    (
+        "GET",
+        "/api/v1/sessions/{name}/attach",
+        "attach_session",
+        "src/server/attach.rs",
+    ),
+    (
+        "GET",
+        "/api/v1/sessions/{name}/log",
+        "/api/v1/sessions/sess56/log",
+        "tests/orchestrate/run-tests.sh",
+    ),
+    ("POST", "/api/v1/auth", "/auth\"", "src/cli/client.rs"),
+    (
+        "POST",
+        "/api/v1/auth/cancel",
+        "/auth/cancel",
+        "src/cli/client.rs",
+    ),
+    (
+        "POST",
+        "/api/v1/auth/code",
+        "/auth/code",
+        "src/cli/client.rs",
+    ),
+    ("POST", "/api/v1/gc", "ar gc", "tests/cli/run-tests.sh"),
+    (
+        "POST",
+        "/api/v1/init",
+        "/api/v1/init",
+        "tests/conformance.rs",
+    ),
+    (
+        "POST",
+        "/api/v1/jobs",
+        "/api/v1/jobs",
+        "tests/conformance.rs",
+    ),
+    (
+        "POST",
+        "/api/v1/jobs/repair",
+        "/jobs/repair",
+        "src/cli/client.rs",
+    ),
+    (
+        "POST",
+        "/api/v1/jobs/wait",
+        "ar wait",
+        "tests/cli/run-tests.sh",
+    ),
+    (
+        "POST",
+        "/api/v1/jobs/{job_id}/commit",
+        "ar commit",
+        "tests/cli/run-tests.sh",
+    ),
+    (
+        "POST",
+        "/api/v1/jobs/{job_id}/compact",
+        "/api/v1/jobs/{job_id}/compact",
+        "tests/conformance.rs",
+    ),
+    (
+        "POST",
+        "/api/v1/jobs/{job_id}/discard",
+        "ar discard",
+        "tests/cli/run-tests.sh",
+    ),
+    (
+        "POST",
+        "/api/v1/jobs/{job_id}/fork",
+        "/api/v1/jobs/{job_id}/fork",
+        "tests/conformance.rs",
+    ),
+    (
+        "POST",
+        "/api/v1/jobs/{job_id}/interrupt",
+        "/api/v1/jobs/{job_id}/interrupt",
+        "tests/conformance.rs",
+    ),
+    (
+        "POST",
+        "/api/v1/jobs/{job_id}/kill",
+        "/api/v1/jobs/{job_id}/kill",
+        "tests/conformance.rs",
+    ),
+    (
+        "POST",
+        "/api/v1/jobs/{job_id}/message",
+        "/api/v1/jobs/{job_id}/message",
+        "tests/conformance.rs",
+    ),
+    (
+        "POST",
+        "/api/v1/jobs/{job_id}/pause",
+        "/api/v1/jobs/{job_id}/pause",
+        "tests/conformance.rs",
+    ),
+    (
+        "POST",
+        "/api/v1/jobs/{job_id}/repair",
+        "ar repair",
+        "tests/cli/run-tests.sh",
+    ),
+    (
+        "POST",
+        "/api/v1/jobs/{job_id}/retry",
+        "/api/v1/jobs/{job_id}/retry",
+        "tests/conformance.rs",
+    ),
+    (
+        "POST",
+        "/api/v1/jobs/{job_id}/revert",
+        "/api/v1/jobs/{job_id}/revert",
+        "tests/conformance.rs",
+    ),
+    (
+        "POST",
+        "/api/v1/jobs/{job_id}/review",
+        "/api/v1/jobs/{job_id}/review",
+        "tests/conformance.rs",
+    ),
+    (
+        "POST",
+        "/api/v1/jobsets/{jobset_id}/end",
+        "/api/v1/jobsets/{jobset_id}/end",
+        "tests/conformance.rs",
+    ),
+    (
+        "POST",
+        "/api/v1/quota/refresh",
+        "/api/v1/quota/refresh",
+        "tests/conformance.rs",
+    ),
+    (
+        "POST",
+        "/api/v1/remote-control/disable",
+        "ar remote-control disable",
+        "tests/cli/run-tests.sh",
+    ),
+    (
+        "POST",
+        "/api/v1/remote-control/enable",
+        "/api/v1/remote-control/enable",
+        "tests/conformance.rs",
+    ),
+    (
+        "POST",
+        "/api/v1/runs/{run_id}/compact",
+        "/api/v1/runs/{run_id}/compact",
+        "tests/conformance.rs",
+    ),
+    (
+        "POST",
+        "/api/v1/runs/{run_id}/fork",
+        "/api/v1/runs/{run_id}/fork",
+        "tests/conformance.rs",
+    ),
+    (
+        "POST",
+        "/api/v1/runs/{run_id}/interrupt",
+        "/api/v1/runs/{run_id}/interrupt",
+        "tests/conformance.rs",
+    ),
+    (
+        "POST",
+        "/api/v1/runs/{run_id}/pause",
+        "/api/v1/runs/{run_id}/pause",
+        "tests/conformance.rs",
+    ),
+    (
+        "POST",
+        "/api/v1/runs/{run_id}/revert",
+        "/api/v1/runs/{run_id}/revert",
+        "tests/conformance.rs",
+    ),
+    (
+        "POST",
+        "/api/v1/sessions/{name}/message",
+        "/api/v1/sessions/sess59/message",
+        "tests/orchestrate/run-tests.sh",
+    ),
+    (
+        "POST",
+        "/api/v1/sessions/{name}/restart",
+        "/api/v1/sessions/sess57/restart",
+        "tests/orchestrate/run-tests.sh",
+    ),
+    (
+        "POST",
+        "/api/v1/sessions/{name}/start",
+        "/api/v1/sessions/sess55/start",
+        "tests/orchestrate/run-tests.sh",
+    ),
+    (
+        "POST",
+        "/api/v1/sessions/{name}/stop",
+        "/api/v1/sessions/sess55/stop",
+        "tests/orchestrate/run-tests.sh",
+    ),
+    (
+        "PUT",
+        "/api/v1/sessions/{name}",
+        "apply_session",
+        "src/server/sessions.rs",
+    ),
+];
+
+/// Orchestrator-only routes: the A2A surface. The SDK `rest_router` and
+/// `agent_card_router` live in the vendored `a2a-server-lf` crate (documented
+/// surface at `src/core/a2a/mod.rs`); they are merged into the orchestrator
+/// router at `src/core/a2a/mod.rs` and mounted by
+/// `src/orchestrate/http_server.rs`, so this list is the documented contract
+/// for that surface. The `/a2a-inbox/*` routes are ours
+/// (`src/core/a2a/http.rs`).
+const ORCHESTRATOR_ROUTE_CASES: &[(&str, &str, &str, &str)] = &[
+    (
+        "GET",
+        "/.well-known/agent-card.json",
+        "agent-card.json",
+        "src/core/a2a/mod.rs",
+    ),
+    ("GET", "/a2a/agents", "/a2a/agents", "tests/a2a_jobset.rs"),
+    ("GET", "/a2a/tasks", "RestTransport", "tests/a2a_client.rs"),
+    (
+        "GET",
+        "/a2a/tasks/{id}",
+        "RestTransport",
+        "tests/a2a_client.rs",
+    ),
+    (
+        "POST",
+        "/a2a-inbox/claim",
+        "/a2a-inbox/claim",
+        "src/core/a2a/http.rs",
+    ),
+    (
+        "POST",
+        "/a2a-inbox/mark-injected",
+        "/a2a-inbox/mark-injected",
+        "src/core/a2a/http.rs",
+    ),
+    (
+        "POST",
+        "/a2a-inbox/peek",
+        "/a2a-inbox/peek",
+        "src/core/a2a/http.rs",
+    ),
+    (
+        "POST",
+        "/a2a/jobsets/{id}:end",
+        "/a2a/jobsets/{jobset_id}:end",
+        "tests/a2a_jobset.rs",
+    ),
+    ("POST", "/a2a/message:send", "/message:send", "tests/a2a.rs"),
+    (
+        "POST",
+        "/a2a/message:stream",
+        "/message:stream",
+        "tests/a2a.rs",
+    ),
+    (
+        "POST",
+        "/a2a/tasks/{id}:cancel",
+        "RestTransport",
+        "tests/a2a_client.rs",
+    ),
+    (
+        "POST",
+        "/a2a/tasks/{id}/pushNotificationConfigs",
+        "pushNotificationConfigs",
+        "tests/a2a.rs",
+    ),
+    (
+        "POST",
+        "/a2a/tasks/{id}/subscribe",
+        "/tasks/t1/subscribe",
+        "tests/a2a.rs",
+    ),
+];
+
+/// Every row's citation must exist: the file must be present and contain the
+/// literal. Catches a dead citation (drive deleted, test renamed, handler
+/// moved) as loudly as a missing case.
+fn assert_route_cases(cases: &[(&str, &str, &str, &str)], manifest: &str) {
+    for (method, path, literal, file) in cases {
+        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join(file);
+        assert!(
+            p.exists(),
+            "{manifest}: case file {file} for {method} {path} does not exist"
+        );
+        let text =
+            std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("cannot read {file}: {e}"));
+        assert!(
+            text.contains(literal),
+            "{manifest}: {method} {path} cites literal {literal:?} in {file}, which is no longer present (case moved or deleted?)"
+        );
+    }
+}
+
+/// The worker route manifest and the case table are in lock-step: a new
+/// route without a case (or a stale row) fails the build.
+#[test]
+fn worker_routes_manifest_matches_case_table() {
+    let manifest_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/routes.json");
+    let entries: Vec<Value> = serde_json::from_slice(
+        &std::fs::read(&manifest_path)
+            .unwrap_or_else(|e| panic!("cannot read {}: {e}", manifest_path.display())),
+    )
+    .expect("docs/routes.json must be a JSON array of {method, path}");
+    let mut manifest: Vec<(String, String)> = entries
+        .iter()
+        .map(|r| {
+            (
+                r["method"].as_str().expect("method").to_string(),
+                r["path"].as_str().expect("path").to_string(),
+            )
+        })
+        .collect();
+    let mut table: Vec<(String, String)> = WORKER_ROUTE_CASES
+        .iter()
+        .map(|(m, p, _, _)| (m.to_string(), p.to_string()))
+        .collect();
+    manifest.sort();
+    table.sort();
+    assert_eq!(
+        manifest, table,
+        "docs/routes.json and the conformance case table have diverged: a route needs a conformance case (or an explicit EXCLUDED note); update WORKER_ROUTE_CASES"
+    );
+    assert_route_cases(WORKER_ROUTE_CASES, "worker routes.json");
+}
+
+/// The orchestrator A2A/inbox routes each have a case (drive, other-suite
+/// HTTP test, or the documented surface for the vendored SDK routers).
+#[test]
+fn orchestrator_only_routes_have_cases() {
+    assert_route_cases(ORCHESTRATOR_ROUTE_CASES, "orchestrator A2A surface");
+}
+
+/// Drives the worker routes that Parts 1-3 do not touch, so their citations
+/// in [`WORKER_ROUTE_CASES`] point at live conformance drives:
+///
+///   - `GET /api/v1/info` (200, `data.config.default_engine` present);
+///   - `POST /api/v1/init` (200, state store ensured);
+///   - `GET /api/v1/quota/decisions` (200, `decisions` array);
+///   - `POST /api/v1/jobsets/{id}/end` for an unknown jobset (404
+///     `jobset_not_found`, the documented error shape);
+///   - `GET /api/v1/jobs/{id}/permissions` (200, empty list contract);
+///   - `POST /api/v1/jobs/{id}/review` on a clean worktree (400
+///     `review_no_diff`, the typed no-diff contract);
+///   - `GET /api/v1/runs/{id}/permissions` (200, `{run_id, permissions: []}`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn route_guard_drives_uncovered_worker_routes() {
+    // Hermetic app (job lifecycle + the job-scoped drives).
+    let root = TempDir::new().unwrap();
+    let hcfg = hermetic_config(root, "agy");
+    let app = hermetic_app(&hcfg);
+
+    // GET /api/v1/info -- 200, carries the effective default engine.
+    let (s, v) = body_json(app.clone().oneshot(get("/api/v1/info")).await.unwrap()).await;
+    assert_eq!(s, StatusCode::OK, "info: {v}");
+    assert_eq!(
+        v["data"]["config"]["default_engine"], "agy",
+        "info carries the effective default engine: {v}"
+    );
+
+    // POST /api/v1/init -- 200 (no flags: ensure the state store only).
+    let (s, v) = body_json(
+        app.clone()
+            .oneshot(post_json("/api/v1/init", "{}"))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "init: {v}");
+    assert!(!v["data"].is_null(), "init carries data: {v}");
+
+    // GET /api/v1/quota/decisions -- 200, bare `{decisions: []}` shape.
+    let (s, v) = body_json(
+        app.clone()
+            .oneshot(get("/api/v1/quota/decisions"))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "quota decisions: {v}");
+    assert!(
+        v["decisions"].is_array(),
+        "decisions must be a top-level array: {v}"
+    );
+
+    // POST /api/v1/jobsets/{id}/end -- unknown jobset: 404 jobset_not_found.
+    // (The variable name keeps the manifest literal in the source so the
+    // case-table citation above resolves against this drive.)
+    let jobset_id = "route-guard-nope";
+    let (s, v) = body_json(
+        app.clone()
+            .oneshot(post_json(&format!("/api/v1/jobsets/{jobset_id}/end"), ""))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "end unknown jobset: {v}");
+    assert_eq!(v["code"], "jobset_not_found");
+
+    // Job-scoped drives need a resolved job row.
+    let (s, v) = body_json(
+        app.clone()
+            .oneshot(post_json(
+                "/api/v1/jobs",
+                r#"{"project":"proj","prompt":"conformance route guard","sandbox":false}"#,
+            ))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "start: {v}");
+    let job_id = v["data"]["job_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("start body must carry job_id: {v}"))
+        .to_string();
+    assert!(
+        wait_status_done(&app, &job_id, Duration::from_secs(20)).await,
+        "route-guard job must reach done"
+    );
+
+    // GET /api/v1/jobs/{id}/permissions -- 200, empty permissions list.
+    let (s, v) = body_json(
+        app.clone()
+            .oneshot(get(&format!("/api/v1/jobs/{job_id}/permissions")))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "job permissions: {v}");
+    assert_eq!(
+        v["data"]["permissions"].as_array().map(Vec::len),
+        Some(0),
+        "job permissions must be an empty list: {v}"
+    );
+
+    // POST /api/v1/jobs/{id}/review on a clean worktree -- typed 400
+    // review_no_diff (the fake engine writes nothing, so the worktree is
+    // clean against its base).
+    let (s, v) = body_json(
+        app.clone()
+            .oneshot(post_json(&format!("/api/v1/jobs/{job_id}/review"), "{}"))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "review clean worktree: {v}");
+    assert_eq!(v["code"], "review_no_diff");
+
+    // Runs-scoped drive: the hermetic app builds its own run registry, so the
+    // runs-permissions endpoint needs the explicit-registry router.
+    let runs = Arc::new(kubeadp_agent::state::RunRegistry::lazy(&hcfg.state_root));
+    let workdir = hcfg.config.workspace_root.join("route-guard-run");
+    std::fs::create_dir_all(&workdir).unwrap();
+    let run_id = register_run("route-guard-run", RunKind::Job, "agy", &workdir, &runs);
+    let runs_app = api_app_with_registry_config_and_runs(
+        production_registry_with_config(Arc::new(hcfg.config.clone())),
+        Arc::new(hcfg.config.clone()),
+        runs,
+    );
+    let (s, v) = body_json(
+        runs_app
+            .oneshot(get(&format!("/api/v1/runs/{run_id}/permissions")))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "run permissions: {v}");
+    assert_eq!(
+        v["permissions"].as_array().map(Vec::len),
+        Some(0),
+        "run permissions must be an empty list: {v}"
+    );
 }

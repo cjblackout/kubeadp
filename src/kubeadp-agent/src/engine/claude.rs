@@ -29,6 +29,8 @@ use crate::engine::{
 use async_trait::async_trait;
 use std::collections::{HashMap, VecDeque};
 use std::io::Write as _;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout};
 use std::sync::{Arc, Mutex};
@@ -127,6 +129,30 @@ impl Drop for JobHandle {
     }
 }
 
+/// A parked `claude auth login` flow: the child running the interactive
+/// browser login (KA-113). Unlike opencode's self-completing device-code
+/// flow, Claude Code's browser flow hands a code back to the terminal at the
+/// "Paste code here if prompted" prompt, so the child keeps a PTY master open
+/// and blocks reading it; [`ClaudeEngine::auth_submit_code`] writes the pasted
+/// code to that master and [`ClaudeEngine::auth_cancel`] kills the child.
+struct ClaudeAuthFlow {
+    child: Child,
+    /// The PTY master: writing a line here delivers it to the child's stdin
+    /// (the "paste the code" prompt). Held open for the life of the flow.
+    pty_master: OwnedFd,
+    /// The captured stdout/stderr transcripts (the line readers append).
+    out_lines: Arc<Mutex<Vec<String>>>,
+    err_lines: Arc<Mutex<Vec<String>>>,
+}
+
+/// How long `auth_start` waits for `claude auth login` to print the login URL
+/// before failing (the CLI can spend a moment initialising its first run).
+const CLAUDE_AUTH_URL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// How long `auth_submit_code` waits for `claude auth login` to finish the
+/// credential exchange after the code is pasted.
+const CLAUDE_AUTH_CODE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
 /// The claude engine.
 pub struct ClaudeEngine {
     /// The claude binary path.
@@ -142,6 +168,10 @@ pub struct ClaudeEngine {
     job_order: Mutex<VecDeque<RunId>>,
     /// The `--mode` value for jobs.
     mode: StreamJsonMode,
+    /// The at-most-one in-progress native `claude auth login` flow (the
+    /// interactive browser flow is claude's NATIVE facility, driven over a
+    /// PTY exactly like agy's). `None` when no flow is parked.
+    auth_slot: Mutex<Option<ClaudeAuthFlow>>,
 }
 
 impl ClaudeEngine {
@@ -154,6 +184,7 @@ impl ClaudeEngine {
             jobs: Mutex::new(HashMap::new()),
             job_order: Mutex::new(VecDeque::new()),
             mode: StreamJsonMode::Normal,
+            auth_slot: Mutex::new(None),
         }
     }
 
@@ -579,6 +610,10 @@ impl Engine for ClaudeEngine {
         adapter.stop(&run.id, restart)
     }
 
+    fn supports_live_stdin(&self) -> bool {
+        true
+    }
+
     fn job_command(
         &self,
         job: &JobMetadata,
@@ -729,6 +764,427 @@ impl Engine for ClaudeEngine {
         }
     }
 
+    fn extract_todos(&self, log: &str) -> Vec<crate::engine::run::TodoItem> {
+        let mut latest: Vec<crate::engine::run::TodoItem> = Vec::new();
+        for line in log.lines() {
+            let Ok(val) = serde_json::from_str::<serde_json::Value>(line) else {
+                continue;
+            };
+            let Some(content_arr) = val
+                .get("message")
+                .and_then(|m| m.get("content"))
+                .and_then(|c| c.as_array())
+                .or_else(|| val.get("content").and_then(|c| c.as_array()))
+            else {
+                continue;
+            };
+            for block in content_arr {
+                if block.get("type").and_then(|v| v.as_str()) == Some("tool_use")
+                    && block.get("name").and_then(|v| v.as_str()) == Some("TodoWrite")
+                {
+                    if let Some(todos) = block
+                        .get("input")
+                        .and_then(|i| i.get("todos"))
+                        .and_then(|t| t.as_array())
+                    {
+                        latest = todos
+                            .iter()
+                            .filter_map(|item| {
+                                let content = item.get("content")?.as_str()?.to_string();
+                                let status = item
+                                    .get("status")
+                                    .and_then(|s| s.as_str())
+                                    .map(|s| s.to_string());
+                                Some(crate::engine::run::TodoItem { content, status })
+                            })
+                            .collect();
+                    }
+                }
+            }
+        }
+        latest
+    }
+
+    /// Claude Code does not expose a `models` subcommand or static model catalog
+    /// file; returns any configured `ANTHROPIC_MODEL` / `CLAUDE_MODEL` env
+    /// override, or an empty list when none is set.
+    fn list_models(
+        &self,
+        _config: &crate::core::config::Config,
+    ) -> Result<Vec<(String, String)>, EngineError> {
+        let mut out = Vec::new();
+        for var in ["ANTHROPIC_MODEL", "CLAUDE_MODEL"] {
+            if let Ok(val) = std::env::var(var) {
+                let trimmed = val.trim();
+                if !trimmed.is_empty() && !out.iter().any(|(id, _)| id == trimmed) {
+                    out.push((trimmed.to_string(), trimmed.to_string()));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    fn supports_remote_control(&self) -> bool {
+        true
+    }
+
+    fn supports_auth(&self) -> bool {
+        true
+    }
+
+    fn auth_status(&self, config: &crate::core::config::Config) -> Result<bool, EngineError> {
+        let program = self.configured_program(config);
+        let out = std::process::Command::new(&program)
+            .args(["auth", "status"])
+            .output()
+            .map_err(|e| EngineError::Internal(format!("claude auth status failed: {e}")))?;
+        Ok(out.status.success())
+    }
+
+    fn auth_start(
+        &self,
+        config: &crate::core::config::Config,
+        _provider: Option<&str>,
+        _method: Option<&str>,
+    ) -> Result<crate::core::auth::AuthStart, EngineError> {
+        let program = self.configured_program(config);
+
+        // One flow per engine instance (mirrors the agy single-slot contract).
+        {
+            let mut slot = self.auth_slot.lock().unwrap();
+            if let Some(flow) = slot.as_mut() {
+                let dead = flow
+                    .child
+                    .try_wait()
+                    .map(|st| st.is_some())
+                    .unwrap_or(false);
+                if !dead {
+                    return Err(EngineError::AgentRun(
+                        crate::core::error::AgentRunError::conflict(
+                            "auth_in_progress",
+                            "authentication is already in progress on this server",
+                        ),
+                    ));
+                }
+            }
+            // A stale (dead) parked flow is cleared below by taking the slot.
+        }
+
+        // Claude Code's `claude auth login` is an INTERACTIVE browser flow
+        // (CLI reference: "Sign in to your Anthropic account"; the login page
+        // opens a browser and, when it shows a code instead of redirecting
+        // back, prompts "Paste code here if prompted", ending with "Login
+        // successful"). The code is therefore handed to the child's TTY --
+        // exactly the way the agy OAuth flow is driven (a PTY on stdin, wait
+        // for the URL, paste the code, wait for completion). No
+        // provider/method selectors exist for `claude auth login`, so the
+        // request body's fields are ignored here.
+        let (pty_master, pty_slave) =
+            open_auth_pty().map_err(|e| EngineError::Internal(e.to_string()))?;
+        let home = dirs::home_dir().ok_or_else(|| {
+            EngineError::Internal(
+                "could not determine the home directory for the claude auth flow".to_string(),
+            )
+        })?;
+
+        let mut cmd = std::process::Command::new(&program);
+        cmd.arg("auth")
+            .arg("login")
+            .env_clear()
+            .envs(crate::core::auth::auth_flow_env(&home, config))
+            .current_dir(&home)
+            .stdin(std::process::Stdio::from(pty_slave))
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        crate::core::runner::detached_session(&mut cmd);
+        let mut child = crate::core::spawn::spawn_command_tracked(&mut cmd, "claude auth")
+            .map_err(|e| {
+                EngineError::Internal(format!(
+                    "Failed to spawn claude for the auth flow (configured path: {}): {e}",
+                    program.display()
+                ))
+            })?;
+        let _tracked = crate::core::reaper::TrackedChild::new(child.id());
+        let stdout = child.stdout.take().expect("stdout was piped");
+        let stderr = child.stderr.take().expect("stderr was piped");
+
+        let out_lines = Arc::new(Mutex::new(Vec::new()));
+        let err_lines = Arc::new(Mutex::new(Vec::new()));
+        spawn_auth_line_reader(stdout, out_lines.clone());
+        spawn_auth_line_reader(stderr, err_lines.clone());
+
+        // Wait for the login URL on the transcripts (deadline: url_timeout).
+        let deadline = std::time::Instant::now() + CLAUDE_AUTH_URL_TIMEOUT;
+        let url = loop {
+            let all = transcript(&out_lines, &err_lines);
+            if let Some(url) = extract_url(&all) {
+                break url;
+            }
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    // The child exited before printing a URL: the flow was
+                    // probably already authenticated or rejected.
+                    return Err(EngineError::Internal(format!(
+                        "claude auth login exited before printing a login URL (exit code {}):\n{}",
+                        status.code().unwrap_or(-1),
+                        all.join("\n")
+                    )));
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    return Err(EngineError::Internal(format!(
+                        "Failed to poll the claude auth child: {e}"
+                    )));
+                }
+            }
+            if std::time::Instant::now() >= deadline {
+                kill_child_tree(&mut child);
+                return Err(EngineError::Internal(format!(
+                    "claude auth login timed out waiting for the login URL ({}s). Output so far:\n{}",
+                    CLAUDE_AUTH_URL_TIMEOUT.as_secs(),
+                    transcript(&out_lines, &err_lines).join("\n")
+                )));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
+
+        let prompt_lines = transcript(&out_lines, &err_lines);
+
+        // Park the flow; a parallel start that won the slot first wins.
+        let flow = ClaudeAuthFlow {
+            child,
+            pty_master,
+            out_lines,
+            err_lines,
+        };
+        {
+            let mut taken = None;
+            {
+                let mut slot = self.auth_slot.lock().unwrap();
+                if let Some(prev) = slot.as_mut() {
+                    let dead = prev
+                        .child
+                        .try_wait()
+                        .map(|st| st.is_some())
+                        .unwrap_or(false);
+                    if !dead {
+                        taken = slot.take();
+                    }
+                }
+                *slot = Some(flow);
+            }
+            if let Some(mut taken) = taken {
+                kill_child_tree(&mut taken.child);
+            }
+        }
+
+        Ok(crate::core::auth::AuthStart::Pending {
+            oauth_url: url,
+            engine: ENGINE_ID.to_string(),
+            code: None,
+            prompt_lines,
+        })
+    }
+
+    fn auth_submit_code(
+        &self,
+        _config: &crate::core::config::Config,
+        code: &str,
+    ) -> Result<crate::core::auth::AuthResult, EngineError> {
+        let no_flow = || {
+            EngineError::AgentRun(crate::core::error::AgentRunError::not_found(
+                "auth_not_in_progress",
+                "no authentication is in progress on this server",
+            ))
+        };
+        let mut slot = self.auth_slot.lock().unwrap();
+        let mut flow = match slot.take() {
+            Some(f) => f,
+            None => return Err(no_flow()),
+        };
+        // A flow is ended the moment its child exits: probe before touching
+        // the PTY so a dead child bails immediately with the transcript.
+        match flow.child.try_wait() {
+            Ok(Some(status)) => {
+                return Err(EngineError::Internal(format!(
+                    "authentication flow already ended (claude exited with code {}): {}",
+                    status.code().unwrap_or(-1),
+                    transcript(&flow.out_lines, &flow.err_lines).join("\n")
+                )));
+            }
+            Ok(None) => {}
+            Err(e) => {
+                return Err(EngineError::Internal(format!(
+                    "Failed to wait on the claude auth child: {e}"
+                )))
+            }
+        }
+
+        // Hand the code to claude: write the line to the PTY master, which
+        // delivers it to the child's stdin at the "Paste code here if
+        // prompted" prompt. The master stays open afterwards.
+        let pre_out = transcript(&flow.out_lines, &flow.err_lines).len();
+        let code_line = format!("{code}\n");
+        let mut written = 0usize;
+        while written < code_line.len() {
+            // SAFETY: `pty_master` is a valid, open fd and the buffer
+            // outlives the call. n <= 0 (claude already hung up) breaks the
+            // loop; the exit status below decides the outcome.
+            let n = unsafe {
+                libc::write(
+                    flow.pty_master.as_raw_fd(),
+                    code_line.as_ptr().add(written) as *const std::ffi::c_void,
+                    code_line.len() - written,
+                )
+            };
+            if n <= 0 {
+                break;
+            }
+            written += n as usize;
+        }
+
+        // Wait for the exchange to finish: the child exits, or the transcript
+        // shows "Login successful" (deadline: code_timeout).
+        let deadline = std::time::Instant::now() + CLAUDE_AUTH_CODE_TIMEOUT;
+        let child_exited = loop {
+            match flow.child.try_wait() {
+                Ok(Some(status)) => break Some(status),
+                Ok(None) => {}
+                Err(e) => {
+                    return Err(EngineError::Internal(format!(
+                        "Failed to wait on the claude auth child: {e}"
+                    )))
+                }
+            }
+            let done = transcript(&flow.out_lines, &flow.err_lines)
+                .iter()
+                .any(|l| l.to_lowercase().contains("login successful"));
+            if done {
+                break None;
+            }
+            if std::time::Instant::now() >= deadline {
+                kill_child_tree(&mut flow.child);
+                return Err(EngineError::Internal(format!(
+                    "claude auth login timed out waiting to finish after the code was pasted ({}s)",
+                    CLAUDE_AUTH_CODE_TIMEOUT.as_secs()
+                )));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        };
+
+        let exit_code = match &child_exited {
+            Some(status) => status.code().unwrap_or(-1),
+            None => {
+                kill_child_tree(&mut flow.child);
+                -1
+            }
+        };
+        // Give the line readers a moment to deliver the last bytes written
+        // before the pipe closed.
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let full = transcript(&flow.out_lines, &flow.err_lines);
+        // The client already printed everything before the code exchange:
+        // report the tail.
+        let skip_out = pre_out.min(full.len());
+        let stdout_lines = full[skip_out..].to_vec();
+
+        let success = match &child_exited {
+            None => true,
+            Some(status) => {
+                status.code() == Some(0)
+                    || full
+                        .iter()
+                        .any(|l| l.to_lowercase().contains("login successful"))
+            }
+        };
+
+        if !success {
+            let mut message = if exit_code == 0 {
+                "claude exited 0 without completing the login".to_string()
+            } else {
+                format!("claude exited with code {exit_code} without completing the login")
+            };
+            if !stdout_lines.is_empty() {
+                message.push_str(&format!(
+                    ". Output after the code was submitted:\n{}",
+                    stdout_lines.join("\n")
+                ));
+            }
+            return Err(EngineError::Internal(message));
+        }
+
+        Ok(crate::core::auth::AuthResult {
+            engine: ENGINE_ID.to_string(),
+            stdout_lines,
+            stderr_lines: Vec::new(),
+        })
+    }
+
+    fn auth_cancel(&self, _config: &crate::core::config::Config) -> Result<(), EngineError> {
+        let no_flow = || {
+            EngineError::AgentRun(crate::core::error::AgentRunError::not_found(
+                "auth_not_in_progress",
+                "no authentication is in progress on this server",
+            ))
+        };
+        let mut slot = self.auth_slot.lock().unwrap();
+        match slot.take() {
+            Some(mut flow) => {
+                kill_child_tree(&mut flow.child);
+                Ok(())
+            }
+            None => Err(no_flow()),
+        }
+    }
+
+    fn remote_control_enable(
+        &self,
+        config: &crate::core::config::Config,
+    ) -> Result<crate::core::output::CommandOutput, EngineError> {
+        let program = self.configured_program(config);
+        let pid_path = config.state_root.join("remote-control-claude.pid");
+        crate::engine::spawn_remote_control_daemon(&program, &["remote-control"], &pid_path)
+    }
+
+    fn remote_control_disable(
+        &self,
+        config: &crate::core::config::Config,
+    ) -> Result<crate::core::output::CommandOutput, EngineError> {
+        let pid_path = config.state_root.join("remote-control-claude.pid");
+        crate::engine::stop_remote_control_daemon(&pid_path)
+    }
+
+    fn remote_control_status(
+        &self,
+        config: &crate::core::config::Config,
+    ) -> Result<crate::core::output::CommandOutput, EngineError> {
+        let pid_path = config.state_root.join("remote-control-claude.pid");
+        crate::engine::status_remote_control_daemon(&pid_path)
+    }
+
+    fn refresh_quota(
+        &self,
+        config: &crate::core::config::Config,
+        conn: &rusqlite::Connection,
+        account_key: &str,
+    ) -> Result<Vec<crate::core::quota::model::QuotaSnapshot>, EngineError> {
+        let now = chrono::Utc::now();
+        // Configured budgets are enforced locally from the usage ledger; the
+        // native provider probe would otherwise shadow them.
+        if let Some(snap) = crate::core::quota::providers::ledger::ledger_snapshot_if_budgeted(
+            conn,
+            "claude",
+            account_key,
+            &config.quota.budgets,
+            now,
+        ) {
+            return Ok(vec![snap]);
+        }
+        crate::core::quota::providers::claude::refresh_claude(config, account_key)
+            .map(|s| vec![s])
+            .map_err(|e| EngineError::Internal(e.to_string()))
+    }
+
     fn capabilities(&self) -> CapabilityTable {
         // The claude job driver (engine-aware runner) provides the full job
         // lifecycle over the same HTTP/CLI surface as agy (S1 engine
@@ -781,6 +1237,10 @@ impl Engine for ClaudeEngine {
 
     fn normalize_prompt(&self, prompt: &str, _job_id: &str, _retry_count: u32) -> String {
         prompt.to_string()
+    }
+
+    fn extract_usage(&self, log: &str) -> Option<crate::engine::JobUsage> {
+        crate::core::job::extract_claude_usage(log)
     }
 
     fn configured_program(&self, config: &crate::core::config::Config) -> PathBuf {
@@ -865,6 +1325,157 @@ impl Engine for ClaudeEngine {
             log,
         )
     }
+}
+
+// ---------------------------------------------------------------------------
+// Native login flow helpers (KA-113). The same PTY pattern the agy OAuth flow
+// uses (`core::auth.rs`): claude's interactive browser login is driven over a
+// PTY so the pasted code reaches the child's TTY.
+// ---------------------------------------------------------------------------
+
+/// Allocates a PTY pair (master + slave). The slave is the child's stdin (it
+/// sees a TTY); the master is written by `auth_submit_code` to deliver the
+/// pasted code. Mirrors `core::auth::open_auth_pty`.
+fn open_auth_pty() -> std::io::Result<(OwnedFd, OwnedFd)> {
+    // SAFETY: `posix_openpt` returns a fresh, owned fd or -1.
+    let raw_master = unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY) };
+    if raw_master < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let master = unsafe { OwnedFd::from_raw_fd(raw_master) };
+    // SAFETY: `master` is a valid, owned fd.
+    if unsafe { libc::grantpt(master.as_raw_fd()) } < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: as above.
+    if unsafe { libc::unlockpt(master.as_raw_fd()) } < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: `ptsname` returns a pointer to a valid, NUL-terminated C string.
+    let name_ptr = unsafe { libc::ptsname(master.as_raw_fd()) };
+    if name_ptr.is_null() {
+        return Err(std::io::Error::last_os_error());
+    }
+    let slave_name = unsafe { std::ffi::CStr::from_ptr(name_ptr) }
+        .to_str()
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
+    let slave_file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(libc::O_NOCTTY)
+        .open(slave_name)
+        .map_err(|e| {
+            std::io::Error::new(
+                e.kind(),
+                format!("could not open PTY slave {slave_name}: {e}"),
+            )
+        })?;
+    Ok((master, OwnedFd::from(slave_file)))
+}
+
+/// Maximum lines retained per stream during an auth flow so a misbehaving
+/// child cannot grow the in-memory transcript without bound.
+const MAX_CLAUDE_AUTH_TRANSCRIPT_LINES: usize = 512;
+
+/// Captures one pipe line-by-line on a detached thread, appending each ANSI-
+/// stripped line to the shared transcript.
+fn spawn_auth_line_reader<R>(pipe: R, lines: Arc<Mutex<Vec<String>>>)
+where
+    R: std::io::Read + Send + 'static,
+{
+    std::thread::spawn(move || {
+        use std::io::BufRead;
+        let reader = std::io::BufReader::new(pipe);
+        for line in reader.lines() {
+            match line {
+                Ok(text) => {
+                    let cleaned = crate::core::job::strip_ansi_escapes(&text);
+                    let mut guard = lines.lock().unwrap();
+                    if guard.len() < MAX_CLAUDE_AUTH_TRANSCRIPT_LINES {
+                        guard.push(cleaned);
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+    });
+}
+
+/// The combined transcript: stdout lines, then stderr lines.
+fn transcript(
+    out_lines: &Arc<Mutex<Vec<String>>>,
+    err_lines: &Arc<Mutex<Vec<String>>>,
+) -> Vec<String> {
+    let mut all = out_lines.lock().unwrap().clone();
+    all.extend(err_lines.lock().unwrap().clone());
+    all
+}
+
+/// The login URL from the captured transcript: the first `https://` URL seen,
+/// falling back to the first `http://` URL.
+fn extract_url(lines: &[String]) -> Option<String> {
+    let mut plain_http = None;
+    for line in lines {
+        let mut from = 0;
+        while from < line.len() {
+            let rest = &line[from..];
+            let plain = rest.find("http://").map(|i| from + i);
+            let secure = rest.find("https://").map(|i| from + i);
+            let start = match (plain, secure) {
+                (Some(a), Some(b)) => a.min(b),
+                (Some(a), None) => a,
+                (None, Some(b)) => b,
+                (None, None) => break,
+            };
+            let token = &line[start..];
+            let url = token
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .trim_end_matches(['.', ',', ';', ':', ')', ']', '"', '\'', '!', '?']);
+            if !url.is_empty() {
+                if url.starts_with("https://") {
+                    return Some(url.to_string());
+                }
+                if plain_http.is_none() {
+                    plain_http = Some(url.to_string());
+                }
+            }
+            from = start + 1;
+        }
+    }
+    plain_http
+}
+
+/// Kills the child's process group (SIGTERM, 2s grace, then SIGKILL) and
+/// reaps it: the same pattern the agy auth flow uses (the child is a session
+/// leader via `runner::detached_session`).
+fn kill_child_tree(child: &mut Child) {
+    let pid = child.id() as i32;
+    // SAFETY: `kill` takes only integer arguments; the kernel dereferences
+    // nothing. ESRCH (group gone) is expected and ignored.
+    if unsafe { libc::kill(-pid, libc::SIGTERM) } == -1 {
+        // SAFETY: as above; single-pid signal.
+        let _ = unsafe { libc::kill(pid, libc::SIGTERM) };
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => return,
+            Ok(None) => {}
+            Err(_) => return, // already reaped
+        }
+        if std::time::Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    // SAFETY: as above.
+    if unsafe { libc::kill(-pid, libc::SIGKILL) } == -1 {
+        // SAFETY: as above; single-pid signal.
+        let _ = unsafe { libc::kill(pid, libc::SIGKILL) };
+    }
+    let _ = child.wait();
 }
 
 /// Reads the job's stream-json stdout line by line, records the harness
@@ -1369,6 +1980,9 @@ exit 0
             hindsight_query: None,
             sandbox_info: None,
             engine: Some("claude".to_string()),
+            finished_at: None,
+
+            forked_from: None,
         }
     }
 
@@ -1587,7 +2201,6 @@ exit 0
             name: "test-sess".to_string(),
             workdir: PathBuf::from("/workspace/claude-repo"),
             session_id: "session-uuid-123".to_string(),
-            engine: Some("claude".to_string()),
             claude_binary: PathBuf::from("/opt/tools/claude"),
             claude_args: vec![
                 "--dangerously-skip-permissions".to_string(),
@@ -1746,5 +2359,143 @@ exit 0
         for handle in jobs2.values_mut() {
             let _ = handle.child.kill();
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn auth_status_mirrors_claude_auth_status_exit_code() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state");
+        std::fs::create_dir_all(&state).unwrap();
+
+        // A fake `claude` whose `auth status` exits 0 (logged in) and whose
+        // `auth login` runs the full interactive browser flow: print the login
+        // URL, read the pasted code from its TTY, confirm, and exit 0.
+        let authed = dir.path().join("fake-claude-authed");
+        std::fs::write(
+            &authed,
+            "#!/bin/sh\nif [ \"$1\" = auth ] && [ \"$2\" = status ]; then exit 0; fi\necho 'Sign in at https://claude.ai/login?session=fake123'\nread code\necho 'Login successful'\nexit 0\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&authed, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let cfg = crate::core::config::Config {
+            claude_path: authed,
+            state_root: state.clone(),
+            ..Default::default()
+        };
+        let engine = ClaudeEngine::new(cfg.claude_path.clone(), None);
+        assert!(
+            engine.auth_status(&cfg).expect("status probe"),
+            "claude auth status exit 0 must report authenticated"
+        );
+
+        // A fake `claude` whose `auth status` exits non-zero (not logged in).
+        let unauth = dir.path().join("fake-claude-unauth");
+        std::fs::write(
+            &unauth,
+            "#!/bin/sh\nif [ \"$1\" = auth ] && [ \"$2\" = status ]; then exit 1; fi\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&unauth, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let cfg2 = crate::core::config::Config {
+            claude_path: unauth,
+            state_root: dir.path().join("state2"),
+            ..Default::default()
+        };
+        let engine2 = ClaudeEngine::new(cfg2.claude_path.clone(), None);
+        assert!(
+            !engine2.auth_status(&cfg2).expect("status probe"),
+            "claude auth status non-zero must report unauthenticated"
+        );
+
+        // Native login round trip (KA-113): `auth_start` parks the PTY flow and
+        // returns the printed URL; `auth_submit_code` hands the pasted code to
+        // the child's TTY and the flow completes with "Login successful".
+        let url = match engine.auth_start(&cfg, None, None) {
+            Ok(crate::core::auth::AuthStart::Pending {
+                oauth_url,
+                engine: eng,
+                code,
+                ..
+            }) => {
+                assert_eq!(eng, "claude", "engine field must name claude");
+                assert!(code.is_none(), "no code line is expected from claude");
+                assert!(
+                    oauth_url.contains("claude.ai/login"),
+                    "the URL must be the one claude printed, got {oauth_url:?}"
+                );
+                oauth_url
+            }
+            other => panic!("claude auth_start must park a pending flow, got {other:?}"),
+        };
+        assert!(!url.is_empty());
+
+        match engine.auth_submit_code(&cfg, "the-pasted-code") {
+            Ok(result) => {
+                assert_eq!(result.engine, "claude");
+                assert!(
+                    result
+                        .stdout_lines
+                        .iter()
+                        .any(|l| l.to_lowercase().contains("login successful")),
+                    "the confirmation line must be surfaced, got {:?}",
+                    result.stdout_lines
+                );
+            }
+            Err(e) => panic!("claude auth_submit_code must complete the flow, got {e:?}"),
+        }
+
+        // The completed flow cleared the slot: submit/cancel report no-flow.
+        assert!(
+            engine.auth_submit_code(&cfg, "again").is_err(),
+            "submit after completion must report no flow"
+        );
+        assert!(
+            engine.auth_cancel(&cfg).is_err(),
+            "cancel after completion must report no flow"
+        );
+
+        // A flow that never completes can be started and then cancelled.
+        let sleeper = dir.path().join("fake-claude-sleeper");
+        std::fs::write(
+            &sleeper,
+            "#!/bin/sh\necho 'Sign in at https://claude.ai/login?session=sleep123'\nsleep 30\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&sleeper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let cfg3 = crate::core::config::Config {
+            claude_path: sleeper,
+            state_root: dir.path().join("state3"),
+            ..Default::default()
+        };
+        let engine3 = ClaudeEngine::new(cfg3.claude_path.clone(), None);
+        assert!(
+            matches!(
+                engine3.auth_start(&cfg3, None, None),
+                Ok(crate::core::auth::AuthStart::Pending { .. })
+            ),
+            "a URL-printing sleeper must park a pending flow"
+        );
+        assert!(
+            engine3.auth_cancel(&cfg3).is_ok(),
+            "cancel must kill the parked flow"
+        );
+    }
+
+    #[test]
+    fn extract_todos_parses_latest_todowrite_stream_json() {
+        let log = concat!(
+            "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"TodoWrite\",\"input\":{\"todos\":[{\"content\":\"Step 1\",\"status\":\"in_progress\"}]}}]}}\n",
+            "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"TodoWrite\",\"input\":{\"todos\":[{\"content\":\"Step 1\",\"status\":\"completed\"},{\"content\":\"Step 2\",\"status\":\"in_progress\"}]}}]}}\n"
+        );
+        let engine = ClaudeEngine::new(std::path::PathBuf::from("claude"), None);
+        let todos = engine.extract_todos(log);
+        assert_eq!(todos.len(), 2);
+        assert_eq!(todos[0].content, "Step 1");
+        assert_eq!(todos[0].status.as_deref(), Some("completed"));
+        assert_eq!(todos[1].content, "Step 2");
+        assert_eq!(todos[1].status.as_deref(), Some("in_progress"));
     }
 }

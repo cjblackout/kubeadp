@@ -30,6 +30,51 @@ use crate::engine::{Engine, EngineRegistry, RunKind};
 use crate::server::{ApiJson, ApiPath, AppState};
 use crate::state::RunRegistry;
 
+/// Runs a job-mode engine control dispatch for `key` off the tokio worker
+/// pool. Job control dispatches are blocking: interrupt terminates a process
+/// group with grace, pause/compact/revert walk the git worktree, fork copies
+/// it, message reaches the run's PTY. A direct inline call on a worker thread
+/// would hold that worker (and, with a single-worker runtime, the whole HTTP
+/// surface) for the duration. The dispatch runs on the blocking pool (via
+/// `Handle::block_on`) and the handler awaits it, so `/healthz` and `/readyz`
+/// stay schedulable even when a job control call is stuck in synchronous code.
+async fn engine_run_blocking<O, F, Fut>(
+    config: &Config,
+    registry: &Arc<EngineRegistry>,
+    job_id: &str,
+    key: CapEndpointKey,
+    dispatch: F,
+) -> Result<O, EngineError>
+where
+    O: Send + 'static,
+    F: FnOnce(Arc<EmulatingEngine>, Run) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = Result<O, EngineError>> + Send + 'static,
+{
+    let config = config.clone();
+    let registry = Arc::clone(registry);
+    let job_id = job_id.to_string();
+    let job_id_for_task = job_id.clone();
+    // The engine is resolved AND the dispatch run inside the blocking task so
+    // the (sqlite + git + process) work never touches a tokio worker.
+    let result = tokio::task::spawn_blocking(move || {
+        let resolved = resolve_job_run_control(&config, &registry, &job_id_for_task, key);
+        match resolved {
+            Ok((run, engine)) => {
+                let fut = dispatch(engine, run);
+                tokio::runtime::Handle::current().block_on(fut)
+            }
+            Err(err) => Err(err),
+        }
+    })
+    .await;
+    match result {
+        Ok(result) => result,
+        Err(e) => Err(EngineError::Internal(format!(
+            "job '{job_id}' control task failed: {e}"
+        ))),
+    }
+}
+
 /// Resolves `run` and its emulation wrapper, gating `key` on the engine's
 /// reported capability (an `Unsupported` endpoint answers 501).
 fn resolve_run_control(
@@ -90,7 +135,7 @@ fn resolve_job_run_control(
         Some(e) => e.to_string(),
         None => registry.default_for(RunKind::Job).clone(),
     };
-    let run = Run::from_job(&meta, &engine);
+    let run = Run::from_job(&meta, &engine, &config.state_root);
     let engine = registry
         .emulating(&run.engine)
         .ok_or_else(|| EngineError::UnknownEngine {
@@ -280,10 +325,18 @@ pub async fn interrupt_job(
     Extension(registry): Extension<Arc<EngineRegistry>>,
     ApiPath(job_id): ApiPath<String>,
 ) -> Response {
-    let result = match resolve_job_run_control(&config, &registry, &job_id, "interrupt") {
-        Ok((run, engine)) => engine.interrupt(&run).await,
-        Err(err) => Err(err),
-    };
+    // The engine dispatch performs a blocking process-group
+    // terminate-with-grace (`terminate_process_to`); run it off the tokio
+    // worker threads so a stuck child cannot hold a worker thread (and the
+    // whole HTTP surface) hostage.
+    let result = engine_run_blocking(
+        &config,
+        &registry,
+        &job_id,
+        "interrupt",
+        |engine, run| async move { engine.interrupt(&run).await },
+    )
+    .await;
     match result {
         Ok(()) => {
             let mut output = CommandOutput::new(json!({
@@ -306,10 +359,14 @@ pub async fn pause_job(
     ApiJson(body): ApiJson<PauseBody>,
 ) -> Response {
     let paused = body.paused;
-    let result = match resolve_job_run_control(&config, &registry, &job_id, "pause") {
-        Ok((run, engine)) => engine.pause(&run, paused).await,
-        Err(err) => Err(err),
-    };
+    let result = engine_run_blocking(
+        &config,
+        &registry,
+        &job_id,
+        "pause",
+        move |engine, run| async move { engine.pause(&run, paused).await },
+    )
+    .await;
     match result {
         Ok(()) => {
             let mut output = CommandOutput::new(json!({
@@ -341,10 +398,14 @@ pub async fn message_job(
     ApiJson(body): ApiJson<MessageBody>,
 ) -> Response {
     let message = body.message;
-    let result = match resolve_job_run_control(&config, &registry, &job_id, "a2a.send_message") {
-        Ok((run, engine)) => engine.send_message(&run, &message).await,
-        Err(err) => Err(err),
-    };
+    let result = engine_run_blocking(
+        &config,
+        &registry,
+        &job_id,
+        "a2a.send_message",
+        move |engine, run| async move { engine.send_message(&run, &message).await },
+    )
+    .await;
     match result {
         Ok(()) => {
             let mut output = CommandOutput::new(json!({
@@ -365,10 +426,14 @@ pub async fn compact_job(
     Extension(registry): Extension<Arc<EngineRegistry>>,
     ApiPath(job_id): ApiPath<String>,
 ) -> Response {
-    let result = match resolve_job_run_control(&config, &registry, &job_id, "compact") {
-        Ok((run, engine)) => engine.compact(&run).await,
-        Err(err) => Err(err),
-    };
+    let result = engine_run_blocking(
+        &config,
+        &registry,
+        &job_id,
+        "compact",
+        |engine, run| async move { engine.compact(&run).await },
+    )
+    .await;
     match result {
         Ok(()) => {
             let mut output = CommandOutput::new(json!({
@@ -390,8 +455,12 @@ pub async fn fork_job(
     Extension(registry): Extension<Arc<EngineRegistry>>,
     ApiPath(job_id): ApiPath<String>,
 ) -> Response {
-    let result = match resolve_job_run_control(&config, &registry, &job_id, "fork") {
-        Ok((from, engine)) => {
+    let result = engine_run_blocking(
+        &config,
+        &registry,
+        &job_id,
+        "fork",
+        move |engine, from| async move {
             let placeholder = Run::new(
                 format!("{}:pending", from.id),
                 from.kind,
@@ -401,9 +470,9 @@ pub async fn fork_job(
                 .fork(&placeholder, &from)
                 .await
                 .map(|new_id| (from, new_id))
-        }
-        Err(err) => Err(err),
-    };
+        },
+    )
+    .await;
     match result {
         Ok((from, new_id)) => {
             let mut output = CommandOutput::new(json!({
@@ -427,10 +496,11 @@ pub async fn revert_job(
     ApiJson(body): ApiJson<RevertBody>,
 ) -> Response {
     let commit = body.commit.clone();
-    let result = match resolve_job_run_control(&config, &registry, &job_id, "revert") {
-        Ok((run, engine)) => engine.revert(&run, &commit).await,
-        Err(err) => Err(err),
-    };
+    let result = engine_run_blocking(&config, &registry, &job_id, "revert", {
+        let commit = commit.clone();
+        move |engine, run| async move { engine.revert(&run, &commit).await }
+    })
+    .await;
     match result {
         Ok(()) => {
             let mut output = CommandOutput::new(json!({
@@ -457,9 +527,21 @@ pub async fn todo_job(
     Extension(registry): Extension<Arc<EngineRegistry>>,
     ApiPath(job_id): ApiPath<String>,
 ) -> Response {
-    let result = match resolve_job_run_control(&config, &registry, &job_id, "todo") {
-        Ok((run, engine)) => Ok(engine.todo_for(&run)),
-        Err(err) => Err(err),
+    let config = config.clone();
+    let registry = Arc::clone(&registry);
+    let job_id_for_task = job_id.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        match resolve_job_run_control(&config, &registry, &job_id_for_task, "todo") {
+            Ok((run, engine)) => Ok(engine.todo_for(&run)),
+            Err(err) => Err(err),
+        }
+    })
+    .await;
+    let result = match result {
+        Ok(result) => result,
+        Err(e) => Err(EngineError::Internal(format!(
+            "job '{job_id}' todo task failed: {e}"
+        ))),
     };
     match result {
         Ok(todos) => {

@@ -135,13 +135,53 @@ func (r *ProjectReconciler) reconcileProjectSecrets(ctx context.Context, p *kube
 func specEqual(a, b *unstructured.Unstructured) bool {
 	as, _, _ := unstructured.NestedMap(a.Object, "spec")
 	bs, _, _ := unstructured.NestedMap(b.Object, "spec")
-	// ESO defaults extra fields on the live object: only compare what the controller sets.
-	for k, v := range bs {
-		if fmt.Sprint(as[k]) != fmt.Sprint(v) {
+	// Check all fields the controller manages, including absence of optional keys (data / dataFrom).
+	for _, key := range []string{"refreshInterval", "secretStoreRef", "target", "data", "dataFrom"} {
+		av, aok := as[key]
+		bv, bok := bs[key]
+		if aok != bok {
+			return false
+		}
+		if !bok {
+			continue
+		}
+		if !subsetEqual(av, bv) {
 			return false
 		}
 	}
 	return true
+}
+
+// subsetEqual reports whether every key/value in want is present and equal in got,
+// ignoring extra admission-defaulted keys that ESO adds on the live ExternalSecret.
+func subsetEqual(got, want any) bool {
+	switch w := want.(type) {
+	case map[string]any:
+		g, ok := got.(map[string]any)
+		if !ok {
+			return false
+		}
+		for k, wv := range w {
+			gv, exists := g[k]
+			if !exists || !subsetEqual(gv, wv) {
+				return false
+			}
+		}
+		return true
+	case []any:
+		g, ok := got.([]any)
+		if !ok || len(g) != len(w) {
+			return false
+		}
+		for i := range w {
+			if !subsetEqual(g[i], w[i]) {
+				return false
+			}
+		}
+		return true
+	default:
+		return fmt.Sprint(got) == fmt.Sprint(want)
+	}
 }
 
 // externalSecretReady reads the Ready condition ESO writes.

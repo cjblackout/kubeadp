@@ -71,12 +71,17 @@
 #
 # If FAKE_ARGV_LOG=<file> or KUBEADP_ARGV_LOG=<file> is set, every invocation
 # first appends its full argv (tab-separated, one line) to that file.
+# If FAKE_STDIN_LOG=<file> or KUBEADP_STDIN_LOG=<file> is set, an invocation
+# that reads its prompt from stdin also appends that first (framed) stdin
+# line to that file, one line per invocation -- the counterpart of the argv
+# log for prompts that travel over stdin instead of the command line.
 #
 # No marker: base behaviour (sleep 1s, print a SUCCESS JSON line, exit 0).
 
 set -u
 
 ARGV_LOG_FILE="${KUBEADP_ARGV_LOG:-${FAKE_ARGV_LOG:-}}"
+STDIN_LOG_FILE="${KUBEADP_STDIN_LOG:-${FAKE_STDIN_LOG:-}}"
 CONVMAP_LOG_FILE="${KUBEADP_CONVMAP_LOG:-${FAKE_CONVMAP_LOG:-}}"
 
 # --- argv logging for the black-box suite -------------------------------------
@@ -231,6 +236,32 @@ while [ $# -gt 0 ]; do
       ;;
   esac
 done
+
+# --- stdin prompt (the job-launch form) ---------------------------------------
+# Job launches pass the prompt as the FIRST stdin line, framed as agy's
+# stream-json user envelope ({"event":"user","message":{"content":"<text>"}})
+# -- the command line carries only an empty `--print ""` placeholder plus
+# `--input-format stream-json` (see engine/agy.rs job_command). The direct
+# invocations (`models`, `-p /usage`) have no framed stdin, so decode only
+# when no explicit -p prompt is set. The engine writes the line then closes
+# the pipe, so `head` returns it and the remainder is drained to EOF.
+if [ -z "$PROMPT" ]; then
+  stdin_first=$(head -n 1 2>/dev/null || true)
+  if [ -n "$stdin_first" ]; then
+    if [ -n "$STDIN_LOG_FILE" ]; then
+      printf '%s\n' "$stdin_first" >>"$STDIN_LOG_FILE" 2>/dev/null || true
+    fi
+    decoded=$(printf '%s\n' "$stdin_first" | python3 -c 'import json,sys
+try:
+    print(json.load(sys.stdin)["message"]["content"], end="")
+except Exception:
+    pass' 2>/dev/null) || decoded=""
+    [ -n "$decoded" ] && PROMPT="$decoded"
+  fi
+  # Consume the rest of stdin (the engine writes one line then sends EOF) so
+  # nothing later blocks on a half-open pipe.
+  tail -n +2 >/dev/null 2>&1 || true
+fi
 
 # --- `agent-run quota`: -p /usage --output-format json ------------------------
 # Agy's /usage turn: tab-separated `<group>\t<limit>\t<remaining%>\t<reset>`

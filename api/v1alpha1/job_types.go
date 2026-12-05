@@ -63,6 +63,8 @@ const (
 
 	// ReasonAgentError is the reason for Agent errors
 	ReasonAgentError = "AgentError"
+	// ReasonAgentIsOrchestrator is the reason when a Job targets an orchestrator Agent
+	ReasonAgentIsOrchestrator = "AgentIsOrchestrator"
 	// ReasonAgentAtCapacity is the reason for Agent capacity limit
 	ReasonAgentAtCapacity = "AgentAtCapacity"
 	// ReasonQuotaExceeded is the reason for Agent quota limit
@@ -106,6 +108,10 @@ const (
 	ReasonJobSelfTerminated = "SelfTerminated"
 	// ReasonJobLost is set when the worker job record was lost on the worker
 	ReasonJobLost = "lost"
+	// ReasonJobStalled is set when a Job was aborted after exhausting its
+	// stallPolicy retries: the worker reported the job process alive but
+	// idle (with no busy child) across the configured threshold.
+	ReasonJobStalled = "JobStalled"
 
 	// ReasonSubmitFailed is set when the submit Pod failed before reporting a Job ID
 	ReasonSubmitFailed = "SubmitFailed"
@@ -115,6 +121,52 @@ const (
 	ReasonWorkerUnreachable = "WorkerUnreachable"
 	// ConditionTypeJobLost indicates that the worker job record was lost
 	ConditionTypeJobLost = "JobLost"
+	// ConditionTypeWorkerSyncStale indicates that the mirrored worker state is stale or unverified.
+	ConditionTypeWorkerSyncStale = "WorkerSyncStale"
+	// ConditionTypeJobStalled indicates that stall recovery is active for a
+	// Running Job (waiting on backoff, restarting, or recovered from a stall).
+	// It is cleared when stallPolicy is disabled or the Job leaves Running.
+	ConditionTypeJobStalled = "JobStalled"
+	// ConditionTypeReconcileError indicates that the controller hit an unexpected error or panic while reconciling.
+	ConditionTypeReconcileError = "ReconcileError"
+	// ConditionTypeAdopted indicates that the Job was adopted from an existing worker job or submit pod.
+	ConditionTypeAdopted = "Adopted"
+
+	// ReasonWorkerSyncStale is the CamelCase reason when worker sync is stale.
+	ReasonWorkerSyncStale = "WorkerSyncStale"
+	// ReasonWorkerSyncFresh is the CamelCase reason when worker sync is fresh.
+	ReasonWorkerSyncFresh = "WorkerSyncFresh"
+	// ReasonLivenessUnverified is the CamelCase reason when running liveness is unverified.
+	ReasonLivenessUnverified = "LivenessUnverified"
+	// ReasonReconcileError is the CamelCase reason for a reconcile error.
+	ReasonReconcileError = "ReconcileError"
+	// ReasonReconcilePanic is the CamelCase reason when Reconcile recovered from a panic.
+	ReasonReconcilePanic = "ReconcilePanic"
+	// ConditionTypeInstructionsLoaded reports the state of the worker's global
+	// instructions file. True when the worker loaded it; False with reason
+	// NotConfigured (informational, no event) or Missing (configured but not
+	// readable, with a Warning event).
+	ConditionTypeInstructionsLoaded = "InstructionsLoaded"
+	// ReasonInstructionsNotConfigured is the reason when no global instructions are configured.
+	ReasonInstructionsNotConfigured = "NotConfigured"
+	// ReasonInstructionsMissing is the reason when instructions are configured but unreadable/missing.
+	ReasonInstructionsMissing = "Missing"
+	// ReasonInstructionsLoaded is the reason when the worker loaded its global instructions.
+	ReasonInstructionsLoaded = "Loaded"
+	// ConditionTypeMountsVisible reports volume mounts or environment variables
+	// a job cannot see: mounted under the sandbox /tmp or under the server HOME
+	// without being covered by worker.sandbox.roPaths / envAllow.
+	ConditionTypeMountsVisible = "MountsVisible"
+	// ReasonMountsVisibleInvisible is the reason when files/env a job is expected
+	// to use are not visible inside the job sandbox.
+	ReasonMountsVisibleInvisible = "Invisible"
+	// ReasonMountsVisible is the reason when all mounted files and environment
+	// variables are visible inside the job sandbox.
+	ReasonMountsVisible = "Visible"
+	// ReasonAdoptedByKey is the CamelCase reason when a Job re-attached by idempotency key.
+	ReasonAdoptedByKey = "AdoptedByKey"
+	// ReasonAdoptedExternal is the CamelCase reason when an external worker job was adopted.
+	ReasonAdoptedExternal = "AdoptedExternal"
 	// AnnotationModelFallback is the annotation fallback key for model
 	AnnotationModelFallback = "kubeadp.io/model"
 	// AnnotationProjectFallback is the annotation fallback key for project
@@ -292,6 +344,8 @@ type JobSpec struct {
 	//
 	// Example: "30m", "1h", "2h30m"
 	// +optional
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:Pattern=`^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
 	Timeout *metav1.Duration `json:"timeout,omitempty"`
 
 	// Project specifies the target project repository name for this job.
@@ -336,6 +390,8 @@ type JobSpec struct {
 	// PrintTimeout specifies the timeout for printing job output.
 	// Maps to POST /api/v1/jobs print_timeout.
 	// +optional
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:Pattern=`^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
 	PrintTimeout *metav1.Duration `json:"printTimeout,omitempty"`
 
 	// Hindsight specifies Hindsight memory parameters for this job.
@@ -363,6 +419,8 @@ type JobSpec struct {
 	// MaxRuntime specifies the maximum runtime for the worker job (maps to max_runtime).
 	// If set, takes precedence over Timeout for the worker's max_runtime parameter.
 	// +optional
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:Pattern=`^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
 	MaxRuntime *metav1.Duration `json:"maxRuntime,omitempty"`
 
 	// Jobset specifies jobset grouping ID for multi-agent coordination.
@@ -376,6 +434,64 @@ type JobSpec struct {
 	// +kubebuilder:validation:MaxItems=100
 	// +optional
 	ActionRequests []JobActionRequest `json:"actionRequests,omitempty"`
+
+	// StallPolicy configures how the controller reacts when a Running Job is
+	// stalled (its worker reports the job process alive but idle with no busy
+	// child for longer than threshold). When enabled (default), the controller
+	// stops the run and retries the same worker job with a short follow-up
+	// prompt that keeps the worktree and conversation, backing off between
+	// attempts; after maxRetries stalls the Job is aborted and ends Failed
+	// with reason JobStalled.
+	//
+	// Precedence: Job.spec.stallPolicy > Agent/Template worker config
+	// (workerDefaults.stallPolicy) > KubeadpConfig (workerDefaults.stallPolicy)
+	// > built-in defaults.
+	//
+	// When disabled, the controller only reports the stall (WorkerSyncStale
+	// condition + Warning event) exactly as today.
+	// +optional
+	StallPolicy *StallPolicy `json:"stallPolicy,omitempty"`
+}
+
+// StallPolicy governs the controller's retry-with-backoff-then-abort reaction
+// to a stalled job. A nil/absent StallPolicy means "use the default" at every
+// level (Job, Agent, config); to explicitly disable the behaviour set
+// enabled: false.
+type StallPolicy struct {
+	// Enabled toggles automated stall recovery. Defaults to true. When false
+	// the controller only flags the stall (WorkerSyncStale condition +
+	// Warning event) and never touches the worker job.
+	// +optional
+	// +kubebuilder:validation:Type=boolean
+	Enabled *bool `json:"enabled,omitempty"`
+
+	// Threshold is how long a job must be idle (with no busy child process)
+	// before it is considered stalled. Defaults to 20m.
+	// +optional
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:Pattern=`^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
+	Threshold *metav1.Duration `json:"threshold,omitempty"`
+
+	// MaxRetries is how many times a stalled job is retried before it is
+	// aborted (Failed, reason JobStalled). Defaults to 2.
+	// +optional
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=10
+	MaxRetries *int32 `json:"maxRetries,omitempty"`
+
+	// Backoff is the initial delay between detecting a stall and acting on it
+	// (stopping the run and retrying). Each further stall doubles the delay up
+	// to BackoffMax. Defaults to 1m.
+	// +optional
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:Pattern=`^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
+	Backoff *metav1.Duration `json:"backoff,omitempty"`
+
+	// BackoffMax caps the backoff delay between stall actions. Defaults to 10m.
+	// +optional
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:Pattern=`^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
+	BackoffMax *metav1.Duration `json:"backoffMax,omitempty"`
 }
 
 // SessionInfo contains information about the OpenCode session associated with a Job.
@@ -563,6 +679,35 @@ type JobAttach struct {
 	JobID string `json:"jobId"`
 }
 
+// WorkerJobLiveness summarizes the worker's liveness evidence for a running job.
+type WorkerJobLiveness struct {
+	// PIDAlive reports whether the worker process is alive, when known.
+	// +optional
+	PIDAlive *bool `json:"pidAlive,omitempty"`
+
+	// PIDStartTimeMatch reports whether the process start time matches the recorded job.
+	// +optional
+	PIDStartTimeMatch *bool `json:"pidStartTimeMatch,omitempty"`
+
+	// LastActivityAt is the last time the worker observed activity for the job.
+	// +optional
+	LastActivityAt *metav1.Time `json:"lastActivityAt,omitempty"`
+
+	// HasBusyChild reports whether the worker observed at least one live
+	// (non-zombie) descendant process of the job process at the sample time.
+	// A job with a busy child is never considered stalled even when idle:
+	// the child is the evidence of ongoing work. Nil means the worker could
+	// not assess children (e.g. /proc unavailable) -- then stall detection
+	// falls back to the idle-time rule and treats the job conservatively.
+	// +optional
+	HasBusyChild *bool `json:"hasBusyChild,omitempty"`
+
+	// ChildCount is the number of live (non-zombie) descendant processes
+	// observed at the sample time, when known.
+	// +optional
+	ChildCount *int32 `json:"childCount,omitempty"`
+}
+
 // WorkerJobStatus reflects the live state mirrored from the kubeadp-agent worker job.
 type WorkerJobStatus struct {
 	// Status of the job on the worker daemon. It is unset until the controller has heard from the
@@ -639,6 +784,18 @@ type WorkerJobStatus struct {
 	// LastAction records the last action performed on this job.
 	// +optional
 	LastAction *JobAction `json:"lastAction,omitempty"`
+
+	// ObservedAt is when the controller last observed this job on the worker.
+	// +optional
+	ObservedAt *metav1.Time `json:"observedAt,omitempty"`
+
+	// BootID is the worker boot_id observed when this job status was fetched.
+	// +optional
+	BootID string `json:"bootId,omitempty"`
+
+	// Live summarizes the worker's liveness evidence for this job.
+	// +optional
+	Live *WorkerJobLiveness `json:"live,omitempty"`
 }
 
 // JobExecutionStatus defines the observed state of Job
@@ -664,6 +821,14 @@ type JobExecutionStatus struct {
 	// Kubernetes Pod name
 	// +optional
 	PodName string `json:"podName,omitempty"`
+
+	// QueuedAt is when the Job first started to wait for its Agent. It is set
+	// the first time the Job is queued (for any reason) and kept unchanged
+	// while it keeps waiting, so the Job's place in the FIFO queue is stable
+	// across queue-reason changes and across the admission round trip. It is
+	// cleared when the Job is admitted to a slot.
+	// +optional
+	QueuedAt *metav1.Time `json:"queuedAt,omitempty"`
 
 	// Session contains information about the OpenCode session created for this Job.
 	// Only populated for agentRef Jobs where the session can be resolved.
@@ -692,11 +857,72 @@ type JobExecutionStatus struct {
 	// +optional
 	CompletionTime *metav1.Time `json:"completionTime,omitempty"`
 
+	// Stall records the operator's stall-recovery state machine. It is written
+	// only while stallPolicy.enabled is true and is what lets the controller
+	// survive restarts without re-retrying or double-retrying: it is neither
+	// reset by worker activity nor by a restart. Worker activity only cancels
+	// a pending backoff wait (the fields are left in place).
+	// +optional
+	Stall *JobStallStatus `json:"stall,omitempty"`
+
 	// Kubernetes standard conditions
 	// +optional
 	// +listType=map
 	// +listMapKey=type
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
+}
+
+// JobStallStatus carries the operator's stall-recovery state between
+// reconciles. It survives controller restarts and is never reset by worker
+// activity: worker activity merely cancels the pending backoff wait
+// (leaving the fields intact) so a later stall continues at the correct
+// attempt count.
+type JobStallStatus struct {
+	// Enabled is the resolved stallPolicy.enabled for this Job (from
+	// Job > Agent > config > default). It is recorded so the status readers
+	// (dashboard, CLI) can show the effective behaviour.
+	// +optional
+	Enabled *bool `json:"enabled,omitempty"`
+
+	// Phase is the stall state machine phase:
+	// "" (inactive), "Waiting", "Recovered", "Restarting", "Aborted".
+	// +optional
+	Phase string `json:"phase,omitempty"`
+
+	// Attempt is how many stall reactions have been performed so far
+	// (each = one stop-run-and-retry). Starts at 0 while still within the
+	// first backoff wait; incremented after each retry is issued. When
+	// Attempt > maxRetries was reached the job is aborted.
+	// +optional
+	Attempt int32 `json:"attempt,omitempty"`
+
+	// MaxRetries is the resolved stallPolicy.maxRetries.
+	// +optional
+	MaxRetries *int32 `json:"maxRetries,omitempty"`
+
+	// LastStalledAt is when the stall was first detected for the current
+	// attempt (the start of the current backoff wait).
+	// +optional
+	LastStalledAt *metav1.Time `json:"lastStalledAt,omitempty"`
+
+	// NextActionAt is when the next stall action (stop-run-and-retry, or
+	// abort) is due. It is nil while the job is not waiting on a stall.
+	// +optional
+	NextActionAt *metav1.Time `json:"nextActionAt,omitempty"`
+
+	// LastRecoveredAt is when worker activity cancelled a pending backoff
+	// wait (the stall resolved on its own). Kept for audit.
+	// +optional
+	LastRecoveredAt *metav1.Time `json:"lastRecoveredAt,omitempty"`
+
+	// AbortedAt is when the Job was aborted because attempts exceeded
+	// maxRetries. The Job ends Failed with reason JobStalled.
+	// +optional
+	AbortedAt *metav1.Time `json:"abortedAt,omitempty"`
+
+	// Message is a short human-readable description of the current state.
+	// +optional
+	Message string `json:"message,omitempty"`
 }
 
 // +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object

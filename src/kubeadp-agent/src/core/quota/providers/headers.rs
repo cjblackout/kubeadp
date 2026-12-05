@@ -454,7 +454,7 @@ mod tests {
     }
 
     #[test]
-    fn parse_chat_hydra_litellm_spend_only_headers() {
+    fn parse_litellm_spend_only_headers() {
         let now = dt("2026-10-01T12:00:00Z");
         let mut h = HeaderMap::new();
         h.insert("x-litellm-key-spend", HeaderValue::from_static("1.2345"));
@@ -467,7 +467,8 @@ mod tests {
             HeaderValue::from_static("qwen3-coder"),
         );
 
-        let kind = detect_provider_kind(None, Some("https://chat-api.hydra1.hlrs.de/v1"), Some(&h));
+        let kind =
+            detect_provider_kind(None, Some("https://chat.litellm.example.com/v1"), Some(&h));
         assert_eq!(kind, ProviderKind::LiteLlm);
 
         let obs = parse_headers(kind, &h, now).expect("observation");

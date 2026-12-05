@@ -300,6 +300,40 @@ pub fn evaluate_status_at(
     Ok(())
 }
 
+/// Validates daemon readiness for `/readyz`: checks that the supervisor is not
+/// stopped and its heartbeat is fresh. Individual session failures or stopped
+/// sessions do not make the daemon unready (they are visible via session status
+/// and the CLI healthcheck).
+pub fn check_daemon_readiness(
+    state: &SupervisorState,
+    stale_threshold_secs: f64,
+) -> Result<(), StatusCheckError> {
+    evaluate_daemon_readiness_at(state, stale_threshold_secs, now_epoch_millis())
+}
+
+/// [`check_daemon_readiness`] at an explicit `now_epoch_ms`.
+pub fn evaluate_daemon_readiness_at(
+    state: &SupervisorState,
+    stale_threshold_secs: f64,
+    now_epoch_ms: u64,
+) -> Result<(), StatusCheckError> {
+    if state.status == "stopped" {
+        return Err(StatusCheckError::Stopped {
+            reason: "Supervisor state is stopped".to_string(),
+        });
+    }
+
+    let age_ms = heartbeat_age_ms(state, now_epoch_ms);
+    if age_ms > stale_threshold_secs * 1000.0 {
+        return Err(StatusCheckError::StaleHeartbeat {
+            age_secs: age_ms / 1000.0,
+            threshold_secs: stale_threshold_secs,
+        });
+    }
+
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -603,6 +637,38 @@ mod tests {
 
         let res = check_status(&state, 15.0);
         assert!(matches!(res, Err(StatusCheckError::Stopped { .. })));
+    }
+
+    #[test]
+    fn test_check_daemon_readiness_ignores_session_failures() {
+        let mut state = SupervisorState::new(100);
+        let mut failed = SessionState::new("sess1".to_string());
+        failed.status = SessionStatus::Failed;
+        state.sessions.insert("sess1".to_string(), failed);
+
+        let mut stopped = SessionState::new("sess2".to_string());
+        stopped.status = SessionStatus::Stopped;
+        state.sessions.insert("sess2".to_string(), stopped);
+
+        assert_eq!(check_daemon_readiness(&state, 15.0), Ok(()));
+    }
+
+    #[test]
+    fn test_check_daemon_readiness_fails_on_stopped_supervisor_or_stale_heartbeat() {
+        let mut state = SupervisorState::new(100);
+        state.status = "stopped".to_string();
+        assert!(matches!(
+            check_daemon_readiness(&state, 15.0),
+            Err(StatusCheckError::Stopped { .. })
+        ));
+
+        let mut stale = SupervisorState::new(100);
+        stale.heartbeat_epoch = 1000;
+        stale.heartbeat_epoch_ms = 1_000_000;
+        assert!(matches!(
+            evaluate_daemon_readiness_at(&stale, 15.0, 1_020_000),
+            Err(StatusCheckError::StaleHeartbeat { .. })
+        ));
     }
 
     /// Concurrent writers (the supervisor's session threads + heartbeat loop)

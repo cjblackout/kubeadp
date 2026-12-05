@@ -310,3 +310,55 @@ func TestAgentSessionReconcileOldDaemonFallback(t *testing.T) {
 		t.Fatalf("did not expect finalizer on old daemon without sessions.apply")
 	}
 }
+
+func TestOrchestratorPodHasCloneInit(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "orch", Namespace: "default"},
+	}
+	oldPod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "orch-old",
+			Namespace: "default",
+			Labels:    map[string]string{"kubeadp.io/agent": "orch"},
+		},
+		Spec: corev1.PodSpec{
+			Containers: []corev1.Container{{Name: "server", Image: "img"}},
+		},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent, oldPod).Build()
+	r := &AgentSessionReconciler{Client: cl, Scheme: scheme}
+
+	has, err := r.orchestratorPodHasCloneInit(context.Background(), agent, "session-clone-repo-sess")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if has {
+		t.Fatalf("expected false when pod lacks session-clone init container")
+	}
+
+	newPod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "orch-new",
+			Namespace: "default",
+			Labels:    map[string]string{"kubeadp.io/agent": "orch"},
+		},
+		Spec: corev1.PodSpec{
+			InitContainers: []corev1.Container{{Name: "session-clone-repo-sess", Image: "img"}},
+			Containers:     []corev1.Container{{Name: "server", Image: "img"}},
+		},
+	}
+	if err := cl.Create(context.Background(), newPod); err != nil {
+		t.Fatalf("create newPod: %v", err)
+	}
+
+	has, err = r.orchestratorPodHasCloneInit(context.Background(), agent, "session-clone-repo-sess")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !has {
+		t.Fatalf("expected true when pod has session-clone init container")
+	}
+}

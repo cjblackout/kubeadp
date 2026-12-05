@@ -150,6 +150,7 @@ func (h *AgentSessionHandler) Create(w http.ResponseWriter, r *http.Request) {
 	k8sClient := h.getClient(r)
 
 	var req types.CreateAgentSessionRequest
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20) // 1 MiB limit
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid request body", err.Error())
 		return
@@ -160,12 +161,26 @@ func (h *AgentSessionHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var engine *kubeadpv1alpha1.AgentEngine
-	if req.Engine != "" {
-		eng := kubeadpv1alpha1.AgentEngine(req.Engine)
-		engine = &eng
+	var agent kubeadpv1alpha1.Agent
+	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: req.AgentName}, &agent); err != nil {
+		if apierrors.IsNotFound(err) {
+			writeError(w, http.StatusNotFound, fmt.Sprintf("Agent %q not found", req.AgentName), "")
+			return
+		}
+		writeK8sError(w, "Failed to get agent", err)
+		return
+	}
+	if agent.Namespace != namespace {
+		writeError(w, http.StatusNotFound, fmt.Sprintf("Agent %q not found", req.AgentName), "")
+		return
+	}
+	if agent.Spec.Role != kubeadpv1alpha1.AgentRoleOrchestrator {
+		writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("agent %s is a worker; sessions run on orchestrator agents", req.AgentName), "")
+		return
 	}
 
+	// The engine is always the Agent's resolved engine; it is not settable on
+	// a session. Any "engine" field in the request body is ignored.
 	session := &kubeadpv1alpha1.AgentSession{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      req.Name,
@@ -175,7 +190,6 @@ func (h *AgentSessionHandler) Create(w http.ResponseWriter, r *http.Request) {
 			AgentRef: kubeadpv1alpha1.LocalAgentReference{
 				Name: req.AgentName,
 			},
-			Engine:  engine,
 			Sandbox: req.Sandbox,
 		},
 	}
@@ -239,20 +253,23 @@ func (h *AgentSessionHandler) Log(w http.ResponseWriter, r *http.Request) {
 
 	client, err := h.getWorkerClientForSession(ctx, k8sClient, namespace, name)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "Failed to connect to worker", err.Error())
+		writeResolveError(w, err)
 		return
 	}
 
 	var tail *uint64
 	if tStr := r.URL.Query().Get("tail"); tStr != "" {
-		if val, err := strconv.ParseUint(tStr, 10, 64); err == nil {
-			tail = &val
+		val, err := strconv.ParseUint(tStr, 10, 64)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "Invalid tail parameter", "tail must be a non-negative integer")
+			return
 		}
+		tail = &val
 	}
 
 	logData, err := client.SessionLog(ctx, name, tail)
 	if err != nil {
-		writeK8sError(w, "Failed to read session log", err)
+		writeWorkerError(w, err)
 		return
 	}
 
@@ -271,6 +288,7 @@ func (h *AgentSessionHandler) Message(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Text string `json:"text"`
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20) // 1 MiB limit
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid request body", err.Error())
 		return
@@ -282,7 +300,7 @@ func (h *AgentSessionHandler) Message(w http.ResponseWriter, r *http.Request) {
 
 	client, err := h.getWorkerClientForSession(ctx, k8sClient, namespace, name)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "Failed to connect to worker", err.Error())
+		writeResolveError(w, err)
 		return
 	}
 
@@ -303,7 +321,7 @@ func (h *AgentSessionHandler) forwardSessionAction(w http.ResponseWriter, r *htt
 
 	client, err := h.getWorkerClientForSession(ctx, k8sClient, namespace, name)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "Failed to connect to worker", err.Error())
+		writeResolveError(w, err)
 		return
 	}
 
@@ -324,7 +342,10 @@ func (h *AgentSessionHandler) forwardSessionAction(w http.ResponseWriter, r *htt
 
 	// Re-fetch CRD and return
 	var session kubeadpv1alpha1.AgentSession
-	_ = k8sClient.Get(ctx, clientKey(namespace, name), &session)
+	if err := k8sClient.Get(ctx, clientKey(namespace, name), &session); err != nil {
+		writeK8sError(w, "Failed to refresh session", err)
+		return
+	}
 	writeJSON(w, http.StatusOK, h.toResponse(&session))
 }
 
@@ -398,9 +419,6 @@ func specToResponse(spec kubeadpv1alpha1.AgentSessionSpec) *types.AgentSessionSp
 	if spec.Repo != nil {
 		resp.RepoURL = spec.Repo.URL
 		resp.RepoRef = spec.Repo.Ref
-	}
-	if spec.Engine != nil {
-		resp.Engine = string(*spec.Engine)
 	}
 	if spec.Instructions != nil {
 		resp.InstructionsName = spec.Instructions.Name

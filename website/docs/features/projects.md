@@ -1,0 +1,57 @@
+# Projects
+
+A **Project** (`kubeadp.io/v1alpha1`, namespaced) bundles configuration that several Agents in one namespace share: metadata, Git repositories, contexts, skills, plugins, credentials and ExternalSecrets. Every Agent belongs to at least one project (`spec.projects`, default: the project `default`, which the controller creates when it is missing).
+
+## Spec
+
+```yaml
+apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata:
+  name: platform
+spec:
+  displayName: Platform tooling
+  description: Shared contexts and credentials for the platform team
+  repos:
+    - name: platform-docs            # also the directory name under the workspace
+      description: Docs repository
+      git:
+        repository: https://git.example.com/org/platform-docs.git
+        ref: main
+  contexts: []        # Text/ConfigMap/Git/URL/Runtime contexts, like on an Agent
+  skills: []          # SKILL.md sources from Git repositories
+  plugins: []         # OpenCode plugins
+  credentials:        # environment variables passed to job sandboxes like Agent credentials
+    - name: gh-token
+      secretRef: {name: platform-secrets, key: token}
+      env: GH_TOKEN
+  externalSecrets:    # requires External Secrets Operator in the cluster
+    - name: gh-token
+      remoteRef: {key: platform/gh-token}
+```
+
+- `repos[].name` is also the directory name of the checkout under the workspace (DNS-like, at most 63 characters).
+- Each `externalSecrets` entry creates an `ExternalSecret` owned by the Project; the resulting Secret is named `<project>-<name>` (default store kind `ClusterSecretStore`, `refreshInterval` 1h).
+
+## Injection into Agents
+
+The Project's own status is maintained by its controller (the `Valid` condition reports `Valid` or `InvalidConfiguration`); the **Agent controller** injects the configuration. Project contexts, skills, plugins and credentials are **prepended** to the Agent's own, so an Agent can override project entries. `Project.status.agents` lists the attached Agents.
+
+## The projects directory
+
+Inside an Agent workspace, repository checkouts live under `projects/`:
+
+- `<workspaceDir>/projects/<name>` holds the checkout of every Git context with a relative, single-component mount path, plus the **default project** repository `<workspaceDir>/projects/workspace` (created once by the server pod with an empty initial commit on `main`).
+- A legacy checkout at the old direct path `<workspaceDir>/<name>` (including the old `<workspaceDir>/workspace`) is moved into the projects directory on the next server start; the data is preserved and the old path is kept as a **symlink**, so existing absolute references keep working. Sub-path and absolute mount paths are unchanged, and a context mount path that would collide with the projects directory itself is rejected.
+- Which projects are listed: the checkouts under `projects/` plus explicitly configured projects. A stray git directory in the workspace root is not a project, and the default repository is not listed (jobs that run in it are shown with no project). Each listed project shows its path and its source (the repository URL without credentials, or "created in the workspace").
+
+## Which project a job runs in
+
+The project is resolved per job:
+
+1. `spec.project` on the Job (a plain name, not a path),
+2. the `kubeadp.io/project` annotation on the Job,
+3. the Agent's Git-context repository when **exactly one** repository lives below the workspace directory,
+4. otherwise the default project `workspace`.
+
+With several repositories none is picked automatically: a job must not land in a repository nobody selected, so name `spec.project` (or the annotation) explicitly. Jobs that run in the default project are shown as having no project.

@@ -88,20 +88,36 @@ A job has exactly one status (serde `kebab-case`): `running`, `done`, `failed`,
 Terminal statuses: `done`, `failed`, `self-terminated`, `killed`, `incomplete`,
 `quota-exhausted`. `running` is the only non-terminal status.
 
-Classification (`compute_status`) must follow this order: (1) recorded PID alive
-and its documented start time matches → `running` (fallback to a command-line
+Classification (`compute_status`) MUST follow this order: (1) recorded PID alive
+and its documented start time matches -> `running` (fallback to a command-line
 check when no start time was recorded); (2) an explicitly recorded `killed` is
 retained; (3) a freshly created row with no PID younger than two minutes stays
-`running`; (4) otherwise the exit code and the (lossily decoded) log determine
-the status.
+`running`; (4) otherwise the exit code and the last 256 KiB of the (lossily
+decoded) log determine the status. When the runner finishes monitoring a child
+process, it persists the computed terminal status into `jobs.status`;
+`commands::status::run` returns `data.status` from `compute_status` alongside
+`data.job` (the persisted `JobMetadata` row).
+
+Status and signal scans (`scan_final_structured`, `has_quota_exhaustion_signal`,
+`extract_final_response`, and `determine_status_from_signals`) scope to the
+last attempt via `last_attempt_log`, which slices after the final
+`==================== RETRY AT <ts> ====================` banner line so
+superseded attempts never misclassify a retried job.
 
 #### Log Planes (Data vs. Control)
-Job logs mix two planes; status and signal detection (`determine_status_from_signals`, `has_quota_exhaustion_signal`, `has_pending_background_task_signal`) uses an explicit allowlist (`classify_log_line`) so **only Control-plane lines** are scanned, never Data-plane text:
+Job logs mix two planes; status and signal detection (`determine_status_from_signals`,
+`has_quota_exhaustion_signal`, `has_pending_background_task_signal`) uses an
+explicit allowlist (`classify_log_line`) so **only Control-plane lines** are
+scanned, never Data-plane text:
 
-| Plane | Meaning | Examples |
+| Line / Event | Plane | Details |
 |---|---|---|
-| **Data** | Engine/model content (never scanned for status signals) | Model text, tool inputs/outputs, file contents, final answer `response`/`result` text, non-error stream events (`step_update`, `tool_use`, `text`, `assistant`, `result` with `is_error: false`) |
-| **Control** | Worker/engine state & provider errors (structured error/status fields and plain non-JSON stderr/control lines) | opencode `{"type":"error",...}` (error fields only), claude `result` (`is_error: true` or error subtype; error fields only) & `system` (`api_retry`/`rate_limit_event` rejected/exhausted), agy failing `event:"result"` (`result.error` only), worker-prefixed `[agent-run:ctl] ` lines, plain non-JSON stderr/exit/provider error lines |
+| Plain non-JSON line | **Control** | Worker banners, `[agent-run:ctl] ` (`WORKER_CONTROL_PREFIX`) lines, `ERROR:` lines, agy exit notices, raw provider stderr (`429`, `RESOURCE_EXHAUSTED`) |
+| `opencode` `{"type":"error",...}` | **Control** | Error fields (`error`, `message`, `name`, `code`, `statusCode`, `status`) scanned |
+| `claude` `{"type":"result",...}` with `is_error: true` or `subtype` starting with `"error"` | **Control** | Error fields (`error`, `errors`, `message`, `subtype`) scanned; `result` text excluded |
+| `claude` `{"type":"system",...}` with `subtype: "api_retry"` or `subtype: "rate_limit_event"` and `status`/`rate_limit_info.status` in `{"rejected","exhausted","error"}` | **Control** | Control fields (`error`, `message`, `subtype`, `status`, `rate_limit_info`) scanned |
+| `agy` `{"event":"result","result":{"status":...}}` or legacy top-level `{"status":...}` where status is not `SUCCESS` or `OK` | **Control** | `error` field scanned |
+| All other JSON object stream lines (e.g. `step_update`, `tool_use`, `text`, `assistant`, `result` with `is_error: false`, `agy` `SUCCESS`/`OK`, `claude` non-rejected `rate_limit_event`) | **Data** | Never scanned for status or quota signals |
 
 The kill/control path signals only after a PID sanity check: the process must
 be alive, its documented start time must match, and its `/proc` command line or
@@ -152,20 +168,20 @@ file; the exceptions are listed at the end of this section.
 - Each table has exactly one writing component; every other reader uses a
   read-only connection.
 
-| Migration | Tables | Writer | Replaces |
+| Migration | Tables / Columns | Writer | Replaces |
 |---|---|---|---|
 | 1 | `jobs` | job commands and the job monitor | — |
 | 2 | `supervisor_state` (one row), `session_state` (one row per session) | session supervisor | legacy JSON state file (imported once, renamed `*.migrated`) |
-| 3 | `a2a_message`, `a2a_expiry` | the A2A sink and delivery ladder of the hosting pod | the per-run inbox directories of the earlier phases; the `<state_root>/a2a-inbox/<run>/` directory survives only as the run key |
-| 7 | `a2a_audit`; relax `a2a_message.framed` to nullable | the A2A audit store + the inbox purge | the `NOT NULL` on `a2a_message.framed` (SQLite cannot relax it in place, so migration 7 rebuilds the table idempotently once) |
-| 8 | `applied_sessions` | the sessions API (`PUT`/`DELETE /api/v1/sessions/{name}`) | — |
+| 3 | `a2a_message`, `a2a_expiry` | the A2A sink and delivery ladder of the hosting pod | per-run inbox directories of earlier phases |
+| 4 | `supervisor_state.heartbeat_epoch_ms` | session supervisor | sub-second heartbeat precision |
+| 5 | `run_meta` | run-control emulation layer | — |
+| 6 | `jobset`, `jobset_member` | jobset registry | one-time import from `jobsets.json` and `job-jobsets/` |
+| 7 | `a2a_audit`; relax `a2a_message.framed` to nullable | the A2A audit store + inbox purge | `NOT NULL` on `a2a_message.framed` (idempotent table rebuild) |
+| 8 | `applied_sessions` | sessions API (`PUT`/`DELETE /api/v1/sessions/{name}`) | — |
+| 9 | `quota_snapshots`, `usage_ledger` | quota ledger & provider refresh | — |
+| 10 | `usage_ledger.retry_count` | quota ledger (per-attempt usage rows) | — |
 
-Version 6 is reserved for the stream-3 step C1 `jobset`/`jobset_member`
-tables (a parallel patch); this step appends 7 so both additive migrations can
-land in any order without renumbering.
-
-The planned `jobset`/`jobset_member` tables (§7.2) and `run_meta` (§3.8) are
-appended as later additive migrations when implemented (§13.1).
+The highest declared migration in `state/migrations.rs` is version `10`.
 
 Table definitions (normative column sets; types are SQLite affinities):
 
@@ -194,14 +210,28 @@ run_meta(run_id TEXT PRIMARY KEY, kind TEXT NOT NULL, paused INTEGER NOT NULL DE
 applied_sessions(name TEXT PRIMARY KEY, config_json TEXT NOT NULL,
        config_hash TEXT NOT NULL, created_at INTEGER NOT NULL,
        updated_at INTEGER NOT NULL)
+quota_snapshots(engine TEXT NOT NULL, account_key TEXT NOT NULL,
+       json TEXT NOT NULL, fetched_at INTEGER NOT NULL,
+       PRIMARY KEY (engine, account_key))
+usage_ledger(id INTEGER PRIMARY KEY, ts INTEGER NOT NULL,
+       engine TEXT NOT NULL, model TEXT NOT NULL,
+       input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL,
+       cost_usd REAL, job_id TEXT, retry_count INTEGER)
 ```
-`jobset`/`jobset_member` are planned (§13.1); `run_meta` is implemented. The per-run A2A
-inbox is implemented: every accepted message is one `a2a_message` row keyed by
-`(run_id, message_id)`, the durable dedupe store. A row is `queued`
-(`injected_at` NULL) or `injected` (`injected_at` and `channel` set; injected
-rows are kept). An expired uninjected row is removed and recorded in
-`a2a_expiry` (the sender's task then fails, §7.14); the bounded-queue drop note
-is an ordinary `a2a_message` row (sender `inbox`) delivered like any message.
+All 10 migrations above are implemented. Usage is recorded exactly once per
+run attempt: `record_usage` (`core/quota/ledger.rs`) deduplicates on the
+`(job_id, retry_count)` pair (NULL `retry_count` dedups among itself), so a
+retried attempt — same `job_id`, bumped `retry_count` — records its own new
+row instead of being dropped by the old per-`job_id` dedup. Session runs are
+keyed on `(session_name, run_index)` the same way. Quota admission decisions
+(`GET /api/v1/quota/decisions`) are kept in an in-memory ring buffer (capped at
+100 entries), not in SQLite. The per-run A2A inbox is implemented: every
+accepted message is one `a2a_message` row keyed by `(run_id, message_id)`, the
+durable dedupe store. A row is `queued` (`injected_at` NULL) or `injected`
+(`injected_at` and `channel` set; injected rows are kept). An expired
+uninjected row is removed and recorded in `a2a_expiry` (the sender's task then
+fails, §7.14); the bounded-queue drop note is an ordinary `a2a_message` row
+(sender `inbox`) delivered like any message.
 Message text is metadata-only handled (§7.15): `a2a_message.framed` is set
 `NULL` 60 s after injection and at once on expire/drop; every lifecycle event
 writes one metadata-only `a2a_audit` row (never the text), purged 14 days
@@ -288,11 +318,16 @@ and secrets.
   `opencode`). The
   registry maps ids to engines, each wrapped in the emulation layer (§3.6);
   `resolve(kind, request, configured)` returns `UnknownEngine` for an unknown id.
-- Selection precedence, per run: explicit request (`--engine` / `engine` in the
-  job body; `engine` in the session definition) > configured default
-  (`default_engine` for jobs, `default_session_engine` for sessions) > built-in
-  default (`agy` for jobs, `claude` for sessions). The built-in default depends
-  on the run kind only, never on the role (`PodRole` parameter removed from `resolve`).
+ - Selection precedence, per run kind:
+   - **Jobs**: explicit request (`--engine` / `engine` in the job body) > configured
+     default (`default_engine`) > built-in default (`agy`).
+   - **Sessions**: no explicit request and no built-in default. Every session runs
+     on the Agent's engine — the configured `default_session_engine`, which the
+     operator always passes (see `AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE`). The
+     daemon uses it for every session, refuses a per-session `engine` override in the
+     sessions API with a clear `400`, and has no silent `claude`/`agy`/`opencode`
+     fallback. The built-in registry default is per run kind only (job `agy`), never
+     consulted for a session (`PodRole` parameter removed from `resolve`).
 - Sessions API endpoints (`/api/v1/sessions/*`) are mounted dynamically via
   `router_with_sessions` in any process that runs a session supervisor (`SessionsApiState`
   present), rather than by static role checks.
@@ -306,30 +341,43 @@ and secrets.
   engine. `EngineError::Unsupported` (`501`, `code:"unsupported"`) stays in the
   error mapping only as a defect signal; the conformance suite (§12.6) fails an
   engine that produces it.
-- **Engine trait launch methods**: The engine trait exposes `job_command(job, turn) -> Result<LaunchPlan, EngineError>`
+- **Engine trait launch and session methods**: The `Engine` trait exposes `job_command(job, turn) -> Result<LaunchPlan, EngineError>`
   for jobs and `session_command(session, resume) -> Result<LaunchPlan, EngineError>` for sessions, alongside
   `classify_exit(exit, log_tail) -> JobStatus`, `classify_status(exit_code, log) -> JobStatus`,
   `extract_response(log) -> Option<String>`, `extract_error(log) -> Option<String>`,
-  `configured_program(config) -> PathBuf` and `conversation_id(job) -> Option<ContextId>`.
+  `extract_usage(log) -> Option<JobUsage>`, `normalize_prompt(prompt, job_id, retry_count) -> String`,
+  `configured_program(config) -> PathBuf`, `conversation_id(job) -> Option<ContextId>`,
+  `prepare_session(...)`, `readiness(...)`, `session_file(...)`, `has_session_transcript()`,
+  `supports_legacy_memory_file()`, `deliver_session_message(...)`, `after_session_spawn(...)`,
+  `engine_ready(...)`, `frame_pty_message(...)`, and `materialize_instructions(...)`.
   Engines build their exact argv, env, stdin mode and PTY requirements into `LaunchPlan`.
   `ResumeMode` distinguishes fresh starts (`Start`) from resumes (`Resume`).
-  No launcher or command outside the engine may branch on an engine name.
+  No launcher or command outside the engine may branch on an engine name, and no
+  engine-independent endpoint may require another engine's binary (see Open Points
+  for `models` and `remote-control`, which are currently `agy`-only; the `auth*`
+  surface is engine-native per §5.4.1).
 
 ### 3.2 agy engine (`"agy"`)
 - **Job mode** delegates to the core commands and runner: byte-identical job
   bodies to the plain `agent-run` path, the same status taxonomy (137/143
-  exit-code mapping), the same sandbox wrapping and launch handshake. Start
-  flags: `-p <prompt normalized with the job's turn-0 reference line>`,
+  exit-code mapping), the same sandbox wrapping and launch handshake. Flags:
   `--dangerously-skip-permissions`, `--mode <mode>`, `--output-format
   stream-json`, `--model <model>`, `--effort <effort>`, `--sandbox` (when
   sandboxed), `--add-dir <worktree>` (always first, then caller `add_dirs`),
-  `--print-timeout <t>`. No privilege-separation remnants (`env`/`gosu`) may leak
-  into the command.
+  `--print-timeout <t>`, and (a retry) `--conversation <id>` / `--continue`.
+  No privilege-separation remnants (`env`/`gosu`) may leak into the command.
+- **Prompt transport (argv-free)**: the prompt NEVER appears on the command
+  line (so it is invisible in the process list and a pattern kill on a prompt
+  word cannot hit the engine). The job always takes an empty `--print ""`
+  placeholder plus `--input-format stream-json`, and the prompt (normalized
+  with the job's per-turn reference line) travels as the FIRST NDJSON user
+  envelope over the piped stdin. For a non-live job the runner writes that
+  framed first line then closes the pipe; for a live job the same line is the
+  channel's initial `deliver_line` and the pipe stays open.
 - **Live mode** (a job that is a jobset member, `[worker] a2a_live_stdin` on):
-  the invocation becomes `--print "" --input-format stream-json`; the job's
-  prompt travels as the FIRST NDJSON line over the piped stdin; every other
-  element is unchanged. The pipe is the agy `idle_turn` transport of §7.14; agy
-  reads it only between turns.
+  identical argv to a non-live job (`--print "" --input-format stream-json`);
+  the pipe is the agy `idle_turn` transport of §7.14 (the prompt is its first
+  line), and agy reads it only between turns.
 - **Session mode** runs the same live stream-json transport inside the
   supervisor PTY (§4.1), reading turns as NDJSON lines.
 - Message injection uses the native agy plugin hooks of §7.14.
@@ -353,12 +401,14 @@ and secrets.
 
 ### 3.4 opencode engine (`"opencode"`)
 - **Job mode** invokes headless `opencode run --format json [--model
-  provider/model] [--session <id>] --auto --dir <worktree> <prompt>`. The
-  prompt is a positional argv element (opencode's CLI contract), a retry
-  resumes the harness conversation via `--session <conversation_id>` (the
-  `sessionID` carried on every JSON event, captured into the job row), and
-  the run directory is `--dir <worktree>` (explicit for opencode, which may
-  be launched with a different cwd by the sandbox wrapper).
+  provider/model] [--session <id>] --auto --dir <worktree>`. The prompt is
+  delivered over piped stdin (closed after writing; `opencode run` reads
+  `Bun.stdin.text()` when stdin is not a TTY and accepts an empty positional
+  message when stdin has text), so it never appears on argv. A retry resumes
+  the harness conversation via `--session <conversation_id>` (the `sessionID`
+  carried on every JSON event, captured into the job row), and the run
+  directory is `--dir <worktree>` (explicit for opencode, which may be
+  launched with a different cwd by the sandbox wrapper).
 - **Events**: `opencode run --format json` emits one NDJSON event per line:
   `step_start`, `text`, `tool_use`, `step_finish` and (on failure, before
   exit 1) `error` (verified live against opencode 1.19.4 in-cluster). The
@@ -439,17 +489,27 @@ and secrets.
 | `todo` | Y | Y | emulated | emulated | emulated |
 | `permissions` | Y | Y | unsupported (empty list) | unsupported (empty list) | unsupported (empty list) |
 | `workspace.*` | Y | Y | native | native | native |
-| `a2a.send_message` | Y | Y | native | native | native |
+| `a2a.send_message` | Y | Y | emulated | emulated | emulated |
 | `a2a.inject` | Y | Y | native: `hook`, `tool_result`, `idle_turn` | native: `hook`, `tool_result`, `idle_turn` | native: `hook`, `tool_result`, `idle_turn` |
 
 `job.*` and `workspace.*` operate on the job row and the worktree and are
 therefore engine-independent: they are `native` for every engine by
-construction. `a2a.send_message` is `native` for every engine because sending
-is done by the harness-owned `mcp-a2a` server (§8), not by the engine.
+construction. `a2a.send_message` is reported `emulated` by all three engines
+(delivery/queuing is fronted by the shared layer and `mcp-a2a`, §8).
 `a2a.inject` is `native` for every engine with an engine-specific channel
 ladder (§7.14): agy, claude, and opencode all expose `hook`, `tool_result` and
-`idle_turn`. Session control for opencode is the emulated control surface
-(§3.4); message delivery is native through the opencode server API.
+`idle_turn`. Session control for agy and opencode is the emulated control surface
+(§3.4, §4); message delivery for opencode is handled through its server API.
+`models` (`GET /api/v1/models`), `remote-control/*`, `auth*`, and
+`quota/refresh` are all on the `Engine` trait and dispatch through the target
+engine (`list_models`, `supports_remote_control`/`remote_control_enable|
+disable|status`, `supports_auth`/`auth_status`, `refresh_quota`). A capability
+question is answered by the target engine, never by assuming agy. The
+`auth*` surface (§5.4.1): every engine answers `supports_auth` and
+`auth_status`; `auth_start`/`auth_submit_code`/`auth_cancel` are native for
+all three engines — `agy` (the OAuth flow manager of §5.4.1), `opencode` (the
+native device-code login) and `claude` (the `claude auth login` PTY flow) —
+all documented in §5.4.1.
 
 ### 3.6 Emulation layer
 Implements, purely in the shared layer, what the inner engine lacks. Every
@@ -467,10 +527,22 @@ emulation touches only the run's own worktree and state rows.
   preserved under `refs/engine-checkpoints-work/<run id>` (outside the checkpoint
   namespace). An empty commit `{"commit":""}` is an *unrevert* restoring the
   discarded changes.
-- **fork**: clones the source worktree (excluding Git internals) to a new path
-  and creates a new run with an independent run id, the same engine and
-  `run_meta.forked_from` = the source run id. The fork starts without a
-  conversation; its first prompt is the compact summary of the source.
+- **fork**: creates a new run with an independent run id, the same engine and
+  `run_meta.forked_from` = the source run id. A fork of a **job**
+  (`/api/v1/jobs/{job_id}/fork`) creates a **real git worktree** for the fork on
+  a new branch `agent-run/<id>` at the source worktree's HEAD, carrying the
+  source's uncommitted state over (modified, staged, deleted and untracked
+  files — ignored files are not copied), and writes a **job record** for the
+  fork: `jobs.forked_from` = the source job id, no conversation of its own,
+  status `done` and finished — a finished, idle job that takes no parallel
+  slot. It is readable like any job (`GET /api/v1/jobs/{id}`: status, result,
+  files, diff, log); a retry without a prompt is refused like any done job, and
+  a retry **with** a prompt starts a **fresh** conversation whose first prompt
+  is the compact summary of the source worktree followed by the new prompt;
+  `clean` on the fork removes its worktree, branch and record. A source whose
+  worktree is not a git worktree cannot be forked as a job (a clear error). The
+  `/runs` fork (`/api/v1/runs/{run_id}/fork`) clones the source worktree
+  directory (excluding Git internals) and stays a run only.
 - **todo**: structured todo list extracted from the run's event stream.
 - **session.\*** for an engine without a native session process model: the
   session supervisor (§4) drives the engine's live transport in a PTY.
@@ -520,7 +592,8 @@ Global options (defaults): `state_file` `/tmp/claude-supervisor-state.json`
 at start is imported into the state database once and renamed to
 `*.migrated`); `heartbeat_interval_secs` 2.0; `stale_heartbeat_secs` 15.0;
 `shutdown_grace_secs` 5.0; `claude_config_dir` `$HOME/.claude`;
-`default_session_engine` unset (claude); `agy_path` unset
+`default_session_engine` unset (the Agent's engine — always passed by the
+operator; sessions fail closed when it is absent, never a `claude` fallback); `agy_path` unset
 (`AGENT_ORCHESTRATE_AGY_PATH`, the per-session `agy_binary`, then `PATH`);
 `default_sandbox` unset (true) — the `sandbox` setting for GENERATED sessions
 (the legacy default session and the `CLAUDE_WORKSPACES` workspace sessions,
@@ -546,7 +619,7 @@ Per-session options (defaults):
 | `resume_fail_uptime_secs` | 5.0 | uptime still counting a fast resume failure |
 | `sandbox` | true | run under `sandbox-exec`; `false` = trusted (full env, no grants) |
 | `engine` | unset | engine for this session (§3.1, request level) |
-| `claude_binary` / `claude_args` | `claude` / `--dangerously-skip-permissions --remote-control ai-server` | claude PTY transport binary and args |
+| `claude_binary` / `claude_args` | `claude` / `--dangerously-skip-permissions --remote-control kubeadp` | claude PTY transport binary and args |
 | `agy_binary` | `agy` | binary for the agy live stream-json session transport |
 | `instructions_file` | unset | absolute path of this session's per-session instruction file (design 6.2); absolute-path validated at load like `memory_file`; when present it takes precedence over the legacy `memory_file`, when absent the default `<sessions-dir>/<name>.md` applies (§4.10) |
 
@@ -601,7 +674,10 @@ does not depend on the child being reaped), `2` a session `failed`/thread
 died, `3` supervisor state unreadable / no state in the database,
 `4` supervisor stopped or a session stopped. `/healthz` → `200 {"status":"ok"}`;
 `/readyz` → `200 {"status":"ready"}` or `503 {"error":"not ready",
-"code":"not_ready"}` via a caller-supplied readiness closure. Both never auth.
+"code":"not_ready"}` via a caller-supplied readiness closure (for the
+orchestrator daemon, reflects whether the daemon can serve its API — supervisor
+alive, heartbeat fresh, state readable — not whether every session is healthy).
+Both never auth.
 
 ### 4.5 Sessions API
 ```
@@ -624,11 +700,14 @@ the SHA-256 hex digest of the canonicalized (sorted-keys) session config JSON.
 (opencode) and absent otherwise. Unknown session →
 `404 {"error":"no session named '<name>'","code":"session_not_found"}`.
 
-- `PUT /api/v1/sessions/{name}`: declaratively creates or hot-replaces a
-  dynamic session (body = per-session JSON object of §4.2, max 64 KiB;
+- `PUT /api/v1/sessions/{name}`: declaratively creates or live hot-replaces a
+  dynamic session via `DynamicSessionManager` and persists it in
+  `SessionStore` (`applied_sessions` table, migration 8; pod roll is only
+  needed for `spec.repo` or `spec.instructions` changes in the operator).
+  Body = per-session JSON object of §4.2 (max 64 KiB);
   name validated as lowercase RFC1123-like 1..=63 chars and not an 8-hex job id;
   at most 256 API-applied sessions; rate-limited to 60/min per caller with
-  `429 rate_limited` + `Retry-After`). File-defined sessions are immutable
+  `429 rate_limited` + `Retry-After`. File-defined sessions are immutable
   through the API (`409 session_defined_in_file`). Returns `201` (created) or
   `200` (replaced or unchanged) with session state JSON plus `config_hash` and
   `applied: "created"|"replaced"|"unchanged"`.
@@ -679,6 +758,7 @@ the SHA-256 hex digest of the canonicalized (sorted-keys) session config JSON.
 | text > 8192 | 413 | `too_large` |
 | unknown session | 404 | `session_not_found` |
 | stopped/paused or no live PTY (or a server-backed engine dead/missing) | 409 | `not_running` |
+| `agy` session has an active `rw` interactive TUI attachment | 409 | `interactive_tui_attached` |
 | server-backed engine still warming up (cold start) | 503 | `not_ready` (retryable) |
 | >30/min per (session,sender) | 429 + Retry-After | `rate_limited` |
 
@@ -701,15 +781,39 @@ headlessly: `hasCompletedOnboarding=true`,
 when all keys satisfied).
 
 ### 4.8 Workspaces
-Generated session id = UUIDv5(`ai-server-<name>`); valid workspace name regex
+Generated session id = UUIDv5(`kubeadp-<name>`); valid workspace name regex
 `^[a-z0-9][a-z0-9._-]*$`; `CLAUDE_WORKSPACES` list or `auto`,
 `CLAUDE_WORKSPACE_ROOT` default `/workspace`; a file-defined session wins over a
-generated one on name/id conflict. Generated sessions (the legacy default
+generated one on name/id conflict. `CLAUDE_LEGACY_SESSION_PREFIX` (optional,
+unset = no legacy prefix) names the session prefix generated workspaces used
+before the current derivation: a workspace that has stored transcripts or state
+under that prefix keeps its old session id and remote prefix, while new
+workspaces use the current derivation. Generated sessions (the legacy default
 session and every workspace session) take their `sandbox` setting from
 `default_sandbox` (default true), which the `CLAUDE_SANDBOX` environment
 variable overrides; every other per-session option is the built-in generated
 default (§4.2), so a generated session runs the engine binary found on the
 supervisor's `PATH` in the workspace directory.
+
+Project layout: the checkout of every Git context with a relative (single-
+component) mount path, and of the default project (a job without a project),
+lives in the `projects/` directory below the workspace root, i.e.
+`<workspace_root>/projects/<name>`; absolute mount paths are never moved.
+The legacy direct path `<workspace_root>/<name>` is kept as a compatibility
+symlink to the `projects/` checkout so existing prompts, jobs, worktrees, and
+session transcripts that reference the old path keep working. The worker
+(`core/workspace_layout`) lists projects from `projects/` only: a stray git
+repository at the workspace root is **not** a listed project, and the empty
+default repository (internal name `workspace`) is never listed even though its
+name is still accepted by `start`/jobs. Each listed project reports its
+`path` and its `source` (the repository `origin` with credentials stripped,
+or `created in the workspace` for a locally created repository).
+Upgrading a persistent workspace is in place: the worker, at startup, moves a
+pre-upgrade default repository at `<workspace_root>/workspace` into
+`<workspace_root>/projects/workspace` (data preserved, never deleted) and
+leaves a compat symlink behind; Git context checkouts are re-linked by
+repo-sync (their data stays in `.roots/<name>`), and stray root repositories
+are left exactly where they are.
 
 ### 4.9 Session message sink
 - A2A Task = session; `task id = context id = session name`; `status_message` =
@@ -793,21 +897,57 @@ does not depend on the `orchestrate` feature.
   `/readyz` are outside the auth group (never auth); `/metrics` is inside it.
 - Error bodies: `{"error":"<message>","code":"<stable code>"}`. The message is
   the typed error's user-facing text with any server state-database path
-  stripped; the full chain is logged server-side. Untyped failures → `500`
-  `code:"internal"`. Unknown `/api/v1/*` → `404 {"error":"not found",
-  "code":"not_found"}` from inside the sub-router (unauthenticated requests are
-  refused first).
+  stripped; the full chain is logged server-side.
+- `ErrorKind` (`core/error.rs`) HTTP status mapping:
+  - `Invalid` -> `400`
+  - `Forbidden` -> `403`
+  - `NotFound` -> `404`
+  - `Conflict` -> `409`
+  - `TooManyRequests` -> `429` (`AgentRunError::quota_denied` -> `code:"provider_quota_denied"`)
+  - `Internal` -> `500`
+- `EngineError` (`engine/errors.rs`) HTTP status mapping:
+  - `UnknownEngine` -> `400` `{"error":"...","code":"unknown_engine","engine":"<id>"}`
+  - `NotFound` -> `404` `{"error":"...","code":"not_found"}`
+  - `Conflict` -> `409` `{"error":"...","code":"conflict"}`
+  - `Internal` -> `500` `{"error":"...","code":"internal"}`
+  - `Unsupported` -> `501` `{"error":"...","code":"unsupported","engine":"<id>"}`
+- Extractor rejections (`server/reject.rs`: `ApiJson`, `ApiQuery`, `ApiPath`)
+  return the same `{"error","code"}` JSON shape: `400 invalid_body` /
+  `invalid_query` / `invalid_path`, `413 too_large`, `415 invalid_content_type`,
+  `422 invalid_body`.
+- Untyped failures -> `500` `code:"internal"`. Unknown `/api/v1/*` -> `404
+  {"error":"not found","code":"not_found"}` from inside the sub-router
+  (unauthenticated requests are refused first).
 - Request bodies mirror the core clap arg structs (snake_case; optional fields
   default) and run the same `commands::<x>::run` as the local CLI, so semantics
-  are identical by construction. `log`/`diff` return raw text; `log?offset=`
-  must send the `Agent-Run-Log-Offset` header. Blocking work runs via
-  `spawn_blocking`.
+  are identical by construction. Standard JSON responses serialize
+  `CommandOutput`: `{"stdout_lines":[...],"stderr_lines":[...],"exit_code":0,"data":{...}}`.
+  `log`/`diff` return raw text; `log?offset=` MUST send the
+  `Agent-Run-Log-Offset` header. Blocking work runs via `spawn_blocking`.
 
-### 5.2 Job API
-Served by both roles.
+### 5.2 Job and Worker API
+Served by both roles (`worker` and `orchestrator`).
+
+Route builders. Both role entry points build this router through the
+`crate::server` module (`core::server` and `orchestrate::server` are
+re-exports of it). Two builders exist, and both declare their paths **relative**
+and nest the whole group under `/api/v1`:
+- `router_with_rc` serves the core job/worker routes. When the crate is built
+  with the `engine` feature it additionally carries `GET /capabilities` and the
+  seven run-scoped run-control routes of §5.4.
+- `router_with_engines_and_runs` (reached via `router_with_engines`) is that
+  same set plus the eight job-scoped run-control routes in the list below
+  (`/jobs/{job_id}/interrupt`, `pause`, `message`, `compact`, `fork`, `revert`,
+  `todo`, `permissions`).
+
+With the `engine` feature, both roles use the engine-aware builder; without it
+they fall back to `router_with_rc` and the run-control routes (here and in §5.4)
+are absent. The list below is therefore the engine-aware superset; the
+`GET /capabilities` and `/runs/{run_id}/...` entries are detailed in §5.4.
+
 ```
 POST   /api/v1/jobs                          start
-GET    /api/v1/jobs[?project=&status=]       list (repeatable status keys, comma allowed; malformed → 400)
+GET    /api/v1/jobs[?project=&status=&engine=] list (repeatable status keys, comma allowed; malformed -> 400)
 POST   /api/v1/jobs/wait                     wait (long-poll, 500 ms poll, duration-syntax deadline)
 POST   /api/v1/jobs/repair                   repair --all
 GET    /api/v1/jobs/{job_id}                 status
@@ -817,45 +957,76 @@ POST   /api/v1/jobs/{job_id}/retry           retry
 POST   /api/v1/jobs/{job_id}/repair          repair
 POST   /api/v1/jobs/{job_id}/commit          commit
 POST   /api/v1/jobs/{job_id}/discard         discard
-GET    /api/v1/jobs/{job_id}/export          export (≤50 MiB)
+GET    /api/v1/jobs/{job_id}/export          export (?format=patch|tar, ?message, ?only, ?exclude, ?allow_large; <=50 MiB)
 POST   /api/v1/jobs/{job_id}/review          review
 GET    /api/v1/jobs/{job_id}/log?offset=     log (text; Agent-Run-Log-Offset)
-GET    /api/v1/jobs/{job_id}/diff?stat=      diff (text)
-GET    /api/v1/jobs/{job_id}/files           files
-GET    /api/v1/jobs/{job_id}/cat             cat (?lines, ?max_bytes)
+GET    /api/v1/jobs/{job_id}/diff?stat=      diff (?base, ?stat, ?only, ?exclude; text unless stat=true)
+GET    /api/v1/jobs/{job_id}/files           files (?path, ?depth)
+GET    /api/v1/jobs/{job_id}/cat             cat (?path, ?lines, ?max_bytes)
 GET    /api/v1/jobs/{job_id}/result          result
 GET    /api/v1/jobs/{job_id}/events          SSE (§5.3)
+POST   /api/v1/jobs/{job_id}/interrupt       interrupt job run (§5.4)
+POST   /api/v1/jobs/{job_id}/pause           pause/resume job run {"paused": true|false} (§5.4)
+POST   /api/v1/jobs/{job_id}/message         queue/deliver message {"message": "..."} (§5.4)
+POST   /api/v1/jobs/{job_id}/compact         compact job context (§5.4)
+POST   /api/v1/jobs/{job_id}/fork            fork job worktree into new run (§5.4)
+POST   /api/v1/jobs/{job_id}/revert          revert/unrevert job worktree {"commit": "..."} (§5.4)
+GET    /api/v1/jobs/{job_id}/todo            structured todo list (§5.4)
+GET    /api/v1/jobs/{job_id}/permissions     run permissions list (§5.4)
 POST   /api/v1/jobsets/{jobset_id}/end       end a jobset (§7.16)
-GET    /api/v1/projects | /info | /models | /quota
-POST   /api/v1/gc | /init
-GET    /api/v1/auth/status
-POST   /api/v1/auth | /auth/code | /auth/cancel
-POST   /api/v1/remote-control/enable | /disable
+GET    /api/v1/projects
+GET    /api/v1/info
+GET    /api/v1/models
+GET    /api/v1/quota                         cached quota snapshots + decision (read-only)
+POST   /api/v1/quota/refresh                 refresh quota snapshots (1/5s rate limit per engine+account_key)
+GET    /api/v1/quota/decisions               last 100 quota admission decisions
+POST   /api/v1/gc
+POST   /api/v1/init
+GET    /api/v1/auth/status              engine auth status (§5.4.1)
+POST   /api/v1/auth                     start native login (§5.4.1)
+POST   /api/v1/auth/code                submit login code (§5.4.1)
+POST   /api/v1/auth/cancel              cancel parked login (§5.4.1)
+POST   /api/v1/remote-control/enable
+POST   /api/v1/remote-control/disable
 GET    /api/v1/remote-control/status
 ```
 `start` body: `{project, prompt, git_ref, model, effort, sandbox, add_dirs, plan,
 print_timeout, hindsight, hindsight_bank, hindsight_query, proxy, from_worktree,
-from_patch_content, max_runtime, jobset_id, engine}` (all optional default).
+from_patch_content, max_runtime, jobset_id, engine}` (all optional fields
+default).
 - The engine is resolved per §3.1 before any other validation; an unregistered
   name answers `400 unknown_engine` and creates nothing.
 - Without `jobset_id` the new job is a member of its own default jobset only.
-  With `jobset_id` the request must carry the creator proof of §7.2 in addition
+  With `jobset_id` the request MUST carry the creator proof of §7.2 in addition
   to the API bearer; the job then also joins that jobset. A `jobset_id` without
-  a valid creator proof → `403` `code:"jobset_creator_required"`, nothing
+  a valid creator proof -> `403` `code:"jobset_creator_required"`, nothing
   created. The API bearer alone never joins an existing jobset.
 - `from_patch_content` is materialized to a temp file, removed after the run.
 - `wait` returns `{job_ids, statuses}` with exit codes 0/2/3 per the core command
   convention.
+- `POST /api/v1/quota/refresh` accepts optional `{"engine": "...", "account_key": "..."}`;
+  when rate-limited (within 5 s for the same `(engine, account_key)`), it returns
+  `429` with `Retry-After` and `{"error":{"code":"rate_limited","message":"..."}}`.
 
 ### 5.3 SSE event stream
-`GET /api/v1/jobs/{job_id}/events`: `event: status` + `data {"status",
-"elapsed_seconds"}` (on connect and each change, polled 1 s); `event: log` +
-`data {"offset","text"}` (log polled 500 ms; offset = just past delivered
-bytes); `event: end` + `data {"status"}` then close; `: keepalive` every 15 s.
-Unknown job → typed `404` JSON, not a stream. Pool bounded: 64 streams.
+`GET /api/v1/jobs/{job_id}/events[?offset=<n>]`:
+- `event: status` + `data: {"status":"...","elapsed_seconds":n}` (on connect and
+  each change, polled 1 s)
+- `event: log` + `data: {"offset":n,"text":"..."}` (log polled 500 ms; capped at
+  64 KiB per tick; `offset` = file offset just past delivered bytes)
+- `event: end` + `data: {"status":"..."}` then close
+- `: keepalive` SSE comment every 15 s
+Unknown job -> typed `404` JSON, not a stream. Pool bounded: 64 concurrent
+streams (`503 too_many_streams` when full).
 
-### 5.4 Run-control
-Served by both roles, for jobs and sessions alike.
+### 5.4 Run-control and Sessions API
+Run-control routes are served by both roles (`worker` and `orchestrator`) when
+built with the `engine` feature. `GET /capabilities` and the seven run-scoped
+routes below are carried by **both** route builders (under the `engine` feature,
+`router_with_rc` adds them alongside the core routes); the engine-aware builder
+(`router_with_engines_and_runs`) additionally carries the eight job-scoped
+counterparts, which are listed in §5.2. Without the `engine` feature neither
+builder serves any of these routes.
 ```
 GET  /api/v1/capabilities
 POST /api/v1/runs/{run_id}/interrupt
@@ -866,15 +1037,115 @@ POST /api/v1/runs/{run_id}/revert      {"commit": "..."}
 GET  /api/v1/runs/{run_id}/todo
 GET  /api/v1/runs/{run_id}/permissions
 ```
-Semantics per §3.6. `run_id` is a job id or a session name of the hosting pod,
-resolved through the run registry (§3.8); unknown → `404`
-`code:"not_found"`. `fork` answers `{"run_id":"<new id>"}`; `permissions`
-answers `{"permissions":[]}` for an engine whose capability is `unsupported`.
+Semantics per §3.6. `run_id` resolves through `RunRegistry` (§3.8; in
+production `RunRegistry` is empty and `/api/v1/jobs/{job_id}/...` resolves the
+job row on demand via `JobMetadata::resolve`); unknown -> `404 code:"not_found"`.
+`/runs/{run_id}/fork` answers `{"run_id":"<new id>","forked_from":"<run_id>"}`
+(`/jobs/{job_id}/fork` wraps `{job_id, run_id, forked_from}` in `CommandOutput`).
+On the job surface the `run_id` is the id of the new **job record** (§3.6), so
+`GET /api/v1/jobs/{run_id}` resolves it.
+`permissions` answers `{"run_id":"...","permissions":[]}` (or
+`CommandOutput` with `{job_id, permissions: []}`) for an engine whose capability
+is `unsupported` (and `404` if unknown).
+
+Session routes are mounted only on the orchestrator, via
+`router_with_sessions` merging the `sessions` sub-router. Unlike the `mod.rs`
+builders (relative paths nested under `/api/v1`), the sessions router declares
+its paths **absolute** and is merged at the root, so the full paths shown below
+are what the server actually serves.
+```
+GET    /api/v1/sessions
+GET    /api/v1/sessions/{name}
+PUT    /api/v1/sessions/{name}         apply dynamic session (max 64 KiB body, 60/min rate limit)
+DELETE /api/v1/sessions/{name}         delete dynamic session (60/min rate limit)
+POST   /api/v1/sessions/{name}/start
+POST   /api/v1/sessions/{name}/stop
+POST   /api/v1/sessions/{name}/restart
+GET    /api/v1/sessions/{name}/log?tail=
+POST   /api/v1/sessions/{name}/message {"text": "..."}
+GET    /api/v1/sessions/{name}/attach[?mode=ro|rw]  WebSocket terminal attach
+```
+`GET /api/v1/sessions/{name}/attach` upgrades to WebSocket (read-only `mode=ro`
+by default):
+- Limits: 1 `rw` writer (`409 writer_busy`), 4 concurrent attachments per session
+  (`429 too_many_attachments`), 30 min idle timeout (close `1001`), 64 KiB max
+  client frame (close `1009`), 1 MiB/s client input rate limit, 64 KiB initial
+  ring-buffer replay.
+- Server-to-client frames: binary PTY output (secret-redacted), text JSON
+  `{"type":"state","transport":"<pty_remote_control|opencode_attach|pty-interactive|stream-json>","status":"...","pid":...,"restart_count":...,"last_exit_reason":...,"uptime_secs":...}`,
+  and text JSON `{"type":"error","code":"...","message":"..."}`.
+- Client-to-server frames (in `rw` mode): binary stdin bytes and text JSON
+  `{"type":"resize","cols":n,"rows":n}` (clamped to `1..=500`).
+
+### 5.4.1 Engine auth (native login per engine)
+The auth surface lets a client log an engine into its provider backend through
+its **native** CLI facility, on the `Engine` trait (`supports_auth`,
+`auth_status`, `auth_start`, `auth_submit_code`, `auth_cancel`) rather than a
+shared bespoke flow:
+```
+GET  /api/v1/auth/status                                  → {"authenticated":bool,"engine":"<id>"}
+POST /api/v1/auth    body {"provider":"<id>","method":"<label>"}   → {"authenticated":bool,"engine":"<id>","oauth_url":"...","code":"...","prompt_lines":[...]}
+POST /api/v1/auth/code  body {"code":"<code>"}                       → {"authenticated":true,"engine":"<id>","stdout_lines":[...]}
+POST /api/v1/auth/cancel                                              → {"cancelled":true,"engine":"<id>"}
+```
+The engine answering is resolved like every engine-driven endpoint (§3.1):
+explicit/configured default, else the built-in default (`agy`), and only if
+`supports_auth()`; otherwise the route answers `501` `{"code":"unsupported",
+"engine":"<id>"}`. The routes are API-bearer-gated (§5.6) and never available
+on the jobset identity (§5.6.1 → `403 jobset_route_forbidden`).
+
+Per engine:
+- **agy** — the OAuth device flow manager (`core/auth.rs`): spawns
+  `<agy> --print agent-run auth`, waits for its HTTPS URL, accepts the pasted
+  code on the child PTY, and records the provider credentials
+  (`~/.gemini/oauth_creds.json` etc.). `auth_status` reports whether valid
+  credentials already exist in the home; `auth_start` answers
+  `{"authenticated":true,...}` when they do (no-op) and parks a URL/code flow
+  otherwise. Timeouts: 120 s to first URL/code, 15 min parked
+  (`auth_*`/`parked_*`).
+- **opencode** — native device-code login: spawns
+  `opencode auth login -p <provider> -m <method> --pure`, requires both
+  `provider` and `method` in the request body (a missing one → `500 internal`,
+  message naming the field), parks the flow, and reports the URL and any
+  `Enter code: <CODE>` line from the transcript. The flow is
+  self-completing (browser device code): `POST /auth/code` only reports that
+  and must not be used to cancel; `POST /auth/cancel` kills the parked child.
+  `auth_status` parses `opencode auth list --pure` ("N credentials").
+- **claude** — native interactive login driven over a PTY (the same pattern as
+  agy): `auth_status` runs `claude auth status` and reports its exit code
+  (0 = logged in). `auth_start` spawns `claude auth login` on a PTY, waits for
+  the printed login URL, and parks the flow (120 s to first URL, 15 min
+  parked). `auth_submit_code` hands the pasted code to the child's PTY
+  (Claude Code's browser flow presents "Paste code here if prompted" and ends
+  with "Login successful") and waits for the child to exit; success is exit 0
+  (or the "Login successful" marker). `auth_cancel` kills the parked child
+  tree. No flags are passed: the browser flow is the only documented login
+  (see the CLI reference for `claude auth login` / `claude auth status`).
+
+Response bodies are the standard `CommandOutput` wrapper (`stdout_lines`
+carry the engine's prompt / login transcript for display). A single auth flow
+per engine is enforced (`409 auth_in_progress`); an engine with no flow in
+progress answers `404 auth_not_in_progress` on `auth/code` and `auth/cancel`
+(except cancelling through the recorded pidfile, which succeeds).
 
 ### 5.5 Capability endpoint
-`GET /api/v1/capabilities` answers `{"engines":[{engine, transport,
-inject_channels, endpoints:{<key>:<capability>}}], "defaults":{"job","session"}}`
-with the tables of §3.5. It is behind the API bearer like every `/api/v1` route.
+`GET /api/v1/capabilities` answers:
+```json
+{
+  "capabilities": [
+    {
+      "engine": "<id>",
+      "transport": "<transport>",
+      "inject_channels": ["..."],
+      "endpoints": { "<key>": "native|emulated|unsupported" }
+    }
+  ],
+  "features": ["quota.v2", ...]
+}
+```
+`"features"` always includes `"quota.v2"`, and additionally includes
+`"sessions.apply"` and `"session.attach"` when `SessionsApiState` is mounted
+(orchestrator role). It is behind the API bearer like every `/api/v1` route.
 
 ### 5.6 Authentication (API bearer)
 The API bearer guards `/api/v1` and `/metrics` and nothing else. It is never
@@ -923,17 +1194,125 @@ deterministically), `agent_requests_total{class="<2xx|3xx|4xx|5xx>"}`.
 
 ### 5.8 Remote CLI (`agent-run`)
 `agent-run` dispatches to the same core commands as the server:
-`start`, `status`, `list`, `log`, `tail`, `diff`, `commit`/`pr`, `discard`,
-`result`, `kill`, `clean`, `retry`, `repair`, `gc`, `init`, `info`, `models`,
-`quota`, `wait`, `projects`, `watch`, `shutdown`, remote control
-(`enable`/`disable`/`status`), and interactive real-query introspection modes.
-With `--remote <url>` every command goes over HTTP to the worker; without it the
-same command runs locally. Output formats include `json` (keys incl.
-`elapsed_seconds`, `last_activity_seconds`, `possibly_stalled` for `list`) and
-`stream-json`. `agent-run quota` parses the unified `GET /api/v1/quota`
+`init`, `start`, `status`, `log`, `tail`, `diff`, `list`, `projects`, `info`,
+`models`, `quota`, `clean`, `kill`, `retry`, `repair`, `gc`, `wait`, `result`,
+`review`, `commit`, `files`, `cat`, `discard`, `export`, `auth`, `cancel`,
+`watch`, `jobset`, remote control (`enable`/`disable`/`status`), and the job
+control surface (`interrupt`/`pause`/`message`/`fork`/`compact`/`revert`/`todo`).
+With `--remote <url>` every command goes over HTTP to the worker. Output
+formats include `json` (keys incl. `elapsed_seconds`,
+`last_activity_seconds`, `possibly_stalled` for `list`) and
+`stream-json`. `GET /api/v1/quota` (`?fresh=false` default: cached snapshots only; `?fresh=true`:
+runs the same rate-limited 1/5s provider refresh as `POST /api/v1/quota/refresh`
+and returns the refreshed snapshots with `decision.refreshed: true`).
+`agent-run quota` parses the unified `GET /api/v1/quota`
 snapshot/decision JSON (rendering the `GROUP / LIMIT / REMAINING / RESETS (UTC) / IN`
 table, `pacing:`/`warning:` lines, and `decision:` summary, or passing the raw JSON
 through with `--json`), falling back to legacy `CommandOutput` for older workers.
+
+## 5a. Quota (Unified Quota, Pacing, and Admission Policy)
+
+### 5a.1 Snapshot model
+All engines share one normalised quota model (`core/quota/model.rs`), persisted
+in SQLite (`quota_snapshots(engine, account_key, json, fetched_at)`, §2.3):
+- `QuotaSnapshot`: `{engine, account_key, source, via, fetched_at, windows, provider?, note?}`
+- `QuotaSource` (serde `snake_case`): `native`, `ledger`, `none`.
+- `QuotaVia` (serde `snake_case`): `probe`, `passive`, `ledger`.
+- `QuotaWindow`: `{name, group, used_percent, remaining_percent, resets_at, provider_status, enforced}` (`enforced` defaults `true`).
+- `WindowName` (serde `snake_case`): `five_hour`, `weekly`, `requests_per_minute`, `tokens_per_minute`, `budget`.
+- `ProviderStatus` (serde `snake_case`): `allowed`, `rejected`, `unknown`.
+
+### 5a.2 Providers
+- **agy**: runs `agy -p "/usage" --output-format json` (`AGY_TIMEOUT = 60 s`),
+  parses `<group>\t<limit>\t<remaining>%\t<resets_at>` lines into `five_hour` /
+  `weekly` windows (`source: native`, `via: probe`), emitting one
+  `QuotaSnapshot` per model group with `account_key: "<account_key>:<group>"`.
+- **claude**: parses `rate_limit_event` lines passively from `stream-json` logs
+  (`utilization`, `resetsAt`, `status`) or via a one-turn probe (`45 s` timeout),
+  emitting `five_hour` / `weekly` windows (`group: "account"`, `source: native`,
+  `via: passive | probe`).
+- **opencode**: combines three mechanisms:
+  1. **Header tap** (`core/quota/tap.rs`, enabled by `opencode_tap`): loopback
+     reverse proxy rewriting `options.baseURL` in `opencode.json` to
+     `http://127.0.0.1:<tap_port>/<provider_id>` and harvesting rate-limit /
+     budget headers into `quota_snapshots` (`via: passive`). Bypassed in
+     sandbox `net: relay` mode (loopback-only netns).
+  2. **Explicit probe** (enabled by `probe_opencode`): probes configured
+     opencode providers (`10 s` timeout, `6 h` skip cache on unsupported
+     providers, `via: probe`).
+  3. **Provider adapters** (`core/quota/providers/headers.rs`): normalises
+     provider headers and key endpoints (e.g. OpenRouter) into `QuotaWindow`s.
+- **ledger** (`core/quota/providers/ledger.rs`): fallback for engines without
+  native quota (`source: ledger`, `via: ledger`). Sums sliding 5-hour and 7-day
+  tokens/cost from `usage_ledger` against `[quota.budgets]`
+  (`five_hour_tokens`, `five_hour_cost_usd`, `weekly_tokens`, `weekly_cost_usd`).
+  Returns `source: none` when no budget is configured. Usage rows are written
+  by the terminal paths of `runner` (job monitor), `compute_and_persist_status`
+  (CLI status/list/wait and the startup scan), and the session supervisor
+  (per-run PTY tail), each extracting the engine-reported usage from the run
+  output (`extract_usage`; agy `result.usage`, claude `result.usage` +
+  `total_cost_usd`, opencode `step_finish` token/cost parts).
+
+### 5a.3 Policy modes, pacing, and staleness
+Admission is evaluated by `core/quota/policy.rs::admit` before `start` and `retry`:
+- **Policy modes** (`QuotaMode`):
+  - `off` (default): skips refresh and evaluation; `allowed = true`,
+    `would_deny = false`, `can_use_percent = 100.0`.
+  - `audit`: evaluates and records decision; `allowed = true` regardless of
+    violations.
+  - `warn`: evaluates, records decision, and surfaces warnings; `allowed = true`.
+  - `strict`: sets `allowed = !would_deny`; denied jobs fail with `429`
+    `code: "provider_quota_denied"` (`ErrorKind::TooManyRequests`).
+- **Pacing and `can_use_percent`** (`core/quota/pacing.rs`):
+  - Only enforced `five_hour` and `weekly` windows are checked against policy
+    thresholds (`requests_per_minute`, `tokens_per_minute`, `budget` are not
+    gated).
+  - When `weekly_pacing = true` on a `weekly` window:
+    `window_day = (7 - floor(max(0, resets_at - now) / 86400)).clamp(1, 7)`,
+    `allowed_used = min(100.0, window_day * 100.0 / 7.0)`,
+    `pace_headroom = max(0.0, allowed_used - used_percent)`,
+    `over_pace = used_percent >= allowed_used`.
+  - `usable_percent = min(pace_headroom, remaining_percent)` (when weekly
+    pacing applies) or `remaining_percent`.
+  - `can_use_percent = max(0.0, usable_percent - reserve_percent)`, taking the
+    minimum across all enforced `five_hour`/`weekly` windows (`100.0` if none).
+  - A window violates policy if `provider_status == rejected`,
+    `remaining_percent < min_remaining_percent`, or (when paced)
+    `pace_headroom <= 0.0`.
+- **Staleness**: a snapshot is stale if `fetched_at` is invalid RFC 3339, in
+  the future, or `now - fetched_at > stale_after_secs` (default `21600` s / 6 h).
+  If any relevant snapshot is stale and `on_stale == deny` (default `allow`),
+  a staleness violation reason is added.
+
+### 5a.4 Refresh rules and decision history
+- `GET /api/v1/quota` is **read-only** and MUST NOT call any upstream provider.
+- `POST /api/v1/quota/refresh` refreshes on demand, rate-limited to 1 request
+  per 5 s per `(engine, account_key)`.
+- `admit()` refreshes an engine's snapshots only when `mode != off` and cached
+  snapshots are missing or older than `min_refresh_interval_secs` (default
+  `60` s). A failed refresh falls back to cached snapshots and never blocks
+  admission.
+- Decisions are recorded in an in-memory ring buffer (`DECISION_RING_CAP = 100`),
+  served at `GET /api/v1/quota/decisions`.
+
+### 5a.5 Configuration, CLI, and operator contract
+- **Config keys** (`[quota]` in `config.toml` and `KUBEADP_QUOTA_*`, §9):
+  `mode` (`off`), `five_hour_min_remaining_percent` (`10.0`),
+  `weekly_min_remaining_percent` (`5.0`), `weekly_pacing` (`false`),
+  `five_hour_reserve_percent` (`0.0`), `weekly_reserve_percent` (`0.0`),
+  `account_key` (`"default"`), `min_refresh_interval_secs` (`60`),
+  `stale_after_secs` (`21600`), `on_stale` (`allow`), `opencode_tap` (`true`),
+  `probe_opencode` (`true`), and `budgets.{five_hour_tokens, five_hour_cost_usd,
+  weekly_tokens, weekly_cost_usd}`.
+- **CLI (`agent-run quota`)**: renders the `GROUP / LIMIT / REMAINING / RESETS (UTC) / IN`
+  table, `pacing:` / `warning:` lines, `source:` notes, and
+  `decision: mode=<mode>, can_use=<x.x>%, allowed=<bool> [(<reasons>)]`, or
+  raw JSON with `--json` (falling back to legacy `CommandOutput` for older
+  workers).
+- **Operator contract**:
+  - `GET /api/v1/quota` returns `{"buckets":[],"fetched_at":null,"pacing":[],"snapshots":[QuotaSnapshot,...],"decision":QuotaDecision}`.
+  - `QuotaDecision` JSON shape: `{mode, allowed, would_deny, reasons, can_use_percent, stale, refreshed, engine, decided_at}`.
+  - `GET /api/v1/quota/decisions` returns `{"decisions":[QuotaDecision,...]}`.
 
 ## 6. Sandbox
 
@@ -982,7 +1361,7 @@ JSON, snake_case keys, no renames; unknown keys are a hard parse error
 | `hide` | paths | `["/workspace/.agent-jobs"]` (or `<workspace_root>/<jobs_dir_name>`) | paths hidden from the agent |
 | `tmp` | string | `"auto"` | private tmp: `""` off; `"auto"` → `/tmp/agent-sandbox-<agent_id\|agent>`; else verbatim |
 | `secret` | object | absent | secret channel `{fd, dest}` |
-| `env_allow` | globs | `["PATH","HOME","LANG","TERM","SSL_CERT_FILE","REQUESTS_CA_BUNDLE","NODE_USE_SYSTEM_CA","A2A_*","KUBEADP_JOBSET_ID","KUBEADP_JOBSET_CREDENTIALS_FILE","KUBEADP_JOBSET_EPOCH","KUBEADP_SANDBOX_HOME","KUBEADP_A2A_LOCAL_SOCKET","KUBEADP_A2A_INBOX_DIR","KUBEADP_A2A_INBOX_TOKEN","KUBEADP_A2A_INBOX_URL","KUBEADP_A2A_ECHO","KUBEADP_SELF_AGENT_ID"]` | env filter (only allowlist; anything else dropped); exact or trailing `*`. Hard-denies operator tokens (`KUBEADP_API_TOKEN*`, `KUBEADP_JOBSET_ROOT_KEY*`, `KUBEADP_GIT_*`, `*_TOKEN_FILE`, `*_ROOT_KEY_FILE`). |
+| `env_allow` | globs | `["PATH","HOME","LANG","TERM","SSL_CERT_FILE","REQUESTS_CA_BUNDLE","NODE_USE_SYSTEM_CA","A2A_*","KUBEADP_JOBSET_ID","KUBEADP_JOBSET_CREDENTIALS_FILE","KUBEADP_JOBSET_EPOCH","KUBEADP_SANDBOX_HOME","KUBEADP_A2A_LOCAL_SOCKET","KUBEADP_A2A_INBOX_DIR","KUBEADP_A2A_INBOX_TOKEN","KUBEADP_A2A_INBOX_URL","KUBEADP_A2A_ECHO","KUBEADP_SELF_AGENT_ID"]` | env filter (only allowlist; anything else dropped); exact or trailing `*`. Hard-denies operator tokens (`KUBEADP_API_TOKEN*`, `KUBEADP_JOBSET_ROOT_KEY*`, `KUBEADP_GIT_*`, `*_TOKEN_FILE`, `*_ROOT_KEY_FILE`) and any variable whose value names the operator token or root key file path (`is_env_denied`). |
 | `net` | `host`/`shared`/`relay` | `host` | `shared` = legacy alias of `host` |
 
 `grants` (`GrantsConfig`): `serviceaccount` (bool, default false), `ro_paths`,
@@ -1021,9 +1400,7 @@ file (`KUBEADP_API_TOKEN_FILE`) and jobset root key file
 - Hidden **regular files and symlinks to files** (token/root key) are
   overmounted by binding `/dev/null` over them (mountpoint must be a directory)
   → reads return EOF; a file hide with preserved children fails closed.
-- **Fail-closed verification**: before exec in gVisor and Kata/Landlock, all
-  hidden paths (lexical and canonical) are checked; if any hidden file is readable
-  with > 0 bytes, launch aborts immediately with exit code 125.
+- **Fail-closed verification (`verify_hidden_paths`)**: immediately before `exec` in gVisor and Kata/Landlock (`sandbox/exec.rs`), every path in `policy.hide` (both lexical and canonicalized) is opened and read; if any hidden file returns > 0 bytes, launch aborts immediately with `_exit(125)`.
 - **Nested rw under ro (gvisor)**: a policy `rw` path nested under a policy
   `ro` path stays
   writable. After every ro bind-remount the gvisor backend re-binds each such
@@ -1158,6 +1535,13 @@ command verbatim; empty element = `.`; fallback
   messaging flow.
 - An agent may be a member of several jobsets at once. Two agents may exchange
   messages if and only if they share at least one jobset that has not ended.
+  The sender cannot tell from its own registry which of its jobsets a recipient
+  hosted by another pod belongs to, so a request (`send_message`, `get_task`)
+  presents its credentials in order until the recipient accepts one: a jobset
+  the sender knows the recipient in, then the jobsets of other agents (the
+  starter's), its own default jobset last. It moves on only when the recipient
+  refused the credential (`401`, or `403 no_shared_jobset`); a refused
+  credential is checked before and never charges the per-jobset budget.
 - Messages are direct: one sender, one explicitly named recipient agent id.
   There is no broadcast and no group addressing.
 - **Agent id**: the job id of a job, the session name of a session. Agent ids
@@ -1173,7 +1557,8 @@ command verbatim; empty element = `.`; fallback
   polls a mailbox. Injection into the context is the delivery acknowledgement.
 - Message content is always untrusted DATA for the recipient (§7.12).
 - Out of scope: agents outside kubeadp-agent pods, broadcast or multicast,
-  human principals in messaging authentication.
+  human principals in messaging authentication. (The future TokenRequest / Team
+  CR mesh redesign is tracked in Appendix A, Planned, not normative.)
 
 ### 7.2 Membership and joining
 1. **Default jobset**: every agent owns, from creation, a default jobset whose
@@ -1766,6 +2151,7 @@ sections; they are the separate trusted config of §4.2.
 | `jobset_root_key_file` | `KUBEADP_JOBSET_ROOT_KEY_FILE` | root HMAC key for jobset credentials; mandatory with `a2a` (§7.3) |
 | `instructions_file` | `KUBEADP_INSTRUCTIONS_FILE` | global instruction file, default `/etc/kubeadp-agent/instructions/global.md`; hierarchy in §4.10 |
 | `sandbox_ro_paths` | `KUBEADP_SANDBOX_RO_PATHS` | list of absolute paths appended to the default `ro` list of every policy (§6.4) |
+| `sandbox_env_allow` | `KUBEADP_SANDBOX_ENV_ALLOW` | list of env globs appended to `env_allow` (cannot override hard-deny, §6.4) |
 
 `[orchestrator]`:
 | Key | Env | Default / Notes |
@@ -1776,12 +2162,13 @@ sections; they are the separate trusted config of §4.2.
 | `config` | `AGENT_ORCHESTRATE_CONFIG` | session definition file |
 | `workspaces` | `CLAUDE_WORKSPACES` | list or `auto` |
 | `workspace_root` | `CLAUDE_WORKSPACE_ROOT` | `/workspace` |
-| `remote_prefix` | `CLAUDE_REMOTE_PREFIX` | `ai-server` |
+| `remote_prefix` | `CLAUDE_REMOTE_PREFIX` | `kubeadp` |
+| `legacy_session_prefix` | `CLAUDE_LEGACY_SESSION_PREFIX` | unset (no legacy prefix) |
 | `default_session` | `CLAUDE_DEFAULT_SESSION` | boolean |
 | `default_session_id` | `CLAUDE_DEFAULT_SESSION_ID` | uuid |
 | `session_args` | `CLAUDE_SESSION_ARGS` | extra session args |
 | `claude_max_crashes` | `CLAUDE_MAX_CRASHES` | 0 = unlimited |
-| `default_session_engine` | `AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE` | `claude` |
+| `default_session_engine` | `AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE` | the Agent's engine (operator always sets it) |
 
 `[worker]`:
 | Key | Env | Default / Notes |
@@ -1790,14 +2177,8 @@ sections; they are the separate trusted config of §4.2.
 | `workspace_root` | `AGENT_RUN_WORKSPACE_ROOT` | `/workspace` |
 | `jobs_dir_name` | `AGENT_RUN_JOBS_DIR_NAME` | `.agent-jobs` |
 | `agy_path` | `AGENT_RUN_AGY_PATH` | `/usr/local/libexec/agy` |
-| `claude_path` | `AGENT_RUN_CLAUDE_PATH` | `claude`; binary for claude jobs |
+| `claude_path` | `AGENT_RUN_CLAUDE_PATH` | `/usr/local/bin/claude`; binary for claude jobs |
 | `opencode_path` | `AGENT_RUN_OPENCODE_PATH` | `opencode`; binary for opencode jobs |
-
-`[quota]`:
-| Key | Env | Default / Notes |
-|---|---|---|
-| `opencode_tap` | `KUBEADP_QUOTA_OPENCODE_TAP` | `true`; loopback reverse proxy harvesting opencode provider response headers (`via = passive`, `source = native`). Bypassed in sandbox `net: relay` mode (explicit probe still works). |
-| `probe_opencode` | `KUBEADP_QUOTA_PROBE_OPENCODE` | `true`; explicit provider probe on `POST /api/v1/quota/refresh` and `admit()` (10s timeout; 401/403/404 skipped for 6h per provider+endpoint). |
 | `default_model` | `AGENT_RUN_DEFAULT_MODEL` | passed to jobs |
 | `default_effort` | `AGENT_RUN_DEFAULT_EFFORT` | reasoning effort |
 | `default_base_branch` | `AGENT_RUN_DEFAULT_BASE_BRANCH` | `main` |
@@ -1837,8 +2218,8 @@ the same ladder); they are accepted in `[worker]` for both.
 Secrets are never inline: bearer tokens via `api_token_file`/`token_file`
 (inline `token` rejected); root keys via `jobset_root_key_file` (inline
 `jobset_root_key` rejected); worker Hindsight API key via
-`AGENT_RUN_HINDSIGHT_API_KEY`. Raw secret values are SHA-256-hashed on read and
-never logged.
+`AGENT_RUN_HINDSIGHT_API_KEY` (inline `hindsight_api_key` rejected). Raw secret
+values are SHA-256-hashed on read and never logged.
 
 ### 9.3 Environment-only variables
 | Variable | Used by | Notes |
@@ -1857,6 +2238,25 @@ never logged.
 | `KUBEADP_JOBSET` | `agent-run start` | jobset to join; may only name the caller's own default jobset (§7.2) |
 | `AGENT_ORCHESTRATE_AGY_PATH` | orchestrator | agy binary for agy sessions |
 | `KUBEADP_INSTRUCTIONS_SESSIONS_DIR` | both roles | sessions base for the per-session / per-project instruction files (`<name>.md` / `<project>.md`), default `/etc/kubeadp-agent/instructions/sessions`; env-only, no config-file key (§4.10) |
+| `KUBEADP_AGY_HOME` | worker/sandbox | override for agy home directory |
+| `KUBEADP_SANDBOX_HOME` | sandbox | override for default `shared_rw` home (default `/home/agent`, §6.4) |
+| `KUBEADP_AGY_PTY_INTERACTIVE` | orchestrator | `true` by default; `0`/`false` forces `stream-json` fallback on `agy` session attach |
+| `KUBEADP_QUOTA_MODE` | both roles | `off` (default), `audit`, `warn`, `strict` (§5a) |
+| `KUBEADP_QUOTA_FIVE_HOUR_MIN_REMAINING_PERCENT` | both roles | `10.0` |
+| `KUBEADP_QUOTA_WEEKLY_MIN_REMAINING_PERCENT` | both roles | `5.0` |
+| `KUBEADP_QUOTA_WEEKLY_PACING` | both roles | `false` |
+| `KUBEADP_QUOTA_FIVE_HOUR_RESERVE_PERCENT` | both roles | `0.0` |
+| `KUBEADP_QUOTA_WEEKLY_RESERVE_PERCENT` | both roles | `0.0` |
+| `KUBEADP_QUOTA_FIVE_HOUR_TOKENS` | both roles | optional u64 ledger budget |
+| `KUBEADP_QUOTA_FIVE_HOUR_COST_USD` | both roles | optional f64 ledger budget |
+| `KUBEADP_QUOTA_WEEKLY_TOKENS` | both roles | optional u64 ledger budget |
+| `KUBEADP_QUOTA_WEEKLY_COST_USD` | both roles | optional f64 ledger budget |
+| `KUBEADP_QUOTA_ACCOUNT_KEY` | both roles | `"default"` |
+| `KUBEADP_QUOTA_MIN_REFRESH_INTERVAL_SECS` | both roles | `60` |
+| `KUBEADP_QUOTA_STALE_AFTER_SECS` | both roles | `21600` (6 h) |
+| `KUBEADP_QUOTA_ON_STALE` | both roles | `allow` (default) or `deny` |
+| `KUBEADP_QUOTA_OPENCODE_TAP` | both roles | `true`; loopback reverse proxy harvesting opencode provider headers |
+| `KUBEADP_QUOTA_PROBE_OPENCODE` | both roles | `true`; explicit opencode provider probe (10 s timeout, 6 h skip cache) |
 | `CLAUDE_SANDBOX` | orchestrator | sandbox override for GENERATED sessions (§4.2, §4.8): wins over the supervisor config's `default_sandbox` (default true) |
 | `A2A_KUBE_API` | discovery | API base override; test-only (`test-hooks`) |
 | `A2A_URL_OVERRIDES` | `mcp-a2a`/client | name → URL redirect; test-only |
@@ -1870,13 +2270,15 @@ or a member proof.
 checkouts via atomic worktrees + symlink flips. Config via
 `KUBEADP_REPO_SYNC_CONFIG` (default `/etc/kubeadp-agent/repo-sync.toml` if it
 exists; absent = env-only). Top-level: `repos` (required, non-empty),
-`token_env`, `token_file` (re-read per cycle), `max_failures` (0 = any failure
-exits; negative = retry forever). Per-repo: `name` (required, unique), `token_env` (this repo's token variable; overrides the file-level token), `url`
+`token_env`, `token_file` (re-read per cycle), `username_env` (optional; unset or empty falls back to `git-sync`), `max_failures` (0 = any failure
+exits; negative = retry forever). Per-repo: `name` (required, unique), `token_env` (this repo's token variable; overrides the file-level token), `username_env` (this repo's username variable; overrides the file-level `username_env`, unset or empty falls back to `git-sync`), `url`
 (embedded userinfo stripped), `ref` (`main`), `root`
 (`/workspace/.roots/<name>`; `~`/`{name}`/`{workspace_root}` expanded), `link`
-(required, absolute), `period_secs` (300, min 30), `depth` (0 = full; positive =
-shallow with automatic `--unshallow` when depth returns to 0). Unknown keys are
-a hard error. Env overrides: `KUBEADP_REPO_SYNC_TOKEN_ENV`, `_TOKEN_FILE`,
+(required, absolute; for a Git context with a relative single-component mount
+path the operator sets it to `<workspace_root>/projects/<name>` and the legacy
+direct path is kept as a compat symlink, §4.8), `period_secs` (300, min 30),
+`depth` (0 = full; positive = shallow with automatic `--unshallow` when depth
+returns to 0). Unknown keys are a hard error. Env overrides: `KUBEADP_REPO_SYNC_TOKEN_ENV`, `_TOKEN_FILE`,
 `_PERIOD_SECS`, `_FETCH_TIMEOUT_SECS` (default 300, always wins), `_MAX_FAILURES`.
 
 Cycle (under `<root>/.repo-sync.lock`): verify bare repo at `<root>`; fetch the
@@ -1932,18 +2334,24 @@ to stderr; `--once` exits 1 on any failure, 0 on success.
    hidden/denied by default and re-exposed only via explicit session grants
    (read-only; ServiceAccount write always refused).
 2. Fail-closed: any isolation setup failure exits 125 and never runs the target;
-   worker policies with grants fail closed; gVisor refuses grants.
+   `verify_hidden_paths` aborts with exit 125 if any hidden file is readable
+   with > 0 bytes immediately before `exec`; worker policies with grants fail
+   closed; gVisor refuses grants.
 3. The secret fd is closed before exec; fds above 2 never leak; the launcher's
    copy of the credential is zeroized after use.
 4. Every engine process of every role is launched through `sandbox-exec`; the
    sandbox is engine-independent.
 
 ### 10.5 Outer layer
-CiliumNetworkPolicies restrict ingress/egress between the worker and the
-orchestrator by pod label and ServiceAccount. The application layer does not
-rely on the network being the only gate: the worker API authenticates callers
-itself (operator bearer or jobset identity on `/api/v1`, jobset secret + proof
-on the A2A routes).
+Operator-side hardening (outside this crate): CiliumNetworkPolicies restrict
+ingress/egress between the worker and the orchestrator by pod label and
+ServiceAccount; trusted-proxy / `X-Forwarded-*` handling and OIDC login live in
+the `kubeadp` Go API server (`internal/server/`), while pod `securityContext`
+(`runAsNonRoot`, `RuntimeDefault` seccomp, `automountServiceAccountToken: false`)
+is generated by the controller. The application layer does not rely on the
+network being the only gate: the worker API authenticates callers itself
+(operator bearer or jobset identity on `/api/v1`, jobset secret + proof on the
+A2A routes).
 
 ## 11. Deployment Constraints
 
@@ -2047,22 +2455,24 @@ a2a,test-hooks`.
   one root; retention pruning; token never in argv/logs.
 - `config_file.rs`: worker honors a config file; environment wins over file;
   invalid config file is a fatal startup error.
+- `routes_manifest.rs`: verifies `docs/routes.json` equals the `.route(`
+  registrations in `src/server/` and `src/orchestrate/`.
 - State store (unit, `state/migrations.rs`): migrations ascending and contiguous;
   fresh database; idempotent re-run; upgrade of a pre-framework `jobs` database;
   one-time import of `jobsets.json` and of the legacy supervisor JSON; refusal
   of a newer `user_version`.
 
 ### 12.3 Black-box harnesses
-- **`tests/cli/` (~70 tests)**: a private worker on `127.0.0.1:18002` with a
+- **`tests/cli/` (93 tests)**: a private worker on `127.0.0.1:18002` with a
   scripted fake agy and fresh temp project/state root. Covers start/status/list/
-  log/diff/pr, done/failed/quota/hang classification, no leftover
+  log/diff/commit, done/failed/quota/hang classification, no leftover
   branches/worktrees/processes, projects JOBS column, `watch` SSE exit codes and
   `--timeout`, `--max-runtime` → `killed`, no-limit default, list AGE/ACTIVITY +
   `--json` keys, remote-control enable/status/idempotency, real-query
   introspection, `--hindsight-query`, remote-control autostart/supervision/
   disable, `repair` re-attaching orphaned worktrees, per-run message queue (§3.7)
   contract. Opt-in `real-agy-smoke.sh` against the real `agy`.
-- **`tests/orchestrate/` (~69 tests)**: drives `fake-claude.sh` action scripts.
+- **`tests/orchestrate/` (79 tests)**: drives `fake-claude.sh` action scripts.
   start/resume args, config rewrite idempotency, readiness, crash→restart with
   backoff, N crashes → failed while siblings keep running, hang→kill+restart,
   SIGTERM-ignoring child→SIGKILL, drain on SIGTERM, no zombies, state db +
@@ -2079,14 +2489,16 @@ a2a,test-hooks`.
 - **`tests/sandbox/` (attack suite R1–R12)**: two agents (victim with in-memory
   secret + worktree file + TCP listener; attacker running case scripts).
   Contract: `sandbox-exec --policy <file|-> -- <cmd>`, runtime autodetected,
-  fail-closed 125. Cases: R01 read_proc, R02 signal, R03 ptrace, R04 worktree,
-  R05 ownenv, R06 secret (own matches, mode 0400; other's must not), R07
-  descendants, R08 exitcodes, R09 failclosed, R10 net (in `relay` mode the pod's own TCP
-  listener is unreachable), R11 priv, R12 delivery (own delivery socket
-  reachable in every backend and network mode; another agent's socket and
-  credential file are not). Runs against a
-  negative-control fake binary: real leaks are hard FAILs; control-only FAILs
-  still pass.
+   fail-closed 125. Cases R01–R11: R01 read_proc, R02 signal, R03 ptrace, R04
+   worktree, R05 ownenv, R06 secret (own matches, mode 0400; other's must not),
+   R07 descendants, R08 exitcodes, R09 failclosed, R10 net (shared network: the
+   attacker reaches the victim's own TCP listener on loopback), R11 priv. R12
+   is described, not wired into the runner: it is the opt-in `"net": "relay"`
+   case, which closes the shared network (no direct egress, an abstract unix
+   socket is unreachable, outside traffic only through the shipped relay
+   proxy). Runs against a
+   negative-control fake binary: real leaks are hard FAILs; control-only FAILs
+   still pass.
 
 ### 12.4 Jobset messaging acceptance (normative)
 The nine criteria of §7.13 are binding. They are run live with real engines
@@ -2107,7 +2519,8 @@ binaries (`tests/cli/fake-agy.sh`, `tests/orchestrate/fake-claude.sh`):
 - every key of the capability table (§3.5) is exercised through its HTTP
   endpoint and must answer its documented success shape;
 - no response is `501`; `GET /api/v1/capabilities` equals §3.5;
-- the engine is selectable per job and per session, on either role, and the
+- the engine is selectable per job (explicit request) and fixed to the Agent's
+  engine for every session (no per-session selection), on either role, and the
   stored engine is used by retry and restart;
 - the parity cases of `a2a_inject.rs` are part of the suite.
 A new engine cannot be registered in the production registries unless the
@@ -2121,24 +2534,25 @@ code. Rows are removed when they reach `implemented` and nothing else in the
 section is outstanding.
 
 ### 13.1 State store (§2.3)
-Implemented: migrations 1–8 (`jobs`, supervisor and session state, heartbeat in milliseconds, `jobset`/`jobset_member` with the one-time import of `jobsets.json`, `a2a_message`/`a2a_expiry`, `run_meta`, `a2a_audit`, `applied_sessions`), WAL with busy timeout, refusal of a newer `user_version`, the run registry as a view. Nothing outstanding.
+Implemented: migrations 1–10 (`jobs`, supervisor and session state, heartbeat in milliseconds, `jobset`/`jobset_member` with the one-time import of `jobsets.json`, `a2a_message`/`a2a_expiry`, `run_meta`, `a2a_audit`, `applied_sessions`, `quota_snapshots`, `usage_ledger` with the `retry_count` column), WAL with busy timeout, refusal of a newer `user_version`, the run registry as a view. Nothing outstanding.
 
 ### 13.2 Engines (§3, §5.4, §5.5)
 | Item | Status | Note |
 |---|---|---|
 | trait, registry, capability endpoint, error mapping | implemented | |
-| both engines registered by both roles | implemented | |
+| all three engines (agy, claude, opencode) registered by both roles | implemented | worker builds the registry from `build_registry_with_auth` (agy) plus claude and opencode; the orchestrator registers agy, claude and opencode explicitly |
 | agy job mode, claude job mode (`stream_json`), opencode job mode (`--format json`) | implemented | |
 | claude sessions (`pty_remote_control`), agy sessions (live stream-json), opencode sessions (`opencode serve` + `prompt_async`) | partial | work on the orchestrator behind the engine trait; claude `stream_json` sessions planned |
 | engine persisted per run and used by retry/restart | implemented | |
 | built-in default by run kind only | implemented | |
 | capability table of §3.5 | implemented | implemented capability tables match §3.5: `claude` gets native `job.list`/`job.kill`/`job.result`/`workspace.*`, `interrupt`/`pause`/`fork` emulated for all engines; `opencode` gets the same native job/workspace surface with `hook`, `tool_result`, `idle_turn` injection; only `permissions` remains `unsupported` |
-| opencode A2A plugin and mcp.a2a config | partial | experimental.chat.messages.transform hook and mcp.a2a local server config are written into ~/.config/opencode/opencode.json and verified by harness/unit tests, verified by harness/unit tests and by a manual run against opencode 1.19.4 with a fake model endpoint (the text reaches every step of the turn); not part of the automated tests |
+| opencode A2A plugin and mcp.a2a config | implemented | the bundled `a2a` plugin entry and the `mcp.a2a` local server entry are merged into `~/.config/opencode/opencode.json` (idempotent, without clobbering the operator's own config); the write path is unit-tested, and the injection was verified live against opencode 1.19.4 |
 | no `501` because of the engine | implemented | the worker arms the emulation layer for every control endpoint each engine lacks, so no `/api/v1` control route answers `501` because of the engine; run-control route handlers have no hard-coded 501 arm (answers through capability check) |
 | run-control routes resolving real jobs and sessions | implemented | run-control routes resolve real jobs and sessions through `RunRegistry` backed by SQLite and `run_meta` |
-| `fork` creating a run | implemented | the job surface clones the source worktree and returns the new run id |
+| `fork` creating a run | implemented | a job fork creates a real git worktree on `agent-run/<id>` at the source HEAD (uncommitted state carried over) and writes a finished idle job record (`jobs.forked_from`) readable via `GET /api/v1/jobs/{run_id}`; the `/runs` fork stays a run only |
 | `permissions` route | implemented | `GET /api/v1/runs/{run_id}/permissions` and `GET /api/v1/jobs/{job_id}/permissions` return `{"permissions": []}` for engines whose capability is `unsupported` |
 | queue of §3.7 in the `inbox` table | implemented | queued messages in `a2a_message` table with sender `api` |
+| `models` / `remote-control` / `auth*` / `quota/refresh` engine awareness | implemented | `GET /api/v1/models` dispatches `engine.list_models`, `/api/v1/remote-control/*` dispatches `engine.remote_control_*` behind `supports_remote_control`, `/api/v1/auth/*` dispatches `engine.auth_status`/`auth_start`/`auth_submit_code`/`auth_cancel` behind `supports_auth` (native login per engine: `agy` OAuth flow manager, `opencode` native `auth login` device-code, `claude` `auth login` PTY flow — §5.4.1), and `/api/v1/quota/refresh` dispatches `engine.refresh_quota` — each through the target engine's own binary/API, never agy's |
 | conformance suite (§12.6) | implemented | |
 
 ### 13.3 Jobset messaging (§7, §8)
@@ -2147,20 +2561,26 @@ Implemented: derived secrets and the mandatory root key (both roles refuse to st
 | Item | Status | Note |
 |---|---|---|
 | limits of §7.6 | partial | size, queue bound, TTL, hop cap, interrupt interval implemented; the guarded A2A send path charges a per-jobset budget (60/min, 500 lifetime) answered `429` + `Retry-After`, the session PTY message route keeps 30/min per (session, sender); the hop is read server-side from the signed `a2a.hop_token`, never from the claimed integer |
-| `mcp-a2a` tools | partial | all five tools exist; fixed-shape `send_message`/`reply` result (`delivered`, `delivery`), bounded `get_task` (`history_length`, truncation markers), cut-not-error response cap, canonical argument names with case-variant aliases, oversize-text refusal naming the limit, credential fail-closed; jobset-scoped `list_agents`, `jobset`/`interrupt` parameters and registration for claude jobs and sessions planned; `a2a_mcp_enabled` defaults to false |
+| `mcp-a2a` tools | partial | all five tools exist; fixed-shape `send_message`/`reply` result (`delivered`, `delivery`), bounded `get_task` (`history_length`, truncation markers), cut-not-error response cap, canonical argument names with case-variant aliases, oversize-text refusal naming the limit, credential fail-closed; jobset-scoped `list_agents`, `jobset`/`interrupt` parameters planned; `a2a_mcp_enabled` defaults to `false` in `agy_home.rs` and `true` in `opencode_config.rs` |
 
-### 13.4 Sandbox, configuration, API (§5, §6, §9)
-Implemented: the sandbox (§6.1–§6.9 including the per-agent delivery socket), the `a2a_ack_secs`/`a2a_force_secs`/`a2a_inbox_ttl_secs` configuration keys, rejection of a session name that looks like a job id, and everything else in §4, §5, §9 and §11. Outstanding: none.
+### 13.4 Sandbox, configuration, API, Quota (§5, §5a, §6, §9)
+Implemented: the sandbox (§6.1–§6.9 including the per-agent delivery socket), unified quota snapshots, pacing, policy modes, header tap, and decision ring (§5a), `PUT`/`DELETE /api/v1/sessions/{name}` and WebSocket `attach` (§5.4), `a2a_ack_secs`/`a2a_force_secs`/`a2a_inbox_ttl_secs` configuration keys, rejection of a session name that looks like a job id, and everything else in §4, §5, §9 and §11.
 
 ## Open Points
+- **Logs by plane (KA-92)**: Planned (see Appendix A). Expose `LogPlane` filtering (`?plane=data|control|all`) on `GET /api/v1/jobs/{job_id}/log` and `events`.
+- **Team CR & A2A mesh redesign (KA-75, KA-87)**: Planned (see Appendix A).
+- **Config-driven features endpoint (KA-91)**: Planned (see Appendix A). `GET /api/v1/capabilities` currently derives `features` from compile/mount state rather than config toggles.
+- **`models`, `remote-control`, `auth*`, `quota/refresh` engine awareness**: `GET /api/v1/models` (`list_models`), `/api/v1/remote-control/*` (`remote_control_enable|disable|status` behind `supports_remote_control`), `/api/v1/auth/*` (`auth_status`/`auth_start`/`auth_submit_code`/`auth_cancel` behind `supports_auth`, native login per engine — §5.4.1) and `/api/v1/quota/refresh` (`refresh_quota`) all dispatch through the target engine's `Engine` trait method and its own native facility; no endpoint runs another engine's binary. Anything an engine cannot natively do answers a typed `501` naming the engine and the surface (evidence captured by the conformance suite).
+- **Bug — `commands::status::run` `data.job.status` staleness**: `status.rs` computes `status = compute_status(&meta, ...)` and returns `data.status`, but serializes `data.job = meta` without updating `meta.status`. After an ungraceful worker crash, `data.job.status` can still read `"running"` while `data.status` reads `"self-terminated"`.
+- **Bug — `POST /api/v1/quota/refresh` 429 body shape**: `quota_refresh` in `server/mod.rs` returns `{"error":{"code":"rate_limited","message":"..."}}` (nested object) instead of the flat `{"error":"...","code":"rate_limited"}` contract used by all other endpoints.
+- **Bug — `[quota]` TOML section rejected**: `core/quota/policy.rs` comments reference `[quota]` in `config.toml`, but `config_file.rs` only accepts `[common]`, `[orchestrator]`, `[worker]`; `KUBEADP_QUOTA_*` are currently env-only.
+- **Inconsistent `a2a_mcp_enabled` default**: `worker/agy_home.rs` defaults `AGENT_RUN_A2A_MCP_ENABLED` to `false` when unset, whereas `worker/opencode_config.rs` defaults it to `true`.
 - Exact byte layout of the relay outer-proxy protocol beyond CONNECT /
   absolute-URI handling.
 - The `auth`/`auth/code` OAuth flow state machine beyond the documented timeouts
   (120 s URL/code, 15 min parked).
 - `repo-sync` `--once`/`--loop` flag interplay with environment overrides in
   edge configurations.
-- opencode injection ladder: wired the harness-owned `mcp-a2a` and `a2a` plugin
-  through `opencode.json` (KA-7) providing `hook`, `tool_result`, and `idle_turn`.
 
 ---
 
@@ -2171,3 +2591,29 @@ The kubeadp `Task` CRD (`api/v1alpha1/task_types.go`), the typed client (`intern
 - `actionRequests` `resume` calls `POST /api/v1/jobs/{id}/pause` with `{"paused": false}`; `unrevert` calls `POST /api/v1/jobs/{id}/revert` with an empty `commit`; `retry` calls `POST /api/v1/jobs/{id}/retry`.
 - Start options sent by `task-submit` in `POST /api/v1/jobs`: `project`, `prompt`, `engine`, `model`, `effort`, `git_ref`, `sandbox`, `plan`, `print_timeout`, `proxy`, `jobset_id`, `add_dirs`, `hindsight`, `hindsight_bank`, `hindsight_query`, `from_worktree`, `from_patch_content`, `max_runtime`. The job API has no `mode`.
 - Optional, used when present (the operator mirrors what the job record gives it and leaves the rest empty): in `GET /api/v1/jobs/{id}` `started_at`, `completed_at`, `worktree`, `branch`, `commit`/`commits`; in `GET /api/v1/jobs/{id}/result` `response` and `usage` (`input_tokens`, `output_tokens`, `reasoning_tokens`, `cache_tokens`, `cost`). Gaps here only leave the matching `status.job` fields empty.
+
+### State-Loss Hardening (Boot ID, Live Liveness, Startup Scan)
+
+- `GET /api/v1/info` and `GET /api/v1/capabilities` include `boot_id` (a per-process UUIDv4 generated at startup, stable within the process).
+- `GET /api/v1/info` includes an `instructions` section (alongside `server`, `config`, `capacity`, `disk`, `auth`, `toolchains`, `sandbox`) reporting the global-instructions state WITHOUT file contents: `state` is `loaded`, `not_configured`, `missing` or `unreadable`; `path` is the resolved global path (`KUBEADP_INSTRUCTIONS_FILE` or the default `/etc/kubeadp-agent/instructions/global.md`); `size_bytes` is present only when `loaded`; `reason` only when `unreadable`. `not_configured` means the default path is absent and no `KUBEADP_INSTRUCTIONS_FILE` is set; `missing` means the variable is set but the file is absent. The operator mirrors this into the `Agent` status worker block and the condition state (KA-120).
+- At startup, a scan transitions any job whose stored status is non-terminal but whose process is gone to `self-terminated` (write-through).
+- Non-terminal job objects include `live`: `{ pid_alive, pid_start_time_match, last_activity_at, child_count, busy_child }`; terminal jobs report `live: null`. `child_count` and `busy_child` (`child_count > 0`, or `null` when `/proc` is unavailable) count only live non-zombie tool processes spawned under the engine process: the `sandbox-exec` wrapper chain, the engine process itself, and long-lived MCP server processes (the injected `mcp-a2a` server and configured stdio MCP servers, including their descendants) are excluded.
+
+---
+
+## Appendix A: Planned (not normative)
+
+Items in this appendix are **not implemented** in the current codebase and are
+tracked for future work:
+
+- **A2A Mesh Redesign (KA-75, KA-87)**: Replace the shared group Secret and
+  HMAC jobset proofs (§7.3) with the Kubernetes operator as identity authority:
+  per-Agent, per-session, and per-job ServiceAccount tokens issued via
+  `TokenRequest`, `Team` CR scope with full mesh inside a team, policy bundles
+  distributed to pods, and direct cutover from the current HMAC jobset model.
+- **Logs by Plane (KA-92)**: Expose `LogPlane` (§2.1) filtering on
+  `GET /api/v1/jobs/{job_id}/log?plane=data|control|all` and
+  `GET /api/v1/jobs/{job_id}/events?plane=data|control|all` so clients can
+  retrieve or stream only Data-plane model output or Control-plane diagnostics.
+- **Config-driven Features Endpoint (KA-91)**: Make `GET /api/v1/capabilities`
+  `features` list driven by configuration rather than static compile/mount state.

@@ -111,5 +111,8 @@ func configToResponse(config *kubeadpv1alpha1.KubeadpConfig) *types.ConfigRespon
 		}
 	}
 
+	resp.WorkerDefaults = config.Spec.WorkerDefaults
+	resp.JobDefaults = config.Spec.JobDefaults
+
 	return resp
 }

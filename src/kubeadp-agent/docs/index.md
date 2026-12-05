@@ -1,16 +1,19 @@
-# agent-run Documentation
+# kubeadp-agent Documentation
 
-This document outlines the architecture, components, navigation structure, and terminology of the agent-run system.
+This document outlines the architecture, components, navigation structure, and terminology of the kubeadp-agent system (the `src/kubeadp-agent` package).
 
-agent-run provides background execution of agy coding agents inside isolated Git worktrees against local repositories. The architecture decouples client invocation from server execution over an HTTP API, providing job isolation, process supervision, and status inspection.
+kubeadp-agent provides background execution of coding agents (agy, claude, opencode) inside isolated Git worktrees against local repositories. The architecture decouples client invocation from server execution over an HTTP API, providing job isolation, process supervision, and status inspection. The same package ships an orchestrator role that supervises interactive agent sessions.
 
 ## Components
 
-| Crate | Role | Binary |
+| Module | Role | Binary |
 | :--- | :--- | :--- |
-| `cli` module (formerly `agent-run-cli`) | Command-line HTTP client shim | `agent-run` |
-| `core` module (formerly `agent-core`) | Shared execution engine, Git worktree manager, and state repository | None (library) |
-| `agent-run-api` | HTTP API daemon, process monitor, and zombie reaper | `agent-run-api` |
+| `core` | Shared execution engine, Git worktree manager, SQLite state repository, and axum HTTP server | None (library) |
+| `cli` | Command-line HTTP client shim | `agent-run` |
+| `worker` | Background job execution API daemon | `kubeadp-agent` (role `worker`) |
+| `orchestrate` | Interactive session supervisor and management API | `kubeadp-agent` (role `orchestrator`) |
+| `engine` | Pluggable engine layer (`Engine` trait, capability registry, emulation layer) | None (library) |
+| `sandbox` | Container-level process sandboxing | `kubeadp-agent sandbox-exec` / `sandbox-probe` |
 
 ## Documentation Map
 
@@ -30,7 +33,9 @@ agent-run provides background execution of agy coding agents inside isolated Git
 
 ## Terminology
 
-- **Job**: A single execution attempt of `agy` identified by an 8-character hexadecimal string, tracking prompt text, process metadata, and lifecycle status.
-- **Worktree**: A linked Git worktree created under `<workspace_root>/.agent-jobs/<project>/<job_id>` dedicated to an individual job.
-- **Server**: The `agent-run-api` HTTP daemon executing `agy` jobs, managing the SQLite state database, and supervising processes.
+- **Job**: A single execution attempt of an agent engine identified by an 8-character hexadecimal string, tracking prompt text, process metadata, engine, and lifecycle status.
+- **Engine**: The agent implementation a job or session runs on (`agy`, `claude`, `opencode`). `agy` is the default for jobs; sessions always run on their Agent's configured engine.
+- **Worktree**: A linked Git worktree created under `<workspace_root>/<jobs_dir_name>/<project>/<job_id>` (default `<workspace_root>/.agent-jobs/<project>/<job_id>`) dedicated to an individual job.
+- **Projects**: Repository checkouts live under `<workspace_root>/projects/<name>`; the worker hosts job worktrees from the per-project private bare repositories.
+- **Server**: The `kubeadp-agent` daemon (role `worker` for jobs, role `orchestrator` for sessions) executing agent jobs, managing the SQLite state database, and supervising processes.
 - **Client**: The `agent-run` command-line utility dispatching requests to the server over HTTP.

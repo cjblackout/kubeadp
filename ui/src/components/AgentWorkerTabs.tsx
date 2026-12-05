@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
+import Select from './Select';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import api, { Agent, WorkerJob, ProjectEntry, QuotaResponse, AuthStatusResponse, CapabilitiesResponse, RemoteControlStatusResponse, capabilitiesFor } from '../api/client';
+import api, { Agent, WorkerJob, ProjectEntry, QuotaResponse, AuthStatusResponse, AuthStartResponse, CapabilitiesResponse, RemoteControlStatusResponse, capabilitiesFor } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import { AgentQuotaPanel } from './QuotaPanel';
 
@@ -44,18 +45,25 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
   const { addToast } = useToast();
   const queryClient = useQueryClient();
 
-  // Models Query
+  // Models Query. A 503 (code: not_ready) means the worker is still warming its
+  // model list, not that it has no models: keep polling automatically until it
+  // answers, and render a dedicated "not ready yet" notice instead of a hard
+  // failure.
   const { data: models, isLoading: loadingModels, error: modelsError, refetch: refetchModels } = useQuery({
     queryKey: ['agent-models', agent.namespace, agent.name],
     queryFn: () => api.getAgentWorkerModels(agent.namespace, agent.name),
     enabled: tab === 'models',
+    refetchInterval: (query) => {
+      const err = query.state.error as { status?: number } | null;
+      return err && err.status === 503 ? 5000 : false;
+    },
   });
 
   // Legacy worker quota buckets — only used as a fallback when the agent has
   // no provider snapshot. Not polled; loaded once when the tab is open.
   const { data: quota, isLoading: loadingQuota } = useQuery({
     queryKey: ['agent-quota', agent.namespace, agent.name],
-    queryFn: () => api.getAgentWorkerQuota(agent.namespace, agent.name, true),
+    queryFn: () => api.getAgentWorkerQuota(agent.namespace, agent.name, false),
     enabled: tab === 'quota',
     refetchOnWindowFocus: false,
   });
@@ -86,15 +94,32 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
     enabled: tab === 'auth',
   });
   const [authCode, setAuthCode] = useState('');
-  const [authStartResult, setAuthStartResult] = useState<{ url?: string; code?: string } | null>(null);
+  const [authProvider, setAuthProvider] = useState('');
+  const [authMethod, setAuthMethod] = useState('');
+  const [authStartResult, setAuthStartResult] = useState<AuthStartResponse | null>(null);
+  const [authInProgress, setAuthInProgress] = useState(false);
 
   const startAuthMutation = useMutation({
-    mutationFn: () => api.startAgentWorkerAuth(agent.namespace, agent.name),
+    mutationFn: () =>
+      api.startAgentWorkerAuth(
+        agent.namespace,
+        agent.name,
+        agent.engine === 'opencode' ? { provider: authProvider || undefined, method: authMethod || undefined } : undefined
+      ),
     onSuccess: (res) => {
+      setAuthInProgress(false);
       setAuthStartResult(res);
-      addToast('Auth session initiated', 'info');
+      const engine = res.engine ? ` (${res.engine})` : '';
+      addToast(`Auth session initiated${engine}`, 'info');
     },
-    onError: (err: Error) => addToast(`Failed to start auth: ${err.message}`, 'error'),
+    onError: (err: Error) => {
+      if (err.message.includes('auth_in_progress')) {
+        setAuthInProgress(true);
+        addToast('An auth flow is already in progress. Cancel it to start a new one.', 'info');
+        return;
+      }
+      addToast(`Failed to start auth: ${err.message}`, 'error');
+    },
   });
 
   const submitCodeMutation = useMutation({
@@ -113,6 +138,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
     onSuccess: () => {
       addToast('Auth flow cancelled', 'info');
       setAuthStartResult(null);
+      setAuthInProgress(false);
       refetchAuth();
     },
     onError: (err: Error) => addToast(`Failed to cancel auth: ${err.message}`, 'error'),
@@ -169,17 +195,34 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
   });
 
   if (tab === 'models') {
+    const modelsNotReady = (modelsError as { status?: number } | null)?.status === 503;
     return (
       <div className="px-6 py-5 space-y-4">
         <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">
           Available Models {models ? `(${models.length})` : ''}
         </h3>
-        {loadingModels ? (
+        {loadingModels && !modelsNotReady ? (
           <p className="text-xs text-stone-400">Loading models...</p>
+        ) : modelsNotReady ? (
+          <div role="alert" className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-xs text-amber-800 flex items-start justify-between gap-3">
+            <div className="space-y-1">
+              <p className="font-medium">Model list not ready yet</p>
+              <p className="text-amber-700">
+                The worker is still warming up its model list. Retrying automatically — no action needed.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => refetchModels()}
+              className="px-2.5 py-1 text-xs font-medium text-amber-800 bg-white border border-amber-200 rounded hover:bg-amber-100 flex-shrink-0"
+            >
+              Retry now
+            </button>
+          </div>
         ) : modelsError ? (
           <WorkerErrorBanner error={modelsError} agent={agent} onRetry={() => refetchModels()} />
         ) : !models || models.length === 0 ? (
-          <p className="text-xs text-stone-400 font-mono">No models reported by worker.</p>
+          <p className="text-xs text-stone-400 font-mono">No models configured for this engine</p>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
             {models.map((m, idx) => (
@@ -226,14 +269,33 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
         ) : (
           <div className="space-y-2">
             {projects.map((proj) => (
-              <div key={proj.id} className="bg-stone-50 border border-stone-200 rounded-lg p-3 flex items-center justify-between gap-3">
+              <div key={proj.name} className="bg-stone-50 border border-stone-200 rounded-lg p-3 flex items-center justify-between gap-3">
                 <div>
-                  <h4 className="text-xs font-semibold text-stone-800 font-mono">{proj.name || proj.id}</h4>
-                  {proj.path && <p className="text-[11px] text-stone-400 font-mono mt-0.5">{proj.path}</p>}
+                  <h4 className="text-xs font-semibold text-stone-800 font-mono">{proj.name}</h4>
+                  {proj.source && (
+                    <p className="text-[11px] text-stone-500 mt-0.5" title={proj.source}>
+                      <span className="text-stone-400">source: </span>
+                      <span className="font-mono">{proj.source}</span>
+                    </p>
+                  )}
+                  {proj.path && (
+                    <p className="text-[11px] text-stone-400 font-mono mt-0.5 break-all" title={proj.path}>
+                      <span className="text-stone-300">path: </span>
+                      {proj.path}
+                    </p>
+                  )}
+                  {proj.branch && (
+                    <p className="text-[11px] text-stone-400 font-mono mt-0.5">
+                      {proj.branch}
+                      {proj.head ? ` @ ${proj.head.slice(0, 8)}` : ''}
+                    </p>
+                  )}
                 </div>
-                <span className="text-xs text-stone-500 font-mono bg-stone-100 px-2 py-1 rounded">
-                  {proj.id}
-                </span>
+                {proj.jobs_count !== undefined && (
+                  <span className="text-xs text-stone-500 font-mono bg-stone-100 px-2 py-1 rounded">
+                    {proj.jobs_count} {proj.jobs_count === 1 ? 'job' : 'jobs'}
+                  </span>
+                )}
               </div>
             ))}
           </div>
@@ -250,26 +312,30 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
             Worker Jobs ({jobs?.length ?? 0})
           </h3>
           <div className="flex flex-wrap items-center gap-2">
-            <select
+            <Select
+              size="sm"
+              aria-label="Filter by engine"
               value={jobEngineFilter}
-              onChange={(e) => setJobEngineFilter(e.target.value)}
-              className="text-xs border border-stone-200 rounded px-2 py-1 bg-white"
-            >
-              <option value="">All Engines</option>
-              <option value="opencode">opencode</option>
-              <option value="agy">agy</option>
-              <option value="claude">claude</option>
-            </select>
-            <select
+              onChange={setJobEngineFilter}
+              options={[
+                { value: '', label: 'All Engines' },
+                { value: 'opencode', label: 'opencode' },
+                { value: 'agy', label: 'agy' },
+                { value: 'claude', label: 'claude' },
+              ]}
+            />
+            <Select
+              size="sm"
+              aria-label="Filter by status"
               value={jobStatusFilter}
-              onChange={(e) => setJobStatusFilter(e.target.value)}
-              className="text-xs border border-stone-200 rounded px-2 py-1 bg-white"
-            >
-              <option value="">All Statuses</option>
-              <option value="running">running</option>
-              <option value="done">done</option>
-              <option value="failed">failed</option>
-            </select>
+              onChange={setJobStatusFilter}
+              options={[
+                { value: '', label: 'All Statuses' },
+                { value: 'running', label: 'running' },
+                { value: 'done', label: 'done' },
+                { value: 'failed', label: 'failed' },
+              ]}
+            />
             <button
               onClick={() => refetchJobs()}
               className="px-2.5 py-1 text-xs text-stone-600 bg-stone-100 hover:bg-stone-200 rounded font-medium transition-colors"
@@ -366,16 +432,65 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
 
             <div className="border border-stone-200 rounded-lg p-4 bg-white space-y-3">
               <h4 className="text-xs font-display font-semibold text-stone-700">Interactive Flow</h4>
+              {agent.engine === 'opencode' && !authStartResult && (
+                <div className="space-y-2">
+                  <p className="text-[11px] text-stone-500">
+                    opencode's native login needs a provider and an auth method (e.g. provider{' '}
+                    <code className="font-mono bg-stone-100 px-1 rounded">openai</code>, method{' '}
+                    <code className="font-mono bg-stone-100 px-1 rounded">ChatGPT Pro/Plus (headless)</code>).
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      placeholder="Provider (e.g. openai, anthropic, google)"
+                      value={authProvider}
+                      onChange={(e) => setAuthProvider(e.target.value)}
+                      className="text-xs border border-stone-200 rounded px-3 py-1.5 flex-1 font-mono"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Method (e.g. ChatGPT Pro/Plus (headless))"
+                      value={authMethod}
+                      onChange={(e) => setAuthMethod(e.target.value)}
+                      className="text-xs border border-stone-200 rounded px-3 py-1.5 flex-1 font-mono"
+                    />
+                  </div>
+                </div>
+              )}
               {!authStartResult ? (
-                <button
-                  onClick={() => startAuthMutation.mutate()}
-                  disabled={startAuthMutation.isPending}
-                  className="px-3 py-1.5 text-xs font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 disabled:opacity-50 transition-colors"
-                >
-                  {startAuthMutation.isPending ? 'Starting...' : 'Start OAuth Flow'}
-                </button>
+                <div className="space-y-3">
+                  {authInProgress && (
+                    <div className="p-3 bg-amber-50 border border-amber-200 rounded text-xs text-amber-800 flex items-center justify-between gap-2">
+                      <span>An authentication flow is already in progress. Cancel it before starting a new flow.</span>
+                      <button
+                        onClick={() => cancelAuthMutation.mutate()}
+                        disabled={cancelAuthMutation.isPending}
+                        className="px-3 py-1.5 text-xs font-medium text-amber-900 bg-amber-100 rounded hover:bg-amber-200 shrink-0"
+                      >
+                        {cancelAuthMutation.isPending ? 'Cancelling...' : 'Cancel In-Progress Flow'}
+                      </button>
+                    </div>
+                  )}
+                  <button
+                    onClick={() => startAuthMutation.mutate()}
+                    disabled={startAuthMutation.isPending || (agent.engine === 'opencode' && !authProvider)}
+                    className="px-3 py-1.5 text-xs font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 disabled:opacity-50 transition-colors"
+                  >
+                    {startAuthMutation.isPending ? 'Starting...' : 'Start OAuth Flow'}
+                  </button>
+                </div>
               ) : (
                 <div className="space-y-3">
+                  {authStartResult.engine && (
+                    <p className="text-[11px] text-stone-500">
+                      Engine: <span className="font-mono font-semibold text-stone-700">{authStartResult.engine}</span>
+                    </p>
+                  )}
+                  {authStartResult.prompt && (
+                    <div className="p-3 bg-stone-50 border border-stone-200 rounded text-[11px] text-stone-600 whitespace-pre-wrap font-mono">
+                      {authStartResult.prompt}
+                    </div>
+                  )}
                   {authStartResult.url && (
                     <div className="p-3 bg-blue-50 border border-blue-200 rounded text-xs text-blue-800">
                       <p className="font-semibold mb-1">Open this URL in your browser to authorize:</p>
@@ -387,6 +502,21 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
                   {authStartResult.code && (
                     <p className="text-xs font-mono text-stone-600">Verification Code: <span className="font-bold text-stone-900">{authStartResult.code}</span></p>
                   )}
+                  {agent.engine === 'opencode' ? (
+                    <div className="flex items-center gap-2">
+                      <p className="text-[11px] text-stone-500 flex-1">
+                        opencode's device-code flow completes by itself once you authorize at the URL above — there is
+                        nothing to paste back. Cancel below to abort the pending flow.
+                      </p>
+                      <button
+                        onClick={() => cancelAuthMutation.mutate()}
+                        disabled={cancelAuthMutation.isPending}
+                        className="px-3 py-1.5 text-xs font-medium text-stone-600 bg-stone-100 rounded hover:bg-stone-200"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
                   <div className="flex items-center gap-2">
                     <input
                       type="text"
@@ -410,6 +540,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
                       Cancel
                     </button>
                   </div>
+                  )}
                 </div>
               )}
             </div>
@@ -466,9 +597,11 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
       <div className="px-6 py-5 space-y-6">
         <div>
           <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">
-            Remote Control Daemon
+            Remote Control
           </h3>
-          {rcError ? (
+          {(rcError as { status?: number } | null)?.status === 501 ? (
+            <p className="text-xs text-stone-400 font-mono">Not available for this engine</p>
+          ) : rcError ? (
             <WorkerErrorBanner error={rcError} agent={agent} onRetry={() => refetchRC()} />
           ) : loadingRC ? (
             <p className="text-xs text-stone-400">Loading remote control status...</p>
@@ -476,7 +609,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
           <div className="bg-stone-50 border border-stone-200 rounded-lg p-4 flex items-center justify-between gap-3">
             <div>
               <p className="text-xs font-medium text-stone-800">
-                Daemon State: <span className="font-mono font-semibold">{rcStatus?.enabled ? 'Active / Enabled' : 'Disabled'}</span>
+                Status: <span className="font-mono font-semibold">{rcStatus?.enabled ? 'Active / Enabled' : 'Disabled'}</span>
               </p>
               <p className="text-[11px] text-stone-400 mt-0.5">Control autonomous job dispatch and telemetry</p>
             </div>
@@ -487,7 +620,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
                   disabled={disableRCMutation.isPending}
                   className="px-3 py-1.5 text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 disabled:opacity-50"
                 >
-                  Disable Daemon
+                  Disable
                 </button>
               ) : (
                 <button
@@ -495,7 +628,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
                   disabled={enableRCMutation.isPending}
                   className="px-3 py-1.5 text-xs font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 disabled:opacity-50"
                 >
-                  Enable Daemon
+                  Enable
                 </button>
               )}
             </div>

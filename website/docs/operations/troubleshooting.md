@@ -122,6 +122,18 @@ If `maxConcurrentJobs` is set, wait for running Jobs to complete or increase the
 
 If `quota` is configured, check the sliding window hasn't exceeded `maxJobStarts`.
 
+A Job showing `ActionQueued=True` holds a retry (or another execution-starting action) that
+waits for the same admission. While the Agent is only busy it waits without a limit and stays
+cancellable; a wait that can never progress (suspended Agent, server not ready) is recorded as
+failed after 30 minutes.
+
+### Job Fails with `JobStalled`
+
+The job was detected stalled (no progress for `stallPolicy.threshold` without a busy child
+process), automatically retried, and aborted after `stallPolicy.maxRetries` stalled attempts.
+Inspect `status.stall` for the attempt history and raise `threshold`/`maxRetries` on the Job or
+the Agent, or disable the policy (`stallPolicy.enabled: false`) to only flag stalls.
+
 ### Pod Failures
 
 List job pods:

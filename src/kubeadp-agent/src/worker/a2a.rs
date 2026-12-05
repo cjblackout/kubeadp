@@ -830,6 +830,9 @@ mod tests {
             hindsight_query: None,
             sandbox_info: None,
             engine: None,
+            finished_at: None,
+
+            forked_from: None,
         };
         meta.save(&config.state_root).unwrap();
 
@@ -1110,13 +1113,41 @@ mod tests {
 
     const CONV: &str = "550e8400-e29b-41d4-a716-446655440000";
 
-    /// A fake agy that records its argv and prints a structured SUCCESS.
+    /// A fake agy that records its argv (one arg per line) and its framed
+    /// first stdin line, and prints a structured SUCCESS. The stdin capture
+    /// is safe for jobs launched without a piped stdin (`head`/`cat` hit
+    /// EOF immediately on a closed stdin).
     fn write_fake_agy(bin: &std::path::Path, worktree: &std::path::Path) {
         let script = format!(
-            "#!/bin/sh\n{{ printf '%s\\n' \"$@\" > {argv}; echo '{{\"status\":\"SUCCESS\",\"response\":\"ok\"}}'\n}}\n",
+            "#!/bin/sh\n{{ printf '%s\\n' \"$@\" > {argv}; head -n 1 > {stdin} 2>/dev/null; cat >/dev/null 2>&1; echo '{{\"status\":\"SUCCESS\",\"response\":\"ok\"}}'\n}}\n",
             argv = worktree.join("argv.txt").display(),
+            stdin = worktree.join("stdin.txt").display(),
         );
         crate::core::spawn::write_executable_script(bin, &script).unwrap();
+    }
+
+    /// Decodes the framed first stdin line the fake agy recorded into
+    /// `worktree/stdin.txt` (empty when the job was launched without a piped
+    /// stdin) and returns its user message content. The turn prompt travels as
+    /// a `{"event":"user","message":{"content":..}}` line, one physical line
+    /// (embedded newlines JSON-escaped), so the content is compared after
+    /// decoding, never as a raw argv element.
+    fn framed_first_stdin_content(worktree: &std::path::Path) -> String {
+        let raw = std::fs::read_to_string(worktree.join("stdin.txt")).unwrap_or_default();
+        if raw.trim().is_empty() {
+            return String::new();
+        }
+        let v: serde_json::Value =
+            serde_json::from_str(raw.trim_end()).expect("the framed first stdin line must be JSON");
+        assert_eq!(
+            v["event"].as_str(),
+            Some("user"),
+            "the framed line must be a user event: {raw}"
+        );
+        v["message"]["content"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
     }
 
     /// Saves a DONE job (exit 0 + structured SUCCESS + a conversation id) whose
@@ -1172,8 +1203,11 @@ mod tests {
             max_runtime: None,
             started_at: None,
             hindsight_query: None,
+            finished_at: None,
             sandbox_info: None,
             engine: None,
+
+            forked_from: None,
         };
         meta.save(&state_root).unwrap();
         let log_path = JobMetadata::log_path(&state_root, job_id);
@@ -1243,9 +1277,12 @@ mod tests {
             proxy: None,
             max_runtime: None,
             started_at: None,
+            finished_at: None,
             hindsight_query: None,
             sandbox_info: None,
             engine: None,
+
+            forked_from: None,
         };
         meta.save(&state_root).unwrap();
 
@@ -1307,10 +1344,13 @@ mod tests {
             hindsight_bank: None,
             proxy: None,
             max_runtime: None,
+            finished_at: None,
             started_at: None,
             hindsight_query: None,
             sandbox_info: None,
             engine: None,
+
+            forked_from: None,
         };
         meta.save(&state_root).unwrap();
 
@@ -1454,14 +1494,15 @@ mod tests {
             "the resume must continue the same conversation"
         );
 
-        // The resumed turn actually ran: the fake agy recorded its argv and its
-        // SUCCESS line lands in the log.
+        // The resumed turn actually ran: the fake agy received the delivered
+        // message as the framed first stdin line (the prompt no longer travels
+        // on the command line) and its SUCCESS line lands in the log.
         let log_path = JobMetadata::log_path(&state_root, "e2e");
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
         loop {
-            let argv = std::fs::read_to_string(worktree.join("argv.txt")).unwrap_or_default();
+            let content = framed_first_stdin_content(&worktree);
             let log = std::fs::read_to_string(&log_path).unwrap_or_default();
-            if argv.contains("please fix the flake") && log.contains("SUCCESS") {
+            if content.contains("please fix the flake") && log.contains("SUCCESS") {
                 break;
             }
             assert!(
@@ -1798,11 +1839,14 @@ mod tests {
             external_worktree: false,
             hindsight_bank: None,
             proxy: None,
+            finished_at: None,
             max_runtime: None,
             started_at: None,
             hindsight_query: None,
             sandbox_info: None,
             engine: None,
+
+            forked_from: None,
         };
         meta.save(&config.state_root).unwrap();
         let log_path = JobMetadata::log_path(&config.state_root, job_id);

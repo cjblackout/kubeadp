@@ -79,7 +79,7 @@ spec:
     - id: act-5
       type: compact
     - id: act-6
-      type: fork                       # creates a new worker job (and a new Job if the worker keeps a record for it)
+      type: fork                       # creates a new worker job record (finished idle, forked_from = this job) and a new Job bound to it
     - id: act-7
       type: review
       model: anthropic/claude-3-7-sonnet
@@ -110,6 +110,22 @@ Shortcut annotations:
 - `kubeadp.io/retry: "<nonce>"` (with optional `kubeadp.io/retry-prompt`) — triggers a one-time `retry` action. Each nonce runs once: use a new value for the next retry. A job that finished successfully is only retried with a prompt; without one the worker refuses, and the refusal shows in `status.actions` (`error`) and as an `ActionFailed` event.
 
 A retry that the worker accepts starts a new run of the same worker job: the Job goes back to `Running` and `status.worker` (result, usage, cost, diff, finish time, outcome conditions) is cleared until the new run reports. A refused retry leaves the finished run untouched.
+
+## Stalled jobs: automatic retry, backoff, and abort
+
+A running job whose worker stops reporting activity for a while is considered **stalled**. The controller detects the stall (no progress, no live child process), retries the job automatically, and aborts it when the retries are exhausted.
+
+Each level configures the same fields (`spec.stallPolicy` on the Job, `spec.worker.stallPolicy` on the Agent or AgentTemplate, and `workerDefaults.stallPolicy` in the KubeadpConfig; the most specific wins, and unspecified fields fall through to the built-in defaults):
+
+| Field | Default | Meaning |
+|-------|---------|---------|
+| `enabled` | `true` | Set `false` to only flag a stalled job (the stale condition) without retrying or aborting. |
+| `threshold` | `20m` | How long a job must be inactive before it counts as stalled. A job with a busy child process is never stalled. |
+| `maxRetries` | `2` | How many times a stalled job is retried. `0` aborts on the first stall. |
+| `backoff` | `1m` | Delay before the first retry; it doubles after every retry. |
+| `backoffMax` | `10m` | Upper bound for the doubled backoff. |
+
+After `maxRetries` stalled attempts the job is aborted and marked `Failed` with reason `JobStalled`. Progress (current phase, attempt number, next action time) is kept in `status.stall` and survives a controller restart, so a job that was already stalling continues its schedule after an upgrade. The Agent reports the raw staleness of its jobs with the `WorkerSyncStale` condition on the job.
 
 ## Answers of the REST endpoints
 

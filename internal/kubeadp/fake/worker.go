@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -58,6 +59,7 @@ type Worker struct {
 	jobFiles     map[string][]string
 	jobTodos     map[string][]kubeadp.TodoItem
 	jobDiffs     map[string]string
+	jobCommits   map[string]string
 	sessions     map[string]*kubeadp.Session
 	sessionLogs  map[string]string
 	models       []kubeadp.ModelEntry
@@ -68,6 +70,7 @@ type Worker struct {
 	serverInfo   *kubeadp.ServerInfo
 	rcStatus     kubeadp.RemoteControlStatus
 	authStatus   kubeadp.AuthStatusResponse
+	authStart    *kubeadp.AuthStartResponse
 	jobsetEpochs map[string]uint64
 }
 
@@ -92,6 +95,7 @@ func New(token string) *Worker {
 		jobFiles:     make(map[string][]string),
 		jobTodos:     make(map[string][]kubeadp.TodoItem),
 		jobDiffs:     make(map[string]string),
+		jobCommits:   make(map[string]string),
 		sessions:     make(map[string]*kubeadp.Session),
 		sessionLogs:  make(map[string]string),
 		jobsetEpochs: make(map[string]uint64),
@@ -137,6 +141,19 @@ func (w *Worker) SetTodos(jobID string, todos []kubeadp.TodoItem) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.jobTodos[jobID] = todos
+}
+
+// SetCommit records that the job's worktree has been committed to the given
+// git sha, so a subsequent export without a message no longer answers
+// export_uncommitted (a committed worktree is exportable). This mirrors what
+// the controller's commit action does on the real worker.
+func (w *Worker) SetCommit(jobID, sha string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if sha == "" {
+		sha = "fake-commit"
+	}
+	w.jobCommits[jobID] = sha
 }
 
 // SetDiff sets the diff text for a job.
@@ -218,6 +235,14 @@ func (w *Worker) SetAuthStatus(auth kubeadp.AuthStatusResponse) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.authStatus = auth
+}
+
+// SetAuthStart configures the response returned by POST /auth/start. When nil
+// (the default) the worker answers "already authenticated".
+func (w *Worker) SetAuthStart(resp *kubeadp.AuthStartResponse) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.authStart = resp
 }
 
 // InjectFailure sets a forced failure for "METHOD /path".
@@ -421,6 +446,13 @@ func (w *Worker) handleHTTP(rw http.ResponseWriter, req *http.Request) {
 		w.mu.RUnlock()
 		w.writeJSON(rw, http.StatusOK, map[string]any{"data": st})
 	case m == http.MethodPost && p == "/api/v1/auth":
+		w.mu.RLock()
+		start := w.authStart
+		w.mu.RUnlock()
+		if start != nil {
+			w.writeJSON(rw, http.StatusOK, map[string]any{"data": start})
+			break
+		}
 		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"authenticated": true}})
 	case m == http.MethodPost && p == "/api/v1/auth/code":
 		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"authenticated": true}})
@@ -615,6 +647,11 @@ func (w *Worker) handleJobSubroute(rw http.ResponseWriter, req *http.Request, p,
 	case m == http.MethodPost && action == "repair":
 		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"repaired": true}})
 	case m == http.MethodPost && action == "commit":
+		w.mu.Lock()
+		if _, ok := w.jobCommits[jobID]; !ok {
+			w.jobCommits[jobID] = "fake-commit"
+		}
+		w.mu.Unlock()
 		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"committed": true}})
 	case m == http.MethodPost && action == "discard":
 		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"discarded": true}})
@@ -681,9 +718,33 @@ func (w *Worker) handleJobSubroute(rw http.ResponseWriter, req *http.Request, p,
 			"data":         map[string]any{"path": filePath, "content": fmt.Sprintf("content of %s\n", filePath), "truncated": false},
 		})
 	case m == http.MethodGet && action == "export":
+		// The real worker refuses to export a dirty worktree without a commit
+		// message and commits it first when one is given (command export.rs).
+		// The fake mirrors that: uncommitted + no message -> export_uncommitted;
+		// a message commits (records a commit) and then exports.
+		w.mu.Lock()
+		_, alreadyCommitted := w.jobCommits[jobID]
+		commitMsg := req.URL.Query().Get("message")
+		if commitMsg != "" && !alreadyCommitted {
+			w.jobCommits[jobID] = commitMsg
+			alreadyCommitted = true
+		}
+		uncommitted := !alreadyCommitted
+		w.mu.Unlock()
+		if uncommitted {
+			w.writeError(rw, http.StatusBadRequest, "export_uncommitted",
+				"Job has uncommitted changes: pass a commit message to export them")
+			return
+		}
 		rw.Header().Set("Content-Type", "application/octet-stream")
 		rw.WriteHeader(http.StatusOK)
-		_, _ = rw.Write([]byte("fake-tar-export-content"))
+		body := "fake-tar-export-content"
+		if req.URL.Query().Get("format") != "tar" {
+			// The real worker treats any non-"tar" format as a git patch
+			// stream (format=patch is the default).
+			body = "fake-patch-content"
+		}
+		_, _ = rw.Write([]byte(body))
 	case m == http.MethodGet && action == "events":
 		w.handleSSEEvents(rw, req, job)
 	case m == http.MethodPost && action == "interrupt":
@@ -693,7 +754,33 @@ func (w *Worker) handleJobSubroute(rw http.ResponseWriter, req *http.Request, p,
 	case m == http.MethodPost && action == "compact":
 		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"compacted": true}})
 	case m == http.MethodPost && action == "fork":
-		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"run_id": "fork-123"}})
+		// A job fork creates a real worker job record: a finished, idle git
+		// worktree on its own branch (agent-run/<id>) at the source HEAD,
+		// carrying the source's uncommitted state. The controller then reads
+		// the record via GET and creates the child Job CR.
+		w.mu.Lock()
+		seq := atomic.AddUint64(&w.jobSeq, 1)
+		forkID := fmt.Sprintf("%s-fork-%08x", job.JobID, seq)
+		fork := *job
+		fork.JobID = forkID
+		fork.Status = "done"
+		fork.ConversationID = ""
+		fork.StartedAt = ""
+		fork.CompletedAt = job.CompletedAt
+		fork.FinishedAt = job.FinishedAt
+		fork.Origin = "fork"
+		fork.Live = nil
+		fork.Branch = "agent-run/" + forkID
+		if src := job.Worktree; src != "" {
+			fork.Worktree = filepath.Join(filepath.Dir(src), filepath.Base(src)+"-fork")
+		}
+		w.jobs[forkID] = &fork
+		w.mu.Unlock()
+		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{
+			"job_id":      job.JobID,
+			"run_id":      forkID,
+			"forked_from": job.JobID,
+		}})
 	case m == http.MethodPost && action == "revert":
 		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"reverted": true}})
 	case m == http.MethodGet && action == "todo":

@@ -46,8 +46,13 @@ The server returns stable snake_case identifiers in the `code` field of error re
 - `retry_duplicate_attempt`: Concurrent retry attempted on same job (HTTP 400).
 - `retry_no_conversation` / `retry_worktree_missing`: Missing state needed for resume (HTTP 400).
 - `review_no_diff`: Target worktree diff is empty (HTTP 400).
+- `provider_quota_denied`: Quota policy (`KUBEADP_QUOTA_MODE=strict`) denied job start or retry (HTTP 429).
+- `rate_limited`: Auth failures, quota refresh (`1/5s`), session apply (`60/min`), or message injection (`30/min`) exceeded threshold (HTTP 429 with `Retry-After`).
 - `selection_matched_nothing`: Diff or commit pathspec matched no modified files (HTTP 400).
 - `too_many_streams`: SSE connection capacity exhausted (HTTP 503).
+- `unauthorized`: Bearer token or jobset credential missing or invalid (HTTP 401).
+- `unknown_engine`: Unregistered engine name in job start request (HTTP 400).
+- `unsupported`: Engine does not support the requested run-control endpoint (HTTP 501).
 - `worktree_in_use`: Target worktree currently locked (HTTP 400).
 - `worktree_not_found` / `worktree_removal_failed`: Worktree directory operations failed (HTTP 400).
 - `internal`: Unhandled internal server error (HTTP 500).

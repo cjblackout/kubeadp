@@ -52,6 +52,7 @@ const sidebars: SidebarsConfig = {
       label: 'Operations',
       items: [
         'operations/troubleshooting',
+        'operations/state-truth',
         'operations/releasing',
         'operations/upgrading',
       ],

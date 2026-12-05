@@ -318,6 +318,7 @@ spec:
                               description: |-
                                 Interval is the polling interval for checking remote changes.
                                 Default: "5m"; the minimum is 30s.
+                              pattern: ^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                               type: string
                             policy:
                               default: HotReload
@@ -415,6 +416,7 @@ spec:
                           description: |-
                             Source is the URL to fetch content from.
                             Must be a valid HTTP or HTTPS URL.
+                          pattern: ^https?://.+$
                           type: string
                         timeout:
                           default: 30
@@ -422,6 +424,7 @@ spec:
                             Timeout specifies the request timeout in seconds.
                             Defaults to 30 seconds if not specified.
                           format: int32
+                          minimum: 1
                           type: integer
                       required:
                       - source
@@ -536,6 +539,7 @@ spec:
                 description: |-
                   MaxRuntime specifies the maximum runtime for the worker job (maps to max_runtime).
                   If set, takes precedence over Timeout for the worker's max_runtime parameter.
+                pattern: ^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                 type: string
               model:
                 description: |-
@@ -552,6 +556,7 @@ spec:
                 description: |-
                   PrintTimeout specifies the timeout for printing job output.
                   Maps to POST /api/v1/jobs print_timeout.
+                pattern: ^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                 type: string
               project:
                 description: |-
@@ -570,6 +575,45 @@ spec:
                   Sandbox toggles OS sandbox isolation for this job.
                   Maps to POST /api/v1/jobs sandbox.
                 type: boolean
+              stallPolicy:
+                description: |-
+                  StallPolicy controls how a stalled (alive but inactive) job run is handled.
+                  When enabled the controller waits the backoff after a stall, then stops the run and
+                  retries the same worker job with a follow-up prompt; after maxRetries stalled
+                  attempts the job is aborted (Failed, reason JobStalled). A job with a busy child
+                  process is never treated as stalled.
+                  Precedence: job stallPolicy > agent/template worker stallPolicy > cluster
+                  workerDefaults stallPolicy > built-in defaults.
+                properties:
+                  backoff:
+                    description: |-
+                      Backoff is the initial delay after a stall before acting. It doubles after each
+                      stalled attempt up to backoffMax. Default 1m.
+                    pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
+                    type: string
+                  backoffMax:
+                    description: BackoffMax caps the doubled backoff delay. Default 10m.
+                    pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
+                    type: string
+                  enabled:
+                    description: Enabled turns stalled-job handling on (default true).
+                      When false the job only gets a warning on stall, exactly as before.
+                    type: boolean
+                  maxRetries:
+                    description: |-
+                      MaxRetries is the number of stalled attempts after which the job is aborted.
+                      Default 2, max 10. Zero aborts on the first stall.
+                    format: int32
+                    maximum: 10
+                    minimum: 0
+                    type: integer
+                  threshold:
+                    description: |-
+                      Threshold is the inactivity duration after which an alive job is considered
+                      stalled. Default 20m.
+                    pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
+                    type: string
+                type: object
               templateRef:
                 description: |-
                   TemplateRef references an AgentTemplate in the same namespace.
@@ -594,6 +638,7 @@ spec:
                   If not set, the Job runs indefinitely (no timeout).
 
                   Example: "30m", "1h", "2h30m"
+                pattern: ^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                 type: string
             type: object
             x-kubernetes-validations:
@@ -735,6 +780,15 @@ spec:
               podName:
                 description: Kubernetes Pod name
                 type: string
+              queuedAt:
+                description: |-
+                  QueuedAt is when the Job first started to wait for its Agent. It is set
+                  the first time the Job is queued (for any reason) and kept unchanged
+                  while it keeps waiting, so the Job's place in the FIFO queue is stable
+                  across queue-reason changes and across the admission round trip. It is
+                  cleared when the Job is admitted to a slot.
+                format: date-time
+                type: string
               session:
                 description: |-
                   Session contains information about the OpenCode session created for this Job.
@@ -797,6 +851,54 @@ spec:
                       Format: "kubeadp/<namespace>/<job-name>"
                     type: string
                 type: object
+              stall:
+                description: Stall holds the stalled-job retry state, persisted so
+                  the controller restarts neither reset nor double-count attempts.
+                properties:
+                  abortedAt:
+                    description: AbortedAt is when the job was aborted after maxRetries
+                      stalled attempts.
+                    format: date-time
+                    type: string
+                  attempt:
+                    description: Attempt is how many stalled attempts have been acted
+                      on (kills+retries issued so far).
+                    format: int32
+                    type: integer
+                  enabled:
+                    description: Enabled records the effective stall policy enabled
+                      flag in force for this job.
+                    type: boolean
+                  lastRecoveredAt:
+                    description: LastRecoveredAt is when the job last resumed activity
+                      (a pending backoff was cancelled).
+                    format: date-time
+                    type: string
+                  lastStalledAt:
+                    description: LastStalledAt is when the job was last detected as
+                      stalled.
+                    format: date-time
+                    type: string
+                  maxRetries:
+                    description: MaxRetries is the effective retry budget for this
+                      job.
+                    format: int32
+                    type: integer
+                  message:
+                    description: Message describes the current (or last) stall state.
+                    type: string
+                  nextActionAt:
+                    description: NextActionAt is when the next stall action (retry
+                      or abort) is due, if a backoff is pending.
+                    format: date-time
+                    type: string
+                  phase:
+                    description: |-
+                      Phase is the stalled-job lifecycle phase: "" (not stalled), Waiting
+                      (stall detected, backoff pending), Recovered (activity resumed), Restarting
+                      (stopping the run and retrying), Aborted (maxRetries exhausted).
+                    type: string
+                type: object
               startTime:
                 description: Start time
                 format: date-time
@@ -816,6 +918,10 @@ spec:
                 description: Worker holds the state mirrored from the kubeadp-agent
                   worker job.
                 properties:
+                  bootId:
+                    description: BootID is the worker boot_id observed when this job
+                      status was fetched.
+                    type: string
                   branch:
                     description: Branch created for this job worktree.
                     type: string
@@ -891,8 +997,42 @@ spec:
                     - time
                     - type
                     type: object
+                  live:
+                    description: Live summarizes the worker's liveness evidence for
+                      this job.
+                    properties:
+                      childCount:
+                        description: ChildCount is the number of live descendant processes
+                          of the job, when the host exposes /proc (else null).
+                        format: int32
+                        type: integer
+                      hasBusyChild:
+                        description: |-
+                          HasBusyChild is true when the job has at least one live descendant
+                          process (positive evidence it is working even though the activity
+                          log is idle). Nil when /proc is unavailable.
+                        type: boolean
+                      lastActivityAt:
+                        description: LastActivityAt is the last time the worker observed
+                          activity for the job.
+                        format: date-time
+                        type: string
+                      pidAlive:
+                        description: PIDAlive reports whether the worker process is
+                          alive, when known.
+                        type: boolean
+                      pidStartTimeMatch:
+                        description: PIDStartTimeMatch reports whether the process
+                          start time matches the recorded job.
+                        type: boolean
+                    type: object
                   model:
                     description: Model used for execution.
+                    type: string
+                  observedAt:
+                    description: ObservedAt is when the controller last observed this
+                      job on the worker.
+                    format: date-time
                     type: string
                   pendingPermissions:
                     description: PendingPermissions count awaiting approval.

@@ -190,7 +190,8 @@ pub fn build_router_with_state(api_state: Arc<SessionsApiState>) -> Result<Route
         let state = Arc::clone(&state);
         Arc::new(move || -> Result<(), String> {
             let st = state.lock().map_err(|e| e.to_string())?;
-            crate::orchestrate::state::check_status(&st, 60.0).map_err(|e| format!("{e:?}"))
+            crate::orchestrate::state::check_daemon_readiness(&st, 60.0)
+                .map_err(|e| format!("{e:?}"))
         })
     };
     let state_metrics = {
@@ -281,7 +282,14 @@ pub fn spawn_http_server_with_state(
     let thread = std::thread::Builder::new()
         .name("http-server".to_string())
         .spawn(move || {
+            // A fixed worker-thread floor (like the worker role): the queries
+            // here -- /healthz, /readyz, /metrics and the kubelet probes --
+            // must not stall because `available_parallelism()` reports 1 under
+            // a CPU quota and one handler (a session PTY delivery, a blocking
+            // opencode HTTP poll) wedges the sole worker. Serve the merged
+            // agent-run + sessions surface on >=4 workers.
             let rt = match tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(4)
                 .enable_all()
                 .build()
             {

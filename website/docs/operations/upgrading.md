@@ -51,6 +51,96 @@ Roll back by keeping the old release running until step 5; nothing in steps 1 to
 - **RBAC.** `web-user` gains `jobs/resume` and `jobs/unrevert` and can only read the cluster configuration; the controller role no longer lists the legacy CRDs.
 - **Agent image.** Jobs no longer see the Git credentials or the secret file paths in their environment (see [Security](../security.md)); rotate Git tokens that were configured on Agents before this release.
 
+## Jobs and the sandbox: files under `/tmp` or the old `HOME` are no longer visible
+
+Job processes run in an isolated sandbox that gives every job **its own private `/tmp` and
+its own `HOME`**. If you previously expected a job to read files the Agent pod placed under
+`/tmp`, or to find configuration in the server container's `HOME`, those files are **not
+visible to jobs** — the job has its own ephemeral `/tmp` and a `HOME` of its own
+(`/data/sessions/home` with `persistence.sessions`, else a private `/tmp`).
+
+Migrate such files:
+
+1. Mount the file at a stable path **outside** `/tmp` (and outside the sandbox `HOME`),
+   for example `/etc/...` or `/srv/...`, via `podSpec.extraVolumes` +
+   `podSpec.extraVolumeMounts`.
+2. List its directory in `worker.sandbox.roPaths` so the job sandbox mounts it read-only.
+3. If a tool needs it through an environment variable, set the variable with
+   `podSpec.extraEnv` and add the variable *name* to `worker.sandbox.envAllow`.
+
+See [Agent Configuration → Job Sandbox Visibility](../features/agent-configuration.md).
+The upgrade itself is otherwise unchanged.
+
+## Upgrading to v0.2.0-fork.24 from v0.2.0-fork.23
+
+This release changes the workspace layout on Agents, changes how stalled Jobs are handled, removes one AgentSession field, and adds several status surfaces. CRD updates are required (see the table below).
+
+### Projects: the `projects/` directory and the default project repository (behaviour change)
+
+Each Agent workspace now keeps every repository checkout under a `projects/` subdirectory of the workspace instead of directly beside it, and each Project's Git contexts and the Agent's own Git-context repo are checked out there.
+
+- The default project repository lives at `<workspaceDir>/projects/workspace`. The server pod creates it on first start (`git init` on branch `main` plus an empty initial commit) if it does not exist.
+- A legacy checkout at the old direct path `<workspaceDir>/<name>` (including the old `<workspaceDir>/workspace`) is moved into the projects directory on the next server start; the data is preserved and the old path is kept as a symlink so existing absolute references keep working.
+- Mount paths that name a sub-path of a context (`mountPath: sub/dir`) or an absolute path are unchanged. A context mount path that would collide with the projects directory itself is rejected.
+- Job project resolution changed: a Job without `spec.project` and without the `kubeadp.io/project` annotation used to run in an arbitrary Git-context repository of the Agent when several existed. It now runs in the default project (`workspace`) unless exactly one repository lives below the workspace directory, in which case that repository is picked. Set `spec.project` (or the annotation) on Jobs that must run in a specific repository.
+- No action is required for the migration itself; the server pod moves legacy checkouts and keeps the symlink. Do not delete the `projects/` directory or the compatibility symlinks in a workspace you want to keep.
+
+### Jobs on an orchestrator Agent fail fast
+
+An orchestrator Agent (role `orchestrator`) does not run Jobs; the server now rejects Job submission to it immediately instead of leaving the Job stuck. Submit Jobs to worker Agents.
+
+### Stalled Jobs: retry, backoff, and abort
+
+Jobs that stop making progress are now handled by a configurable stall policy instead of only being flagged:
+
+- `spec.stallPolicy` on the Job, `spec.worker.stallPolicy` on the Agent/AgentTemplate, and `kubeadpConfig.workerDefaults.stallPolicy` (chart value `kubeadpConfig.workerDefaults.stallPolicy`) configure it. Precedence: Job > Agent/template > cluster defaults > built-in defaults.
+- Defaults: `enabled: true`, `threshold: 20m` of inactivity, `maxRetries: 2` (the Job is retried twice, then aborted and marked Failed with reason `JobStalled`), exponential backoff starting at 1m and capped at `backoffMax: 10m`.
+- A Job that has a busy child process is never considered stalled, no matter how long it has been idle otherwise.
+- Set `enabled: false` to restore the previous behaviour (the Job is only flagged as stale).
+- Stall progress is kept in `Job.status.stall` and survives controller restarts.
+
+### Queued retries are visible and cancellable
+
+A retry (and other execution-starting actions) that cannot start yet is surfaced with the `ActionQueued` condition and waits for admission — a free Agent slot, provider quota, a ready server, or a free worker parallelism slot — in the order the actions were requested. As long as the wait can still progress (the Agent is merely busy), it lasts without a time limit and can be cancelled. Only a wait that can never progress (the Agent is suspended or the server is not ready) times out after 30 minutes and is recorded as failed.
+
+### AgentSession: the `engine` field is removed (breaking)
+
+`spec.engine` is gone from the AgentSession CRD. A session always runs with the engine of the Agent it references; the applied engine is reported in `status.engine` and `status.engineReady`. Remove the field from your session manifests — submitting one is rejected. Session names that look like a Job id (eight hex characters) are rejected.
+
+### Login and engine endpoints are per engine
+
+Every engine now answers its own login flow through the Agent's worker surface (`worker/auth/start` / `auth/code` / `auth/cancel` on the Agent page): an OAuth flow for `agy`, a device-code flow for `opencode`, and a terminal flow for `claude`. A surface an engine does not support answers `501` instead of falling back to another engine's flow. The `models` endpoint is answered by the engine itself; a `501` for an unsupported listing passes through unchanged.
+
+### Quota accounting
+
+Provider quota usage is recorded when a Job or session run ends, so the mirrored quota in the Agent status updates at run end rather than at submission. Provider enforcement works without the `maxJobStarts`/`windowSeconds` start-rate pair; when no enforcement is configured the default behaviour is warn-only. `GET .../worker/quota?fresh=true` refreshes the cached snapshot.
+
+### Global instructions and what jobs can see
+
+- Orchestrator global instructions (`orchestrator.instructions.global`) and per-session instruction keys are mounted into the worker; the worker's view of them is reported on the Agent as `status.worker.instructions` and the `InstructionsLoaded` condition (`Loaded`, `NotConfigured`, `Missing`). A missing configured instruction file raises a Warning event.
+- The Agent reports whether the mounts its Jobs depend on are visible inside the job sandbox as the `MountsVisible` condition (`Visible`/`Invisible`), with findings that point at the affected mount or allow-listed environment variable. Controller-created mounts are always visible and never reported. Use `worker.sandbox.roPaths` to make extra host paths visible and `worker.sandbox.envAllow` for environment variables that must reach the job.
+
+### New orchestrator setting: legacy session prefix
+
+`orchestrator.supervisor.legacySessionPrefix` (unset by default) lets a workspace that stored its transcripts and state under a legacy prefix keep its old session id and remote prefix after the upgrade. New workspaces always use the current derivation. Set it only for Agents whose sessions were created before the current session-id scheme.
+
+### Default agent image
+
+Agents and AgentTemplates without an explicit `spec.kubeadpImage` get the new default agent image on upgrade (the pinned default moved to a newer release). Restart Agents after the upgrade so the server pod picks it up.
+
+### CRD changes in this release
+
+| Area | Change |
+|------|--------|
+| `jobs.kubeadp.io` | New `spec.stallPolicy`; new `status.stall` (phase, attempt, backoff, detection details); new `status.queuedAt` (a Job keeps its place in the queue) |
+| `agents.kubeadp.io` | New `spec.worker.stallPolicy`; new `spec.orchestrator.supervisor.legacySessionPrefix`; new `status.orchestrator` readiness fields; new `status.worker.instructions` and `bootId` |
+| `agenttemplates.kubeadp.io` | New `spec.worker.stallPolicy` |
+| `kubeadpconfigs.kubeadp.io` | New `spec.workerDefaults.stallPolicy` |
+| `agentsessions.kubeadp.io` | **Removed** `spec.engine` |
+| `projects.kubeadp.io` | Minor additions |
+
+Apply the CRDs per [Step 4](#step-4-apply-crd-updates-required) before creating resources that use the new fields.
+
 ## Upgrade Steps
 
 ### Step 1: Check Current Version
@@ -151,6 +241,7 @@ This section tracks which releases include CRD changes, so operators know when m
 
 | Version | CRD Changes | Description |
 |---------|-------------|-------------|
+| v0.2.0-fork.24 | Yes | Job stall policy (Job/Agent/AgentTemplate/KubeadpConfig), orchestrator `legacySessionPrefix`, `status.worker.instructions`/`bootId` and orchestrator readiness fields, `status.stall` on Jobs; removed `spec.engine` from AgentSession |
 | v0.0.28 | Yes         | Added `status.session` fields (sessionID, url) to Job CRD for OpenCode session integration |
 | v0.0.27 | Yes         | Added `extraVolumes` and `extraVolumeMounts` fields to `AgentPodSpec` in Agent/AgentTemplate CRDs |
 | v0.0.26 | Yes         | Removed `readOnly` field from `ShareConfig` in Agent CRD |

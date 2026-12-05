@@ -131,13 +131,20 @@ func (e *schedEnv) setPhase(name string, p kubeadpv1alpha1.JobPhase) {
 // waitingSince marks the Job as waiting (Queued phase or a waiting retry) since the given time.
 func (e *schedEnv) waitingSince(name string, queuedPhase bool, since time.Time) {
 	e.t.Helper()
+	e.waitingSinceReason(name, queuedPhase, "x", since)
+}
+
+// waitingSinceReason is waitingSince with an explicit ActionQueued/Queued reason (used to
+// distinguish the pointless waiting-for-agent waits from the busy waits).
+func (e *schedEnv) waitingSinceReason(name string, queuedPhase bool, reason string, since time.Time) {
+	e.t.Helper()
 	j := e.get(name)
 	typ := kubeadpv1alpha1.ConditionTypeActionQueued
 	if queuedPhase {
 		typ = kubeadpv1alpha1.ConditionTypeQueued
 		j.Status.Phase = kubeadpv1alpha1.JobPhaseQueued
 	}
-	j.Status.Conditions = []metav1.Condition{{Type: typ, Status: metav1.ConditionTrue, Reason: "x", Message: "x", LastTransitionTime: metav1.NewTime(since)}}
+	j.Status.Conditions = []metav1.Condition{{Type: typ, Status: metav1.ConditionTrue, Reason: reason, Message: "x", LastTransitionTime: metav1.NewTime(since)}}
 	if err := e.cl.Status().Update(context.Background(), j); err != nil {
 		e.t.Fatal(err)
 	}
@@ -256,11 +263,11 @@ func TestNewJobsAndRetriesShareOneQueue(t *testing.T) {
 	e2 := newSchedEnv(t, i32(1), nil)
 	e2.job("done", kubeadpv1alpha1.JobPhaseCompleted, retryReq("r1"))
 	e2.waitingSince("done", false, time.Now().Add(-5*time.Minute))
-	ok, err := e2.r.checkAgentCapacity(context.Background(), "ns", "ag", "new", time.Now(), 1)
+	ok, err := e2.r.checkAgentCapacity(context.Background(), "ns", "ag", "new", time.Now(), time.Now(), 1)
 	if err != nil || ok {
 		t.Fatalf("a new Job must not jump the waiting retry: ok=%v err=%v", ok, err)
 	}
-	ok, err = e2.r.checkAgentCapacity(context.Background(), "ns", "ag", "new", time.Now(), 2)
+	ok, err = e2.r.checkAgentCapacity(context.Background(), "ns", "ag", "new", time.Now(), time.Now(), 2)
 	if err != nil || !ok {
 		t.Fatalf("with a second slot the new Job starts: ok=%v err=%v", ok, err)
 	}
@@ -285,7 +292,7 @@ func TestWorkerParallelLimitIsAWaitNotAFailure(t *testing.T) {
 
 func TestRetryWaitsForTheQuotaAndCountsAsAStart(t *testing.T) {
 	e := newSchedEnv(t, nil, func(a *kubeadpv1alpha1.Agent) {
-		a.Spec.Quota = &kubeadpv1alpha1.QuotaConfig{MaxJobStarts: 1, WindowSeconds: 3600}
+		a.Spec.Quota = &kubeadpv1alpha1.QuotaConfig{MaxJobStarts: i32(1), WindowSeconds: i32(3600)}
 		a.Status.JobStartHistory = []kubeadpv1alpha1.JobStartRecord{{JobName: "x", JobNamespace: "ns", StartTime: metav1.Now()}}
 	})
 	e.job("done", kubeadpv1alpha1.JobPhaseCompleted, retryReq("r1"))
@@ -363,16 +370,49 @@ func TestWaitingRetryTimesOut(t *testing.T) {
 	old := actionQueueTimeout
 	actionQueueTimeout = time.Minute
 	defer func() { actionQueueTimeout = old }()
+
+	// A retry waiting because the Agent is busy must NOT time out: it waits without limit, like a
+	// Queued Job, stays visible and cancellable. Only a pointless wait (Agent suspended / server not
+	// ready) is dropped by the timeout.
 	e := newSchedEnv(t, i32(1), nil)
 	e.job("busy", kubeadpv1alpha1.JobPhaseRunning)
 	e.job("done", kubeadpv1alpha1.JobPhaseCompleted, retryReq("r1"))
 	e.waitingSince("done", false, time.Now().Add(-2*time.Minute))
 	j := e.run("done")
-	if a := recorded(j, "r1"); a == nil || !strings.Contains(a.Error, "timed out") {
-		t.Fatalf("actions=%+v", j.Status.Actions)
+	if a := recorded(j, "r1"); a != nil {
+		t.Fatalf("a busy wait must not be dropped by the timeout: %+v", j.Status.Actions)
 	}
-	if c := condition(j); c != nil && c.Status == metav1.ConditionTrue {
-		t.Fatalf("the waiting mark must be cleared: %+v", c)
+	if c := condition(j); c == nil || c.Status != metav1.ConditionTrue {
+		t.Fatalf("the wait must still be visible: %+v", c)
+	}
+}
+
+func TestWaitingRetryTimesOutOnlyWhenTheWaitIsPointless(t *testing.T) {
+	old := actionQueueTimeout
+	actionQueueTimeout = time.Minute
+	defer func() { actionQueueTimeout = old }()
+
+	cases := []struct {
+		name       string
+		reason     string
+		expectDrop bool
+	}{
+		{"suspended agent has no point waiting", kubeadpv1alpha1.ReasonActionWaitingForAgent, true},
+		{"busy capacity keeps waiting", kubeadpv1alpha1.ReasonActionWaitingForCapacity, false},
+		{"worker parallel limit keeps waiting", kubeadpv1alpha1.ReasonActionWaitingForWorker, false},
+		{"quota keeps waiting", kubeadpv1alpha1.ReasonActionWaitingForQuota, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newSchedEnv(t, i32(1), nil)
+			e.job("busy", kubeadpv1alpha1.JobPhaseRunning)
+			e.job("done", kubeadpv1alpha1.JobPhaseCompleted, retryReq("r1"))
+			e.waitingSinceReason("done", false, tc.reason, time.Now().Add(-2*time.Minute))
+			j := e.run("done")
+			if a := recorded(j, "r1"); (a != nil) != tc.expectDrop {
+				t.Fatalf("reason=%q expectDrop=%v got dropped=%v actions=%+v", tc.reason, tc.expectDrop, a != nil, j.Status.Actions)
+			}
+		})
 	}
 }
 
@@ -418,5 +458,33 @@ func TestWorkerParallelLimitDetection(t *testing.T) {
 	}
 	if isWorkerAtParallelLimit(&kubeadp.APIError{Status: 409, Code: "conflict", Message: "running"}) || isWorkerAtParallelLimit(nil) {
 		t.Fatal("other errors are failures")
+	}
+}
+
+func TestRemovingRetryAnnotationClearsActionQueuedAndFreesSlot(t *testing.T) {
+	e := newSchedEnv(t, i32(1), nil)
+	e.job("busy", kubeadpv1alpha1.JobPhaseRunning)
+	done := e.job("done", kubeadpv1alpha1.JobPhaseCompleted)
+	done.Annotations = map[string]string{kubeadpv1alpha1.AnnotationRetryNonce: "n1"}
+	if err := e.cl.Update(context.Background(), done); err != nil {
+		t.Fatal(err)
+	}
+
+	j := e.run("done")
+	if c := condition(j); c == nil || c.Status != metav1.ConditionTrue || c.Reason != kubeadpv1alpha1.ReasonActionWaitingForCapacity {
+		t.Fatalf("expected ActionQueued=True, got %+v", c)
+	}
+
+	// Removing the annotation must clear ActionQueued so it no longer reserves a slot.
+	delete(j.Annotations, kubeadpv1alpha1.AnnotationRetryNonce)
+	if err := e.cl.Update(context.Background(), j); err != nil {
+		t.Fatal(err)
+	}
+	j = e.run("done")
+	if c := condition(j); c == nil || c.Status != metav1.ConditionFalse {
+		t.Fatalf("expected ActionQueued=False after removing annotation, got %+v", c)
+	}
+	if _, ok := waiterSince(j); ok {
+		t.Fatal("job with cleared ActionQueued must not be a waiter")
 	}
 }

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ToastProvider } from '../../contexts/ToastContext';
 import JobActionBar from '../JobActionBar';
@@ -50,7 +50,10 @@ describe('JobActionBar retry', () => {
         </ToastProvider>
       </QueryClientProvider>,
     );
-    expect(screen.getByRole('alert')).toHaveTextContent(/lost/i);
+    // A lost job shows no error banner here (the lost explanation lives in the
+    // Worker Job panel) and must not call any worker endpoint.
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByText(/Worker actions are unavailable/i)).toBeInTheDocument();
     expect(screen.queryByText('Retry')).toBeNull();
   });
 
@@ -75,5 +78,49 @@ describe('JobActionBar retry', () => {
     );
     expect(screen.getByText('Resume')).toBeInTheDocument();
     expect(screen.queryByText('Pause')).toBeNull();
+  });
+
+  it('exports directly (no commit message) when the job has no uncommitted changes', async () => {
+    const calls: string[] = [];
+    window.fetch = vi.fn(async (input: any) => {
+      calls.push(String(input));
+      return new Response('{}', { status: 200 });
+    }) as unknown as typeof fetch;
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ToastProvider>
+          <JobActionBar namespace="ns" name="j" jobId="j1" workerStatus="done" />
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByText('Export tar.gz'));
+    await waitFor(() => expect(calls.length).toBe(1));
+    expect(calls[0]).toContain('/export');
+    expect(calls[0]).not.toContain('message=');
+  });
+
+  it('prompts for a commit message when the job has uncommitted changes and exports with ?message=', async () => {
+    const calls: string[] = [];
+    window.fetch = vi.fn(async (input: any) => {
+      calls.push(String(input));
+      return new Response('{}', { status: 200 });
+    }) as unknown as typeof fetch;
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ToastProvider>
+          <JobActionBar namespace="ns" name="j" jobId="j1" workerStatus="done" hasUncommitted />
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByText('Export tar.gz'));
+    expect(screen.getByText(/uncommitted changes/i)).toBeTruthy();
+    const textarea = screen.getByPlaceholderText('Commit message') as HTMLTextAreaElement;
+    expect(textarea.value).toBe('Export j');
+    fireEvent.change(textarea, { target: { value: 'export my work' } });
+    fireEvent.click(screen.getByText('Submit'));
+    await waitFor(() => expect(calls.length).toBe(1));
+    expect(calls[0]).toContain('/export');
+    expect(calls[0]).toContain('message=');
+    expect(new URLSearchParams(calls[0].split('?')[1] ?? '').get('message')).toBe('export my work');
   });
 });

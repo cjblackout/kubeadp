@@ -235,7 +235,8 @@ kind: Agent
 metadata:
   name: my-agent
 spec:
-  # TBD: New fields for opencode image + executor image pattern
+  # The server container runs kubeadpImage (default: the pinned kubeadp-agent image);
+  # set executorImage to run a devbox-style worker container instead.
   credentials:
     - name: api-key
       secretRef:

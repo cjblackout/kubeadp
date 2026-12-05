@@ -61,6 +61,16 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
+
+/// Process-wide sequence number making every temp file name unique per call
+/// (together with the pid), so concurrent materialisation in the same process
+/// can never share a temp file.
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+/// Serialises the read-splice-write of the witness files inside the process
+/// so concurrent sessions cannot lose each other's edits.
+static MANAGED_WRITE_LOCK: Mutex<()> = Mutex::new(());
 
 /// Environment variable selecting the global instructions file
 /// (design 6.2: `[common] instructions_file`).
@@ -196,8 +206,9 @@ pub enum MaterializeOutcome {
 
 /// Materialises the full hierarchy for a run on an engine.
 ///
-/// `engine` is one of `"claude"` or `"agy"` (anything else is treated as
-/// `"claude"`, the historical driver). `home` is the effective run home
+/// `engine` is a registered engine id (`"agy"`, `"claude"`, `"opencode"`);
+/// an unregistered id falls back to `"agy"`, the job role default (a `None`
+/// job row is agy by the legacy-row convention). `home` is the effective run home
 /// (the process `HOME` for a trusted run, the `<sandbox-home>` path the way
 /// the sandbox exposes it for a sandboxed run). `workdir` is the run's
 /// working directory. `global_text`/`per_session_text` are the already-read
@@ -229,7 +240,7 @@ pub fn materialize(
     } else if let Ok(eng) = registry.resolve(crate::engine::RunKind::Session, Some(engine), None) {
         eng.materialize_instructions(home, workdir, global_text, per_session_text, &mut log)
     } else {
-        materialize_claude(home, workdir, global_text, per_session_text, &mut log)
+        materialize_agy(home, global_text, per_session_text, &mut log)
     };
     let outcome = if written {
         MaterializeOutcome::Written
@@ -546,6 +557,10 @@ fn splice_block(existing: &str, new_block: Option<&str>) -> String {
 /// [`block_content`]); `None` removes any existing block and never creates a
 /// file that does not exist.
 fn write_managed(path: &Path, inner: Option<String>) -> Result<bool, String> {
+    // Hold the lock across read-splice-write: two concurrent sessions
+    // materialising into the same witness file must not lose each other's
+    // block edit (the read and the write are one critical section).
+    let _lock = MANAGED_WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let existing = std::fs::read_to_string(path).unwrap_or_default();
     let new_block = inner.as_ref().map(|i| render_block(i));
     let out = splice_block(&existing, new_block.as_deref());
@@ -564,17 +579,17 @@ fn write_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
             .map_err(|e| format!("failed to create {}: {}", parent.display(), e))?;
     }
     let tmp = path.with_extension(format!(
-        "tmp-{}-{}",
+        "tmp-{}-{}-{}",
         path.extension()
             .map(|e| e.to_string_lossy().to_string())
             .unwrap_or_else(|| "instructions".to_string()),
-        std::process::id()
+        std::process::id(),
+        TMP_SEQ.fetch_add(1, Ordering::Relaxed)
     ));
     let write = || -> Result<(), String> {
         let mut file = std::fs::OpenOptions::new()
             .write(true)
-            .create(true)
-            .truncate(true)
+            .create_new(true)
             .open(&tmp)
             .map_err(|e| format!("failed to create temp file {}: {}", tmp.display(), e))?;
         file.write_all(data)
@@ -649,6 +664,10 @@ fn inject_entry(
             }
         }
     }
+    // Same critical section as [`write_managed`]: the read-splice-write of the
+    // witness file is serialised so concurrent sessions on the same workdir
+    // cannot lose each other's edits. The git checks above stay unlocked.
+    let _lock = MANAGED_WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let existing = std::fs::read_to_string(target).unwrap_or_default();
     let new_block = inner.as_ref().map(|i| render_block(i));
     let out = splice_block(&existing, new_block.as_deref());
@@ -729,7 +748,7 @@ pub fn job_materialize(
     meta: &crate::core::job::JobMetadata,
     log_path: &Path,
 ) {
-    let engine = meta.engine.as_deref().unwrap_or("claude");
+    let engine = meta.engine.as_deref().unwrap_or("agy");
     use crate::core::hindsight::append_to_log_file;
     let global = match read(&global_instructions_path()) {
         ReadOutcome::None => None,
@@ -1203,6 +1222,84 @@ mod tests {
             None,
         );
         assert_eq!(before, std::fs::read(&g).unwrap());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_claude_global_concurrent_materialise_16_threads() {
+        // 16 sessions materialise the SAME global witness file in one process
+        // (the live failure mode at orchestrator start): no thread may error,
+        // the final file must hold exactly the managed block with the right
+        // content, and no temp file may be left behind.
+        let root = unique_temp_dir("claude-conc");
+        let home = root.join("home");
+        let work = root.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        git_init(&work);
+        let global_src = root.join("global.md");
+        std::fs::write(&global_src, "global rule\n").unwrap();
+
+        let home: &Path = &home;
+        let work: &Path = &work;
+        let global_src: &Path = &global_src;
+
+        for round in 0..8 {
+            std::thread::scope(|s| {
+                for t in 0..16usize {
+                    s.spawn(move || {
+                        let (outcome, log) = materialize(
+                            "claude",
+                            home,
+                            work,
+                            Some((
+                                global_src.to_path_buf(),
+                                format!("global rule (t{t}) round {round}\n"),
+                            )),
+                            None,
+                        );
+                        assert!(
+                            !log.iter().any(|l| l.starts_with("ERROR")),
+                            "round {round} thread {t}: concurrent write error: {log:?}"
+                        );
+                        assert_eq!(
+                            outcome,
+                            MaterializeOutcome::Written,
+                            "round {round} thread {t}"
+                        );
+                    });
+                }
+            });
+            // After every round the file must hold one well-formed block.
+            let gfile = std::fs::read_to_string(home.join(".claude/CLAUDE.md")).unwrap_or_default();
+            let gblock = block_text(&gfile)
+                .unwrap_or_else(|| panic!("round {round}: no managed block: {gfile:?}"));
+            assert!(
+                gblock.contains("global rule"),
+                "round {round}: block content lost: {gblock:?}"
+            );
+            for entry in std::fs::read_dir(home.join(".claude")).unwrap() {
+                let name = entry.unwrap().file_name().to_string_lossy().to_string();
+                assert!(
+                    name == "CLAUDE.md",
+                    "round {round}: leftover temp file {name:?} in .claude"
+                );
+            }
+        }
+
+        // Final content: exactly one block, no duplicates, no cross-thread loss
+        // beyond the last-writer-wins inner text.
+        let gfile = std::fs::read_to_string(home.join(".claude/CLAUDE.md")).unwrap();
+        assert_eq!(
+            gfile.matches(BLOCK_BEGIN).count(),
+            1,
+            "block duplicated: {gfile:?}"
+        );
+        assert_eq!(
+            gfile.matches(BLOCK_END).count(),
+            1,
+            "block duplicated: {gfile:?}"
+        );
+        assert!(gfile.contains("global rule (t"), "final: {gfile:?}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

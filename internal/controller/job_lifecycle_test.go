@@ -270,6 +270,66 @@ func TestStopAnnotationStopsRunningJobAndKillsWorkerJob(t *testing.T) {
 	}
 }
 
+// A timed-out Job whose worker job was never mirrored (status.worker still nil)
+// must still end up with status.worker.status = "killed" after the kill, so the
+// finished Job records that its worker job was stopped.
+func TestTimeoutWithNoWorkerMirrorRecordsKilled(t *testing.T) {
+	fw, scheme, objs := lifecycleFixture(t)
+	fw.AddJob(&kubeadp.Job{JobID: "w-timeout", Status: "running", Engine: "opencode"})
+
+	past := metav1.NewTime(time.Now().Add(-10 * time.Minute))
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:       "j-timeout-nomirror",
+			Namespace:  "default",
+			Finalizers: []string{kubeadpv1alpha1.WorkerJobFinalizer},
+		},
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"},
+			Timeout:  &metav1.Duration{Duration: 5 * time.Minute},
+		},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase:     kubeadpv1alpha1.JobPhaseRunning,
+			JobID:     "w-timeout",
+			StartTime: &past,
+			// A fully-running job has a Pod; without one, Reconcile treats a
+			// Running job as incomplete and initializes it instead of reaching
+			// the timeout path.
+			PodName: "j-timeout-nomirror-pod",
+			// No Worker mirror: the worker job id is known but the status was never read.
+		},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).WithObjects(append(objs, job)...).Build()
+	r := &JobReconciler{Client: cl, Scheme: scheme, Recorder: events.NewFakeRecorder(10)}
+	key := types.NamespacedName{Name: "j-timeout-nomirror", Namespace: "default"}
+
+	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: key}); err != nil {
+		t.Fatal(err)
+	}
+	var got kubeadpv1alpha1.Job
+	if err := cl.Get(context.Background(), key, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Status.Phase != kubeadpv1alpha1.JobPhaseCompleted {
+		t.Fatalf("expected timed-out Job Completed, got %q: %+v", got.Status.Phase, got.Status.Conditions)
+	}
+	if c := meta.FindStatusCondition(got.Status.Conditions, kubeadpv1alpha1.ConditionTypeStopped); c == nil || c.Reason != kubeadpv1alpha1.ReasonTimeout {
+		t.Fatalf("expected Stopped/Timeout condition, got %+v", got.Status.Conditions)
+	}
+	if got.Status.Worker == nil || got.Status.Worker.Status != "killed" {
+		t.Fatalf("the timed-out Job must mirror worker.status=killed even without a prior mirror: %+v", got.Status.Worker)
+	}
+	killed := false
+	for _, rec := range fw.Requests() {
+		if rec.Method == "POST" && strings.HasSuffix(rec.Path, "/jobs/w-timeout/kill") {
+			killed = true
+		}
+	}
+	if !killed {
+		t.Fatalf("the worker job was not killed; requests: %+v", fw.Requests())
+	}
+}
+
 func TestAttachedJobHonorsStopAnnotationAndTimeout(t *testing.T) {
 	fw, scheme, objs := lifecycleFixture(t)
 	fw.AddJob(&kubeadp.Job{JobID: "w-attached", Status: "running", Engine: "opencode"})
@@ -423,5 +483,173 @@ func TestSubmitPodFailedBeforeJobIDLearned(t *testing.T) {
 	}
 	if c := meta.FindStatusCondition(got.Status.Conditions, kubeadpv1alpha1.ConditionTypeSucceeded); c == nil || c.Reason != kubeadpv1alpha1.ReasonSubmitFailed {
 		t.Fatalf("expected Succeeded=False with ReasonSubmitFailed, got %+v", got.Status.Conditions)
+	}
+}
+
+func TestTimeoutBeforeJobIDBoundBindsFromPodLogAndKillsWorkerJob(t *testing.T) {
+	fw, scheme, objs := lifecycleFixture(t)
+	fw.AddJob(&kubeadp.Job{JobID: "w-timeout", Status: "running", Engine: "opencode"})
+
+	start := metav1.NewTime(time.Now().Add(-5 * time.Second))
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "j-to", Namespace: "default"},
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"},
+			Timeout:  &metav1.Duration{Duration: 1 * time.Second},
+		},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase:     kubeadpv1alpha1.JobPhaseRunning,
+			PodName:   "j-to-pod",
+			StartTime: &start,
+		},
+	}
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "j-to-pod", Namespace: "default"},
+		Status:     corev1.PodStatus{Phase: corev1.PodRunning},
+	}
+
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).WithObjects(append(objs, job, pod)...).Build()
+	r := &JobReconciler{
+		Client:   cl,
+		Scheme:   scheme,
+		Recorder: events.NewFakeRecorder(10),
+		PodLogReader: func(_ context.Context, ns, p, c string, _ int64) (string, error) {
+			return "[job-submit] job created: w-timeout\n", nil
+		},
+	}
+	key := types.NamespacedName{Name: "j-to", Namespace: "default"}
+	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: key}); err != nil {
+		t.Fatal(err)
+	}
+
+	var got kubeadpv1alpha1.Job
+	if err := cl.Get(context.Background(), key, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Status.JobID != "w-timeout" {
+		t.Fatalf("expected JobID w-timeout, got %q", got.Status.JobID)
+	}
+	if got.Status.Worker == nil || got.Status.Worker.Status != "killed" {
+		t.Fatalf("expected worker status killed, got %+v", got.Status.Worker)
+	}
+	if got.Status.Phase != kubeadpv1alpha1.JobPhaseCompleted {
+		t.Fatalf("expected Phase Completed, got %s", got.Status.Phase)
+	}
+	killed := false
+	for _, rec := range fw.Requests() {
+		if rec.Method == "POST" && strings.HasSuffix(rec.Path, "/jobs/w-timeout/kill") {
+			killed = true
+		}
+	}
+	if !killed {
+		t.Fatalf("expected worker job w-timeout to be killed; requests: %+v", fw.Requests())
+	}
+}
+
+func TestStopBeforeJobIDBoundBindsFromTerminationMessageAndKillsWorkerJob(t *testing.T) {
+	fw, scheme, objs := lifecycleFixture(t)
+	fw.AddJob(&kubeadp.Job{JobID: "w-stop", Status: "running", Engine: "opencode"})
+
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        "j-stop",
+			Namespace:   "default",
+			Annotations: map[string]string{AnnotationStop: "true"},
+		},
+		Spec: kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase:   kubeadpv1alpha1.JobPhaseRunning,
+			PodName: "j-stop-pod",
+		},
+	}
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "j-stop-pod", Namespace: "default"},
+		Status: corev1.PodStatus{
+			Phase: corev1.PodSucceeded,
+			ContainerStatuses: []corev1.ContainerStatus{
+				{
+					Name: jobSubmitContainerName,
+					State: corev1.ContainerState{
+						Terminated: &corev1.ContainerStateTerminated{
+							Message: `{"jobId":"w-stop"}`,
+						},
+					},
+				},
+			},
+		},
+	}
+
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).WithObjects(append(objs, job, pod)...).Build()
+	r := &JobReconciler{Client: cl, Scheme: scheme, Recorder: events.NewFakeRecorder(10)}
+	key := types.NamespacedName{Name: "j-stop", Namespace: "default"}
+	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: key}); err != nil {
+		t.Fatal(err)
+	}
+
+	var got kubeadpv1alpha1.Job
+	if err := cl.Get(context.Background(), key, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Status.JobID != "w-stop" {
+		t.Fatalf("expected JobID w-stop, got %q", got.Status.JobID)
+	}
+	if got.Status.Worker == nil || got.Status.Worker.Status != "killed" {
+		t.Fatalf("expected worker status killed, got %+v", got.Status.Worker)
+	}
+	killed := false
+	for _, rec := range fw.Requests() {
+		if rec.Method == "POST" && strings.HasSuffix(rec.Path, "/jobs/w-stop/kill") {
+			killed = true
+		}
+	}
+	if !killed {
+		t.Fatalf("expected worker job w-stop to be killed; requests: %+v", fw.Requests())
+	}
+}
+
+func TestTimeoutRequeuesBrieflyWhileSubmitPodRunningWithoutJobID(t *testing.T) {
+	_, scheme, objs := lifecycleFixture(t)
+
+	start := metav1.NewTime(time.Now().Add(-2 * time.Second))
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "j-wait", Namespace: "default"},
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"},
+			Timeout:  &metav1.Duration{Duration: 1 * time.Second},
+		},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase:     kubeadpv1alpha1.JobPhaseRunning,
+			PodName:   "j-wait-pod",
+			StartTime: &start,
+		},
+	}
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "j-wait-pod", Namespace: "default"},
+		Status:     corev1.PodStatus{Phase: corev1.PodRunning},
+	}
+
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).WithObjects(append(objs, job, pod)...).Build()
+	r := &JobReconciler{
+		Client:   cl,
+		Scheme:   scheme,
+		Recorder: events.NewFakeRecorder(10),
+		PodLogReader: func(_ context.Context, ns, p, c string, _ int64) (string, error) {
+			return "", nil
+		},
+	}
+	key := types.NamespacedName{Name: "j-wait", Namespace: "default"}
+	res, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: key})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.RequeueAfter <= 0 {
+		t.Fatalf("expected RequeueAfter > 0 while submit pod is still running without jobId, got %+v", res)
+	}
+	var got kubeadpv1alpha1.Job
+	if err := cl.Get(context.Background(), key, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Status.Phase != kubeadpv1alpha1.JobPhaseRunning {
+		t.Fatalf("expected Job to remain Running while waiting for jobId, got %s", got.Status.Phase)
 	}
 }

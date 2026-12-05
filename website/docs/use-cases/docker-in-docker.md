@@ -324,7 +324,7 @@ fi
 
 ### Docker Build Cache Persistence
 
-When using DinD with [persistence](persistence.md), Docker's build cache and image layers are stored in tmpfs by default and lost on restart. To persist them, use `--data-root` to point Docker's data directory to a PVC-backed path:
+When using DinD with [persistence](../features/persistence.md), Docker's build cache and image layers are stored in tmpfs by default and lost on restart. To persist them, use `--data-root` to point Docker's data directory to a PVC-backed path:
 
 ```bash
 # Configure in dockerd startup (modify docker-lazy-init.sh)
@@ -350,7 +350,7 @@ DEOF
 
 ### Network Proxy
 
-Docker daemon inherits proxy settings from the environment. You can also configure them via [proxy settings](enterprise.md) in the Agent spec, which are automatically injected as environment variables into the container. For Docker-specific proxy configuration, add to `/etc/docker/daemon.json`.
+Docker daemon inherits proxy settings from the environment. You can also configure them via [proxy settings](../features/enterprise.md) in the Agent spec, which are automatically injected as environment variables into the container. For Docker-specific proxy configuration, add to `/etc/docker/daemon.json`.
 
 ### Alternative: Image-Build-Only (No Daemon)
 

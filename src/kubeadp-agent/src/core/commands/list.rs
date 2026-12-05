@@ -6,14 +6,14 @@ use serde_json::json;
 use crate::core::activity;
 use crate::core::args::ListArgs;
 use crate::core::config::Config;
-use crate::core::job::{compute_status, list_jobs, JobMetadata, JobStatus};
+use crate::core::job::{compute_and_persist_status, list_jobs, JobMetadata, JobStatus};
 use crate::core::output::CommandOutput;
 
 /// The engines a job row can report. Legacy rows (written before engine
 /// selection existed) have `engine == None` and are agy jobs by definition
 /// (the same default `compute_status` applies), so `agy` matches both explicit
 /// agy rows and `None`/legacy rows.
-const VALID_ENGINES: &[&str] = &["agy", "claude"];
+const VALID_ENGINES: &[&str] = &["agy", "claude", "opencode"];
 
 /// The effective engine label of a job row for display and filtering.
 fn effective_engine(job: &JobMetadata) -> &str {
@@ -120,26 +120,29 @@ pub fn run_filtered(
         .as_deref()
         .map(str::trim)
         .filter(|p| !p.is_empty());
-    let jobs: Vec<JobMetadata> = list_jobs(&config.state_root, project_filter)?
+    let mut jobs: Vec<JobMetadata> = list_jobs(&config.state_root, project_filter)?
         .into_iter()
         .filter(|job| keep(job))
         .collect();
 
-    // Compute each job's (live) status once: it drives both the --status
-    // filter and the display (including the running-job stall markers).
-    let rows: Vec<(&JobMetadata, JobStatus)> = jobs
-        .iter()
-        .map(|job| (job, compute_status(job, &config.state_root)))
+    // Compute each job's (live) status once (persisting terminal transitions):
+    // it drives both the --status filter and the display.
+    let rows: Vec<(JobMetadata, JobStatus)> = jobs
+        .iter_mut()
+        .map(|job| {
+            let status = compute_and_persist_status(job, &config.state_root);
+            (job.clone(), status)
+        })
         .collect();
     let status_filter = parse_status_filter(&args.status)?;
-    let rows: Vec<(&JobMetadata, JobStatus)> = match &status_filter {
+    let rows: Vec<(JobMetadata, JobStatus)> = match &status_filter {
         Some(set) => rows.into_iter().filter(|(_, s)| set.contains(s)).collect(),
         None => rows,
     };
     // Engine filter (ANDs with project and status). `agy` also matches
     // legacy `engine IS NULL` rows, which are agy jobs by definition.
     let engine_filter = parse_engine_filter(&args.engine)?;
-    let rows: Vec<(&JobMetadata, JobStatus)> = match &engine_filter {
+    let rows: Vec<(JobMetadata, JobStatus)> = match &engine_filter {
         Some(engine) => rows
             .into_iter()
             .filter(|(job, _)| effective_engine(job) == engine.as_str())
@@ -210,7 +213,13 @@ pub fn run_filtered(
                 ))
                 .unwrap_or(std::time::UNIX_EPOCH);
             let log_path = JobMetadata::log_path(&config.state_root, &job.job_id);
-            let act = activity::collect_activity(&log_path, &job.worktree_path, job.pid, fallback);
+            let act = activity::collect_activity_with_home(
+                &log_path,
+                &job.worktree_path,
+                job.pid,
+                fallback,
+                Some(&config.sandbox_home),
+            );
             let threshold = std::time::Duration::from_secs(config.stall_minutes * 60);
             let stall = activity::assess_stall(
                 act.last_activity,
@@ -273,10 +282,13 @@ pub fn run_filtered(
             None => (String::from("-"), None, false),
         };
 
+        // The default project is not a listed project: show jobs that run on
+        // it as having no project (matches the `job_to_json` mapping).
+        let display_project = crate::core::workspace_layout::display_project(&job.project);
         output.push_out(format!(
             "{:<10} {:<16} {:<16} {:<20} {:<8} {:<10} {:<6} {}",
             job.job_id,
-            job.project,
+            display_project,
             running_status_str,
             created_str,
             age_str,
@@ -285,8 +297,12 @@ pub fn run_filtered(
             truncated_prompt
         ));
 
-        let mut entry = serde_json::to_value(job)?;
-        entry["status"] = json!(status.as_str());
+        let mut entry = crate::core::job::job_to_json_with_home(
+            job,
+            status,
+            &config.state_root,
+            Some(&config.sandbox_home),
+        )?;
         // Additive keys for every job (old clients ignore them): elapsed
         // since creation, seconds since the last activity anchor (null when
         // the job is not running or has no anchor), and the stall flag
@@ -356,6 +372,9 @@ mod tests {
             hindsight_query: None,
             sandbox_info: None,
             engine: None,
+            finished_at: None,
+
+            forked_from: None,
         };
         meta.save(state_root).unwrap();
         if let Some(line) = log_line {
@@ -570,7 +589,10 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             sandbox_info: None,
+            finished_at: None,
             engine: engine.map(str::to_string),
+
+            forked_from: None,
         };
         meta.save(state_root).unwrap();
     }
@@ -831,6 +853,16 @@ mod tests {
                     .expect("key must exist")
                     .is_null(),
                 "last_activity_seconds is null for non-running jobs: {job}"
+            );
+            // The worktree git facts are status-route-only: the list route must
+            // not carry them (a git call per job would stall under load).
+            assert!(
+                job.get("commit").is_none(),
+                "list entries must not carry a commit field: {job}"
+            );
+            assert!(
+                job.get("commits").is_none(),
+                "list entries must not carry a commits field: {job}"
             );
         }
     }

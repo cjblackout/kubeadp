@@ -69,6 +69,7 @@ spec:
                   CheckInterval defines how often the controller re-validates
                   asset availability (images, skills, plugins).
                   If not specified, the controller defaults to 10 minutes.
+                pattern: ^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                 type: string
               images:
                 description: |-

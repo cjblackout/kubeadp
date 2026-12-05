@@ -78,6 +78,7 @@ type ProjectSpec struct {
 
 // ProjectExternalSecret describes a Secret kept in sync from an external store by the External
 // Secrets Operator.
+// +kubebuilder:validation:XValidation:rule="(has(self.data) && size(self.data) > 0) || (has(self.dataFrom) && size(self.dataFrom) > 0)",message="at least one of data or dataFrom is required"
 type ProjectExternalSecret struct {
 	// Name of the entry; the Secret is named <project>-<name>.
 	// +required
@@ -91,6 +92,8 @@ type ProjectExternalSecret struct {
 
 	// RefreshInterval is how often the store is read again (default 1h).
 	// +optional
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:Pattern=`^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
 	RefreshInterval *metav1.Duration `json:"refreshInterval,omitempty"`
 
 	// Data maps keys of the store to keys of the Secret.

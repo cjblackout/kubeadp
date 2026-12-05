@@ -309,7 +309,19 @@ pub fn admit(config: &Config, engine: &str, model: Option<&str>) -> QuotaDecisio
             .iter()
             .any(|(_, ts)| now_ts.saturating_sub(*ts) as u64 >= policy.min_refresh_interval_secs);
 
-    let snapshots: Vec<QuotaSnapshot> = if needs_refresh {
+    let snapshots: Vec<QuotaSnapshot> = if policy.budgets.has_any() {
+        // Configured budgets are enforced locally from the usage ledger for every
+        // engine (the ledger is recomputed live, so the native probe is bypassed
+        // and would otherwise shadow the budget window).
+        match snapshot_from_ledger(&conn, engine, &policy.account_key, &policy.budgets, now) {
+            Ok(snap) => {
+                refreshed = true;
+                let _ = upsert_snapshot(&conn, &snap, now_ts);
+                vec![snap]
+            }
+            Err(_) => cached.into_iter().map(|(s, _)| s).collect(),
+        }
+    } else if needs_refresh {
         match engine {
             "agy" => match refresh_agy(config, &policy.account_key) {
                 Ok(snaps) => {

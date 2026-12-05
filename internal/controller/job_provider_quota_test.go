@@ -88,8 +88,8 @@ func newProviderQuotaJobReconciler(t *testing.T, snap *kubeadp.QuotaSnapshot) (*
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
 			Quota: &kubeadpv1alpha1.QuotaConfig{
-				MaxJobStarts:  10,
-				WindowSeconds: 3600,
+				MaxJobStarts:  int32Ptr(10),
+				WindowSeconds: int32Ptr(3600),
 				Provider:      quotaGateProvider(kubeadpv1alpha1.QuotaEnforcementWarn),
 			},
 		},
@@ -254,6 +254,71 @@ func TestInitializeJob_ProviderQuotaAuditProceeds(t *testing.T) {
 		t.Fatalf("expected no quota-warning label in Audit mode")
 	}
 	_ = fw
+}
+
+// TestCheckAgentQuotaProviderOnlyIsNoOp asserts that a provider-only quota
+// (no maxJobStarts/windowSeconds pair) is admitted by checkAgentQuota even when
+// the Agent has a full start history, and that it must not be treated as a
+// start-rate limit.
+func TestCheckAgentQuotaProviderOnlyIsNoOp(t *testing.T) {
+	ctx := context.Background()
+	agent := &kubeadpv1alpha1.Agent{
+		Status: kubeadpv1alpha1.AgentStatus{
+			JobStartHistory: []kubeadpv1alpha1.JobStartRecord{
+				{JobName: "a", JobNamespace: "ns", StartTime: metav1.Now()},
+				{JobName: "b", JobNamespace: "ns", StartTime: metav1.Now()},
+			},
+		},
+	}
+	quota := &kubeadpv1alpha1.QuotaConfig{
+		Provider: quotaGateProvider(kubeadpv1alpha1.QuotaEnforcementWarn),
+	}
+
+	r := &JobReconciler{}
+	has, delay, err := r.checkAgentQuota(ctx, agent, quota)
+	if err != nil {
+		t.Fatalf("checkAgentQuota: %v", err)
+	}
+	if !has {
+		t.Fatal("provider-only quota must not rate-limit job starts")
+	}
+	if delay != 0 {
+		t.Fatalf("expected no requeue delay for provider-only quota, got %v", delay)
+	}
+}
+
+// TestRecordJobStartProviderOnlyIsNoOp asserts that a provider-only quota
+// records no start history (the sliding-window history only exists when both
+// maxJobStarts and windowSeconds are configured).
+func TestRecordJobStartProviderOnlyIsNoOp(t *testing.T) {
+	ctx := context.Background()
+	agent := &kubeadpv1alpha1.Agent{}
+	job := &kubeadpv1alpha1.Job{ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "ns"}}
+	quota := &kubeadpv1alpha1.QuotaConfig{
+		Provider: quotaGateProvider(kubeadpv1alpha1.QuotaEnforcementWarn),
+	}
+
+	scheme := runtime.NewScheme()
+	if err := kubeadpv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("add scheme: %v", err)
+	}
+	c := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(agent).
+		WithStatusSubresource(agent).
+		Build()
+	r := &JobReconciler{Client: c, Scheme: scheme}
+
+	if err := r.recordJobStart(ctx, agent, job, quota); err != nil {
+		t.Fatalf("recordJobStart: %v", err)
+	}
+	var updated kubeadpv1alpha1.Agent
+	if err := c.Get(ctx, types.NamespacedName{Name: agent.Name, Namespace: agent.Namespace}, &updated); err != nil {
+		t.Fatalf("get agent: %v", err)
+	}
+	if len(updated.Status.JobStartHistory) != 0 {
+		t.Fatalf("provider-only quota must record no start history, got %+v", updated.Status.JobStartHistory)
+	}
 }
 
 // metaIsStatusConditionTrue is a tiny helper to avoid importing metav1 twice.

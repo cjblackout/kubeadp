@@ -595,6 +595,38 @@ website-build: ## Build website for production
 	cd website && pnpm build
 .PHONY: website-build
 
+stress-selfcheck: ## Run offline self-check for stress and UI suites
+	bash tests/stress/test-harness.sh
+	bash tests/stress/lint-cases.sh
+	bash tests/stress/run.sh --dry-run --per-case-timeout 5 >/dev/null
+	node tests/ui/build-mcp.js --check
+	@for f in tests/ui/.generated/*.js; do node --check "$$f" || exit 1; done
+.PHONY: stress-selfcheck
+
+##@ System Test Suite (tests/system)
+
+# Journey suite for the second-generation test design (KA-106).
+# Python 3 standard library only; no pytest, no product builds.
+# system-test runs the journeys against a real cluster (kubectl + KUBEADP_API_BASE/TOKEN)
+# or offline with --fake. system-selfproof is the negative-control gate: every case
+# must FAIL against the fault-injecting stub, so a case that passes there is a
+# non-detecting case and the run fails.
+system-test: ## Run the system journey suite (real cluster; add --fake for offline)
+	python3 tests/system/runner/run.py $(SYSTEM_TEST_ARGS)
+.PHONY: system-test
+
+system-selfproof: ## Negative control: every case must fail against the fault-injecting stub
+	python3 tests/system/runner/run.py --self-proof
+.PHONY: system-selfproof
+
+system-matrix: ## Regenerate tests/system/matrix.yaml from the product and check for holes
+	python3 tests/system/matrix_gen.py
+.PHONY: system-matrix
+
+system-lint: ## Lint journeys + matrix for rules 1 and 4
+	python3 tests/system/runner/lint.py
+.PHONY: system-lint
+
 ##@ Help
 
 # Display this help

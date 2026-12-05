@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"sort"
 	"time"
@@ -219,7 +220,6 @@ func agentToResponse(agent *kubeadpv1alpha1.Agent) types.AgentResponse {
 			WindowSeconds: agent.Spec.Quota.WindowSeconds,
 		}
 	}
-
 	if agent.Spec.Standby != nil {
 		resp.Standby = &types.StandbyInfo{
 			IdleTimeout: agent.Spec.Standby.IdleTimeout.Duration.String(),
@@ -243,6 +243,8 @@ func agentToResponse(agent *kubeadpv1alpha1.Agent) types.AgentResponse {
 		}
 		resp.Share = shareInfo
 	}
+
+	resp.Persistence = agent.Spec.Persistence
 
 	resp.Conditions = conditionsToResponse(agent.Status.Conditions)
 
@@ -270,8 +272,31 @@ func agentToResponse(agent *kubeadpv1alpha1.Agent) types.AgentResponse {
 	resp.Config = rawExtensionToMap(agent.Spec.Config)
 	resp.Engine = agent.Spec.Engine
 	resp.Role = roleOrNil(agent.Spec.Role)
+	resp.PeerGroup = agent.Spec.PeerGroup
 	resp.Worker = agent.Spec.Worker
 	resp.WorkerStatus = agent.Status.Worker
+	resp.Orchestrator = agent.Spec.Orchestrator
+	resp.OrchestratorStatus = agent.Status.Orchestrator
+	if agent.Status.Quota != nil || (agent.Spec.Quota != nil && agent.Spec.Quota.Provider != nil) {
+		qs := &types.AgentQuotaSummary{Enforcement: kubeadpv1alpha1.QuotaEnforcementOff}
+		if agent.Spec.Quota != nil && agent.Spec.Quota.Provider != nil {
+			qs.Enforcement = agent.Spec.Quota.Provider.Enforcement
+			if qs.Enforcement == "" {
+				qs.Enforcement = kubeadpv1alpha1.QuotaEnforcementWarn
+			}
+		}
+		if agent.Status.Quota != nil {
+			if agent.Status.Quota.Enforcement != "" {
+				qs.Enforcement = agent.Status.Quota.Enforcement
+			}
+			v := agent.Status.Quota.CanUsePercent
+			qs.CanUsePercent = &v
+			if agent.Status.Quota.LastDecision != nil && agent.Status.Quota.LastDecision.WouldDeny {
+				qs.Violation = true
+			}
+		}
+		resp.QuotaStatus = qs
+	}
 
 	return resp
 }
@@ -314,6 +339,7 @@ func (h *AgentHandler) Create(w http.ResponseWriter, r *http.Request) {
 	k8sClient := h.getClient(ctx)
 
 	var req types.CreateAgentRequest
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20) // 1 MiB limit
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid request body", err.Error())
 		return
@@ -360,8 +386,8 @@ func (h *AgentHandler) Create(w http.ResponseWriter, r *http.Request) {
 
 	if req.Standby != nil {
 		d, err := time.ParseDuration(req.Standby.IdleTimeout)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, "Invalid standby.idleTimeout format", fmt.Sprintf("expected Go duration (e.g. 30m, 1h): %v", err))
+		if err != nil || d <= 0 {
+			writeError(w, http.StatusBadRequest, "Invalid standby.idleTimeout format", "expected a positive Go duration (e.g. 30m, 1h)")
 			return
 		}
 		agent.Spec.Standby = &kubeadpv1alpha1.StandbyConfig{
@@ -418,6 +444,9 @@ func (h *AgentHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Worker != nil {
 		agent.Spec.Worker = req.Worker
+	}
+	if req.Orchestrator != nil {
+		agent.Spec.Orchestrator = req.Orchestrator
 	}
 
 	if err := k8sClient.Create(ctx, agent); err != nil {
@@ -532,7 +561,7 @@ func (h *AgentHandler) GetShare(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if agent.Status.Share != nil {
+	if resp.Enabled && agent.Status.Share != nil {
 		resp.Active = agent.Status.Share.Active
 	}
 
@@ -564,6 +593,7 @@ func (h *AgentHandler) UpdateShare(w http.ResponseWriter, r *http.Request) {
 	k8sClient := h.defaultClient
 
 	var req types.UpdateShareRequest
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20) // 1 MiB limit
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid request body", err.Error())
 		return
@@ -579,6 +609,13 @@ func (h *AgentHandler) UpdateShare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	for _, entry := range req.AllowedIPs {
+		if _, _, err := net.ParseCIDR(entry); err != nil && net.ParseIP(entry) == nil {
+			writeError(w, http.StatusBadRequest, "Invalid allowedIPs entry", fmt.Sprintf("%q is not a valid IP address or CIDR", entry))
+			return
+		}
+	}
+
 	shareConfig := &kubeadpv1alpha1.ShareConfig{
 		Enabled:    req.Enabled,
 		AllowedIPs: req.AllowedIPs,
@@ -586,8 +623,8 @@ func (h *AgentHandler) UpdateShare(w http.ResponseWriter, r *http.Request) {
 
 	if req.ExpiresIn != "" {
 		d, err := time.ParseDuration(req.ExpiresIn)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, "Invalid expiresIn format", fmt.Sprintf("expected Go duration (e.g. 1h, 24h): %v", err))
+		if err != nil || d <= 0 {
+			writeError(w, http.StatusBadRequest, "Invalid expiresIn format", "expected a positive Go duration (e.g. 1h, 24h)")
 			return
 		}
 		expiresAt := metav1.NewTime(time.Now().Add(d))

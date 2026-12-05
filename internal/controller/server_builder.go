@@ -335,13 +335,9 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		{Name: "AGENT_RUN_API_LISTEN", Value: fmt.Sprintf("0.0.0.0:%d", port)},
 	}
 
-	// Engine default resolution (M4)
-	defaultEngine := "opencode"
-	if agentCfg.engine != nil && *agentCfg.engine != "" {
-		defaultEngine = string(*agentCfg.engine)
-	} else if agentCfg.worker != nil && agentCfg.worker.DefaultEngine != nil && *agentCfg.worker.DefaultEngine != "" {
-		defaultEngine = string(*agentCfg.worker.DefaultEngine)
-	}
+	// Engine default resolution (M4): the single engine this Agent's daemon
+	// runs on, shared with the orchestrator path.
+	defaultEngine := agentCfg.resolveDefaultEngine()
 	envVars = append(envVars, corev1.EnvVar{
 		Name:  "AGENT_RUN_DEFAULT_ENGINE",
 		Value: defaultEngine,
@@ -786,7 +782,7 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 	applyExtraEnvAndSystemOverrides(initContainers, &envVars, agentCfg)
 
 	// Inject secret env vars from rendered worker config (e.g. AGENT_RUN_HINDSIGHT_API_KEY, proxy)
-	rendered := RenderWorkerConfig(agent, nil, sysCfg.clusterConfig)
+	rendered := RenderWorkerConfig(agent, agentCfg.template, sysCfg.clusterConfig)
 	for _, env := range rendered.EnvVars {
 		envVars = append(envVars, env)
 	}
@@ -935,6 +931,10 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		Containers:         containers,
 		Volumes:            volumes,
 		RestartPolicy:      corev1.RestartPolicyAlways,
+	}
+	if !agentCfg.explicitServiceAccount {
+		f := false
+		podSpec.AutomountServiceAccountToken = &f
 	}
 
 	// Add imagePullSecrets for private registry authentication

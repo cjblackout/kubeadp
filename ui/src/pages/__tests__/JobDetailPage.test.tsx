@@ -290,4 +290,55 @@ describe('JobDetailPage', () => {
     expect(screen.queryByText(/Held for quota:/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Denied by quota/)).not.toBeInTheDocument();
   });
+
+  it('shows one lost explanation, no error banner and no worker endpoints for a lost job', async () => {
+    const capsRequests: string[] = [];
+    const logRequests: string[] = [];
+    server.use(
+      http.get('/api/v1/namespaces/default/agents/opencode-agent/worker/capabilities', () => {
+        capsRequests.push('capabilities');
+        return HttpResponse.json({});
+      }),
+      http.get('/api/v1/namespaces/default/jobs/lost-demo-job/logs', () => {
+        logRequests.push('logs');
+        return HttpResponse.json({});
+      }),
+      http.get('/api/v1/namespaces/default/jobs/lost-demo-job', () =>
+        HttpResponse.json({
+          name: 'lost-demo-job',
+          namespace: 'default',
+          phase: 'Failed',
+          agentRef: { name: 'opencode-agent' },
+          createdAt: '2026-03-31T05:55:00Z',
+          startTime: '2026-03-31T06:00:00Z',
+          completionTime: '2026-03-31T06:30:00Z',
+          jobId: 'wjob-1',
+          worker: { status: 'lost', engine: 'opencode' },
+          conditions: [
+            { type: 'JobLost', status: 'True', reason: 'lost', message: 'Job wjob-1 lost: worker unreachable beyond grace period without persistence' },
+          ],
+        }),
+      ),
+    );
+
+    renderJobDetailPage('default', 'lost-demo-job');
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'lost-demo-job' })).toBeInTheDocument();
+    });
+
+    // The worker job panel is the single lost explanation (jobId is set, so it renders).
+    const lostBanners = screen.getAllByTestId('worker-job-lost-banner');
+    expect(lostBanners.length).toBe(1);
+    // No error-style banner and no duplicate lost explanation in the conditions list.
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByText(/Worker job record was lost/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/worker unreachable beyond grace period/i)).not.toBeInTheDocument();
+    // Worker actions are disabled without an error banner.
+    expect(screen.getByText(/Worker actions are unavailable/i)).toBeInTheDocument();
+    // No worker endpoints are called for a lost job.
+    await new Promise((r) => setTimeout(r, 100));
+    expect(capsRequests).toEqual([]);
+    expect(logRequests).toEqual([]);
+  });
 });

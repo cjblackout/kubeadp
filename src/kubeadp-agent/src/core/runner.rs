@@ -130,46 +130,33 @@ pub fn build_command_and_args(
         "stream-json".to_string(),
     ];
 
-    // Prompt or Retry continuation
-    match mode {
-        InvocationMode::Start { resolved_prompt } => {
-            if live {
-                // Live mode: the prompt travels as the first stdin line; agy
-                // still requires a prompt arg, so supply an empty one here.
-                agy_args.push("--print".to_string());
-                agy_args.push("".to_string());
-            } else {
-                agy_args.push("-p".to_string());
-                agy_args.push(resolved_prompt.clone());
-            }
-        }
-        InvocationMode::Retry {
-            conversation_id,
-            prompt,
-        } => {
-            if let Some(conv_id) = conversation_id {
-                agy_args.push("--conversation".to_string());
-                agy_args.push(conv_id.clone());
-            } else {
-                // Bare `agy --continue` opens an interactive resume picker when run without -p,
-                // which requires a TTY and cannot proceed in background execution.
-                // `commands::retry::run` refuses retries without a conversation ID before
-                // reaching here; kept so this function remains a total mapping over InvocationMode.
-                agy_args.push("--continue".to_string());
-            }
-            if live {
-                agy_args.push("--print".to_string());
-                agy_args.push("".to_string());
-            } else if let Some(p) = prompt {
-                agy_args.push("-p".to_string());
-                agy_args.push(p.clone());
-            }
+    // Turn continuation. The prompt itself NEVER appears on the command line:
+    // agy takes an empty `--print ""` placeholder and the prompt is written to
+    // its stdin as the first NDJSON user envelope by the spawn path (see
+    // [`Engine::job_command`]). This legacy argv builder therefore carries no
+    // prompt element at all.
+    let prompt = match mode {
+        InvocationMode::Start { resolved_prompt } => Some(resolved_prompt.clone()),
+        InvocationMode::Retry { prompt, .. } => prompt.clone(),
+    };
+    if let InvocationMode::Retry {
+        conversation_id, ..
+    } = mode
+    {
+        if let Some(conv_id) = conversation_id {
+            agy_args.push("--conversation".to_string());
+            agy_args.push(conv_id.clone());
+        } else {
+            // Bare `agy --continue` opens an interactive resume picker when run without -p,
+            // which requires a TTY and cannot proceed in background execution.
+            // `commands::retry::run` refuses retries without a conversation ID before
+            // reaching here; kept so this function remains a total mapping over InvocationMode.
+            agy_args.push("--continue".to_string());
         }
     }
-
-    // Live mode: A2A messages arrive as NDJSON over stdin, so switch the input
-    // transport to stream-json (the prompt itself is the first stdin line).
-    if live {
+    if prompt.as_deref().map(str::is_empty) != Some(true) {
+        agy_args.push("--print".to_string());
+        agy_args.push("".to_string());
         agy_args.push("--input-format".to_string());
         agy_args.push("stream-json".to_string());
     }
@@ -835,25 +822,25 @@ pub fn launch_background_job_with_timeout(
     // 0. Validate executable paths upfront before creating state files
     validate_engine_executable_path(config, meta.engine.as_deref())?;
 
-    // 0a. The prompt travels as a single argv element to agy; a prompt longer
-    // than PROMPT_ARGV_MAX_BYTES would make execve fail with E2BIG, surfacing
-    // as a misleading spawn error. The spawned element follows `mode`
-    // selection in `run_internal_runner` (resolved prompt for start
-    // attempts, retry prompt for retries), each normalized with the
-    // per-turn reference line, so check that same (tokenized) value and
-    // return a clear error to the caller before any job row or state file
-    // exists.
-    let argv_prompt_len = if meta.retry_count > 0 {
+    // 0a. The turn prompt is size-capped: agy and claude receive it as the
+    // first stdin line and opencode as a single argv element (a too-long
+    // argv element would make execve fail with E2BIG, surfacing as a
+    // misleading spawn error). The spawned prompt follows `mode` selection in
+    // `run_internal_runner` (resolved prompt for start attempts, retry prompt
+    // for retries), each normalized with the per-turn reference line, so check
+    // that same (tokenized) value and return a clear error to the caller
+    // before any job row or state file exists.
+    let prompt_len = if meta.retry_count > 0 {
         meta.retry_prompt.as_deref().map_or(0, |s| {
             agy_conversations::normalize_ref_prompt(s, &meta.job_id, meta.retry_count).len()
         })
     } else {
         agy_conversations::normalize_ref_prompt(&meta.resolved_prompt, &meta.job_id, 0).len()
     };
-    if argv_prompt_len > PROMPT_ARGV_MAX_BYTES {
+    if prompt_len > PROMPT_ARGV_MAX_BYTES {
         bail!(
-            "prompt is {} bytes, longer than the {} byte limit for prompts passed to agy as an argv element (execve would fail with E2BIG); provide the prompt via a file (@path) or shorten it",
-            argv_prompt_len,
+            "prompt is {} bytes, longer than the {} byte limit for a single turn prompt; provide the prompt via a file (@path) or shorten it",
+            prompt_len,
             PROMPT_ARGV_MAX_BYTES
         );
     }
@@ -1052,7 +1039,8 @@ pub fn run_internal_runner(
     // JSON from its stdin (`--print "" --input-format stream-json`) instead of
     // taking the prompt on `-p`, and A2A messages are delivered to the running
     // process over that pipe rather than by killing and resuming it.
-    let live = config.a2a_live_stdin
+    let live = engine.supports_live_stdin()
+        && config.a2a_live_stdin
         && (crate::core::jobset::host_jobset().is_some()
             || crate::core::a2a_live::live_member(&config.state_root, job_id));
 
@@ -1067,7 +1055,15 @@ pub fn run_internal_runner(
         engine.normalize_prompt(&meta.resolved_prompt, &meta.job_id, 0)
     };
 
-    let turn_input = if meta.retry_count > 0 {
+    // A retry normally RESUMES the job's conversation. A fork's first retry is
+    // the one exception: it has no conversation id yet (its worktree is a fresh
+    // copy, not a git worktree of the source), so it must START a fresh
+    // conversation whose first prompt already carries the source's compact
+    // summary. Once that first fork turn captures a conversation id, later
+    // retries resume it like any other job. (Normal retries always have a
+    // conversation id -- retry refuses a bare resume without one -- so this
+    // only changes fresh-fork behaviour.)
+    let turn_input = if meta.retry_count > 0 && meta.conversation_id.is_some() {
         TurnInput::Resume {
             prompt: &prompt_text,
             conversation: meta.conversation_id.as_deref(),
@@ -1234,16 +1230,22 @@ pub fn run_internal_runner(
         }
     }
 
-    // Deliver initial line if specified by StdinMode::Pipe { first_line }
+    // Deliver initial line if specified by StdinMode::Pipe { first_line }.
+    // Write in a background thread so a large prompt (> pipe buffer) cannot
+    // deadlock if the child has not started reading yet, then explicitly drop
+    // stdin to close the write end (EOF).
     if let StdinMode::Pipe {
         first_line: Some(line),
     } = &stdin_mode
     {
         if let Some(mut stdin) = child.stdin.take() {
-            use std::io::Write;
-            let _ = stdin.write_all(line.as_bytes());
-            let _ = stdin.flush();
-            let _ = stdin;
+            let payload = line.clone();
+            std::thread::spawn(move || {
+                use std::io::Write;
+                let _ = stdin.write_all(payload.as_bytes());
+                let _ = stdin.flush();
+                drop(stdin);
+            });
         }
     }
 
@@ -1312,14 +1314,15 @@ pub fn run_internal_runner(
     let exit_status = match child.wait() {
         Ok(s) => s,
         Err(e) if e.raw_os_error() == Some(libc::ECHILD) => {
-            crate::core::reaper::untrack_child(pid);
-            crate::core::reaper::wait_stashed_exit(pid, Duration::from_secs(10))
-                .map(|reaped| reaped.into_exit_status())
-                .ok_or_else(|| {
-                    anyhow::anyhow!(
+            match crate::core::reaper::wait_stashed_exit(pid, Duration::from_secs(10)) {
+                Some(reaped) => reaped.into_exit_status(),
+                None => {
+                    crate::core::reaper::untrack_child(pid);
+                    return Err(anyhow::anyhow!(
                         "child {pid} was reaped by the concurrent zombie reaper before its exit status was recorded"
-                    )
-                })?
+                    ));
+                }
+            }
         }
         Err(e) => {
             return Err(anyhow::anyhow!("Failed to wait on child process: {e}"));
@@ -1344,9 +1347,6 @@ pub fn run_internal_runner(
     // by now; anything still running is left behind and reparents to the
     // next reaping ancestor when this monitor exits.
     drain_orphans();
-    // The monitor no longer owns this pid: from here on the reaper may reap
-    // anything (idempotent if the ECHILD arm above already untracked it).
-    crate::core::reaper::untrack_child(pid);
 
     // Update metadata with final results
     meta.exit_code = Some(exit_code);
@@ -1408,6 +1408,10 @@ pub fn run_internal_runner(
             false
         }
     };
+    // Keep the child tracked until `save_final_status_unless_killed` has
+    // persisted `exit_code` so readers never observe an untracked child with
+    // `exit_code == None`.
+    crate::core::reaper::untrack_child(pid);
     // If the update was skipped, the row already carries `killed` (or a newer
     // retry attempt owns it) -- keep the in-memory status consistent with
     // what is on disk for the code below (retain gating, log messages). A
@@ -1418,6 +1422,26 @@ pub fn run_internal_runner(
         crate::core::job::JobStatus::Killed
     };
     meta.status = Some(final_status);
+
+    // Quota ledger: record this attempt's engine usage exactly once when the
+    // job reaches a terminal state. The engine extracts usage from the log
+    // (agy/claude/opencode); a retried attempt (bumped retry_count) records
+    // its own row via the (job_id, retry_count) dedup. Best-effort.
+    if final_status.is_terminal() {
+        if let Ok(bytes) = std::fs::read(&log_path) {
+            let log = String::from_utf8_lossy(&bytes).into_owned();
+            if let Some(usage) = engine.extract_usage(&log) {
+                crate::core::quota::ledger::record_usage_for_job(
+                    &config.state_root,
+                    &meta.job_id,
+                    meta.engine.as_deref().unwrap_or("unknown"),
+                    meta.model.as_deref().unwrap_or(""),
+                    meta.retry_count,
+                    &usage,
+                );
+            }
+        }
+    }
 
     // Auto-retain hook: only if hindsight enabled, auto-retain on, and job reached Done
     let hindsight_enabled = meta.hindsight.unwrap_or(config.hindsight_enabled);
@@ -1671,6 +1695,9 @@ mod tests {
             hindsight_query: None,
             sandbox_info: None,
             engine: None,
+            finished_at: None,
+
+            forked_from: None,
         }
     }
 
@@ -1722,7 +1749,9 @@ mod tests {
         meta.print_timeout = Some("30s".to_string());
 
         // `run_internal_runner` hands agy the prompt normalized with the
-        // job's turn-0 reference line; the -p element carries exactly that.
+        // job's turn-0 reference line; the prompt travels over stdin (the
+        // framed first line), so the command line carries NO prompt element --
+        // only the empty `--print ""` placeholder + `--input-format stream-json`.
         let start_prompt = agy_conversations::normalize_ref_prompt("Test prompt", &meta.job_id, 0);
         let mode = InvocationMode::Start {
             resolved_prompt: start_prompt.clone(),
@@ -1736,9 +1765,15 @@ mod tests {
         assert!(args.contains(&"accept-edits".to_string()));
         assert!(args.contains(&"--output-format".to_string()));
         assert!(args.contains(&"stream-json".to_string()));
-        assert!(args.contains(&"-p".to_string()));
-        assert!(args.contains(&start_prompt));
-        assert!(args.contains(&format!("Test prompt\n\n[agent-run ref {}#0]", meta.job_id)));
+        // The prompt must NOT appear anywhere on the command line (no -p, and
+        // no element equal to the prompt or its stamped form).
+        assert!(!args.contains(&"-p".to_string()));
+        assert!(!args.contains(&start_prompt));
+        assert!(!args.contains(&format!("Test prompt\n\n[agent-run ref {}#0]", meta.job_id)));
+        assert!(!args.iter().any(|a| a.contains("Test prompt")));
+        // agy takes the empty --print placeholder + stream-json input transport.
+        assert!(args.contains(&"--print".to_string()));
+        assert!(args.contains(&"--input-format".to_string()));
         assert!(args.contains(&"--model".to_string()));
         assert!(args.contains(&"gemini-pro".to_string()));
         assert!(args.contains(&"--effort".to_string()));
@@ -1995,11 +2030,16 @@ mod tests {
         };
         let (_, args3) = build_command_and_args(&config, &meta, &mode3, false);
         assert!(args3.contains(&"--conversation".to_string()));
-        assert!(args3.contains(&"-p".to_string()));
-        assert!(args3.contains(&format!(
+        // A prompt-bearing retry travels over stdin (empty --print
+        // placeholder + stream-json input), never as an argv element.
+        assert!(!args3.contains(&"-p".to_string()));
+        assert!(args3.contains(&"--print".to_string()));
+        assert!(args3.contains(&"--input-format".to_string()));
+        assert!(!args3.contains(&format!(
             "{recalled}\n\n[agent-run ref {}#{}]",
             meta.job_id, meta.retry_count
         )));
+        assert!(!args3.iter().any(|a| a.contains("Old prompt")));
     }
 
     #[test]
@@ -3482,14 +3522,15 @@ mod tests {
 
         let engine = registry.for_job(&meta).expect("engine for agy");
 
-        // Start turn
+        // Start turn: the prompt travels as the framed first stdin line, never
+        // on the command line (agy takes an empty --print placeholder +
+        // --input-format stream-json).
         let start_turn = TurnInput::Start {
             prompt: "Test prompt [agent-run ref test-job-agy#0]",
             live: false,
         };
         let plan = engine.job_command(&meta, start_turn).expect("start plan");
         assert_eq!(plan.program, PathBuf::from("/usr/local/bin/agy"));
-        assert_eq!(plan.stdin, StdinMode::Null);
         assert!(!plan.pty);
         assert!(plan
             .args
@@ -3498,12 +3539,24 @@ mod tests {
         assert!(plan.args.contains(&"accept-edits".to_string()));
         assert!(plan.args.contains(&"--output-format".to_string()));
         assert!(plan.args.contains(&"stream-json".to_string()));
-        assert!(plan.args.contains(&"-p".to_string()));
-        assert!(plan
-            .args
-            .contains(&"Test prompt [agent-run ref test-job-agy#0]".to_string()));
+        assert!(plan.args.contains(&"--print".to_string()));
+        assert!(plan.args.contains(&"--input-format".to_string()));
+        // No prompt on argv: no -p and no element carrying the prompt text.
+        assert!(!plan.args.contains(&"-p".to_string()));
+        assert!(!plan.args.iter().any(|a| a.contains("Test prompt")));
+        match &plan.stdin {
+            StdinMode::Pipe { first_line } => {
+                let line = first_line.as_deref().expect("first line present");
+                assert!(line.contains("Test prompt [agent-run ref test-job-agy#0]"));
+                assert!(
+                    line.ends_with('\n'),
+                    "agy prompt line must end with newline"
+                );
+            }
+            _ => panic!("agy must use StdinMode::Pipe for the start turn"),
+        }
 
-        // Resume turn
+        // Resume turn: same stdin delivery, plus the conversation id on argv.
         let resume_turn = TurnInput::Resume {
             prompt: "Next turn [agent-run ref test-job-agy#1]",
             conversation: Some("conv-1234"),
@@ -3511,13 +3564,20 @@ mod tests {
         };
         let plan_resume = engine.job_command(&meta, resume_turn).expect("resume plan");
         assert_eq!(plan_resume.program, PathBuf::from("/usr/local/bin/agy"));
-        assert_eq!(plan_resume.stdin, StdinMode::Null);
         assert!(plan_resume.args.contains(&"--conversation".to_string()));
         assert!(plan_resume.args.contains(&"conv-1234".to_string()));
-        assert!(plan_resume.args.contains(&"-p".to_string()));
-        assert!(plan_resume
-            .args
-            .contains(&"Next turn [agent-run ref test-job-agy#1]".to_string()));
+        assert!(plan_resume.args.contains(&"--print".to_string()));
+        assert!(plan_resume.args.contains(&"--input-format".to_string()));
+        assert!(!plan_resume.args.contains(&"-p".to_string()));
+        assert!(!plan_resume.args.iter().any(|a| a.contains("Next turn")));
+        match &plan_resume.stdin {
+            StdinMode::Pipe { first_line } => {
+                let line = first_line.as_deref().expect("first line present");
+                assert!(line.contains("Next turn [agent-run ref test-job-agy#1]"));
+                assert!(line.ends_with('\n'));
+            }
+            _ => panic!("agy must use StdinMode::Pipe for the resume turn"),
+        }
     }
 
     #[test]

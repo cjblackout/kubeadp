@@ -53,12 +53,15 @@ func (r *ProjectReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	slices.Sort(attached)
 
 	cond := metav1.Condition{Type: ConditionTypeProjectValid, Status: metav1.ConditionTrue, Reason: "Valid", Message: "Configuration is valid", ObservedGeneration: project.Generation}
+	var secrets []kubeadpv1alpha1.ProjectSecretStatus
 	if err := validateProject(&project); err != nil {
 		cond.Status, cond.Reason, cond.Message = metav1.ConditionFalse, "InvalidConfiguration", err.Error()
-	}
-	secrets, err := r.reconcileProjectSecrets(ctx, &project)
-	if err != nil {
-		return ctrl.Result{}, err
+		secrets = project.Status.Secrets
+	} else {
+		secrets, err = r.reconcileProjectSecrets(ctx, &project)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 	before := project.Status.DeepCopy()
 	project.Status.ObservedGeneration = project.Generation
@@ -74,7 +77,10 @@ func (r *ProjectReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	if equalProjectStatus(before, &project.Status) {
 		return requeue, nil
 	}
-	if err := r.Status().Update(ctx, &project); err != nil && !apierrors.IsConflict(err) {
+	if err := r.Status().Update(ctx, &project); err != nil {
+		if apierrors.IsConflict(err) {
+			return ctrl.Result{Requeue: true}, nil
+		}
 		return ctrl.Result{}, err
 	}
 	return requeue, nil
@@ -98,14 +104,24 @@ func equalProjectStatus(a, b *kubeadpv1alpha1.ProjectStatus) bool {
 func (r *ProjectReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&kubeadpv1alpha1.Project{}).
-		Watches(&kubeadpv1alpha1.Agent{}, handler.EnqueueRequestsFromMapFunc(func(_ context.Context, obj client.Object) []reconcile.Request {
+		Watches(&kubeadpv1alpha1.Agent{}, handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, obj client.Object) []reconcile.Request {
 			a, ok := obj.(*kubeadpv1alpha1.Agent)
 			if !ok {
 				return nil
 			}
-			var reqs []reconcile.Request
-			for _, p := range agentProjects(a) {
-				reqs = append(reqs, reconcile.Request{NamespacedName: types.NamespacedName{Namespace: a.Namespace, Name: p.Name}})
+			// Enqueue all Projects in the Agent's namespace so removing a Project from
+			// Agent.spec.projects also updates that Project's status.agents list.
+			var projects kubeadpv1alpha1.ProjectList
+			if err := r.List(ctx, &projects, client.InNamespace(a.Namespace)); err != nil {
+				var reqs []reconcile.Request
+				for _, p := range agentProjects(a) {
+					reqs = append(reqs, reconcile.Request{NamespacedName: types.NamespacedName{Namespace: a.Namespace, Name: p.Name}})
+				}
+				return reqs
+			}
+			reqs := make([]reconcile.Request, 0, len(projects.Items))
+			for i := range projects.Items {
+				reqs = append(reqs, reconcile.Request{NamespacedName: types.NamespacedName{Namespace: a.Namespace, Name: projects.Items[i].Name}})
 			}
 			return reqs
 		})).

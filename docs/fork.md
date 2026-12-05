@@ -14,5 +14,6 @@ What the operator provides:
 
 - The CRDs are `Job` and `CronJob`. A Job is bound one to one to a job on the Agent's `kubeadp-agent` worker (`status.jobId`, `status.worker`); controls are declarative (`spec.actionRequests`) and identical in `kubectl`, REST and the UI.
 - Agents run `kubeadp-agent` as `worker` or `orchestrator` (`spec.role`), with `AgentSession` for interactive sessions; Git contexts are synced by a `repo-sync` sidecar.
+- `Project` resources group shared configuration for the Agents of a namespace; Agent workspaces keep repository checkouts under a `projects/` subdirectory with a default project repository (`projects/workspace`), and Jobs pick their project from `spec.project`, the `kubeadp.io/project` annotation, the single synced repo, or the default.
 - The REST API is authorized per capability (default-deny, Kubernetes RBAC) and the dashboard signs users in with a Kubernetes token or an external OIDC provider.
 - Upgrade notes: [Upgrading](../website/docs/operations/upgrading.md).

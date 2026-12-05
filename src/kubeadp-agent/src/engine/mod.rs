@@ -48,7 +48,7 @@ use crate::engine::capability::CapabilityTable;
 pub use crate::orchestrate::config::SessionConfig as SessionDef;
 use async_trait::async_trait;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 /// Everything the trait methods need that today is globbed in `Config` /
 /// `SupervisorConfig` (paths, perf limits, kill bounds, sandbox launcher),
@@ -246,6 +246,13 @@ pub trait Engine: Send + Sync {
     /// Extracts or returns the engine-specific conversation context identifier.
     fn conversation_id(&self, job: &JobMetadata) -> Option<ContextId>;
 
+    /// Whether the engine's job mode speaks `stream-json` over a live stdin
+    /// pipe (so A2A messages can be delivered into a running process without
+    /// closing stdin). Engines that read stdin until EOF must return `false`.
+    fn supports_live_stdin(&self) -> bool {
+        false
+    }
+
     // ---- A2A idle step (design §7.14, stream-3 C3) -----------------
 
     /// Whether the run is idle at a turn boundary -- the `idle_turn` step of
@@ -316,6 +323,121 @@ pub trait Engine: Send + Sync {
     /// The engine's capability report (see [`capability`]).
     fn capabilities(&self) -> CapabilityTable;
 
+    /// Lists the models configured or available for this engine as `(id, label)` pairs.
+    fn list_models(
+        &self,
+        config: &crate::core::config::Config,
+    ) -> Result<Vec<(String, String)>, EngineError> {
+        let _ = config;
+        Ok(Vec::new())
+    }
+
+    /// Whether this engine supports the `/api/v1/remote-control/*` daemon endpoints.
+    fn supports_remote_control(&self) -> bool {
+        false
+    }
+
+    /// Whether this engine supports the `/api/v1/auth*` login endpoints.
+    fn supports_auth(&self) -> bool {
+        false
+    }
+
+    /// Whether the server's own home already holds valid credentials for
+    /// this engine's account surface (no engine spawn). Default:
+    /// unsupported -- engines without a native credential store answer 501.
+    fn auth_status(&self, _config: &crate::core::config::Config) -> Result<bool, EngineError> {
+        Err(EngineError::unsupported(self.id(), "auth"))
+    }
+
+    /// Starts (or no-ops) the engine's NATIVE login flow.
+    ///
+    /// `provider` and `method` are engine-specific selectors (e.g. opencode's
+    /// provider id and method label); `None` means "the engine's default /
+    /// interactive selection". Returns either "already authenticated" or a
+    /// parked in-progress flow carrying the actionable URL (+ optional device
+    /// code) and any guidance the engine printed. Default: unsupported.
+    fn auth_start(
+        &self,
+        _config: &crate::core::config::Config,
+        _provider: Option<&str>,
+        _method: Option<&str>,
+    ) -> Result<crate::core::auth::AuthStart, EngineError> {
+        Err(EngineError::unsupported(self.id(), "auth"))
+    }
+
+    /// Submits the user's code/verification to the in-progress NATIVE flow and
+    /// waits for it to finish. A device-code flow that auto-completes without
+    /// a user-typed code returns the engine's post-start guidance. Default:
+    /// unsupported.
+    fn auth_submit_code(
+        &self,
+        _config: &crate::core::config::Config,
+        _code: &str,
+    ) -> Result<crate::core::auth::AuthResult, EngineError> {
+        Err(EngineError::unsupported(self.id(), "auth"))
+    }
+
+    /// Cancels the in-progress NATIVE flow (kills the parked engine child /
+    /// device-code poller). Default: unsupported.
+    fn auth_cancel(&self, _config: &crate::core::config::Config) -> Result<(), EngineError> {
+        Err(EngineError::unsupported(self.id(), "auth"))
+    }
+
+    /// Enables and starts the engine's native remote-control daemon.
+    fn remote_control_enable(
+        &self,
+        config: &crate::core::config::Config,
+    ) -> Result<crate::core::output::CommandOutput, EngineError> {
+        let _ = config;
+        Err(EngineError::Unsupported {
+            engine: self.id(),
+            endpoint: "remote_control_enable",
+        })
+    }
+
+    /// Disables and stops the engine's native remote-control daemon.
+    fn remote_control_disable(
+        &self,
+        config: &crate::core::config::Config,
+    ) -> Result<crate::core::output::CommandOutput, EngineError> {
+        let _ = config;
+        Err(EngineError::Unsupported {
+            engine: self.id(),
+            endpoint: "remote_control_disable",
+        })
+    }
+
+    /// Queries the status of the engine's native remote-control daemon.
+    fn remote_control_status(
+        &self,
+        config: &crate::core::config::Config,
+    ) -> Result<crate::core::output::CommandOutput, EngineError> {
+        let _ = config;
+        Err(EngineError::Unsupported {
+            engine: self.id(),
+            endpoint: "remote_control_status",
+        })
+    }
+
+    /// Refreshes quota snapshots using the engine's native provider.
+    fn refresh_quota(
+        &self,
+        config: &crate::core::config::Config,
+        conn: &rusqlite::Connection,
+        account_key: &str,
+    ) -> Result<Vec<crate::core::quota::model::QuotaSnapshot>, EngineError> {
+        let now = chrono::Utc::now();
+        crate::core::quota::providers::ledger::snapshot_from_ledger(
+            conn,
+            self.id().as_str(),
+            account_key,
+            &config.quota.budgets,
+            now,
+        )
+        .map(|s| vec![s])
+        .map_err(|e| EngineError::Internal(e.to_string()))
+    }
+
     // ---- engine identity and normalization -------------------------------
 
     /// User-facing display name of the engine (defaults to `id()`).
@@ -333,6 +455,11 @@ pub trait Engine: Send + Sync {
     /// Default implementation delegates to [`crate::core::job::extract_final_response`].
     fn extract_response(&self, log: &str) -> Option<String> {
         crate::core::job::extract_final_response(log)
+    }
+
+    /// Extracts the latest structured todo list from the engine's log output.
+    fn extract_todos(&self, _log: &str) -> Vec<crate::engine::run::TodoItem> {
+        Vec::new()
     }
 
     /// Extracts the final error text from the job log.
@@ -521,6 +648,30 @@ impl EngineRegistry {
         reg
     }
 
+    /// [`with_builtin`] with the agy engine sharing the server's injected
+    /// auth-flow manager (KA-113): the API server owns the single
+    /// [`AuthManager`] extension, and the agy engine dispatches `/auth/*`
+    /// through it instead of a private copy, so flow lifetime and deadlines
+    /// are the server's.
+    pub fn with_builtin_auth(
+        config: &crate::core::config::Config,
+        auth: Arc<crate::core::auth::AuthManager>,
+    ) -> Self {
+        let mut reg = Self::new();
+        reg.register(Arc::new(AgyEngine::with_auth(
+            Arc::new(config.clone()),
+            auth,
+        )));
+        reg.register(Arc::new(claude::ClaudeEngine::new(
+            config.claude_path.clone(),
+            None,
+        )));
+        reg.register(Arc::new(opencode::OpenCodeEngine::new(Arc::new(
+            config.clone(),
+        ))));
+        reg
+    }
+
     /// A registry with the default per-role engines, initially empty.
     pub fn new() -> Self {
         Self {
@@ -561,6 +712,14 @@ impl EngineRegistry {
     /// request for an unknown engine into 400, not 501).
     pub fn contains(&self, engine_id: &str) -> bool {
         self.engines.contains_key(engine_id)
+    }
+
+    /// Returns the registered engine for `engine_id`, if any.
+    pub fn engine(&self, engine_id: &str) -> Option<Arc<dyn Engine>> {
+        self.engines
+            .get(engine_id)
+            .cloned()
+            .map(|e| e as Arc<dyn Engine>)
     }
 
     /// The registered engine count (for tests / `/info`).
@@ -644,6 +803,88 @@ impl EngineRegistry {
             return Ok(wrapped);
         }
         Err(EngineError::UnknownEngine { engine: engine_id })
+    }
+}
+
+pub(crate) fn spawn_remote_control_daemon(
+    program: &Path,
+    args: &[&str],
+    pid_path: &Path,
+) -> Result<crate::core::output::CommandOutput, EngineError> {
+    if let Some(pid) = read_alive_pid(pid_path) {
+        let mut out = crate::core::output::CommandOutput::new(serde_json::json!({
+            "enabled": true,
+            "running": true,
+            "pid": pid,
+        }));
+        out.push_out(format!("remote-control daemon already running (pid {pid})"));
+        return Ok(out);
+    }
+    if let Some(parent) = pid_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let child = std::process::Command::new(program)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| {
+            EngineError::Internal(format!("failed to start remote-control daemon: {e}"))
+        })?;
+    let pid = child.id();
+    std::fs::write(pid_path, pid.to_string())
+        .map_err(|e| EngineError::Internal(format!("failed to write pidfile: {e}")))?;
+    let mut out = crate::core::output::CommandOutput::new(serde_json::json!({
+        "enabled": true,
+        "running": true,
+        "pid": pid,
+    }));
+    out.push_out(format!("remote-control daemon started (pid {pid})"));
+    Ok(out)
+}
+
+pub(crate) fn stop_remote_control_daemon(
+    pid_path: &Path,
+) -> Result<crate::core::output::CommandOutput, EngineError> {
+    if let Some(pid) = read_alive_pid(pid_path) {
+        let _ = std::process::Command::new("kill")
+            .args(["-TERM", &pid.to_string()])
+            .status();
+    }
+    let _ = std::fs::remove_file(pid_path);
+    let mut out = crate::core::output::CommandOutput::new(serde_json::json!({
+        "enabled": false,
+        "running": false,
+    }));
+    out.push_out("remote-control daemon stopped".to_string());
+    Ok(out)
+}
+
+pub(crate) fn status_remote_control_daemon(
+    pid_path: &Path,
+) -> Result<crate::core::output::CommandOutput, EngineError> {
+    let pid = read_alive_pid(pid_path);
+    let running = pid.is_some();
+    Ok(crate::core::output::CommandOutput::new(serde_json::json!({
+        "enabled": running,
+        "running": running,
+        "pid": pid,
+    })))
+}
+
+fn read_alive_pid(pid_path: &Path) -> Option<u32> {
+    let raw = std::fs::read_to_string(pid_path).ok()?;
+    let pid: u32 = raw.trim().parse().ok()?;
+    let ok = std::process::Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if ok {
+        Some(pid)
+    } else {
+        None
     }
 }
 
@@ -898,6 +1139,8 @@ mod tests {
         };
         let agy = AgyEngine::new(std::sync::Arc::new(config.clone()));
         let claude = crate::engine::claude::ClaudeEngine::new(config.claude_path.clone(), None);
+        let opencode =
+            crate::engine::opencode::OpenCodeEngine::new(std::sync::Arc::new(config.clone()));
 
         // 1. Display name
         assert_eq!(agy.display_name(), "agy");
@@ -927,6 +1170,16 @@ mod tests {
         // 5. Legacy memory_file support
         assert!(!agy.supports_legacy_memory_file());
         assert!(claude.supports_legacy_memory_file());
+
+        // 5a. Remote control + auth surface (agy and claude both support the
+        // native surfaces; claude's `remote-control` daemon and `auth status`
+        // were wired in as part of the engine-native endpoints work; opencode
+        // supports auth natively).
+        assert!(agy.supports_remote_control());
+        assert!(claude.supports_remote_control());
+        assert!(agy.supports_auth());
+        assert!(claude.supports_auth());
+        assert!(opencode.supports_auth());
 
         // 6. PTY framing
         let msg = b"hello agent";

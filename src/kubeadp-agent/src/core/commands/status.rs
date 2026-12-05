@@ -5,7 +5,11 @@ use serde_json::json;
 use crate::core::activity;
 use crate::core::args::JobIdArg;
 use crate::core::config::Config;
-use crate::core::job::{compute_status, extract_conversation_id_from_log, JobMetadata, JobStatus};
+use crate::core::git::worktree_job_commits;
+use crate::core::job::{
+    compute_and_persist_status, extract_conversation_id_from_log, job_elapsed_seconds, JobMetadata,
+    JobStatus,
+};
 use crate::core::output::CommandOutput;
 
 pub fn run(config: &Config, args: &JobIdArg) -> Result<CommandOutput> {
@@ -18,7 +22,7 @@ pub fn run(config: &Config, args: &JobIdArg) -> Result<CommandOutput> {
             &meta.job_id,
         ));
     }
-    let status = compute_status(&meta, &config.state_root);
+    let status = compute_and_persist_status(&mut meta, &config.state_root);
     // Re-attach an orphaned worktree (git-sync repo re-init) so the
     // worktree/branch line stays meaningful; silent no-op when healthy.
     crate::core::repos::auto_repair_worktree(config, &meta);
@@ -28,8 +32,26 @@ pub fn run(config: &Config, args: &JobIdArg) -> Result<CommandOutput> {
     let total_secs = elapsed_duration.num_seconds().max(0);
     let elapsed_str = format_duration_secs(total_secs as u64);
 
+    // Job record only: the worktree facts are status-route-only, so the list
+    // route (shared job_to_json) stays free of per-job git calls.
+    let mut job = crate::core::job::job_to_json_with_home(
+        &meta,
+        status,
+        &config.state_root,
+        Some(&config.sandbox_home),
+    )?;
+    if let Some(elapsed) = job_elapsed_seconds(&meta, status, now) {
+        job["elapsed_seconds"] = json!(elapsed);
+    }
+    let commits = worktree_job_commits(&meta.worktree_path, &meta.base_ref);
+    if !commits.is_empty() {
+        // Newest of base_ref..HEAD is the job's own tip (never the base).
+        job["commit"] = json!(commits[0].clone());
+        job["commits"] = json!(commits);
+    }
+
     let mut output = CommandOutput::new(json!({
-        "job": serde_json::to_value(&meta)?,
+        "job": job,
         "status": status.as_str(),
     }));
     output.push_out(format!("Job ID:       {}", meta.job_id));
@@ -147,7 +169,13 @@ fn fill_running_activity(output: &mut CommandOutput, config: &Config, meta: &Job
         .unwrap_or(std::time::UNIX_EPOCH);
     let threshold = std::time::Duration::from_secs(config.stall_minutes * 60);
 
-    let act = activity::collect_activity(&log_path, &meta.worktree_path, meta.pid, fallback);
+    let act = activity::collect_activity_with_home(
+        &log_path,
+        &meta.worktree_path,
+        meta.pid,
+        fallback,
+        Some(&config.sandbox_home),
+    );
     let stall = activity::assess_stall(
         act.last_activity,
         fallback,
@@ -271,6 +299,9 @@ mod tests {
             hindsight_query: None,
             sandbox_info: None,
             engine: None,
+            finished_at: None,
+
+            forked_from: None,
         };
         meta.save(state_root).unwrap();
     }
@@ -517,6 +548,178 @@ mod tests {
                 "runtime": "gvisor",
                 "policy_path": "/state/sbx01.policy.json",
             })
+        );
+    }
+
+    fn git(args: &[&str], dir: &std::path::Path) {
+        let out = std::process::Command::new("git")
+            .current_dir(dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    fn commit_in(dir: &std::path::Path, file: &str, msg: &str) -> String {
+        std::fs::write(dir.join(file), "x").unwrap();
+        git(&["add", file], dir);
+        git(&["commit", "-q", "-m", msg], dir);
+        String::from_utf8(
+            std::process::Command::new("git")
+                .current_dir(dir)
+                .args(["rev-parse", "HEAD"])
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .unwrap()
+        .trim()
+        .to_string()
+    }
+
+    #[test]
+    fn test_status_reports_stable_elapsed_and_job_commits() {
+        let temp = tempdir().unwrap();
+        let config = Config {
+            state_root: temp.path().join("state"),
+            ..Default::default()
+        };
+        save_job(&config.state_root, "sts1");
+
+        // A finished job (no stored status -> compute_status derives it from the
+        // finished record) on a worktree whose base has one commit the job made.
+        let wt = temp.path().join("wt");
+        std::fs::create_dir_all(&wt).unwrap();
+        git(&["init", "-q", "-b", "main"], &wt);
+        git(&["config", "user.name", "t"], &wt);
+        git(&["config", "user.email", "t@e.com"], &wt);
+        std::fs::write(wt.join("base.txt"), "b").unwrap();
+        git(&["add", "base.txt"], &wt);
+        git(&["commit", "-q", "-m", "base"], &wt);
+        git(&["checkout", "-q", "-b", "agent-run/t"], &wt);
+        let tip = commit_in(&wt, "job.txt", "job work");
+
+        let mut meta = JobMetadata::load(&config.state_root, "sts1").unwrap();
+        let start = chrono::Utc::now() - chrono::Duration::seconds(100);
+        meta.worktree_path = wt.clone();
+        meta.base_ref = "main".to_string();
+        meta.started_at = Some(start);
+        meta.save(&config.state_root).unwrap();
+        // Transition to a finished job through the real terminal path: this is
+        // what stamps `finished_at` on the record (save() intentionally does
+        // not touch it), so the elapsed can be measured from it.
+        crate::core::job::save_final_status_unless_killed(
+            &config.state_root,
+            "sts1",
+            crate::core::job::JobStatus::Done,
+            Some(0),
+            None,
+            Some(0),
+        )
+        .unwrap();
+
+        // finished_at is now stamped on the record; the finished job's elapsed
+        // is derived from it (started_at was backdated), so it is a fixed
+        // number that must not move between polls.
+        let reloaded = JobMetadata::load(&config.state_root, "sts1").unwrap();
+        let finished = reloaded
+            .finished_at
+            .expect("terminal path must stamp finished_at");
+        let start = reloaded.started_at.expect("started_at is set");
+        let expected = (finished - start).num_seconds().max(0);
+
+        // The worktree facts and the stable elapsed appear on the status route.
+        let out = run(
+            &config,
+            &JobIdArg {
+                job_id: "sts1".to_string(),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            out.data["job"]["commit"],
+            json!(tip),
+            "commit is the job's newest commit: {}",
+            out.data["job"]
+        );
+        assert_eq!(
+            out.data["job"]["commits"],
+            json!([tip]),
+            "commits is the job's added commit(s): {}",
+            out.data["job"]
+        );
+        assert_eq!(
+            out.data["job"]["elapsed_seconds"],
+            json!(expected),
+            "finished job elapsed is finished_at - started_at: {}",
+            out.data["job"]
+        );
+
+        // Polling again later must not change the finished job's elapsed.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let again = run(
+            &config,
+            &JobIdArg {
+                job_id: "sts1".to_string(),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            again.data["job"]["elapsed_seconds"],
+            json!(expected),
+            "elapsed_seconds must not grow after the job finished"
+        );
+    }
+
+    #[test]
+    fn test_status_omits_commit_when_job_made_no_commits() {
+        let temp = tempdir().unwrap();
+        let config = Config {
+            state_root: temp.path().join("state"),
+            ..Default::default()
+        };
+        save_job(&config.state_root, "sts2");
+
+        // Worktree whose branch has NOT advanced past base: HEAD == base, so the
+        // job made no commit of its own.
+        let wt = temp.path().join("wt2");
+        std::fs::create_dir_all(&wt).unwrap();
+        git(&["init", "-q", "-b", "main"], &wt);
+        git(&["config", "user.name", "t"], &wt);
+        git(&["config", "user.email", "t@e.com"], &wt);
+        std::fs::write(wt.join("base.txt"), "b").unwrap();
+        git(&["add", "base.txt"], &wt);
+        git(&["commit", "-q", "-m", "base"], &wt);
+        git(&["checkout", "-q", "-b", "agent-run/t"], &wt);
+
+        let mut meta = JobMetadata::load(&config.state_root, "sts2").unwrap();
+        meta.worktree_path = wt.clone();
+        meta.base_ref = "main".to_string();
+        meta.save(&config.state_root).unwrap();
+
+        // A job with no commits of its own (branch == base) must report no
+        // `commit`/`commits`: the base commit is never reported as the job's
+        // own. This holds regardless of the computed status.
+        let out = run(
+            &config,
+            &JobIdArg {
+                job_id: "sts2".to_string(),
+            },
+        )
+        .unwrap();
+        assert!(
+            out.data["job"].get("commit").is_none(),
+            "no commit when the job made none: {}",
+            out.data["job"]
+        );
+        assert!(
+            out.data["job"].get("commits").is_none(),
+            "no commits when the job made none: {}",
+            out.data["job"]
         );
     }
 }

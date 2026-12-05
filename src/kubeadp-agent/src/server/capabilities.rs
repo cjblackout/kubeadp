@@ -48,6 +48,7 @@ pub fn capabilities_json_with_features(registry: &EngineRegistry, features: &[&s
 /// `GET /api/v1/capabilities` handler (engine-gated: the route is registered
 /// only when the crate builds with the `engine` feature).
 pub async fn capabilities_handler(
+    config: Option<Extension<Arc<crate::core::config::Config>>>,
     Extension(registry): Extension<Arc<EngineRegistry>>,
     sessions: Option<Extension<Arc<crate::server::sessions::SessionsApiState>>>,
 ) -> Response {
@@ -56,7 +57,11 @@ pub async fn capabilities_handler(
     } else {
         &[]
     };
-    Json(capabilities_json_with_features(&registry, features)).into_response()
+    let mut payload = capabilities_json_with_features(&registry, features);
+    if let (Some(obj), Some(Extension(cfg))) = (payload.as_object_mut(), config) {
+        obj.insert("boot_id".to_string(), serde_json::json!(cfg.boot_id));
+    }
+    Json(payload).into_response()
 }
 
 #[cfg(test)]
