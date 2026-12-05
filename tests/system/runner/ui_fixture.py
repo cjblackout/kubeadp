@@ -58,9 +58,8 @@ def _ensure_agent(
     if existing is None:
         imgs = truth.agent_image()
         spec: Dict[str, Any] = {
-            "engine": "mock",
+            "engine": "agy",
             "workspaceDir": workdir,
-            "resources": truth.mock_agent_resources(),
             **imgs,
         }
         cluster.create_agent(agent_name, namespace, spec)
@@ -79,10 +78,9 @@ def _ensure_orchestrator_and_sessions(
             orch_name,
             namespace,
             {
-                "engine": "mock",
+                "engine": "agy",
                 "role": "orchestrator",
                 "workspaceDir": workdir,
-                "resources": truth.mock_agent_resources(),
                 "orchestrator": {},
                 **imgs,
             },
@@ -112,10 +110,9 @@ def _ensure_conditions_agent(
             cond_name,
             namespace,
             {
-                "engine": "mock",
+                "engine": "agy",
                 "role": "orchestrator",
                 "workspaceDir": workdir,
-                "resources": truth.mock_agent_resources(),
                 "orchestrator": {
                     "instructions": {"configMapRef": {"name": "missing-instructions-cm"}}
                 },
@@ -143,7 +140,6 @@ def _ensure_auth_agent(
             {
                 "engine": "claude",
                 "workspaceDir": workdir,
-                "resources": truth.mock_agent_resources(),
                 **imgs,
             },
         )
@@ -178,7 +174,7 @@ def _ensure_j1_job(
         namespace=namespace,
         spec=spec,
         scenario="j1_edit",
-        engine="mock",
+        engine="agy",
         prompt=description,
     )
 
@@ -201,7 +197,7 @@ def _ensure_empty_todo_job(
         namespace=namespace,
         spec={"agentRef": {"name": agent_name}, "description": description},
         scenario="j6_todo_empty",
-        engine="mock",
+        engine="agy",
         prompt=description,
     )
 
@@ -288,7 +284,7 @@ def _collect_fixture(
 
     worker_obj: Dict[str, Any] = {
         "status": worker_cr.get("status") or worker_api.get("status") or "done",
-        "engine": worker_cr.get("engine") or worker_api.get("engine") or "mock",
+        "engine": worker_cr.get("engine") or worker_api.get("engine") or "agy",
         "model": worker_cr.get("model") or worker_api.get("model") or "",
         "branch": worker_cr.get("branch") or worker_api.get("branch") or "",
         "commit": worker_cr.get("commit") or worker_api.get("commit") or "",
