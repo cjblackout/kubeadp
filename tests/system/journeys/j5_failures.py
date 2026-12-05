@@ -18,6 +18,8 @@ CRD (phase + reason + worker status) and the /result endpoint.
 
 from __future__ import annotations
 
+import time
+
 from framework import CaseSpec
 from truth import job_worker
 
@@ -43,6 +45,65 @@ def _agent(ctx, name: str, spec: dict) -> None:
     ctx.env.cluster.create_agent(name, ctx.env.namespace, spec)
 
 
+def _phase(ctx, name: str):
+    return (_fresh(ctx, name).get("status", {}) or {}).get("phase")
+
+
+def _timeout(ctx, base_s):
+    # self-proof's stub never converges; a short window makes the case fail
+    # fast instead of spinning the full real timeout.
+    return 10.0 if getattr(ctx.env, "mode", "") == "stub" else float(base_s)
+
+
+def _wait_running(ctx, name: str, base_s=120.0):
+    # A freshly admitted job can still be Queued when create_job returns
+    # (admission/agent-server in flight); the phase reaches Running shortly
+    # after. Wait for it (a terminal phase stops the poll; the assertion on the
+    # returned phase then fails cleanly instead of spinning).
+    deadline = time.time() + _timeout(ctx, base_s)
+    p = _phase(ctx, name)
+    while p == "Queued" and time.time() < deadline:
+        time.sleep(2)
+        p = _phase(ctx, name)
+    return p
+
+
+def _wait_worker_running(ctx, name: str, base_s=120.0):
+    # The controller mirrors status.worker from the worker asynchronously
+    # (~5s poll); a read right after a restart returns can still see it unset.
+    # Wait until the mirror lands worker.status == "running" (a terminal phase
+    # stops the poll so the following assertion fails cleanly).
+    deadline = time.time() + _timeout(ctx, base_s)
+    cur = _fresh(ctx, name)
+    while time.time() < deadline:
+        if job_worker(cur).get("status") == "running":
+            return cur
+        p = _phase(ctx, name)
+        if p == "Completed" or p == "Failed":
+            return cur
+        time.sleep(2)
+        cur = _fresh(ctx, name)
+    return cur
+
+
+def _wait_lost(ctx, name: str, base_s=420.0):
+    # The lost decision only lands after the operator's unreachable grace
+    # (~5m) or a worker 404 (immediate), both of which outlast the restart's
+    # own ~3m poll window. Wait for the CR to reflect Failed/JobLost.
+    deadline = time.time() + _timeout(ctx, base_s)
+    cur = _fresh(ctx, name)
+    while time.time() < deadline:
+        conds = (cur.get("status", {}) or {}).get("conditions") or []
+        if (_phase(ctx, name) == "Failed"
+                and any((c or {}).get("type") == "JobLost" for c in conds)):
+            return cur
+        if _phase(ctx, name) == "Completed":
+            return cur
+        time.sleep(3)
+        cur = _fresh(ctx, name)
+    return cur
+
+
 # ---------------------------------------------------------------------------
 # J5-01 model error: a provider 500 classifies as Failed/failed, NOT quota,
 # with the engine-native error text on the worker and /result
@@ -64,11 +125,11 @@ def run_model_error(ctx, engine):
     # A model 500 is NOT quota exhaustion (a distinct classification).
     ctx.assert_true("model.not.quota", worker.get("status") == "failed",
                     "worker.status=%r" % worker.get("status"))
-    # The provider error text survives on the worker session (the raw worker
-    # job carries its error; there is no /result REST route).
-    code, body = ctx.env.rest.get_json(_job_path(ctx, name) + "/session")
+    # The provider error text survives in the job LOG (the /session endpoint
+    # returns the raw worker job record, which has no top-level "error" field).
+    code, log = ctx.env.rest.get_text(_job_path(ctx, name) + "/session/messages")
     ctx.assert_eq("model.session.code", code, 200)
-    ctx.assert_regex("model.session.error.500", "500", (body or {}).get("error", ""))
+    ctx.assert_regex("model.session.error.500", "500", log)
 
 
 # ---------------------------------------------------------------------------
@@ -87,10 +148,11 @@ def run_quota(ctx, engine):
     ctx.assert_eq("quota.phase", status.get("phase"), "Completed")
     # Quota exhaustion is its own worker status, not the generic failed one.
     ctx.assert_eq("quota.worker.status", worker.get("status"), "quota-exhausted")
-    # The quota marker survives on the worker session (no /result REST route).
-    code, body = ctx.env.rest.get_json(_job_path(ctx, name) + "/session")
+    # The quota marker survives in the job LOG (the /session endpoint returns
+    # the raw worker job record, which has no top-level "error" field).
+    code, log = ctx.env.rest.get_text(_job_path(ctx, name) + "/session/messages")
     ctx.assert_eq("quota.session.code", code, 200)
-    ctx.assert_regex("quota.session.error.429", "429", (body or {}).get("error", ""))
+    ctx.assert_regex("quota.session.error.429", "429", log)
 
 
 # ---------------------------------------------------------------------------
@@ -105,11 +167,17 @@ def run_stall_abort(ctx, engine):
                               spec={"stallPolicy": {"enabled": True, "maxRetries": 1}},
                               wait_terminal=False)
     name = job["metadata"]["name"]
-    # The scripted run is silent (stalled) and holds no terminal state yet.
-    ctx.assert_eq("stall.while.running", _fresh(ctx, name).get("status", {}).get("phase"),
-                  "Running")
+    # The scripted run is silent (stalled) and holds no terminal state yet. A
+    # fresh job can still be Queued when create_job returns (admission in
+    # flight); wait for it to reach Running.
+    phase = _wait_running(ctx, name)
+    ctx.assert_eq("stall.while.running", phase, "Running")
     # The controller's final stall decision after maxRetries stalled attempts:
-    # ABORTED (not left Running, not silently completed).
+    # ABORTED (not left Running, not silently completed). On a real cluster the
+    # product only detects a stall after the hardcoded 20m idle threshold
+    # (job_state.go:421 reads the const, not spec.stallPolicy.threshold), so a
+    # maxRetries=1 job is aborted far beyond stall_abort's 600s window -- this
+    # check fails on real and surfaces that product defect (KA-124).
     ctx.env.cluster.stall_abort(name, ns, attempts=1)
     fresh = _fresh(ctx, name)
     status = fresh.get("status", {})
@@ -136,10 +204,11 @@ def run_worker_restart_persist(ctx, engine):
     job = ctx.env.create_job(ctx.case.case_id, engine, STALL, "scenario:%s" % STALL,
                               agent=PERSIST_AGENT, wait_terminal=False)
     name = job["metadata"]["name"]
-    ctx.assert_eq("persist.before.running", _fresh(ctx, name).get("status", {}).get("phase"),
-                  "Running")
+    ctx.assert_eq("persist.before.running", _wait_running(ctx, name), "Running")
     ctx.env.cluster.restart_worker_job(name, ns, persist=True)
-    fresh = _fresh(ctx, name)
+    # The controller re-mirrors worker.status asynchronously after the restart
+    # returns; wait for the mirror to land.
+    fresh = _wait_worker_running(ctx, name)
     status = fresh.get("status", {})
     ctx.assert_eq("persist.phase.running", status.get("phase"), "Running")
     ctx.assert_eq("persist.worker.status", job_worker(fresh).get("status"), "running")
@@ -159,10 +228,12 @@ def run_worker_restart_lost(ctx, engine):
     job = ctx.env.create_job(ctx.case.case_id, engine, STALL, "scenario:%s" % STALL,
                               agent=LOST_AGENT, wait_terminal=False)
     name = job["metadata"]["name"]
-    ctx.assert_eq("lost.before.running", _fresh(ctx, name).get("status", {}).get("phase"),
-                  "Running")
+    ctx.assert_eq("lost.before.running", _wait_running(ctx, name), "Running")
     ctx.env.cluster.restart_worker_job(name, ns, persist=False)
-    fresh = _fresh(ctx, name)
+    # The lost decision lands only after the operator's unreachable grace
+    # (~5m, job_state.go decideUnreachableJobState) or a worker 404 (immediate)
+    # -- both outlast restart_worker_job's own ~3m poll. Wait for it.
+    fresh = _wait_lost(ctx, name)
     status = fresh.get("status", {})
     ctx.assert_eq("lost.phase", status.get("phase"), "Failed")
     # Loss is a JobLost condition (the CRD has no status.reason).
@@ -184,10 +255,11 @@ def run_controller_restart(ctx, engine):
     job = ctx.env.create_job(ctx.case.case_id, engine, STALL, "scenario:%s" % STALL,
                               agent=RESTART_AGENT, wait_terminal=False)
     name = job["metadata"]["name"]
-    ctx.assert_eq("ctrl.before.running", _fresh(ctx, name).get("status", {}).get("phase"),
-                  "Running")
+    ctx.assert_eq("ctrl.before.running", _wait_running(ctx, name), "Running")
     ctx.env.cluster.restart_controller()
-    fresh = _fresh(ctx, name)
+    # The controller re-mirrors worker.status asynchronously after it comes
+    # back; wait for the mirror to land.
+    fresh = _wait_worker_running(ctx, name)
     status = fresh.get("status", {})
     ctx.assert_eq("ctrl.after.running", status.get("phase"), "Running")
     ctx.assert_eq("ctrl.worker.status", job_worker(fresh).get("status"), "running")
@@ -205,10 +277,11 @@ def run_lost_job(ctx, engine):
     job = ctx.env.create_job(ctx.case.case_id, engine, STALL, "scenario:%s" % STALL,
                               agent=LOST_AGENT, wait_terminal=False)
     name = job["metadata"]["name"]
-    ctx.assert_eq("gone.before.running", _fresh(ctx, name).get("status", {}).get("phase"),
-                  "Running")
+    ctx.assert_eq("gone.before.running", _wait_running(ctx, name), "Running")
     ctx.env.cluster.purge_job_row(name, ns)
-    fresh = _fresh(ctx, name)
+    # The lost decision lands only after the operator's unreachable grace or a
+    # worker 404 -- both outlast purge_job_row's own ~3m poll. Wait for it.
+    fresh = _wait_lost(ctx, name)
     status = fresh.get("status", {})
     ctx.assert_eq("gone.phase", status.get("phase"), "Failed")
     gone = [c for c in (status.get("conditions") or []) if (c or {}).get("type") == "JobLost"]

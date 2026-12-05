@@ -121,13 +121,39 @@ def _run(sc, workdir, session_id):
         )
 
     if status == "quota":
+        # Real claude signals a quota/rate-limit rejection with a stream-json
+        # `rate_limit_event` line carrying `rate_limit_info.status` (the worker
+        # reads rate_limit_info.status in {rejected, exhausted} for quota
+        # classification -- core/job.rs control_line_has_quota_signal). The
+        # result line below carries the human text; the rate_limit_event is the
+        # machine signal.
+        err = sc.get("error", "429 quota exceeded")
+        common.emit(
+            {
+                "type": "rate_limit_event",
+                "session_id": sid,
+                "message": err,
+                "rate_limit_info": {
+                    "status": "rejected",
+                    "rateLimitType": "five_hour",
+                    "resetsAt": int(time.time()) + 1799,
+                    "unifiedWindows": {
+                        "five_hour": {
+                            "utilization": 1.0,
+                            "resetsAt": int(time.time()) + 1799,
+                            "status": "rejected",
+                        }
+                    },
+                },
+            }
+        )
         common.emit(
             {
                 "type": "result",
                 "subtype": "error",
                 "is_error": True,
                 "session_id": sid,
-                "result": sc.get("error", "429 quota exceeded"),
+                "result": err,
                 "usage": usage,
                 "total_cost_usd": 0.0,
             }
