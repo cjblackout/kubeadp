@@ -452,8 +452,12 @@ func (r *AgentReconciler) reconcileDeployment(ctx context.Context, agent *kubead
 		return fmt.Errorf("failed to get Deployment: %w", err)
 	}
 
-	// Update the Deployment if needed
-	// For now, we do a simple update of the spec
+	// Preserve unmanaged pod-template annotations (e.g. kubectl.kubernetes.io/restartedAt)
+	// while still updating and removing controller-managed annotations.
+	desired.Spec.Template.Annotations = mergePodTemplateAnnotations(
+		existing.Spec.Template.Annotations,
+		desired.Spec.Template.Annotations,
+	)
 	existing.Spec = desired.Spec
 	existing.Labels = desired.Labels
 	if err := r.Update(ctx, &existing); err != nil {
@@ -461,6 +465,37 @@ func (r *AgentReconciler) reconcileDeployment(ctx context.Context, agent *kubead
 	}
 
 	return nil
+}
+
+// preservedPodTemplateAnnotations lists pod-template annotations owned by
+// external tools (e.g. kubectl rollout restart) that must survive reconcile
+// when not explicitly set by the controller.
+var preservedPodTemplateAnnotations = []string{
+	"kubectl.kubernetes.io/restartedAt",
+}
+
+// mergePodTemplateAnnotations preserves external-tool annotations from existing
+// when desired does not set them; all other annotations follow desired.
+func mergePodTemplateAnnotations(existing, desired map[string]string) map[string]string {
+	var merged map[string]string
+	for k, v := range desired {
+		if merged == nil {
+			merged = make(map[string]string, len(desired))
+		}
+		merged[k] = v
+	}
+	for _, k := range preservedPodTemplateAnnotations {
+		if _, set := merged[k]; set {
+			continue
+		}
+		if v, ok := existing[k]; ok {
+			if merged == nil {
+				merged = make(map[string]string, 1)
+			}
+			merged[k] = v
+		}
+	}
+	return merged
 }
 
 // reconcileService ensures the Service exists and is up-to-date.
