@@ -40,8 +40,8 @@ const (
 type QuotaWindow struct {
 	Name             string              `json:"name,omitempty"`
 	Group            string              `json:"group,omitempty"`
-	UsedPercent      float64             `json:"used_percent,omitempty"`
-	RemainingPercent float64             `json:"remaining_percent,omitempty"`
+	UsedPercent      float64             `json:"used_percent"`
+	RemainingPercent float64             `json:"remaining_percent"`
 	ResetsAt         string              `json:"resets_at,omitempty"`
 	ProviderStatus   QuotaProviderStatus `json:"provider_status,omitempty"`
 }
