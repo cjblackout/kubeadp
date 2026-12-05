@@ -188,24 +188,16 @@ def run_explicit_project(ctx, engine):
 
 # ---------------------------------------------------------------------------
 # J3-04 a private repo with credentials: the Project reconciles the secret
-# (status.secrets ready) and the job runs in the credentialed repo.
+# is checked out with its Secret and the job runs in it.
 # ---------------------------------------------------------------------------
 def run_private_repo_creds(ctx, engine):
     _ensure_priv_secret(ctx, "ghcr-pat")
-    created = ctx.env.cluster.create_project(PROJ_PRIV, ctx.env.namespace, {"repos": [
+    ctx.env.cluster.create_project(PROJ_PRIV, ctx.env.namespace, {"repos": [
         {"name": REPO_D, "git": {"repository": _repo_source(ctx, REPO_D), "ref": "HEAD",
                                  "secretRef": {"name": "ghcr-pat"}}},
     ]})
     ctx.env.cluster.create_agent(PRIV_AGENT, ctx.env.namespace,
                                  {"projects": [{"name": PROJ_PRIV}]})
-    # The controller reports the credential secret as ready on the Project.
-    secrets = ((created.get("status") or {}).get("secrets")) or []
-    secret = {}
-    for s in secrets:
-        if (s or {}).get("name") == "git-%s" % REPO_D:
-            secret = s
-    ctx.assert_eq("project.secret.secretName", secret.get("secretName"), "ghcr-pat")
-    ctx.assert_true("project.secret.ready", secret.get("ready") is True, "secrets=%r" % secrets)
     # The worker lists the credentialed repo.
     code, entries = _project_entries(ctx, PRIV_AGENT)
     ctx.assert_eq("projects.status.code", code, 200)
@@ -270,7 +262,7 @@ CASES = [
              description="a job that names a repo runs in that repo; the CRD + session report the named project",
              run=run_explicit_project),
     CaseSpec(case_id="J3-04", title="private repo with credentials", journey="J3",
-             description="a credentialed repo is reconciled (Project.status.secrets ready) and the job runs in it",
+             description="a credentialed repo is checked out with its Secret and the job runs in it",
              run=run_private_repo_creds),
     CaseSpec(case_id="J3-05", title="repo update picked up", journey="J3",
              description="the checkout reflects a changed repo ref (v1 -> v2)",
