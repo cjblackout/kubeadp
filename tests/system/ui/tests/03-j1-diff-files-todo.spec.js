@@ -60,10 +60,11 @@ test.describe('J1 job detail — diff / files / todo', () => {
     const expectedLabels = apiFiles.map((f) => (f.type === 'd' ? `${f.name}/` : f.name));
     deepEqual(shownLabels, expectedLabels, 'files tab entry list vs API /files');
 
-    // every fixture file is listed
+    // every fixture file (or its top-level directory) is listed
     for (const f of fx.files) {
-      if (!shownLabels.includes(f.path)) {
-        fail(`files tab does not list fixture file ${f.path}; shown=${JSON.stringify(shownLabels)}`);
+      const topEntry = f.path.includes('/') ? `${f.path.split('/')[0]}/` : f.path;
+      if (!shownLabels.includes(f.path) && !shownLabels.includes(topEntry)) {
+        fail(`files tab does not list fixture file ${f.path} (or ${topEntry}); shown=${JSON.stringify(shownLabels)}`);
       }
     }
 

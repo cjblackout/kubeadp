@@ -225,13 +225,25 @@ def _collect_fixture(
     job_api = job_api if isinstance(job_api, dict) else {}
     worker_api = job_api.get("worker") or {}
 
-    _, diff_api = client.get_json(f"/api/v1/namespaces/{namespace}/jobs/{job_name}/diff")
-    diff_api = diff_api if isinstance(diff_api, dict) else {}
+    _, diff_text = client.get_text(f"/api/v1/namespaces/{namespace}/jobs/{job_name}/diff")
 
     _, todos_api = client.get_json(f"/api/v1/namespaces/{namespace}/jobs/{job_name}/todo")
     todos_list = todos_api if isinstance(todos_api, list) else (todos_api or {}).get("todos", [])
 
-    _, log_text = client.get_text(f"/api/v1/namespaces/{namespace}/jobs/{job_name}/logs")
+    _, raw_log_text = client.get_text(f"/api/v1/namespaces/{namespace}/jobs/{job_name}/logs")
+    log_lines = []
+    for raw_line in raw_log_text.splitlines():
+        if raw_line.startswith("data: "):
+            try:
+                ev = json.loads(raw_line[6:])
+                if isinstance(ev, dict):
+                    if ev.get("type") == "log" and "line" in ev:
+                        log_lines.append(str(ev["line"]))
+                    continue
+            except Exception:
+                pass
+        log_lines.append(raw_line)
+    log_text = "\n".join(log_lines)
 
     _, projects_api = client.get_json(
         f"/api/v1/namespaces/{namespace}/agents/{agent_name}/worker/projects"
@@ -261,6 +273,15 @@ def _collect_fixture(
     worker_disk = (agent_api.get("workerStatus") or {}).get("disk") or {}
     if not worker_disk or "totalBytes" not in worker_disk:
         worker_disk = cluster.default_disk()
+
+    _, quota_api = client.get_json(
+        f"/api/v1/namespaces/{namespace}/agents/{agent_name}/quota"
+    )
+    quota_api = quota_api if isinstance(quota_api, dict) else {}
+    _, quota_refresh_api = client.post_json(
+        f"/api/v1/namespaces/{namespace}/agents/{agent_name}/quota/refresh", {}
+    )
+    quota_refresh_api = quota_refresh_api if isinstance(quota_refresh_api, dict) else quota_api
 
     _, auth_status = client.get_json(
         f"/api/v1/namespaces/{namespace}/agents/j1-auth-agent/worker/auth/status"
@@ -313,8 +334,8 @@ def _collect_fixture(
         "worker": worker_obj,
         "files": files,
         "diff": {
-            "stat": diff_api.get("stat") or worker_api.get("diff") or {},
-            "text": diff_api.get("text") or diff_api.get("diff") or "",
+            "stat": worker_api.get("diff") or {},
+            "text": diff_text,
         },
         "todos": todos_list,
         "log": log_text,
@@ -340,6 +361,8 @@ def _collect_fixture(
             "foreignPrefix": "projects/j1/proj-beta",
         },
         "workerDisk": worker_disk,
+        "agentQuota": quota_api,
+        "quotaRefresh": quota_refresh_api,
         "emptyChecklistJob": {
             "name": "j2-empty-todo",
             "description": "job with no to-do list",

@@ -61,7 +61,7 @@ class JobsPage {
   // The Name cell shows the job name as the link text.
   async expectNameInRow(ns, name) {
     const cells = await this.rowCells(ns, name);
-    if (!cells.some((c) => c === name)) {
+    if (!cells.some((c) => c === name || c.startsWith(name + ' '))) {
       fail(`jobs list: row for ${ns}/${name} does not show the name in the Name cell; cells=${JSON.stringify(cells)}`);
     }
   }

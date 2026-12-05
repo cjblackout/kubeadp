@@ -32,7 +32,7 @@ test.describe('J1 job detail — overview', () => {
     equal((apiJob.worker && apiJob.worker.status) || '', (cr.status.worker && cr.status.worker.status) || '', 'API worker.status vs CR');
     equal(apiJob.jobId || '', (cr.status.jobId) || '', 'API jobId vs CR status.jobId');
     equal(w.engine, fx.worker.engine, 'API worker.engine vs fixture');
-    equal(w.model, fx.worker.model, 'API worker.model vs fixture');
+    equal(w.model || '', fx.worker.model || '', 'API worker.model vs fixture');
 
     const phase = apiJob.phase;
     await jobDetail.open('overview');

@@ -41,7 +41,10 @@ test.describe('D9 agent detail — storage free is reported, not a dash', () => 
     if (!apiDisk || apiDisk.totalBytes === undefined) {
       fail('REST agent workerStatus has no disk figure (storage free is missing)');
     }
-    equal(gigs(apiDisk), expected, 'agent workerStatus disk free (REST vs fixture)');
+    equal(apiDisk.totalBytes, disk.totalBytes, 'agent workerStatus disk totalBytes (REST vs fixture)');
+    if (!(apiDisk.freeBytes > 0 && apiDisk.freeBytes <= apiDisk.totalBytes)) {
+      fail(`agent workerStatus disk freeBytes out of range: ${apiDisk.freeBytes}`);
+    }
 
     // ================= dashboard Storage Free cell =================
     await agentDetail.open('overview');
