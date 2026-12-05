@@ -103,6 +103,18 @@ SCENARIOS = {
         "usage": {"input_tokens": 100, "output_tokens": 0},
         "model": "mock-model-a",
     },
+    # J5: persistent stall - stalls on the initial turn AND on any resumed
+    # turn of the same conversation/session when no new scenario is named.
+    "j5_stall": {
+        "description": "emit one step then stall silently on every resumed turn",
+        "files": [],
+        "result_text": None,
+        "status": "stall",
+        "persistent_stall": True,
+        "stall_after_ms": 1500,
+        "usage": {"input_tokens": 100, "output_tokens": 0},
+        "model": "mock-model-a",
+    },
     # J4: a job that holds its capacity slot (the engine goes silent and the
     # run stays Running) so capacity/queueing can be observed deterministically.
     "j4_busy": {

@@ -252,6 +252,44 @@ def new_conversation_id():
     return str(uuid.uuid4())
 
 
+def session_state_dir():
+    return os.environ.get(
+        "MOCK_ENGINE_STATE_DIR",
+        os.path.join(os.path.expanduser("~"), ".kubeadp-mock", "sessions"),
+    )
+
+
+def _session_state_path(session_id):
+    safe = re.sub(r"[^a-zA-Z0-9_.\-]", "_", session_id)
+    return os.path.join(session_state_dir(), safe + ".json")
+
+
+def record_session_scenario(session_id, scen_name, scenario):
+    """Persist a persistent_stall scenario for a session/conversation so a
+    resumed turn with no scenario in the prompt stalls again."""
+    if not session_id or not scen_name or not (scenario or {}).get("persistent_stall"):
+        return
+    try:
+        os.makedirs(session_state_dir(), exist_ok=True)
+        with open(_session_state_path(session_id), "w", encoding="utf-8") as f:
+            json.dump({"scenario": scen_name}, f)
+    except OSError:
+        pass
+
+
+def resolve_scenario(scen_name, session_id, scenarios_mod):
+    """Return (scen_name, scenario_dict), falling back to the persisted
+    session scenario when resuming without an explicit scenario in the prompt."""
+    if not scen_name and session_id:
+        try:
+            with open(_session_state_path(session_id), "r", encoding="utf-8") as f:
+                data = json.load(f)
+            scen_name = data.get("scenario") or None
+        except (OSError, ValueError):
+            pass
+    return scen_name, scenarios_mod.get(scen_name)
+
+
 def die(code, msg=None):
     if msg:
         sys.stderr.write(msg.rstrip("\n") + "\n")

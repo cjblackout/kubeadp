@@ -162,7 +162,7 @@ def run_quota(ctx, engine):
 def run_stall_abort(ctx, engine):
     ns = ctx.env.namespace
     _agent(ctx, LOST_AGENT, {"engine": engine})
-    job = ctx.env.create_job(ctx.case.case_id, engine, STALL, "scenario:%s" % STALL,
+    job = ctx.env.create_job(ctx.case.case_id, engine, "j5_stall", "scenario:j5_stall",
                               agent=LOST_AGENT,
                               spec={"stallPolicy": {"enabled": True, "maxRetries": 1,
                                             "threshold": "60s", "backoff": "10s"}},
@@ -199,7 +199,7 @@ def run_worker_restart_persist(ctx, engine):
     ns = ctx.env.namespace
     _agent(ctx, PERSIST_AGENT, {"engine": engine,
                                 "persistence": {"sessions": {}, "workspace": {}}})
-    job = ctx.env.create_job(ctx.case.case_id, engine, STALL, "scenario:%s" % STALL,
+    job = ctx.env.create_job(ctx.case.case_id, engine, "j5_stall", "scenario:j5_stall",
                               agent=PERSIST_AGENT, wait_terminal=False)
     name = job["metadata"]["name"]
     ctx.assert_eq("persist.before.running", _wait_running(ctx, name), "Running")
@@ -223,7 +223,7 @@ def run_worker_restart_lost(ctx, engine):
     # No persistence configured: the server pod uses EmptyDir, so a restart
     # has no on-disk state to re-attach to (Agent.spec.persistence omitted).
     _agent(ctx, LOST_AGENT, {"engine": engine})
-    job = ctx.env.create_job(ctx.case.case_id, engine, STALL, "scenario:%s" % STALL,
+    job = ctx.env.create_job(ctx.case.case_id, engine, "j5_stall", "scenario:j5_stall",
                               agent=LOST_AGENT, wait_terminal=False)
     name = job["metadata"]["name"]
     ctx.assert_eq("lost.before.running", _wait_running(ctx, name), "Running")
@@ -250,7 +250,7 @@ def run_worker_restart_lost(ctx, engine):
 def run_controller_restart(ctx, engine):
     ns = ctx.env.namespace
     _agent(ctx, RESTART_AGENT, {"engine": engine})
-    job = ctx.env.create_job(ctx.case.case_id, engine, STALL, "scenario:%s" % STALL,
+    job = ctx.env.create_job(ctx.case.case_id, engine, "j5_stall", "scenario:j5_stall",
                               agent=RESTART_AGENT, wait_terminal=False)
     name = job["metadata"]["name"]
     ctx.assert_eq("ctrl.before.running", _wait_running(ctx, name), "Running")
@@ -272,7 +272,7 @@ def run_controller_restart(ctx, engine):
 def run_lost_job(ctx, engine):
     ns = ctx.env.namespace
     _agent(ctx, LOST_AGENT, {"engine": engine})
-    job = ctx.env.create_job(ctx.case.case_id, engine, STALL, "scenario:%s" % STALL,
+    job = ctx.env.create_job(ctx.case.case_id, engine, "j5_stall", "scenario:j5_stall",
                               agent=LOST_AGENT, wait_terminal=False)
     name = job["metadata"]["name"]
     ctx.assert_eq("gone.before.running", _wait_running(ctx, name), "Running")

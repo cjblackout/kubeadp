@@ -233,10 +233,11 @@ def _run(sc, workdir, session_id):
 def cmd_job(flags):
     prompt = _first_stdin_request() or os.environ.get("MOCK_ENGINE_SCENARIO") or ""
     scen_name = common.scenario_from(prompt) or os.environ.get("MOCK_ENGINE_SCENARIO")
-    sc = scenarios.get(scen_name)
     workdir = os.getcwd()
     resume = flags.get("--resume")
+    scen_name, sc = common.resolve_scenario(scen_name, resume, scenarios)
     sid = resume or _session_id()
+    common.record_session_scenario(sid, scen_name, sc)
     # echo the session id early so the worker captures the resume key
     common.emit({"type": "system", "subtype": "init", "session_id": sid})
     exit_code = _run(sc, workdir, sid)

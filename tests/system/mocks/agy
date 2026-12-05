@@ -58,9 +58,10 @@ def cmd_job(flags, positional):
     scen_name = common.scenario_from(prompt) or os.environ.get(
         "MOCK_ENGINE_SCENARIO"
     ) or None
-    sc = scenarios.get(scen_name)
+    scen_name, sc = common.resolve_scenario(scen_name, conv_resume, scenarios)
 
     conv_id = conv_resume or common.new_conversation_id()
+    common.record_session_scenario(conv_id, scen_name, sc)
     common.emit({"event": "init", "conversation_id": conv_id})
 
     # Perform the scripted work for real.
