@@ -405,6 +405,8 @@ impl crate::server::sessions::DynamicSessionManager for SupervisorDynamicManager
         );
         self.stop_and_join(name, timeout);
 
+        crate::orchestrate::session::ensure_session_workdir(&session_cfg.workdir)?;
+
         let ctrl = Arc::new(SessionControl::with_source(
             session_cfg.clone(),
             crate::orchestrate::session_control::SessionSource::Api,

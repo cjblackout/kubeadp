@@ -190,7 +190,8 @@ pub fn build_router_with_state(api_state: Arc<SessionsApiState>) -> Result<Route
         let state = Arc::clone(&state);
         Arc::new(move || -> Result<(), String> {
             let st = state.lock().map_err(|e| e.to_string())?;
-            crate::orchestrate::state::check_status(&st, 60.0).map_err(|e| format!("{e:?}"))
+            crate::orchestrate::state::check_daemon_readiness(&st, 60.0)
+                .map_err(|e| format!("{e:?}"))
         })
     };
     let state_metrics = {

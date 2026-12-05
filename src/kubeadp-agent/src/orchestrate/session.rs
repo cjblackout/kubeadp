@@ -32,6 +32,39 @@ pub fn format_tail_utf8_safe(buf: &[u8], max_bytes: usize) -> String {
     String::from_utf8_lossy(slice).replace('\n', "\\n")
 }
 
+/// Ensures a session's working directory exists, creating it if missing.
+/// Refuses unsafe paths (relative paths, `..` components, or `/`).
+pub fn ensure_session_workdir(workdir: &Path) -> Result<(), String> {
+    if !workdir.is_absolute() {
+        return Err(format!(
+            "refusing to create non-absolute session workdir '{}'",
+            workdir.display()
+        ));
+    }
+    if workdir
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(format!(
+            "refusing to create session workdir with '..': '{}'",
+            workdir.display()
+        ));
+    }
+    if workdir.parent().is_none() {
+        return Err("refusing to use '/' as session workdir".to_string());
+    }
+    if !workdir.exists() {
+        std::fs::create_dir_all(workdir).map_err(|e| {
+            format!(
+                "failed to create session workdir '{}': {}",
+                workdir.display(),
+                e
+            )
+        })?;
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn run_session_loop(
     session: SessionConfig,
@@ -849,6 +882,18 @@ fn run_session_iteration(
         }
     };
 
+    if let Err(e) = ensure_session_workdir(&session.workdir) {
+        log_event(&session.name, &e);
+        handle_spawn_error(
+            &ctx,
+            swb,
+            crash_tracker,
+            restart_count,
+            format!("workdir-error: {}", e),
+        );
+        return true;
+    }
+
     let mut cmd = Command::new(&launch_plan.program);
     cmd.current_dir(&session.workdir);
     cmd.envs(launch_plan.env.iter().cloned());
@@ -1115,7 +1160,16 @@ fn run_session_iteration(
     let mut child = match spawn_in_pty(cmd, &pty, session_secret_fd) {
         Ok(c) => c,
         Err(e) => {
-            log_event(&session.name, &format!("Failed to spawn Claude: {}", e));
+            log_event(
+                &session.name,
+                &format!(
+                    "Failed to spawn {} (program '{}', workdir '{}'): {}",
+                    eng.id(),
+                    launch_plan.program.display(),
+                    session.workdir.display(),
+                    e
+                ),
+            );
             handle_spawn_error(
                 &ctx,
                 swb,
@@ -2259,5 +2313,23 @@ mod tests {
                 .unwrap_or(true),
             "no engine binary may be invoked without an Agent engine"
         );
+    }
+
+    #[test]
+    fn test_ensure_session_workdir() {
+        assert!(ensure_session_workdir(Path::new("relative/path")).is_err());
+        assert!(ensure_session_workdir(Path::new("/tmp/../etc")).is_err());
+        assert!(ensure_session_workdir(Path::new("/")).is_err());
+
+        let base = std::env::temp_dir().join(format!(
+            "test_ensure_session_workdir_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        let nested = base.join("sessions").join("s1");
+        assert!(!nested.exists());
+        ensure_session_workdir(&nested).expect("creates missing workdir");
+        assert!(nested.is_dir());
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

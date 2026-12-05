@@ -674,7 +674,10 @@ does not depend on the child being reaped), `2` a session `failed`/thread
 died, `3` supervisor state unreadable / no state in the database,
 `4` supervisor stopped or a session stopped. `/healthz` → `200 {"status":"ok"}`;
 `/readyz` → `200 {"status":"ready"}` or `503 {"error":"not ready",
-"code":"not_ready"}` via a caller-supplied readiness closure. Both never auth.
+"code":"not_ready"}` via a caller-supplied readiness closure (for the
+orchestrator daemon, reflects whether the daemon can serve its API — supervisor
+alive, heartbeat fresh, state readable — not whether every session is healthy).
+Both never auth.
 
 ### 4.5 Sessions API
 ```

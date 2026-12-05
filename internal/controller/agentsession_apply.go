@@ -121,6 +121,24 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 		return wSession, ctrl.Result{}, false, nil
 	}
 
+	if session.Spec.Repo != nil {
+		hasClone, err := r.orchestratorPodHasCloneInit(ctx, agent, "session-clone-"+session.Name)
+		if err != nil {
+			return nil, ctrl.Result{RequeueAfter: sessionMinBackoff}, true, err
+		}
+		if !hasClone {
+			meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{
+				Type:               SessionConditionApplied,
+				Status:             metav1.ConditionFalse,
+				Reason:             SessionReasonRequiresPodRoll,
+				Message:            "Waiting for orchestrator pod to roll with session-clone init container",
+				ObservedGeneration: session.Generation,
+			})
+			_ = r.Status().Update(ctx, session)
+			return nil, ctrl.Result{RequeueAfter: sessionMinBackoff}, true, nil
+		}
+	}
+
 	res, applyErr := workerClient.ApplySession(ctx, session.Name, RenderSupervisorSession(agent, session, workspaceDir))
 	if applyErr != nil {
 		switch {
@@ -195,4 +213,27 @@ func sessionApplyBackoff(session *kubeadpv1alpha1.AgentSession) time.Duration {
 		return sessionMaxBackoff
 	}
 	return d
+}
+
+// orchestratorPodHasCloneInit reports whether at least one non-terminating
+// pod for agent has the named session-clone init container.
+func (r *AgentSessionReconciler) orchestratorPodHasCloneInit(ctx context.Context, agent *kubeadpv1alpha1.Agent, initName string) (bool, error) {
+	var pods corev1.PodList
+	if err := r.List(ctx, &pods, client.InNamespace(agent.Namespace), client.MatchingLabels{
+		"kubeadp.io/agent": agent.Name,
+	}); err != nil {
+		return false, err
+	}
+	for i := range pods.Items {
+		pod := &pods.Items[i]
+		if pod.DeletionTimestamp != nil {
+			continue
+		}
+		for _, ic := range pod.Spec.InitContainers {
+			if ic.Name == initName {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }

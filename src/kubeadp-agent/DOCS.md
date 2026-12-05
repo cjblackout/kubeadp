@@ -393,7 +393,7 @@ All `/api/v1` endpoints require a bearer token matching `KUBEADP_API_TOKEN_FILE`
 ### 5.1 System Probes
 
 - `GET /healthz`: Process liveness probe. Returns HTTP 200 `OK`. Never requires authentication.
-- `GET /readyz`: Readiness probe. Returns HTTP 200 `{"status": "ready"}` or HTTP 503 `{"error": "not_ready"}`. Never requires authentication.
+- `GET /readyz`: Readiness probe. Returns HTTP 200 `{"status": "ready"}` or HTTP 503 `{"error": "not_ready"}`. Never requires authentication. For the orchestrator daemon, readiness reflects whether the daemon can serve its API (supervisor alive, heartbeat fresh, state readable), not whether every session is healthy.
 - `GET /metrics`: Prometheus performance and status metrics. Gated by bearer authentication.
 
 ### 5.2 Job Execution Endpoints (Worker)
