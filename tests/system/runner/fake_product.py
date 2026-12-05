@@ -164,8 +164,8 @@ ENGINE_MODELS = {
 # native endpoint.
 ENGINE_SUPPORTS = {
     "agy": {"auth": True, "remote_control": True},
-    "claude": {"auth": True, "remote_control": False},
-    "opencode": {"auth": True, "remote_control": False},
+    "claude": {"auth": True, "remote_control": True},
+    "opencode": {"auth": True, "remote_control": True},
 }
 
 

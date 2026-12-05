@@ -253,9 +253,18 @@ class Cluster:
         return name
 
     def wait_agent_ready(self, agent: str, namespace: str, timeout: float = 240.0) -> None:
-        """Wait for the Agent server to roll out, so that a first image pull
-        does not count against the time a case gives its Job."""
+        """Wait for the Agent controller to observe the latest generation and
+        for the Agent server Deployment to roll out."""
         deadline = time.time() + timeout
+        while time.time() < deadline:
+            obj = self.get("agent", agent, namespace) or {}
+            gen = obj.get("metadata", {}).get("generation") or 0
+            obs = obj.get("status", {}).get("observedGeneration") or 0
+            if obs >= gen and gen > 0:
+                break
+            time.sleep(2)
+        else:
+            raise ClusterError("Agent %s generation was not observed in %ds" % (agent, timeout))
         while self._run("kubectl", "rollout", "status", "deployment/%s-server" % agent,
                         "-n", namespace, "--timeout=60s", allow_fail=True) is None:
             if time.time() > deadline:

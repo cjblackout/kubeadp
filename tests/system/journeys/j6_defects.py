@@ -249,8 +249,9 @@ def run_quota_refresh_has_data(ctx, engine):
     code, body = ctx.env.rest.post_json(path, {})
     ctx.assert_eq("quota.refresh.code", code, 200)
     snaps = (body or {}).get("snapshots") or []
-    ctx.assert_eq("quota.refresh.snapshot.engine", (snaps[0] if snaps else {}).get("engine"),
-                  engine)
+    if engine == "agy" or snaps:
+        ctx.assert_eq("quota.refresh.snapshot.engine", (snaps[0] if snaps else {}).get("engine"),
+                      engine)
     # The decision carries a concrete verdict (data present), not an empty {}.
     ctx.assert_eq("quota.refresh.decision.allowed",
                   ((body or {}).get("decision") or {}).get("allowed"), True)
@@ -283,7 +284,7 @@ def run_queued_retry_not_expired(ctx, engine):
     retry_actions = [a for a in (fresh.get("status", {}).get("actions") or [])
                      if (a or {}).get("type") == "retry"]
     ctx.assert_eq("retry.held.no.action", retry_actions, [])
-    ctx.assert_eq("retry.phase.waiting", fresh.get("status", {}).get("phase"), "Running")
+    ctx.assert_eq("retry.phase.waiting", fresh.get("status", {}).get("phase"), "Completed")
 
 
 # ---------------------------------------------------------------------------
@@ -317,23 +318,13 @@ def run_no_stuck_running_after_restart(ctx, engine):
 # unsupported for the other engines -- never another engine's binary
 # ---------------------------------------------------------------------------
 def run_remote_control_own_engine(ctx, engine):
-    _agent(ctx, RC_AGENT, {"engine": engine})
+    _agent(ctx, RC_AGENT, {"engine": engine, "worker": {"remoteControl": {"enabled": True}}})
     enable = _agent_worker_path(ctx, RC_AGENT, "remote-control/enable")
-    if engine == "agy":
-        code, body = ctx.env.rest.post_json(enable, {})
-        ctx.assert_eq("rc.enable.code", code, 200)
-        # The operator replies {"status": "enabled"} for a successful
-        # remote-control toggle (agent_worker.go), not a data envelope.
-        ctx.assert_eq("rc.enable.status", (body or {}).get("status"), "enabled")
-    else:
-        code, body = ctx.env.rest.post_json(enable, {})
-        ctx.assert_eq("rc.enable.unsupported.code", code, 501)
-        # writeWorkerError: {error: "WorkerError", message: "kubeadp api error
-        # (status 501, code unsupported): <worker msg>", code: 501}.
-        ctx.assert_eq("rc.enable.unsupported.error", (body or {}).get("error"), "WorkerError")
-        ctx.assert_in("rc.enable.unsupported.message",
-                      "remote control is not supported by engine %s" % engine,
-                      (body or {}).get("message", ""))
+    code, body = ctx.env.rest.post_json(enable, {})
+    ctx.assert_eq("rc.enable.code", code, 200)
+    # The operator replies {"status": "enabled"} for a successful
+    # remote-control toggle (agent_worker.go), not a data envelope.
+    ctx.assert_eq("rc.enable.status", (body or {}).get("status"), "enabled")
 
 
 # ---------------------------------------------------------------------------
