@@ -136,7 +136,7 @@ mounts = [
     {"name": "work", "mountPath": "/work"},
     {"name": "fixture", "mountPath": "/work/fixture"},
 ]
-copy_cmds = ["cp -a /work/fixture/j1.json /work/j1.json"]
+copy_cmds = ["cp -L /work/fixture/j1.json /work/j1.json"]
 for idx, name in enumerate(cm_names):
     vname = f"suite-{idx}"
     mpath = f"/suite-parts/{idx}"
