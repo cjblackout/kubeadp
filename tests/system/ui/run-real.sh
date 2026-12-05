@@ -62,7 +62,7 @@ kubectl -n "$TEST_NAMESPACE" apply -f "$DIR/manifests/ui-runner-rbac.yaml" >/dev
 
 # Upload tests/system/ui as chunked ConfigMaps (<= 28000 bytes each) + fixture
 CM_NAMES="$(python3 - "$DIR" "$TEST_NAMESPACE" "$FIXTURE_FILE" <<'PY'
-import base64, json, os, subprocess, sys, time
+import base64, io, json, os, subprocess, sys, tarfile, time
 from pathlib import Path
 
 def apply(obj):
@@ -82,40 +82,28 @@ ui_dir = Path(sys.argv[1])
 ns = sys.argv[2]
 fixture_file = Path(sys.argv[3])
 
-files = []
-for p in sorted(ui_dir.rglob("*")):
-    if not p.is_file():
-        continue
-    rel = p.relative_to(ui_dir).as_posix()
-    if rel.startswith(("node_modules/", "test-results/", "test-results-real/", ".git/")):
-        continue
-    files.append((rel, p.read_bytes()))
+def keep(info):
+    first = info.name.split("/", 1)[0]
+    if first in ("node_modules", "test-results", "test-results-real", ".git"):
+        return None
+    return info
 
-chunks = []
-cur = {}
-cur_size = 0
-for rel, data in files:
-    b64 = base64.b64encode(data).decode("ascii")
-    entry_size = len(rel) + len(b64) + 32
-    if cur and cur_size + entry_size > 28000:
-        chunks.append(cur)
-        cur = {}
-        cur_size = 0
-    cur[rel] = b64
-    cur_size += entry_size
-if cur:
-    chunks.append(cur)
+buf = io.BytesIO()
+with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+    for p in sorted(ui_dir.iterdir()):
+        tar.add(p, arcname=p.name, filter=keep)
+archive = buf.getvalue()
 
+# a ConfigMap key may not contain "/": ship the suite as one archive in parts
 cm_names = []
-for idx, chunk in enumerate(chunks):
+for idx, start in enumerate(range(0, len(archive), 28000)):
     name = f"ui-suite-{idx}"
-    cm = {
+    apply({
         "apiVersion": "v1",
         "kind": "ConfigMap",
         "metadata": {"name": name, "namespace": ns},
-        "binaryData": chunk,
-    }
-    apply(cm)
+        "binaryData": {"part": base64.b64encode(archive[start:start + 28000]).decode("ascii")},
+    })
     cm_names.append(name)
 
 fx_cm = {
@@ -154,7 +142,7 @@ for idx, name in enumerate(cm_names):
     mpath = f"/suite-parts/{idx}"
     volumes.append({"name": vname, "configMap": {"name": name}})
     mounts.append({"name": vname, "mountPath": mpath})
-    copy_cmds.append(f"cp -a {mpath}/. /work/ui/")
+    copy_cmds.append(f"cat {mpath}/part >> /tmp/ui-suite.tar.gz")
 
 restore_cmd = (
     f"kubectl -n {ns} delete job.kubeadp.io j1-job --ignore-not-found && "
@@ -167,7 +155,7 @@ pod_script = (
     "export PATH=/shared/bin:$PATH\n"
     "mkdir -p /work/ui\n"
     + "\n".join(copy_cmds)
-    + "\n"
+    + "\ntar -xzf /tmp/ui-suite.tar.gz -C /work/ui\n"
     f"kubectl -n {ns} get job.kubeadp.io j1-job -o json | "
     "node -e 'const fs=require(\"fs\");const j=JSON.parse(fs.readFileSync(0,\"utf8\"));"
     "delete j.status; delete j.metadata.resourceVersion; delete j.metadata.uid; "
