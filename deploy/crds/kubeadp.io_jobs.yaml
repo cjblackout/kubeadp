@@ -780,6 +780,15 @@ spec:
               podName:
                 description: Kubernetes Pod name
                 type: string
+              queuedAt:
+                description: |-
+                  QueuedAt is when the Job first started to wait for its Agent. It is set
+                  the first time the Job is queued (for any reason) and kept unchanged
+                  while it keeps waiting, so the Job's place in the FIFO queue is stable
+                  across queue-reason changes and across the admission round trip. It is
+                  cleared when the Job is admitted to a slot.
+                format: date-time
+                type: string
               session:
                 description: |-
                   Session contains information about the OpenCode session created for this Job.

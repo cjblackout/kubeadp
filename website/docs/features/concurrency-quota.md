@@ -20,7 +20,7 @@ spec:
 When the limit is reached:
 - New Jobs enter `Queued` phase instead of `Running`
 - Queued Jobs automatically transition to `Running` when capacity becomes available
-- Jobs are processed in approximate FIFO order
+- Jobs are processed in FIFO order by the time they started to wait (`status.queuedAt`, stable for the whole wait); Jobs that started to wait in the same second are ordered by creation time, then by name
 
 ## Quota (Rate Limiting)
 

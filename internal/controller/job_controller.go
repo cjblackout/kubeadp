@@ -436,6 +436,7 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 			job.Status.ObservedGeneration = job.Generation
 			job.Status.Phase = kubeadpv1alpha1.JobPhaseQueued
 			job.Status.AgentRef = &kubeadpv1alpha1.AgentReference{Name: refName}
+			r.ensureQueuedAt(job)
 
 			meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
 				Type:    kubeadpv1alpha1.ConditionTypeQueued,
@@ -459,6 +460,7 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 			job.Status.ObservedGeneration = job.Generation
 			job.Status.Phase = kubeadpv1alpha1.JobPhaseQueued
 			job.Status.AgentRef = &kubeadpv1alpha1.AgentReference{Name: refName}
+			r.ensureQueuedAt(job)
 
 			meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
 				Type:    kubeadpv1alpha1.ConditionTypeQueued,
@@ -474,9 +476,16 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 			return ctrl.Result{RequeueAfter: DefaultQueuedRequeueDelay}, nil
 		}
 
-		// Check agent capacity if MaxConcurrentJobs is set
+		// Check agent capacity if MaxConcurrentJobs is set. The Job's established
+		// wait start (status.queuedAt, or now for a Job that never waited) decides
+		// its queue place: checking against now would let the Job lose its place
+		// every time it re-enters initialization from the dequeue.
 		if cfg.maxConcurrentJobs != nil && *cfg.maxConcurrentJobs > 0 {
-			hasCapacity, err := r.checkAgentCapacity(ctx, job.Namespace, refName, job.Name, time.Now(), *cfg.maxConcurrentJobs)
+			since := r.now()
+			if t, ok := waiterSince(job); ok {
+				since = t
+			}
+			hasCapacity, err := r.checkAgentCapacity(ctx, job.Namespace, refName, job.Name, since, job.CreationTimestamp.Time, *cfg.maxConcurrentJobs)
 			if err != nil {
 				log.Error(err, "unable to check agent capacity")
 				return ctrl.Result{}, err
@@ -491,6 +500,7 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 				job.Status.AgentRef = &kubeadpv1alpha1.AgentReference{
 					Name: refName,
 				}
+				r.ensureQueuedAt(job)
 
 				meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
 					Type:    kubeadpv1alpha1.ConditionTypeQueued,
@@ -534,6 +544,7 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 				job.Status.AgentRef = &kubeadpv1alpha1.AgentReference{
 					Name: refName,
 				}
+				r.ensureQueuedAt(job)
 
 				meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
 					Type:   kubeadpv1alpha1.ConditionTypeQueued,
@@ -578,6 +589,7 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 		}
 		now := metav1.Now()
 		job.Status.StartTime = &now
+		job.Status.QueuedAt = nil // admitted: the Job no longer waits for the Agent
 
 		// Store session title for agentRef Jobs (used to look up session later).
 		// The same title is passed to `opencode run --title` in the Pod command.
@@ -1454,13 +1466,13 @@ func resolveMountPath(mountPath, workspaceDir string) string {
 	return workspaceDir + "/" + mountPath
 }
 
-// checkAgentCapacity checks whether a Job that started to wait at `since` may start now: the running
-// Jobs of the Agent plus the waiters that started to wait before it (new Jobs and retries of finished
-// Jobs, see job_scheduling.go) must be fewer than maxConcurrent.
-func (r *JobReconciler) checkAgentCapacity(ctx context.Context, namespace, agentName, self string, since time.Time, maxConcurrent int32) (bool, error) {
+// checkAgentCapacity checks whether a Job that started to wait at `since` (created at `selfCreated`)
+// may start now: the running Jobs of the Agent plus the waiters that started to wait before it (new
+// Jobs and retries of finished Jobs, see job_scheduling.go) must be fewer than maxConcurrent.
+func (r *JobReconciler) checkAgentCapacity(ctx context.Context, namespace, agentName, self string, since, selfCreated time.Time, maxConcurrent int32) (bool, error) {
 	log := log.FromContext(ctx)
 
-	running, ahead, err := r.agentLoad(ctx, namespace, agentName, self, since)
+	running, ahead, err := r.agentLoad(ctx, namespace, agentName, self, since, selfCreated)
 	if err != nil {
 		return false, err
 	}
@@ -1471,6 +1483,25 @@ func (r *JobReconciler) checkAgentCapacity(ctx context.Context, namespace, agent
 	AgentQueueLength.WithLabelValues(agentName, namespace).Set(float64(ahead))
 
 	return int32(running+ahead) < maxConcurrent, nil //nolint:gosec // small counts
+}
+
+// ensureQueuedAt fixes up status.queuedAt on the way to a queue: it records
+// when the Job first started to wait (kept stable while the Job keeps waiting,
+// so its place in the FIFO queue survives queue-reason and status changes).
+// Jobs that were already waiting before this field existed fall back to the
+// Queued condition's last transition time, which is their original wait start.
+func (r *JobReconciler) ensureQueuedAt(job *kubeadpv1alpha1.Job) {
+	if job.Status.QueuedAt != nil {
+		return
+	}
+	t := r.now()
+	if job.Status.Phase == kubeadpv1alpha1.JobPhaseQueued {
+		if c := meta.FindStatusCondition(job.Status.Conditions, kubeadpv1alpha1.ConditionTypeQueued); c != nil && c.Status == metav1.ConditionTrue {
+			t = c.LastTransitionTime.Time
+		}
+	}
+	now := metav1.NewTime(t)
+	job.Status.QueuedAt = &now
 }
 
 // handleQueuedJob checks if a queued job can now be started
@@ -1548,6 +1579,7 @@ func (r *JobReconciler) handleQueuedJob(ctx context.Context, job *kubeadpv1alpha
 	if !hasCapacityLimit && !hasQuotaLimit {
 		log.Info("no limits configured, proceeding with job", "agent", agentName)
 		job.Status.Phase = ""
+		job.Status.QueuedAt = nil // admitted: the Job no longer waits for the Agent
 		meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
 			Type:    kubeadpv1alpha1.ConditionTypeQueued,
 			Status:  metav1.ConditionFalse,
@@ -1560,10 +1592,12 @@ func (r *JobReconciler) handleQueuedJob(ctx context.Context, job *kubeadpv1alpha
 		return ctrl.Result{Requeue: true}, nil
 	}
 
-	// Check capacity if limit is set
+	// Check capacity if limit is set. The Job's established wait start (not
+	// now) decides its queue place, so the same Job re-checked later keeps its
+	// position.
 	if hasCapacityLimit {
 		since, _ := waiterSince(job)
-		hasCapacity, err := r.checkAgentCapacity(ctx, job.Namespace, agentName, job.Name, since, *agentCfg.maxConcurrentJobs)
+		hasCapacity, err := r.checkAgentCapacity(ctx, job.Namespace, agentName, job.Name, since, job.CreationTimestamp.Time, *agentCfg.maxConcurrentJobs)
 		if err != nil {
 			log.Error(err, "unable to check agent capacity")
 			return ctrl.Result{}, err
@@ -1603,6 +1637,7 @@ func (r *JobReconciler) handleQueuedJob(ctx context.Context, job *kubeadpv1alpha
 					Name: agentName,
 				}
 			}
+			r.ensureQueuedAt(job)
 
 			meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
 				Type:   kubeadpv1alpha1.ConditionTypeQueued,

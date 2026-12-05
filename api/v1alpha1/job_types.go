@@ -822,6 +822,14 @@ type JobExecutionStatus struct {
 	// +optional
 	PodName string `json:"podName,omitempty"`
 
+	// QueuedAt is when the Job first started to wait for its Agent. It is set
+	// the first time the Job is queued (for any reason) and kept unchanged
+	// while it keeps waiting, so the Job's place in the FIFO queue is stable
+	// across queue-reason changes and across the admission round trip. It is
+	// cleared when the Job is admitted to a slot.
+	// +optional
+	QueuedAt *metav1.Time `json:"queuedAt,omitempty"`
+
 	// Session contains information about the OpenCode session created for this Job.
 	// Only populated for agentRef Jobs where the session can be resolved.
 	// +optional

@@ -1471,6 +1471,10 @@ func (in *JobExecutionStatus) DeepCopyInto(out *JobExecutionStatus) {
 		*out = new(SessionInfo)
 		(*in).DeepCopyInto(*out)
 	}
+	if in.QueuedAt != nil {
+		in, out := &in.QueuedAt, &out.QueuedAt
+		*out = (*in).DeepCopy()
+	}
 	if in.Worker != nil {
 		in, out := &in.Worker, &out.Worker
 		*out = new(WorkerJobStatus)

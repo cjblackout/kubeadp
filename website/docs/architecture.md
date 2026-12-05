@@ -211,6 +211,7 @@ Job (single job execution)
     ├── agentRef: *AgentReference          (resolved Agent reference)
     ├── templateRef: *AgentTemplateReference (resolved template reference)
     ├── podName: string
+    ├── queuedAt: *metav1.Time             (when the Job first started to wait for its Agent; stable FIFO queue place while waiting, cleared on admission)
     ├── session: *SessionInfo              (OpenCode session info)
     ├── jobId: string                      (the worker job this Job is bound to)
     ├── worker: *WorkerJobStatus           (state mirrored from the worker job)

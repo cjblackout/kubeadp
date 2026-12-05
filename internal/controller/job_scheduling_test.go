@@ -263,11 +263,11 @@ func TestNewJobsAndRetriesShareOneQueue(t *testing.T) {
 	e2 := newSchedEnv(t, i32(1), nil)
 	e2.job("done", kubeadpv1alpha1.JobPhaseCompleted, retryReq("r1"))
 	e2.waitingSince("done", false, time.Now().Add(-5*time.Minute))
-	ok, err := e2.r.checkAgentCapacity(context.Background(), "ns", "ag", "new", time.Now(), 1)
+	ok, err := e2.r.checkAgentCapacity(context.Background(), "ns", "ag", "new", time.Now(), time.Now(), 1)
 	if err != nil || ok {
 		t.Fatalf("a new Job must not jump the waiting retry: ok=%v err=%v", ok, err)
 	}
-	ok, err = e2.r.checkAgentCapacity(context.Background(), "ns", "ag", "new", time.Now(), 2)
+	ok, err = e2.r.checkAgentCapacity(context.Background(), "ns", "ag", "new", time.Now(), time.Now(), 2)
 	if err != nil || !ok {
 		t.Fatalf("with a second slot the new Job starts: ok=%v err=%v", ok, err)
 	}
