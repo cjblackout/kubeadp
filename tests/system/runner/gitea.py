@@ -20,6 +20,7 @@ _DEFAULT_NAMESPACE = "test-git"
 _ADMIN_SECRET = "gitea-admin"
 _ORG = "mock"
 _REPOS = [
+    ("repo-a", False),
     ("repo-b", False),
     ("repo-c", False),
     ("repo-d", True),
