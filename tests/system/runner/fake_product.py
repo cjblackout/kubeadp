@@ -926,10 +926,7 @@ class FakeCluster:
         if maxc and self.running_count(namespace, agent, name) >= maxc:
             # admitRetry: no free slot -> the retry WAITS (ActionQueued), it
             # is NOT executed and NOT expired here (KA-117). Keep the first
-            # run's worker result intact until the retry actually runs.
-            job["status"]["phase"] = "Running"
-            job["status"].pop("completionTime", None)
-            job["status"]["conditions"] = []
+            # run's phase and worker result intact until the retry actually runs.
             m["_retry_prompt"] = prompt if prompt else "scenario:noop"
             self._set_cond(job, "ActionQueued", "True", "WaitingForCapacity",
                            'Agent "%s" runs %d of %d Jobs, waiting ahead'
@@ -984,6 +981,8 @@ class FakeCluster:
         if m:
             scenario = m.group(1)
         job["status"]["conditions"] = []
+        self._set_cond(job, "ActionQueued", "False", "NoQueuedActions",
+                       "No retry waits for the Agent")
         self._run_job(job, scenario or "noop", eng, prompt)
         return job
 

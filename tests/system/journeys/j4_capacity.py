@@ -142,7 +142,12 @@ def run_retry_while_full(ctx, engine):
     retry_actions = [a for a in (fresh.get("status", {}).get("actions") or [])
                      if (a or {}).get("type") == "retry"]
     ctx.assert_eq("held.no.retry.action", retry_actions, [])
-    ctx.assert_eq("held.phase.waiting", fresh.get("status", {}).get("phase"), "Running")
+    ctx.assert_true("held.phase.waiting",
+                    fresh.get("status", {}).get("phase") == "Completed",
+                    "phase=%r expected='Completed' conds=%r actions=%r" % (
+                        fresh.get("status", {}).get("phase"),
+                        fresh.get("status", {}).get("conditions"),
+                        fresh.get("status", {}).get("actions")))
 
 
 # ---------------------------------------------------------------------------
@@ -172,7 +177,12 @@ def run_cancel_queued_retry(ctx, engine):
     ctx.assert_eq("kill.status.code", code, 200)
     ctx.assert_eq("kill.status", (body or {}).get("status"), "killed")
     after = _fresh(ctx, name)
-    ctx.assert_eq("after.phase", after.get("status", {}).get("phase"), "Completed")
+    ctx.assert_true("after.phase",
+                    after.get("status", {}).get("phase") == "Completed",
+                    "phase=%r expected='Completed' conds=%r actions=%r" % (
+                        after.get("status", {}).get("phase"),
+                        after.get("status", {}).get("conditions"),
+                        after.get("status", {}).get("actions")))
     cancelled = [a for a in (after.get("status", {}).get("actions") or [])
                  if (a or {}).get("type") == "retry"
                   and (a or {}).get("error") == "cancelled: the Job was killed"]
@@ -236,9 +246,11 @@ def run_queued_retry_waits_without_expiring(ctx, engine):
     ctx.env.cluster.free_job(busy_name, ns)
     ctx.env.cluster.promote_retry(_fresh(ctx, name))
     ran = _fresh(ctx, name)
+    ran_conds = (ran.get("status", {}).get("conditions") or [])
     ctx.assert_true("after.no.actionqueued.cond",
-                    not _cond(ran.get("status", {}).get("conditions"), "ActionQueued"),
-                    "conds=%r" % ran.get("status", {}).get("conditions"))
+                    not any((c or {}).get("type") == "ActionQueued" and (c or {}).get("status") == "True"
+                            for c in ran_conds),
+                    "conds=%r" % ran_conds)
     ctx.assert_eq("after.phase", ran.get("status", {}).get("phase"), "Completed")
     ctx.assert_eq("after.worker.status", job_worker(ran).get("status"), "done")
     # It ran the retry prompt, not the original job description.
