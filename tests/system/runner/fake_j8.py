@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Optional
 
 CRON_LABEL = "kubeadp.io/cronjob"
 TRIGGER_ANN = "kubeadp.io/trigger"
+STOP_ANN = "kubeadp.io/stop"
 CRON_POLICIES = {"Allow", "Forbid", "Replace"}
 DONE_PHASES = ("Completed", "Failed")
 
@@ -223,14 +224,36 @@ class FakeCronBackend:
     def resume(self, name: str) -> Dict[str, Any]:
         return self._set_suspend(name, False)
 
+    def _precheck(self, crd: Dict[str, Any]) -> tuple:
+        """Mirror controller.TriggerPrecheck: (reason, message) of the skip,
+        or ("", "") when a child Job will be created."""
+        spec = crd.get("spec") or {}
+        if spec.get("suspend"):
+            return ("Suspended", "CronJob is suspended")
+        if self._at_retained(crd):
+            mrj = spec.get("maxRetainedJobs")
+            return ("MaxRetainedJobsReached",
+                    "Cannot create Jobs: %d/%d retained Jobs"
+                    % (len(self._children(crd["metadata"]["name"])), mrj))
+        active = self._active(crd)
+        policy = spec.get("concurrencyPolicy") or "Forbid"
+        if active and policy == "Forbid":
+            return ("ActiveJobExists",
+                    "%d active Job(s) (concurrencyPolicy: Forbid)" % len(active))
+        return ("", "")
+
     def trigger(self, name: str) -> Dict[str, Any]:
         crd = self._crd(name)
         if crd is None:
             return self._err("CronJob not found", 404)
-        # Handler sets the annotation; the controller removes it + reconciles.
+        # Handler prechecks (409 when the trigger is skipped), then always
+        # sets the annotation; the controller removes it + reconciles.
+        reason, message = self._precheck(crd)
         crd.setdefault("metadata", {}).setdefault("annotations", {})[TRIGGER_ANN] = "true"
         self.cluster.apply(crd)
         self._reconcile(name)
+        if reason:
+            return self._err("CronJob trigger skipped", 409, message)
         return {"code": 200, "obj": {"message": 'CronJob "%s" triggered' % name}}
 
     def history(self, name: str) -> Dict[str, Any]:
@@ -279,35 +302,54 @@ class FakeCronBackend:
         self.cluster.apply(job)
         return job
 
-    def _set_cond(self, crd: Dict[str, Any], reason: str, msg: str) -> None:
+    def _set_cond(self, crd: Dict[str, Any], reason: str, msg: str,
+                  status: str = "True") -> None:
         st = crd["status"]
         st["conditions"] = [c for c in st.get("conditions", []) if c.get("reason") != reason]
-        st["conditions"].append({"type": "Ready", "status": "True",
+        st["conditions"].append({"type": "Ready", "status": status,
                                  "reason": reason, "message": msg})
 
+    def _stop_child(self, job: Dict[str, Any]) -> None:
+        # Mirror stopJob + the Job controller: the stop annotation is applied
+        # and the (Running) Job is finished as Completed.
+        job.setdefault("metadata", {}).setdefault("annotations", {})[STOP_ANN] = "true"
+        job["status"]["phase"] = "Completed"
+        self.cluster.apply(job)
+
     def _reconcile(self, name: str) -> None:
-        # Mirror the real MANUAL-TRIGGER path (cronjob_controller.go): it skips
-        # only when suspended or at the retained limit, and does NOT consult
-        # spec.concurrencyPolicy (Forbid/Replace apply only to the scheduled
-        # path) nor set a status condition (the retained skip emits an Event).
+        # Mirror the real MANUAL-TRIGGER path (cronjob_controller.go): it
+        # shares its gates with the scheduled path — suspended, retained
+        # limit, then concurrencyPolicy (Forbid skips, Replace stops actives
+        # first, Allow proceeds) — and sets a status condition for every
+        # outcome.
         crd = self._crd(name)
         if crd is None:
             return
+        # The annotation is consumed on every pass (even while suspended), so
+        # a trigger set while suspended cannot leak and fire after a resume.
         (crd.get("metadata", {}).get("annotations") or {}).pop(TRIGGER_ANN, None)
         spec = crd["spec"]
         st = crd["status"]
         if spec.get("suspend"):
             st["nextScheduleTime"] = None
-            self._set_cond(crd, "Suspended", "CronJob is suspended")
+            self._set_cond(crd, "Suspended", "CronJob is suspended", "False")
             self.cluster.apply(crd)
             return
-        if self._at_retained(crd):
-            # real: Recorder.Eventf only, no status condition
+        reason, message = self._precheck(crd)
+        if reason == "MaxRetainedJobsReached":
+            self._set_cond(crd, "MaxRetainedJobsReached", message, "False")
             self.cluster.apply(crd)
             return
+        if reason == "ActiveJobExists":
+            self._set_cond(crd, "ActiveJobExists", message, "True")
+            self.cluster.apply(crd)
+            return
+        # Replace stops the active children first.
+        for job in self._active(crd):
+            self._stop_child(job)
         self._create_child(crd)
         st["lastScheduleTime"] = self._ts()
         st["totalExecutions"] = st.get("totalExecutions", 0) + 1
         st["active"] = len(self._active(crd))
-        self._set_cond(crd, "Scheduled", "Job created successfully")
+        self._set_cond(crd, "Scheduled", "Job created successfully", "True")
         self.cluster.apply(crd)

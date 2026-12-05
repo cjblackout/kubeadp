@@ -539,17 +539,21 @@ J8_NOTE = {
                       "an invalid schedule/policy or a missing ref is 400 and no CRD is created",
     "cronjob.read": "GET returns the CRD fields (schedule, jobTemplate) and 404s after delete",
     "cronjob.trigger": "a trigger creates a labeled child Job (kubeadp.io/cronjob) and "
-                       "increments totalExecutions; Forbid/Replace/suspended/maxRetained "
-                       "gates are honored (child Jobs are the source of truth)",
-    "cronjob.suspend": "suspend sets spec.suspend (a trigger creates no child)",
+                       "increments totalExecutions; the trigger shares the scheduled-path "
+                       "gates (suspended/retained limit/Forbid answer 409 and set a "
+                       "condition; Replace stops actives first) - child Jobs are the source "
+                       "of truth",
+    "cronjob.suspend": "suspend sets spec.suspend (a trigger is skipped: 409, no child)",
     "cronjob.resume": "resume clears spec.suspend (the next trigger creates a child)",
     "cronjob.history": "the child Jobs the CronJob created, newest first, with the template agentRef",
     "cronjob.delete": "DELETE -> 204; the CronJob CRD and its child Jobs are gone (GC)",
     "CronJob.schedule": "spec.schedule is the validated cron expression",
     "CronJob.jobTemplate": "spec.jobTemplate.spec drives the created child Jobs (agentRef, description)",
-    "CronJob.concurrencyPolicy": "Forbid skips while a child is active; Replace stops actives "
-                                 "and creates a new one; default Allow creates in parallel",
-    "CronJob.maxRetainedJobs": "a trigger at the retained limit is skipped (no new child)",
+    "CronJob.concurrencyPolicy": "the policy applies to manual triggers too: Forbid skips "
+                                 "while a child is active (409); Replace stops actives and "
+                                 "creates a new one; Allow creates in parallel",
+    "CronJob.maxRetainedJobs": "a trigger at the retained limit is skipped (409, no new "
+                               "child, MaxRetainedJobsReached condition)",
     "CronJob.suspend": "spec.suspend stops scheduling while set",
 }
 

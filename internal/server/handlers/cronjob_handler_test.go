@@ -403,6 +403,8 @@ func TestCronJobHandler_Resume(t *testing.T) {
 }
 
 func TestCronJobHandler_Trigger(t *testing.T) {
+	suspended := true
+	one := int32(1)
 	tests := []struct {
 		name       string
 		ctName     string
@@ -433,6 +435,106 @@ func TestCronJobHandler_Trigger(t *testing.T) {
 			objects:    []runtime.Object{},
 			wantStatus: http.StatusNotFound,
 		},
+		{
+			name:   "suspended cronjob is 409",
+			ctName: "my-ct",
+			objects: []runtime.Object{
+				&kubeadpv1alpha1.CronJob{
+					ObjectMeta: metav1.ObjectMeta{Name: "my-ct", Namespace: "default"},
+					Spec: kubeadpv1alpha1.CronJobSpec{
+						Schedule: "*/5 * * * *",
+						Suspend:  &suspended,
+						JobTemplate: kubeadpv1alpha1.JobTemplateSpec{
+							Spec: kubeadpv1alpha1.JobSpec{
+								AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"},
+							},
+						},
+					},
+				},
+			},
+			wantStatus: http.StatusConflict,
+		},
+		{
+			name:   "forbid with active child job is 409",
+			ctName: "my-ct",
+			objects: []runtime.Object{
+				&kubeadpv1alpha1.CronJob{
+					ObjectMeta: metav1.ObjectMeta{Name: "my-ct", Namespace: "default"},
+					Spec: kubeadpv1alpha1.CronJobSpec{
+						Schedule:          "*/5 * * * *",
+						ConcurrencyPolicy: kubeadpv1alpha1.ForbidConcurrent,
+						JobTemplate: kubeadpv1alpha1.JobTemplateSpec{
+							Spec: kubeadpv1alpha1.JobSpec{
+								AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"},
+							},
+						},
+					},
+				},
+				&kubeadpv1alpha1.Job{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "my-ct-1",
+						Namespace: "default",
+						Labels:    map[string]string{kubeadpv1alpha1.CronJobLabelKey: "my-ct"},
+					},
+					Status: kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning},
+				},
+			},
+			wantStatus: http.StatusConflict,
+		},
+		{
+			name:   "at retained limit is 409",
+			ctName: "my-ct",
+			objects: []runtime.Object{
+				&kubeadpv1alpha1.CronJob{
+					ObjectMeta: metav1.ObjectMeta{Name: "my-ct", Namespace: "default"},
+					Spec: kubeadpv1alpha1.CronJobSpec{
+						Schedule:        "*/5 * * * *",
+						MaxRetainedJobs: &one,
+						JobTemplate: kubeadpv1alpha1.JobTemplateSpec{
+							Spec: kubeadpv1alpha1.JobSpec{
+								AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"},
+							},
+						},
+					},
+				},
+				&kubeadpv1alpha1.Job{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "my-ct-1",
+						Namespace: "default",
+						Labels:    map[string]string{kubeadpv1alpha1.CronJobLabelKey: "my-ct"},
+					},
+					Status: kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseCompleted},
+				},
+			},
+			wantStatus: http.StatusConflict,
+		},
+		{
+			name:   "allow with active child job is 200",
+			ctName: "my-ct",
+			objects: []runtime.Object{
+				&kubeadpv1alpha1.CronJob{
+					ObjectMeta: metav1.ObjectMeta{Name: "my-ct", Namespace: "default"},
+					Spec: kubeadpv1alpha1.CronJobSpec{
+						Schedule:          "*/5 * * * *",
+						ConcurrencyPolicy: kubeadpv1alpha1.AllowConcurrent,
+						JobTemplate: kubeadpv1alpha1.JobTemplateSpec{
+							Spec: kubeadpv1alpha1.JobSpec{
+								AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"},
+							},
+						},
+					},
+				},
+				&kubeadpv1alpha1.Job{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "my-ct-1",
+						Namespace: "default",
+						Labels:    map[string]string{kubeadpv1alpha1.CronJobLabelKey: "my-ct"},
+					},
+					Status: kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning},
+				},
+			},
+			wantStatus: http.StatusOK,
+		},
 	}
 
 	for _, tt := range tests {
@@ -459,14 +561,27 @@ func TestCronJobHandler_Trigger(t *testing.T) {
 				t.Fatalf("expected status %d, got %d: %s", tt.wantStatus, w.Code, w.Body.String())
 			}
 
-			if tt.wantStatus == http.StatusOK {
-				// Verify trigger annotation was set
-				var ct kubeadpv1alpha1.CronJob
-				if err := k8sClient.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: tt.ctName}, &ct); err != nil {
-					t.Fatalf("failed to get cronjob: %v", err)
+			if tt.wantStatus == http.StatusNotFound {
+				return
+			}
+
+			// The trigger annotation is set in all cases: the controller
+			// consumes it and records the outcome as a status condition.
+			var ct kubeadpv1alpha1.CronJob
+			if err := k8sClient.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: tt.ctName}, &ct); err != nil {
+				t.Fatalf("failed to get cronjob: %v", err)
+			}
+			if ct.Annotations[kubeadpv1alpha1.CronJobTriggerAnnotation] != "true" {
+				t.Errorf("expected trigger annotation to be set, got annotations: %v", ct.Annotations)
+			}
+
+			if tt.wantStatus == http.StatusConflict {
+				var resp types.ErrorResponse
+				if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+					t.Fatalf("failed to decode error response: %v", err)
 				}
-				if ct.Annotations[kubeadpv1alpha1.CronJobTriggerAnnotation] != "true" {
-					t.Errorf("expected trigger annotation to be set, got annotations: %v", ct.Annotations)
+				if resp.Message == "" {
+					t.Errorf("expected a non-empty skip message, got %q", resp.Error)
 				}
 			}
 		})

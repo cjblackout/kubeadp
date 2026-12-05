@@ -17,6 +17,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/controller"
 	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
@@ -355,7 +356,11 @@ func (h *CronJobHandler) setSuspendState(w http.ResponseWriter, r *http.Request,
 	writeJSON(w, http.StatusOK, cronJobToResponse(&cronJob))
 }
 
-// Trigger manually triggers a CronJob to create a Job immediately
+// Trigger manually triggers a CronJob to create a Job immediately. The
+// trigger annotation is always set (the controller consumes it and records
+// the outcome as a status condition), but the response reports whether a Job
+// will actually be created: 200 when it will, 409 when the trigger is skipped
+// (suspended, retained limit, or concurrencyPolicy Forbid with an active Job).
 func (h *CronJobHandler) Trigger(w http.ResponseWriter, r *http.Request) {
 	namespace := chi.URLParam(r, "namespace")
 	name := chi.URLParam(r, "name")
@@ -367,6 +372,12 @@ func (h *CronJobHandler) Trigger(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	reason, message, err := controller.TriggerPrecheck(r.Context(), k8sClient, &cronJob)
+	if err != nil {
+		writeK8sError(w, "Failed to trigger CronJob", err)
+		return
+	}
+
 	if cronJob.Annotations == nil {
 		cronJob.Annotations = make(map[string]string)
 	}
@@ -374,6 +385,11 @@ func (h *CronJobHandler) Trigger(w http.ResponseWriter, r *http.Request) {
 
 	if err := k8sClient.Update(r.Context(), &cronJob); err != nil {
 		writeK8sError(w, "Failed to trigger CronJob", err)
+		return
+	}
+
+	if reason != "" {
+		writeError(w, http.StatusConflict, "CronJob trigger skipped", message)
 		return
 	}
 

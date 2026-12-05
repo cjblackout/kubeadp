@@ -6,6 +6,8 @@ package controller
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -139,12 +141,10 @@ func TestGetMostRecentScheduleTime(t *testing.T) {
 }
 
 func TestIsAtRetainedLimit(t *testing.T) {
-	r := &CronJobReconciler{}
-
 	t.Run("nil maxRetainedJobs never limits", func(t *testing.T) {
 		cronJob := &kubeadpv1alpha1.CronJob{}
 		jobs := make([]kubeadpv1alpha1.Job, 100)
-		if r.isAtRetainedLimit(cronJob, jobs) {
+		if IsAtRetainedLimit(cronJob, jobs) {
 			t.Error("expected no limit when maxRetainedJobs is nil")
 		}
 	})
@@ -155,7 +155,7 @@ func TestIsAtRetainedLimit(t *testing.T) {
 			Spec: kubeadpv1alpha1.CronJobSpec{MaxRetainedJobs: &max},
 		}
 		jobs := make([]kubeadpv1alpha1.Job, 5)
-		if r.isAtRetainedLimit(cronJob, jobs) {
+		if IsAtRetainedLimit(cronJob, jobs) {
 			t.Error("expected not at limit with 5/10 jobs")
 		}
 	})
@@ -166,7 +166,7 @@ func TestIsAtRetainedLimit(t *testing.T) {
 			Spec: kubeadpv1alpha1.CronJobSpec{MaxRetainedJobs: &max},
 		}
 		jobs := make([]kubeadpv1alpha1.Job, 10)
-		if !r.isAtRetainedLimit(cronJob, jobs) {
+		if !IsAtRetainedLimit(cronJob, jobs) {
 			t.Error("expected at limit with 10/10 jobs")
 		}
 	})
@@ -177,10 +177,157 @@ func TestIsAtRetainedLimit(t *testing.T) {
 			Spec: kubeadpv1alpha1.CronJobSpec{MaxRetainedJobs: &max},
 		}
 		jobs := make([]kubeadpv1alpha1.Job, 15)
-		if !r.isAtRetainedLimit(cronJob, jobs) {
+		if !IsAtRetainedLimit(cronJob, jobs) {
 			t.Error("expected at limit with 15/10 jobs")
 		}
 	})
+}
+
+func testCronJobForUnit(name, policy string) *kubeadpv1alpha1.CronJob {
+	description := "test"
+	spec := kubeadpv1alpha1.CronJobSpec{
+		Schedule: "0 0 1 1 *",
+		JobTemplate: kubeadpv1alpha1.JobTemplateSpec{
+			Spec: kubeadpv1alpha1.JobSpec{
+				AgentRef:    &kubeadpv1alpha1.AgentReference{Name: "a"},
+				Description: &description,
+			},
+		},
+	}
+	if policy != "" {
+		spec.ConcurrencyPolicy = kubeadpv1alpha1.ConcurrencyPolicy(policy)
+	}
+	return &kubeadpv1alpha1.CronJob{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"},
+		Spec:       spec,
+	}
+}
+
+func testChildJobForUnit(cronJobName, name string, phase kubeadpv1alpha1.JobPhase) *kubeadpv1alpha1.Job {
+	return &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      name,
+			Namespace: "default",
+			Labels:    map[string]string{kubeadpv1alpha1.CronJobLabelKey: cronJobName},
+		},
+		Status: kubeadpv1alpha1.JobExecutionStatus{Phase: phase},
+	}
+}
+
+func TestCreateJobSameSecondCollision(t *testing.T) {
+	cj := testCronJobForUnit("col", "")
+	scheme := runtime.NewScheme()
+	if err := kubeadpv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("failed to add scheme: %v", err)
+	}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cj).Build()
+	r := &CronJobReconciler{Client: c, Scheme: scheme, Recorder: events.NewFakeRecorder(16)}
+	ctx := context.Background()
+	now := time.Now().Truncate(time.Second)
+	base := fmt.Sprintf("col-%d", now.Unix())
+
+	created, err := r.createJob(ctx, cj, now, true)
+	if err != nil || !created {
+		t.Fatalf("first createJob = (%v, %v), want (true, nil)", created, err)
+	}
+	// A second trigger in the same second must still create a Job, with a
+	// distinct name.
+	created, err = r.createJob(ctx, cj, now, true)
+	if err != nil || !created {
+		t.Fatalf("second createJob = (%v, %v), want (true, nil)", created, err)
+	}
+
+	var jobs kubeadpv1alpha1.JobList
+	if err := c.List(ctx, &jobs); err != nil {
+		t.Fatalf("list Jobs: %v", err)
+	}
+	if len(jobs.Items) != 2 {
+		t.Fatalf("got %d child Jobs, want 2", len(jobs.Items))
+	}
+	seen := map[string]bool{}
+	for _, j := range jobs.Items {
+		if !strings.HasPrefix(j.Name, base) {
+			t.Errorf("child %q does not have prefix %q", j.Name, base)
+		}
+		if seen[j.Name] {
+			t.Errorf("duplicate child Job name %q", j.Name)
+		}
+		seen[j.Name] = true
+	}
+}
+
+func TestCreateJobScheduledCollisionSkips(t *testing.T) {
+	cj := testCronJobForUnit("sched", "")
+	scheme := runtime.NewScheme()
+	if err := kubeadpv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("failed to add scheme: %v", err)
+	}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cj).Build()
+	r := &CronJobReconciler{Client: c, Scheme: scheme, Recorder: events.NewFakeRecorder(16)}
+	ctx := context.Background()
+	now := time.Now().Truncate(time.Second)
+
+	created, err := r.createJob(ctx, cj, now, false)
+	if err != nil || !created {
+		t.Fatalf("first createJob = (%v, %v), want (true, nil)", created, err)
+	}
+	// The scheduled path treats a same-tick collision as already created
+	// (idempotency), so no second Job and no error.
+	created, err = r.createJob(ctx, cj, now, false)
+	if err != nil {
+		t.Fatalf("second createJob returned error: %v", err)
+	}
+	if created {
+		t.Fatal("second createJob = true, want false (collision is a skip)")
+	}
+}
+
+func TestTriggerPrecheck(t *testing.T) {
+	suspended := true
+	one := int32(1)
+	tests := []struct {
+		name       string
+		suspend    *bool
+		retained   *int32
+		policy     string
+		children   []kubeadpv1alpha1.JobPhase
+		wantReason string
+	}{
+		{"clean trigger", nil, nil, "", nil, ""},
+		{"allow with active child", nil, nil, "Allow", []kubeadpv1alpha1.JobPhase{kubeadpv1alpha1.JobPhaseRunning}, ""},
+		{"replace with active child", nil, nil, "Replace", []kubeadpv1alpha1.JobPhase{kubeadpv1alpha1.JobPhaseRunning}, ""},
+		{"forbid with active child", nil, nil, "Forbid", []kubeadpv1alpha1.JobPhase{kubeadpv1alpha1.JobPhaseRunning}, "ActiveJobExists"},
+		{"empty policy defaults to forbid", nil, nil, "", []kubeadpv1alpha1.JobPhase{kubeadpv1alpha1.JobPhaseRunning}, "ActiveJobExists"},
+		{"forbid with finished child", nil, nil, "Forbid", []kubeadpv1alpha1.JobPhase{kubeadpv1alpha1.JobPhaseCompleted}, ""},
+		{"suspended", &suspended, nil, "", nil, "Suspended"},
+		{"retained limit", nil, &one, "", []kubeadpv1alpha1.JobPhase{kubeadpv1alpha1.JobPhaseCompleted}, "MaxRetainedJobsReached"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cj := testCronJobForUnit("pre", tt.policy)
+			cj.Spec.Suspend = tt.suspend
+			cj.Spec.MaxRetainedJobs = tt.retained
+			objs := []runtime.Object{cj}
+			for i, phase := range tt.children {
+				objs = append(objs, testChildJobForUnit("pre", fmt.Sprintf("pre-child-%d", i), phase))
+			}
+			scheme := runtime.NewScheme()
+			if err := kubeadpv1alpha1.AddToScheme(scheme); err != nil {
+				t.Fatalf("failed to add scheme: %v", err)
+			}
+			c := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(objs...).Build()
+			reason, message, err := TriggerPrecheck(context.Background(), c, cj)
+			if err != nil {
+				t.Fatalf("TriggerPrecheck returned error: %v", err)
+			}
+			if reason != tt.wantReason {
+				t.Fatalf("TriggerPrecheck reason = %q (message %q), want %q", reason, message, tt.wantReason)
+			}
+			if reason != "" && message == "" {
+				t.Error("expected a non-empty message with the skip reason")
+			}
+		})
+	}
 }
 
 func TestCronJobReconcileTooManyMissedResetsLastScheduleTime(t *testing.T) {

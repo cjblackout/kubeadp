@@ -262,7 +262,7 @@ rows:
     capability: cronjob.suspend
     cases:
     - J8-07
-    note: suspend sets spec.suspend (a trigger creates no child)
+    note: suspend sets spec.suspend (a trigger is skipped: 409, no child)
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/cronjobs/{name}/resume
     capability: cronjob.resume
@@ -280,7 +280,7 @@ rows:
     - J8-07
     - J8-08
     - J8-09
-    note: a trigger creates a labeled child Job (kubeadp.io/cronjob) and increments totalExecutions; Forbid/Replace/suspended/maxRetained gates are honored (child Jobs are the source of truth)
+    note: a trigger creates a labeled child Job (kubeadp.io/cronjob) and increments totalExecutions; the trigger shares the scheduled-path gates (suspended/retained limit/Forbid answer 409 and set a condition; Replace stops actives first) - child Jobs are the source of truth
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/cronjobs/{name}/history
     capability: cronjob.history
@@ -1342,7 +1342,7 @@ rows:
     - J8-03
     - J8-04
     - J8-05
-    note: Forbid skips while a child is active; Replace stops actives and creates a new one; default Allow creates in parallel
+    note: the policy applies to manual triggers too: Forbid skips while a child is active (409); Replace stops actives and creates a new one; Allow creates in parallel
   - kind: crd
     surface: CronJob.spec.jobTemplate
     capability: CronJob.jobTemplate
@@ -1354,7 +1354,7 @@ rows:
     capability: CronJob.maxRetainedJobs
     cases:
     - J8-06
-    note: a trigger at the retained limit is skipped (no new child)
+    note: a trigger at the retained limit is skipped (409, no new child, MaxRetainedJobsReached condition)
   - kind: crd
     surface: CronJob.spec.schedule
     capability: CronJob.schedule
