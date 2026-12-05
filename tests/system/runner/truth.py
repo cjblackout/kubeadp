@@ -441,6 +441,15 @@ class Cluster:
                 agent["spec"][key] = merged
             else:
                 agent["spec"][key] = value
+        if spec.get("role") == "orchestrator":
+            pod_spec = agent["spec"].setdefault("podSpec", {})
+            extra_env = list(pod_spec.get("extraEnv") or [])
+            if not any(e.get("name") == "PATH" for e in extra_env):
+                extra_env.append({
+                    "name": "PATH",
+                    "value": MOCK_MOUNT + ":/tools:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                })
+            pod_spec["extraEnv"] = extra_env
         self.apply(agent)
         self.wait_agent_ready(name, namespace)
         self._agents.setdefault(namespace, [])

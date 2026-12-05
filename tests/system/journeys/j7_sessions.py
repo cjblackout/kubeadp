@@ -153,6 +153,8 @@ def run_message(ctx, engine):
     ctx.env.cluster.create_agent(AGENT, ctx.env.namespace,
                                   {"role": "orchestrator", "engine": ENGINE})
     ctx.env.rest.post_json(_base(ctx), {"name": NAME, "agentName": AGENT})
+    if getattr(ctx.env, "mode", "") == "real":
+        _wait_phase(ctx, NAME, "Running")
     code, _resp = ctx.env.rest.post_json("%s/%s/message" % (_base(ctx), NAME),
                                          {"text": "hello j7"})
     ctx.assert_eq("message.code", code, 202)
@@ -177,6 +179,8 @@ def run_lifecycle(ctx, engine):
                                  {"role": "orchestrator", "engine": ENGINE})
     ctx.env.rest.post_json(_base(ctx), {"name": NAME, "agentName": AGENT})
     ctx.assert_eq("initial.phase", _phase(ctx, NAME), "Pending")
+    if getattr(ctx.env, "mode", "") == "real":
+        _wait_phase(ctx, NAME, "Running")
     code, _r = ctx.env.rest.post_json("%s/%s/stop" % (_base(ctx), NAME))
     ctx.assert_eq("stop.code", code, 200)
     ctx.assert_eq("stopped.phase", _wait_phase(ctx, NAME, "Stopped"), "Stopped")
@@ -216,6 +220,8 @@ def run_log_tail(ctx, engine):
     ctx.env.cluster.create_agent(AGENT, ctx.env.namespace,
                                   {"role": "orchestrator", "engine": ENGINE})
     ctx.env.rest.post_json(_base(ctx), {"name": NAME, "agentName": AGENT})
+    if getattr(ctx.env, "mode", "") == "real":
+        _wait_phase(ctx, NAME, "Running")
     log_path = "%s/%s/log" % (_base(ctx), NAME)
     fcode, full = ctx.env.rest.get_text(log_path)
     ctx.assert_eq("log.full.code", fcode, 200)

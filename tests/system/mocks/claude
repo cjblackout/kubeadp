@@ -272,6 +272,11 @@ def main():
     if argv[0] == "auth":
         sub = argv[1] if len(argv) > 1 else ""
         if sub == "status":
+            if "--json" in argv:
+                common.invocation_log("claude", argv, "auth-status", None, 0)
+                sys.stdout.write('{"loggedIn": true}\n')
+                sys.stdout.flush()
+                sys.exit(0)
             common.invocation_log("claude", argv, "auth-status", None, 1)
             sys.exit(1)
         if sub == "login":
