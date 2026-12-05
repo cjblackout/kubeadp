@@ -62,7 +62,8 @@ def _wait_running(ctx, name: str, base_s=120.0):
     # returned phase then fails cleanly instead of spinning).
     deadline = time.time() + _timeout(ctx, base_s)
     p = _phase(ctx, name)
-    while p == "Queued" and time.time() < deadline:
+    # (a job leaving the queue has an empty phase for a moment)
+    while p not in ("Running", "Completed", "Failed") and time.time() < deadline:
         time.sleep(2)
         p = _phase(ctx, name)
     return p
