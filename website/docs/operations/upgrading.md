@@ -132,7 +132,7 @@ Agents and AgentTemplates without an explicit `spec.kubeadpImage` get the new de
 
 | Area | Change |
 |------|--------|
-| `jobs.kubeadp.io` | New `spec.stallPolicy`; new `status.stall` (phase, attempt, backoff, detection details) |
+| `jobs.kubeadp.io` | New `spec.stallPolicy`; new `status.stall` (phase, attempt, backoff, detection details); new `status.queuedAt` (a Job keeps its place in the queue) |
 | `agents.kubeadp.io` | New `spec.worker.stallPolicy`; new `spec.orchestrator.supervisor.legacySessionPrefix`; new `status.orchestrator` readiness fields; new `status.worker.instructions` and `bootId` |
 | `agenttemplates.kubeadp.io` | New `spec.worker.stallPolicy` |
 | `kubeadpconfigs.kubeadp.io` | New `spec.workerDefaults.stallPolicy` |
