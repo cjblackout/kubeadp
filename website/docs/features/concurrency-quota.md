@@ -114,8 +114,7 @@ From the CLI, `kubeoc agent quota <name> -n <ns> [--refresh]` prints the start-r
 
 The start-rate quota above answers "may another Job start now". **Provider quota** answers a
 different question: "does this Agent still have provider capacity to spend?" It normalises
-provider usage across engines into one snapshot model and enforces it at Job start
-(see [ADR 0046](../../../docs/adr/0046-unified-provider-quota.md)). Configure it under
+provider usage across engines into one snapshot model and enforces it at Job start. Configure it under
 `spec.quota.provider`:
 
 ```yaml

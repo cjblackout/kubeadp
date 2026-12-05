@@ -3,8 +3,7 @@
 The **session terminal** lets you attach to the terminal of one live, supervised
 [`AgentSession`](agent-roles.md) — watch it work in real time, and when authorized, type
 into it. It is per-session, not per-pod: you see (and can write to) exactly the session you
-attach to, through a WebSocket served by the orchestrator's `kubeadp-agent` daemon
-(see [ADR 0045](../../../docs/adr/0045-session-terminal.md)).
+attach to, through a WebSocket served by the orchestrator's `kubeadp-agent` daemon.
 
 ## What it does
 

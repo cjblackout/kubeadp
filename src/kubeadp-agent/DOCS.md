@@ -746,8 +746,7 @@ What the suite pins:
   emulated); explicit `--engine agy` runs the agy driver with the row's
   `engine` field set.
 
-The suite is a companion to `PARITY.md` (the agy-vs-claude parity record) and
-belongs to the CI gate's `cargo test --locked --features a2a,test-hooks`.
+The suite belongs to the CI gate's `cargo test --locked --features a2a,test-hooks`.
 
 ---
 

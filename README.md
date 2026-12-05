@@ -111,8 +111,7 @@ job with a short follow-up prompt, keeping its worktree and conversation. After
 `JobStalled`. Configure per-job (`spec.stallPolicy`), per agent/template
 (`worker.stallPolicy`) or cluster-wide (`kubeadpConfig.workerDefaults.stallPolicy`);
 set `stallPolicy.enabled: false` to only warn as before. Progress in `status.stall`
-(attempt, next action) survives controller restarts. See
-[docs/adr/0047-stalled-job-retry-backoff-abort.md](docs/adr/0047-stalled-job-retry-backoff-abort.md).
+(attempt, next action) survives controller restarts.
 
 A queued retry waits without limit while the Agent is only busy (it stays visible in
 status and remains cancellable); only a retry held because the Agent is suspended

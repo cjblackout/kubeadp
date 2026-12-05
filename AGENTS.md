@@ -104,13 +104,13 @@ Reusable blueprint serving two roles: (1) base configuration for Agents via `spe
 
 ### Agent Lifecycle
 
-Agent always creates a Deployment + Service running `kubeadp-agent worker`. Supports persistence (sessions/workspace PVCs), manual suspend/resume (`suspend`), and standby mode (`standby` auto-suspends after idle, auto-resumes when new job arrives). Standby is connection-aware: active web terminal or CLI attach sessions prevent auto-suspend via annotation heartbeat (`kubeadp.io/last-connection-active`). See ADR 0028, ADR 0042.
+Agent always creates a Deployment + Service running `kubeadp-agent worker`. Supports persistence (sessions/workspace PVCs), manual suspend/resume (`suspend`), and standby mode (`standby` auto-suspends after idle, auto-resumes when new job arrives). Standby is connection-aware: active web terminal or CLI attach sessions prevent auto-suspend via annotation heartbeat (`kubeadp.io/last-connection-active`).
 
 > See `website/docs/features.md` for Agent setup, persistence, suspend/resume, and comparison table.
 
 ### Agent Share Link
 
-Agents support shareable terminal links for users without Kubernetes credentials. When `spec.share.enabled: true`, the controller generates a cryptographic token (32-byte, base64url) stored in a Secret `{agent-name}-share`. The server exposes a standalone terminal page at `/s/{token}` outside the auth middleware. Options: `expiresAt` (expiry time), `allowedIPs` (CIDR allowlist). CLI: `kubeoc agent share/unshare`. See ADR 0033.
+Agents support shareable terminal links for users without Kubernetes credentials. When `spec.share.enabled: true`, the controller generates a cryptographic token (32-byte, base64url) stored in a Secret `{agent-name}-share`. The server exposes a standalone terminal page at `/s/{token}` outside the auth middleware. Options: `expiresAt` (expiry time), `allowedIPs` (CIDR allowlist). CLI: `kubeoc agent share/unshare`.
 
 ### REST API authorization and login
 
@@ -118,7 +118,7 @@ Every REST route has exactly one rule in `internal/server/authz.go` (`RouteAuthz
 
 ### Job Timeout
 
-Jobs support an optional `timeout` field (Go duration string, e.g., `"30m"`, `"1h"`, `"2h30m"`). The timeout clock starts when the Job enters the Running phase (`status.startTime`), not at creation time. Queue time (Pending/Queued phases) is excluded. When the timeout is exceeded, the controller deletes the Pod (SIGTERM) and sets `Phase=Completed` with condition `Stopped`, reason `Timeout`. If not set, the Job runs indefinitely (backward compatible). See ADR 0037.
+Jobs support an optional `timeout` field (Go duration string, e.g., `"30m"`, `"1h"`, `"2h30m"`). The timeout clock starts when the Job enters the Running phase (`status.startTime`), not at creation time. Queue time (Pending/Queued phases) is excluded. When the timeout is exceeded, the controller deletes the Pod (SIGTERM) and sets `Phase=Completed` with condition `Stopped`, reason `Timeout`. If not set, the Job runs indefinitely (backward compatible).
 
 ### Job Stop
 
@@ -135,8 +135,6 @@ CronJob creates Jobs on a cron schedule. Key fields: `schedule` (cron expression
 - Manual trigger: annotation `kubeadp.io/trigger=true` or API `POST /trigger`
 - CronJob does NOT delete Jobs — cleanup is handled by global KubeadpConfig
 - Generated Jobs are named `{cronjob-name}-{unix-timestamp}` with label `kubeadp.io/cronjob={name}`
-
-> See `docs/adr/0025-cronjob.md` for design decisions.
 
 ## Code Standards
 
@@ -328,7 +326,6 @@ docs/                     # Documentation
 **9. Documentation**
 - [ ] `website/docs/architecture.md` — Architecture, resource relationships
 - [ ] `website/docs/features.md` — Feature details, YAML examples
-- [ ] `docs/adr/` — ADR for design decisions (recommended for new features)
 - [ ] `README.md` — User-facing feature summary
 - [ ] `AGENTS.md` — Update AI assistant guidelines
 - [ ] `deploy/local-dev/` — Example YAML for local testing
@@ -413,9 +410,7 @@ Rules:
 | `charts/kubeadp/README.md` | Helm values |
 | `AGENTS.md` | API changes (also update inline godoc) |
 
-> **IMPORTANT**: Always update ALL relevant documentation when making changes. ADRs go in `docs/adr/`.
-
-> **ADR Archive Policy**: Only active ADRs live in `docs/adr/`. Superseded, fully-implemented, and research-only ADRs are moved to `docs/adr/archived/`. When a feature fully implements an Accepted ADR, move the ADR to `archived/` and ensure key decisions are captured in `AGENTS.md`. AI agents should NOT load `docs/adr/archived/` into context unless explicitly investigating historical decisions.
+> **IMPORTANT**: Always update ALL relevant documentation when making changes. Designs and specs for open work belong in the issue tracker; repository docs describe what exists.
 
 ## Git Workflow
 

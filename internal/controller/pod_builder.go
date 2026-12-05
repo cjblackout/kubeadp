@@ -506,7 +506,6 @@ func buildGitInitContainer(gm gitMount, volumeName string, index int, sysCfg sys
 	// causing HOME=/ (not writable) and SHELL=/sbin/nologin.
 	// git-init calls os.UserHomeDir() and then runs "git config --global" which writes
 	// to $HOME/.gitconfig — this fails with exit 255 if HOME is not writable.
-	// See ADR 0006 and ADR 0038 for details.
 	envVars := []corev1.EnvVar{
 		{Name: "HOME", Value: DefaultHomeDir},
 		{Name: "SHELL", Value: DefaultShell},
@@ -629,7 +628,7 @@ type contextInitDirMapping struct {
 // The init container uses /kubeadp context-init command which reads configuration from environment variables.
 func buildContextInitContainer(workspaceDir string, fileMounts []fileMount, dirMounts []dirMount, sysCfg systemConfig) corev1.Container {
 	// HOME and SHELL are set for SCC (Security Context Constraints) compatibility.
-	// See buildGitInitContainer comment and ADR 0006/0038 for details.
+	// See buildGitInitContainer comment for details.
 	envVars := []corev1.EnvVar{
 		{Name: "HOME", Value: DefaultHomeDir},
 		{Name: "SHELL", Value: DefaultShell},
@@ -704,7 +703,7 @@ func buildPluginInitContainer(plugins []kubeadpv1alpha1.PluginSpec, sysCfg syste
 		ImagePullPolicy: sysCfg.systemImagePullPolicy,
 		Command:         []string{"/kubeadp", "plugin-init"},
 		// HOME and SHELL are set for SCC compatibility — npm install may write to ~/.npmrc.
-		// See buildGitInitContainer comment and ADR 0006/0038 for details.
+		// See buildGitInitContainer comment for details.
 		Env: []corev1.EnvVar{
 			{Name: "HOME", Value: DefaultHomeDir},
 			{Name: "SHELL", Value: DefaultShell},
