@@ -157,7 +157,8 @@ def run_message(ctx, engine):
         _wait_phase(ctx, NAME, "Running")
     code, _resp = ctx.env.rest.post_json("%s/%s/message" % (_base(ctx), NAME),
                                          {"text": "hello j7"})
-    ctx.assert_eq("message.code", code, 202)
+    ctx.assert_true("message.code", code == 202,
+                    "actual=%r expected=202 resp=%r" % (code, _resp))
     lcode, log = ctx.env.rest.get_text("%s/%s/log" % (_base(ctx), NAME))
     ctx.assert_eq("log.code", lcode, 200)
     # A live session's log carries its startup content; an empty log means the
@@ -182,7 +183,8 @@ def run_lifecycle(ctx, engine):
     if getattr(ctx.env, "mode", "") == "real":
         _wait_phase(ctx, NAME, "Running")
     code, _r = ctx.env.rest.post_json("%s/%s/stop" % (_base(ctx), NAME))
-    ctx.assert_eq("stop.code", code, 200)
+    ctx.assert_true("stop.code", code == 200,
+                    "actual=%r expected=200 resp=%r" % (code, _r))
     ctx.assert_eq("stopped.phase", _wait_phase(ctx, NAME, "Stopped"), "Stopped")
     rcode, _r2 = ctx.env.rest.post_json("%s/%s/restart" % (_base(ctx), NAME))
     ctx.assert_eq("restart.code", rcode, 200)
@@ -224,7 +226,8 @@ def run_log_tail(ctx, engine):
         _wait_phase(ctx, NAME, "Running")
     log_path = "%s/%s/log" % (_base(ctx), NAME)
     fcode, full = ctx.env.rest.get_text(log_path)
-    ctx.assert_eq("log.full.code", fcode, 200)
+    ctx.assert_true("log.full.code", fcode == 200,
+                    "actual=%r expected=200 resp=%r" % (fcode, full))
     ctx.assert_true("log.full.nonempty", len((full or "").strip()) > 0,
                     "log=%r" % (full or "")[:200])
     tcode, tail2 = ctx.env.rest.get_text(log_path, params={"tail": "2"})
