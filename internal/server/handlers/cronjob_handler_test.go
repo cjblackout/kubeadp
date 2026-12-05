@@ -623,13 +623,13 @@ func TestCronJobHandlerTriggerConcurrentUpdate(t *testing.T) {
 		},
 	}
 	baseClient := fake.NewClientBuilder().
-		WithScheme(newCronJobTestScheme(t)).
+		WithScheme(newTestScheme()).
 		WithObjects(cj).
 		WithStatusSubresource(cj).
 		Build()
 	wrapped := &concurrentUpdateClient{Client: baseClient}
 
-	handler := NewCronJobHandler(wrapped, nil)
+	handler := NewCronJobHandler(wrapped)
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodPost, "/", nil)
 	rctx := chi.NewRouteContext()

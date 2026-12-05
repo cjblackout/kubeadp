@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/robfig/cron/v3"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -407,7 +408,7 @@ func TestUpdateLastSuccessfulTime(t *testing.T) {
 }
 
 func TestReconcilePreservesBlockingConditionAfterSkippedTrigger(t *testing.T) {
-	scheme := newTestScheme(t)
+	scheme := kubeadpTestScheme(t)
 	now := metav1.Now()
 	one := int32(1)
 
