@@ -67,16 +67,16 @@ from pathlib import Path
 
 def apply(obj):
     # a ConfigMap upload can lose its connection to the API server: try again
-    for attempt in range(1, 6):
+    for attempt in range(1, 11):
         try:
             subprocess.run(["kubectl", "apply", "--server-side", "--force-conflicts", "-f", "-"],
                            input=json.dumps(obj).encode("utf-8"), check=True,
-                           stdout=subprocess.DEVNULL, timeout=90)
+                           stdout=subprocess.DEVNULL, timeout=45)
             return
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-            if attempt == 5:
+            if attempt == 10:
                 raise
-            time.sleep(5 * attempt)
+            time.sleep(3)
 
 ui_dir = Path(sys.argv[1])
 ns = sys.argv[2]
@@ -96,13 +96,13 @@ archive = buf.getvalue()
 
 # a ConfigMap key may not contain "/": ship the suite as one archive in parts
 cm_names = []
-for idx, start in enumerate(range(0, len(archive), 28000)):
+for idx, start in enumerate(range(0, len(archive), 12000)):
     name = f"ui-suite-{idx}"
     apply({
         "apiVersion": "v1",
         "kind": "ConfigMap",
         "metadata": {"name": name, "namespace": ns},
-        "binaryData": {"part": base64.b64encode(archive[start:start + 28000]).decode("ascii")},
+        "binaryData": {"part": base64.b64encode(archive[start:start + 12000]).decode("ascii")},
     })
     cm_names.append(name)
 
