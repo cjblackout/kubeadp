@@ -476,7 +476,7 @@ J2J4_NOTE = {
     "job.retry": "retry with a new prompt re-runs the job and replaces the result",
     "job.session": "session mirrors the worker status, engine and exit code",
     "job.session.messages": "the plain-text transcript carries the scripted result",
-    "job.cancel": "cancel a queued retry -> recorded cancelled while waiting, not run",
+    "job.cancel": "cancel a queued retry -> recorded cancelled (the Job was killed), not run",
     "job.projects": "worker project listing of the <workspace>/projects repos (wire keys: name/source/branch/head/checked_out_at); the default project (projects/workspace) and stray repos are not listed",
     "Agent.projects": "Agent -> Project attachment (spec.projects) drives which repos are checked out",
     "Project.repos": "Project repos[] each check out to ${WORKSPACE_DIR}/projects/<name> with the given git ref; the default project (projects/workspace) is not listed",

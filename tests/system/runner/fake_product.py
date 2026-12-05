@@ -601,6 +601,24 @@ class FakeCluster:
     def list(self, kind: str, namespace: str) -> List[Dict[str, Any]]:
         return [o for (k, ns, _n), o in self.objects.items() if k == kind and ns == namespace]
 
+    def wait_recorded_action(self, name: str, namespace: str, action_type: str,
+                             action_id: Optional[str] = None,
+                             timeout: float = 120.0) -> Optional[Dict[str, Any]]:
+        """The fake records an action synchronously (the fake REST layer plays
+        both the operator and the controller in one call), so a 202 answer still
+        carries the recorded entry already -- return it, or None on timeout."""
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            job = self.get("job", name, namespace)
+            for a in (job.get("status") or {}).get("actions") or []:
+                if (a or {}).get("type") != action_type:
+                    continue
+                if action_id and (a or {}).get("id") != action_id:
+                    continue
+                return a
+            time.sleep(0.1)
+        return None
+
     def list_labeled(self, kind: str, namespace: str, label_key: str,
                      label_value: str) -> List[Dict[str, Any]]:
         out = []
@@ -937,7 +955,7 @@ class FakeCluster:
         namespace = job["metadata"]["namespace"]
         job["status"]["conditions"] = []
         action = {"id": str(uuid.uuid4())[:8], "type": "retry",
-                  "error": "cancelled while waiting", "time": _now()}
+                  "error": "cancelled: the Job was killed", "time": _now()}
         job["status"].setdefault("actions", []).append(action)
         job["status"]["phase"] = "Completed"
         job["status"]["completionTime"] = _now()
@@ -1017,6 +1035,7 @@ class FakeCluster:
         self.objects[("job", job["metadata"]["namespace"], job["metadata"]["name"])] = job
 
     # -- run engine -------------------------------------------------------
+
     def record_action(self, job: Dict[str, Any], action_type: str, err: str = "") -> str:
         action = {"id": str(uuid.uuid4())[:8], "type": action_type, "error": err, "time": _now()}
         actions = job["status"].setdefault("actions", [])
@@ -1251,6 +1270,17 @@ class FakeREST(RESTMixin):
     def _ok(self, obj: Any, status: int = 200) -> Tuple[int, Dict[str, str], bytes]:
         body = json.dumps(obj).encode("utf-8")
         return status, {"Content-Type": "application/json"}, body
+
+    def _action_resp(self, queued: bool, action_id: str, status: str) -> Tuple[int, Dict[str, str], bytes]:
+        # Mirror the operator's action answer (respondWithActionResult): the
+        # controller records the action within its short wait window -> 200
+        # with the per-action status; not yet (a just-started Running job whose
+        # worker job id is not bound yet, or a retry held for capacity) -> 202
+        # "queued". The journey then reads the recorded result back from
+        # status.actions either way.
+        if queued:
+            return self._ok({"status": "queued", "actionId": action_id}, 202)
+        return self._ok({"status": status, "actionId": action_id}, 200)
 
     def _text(self, text: str, status: int = 200) -> Tuple[int, Dict[str, str], bytes]:
         return status, {"Content-Type": "text/plain; charset=utf-8"}, text.encode("utf-8")
@@ -2096,6 +2126,12 @@ class FakeREST(RESTMixin):
         wt = self.cluster.worktrees[name]
         worker = job["status"].setdefault("worker", {})
         m = self.cluster.meta.setdefault(name, {})
+        # The fake world is synchronous: an action that is executed is
+        # recorded within the operator's wait window and answers 200. The only
+        # action NOT executed in time is a retry held for a free slot
+        # (ActionQueued) -- that one answers 202 "queued", exactly like the
+        # operator when the controller has not recorded it yet (the journey
+        # reads the recorded outcome from status.actions either way).
         if action_type == "commit":
             # The commit message is OPTIONAL in the operator's CommitRequest.
             # The diff/patch base is the job's ORIGINAL base (base_ref, fixed at
@@ -2107,40 +2143,45 @@ class FakeREST(RESTMixin):
             m["_commit_snapshot"] = snapshot
             worker["commit"] = sha
             worker.setdefault("commits", []).append(sha)
-            self.cluster.record_action(job, "commit")
-            return self._ok({"status": "committed", "actionId": str(uuid.uuid4())[:8]})
+            aid = self.cluster.record_action(job, "commit")
+            return self._ok({"status": "committed", "actionId": aid})
         if action_type == "discard":
             files = body.get("files")
             if not files:
                 return self._err("files required", 400)
             for rel in files:
                 wt.remove(rel)
-            self.cluster.record_action(job, "discard")
-            return self._ok({"status": "discarded", "actionId": str(uuid.uuid4())[:8]})
+            aid = self.cluster.record_action(job, "discard")
+            return self._ok({"status": "discarded", "actionId": aid})
         if action_type == "review":
-            self.cluster.record_action(job, "review")
-            return self._ok({"status": "reviewed", "actionId": str(uuid.uuid4())[:8]})
+            aid = self.cluster.record_action(job, "review")
+            return self._ok({"status": "reviewed", "actionId": aid})
         if action_type == "retry":
             prompt = body.get("prompt", "")
             self.cluster.retry_job(job, prompt or ("scenario:%s" % (body.get("scenario") or "noop")))
-            self.cluster.record_action(job, "retry")
-            return self._ok({"status": "retried", "actionId": str(uuid.uuid4())[:8]})
+            aid = self.cluster.record_action(job, "retry")
+            # A retry HELD for a free slot (ActionQueued) is not executed, so
+            # it answers 202 queued even on a terminal job; an executed retry
+            # is recorded within the wait window and answers 200.
+            held = any((c or {}).get("type") == "ActionQueued"
+                       for c in (job["status"].get("conditions") or []))
+            return self._action_resp(held, aid, "retried")
         if action_type == "kill":
             worker["status"] = "killed"
             job["status"]["phase"] = "Completed"
             job["status"]["completionTime"] = _now()
-            self.cluster.record_action(job, "kill")
+            aid = self.cluster.record_action(job, "kill")
             self.cluster._set_cond(job, "Stopped", "True", "Killed", "Job killed")
             # Killing cancels a still-waiting retry (job_actions.go:191-193):
             # the held ActionQueued retry is recorded as cancelled, not run.
             if any((c or {}).get("type") == "ActionQueued"
                    for c in (job["status"].get("conditions") or [])):
                 job["status"]["actions"].append({"id": str(uuid.uuid4())[:8],
-                                                 "type": "retry",
-                                                 "error": "cancelled while waiting",
-                                                 "time": _now()})
+                                                  "type": "retry",
+                                                  "error": "cancelled: the Job was killed",
+                                                  "time": _now()})
                 self.cluster._drop_cond(job, "ActionQueued")
-            return self._ok({"status": "killed", "actionId": str(uuid.uuid4())[:8]})
+            return self._ok({"status": "killed", "actionId": aid})
         if action_type == "interrupt":
             if worker.get("status") != "running":
                 return self._err("job is not running", 409, error="ActionFailed")
@@ -2152,20 +2193,20 @@ class FakeREST(RESTMixin):
             job["status"]["phase"] = "Completed"
             job["status"]["completionTime"] = _now()
             self.cluster._set_cond(job, "Succeeded", "False", "Incomplete", "Job interrupted")
-            self.cluster.record_action(job, "interrupt")
-            return self._ok({"status": "interrupted", "actionId": str(uuid.uuid4())[:8]})
+            aid = self.cluster.record_action(job, "interrupt")
+            return self._ok({"status": "interrupted", "actionId": aid})
         if action_type == "pause":
             if worker.get("status") != "running":
                 return self._err("job is not running", 409, error="ActionFailed")
             # The operator records the pause as an action; the worker keeps
             # status "running" (the CRD enum has no "paused" worker state).
-            self.cluster.record_action(job, "pause")
-            return self._ok({"status": "paused", "actionId": str(uuid.uuid4())[:8]})
+            aid = self.cluster.record_action(job, "pause")
+            return self._ok({"status": "paused", "actionId": aid})
         if action_type == "resume":
             if worker.get("status") != "running":
                 return self._err("job is not running", 409, error="ActionFailed")
-            self.cluster.record_action(job, "resume")
-            return self._ok({"status": "resumed", "actionId": str(uuid.uuid4())[:8]})
+            aid = self.cluster.record_action(job, "resume")
+            return self._ok({"status": "resumed", "actionId": aid})
         if action_type == "message":
             text = body.get("text", "")
             if not text:
@@ -2174,19 +2215,19 @@ class FakeREST(RESTMixin):
             # messages); the Job CR has no worker.message field, so the fake
             # keeps it in the per-job meta.
             m.setdefault("message", []).append(text)
-            self.cluster.record_action(job, "message")
-            return self._ok({"status": "sent", "actionId": str(uuid.uuid4())[:8]})
+            aid = self.cluster.record_action(job, "message")
+            return self._ok({"status": "sent", "actionId": aid})
         if action_type == "compact":
             m["compacted"] = True
-            self.cluster.record_action(job, "compact")
-            return self._ok({"status": "compacted", "actionId": str(uuid.uuid4())[:8]})
+            aid = self.cluster.record_action(job, "compact")
+            return self._ok({"status": "compacted", "actionId": aid})
         if action_type == "fork":
             try:
                 self.cluster.fork_job(job, self.namespace)
             except ClusterError as e:
                 return self._err(str(e), 409, error="ActionFailed")
-            self.cluster.record_action(job, "fork")
-            return self._ok({"status": "fork requested", "actionId": str(uuid.uuid4())[:8]})
+            aid = self.cluster.record_action(job, "fork")
+            return self._ok({"status": "fork requested", "actionId": aid})
         if action_type == "revert":
             commit = body.get("commit", "")
             if commit:
@@ -2201,12 +2242,14 @@ class FakeREST(RESTMixin):
                 for rel, content in snapshot.items():
                     wt.write(rel, content)
                 worker["commit"] = commit
-                self.cluster.record_action(job, "revert")
-                return self._ok({"status": "reverted", "actionId": str(uuid.uuid4())[:8]})
-            # revert with no commit (and no mid-turn checkpoint): a plain
-            # finished batch run never took an engine checkpoint, so the worker
-            # answers a 409 Conflict and the worktree is untouched.
-            return self._err("no engine checkpoint exists", 409, error="Conflict")
+                aid = self.cluster.record_action(job, "revert")
+                return self._ok({"status": "reverted", "actionId": aid})
+            # revert with no commit is the UNREVERT: restore the work a revert
+            # discarded. A run that was never reverted has no preserved work,
+            # which the worker answers as a graceful no-op (200), not a conflict
+            # (emulate.rs emulated_revert) -- the worktree stays untouched.
+            aid = self.cluster.record_action(job, "revert")
+            return self._ok({"status": "reverted", "actionId": aid})
         if action_type == "unrevert":
             pre_revert = m.get("pre_revert")
             if not pre_revert:
@@ -2215,8 +2258,8 @@ class FakeREST(RESTMixin):
             for rel, content in pre_revert.items():
                 wt.write(rel, content)
             m.pop("pre_revert", None)
-            self.cluster.record_action(job, "unrevert")
-            return self._ok({"status": "unreverted", "actionId": str(uuid.uuid4())[:8]})
+            aid = self.cluster.record_action(job, "unrevert")
+            return self._ok({"status": "unreverted", "actionId": aid})
         return self._err("unsupported fake action %s" % action_type, 501, error="ActionFailed")
 
     def _r_post_commit(self, job, name, body, params):

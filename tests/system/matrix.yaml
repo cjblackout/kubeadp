@@ -1747,7 +1747,7 @@ rows:
     capability: job.cancel
     cases:
     - J4-03
-    note: cancel a queued retry -> recorded cancelled while waiting, not run
+    note: cancel a queued retry -> recorded cancelled (the Job was killed), not run
   - kind: cli
     surface: watch
     capability: unproven.watch

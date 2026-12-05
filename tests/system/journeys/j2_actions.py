@@ -62,6 +62,51 @@ def _recorded_actions(job, action_type):
             if (a or {}).get("type") == action_type]
 
 
+def _post_action(ctx, name, path, payload, action_type, timeout=60.0):
+    """POST a run-control action and return (code, status, rec).
+
+    The operator answers 200 with the controller's result when the action is
+    executed within its short wait window, and 202 {status: "queued"} when the
+    controller has not recorded it yet -- which is the normal case for an
+    action on a just-started (stalled) job whose worker job id is not bound
+    yet (the controller cannot execute an action until the Job is bound to the
+    real worker job). The request is still appended to spec.actionRequests and
+    the controller executes and records it on its next reconcile, so the
+    recorded entry in status.actions is the authoritative outcome: on a 202 we
+    wait for that record and derive the status from it."""
+    code, body = ctx.env.rest.post_json(_job_path(ctx, name) + path, payload or {})
+    if code == 202:
+        action_id = (body or {}).get("actionId")
+        rec = ctx.env.cluster.wait_recorded_action(
+            name, ctx.env.namespace, action_type, action_id, timeout)
+        return 202, (rec or {}).get("result") or "", (rec or {})
+    return code, (body or {}).get("status"), {}
+
+
+def _poll_worker_status(ctx, name, status, timeout=60.0):
+    """Wait for the CRD worker status to reach `status`. The controller
+    mirrors the worker after the action's effect lands (asynchronously in real
+    mode), so a single read right after a 202 can predate it; in fake/
+    self-proof the state is already final and the poll returns at once."""
+    deadline = time.time() + timeout
+    job = ctx.env.cluster.get("job", name, ctx.env.namespace) or {}
+    while time.time() < deadline and job_worker(job).get("status") != status:
+        job = ctx.env.cluster.get("job", name, ctx.env.namespace) or {}
+        time.sleep(2)
+    return job
+
+
+def _poll_job(ctx, name, pred, timeout=60.0):
+    """Wait until `pred(job)` is true (a compound CRD state, e.g. phase +
+    worker status). Returns the job once it holds, else the last read."""
+    deadline = time.time() + timeout
+    job = ctx.env.cluster.get("job", name, ctx.env.namespace) or {}
+    while time.time() < deadline and not pred(job):
+        job = ctx.env.cluster.get("job", name, ctx.env.namespace) or {}
+        time.sleep(2)
+    return job
+
+
 def _todo_list(scenario):
     """The scripted to-do list as the engines' native TodoWrite input: {content,
     status?} (the native format has no per-item id; a status is present only
@@ -104,9 +149,9 @@ def run_message(ctx, engine):
     job = ctx.env.create_job(ctx.case.case_id, engine, STALL, "scenario:%s" % STALL, agent=AGENT,
                              wait_terminal=False)
     name = job["metadata"]["name"]
-    code, body = ctx.env.rest.post_json(_job_path(ctx, name) + "/message", {"text": "please continue"})
-    ctx.assert_eq("message.status.code", code, 200)
-    ctx.assert_eq("message.status", (body or {}).get("status"), "sent")
+    code, status, _rec = _post_action(ctx, name, "/message", {"text": "please continue"}, "message")
+    ctx.assert_in("message.status.code", code, (200, 202))
+    ctx.assert_eq("message.status", status, "sent")
     fresh = ctx.env.cluster.get("job", name, ctx.env.namespace)
     recs = _recorded_actions(fresh, "message")
     ctx.assert_true("crd.actions.message.recorded", len(recs) >= 1, "actions=%r"
@@ -123,9 +168,9 @@ def run_compact(ctx, engine):
     job = ctx.env.create_job(ctx.case.case_id, engine, STALL, "scenario:%s" % STALL, agent=AGENT,
                              wait_terminal=False)
     name = job["metadata"]["name"]
-    code, body = ctx.env.rest.post_json(_job_path(ctx, name) + "/compact", {})
-    ctx.assert_eq("compact.status.code", code, 200)
-    ctx.assert_eq("compact.status", (body or {}).get("status"), "compacted")
+    code, status, _rec = _post_action(ctx, name, "/compact", {}, "compact")
+    ctx.assert_in("compact.status.code", code, (200, 202))
+    ctx.assert_eq("compact.status", status, "compacted")
     fresh = ctx.env.cluster.get("job", name, ctx.env.namespace)
     recs = _recorded_actions(fresh, "compact")
     ctx.assert_true("crd.actions.compact.recorded", len(recs) >= 1, "actions=%r"
@@ -161,10 +206,12 @@ def run_fork(ctx, engine):
 
 
 # ---------------------------------------------------------------------------
-# J2-05 revert: a finished batch run holds NO engine checkpoint (checkpoints
-# exist only after a mid-turn send/compact/interrupt/fork/resume), so a revert
-# is a 409 state conflict and leaves the worktree untouched. The pod
-# filesystem is the independent truth that nothing was cleared.
+# J2-05 revert: an empty-commit /revert on a job is the UNREVERT. A finished
+# batch run that was never reverted has no preserved work, so the worker
+# answers a graceful no-op (200), NOT a conflict -- the worktree is left
+# exactly as the run left it. (A 409 is only a revert TO a commit that has no
+# checkpoint.) The pod filesystem is the independent truth that nothing was
+# cleared.
 # ---------------------------------------------------------------------------
 def run_revert_unrevert(ctx, engine):
     job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
@@ -173,7 +220,7 @@ def run_revert_unrevert(ctx, engine):
     pfs = ctx.env.pod_fs(job)
     ctx.assert_eq("podfs.plan.before", pfs.read(PLAN_MD), scenario["files"][0][1])
     _c, _rbody = ctx.env.rest.post_json(_job_path(ctx, name) + "/revert", {})
-    ctx.assert_eq("revert.code", _c, 409)
+    ctx.assert_in("revert.code", _c, (200, 202))
     # The revert was a no-op: the worktree is exactly as the run left it.
     ctx.assert_true("podfs.plan.still.after.revert", pfs.exists(PLAN_MD),
                     "ls: %r" % pfs.list_dir("."))
@@ -190,10 +237,15 @@ def run_interrupt(ctx, engine):
     job = ctx.env.create_job(ctx.case.case_id, engine, STALL, "scenario:%s" % STALL, agent=AGENT,
                              wait_terminal=False)
     name = job["metadata"]["name"]
-    code, body = ctx.env.rest.post_json(_job_path(ctx, name) + "/interrupt", {})
-    ctx.assert_eq("interrupt.status.code", code, 200)
-    ctx.assert_eq("interrupt.status", (body or {}).get("status"), "interrupted")
-    fresh = ctx.env.cluster.get("job", name, ctx.env.namespace)
+    code, status, _rec = _post_action(ctx, name, "/interrupt", {}, "interrupt")
+    ctx.assert_in("interrupt.status.code", code, (200, 202))
+    ctx.assert_eq("interrupt.status", status, "interrupted")
+    # The interrupt ends the run as an incomplete exit; the controller mirrors
+    # it (worker "incomplete" + Succeeded False/Incomplete) once the effect
+    # lands, so poll for that compound state.
+    fresh = _poll_job(ctx, name, lambda j: _cond_obj((j.get("status") or {}).get("conditions"),
+                                                     "Succeeded").get("reason") == "Incomplete"
+                             and job_worker(j).get("status") == "incomplete")
     conds = (fresh.get("status") or {}).get("conditions")
     sc = _cond_obj(conds, "Succeeded")
     ctx.assert_true("crd.cond.Succeeded.False.Incomplete",
@@ -210,17 +262,21 @@ def run_pause_resume(ctx, engine):
     job = ctx.env.create_job(ctx.case.case_id, engine, STALL, "scenario:%s" % STALL, agent=AGENT,
                              wait_terminal=False)
     name = job["metadata"]["name"]
-    code, body = ctx.env.rest.post_json(_job_path(ctx, name) + "/pause", {"paused": True})
-    ctx.assert_eq("pause.status.code", code, 200)
-    ctx.assert_eq("pause.status", (body or {}).get("status"), "paused")
+    code, status, _rec = _post_action(ctx, name, "/pause", {"paused": True}, "pause")
+    ctx.assert_in("pause.status.code", code, (200, 202))
+    ctx.assert_eq("pause.status", status, "paused")
     # Pause is a control-plane action: the worker keeps running (the CRD
     # worker status has no "paused" value) until the engine itself idles.
     ctx.assert_eq("crd.worker.status.while.paused",
                   job_worker(ctx.env.cluster.get("job", name, ctx.env.namespace)).get("status"), "running")
-    code, body = ctx.env.rest.post_json(_job_path(ctx, name) + "/resume", {"prompt": "go on"})
-    ctx.assert_eq("resume.status.code", code, 200)
-    ctx.assert_eq("resume.status", (body or {}).get("status"), "resumed")
-    fresh = ctx.env.cluster.get("job", name, ctx.env.namespace)
+    code, status, _rec = _post_action(ctx, name, "/resume", {"prompt": "go on"}, "resume")
+    ctx.assert_in("resume.status.code", code, (200, 202))
+    ctx.assert_eq("resume.status", status, "resumed")
+    # Both actions are recorded once the controller executes them; the worker
+    # stays running throughout (pause/resume do not change the worker status).
+    fresh = _poll_job(ctx, name, lambda j: len(_recorded_actions(j, "pause")) >= 1
+                             and len(_recorded_actions(j, "resume")) >= 1
+                             and job_worker(j).get("status") == "running")
     ctx.assert_eq("crd.worker.status.resumed", job_worker(fresh).get("status"), "running")
     ctx.assert_true("crd.actions.pause.recorded", len(_recorded_actions(fresh, "pause")) >= 1,
                     "actions=%r" % ((fresh.get("status") or {}).get("actions")))
@@ -254,10 +310,13 @@ def run_kill(ctx, engine):
     job = ctx.env.create_job(ctx.case.case_id, engine, STALL, "scenario:%s" % STALL, agent=AGENT,
                              wait_terminal=False)
     name = job["metadata"]["name"]
-    code, body = ctx.env.rest.post_json(_job_path(ctx, name) + "/kill", {})
-    ctx.assert_eq("kill.status.code", code, 200)
-    ctx.assert_eq("kill.status", (body or {}).get("status"), "killed")
-    fresh = ctx.env.cluster.get("job", name, ctx.env.namespace)
+    code, status, _rec = _post_action(ctx, name, "/kill", {}, "kill")
+    ctx.assert_in("kill.status.code", code, (200, 202))
+    ctx.assert_eq("kill.status", status, "killed")
+    # The kill ends the job (worker "killed" + phase Completed) once the
+    # controller executes it; poll for that compound state.
+    fresh = _poll_job(ctx, name, lambda j: job_worker(j).get("status") == "killed"
+                             and (j.get("status") or {}).get("phase") == "Completed")
     ctx.assert_eq("crd.worker.status.killed", job_worker(fresh).get("status"), "killed")
     ctx.assert_eq("crd.phase.killed", (fresh.get("status") or {}).get("phase"), "Completed")
     ctx.assert_true("crd.actions.kill.recorded", len(_recorded_actions(fresh, "kill")) >= 1,
@@ -330,9 +389,9 @@ CASES = [
     CaseSpec(case_id="J2-04", title="fork creates a child Job CR", journey="J2",
              description="fork is 200 and a child Job CR with the forked-from label + attach.jobId exists",
              run=run_fork),
-    CaseSpec(case_id="J2-05", title="revert a finished run (no checkpoint)", journey="J2",
-              description="a finished batch run has no engine checkpoint, so revert is a 409 and the worktree is untouched",
-              run=run_revert_unrevert),
+    CaseSpec(case_id="J2-05", title="revert a finished run (unrevert no-op)", journey="J2",
+               description="an empty-commit revert of a never-reverted finished run is a graceful 200 no-op and the worktree is untouched",
+               run=run_revert_unrevert),
     CaseSpec(case_id="J2-06", title="interrupt a running job", journey="J2",
               description="interrupt is 200 and the run ends as an incomplete exit (Succeeded False/Incomplete)",
               run=run_interrupt),

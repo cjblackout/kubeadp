@@ -488,7 +488,7 @@ class Cluster:
         user-stop annotation and wait for the controller to kill it (the
         Running job's terminal phase frees the slot)."""
         self._run("kubectl", "annotate", resource("job"), name, "-n", namespace,
-                  "kubeadp.io/stop=true", "--overwrite", "--wait=false")
+                  "kubeadp.io/stop=true", "--overwrite")
         deadline = time.time() + 180
         job: Optional[Dict[str, Any]] = None
         while time.time() < deadline:
@@ -534,6 +534,28 @@ class Cluster:
                     return cur
             time.sleep(2)
         raise ClusterError("retry on job %s did not run in 180s" % name)
+
+    def wait_recorded_action(self, name: str, namespace: str, action_type: str,
+                             action_id: Optional[str] = None,
+                             timeout: float = 120.0) -> Optional[Dict[str, Any]]:
+        """Wait for an action of `action_type` to be recorded in status.actions
+        (and, when given, carrying `action_id`). The operator answers a POSTed
+        action with 202 queued when the controller has not executed it within
+        its short wait window (e.g. the Job's worker job id is not bound yet);
+        the action is still appended to spec.actionRequests and the controller
+        executes and records it on its next reconcile, so the recorded entry is
+        the authoritative outcome. Returns the record, or None on timeout."""
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            job = self.get("job", name, namespace)
+            for a in (job.get("status") or {}).get("actions") or []:
+                if (a or {}).get("type") != action_type:
+                    continue
+                if action_id and (a or {}).get("id") != action_id:
+                    continue
+                return a
+            time.sleep(2)
+        return None
 
     def restart_worker_job(self, name: str, namespace: str,
                            persist: bool = True) -> Dict[str, Any]:

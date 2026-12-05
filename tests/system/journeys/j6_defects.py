@@ -242,8 +242,10 @@ def run_queued_retry_not_expired(ctx, engine):
                        agent=RETRY_AGENT)
     name = j_done["metadata"]["name"]
     code, _body = ctx.env.rest.post_json(_job_path(ctx, name) + "/retry",
-                                         {"prompt": "scenario:%s" % RETRY})
-    ctx.assert_eq("retry.code", code, 200)
+                                          {"prompt": "scenario:%s" % RETRY})
+    # A held retry is NOT executed (it waits for capacity), so the operator
+    # answers 202 queued; it is 200 only when execution is recorded at once.
+    ctx.assert_in("retry.code", code, (200, 202))
     fresh = _fresh(ctx, name)
     conds = fresh.get("status", {}).get("conditions")
     # Held, not executed, not expired: still waiting for capacity.

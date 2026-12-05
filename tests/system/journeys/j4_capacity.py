@@ -93,7 +93,11 @@ def run_queueing_order(ctx, engine):
                             wait_terminal=False)
     n1, n2, n3 = (j["metadata"]["name"] for j in (j1, j2, j3))
     # While the first job holds the only slot, the other two must wait.
-    ctx.assert_eq("j1.phase", _fresh(ctx, n1).get("status", {}).get("phase"), "Running")
+    # Admission is asynchronous in real mode: j1 may still be coming up when
+    # the first two Queued jobs are already placed behind it, so wait for j1 to
+    # actually run before asserting the queue.
+    j1 = _poll_phase(ctx, n1, "Running", timeout_s=120)
+    ctx.assert_eq("j1.phase", j1.get("status", {}).get("phase"), "Running")
     ctx.assert_eq("j2.phase", _fresh(ctx, n2).get("status", {}).get("phase"), "Queued")
     ctx.assert_true("j2.queued.cond", _cond(_fresh(ctx, n2).get("status", {}).get("conditions"),
                                             "Queued", "AgentAtCapacity"),
@@ -121,8 +125,10 @@ def run_retry_while_full(ctx, engine):
                        wait_terminal=False)
     name = j_done["metadata"]["name"]
     code, _body = ctx.env.rest.post_json(_job_path(ctx, name) + "/retry",
-                                         {"prompt": "scenario:%s" % RETRY})
-    ctx.assert_eq("retry.status.code", code, 200)
+                                          {"prompt": "scenario:%s" % RETRY})
+    # A held retry is NOT executed (it waits for capacity), so the operator
+    # answers 202 queued; it is 200 only when execution is recorded at once.
+    ctx.assert_in("retry.status.code", code, (200, 202))
     _poll_condition(ctx, name, "ActionQueued", "WaitingForCapacity")
     fresh = _fresh(ctx, name)
     # Held: the ActionQueued/WaitingForCapacity condition is set.
@@ -137,7 +143,8 @@ def run_retry_while_full(ctx, engine):
 
 # ---------------------------------------------------------------------------
 # J4-03 cancel a queued retry: a kill cancels the still-held retry (recorded
-# as 'cancelled while waiting'), the job does not run
+# as 'cancelled: the Job was killed', the controller's cancelWaiting string),
+# the job does not run
 # ---------------------------------------------------------------------------
 def run_cancel_queued_retry(ctx, engine):
     ns = ctx.env.namespace
@@ -163,7 +170,7 @@ def run_cancel_queued_retry(ctx, engine):
     ctx.assert_eq("after.phase", after.get("status", {}).get("phase"), "Completed")
     cancelled = [a for a in (after.get("status", {}).get("actions") or [])
                  if (a or {}).get("type") == "retry"
-                 and (a or {}).get("error") == "cancelled while waiting"]
+                  and (a or {}).get("error") == "cancelled: the Job was killed"]
     ctx.assert_true("after.retry.cancelled.recorded", len(cancelled) >= 1,
                     "actions=%r" % after.get("status", {}).get("actions"))
     # A cancelled retry never ran: no result.
@@ -204,8 +211,10 @@ def run_queued_retry_waits_without_expiring(ctx, engine):
     name = j_done["metadata"]["name"]
     busy_name = j_busy["metadata"]["name"]
     code, _body = ctx.env.rest.post_json(_job_path(ctx, name) + "/retry",
-                                         {"prompt": "scenario:%s" % RETRY})
-    ctx.assert_eq("retry.status.code", code, 200)
+                                          {"prompt": "scenario:%s" % RETRY})
+    # A held retry is NOT executed (it waits for capacity), so the operator
+    # answers 202 queued; it is 200 only when execution is recorded at once.
+    ctx.assert_in("retry.status.code", code, (200, 202))
     _poll_condition(ctx, name, "ActionQueued", "WaitingForCapacity")
     fresh = _fresh(ctx, name)
     # Held and waiting (not expired).
@@ -235,7 +244,7 @@ CASES = [
              description="a retry submitted while the Agent is full is held ActionQueued/WaitingForCapacity, not executed and not expired",
              run=run_retry_while_full),
     CaseSpec(case_id="J4-03", title="cancel a queued retry", journey="J4",
-             description="a kill cancels a still-held retry, recorded as 'cancelled while waiting', the job does not run",
+              description="a kill cancels a still-held retry, recorded as 'cancelled: the Job was killed', the job does not run",
              run=run_cancel_queued_retry),
     CaseSpec(case_id="J4-04", title="timeout stops a long-running job", journey="J4",
               description="a job that outlives spec.timeout is killed by the controller with a Stopped/Timeout condition",
