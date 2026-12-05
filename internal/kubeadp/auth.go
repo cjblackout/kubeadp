@@ -14,7 +14,7 @@ type AuthStatusResponse struct {
 
 // AuthStartResponse represents the response of POST /api/v1/auth.
 type AuthStartResponse struct {
-	Authenticated bool   `json:"authenticated,omitempty"`
+	Authenticated bool   `json:"authenticated"`
 	OAuthURL      string `json:"oauth_url,omitempty"`
 	Code          string `json:"code,omitempty"`
 	Engine        string `json:"engine,omitempty"`

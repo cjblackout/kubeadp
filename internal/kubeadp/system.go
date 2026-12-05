@@ -111,7 +111,7 @@ type ProjectEntry struct {
 	Source       string `json:"source,omitempty"`
 	Branch       string `json:"branch,omitempty"`
 	Head         string `json:"head,omitempty"`
-	Shallow      bool   `json:"shallow,omitempty"`
+	Shallow      bool   `json:"shallow"`
 	CheckoutTime string `json:"checkout_time,omitempty"`
 	JobsCount    int    `json:"jobs_count,omitempty"`
 }

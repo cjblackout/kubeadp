@@ -61,12 +61,12 @@ type QuotaSnapshot struct {
 // QuotaDecision is the worker's evaluation of the provider snapshot.
 type QuotaDecision struct {
 	Mode          string   `json:"mode,omitempty"`
-	Allowed       bool     `json:"allowed,omitempty"`
-	WouldDeny     bool     `json:"would_deny,omitempty"`
+	Allowed       bool     `json:"allowed"`
+	WouldDeny     bool     `json:"would_deny"`
 	Reasons       []string `json:"reasons,omitempty"`
-	CanUsePercent float64  `json:"can_use_percent,omitempty"`
-	Stale         bool     `json:"stale,omitempty"`
-	Refreshed     bool     `json:"refreshed,omitempty"`
+	CanUsePercent float64  `json:"can_use_percent"`
+	Stale         bool     `json:"stale"`
+	Refreshed     bool     `json:"refreshed"`
 }
 
 // RefreshQuotaRequest is the optional body of POST /api/v1/quota/refresh.
