@@ -511,16 +511,20 @@ class Cluster:
 
     def dequeue(self, namespace: str, agent: str) -> List[Dict[str, Any]]:
         """Wait for the controller to admit the agent's waiting Queued jobs
-        FIFO (handleQueuedJob). Returns the jobs once none of the agent's are
-        still Queued."""
+        FIFO (handleQueuedJob). Returns once no Queued jobs remain or the
+        agent's Running count reaches spec.maxConcurrentJobs."""
+        ag = self.get("agent", agent, namespace) or {}
+        maxc = int(((ag.get("spec") or {}).get("maxConcurrentJobs")) or 0)
         deadline = time.time() + 180
         admitted: List[Dict[str, Any]] = []
         while time.time() < deadline:
             jobs = self.list("job", namespace)
-            waiting = [j for j in jobs
-                       if job_spec_agent(j) == agent
-                       and ((j.get("status") or {}).get("phase") == "Queued")]
-            if not waiting:
+            agent_jobs = [j for j in jobs if job_spec_agent(j) == agent]
+            waiting = [j for j in agent_jobs
+                       if (j.get("status") or {}).get("phase") == "Queued"]
+            running = [j for j in agent_jobs
+                       if (j.get("status") or {}).get("phase") == "Running"]
+            if not waiting or (maxc > 0 and len(running) >= maxc):
                 return admitted
             time.sleep(2)
         raise ClusterError("agent %s still has Queued jobs after 180s" % agent)

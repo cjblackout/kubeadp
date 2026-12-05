@@ -920,9 +920,24 @@ class FakeCluster:
         name = job["metadata"]["name"]
         namespace = job["metadata"]["namespace"]
         worker = job["status"].setdefault("worker", {})
+        m = self.meta.setdefault(name, {})
+        agent = _agent_name(job.get("spec") or {})
+        maxc = self._agent_max(namespace, job.get("spec") or {})
+        if maxc and self.running_count(namespace, agent, name) >= maxc:
+            # admitRetry: no free slot -> the retry WAITS (ActionQueued), it
+            # is NOT executed and NOT expired here (KA-117). Keep the first
+            # run's worker result intact until the retry actually runs.
+            job["status"]["phase"] = "Running"
+            job["status"].pop("completionTime", None)
+            job["status"]["conditions"] = []
+            m["_retry_prompt"] = prompt if prompt else "scenario:noop"
+            self._set_cond(job, "ActionQueued", "True", "WaitingForCapacity",
+                           'Agent "%s" runs %d of %d Jobs, waiting ahead'
+                           % (agent, self.running_count(namespace, agent, name), maxc))
+            self.objects[("job", namespace, name)] = job
+            return job
         for key in ("result", "usage", "commit", "commits", "todo"):
             worker.pop(key, None)
-        m = self.meta.setdefault(name, {})
         for key in ("response", "error", "_base", "_commit_snapshot", "forked", "message",
                     "pre_revert", "compacted", "_retry_prompt"):
             m.pop(key, None)
@@ -930,18 +945,6 @@ class FakeCluster:
         job["status"]["phase"] = "Running"
         job["status"].pop("completionTime", None)
         job["status"]["conditions"] = []
-        agent = _agent_name(job.get("spec") or {})
-        maxc = self._agent_max(namespace, job.get("spec") or {})
-        if maxc and self.running_count(namespace, agent, name) >= maxc:
-            # admitRetry: no free slot -> the retry WAITS (ActionQueued), it
-            # is NOT executed and NOT expired here (KA-117). Remember the
-            # retry prompt so it runs when capacity frees (promote_retry).
-            m["_retry_prompt"] = prompt if prompt else "scenario:noop"
-            self._set_cond(job, "ActionQueued", "True", "WaitingForCapacity",
-                           'Agent "%s" runs %d of %d Jobs, waiting ahead'
-                           % (agent, self.running_count(namespace, agent, name), maxc))
-            self.objects[("job", namespace, name)] = job
-            return job
         eng = engine or worker.get("engine") or "agy"
         scenario = ""
         m = re.search(r"scenario:([a-z0-9_-]+)", prompt or "")
@@ -2159,12 +2162,12 @@ class FakeREST(RESTMixin):
         if action_type == "retry":
             prompt = body.get("prompt", "")
             self.cluster.retry_job(job, prompt or ("scenario:%s" % (body.get("scenario") or "noop")))
-            aid = self.cluster.record_action(job, "retry")
             # A retry HELD for a free slot (ActionQueued) is not executed, so
             # it answers 202 queued even on a terminal job; an executed retry
             # is recorded within the wait window and answers 200.
             held = any((c or {}).get("type") == "ActionQueued"
                        for c in (job["status"].get("conditions") or []))
+            aid = str(uuid.uuid4())[:8] if held else self.cluster.record_action(job, "retry")
             return self._action_resp(held, aid, "retried")
         if action_type == "kill":
             worker["status"] = "killed"

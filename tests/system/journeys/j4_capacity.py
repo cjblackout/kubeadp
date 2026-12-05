@@ -119,6 +119,7 @@ def run_retry_while_full(ctx, engine):
     ns = ctx.env.namespace
     ctx.env.cluster.create_agent(CAP_AGENT, ns, {"maxConcurrentJobs": 1})
     j_done = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=CAP_AGENT)
+    orig_result = job_worker(j_done).get("result")
     # The slot-holder stays Running (the scripted mock holds it) so the Agent is
     # full when the retry is submitted: the retry is held, not admitted.
     ctx.env.create_job(ctx.case.case_id, engine, BUSY, "scenario:%s" % BUSY, agent=CAP_AGENT,
@@ -136,8 +137,11 @@ def run_retry_while_full(ctx, engine):
                     _cond(fresh.get("status", {}).get("conditions"),
                           "ActionQueued", "WaitingForCapacity"),
                     "conds=%r" % fresh.get("status", {}).get("conditions"))
-    # Not executed (no result yet) and still waiting (not failed/expired).
-    ctx.assert_eq("held.not.executed.result", job_worker(fresh).get("result"), None)
+    # Nothing of the retry ran: first run's result is unchanged, no retry action recorded.
+    ctx.assert_eq("held.not.executed.result", job_worker(fresh).get("result"), orig_result)
+    retry_actions = [a for a in (fresh.get("status", {}).get("actions") or [])
+                     if (a or {}).get("type") == "retry"]
+    ctx.assert_eq("held.no.retry.action", retry_actions, [])
     ctx.assert_eq("held.phase.waiting", fresh.get("status", {}).get("phase"), "Running")
 
 
@@ -150,6 +154,7 @@ def run_cancel_queued_retry(ctx, engine):
     ns = ctx.env.namespace
     ctx.env.cluster.create_agent(CAP_AGENT, ns, {"maxConcurrentJobs": 1})
     j_done = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=CAP_AGENT)
+    orig_result = job_worker(j_done).get("result")
     # The slot-holder stays Running (the scripted mock holds it) so the Agent is
     # full when the retry is submitted: the retry is held, not admitted.
     ctx.env.create_job(ctx.case.case_id, engine, BUSY, "scenario:%s" % BUSY, agent=CAP_AGENT,
@@ -173,8 +178,8 @@ def run_cancel_queued_retry(ctx, engine):
                   and (a or {}).get("error") == "cancelled: the Job was killed"]
     ctx.assert_true("after.retry.cancelled.recorded", len(cancelled) >= 1,
                     "actions=%r" % after.get("status", {}).get("actions"))
-    # A cancelled retry never ran: no result.
-    ctx.assert_eq("after.not.executed.result", job_worker(after).get("result"), None)
+    # A cancelled retry never ran: first run's result is unchanged.
+    ctx.assert_eq("after.not.executed.result", job_worker(after).get("result"), orig_result)
 
 
 # ---------------------------------------------------------------------------
@@ -206,6 +211,7 @@ def run_queued_retry_waits_without_expiring(ctx, engine):
     ns = ctx.env.namespace
     ctx.env.cluster.create_agent(CAP_AGENT, ns, {"maxConcurrentJobs": 1})
     j_done = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=CAP_AGENT)
+    orig_result = job_worker(j_done).get("result")
     j_busy = ctx.env.create_job(ctx.case.case_id, engine, BUSY, "scenario:%s" % BUSY, agent=CAP_AGENT,
                                 wait_terminal=False)
     name = j_done["metadata"]["name"]
@@ -222,7 +228,10 @@ def run_queued_retry_waits_without_expiring(ctx, engine):
                     _cond(fresh.get("status", {}).get("conditions"),
                           "ActionQueued", "WaitingForCapacity"),
                     "conds=%r" % fresh.get("status", {}).get("conditions"))
-    ctx.assert_eq("held.not.executed.result", job_worker(fresh).get("result"), None)
+    ctx.assert_eq("held.not.executed.result", job_worker(fresh).get("result"), orig_result)
+    retry_actions = [a for a in (fresh.get("status", {}).get("actions") or [])
+                     if (a or {}).get("type") == "retry"]
+    ctx.assert_eq("held.no.retry.action", retry_actions, [])
     # Capacity frees: the slot-holding job finishes, then the held retry runs.
     ctx.env.cluster.free_job(busy_name, ns)
     ctx.env.cluster.promote_retry(_fresh(ctx, name))
