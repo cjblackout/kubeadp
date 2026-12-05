@@ -1,0 +1,54 @@
+[common]
+http_proxy = "http://proxy.example.com:8080"
+https_proxy = "https://proxy.example.com:8443"
+no_proxy = "localhost,127.0.0.1,.cluster.local"
+sandbox_env_allow = ["CUSTOM_VAR", "ANOTHER_VAR"]
+sandbox_ro_paths = ["/etc/ssl/certs", "/opt/tools"]
+
+[quota]
+account_key = "team-alpha"
+five_hour_cost_usd = 12.5
+five_hour_min_remaining_percent = 15
+five_hour_reserve_percent = 5
+five_hour_tokens = 500000
+min_refresh_interval_secs = 120
+mode = "strict"
+on_stale = "deny"
+stale_after_secs = 7200
+weekly_cost_usd = 100.25
+weekly_min_remaining_percent = 10
+weekly_pacing = true
+weekly_reserve_percent = 2
+weekly_tokens = 2500000
+
+[worker]
+a2a_ack_secs = 15
+a2a_echo = true
+a2a_force_secs = 45
+a2a_inbox_ttl_secs = 300
+a2a_interrupt_min_secs = 20
+a2a_live_idle_secs = 60
+a2a_live_stdin = true
+a2a_mcp_enabled = true
+default_base_branch = "main"
+default_effort = "high"
+default_engine = "opencode"
+default_model = "claude-sonnet-4-20250514"
+gc_max_age_days = 14
+hindsight_auto_recall = true
+hindsight_auto_retain = true
+hindsight_bank = "project-bank"
+hindsight_enabled = true
+hindsight_profile = "default"
+hindsight_tag = "v1"
+hindsight_url = "http://hindsight.example.com:8888"
+jobs_dir_name = "jobs"
+launch_timeout_secs = 90
+max_parallel = 4
+max_runtime = "2h"
+remote_control = true
+remote_control_autostart = false
+remote_control_check_secs = 30
+repos_root = "/workspace/repos"
+shutdown_grace_secs = 30
+stall_minutes = 15

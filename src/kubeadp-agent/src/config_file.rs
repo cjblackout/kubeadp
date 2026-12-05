@@ -353,6 +353,34 @@ fn var_for_section_key(section: &str, key: &str) -> Option<String> {
         ("worker", "a2a_mcp_enabled") => Some("AGENT_RUN_A2A_MCP_ENABLED".to_string()),
         ("worker", "a2a_echo") => Some("AGENT_RUN_A2A_ECHO".to_string()),
 
+        // --- [quota]: provider quota policy and enforcement (both roles) ---
+        ("quota", "mode") => Some("KUBEADP_QUOTA_MODE".to_string()),
+        ("quota", "five_hour_min_remaining_percent") => {
+            Some("KUBEADP_QUOTA_FIVE_HOUR_MIN_REMAINING_PERCENT".to_string())
+        }
+        ("quota", "weekly_min_remaining_percent") => {
+            Some("KUBEADP_QUOTA_WEEKLY_MIN_REMAINING_PERCENT".to_string())
+        }
+        ("quota", "weekly_pacing") => Some("KUBEADP_QUOTA_WEEKLY_PACING".to_string()),
+        ("quota", "five_hour_reserve_percent") => {
+            Some("KUBEADP_QUOTA_FIVE_HOUR_RESERVE_PERCENT".to_string())
+        }
+        ("quota", "weekly_reserve_percent") => {
+            Some("KUBEADP_QUOTA_WEEKLY_RESERVE_PERCENT".to_string())
+        }
+        ("quota", "five_hour_tokens") => Some("KUBEADP_QUOTA_FIVE_HOUR_TOKENS".to_string()),
+        ("quota", "five_hour_cost_usd") => Some("KUBEADP_QUOTA_FIVE_HOUR_COST_USD".to_string()),
+        ("quota", "weekly_tokens") => Some("KUBEADP_QUOTA_WEEKLY_TOKENS".to_string()),
+        ("quota", "weekly_cost_usd") => Some("KUBEADP_QUOTA_WEEKLY_COST_USD".to_string()),
+        ("quota", "account_key") => Some("KUBEADP_QUOTA_ACCOUNT_KEY".to_string()),
+        ("quota", "min_refresh_interval_secs") => {
+            Some("KUBEADP_QUOTA_MIN_REFRESH_INTERVAL_SECS".to_string())
+        }
+        ("quota", "stale_after_secs") => Some("KUBEADP_QUOTA_STALE_AFTER_SECS".to_string()),
+        ("quota", "on_stale") => Some("KUBEADP_QUOTA_ON_STALE".to_string()),
+        ("quota", "opencode_tap") => Some("KUBEADP_QUOTA_OPENCODE_TAP".to_string()),
+        ("quota", "probe_opencode") => Some("KUBEADP_QUOTA_PROBE_OPENCODE".to_string()),
+
         _ => None,
     }
 }
@@ -404,7 +432,7 @@ fn resolve_section_filter(
 /// The canonical TOML `section` for a mapped variable (the inverse of
 /// [`var_for_section_key`]). Returns `None` for variables without a TOML key.
 fn section_and_key_for_var(var: &str) -> Option<(&'static str, String)> {
-    const SECTIONS: &[&str] = &["common", "orchestrator", "worker"];
+    const SECTIONS: &[&str] = &["common", "orchestrator", "worker", "quota"];
     for &section in SECTIONS {
         for key in section_keys(section) {
             if var_for_section_key(section, key) == Some(var.to_string()) {
@@ -483,6 +511,24 @@ fn section_keys(section: &str) -> Vec<&'static str> {
             "a2a_live_idle_secs",
             "a2a_mcp_enabled",
             "a2a_echo",
+        ],
+        "quota" => vec![
+            "mode",
+            "five_hour_min_remaining_percent",
+            "weekly_min_remaining_percent",
+            "weekly_pacing",
+            "five_hour_reserve_percent",
+            "weekly_reserve_percent",
+            "five_hour_tokens",
+            "five_hour_cost_usd",
+            "weekly_tokens",
+            "weekly_cost_usd",
+            "account_key",
+            "min_refresh_interval_secs",
+            "stale_after_secs",
+            "on_stale",
+            "opencode_tap",
+            "probe_opencode",
         ],
         _ => Vec::new(),
     }

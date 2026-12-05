@@ -50,8 +50,8 @@ const WORKER_MIN_WORKER_THREADS: usize = 4;
 /// environment-only configuration. Any configuration error is fatal.
 fn apply_config_for(role: &str) {
     let sections: &[&str] = match role {
-        "orchestrator" => &["common", "orchestrator"],
-        "worker" => &["common", "worker"],
+        "orchestrator" => &["common", "orchestrator", "quota"],
+        "worker" => &["common", "worker", "quota"],
         _ => &["common"],
     };
     if let Err(e) = config_file_map().map(|map| apply_to_env(&map, sections)) {
