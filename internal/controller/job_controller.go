@@ -1040,6 +1040,30 @@ func jobIDFromPod(pod *corev1.Pod) string {
 	return ""
 }
 
+// bindJobIDFromPod attempts to determine the worker job ID from the submit pod
+// (termination message first, then container log) and records it in job.Status.JobID.
+func (r *JobReconciler) bindJobIDFromPod(ctx context.Context, job *kubeadpv1alpha1.Job, pod *corev1.Pod) string {
+	if job.Status.JobID != "" {
+		return job.Status.JobID
+	}
+	if pod == nil {
+		return ""
+	}
+	if id := jobIDFromPod(pod); id != "" {
+		job.Status.JobID = id
+		return id
+	}
+	if r.PodLogReader != nil {
+		if logs, err := r.PodLogReader(ctx, job.Namespace, pod.Name, jobSubmitContainerName, 8192); err == nil {
+			if m := workerJobCreatedRE.FindStringSubmatch(logs); m != nil {
+				job.Status.JobID = m[1]
+				return m[1]
+			}
+		}
+	}
+	return ""
+}
+
 // resolveSessionInfo resolves the kubeadp-agent job that ran this Job and
 // populates job.Status.Session: the ID is the job ID (published by the Job
 // Pod through its termination message) and the summary carries token usage and
@@ -1888,23 +1912,40 @@ func (r *JobReconciler) reconcileHeldJob(ctx context.Context, job *kubeadpv1alph
 func (r *JobReconciler) handleStop(ctx context.Context, job *kubeadpv1alpha1.Job) (ctrl.Result, error) {
 	log := log.FromContext(ctx)
 	log.Info("user-initiated stop detected", "job", job.Name)
+
+	var pod *corev1.Pod
+	if job.Status.PodName != "" {
+		p := &corev1.Pod{}
+		podKey := types.NamespacedName{Name: job.Status.PodName, Namespace: job.Namespace}
+		if err := r.Get(ctx, podKey, p); err == nil {
+			pod = p
+		}
+	}
+
+	if job.Status.JobID == "" && pod != nil {
+		if r.bindJobIDFromPod(ctx, job, pod) == "" &&
+			pod.Status.Phase == corev1.PodRunning &&
+			pod.DeletionTimestamp.IsZero() &&
+			r.PodLogReader != nil &&
+			pod.Status.StartTime != nil &&
+			time.Since(pod.Status.StartTime.Time) < 10*time.Second {
+			return ctrl.Result{RequeueAfter: 500 * time.Millisecond}, nil
+		}
+	}
+
 	r.killWorkerJob(ctx, job)
 
 	// Delete the Pod if it exists
-	if job.Status.PodName != "" {
-		pod := &corev1.Pod{}
-		podKey := types.NamespacedName{Name: job.Status.PodName, Namespace: job.Namespace}
-		if err := r.Get(ctx, podKey, pod); err == nil {
-			// Delete the Pod - Kubernetes will automatically:
-			// 1. Send SIGTERM to the Pod
-			// 2. Wait for graceful termination period (default 30s)
-			// 3. Forcefully kill if still running
-			if err := r.Delete(ctx, pod); err != nil {
-				log.Error(err, "failed to delete pod")
-				return ctrl.Result{}, err
-			}
-			log.Info("deleted pod for stopped job", "pod", job.Status.PodName)
+	if pod != nil {
+		// Delete the Pod - Kubernetes will automatically:
+		// 1. Send SIGTERM to the Pod
+		// 2. Wait for graceful termination period (default 30s)
+		// 3. Forcefully kill if still running
+		if err := r.Delete(ctx, pod); err != nil {
+			log.Error(err, "failed to delete pod")
+			return ctrl.Result{}, err
 		}
+		log.Info("deleted pod for stopped job", "pod", job.Status.PodName)
 	}
 
 	// Update Job status to Completed with Stopped condition
@@ -1941,19 +1982,36 @@ func (r *JobReconciler) handleTimeout(ctx context.Context, job *kubeadpv1alpha1.
 	log := log.FromContext(ctx)
 	timeoutDuration := job.Spec.Timeout.Duration
 	log.Info("job timeout exceeded", "job", job.Name, "timeout", timeoutDuration)
+
+	var pod *corev1.Pod
+	if job.Status.PodName != "" {
+		p := &corev1.Pod{}
+		podKey := types.NamespacedName{Name: job.Status.PodName, Namespace: job.Namespace}
+		if err := r.Get(ctx, podKey, p); err == nil {
+			pod = p
+		}
+	}
+
+	if job.Status.JobID == "" && pod != nil {
+		if r.bindJobIDFromPod(ctx, job, pod) == "" &&
+			pod.Status.Phase == corev1.PodRunning &&
+			pod.DeletionTimestamp.IsZero() &&
+			r.PodLogReader != nil &&
+			job.Status.StartTime != nil &&
+			time.Since(job.Status.StartTime.Time) < timeoutDuration+10*time.Second {
+			return ctrl.Result{RequeueAfter: 500 * time.Millisecond}, nil
+		}
+	}
+
 	r.killWorkerJob(ctx, job)
 
 	// Delete the Pod if it exists
-	if job.Status.PodName != "" {
-		pod := &corev1.Pod{}
-		podKey := types.NamespacedName{Name: job.Status.PodName, Namespace: job.Namespace}
-		if err := r.Get(ctx, podKey, pod); err == nil {
-			if err := r.Delete(ctx, pod); err != nil {
-				log.Error(err, "failed to delete pod")
-				return ctrl.Result{}, err
-			}
-			log.Info("deleted pod for timed out job", "pod", job.Status.PodName)
+	if pod != nil {
+		if err := r.Delete(ctx, pod); err != nil {
+			log.Error(err, "failed to delete pod")
+			return ctrl.Result{}, err
 		}
+		log.Info("deleted pod for timed out job", "pod", job.Status.PodName)
 	}
 
 	// Update Job status to Completed with Stopped condition (reason: Timeout)
