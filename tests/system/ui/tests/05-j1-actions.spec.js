@@ -39,14 +39,14 @@ test.describe('J1 job detail — actions', () => {
       // the browser download must be a readable archive containing the fixture file
       const dlBytes = fs.readFileSync(await dl.download.path());
       let entries = parseTar(dlBytes);
-      let hit = entries.find((e) => e.name.endsWith('hello.txt'));
+      let hit = entries.find((e) => e.name.endsWith(fx.files[0].path));
       if (!hit) {
         // try gzip first (export is .tar.gz)
         try {
           const zlib = require('zlib');
           const gunz = zlib.gunzipSync(dlBytes);
           entries = parseTar(gunz);
-          hit = entries.find((e) => e.name.endsWith('hello.txt'));
+          hit = entries.find((e) => e.name.endsWith(fx.files[0].path));
         } catch (e) {
           fail(`export archive is neither raw tar nor gzip: ${e.message}`);
         }
@@ -57,11 +57,11 @@ test.describe('J1 job detail — actions', () => {
       // the REST export must contain the same file (independent of the browser)
       const apiExport = await rest.exportJob(ns, name);
       let apiEntries = parseTar(apiExport.bytes);
-      if (!apiEntries.some((e) => e.name.endsWith('hello.txt'))) {
+      if (!apiEntries.some((e) => e.name.endsWith(fx.files[0].path))) {
         const zlib = require('zlib');
         apiEntries = parseTar(zlib.gunzipSync(apiExport.bytes));
       }
-      const apiHit = apiEntries.find((e) => e.name.endsWith('hello.txt'));
+      const apiHit = apiEntries.find((e) => e.name.endsWith(fx.files[0].path));
       if (!apiHit) fail('REST export archive does not contain hello.txt');
       equal(apiHit.content.toString('utf8'), fx.files[0].content, 'REST export hello.txt content vs fixture');
     }

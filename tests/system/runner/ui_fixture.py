@@ -114,7 +114,7 @@ def _ensure_conditions_agent(
                 "role": "orchestrator",
                 "workspaceDir": workdir,
                 "orchestrator": {
-                    "instructions": {"configMapRef": {"name": "missing-instructions-cm"}}
+                    "instructions": {"global": {"name": "missing-instructions-cm", "key": "global.md", "optional": True}}
                 },
                 "podSpec": {
                     "extraVolumes": [{"name": "tmp-hidden", "emptyDir": {}}],
@@ -228,7 +228,7 @@ def _collect_fixture(
     _, diff_api = client.get_json(f"/api/v1/namespaces/{namespace}/jobs/{job_name}/diff")
     diff_api = diff_api if isinstance(diff_api, dict) else {}
 
-    _, todos_api = client.get_json(f"/api/v1/namespaces/{namespace}/jobs/{job_name}/todos")
+    _, todos_api = client.get_json(f"/api/v1/namespaces/{namespace}/jobs/{job_name}/todo")
     todos_list = todos_api if isinstance(todos_api, list) else (todos_api or {}).get("todos", [])
 
     _, log_text = client.get_text(f"/api/v1/namespaces/{namespace}/jobs/{job_name}/logs")
@@ -280,7 +280,10 @@ def _collect_fixture(
     )
     sessions_list = [s for s in all_sessions if s.get("agentName") == "j1-orchestrator"]
 
-    files = _read_worktree_files(cluster, pod_name, namespace, workdir, ["hello.txt", "app.txt"])
+    # the worktree lives in the agent's server pod (status.podName is the finished submit pod)
+    server_pod, _ = cluster.agent_server_pod(agent_name, namespace)
+    files = _read_worktree_files(cluster, server_pod, namespace,
+                                 worker_cr.get("worktree") or workdir, ["notes/plan.md", "src/main.py"])
 
     worker_obj: Dict[str, Any] = {
         "status": worker_cr.get("status") or worker_api.get("status") or "done",
