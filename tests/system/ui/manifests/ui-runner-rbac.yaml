@@ -3,8 +3,9 @@
 # The dashboard suite talks to the cluster only through kubectl as the
 # `kubeadp-ui-runner` ServiceAccount. It reads the fixture Job/Agent CRs,
 # finds the job pod, execs file reads against the worktree, reads events,
-# and deletes ONLY the j1-ui-* jobs it created itself (the self-restraint
-# lives in the suite code; the Role grants delete on jobs.kubeadp.io).
+# and deletes the j1-ui-* jobs it created itself; between projects the restore
+# hook deletes and recreates the fixture job (the self-restraint lives in the
+# suite code; the Role grants create/patch/delete on jobs.kubeadp.io).
 #
 # Apply: kubectl apply -f manifests/ui-runner-rbac.yaml
 #        (namespace = $TEST_NAMESPACE, default kubeadp-ui-test)
@@ -26,7 +27,7 @@ rules:
     verbs: ["get", "list", "watch"]
   - apiGroups: ["kubeadp.io"]
     resources: ["jobs"]
-    verbs: ["delete"]
+    verbs: ["create", "patch", "delete"]
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["get", "list"]
