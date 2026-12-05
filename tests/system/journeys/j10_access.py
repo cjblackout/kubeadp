@@ -202,9 +202,10 @@ def run_j10_03(ctx, engine) -> None:
     c.assert_eq("agent set unchanged after denied create", _agent_names(c), before_agents)
 
     _as(c, ADMIN)
-    code, _b = c.env.rest.post_json(_agents(c) + "/", _agent_spec("j10-admin-agent", engine))
+    admin_agent = "j10-admin-agent-%s" % engine
+    code, _b = c.env.rest.post_json(_agents(c) + "/", _agent_spec(admin_agent, engine))
     c.assert_eq("admin POST agent (allowed)", code, 201)
-    code, _b = c.env.rest.post_json(_jobs(c) + "/", _job_spec("j10-admin-agent"))
+    code, _b = c.env.rest.post_json(_jobs(c) + "/", _job_spec(admin_agent))
     c.assert_eq("admin POST job (allowed)", code, 201)
 
 

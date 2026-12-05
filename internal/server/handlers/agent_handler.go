@@ -561,7 +561,7 @@ func (h *AgentHandler) GetShare(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if agent.Status.Share != nil {
+	if resp.Enabled && agent.Status.Share != nil {
 		resp.Active = agent.Status.Share.Active
 	}
 
