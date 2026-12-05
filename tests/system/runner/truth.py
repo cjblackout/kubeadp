@@ -332,7 +332,10 @@ class Cluster:
             if wait_terminal:
                 if phase in ("Completed", "Failed"):
                     return job or {}
-            elif phase in ("Completed", "Failed", "Running", "Queued"):
+            elif phase in ("Completed", "Failed", "Running", "Queued") or (
+                    phase == "Pending" and any(
+                        (c or {}).get("type") == "QuotaWarning" and (c or {}).get("status") == "True"
+                        for c in ((job or {}).get("status") or {}).get("conditions") or [])):
                 # Return once the job is in a stable, observable state rather
                 # than still being created/accepted. A holding job reports
                 # Running (the case then acts on it); a job the Agent is at
