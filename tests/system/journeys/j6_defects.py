@@ -247,7 +247,8 @@ def run_quota_refresh_has_data(ctx, engine):
     _agent(ctx, INFO_AGENT, {"engine": engine})
     path = "/api/v1/namespaces/%s/agents/%s/quota/refresh" % (ctx.env.namespace, INFO_AGENT)
     code, body = ctx.env.rest.post_json(path, {})
-    ctx.assert_eq("quota.refresh.code", code, 200)
+    ctx.assert_true("quota.refresh.code", code == 200,
+                    "actual=%r expected=200 resp=%r" % (code, body))
     snaps = (body or {}).get("snapshots") or []
     if engine == "agy" or snaps:
         ctx.assert_eq("quota.refresh.snapshot.engine", (snaps[0] if snaps else {}).get("engine"),
