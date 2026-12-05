@@ -21,7 +21,7 @@ import truth
 DEFAULT_NAMESPACE = "kubeadp-ui-test"
 DEFAULT_AGENT = "j1-agent"
 DEFAULT_JOB = "j1-job"
-DEFAULT_DESCRIPTION = "j1 journey job"
+DEFAULT_DESCRIPTION = "scenario:j1_edit"
 DEFAULT_WORKDIR = "/workspace"
 
 
@@ -184,7 +184,7 @@ def _ensure_empty_todo_job(
     namespace: str,
     agent_name: str,
     job_name: str = "j2-empty-todo",
-    description: str = "job with no to-do list",
+    description: str = "scenario:j6_todo_empty",
 ) -> Dict[str, Any]:
     existing = cluster.get("Job", job_name, namespace)
     if existing is not None:
