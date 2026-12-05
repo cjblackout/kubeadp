@@ -793,20 +793,34 @@ pub fn startup_scan(state_root: &Path) -> usize {
 const COMPUTE_STATUS_LOG_TAIL_BYTES: u64 = 256 * 1024;
 
 /// Reads at most the last `max_bytes` of `path`, decoding lossily as UTF-8.
+///
+/// When the file is larger than `max_bytes` (truncated), the seek may land in
+/// the middle of a line or a multi-byte UTF-8 character, so the incomplete
+/// leading line up to and including the first `'\n'` is dropped. If the
+/// truncated tail contains no `'\n'` at all, an empty string is returned.
 fn read_log_tail(path: &Path, max_bytes: u64) -> String {
     use std::io::{Read, Seek, SeekFrom};
     let Ok(mut file) = fs::File::open(path) else {
         return String::new();
     };
     let len = file.metadata().map(|m| m.len()).unwrap_or(0);
-    if len > max_bytes {
+    let truncated = len > max_bytes;
+    if truncated {
         let _ = file.seek(SeekFrom::End(-(max_bytes as i64)));
     }
     let mut buf = Vec::with_capacity(len.min(max_bytes) as usize);
     if file.read_to_end(&mut buf).is_err() {
         return String::new();
     }
-    String::from_utf8_lossy(&buf).into_owned()
+    let slice = if truncated {
+        let Some(pos) = buf.iter().position(|&b| b == b'\n') else {
+            return String::new();
+        };
+        &buf[pos + 1..]
+    } else {
+        &buf[..]
+    };
+    String::from_utf8_lossy(slice).into_owned()
 }
 
 /// Public shim over [`read_log_tail`] for quota-ledger usage extraction, using
@@ -1625,14 +1639,14 @@ pub fn determine_status_from_opencode(exit_code: Option<i32>, log: &str) -> JobS
     let current = last_attempt_log(log);
     let done = scan_opencode_completed(current);
 
+    if done {
+        return JobStatus::Done;
+    }
+
     // Quota/rate-limit exhaustion wins over every other "didn't finish"
     // signal (same markers and last-attempt scoping as the other engines).
     if has_quota_exhaustion_signal(current) {
         return JobStatus::QuotaExhausted;
-    }
-
-    if done {
-        return JobStatus::Done;
     }
 
     // The terminal `error` event (present when opencode exits 1 on a failed
@@ -5040,6 +5054,22 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
     }
 
     #[test]
+    fn test_determine_status_from_opencode_quota_followed_by_completed_turn() {
+        // An earlier quota/rate-limit error that was overcome and followed by a
+        // completed turn (`step_finish` with `reason:"stop"`) is Done, not QuotaExhausted.
+        let recovered_log = join_oc(&[
+            OPENCODE_STEP_START,
+            r#"{"type":"error","timestamp":2,"sessionID":"s","error":{"name":"APIError","data":{"message":"429 rate limit exceeded"}}}"#,
+            OPENCODE_TEXT,
+            OPENCODE_STEP_FINISH_STOP,
+        ]);
+        assert_eq!(
+            determine_status_from_opencode(Some(0), &recovered_log),
+            JobStatus::Done
+        );
+    }
+
+    #[test]
     fn test_opencode_non_error_events_with_quota_prose_are_not_quota_exhausted() {
         let tool_with_quota = r#"{"type":"tool_use","timestamp":2,"sessionID":"ses_oc","part":{"type":"tool","tool":"read","state":{"status":"completed","output":"The dashboard shows quota exceeded and rate limit warnings"}}}"#;
         let text_with_quota = r#"{"type":"text","timestamp":3,"sessionID":"ses_oc","part":{"type":"text","text":"I verified the rate limit and quota exceeded banners."}}"#;
@@ -5176,13 +5206,53 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
     fn test_read_log_tail_bounds_large_file() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("big.log");
-        let prefix = "A".repeat(1024);
+        let prefix = format!("{}\n", "A".repeat(1024));
         let suffix = "TAIL-MARKER\n";
         fs::write(&path, format!("{prefix}{suffix}")).unwrap();
 
         let tail = read_log_tail(&path, 64);
-        assert_eq!(tail.len(), 64);
-        assert!(tail.ends_with(suffix));
+        assert_eq!(tail, suffix);
+    }
+
+    #[test]
+    fn test_read_log_tail_small_file_kept_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("small.log");
+        let content = "first line\nsecond line\n";
+        fs::write(&path, content).unwrap();
+
+        assert_eq!(read_log_tail(&path, 1024), content);
+    }
+
+    #[test]
+    fn test_read_log_tail_no_newline_in_truncated_tail_returns_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("single_line.log");
+        fs::write(&path, "A".repeat(256)).unwrap();
+
+        assert_eq!(read_log_tail(&path, 64), "");
+    }
+
+    #[test]
+    fn test_read_log_tail_drops_cut_json_line_with_quota_word() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cut_json.log");
+        // Pad with a long JSON line containing UTF-8 and "quota-exhausted" so the
+        // 128-byte tail starts in the middle of that JSON line.
+        let long_json = format!(
+            r#"{{"type":"tool_use","part":{{"output":"{} ééé quota-exhausted"}}}}"#,
+            "x".repeat(200)
+        );
+        let log = format!("{long_json}\n{OPENCODE_STEP_FINISH_STOP}\n");
+        fs::write(&path, &log).unwrap();
+
+        let tail = read_log_tail(&path, 128);
+        assert_eq!(tail, format!("{OPENCODE_STEP_FINISH_STOP}\n"));
+        assert!(!has_quota_exhaustion_signal(&tail));
+        assert_eq!(
+            determine_status_from_opencode(Some(0), &tail),
+            JobStatus::Done
+        );
     }
 
     #[test]
