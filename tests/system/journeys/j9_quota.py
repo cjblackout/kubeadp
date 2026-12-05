@@ -127,7 +127,9 @@ def run_warn_hold_override(ctx, engine):
     first = ctx.env.create_job(ctx.case.case_id, ENGINE, USAGE, "scenario:%s" % USAGE, agent=agent_name)
     f1 = _fresh(ctx, first["metadata"]["name"])
     ctx.assert_eq("first.phase", f1.get("status", {}).get("phase"), "Completed")
-    second = ctx.env.create_job(ctx.case.case_id, ENGINE, NOOP, "scenario:%s" % NOOP, agent=agent_name)
+    # a held job never finishes on its own: do not wait for a terminal phase
+    second = ctx.env.create_job(ctx.case.case_id, ENGINE, NOOP, "scenario:%s" % NOOP, agent=agent_name,
+                                wait_terminal=False)
     name = second["metadata"]["name"]
     crd = _fresh(ctx, name)
     status = crd.get("status", {})
@@ -182,7 +184,8 @@ def run_worker_quota_ledger(ctx, engine):
     ctx.assert_eq("five.remaining", five.get("remaining_percent"), 0.0)
     ctx.assert_eq("five.status", five.get("provider_status"), "rejected")
     decision = (body or {}).get("decision") or {}
-    ctx.assert_eq("decision.mode", decision.get("mode"), "Strict")
+    # the worker's own quota endpoint spells the mode in lower case
+    ctx.assert_eq("decision.mode", decision.get("mode"), "strict")
     ctx.assert_eq("decision.would_deny", decision.get("would_deny"), True)
     ctx.assert_eq("decision.allowed", decision.get("allowed"), False)
 

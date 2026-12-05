@@ -169,7 +169,7 @@ def quota_response(agent: Optional[Dict[str, Any]], used_tokens: int,
             "windows": snap_windows,
         }],
         "decision": {
-            "mode": ev["mode"],
+            "mode": ev["mode"].lower(),
             "allowed": ev["allowed"],
             "would_deny": ev["would_deny"],
             "reasons": ev["reasons"],
