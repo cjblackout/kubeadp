@@ -131,8 +131,9 @@ def _seed_repos(base_url: str, user: str, pw: str) -> None:
             raise RuntimeError("failed to create repo %s/%s: status=%d" % (_ORG, repo, code))
 
         readme_main = "repo %s @ HEAD\n" % repo
-        code, _ = _api_request(base_url, "/api/v1/repos/%s/%s/contents/README.md?ref=main" % (_ORG, repo), auth)
-        if code == 404:
+        code, body = _api_request(base_url, "/api/v1/repos/%s/%s/contents/README.md?ref=main" % (_ORG, repo), auth)
+        # an empty repository answers 200 with an empty list instead of 404
+        if code == 404 or (code == 200 and not isinstance(body, dict)):
             code, _ = _api_request(
                 base_url,
                 "/api/v1/repos/%s/%s/contents/README.md" % (_ORG, repo),
