@@ -417,8 +417,9 @@ func decideReachableRunningJobState(in JobStateInput, bootChanged bool) JobState
 			}
 		}
 		if in.Liveness.LastActivityAt != nil {
+			stallThreshold := effectiveStallThreshold(in.StallPolicy)
 			actAge := in.Now.Sub(*in.Liveness.LastActivityAt)
-			if actAge <= JobStallThreshold {
+			if actAge <= stallThreshold {
 				freshActivity = true
 			} else {
 				stalledActivity = true
@@ -486,6 +487,7 @@ func decideReachableRunningJobState(in JobStateInput, bootChanged bool) JobState
 		if stalledActivity {
 			return decideStalledJobState(in)
 		}
+		pollInterval := runningPollInterval(in, busyChild)
 		// Recovered from a stall: worker activity resumed. Cancel any pending
 		// backoff wait but keep the attempt bookkeeping.
 		if in.Stall != nil && (in.Stall.Phase == StallPhaseWaiting || in.Stall.Phase == StallPhaseRestarting) && in.StallPolicy != nil && in.StallPolicy.Enabled {
@@ -496,7 +498,7 @@ func decideReachableRunningJobState(in JobStateInput, bootChanged bool) JobState
 				Reason:          "RunningVerified",
 				Message:         "Worker confirmed job process is alive",
 				WorkerReachable: boolPtr(true),
-				RequeueAfter:    JobDefaultPollInterval,
+				RequeueAfter:    pollInterval,
 				StallRecovered:  true,
 				StallPhase:      StallPhaseRecovered,
 				StallMessage:    "Job resumed activity after being stalled",
@@ -509,12 +511,13 @@ func decideReachableRunningJobState(in JobStateInput, bootChanged bool) JobState
 			Reason:          "RunningVerified",
 			Message:         "Worker confirmed job process is alive",
 			WorkerReachable: boolPtr(true),
-			RequeueAfter:    JobDefaultPollInterval,
+			RequeueAfter:    pollInterval,
 		}
 	}
 
 	// Liveness struct absent or PIDAlive unknown: check fresh activity.
 	if freshActivity {
+		pollInterval := runningPollInterval(in, busyChild)
 		if in.Stall != nil && (in.Stall.Phase == StallPhaseWaiting || in.Stall.Phase == StallPhaseRestarting) && in.StallPolicy != nil && in.StallPolicy.Enabled {
 			return JobStateDecision{
 				Kind:            JobDecisionRunningVerified,
@@ -523,7 +526,7 @@ func decideReachableRunningJobState(in JobStateInput, bootChanged bool) JobState
 				Reason:          "RunningActivityObserved",
 				Message:         "Worker reported recent job activity",
 				WorkerReachable: boolPtr(true),
-				RequeueAfter:    JobDefaultPollInterval,
+				RequeueAfter:    pollInterval,
 				StallRecovered:  true,
 				StallPhase:      StallPhaseRecovered,
 				StallMessage:    "Job resumed activity after being stalled",
@@ -536,7 +539,7 @@ func decideReachableRunningJobState(in JobStateInput, bootChanged bool) JobState
 			Reason:          "RunningActivityObserved",
 			Message:         "Worker reported recent job activity",
 			WorkerReachable: boolPtr(true),
-			RequeueAfter:    JobDefaultPollInterval,
+			RequeueAfter:    pollInterval,
 		}
 	}
 
@@ -565,6 +568,29 @@ func decideReachableRunningJobState(in JobStateInput, bootChanged bool) JobState
 		WorkerReachable: boolPtr(true),
 		RequeueAfter:    JobFastPollInterval,
 	}
+}
+
+// effectiveStallThreshold returns the resolved stall threshold for a Job,
+// falling back to JobStallThreshold when no positive policy threshold is set.
+func effectiveStallThreshold(policy *ResolvedStallPolicy) time.Duration {
+	if policy != nil && policy.Threshold > 0 {
+		return policy.Threshold
+	}
+	return JobStallThreshold
+}
+
+// runningPollInterval returns the requeue delay for a healthy Running Job,
+// shortening JobDefaultPollInterval when a short stallPolicy.threshold would
+// otherwise expire before the next poll.
+func runningPollInterval(in JobStateInput, busyChild bool) time.Duration {
+	if busyChild || in.Liveness == nil || in.Liveness.LastActivityAt == nil {
+		return JobDefaultPollInterval
+	}
+	remaining := effectiveStallThreshold(in.StallPolicy) - in.Now.Sub(*in.Liveness.LastActivityAt)
+	if remaining >= 0 && remaining < JobDefaultPollInterval {
+		return remaining + time.Millisecond
+	}
+	return JobDefaultPollInterval
 }
 
 // decideStalledJobState drives the stall-recovery state machine for a Job

@@ -195,7 +195,7 @@ func TestDecideJobState_Table(t *testing.T) {
 				WorkerReachable:        true,
 				WorkerStatus:           "running",
 				Liveness: &WorkerLiveness{
-					PIDAlive:       ptrBool(true),
+					PIDAlive:       boolPtr(true),
 					LastActivityAt: ptrTime(25 * time.Minute),
 				},
 			},
@@ -577,7 +577,7 @@ func TestDecideJobState_StallPolicy(t *testing.T) {
 			name: "idle with busy child is not stalled",
 			in: stalledInput(func(in *JobStateInput) {
 				in.Liveness = &WorkerLiveness{
-					PIDAlive:       ptrBool(true),
+					PIDAlive:       boolPtr(true),
 					LastActivityAt: ptrTimeFrom(now, -25*time.Minute),
 					HasBusyChild:   ptrBool(true),
 					ChildCount:     ptrInt32(1),
@@ -592,7 +592,7 @@ func TestDecideJobState_StallPolicy(t *testing.T) {
 			in: stalledInput(func(in *JobStateInput) {
 				in.Stall = stallStatus(StallPhaseWaiting, 0, ptrTimeFrom(now, 5*time.Minute))
 				in.Liveness = &WorkerLiveness{
-					PIDAlive:       ptrBool(true),
+					PIDAlive:       boolPtr(true),
 					LastActivityAt: ptrTimeFrom(now, -25*time.Minute),
 					HasBusyChild:   ptrBool(true),
 					ChildCount:     ptrInt32(2),
@@ -788,5 +788,123 @@ func TestDecideJobState_Property(t *testing.T) {
 		if supportsLiveness && !terminalReached {
 			t.Fatalf("run %d (liveness-capable): did not reach terminal phase within %d steps", run, maxSteps)
 		}
+	}
+}
+
+func TestDecideJobStateStallThreshold(t *testing.T) {
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+
+	thresholdPolicy := func(d time.Duration) *kubeadpv1alpha1.StallPolicy {
+		return &kubeadpv1alpha1.StallPolicy{
+			Threshold: &metav1.Duration{Duration: d},
+		}
+	}
+
+	cases := []struct {
+		name           string
+		jobPolicy      *kubeadpv1alpha1.StallPolicy
+		workerPolicy   *kubeadpv1alpha1.StallPolicy
+		clusterPolicy  *kubeadpv1alpha1.StallPolicy
+		nilPolicy      bool
+		activityAge    time.Duration
+		busyChild      *bool
+		wantKind       JobDecisionKind
+		wantMaxRequeue time.Duration
+	}{
+		{
+			name:        "shorter threshold (2m) flags stall at 3m",
+			jobPolicy:   thresholdPolicy(2 * time.Minute),
+			activityAge: 3 * time.Minute,
+			wantKind:    JobDecisionStalled,
+		},
+		{
+			name:        "shorter threshold (2m) stays running at 1m",
+			jobPolicy:   thresholdPolicy(2 * time.Minute),
+			activityAge: 1 * time.Minute,
+			wantKind:    JobDecisionRunningVerified,
+		},
+		{
+			name:           "very short threshold (2s) caps requeue to honour threshold in time",
+			jobPolicy:      thresholdPolicy(2 * time.Second),
+			activityAge:    0,
+			wantKind:       JobDecisionRunningVerified,
+			wantMaxRequeue: 2*time.Second + time.Millisecond,
+		},
+		{
+			name:        "longer threshold (45m) stays running at 25m",
+			jobPolicy:   thresholdPolicy(45 * time.Minute),
+			activityAge: 25 * time.Minute,
+			wantKind:    JobDecisionRunningVerified,
+		},
+		{
+			name:        "longer threshold (45m) flags stall at 50m",
+			jobPolicy:   thresholdPolicy(45 * time.Minute),
+			activityAge: 50 * time.Minute,
+			wantKind:    JobDecisionStalled,
+		},
+		{
+			name:        "busy child overrides short threshold (2m) at 5m",
+			jobPolicy:   thresholdPolicy(2 * time.Minute),
+			activityAge: 5 * time.Minute,
+			busyChild:   boolPtr(true),
+			wantKind:    JobDecisionRunningVerified,
+		},
+		{
+			name:          "layered resolution: job overrides agent and cluster",
+			jobPolicy:     thresholdPolicy(5 * time.Minute),
+			workerPolicy:  thresholdPolicy(15 * time.Minute),
+			clusterPolicy: thresholdPolicy(30 * time.Minute),
+			activityAge:   6 * time.Minute,
+			wantKind:      JobDecisionStalled,
+		},
+		{
+			name:          "layered resolution: agent overrides cluster",
+			workerPolicy:  thresholdPolicy(15 * time.Minute),
+			clusterPolicy: thresholdPolicy(30 * time.Minute),
+			activityAge:   16 * time.Minute,
+			wantKind:      JobDecisionStalled,
+		},
+		{
+			name:          "layered resolution: cluster workerDefaults applies when job and agent unset",
+			clusterPolicy: thresholdPolicy(30 * time.Minute),
+			activityAge:   25 * time.Minute,
+			wantKind:      JobDecisionRunningVerified,
+		},
+		{
+			name:        "nil policy falls back to built-in 20m default",
+			nilPolicy:   true,
+			activityAge: 25 * time.Minute,
+			wantKind:    JobDecisionStalled,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var resolved *ResolvedStallPolicy
+			if !tc.nilPolicy {
+				p := resolveStallPolicy(tc.jobPolicy, tc.workerPolicy, tc.clusterPolicy)
+				resolved = &p
+			}
+			dec := decideJobState(JobStateInput{
+				Now:                    now,
+				CurrentPhase:           kubeadpv1alpha1.JobPhaseRunning,
+				JobID:                  "job-threshold",
+				WorkerSupportsLiveness: true,
+				WorkerReachable:        true,
+				WorkerStatus:           "running",
+				StallPolicy:            resolved,
+				Liveness: &WorkerLiveness{
+					PIDAlive:       boolPtr(true),
+					HasBusyChild:   tc.busyChild,
+					LastActivityAt: ptrTimeFrom(now, -tc.activityAge),
+				},
+			})
+			if dec.Kind != tc.wantKind {
+				t.Fatalf("Kind = %s, want %s (reason=%s msg=%s)", dec.Kind, tc.wantKind, dec.Reason, dec.Message)
+			}
+			if tc.wantMaxRequeue > 0 && (dec.RequeueAfter <= 0 || dec.RequeueAfter > tc.wantMaxRequeue) {
+				t.Fatalf("RequeueAfter = %s, want (0, %s]", dec.RequeueAfter, tc.wantMaxRequeue)
+			}
+		})
 	}
 }
