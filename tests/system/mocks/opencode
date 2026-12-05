@@ -286,12 +286,12 @@ def main():
             sys.exit(1)
         if sub == "login":
             common.invocation_log("opencode", argv, "auth-login", None, 0)
-            sys.stdout.write("https://oauth.example.com/opencode/start?code=MOCK-OPENCODE-1\n")
+            sys.stdout.write(
+                "Go to https://oauth.example.com/opencode/start?code=MOCK-OPENCODE-1 and sign in\n"
+                "●  Enter code: ABCD-EFGH\n"
+            )
             sys.stdout.flush()
-            try:
-                sys.stdin.readline()
-            except Exception:
-                pass
+            time.sleep(30)
             sys.exit(0)
     if argv[0] == "models":
         common.invocation_log("opencode", argv, "models", None, 0)

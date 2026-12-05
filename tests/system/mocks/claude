@@ -190,6 +190,24 @@ def _run(sc, workdir, session_id):
         )
         return 0
 
+    common.emit(
+        {
+            "type": "rate_limit_event",
+            "session_id": sid,
+            "rate_limit_info": {
+                "status": "allowed",
+                "rateLimitType": "five_hour",
+                "resetsAt": int(time.time()) + 1799,
+                "unifiedWindows": {
+                    "five_hour": {
+                        "utilization": 0.05,
+                        "resetsAt": int(time.time()) + 1799,
+                        "status": "allowed",
+                    }
+                },
+            },
+        }
+    )
     if result_text:
         common.emit(
             {

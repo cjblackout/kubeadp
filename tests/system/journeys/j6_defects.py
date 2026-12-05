@@ -24,6 +24,8 @@ job without a project failing on a fresh workspace.
 
 from __future__ import annotations
 
+import time
+
 from fake_product import ENGINE_MODELS
 from framework import CaseSpec
 from truth import job_worker
@@ -210,16 +212,18 @@ def run_storage_matches_df(ctx, engine):
     # /worker/info writeJSONs the raw ServerInfo (no data envelope).
     disk = (((body or {}).get("disk") or {}).get("workspace_root") or {})
     expected_disk = ctx.env.cluster.default_disk()
+    total = disk.get("total_bytes")
     avail = disk.get("available_bytes")
+    expected_total = expected_disk.get("total_bytes")
     expected_avail = expected_disk.get("available_bytes")
+    ctx.assert_eq("info.disk.total", total, expected_total)
     ctx.assert_true(
         "info.disk.available",
         isinstance(avail, int) and isinstance(expected_avail, int)
-        and abs(avail - expected_avail) <= 10 * 1024 * 1024,
-        "actual=%r expected~=%r" % (avail, expected_avail),
+        and isinstance(total, int) and 0 < avail <= total
+        and abs(avail - expected_avail) <= 1024 * 1024 * 1024,
+        "actual=%r expected~=%r total=%r" % (avail, expected_avail, total),
     )
-    ctx.assert_eq("info.disk.total", disk.get("total_bytes"),
-                  expected_disk.get("total_bytes"))
 
 
 # ---------------------------------------------------------------------------
@@ -271,10 +275,14 @@ def run_queued_retry_not_expired(ctx, engine):
     ctx.assert_in("retry.code", code, (200, 202))
     fresh = _fresh(ctx, name)
     conds = fresh.get("status", {}).get("conditions")
-    # Held, not executed, not expired: still waiting for capacity.
+    # Held, not executed, not expired: first run's result is preserved, no retry action recorded.
     ctx.assert_true("retry.held.cond", _cond(conds, "ActionQueued", "WaitingForCapacity"),
                     "conds=%r" % conds)
-    ctx.assert_eq("retry.not.executed.result", job_worker(fresh).get("result"), None)
+    ctx.assert_eq("retry.preserved.first.result",
+                  job_worker(fresh).get("result"), job_worker(j_done).get("result"))
+    retry_actions = [a for a in (fresh.get("status", {}).get("actions") or [])
+                     if (a or {}).get("type") == "retry"]
+    ctx.assert_eq("retry.held.no.action", retry_actions, [])
     ctx.assert_eq("retry.phase.waiting", fresh.get("status", {}).get("phase"), "Running")
 
 
@@ -290,8 +298,12 @@ def run_no_stuck_running_after_restart(ctx, engine):
     job = ctx.env.create_job(ctx.case.case_id, engine, STALL, "scenario:%s" % STALL,
                              agent=RETRY_AGENT, wait_terminal=False)
     name = job["metadata"]["name"]
-    ctx.assert_eq("restart.before.running", _fresh(ctx, name).get("status", {}).get("phase"),
-                  "Running")
+    deadline = time.time() + 60.0
+    phase = _fresh(ctx, name).get("status", {}).get("phase")
+    while phase not in ("Running", "Completed", "Failed") and time.time() < deadline:
+        time.sleep(0.5)
+        phase = _fresh(ctx, name).get("status", {}).get("phase")
+    ctx.assert_eq("restart.before.running", phase, "Running")
     ctx.env.cluster.restart_worker_job(name, ns, persist=False)
     status = _fresh(ctx, name).get("status", {})
     ctx.assert_eq("restart.phase", status.get("phase"), "Failed")

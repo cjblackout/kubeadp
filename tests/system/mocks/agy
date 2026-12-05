@@ -45,6 +45,16 @@ def cmd_job(flags, positional):
     prompt = os.environ.get("MOCK_ENGINE_PROMPT") or ""
     conv_resume = flags.get("--conversation")
     workdir = common.worktree_from_args(flags, positional, os.getcwd())
+    if prompt == "/usage":
+        common.invocation_log("agy", argv_orig, "quota-usage", None, 0)
+        sys.stdout.write(
+            "Gemini Models\tWeekly Limit Remaining\t95%\t2026-09-30T17:45:53Z\n"
+            "Gemini Models\tFive Hour Limit Remaining\t100%\t2026-09-30T21:31:52Z\n"
+            "Claude and GPT models\tWeekly Limit Remaining\t100%\t2026-10-07T16:52:58Z\n"
+            "Claude and GPT models\tFive Hour Limit Remaining\t100%\t2026-09-30T21:52:58Z\n"
+        )
+        sys.stdout.flush()
+        sys.exit(0)
     scen_name = common.scenario_from(prompt) or os.environ.get(
         "MOCK_ENGINE_SCENARIO"
     ) or None
@@ -163,6 +173,15 @@ def main():
             except Exception:
                 pass
             sys.exit(0)
+    if argv == ["--print", "agent-run auth"]:
+        common.invocation_log("agy", argv, "auth-login", None, 0)
+        sys.stdout.write("https://oauth.example.com/agy/start?code=MOCK-AGY-1\n")
+        sys.stdout.flush()
+        try:
+            sys.stdin.readline()
+        except Exception:
+            pass
+        sys.exit(0)
     if argv[0] == "models":
         common.invocation_log("agy", argv, "models", None, 0)
         sys.exit(cmd_models())
@@ -181,6 +200,16 @@ def main():
         first = common.read_first_stdin_line()
         if first:
             prompt = first
+    if prompt == "/usage":
+        common.invocation_log("agy", argv_orig, "quota-usage", None, 0)
+        sys.stdout.write(
+            "Gemini Models\tWeekly Limit Remaining\t95%\t2026-09-30T17:45:53Z\n"
+            "Gemini Models\tFive Hour Limit Remaining\t100%\t2026-09-30T21:31:52Z\n"
+            "Claude and GPT models\tWeekly Limit Remaining\t100%\t2026-10-07T16:52:58Z\n"
+            "Claude and GPT models\tFive Hour Limit Remaining\t100%\t2026-09-30T21:52:58Z\n"
+        )
+        sys.stdout.flush()
+        sys.exit(0)
     scen_name = common.scenario_from(prompt)
     os.environ["MOCK_ENGINE_SCENARIO"] = scen_name or ""
     os.environ["MOCK_ENGINE_PROMPT"] = prompt
