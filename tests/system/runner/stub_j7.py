@@ -40,16 +40,16 @@ class StubSessionBackend:
     def message(self, name: str, body: Dict[str, Any]) -> Dict[str, Any]:
         text = (body or {}).get("text", "")
         if not text:
-            return {"code": 400, "obj": {"Error": "Invalid request body",
-                                         "Message": "text is required", "Code": 400}}
+            return {"code": 400, "obj": {"error": "Invalid request body",
+                                         "message": "text is required", "code": 400}}
         return {"code": 202, "obj": {}}
 
     def log(self, name: str, params: Dict[str, Any]) -> Dict[str, Any]:
         tail = params.get("tail")
         if tail is not None and tail != "" and not str(tail).isdigit():
-            return {"code": 400, "obj": {"Error": "Invalid tail parameter",
-                                         "Message": "tail must be a non-negative integer",
-                                         "Code": 400}}
+            return {"code": 400, "obj": {"error": "Invalid tail parameter",
+                                         "message": "tail must be a non-negative integer",
+                                         "code": 400}}
         return {"code": 200, "text": "", "text_only": True}
 
     def list(self) -> Dict[str, Any]:

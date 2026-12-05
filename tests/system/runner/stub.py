@@ -284,7 +284,9 @@ class StubREST(RESTMixin):
         return self._empty_json()
 
     def request(self, method: str, path: str, body: Optional[Any] = None,
-                params: Optional[Dict[str, str]] = None) -> Tuple[int, Dict[str, str], bytes]:
+                params: Optional[Dict[str, str]] = None,
+                headers: Optional[Dict[str, str]] = None) -> Tuple[int, Dict[str, str], bytes]:
+        # Real-mode callers may pass an Authorization header; the stub ignores it.
         # J11: health + ready are broken (not ready) in the stub.
         if method == "GET" and path in ("/health", "/ready"):
             return self._empty_json(503)

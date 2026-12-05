@@ -25,6 +25,10 @@ ENGINE = "opencode"
 J9_USAGE_IN = 2048
 J9_USAGE_OUT = 256
 J9_LEDGER = J9_USAGE_IN + J9_USAGE_OUT  # 2304 tokens
+# The scripted usage the model reports for the noop scenario (tests/system/
+# mocks/scenarios.py).
+J9_NOOP_IN = 10
+J9_NOOP_OUT = 5
 
 
 def _cond(conds, ctype, reason=None) -> dict:
@@ -106,6 +110,10 @@ def run_strict_allow(ctx, engine):
     crd = _fresh(ctx, second["metadata"]["name"])
     status = crd.get("status", {})
     ctx.assert_eq("second.phase", status.get("phase"), "Completed")
+    # The job really ran: the worker reports the noop scenario's usage.
+    usage = (job_worker(crd).get("usage")) or {}
+    ctx.assert_eq("second.usage.input", usage.get("input"), J9_NOOP_IN)
+    ctx.assert_eq("second.usage.output", usage.get("output"), J9_NOOP_OUT)
     ctx.assert_eq("second.no-deny", _cond(status.get("conditions"), "QuotaDenied"), {})
 
 

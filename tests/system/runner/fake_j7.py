@@ -112,20 +112,20 @@ class FakeSessionBackend:
         name = body.get("name", "")
         agent_name = body.get("agentName", "")
         if not name or not agent_name:
-            return {"code": 400, "obj": {"Error": "Name and agentName are required",
-                                         "Message": "", "Code": 400}}
+            return {"code": 400, "obj": {"error": "Name and agentName are required",
+                                         "message": "", "code": 400}}
         agent = self._agent(agent_name)
         if agent is None:
-            return {"code": 404, "obj": {"Error": "Agent %s not found" % agent_name,
-                                         "Message": "", "Code": 404}}
+            return {"code": 404, "obj": {"error": "Agent %s not found" % agent_name,
+                                         "message": "", "code": 404}}
         role = (agent.get("spec") or {}).get("role", "worker")
         if role != "orchestrator":
             return {"code": 422, "obj": {
-                "Error": "agent %s is a worker; sessions run on orchestrator agents" % agent_name,
-                "Message": "", "Code": 422}}
+                "error": "agent %s is a worker; sessions run on orchestrator agents" % agent_name,
+                "message": "", "code": 422}}
         if self._get(name) is not None:
-            return {"code": 409, "obj": {"Error": "Session already exists",
-                                         "Message": "", "Code": 409}}
+            return {"code": 409, "obj": {"error": "Session already exists",
+                                         "message": "", "code": 409}}
         spec: Dict[str, Any] = {"agentRef": {"name": agent_name}}
         if body.get("sandbox") is not None:
             spec["sandbox"] = bool(body.get("sandbox"))
@@ -145,13 +145,13 @@ class FakeSessionBackend:
     def get(self, name: str) -> Dict[str, Any]:
         crd = self._get(name)
         if crd is None:
-            return {"code": 404, "obj": {"Error": "AgentSession not found", "Message": "", "Code": 404}}
+            return {"code": 404, "obj": {"error": "AgentSession not found", "message": "", "code": 404}}
         return {"code": 200, "obj": to_response(crd)}
 
     def delete(self, name: str) -> Dict[str, Any]:
         crd = self._get(name)
         if crd is None:
-            return {"code": 404, "obj": {"Error": "Session not found", "Message": "", "Code": 404}}
+            return {"code": 404, "obj": {"error": "Session not found", "message": "", "code": 404}}
         del self.cluster.objects[("agentsession", self.namespace, name)]
         return {"code": 204, "obj": None}
 
@@ -159,7 +159,7 @@ class FakeSessionBackend:
                  log_line: str) -> Dict[str, Any]:
         crd = self._get(name)
         if crd is None:
-            return {"code": 404, "obj": {"Error": "AgentSession not found", "Message": "", "Code": 404}}
+            return {"code": 404, "obj": {"error": "AgentSession not found", "message": "", "code": 404}}
         crd["status"]["phase"] = phase
         if extra:
             crd["status"].update(extra)
@@ -182,11 +182,11 @@ class FakeSessionBackend:
     def message(self, name: str, body: Dict[str, Any]) -> Dict[str, Any]:
         crd = self._get(name)
         if crd is None:
-            return {"code": 404, "obj": {"Error": "AgentSession not found", "Message": "", "Code": 404}}
+            return {"code": 404, "obj": {"error": "AgentSession not found", "message": "", "code": 404}}
         text = (body or {}).get("text", "")
         if not text:
-            return {"code": 400, "obj": {"Error": "Invalid request body",
-                                         "Message": "text is required", "Code": 400}}
+            return {"code": 400, "obj": {"error": "Invalid request body",
+                                         "message": "text is required", "code": 400}}
         crd.setdefault("_log", []).append("input: %s" % text)
         self.cluster.apply(crd)
         return {"code": 202, "obj": {"text": text}}
@@ -194,13 +194,13 @@ class FakeSessionBackend:
     def log(self, name: str, params: Dict[str, Any]) -> Dict[str, Any]:
         crd = self._get(name)
         if crd is None:
-            return {"code": 404, "obj": {"Error": "AgentSession not found", "Message": "", "Code": 404}}
+            return {"code": 404, "obj": {"error": "AgentSession not found", "message": "", "code": 404}}
         tail = params.get("tail")
         if tail is not None and tail != "":
             if not str(tail).isdigit():
-                return {"code": 400, "obj": {"Error": "Invalid tail parameter",
-                                             "Message": "tail must be a non-negative integer",
-                                             "Code": 400}}
+                return {"code": 400, "obj": {"error": "Invalid tail parameter",
+                                             "message": "tail must be a non-negative integer",
+                                             "code": 400}}
             n = int(tail)
             lines = crd.get("_log") or []
             lines = lines[-n:] if n > 0 else []

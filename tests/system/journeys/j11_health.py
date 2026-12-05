@@ -22,10 +22,20 @@ from truth import job_worker
 AGENT = "j11-agent"
 ENGINE = "opencode"
 CPU = "100m"
-MEM = "128Mi"
+# The worker's documented minimum is memory request 512Mi / limit 4Gi
+# (src/kubeadp-agent/docs/installation.md). A pod below that OOMs the worker
+# daemon under concurrent engines; a worker restart marks every in-flight Job
+# Failed/JobLost (internal/controller/job_state.go). 512Mi stays the case's
+# "capped pod" while clearing the documented floor.
+MEM = "512Mi"
 CONCURRENCY = 4
 ROUNDS = 6
 BOUND = 5.0  # seconds, the per-call latency bound under load
+# The worker's own concurrency cap (worker.maxParallel) defaults to 3
+# (src/kubeadp-agent/src/core/config.rs). The case fires CONCURRENCY jobs, so
+# raise the cap to match -- otherwise the excess job waits/fails at the worker
+# (website/docs/features/concurrency-quota.md).
+MAX_PARALLEL = CONCURRENCY
 
 
 def _ns(ctx) -> str:
@@ -40,7 +50,8 @@ def _pod_spec(cpu: str = CPU, mem: str = MEM) -> dict:
 def _agent_spec(cpu: str = CPU, mem: str = MEM) -> dict:
     return {"engine": ENGINE, "workspaceDir": "/ws",
             "serviceAccountName": "default",
-            "podSpec": {"resources": _pod_spec(cpu, mem)}}
+            "podSpec": {"resources": _pod_spec(cpu, mem)},
+            "worker": {"maxParallel": MAX_PARALLEL}}
 
 
 def _agent(ctx, name: str = AGENT, spec: dict = None) -> dict:

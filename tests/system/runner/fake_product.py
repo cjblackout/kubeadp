@@ -668,6 +668,12 @@ class FakeCluster:
         self.apply(obj)
         return obj
 
+    def role_token(self, role: str, namespace: str) -> str:
+        """The fake authenticates by role (FakeREST._role), not by a k8s
+        ServiceAccount token, so this is a no-op; the journey only reads the
+        real harness's token. Kept so the case runs unchanged in fake mode."""
+        return ""
+
     def first_repo(self, project: Dict[str, Any]) -> Dict[str, Any]:
         repos = ((project or {}).get("spec") or {}).get("repos") or []
         return repos[0] if repos else {"name": "repo-a", "git": {"repository": "mock/repo-a", "ref": "HEAD"}}
@@ -1389,7 +1395,6 @@ class FakeREST(RESTMixin):
             return self._ok(self._agent_resp(agent))
         # POST: enable / update the share config.
         import datetime
-        import uuid
         denied = self._r_authz("agents", "update", "share")
         if denied:
             return denied
@@ -1407,11 +1412,16 @@ class FakeREST(RESTMixin):
             exp = now + datetime.timedelta(seconds=secs)
             config["expiresAt"] = exp.strftime("%Y-%m-%dT%H:%M:%SZ")
         # The token is a Secret named <agent>-share (retained across re-enable).
+        # The product issues base64url(32 random bytes) = 43 chars
+        # (internal/controller/share.go generateShareToken); mirror that shape.
+        import base64
+        import secrets
         secret = self.cluster.get("secret", name + "-share", self.namespace)
         if not secret or not ((secret.get("data") or {}).get("token")):
             secret = {"apiVersion": "v1", "kind": "Secret",
                       "metadata": {"name": name + "-share", "namespace": self.namespace},
-                      "data": {"token": uuid.uuid4().hex}}
+                      "data": {"token": base64.urlsafe_b64encode(
+                          secrets.token_bytes(32)).decode("ascii").rstrip("=")}}
             self.cluster.objects[("secret", self.namespace, name + "-share")] = secret
         spec["share"] = config
         # status.share carries only active/secretName (the token stays in the Secret).
@@ -1446,8 +1456,8 @@ class FakeREST(RESTMixin):
         now = datetime.datetime.now(datetime.timezone.utc)
 
         def _invalid() -> Tuple[int, Dict[str, str], bytes]:
-            return self._ok({"Error": "Not found",
-                             "Message": "Invalid or expired share link", "Code": 404}, 404)
+            return self._ok({"error": "Not found",
+                             "message": "Invalid or expired share link", "code": 404}, 404)
         if agent is None:
             return _invalid()
         spec = agent.get("spec") or {}
@@ -1480,8 +1490,12 @@ class FakeREST(RESTMixin):
 
     # -- routes ------------------------------------------------------------
     def request(self, method: str, path: str, body: Optional[Any] = None,
-                params: Optional[Dict[str, str]] = None) -> Tuple[int, Dict[str, str], bytes]:
+                params: Optional[Dict[str, str]] = None,
+                headers: Optional[Dict[str, str]] = None) -> Tuple[int, Dict[str, str], bytes]:
         params = params or {}
+        # Real-mode callers pass an Authorization header to drive a specific
+        # ServiceAccount role; the fake authenticates via self._role instead,
+        # so the header is accepted and ignored here.
         # J11: health + ready (mounted before auth in the product; no authz).
         if method == "GET" and path in ("/health", "/ready"):
             return self._ok({"status": "ok", "version": "dev", "uptime": "0s"})

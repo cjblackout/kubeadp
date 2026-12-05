@@ -15,7 +15,6 @@ from typing import Any, Dict, List, Optional
 
 CRON_LABEL = "kubeadp.io/cronjob"
 TRIGGER_ANN = "kubeadp.io/trigger"
-STOP_ANN = "kubeadp.io/stop"
 CRON_POLICIES = {"Allow", "Forbid", "Replace"}
 DONE_PHASES = ("Completed", "Failed")
 
@@ -101,7 +100,7 @@ class FakeCronBackend:
         return "2026-01-01T00:00:%02dZ" % (self._seq % 60)
 
     def _err(self, err: str, status: int, message: str = "") -> Dict[str, Any]:
-        return {"code": status, "obj": {"Error": err, "Message": message, "Code": status}}
+        return {"code": status, "obj": {"error": err, "message": message, "code": status}}
 
     # -- REST handlers -----------------------------------------------------
     def create(self, body: Dict[str, Any]) -> Dict[str, Any]:
@@ -287,6 +286,10 @@ class FakeCronBackend:
                                  "reason": reason, "message": msg})
 
     def _reconcile(self, name: str) -> None:
+        # Mirror the real MANUAL-TRIGGER path (cronjob_controller.go): it skips
+        # only when suspended or at the retained limit, and does NOT consult
+        # spec.concurrencyPolicy (Forbid/Replace apply only to the scheduled
+        # path) nor set a status condition (the retained skip emits an Event).
         crd = self._crd(name)
         if crd is None:
             return
@@ -299,23 +302,9 @@ class FakeCronBackend:
             self.cluster.apply(crd)
             return
         if self._at_retained(crd):
-            self._set_cond(crd, "MaxRetainedJobsReached",
-                           "retained limit reached, no new Job created")
+            # real: Recorder.Eventf only, no status condition
             self.cluster.apply(crd)
             return
-        actives = self._active(crd)
-        policy = spec.get("concurrencyPolicy", "")
-        if actives:
-            if policy == "Forbid":
-                self._set_cond(crd, "ActiveJobExists",
-                               "Skipped due to concurrencyPolicy Forbid")
-                self.cluster.apply(crd)
-                return
-            if policy == "Replace":
-                for j in actives:
-                    (j.setdefault("metadata", {}).setdefault("annotations", {}))[STOP_ANN] = "true"
-                    j["status"]["phase"] = "Completed"
-                    self.cluster.apply(j)
         self._create_child(crd)
         st["lastScheduleTime"] = self._ts()
         st["totalExecutions"] = st.get("totalExecutions", 0) + 1

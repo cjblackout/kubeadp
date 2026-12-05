@@ -39,35 +39,44 @@ class RESTMixin:
     (status, headers, bytes) and get_sse(path, timeout_s) -> (status, events).
     """
 
-    def get(self, path: str, params: Optional[Dict[str, str]] = None) -> Response:
-        return self.request("GET", path, params=params)
+    def get(self, path: str, params: Optional[Dict[str, str]] = None,
+            headers: Optional[Dict[str, str]] = None) -> Response:
+        return self.request("GET", path, params=params, headers=headers)
 
-    def get_json(self, path: str, params: Optional[Dict[str, str]] = None) -> Tuple[int, Any]:
-        status, _h, data = self.request("GET", path, params=params)
+    def get_json(self, path: str, params: Optional[Dict[str, str]] = None,
+                 headers: Optional[Dict[str, str]] = None) -> Tuple[int, Any]:
+        status, _h, data = self.request("GET", path, params=params, headers=headers)
         return status, parse_response((status, {}, data))
 
-    def get_text(self, path: str, params: Optional[Dict[str, str]] = None) -> Tuple[int, str]:
-        status, _h, data = self.request("GET", path, params=params)
+    def get_text(self, path: str, params: Optional[Dict[str, str]] = None,
+                 headers: Optional[Dict[str, str]] = None) -> Tuple[int, str]:
+        status, _h, data = self.request("GET", path, params=params, headers=headers)
         return status, data.decode("utf-8", "replace")
 
-    def post(self, path: str, body: Optional[Any] = None) -> Response:
-        return self.request("POST", path, body=body)
+    def post(self, path: str, body: Optional[Any] = None,
+             headers: Optional[Dict[str, str]] = None) -> Response:
+        return self.request("POST", path, body=body, headers=headers)
 
-    def post_json(self, path: str, body: Optional[Any] = None) -> Tuple[int, Any]:
-        status, _h, data = self.request("POST", path, body=body)
+    def post_json(self, path: str, body: Optional[Any] = None,
+                  headers: Optional[Dict[str, str]] = None) -> Tuple[int, Any]:
+        status, _h, data = self.request("POST", path, body=body, headers=headers)
         return status, parse_response((status, {}, data))
 
-    def put(self, path: str, body: Optional[Any] = None) -> Response:
-        return self.request("PUT", path, body=body)
+    def put(self, path: str, body: Optional[Any] = None,
+            headers: Optional[Dict[str, str]] = None) -> Response:
+        return self.request("PUT", path, body=body, headers=headers)
 
-    def delete(self, path: str) -> Response:
-        return self.request("DELETE", path)
+    def delete(self, path: str, headers: Optional[Dict[str, str]] = None) -> Response:
+        return self.request("DELETE", path, headers=headers)
 
 
 class RestClient(RESTMixin):
     def __init__(self, base: str, token: str = "") -> None:
         self.base = base.rstrip("/")
         self.token = token
+        # A case may drive a specific ServiceAccount role by stashing a token
+        # here (empty = use the default token); see _as() in the J10 journey.
+        self._role_token = ""
 
     def request(
         self,
@@ -94,8 +103,12 @@ class RestClient(RESTMixin):
             else:
                 payload = body
             hdrs.setdefault("Content-Type", "application/octet-stream")
-        if self.token:
-            hdrs.setdefault("Authorization", "Bearer " + self.token)
+        # A per-role token (set by a case to drive the API as a specific
+        # ServiceAccount) wins over the default; an explicit Authorization
+        # header still wins over both.
+        auth_token = getattr(self, "_role_token", "") or self.token
+        if auth_token:
+            hdrs.setdefault("Authorization", "Bearer " + auth_token)
         req_path = parsed.path or "/"
         if parsed.query:
             req_path += "?" + parsed.query

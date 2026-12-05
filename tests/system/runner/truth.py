@@ -106,9 +106,17 @@ class Cluster:
         self._projects: Dict[str, List[str]] = {}
 
     def get(self, kind: str, name: str, namespace: str) -> Optional[Dict[str, Any]]:
-        out = self._run(
-            "kubectl", "get", resource(kind), name, "-n", namespace, "-o", "json",
-        )
+        try:
+            out = self._run(
+                "kubectl", "get", resource(kind), name, "-n", namespace, "-o", "json",
+            )
+        except ClusterError as e:
+            # A missing object is the documented None result (the fake
+            # Cluster.get returns None too); any other kubectl failure still
+            # raises.
+            if "NotFound" in str(e):
+                return None
+            raise
         if out is None:
             return None
         try:
@@ -355,8 +363,21 @@ class Cluster:
 
     def put(self, obj: Dict[str, Any]) -> Dict[str, Any]:
         """Apply a full object (e.g. an AgentSession CR with a changed
-        spec field); the API server drops any status the body carried."""
-        return self.apply(obj)
+        spec field); the API server drops any status the body carried.
+
+        Server-assigned fields from a prior read are stripped: carrying
+        metadata.resourceVersion into `kubectl apply` makes the computed
+        patch conflict with a concurrent controller write that bumps the
+        version between the read and the apply (Error from server (Conflict)).
+        """
+        o = {k: v for k, v in (obj or {}).items() if k != "status"}
+        meta = dict(o.get("metadata") or {})
+        for f in ("resourceVersion", "uid", "generation", "creationTimestamp",
+                  "managedFields", "selfLink", "deletionTimestamp",
+                  "deletionGracePeriodSeconds", "ownerReferences"):
+            meta.pop(f, None)
+        o["metadata"] = meta
+        return self.apply(o)
 
     def create_agent(self, name: str, namespace: str, spec: Dict[str, Any]) -> Dict[str, Any]:
         """Provision (or re-configure) an Agent the case names by its literal
@@ -601,6 +622,34 @@ class Cluster:
         self._run("kubectl", "delete", resource("project"), name, "-n", namespace,
                   "--ignore-not-found", "--wait=false", allow_fail=True)
 
+    def cleanup_case_leftovers(self, namespace: str) -> None:
+        """Delete the AgentSessions and CronJobs (with their child Jobs) a case
+        left behind in the namespace.
+
+        Cases create these through the REST API under fixed literal names
+        (j7-session, j8-basic, ...). Unlike Jobs/Agents/Projects the runner
+        cannot track them per case, so they survive past a case's engines and
+        collide with the next engine's create (409). Deleting whatever is in
+        the namespace between cases makes each case start from a clean slate.
+        A CronJob's child Jobs carry the kubeadp.io/cronjob label and an
+        ownerRef to the CronJob, so deleting the CronJob cascades to them;
+        the label-based sweep removes any orphaned children. Best effort: the
+        namespace's teardown deletes everything at the end of the run anyway.
+        """
+        for kind, label in (("agentsession", None), ("cronjob", None)):
+            for item in self.list(kind, namespace):
+                name = (item.get("metadata") or {}).get("name")
+                if name:
+                    self._run("kubectl", "delete", resource(kind), name, "-n", namespace,
+                              "--ignore-not-found", "--wait=false", allow_fail=True)
+        out = self._run("kubectl", "get", resource("job"), "-n", namespace,
+                        "-l", "kubeadp.io/cronjob", "-o", "json", allow_fail=True)
+        for job in (json.loads(out or "null") or {}).get("items", []):
+            name = (job.get("metadata") or {}).get("name")
+            if name:
+                self._run("kubectl", "delete", resource("job"), name, "-n", namespace,
+                          "--ignore-not-found", "--wait=false", allow_fail=True)
+
     def created_agents(self, namespace: str) -> List[str]:
         """Agents THIS run's cases created via create_agent (not the shared
         mock-engine Agents provision_agent provisions). The runner deletes
@@ -609,6 +658,63 @@ class Cluster:
 
     def created_projects(self, namespace: str) -> List[str]:
         return list(self._projects.get(namespace, []))
+
+    # -- J10: real per-role ServiceAccounts ----------------------------------
+    # The product authorizes every REST call by running a SubjectAccessReview
+    # as the authenticated identity (internal/server/authz.go). A real run has
+    # one admin token, so to exercise the viewer/operator RBAC surface the
+    # journey mints a short-lived token for a ServiceAccount bound to the
+    # chart's example ClusterRole and sends it as the Authorization header.
+    _RBAC_GROUPS = ["kubeadp.io"]
+
+    def _j10_role_rules(self, role: str):
+        # Mirrors charts/kubeadp/templates/rbac/example-clusterroles.yaml.
+        if role == "viewer":
+            return [
+                {"apiGroups": self._RBAC_GROUPS,
+                 "resources": ["jobs", "cronjobs", "agents", "agenttemplates",
+                               "projects", "agentsessions", "registries", "kubeadpconfigs"],
+                 "verbs": ["get", "list", "watch"]},
+                {"apiGroups": self._RBAC_GROUPS,
+                 "resources": ["agents/teams"], "verbs": ["get", "list"]},
+                {"apiGroups": [""], "resources": ["pods", "pods/log"], "verbs": ["get", "list"]},
+            ]
+        if role == "operator":
+            rules = self._j10_role_rules("viewer")
+            rules = rules + [
+                {"apiGroups": self._RBAC_GROUPS,
+                 "resources": ["jobs", "agentsessions"],
+                 "verbs": ["create", "update", "patch", "delete"]},
+                {"apiGroups": self._RBAC_GROUPS,
+                 "resources": ["cronjobs/trigger"], "verbs": ["create"]},
+                {"apiGroups": self._RBAC_GROUPS,
+                 "resources": ["agents/terminal"], "verbs": ["create"]},
+                {"apiGroups": [""], "resources": ["pods/exec"], "verbs": ["create"]},
+            ]
+            return rules
+        raise ValueError("unknown role: %s" % role)
+
+    def role_token(self, role: str, namespace: str) -> str:
+        """Mint a bearer token for a ServiceAccount bound to the chart's
+        `<role>` example ClusterRole, so a case can drive the API as that role.
+        The ClusterRole/SA/Binding are idempotently applied and left in place
+        (the namespace teardown removes them at the end of the run)."""
+        cr = {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "ClusterRole",
+              "metadata": {"name": "j10-%s" % role},
+              "rules": self._j10_role_rules(role)}
+        sa = {"apiVersion": "v1", "kind": "ServiceAccount",
+              "metadata": {"name": "j10-%s" % role, "namespace": namespace}}
+        crb = {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "ClusterRoleBinding",
+               "metadata": {"name": "j10-%s" % role},
+               "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole",
+                           "name": "j10-%s" % role},
+               "subjects": [{"kind": "ServiceAccount", "name": "j10-%s" % role,
+                             "namespace": namespace}]}
+        for obj in (cr, sa, crb):
+            self._run("kubectl", "apply", "-f", "-", input_text=json.dumps(obj))
+        out = self._run("kubectl", "create", "token", "j10-%s" % role,
+                        "-n", namespace, "--duration=15m", allow_fail=True)
+        return (out or "").strip()
 
     def _run(self, *args: str, input_text: Optional[str] = None, allow_fail: bool = False) -> Optional[str]:
         try:

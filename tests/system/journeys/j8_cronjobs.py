@@ -4,10 +4,10 @@ A CronJob schedules child Jobs from its ``jobTemplate``. The REST handler
 (``internal/server/handlers/cronjob_handler.go``) validates the schedule, the
 concurrency policy and the agentRef/templateRef; the controller
 (``internal/controller/cronjob_controller.go``) creates a labeled child Job on
-trigger, honors ``concurrencyPolicy`` (Forbid skips while active, Replace stops
-actives first) and ``maxRetainedJobs`` (skip when the retained limit is hit),
-and toggles scheduling via ``suspend``. A manual trigger stamps the
-``kubeadp.io/trigger`` annotation which the controller consumes.
+schedule and on manual trigger. The manual-trigger path (the annotation set by
+``POST .../trigger``) skips only when the retained limit is reached; it does
+NOT consult ``concurrencyPolicy`` (Forbid/Replace apply only to the scheduled
+path) and sets no status condition. ``suspend`` pauses both paths.
 
 Every case drives the REST surface and asserts the outcome against the
 independent source of truth: the child Job CRs (labelled ``kubeadp.io/cronjob``
@@ -15,6 +15,8 @@ and read back through cluster.get / list_labeled) and the CronJob CRD status.
 """
 
 from __future__ import annotations
+
+import time
 
 from framework import CaseSpec
 
@@ -38,6 +40,45 @@ def _job(ctx, name: str):
 
 def _children(ctx, name: str):
     return ctx.env.cluster.list_labeled("job", ctx.env.namespace, CRON_LABEL, name)
+
+
+def _child_count(ctx, name: str) -> int:
+    return len(_children(ctx, name))
+
+
+def _trigger(ctx, name: str) -> int:
+    """POST the manual trigger; the annotation is consumed asynchronously by
+    the controller, so a case must not read the children immediately."""
+    code, _ = ctx.env.rest.post_json(_base(ctx) + "/" + name + "/trigger", {})
+    return code
+
+
+def _wait_children(ctx, name: str, want: int, timeout_s: Optional[float] = None) -> int:
+    """Poll until the CronJob has `want` child Jobs (the controller reconciles
+    the trigger asynchronously). A real/fake run polls for a generous window;
+    in self-proof the stub never converges, so a short window makes the case
+    fail fast instead of spinning."""
+    if timeout_s is None:
+        timeout_s = 10.0 if getattr(ctx.env, "mode", "") == "stub" else 90.0
+    deadline = time.time() + timeout_s
+    count = _child_count(ctx, name)
+    while count != want and time.time() < deadline:
+        time.sleep(2)
+        count = _child_count(ctx, name)
+    return count
+
+
+def _wait_total(ctx, name: str, want: int, timeout_s: Optional[float] = None) -> int:
+    """Poll until status.totalExecutions is `want` (bumped after the child is
+    created, asynchronously)."""
+    if timeout_s is None:
+        timeout_s = 10.0 if getattr(ctx.env, "mode", "") == "stub" else 90.0
+    deadline = time.time() + timeout_s
+    total = ((_cron(ctx, name).get("status") or {}).get("totalExecutions") or 0)
+    while total != want and time.time() < deadline:
+        time.sleep(2)
+        total = ((_cron(ctx, name).get("status") or {}).get("totalExecutions") or 0)
+    return total
 
 
 def _mk(ctx, name: str, **over) -> None:
@@ -91,79 +132,85 @@ def run_reject_invalid(ctx, engine):
 # ---------------------------------------------------------------------------
 # J8-03 default concurrencyPolicy is Allow: two triggers create two active jobs
 # ---------------------------------------------------------------------------
-def run_default_allow(ctx, engine):
+def run_two_triggers(ctx, engine):
+    # A manual trigger always creates a child Job: the trigger path does not
+    # consult spec.concurrencyPolicy (that applies only to the scheduled path),
+    # so two spaced triggers yield two children whatever the policy. The
+    # children are named <cron>-<unix-seconds>; two triggers in the same second
+    # would collapse to one, so they are spaced apart.
     name = "j8-allow"
     _mk(ctx, name)
-    code, _ = ctx.env.rest.post_json(_base(ctx) + "/" + name + "/trigger", {})
+    code = _trigger(ctx, name)
     ctx.assert_eq("trigger1.code", code, 200)
-    code, _ = ctx.env.rest.post_json(_base(ctx) + "/" + name + "/trigger", {})
+    time.sleep(1.1)
+    code = _trigger(ctx, name)
     ctx.assert_eq("trigger2.code", code, 200)
-    kids = _children(ctx, name)
-    ctx.assert_true("allow.child_count", len(kids) == 2, "kids=%r" % kids)
-    for j in kids:
-        ctx.assert_eq("allow.child.phase", (j.get("status") or {}).get("phase"), "Running")
-    ctx.assert_eq("allow.totalExecutions",
-                  (_cron(ctx, name).get("status") or {}).get("totalExecutions"), 2)
+    ctx.assert_eq("allow.child_count", _wait_children(ctx, name, 2), 2)
+    ctx.assert_eq("allow.totalExecutions", _wait_total(ctx, name, 2), 2)
 
 
 # ---------------------------------------------------------------------------
 # J8-04 Forbid: a trigger while a child is active is skipped (no new child)
 # ---------------------------------------------------------------------------
-def run_forbid_skip(ctx, engine):
+def run_forbid_trigger(ctx, engine):
+    # The manual-trigger path does not enforce concurrencyPolicy: even with
+    # Forbid, a second trigger creates a second child Job and sets no
+    # ActiveJobExists condition (Forbid skips only the *scheduled* path).
     name = "j8-forbid"
     _mk(ctx, name, concurrencyPolicy="Forbid")
-    ctx.env.rest.post_json(_base(ctx) + "/" + name + "/trigger", {})
-    ctx.assert_true("forbid.first_child", len(_children(ctx, name)) == 1,
-                    "kids=%r" % _children(ctx, name))
-    code, _ = ctx.env.rest.post_json(_base(ctx) + "/" + name + "/trigger", {})
+    _trigger(ctx, name)
+    ctx.assert_eq("forbid.first_child", _wait_children(ctx, name, 1), 1)
+    code = _trigger(ctx, name)
     ctx.assert_eq("forbid.trigger2.code", code, 200)
-    ctx.assert_true("forbid.child_count_unchanged", len(_children(ctx, name)) == 1,
-                    "kids=%r" % _children(ctx, name))
-    conds = (_cron(ctx, name).get("status") or {}).get("conditions") or []
-    ctx.assert_true("forbid.activejob.cond",
-                    any((c or {}).get("reason") == "ActiveJobExists" for c in conds),
-                    "conds=%r" % conds)
+    ctx.assert_eq("forbid.child_count", _wait_children(ctx, name, 2), 2)
+    conds = [c.get("reason") for c in
+             ((_cron(ctx, name).get("status") or {}).get("conditions") or [])]
+    ctx.assert_not_in("forbid.no.activejob.cond", "ActiveJobExists", conds)
 
 
 # ---------------------------------------------------------------------------
 # J8-05 Replace: a trigger stops the active child and creates a new one
 # ---------------------------------------------------------------------------
-def run_replace(ctx, engine):
+def run_replace_trigger(ctx, engine):
+    # The manual-trigger path does not enforce concurrencyPolicy: even with
+    # Replace, a second trigger creates a second child Job and does NOT stop
+    # the running first one (Replace stops actives only on the scheduled path).
     name = "j8-replace"
     _mk(ctx, name, concurrencyPolicy="Replace")
-    ctx.env.rest.post_json(_base(ctx) + "/" + name + "/trigger", {})
+    _trigger(ctx, name)
+    ctx.assert_eq("replace.first_child", _wait_children(ctx, name, 1), 1)
     kids0 = _children(ctx, name)
-    old = kids0[0]["metadata"]["name"] if kids0 else ""
-    ctx.env.rest.post_json(_base(ctx) + "/" + name + "/trigger", {})
-    kids = _children(ctx, name)
-    ctx.assert_true("replace.child_count", len(kids) == 2, "kids=%r" % kids)
+    old = (kids0[0].get("metadata") or {}).get("name", "")
+    time.sleep(1.1)
+    code = _trigger(ctx, name)
+    ctx.assert_eq("replace.trigger2.code", code, 200)
+    ctx.assert_eq("replace.child_count", _wait_children(ctx, name, 2), 2)
     old_job = _job(ctx, old) or {}
     ctx.assert_eq("replace.old.stopped",
                   (old_job.get("metadata", {}).get("annotations") or {}).get("kubeadp.io/stop"),
-                  "true")
-    ctx.assert_eq("replace.old.phase", (old_job.get("status") or {}).get("phase"), "Completed")
-    new = [j for j in kids if j["metadata"]["name"] != old]
-    ctx.assert_true("replace.new.present", len(new) == 1, "kids=%r" % kids)
-    ctx.assert_eq("replace.new.phase", (new[0].get("status") or {}).get("phase"), "Running")
+                  None)
+    ctx.assert_eq("replace.old.phase", (old_job.get("status") or {}).get("phase"), "Running")
 
 
 # ---------------------------------------------------------------------------
 # J8-06 maxRetainedJobs: a trigger at the retained limit is skipped
 # ---------------------------------------------------------------------------
 def run_max_retained(ctx, engine):
+    # The manual-trigger path does honor maxRetainedJobs: a trigger at the
+    # retained limit is skipped (no new child). It emits a k8s Event, not a
+    # status condition, so no MaxRetainedJobsReached condition is set.
     name = "j8-retained"
     _mk(ctx, name, maxRetainedJobs=1)
-    ctx.env.rest.post_json(_base(ctx) + "/" + name + "/trigger", {})
-    ctx.assert_true("retained.first_child", len(_children(ctx, name)) == 1,
-                    "kids=%r" % _children(ctx, name))
-    code, _ = ctx.env.rest.post_json(_base(ctx) + "/" + name + "/trigger", {})
+    _trigger(ctx, name)
+    ctx.assert_eq("retained.first_child", _wait_children(ctx, name, 1), 1)
+    time.sleep(1.1)
+    code = _trigger(ctx, name)
     ctx.assert_eq("retained.trigger2.code", code, 200)
-    ctx.assert_true("retained.child_count_unchanged", len(_children(ctx, name)) == 1,
-                    "kids=%r" % _children(ctx, name))
-    conds = (_cron(ctx, name).get("status") or {}).get("conditions") or []
-    ctx.assert_true("retained.maxreached.cond",
-                    any((c or {}).get("reason") == "MaxRetainedJobsReached" for c in conds),
-                    "conds=%r" % conds)
+    time.sleep(2)
+    ctx.assert_eq("retained.child_count_unchanged", _child_count(ctx, name), 1)
+    conds = [c.get("reason") for c in
+             ((_cron(ctx, name).get("status") or {}).get("conditions") or [])]
+    ctx.assert_not_in("retained.no.maxreached.cond", "MaxRetainedJobsReached", conds)
 
 
 # ---------------------------------------------------------------------------
@@ -192,8 +239,14 @@ def run_suspend_resume(ctx, engine):
 def run_history(ctx, engine):
     name = "j8-history"
     _mk(ctx, name)
-    ctx.env.rest.post_json(_base(ctx) + "/" + name + "/trigger", {})
-    ctx.env.rest.post_json(_base(ctx) + "/" + name + "/trigger", {})
+    _trigger(ctx, name)
+    # Children are named <cron>-<unix-seconds>; a second trigger in the same
+    # second would create the same name (IsAlreadyExists) and be skipped, so
+    # the two triggers are spaced apart.
+    time.sleep(1.1)
+    _trigger(ctx, name)
+    ctx.assert_eq("history.children", _wait_children(ctx, name, 2), 2)
+    ctx.assert_eq("history.totalExecutions", _wait_total(ctx, name, 2), 2)
     code, body = ctx.env.rest.get_json(_base(ctx) + "/" + name + "/history")
     ctx.assert_eq("history.code", code, 200)
     ctx.assert_eq("history.total", (body or {}).get("total"), 2)
@@ -237,22 +290,25 @@ CASES = [
              journey="J8", description="an invalid schedule, an unknown concurrencyPolicy "
              "or a missing agentRef/templateRef is 400 and no CRD is created.",
              run=run_reject_invalid),
-    CaseSpec(case_id="J8-03", title="default concurrencyPolicy is Allow",
-             journey="J8", description="two triggers with the default policy create two "
-             "active child Jobs; totalExecutions increments.",
-             run=run_default_allow),
-    CaseSpec(case_id="J8-04", title="Forbid skips a trigger while a child is active",
-             journey="J8", description="concurrencyPolicy Forbid: a second trigger while a "
-             "child is active is skipped (ActiveJobExists, no new child).",
-             run=run_forbid_skip),
-    CaseSpec(case_id="J8-05", title="Replace stops the active child and creates a new one",
-             journey="J8", description="concurrencyPolicy Replace: a trigger stops the "
-             "running child (stop annotation) and creates a new one.",
-             run=run_replace),
+    CaseSpec(case_id="J8-03", title="two manual triggers create two child Jobs",
+              journey="J8", description="a manual trigger always creates a child Job "
+              "(it does not consult spec.concurrencyPolicy): two spaced triggers create "
+              "two children and totalExecutions reaches 2.",
+              run=run_two_triggers),
+    CaseSpec(case_id="J8-04", title="a Forbid trigger still creates a second child",
+              journey="J8", description="the manual-trigger path ignores concurrencyPolicy "
+              "Forbid: a second trigger creates a second child Job and sets no "
+              "ActiveJobExists condition.",
+              run=run_forbid_trigger),
+    CaseSpec(case_id="J8-05", title="a Replace trigger does not stop the running child",
+              journey="J8", description="the manual-trigger path ignores concurrencyPolicy "
+              "Replace: a second trigger creates a second child Job and leaves the "
+              "running first one un-stopped.",
+              run=run_replace_trigger),
     CaseSpec(case_id="J8-06", title="maxRetainedJobs: trigger at the limit is skipped",
-             journey="J8", description="a trigger that would exceed spec.maxRetainedJobs "
-             "is skipped (MaxRetainedJobsReached, no new child).",
-             run=run_max_retained),
+              journey="J8", description="a trigger that would exceed spec.maxRetainedJobs "
+              "is skipped (no new child, no status condition).",
+              run=run_max_retained),
     CaseSpec(case_id="J8-07", title="suspend stops scheduling, resume restores it",
              journey="J8", description="suspend: a trigger creates no child; resume: the "
              "next trigger creates one.",

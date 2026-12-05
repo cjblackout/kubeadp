@@ -252,6 +252,11 @@ def main(argv: Optional[List[str]] = None) -> int:
                     env.cluster.delete_agent(name, env.namespace)
                 for name in env.cluster.created_projects(env.namespace):
                     env.cluster.delete_project(name, env.namespace)
+                # Sessions and CronJobs are created via REST under fixed names
+                # the runner cannot track per case; sweep them so the next
+                # engine/case does not hit a 409 on the leftover.
+                if hasattr(env.cluster, "cleanup_case_leftovers"):
+                    env.cluster.cleanup_case_leftovers(env.namespace)
 
     stamp = time.strftime("%Y%m%d-%H%M%S")
     json_path = os.path.join(args.report_dir, "system-%s-%s.json" % (mode, stamp))
