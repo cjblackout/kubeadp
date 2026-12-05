@@ -196,11 +196,12 @@ def run_cancel_queued_retry(ctx, engine):
 # J4-04 timeout: a job that outlives spec.timeout is stopped (Stopped/Timeout)
 # ---------------------------------------------------------------------------
 def run_timeout(ctx, engine):
-    # spec.timeout is a DURATION STRING in the CRD (e.g. "1s"); the scripted
+    # spec.timeout is a DURATION STRING in the CRD; it must leave the submit Pod
+    # time to start, or no worker job exists to be killed. The scripted
     # run (a held mock) outlives it, so the controller stops it (handleTimeout:
     # killWorkerJob -> worker "killed" + Stopped/Timeout) after create returns.
     job = ctx.env.create_job(ctx.case.case_id, engine, TIMEOUT, "scenario:%s" % TIMEOUT,
-                              agent="mock-agent", spec={"timeout": "1s"}, max_runtime=1,
+                              agent="mock-agent", spec={"timeout": "30s"}, max_runtime=30,
                               wait_terminal=False)
     name = job["metadata"]["name"]
     fresh = _poll_phase(ctx, name, "Completed", timeout_s=120)
