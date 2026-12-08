@@ -181,6 +181,33 @@ def _seed_repos(base_url: str, user: str, pw: str) -> None:
             if code not in (200, 201):
                 raise RuntimeError("failed to update repo-e release README.md: status=%d" % code)
 
+    # Seed user-owned j1-proj repository used by the UI fixture's j1-agent.
+    code, _ = _api_request(
+        base_url,
+        "/api/v1/user/repos",
+        auth,
+        method="POST",
+        body={"name": "j1-proj", "private": False, "auto_init": False, "default_branch": "main"},
+    )
+    if code not in (200, 201, 409):
+        raise RuntimeError("failed to create repo %s/j1-proj: status=%d" % (user, code))
+
+    code, body = _api_request(base_url, "/api/v1/repos/%s/j1-proj/contents/README.md?ref=main" % user, auth)
+    if code == 404 or (code == 200 and not isinstance(body, dict)):
+        code, _ = _api_request(
+            base_url,
+            "/api/v1/repos/%s/j1-proj/contents/README.md" % user,
+            auth,
+            method="POST",
+            body={
+                "content": base64.b64encode(b"repo j1-proj @ HEAD\n").decode("ascii"),
+                "message": "init",
+                "branch": "main",
+            },
+        )
+        if code not in (200, 201):
+            raise RuntimeError("failed to seed README.md on %s/j1-proj/main: status=%d" % (user, code))
+
 
 def ensure_gitea() -> Tuple[str, Optional[Tuple[str, str]]]:
     """Ensure the throwaway Gitea server is running and seeded.

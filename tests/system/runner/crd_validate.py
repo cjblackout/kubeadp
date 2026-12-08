@@ -26,7 +26,12 @@ from truth import ClusterError
 _KIND_FILES = {
     "Job": "kubeadp.io_jobs.yaml",
     "Agent": "kubeadp.io_agents.yaml",
+    "AgentSession": "kubeadp.io_agentsessions.yaml",
+    "AgentTemplate": "kubeadp.io_agenttemplates.yaml",
+    "CronJob": "kubeadp.io_cronjobs.yaml",
+    "KubeadpConfig": "kubeadp.io_kubeadpconfigs.yaml",
     "Project": "kubeadp.io_projects.yaml",
+    "Registry": "kubeadp.io_registries.yaml",
 }
 _GROUP = "kubeadp.io"
 
@@ -482,7 +487,8 @@ def validate_cr(cr, repo_root):
     spec = cr.get("spec")
     if isinstance(spec, dict):
         _check(spec, spec_schema, "spec", errors)
-        _EXTRA[kind](spec, errors)
+        if kind in _EXTRA:
+            _EXTRA[kind](spec, errors)
     elif "spec" in cr and spec_schema is not None:
         errors.append("spec in body must be of type object")
     status = cr.get("status")

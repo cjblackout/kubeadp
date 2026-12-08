@@ -67,12 +67,13 @@ def _ensure_agent(
                 {
                     "name": "j1-proj",
                     "type": "Git",
-                    "git": {"url": repo_url},
+                    "mountPath": "projects/j1-proj",
+                    "git": {"repository": repo_url},
                 }
             ],
             "quota": {
                 "provider": {
-                    "enforcement": "audit",
+                    "enforcement": "Audit",
                     "budgets": {"fiveHour": {"tokens": 100000}},
                 }
             },
