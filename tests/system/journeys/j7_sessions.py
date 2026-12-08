@@ -173,7 +173,7 @@ def run_message(ctx, engine):
 
 # ---------------------------------------------------------------------------
 # J7-05 lifecycle: create -> Pending; stop -> Stopped; restart -> Running with
-# restartCount 1; start -> Running. Each step's phase is read from the CRD.
+# a new process; start -> Running. Each step's phase is read from the CRD.
 # ---------------------------------------------------------------------------
 def run_lifecycle(ctx, engine):
     ctx.env.cluster.create_agent(AGENT, ctx.env.namespace,
@@ -182,6 +182,7 @@ def run_lifecycle(ctx, engine):
     ctx.assert_eq("initial.phase", _phase(ctx, NAME), "Pending")
     if getattr(ctx.env, "mode", "") == "real":
         _wait_phase(ctx, NAME, "Running")
+    before = (_crd(ctx, NAME) or {}).get("status") or {}
     code, _r = ctx.env.rest.post_json("%s/%s/stop" % (_base(ctx), NAME))
     ctx.assert_true("stop.code", code == 200,
                     "actual=%r expected=200 resp=%r" % (code, _r))
@@ -190,7 +191,13 @@ def run_lifecycle(ctx, engine):
     ctx.assert_eq("restart.code", rcode, 200)
     ctx.assert_eq("restarted.phase", _wait_phase(ctx, NAME, "Running"), "Running")
     st = (_crd(ctx, NAME) or {}).get("status") or {}
-    ctx.assert_eq("restarted.restartCount", st.get("restartCount"), 1)
+    # A controlled restart is not a crash: restartCount is not incremented (SPEC); it is a new
+    # process, which shows as another pid or start time.
+    if getattr(ctx.env, "mode", "") == "real" and (before.get("pid") or before.get("startTime")):
+        ctx.assert_true("restarted.new.process",
+                        (st.get("pid"), st.get("startTime")) != (before.get("pid"), before.get("startTime")),
+                        "before=%r after=%r" % ((before.get("pid"), before.get("startTime")),
+                                                (st.get("pid"), st.get("startTime"))))
     scode, _r3 = ctx.env.rest.post_json("%s/%s/start" % (_base(ctx), NAME))
     ctx.assert_eq("start.code", scode, 200)
     ctx.assert_eq("started.phase", _phase(ctx, NAME), "Running")
@@ -290,7 +297,7 @@ CASES = [
              description="a non-empty message is 202 and the log stays readable; an empty message is 400 with reason",
              run=run_message),
     CaseSpec(case_id="J7-05", title="lifecycle start/stop/restart", journey="J7",
-             description="create (Pending) -> stop (Stopped) -> restart (Running, restartCount 1) -> start (Running)",
+             description="create (Pending) -> stop (Stopped) -> restart (Running, a new process) -> start (Running)",
              run=run_lifecycle),
     CaseSpec(case_id="J7-06", title="duplicate create is rejected", journey="J7",
              description="a second create of the same name -> 409; the original CRD is unchanged",

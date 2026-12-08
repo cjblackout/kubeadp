@@ -261,7 +261,8 @@ def _serve_loop(hostname, port):
                 sessions[sid] = {}
                 self._json(200, {"id": sid})
             elif self.path.endswith("/prompt_async"):
-                sid = self.path.split("/")[3] if len(self.path.split("/")) > 3 else None
+                parts = self.path.split("/")
+                sid = parts[2] if len(parts) > 2 else None
                 if sid in sessions:
                     self._json(204, {})
                 else:

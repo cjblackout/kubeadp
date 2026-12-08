@@ -160,6 +160,49 @@ def cmd_job(flags, positional):
     return 0
 
 
+def cmd_session(flags, positional, argv_orig):
+    """Long-lived session mode: emit init, then read NDJSON/text lines from stdin."""
+    conv_id = flags.get("--conversation") or common.new_conversation_id()
+    common.emit({"event": "init", "conversation_id": conv_id})
+    common.invocation_log("agy", argv_orig, "session", None, 0, {"conversation_id": conv_id})
+    try:
+        for line in sys.stdin:
+            line = line.strip()
+            if not line:
+                continue
+            text = line
+            try:
+                msg = json.loads(line)
+                if isinstance(msg, dict):
+                    content = msg.get("content") or msg.get("text") or ""
+                    if isinstance(content, list):
+                        text = " ".join(
+                            p.get("text", "") for p in content if isinstance(p, dict)
+                        )
+                    else:
+                        text = str(content)
+            except Exception:
+                pass
+            scen_name = common.scenario_from(text) or os.environ.get("MOCK_ENGINE_SCENARIO")
+            sc = scenarios.get(scen_name)
+            result_text = sc.get("result_text") or "ok"
+            common.emit({"event": "text", "text": result_text})
+            common.emit(
+                {
+                    "event": "result",
+                    "result": {
+                        "conversation_id": conv_id,
+                        "status": "SUCCESS",
+                        "response": result_text,
+                        "usage": common.usage_obj("agy", sc.get("usage") or {}),
+                    },
+                }
+            )
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
 def main():
     argv = sys.argv[1:]
     if not argv:
@@ -201,6 +244,10 @@ def main():
             prompt = argv[i + 1]
             del argv[i : i + 2]
     flags, positional = common.parse_args(argv)
+    if (
+        flags.get("--input-format") == "stream-json" and not prompt
+    ) or ("--conversation" in flags and "--print" not in flags and not prompt):
+        sys.exit(cmd_session(flags, positional, argv_orig))
     mode = "resume" if ("--conversation" in flags or "--continue" in flags) else "job"
     if "--print" in flags and not prompt:
         first = common.read_first_stdin_line()
