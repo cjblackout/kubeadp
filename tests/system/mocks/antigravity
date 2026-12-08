@@ -164,7 +164,7 @@ def cmd_session(flags, positional, argv_orig):
     """Long-lived session mode: emit init, then read NDJSON/text lines from stdin."""
     conv_id = flags.get("--conversation") or common.new_conversation_id()
     common.emit({"event": "init", "conversation_id": conv_id})
-    common.invocation_log("agy", argv_orig, "session", None, 0, {"conversation_id": conv_id})
+    common.invocation_log("antigravity", argv_orig, "session", None, 0, {"conversation_id": conv_id})
     try:
         for line in sys.stdin:
             line = line.strip()
@@ -194,7 +194,7 @@ def cmd_session(flags, positional, argv_orig):
                         "conversation_id": conv_id,
                         "status": "SUCCESS",
                         "response": result_text,
-                        "usage": common.usage_obj("agy", sc.get("usage") or {}),
+                        "usage": common.usage_obj("antigravity", sc.get("usage") or {}),
                     },
                 }
             )
