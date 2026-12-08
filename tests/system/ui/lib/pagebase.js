@@ -23,6 +23,7 @@ class UIRunner {
     this.failedRequests = [];
     this.httpErrors = [];
     this.allowedGoneJobs = new Set();
+    this.allowed404Count = 0;
     this.theme = defaultTheme;
   }
 
@@ -31,7 +32,15 @@ class UIRunner {
     const p = this.page;
     p.on('console', (msg) => {
       if (msg.type() === 'error') {
-        this.consoleErrors.push(msg.text());
+        const text = msg.text();
+        if (
+          text.includes('Failed to load resource: the server responded with a status of 404') &&
+          this.allowed404Count > 0
+        ) {
+          this.allowed404Count--;
+          return;
+        }
+        this.consoleErrors.push(text);
       }
     });
     p.on('pageerror', (err) => {
@@ -44,7 +53,10 @@ class UIRunner {
     p.on('response', (res) => {
       if (res.status() >= 400) {
         const url = res.url();
-        if (this._allowed(url, res.status())) return;
+        if (this._allowed(url, res.status())) {
+          if (res.status() === 404) this.allowed404Count++;
+          return;
+        }
         this.httpErrors.push(`${res.status()} ${res.request().method()} ${url}`);
       }
     });

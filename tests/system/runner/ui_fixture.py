@@ -256,8 +256,11 @@ def _collect_fixture(
             try:
                 ev = json.loads(raw_line[6:])
                 if isinstance(ev, dict):
-                    if ev.get("type") == "log" and "line" in ev:
-                        log_lines.append(str(ev["line"]))
+                    if ev.get("type") == "log":
+                        if "content" in ev:
+                            log_lines.append(str(ev["content"]).rstrip("\n"))
+                        elif "line" in ev:
+                            log_lines.append(str(ev["line"]))
                     elif "text" in ev:
                         log_lines.append(str(ev["text"]).rstrip("\n"))
                     continue
@@ -356,6 +359,18 @@ def _collect_fixture(
         "commits": worker_cr.get("commits") or worker_api.get("commits") or [],
     }
 
+    diff_stat = dict(worker_api.get("diff") or {})
+    if "additions" not in diff_stat or "deletions" not in diff_stat:
+        adds = 0
+        dels = 0
+        for dline in diff_text.splitlines():
+            if dline.startswith("+") and not dline.startswith("+++"):
+                adds += 1
+            elif dline.startswith("-") and not dline.startswith("---"):
+                dels += 1
+        diff_stat.setdefault("additions", adds)
+        diff_stat.setdefault("deletions", dels)
+
     return {
         "schema": "kubeadp-j1-fixture/v1",
         "namespace": namespace,
@@ -372,7 +387,7 @@ def _collect_fixture(
         "worker": worker_obj,
         "files": files,
         "diff": {
-            "stat": worker_api.get("diff") or {},
+            "stat": diff_stat,
             "text": diff_text,
         },
         "todos": todos_list,

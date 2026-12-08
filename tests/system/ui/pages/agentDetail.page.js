@@ -288,7 +288,15 @@ class AgentDetailPage {
     let code = null;
     let prompt = null;
     if (hasStart) {
+      const authRes = p.waitForResponse((r) => r.request().method() === 'POST' && /\/worker\/auth\/start/.test(r.url()), { timeout: 15000 }).catch(() => null);
       await startBtn.click();
+      await authRes;
+      await this.r.waitFor(async () => {
+        if (await p.locator('a[href^="http"]').count()) return true;
+        if (await p.locator('p', { hasText: 'Verification Code:' }).count()) return true;
+        if (await p.locator('p', { hasText: 'Engine:' }).count()) return true;
+        return false;
+      }, { timeout: 10000, message: 'auth start result to render' }).catch(() => {});
       // After a successful start the panel shows the engine/prompt/url/code.
       const pEl = p.locator('p', { hasText: 'Engine:' }).first();
       if (await pEl.count()) engine = ((await pEl.innerText()).replace('Engine:', '').trim()) || null;
@@ -368,10 +376,14 @@ class AgentDetailPage {
     let remaining = null;
     if (await bar.count()) {
       windowName = ((await bar.getAttribute('aria-label')) || '').split(' ')[0];
-      const usedEl = bar.locator('xpath=preceding-sibling::span[contains(text(), "% used")][1]');
-      if (await usedEl.count()) used = parseInt(((await usedEl.innerText()).trim() || '').replace('% used', ''), 10) || null;
-      const remEl = bar.locator('xpath=preceding-sibling::span[contains(text(), "% left")][1]');
-      if (await remEl.count()) remaining = parseInt(((await remEl.innerText()).trim() || '').replace('% left', ''), 10) || null;
+      const ariaNow = await bar.getAttribute('aria-valuenow');
+      if (ariaNow !== null && ariaNow !== '') {
+        const parsed = parseInt(ariaNow, 10);
+        if (!Number.isNaN(parsed)) {
+          used = parsed;
+          remaining = Math.max(0, 100 - parsed);
+        }
+      }
     }
     return { enforcement, windowName, used, remaining, hasSnapshot: !!(await bar.count()) };
   }

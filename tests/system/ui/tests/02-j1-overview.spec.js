@@ -75,7 +75,7 @@ test.describe('J1 job detail — overview', () => {
     equal(wp['Job ID'], apiJob.jobId, 'worker panel Job ID');
     equal(wp['Status'], w.status, 'worker panel Status');
     equal(wp['Engine'], w.engine, 'worker panel Engine');
-    equal(wp['Model'], w.model, 'worker panel Model');
+    equal(wp['Model'], w.model || '-', 'worker panel Model');
     equal(wp['Branch'], w.branch, 'worker panel Branch');
     // commit is shown truncated to 12 chars
     equal(wp['Commit'], String(w.commit).slice(0, 12), 'worker panel Commit (12 chars)');

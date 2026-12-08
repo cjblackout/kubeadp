@@ -204,6 +204,14 @@ class JobDetailPage {
 
   async openFile(path) {
     const p = this.page;
+    const parts = path.split('/').filter(Boolean);
+    for (let i = 1; i < parts.length; i++) {
+      const dirPath = parts.slice(0, i).join('/');
+      const dirBtn = p.locator(`ul li button[title="${dirPath}"]`).first();
+      if (await dirBtn.count()) {
+        await dirBtn.click({ timeout: 10000 });
+      }
+    }
     const btn = p.locator(`ul li button[title="${path}"]`).first();
     await btn.click({ timeout: 15000 });
     const pre = p.locator('div.always-dark pre').first();
@@ -329,7 +337,7 @@ class JobDetailPage {
     if (await modalHeading.isVisible({ timeout: 2000 }).catch(() => false)) {
       const modal = this.page.locator('div', { has: modalHeading }).last();
       await modal.locator('input, textarea').first().fill('export uncommitted changes');
-      await modal.locator('button[type="submit"], button:has-text("Commit"), button:has-text("Export")').last().click();
+      await modal.locator('button[type="submit"], button:has-text("Submit"), button:has-text("Commit"), button:has-text("Export")').last().click();
     }
     const dl = await download;
     return { suggestedName: dl.suggestedFilename(), download: dl };
@@ -340,7 +348,9 @@ class JobDetailPage {
     await p.getByRole('button', { name: /^Delete$/ }).first().click({ timeout: 10000 });
     const dialog = p.locator('div', { has: p.locator('h3:text-is("Delete Job")') }).last();
     await dialog.waitFor({ state: 'visible', timeout: 10000 });
+    const delRes = p.waitForResponse((r) => r.request().method() === 'DELETE' && /\/jobs\//.test(r.url()), { timeout: 15000 }).catch(() => null);
     await dialog.locator('button', { hasText: /^Delete$/ }).click();
+    await delRes;
   }
 
   stopButton() {

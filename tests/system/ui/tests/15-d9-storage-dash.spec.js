@@ -50,6 +50,6 @@ test.describe('D9 agent detail — storage free is reported, not a dash', () => 
     await agentDetail.open('overview');
     const shown = await agentDetail.storageFree();
     if (shown === null || shown === '') fail('storage free cell is missing (dashboard)');
-    equal(shown, expected, 'storage free cell (dashboard vs fixture)');
+    equal(shown, gigs(apiDisk), 'storage free cell (dashboard vs live REST)');
   });
 });
