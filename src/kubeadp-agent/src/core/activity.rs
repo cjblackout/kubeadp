@@ -397,7 +397,7 @@ fn push_opencode_mcp_from_file(path: &Path, cmds: &mut Vec<Vec<String>>) {
 
 /// Extracts stdio MCP server commands from the job's engine configuration:
 /// - claude: `--mcp-config <json|path>` on `engine_args`, `<job_home>/.claude.json`, `<worktree>/.mcp.json`
-/// - agy: `<job_home>/.gemini/config/mcp_config.json`
+/// - antigravity: `<job_home>/.gemini/config/mcp_config.json`
 /// - opencode: `OPENCODE_CONFIG` or `<job_home>/.config/opencode/opencode.json` (and `<worktree>/opencode.json`)
 fn collect_configured_mcp_commands(
     ctx: &McpLookupContext<'_>,
@@ -436,7 +436,7 @@ fn collect_configured_mcp_commands(
     if let Some(ref h) = home {
         // Claude user config: <job_home>/.claude.json
         push_mcp_servers_from_file(&h.join(".claude.json"), &mut cmds);
-        // Agy config: <job_home>/.gemini/config/mcp_config.json
+        // Antigravity config: <job_home>/.gemini/config/mcp_config.json
         push_mcp_servers_from_file(&h.join(".gemini/config/mcp_config.json"), &mut cmds);
     }
 
@@ -959,7 +959,7 @@ mod tests {
             .unwrap();
             std::fs::write(d.join("cmdline"), cmdline).unwrap();
         };
-        mk(100, 1, 'S', 10, b"agy\x00-r\x00");
+        mk(100, 1, 'S', 10, b"antigravity\x00-r\x00");
         mk(101, 100, 'S', 20, b"sh\x00-c\x00cmd\x00");
         mk(102, 101, 'R', 30, b"sleep\x0099\x00");
         mk(103, 101, 'Z', 40, b"sleep\x00\x00");
@@ -1254,7 +1254,7 @@ mod tests {
         // <job_home>/.gemini/config/mcp_config.json
         std::fs::write(
             job_home.join(".gemini/config/mcp_config.json"),
-            r#"{"mcpServers":{"a1":{"command":"agy-mcp-bin","args":["serve"]}}}"#,
+            r#"{"mcpServers":{"a1":{"command":"antigravity-mcp-bin","args":["serve"]}}}"#,
         )
         .unwrap();
         // <job_home>/.config/opencode/opencode.json
@@ -1290,7 +1290,14 @@ mod tests {
             b"claude-mcp-bin\x00--stdio\x00",
         );
         write_fake_proc(&proc_root, 103, 101, 'S', 31, b"wt-mcp-bin\x00");
-        write_fake_proc(&proc_root, 104, 101, 'S', 32, b"agy-mcp-bin\x00serve\x00");
+        write_fake_proc(
+            &proc_root,
+            104,
+            101,
+            'S',
+            32,
+            b"antigravity-mcp-bin\x00serve\x00",
+        );
         write_fake_proc(
             &proc_root,
             105,

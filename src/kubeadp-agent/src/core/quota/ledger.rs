@@ -360,7 +360,7 @@ mod tests {
         record_usage(
             &conn,
             now,
-            "agy",
+            "antigravity",
             "m1",
             100,
             10,
@@ -372,7 +372,7 @@ mod tests {
         record_usage(
             &conn,
             now + 1,
-            "agy",
+            "antigravity",
             "m1",
             999,
             999,
@@ -381,7 +381,7 @@ mod tests {
             Some(0),
         )
         .unwrap();
-        let total = sum_usage_since(&conn, "agy", now).unwrap();
+        let total = sum_usage_since(&conn, "antigravity", now).unwrap();
         assert_eq!(total.input_tokens, 100);
         assert_eq!(total.output_tokens, 10);
 
@@ -390,7 +390,7 @@ mod tests {
         record_usage(
             &conn,
             now,
-            "agy",
+            "antigravity",
             "m1",
             100,
             10,
@@ -399,7 +399,7 @@ mod tests {
             Some(1),
         )
         .unwrap();
-        let total = sum_usage_since(&conn, "agy", now).unwrap();
+        let total = sum_usage_since(&conn, "antigravity", now).unwrap();
         assert_eq!(total.input_tokens, 200);
         assert_eq!(total.output_tokens, 20);
 
@@ -408,7 +408,7 @@ mod tests {
         record_usage(
             &conn,
             now,
-            "agy",
+            "antigravity",
             "m1",
             50,
             5,
@@ -420,7 +420,7 @@ mod tests {
         record_usage(
             &conn,
             now,
-            "agy",
+            "antigravity",
             "m1",
             50,
             5,
@@ -429,7 +429,7 @@ mod tests {
             None,
         )
         .unwrap();
-        let total = sum_usage_since(&conn, "agy", now).unwrap();
+        let total = sum_usage_since(&conn, "antigravity", now).unwrap();
         assert_eq!(total.input_tokens, 250);
         assert_eq!(total.output_tokens, 25);
     }

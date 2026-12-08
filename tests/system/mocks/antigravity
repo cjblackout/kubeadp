@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""Mock `agy` engine binary.
+"""Mock `antigravity` engine binary.
 
 Implements the command line and output formats the kubeadp-agent worker
-consumes (src/kubeadp-agent/src/engine/agy.rs + core/job.rs +
+consumes (src/kubeadp-agent/src/engine/antigravity.rs + core/job.rs +
 core/commands/models.rs):
 
-  * `agy --dangerously-skip-permissions --mode <m> --output-format stream-json
+  * `antigravity --dangerously-skip-permissions --mode <m> --output-format stream-json
      [-p <prompt> | --print '' --input-format stream-json] [--conversation
      <id> | --continue]` for jobs; the structured final line is either the
      legacy JSON object with top-level `status` or the stream
      `{"event":"result","result":{...}}` shape; an `{"event":"init",
      "conversation_id":...}` line is emitted first so the worker captures the
      conversation id.
-  * `agy models` -> progress line then `<id>\t<label>` per line.
+  * `antigravity models` -> progress line then `<id>\t<label>` per line.
   * Every launch is recorded in the mock invocation log.
 
 Work (file writes, shell) happens in the job worktree (cwd), for real.
@@ -47,7 +47,7 @@ def cmd_job(flags, positional):
     conv_resume = flags.get("--conversation")
     workdir = common.worktree_from_args(flags, positional, os.getcwd())
     if prompt == "/usage":
-        common.invocation_log("agy", argv_orig, "quota-usage", None, 0)
+        common.invocation_log("antigravity", argv_orig, "quota-usage", None, 0)
         usage_text = (
             "Gemini Models\tWeekly Limit Remaining\t95%\t2026-09-30T17:45:53Z\n"
             "Gemini Models\tFive Hour Limit Remaining\t100%\t2026-09-30T21:31:52Z\n"
@@ -77,7 +77,7 @@ def cmd_job(flags, positional):
         rc, out = common.run_shell(sc["shell"], workdir)
         if out:
             common.emit({"event": "tool", "tool": "bash", "output": out})
-    # The model updates its to-do list: agy surfaces it as a tool step_update
+    # The model updates its to-do list: antigravity surfaces it as a tool step_update
     # carrying the todo_write parameters (the worker's extract_todos reads the
     # latest non-empty `todos` array from these lines).
     todos = common.todo_items(sc)
@@ -89,7 +89,7 @@ def cmd_job(flags, positional):
                                      "tool_info": {"name": "todo_write",
                                                    "parameters": {"todos": todos}}}})
 
-    usage = common.usage_obj("agy", sc.get("usage") or {})
+    usage = common.usage_obj("antigravity", sc.get("usage") or {})
     result_text = sc.get("result_text") or ""
     status = sc.get("status")
 
@@ -206,16 +206,16 @@ def cmd_session(flags, positional, argv_orig):
 def main():
     argv = sys.argv[1:]
     if not argv:
-        common.invocation_log("agy", argv, "help", None, 0)
+        common.invocation_log("antigravity", argv, "help", None, 0)
         sys.exit(0)
     if argv[0] == "auth":
         sub = argv[1] if len(argv) > 1 else ""
         if sub == "status":
-            common.invocation_log("agy", argv, "auth-status", None, 1)
+            common.invocation_log("antigravity", argv, "auth-status", None, 1)
             sys.exit(1)
         if sub == "login":
-            common.invocation_log("agy", argv, "auth-login", None, 0)
-            sys.stdout.write("https://oauth.example.com/agy/start?code=MOCK-AGY-1\n")
+            common.invocation_log("antigravity", argv, "auth-login", None, 0)
+            sys.stdout.write("https://oauth.example.com/antigravity/start?code=MOCK-ANTIGRAVITY-1\n")
             sys.stdout.flush()
             try:
                 sys.stdin.readline()
@@ -223,8 +223,8 @@ def main():
                 pass
             sys.exit(0)
     if argv == ["--print", "agent-run auth"]:
-        common.invocation_log("agy", argv, "auth-login", None, 0)
-        sys.stdout.write("https://oauth.example.com/agy/start?code=MOCK-AGY-1\n")
+        common.invocation_log("antigravity", argv, "auth-login", None, 0)
+        sys.stdout.write("https://oauth.example.com/antigravity/start?code=MOCK-ANTIGRAVITY-1\n")
         sys.stdout.flush()
         try:
             sys.stdin.readline()
@@ -232,10 +232,10 @@ def main():
             pass
         sys.exit(0)
     if argv[0] == "models":
-        common.invocation_log("agy", argv, "models", None, 0)
+        common.invocation_log("antigravity", argv, "models", None, 0)
         sys.exit(cmd_models())
     argv_orig = list(argv)
-    # agy's `-p <prompt>` takes a value (claude's -p is a switch), so pull it
+    # antigravity's `-p <prompt>` takes a value (claude's -p is a switch), so pull it
     # out before the generic parse.
     prompt = ""
     if "-p" in argv:
@@ -254,7 +254,7 @@ def main():
         if first:
             prompt = first
     if prompt == "/usage":
-        common.invocation_log("agy", argv_orig, "quota-usage", None, 0)
+        common.invocation_log("antigravity", argv_orig, "quota-usage", None, 0)
         usage_text = (
             "Gemini Models\tWeekly Limit Remaining\t95%\t2026-09-30T17:45:53Z\n"
             "Gemini Models\tFive Hour Limit Remaining\t100%\t2026-09-30T21:31:52Z\n"
@@ -271,7 +271,7 @@ def main():
     os.environ["MOCK_ENGINE_SCENARIO"] = scen_name or ""
     os.environ["MOCK_ENGINE_PROMPT"] = prompt
     exit_code = cmd_job(flags, positional)
-    common.invocation_log("agy", argv_orig, mode, scen_name, exit_code)
+    common.invocation_log("antigravity", argv_orig, mode, scen_name, exit_code)
     sys.exit(exit_code)
 
 

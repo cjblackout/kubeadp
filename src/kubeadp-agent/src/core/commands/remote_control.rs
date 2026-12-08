@@ -1,6 +1,6 @@
-//! Lifecycle management of the agy remote-control daemon.
+//! Lifecycle management of the antigravity remote-control daemon.
 //!
-//! Controls `<agy_path> remote-control start|stop|status` so the machine running
+//! Controls `<antigravity_path> remote-control start|stop|status` so the machine running
 //! `agent-run-api` appears in the Antigravity "Remote Control" instance list under
 //! a static hostname.
 
@@ -15,10 +15,10 @@ use crate::core::config::Config;
 use crate::core::error::AgentRunError;
 use crate::core::output::CommandOutput;
 
-/// Maximum time to wait for agy remote-control commands to finish.
+/// Maximum time to wait for antigravity remote-control commands to finish.
 const REMOTE_CONTROL_TIMEOUT: Duration = Duration::from_secs(180);
 
-/// Parsed representation of `agy remote-control status`.
+/// Parsed representation of `antigravity remote-control status`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemoteControlStatus {
     pub active: bool,
@@ -88,7 +88,7 @@ fn extract_pid(s: &str) -> Option<u32> {
     }
 }
 
-/// Parses the standard stdout of `agy remote-control status`.
+/// Parses the standard stdout of `antigravity remote-control status`.
 pub fn parse_status(stdout: &str) -> RemoteControlStatus {
     let mut lines = stdout.lines();
     let message = lines
@@ -149,24 +149,29 @@ fn read_pipe_to_vec(mut pipe: impl std::io::Read) -> Vec<u8> {
     buf
 }
 
-/// Spawns `<config.agy_path> <args...>` without a shell, applying proxy settings,
+/// Spawns `<config.antigravity_path> <args...>` without a shell, applying proxy settings,
 /// tracking the child in the server reaper, draining output pipes via reader threads,
 /// and bounding the execution duration to `timeout`.
-fn execute_agy(config: &Config, args: &[String], timeout: Duration) -> Result<(String, String)> {
-    let agy = config.agy_path.to_string_lossy().to_string();
-    let mut cmd = Command::new(&config.agy_path);
+fn execute_antigravity(
+    config: &Config,
+    args: &[String],
+    timeout: Duration,
+) -> Result<(String, String)> {
+    let antigravity = config.antigravity_path.to_string_lossy().to_string();
+    let mut cmd = Command::new(&config.antigravity_path);
     cmd.args(args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
     crate::core::proxy::apply_proxy(&mut cmd, Some(config), None);
 
-    let mut child = crate::core::spawn::spawn_command_tracked(&mut cmd, &agy).map_err(|e| {
-        AgentRunError::internal(
-            "remote_control_failed",
-            format!("failed to spawn `{agy}`: {e}"),
-        )
-    })?;
+    let mut child =
+        crate::core::spawn::spawn_command_tracked(&mut cmd, &antigravity).map_err(|e| {
+            AgentRunError::internal(
+                "remote_control_failed",
+                format!("failed to spawn `{antigravity}`: {e}"),
+            )
+        })?;
 
     let tracked = crate::core::reaper::TrackedChild::new(child.id());
     let stdout_pipe = child.stdout.take().ok_or_else(|| {
@@ -189,7 +194,7 @@ fn execute_agy(config: &Config, args: &[String], timeout: Duration) -> Result<(S
                 None => {
                     return Err(AgentRunError::internal(
                         "remote_control_failed",
-                        format!("`{agy}` wait error: {e}"),
+                        format!("`{antigravity}` wait error: {e}"),
                     )
                     .into());
                 }
@@ -218,10 +223,13 @@ fn execute_agy(config: &Config, args: &[String], timeout: Duration) -> Result<(S
     if timed_out {
         let summary = summarize_stderr(&stderr);
         let msg = if summary.is_empty() {
-            format!("`{agy} {cmd_str}` timed out after {} s", timeout.as_secs())
+            format!(
+                "`{antigravity} {cmd_str}` timed out after {} s",
+                timeout.as_secs()
+            )
         } else {
             format!(
-                "`{agy} {cmd_str}` timed out after {} s: {summary}",
+                "`{antigravity} {cmd_str}` timed out after {} s: {summary}",
                 timeout.as_secs()
             )
         };
@@ -231,7 +239,7 @@ fn execute_agy(config: &Config, args: &[String], timeout: Duration) -> Result<(S
     let status = status.ok_or_else(|| {
         AgentRunError::internal(
             "remote_control_failed",
-            format!("`{agy} {cmd_str}` exited unexpectedly"),
+            format!("`{antigravity} {cmd_str}` exited unexpectedly"),
         )
     })?;
 
@@ -239,9 +247,9 @@ fn execute_agy(config: &Config, args: &[String], timeout: Duration) -> Result<(S
         let code = crate::core::runner::exit_code_from_status(status);
         let summary = summarize_stderr(&stderr);
         let msg = if summary.is_empty() {
-            format!("`{agy} {cmd_str}` exited with code {code}")
+            format!("`{antigravity} {cmd_str}` exited with code {code}")
         } else {
-            format!("`{agy} {cmd_str}` exited with code {code}: {summary}")
+            format!("`{antigravity} {cmd_str}` exited with code {code}: {summary}")
         };
         return Err(AgentRunError::internal("remote_control_failed", msg).into());
     }
@@ -271,7 +279,7 @@ fn render_status_text(status: &RemoteControlStatus) -> String {
 /// Query status of the remote-control daemon.
 pub fn status(config: &Config) -> Result<CommandOutput> {
     let args = build_status_args();
-    let (stdout, _) = execute_agy(config, &args, REMOTE_CONTROL_TIMEOUT)?;
+    let (stdout, _) = execute_antigravity(config, &args, REMOTE_CONTROL_TIMEOUT)?;
     let parsed = parse_status(&stdout);
     let text = render_status_text(&parsed);
     let data = serde_json::to_value(&parsed).map_err(|e| {
@@ -313,7 +321,7 @@ pub fn enable(config: &Config) -> Result<CommandOutput> {
     }
 
     let args = build_enable_args(&hostname);
-    execute_agy(config, &args, REMOTE_CONTROL_TIMEOUT)?;
+    execute_antigravity(config, &args, REMOTE_CONTROL_TIMEOUT)?;
     status(config)
 }
 
@@ -334,7 +342,7 @@ pub fn disable(config: &Config) -> Result<CommandOutput> {
     }
 
     let args = build_disable_args();
-    execute_agy(config, &args, REMOTE_CONTROL_TIMEOUT)?;
+    execute_antigravity(config, &args, REMOTE_CONTROL_TIMEOUT)?;
     status(config)
 }
 

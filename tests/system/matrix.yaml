@@ -532,7 +532,7 @@ rows:
     capability: worker.capabilities
     cases:
     - J6-11
-    note: the per-engine capability table drives which surfaces the worker supports; remote control is enabled for its own engine (agy) and a 501 for the others (KA-123)
+    note: the per-engine capability table drives which surfaces the worker supports; remote control is enabled for its own engine (antigravity) and a 501 for the others (KA-123)
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/agents/{name}/worker/models
     capability: worker.models
@@ -565,7 +565,7 @@ rows:
     capability: worker.auth
     cases:
     - J6-03
-    note: auth start returns an oauth link the user can act on for every engine (agy, claude, opencode all have a native login) -- never a start with neither link nor code (KA-123)
+    note: auth start returns an oauth link the user can act on for every engine (antigravity, claude, opencode all have a native login) -- never a start with neither link nor code (KA-123)
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/status
     capability: unproven.status
@@ -576,19 +576,19 @@ rows:
     capability: worker.auth
     cases:
     - J6-03
-    note: auth start returns an oauth link the user can act on for every engine (agy, claude, opencode all have a native login) -- never a start with neither link nor code (KA-123)
+    note: auth start returns an oauth link the user can act on for every engine (antigravity, claude, opencode all have a native login) -- never a start with neither link nor code (KA-123)
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/code
     capability: worker.auth
     cases:
     - J6-03
-    note: auth start returns an oauth link the user can act on for every engine (agy, claude, opencode all have a native login) -- never a start with neither link nor code (KA-123)
+    note: auth start returns an oauth link the user can act on for every engine (antigravity, claude, opencode all have a native login) -- never a start with neither link nor code (KA-123)
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/cancel
     capability: worker.auth
     cases:
     - J6-03
-    note: auth start returns an oauth link the user can act on for every engine (agy, claude, opencode all have a native login) -- never a start with neither link nor code (KA-123)
+    note: auth start returns an oauth link the user can act on for every engine (antigravity, claude, opencode all have a native login) -- never a start with neither link nor code (KA-123)
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/enable
     capability: worker.remote-control

@@ -27,8 +27,8 @@ fn default_claude_binary() -> PathBuf {
     PathBuf::from("claude")
 }
 
-fn default_agy_binary() -> PathBuf {
-    PathBuf::from("agy")
+fn default_antigravity_binary() -> PathBuf {
+    PathBuf::from("antigravity")
 }
 
 fn default_claude_args() -> Vec<String> {
@@ -414,12 +414,12 @@ pub struct SessionConfig {
     #[serde(default = "default_claude_args")]
     pub claude_args: Vec<String>,
 
-    /// Binary invoked for an agy session (E5 cross-use). Defaults to
-    /// `"agy"`; the supervisor-level `agy_path` (env
-    /// `AGENT_ORCHESTRATE_AGY_PATH`) overrides it for every session that runs
-    /// on the agy engine. Mirrors the worker-side `[worker] agy_path`.
-    #[serde(default = "default_agy_binary")]
-    pub agy_binary: PathBuf,
+    /// Binary invoked for an antigravity session (E5 cross-use). Defaults to
+    /// `"antigravity"`; the supervisor-level `antigravity_path` (env
+    /// `AGENT_ORCHESTRATE_ANTIGRAVITY_PATH`) overrides it for every session that runs
+    /// on the antigravity engine. Mirrors the worker-side `[worker] antigravity_path`.
+    #[serde(default = "default_antigravity_binary")]
+    pub antigravity_binary: PathBuf,
 
     #[serde(default)]
     pub env: HashMap<String, String>,
@@ -582,13 +582,13 @@ pub struct SupervisorConfig {
     #[serde(default)]
     pub claude_config_dir: Option<PathBuf>,
 
-    /// The agy binary used for every agy session (E5 cross-use),
-    /// falling back to each session's `agy_binary` then the `PATH` default
-    /// `"agy"`. Loaded from the config and the
-    /// `AGENT_ORCHESTRATE_AGY_PATH` environment variable (mirrors the
-    /// worker-side `[worker] agy_path` / `AGENT_RUN_AGY_PATH`).
+    /// The antigravity binary used for every antigravity session (E5 cross-use),
+    /// falling back to each session's `antigravity_binary` then the `PATH` default
+    /// `"antigravity"`. Loaded from the config and the
+    /// `AGENT_ORCHESTRATE_ANTIGRAVITY_PATH` environment variable (mirrors the
+    /// worker-side `[worker] antigravity_path` / `AGENT_RUN_ANTIGRAVITY_PATH`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agy_path: Option<PathBuf>,
+    pub antigravity_path: Option<PathBuf>,
 
     /// Default `sandbox` setting for generated sessions (the legacy default
     /// session and `CLAUDE_WORKSPACES` workspace sessions) when not overridden
@@ -608,7 +608,7 @@ impl Default for SupervisorConfig {
             stale_heartbeat_secs: default_stale_heartbeat(),
             shutdown_grace_secs: default_shutdown_grace(),
             claude_config_dir: None,
-            agy_path: None,
+            antigravity_path: None,
             default_sandbox: None,
             sessions: Vec::new(),
         }
@@ -1087,7 +1087,7 @@ session_id = "id-b"
             session_id: "id-123".to_string(),
             claude_binary: PathBuf::from("claude"),
             claude_args: vec![],
-            agy_binary: std::path::PathBuf::from("agy"),
+            antigravity_binary: std::path::PathBuf::from("antigravity"),
             env: HashMap::new(),
             session_file: Some(PathBuf::from("/old/session.jsonl")),
             transcript_path: Some(PathBuf::from("/custom/explicit/transcript.jsonl")),
@@ -1133,7 +1133,7 @@ session_id = "id-b"
             session_id: "id-test".to_string(),
             claude_binary: PathBuf::from("claude"),
             claude_args: vec![],
-            agy_binary: std::path::PathBuf::from("agy"),
+            antigravity_binary: std::path::PathBuf::from("antigravity"),
             env: HashMap::new(),
             session_file: None,
             transcript_path: None,

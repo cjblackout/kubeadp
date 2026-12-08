@@ -214,7 +214,10 @@ class FakeCronBackend:
         if crd is None:
             return self._err("CronJob not found", 404)
         crd["spec"]["suspend"] = val
-        crd["status"]["nextScheduleTime"] = None if val else self._ts()
+        if val:
+            crd["status"].pop("nextScheduleTime", None)
+        else:
+            crd["status"]["nextScheduleTime"] = self._ts()
         self.cluster.apply(crd)
         return {"code": 200, "obj": to_response(self._crd(name))}
 
@@ -307,7 +310,8 @@ class FakeCronBackend:
         st = crd["status"]
         st["conditions"] = [c for c in st.get("conditions", []) if c.get("reason") != reason]
         st["conditions"].append({"type": "Ready", "status": status,
-                                 "reason": reason, "message": msg})
+                                 "reason": reason, "message": msg,
+                                 "lastTransitionTime": self._ts()})
 
     def _stop_child(self, job: Dict[str, Any]) -> None:
         # Mirror stopJob + the Job controller: the stop annotation is applied
@@ -331,7 +335,7 @@ class FakeCronBackend:
         spec = crd["spec"]
         st = crd["status"]
         if spec.get("suspend"):
-            st["nextScheduleTime"] = None
+            st.pop("nextScheduleTime", None)
             self._set_cond(crd, "Suspended", "CronJob is suspended", "False")
             self.cluster.apply(crd)
             return

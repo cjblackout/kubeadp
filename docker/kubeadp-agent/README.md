@@ -23,7 +23,7 @@ parts:
 - Both harness engines:
   - claude-code (npm `@anthropic-ai/claude-code`) plus its node runtime, built
     exactly as the previous orchestrator image's `tools-builder` stage does;
-  - agy at the core's default `agy_path` `/usr/local/libexec/agy`, installed
+  - antigravity at the core's default `antigravity_path` `/usr/local/libexec/antigravity`, installed
     as `docker/agent-run-api/Dockerfile` does.
 - ttyd `1.7.7`, pinned with its release checksum, as in the previous
   orchestrator image —
@@ -56,12 +56,12 @@ One deployment per role, both from this image; `KUBEADP_ROLE` picks the role:
 | Role | Deployment | Binary path | Notes |
 | :--- | :--- | :--- | :--- |
 | `orchestrator` | `kubeadp-agent-orchestrator` | `kubeadp-agent` → `orchestrate::entry` | claude engine + ttyd sidecar for the interactive shell; home/workspace PVCs as today |
-| `worker` | `kubeadp-agent-worker` | `kubeadp-agent` → `worker::entry` | agy engine; listener/client env as the old agent-run-api pod |
+| `worker` | `kubeadp-agent-worker` | `kubeadp-agent` → `worker::entry` | antigravity engine; listener/client env as the old agent-run-api pod |
 
 Process model under the ENTRYPOINT (`tini -- kubeadp-agent`): tini is invoked
 without `-g`, matching the signal contract both old pods documented; the worker
 role's `agent-run-api` server still sets `PR_SET_CHILD_SUBREAPER` at startup, so
-agy's session/child handling is unchanged from when the server was its own PID 1.
+antigravity's session/child handling is unchanged from when the server was its own PID 1.
 
 ## Agent-to-Agent (A2A) Messaging Security & Ingress
 

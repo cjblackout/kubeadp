@@ -149,7 +149,7 @@ describe('AgentWorkerTabs', () => {
 
     await waitFor(() => {
       expect(screen.getByText(/Engine:/)).toBeInTheDocument();
-      expect(screen.getByText('opencode', { selector: 'span' })).toBeInTheDocument();
+      expect(screen.getByText('OpenCode', { selector: 'span' })).toBeInTheDocument();
       expect(screen.getByText(/HCT0-5UTYX/)).toBeInTheDocument();
       expect(screen.getByText('Open this URL in your browser to authorize:')).toBeInTheDocument();
     });

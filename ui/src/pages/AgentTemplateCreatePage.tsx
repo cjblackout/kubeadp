@@ -16,7 +16,7 @@ function AgentTemplateCreatePage() {
   const [name, setName] = useState('');
   const [selectedNamespace, setSelectedNamespace] = useState(isAllNamespaces ? '' : globalNamespace);
   const [role, setRole] = useState<'worker' | 'orchestrator'>('worker');
-  const [engine, setEngine] = useState<'opencode' | 'agy' | 'claude' | ''>('');
+  const [engine, setEngine] = useState<'opencode' | 'antigravity' | 'claude' | ''>('');
   const [workspaceDir, setWorkspaceDir] = useState('/workspace');
   const [serviceAccountName, setServiceAccountName] = useState('default');
   const [kubeadpImage, setKubeadpImage] = useState('');
@@ -162,7 +162,7 @@ function AgentTemplateCreatePage() {
                 options={[
                   { value: '', label: 'Default (OpenCode)' },
                   { value: 'opencode', label: 'OpenCode' },
-                  { value: 'agy', label: 'Antigravity (agy)' },
+                  { value: 'antigravity', label: 'Antigravity' },
                   { value: 'claude', label: 'Claude Code' },
                 ]}
               />

@@ -1214,7 +1214,7 @@ mod tests {
                 }
 
                 // A second invocation with an empty inbox is a silent no-op for
-                // the Claude events and `{}` for the agy events (same contract
+                // the Claude events and `{}` for the antigravity events (same contract
                 // as the direct path).
                 for event in ["PostToolUse", "Stop"] {
                     assert_eq!(

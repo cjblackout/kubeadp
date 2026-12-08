@@ -1,5 +1,5 @@
 //! Shared helpers for writing an executable script and spawning it, hardened
-//! against the "Text file busy" (ETXTBSY) race that flaked the fake-`agy` unit
+//! against the "Text file busy" (ETXTBSY) race that flaked the fake-`antigravity` unit
 //! tests under the parallel test harness.
 //!
 //! Why the race happens: the test harness runs every `#[test]` in one process

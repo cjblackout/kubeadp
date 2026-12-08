@@ -1,17 +1,17 @@
-//! agy quota provider: maps `agy -p "/usage"` buckets into normalised snapshots.
+//! antigravity quota provider: maps `antigravity -p "/usage"` buckets into normalised snapshots.
 
 use std::collections::BTreeMap;
 
 use anyhow::Result;
 use chrono::{DateTime, SecondsFormat, Utc};
 
-use crate::core::commands::quota::{fetch_quota, QuotaBucket, AGY_TIMEOUT};
+use crate::core::commands::quota::{fetch_quota, QuotaBucket, ANTIGRAVITY_TIMEOUT};
 use crate::core::config::Config;
 use crate::core::quota::model::{
     ProviderStatus, QuotaSnapshot, QuotaSource, QuotaVia, QuotaWindow, WindowName,
 };
 
-/// Maps agy [`QuotaBucket`]s into normalised [`QuotaSnapshot`]s, one snapshot per group.
+/// Maps antigravity [`QuotaBucket`]s into normalised [`QuotaSnapshot`]s, one snapshot per group.
 pub fn buckets_to_snapshots(
     buckets: &[QuotaBucket],
     fetched_at: DateTime<Utc>,
@@ -50,7 +50,7 @@ pub fn buckets_to_snapshots(
     by_group
         .into_iter()
         .map(|(group, windows)| QuotaSnapshot {
-            engine: "agy".to_string(),
+            engine: "antigravity".to_string(),
             account_key: format!("{account_key}:{group}"),
             source: QuotaSource::Native,
             via: QuotaVia::Probe,
@@ -62,13 +62,13 @@ pub fn buckets_to_snapshots(
         .collect()
 }
 
-/// Refreshes agy quota by running `agy -p "/usage"`.
-pub fn refresh_agy(config: &Config, account_key: &str) -> Result<Vec<QuotaSnapshot>> {
-    let (fetched_at, buckets) = fetch_quota(config, AGY_TIMEOUT)?;
+/// Refreshes antigravity quota by running `antigravity -p "/usage"`.
+pub fn refresh_antigravity(config: &Config, account_key: &str) -> Result<Vec<QuotaSnapshot>> {
+    let (fetched_at, buckets) = fetch_quota(config, ANTIGRAVITY_TIMEOUT)?;
     Ok(buckets_to_snapshots(&buckets, fetched_at, account_key))
 }
 
-/// Maps an agy model name to its quota group name using the group names
+/// Maps an antigravity model name to its quota group name using the group names
 /// present in `snapshots`.
 ///
 /// Fallback heuristic (since `models.rs` does not carry quota group metadata):
@@ -76,7 +76,7 @@ pub fn refresh_agy(config: &Config, account_key: &str) -> Result<Vec<QuotaSnapsh
 ///   group whose name contains `"claude"` or `"gpt"`.
 /// - If `model` contains `"gemini"` (case-insensitive), prefer a group whose
 ///   name contains `"gemini"`.
-/// - Otherwise, return `None` (caller evaluates all agy groups).
+/// - Otherwise, return `None` (caller evaluates all antigravity groups).
 pub fn model_to_group<'a>(model: Option<&str>, snapshots: &'a [QuotaSnapshot]) -> Option<&'a str> {
     let model_lower = model?.to_ascii_lowercase();
     let groups: Vec<&str> = snapshots
@@ -113,7 +113,7 @@ mod tests {
             .with_timezone(&Utc);
         let snaps = buckets_to_snapshots(&buckets, fetched_at, "default");
         assert_eq!(snaps.len(), 2);
-        assert_eq!(snaps[0].engine, "agy");
+        assert_eq!(snaps[0].engine, "antigravity");
         assert_eq!(snaps[0].source, QuotaSource::Native);
         assert_eq!(snaps[0].via, QuotaVia::Probe);
         assert_eq!(snaps[0].windows.len(), 2);

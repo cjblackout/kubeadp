@@ -25,7 +25,7 @@ The system consists of the `kubeadp-agent` package's binaries communicating over
                                                       fork / exec / setsid
                                                                v
                                                     +--------------------+
-                                                    | engine (agy/claude |
+                                                    | engine (antigravity/claude |
                                                     | /opencode)         |
                                                     +--------------------+
                                                                |
@@ -37,7 +37,7 @@ The system consists of the `kubeadp-agent` package's binaries communicating over
 ```
 
 - `agent-run` (`src/bin/agent-run.rs`, feature `cli`): Stateless remote command client that parses CLI arguments, sends HTTP requests, and formats server responses.
-- `kubeadp-agent` (`src/bin/kubeadp-agent.rs`, features `server`/`cli`/`a2a`): Long-running HTTP service that coordinates execution, manages SQLite state, and manages child processes. The same binary dispatches to roles (`orchestrator`, `worker`) and helper subcommands (`sandbox-exec`, `sandbox-probe`, `repo-sync`, ...) via `KUBEADP_ROLE` or a subcommand. Both binaries build from the one `kubeadp-agent` package; its modules (`src/core/`, `src/engine/`, `src/sandbox/`, `src/state/`, `src/server/`) implement the job lifecycle, the multi-engine `Engine` trait (`agy`, `claude`, `opencode`, plus the emulated wrapper), Git worktree operations, sandbox isolation, Hindsight logic, unified quota policy, A2A jobset messaging, and the axum-based HTTP server module.
+- `kubeadp-agent` (`src/bin/kubeadp-agent.rs`, features `server`/`cli`/`a2a`): Long-running HTTP service that coordinates execution, manages SQLite state, and manages child processes. The same binary dispatches to roles (`orchestrator`, `worker`) and helper subcommands (`sandbox-exec`, `sandbox-probe`, `repo-sync`, ...) via `KUBEADP_ROLE` or a subcommand. Both binaries build from the one `kubeadp-agent` package; its modules (`src/core/`, `src/engine/`, `src/sandbox/`, `src/state/`, `src/server/`) implement the job lifecycle, the multi-engine `Engine` trait (`antigravity`, `claude`, `opencode`, plus the emulated wrapper), Git worktree operations, sandbox isolation, Hindsight logic, unified quota policy, A2A jobset messaging, and the axum-based HTTP server module.
 
 ## Job Lifecycle and State Machine
 
@@ -48,7 +48,7 @@ A job transitions through distinct operational and terminal states computed by `
 | `running` | Active | The PID exists in `/proc/<pid>`, matches `pid_start_time`, and is not a zombie. |
 | `done` | Terminal | Process exited with code 0, log contains structured JSON `status: "SUCCESS"` with non-empty `response`, and no pending background task signal. |
 | `quota-exhausted` | Terminal | The latest attempt log contains provider quota or rate limit exhaustion strings. Wins over other non-done signals. |
-| `incomplete` | Terminal | Process exited with code 0 without structured SUCCESS response text, OR log contains agy's background task cutoff notice ("terminating ... background task(s) on exit"). |
+| `incomplete` | Terminal | Process exited with code 0 without structured SUCCESS response text, OR log contains antigravity's background task cutoff notice ("terminating ... background task(s) on exit"). |
 | `killed` | Terminal | Process terminated via `agent-run kill` or `max_runtime` enforcement; row marked `status = 'killed'` and `exit_code = 137`. |
 | `self-terminated` | Terminal | Process exited with signal 137/143 without structured error JSON, or terminated unrecorded without structured error. |
 | `failed` | Terminal | Process exited with non-zero exit code (other than bare 137/143) or log contains structured error JSON (`status: "ERROR"` / `"FAILED"`). |
@@ -84,7 +84,7 @@ The `jobs` table maintains job records:
 - `started_at` (INTEGER): Epoch seconds of the current attempt, reset by `retry`.
 - `pid` (INTEGER), `pid_start_time` (INTEGER): Process ID and `/proc/<pid>/stat` start tick.
 - `exit_code` (INTEGER), `status` (TEXT): Final execution metrics.
-- `conversation_id` (TEXT): `agy` session UUID extracted from log output.
+- `conversation_id` (TEXT): `antigravity` session UUID extracted from log output.
 - `retry_count` (INTEGER): Attempt counter incremented on each retry.
 - `hindsight` (INTEGER), `auto_recall` (INTEGER), `auto_retain` (INTEGER), `hindsight_bank` (TEXT): Memory settings.
 - `max_runtime` (INTEGER): Configured wall-clock duration limit in nanoseconds.
@@ -99,16 +99,16 @@ Database access runs with SQLite WAL mode and a 5-second busy timeout.
 - **Launch handshake**: Coordination between launcher and monitor threads uses an atomic state machine (`LAUNCH_STATE_PENDING` -> `RUNNING` or `CANCELLED`). If PID confirmation exceeds `launch_timeout_secs` (default 20s), the launcher transitions to `CANCELLED`, kills the child process group, and cleans up.
 - **Runtime enforcement**: An enforcer ticker evaluates active jobs every 10 seconds against `--max-runtime` or `AGENT_RUN_MAX_RUNTIME`. Exceeded jobs receive SIGTERM followed by SIGKILL.
 - **Graceful shutdown**: Upon SIGTERM/SIGINT, the server sends SIGTERM to all running jobs and waits up to `shutdown_grace_secs` (default 25s) for jobs to write final state and exit.
-- **Remote-control daemon and supervisor**: The background `agy remote-control serve` process outlives its `start` launcher and is adopted by the server (via subreaper or PID 1 adoption). When `AGENT_RUN_REMOTE_CONTROL_AUTOSTART` is active, an asynchronous supervisor task spawned after HTTP listener binding ensures daemon persistence. The supervisor executes non-blocking health checks and restarts off the async worker pool (`spawn_blocking`), polling at `AGENT_RUN_REMOTE_CONTROL_CHECK_SECS` intervals. Crashed daemons are restarted automatically, with failed calls retrying via exponential backoff (capped at 5 minutes). An in-memory suppression flag engaged by `disable` suppresses supervisor restarts until `enable` is called or the server restarts. State transitions (`started`, `found inactive and restarted`, `error`) are logged to stderr. Daemon processes remain exempt from SQLite job tracking and graceful shutdown drains, being reaped as adopted orphans upon exit.
+- **Remote-control daemon and supervisor**: The background `antigravity remote-control serve` process outlives its `start` launcher and is adopted by the server (via subreaper or PID 1 adoption). When `AGENT_RUN_REMOTE_CONTROL_AUTOSTART` is active, an asynchronous supervisor task spawned after HTTP listener binding ensures daemon persistence. The supervisor executes non-blocking health checks and restarts off the async worker pool (`spawn_blocking`), polling at `AGENT_RUN_REMOTE_CONTROL_CHECK_SECS` intervals. Crashed daemons are restarted automatically, with failed calls retrying via exponential backoff (capped at 5 minutes). An in-memory suppression flag engaged by `disable` suppresses supervisor restarts until `enable` is called or the server restarts. State transitions (`started`, `found inactive and restarted`, `error`) are logged to stderr. Daemon processes remain exempt from SQLite job tracking and graceful shutdown drains, being reaped as adopted orphans upon exit.
 
 ## Job Log Format
 
-The captured job log combines stdout and stderr into a single raw file. The engine and its event schema vary per backend: `agy` (the default job engine) is invoked with `--output-format stream-json`, and `claude` job runs use headless `claude -p --input-format stream-json --output-format stream-json`; `opencode` jobs communicate over HTTP. The concrete stream-json shapes below describe the agy engine:
+The captured job log combines stdout and stderr into a single raw file. The engine and its event schema vary per backend: `antigravity` (the default job engine) is invoked with `--output-format stream-json`, and `claude` job runs use headless `claude -p --input-format stream-json --output-format stream-json`; `opencode` jobs communicate over HTTP. The concrete stream-json shapes below describe the antigravity engine:
 
 Captured job log files (`/home/agent/.agent-run/logs/<job>.log` on the server, viewed with `agent-run log <id>` and streamed with `agent-run tail <id>`) combine stdout and stderr into a single raw file. The log consists of two line types:
 
-1. **`agent-run` lifecycle lines**: Prefixed with `[<RFC3339 timestamp>] [<component>] message` (for example, `[hindsight] Successfully recalled context from bank ...` or `[agy] Recovered conversation ID ...`).
-2. **`agy` NDJSON event stream**: Single-line JSON objects emitted sequentially by `agy`:
+1. **`agent-run` lifecycle lines**: Prefixed with `[<RFC3339 timestamp>] [<component>] message` (for example, `[hindsight] Successfully recalled context from bank ...` or `[antigravity] Recovered conversation ID ...`).
+2. **`antigravity` NDJSON event stream**: Single-line JSON objects emitted sequentially by `antigravity`:
    - `init`: Emitted first upon process startup: `{"event":"init","conversation_id":...,"init":{model,cwd,tools,...}}`.
    - `step_update`: Emitted continuously as agent turns execute: `{"event":"step_update","step_update":{conversation_id,step_index,state:ACTIVE|DONE,step_type:user_input|agent_response|tool,tool_name (tool steps),duration_seconds,usage,...}}`. Because these events stream incrementally during user prompts, tool executions, and assistant responses, the log remains live while the job is running.
    - `result`: Emitted upon execution completion: `{"event":"result","result":{conversation_id,status:SUCCESS|ERROR,response,error,...}}`.
@@ -119,8 +119,8 @@ An engine failure prior to executing any steps (such as invalid CLI options or m
 - **Conversation tracking**: The session UUID is extracted from the top-level `conversation_id` field of the initial `init` event at the start of the log.
 - **Terminal results**: `agent-run result` extracts the final response text from `response` on success, or the failure message from `error` on failure, directly from the terminal `result` event.
 - **Status determination**: Terminal classification evaluates the nested `result.status` field (`SUCCESS` maps to `done`, `ERROR` maps to `failed`).
-- **Background task notices**: `agy` background-task wait notices ("terminating ... background task(s) on exit") appear as plain text on stderr. All JSON lines—including `step_update` lines whose text deltas quote the notice—are ignored by background-task detection to prevent agent text from triggering an `incomplete` status.
-- **Quota exhaustion filtering (Data vs. Control planes)**: Upstream rate-limit and quota detection (`classify_log_line`) scans only Control-plane lines (plain non-JSON stderr, `[agent-run:ctl] ` lines, opencode `type:"error"`, claude error `result` / rejected `system` events, agy failing `event:"result"`). Data-plane lines (`step_update`, model dialogue, tool output, non-error `result` events) are never scanned.
+- **Background task notices**: `antigravity` background-task wait notices ("terminating ... background task(s) on exit") appear as plain text on stderr. All JSON lines—including `step_update` lines whose text deltas quote the notice—are ignored by background-task detection to prevent agent text from triggering an `incomplete` status.
+- **Quota exhaustion filtering (Data vs. Control planes)**: Upstream rate-limit and quota detection (`classify_log_line`) scans only Control-plane lines (plain non-JSON stderr, `[agent-run:ctl] ` lines, opencode `type:"error"`, claude error `result` / rejected `system` events, antigravity failing `event:"result"`). Data-plane lines (`step_update`, model dialogue, tool output, non-error `result` events) are never scanned.
 - **Raw stream inspection**: Both `log` and `tail` print output lines raw without pretty rendering (none is planned). Structured step records can be filtered with `jq`:
   ```bash
   agent-run log <id> | grep '^{' | jq -c 'select(.event=="step_update") | .step_update | {step_index,state,step_type,tool_name}'

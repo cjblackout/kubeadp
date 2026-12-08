@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import api, { AgentSession, AgentSessionSpec } from '../api/client';
+import api, { AgentSession, AgentSessionSpec, engineDisplayName } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import SessionTerminal from './SessionTerminal';
 import ConfirmDialog from './ConfirmDialog';
@@ -365,7 +365,7 @@ export default function SessionDrawer({
                     </span>
                     <span className="text-sm text-stone-800 font-mono truncate">{s.name}</span>
                     <span className="hidden sm:inline text-xs text-stone-500 font-mono truncate">
-                      {s.engine || 'default engine'}
+                      {s.engine ? engineDisplayName(s.engine) : 'default engine'}
                     </span>
                     {s.uptimeSecs != null && (
                       <span className="hidden md:inline text-xs text-stone-400 whitespace-nowrap">

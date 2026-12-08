@@ -286,7 +286,7 @@ func (w *Worker) initDefaults() {
 				InjectChannels: []string{"hook", "tool_result", "idle_turn"},
 			},
 			{
-				Engine: "agy",
+				Engine: "antigravity",
 				Endpoints: map[string]string{
 					"job.start":        "native",
 					"job.status":       "native",

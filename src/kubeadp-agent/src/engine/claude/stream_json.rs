@@ -325,7 +325,7 @@ mod tests {
         assert!(argv.contains(&"--dangerously-skip-permissions".to_string()));
         assert!(argv.contains(&"-p".to_string()));
         // Normal mode carries NO `--permission-mode` flag (auto-approved via
-        // `--dangerously-skip-permissions`) and, critically, never the agy
+        // `--dangerously-skip-permissions`) and, critically, never the antigravity
         // `--mode` flag the real claude CLI rejects.
         assert!(!argv.contains(&"--permission-mode".to_string()));
         assert!(!argv.contains(&"--mode".to_string()));
@@ -351,7 +351,7 @@ mod tests {
         let argv = args.argv();
         let resume_idx = argv.iter().position(|a| a == "--resume").unwrap();
         assert_eq!(argv[resume_idx + 1], "ctx-1");
-        // Plan mode is expressed as `--permission-mode plan` (the agy
+        // Plan mode is expressed as `--permission-mode plan` (the antigravity
         // `--mode` flag does not exist on the claude CLI).
         let mode_idx = argv.iter().position(|a| a == "--permission-mode").unwrap();
         assert_eq!(argv[mode_idx + 1], "plan");
@@ -359,11 +359,11 @@ mod tests {
         assert!(!argv.contains(&"--dangerously-skip-permissions".to_string()));
     }
 
-    /// The real `claude` CLI rejects the agy-only `--mode` flag with
+    /// The real `claude` CLI rejects the antigravity-only `--mode` flag with
     /// `error: unknown option '--mode'`; a stream-json job argv must never
     /// contain it (the live finding that broke every claude job in S1).
     #[test]
-    fn argv_never_carries_agy_mode_flag() {
+    fn argv_never_carries_antigravity_mode_flag() {
         for mode in [StreamJsonMode::Normal, StreamJsonMode::Plan] {
             let args = StreamJsonArgs {
                 binary: "claude".to_string(),
@@ -376,7 +376,7 @@ mod tests {
             let argv = args.argv();
             assert!(
                 !argv.iter().any(|a| a.starts_with("--mode")),
-                "claude job argv must not carry the agy-only --mode flag: {argv:?}"
+                "claude job argv must not carry the antigravity-only --mode flag: {argv:?}"
             );
         }
     }

@@ -24,8 +24,8 @@ from typing import Any, Dict, List, Optional
 # the worker is pointed at them via AGENT_RUN_*_PATH (the environment always
 # wins over the operator-rendered config.toml, which never sets the *_path
 # keys). See Cluster.provision_agent.
-MOCK_ENGINES = ["agy", "claude", "opencode"]
-MOCK_FILES = ["agy", "claude", "opencode", "common.py", "scenarios.py"]
+MOCK_ENGINES = ["antigravity", "claude", "opencode"]
+MOCK_FILES = ["antigravity", "claude", "opencode", "common.py", "scenarios.py"]
 MOCK_CONFIGMAP = "sys-mock-engines"
 MOCK_SERVICEACCOUNT = "sys-mock-sa"
 MOCK_MOUNT = "/mocks"
@@ -237,7 +237,7 @@ class Cluster:
                 "serviceAccountName": MOCK_SERVICEACCOUNT,
                 "podSpec": {
                     "extraEnv": [
-                        {"name": "AGENT_RUN_AGY_PATH", "value": MOCK_MOUNT + "/agy"},
+                        {"name": "AGENT_RUN_ANTIGRAVITY_PATH", "value": MOCK_MOUNT + "/antigravity"},
                         {"name": "AGENT_RUN_CLAUDE_PATH", "value": MOCK_MOUNT + "/claude"},
                         {"name": "AGENT_RUN_OPENCODE_PATH", "value": MOCK_MOUNT + "/opencode"},
                     ],
@@ -438,7 +438,7 @@ class Cluster:
                 "serviceAccountName": MOCK_SERVICEACCOUNT,
                 "podSpec": {
                     "extraEnv": [
-                        {"name": "AGENT_RUN_AGY_PATH", "value": MOCK_MOUNT + "/agy"},
+                        {"name": "AGENT_RUN_ANTIGRAVITY_PATH", "value": MOCK_MOUNT + "/antigravity"},
                         {"name": "AGENT_RUN_CLAUDE_PATH", "value": MOCK_MOUNT + "/claude"},
                         {"name": "AGENT_RUN_OPENCODE_PATH", "value": MOCK_MOUNT + "/opencode"},
                     ],
@@ -855,7 +855,7 @@ def expected_usage_for_engine(engine: str, usage: Dict[str, Any]) -> Dict[str, A
     """Normalize the scenario usage block (wire-shaped keys) into the
     engine-native wire shape the worker's result endpoint must report."""
     u = dict(usage or {})
-    if engine == "agy":
+    if engine == "antigravity":
         return {
             "input_tokens": u.get("input_tokens", 0),
             "output_tokens": u.get("output_tokens", 0),

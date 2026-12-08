@@ -95,7 +95,7 @@ Inside an Agent workspace, repositories live under a `projects/` subdirectory an
 
 #### Engine login and engine endpoints
 
-Each engine signs in through its **own** flow, driven from the Agent page (OAuth for `agy`, device code for `opencode`, a terminal flow for `claude`); login state per engine is reported on the Agent status. Engine surfaces the running engine does not support answer `501` — there is no fallback to another engine's flow.
+Each engine signs in through its **own** flow, driven from the Agent page (OAuth for Antigravity, device code for OpenCode, a terminal flow for Claude Code); login state per engine is reported on the Agent status. Engine surfaces the running engine does not support answer `501` — there is no fallback to another engine's flow.
 
 #### Quota and job sandbox
 

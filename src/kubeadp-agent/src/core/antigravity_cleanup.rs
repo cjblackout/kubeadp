@@ -1,18 +1,18 @@
-//! Best-effort cleanup of agy (Antigravity CLI) conversation artifacts.
+//! Best-effort cleanup of antigravity (Antigravity CLI) conversation artifacts.
 //!
-//! When a job recorded an agy conversation ID (extracted from the agent's
+//! When a job recorded an antigravity conversation ID (extracted from the agent's
 //! `--json` output), `agent-run clean`/`gc` should also purge that
 //! conversation's artifacts under `~/.gemini/antigravity-cli`:
 //!
 //! - the `conversation_summaries` row in `database/conversation_summary.db`
-//!   (kept, with a hint to `agy conversation prune`, when other summaries
+//!   (kept, with a hint to `antigravity conversation prune`, when other summaries
 //!   still reference the conversation as parent or winning conversation),
 //! - the raw per-conversation files (`conversations/<id>.db`,
 //!   `presence/<id>.lock`, `annotations/<id>.pbtxt`),
 //! - the `brain/<id>/` directory, and
 //! - entries in `cache/last_conversations.json` whose value is the ID.
 //!
-//! The engine has no privilege separation: agy runs as the server's own
+//! The engine has no privilege separation: antigravity runs as the server's own
 //! process user, so all reads/writes/removals here are direct. Every step is
 //! best-effort: failures print a warning and cleanup continues with the next
 //! step.
@@ -37,7 +37,7 @@ fn valid_conversation_id(id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-/// Cleans up all artifacts for one agy conversation under `antigravity_root`.
+/// Cleans up all artifacts for one antigravity conversation under `antigravity_root`.
 ///
 /// Best-effort throughout: any single failure (file already gone, permission
 /// denied, unreadable cache) prints a warning and does not abort the rest.
@@ -70,7 +70,7 @@ pub fn cleanup_conversation(antigravity_root: &Path, conversation_id: &str) {
 
 /// Deletes the `conversation_summaries` row for the conversation, unless other
 /// rows still reference it (as parent or winning conversation), in which case
-/// the row is kept and the user is pointed at `agy conversation prune`.
+/// the row is kept and the user is pointed at `antigravity conversation prune`.
 ///
 /// Best-effort: a failure here prints a warning and does not abort the rest
 /// of the cleanup.
@@ -129,7 +129,7 @@ fn delete_summary_row(db_path: &Path, conversation_id: &str) -> Result<SummaryRo
         .map_err(|e| format!("could not read {}: {}", db_path.display(), e))?;
     if referenced > 0 {
         eprintln!(
-            "Warning: keeping conversation_summary row for '{}' because {} other conversation(s) still reference it; run `agy conversation prune {}` to clean those up",
+            "Warning: keeping conversation_summary row for '{}' because {} other conversation(s) still reference it; run `antigravity conversation prune {}` to clean those up",
             conversation_id, referenced, conversation_id
         );
         return Ok(SummaryRowOutcome::Kept);
@@ -305,7 +305,7 @@ mod tests {
     #[test]
     fn test_summary_row_deleted_when_unreferenced() {
         let tmp = tempdir().unwrap();
-        let root = tmp.path().join("agy");
+        let root = tmp.path().join("antigravity");
         fs::create_dir_all(root.join("database")).unwrap();
         let db = root.join("database").join("conversation_summary.db");
         {

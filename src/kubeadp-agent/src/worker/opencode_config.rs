@@ -17,14 +17,14 @@
 //!     the `hook` channel (see below).
 //!   - `mcp.a2a`: a `{type:"local", command:[<exe>,"mcp-a2a"]}` entry pointing
 //!     at the harness-owned `mcp-a2a` stdio server, the `tool_result` channel
-//!     (exactly like the claude `--mcp-config` and the agy `mcp_config.json`).
+//!     (exactly like the claude `--mcp-config` and the antigravity `mcp_config.json`).
 //! - `~/.config/opencode/plugin/a2a/plugin/index.js`: the harness's opencode
 //!   plugin (see the module doc of [`plugin`]).
 //!
 //! opencode resolves its global config at `$XDG_CONFIG_HOME/opencode` (default
 //! `~/.config/opencode`); the module targets that directory through the
 //! caller-supplied home. The write is best-effort (an error is logged; the
-//! `tool_result` channel still delivers), exactly like the claude/agy setup.
+//! `tool_result` channel still delivers), exactly like the claude/antigravity setup.
 //!
 //! A RUNNING opencode job gets its `idle_turn` from the finished-resume path
 //! (the engine's `idle_turn`); the plugin additionally exposes the `hook`

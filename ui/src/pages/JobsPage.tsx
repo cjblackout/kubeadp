@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import api from '../api/client';
+import api, { engineDisplayName } from '../api/client';
 import StatusBadge from '../components/StatusBadge';
 import Labels from '../components/Labels';
 import TimeAgo from '../components/TimeAgo';
@@ -416,7 +416,7 @@ function JobsPage() {
                         <div className="flex items-center gap-1.5">
                           {job.worker?.engine && (
                             <span className="text-[11px] px-1.5 py-0.5 rounded bg-stone-100 text-stone-700 font-mono font-medium">
-                              {job.worker.engine}
+                              {engineDisplayName(job.worker.engine)}
                             </span>
                           )}
                           {job.worker?.model && (

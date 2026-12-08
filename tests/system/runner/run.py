@@ -190,7 +190,7 @@ def parse_args(argv: List[str]) -> argparse.Namespace:
     p.add_argument("--keep", action="store_true", help="real run: keep the namespace for inspection")
     p.add_argument("--workdir", default=os.path.join("/tmp", "kubeadp-system-%d" % os.getpid()))
     p.add_argument("--report-dir", default=os.path.join(HERE, "..", "reports"))
-    p.add_argument("--engines", default="agy,claude,opencode")
+    p.add_argument("--engines", default="antigravity,claude,opencode")
     p.add_argument("--skip-matrix", action="store_true", help="skip the coverage-hole gate (development only)")
     args = p.parse_args(argv)
     args.engine_list = [e for e in args.engines.split(",") if e]

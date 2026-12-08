@@ -25,10 +25,10 @@ func TestResolveDefaultEngine(t *testing.T) {
 		want string
 	}{
 		{"agent engine wins", agentConfig{engine: ptr.To(kubeadpv1alpha1.AgentEngineClaude)}, "claude"},
-		{"worker default when no agent engine", agentConfig{worker: &kubeadpv1alpha1.WorkerConfig{DefaultEngine: ptr.To(kubeadpv1alpha1.AgentEngineAgy)}}, "agy"},
+		{"worker default when no agent engine", agentConfig{worker: &kubeadpv1alpha1.WorkerConfig{DefaultEngine: ptr.To(kubeadpv1alpha1.AgentEngineAntigravity)}}, "antigravity"},
 		{"platform default when nothing set", agentConfig{}, "opencode"},
 		{"empty agent engine falls through to worker", agentConfig{engine: ptr.To(kubeadpv1alpha1.AgentEngine("")), worker: &kubeadpv1alpha1.WorkerConfig{DefaultEngine: ptr.To(kubeadpv1alpha1.AgentEngineOpenCode)}}, "opencode"},
-		{"agent engine beats worker", agentConfig{engine: ptr.To(kubeadpv1alpha1.AgentEngineAgy), worker: &kubeadpv1alpha1.WorkerConfig{DefaultEngine: ptr.To(kubeadpv1alpha1.AgentEngineClaude)}}, "agy"},
+		{"agent engine beats worker", agentConfig{engine: ptr.To(kubeadpv1alpha1.AgentEngineAntigravity), worker: &kubeadpv1alpha1.WorkerConfig{DefaultEngine: ptr.To(kubeadpv1alpha1.AgentEngineClaude)}}, "antigravity"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -87,7 +87,7 @@ func TestApplyOrchestrator_SessionEngineAlwaysAgentEngine(t *testing.T) {
 		{"no supervisor, default engine", false, agentConfig{}, "opencode"},
 		{"with supervisor, default engine", true, agentConfig{}, "opencode"},
 		{"no supervisor, agent engine", false, agentConfig{engine: ptr.To(kubeadpv1alpha1.AgentEngineClaude)}, "claude"},
-		{"with supervisor, agent engine", true, agentConfig{engine: ptr.To(kubeadpv1alpha1.AgentEngineAgy)}, "agy"},
+		{"with supervisor, agent engine", true, agentConfig{engine: ptr.To(kubeadpv1alpha1.AgentEngineAntigravity)}, "antigravity"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

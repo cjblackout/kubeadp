@@ -1,8 +1,8 @@
-//! Per-run message queue for the agy send-message mid-run emulation
+//! Per-run message queue for the antigravity send-message mid-run emulation
 //! (design E4, B3).
 //!
 //! The claude PTY engines deliver a message into a live session directly; a
-//! batch engine such as agy has no live prompt channel once a turn is
+//! batch engine such as antigravity has no live prompt channel once a turn is
 //! running. The emulation layer therefore keeps a per-run queue stored in
 //! `a2a_message` table (origin/sender 'api') or lazily imported from legacy
 //! worktree files.

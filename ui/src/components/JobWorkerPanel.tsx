@@ -1,4 +1,4 @@
-import type { Job } from '../api/client';
+import { engineDisplayName, type Job } from '../api/client';
 
 function fmt(t?: string) {
   if (!t) return '-';
@@ -13,7 +13,7 @@ export function JobWorkerPanel({ job }: { job: Job }) {
   const rows: [string, React.ReactNode][] = [
     ['Job ID', <span className="font-mono">{job.jobId}</span>],
     ['Status', w.status || '-'],
-    ['Engine', w.engine || '-'],
+    ['Engine', w.engine ? engineDisplayName(w.engine) : '-'],
     ['Model', w.model || '-'],
     ['Started', fmt(w.startedAt)],
     ['Finished', fmt(w.finishedAt)],

@@ -4,7 +4,7 @@ This document specifies the security boundaries, network access controls, creden
 
 ## Trust Model
 
-The `kubeadp-agent` server executes arbitrary code and terminal commands inside local Git worktrees via the `agy` agent running with `--dangerously-skip-permissions`. Callers with access to the API possess full execution privileges within the container environment.
+The `kubeadp-agent` server executes arbitrary code and terminal commands inside local Git worktrees via the `antigravity` agent running with `--dangerously-skip-permissions`. Callers with access to the API possess full execution privileges within the container environment.
 
 ## Authentication and Network Exposure
 
@@ -17,13 +17,13 @@ The HTTP API server is independently authenticated at the application layer: the
 
 ## Remote Control Daemon Exposure
 
-The `remote-control` subcommand group controls the background daemon of the server's `agy` installation (`agy remote-control serve`). When active, this daemon exposes the host machine's `agy` instance—which runs with permissions auto-approved—to anyone logged in to the associated Google account on Antigravity (`https://antigravity.google.com`).
+The `remote-control` subcommand group controls the background daemon of the server's `antigravity` installation (`antigravity remote-control serve`). When active, this daemon exposes the host machine's `antigravity` instance—which runs with permissions auto-approved—to anyone logged in to the associated Google account on Antigravity (`https://antigravity.google.com`).
 
 Enabling remote control is gated by the `AGENT_RUN_REMOTE_CONTROL` environment variable on the server. `POST /api/v1/remote-control/enable` (`agent-run remote-control enable`) is refused with HTTP 403 (`remote_control_disabled`) unless `AGENT_RUN_REMOTE_CONTROL` is explicitly set to `1` or `true` (case-insensitive). The `disable` and `status` operations remain available without the gate.
 
 ## Credential Handling
 
-- **agy OAuth state**: Stored under `/home/agent/.gemini/antigravity-cli` on the persistent home volume. The client never transmits credential tokens over the HTTP API during `agent-run auth`; `agy` directly writes tokens to the server's filesystem upon receiving the authorization code.
+- **antigravity OAuth state**: Stored under `/home/agent/.gemini/antigravity-cli` on the persistent home volume. The client never transmits credential tokens over the HTTP API during `agent-run auth`; `antigravity` directly writes tokens to the server's filesystem upon receiving the authorization code.
 - **Git credentials**: Read-only GitHub PAT supplied via the `GH_TOKEN` environment variable from Kubernetes secret `gh-kubeoc-token`. Git operations can clone and fetch from repositories but cannot push commits or create remote branches.
 - **Environment extraction**: `agent-run init --from-env <VAR> --to <PATH>` extracts designated environment variables to disk with strict `0600` permissions.
 

@@ -139,22 +139,22 @@ fn fmt_uptime(secs: u64) -> String {
 // ---------------------------------------------------------------------------
 
 fn config_section(config: &Config) -> (Value, Vec<String>) {
-    let agy_exists = config.agy_path.is_file();
-    let agy_executable = agy_exists
-        && std::fs::metadata(&config.agy_path)
+    let antigravity_exists = config.antigravity_path.is_file();
+    let antigravity_executable = antigravity_exists
+        && std::fs::metadata(&config.antigravity_path)
             .map(|m| m.permissions().mode() & 0o111 != 0)
             .unwrap_or(false);
 
     // The engine new jobs default to (explicit config, else the job role
-    // default agy) and that engine's binary, probed like the agy one.
+    // default antigravity) and that engine's binary, probed like the antigravity one.
     let default_engine = config
         .default_engine
         .clone()
-        .unwrap_or_else(|| "agy".to_string());
+        .unwrap_or_else(|| "antigravity".to_string());
     let default_engine_path: &std::path::Path = match default_engine.as_str() {
         "claude" => &config.claude_path,
         "opencode" => &config.opencode_path,
-        _ => &config.agy_path,
+        _ => &config.antigravity_path,
     };
     let default_engine_exists = default_engine_path.is_file();
     let default_engine_executable = default_engine_exists
@@ -237,10 +237,10 @@ fn config_section(config: &Config) -> (Value, Vec<String>) {
         no_p.as_deref().unwrap_or("none")
     ));
     lines.push(format!(
-        "  agy: {} ({})",
-        config.agy_path.display(),
-        if agy_exists {
-            if agy_executable {
+        "  antigravity: {} ({})",
+        config.antigravity_path.display(),
+        if antigravity_exists {
+            if antigravity_executable {
                 "ok"
             } else {
                 "not executable"
@@ -293,9 +293,9 @@ fn config_section(config: &Config) -> (Value, Vec<String>) {
                 "https_proxy": https_p,
                 "no_proxy": no_p,
             },
-            "agy_path": config.agy_path.display().to_string(),
-            "agy_path_exists": agy_exists,
-            "agy_path_executable": agy_executable,
+            "antigravity_path": config.antigravity_path.display().to_string(),
+            "antigravity_path_exists": antigravity_exists,
+            "antigravity_path_executable": antigravity_executable,
             "default_engine": default_engine,
             "default_engine_path": default_engine_path.display().to_string(),
             "default_engine_path_exists": default_engine_exists,
@@ -574,7 +574,7 @@ fn sandbox_section(config: &Config) -> (Value, Vec<String>) {
 
 /// Presence + credential-file mtime, using exactly the paths `auth.rs`
 /// checks: `$HOME/.gemini/oauth_creds.json` or
-/// `$HOME/.gemini/antigravity-cli/antigravity-oauth-token`. No agy spawn,
+/// `$HOME/.gemini/antigravity-cli/antigravity-oauth-token`. No antigravity spawn,
 /// no network -- files only. Credential contents are never read or printed.
 fn cred_presence() -> (bool, Option<DateTime<Utc>>) {
     let present = crate::core::auth::server_credentials_valid();

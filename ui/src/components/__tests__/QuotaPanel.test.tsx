@@ -86,7 +86,7 @@ describe('QuotaPanel (presentational)', () => {
     expect(screen.getByText('native')).toBeInTheDocument();
     // both snapshots report via passive
     expect(screen.getAllByText('via passive').length).toBe(2);
-    // spend-only snapshot (agy, source none) shows its note
+    // spend-only snapshot (antigravity, source none) shows its note
     expect(screen.getByText('not measurable')).toBeInTheDocument();
     expect(screen.getByText('no upstream limit reported')).toBeInTheDocument();
   });

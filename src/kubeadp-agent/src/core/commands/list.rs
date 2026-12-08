@@ -10,14 +10,14 @@ use crate::core::job::{compute_and_persist_status, list_jobs, JobMetadata, JobSt
 use crate::core::output::CommandOutput;
 
 /// The engines a job row can report. Legacy rows (written before engine
-/// selection existed) have `engine == None` and are agy jobs by definition
-/// (the same default `compute_status` applies), so `agy` matches both explicit
-/// agy rows and `None`/legacy rows.
-const VALID_ENGINES: &[&str] = &["agy", "claude", "opencode"];
+/// selection existed) have `engine == None` and are antigravity jobs by definition
+/// (the same default `compute_status` applies), so `antigravity` matches both explicit
+/// antigravity rows and `None`/legacy rows.
+const VALID_ENGINES: &[&str] = &["antigravity", "claude", "opencode"];
 
 /// The effective engine label of a job row for display and filtering.
 fn effective_engine(job: &JobMetadata) -> &str {
-    job.engine.as_deref().unwrap_or("agy")
+    job.engine.as_deref().unwrap_or("antigravity")
 }
 
 /// Parses the `--engine` value (blank/absent = no filter). An unrecognized
@@ -139,8 +139,8 @@ pub fn run_filtered(
         Some(set) => rows.into_iter().filter(|(_, s)| set.contains(s)).collect(),
         None => rows,
     };
-    // Engine filter (ANDs with project and status). `agy` also matches
-    // legacy `engine IS NULL` rows, which are agy jobs by definition.
+    // Engine filter (ANDs with project and status). `antigravity` also matches
+    // legacy `engine IS NULL` rows, which are antigravity jobs by definition.
     let engine_filter = parse_engine_filter(&args.engine)?;
     let rows: Vec<(JobMetadata, JobStatus)> = match &engine_filter {
         Some(engine) => rows
@@ -192,7 +192,7 @@ pub fn run_filtered(
         // ("[agent-run ref <job_id>#<n>]"): strip it so the table shows the
         // user's own text (rows are identified by job id anyway).
         let prompt_source =
-            crate::core::agy_conversations::strip_ref_line(prompt_source, &job.job_id);
+            crate::core::antigravity_conversations::strip_ref_line(prompt_source, &job.job_id);
         let one_line_prompt = prompt_source.replace(['\n', '\r', '\t'], " ");
         let truncated_prompt = if one_line_prompt.chars().count() > 45 {
             let s: String = one_line_prompt.chars().take(42).collect();
@@ -331,7 +331,7 @@ mod tests {
 
     /// Builds a `JobMetadata` row (pid None, so `compute_status` classifies
     /// it from exit code + log, never as Running) and writes the given
-    /// terminal-success `agy` line to its log when `Some`.
+    /// terminal-success `antigravity` line to its log when `Some`.
     fn save_job(
         state_root: &std::path::Path,
         job_id: &str,
@@ -607,22 +607,30 @@ mod tests {
             ..Default::default()
         };
 
-        // Three rows: a legacy agy (engine NULL), an explicit agy, and a
-        // claude. The agy rows carry an agy SUCCESS line (status Done); the
+        // Three rows: a legacy antigravity (engine NULL), an explicit antigravity, and a
+        // claude. The antigravity rows carry an antigravity SUCCESS line (status Done); the
         // claude row carries a claude stream-json success `result` line (its
         // own taxonomy, status Done).
-        let agy_done = r#"{"conversation_id":"c1","status":"SUCCESS","response":"ok"}"#;
+        let antigravity_done = r#"{"conversation_id":"c1","status":"SUCCESS","response":"ok"}"#;
         let claude_done = r#"{"type":"result","subtype":"success","is_error":false,"result":"ok","session_id":"c1"}"#;
         save_engine_job(&state_dir, "engjob01", 0, None);
-        save_engine_job(&state_dir, "engjob02", 0, Some("agy"));
+        save_engine_job(&state_dir, "engjob02", 0, Some("antigravity"));
         save_engine_job(&state_dir, "engjob03", 0, Some("claude"));
         let log_dir = JobMetadata::log_dir(&state_dir);
         std::fs::create_dir_all(&log_dir).unwrap();
-        std::fs::write(JobMetadata::log_path(&state_dir, "engjob01"), agy_done).unwrap();
-        std::fs::write(JobMetadata::log_path(&state_dir, "engjob02"), agy_done).unwrap();
+        std::fs::write(
+            JobMetadata::log_path(&state_dir, "engjob01"),
+            antigravity_done,
+        )
+        .unwrap();
+        std::fs::write(
+            JobMetadata::log_path(&state_dir, "engjob02"),
+            antigravity_done,
+        )
+        .unwrap();
         std::fs::write(JobMetadata::log_path(&state_dir, "engjob03"), claude_done).unwrap();
 
-        // Unfiltered: every row carries its ENGINE cell (agy defaults for the
+        // Unfiltered: every row carries its ENGINE cell (antigravity defaults for the
         // legacy row), in the expected column position (field 7).
         let out = run(
             &config,
@@ -635,8 +643,8 @@ mod tests {
         .unwrap();
         let text = out.stdout_lines.join("\n");
         for (id, expected_engine) in [
-            ("engjob01", "agy"),
-            ("engjob02", "agy"),
+            ("engjob01", "antigravity"),
+            ("engjob02", "antigravity"),
             ("engjob03", "claude"),
         ] {
             let row = text
@@ -664,12 +672,12 @@ mod tests {
         assert_eq!(jobs.len(), 1);
         assert_eq!(jobs[0]["job_id"], "engjob03");
 
-        // --engine agy keeps both the explicit and the legacy (NULL) rows.
+        // --engine antigravity keeps both the explicit and the legacy (NULL) rows.
         let out = run(
             &config,
             &ListArgs {
                 project: None,
-                engine: Some("agy".to_string()),
+                engine: Some("antigravity".to_string()),
                 status: Vec::new(),
             },
         )

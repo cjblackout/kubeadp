@@ -72,8 +72,8 @@ func (h *AgentWorkerHandler) resolveAgentClient(ctx context.Context, namespace, 
 	return adpClient, &agent, nil
 }
 
-// agyQueryTimeout bounds the worker calls that shell out to the agy CLI.
-const agyQueryTimeout = 20 * time.Second
+// antigravityQueryTimeout bounds the worker calls that shell out to the Antigravity CLI.
+const antigravityQueryTimeout = 20 * time.Second
 
 // engineName returns the Agent's engine id as a string (empty when unset).
 func engineName(agent *kubeadpv1alpha1.Agent) string {
@@ -83,21 +83,21 @@ func engineName(agent *kubeadpv1alpha1.Agent) string {
 	return string(*agent.Spec.Engine)
 }
 
-// usesAgy reports whether the Agent's engine is agy.
-func usesAgy(agent *kubeadpv1alpha1.Agent) bool {
-	return agent != nil && agent.Spec.Engine != nil && *agent.Spec.Engine == kubeadpv1alpha1.AgentEngineAgy
+// usesAntigravity reports whether the Agent's engine is antigravity.
+func usesAntigravity(agent *kubeadpv1alpha1.Agent) bool {
+	return agent != nil && agent.Spec.Engine != nil && *agent.Spec.Engine == kubeadpv1alpha1.AgentEngineAntigravity
 }
 
 // writeEngineUnsupported answers 501 with the standard error shape when the
-// agent's engine does not support an agy-only surface (auth).
+// agent's engine does not support an antigravity-only surface (auth).
 func writeEngineUnsupported(w http.ResponseWriter, surface, engine string) {
 	writeError(w, http.StatusNotImplemented, "WorkerError",
-		fmt.Sprintf("%s is not supported by engine %s", surface, engine))
+		fmt.Sprintf("%s is not supported by engine %s", surface, kubeadpv1alpha1.EngineDisplayName(engine)))
 }
 
 // engineSurfaceSupported reports whether the Agent's engine supports the
 // surface identified by `surface`. The auth surface (NATIVE login) is served
-// by agy (its own OAuth flow), opencode (`opencode auth login` device-code
+// by antigravity (its own OAuth flow), opencode (`opencode auth login` device-code
 // flow) and claude (`claude auth login` PTY flow): the worker proxies it and
 // the engine's own login facility answers. Remote control is NOT gated here:
 // every engine dispatches it natively through the worker's Engine trait, so
@@ -109,7 +109,7 @@ func engineSurfaceSupported(agent *kubeadpv1alpha1.Agent, surface string) bool {
 	switch surface {
 	case "auth":
 		switch *agent.Spec.Engine {
-		case kubeadpv1alpha1.AgentEngineAgy,
+		case kubeadpv1alpha1.AgentEngineAntigravity,
 			kubeadpv1alpha1.AgentEngineOpenCode,
 			kubeadpv1alpha1.AgentEngineClaude:
 			return true
@@ -117,7 +117,7 @@ func engineSurfaceSupported(agent *kubeadpv1alpha1.Agent, surface string) bool {
 			return false
 		}
 	case "remote-control":
-		return *agent.Spec.Engine == kubeadpv1alpha1.AgentEngineAgy
+		return *agent.Spec.Engine == kubeadpv1alpha1.AgentEngineAntigravity
 	default:
 		return true
 	}
@@ -174,7 +174,7 @@ func (h *AgentWorkerHandler) Models(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), agyQueryTimeout)
+	ctx, cancel := context.WithTimeout(r.Context(), antigravityQueryTimeout)
 	defer cancel()
 	models, err := client.Models(ctx)
 	if err != nil {
@@ -198,7 +198,7 @@ func (h *AgentWorkerHandler) Quota(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), agyQueryTimeout)
+	ctx, cancel := context.WithTimeout(r.Context(), antigravityQueryTimeout)
 	defer cancel()
 	quota, err := client.Quota(ctx, fresh)
 	if err != nil {
@@ -256,7 +256,7 @@ func (h *AgentWorkerHandler) QuotaRefresh(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), agyQueryTimeout)
+	ctx, cancel := context.WithTimeout(r.Context(), antigravityQueryTimeout)
 	defer cancel()
 	refreshed, err := client.RefreshQuota(ctx, req)
 	if err != nil {

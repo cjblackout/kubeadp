@@ -61,7 +61,7 @@ def _ensure_agent(
         repo_url = f"{gitea_url}/{creds[0]}/j1-proj.git" if creds else f"{gitea_url}/j1-proj.git"
         imgs = truth.agent_image()
         spec: Dict[str, Any] = {
-            "engine": "agy",
+            "engine": "antigravity",
             "workspaceDir": workdir,
             "contexts": [
                 {
@@ -95,7 +95,7 @@ def _ensure_orchestrator_and_sessions(
             orch_name,
             namespace,
             {
-                "engine": "agy",
+                "engine": "antigravity",
                 "role": "orchestrator",
                 "workspaceDir": workdir,
                 "orchestrator": {},
@@ -127,7 +127,7 @@ def _ensure_conditions_agent(
             cond_name,
             namespace,
             {
-                "engine": "agy",
+                "engine": "antigravity",
                 "role": "orchestrator",
                 "workspaceDir": workdir,
                 "orchestrator": {
@@ -191,7 +191,7 @@ def _ensure_j1_job(
         namespace=namespace,
         spec=spec,
         scenario="j1_edit",
-        engine="agy",
+        engine="antigravity",
         prompt=description,
     )
 
@@ -214,7 +214,7 @@ def _ensure_empty_todo_job(
         namespace=namespace,
         spec={"agentRef": {"name": agent_name}, "description": description},
         scenario="j6_todo_empty",
-        engine="agy",
+        engine="antigravity",
         prompt=description,
     )
 
@@ -349,7 +349,7 @@ def _collect_fixture(
 
     worker_obj: Dict[str, Any] = {
         "status": worker_cr.get("status") or worker_api.get("status") or "done",
-        "engine": worker_cr.get("engine") or worker_api.get("engine") or "agy",
+        "engine": worker_cr.get("engine") or worker_api.get("engine") or "antigravity",
         "model": worker_cr.get("model") or worker_api.get("model") or "",
         "branch": worker_cr.get("branch") or worker_api.get("branch") or "",
         "commit": worker_cr.get("commit") or worker_api.get("commit") or "",

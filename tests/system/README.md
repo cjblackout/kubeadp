@@ -42,7 +42,7 @@ tests/system/
     j10_access.py    J10, 8 cases (viewer/operator/admin RBAC + share links)
     j11_health.py    J11, 4 cases (CPU limit, concurrency, no restarts, latency)
   mocks/
-    agy claude opencode   mock engine binaries (real CLI + HTTP + output formats)
+    antigravity claude opencode   mock engine binaries (real CLI + HTTP + output formats)
     common.py scenarios.py
     samples/               recorded real-engine samples (see samples/README.md)
   reports/             system-<mode>-<stamp>.{json,junit.xml}
@@ -59,7 +59,7 @@ python3 tests/system/runner/run.py --fake
 
 # real cluster (kubectl context + API):
 KUBEADP_API_BASE=https://... KUBEADP_API_TOKEN=*** python3 tests/system/runner/run.py
-make system-test SYSTEM_TEST_ARGS="--only J1-02 --engines agy"
+make system-test SYSTEM_TEST_ARGS="--only J1-02 --engines antigravity"
 
 # helpers
 make system-matrix     # regenerate matrix.yaml from CRDs/routes/CLI/UI + hole check
@@ -67,12 +67,12 @@ make system-lint       # rules 1 & 4
 ```
 
 Options for `run.py`: `--only <substring>` (repeatable), `--self-proof`,
-`--fake`, `--engines agy,claude,opencode`, `--namespace <ns>`,
+`--fake`, `--engines antigravity,claude,opencode`, `--namespace <ns>`,
 `--skip-matrix`. Reports land in `tests/system/reports/`.
 
 The mock engines reach the worker pod through the product's existing
 mechanisms only — no test-only switches in product code: the Agent's
-`spec.extraVolumes`/`spec.extraVolumeMounts` (or `AGENT_RUN_{AGY,CLAUDE,OPENCODE}_PATH`)
+`spec.extraVolumes`/`spec.extraVolumeMounts` (or `AGENT_RUN_{ANTIGRAVITY,CLAUDE,OPENCODE}_PATH`)
 carry the mock binaries to `/tools/`.
 
 ## What `--self-proof` proves

@@ -492,7 +492,7 @@ func TestActionRefreshesFinishedWorkerStatus(t *testing.T) {
 	fw.AddJob(&kubeadp.Job{
 		JobID:          jobID,
 		Status:         "done",
-		Engine:         "agy",
+		Engine:         "antigravity",
 		Commit:         "c0ffee123",
 		Commits:        []string{"c0ffee123"},
 		ElapsedSeconds: 42,
@@ -511,7 +511,7 @@ func TestActionRefreshesFinishedWorkerStatus(t *testing.T) {
 			JobID: jobID,
 			Worker: &kubeadpv1alpha1.WorkerJobStatus{
 				Status:     "done",
-				Engine:     "agy",
+				Engine:     "antigravity",
 				Result:     "the job's answer",
 				Usage:      &kubeadpv1alpha1.TokenUsage{Input: 100, Output: 200},
 				Cost:       "0.000015",
@@ -586,7 +586,7 @@ func TestFinishedActionWithGoneWorkerKeepsStatus(t *testing.T) {
 	// but the worker reports no commit of its own after it (or has lost the job).
 	// The reconcile must not error and must not clobber the already-known commit.
 	const jobID = "job-gone"
-	fw.AddJob(&kubeadp.Job{JobID: jobID, Status: "done", Engine: "agy"})
+	fw.AddJob(&kubeadp.Job{JobID: jobID, Status: "done", Engine: "antigravity"})
 	knownObserved := metav1.NewTime(time.Now().Add(-1 * time.Minute))
 	job := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: "test-job", Namespace: "default"},

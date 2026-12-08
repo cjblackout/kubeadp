@@ -51,7 +51,7 @@
 //! [worker]
 //!   workspace_root          -> AGENT_RUN_WORKSPACE_ROOT
 //!   jobs_dir_name           -> AGENT_RUN_JOBS_DIR_NAME
-//!   agy_path                -> AGENT_RUN_AGY_PATH
+//!   antigravity_path                -> AGENT_RUN_ANTIGRAVITY_PATH
 //!   claude_path             -> AGENT_RUN_CLAUDE_PATH
 //!   opencode_path           -> AGENT_RUN_OPENCODE_PATH
 //!   default_model           -> AGENT_RUN_DEFAULT_MODEL
@@ -78,7 +78,7 @@
 //!   remote_control_check_secs -> AGENT_RUN_REMOTE_CONTROL_CHECK_SECS
 //!   default_engine          -> AGENT_RUN_DEFAULT_ENGINE
 //!   api_listen              -> AGENT_RUN_API_LISTEN
-//!   agy_mcp_source          -> AGENT_RUN_AGY_MCP_SOURCE
+//!   antigravity_mcp_source          -> AGENT_RUN_ANTIGRAVITY_MCP_SOURCE
 //!   a2a_interrupt_min_secs  -> AGENT_RUN_A2A_INTERRUPT_MIN_SECS
 //!   a2a_live_stdin          -> AGENT_RUN_A2A_LIVE_STDIN
 //!   a2a_live_idle_secs      -> AGENT_RUN_A2A_LIVE_IDLE_SECS
@@ -310,7 +310,7 @@ fn var_for_section_key(section: &str, key: &str) -> Option<String> {
         // --- [worker]: the agent-run API daemon ---
         ("worker", "workspace_root") => Some("AGENT_RUN_WORKSPACE_ROOT".to_string()),
         ("worker", "jobs_dir_name") => Some("AGENT_RUN_JOBS_DIR_NAME".to_string()),
-        ("worker", "agy_path") => Some("AGENT_RUN_AGY_PATH".to_string()),
+        ("worker", "antigravity_path") => Some("AGENT_RUN_ANTIGRAVITY_PATH".to_string()),
         ("worker", "claude_path") => Some("AGENT_RUN_CLAUDE_PATH".to_string()),
         ("worker", "opencode_path") => Some("AGENT_RUN_OPENCODE_PATH".to_string()),
         ("worker", "default_model") => Some("AGENT_RUN_DEFAULT_MODEL".to_string()),
@@ -341,7 +341,9 @@ fn var_for_section_key(section: &str, key: &str) -> Option<String> {
         }
         ("worker", "default_engine") => Some("AGENT_RUN_DEFAULT_ENGINE".to_string()),
         ("worker", "api_listen") => Some("AGENT_RUN_API_LISTEN".to_string()),
-        ("worker", "agy_mcp_source") => Some("AGENT_RUN_AGY_MCP_SOURCE".to_string()),
+        ("worker", "antigravity_mcp_source") => {
+            Some("AGENT_RUN_ANTIGRAVITY_MCP_SOURCE".to_string())
+        }
         ("worker", "a2a_interrupt_min_secs") => {
             Some("AGENT_RUN_A2A_INTERRUPT_MIN_SECS".to_string())
         }
@@ -475,7 +477,7 @@ fn section_keys(section: &str) -> Vec<&'static str> {
         "worker" => vec![
             "workspace_root",
             "jobs_dir_name",
-            "agy_path",
+            "antigravity_path",
             "claude_path",
             "opencode_path",
             "default_model",
@@ -501,7 +503,7 @@ fn section_keys(section: &str) -> Vec<&'static str> {
             "remote_control_autostart",
             "remote_control_check_secs",
             "api_listen",
-            "agy_mcp_source",
+            "antigravity_mcp_source",
             "default_engine",
             "a2a_interrupt_min_secs",
             "a2a_ack_secs",
@@ -923,8 +925,19 @@ a2a_echo = false
     fn test_non_scalar_value_is_error() {
         let err = parse_config_toml("test.toml", "[worker]\nmax_parallel = [1, 2]\n").unwrap_err();
         assert!(err.contains("must be a scalar"), "{err}");
-        let err2 = parse_config_toml("test.toml", "[worker]\nagy_path = { a = 1 }\n").unwrap_err();
+        let err2 =
+            parse_config_toml("test.toml", "[worker]\nantigravity_path = { a = 1 }\n").unwrap_err();
         assert!(err2.contains("must be a scalar"), "{err2}");
+    }
+
+    #[test]
+    fn test_antigravity_config_keys_accepted() {
+        for key in ["antigravity_path", "antigravity_mcp_source"] {
+            parse_config_toml("test.toml", &format!("[worker]\n{key} = \"x\"\n"))
+                .unwrap_or_else(|e| panic!("{key}: {e}"));
+        }
+        let err = parse_config_toml("test.toml", "[worker]\nunknown_key = \"x\"\n").unwrap_err();
+        assert!(err.contains("unknown"), "{err}");
     }
 
     #[test]
@@ -1051,7 +1064,7 @@ a2a_echo = false
         // E1: per-role engine selection defaults (precedence level 3).
         let vars = parse(
             "[worker]\ndefault_engine = \"claude\"\n\
-             [orchestrator]\ndefault_session_engine = \"agy\"\n",
+             [orchestrator]\ndefault_session_engine = \"antigravity\"\n",
         );
         assert_eq!(
             vars.get("AGENT_RUN_DEFAULT_ENGINE").map(|s| s.as_str()),
@@ -1060,7 +1073,7 @@ a2a_echo = false
         assert_eq!(
             vars.get("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE")
                 .map(|s| s.as_str()),
-            Some("agy")
+            Some("antigravity")
         );
     }
 

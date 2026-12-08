@@ -13,7 +13,7 @@ use crate::core::output::CommandOutput;
 pub use crate::core::job::get_process_start_time;
 
 /// Returns the basename stem of a configured engine path (e.g.
-/// `/usr/local/libexec/agy` -> `agy`, `/usr/local/bin/claude` -> `claude`, a
+/// `/usr/local/libexec/antigravity` -> `antigravity`, `/usr/local/bin/claude` -> `claude`, a
 /// fake test script -> its filename), lowercased. The stem is the token the
 /// cmdline match compares against, since the configured path may be a
 /// symlink/copy (in tests the fake harness has an arbitrary temp filename).
@@ -27,7 +27,7 @@ fn engine_stem(path: &Path) -> String {
 /// Sends `SIG<sig_name>` (e.g. "TERM", "KILL") to `pid`.
 ///
 /// Jobs always run as the server's own process user, so a direct `libc::kill()`
-/// is always permitted. The process group is signaled first (the agy child is a
+/// is always permitted. The process group is signaled first (the antigravity child is a
 /// session/process-group leader, see `detached_session`), falling back to the
 /// single PID when the group no longer exists (ESRCH).
 /// Extracts executable/command basenames from a NUL-separated `/proc/<pid>/cmdline`
@@ -90,7 +90,7 @@ pub(crate) fn cmdline_matches_expected_targets(cmdline: &[u8], expected: &[&str]
         }
     }
 
-    // 3. Interpreter / shell invocation (`sh /tmp/.../fake-agy.sh` or `sh -c "sleep 30"`).
+    // 3. Interpreter / shell invocation (`sh /tmp/.../fake-antigravity.sh` or `sh -c "sleep 30"`).
     let argv0_base = Path::new(args[0])
         .file_name()
         .and_then(OsStr::to_str)
@@ -127,7 +127,7 @@ pub(crate) fn cmdline_matches_expected_targets(cmdline: &[u8], expected: &[&str]
 /// Lightweight sanity check to guard against PID reuse before signaling.
 ///
 /// Verifies `/proc/<pid>/cmdline` or `/proc/<pid>/exe` still looks like an expected
-/// agent process: the engine the job actually used (`agy` for agy jobs, the
+/// agent process: the engine the job actually used (`antigravity` for antigravity jobs, the
 /// `claude` harness for claude jobs, `opencode` for opencode jobs), the
 /// always-on `sandbox-exec` wrapper every engine runs under, the
 /// `agent-run`/`kubeadp-agent` launchers, or test runner processes like `sleep`.
@@ -139,11 +139,11 @@ pub(crate) fn cmdline_matches_expected_targets(cmdline: &[u8], expected: &[&str]
 /// substring cannot masquerade as one. Fails closed (`false`) when neither
 /// `/proc/<pid>/cmdline` nor `/proc/<pid>/exe` can be inspected.
 pub(crate) fn is_pid_plausible_job_process(config: &Config, pid: u32) -> bool {
-    let agy_stem = engine_stem(&config.agy_path);
+    let antigravity_stem = engine_stem(&config.antigravity_path);
     let claude_stem = engine_stem(&config.claude_path);
     let opencode_stem = engine_stem(&config.opencode_path);
     let mut expected: Vec<&str> = vec![
-        "agy",
+        "antigravity",
         "claude",
         "opencode",
         "sandbox-exec",
@@ -153,8 +153,8 @@ pub(crate) fn is_pid_plausible_job_process(config: &Config, pid: u32) -> bool {
         "agent_core",
         "sleep",
     ];
-    if !agy_stem.is_empty() {
-        expected.push(agy_stem.as_str());
+    if !antigravity_stem.is_empty() {
+        expected.push(antigravity_stem.as_str());
     }
     if !claude_stem.is_empty() {
         expected.push(claude_stem.as_str());
@@ -552,22 +552,22 @@ mod tests {
     }
 
     #[test]
-    fn test_plausibility_accepts_real_claude_and_agy_launch_shapes() {
+    fn test_plausibility_accepts_real_claude_and_antigravity_launch_shapes() {
         // Defect 1 (S1): a claude job's recorded PID is the always-on
         // `sandbox-exec` wrapper (`sandbox-exec --policy <file> --
         // /usr/local/bin/claude --dangerously-skip-permissions -p ...`), and
-        // the old name-only check (`agy`/`agent-run`/`sleep`) rejected it,
+        // the old name-only check (`antigravity`/`agent-run`/`sleep`) rejected it,
         // so `agent-run kill` refused and the job kept running. The check must
         // accept the engine launch target the JOB actually used: the claude
-        // harness, the agy binary, and the wrapping sandbox-exec (whose cmdline
+        // harness, the antigravity binary, and the wrapping sandbox-exec (whose cmdline
         // names the wrapped engine).
         let dir = tempfile::tempdir().unwrap();
         let sandbox_exec = write_sleep_script(dir.path(), "sandbox-exec");
         let claude = write_sleep_script(dir.path(), "claude");
-        let agy = write_sleep_script(dir.path(), "agy");
+        let antigravity = write_sleep_script(dir.path(), "antigravity");
 
         let config = Config {
-            agy_path: agy.clone(),
+            antigravity_path: antigravity.clone(),
             claude_path: claude.clone(),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
@@ -616,18 +616,18 @@ mod tests {
         );
         reap_child(claude_child);
 
-        // The agy child itself (agy engine).
-        let agy_child = Command::new(&agy)
+        // The antigravity child itself (antigravity engine).
+        let antigravity_child = Command::new(&antigravity)
             .arg("--mode")
             .arg("accept-edits")
             .spawn()
-            .expect("spawn agy child");
+            .expect("spawn antigravity child");
         std::thread::sleep(Duration::from_millis(50));
         assert!(
-            is_pid_plausible_job_process(&config, agy_child.id()),
-            "an agy child must look like a job process"
+            is_pid_plausible_job_process(&config, antigravity_child.id()),
+            "an antigravity child must look like a job process"
         );
-        reap_child(agy_child);
+        reap_child(antigravity_child);
     }
 
     #[test]
@@ -635,7 +635,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let claude = write_sleep_script(dir.path(), "claude");
         let config = Config {
-            agy_path: dir.path().join("agy"),
+            antigravity_path: dir.path().join("antigravity"),
             claude_path: claude.clone(),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
@@ -1324,7 +1324,7 @@ mod tests {
     #[test]
     fn test_cmdline_matches_expected_targets_rejects_argument_substrings() {
         let expected = &[
-            "agy",
+            "antigravity",
             "claude",
             "sandbox-exec",
             "agent-run",
@@ -1332,10 +1332,10 @@ mod tests {
             "sleep",
         ];
 
-        // Unrelated command whose arguments contain "claude", "agy", or "sleep"
+        // Unrelated command whose arguments contain "claude", "antigravity", or "sleep"
         // as path segments or flag values must NOT match.
         let unrelated_python =
-            b"python3\0/workspace/claude-eval/run_agy_benchmark.py\0--sleep=10\0";
+            b"python3\0/workspace/claude-eval/run_antigravity_benchmark.py\0--sleep=10\0";
         assert!(
             !cmdline_matches_expected_targets(unrelated_python, expected),
             "argument substring must not match as a job process"
@@ -1355,10 +1355,10 @@ mod tests {
             b"/usr/local/bin/kubeadp-agent\0sandbox-exec\0--policy\0/tmp/p.json\0--\0/usr/bin/env\0claude\0";
         assert!(cmdline_matches_expected_targets(sandbox_wrapped, expected));
 
-        let sh_fake_agy = b"/bin/sh\0/tmp/test/fake-agy.sh\0--print\0";
+        let sh_fake_antigravity = b"/bin/sh\0/tmp/test/fake-antigravity.sh\0--print\0";
         assert!(cmdline_matches_expected_targets(
-            sh_fake_agy,
-            &["agy", "fake-agy.sh"]
+            sh_fake_antigravity,
+            &["antigravity", "fake-antigravity.sh"]
         ));
 
         let sh_c_sleep = b"sh\0-c\0sleep 30\0";

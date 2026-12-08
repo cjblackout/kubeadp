@@ -148,22 +148,22 @@ QUOTA_MARKERS = [
 
 # ---------------------------------------------------------------------------
 # J5/J6 engine capability matrix.
-# Flags mirror src/kubeadp-agent/src/engine/mod.rs: only agy supports native
+# Flags mirror src/kubeadp-agent/src/engine/mod.rs: only antigravity supports native
 # auth and remote control. The model list is per engine and never falls back
 # across engines (server/mod.rs models_cmd: "never a cross-engine fallback").
 # ---------------------------------------------------------------------------
 ENGINE_MODELS = {
-    "agy": [("mock-model-a", "Mock Model A"), ("mock-model-b", "Mock Model B")],
+    "antigravity": [("mock-model-a", "Mock Model A"), ("mock-model-b", "Mock Model B")],
     "claude": [("mock-model-a", "Mock Model A")],
     "opencode": [("mock/provider-a", "Mock Provider A"),
                  ("mock/provider-b", "Mock Provider B")],
 }
-# Every engine has a native login (agy OAuth flow, claude `auth login`, opencode
+# Every engine has a native login (antigravity OAuth flow, claude `auth login`, opencode
 # `auth login` device flow) -- the worker's auth surfaces are engine-native, not
-# an agy-only fallback (KA-123). remote_control mirrors the product's per-engine
+# an antigravity-only fallback (KA-123). remote_control mirrors the product's per-engine
 # native endpoint.
 ENGINE_SUPPORTS = {
-    "agy": {"auth": True, "remote_control": True},
+    "antigravity": {"auth": True, "remote_control": True},
     "claude": {"auth": True, "remote_control": True},
     "opencode": {"auth": True, "remote_control": True},
 }
@@ -203,7 +203,7 @@ def _engine_mock(engine: str) -> str:
 def build_job_argv(engine: str, prompt: str, workdir: str, resume: bool = False) -> Tuple[List[str], Optional[str]]:
     """Return (argv, stdin_first_line) exactly as the worker builds it."""
     mock = _engine_mock(engine)
-    if engine == "agy":
+    if engine == "antigravity":
         argv = [mock, "--dangerously-skip-permissions", "--mode", "default", "--output-format", "stream-json"]
         if resume:
             argv += ["--continue"]
@@ -232,7 +232,7 @@ def classify_log(engine: str, log: str, rc: int) -> str:
     last = log.split("==================== RETRY AT")[-1]
     if any(m in last.lower() for m in QUOTA_MARKERS):
         return "quota-exhausted"
-    if engine == "agy":
+    if engine == "antigravity":
         if '"status":"ERROR"' in last or '"status": "ERROR"' in last:
             return "failed"
         if '"status":"SUCCESS"' in last or '"status": "SUCCESS"' in last:
@@ -270,7 +270,7 @@ def classify_log(engine: str, log: str, rc: int) -> str:
 
 
 def extract_response_and_usage(engine: str, log: str) -> Tuple[str, Optional[Dict[str, Any]]]:
-    if engine == "agy":
+    if engine == "antigravity":
         resp, usage = "", None
         for line in log.splitlines():
             try:
@@ -383,7 +383,7 @@ def extract_conversation_id(engine: str, log: str) -> str:
             obj = json.loads(line)
         except json.JSONDecodeError:
             continue
-        if engine == "agy" and isinstance(obj, dict) and obj.get("event") == "init":
+        if engine == "antigravity" and isinstance(obj, dict) and obj.get("event") == "init":
             return obj.get("conversation_id", "")
         if engine == "claude" and isinstance(obj, dict) and obj.get("type") == "system":
             return obj.get("session_id", "")
@@ -398,7 +398,7 @@ def extract_conversation_id(engine: str, log: str) -> str:
 def extract_todos(engine: str, log: str) -> List[Dict[str, Any]]:
     """Mirror the worker's per-engine `extract_todos` (origin/native): read the
     job's native log and return the to-do list the model last wrote, as
-    {content, status?} (the native format has no per-item id). agy keeps the
+    {content, status?} (the native format has no per-item id). antigravity keeps the
     LATEST non-empty `todos` array from a tool `step_update`; claude and
     opencode take the latest matching TodoWrite block (an empty list resets it)."""
 
@@ -425,7 +425,7 @@ def extract_todos(engine: str, log: str) -> List[Dict[str, Any]]:
             continue
         if not isinstance(obj, dict):
             continue
-        if engine == "agy":
+        if engine == "antigravity":
             su = obj.get("step_update")
             if obj.get("event") == "step_update" and isinstance(su, dict) \
                     and su.get("step_type") == "tool":
@@ -908,7 +908,7 @@ class FakeCluster:
         m = re.search(r"scenario:([a-z0-9_-]+)", prompt)
         if m:
             scenario = m.group(1)
-        engine = (job.get("status") or {}).get("worker", {}).get("engine") or "agy"
+        engine = (job.get("status") or {}).get("worker", {}).get("engine") or "antigravity"
         job["status"]["conditions"] = []
         job["status"]["startTime"] = time.strftime("%Y-%m-%dT%H:%M:%SZ")
         self._run_job(job, scenario or "noop", engine, "scenario:%s" % scenario)
@@ -942,7 +942,7 @@ class FakeCluster:
         job["status"]["phase"] = "Running"
         job["status"].pop("completionTime", None)
         job["status"]["conditions"] = []
-        eng = engine or worker.get("engine") or "agy"
+        eng = engine or worker.get("engine") or "antigravity"
         scenario = ""
         m = re.search(r"scenario:([a-z0-9_-]+)", prompt or "")
         if m:
@@ -975,7 +975,7 @@ class FakeCluster:
         # the job description for a retry with no custom prompt.
         prompt = self.meta.get(name, {}).pop("_retry_prompt", None) or \
             ((job.get("spec") or {}).get("description") or "scenario:noop")
-        eng = worker.get("engine") or "agy"
+        eng = worker.get("engine") or "antigravity"
         scenario = ""
         m = re.search(r"scenario:([a-z0-9_-]+)", prompt)
         if m:
@@ -1320,7 +1320,7 @@ class FakeREST(RESTMixin):
         resp: Dict[str, Any] = {
             "name": meta.get("name", ""),
             "namespace": meta.get("namespace", ""),
-            "engine": spec.get("engine") or "agy",
+            "engine": spec.get("engine") or "antigravity",
             "role": spec.get("role") or "worker",
             "createdAt": "2026-01-01T00:00:00Z",
         }
@@ -1349,7 +1349,7 @@ class FakeREST(RESTMixin):
             if self.cluster.get("agent", body["name"], self.namespace) is not None:
                 return self._err("Agent already exists", 409)
             agent = self.cluster.create_agent(body["name"], self.namespace, {
-                "engine": body.get("engine") or "agy",
+                "engine": body.get("engine") or "antigravity",
                 "workspaceDir": body.get("workspaceDir", ""),
                 "serviceAccountName": body.get("serviceAccountName", ""),
             })
@@ -1764,7 +1764,7 @@ class FakeREST(RESTMixin):
 
     def _agent_engine(self, agent: str) -> str:
         agent_obj = self.cluster.get("agent", agent, self.namespace)
-        engine = ((agent_obj or {}).get("spec") or {}).get("engine", "") or "agy"
+        engine = ((agent_obj or {}).get("spec") or {}).get("engine", "") or "antigravity"
         return engine
 
     def _w_unsupported(self, kind: str, engine: str):
@@ -1824,7 +1824,7 @@ class FakeREST(RESTMixin):
     def _w_quota_refresh(self, agent, body, params):
         if isinstance(body, dict) and body:
             bad = body.get("engine", "")
-            if bad and bad not in ("agy", "claude", "opencode"):
+            if bad and bad not in ("antigravity", "claude", "opencode"):
                 return self._ok({"error": "unknown engine %s" % bad,
                                  "code": "invalid_engine"}, 400)
         view = self._quota_view(agent)
@@ -2077,7 +2077,7 @@ class FakeREST(RESTMixin):
         # extract_todos over the job's native log (the model's last TodoWrite).
         # The operator unwraps the worker's data to a bare JSON array.
         worker = job["status"].get("worker") or {}
-        todos = extract_todos(worker.get("engine", "agy"),
+        todos = extract_todos(worker.get("engine", "antigravity"),
                               self.cluster.meta.get(name, {}).get("log", ""))
         return self._ok(todos)
 

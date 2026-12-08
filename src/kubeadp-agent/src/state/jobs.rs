@@ -367,7 +367,7 @@ impl JobStore {
         // still have a real conversation_id worth recording, and unlike
         // status/exit_code it was never the subject of the kill.rs/runner race
         // this function exists to close -- skipping it here would silently lose
-        // it (clean/gc's agy conversation cleanup needs it to purge conversation
+        // it (clean/gc's antigravity conversation cleanup needs it to purge conversation
         // artifacts, and only extracts it from the log itself as a fallback in
         // `retry`, not in `clean`/`gc`).
         if let Some(conv_id) = conversation_id {

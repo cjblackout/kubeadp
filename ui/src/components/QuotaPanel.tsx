@@ -1,6 +1,6 @@
 import React from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import api, { Agent, AgentQuota, QuotaResponse, QuotaSnapshot, QuotaWindow, QuotaEnforcement } from '../api/client';
+import api, { Agent, AgentQuota, QuotaResponse, QuotaSnapshot, QuotaWindow, QuotaEnforcement, engineDisplayName } from '../api/client';
 
 const STALE_MS = 6 * 60 * 60 * 1000;
 
@@ -307,7 +307,7 @@ const SnapshotCard: React.FC<{ snap: QuotaSnapshot; canUse: number; now: number 
   return (
     <div className="bg-stone-50 border border-stone-200 rounded-lg p-3 space-y-3">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-mono font-semibold text-stone-800">{snap.engine}</span>
+        <span className="text-xs font-mono font-semibold text-stone-800">{engineDisplayName(snap.engine)}</span>
         <span className="flex items-center gap-1.5">
           <span className="px-1.5 py-0.5 rounded bg-stone-200/60 text-[10px] text-stone-600">
             {sourceLabel}

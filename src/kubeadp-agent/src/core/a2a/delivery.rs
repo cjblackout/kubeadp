@@ -1,7 +1,7 @@
 //! The shared escalation-ladder delivery state machine (design §7.14,
 //! phase 2).
 //!
-//! One state machine, used by [`crate::worker::a2a`] (agy) and
+//! One state machine, used by [`crate::worker::a2a`] (antigravity) and
 //! [`crate::orchestrate::a2a`] (Claude Code):
 //!
 //! ```text
@@ -92,7 +92,7 @@ pub struct LadderInput<'a> {
     /// Whether an `interrupt: true` message is pending (trusted metadata).
     pub interrupt: bool,
     /// Whether the run is idle at a turn boundary (a finished run is idle; a
-    /// RUNNING agy with a live stdin channel is idle between turns).
+    /// RUNNING antigravity with a live stdin channel is idle between turns).
     pub idle_turn_available: bool,
     /// Whether a durable expiry marker is present for this run.
     pub expired: bool,

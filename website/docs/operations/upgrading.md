@@ -109,7 +109,21 @@ A retry (and other execution-starting actions) that cannot start yet is surfaced
 
 ### Login and engine endpoints are per engine
 
-Every engine now answers its own login flow through the Agent's worker surface (`worker/auth/start` / `auth/code` / `auth/cancel` on the Agent page): an OAuth flow for `agy`, a device-code flow for `opencode`, and a terminal flow for `claude`. A surface an engine does not support answers `501` instead of falling back to another engine's flow. The `models` endpoint is answered by the engine itself; a `501` for an unsupported listing passes through unchanged.
+Every engine now answers its own login flow through the Agent's worker surface (`worker/auth/start` / `auth/code` / `auth/cancel` on the Agent page): an OAuth flow for Antigravity, a device-code flow for OpenCode, and a terminal flow for Claude Code. A surface an engine does not support answers `501` instead of falling back to another engine's flow. The `models` endpoint is answered by the engine itself; a `501` for an unsupported listing passes through unchanged.
+
+### Breaking change: engine ID `agy` renamed to `antigravity`
+
+The canonical engine identifier is now `antigravity` (across `spec.engine`, `worker.defaultEngine`, CLI flags, and environment/config keys). The legacy `agy` value is no longer accepted on input. Before upgrading, update every `Agent`, `AgentTemplate`, and configuration file from `agy` to `antigravity`, and rename the following configuration keys and environment variables:
+
+| Old name | New name |
+| --- | --- |
+| `AGENT_RUN_AGY_PATH` | `AGENT_RUN_ANTIGRAVITY_PATH` |
+| `agy_path` | `antigravity_path` |
+| `AGENT_RUN_AGY_MCP_SOURCE` | `AGENT_RUN_ANTIGRAVITY_MCP_SOURCE` |
+| `agy_mcp_source` | `antigravity_mcp_source` |
+| `KUBEADP_AGY_PTY_INTERACTIVE` | `KUBEADP_ANTIGRAVITY_PTY_INTERACTIVE` |
+
+Persisted worker state (job and session records written under `agy`) is migrated on read to `antigravity`.
 
 ### Quota accounting
 

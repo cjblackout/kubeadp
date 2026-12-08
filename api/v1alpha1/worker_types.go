@@ -9,17 +9,31 @@ import (
 )
 
 // AgentEngine represents the execution engine type.
-// +kubebuilder:validation:Enum=opencode;agy;claude
+// +kubebuilder:validation:Enum=opencode;antigravity;claude
 type AgentEngine string
 
 const (
 	// AgentEngineOpenCode represents the OpenCode engine.
 	AgentEngineOpenCode AgentEngine = "opencode"
-	// AgentEngineAgy represents the agy engine.
-	AgentEngineAgy AgentEngine = "agy"
+	// AgentEngineAntigravity represents the Antigravity engine.
+	AgentEngineAntigravity AgentEngine = "antigravity"
 	// AgentEngineClaude represents the Claude Code engine.
 	AgentEngineClaude AgentEngine = "claude"
 )
+
+// EngineDisplayName returns the human-readable display name for an engine identifier.
+func EngineDisplayName(engine string) string {
+	switch AgentEngine(engine) {
+	case AgentEngineAntigravity:
+		return "Antigravity"
+	case AgentEngineOpenCode:
+		return "OpenCode"
+	case AgentEngineClaude:
+		return "Claude Code"
+	default:
+		return engine
+	}
+}
 
 // ValueOrSecretRef represents a string configuration value that can either be
 // specified directly inline or retrieved from a Secret.
@@ -254,7 +268,7 @@ type WorkerConfig struct {
 	// DefaultEngine specifies default engine.
 	// Maps to [worker] default_engine / AGENT_RUN_DEFAULT_ENGINE.
 	// +optional
-	// +kubebuilder:validation:Enum=opencode;agy;claude
+	// +kubebuilder:validation:Enum=opencode;antigravity;claude
 	DefaultEngine *AgentEngine `json:"defaultEngine,omitempty"`
 
 	// MaxRuntime specifies maximum execution duration string for jobs (e.g. "2h", "30m").
@@ -317,7 +331,7 @@ type WorkerDiskStatus struct {
 
 // WorkerEngineAuthState describes authentication state for a specific engine.
 type WorkerEngineAuthState struct {
-	// Engine name (e.g., opencode, agy, claude).
+	// Engine name (e.g., opencode, antigravity, claude).
 	Engine string `json:"engine"`
 
 	// State of engine authentication.

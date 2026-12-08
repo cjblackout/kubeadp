@@ -1,7 +1,7 @@
 async function runSection(page, h, ctx) {
   await h.loginWithToken(page, ctx.baseUrl, ctx.token);
 
-  const engines = ['opencode', 'claude', 'agy'];
+  const engines = ['opencode', 'claude', 'antigravity'];
   const tabs = ['overview', 'models', 'quota', 'projects', 'worker_jobs', 'auth', 'capabilities', 'maintenance', 'terminal', 'share', 'yaml'];
 
   const ns = ctx.namespace || 'default';
@@ -10,8 +10,11 @@ async function runSection(page, h, ctx) {
       await h.step(`ui_parity_${eng}_tab_${tab}`, async () => {
         await page.goto(`${ctx.baseUrl}/agents/${ns}/stress-worker-${eng}?tab=${tab}`, { waitUntil: 'domcontentloaded' });
         const body = await page.locator('body').innerText();
-        if (eng !== 'agy') {
-          h.assert(!/\bagy\b/i.test(body), `Non-agy engine ${eng} tab ${tab} must not mention agy`);
+        if (tab !== 'yaml') {
+          h.assert(!/\bagy\b/i.test(body), `Engine ${eng} tab ${tab} must not display raw "agy"`);
+        }
+        if (eng === 'antigravity' && tab === 'overview') {
+          h.assert(/\bAntigravity\b/.test(body), `Engine antigravity overview must display "Antigravity"`);
         }
       });
     }

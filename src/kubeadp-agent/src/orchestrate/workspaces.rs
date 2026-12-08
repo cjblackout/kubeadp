@@ -299,7 +299,7 @@ pub fn resolve_supervisor_config_with_env(
             session_id: default_session_id,
             claude_binary: PathBuf::from("claude"),
             claude_args: args,
-            agy_binary: PathBuf::from("agy"),
+            antigravity_binary: PathBuf::from("antigravity"),
             env: HashMap::new(),
             session_file: None,
             transcript_path: None,
@@ -384,7 +384,7 @@ pub fn resolve_supervisor_config_with_env(
                     session_id,
                     claude_binary: PathBuf::from("claude"),
                     claude_args: args,
-                    agy_binary: PathBuf::from("agy"),
+                    antigravity_binary: PathBuf::from("antigravity"),
                     env: HashMap::new(),
                     session_file: None,
                     transcript_path: None,
@@ -458,11 +458,11 @@ pub fn resolve_supervisor_config_with_env(
             let transcript = base.resolve_session_file(sess);
             sess.transcript_path = Some(transcript);
         }
-        // E5 cross-use: the supervisor-level agy path overrides every
-        // session's agy binary (the per-session value only matters when no
+        // E5 cross-use: the supervisor-level antigravity path overrides every
+        // session's antigravity binary (the per-session value only matters when no
         // supervisor-wide path is configured).
-        if let Some(agy_path) = &base.agy_path {
-            sess.agy_binary = agy_path.clone();
+        if let Some(antigravity_path) = &base.antigravity_path {
+            sess.antigravity_binary = antigravity_path.clone();
         }
     }
 
@@ -783,7 +783,7 @@ mod tests {
             session_id: "10000000-0000-4000-8000-000000000001".to_string(), // Same ID as default!
             claude_binary: PathBuf::from("claude"),
             claude_args: vec![],
-            agy_binary: std::path::PathBuf::from("agy"),
+            antigravity_binary: std::path::PathBuf::from("antigravity"),
             env: HashMap::new(),
             session_file: None,
             transcript_path: None,
@@ -825,7 +825,7 @@ mod tests {
             session_id: "custom-file-id-123".to_string(),
             claude_binary: PathBuf::from("claude"),
             claude_args: vec![],
-            agy_binary: std::path::PathBuf::from("agy"),
+            antigravity_binary: std::path::PathBuf::from("antigravity"),
             env: HashMap::new(),
             session_file: None,
             transcript_path: None,
@@ -866,7 +866,7 @@ mod tests {
             session_id: "id-1".to_string(),
             claude_binary: PathBuf::from("claude"),
             claude_args: vec![],
-            agy_binary: std::path::PathBuf::from("agy"),
+            antigravity_binary: std::path::PathBuf::from("antigravity"),
             env: HashMap::new(),
             session_file: None,
             transcript_path: None,
@@ -915,7 +915,7 @@ mod tests {
             session_id: "same-id".to_string(),
             claude_binary: PathBuf::from("claude"),
             claude_args: vec![],
-            agy_binary: std::path::PathBuf::from("agy"),
+            antigravity_binary: std::path::PathBuf::from("antigravity"),
             env: HashMap::new(),
             session_file: None,
             transcript_path: None,
@@ -1117,7 +1117,7 @@ mod tests {
             session_id: "id-explicit".to_string(),
             claude_binary: PathBuf::from("claude"),
             claude_args: vec![],
-            agy_binary: std::path::PathBuf::from("agy"),
+            antigravity_binary: std::path::PathBuf::from("antigravity"),
             env: HashMap::new(),
             session_file: None,
             transcript_path: Some(PathBuf::from("/custom/explicit/file.jsonl")),

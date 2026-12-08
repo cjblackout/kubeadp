@@ -24,7 +24,7 @@ KA-85-ui-quota ui_quota_tab_no_fresh_on_open # Quota tab never sends fresh=true 
 KA-92 case_logs_01_data_plane_only # Job data-plane log excludes control-plane lines
 KA-92 case_logs_02_control_plane_only # Agent control-plane log captures FAIL500 event
 KA-92 case_logs_03_plane_all_and_sse # plane=all and SSE follow=1 stream both planes
-KA-92 case_logs_04_engine_parity_typed_entries # Typed log entries across opencode/claude/agy
+KA-92 case_logs_04_engine_parity_typed_entries # Typed log entries across opencode/claude/antigravity
 KA-92 case_logs_05_cli_color_and_no_color # CLI color on PTY and none with NO_COLOR/--color=never
 KA-92 ui_logs_job_tab_transcript_only # Job Logs tab shows transcript only
 KA-92 ui_logs_agent_tab_control_plane # Agent Logs tab shows control plane

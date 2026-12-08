@@ -37,7 +37,7 @@ pub enum EngineError {
     NotFound { run: RunId },
     /// A state/ordering conflict (one resume at a time, etc.).
     Conflict(String),
-    /// A typed core error surfaced verbatim (e.g. the agy auth flow's
+    /// A typed core error surfaced verbatim (e.g. the antigravity auth flow's
     /// 404/409 outcomes: the engine's NATIVE facility reports a no-flow or
     /// in-progress state as an [`crate::core::error::AgentRunError`]; the
     /// endpoint layer maps it by its `kind` to the same status/body shape
@@ -48,7 +48,7 @@ pub enum EngineError {
     /// client can tell "not ready yet" from "no models".
     NotReady(String),
     /// A permission/safety-gate refusal from the engine's own native command
-    /// (e.g. agy's `remote_control_enable` when `AGENT_RUN_REMOTE_CONTROL` is
+    /// (e.g. antigravity's `remote_control_enable` when `AGENT_RUN_REMOTE_CONTROL` is
     /// unset). The HTTP layer answers 403 `{"error": <message>, "code": <code>}`
     /// so the typed status survives the engine boundary instead of collapsing
     /// to a 500. `code` is the stable snake_case identifier the core assigned
@@ -172,13 +172,13 @@ mod tests {
 
     #[tokio::test]
     async fn unsupported_maps_to_501_body() {
-        let err = EngineError::unsupported("agy", "fork");
+        let err = EngineError::unsupported("antigravity", "fork");
         let res = to_response(&err);
         assert_eq!(res.status(), StatusCode::NOT_IMPLEMENTED);
         let value: serde_json::Value =
             serde_json::from_str(&body_string(res.into_body()).await).unwrap();
         assert_eq!(value["code"], "unsupported");
-        assert_eq!(value["engine"], "agy");
+        assert_eq!(value["engine"], "antigravity");
         assert!(
             value["error"].as_str().unwrap().contains("fork"),
             "500 body error should name the endpoint: {value}"

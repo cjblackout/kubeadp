@@ -2,7 +2,7 @@
 
 This document outlines the architecture, components, navigation structure, and terminology of the kubeadp-agent system (the `src/kubeadp-agent` package).
 
-kubeadp-agent provides background execution of coding agents (agy, claude, opencode) inside isolated Git worktrees against local repositories. The architecture decouples client invocation from server execution over an HTTP API, providing job isolation, process supervision, and status inspection. The same package ships an orchestrator role that supervises interactive agent sessions.
+kubeadp-agent provides background execution of coding agents (antigravity, claude, opencode) inside isolated Git worktrees against local repositories. The architecture decouples client invocation from server execution over an HTTP API, providing job isolation, process supervision, and status inspection. The same package ships an orchestrator role that supervises interactive agent sessions.
 
 ## Components
 
@@ -34,7 +34,7 @@ kubeadp-agent provides background execution of coding agents (agy, claude, openc
 ## Terminology
 
 - **Job**: A single execution attempt of an agent engine identified by an 8-character hexadecimal string, tracking prompt text, process metadata, engine, and lifecycle status.
-- **Engine**: The agent implementation a job or session runs on (`agy`, `claude`, `opencode`). `agy` is the default for jobs; sessions always run on their Agent's configured engine.
+- **Engine**: The agent implementation a job or session runs on (`antigravity`, `claude`, `opencode`). `antigravity` is the default for jobs; sessions always run on their Agent's configured engine.
 - **Worktree**: A linked Git worktree created under `<workspace_root>/<jobs_dir_name>/<project>/<job_id>` (default `<workspace_root>/.agent-jobs/<project>/<job_id>`) dedicated to an individual job.
 - **Projects**: Repository checkouts live under `<workspace_root>/projects/<name>`; the worker hosts job worktrees from the per-project private bare repositories.
 - **Server**: The `kubeadp-agent` daemon (role `worker` for jobs, role `orchestrator` for sessions) executing agent jobs, managing the SQLite state database, and supervising processes.

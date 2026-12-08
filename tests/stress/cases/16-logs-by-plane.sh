@@ -23,11 +23,11 @@ case_logs_03_plane_all_and_sse() {
   assert_http_status "200" "GET job log plane=all"
 }
 
-# KA-92: All engines (opencode, claude, agy) emit typed entries with expected kinds
+# KA-92: All engines (opencode, claude, antigravity) emit typed entries with expected kinds
 case_logs_04_engine_parity_typed_entries() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
   local eng agent_name
-  for eng in opencode claude agy; do
+  for eng in opencode claude antigravity; do
     agent_name="stress-worker-${eng}"
     if ! kctl -n "$STRESS_NS" get agent "$agent_name" >/dev/null 2>&1; then
       agent_name="stress-worker"

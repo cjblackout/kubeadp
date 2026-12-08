@@ -57,7 +57,7 @@ export const mockAgentQuota: AgentQuota = {
       ],
     },
     {
-      engine: 'agy',
+      engine: 'antigravity',
       account_key: 'default/opencode-agent',
       source: 'none',
       via: 'passive',

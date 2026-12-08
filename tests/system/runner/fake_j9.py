@@ -141,7 +141,7 @@ def quota_response(agent: Optional[Dict[str, Any]], used_tokens: int,
     p = _provider(agent)
     if p is None:
         return {}
-    engine = ((agent or {}).get("spec") or {}).get("engine", "") or "agy"
+    engine = ((agent or {}).get("spec") or {}).get("engine", "") or "antigravity"
     ev = evaluate(p, used_tokens)
     snap_windows = []
     for name in ("five_hour", "weekly"):
@@ -182,7 +182,7 @@ def legacy_quota_response(agent: Optional[Dict[str, Any]],
                           fetched_at: str = "2026-01-01T10:00:00Z") -> Dict[str, Any]:
     """The pre-provider request-count shape (an agent with no provider keeps
     the legacy data present, as J6-08 asserts)."""
-    engine = ((agent or {}).get("spec") or {}).get("engine", "") or "agy"
+    engine = ((agent or {}).get("spec") or {}).get("engine", "") or "antigravity"
     return {"buckets": [{"name": "requests", "limit": 1000, "used": 12}],
             "fetched_at": fetched_at,
             "pacing": {"active": False},

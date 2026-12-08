@@ -34,7 +34,7 @@
 //!   clone ([`emulate::revert`]); engine-independent.
 //! - `todo` -- a structured list of [`TodoItem`]s collected from the run's
 //!   [`EngineEvent`] stream (the `TodoWrite` tool calls of claude / plan-step
-//!   events of agy both surface as [`EngineEvent::Todo`]).
+//!   events of antigravity both surface as [`EngineEvent::Todo`]).
 //! - `permissions` -- no emulation surface: the [`Engine`] trait has no
 //!   permissions method (E4 routes only the six endpoints above), so an
 //!   engine without a native permission surface reports it `Unsupported`.
@@ -359,7 +359,7 @@ impl EmulatingEngine {
             RunKind::Job => {
                 // A job's real child must be stopped at the process level: the
                 // job control surface (`commands::kill`) is the only thing
-                // that reaches the sandboxed child, so a claude/agy job
+                // that reaches the sandboxed child, so a claude/antigravity job
                 // without a native interrupt is interrupted the same way an
                 // operator kill does -- clean SIGTERM to the process group,
                 // grace, then SIGKILL -- but WITHOUT the kill bookkeeping:
@@ -619,8 +619,8 @@ impl EmulatingEngine {
                 // Restart the JOB with the summarised continuation prompt
                 // through the job command layer (`commands::retry`), so the
                 // emulated compact drives the same machinery both engines use
-                // for a resumed turn (the agy trait `start_job` is not wired;
-                // the job layer is the real driver for both agy and claude,
+                // for a resumed turn (the antigravity trait `start_job` is not wired;
+                // the job layer is the real driver for both antigravity and claude,
                 // S2). The restart is best-effort: a wrapper without an
                 // attached config (test/registry usage) or a job row that
                 // cannot be resumed still answers the endpoint honestly -- the
@@ -778,9 +778,9 @@ impl Engine for EmulatingEngine {
 
     async fn resume_job(&self, run: &Run, prompt: &str) -> Result<(), EngineError> {
         // Deliver any queued mid-run messages as part of the next turn's
-        // prompt (the agy queue: messages written while paused or mid-turn are
+        // prompt (the antigravity queue: messages written while paused or mid-turn are
         // delivered at the next turn boundary). The queue is drained first and
-        // its messages are passed along with the prompt, so a real agy resume
+        // its messages are passed along with the prompt, so a real antigravity resume
         // naturally carries them in the same turn input.
         let queued = queue::drain(run).map_err(|e| {
             EngineError::Internal(format!(

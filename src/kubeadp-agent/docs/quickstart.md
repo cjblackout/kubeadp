@@ -5,7 +5,7 @@ This document provides a sequential walkthrough of executing an agent task from 
 ## Prerequisites
 - Executable `agent-run` client binary.
 - Network access to the server (`export AGENT_RUN_REMOTE="http://kubeadp-agent-worker.default.svc:8002"`).
-- Authenticated engine credentials on the server instance (for the default job engine `agy`, credentials under `/home/agent/.gemini/antigravity-cli`).
+- Authenticated engine credentials on the server instance (for the default job engine `antigravity`, credentials under `/home/agent/.gemini/antigravity-cli`).
 
 ## Execution Workflow
 ### 1. Job Launch
@@ -41,7 +41,7 @@ Base Ref:     <commit-sha>
 PID:          1042
 Model:        <model-id>
 Effort:       <low|medium|high>
-Conversation: <agy-conversation-uuid>
+Conversation: <antigravity-conversation-uuid>
 Memory:       recall on, retain on, bank project-a
 Prompt:       <prompt text>
 ```

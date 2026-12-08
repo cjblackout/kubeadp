@@ -49,7 +49,7 @@ type agentConfig struct {
 	serverReady            bool                                      // Whether Agent server is ready (from status)
 	extraEnv               []corev1.EnvVar                           // Extra env vars injected into ALL containers
 	systemContainers       *kubeadpv1alpha1.SystemContainerOverrides // Per-container-type env/mount overrides
-	engine                 *kubeadpv1alpha1.AgentEngine              // Execution engine (opencode, agy, claude)
+	engine                 *kubeadpv1alpha1.AgentEngine              // Execution engine (opencode, antigravity, claude)
 	worker                 *kubeadpv1alpha1.WorkerConfig             // Typed worker config
 	template               *kubeadpv1alpha1.AgentTemplate            // Resolved AgentTemplate (when spec.templateRef is set)
 }
@@ -295,7 +295,7 @@ func defaultString(val, defaultVal string) string {
 
 const (
 	// DefaultKubeadpImage is the default kubeadp-agent image. It carries the
-	// kubeadp-agent and agent-run binaries, the claude-code and agy harness
+	// kubeadp-agent and agent-run binaries, the claude-code and Antigravity harness
 	// engines and the bundled opencode CLI engine (KA-16). It is the default
 	// server container image of Agent Deployments, and the image of the
 	// kubeadp-init container that provisions /tools when an explicit

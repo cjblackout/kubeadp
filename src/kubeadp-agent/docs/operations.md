@@ -57,7 +57,7 @@ This document covers operational health diagnostics, retention policies, state r
 
 Deployments use `strategy: Recreate` due to ReadWriteOnce volume attachments:
 1. Update the container image in the worker manifest.
-2. Allow up to 60 seconds (`terminationGracePeriodSeconds`) for `AGENT_RUN_SHUTDOWN_GRACE` (default 25s) to signal active `agy` processes to persist conversation state before the pod terminates.
+2. Allow up to 60 seconds (`terminationGracePeriodSeconds`) for `AGENT_RUN_SHUTDOWN_GRACE` (default 25s) to signal active `antigravity` processes to persist conversation state before the pod terminates.
 3. Verify new pod startup with `agent-run info`.
 
 ## Remote Control Operation

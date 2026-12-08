@@ -44,7 +44,7 @@ func lifecycleFixture(t *testing.T) (*fakeWorker.Worker, *runtime.Scheme, []clie
 
 func TestAttachedJobBindsAndFollowsWorkerJob(t *testing.T) {
 	fw, scheme, objs := lifecycleFixture(t)
-	fw.AddJob(&kubeadp.Job{JobID: "w-1", Status: "running", Engine: "agy"})
+	fw.AddJob(&kubeadp.Job{JobID: "w-1", Status: "running", Engine: "antigravity"})
 
 	job := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: "attached", Namespace: "default"},
@@ -75,12 +75,12 @@ func TestAttachedJobBindsAndFollowsWorkerJob(t *testing.T) {
 	if !containsString(got.Finalizers, kubeadpv1alpha1.WorkerJobFinalizer) {
 		t.Fatalf("worker-job finalizer missing: %v", got.Finalizers)
 	}
-	if got.Status.Worker == nil || got.Status.Worker.Engine != "agy" {
+	if got.Status.Worker == nil || got.Status.Worker.Engine != "antigravity" {
 		t.Fatalf("worker state not mirrored: %+v", got.Status.Worker)
 	}
 
 	// The worker job finishes: the Job completes with it.
-	fw.AddJob(&kubeadp.Job{JobID: "w-1", Status: "done", Engine: "agy"})
+	fw.AddJob(&kubeadp.Job{JobID: "w-1", Status: "done", Engine: "antigravity"})
 	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: key}); err != nil {
 		t.Fatal(err)
 	}

@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Scripted fake `agy` for the agent-run black-box test suite.
+# Scripted fake `antigravity` for the agent-run black-box test suite.
 #
 # The engine invokes it (see agent-core/src/runner.rs build_command_and_args):
-#   fake-agy.sh --dangerously-skip-permissions --mode <m> --output-format <fmt> \
+#   fake-antigravity.sh --dangerously-skip-permissions --mode <m> --output-format <fmt> \
 #               -p <prompt> [--model M] [--effort E] [--add-dir <worktree> ...]
 # cwd is the job worktree; stdout+stderr are captured into the job log.
 #
 # Output formats (--output-format):
 #   json         one bare result object, single line (the job default today)
-#   stream-json  real agy's NDJSON envelope: an init line
+#   stream-json  real antigravity's NDJSON envelope: an init line
 #                {"event":"init","conversation_id":"<id>","init":{"model":"fake","cwd":...}},
 #                then DONE step_update lines (user_input, tool run_command,
 #                agent_response with RESPONSE_DELTA as text_delta), then a final
@@ -40,7 +40,7 @@
 #                    clean exit-0 without output; see job.rs determine_status_from_signals)
 #   FAKE_BADUTF8     print a line containing a raw 0xff byte before the SUCCESS JSON
 #   FAKE_CONV_DB     create a SQLite conversation db under
-#                    $HOME/.gemini/antigravity-cli/conversations/ (agy's on-disk
+#                    $HOME/.gemini/antigravity-cli/conversations/ (antigravity's on-disk
 #                    layout) whose steps table holds this prompt, then print the
 #                    SUCCESS JSON with an EMPTY conversation_id -- the engine must
 #                    recover the id from that file. When FAKE_CONVMAP_LOG=<file>
@@ -50,7 +50,7 @@
 #                    the engine's per-turn reference line), so a test can map
 #                    a prompt to the db filename (the db filename IS the
 #                    conversation id)
-#   FAKE_NOTICE_QUOTED   SUCCESS JSON whose response QUOTES agy's background-task
+#   FAKE_NOTICE_QUOTED   SUCCESS JSON whose response QUOTES antigravity's background-task
 #                    exit notice ("terminating 1 background task(s) on exit") --
 #                    the job must still classify done, not incomplete. In
 #                    stream-json mode the quoted notice additionally appears in
@@ -106,7 +106,7 @@ RESPONSE_DELTA=""
 
 # --- direct invocations (the engine calls these without -p) -------------------
 if [ "${1:-}" = "models" ]; then
-  # `agent-run models` runs `<agy> models`: progress line first, then one
+  # `agent-run models` runs `<antigravity> models`: progress line first, then one
   # `<id>\t<label>` line per model (label-less lines are dropped server-side).
   echo "Fetching available models..."
   printf 'gemini-3.8-flash-low\tGemini 3.8 Flash (Low)\n'
@@ -142,7 +142,7 @@ if [ "${1:-}" = "remote-control" ]; then
       echo "active $SERVE_PID $NAME" > "$STATE_FILE"
       echo "Instance name set to \"$NAME\"."
       echo "Starting the daemon as a background process instead; it will not restart if it crashes or start at boot."
-      echo "Daemon logs: /tmp/fake-agy-daemon.log"
+      echo "Daemon logs: /tmp/fake-antigravity-daemon.log"
       echo "Remote-control daemon started."
       echo "Open https://antigravity.google.com and look for \"$NAME\"."
       exit 0
@@ -187,7 +187,7 @@ if [ "${1:-}" = "remote-control" ]; then
         else
           echo "Instance name: not assigned yet; the daemon generates one on its first start."
         fi
-        echo "Check logs in: /tmp/fake-agy-daemon.log"
+        echo "Check logs in: /tmp/fake-antigravity-daemon.log"
       else
         echo "Daemon status: inactive"
         if [ -n "$NAME" ]; then
@@ -238,10 +238,10 @@ while [ $# -gt 0 ]; do
 done
 
 # --- stdin prompt (the job-launch form) ---------------------------------------
-# Job launches pass the prompt as the FIRST stdin line, framed as agy's
+# Job launches pass the prompt as the FIRST stdin line, framed as antigravity's
 # stream-json user envelope ({"event":"user","message":{"content":"<text>"}})
 # -- the command line carries only an empty `--print ""` placeholder plus
-# `--input-format stream-json` (see engine/agy.rs job_command). The direct
+# `--input-format stream-json` (see engine/antigravity.rs job_command). The direct
 # invocations (`models`, `-p /usage`) have no framed stdin, so decode only
 # when no explicit -p prompt is set. The engine writes the line then closes
 # the pipe, so `head` returns it and the remainder is drained to EOF.
@@ -264,7 +264,7 @@ except Exception:
 fi
 
 # --- `agent-run quota`: -p /usage --output-format json ------------------------
-# Agy's /usage turn: tab-separated `<group>\t<limit>\t<remaining%>\t<reset>`
+# Antigravity's /usage turn: tab-separated `<group>\t<limit>\t<remaining%>\t<reset>`
 # lines in the response; one bucket is low (5%) so the <=10% warning path runs.
 if [ "$PROMPT" = "/usage" ] && [ "$OUTPUT_FORMAT" = "json" ]; then
   r1=$(date -u -d '+6 hours'   +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -284,7 +284,7 @@ json_usage() {
   printf '{"input_tokens":%d,"output_tokens":%d,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":%d}' "$1" "$2" $(( $1 + $2 ))
 }
 
-# emit_prelude: stream-json only. Real agy prints its init line and the first
+# emit_prelude: stream-json only. Real antigravity prints its init line and the first
 # step events at the START of a run, long before the final result; do the same
 # before the (possibly long) FAKE_SLEEP so the job log is live while it runs.
 # Unless FAKE_CONV_DB is requested, emit a real conversation_id so interrupted
@@ -305,7 +305,7 @@ emit_prelude() {
 
 # emit_final <object>: print the final result object for the parsed
 # --output-format. json (and anything else): the bare object on one line,
-# exactly as before. stream-json: agy's NDJSON envelope -- init line (the
+# exactly as before. stream-json: antigravity's NDJSON envelope -- init line (the
 # conversation_id is the object's own "conversation_id" value, may be empty),
 # DONE user_input step, DONE tool step (run_command), DONE agent_response step
 # whose text_delta is ${RESPONSE_DELTA:-working}, then the result line.
@@ -357,7 +357,7 @@ on_sigterm() {
 
 # --- FAKE_SELFTERM: leave immediately, no structured output ----------------
 if [[ "$PROMPT" == *FAKE_SELFTERM* ]]; then
-  echo "agy finished early on its own"
+  echo "antigravity finished early on its own"
   exit 0
 fi
 
@@ -377,7 +377,7 @@ fi
 
 # --- FAKE_CONV_DB: create conversation db up front -------------------------
 if [[ "$PROMPT" == *FAKE_CONV_DB* ]]; then
-  conv_dir="${KUBEADP_AGY_HOME:-$HOME}/.gemini/antigravity-cli/conversations"
+  conv_dir="${KUBEADP_ANTIGRAVITY_HOME:-$HOME}/.gemini/antigravity-cli/conversations"
   if command -v python3 >/dev/null 2>&1; then
     mkdir -p "$conv_dir" 2>/dev/null || true
     CONV_ID="$(uuid)"
@@ -389,20 +389,20 @@ if not marker:
     sys.exit(1)
 conn = sqlite3.connect(db)
 conn.execute("CREATE TABLE IF NOT EXISTS steps (idx INTEGER, step_payload BLOB)")
-# Frame the prompt like agy protobuf step payloads: the prompt bytes sit
+# Frame the prompt like antigravity protobuf step payloads: the prompt bytes sit
 # inside a larger blob.
 payload = ("proto-prefix-" + marker + "-proto-suffix").encode("utf-8")
 conn.execute("INSERT INTO steps (idx, step_payload) VALUES (1, ?)",
              (payload,))
 conn.commit()
 conn.close()
-' "$conv_dir/$CONV_ID.db" || echo "fake-agy: FAKE_CONV_DB: could not create the conversation db" >&2
+' "$conv_dir/$CONV_ID.db" || echo "fake-antigravity: FAKE_CONV_DB: could not create the conversation db" >&2
     if [ -n "$CONVMAP_LOG_FILE" ]; then
       flat_prompt=$(printf '%s' "$PROMPT" | tr '\n' ' ')
       printf '%s\t%s\n' "$CONV_ID" "$flat_prompt" >>"$CONVMAP_LOG_FILE" 2>/dev/null || true
     fi
   else
-    echo "fake-agy: FAKE_CONV_DB: python3 not available" >&2
+    echo "fake-antigravity: FAKE_CONV_DB: python3 not available" >&2
   fi
 fi
 
@@ -476,10 +476,10 @@ if [[ "$PROMPT" == *FAKE_NOJSON* ]]; then
 fi
 
 # --- FAKE_CONV_DB: leave a conversation db behind, emit no conversation id ----
-# agy persists each conversation under
+# antigravity persists each conversation under
 # $HOME/.gemini/antigravity-cli/conversations/<uuid>.db (SQLite, table `steps`);
 # the runner recovers a missing conversation id by blob-scanning exactly that
-# layout (agent-core/src/agy_conversations.rs). This branch creates a fresh
+# layout (agent-core/src/antigravity_conversations.rs). This branch creates a fresh
 # db whose step payload embeds THIS prompt, then prints a SUCCESS line with an
 # EMPTY conversation_id: the engine must find the id from the file.
 if [[ "$PROMPT" == *FAKE_CONV_DB* ]]; then
@@ -488,12 +488,12 @@ if [[ "$PROMPT" == *FAKE_CONV_DB* ]]; then
 fi
 
 # --- FAKE_NOTICE_QUOTED: SUCCESS whose response QUOTES the exit notice --------
-# agy's plain-text notice ("terminating 1 background task(s) on exit") would
+# antigravity's plain-text notice ("terminating 1 background task(s) on exit") would
 # force `incomplete` if printed as its own log line; merely quoting it inside
 # the structured SUCCESS response must not: the job classifies done.
 if [[ "$PROMPT" == *FAKE_NOTICE_QUOTED* ]]; then
-  RESPONSE_DELTA='All done. Note: agy printed \"terminating 1 background task(s) on exit\" in its log while I worked; every background task had finished by the time the turn ended.'
-  emit_final "{\"conversation_id\":\"$(uuid)\",\"status\":\"SUCCESS\",\"response\":\"All done. Note: agy printed \\\"terminating 1 background task(s) on exit\\\" in its log while I worked; every background task had finished by the time the turn ended.\",\"duration_seconds\":$DURATION,\"num_turns\":1,\"usage\":$(json_usage 1 1)}"
+  RESPONSE_DELTA='All done. Note: antigravity printed \"terminating 1 background task(s) on exit\" in its log while I worked; every background task had finished by the time the turn ended.'
+  emit_final "{\"conversation_id\":\"$(uuid)\",\"status\":\"SUCCESS\",\"response\":\"All done. Note: antigravity printed \\\"terminating 1 background task(s) on exit\\\" in its log while I worked; every background task had finished by the time the turn ended.\",\"duration_seconds\":$DURATION,\"num_turns\":1,\"usage\":$(json_usage 1 1)}"
   exit 0
 fi
 

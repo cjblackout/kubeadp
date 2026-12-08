@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 /// (`orchestrate/state.rs`); the trait speaks in this id.
 pub type RunId = String;
 
-/// An engine's stable identifier (`"claude"`, `"agy"`, ...): the value the
+/// An engine's stable identifier (`"claude"`, `"antigravity"`, ...): the value the
 /// `engine` fields of config bodies carry, and the `engine` key of the 501
 /// body and of `CapabilityTable`.
 pub type EngineId = String;
@@ -41,7 +41,7 @@ pub struct JobUsage {
     pub cost: Option<f64>,
 }
 
-/// The harness's own context id for a run: the claude session id / agy
+/// The harness's own context id for a run: the claude session id / antigravity
 /// conversation id. `None` until the engine has created one.
 pub type ContextId = String;
 
@@ -199,7 +199,7 @@ impl Run {
     ///
     /// The job API stays authoritative; this is the union view the engine
     /// control surface talks to. The run id is the job id, the engine is the
-    /// row's recorded engine (defaulting to the config default / "agy"), and
+    /// row's recorded engine (defaulting to the config default / "antigravity"), and
     /// `meta` carries the process identity (`pid`/`pid_start_time`/`retry_count`)
     /// plus the worktree + conversation id so the emulation layer can drive
     /// real process/state control (S2).

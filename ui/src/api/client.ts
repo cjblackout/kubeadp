@@ -205,7 +205,7 @@ export interface AssemblyPluginInput {
 export interface CreateAgentTemplateRequest {
   role?: AgentRole;
   name: string;
-  engine?: 'opencode' | 'agy' | 'claude';
+  engine?: 'opencode' | 'antigravity' | 'claude';
   worker?: WorkerConfigInput;
   workspaceDir?: string;
   serviceAccountName?: string;
@@ -285,7 +285,7 @@ export interface WorkerConfigInput {
   defaultModel?: string;
   defaultEffort?: string;
   defaultBaseBranch?: string;
-  defaultEngine?: 'opencode' | 'agy' | 'claude';
+  defaultEngine?: 'opencode' | 'antigravity' | 'claude';
   maxRuntime?: string;
   jobsDirName?: string;
   reposRoot?: string;
@@ -299,7 +299,7 @@ export interface CreateAgentRequest {
   name: string;
   role?: AgentRole;
   profile?: string;
-  engine?: 'opencode' | 'agy' | 'claude';
+  engine?: 'opencode' | 'antigravity' | 'claude';
   worker?: WorkerConfigInput;
   orchestrator?: OrchestratorConfig;
   templateRef?: AgentReference;
@@ -431,6 +431,18 @@ export function capabilitiesFor(
   return list.find((c) => c.engine === (engine || 'opencode')) ?? list[0];
 }
 
+const ENGINE_DISPLAY_NAMES: Record<string, string> = {
+  antigravity: 'Antigravity',
+  opencode: 'OpenCode',
+  claude: 'Claude Code',
+};
+
+/** Returns the human-readable display name for an engine identifier. */
+export function engineDisplayName(engine?: string | null): string {
+  if (!engine) return '';
+  return ENGINE_DISPLAY_NAMES[engine.toLowerCase()] ?? engine;
+}
+
 export interface ModelEntry {
   id: string;
   name?: string;
@@ -554,7 +566,7 @@ export interface AuthStatusResponse {
  * The result of starting a worker's NATIVE engine login flow.
  *
  * The worker wire returns the engine's OAuth URL under `oauth_url` (snake
- * case, matching the agy-era contract); the UI normalizes it to `url`. For a
+ * case, matching the antigravity-era contract); the UI normalizes it to `url`. For a
  * device-code engine (opencode) `code` is the verification code the user
  * must enter on the provider's page; `engine` names the engine that owns the
  * flow so the UI can render engine-specific guidance.
@@ -564,12 +576,12 @@ export interface AuthStartResponse {
   authenticated?: boolean;
   /** The OAuth / device URL the user should open (normalized from `oauth_url`). */
   url?: string;
-  /** The raw snake-case OAuth URL carried by the worker wire (agy-era contract). */
+  /** The raw snake-case OAuth URL carried by the worker wire (antigravity-era contract). */
   oauth_url?: string;
   /** The device/verification code to enter on the provider's page, when the
    *  engine's NATIVE flow is a device-code flow (opencode). */
   code?: string;
-  /** The engine that owns the flow ("agy" | "opencode" | "claude"). */
+  /** The engine that owns the flow ("antigravity" | "opencode" | "claude"). */
   engine?: string;
   /** Engine guidance / instructions printed during the flow start. */
   prompt?: string;
@@ -581,7 +593,7 @@ export interface AuthStartRequest {
 }
 
 /**
- * Normalizes the worker's `oauth_url` (snake case, agy-era wire contract) into
+ * Normalizes the worker's `oauth_url` (snake case, antigravity-era wire contract) into
  * the camelCase `url` the rest of the UI consumes, so the auth tab can render
  * the actionable link regardless of engine.
  */
@@ -654,7 +666,7 @@ export interface Agent {
   role?: AgentRole;
   peerGroup?: string;
   profile?: string;
-  engine?: 'opencode' | 'agy' | 'claude';
+  engine?: 'opencode' | 'antigravity' | 'claude';
   worker?: WorkerConfigInput;
   orchestrator?: OrchestratorConfig;
   orchestratorStatus?: OrchestratorStatus;
@@ -690,7 +702,7 @@ export interface AgentTemplate {
   name: string;
   namespace: string;
   role?: AgentRole;
-  engine?: 'opencode' | 'agy' | 'claude';
+  engine?: 'opencode' | 'antigravity' | 'claude';
   worker?: WorkerConfigInput;
   orchestrator?: OrchestratorConfig;
   agentImage?: string;

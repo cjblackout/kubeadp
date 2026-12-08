@@ -70,7 +70,7 @@ pub fn run(config: &Config, args: &CleanArgs) -> Result<CommandOutput> {
     }
 
     // Re-read the row right before destroying anything: a concurrent `retry`
-    // (which reuses this row, bumps retry_count and relaunches an agy in the
+    // (which reuses this row, bumps retry_count and relaunches an antigravity in the
     // same worktree) can land between the load at the top of this function and
     // the removal below. Destroying the worktree/branch the new attempt just
     // launched would kill that attempt, so abort if the row changed.
@@ -249,15 +249,15 @@ pub fn run(config: &Config, args: &CleanArgs) -> Result<CommandOutput> {
         }
     }
 
-    // Purge the agent's agy conversation artifacts (best-effort; warns and continues).
+    // Purge the agent's antigravity conversation artifacts (best-effort; warns and continues).
     if let Some(conversation_id) = meta.conversation_id.as_deref() {
-        match crate::core::agy_cleanup::default_antigravity_dir() {
+        match crate::core::antigravity_cleanup::default_antigravity_dir() {
             Some(root) => {
-                crate::core::agy_cleanup::cleanup_conversation(&root, conversation_id);
+                crate::core::antigravity_cleanup::cleanup_conversation(&root, conversation_id);
             }
             None => {
                 output.push_err(
-                    "Warning: could not resolve home directory; skipping agy conversation cleanup"
+                    "Warning: could not resolve home directory; skipping antigravity conversation cleanup"
                         .to_string(),
                 );
             }

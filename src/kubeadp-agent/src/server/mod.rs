@@ -3,7 +3,7 @@
 //!
 //! Handlers deserialize requests into the core's clap arg structs and call
 //! the same `commands::<x>::run(config, args)` the local CLI uses, so the job
-//! lifecycle (worktree creation, agy invocation, status classification,
+//! lifecycle (worktree creation, antigravity invocation, status classification,
 //! hindsight recall/retain, PR/commit/clean/gc semantics) is identical by
 //! construction. `log` and `diff` return raw text (mirroring local stdout);
 //! `log?offset=` additionally sends the `Agent-Run-Log-Offset` response
@@ -125,7 +125,7 @@ pub fn router_with_rc(
         // (old credentials stop verifying). Same operator-token gate as every
         // other /api/v1 route (the shared bearer layer around this sub-router).
         .route("/jobsets/{jobset_id}/end", post(end_jobset_job))
-        // auth (agy-owned home credentials; the manager is an extension)
+        // auth (antigravity-owned home credentials; the manager is an extension)
         .route("/auth/status", get(auth_status))
         .route("/info", get(info_cmd))
         .route("/models", get(models_cmd))
@@ -260,7 +260,7 @@ pub fn router_with_engines_and_runs(
         // counterpart of the run routes -- the run registry resolves no runs
         // in production, but a job row always resolves). Each endpoint gates
         // on the job's recorded engine's reported capability and dispatches
-        // through the E4 emulation wrapper, so claude/agy jobs answer the
+        // through the E4 emulation wrapper, so claude/antigravity jobs answer the
         // control surface with real behaviour.
         .route("/jobs/{job_id}/interrupt", post(runs::interrupt_job))
         .route("/jobs/{job_id}/pause", post(runs::pause_job))
@@ -396,7 +396,7 @@ struct StartRequest {
     /// Wire form of `StartArgs.add_dirs` (paths as strings).
     #[serde(default)]
     add_dirs: Vec<String>,
-    /// Read-only investigation (agy plan mode); the agent must not edit.
+    /// Read-only investigation (antigravity plan mode); the agent must not edit.
     #[serde(default)]
     pub plan: bool,
     #[serde(default)]
@@ -425,7 +425,7 @@ struct StartRequest {
     #[serde(default)]
     pub jobset_id: Option<String>,
     /// Engine to run this job with (E3, selection precedence level 1).
-    /// `agy` (the default) uses this pod's agy job driver; `claude` names the
+    /// `antigravity` (the default) uses this pod's antigravity job driver; `claude` names the
     /// claude engine this pod does not host yet (501); any other value is an
     /// unregistered engine the server refuses with 400.
     #[serde(default)]
@@ -742,7 +742,7 @@ struct AuthCodeRequest {
 
 /// `POST /api/v1/auth` body: the engine-specific login selectors (e.g.
 /// opencode's provider id and method label). Both optional: `None` asks the
-/// engine for its default / interactive selection. agy ignores them.
+/// engine for its default / interactive selection. antigravity ignores them.
 #[derive(Debug, Default, Deserialize)]
 struct AuthStartRequest {
     #[serde(default)]
@@ -936,7 +936,7 @@ async fn models_cmd(
         .default_session_engine
         .clone()
         .or_else(|| config.default_engine.clone())
-        .unwrap_or_else(|| "agy".to_string());
+        .unwrap_or_else(|| "antigravity".to_string());
     let Some(engine) = engines.engine(&engine_id) else {
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -1003,7 +1003,7 @@ async fn quota_cmd(
         let engine = config
             .default_engine
             .clone()
-            .unwrap_or_else(|| "agy".to_string());
+            .unwrap_or_else(|| "antigravity".to_string());
         let account_key = config.quota.account_key.clone();
         if let Err(resp) = check_quota_refresh_rate_limit(&engine, &account_key) {
             return *resp;
@@ -1067,9 +1067,9 @@ async fn quota_refresh(State(config): State<AppState>, body: axum::body::Bytes) 
             config
                 .default_engine
                 .clone()
-                .unwrap_or_else(|| "agy".to_string())
+                .unwrap_or_else(|| "antigravity".to_string())
         });
-    if !matches!(engine.as_str(), "agy" | "claude" | "opencode") {
+    if !matches!(engine.as_str(), "antigravity" | "claude" | "opencode") {
         return (
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({
@@ -1129,7 +1129,7 @@ fn quota_cached_response_with_refreshed(
         Ok(conn) => crate::core::quota::ledger::load_all_snapshots(&conn).unwrap_or_default(),
         Err(_) => Vec::new(),
     };
-    let engine = config.default_engine.as_deref().unwrap_or("agy");
+    let engine = config.default_engine.as_deref().unwrap_or("antigravity");
     let account_key = &config.quota.account_key;
     // When budgets are configured, recompute the ledger snapshot live so the
     // cached response reflects usage recorded since the last refresh (the
@@ -2086,7 +2086,7 @@ mod tests {
             );
         }
         // 200-with-token: routes whose handler needs no external binary (the
-        // `agy` binary is absent in tests, so `/models`/`/quota` handlers 500
+        // `antigravity` binary is absent in tests, so `/models`/`/quota` handlers 500
         // even with valid auth -- their gate is already proven by the 401 above).
         for uri in ["/api/v1/jobs", "/api/v1/info", "/api/v1/projects"] {
             let res_ok = app
@@ -2778,8 +2778,8 @@ mod tests {
         let q = parse_list_query(Some("engine=claude&project=alpha")).unwrap();
         assert_eq!(q.engine.as_deref(), Some("claude"));
         assert_eq!(q.project.as_deref(), Some("alpha"));
-        let q = parse_list_query(Some("status=done&engine=claude&engine=agy")).unwrap();
-        assert_eq!(q.engine.as_deref(), Some("agy"));
+        let q = parse_list_query(Some("status=done&engine=claude&engine=antigravity")).unwrap();
+        assert_eq!(q.engine.as_deref(), Some("antigravity"));
         assert_eq!(q.status, vec!["done".to_string()]);
         let q = parse_list_query(Some("engine=claude")).unwrap();
         assert_eq!(q.engine.as_deref(), Some("claude"));
@@ -3200,7 +3200,9 @@ mod tests {
         );
         // ---- 500 (untyped): unexpected I/O/spawn/DB + misconfiguration ----
         assert_untyped("Failed to read log file at /x");
-        assert_untyped("Configured agy binary does not exist at '/usr/local/libexec/agy'");
+        assert_untyped(
+            "Configured antigravity binary does not exist at '/usr/local/libexec/antigravity'",
+        );
         assert_untyped("database is locked");
         assert_untyped(
             "Failed to spawn executable (check that the binary exists and is executable, or check configured path)",
@@ -3287,7 +3289,7 @@ mod tests {
         std::fs::remove_file(&p2).expect("remove 2");
     }
 
-    // -- auth routes (fake agy scripts; HOME pointed at temp dirs) --------
+    // -- auth routes (fake antigravity scripts; HOME pointed at temp dirs) --------
 
     /// The auth tests below mutate the process `HOME` env var; serialize
     /// them (the other suite tests don't read HOME).
@@ -3297,11 +3299,11 @@ mod tests {
         std::env::set_var("HOME", home);
     }
 
-    fn auth_test_config(tmp: &std::path::Path, agy: &std::path::Path) -> Arc<Config> {
+    fn auth_test_config(tmp: &std::path::Path, antigravity: &std::path::Path) -> Arc<Config> {
         Arc::new(Config {
             workspace_root: tmp.join("ws"),
             state_root: tmp.join("state"),
-            agy_path: agy.to_path_buf(),
+            antigravity_path: antigravity.to_path_buf(),
             claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
@@ -3324,34 +3326,34 @@ mod tests {
             .collect()
     }
 
-    /// Fake `agy` for the happy-path auth flow: banner + OAuth URL + paste
+    /// Fake `antigravity` for the happy-path auth flow: banner + OAuth URL + paste
     /// prompt, reads one line (the code) from stdin, prints the success
     /// markers, writes the three credential files into its own
-    /// `$HOME/.gemini` (agy owns its credentials), then keeps running
-    /// briefly (like the real agy's post-exchange `--print` prompt)
+    /// `$HOME/.gemini` (antigravity owns its credentials), then keeps running
+    /// briefly (like the real antigravity's post-exchange `--print` prompt)
     /// before exiting 0.
-    fn write_fake_agy_success(path: &std::path::Path) {
+    fn write_fake_antigravity_success(path: &std::path::Path) {
         let script = "#!/bin/sh\necho 'Opening the browser for authentication...'\necho 'Please visit https://antigravity.google/auth?session=fake123 and sign in'\necho 'After authenticating, copy the code displayed in the browser and paste it below:'\nread code\necho 'Completing authentication...'\necho 'authentication completed successfully'\nmkdir -p \"$HOME/.gemini/antigravity-cli\"\nprintf '{\"refresh_token\":\"rt-fake\",\"access_token\":\"at-fake\"}' > \"$HOME/.gemini/oauth_creds.json\"\nprintf '[{\"email\":\"dev@example.com\"}]' > \"$HOME/.gemini/google_accounts.json\"\nprintf 'token-fake-bytes' > \"$HOME/.gemini/antigravity-cli/antigravity-oauth-token\"\nsleep 0.2\nexit 0\n";
         crate::core::spawn::write_executable_script(path, script).unwrap();
     }
 
-    /// Fake `agy` that prints the URL, reads the code, prints an error, and
+    /// Fake `antigravity` that prints the URL, reads the code, prints an error, and
     /// exits 1.
-    fn write_fake_agy_failure(path: &std::path::Path) {
+    fn write_fake_antigravity_failure(path: &std::path::Path) {
         let script = "#!/bin/sh\necho 'Please visit https://antigravity.google/auth?session=fail123 and sign in'\nread code\necho 'ERROR: the code was rejected'\nexit 1\n";
         crate::core::spawn::write_executable_script(path, script).unwrap();
     }
 
-    /// Fake `agy` that only sleeps (never prints a URL) and records its
+    /// Fake `antigravity` that only sleeps (never prints a URL) and records its
     /// own PID first (the tests assert the kill actually reached it).
-    fn write_fake_agy_sleeper(path: &std::path::Path, pid_file: &std::path::Path) {
+    fn write_fake_antigravity_sleeper(path: &std::path::Path, pid_file: &std::path::Path) {
         let script = format!("#!/bin/sh\necho $$ > {}\nsleep 30\n", pid_file.display());
         crate::core::spawn::write_executable_script(path, &script).unwrap();
     }
 
-    /// Fake `agy` that prints the URL, records its PID, and sleeps
+    /// Fake `antigravity` that prints the URL, records its PID, and sleeps
     /// (ignoring stdin) -- the in-progress conflict / code-timeout paths.
-    fn write_fake_agy_url_sleeper(path: &std::path::Path, pid_file: &std::path::Path) {
+    fn write_fake_antigravity_url_sleeper(path: &std::path::Path, pid_file: &std::path::Path) {
         let script = format!(
             "#!/bin/sh\necho 'Please visit https://antigravity.google/auth?session=sleep123 and sign in'\necho $$ > {}\nsleep 30\n",
             pid_file.display()
@@ -3374,7 +3376,7 @@ mod tests {
             .ok()
     }
 
-    /// Polls until `path` exists and is non-empty (the fake agy writes
+    /// Polls until `path` exists and is non-empty (the fake antigravity writes
     /// asynchronously and its writes may land after the flow call
     /// returned), up to 10 s in 25 ms steps.
     fn wait_for_file(path: &std::path::Path) -> String {
@@ -3387,7 +3389,7 @@ mod tests {
             }
             assert!(
                 std::time::Instant::now() < deadline,
-                "file {} never appeared (or stayed empty) within 10 s: the async agy write did not land",
+                "file {} never appeared (or stayed empty) within 10 s: the async antigravity write did not land",
                 path.display()
             );
             std::thread::sleep(std::time::Duration::from_millis(25));
@@ -3408,7 +3410,7 @@ mod tests {
             }
             assert!(
                 std::time::Instant::now() < deadline,
-                "token file {} did not reach {} bytes in time (async agy write race)",
+                "token file {} did not reach {} bytes in time (async antigravity write race)",
                 path.display(),
                 expected_len
             );
@@ -3436,9 +3438,12 @@ mod tests {
         std::fs::create_dir_all(&home).unwrap(); // empty: no server creds
         set_test_home(&home);
 
-        let agy = tmp.path().join("fake-agy");
-        write_fake_agy_success(&agy);
-        let app = router(auth_test_config(tmp.path(), &agy), fast_auth_manager());
+        let antigravity = tmp.path().join("fake-antigravity");
+        write_fake_antigravity_success(&antigravity);
+        let app = router(
+            auth_test_config(tmp.path(), &antigravity),
+            fast_auth_manager(),
+        );
 
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             // Unauthenticated home -> false.
@@ -3480,11 +3485,14 @@ mod tests {
         .unwrap();
         set_test_home(&home);
 
-        // A sleeper agy proves no child is spawned on the no-op path.
+        // A sleeper antigravity proves no child is spawned on the no-op path.
         let pid_file = tmp.path().join("never.pid");
-        let agy = tmp.path().join("fake-agy");
-        write_fake_agy_sleeper(&agy, &pid_file);
-        let app = router(auth_test_config(tmp.path(), &agy), fast_auth_manager());
+        let antigravity = tmp.path().join("fake-antigravity");
+        write_fake_antigravity_sleeper(&antigravity, &pid_file);
+        let app = router(
+            auth_test_config(tmp.path(), &antigravity),
+            fast_auth_manager(),
+        );
 
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let res = app
@@ -3500,7 +3508,7 @@ mod tests {
             );
             assert_eq!(value["data"]["authenticated"], true);
             assert!(value["data"].get("oauth_url").is_none());
-            assert!(!pid_file.exists(), "no agy spawn on the no-op path");
+            assert!(!pid_file.exists(), "no antigravity spawn on the no-op path");
             assert!(
                 !tmp.path().join("state").exists(),
                 "no state dir created on the no-op path"
@@ -3516,9 +3524,12 @@ mod tests {
         std::fs::create_dir_all(&home).unwrap(); // empty: no server creds
         set_test_home(&home);
 
-        let agy = tmp.path().join("fake-agy");
-        write_fake_agy_success(&agy);
-        let app = router(auth_test_config(tmp.path(), &agy), fast_auth_manager());
+        let antigravity = tmp.path().join("fake-antigravity");
+        write_fake_antigravity_success(&antigravity);
+        let app = router(
+            auth_test_config(tmp.path(), &antigravity),
+            fast_auth_manager(),
+        );
 
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             // 1. Start: OAuth URL (+ the URL line verbatim), no session
@@ -3566,7 +3577,7 @@ mod tests {
                 .iter()
                 .any(|l| l.contains("authentication completed successfully")));
 
-            // 3. agy wrote its own credentials into the server's home;
+            // 3. antigravity wrote its own credentials into the server's home;
             //    neither response carried the credential bytes. The child
             //    wrote them asynchronously (the flow call can return
             //    before the writes land), so wait for each file to be
@@ -3632,13 +3643,13 @@ mod tests {
         set_test_home(&home);
 
         let pid_file = tmp.path().join("sleeper.pid");
-        let agy = tmp.path().join("fake-agy");
-        write_fake_agy_url_sleeper(&agy, &pid_file);
+        let antigravity = tmp.path().join("fake-antigravity");
+        write_fake_antigravity_url_sleeper(&antigravity, &pid_file);
         let auth = Arc::new(AuthManager::with_timeouts(
             std::time::Duration::from_secs(5),
             std::time::Duration::from_millis(500),
         ));
-        let app = router(auth_test_config(tmp.path(), &agy), auth);
+        let app = router(auth_test_config(tmp.path(), &antigravity), auth);
 
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             // First start parks the child (URL captured, waiting for the
@@ -3679,9 +3690,12 @@ mod tests {
     #[tokio::test]
     async fn test_auth_submit_without_flow_is_404() {
         let tmp = tempfile::tempdir().unwrap();
-        let agy = tmp.path().join("fake-agy");
-        write_fake_agy_success(&agy);
-        let app = router(auth_test_config(tmp.path(), &agy), fast_auth_manager());
+        let antigravity = tmp.path().join("fake-antigravity");
+        write_fake_antigravity_success(&antigravity);
+        let app = router(
+            auth_test_config(tmp.path(), &antigravity),
+            fast_auth_manager(),
+        );
         let res = app
             .oneshot(post_json_request("/api/v1/auth/code", r#"{"code":"ABC"}"#))
             .await
@@ -3702,9 +3716,12 @@ mod tests {
         std::fs::create_dir_all(&home).unwrap();
         set_test_home(&home);
 
-        let agy = tmp.path().join("fake-agy");
-        write_fake_agy_failure(&agy);
-        let app = router(auth_test_config(tmp.path(), &agy), fast_auth_manager());
+        let antigravity = tmp.path().join("fake-antigravity");
+        write_fake_antigravity_failure(&antigravity);
+        let app = router(
+            auth_test_config(tmp.path(), &antigravity),
+            fast_auth_manager(),
+        );
 
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let res = app
@@ -3727,7 +3744,7 @@ mod tests {
             assert!(error.contains("exited with code 1"), "unexpected: {error}");
             assert!(
                 error.contains("ERROR: the code was rejected"),
-                "agy's output must be surfaced: {error}"
+                "antigravity's output must be surfaced: {error}"
             );
         });
     }
@@ -3740,14 +3757,14 @@ mod tests {
         std::fs::create_dir_all(&home).unwrap();
         set_test_home(&home);
 
-        // Fake agy that never prints a URL.
-        let agy = tmp.path().join("fake-agy");
-        crate::core::spawn::write_executable_script(&agy, "#!/bin/sh\nsleep 30\n").unwrap();
+        // Fake antigravity that never prints a URL.
+        let antigravity = tmp.path().join("fake-antigravity");
+        crate::core::spawn::write_executable_script(&antigravity, "#!/bin/sh\nsleep 30\n").unwrap();
         let auth = Arc::new(AuthManager::with_timeouts(
             std::time::Duration::from_millis(500),
             std::time::Duration::from_secs(5),
         ));
-        let app = router(auth_test_config(tmp.path(), &agy), auth);
+        let app = router(auth_test_config(tmp.path(), &antigravity), auth);
 
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let res = app
@@ -3766,9 +3783,12 @@ mod tests {
     #[tokio::test]
     async fn test_auth_cancel_without_flow_is_404() {
         let tmp = tempfile::tempdir().unwrap();
-        let agy = tmp.path().join("fake-agy");
-        write_fake_agy_success(&agy);
-        let app = router(auth_test_config(tmp.path(), &agy), fast_auth_manager());
+        let antigravity = tmp.path().join("fake-antigravity");
+        write_fake_antigravity_success(&antigravity);
+        let app = router(
+            auth_test_config(tmp.path(), &antigravity),
+            fast_auth_manager(),
+        );
         let res = app
             .oneshot(post_json_request("/api/v1/auth/cancel", "{}"))
             .await
@@ -3790,9 +3810,12 @@ mod tests {
         set_test_home(&home);
 
         let pid_file = tmp.path().join("sleeper.pid");
-        let agy = tmp.path().join("fake-agy");
-        write_fake_agy_url_sleeper(&agy, &pid_file);
-        let app = router(auth_test_config(tmp.path(), &agy), fast_auth_manager());
+        let antigravity = tmp.path().join("fake-antigravity");
+        write_fake_antigravity_url_sleeper(&antigravity, &pid_file);
+        let app = router(
+            auth_test_config(tmp.path(), &antigravity),
+            fast_auth_manager(),
+        );
 
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             // Park a flow.
@@ -4366,17 +4389,17 @@ mod tests {
     #[tokio::test]
     async fn test_quota_fresh_false_is_cached_and_fresh_true_refreshes() {
         let dir = tempfile::tempdir().unwrap();
-        let fake_agy = dir.path().join("fake-agy");
+        let fake_antigravity = dir.path().join("fake-antigravity");
         let script = r#"#!/bin/sh
 printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Models\tWeekly Limit Remaining\t80%\t2026-10-05T17:45:53Z\n","duration_seconds":0,"num_turns":0,"usage":{}}'
 "#;
-        crate::core::spawn::write_executable_script(&fake_agy, script).unwrap();
+        crate::core::spawn::write_executable_script(&fake_antigravity, script).unwrap();
 
         let mut cfg = Config {
-            agy_path: fake_agy,
+            antigravity_path: fake_antigravity,
             state_root: dir.path().join("state"),
             workspace_root: dir.path().to_path_buf(),
-            default_engine: Some("agy".to_string()),
+            default_engine: Some("antigravity".to_string()),
             ..Default::default()
         };
         cfg.quota.account_key = format!("test-{}", std::process::id());
@@ -4406,7 +4429,7 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
         assert_eq!(res.status(), StatusCode::OK);
         let v: Value = serde_json::from_str(&body_string(res.into_body()).await).unwrap();
         assert_eq!(v["snapshots"].as_array().unwrap().len(), 1);
-        assert_eq!(v["snapshots"][0]["engine"], "agy");
+        assert_eq!(v["snapshots"][0]["engine"], "antigravity");
         assert_eq!(v["decision"]["refreshed"], true);
     }
 
@@ -4428,7 +4451,7 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
     }
 
     // -------------------------------------------------------------------
-    // POST /api/v1/jobs engine field (E3): the agy engine is the job
+    // POST /api/v1/jobs engine field (E3): the antigravity engine is the job
     // default; "claude" answers 501 (a real engine this pod does not host);
     // any other name answers 400 unknown_engine (a selection error).
     // -------------------------------------------------------------------
@@ -4445,7 +4468,7 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
             Arc::new(Config {
                 workspace_root: tmp.path().join("ws"),
                 state_root: tmp.path().join("state"),
-                agy_path: tmp.path().join("no-such-agy"),
+                antigravity_path: tmp.path().join("no-such-antigravity"),
                 claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
                 opencode_path: std::path::PathBuf::from("opencode"),
                 ..Default::default()
@@ -4507,8 +4530,8 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
 
     #[tokio::test]
     #[cfg(feature = "engine")]
-    async fn test_start_job_absent_and_agy_engine_reach_the_command_path() {
-        // `agy` (and an absent engine) are not rejected by engine selection:
+    async fn test_start_job_absent_and_antigravity_engine_reach_the_command_path() {
+        // `antigravity` (and an absent engine) are not rejected by engine selection:
         // the request proceeds to the real job handler, which answers 400
         // `project_not_found` for the missing project directory -- never the
         // 501 `unsupported` or 400 `unknown_engine` of engine selection.
@@ -4517,7 +4540,7 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
             Arc::new(Config {
                 workspace_root: tmp.path().join("ws"),
                 state_root: tmp.path().join("state"),
-                agy_path: tmp.path().join("no-such-agy"),
+                antigravity_path: tmp.path().join("no-such-antigravity"),
                 claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
                 opencode_path: std::path::PathBuf::from("opencode"),
                 ..Default::default()
@@ -4525,7 +4548,7 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
             Arc::new(AuthManager::new()),
         );
         for body in [
-            r#"{"project":"p","prompt":"hi","engine":"agy"}"#,
+            r#"{"project":"p","prompt":"hi","engine":"antigravity"}"#,
             r#"{"project":"p","prompt":"hi"}"#,
         ] {
             let res = app
@@ -4561,7 +4584,7 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
             Arc::new(Config {
                 workspace_root: tmp.path().join("ws1"),
                 state_root: tmp.path().join("state1"),
-                agy_path: tmp.path().join("no-such-agy"),
+                antigravity_path: tmp.path().join("no-such-antigravity"),
                 claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
                 opencode_path: std::path::PathBuf::from("opencode"),
                 default_engine: Some("claude".to_string()),
@@ -4588,7 +4611,7 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
             Arc::new(Config {
                 workspace_root: tmp.path().join("ws2"),
                 state_root: tmp.path().join("state2"),
-                agy_path: tmp.path().join("no-such-agy"),
+                antigravity_path: tmp.path().join("no-such-antigravity"),
                 claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
                 opencode_path: std::path::PathBuf::from("opencode"),
                 default_engine: Some("warp".to_string()),
@@ -4698,7 +4721,7 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
             Arc::new(Config {
                 workspace_root: tmp.path().join("ws"),
                 state_root: tmp.path().join("state"),
-                agy_path: tmp.path().join("no-such-agy"),
+                antigravity_path: tmp.path().join("no-such-antigravity"),
                 claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
                 opencode_path: std::path::PathBuf::from("opencode"),
                 ..Default::default()
@@ -4748,7 +4771,7 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
         let cfg = Config {
             workspace_root: dir.path().join("ws"),
             state_root: state.clone(),
-            agy_path: dir.path().join("no-agy"),
+            antigravity_path: dir.path().join("no-antigravity"),
             claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: opencode,
             default_engine: Some("opencode".to_string()),

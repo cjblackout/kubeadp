@@ -6,7 +6,7 @@ pod filesystem, and the worker's own REST surfaces (models / auth / quota /
 info / remote-control / projects / todo / files) via the controller's
 agent-worker proxy. The assertions encode INTENDED behaviour -- what the
 product must do once the defect is fixed. The worker's native per-engine
-surfaces (login for agy/claude/opencode, and remote control) are now
+surfaces (login for antigravity/claude/opencode, and remote control) are now
 implemented on the release fork, so these cases assert that behaviour directly
 (KA-123).
 
@@ -115,7 +115,7 @@ def run_session_engine_matches_agent(ctx, engine):
 
 
 # ---------------------------------------------------------------------------
-# J6-03 login start returns a link. Every engine (agy, claude, opencode) has a
+# J6-03 login start returns a link. Every engine (antigravity, claude, opencode) has a
 # native login (KA-123), so auth/start must hand back a link the user can act
 # on -- never a start with neither a link nor a code, and never a 501.
 # ---------------------------------------------------------------------------
@@ -250,7 +250,7 @@ def run_quota_refresh_has_data(ctx, engine):
     ctx.assert_true("quota.refresh.code", code == 200,
                     "actual=%r expected=200 resp=%r" % (code, body))
     snaps = (body or {}).get("snapshots") or []
-    if engine == "agy" or snaps:
+    if engine == "antigravity" or snaps:
         ctx.assert_eq("quota.refresh.snapshot.engine", (snaps[0] if snaps else {}).get("engine"),
                       engine)
     # The decision carries a concrete verdict (data present), not an empty {}.
@@ -315,7 +315,7 @@ def run_no_stuck_running_after_restart(ctx, engine):
 
 
 # ---------------------------------------------------------------------------
-# J6-11 remote control uses the Agent's OWN engine (agy) and is explicitly
+# J6-11 remote control uses the Agent's OWN engine (antigravity) and is explicitly
 # unsupported for the other engines -- never another engine's binary
 # ---------------------------------------------------------------------------
 def run_remote_control_own_engine(ctx, engine):
@@ -413,7 +413,7 @@ CASES = [
              run=run_session_engine_matches_agent),
     CaseSpec(case_id="J6-03", title="login start returns a link (every engine)", journey="J6",
              description="auth start returns an oauth link the user can act on for every engine "
-                         "(agy, claude, opencode all have a native login, KA-123) -- never a start "
+                         "(antigravity, claude, opencode all have a native login, KA-123) -- never a start "
                          "with neither link nor code",
              run=run_login_start_link_or_code),
     CaseSpec(case_id="J6-04", title="empty default workspace not listed as a project", journey="J6",
@@ -442,7 +442,7 @@ CASES = [
                          "(Failed/JobLost), not left Running",
              run=run_no_stuck_running_after_restart),
     CaseSpec(case_id="J6-11", title="remote control uses the Agent's own engine", journey="J6",
-             description="remote control enable works for its own engine (agy) and is a 501 "
+             description="remote control enable works for its own engine (antigravity) and is a 501 "
                          "naming the engine for the others -- never another engine's binary; "
                          "expected to fail on the real product until the per-engine native "
                          "endpoint lands (KA-123)",

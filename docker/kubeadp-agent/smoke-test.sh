@@ -4,7 +4,7 @@
 # Covers BOTH old images' checks in one superset:
 #   previous orchestrator: claude, node, npm, npx, git, tini, code-server (dropped:
 #                   code-server is gone from the image), orchestrator role
-#   agent-run-api:        worker role boot on /healthz, agy, git, curl, gcc, make,
+#   agent-run-api:        worker role boot on /healthz, antigravity, git, curl, gcc, make,
 #                   pkg-config
 #   new:            the role dispatcher (bogus role -> exit 2), agent-run,
 #                   opencode (KA-16: bundled engine CLI), ttyd (version +
@@ -130,9 +130,9 @@ check curl 'curl --version'
 check gcc 'gcc --version'
 check make 'make --version'
 check pkg-config 'pkg-config --version'
-# agy at the core's default agy_path: executable plus --version where it is
+# antigravity at the core's default antigravity_path: executable plus --version where it is
 # supported (it is a Node-backed CLI; --version may fall back to --help).
-check_version agy /usr/local/libexec/agy
+check_version antigravity /usr/local/libexec/antigravity
 
 # agent-run comes with the image (workers reach jobs).
 # kubeadp-agent orchestrator --help must print its usage and exit 0.

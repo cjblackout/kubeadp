@@ -170,7 +170,7 @@ pub struct ClaudeEngine {
     mode: StreamJsonMode,
     /// The at-most-one in-progress native `claude auth login` flow (the
     /// interactive browser flow is claude's NATIVE facility, driven over a
-    /// PTY exactly like agy's). `None` when no flow is parked.
+    /// PTY exactly like antigravity's). `None` when no flow is parked.
     auth_slot: Mutex<Option<ClaudeAuthFlow>>,
 }
 
@@ -849,7 +849,7 @@ impl Engine for ClaudeEngine {
     ) -> Result<crate::core::auth::AuthStart, EngineError> {
         let program = self.configured_program(config);
 
-        // One flow per engine instance (mirrors the agy single-slot contract).
+        // One flow per engine instance (mirrors the antigravity single-slot contract).
         {
             let mut slot = self.auth_slot.lock().unwrap();
             if let Some(flow) = slot.as_mut() {
@@ -875,7 +875,7 @@ impl Engine for ClaudeEngine {
         // opens a browser and, when it shows a code instead of redirecting
         // back, prompts "Paste code here if prompted", ending with "Login
         // successful"). The code is therefore handed to the child's TTY --
-        // exactly the way the agy OAuth flow is driven (a PTY on stdin, wait
+        // exactly the way the antigravity OAuth flow is driven (a PTY on stdin, wait
         // for the URL, paste the code, wait for completion). No
         // provider/method selectors exist for `claude auth login`, so the
         // request body's fields are ignored here.
@@ -1187,7 +1187,7 @@ impl Engine for ClaudeEngine {
 
     fn capabilities(&self) -> CapabilityTable {
         // The claude job driver (engine-aware runner) provides the full job
-        // lifecycle over the same HTTP/CLI surface as agy (S1 engine
+        // lifecycle over the same HTTP/CLI surface as antigravity (S1 engine
         // parity): start/status/retry/events plus list/kill/result and the
         // worktree inspection endpoints, which are engine-agnostic (they
         // operate on the job row / worktree and already parse claude's
@@ -1328,7 +1328,7 @@ impl Engine for ClaudeEngine {
 }
 
 // ---------------------------------------------------------------------------
-// Native login flow helpers (KA-113). The same PTY pattern the agy OAuth flow
+// Native login flow helpers (KA-113). The same PTY pattern the antigravity OAuth flow
 // uses (`core::auth.rs`): claude's interactive browser login is driven over a
 // PTY so the pasted code reaches the child's TTY.
 // ---------------------------------------------------------------------------
@@ -1448,7 +1448,7 @@ fn extract_url(lines: &[String]) -> Option<String> {
 }
 
 /// Kills the child's process group (SIGTERM, 2s grace, then SIGKILL) and
-/// reaps it: the same pattern the agy auth flow uses (the child is a session
+/// reaps it: the same pattern the antigravity auth flow uses (the child is a session
 /// leader via `runner::detached_session`).
 fn kill_child_tree(child: &mut Child) {
     let pid = child.id() as i32;
@@ -1672,7 +1672,7 @@ exit 0
         assert_eq!(table.capability("job.retry"), Some(Capability::Native));
         assert_eq!(table.capability("job.events"), Some(Capability::Native));
         // S1: the claude job driver reaches the full job lifecycle and
-        // the worktree endpoints over the same surface as agy (list/kill/
+        // the worktree endpoints over the same surface as antigravity (list/kill/
         // result are engine-agnostic; the black-box suite proves them).
         assert_eq!(table.capability("job.list"), Some(Capability::Native));
         assert_eq!(table.capability("job.kill"), Some(Capability::Native));
@@ -1763,12 +1763,12 @@ exit 0
             argv_tokens.contains(&"--verbose"),
             "claude job argv must carry --verbose: {argv_log}"
         );
-        // The agy-only `--mode` flag must never reach the claude harness (the
+        // The antigravity-only `--mode` flag must never reach the claude harness (the
         // real CLI rejects it with `error: unknown option '--mode'`). A token
         // match, so `--permission-mode` does not trip it.
         assert!(
             !argv_tokens.contains(&"--mode"),
-            "claude job argv must not carry the agy-only --mode flag: {argv_log}"
+            "claude job argv must not carry the antigravity-only --mode flag: {argv_log}"
         );
 
         let run = Run::new(run_id.clone(), RunKind::Job, tmp.path().join("proj"));
@@ -2206,7 +2206,7 @@ exit 0
                 "--dangerously-skip-permissions".to_string(),
                 "--verbose".to_string(),
             ],
-            agy_binary: PathBuf::from("agy"),
+            antigravity_binary: PathBuf::from("antigravity"),
             env: env_map,
             session_file: None,
             transcript_path: None,

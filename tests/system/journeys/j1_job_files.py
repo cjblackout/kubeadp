@@ -48,7 +48,7 @@ def _expected_usage(scenario: dict) -> dict:
 def _log_terminal_lines(engine: str, log: str, text: str) -> bool:
     """True when the NDJSON log carries the engine-native terminal record.
 
-    agy: an `event:result` line with status SUCCESS and the response text.
+    antigravity: an `event:result` line with status SUCCESS and the response text.
     claude: a `type:result` line (not an error) carrying the response text.
     opencode: a `type:text` part with the response text plus a
     `step_finish` with reason `stop`.
@@ -62,7 +62,7 @@ def _log_terminal_lines(engine: str, log: str, text: str) -> bool:
             objs.append(json.loads(line))
         except (json.JSONDecodeError, ValueError):
             continue
-    if engine == "agy":
+    if engine == "antigravity":
         return any(isinstance(o, dict) and o.get("event") == "result"
                    and (o.get("result") or {}).get("status") == "SUCCESS"
                    and (o.get("result") or {}).get("response") == text for o in objs)

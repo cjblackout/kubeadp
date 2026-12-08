@@ -247,7 +247,7 @@ impl SandboxPolicy {
         job_id: &str,
         worktree_path: &Path,
         project_root: Option<&Path>,
-        agy_path: Option<&Path>,
+        antigravity_path: Option<&Path>,
         shared_rw: Option<Vec<PathBuf>>,
     ) -> Self {
         let mut policy = Self {
@@ -265,12 +265,12 @@ impl SandboxPolicy {
                 policy.ro.push(proj.to_path_buf());
             }
         }
-        if let Some(agy) = agy_path {
-            let agy_buf = agy.to_path_buf();
-            if !policy.ro.contains(&agy_buf) {
-                policy.ro.push(agy_buf);
+        if let Some(antigravity) = antigravity_path {
+            let antigravity_buf = antigravity.to_path_buf();
+            if !policy.ro.contains(&antigravity_buf) {
+                policy.ro.push(antigravity_buf);
             }
-            if let Some(parent) = agy.parent() {
+            if let Some(parent) = antigravity.parent() {
                 let parent_buf = parent.to_path_buf();
                 if !policy.ro.contains(&parent_buf) {
                     policy.ro.push(parent_buf);
@@ -558,7 +558,7 @@ impl SandboxPolicy {
     /// Adds `CLAUDE_CODE_OAUTH_TOKEN` to the policy's `env_allow` list so a
     /// claude-engine job receives the pod's durable claude login through the
     /// env_allow filter. Callers use it ONLY for claude-engine job policies
-    /// (agy jobs keep the default allowlist). Idempotent: an entry already
+    /// (antigravity jobs keep the default allowlist). Idempotent: an entry already
     /// present (e.g. a hand-written policy) is not duplicated. The allowlist
     /// carries the variable NAME only: the token VALUE stays in the pod
     /// environment and reaches the job exclusively through the filtered
@@ -977,7 +977,7 @@ mod tests {
     #[test]
     fn test_allow_claude_oauth_env_name_only() {
         // The default for_job policy does NOT pass the claude OAuth token env
-        // (the name matches no literal and no wildcard pattern), so agy jobs
+        // (the name matches no literal and no wildcard pattern), so antigravity jobs
         // keep it out of their environment.
         let base = SandboxPolicy::for_job(
             "job-71",

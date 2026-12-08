@@ -6,7 +6,7 @@ case_parity_011_opencode_delete_api_v1_jobs_job_id_clean() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin DELETE "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/jobs/{job_id}/clean"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity opencode DELETE /api/v1/sessions/{name} returns success or 501 unsupported
@@ -14,7 +14,7 @@ case_parity_012_opencode_delete_api_v1_sessions_name() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin DELETE "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/sessions/{name}"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity opencode GET /api/v1/auth/status returns success or 501 unsupported
@@ -22,7 +22,7 @@ case_parity_013_opencode_get_api_v1_auth_status() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/auth/status"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity opencode GET /api/v1/capabilities returns success or 501 unsupported
@@ -30,7 +30,7 @@ case_parity_014_opencode_get_api_v1_capabilities() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/capabilities"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity opencode GET /api/v1/info returns success or 501 unsupported
@@ -38,7 +38,7 @@ case_parity_015_opencode_get_api_v1_info() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/info"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity opencode GET /api/v1/jobs returns success or 501 unsupported
@@ -46,7 +46,7 @@ case_parity_016_opencode_get_api_v1_jobs() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/jobs"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity opencode GET /api/v1/jobs/{job_id} returns success or 501 unsupported
@@ -54,7 +54,7 @@ case_parity_017_opencode_get_api_v1_jobs_job_id() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/jobs/{job_id}"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity opencode GET /api/v1/jobs/{job_id}/cat returns success or 501 unsupported
@@ -62,7 +62,7 @@ case_parity_018_opencode_get_api_v1_jobs_job_id_cat() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/jobs/{job_id}/cat"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity opencode GET /api/v1/jobs/{job_id}/diff returns success or 501 unsupported
@@ -70,7 +70,7 @@ case_parity_019_opencode_get_api_v1_jobs_job_id_diff() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/jobs/{job_id}/diff"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity opencode GET /api/v1/jobs/{job_id}/events returns success or 501 unsupported
@@ -78,7 +78,7 @@ case_parity_020_opencode_get_api_v1_jobs_job_id_events() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/jobs/{job_id}/events"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity opencode GET /api/v1/jobs/{job_id}/export returns success or 501 unsupported
@@ -86,7 +86,7 @@ case_parity_021_opencode_get_api_v1_jobs_job_id_export() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/jobs/{job_id}/export"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity opencode GET /api/v1/jobs/{job_id}/files returns success or 501 unsupported
@@ -94,7 +94,7 @@ case_parity_022_opencode_get_api_v1_jobs_job_id_files() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/jobs/{job_id}/files"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity opencode GET /api/v1/jobs/{job_id}/log returns success or 501 unsupported
@@ -102,7 +102,7 @@ case_parity_023_opencode_get_api_v1_jobs_job_id_log() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/jobs/{job_id}/log"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity opencode GET /api/v1/jobs/{job_id}/permissions returns success or 501 unsupported
@@ -110,7 +110,7 @@ case_parity_024_opencode_get_api_v1_jobs_job_id_permissions() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/jobs/{job_id}/permissions"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity opencode GET /api/v1/jobs/{job_id}/result returns success or 501 unsupported
@@ -118,7 +118,7 @@ case_parity_025_opencode_get_api_v1_jobs_job_id_result() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/jobs/{job_id}/result"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity opencode GET /api/v1/jobs/{job_id}/todo returns success or 501 unsupported
@@ -126,7 +126,7 @@ case_parity_026_opencode_get_api_v1_jobs_job_id_todo() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/jobs/{job_id}/todo"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity opencode GET /api/v1/models returns success or 501 unsupported
@@ -134,7 +134,7 @@ case_parity_027_opencode_get_api_v1_models() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/models"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity opencode GET /api/v1/projects returns success or 501 unsupported
@@ -142,7 +142,7 @@ case_parity_028_opencode_get_api_v1_projects() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/projects"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity opencode GET /api/v1/quota returns success or 501 unsupported
@@ -150,7 +150,7 @@ case_parity_029_opencode_get_api_v1_quota() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/quota"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity opencode GET /api/v1/quota/decisions returns success or 501 unsupported
@@ -158,7 +158,7 @@ case_parity_030_opencode_get_api_v1_quota_decisions() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/quota/decisions"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity opencode GET /api/v1/remote-control/status returns success or 501 unsupported
@@ -166,7 +166,7 @@ case_parity_031_opencode_get_api_v1_remote_control_status() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/remote-control/status"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity opencode GET /api/v1/runs/{run_id}/permissions returns success or 501 unsupported
@@ -174,7 +174,7 @@ case_parity_032_opencode_get_api_v1_runs_run_id_permissions() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/runs/{run_id}/permissions"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity opencode GET /api/v1/runs/{run_id}/todo returns success or 501 unsupported
@@ -182,7 +182,7 @@ case_parity_033_opencode_get_api_v1_runs_run_id_todo() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/runs/{run_id}/todo"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity opencode GET /api/v1/sessions returns success or 501 unsupported
@@ -190,7 +190,7 @@ case_parity_034_opencode_get_api_v1_sessions() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/sessions"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity opencode GET /api/v1/sessions/{name} returns success or 501 unsupported
@@ -198,7 +198,7 @@ case_parity_035_opencode_get_api_v1_sessions_name() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/sessions/{name}"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity claude DELETE /api/v1/jobs/{job_id}/clean returns success or 501 unsupported
@@ -206,7 +206,7 @@ case_parity_036_claude_delete_api_v1_jobs_job_id_clean() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin DELETE "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/jobs/{job_id}/clean"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity claude DELETE /api/v1/sessions/{name} returns success or 501 unsupported
@@ -214,7 +214,7 @@ case_parity_037_claude_delete_api_v1_sessions_name() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin DELETE "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/sessions/{name}"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity claude GET /api/v1/auth/status returns success or 501 unsupported
@@ -222,7 +222,7 @@ case_parity_038_claude_get_api_v1_auth_status() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/auth/status"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity claude GET /api/v1/capabilities returns success or 501 unsupported
@@ -230,7 +230,7 @@ case_parity_039_claude_get_api_v1_capabilities() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/capabilities"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity claude GET /api/v1/info returns success or 501 unsupported
@@ -238,7 +238,7 @@ case_parity_040_claude_get_api_v1_info() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/info"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity claude GET /api/v1/jobs returns success or 501 unsupported
@@ -246,7 +246,7 @@ case_parity_041_claude_get_api_v1_jobs() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/jobs"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity claude GET /api/v1/jobs/{job_id} returns success or 501 unsupported
@@ -254,7 +254,7 @@ case_parity_042_claude_get_api_v1_jobs_job_id() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/jobs/{job_id}"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity claude GET /api/v1/jobs/{job_id}/cat returns success or 501 unsupported
@@ -262,7 +262,7 @@ case_parity_043_claude_get_api_v1_jobs_job_id_cat() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/jobs/{job_id}/cat"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity claude GET /api/v1/jobs/{job_id}/diff returns success or 501 unsupported
@@ -270,7 +270,7 @@ case_parity_044_claude_get_api_v1_jobs_job_id_diff() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/jobs/{job_id}/diff"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity claude GET /api/v1/jobs/{job_id}/events returns success or 501 unsupported
@@ -278,7 +278,7 @@ case_parity_045_claude_get_api_v1_jobs_job_id_events() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/jobs/{job_id}/events"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity claude GET /api/v1/jobs/{job_id}/export returns success or 501 unsupported
@@ -286,7 +286,7 @@ case_parity_046_claude_get_api_v1_jobs_job_id_export() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/jobs/{job_id}/export"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity claude GET /api/v1/jobs/{job_id}/files returns success or 501 unsupported
@@ -294,7 +294,7 @@ case_parity_047_claude_get_api_v1_jobs_job_id_files() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/jobs/{job_id}/files"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity claude GET /api/v1/jobs/{job_id}/log returns success or 501 unsupported
@@ -302,7 +302,7 @@ case_parity_048_claude_get_api_v1_jobs_job_id_log() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/jobs/{job_id}/log"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity claude GET /api/v1/jobs/{job_id}/permissions returns success or 501 unsupported
@@ -310,7 +310,7 @@ case_parity_049_claude_get_api_v1_jobs_job_id_permissions() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/jobs/{job_id}/permissions"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity claude GET /api/v1/jobs/{job_id}/result returns success or 501 unsupported
@@ -318,7 +318,7 @@ case_parity_050_claude_get_api_v1_jobs_job_id_result() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/jobs/{job_id}/result"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity claude GET /api/v1/jobs/{job_id}/todo returns success or 501 unsupported
@@ -326,7 +326,7 @@ case_parity_051_claude_get_api_v1_jobs_job_id_todo() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/jobs/{job_id}/todo"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity claude GET /api/v1/models returns success or 501 unsupported
@@ -334,7 +334,7 @@ case_parity_052_claude_get_api_v1_models() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/models"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity claude GET /api/v1/projects returns success or 501 unsupported
@@ -342,7 +342,7 @@ case_parity_053_claude_get_api_v1_projects() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/projects"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity claude GET /api/v1/quota returns success or 501 unsupported
@@ -350,7 +350,7 @@ case_parity_054_claude_get_api_v1_quota() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/quota"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity claude GET /api/v1/quota/decisions returns success or 501 unsupported
@@ -358,7 +358,7 @@ case_parity_055_claude_get_api_v1_quota_decisions() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/quota/decisions"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity claude GET /api/v1/remote-control/status returns success or 501 unsupported
@@ -366,7 +366,7 @@ case_parity_056_claude_get_api_v1_remote_control_status() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/remote-control/status"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity claude GET /api/v1/runs/{run_id}/permissions returns success or 501 unsupported
@@ -374,7 +374,7 @@ case_parity_057_claude_get_api_v1_runs_run_id_permissions() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/runs/{run_id}/permissions"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity claude GET /api/v1/runs/{run_id}/todo returns success or 501 unsupported
@@ -382,7 +382,7 @@ case_parity_058_claude_get_api_v1_runs_run_id_todo() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/runs/{run_id}/todo"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity claude GET /api/v1/sessions returns success or 501 unsupported
@@ -390,7 +390,7 @@ case_parity_059_claude_get_api_v1_sessions() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/sessions"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
 # Parity claude GET /api/v1/sessions/{name} returns success or 501 unsupported
@@ -398,179 +398,179 @@ case_parity_060_claude_get_api_v1_sessions_name() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/sessions/{name}"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
-  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"
+  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"
 }
 
-# Parity agy DELETE /api/v1/jobs/{job_id}/clean returns success or 501 unsupported
-case_parity_061_agy_delete_api_v1_jobs_job_id_clean() {
+# Parity antigravity DELETE /api/v1/jobs/{job_id}/clean returns success or 501 unsupported
+case_parity_061_antigravity_delete_api_v1_jobs_job_id_clean() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin DELETE "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/jobs/{job_id}/clean"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
 }
 
-# Parity agy DELETE /api/v1/sessions/{name} returns success or 501 unsupported
-case_parity_062_agy_delete_api_v1_sessions_name() {
+# Parity antigravity DELETE /api/v1/sessions/{name} returns success or 501 unsupported
+case_parity_062_antigravity_delete_api_v1_sessions_name() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin DELETE "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/sessions/{name}"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
 }
 
-# Parity agy GET /api/v1/auth/status returns success or 501 unsupported
-case_parity_063_agy_get_api_v1_auth_status() {
+# Parity antigravity GET /api/v1/auth/status returns success or 501 unsupported
+case_parity_063_antigravity_get_api_v1_auth_status() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/auth/status"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
 }
 
-# Parity agy GET /api/v1/capabilities returns success or 501 unsupported
-case_parity_064_agy_get_api_v1_capabilities() {
+# Parity antigravity GET /api/v1/capabilities returns success or 501 unsupported
+case_parity_064_antigravity_get_api_v1_capabilities() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/capabilities"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
 }
 
-# Parity agy GET /api/v1/info returns success or 501 unsupported
-case_parity_065_agy_get_api_v1_info() {
+# Parity antigravity GET /api/v1/info returns success or 501 unsupported
+case_parity_065_antigravity_get_api_v1_info() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/info"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
 }
 
-# Parity agy GET /api/v1/jobs returns success or 501 unsupported
-case_parity_066_agy_get_api_v1_jobs() {
+# Parity antigravity GET /api/v1/jobs returns success or 501 unsupported
+case_parity_066_antigravity_get_api_v1_jobs() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/jobs"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
 }
 
-# Parity agy GET /api/v1/jobs/{job_id} returns success or 501 unsupported
-case_parity_067_agy_get_api_v1_jobs_job_id() {
+# Parity antigravity GET /api/v1/jobs/{job_id} returns success or 501 unsupported
+case_parity_067_antigravity_get_api_v1_jobs_job_id() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/jobs/{job_id}"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
 }
 
-# Parity agy GET /api/v1/jobs/{job_id}/cat returns success or 501 unsupported
-case_parity_068_agy_get_api_v1_jobs_job_id_cat() {
+# Parity antigravity GET /api/v1/jobs/{job_id}/cat returns success or 501 unsupported
+case_parity_068_antigravity_get_api_v1_jobs_job_id_cat() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/jobs/{job_id}/cat"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
 }
 
-# Parity agy GET /api/v1/jobs/{job_id}/diff returns success or 501 unsupported
-case_parity_069_agy_get_api_v1_jobs_job_id_diff() {
+# Parity antigravity GET /api/v1/jobs/{job_id}/diff returns success or 501 unsupported
+case_parity_069_antigravity_get_api_v1_jobs_job_id_diff() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/jobs/{job_id}/diff"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
 }
 
-# Parity agy GET /api/v1/jobs/{job_id}/events returns success or 501 unsupported
-case_parity_070_agy_get_api_v1_jobs_job_id_events() {
+# Parity antigravity GET /api/v1/jobs/{job_id}/events returns success or 501 unsupported
+case_parity_070_antigravity_get_api_v1_jobs_job_id_events() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/jobs/{job_id}/events"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
 }
 
-# Parity agy GET /api/v1/jobs/{job_id}/export returns success or 501 unsupported
-case_parity_071_agy_get_api_v1_jobs_job_id_export() {
+# Parity antigravity GET /api/v1/jobs/{job_id}/export returns success or 501 unsupported
+case_parity_071_antigravity_get_api_v1_jobs_job_id_export() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/jobs/{job_id}/export"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
 }
 
-# Parity agy GET /api/v1/jobs/{job_id}/files returns success or 501 unsupported
-case_parity_072_agy_get_api_v1_jobs_job_id_files() {
+# Parity antigravity GET /api/v1/jobs/{job_id}/files returns success or 501 unsupported
+case_parity_072_antigravity_get_api_v1_jobs_job_id_files() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/jobs/{job_id}/files"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
 }
 
-# Parity agy GET /api/v1/jobs/{job_id}/log returns success or 501 unsupported
-case_parity_073_agy_get_api_v1_jobs_job_id_log() {
+# Parity antigravity GET /api/v1/jobs/{job_id}/log returns success or 501 unsupported
+case_parity_073_antigravity_get_api_v1_jobs_job_id_log() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/jobs/{job_id}/log"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
 }
 
-# Parity agy GET /api/v1/jobs/{job_id}/permissions returns success or 501 unsupported
-case_parity_074_agy_get_api_v1_jobs_job_id_permissions() {
+# Parity antigravity GET /api/v1/jobs/{job_id}/permissions returns success or 501 unsupported
+case_parity_074_antigravity_get_api_v1_jobs_job_id_permissions() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/jobs/{job_id}/permissions"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
 }
 
-# Parity agy GET /api/v1/jobs/{job_id}/result returns success or 501 unsupported
-case_parity_075_agy_get_api_v1_jobs_job_id_result() {
+# Parity antigravity GET /api/v1/jobs/{job_id}/result returns success or 501 unsupported
+case_parity_075_antigravity_get_api_v1_jobs_job_id_result() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/jobs/{job_id}/result"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
 }
 
-# Parity agy GET /api/v1/jobs/{job_id}/todo returns success or 501 unsupported
-case_parity_076_agy_get_api_v1_jobs_job_id_todo() {
+# Parity antigravity GET /api/v1/jobs/{job_id}/todo returns success or 501 unsupported
+case_parity_076_antigravity_get_api_v1_jobs_job_id_todo() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/jobs/{job_id}/todo"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
 }
 
-# Parity agy GET /api/v1/models returns success or 501 unsupported
-case_parity_077_agy_get_api_v1_models() {
+# Parity antigravity GET /api/v1/models returns success or 501 unsupported
+case_parity_077_antigravity_get_api_v1_models() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/models"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
 }
 
-# Parity agy GET /api/v1/projects returns success or 501 unsupported
-case_parity_078_agy_get_api_v1_projects() {
+# Parity antigravity GET /api/v1/projects returns success or 501 unsupported
+case_parity_078_antigravity_get_api_v1_projects() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/projects"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
 }
 
-# Parity agy GET /api/v1/quota returns success or 501 unsupported
-case_parity_079_agy_get_api_v1_quota() {
+# Parity antigravity GET /api/v1/quota returns success or 501 unsupported
+case_parity_079_antigravity_get_api_v1_quota() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/quota"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
 }
 
-# Parity agy GET /api/v1/quota/decisions returns success or 501 unsupported
-case_parity_080_agy_get_api_v1_quota_decisions() {
+# Parity antigravity GET /api/v1/quota/decisions returns success or 501 unsupported
+case_parity_080_antigravity_get_api_v1_quota_decisions() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/quota/decisions"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
 }
 
-# Parity agy GET /api/v1/remote-control/status returns success or 501 unsupported
-case_parity_081_agy_get_api_v1_remote_control_status() {
+# Parity antigravity GET /api/v1/remote-control/status returns success or 501 unsupported
+case_parity_081_antigravity_get_api_v1_remote_control_status() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/remote-control/status"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
 }
 
-# Parity agy GET /api/v1/runs/{run_id}/permissions returns success or 501 unsupported
-case_parity_082_agy_get_api_v1_runs_run_id_permissions() {
+# Parity antigravity GET /api/v1/runs/{run_id}/permissions returns success or 501 unsupported
+case_parity_082_antigravity_get_api_v1_runs_run_id_permissions() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/runs/{run_id}/permissions"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
 }
 
-# Parity agy GET /api/v1/runs/{run_id}/todo returns success or 501 unsupported
-case_parity_083_agy_get_api_v1_runs_run_id_todo() {
+# Parity antigravity GET /api/v1/runs/{run_id}/todo returns success or 501 unsupported
+case_parity_083_antigravity_get_api_v1_runs_run_id_todo() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/runs/{run_id}/todo"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
 }
 
-# Parity agy GET /api/v1/sessions returns success or 501 unsupported
-case_parity_084_agy_get_api_v1_sessions() {
+# Parity antigravity GET /api/v1/sessions returns success or 501 unsupported
+case_parity_084_antigravity_get_api_v1_sessions() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/sessions"
   assert_http_in "200 201 202 204 400 404 501" "parity status"
 }
 
-# Parity agy GET /api/v1/sessions/{name} returns success or 501 unsupported
-case_parity_085_agy_get_api_v1_sessions_name() {
+# Parity antigravity GET /api/v1/sessions/{name} returns success or 501 unsupported
+case_parity_085_antigravity_get_api_v1_sessions_name() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/api/v1/sessions/{name}"
   assert_http_in "200 201 202 204 400 404 501" "parity status"

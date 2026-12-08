@@ -19,7 +19,7 @@ pub use crate::core::args::{
 
 /// agent-run: remote CLI client for the agent-run API server
 #[derive(Debug, Parser)]
-#[command(name = "agent-run", author, version, about = "Remote CLI client for the agent-run API server (agy AI coding agents)", long_about = None)]
+#[command(name = "agent-run", author, version, about = "Remote CLI client for the agent-run API server (Antigravity AI coding agents)", long_about = None)]
 pub struct Cli {
     #[command(flatten)]
     pub global_opts: GlobalOpts,
@@ -50,7 +50,7 @@ pub enum Commands {
     /// Runtime setup: ensures the server is authenticated (interactive OAuth when its credentials are missing), then ensures job state directories exist and optionally extracts a secret env var to a 0600 file
     Init(InitArgs),
 
-    /// Launch a new agy agent job in an isolated git worktree
+    /// Launch a new antigravity agent job in an isolated git worktree
     Start(StartArgs),
 
     /// Check status of a job (running, done, failed, self-terminated, killed, incomplete, quota-exhausted)
@@ -75,10 +75,10 @@ pub enum Commands {
     /// Show server health and job capability snapshot (version, config, capacity, disk, auth, toolchains)
     Info(InfoArgs),
 
-    /// List the models agy can use (from the server's agy)
+    /// List the models antigravity can use (from the server's antigravity)
     Models(ModelsArgs),
 
-    /// Show the agy quota (Gemini / Claude+GPT, weekly and five-hour limits)
+    /// Show the antigravity quota (Gemini / Claude+GPT, weekly and five-hour limits)
     Quota(QuotaArgs),
 
     /// Remove a job's worktree and metadata
@@ -87,7 +87,7 @@ pub enum Commands {
     /// Terminate a running job process (SIGTERM then SIGKILL)
     Kill(JobIdArg),
 
-    /// Re-launch agy in the same worktree continuing previous conversation
+    /// Re-launch antigravity in the same worktree continuing previous conversation
     Retry(RetryArgs),
 
     /// Repair a job's orphaned git worktree (re-attach it to agent-run's private repository), or repair every dangling worktree with --all
@@ -120,17 +120,17 @@ pub enum Commands {
     /// Export a job's committed result to the caller's machine (patch/tar)
     Export(ExportArgs),
 
-    /// Authenticate the agy CLI (interactive OAuth via the server)
+    /// Authenticate the antigravity CLI (interactive OAuth via the server)
     Auth(AuthArgs),
 
-    /// Cancel the in-progress auth flow (kill the server's parked agy
+    /// Cancel the in-progress auth flow (kill the server's parked antigravity
     /// child and free the slot for a fresh flow)
     Cancel,
 
     /// Stream a job's log and status changes live (SSE), until it ends
     Watch(WatchOpts),
 
-    /// Manage the agy remote-control daemon on the API server
+    /// Manage the antigravity remote-control daemon on the API server
     RemoteControl(RemoteControlArgs),
 
     /// End a jobset: bump its epoch and mark it ended (old credentials stop
@@ -431,14 +431,27 @@ mod tests {
 
     #[test]
     fn test_start_engine_flag_parses_and_defaults_to_none() {
-        // Default: no --engine means agy (the server default).
+        // Default: no --engine means antigravity (the server default).
         let args = parsed_start(&[]);
         assert_eq!(args.engine, None);
 
         // The value passes through verbatim (the server maps it to the
         // engine selection contract of E3).
-        let args = parsed_start(&["--engine", "agy"]);
-        assert_eq!(args.engine.as_deref(), Some("agy"));
+        let args = parsed_start(&["--engine", "antigravity"]);
+        assert_eq!(args.engine.as_deref(), Some("antigravity"));
+        assert_eq!(
+            crate::core::engine_display_name("antigravity"),
+            "Antigravity"
+        );
+    }
+
+    #[test]
+    fn engine_flag_accepts_declared_set() {
+        const VALID: &[&str] = &["antigravity", "claude", "opencode"];
+        for id in VALID {
+            let args = parsed_start(&["--engine", id]);
+            assert_eq!(args.engine.as_deref(), Some(*id));
+        }
     }
 
     fn parsed_pause(extra: &[&str]) -> super::PauseArgs {

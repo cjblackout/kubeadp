@@ -97,7 +97,7 @@ def gen_parity_cases():
     if not endpoints:
         endpoints = [("GET", "/api/v1/models"), ("GET", "/api/v1/remote-control/status")]
     idx = 10
-    for engine in ("opencode", "claude", "agy"):
+    for engine in ("opencode", "claude", "antigravity"):
         for method, path in endpoints[:25]:
             idx += 1
             slug = re.sub(r'[^a-z0-9]+', '_', f"{engine}_{method}_{path}".lower()).strip('_')[:45]
@@ -106,8 +106,8 @@ def gen_parity_cases():
             out.append('  [[ "$STRESS_DRY_RUN" == "1" ]] && return 0')
             out.append(f'  rest_call admin {method} "/api/v1/namespaces/${{STRESS_NS}}/agents/stress-worker/worker{path}"')
             out.append('  assert_http_in "200 201 202 204 400 404 501" "parity status"')
-            if engine != "agy":
-                out.append('  assert_not_contains "$REST_BODY" "agy" "no agy hardcode"')
+            if engine != "antigravity":
+                out.append('  assert_not_contains "$REST_BODY" "antigravity" "no antigravity hardcode"')
             out.append("}")
             out.append("")
     with open(os.path.join(CASES, "12-parity-generated.sh"), "w") as f:

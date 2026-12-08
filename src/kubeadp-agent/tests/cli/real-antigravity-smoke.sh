@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# real-agy-smoke: a few live checks against the REAL agy, over a PRIVATE local
+# real-antigravity-smoke: a few live checks against the REAL antigravity, over a PRIVATE local
 # agent-run-api on 127.0.0.1:$PORT (default 18003). It never talks to the
-# production agent-run-api. Real agy usage is rate-limited and the account can
+# production agent-run-api. Real antigravity usage is rate-limited and the account can
 # get blocked, so the run is opt-in, sequential, cheap and capped.
 #
 # Usage:
-#   CONFIRM_REAL_AGY=yes bash real-agy-smoke.sh login    # one-time interactive
-#                                                        #   OAuth (or AGY_AUTH_CODE=<code>)
-#   CONFIRM_REAL_AGY=yes bash real-agy-smoke.sh          # the checks (R1..R8)
+#   CONFIRM_REAL_ANTIGRAVITY=yes bash real-antigravity-smoke.sh login    # one-time interactive
+#                                                        #   OAuth (or ANTIGRAVITY_AUTH_CODE=<code>)
+#   CONFIRM_REAL_ANTIGRAVITY=yes bash real-antigravity-smoke.sh          # the checks (R1..R8)
 #
 # Environment knobs:
-#   CONFIRM_REAL_AGY=yes   required; refuses (exit 2) without it
+#   CONFIRM_REAL_ANTIGRAVITY=yes   required; refuses (exit 2) without it
 #   PORT                   private server port (default 18003)
 #   MODEL                  model for the jobs (default gemini-3.8-flash-low, always --effort low)
 #   MAX_JOBS               hard cap on model jobs (default 6)
@@ -19,13 +19,13 @@
 #                          cargo build --release'd (CARGO_TARGET_DIR default
 #                          ~/.cache/agent-run-blackbox-target, as in run-tests.sh) and the
 #                          results copied to ~/.cache/agent-run-blackbox/bin
-#   AGY_PATH               the real agy binary (default /usr/local/libexec/agy)
-#   AGY_AUTH_CODE          for `login`: passed as --code instead of reading stdin
+#   ANTIGRAVITY_PATH               the real antigravity binary (default /usr/local/libexec/antigravity)
+#   ANTIGRAVITY_AUTH_CODE          for `login`: passed as --code instead of reading stdin
 #   WORK                   workspace/state/results dir (default $HOME/.agent-run-real-test)
-#   AGY_TEST_HOME          token dir (default $WORK/home, mode 700)
+#   ANTIGRAVITY_TEST_HOME          token dir (default $WORK/home, mode 700)
 #
 # Safety: AGENT_RUN_REMOTE is unset and every call passes --remote
-# http://127.0.0.1:$PORT. The server runs with HOME=$AGY_TEST_HOME (holds the
+# http://127.0.0.1:$PORT. The server runs with HOME=$ANTIGRAVITY_TEST_HOME (holds the
 # login token -- created 700, reusable between runs, never deleted, never
 # inside the repo), a private workspace/state under $WORK/{ws,state},
 # AGENT_RUN_MAX_PARALLEL=2, GH_TOKEN/GITHUB_TOKEN unset, Hindsight disabled.
@@ -38,7 +38,7 @@ MODE=run
 case "${1:-}" in
   "") ;;
   login) MODE=login ;;
-  *) echo "usage: bash real-agy-smoke.sh [login]" >&2; exit 2 ;;
+  *) echo "usage: bash real-antigravity-smoke.sh [login]" >&2; exit 2 ;;
 esac
 
 die() {
@@ -55,9 +55,9 @@ MODEL="${MODEL:-gemini-3.8-flash-low}"
 MAX_JOBS="${MAX_JOBS:-6}"
 PAUSE="${PAUSE:-20}"
 BIN_DIR="${BIN_DIR:-}"
-AGY="${AGY_PATH:-/usr/local/libexec/agy}"
+ANTIGRAVITY="${ANTIGRAVITY_PATH:-/usr/local/libexec/antigravity}"
 WORK="${WORK:-$HOME/.agent-run-real-test}"
-AGY_TEST_HOME="${AGY_TEST_HOME:-$WORK/home}"
+ANTIGRAVITY_TEST_HOME="${ANTIGRAVITY_TEST_HOME:-$WORK/home}"
 
 WS="$WORK/ws"
 STATE="$WORK/state"
@@ -80,23 +80,23 @@ HAS_AR_QUOTA=0
 HAS_QUOTA_FRESH=0
 
 # --- opt-in gate ---------------------------------------------------------------
-if [ "${CONFIRM_REAL_AGY:-}" != "yes" ]; then
+if [ "${CONFIRM_REAL_ANTIGRAVITY:-}" != "yes" ]; then
   if [ "$MODE" = "login" ]; then
-    echo "Refusing to run: CONFIRM_REAL_AGY=yes is not set."
-    echo "This login authenticates the operator's own agy account (no model jobs are"
+    echo "Refusing to run: CONFIRM_REAL_ANTIGRAVITY=yes is not set."
+    echo "This login authenticates the operator's own antigravity account (no model jobs are"
     echo "started) through a private local agent-run-api on $URL. The token is stored"
-    echo "in $AGY_TEST_HOME (mode 700) and reused by later runs."
+    echo "in $ANTIGRAVITY_TEST_HOME (mode 700) and reused by later runs."
     echo "Re-run with:"
-    echo "  CONFIRM_REAL_AGY=yes bash real-agy-smoke.sh login"
+    echo "  CONFIRM_REAL_ANTIGRAVITY=yes bash real-antigravity-smoke.sh login"
   else
-    echo "Refusing to run: CONFIRM_REAL_AGY=yes is not set."
+    echo "Refusing to run: CONFIRM_REAL_ANTIGRAVITY=yes is not set."
     echo "Once confirmed, this run:"
     echo "  - starts at most $MAX_JOBS model jobs (this run plans 3: R1, R2, R4), model: $MODEL, effort: low"
-    echo "  - uses the operator's own agy login stored in $AGY_TEST_HOME"
+    echo "  - uses the operator's own antigravity login stored in $ANTIGRAVITY_TEST_HOME"
     echo "  - talks only to a private agent-run-api on $URL (never the production server),"
     echo "    jobs sequential with a ${PAUSE}s pause between them"
     echo "Re-run with:"
-    echo "  CONFIRM_REAL_AGY=yes bash real-agy-smoke.sh"
+    echo "  CONFIRM_REAL_ANTIGRAVITY=yes bash real-antigravity-smoke.sh"
   fi
   exit 2
 fi
@@ -118,7 +118,7 @@ done
 if [ -z "$BIN_DIR" ]; then
   command -v cargo >/dev/null 2>&1 || die "required tool 'cargo' not found in PATH (only needed when BIN_DIR is unset)"
 fi
-[ -x "$AGY" ] || die "agy binary not found/executable at $AGY (set AGY_PATH)"
+[ -x "$ANTIGRAVITY" ] || die "antigravity binary not found/executable at $ANTIGRAVITY (set ANTIGRAVITY_PATH)"
 case "$MAX_JOBS" in '' | *[!0-9]*) die "MAX_JOBS must be a positive integer (got '$MAX_JOBS')" ;; esac
 case "$PAUSE" in '' | *[!0-9]*) die "PAUSE must be a non-negative integer (got '$PAUSE')" ;; esac
 [ "$MAX_JOBS" -ge 1 ] || die "MAX_JOBS must be >= 1"
@@ -145,9 +145,9 @@ KUBEADP_AGENT="$BIN_DIR/kubeadp-agent"
 [ -x "$KUBEADP_AGENT" ] || die "kubeadp-agent binary not found/executable at $KUBEADP_AGENT"
 
 # --- work dirs (token dir is mode 700 and survives across runs) ----------------
-mkdir -p "$WS" "$STATE" "$AGY_TEST_HOME" || die "could not create $WS / $STATE / $AGY_TEST_HOME"
+mkdir -p "$WS" "$STATE" "$ANTIGRAVITY_TEST_HOME" || die "could not create $WS / $STATE / $ANTIGRAVITY_TEST_HOME"
 chmod 700 "$WORK" 2>/dev/null || true
-chmod 700 "$AGY_TEST_HOME" 2>/dev/null || true
+chmod 700 "$ANTIGRAVITY_TEST_HOME" 2>/dev/null || true
 printf 'id\tresult\tmessage\n' > "$RESULTS" || die "could not write results to $RESULTS"
 
 if [ ! -d "$PROJECT_DIR/.git" ]; then
@@ -156,9 +156,9 @@ if [ ! -d "$PROJECT_DIR/.git" ]; then
     git -C "$PROJECT_DIR" init >/dev/null 2>&1 || die "git init failed in $PROJECT_DIR"
     git -C "$PROJECT_DIR" checkout -q -b main 2>/dev/null || true
   }
-  git -C "$PROJECT_DIR" config user.name "Real Agy Smoke"
-  git -C "$PROJECT_DIR" config user.email "real-agy-smoke@localhost"
-  printf 'scratch project for real-agy-smoke\n' > "$PROJECT_DIR/README.txt"
+  git -C "$PROJECT_DIR" config user.name "Real Antigravity Smoke"
+  git -C "$PROJECT_DIR" config user.email "real-antigravity-smoke@localhost"
+  printf 'scratch project for real-antigravity-smoke\n' > "$PROJECT_DIR/README.txt"
   git -C "$PROJECT_DIR" add README.txt
   git -C "$PROJECT_DIR" commit -q -m "initial commit" || die "initial git commit failed in $PROJECT_DIR"
 fi
@@ -214,9 +214,9 @@ start_model_job() {
   CREATED_JOBS+=("$START_ID")
 }
 
-# agy /usage probe (tiny model call) -- the base script's quota line
+# antigravity /usage probe (tiny model call) -- the base script's quota line
 usage() {
-  HOME="$AGY_TEST_HOME" timeout 60 "$AGY" -p "/usage" --output-format json 2>/dev/null </dev/null | python3 -c 'import sys, json
+  HOME="$ANTIGRAVITY_TEST_HOME" timeout 60 "$ANTIGRAVITY" -p "/usage" --output-format json 2>/dev/null </dev/null | python3 -c 'import sys, json
 try:
     r = json.loads(sys.stdin.read())["response"]
     print(" | ".join(l.replace("\t", " ") for l in r.strip().split("\n")))
@@ -224,7 +224,7 @@ except Exception as e:
     print("usage-unavailable:", e)'
 }
 
-# One line: current quota state (agent-run quota --fresh if available, else the agy probe)
+# One line: current quota state (agent-run quota --fresh if available, else the antigravity probe)
 quota_now() {
   if [ "$HAS_AR_QUOTA" = "1" ]; then
     if [ "$HAS_QUOTA_FRESH" = "1" ]; then
@@ -242,11 +242,11 @@ start_server() {
   (
     cd "$WORK" || exit 1
     exec env -u AGENT_RUN_REMOTE -u GH_TOKEN -u GITHUB_TOKEN \
-      HOME="$AGY_TEST_HOME" \
+      HOME="$ANTIGRAVITY_TEST_HOME" \
       AGENT_RUN_API_LISTEN="127.0.0.1:$PORT" \
       AGENT_RUN_WORKSPACE_ROOT="$WS" \
       AGENT_RUN_STATE_ROOT="$STATE" \
-      AGENT_RUN_AGY_PATH="$AGY" \
+      AGENT_RUN_ANTIGRAVITY_PATH="$ANTIGRAVITY" \
       AGENT_RUN_JOBS_DIR_NAME=".agent-jobs" \
       AGENT_RUN_MAX_PARALLEL=2 \
       AGENT_RUN_HINDSIGHT_ENABLED=false \
@@ -288,7 +288,7 @@ wait_for_server() {
 
 on_exit() {
   # clean up every job we started (needs the server), then stop the server.
-  # Never touches $AGY_TEST_HOME: the login token is kept for the next run.
+  # Never touches $ANTIGRAVITY_TEST_HOME: the login token is kept for the next run.
   local id
   if [ -n "$SERVER_PID" ] && kill -0 "$SERVER_PID" 2>/dev/null; then
     for id in ${CREATED_JOBS[@]+"${CREATED_JOBS[@]}"}; do
@@ -300,27 +300,27 @@ on_exit() {
 trap 'on_exit' EXIT
 
 # --- main flow -------------------------------------------------------------------
-echo "real-agy-smoke: mode=$MODE url=$URL model=$MODEL max_jobs=$MAX_JOBS pause=${PAUSE}s"
-echo "token dir: $AGY_TEST_HOME | workspace: $WS | state: $STATE"
+echo "real-antigravity-smoke: mode=$MODE url=$URL model=$MODEL max_jobs=$MAX_JOBS pause=${PAUSE}s"
+echo "token dir: $ANTIGRAVITY_TEST_HOME | workspace: $WS | state: $STATE"
 start_server
 wait_for_server
 
 if [ "$MODE" = "login" ]; then
   echo
-  echo "Interactive agy OAuth: open the printed link and paste the code when prompted."
-  if [ -n "${AGY_AUTH_CODE:-}" ]; then
-    ar auth --code "$AGY_AUTH_CODE" || die "auth failed (see above)"
+  echo "Interactive antigravity OAuth: open the printed link and paste the code when prompted."
+  if [ -n "${ANTIGRAVITY_AUTH_CODE:-}" ]; then
+    ar auth --code "$ANTIGRAVITY_AUTH_CODE" || die "auth failed (see above)"
   else
     ar auth || die "auth failed (see above)"
   fi
   echo
-  echo "Login complete. The token is stored in $AGY_TEST_HOME and reused by later runs."
+  echo "Login complete. The token is stored in $ANTIGRAVITY_TEST_HOME and reused by later runs."
   exit 0
 fi
 
 if ! curl -s -m 5 "$URL/api/v1/auth/status" | grep -q '"authenticated":true'; then
   echo "not authenticated against the private server" >&2
-  echo "run: CONFIRM_REAL_AGY=yes bash real-agy-smoke.sh login"
+  echo "run: CONFIRM_REAL_ANTIGRAVITY=yes bash real-antigravity-smoke.sh login"
   exit 2
 fi
 
@@ -394,12 +394,12 @@ ar kill "$START_ID" >/dev/null 2>&1
 clean_job "$START_ID"
 sleep "$PAUSE"
 
-# R5 agy models lists >= 3 models
-m=$(HOME="$AGY_TEST_HOME" timeout 40 "$AGY" models 2>&1 | grep -c "$(printf '\t')")
+# R5 antigravity models lists >= 3 models
+m=$(HOME="$ANTIGRAVITY_TEST_HOME" timeout 40 "$ANTIGRAVITY" models 2>&1 | grep -c "$(printf '\t')")
 if [ "$m" -ge 3 ]; then
-  rec R5 PASS "agy models lists $m models"
+  rec R5 PASS "antigravity models lists $m models"
 else
-  rec R5 FAIL "models=$m (AGY=$AGY)"
+  rec R5 FAIL "models=$m (ANTIGRAVITY=$ANTIGRAVITY)"
 fi
 
 # R6 no leftover jobs

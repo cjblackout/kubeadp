@@ -227,7 +227,7 @@ pub fn landlock_rw_fs_flags(abi: u32) -> u64 {
     landlock_handled_fs_flags(abi)
 }
 
-/// Read-only access for a single regular FILE (e.g. the `agy` binary or a
+/// Read-only access for a single regular FILE (e.g. the `antigravity` binary or a
 /// config file): read and execute it.
 fn file_ro_flags() -> u64 {
     LANDLOCK_ACCESS_FS_EXECUTE | LANDLOCK_ACCESS_FS_READ_FILE
@@ -254,7 +254,7 @@ fn device_flags(writable: bool) -> u64 {
 }
 
 /// Chooses the Landlock access flags for `path` by inspecting the path type:
-/// a regular file (e.g. the `agy` binary or a single config file) gets
+/// a regular file (e.g. the `antigravity` binary or a single config file) gets
 /// file-only access flags, while a directory (or a path that does not exist,
 /// treated as a directory) gets the directory access set.
 ///
@@ -1520,7 +1520,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
 
         // A real regular file gets file-only flags, no directory flag.
-        let file = tmp.path().join("agy");
+        let file = tmp.path().join("antigravity");
         std::fs::write(&file, b"bin").unwrap();
         let ro_file = access_flags_for_path(&file, false);
         assert_eq!(ro_file, file_ro_flags());
