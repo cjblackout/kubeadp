@@ -36,6 +36,10 @@ func TestJobProject(t *testing.T) {
 		{"mount outside the workspace is ignored", mk(nil), []gitMount{{mountPath: "/opt/skills"}}, DefaultJobProject},
 		{"mount at the workspace root is ignored", mk(nil), []gitMount{{mountPath: "/workspace"}}, DefaultJobProject},
 		{"empty mount path is skipped", mk(nil), []gitMount{{mountPath: ""}, {mountPath: "/workspace/second"}}, "second"},
+		{"relative projects mount", mk(nil), []gitMount{{mountPath: "projects/j1-proj"}}, "j1-proj"},
+		{"nested projects mount", mk(nil), []gitMount{{mountPath: "projects/j1-proj/sub"}}, "j1-proj"},
+		{"absolute projects mount", mk(nil), []gitMount{{mountPath: "/workspace/projects/j1-proj"}}, "j1-proj"},
+		{"mix of two repos in projects and root", mk(nil), []gitMount{{mountPath: "projects/j1-proj"}, {mountPath: "/workspace/other"}}, DefaultJobProject},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

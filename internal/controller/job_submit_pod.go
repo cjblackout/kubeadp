@@ -91,6 +91,9 @@ func jobProject(job *kubeadpv1alpha1.Job, workspaceDir string, gitMounts []gitMo
 		if rel == path.Clean(mp) || rel == "" {
 			continue // not below the workspace directory
 		}
+		if strings.HasPrefix(rel, "projects/") {
+			rel = strings.TrimPrefix(rel, "projects/")
+		}
 		repos[strings.SplitN(rel, "/", 2)[0]] = struct{}{}
 	}
 	if len(repos) == 1 {
