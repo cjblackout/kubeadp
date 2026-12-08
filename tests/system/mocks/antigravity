@@ -245,7 +245,9 @@ def main():
             del argv[i : i + 2]
     flags, positional = common.parse_args(argv)
     if (
-        flags.get("--input-format") == "stream-json" and not prompt
+        flags.get("--input-format") == "stream-json"
+        and "--print" not in flags
+        and not prompt
     ) or ("--conversation" in flags and "--print" not in flags and not prompt):
         sys.exit(cmd_session(flags, positional, argv_orig))
     mode = "resume" if ("--conversation" in flags or "--continue" in flags) else "job"
