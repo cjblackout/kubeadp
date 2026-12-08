@@ -8,8 +8,6 @@ KA-87 case_teams_02_agent_requires_teamref # Agent requires teamRef
 KA-87 case_teams_03_delete_blocked_with_members # Team delete blocked while members exist
 KA-91 case_features_01_get_features # GET /api/v1/features reflects config
 KA-91 case_features_02_worker_capabilities # GET /api/v1/features for worker
-KA-81 case_jobs_12_wrong_role_rejected # Job on orchestrator rejected with 422
-KA-81 case_sessions_02_wrong_role_rejected # Session on worker rejected with 422
 
 # UI known defects
 KA-85-ui-lost ui_jobs_lost_explanation # Dashboard job detail shows explanation for status lost without 404 errors

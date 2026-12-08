@@ -310,6 +310,13 @@ spec:
   config: $(mock_config)
   maxConcurrentJobs: 2
   podSpec:
+    resources:
+      requests:
+        cpu: ${STRESS_POD_CPU_REQUEST}
+        memory: ${STRESS_POD_MEMORY_REQUEST}
+      limits:
+        cpu: ${STRESS_POD_CPU_LIMIT}
+        memory: ${STRESS_POD_MEMORY_LIMIT}
     extraEnv:
     - name: OPENAI_API_KEY
       value: "mock-key"
@@ -345,6 +352,14 @@ spec:
   workspaceDir: /workspace${img_yaml}
   config: $(mock_config)
   peerGroup: ${peer_group}
+  podSpec:
+    resources:
+      requests:
+        cpu: ${STRESS_POD_CPU_REQUEST}
+        memory: ${STRESS_POD_MEMORY_REQUEST}
+      limits:
+        cpu: ${STRESS_POD_CPU_LIMIT}
+        memory: ${STRESS_POD_MEMORY_LIMIT}
 EOF
   if [[ -f "$STRESS_FAILED_AGENTS_FILE" ]] && grep -qxF "$name" "$STRESS_FAILED_AGENTS_FILE" 2>/dev/null; then
     CASE_FAIL_REASON="SKIPPED-BECAUSE(${name})"

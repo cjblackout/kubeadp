@@ -21,7 +21,7 @@ EOF
 # KA-81: AgentSession targeting a worker Agent is rejected with 422
 case_sessions_02_wrong_role_rejected() {
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/agentsessions" \
-    '{"metadata":{"name":"stress-sess-on-worker"},"spec":{"agentRef":{"name":"stress-worker"}}}'
+    '{"name":"stress-sess-on-worker","agentName":"stress-worker"}'
   assert_http_status "422" "Session on worker must be rejected with 422" || return 1
 }
 
@@ -58,41 +58,82 @@ EOF
 
 # KA-155: Failed session leaves session log and stop calls reachable (/readyz stays 200)
 case_sessions_05_failed_session_api_reachable() {
-  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+  local img_yaml=""
+  [[ -n "${STRESS_AGENT_IMAGE:-}" ]] && img_yaml="
+  kubeadpImage: ${STRESS_AGENT_IMAGE}"
+  local rc=0 eng orch_name sess_name
+  for eng in opencode claude-code antigravity; do
+    orch_name="stress-orch-fail-${eng}"
+    sess_name="stress-sess-fail-${eng}"
+    kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: ${orch_name}
+  namespace: ${STRESS_NS}
+spec:
+  role: orchestrator
+  engine: ${eng}
+  workspaceDir: /workspace${img_yaml}
+  config: $(mock_config)
+  peerGroup: stress-team
+  podSpec:
+    resources:
+      requests:
+        cpu: ${STRESS_POD_CPU_REQUEST}
+        memory: ${STRESS_POD_MEMORY_REQUEST}
+      limits:
+        cpu: ${STRESS_POD_CPU_LIMIT}
+        memory: ${STRESS_POD_MEMORY_LIMIT}
+    extraEnv:
+    - name: AGENT_ORCHESTRATE_ANTIGRAVITY_PATH
+      value: "/nonexistent/antigravity"
+    - name: AGENT_RUN_ANTIGRAVITY_PATH
+      value: "/nonexistent/antigravity"
+    - name: AGENT_RUN_CLAUDE_CODE_PATH
+      value: "/nonexistent/claude"
+    - name: AGENT_RUN_OPENCODE_PATH
+      value: "/nonexistent/opencode"
+EOF
+    if ! wait_agent_ready "$orch_name" 120; then
+      kctl -n "$STRESS_NS" delete agents.kubeadp.io "$orch_name" --wait=true >/dev/null 2>&1 || true
+      return 1
+    fi
+    kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: AgentSession
 metadata:
-  name: stress-sess-fail
+  name: ${sess_name}
   namespace: ${STRESS_NS}
 spec:
   agentRef:
-    name: stress-orch
-  claudeArgs:
-    - "--nonexistent-flag-ka155"
+    name: ${orch_name}
   maxCrashes: 1
 EOF
-  local deadline=$(( $(date +%s) + 90 ))
-  local phase=""
-  while [ "$(date +%s)" -lt "$deadline" ]; do
-    phase=$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io stress-sess-fail -o jsonpath='{.status.phase}' 2>/dev/null || true)
-    if [ "$phase" = "Failed" ]; then
-      break
+    local deadline=$(( $(date +%s) + 90 ))
+    local phase=""
+    while [ "$(date +%s)" -lt "$deadline" ]; do
+      phase=$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$sess_name" -o jsonpath='{.status.phase}' 2>/dev/null || true)
+      if [ "$phase" = "Failed" ]; then
+        break
+      fi
+      sleep 2
+    done
+    if [ "$phase" != "Failed" ]; then
+      kctl -n "$STRESS_NS" delete agentsessions.kubeadp.io "$sess_name" --wait=true >/dev/null 2>&1 || true
+      kctl -n "$STRESS_NS" delete agents.kubeadp.io "$orch_name" --wait=true >/dev/null 2>&1 || true
+      echo "Expected failed session phase Failed for engine ${eng}, got '$phase'"
+      return 1
     fi
-    sleep 2
+
+    rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agentsessions/${sess_name}/log"
+    assert_http_status "200" "GET failed session log (${eng}) returns 200" || rc=1
+
+    rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/agentsessions/${sess_name}/stop"
+    assert_http_status "200" "POST failed session stop (${eng}) returns 200" || rc=1
+
+    kctl -n "$STRESS_NS" delete agentsessions.kubeadp.io "$sess_name" --wait=true >/dev/null 2>&1 || true
+    kctl -n "$STRESS_NS" delete agents.kubeadp.io "$orch_name" --wait=true >/dev/null 2>&1 || true
   done
-  if [ "$phase" != "Failed" ]; then
-    kctl -n "$STRESS_NS" delete agentsessions.kubeadp.io stress-sess-fail --wait=true >/dev/null 2>&1 || true
-    echo "Expected failed session phase Failed, got '$phase'"
-    return 1
-  fi
-
-  local rc=0
-  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agentsessions/stress-sess-fail/log"
-  assert_http_status "200" "GET failed session log returns 200" || rc=1
-
-  rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/agentsessions/stress-sess-fail/stop"
-  assert_http_status "200" "POST failed session stop returns 200" || rc=1
-
-  kctl -n "$STRESS_NS" delete agentsessions.kubeadp.io stress-sess-fail --wait=true >/dev/null 2>&1 || true
   return "$rc"
 }

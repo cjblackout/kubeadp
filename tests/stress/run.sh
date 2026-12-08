@@ -116,8 +116,10 @@ fi
 CLEANUP_DONE=0
 REPORTS_WRITTEN=0
 
+MAIN_PID=$$
 cleanup() {
   local rc=$?
+  [[ "${BASHPID:-$MAIN_PID}" == "$MAIN_PID" ]] || exit "$rc"
   (( CLEANUP_DONE == 1 )) && exit "$rc"
   CLEANUP_DONE=1
   stop_port_forward
@@ -271,12 +273,14 @@ run_one_case() {
   t0="$(date +%s%3N)"
   (
     set -euo pipefail
+    trap - INT TERM
     CASE_FAIL_REASON=""
     trap '[[ -n "$CASE_FAIL_REASON" ]] && printf "%s" "$CASE_FAIL_REASON" > "'"$reason_file"'"' EXIT
     "$cid"
   ) 2>"$err_file" &
   case_pid=$!
   (
+    trap - EXIT INT TERM
     sleep "$wd_timeout"
     if kill -0 "$case_pid" 2>/dev/null; then
       printf 'case watchdog timeout after %ss' "$wd_timeout" > "$reason_file"

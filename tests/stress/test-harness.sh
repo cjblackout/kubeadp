@@ -255,4 +255,99 @@ if grep -rnE 'get deploy (stress-worker|stress-orch)([ "'"'"']|$)' "${SCRIPT_DIR
   exit 1
 fi
 
+# (r5) Subshell traps, watchdog kills, and case signals must never trigger
+#      cleanup() mid-run; cleanup() must run once at the very end.
+_trap_tmp="$(mktemp -d)"
+_trap_runner="${_trap_tmp}/harness-trap-check.sh"
+cat > "$_trap_runner" <<'TRAPEOF'
+#!/usr/bin/env bash
+set -euo pipefail
+
+CLEANUP_COUNT=0
+CLEANUP_DONE=0
+REPORTS_WRITTEN=0
+STRESS_PER_CASE_TIMEOUT=2
+REPORT_IDS=()
+
+MAIN_PID=$$
+cleanup() {
+  local rc=$?
+  [[ "${BASHPID:-$MAIN_PID}" == "$MAIN_PID" ]] || exit "$rc"
+  (( CLEANUP_DONE == 1 )) && exit "$rc"
+  CLEANUP_DONE=1
+  CLEANUP_COUNT=$(( CLEANUP_COUNT + 1 ))
+  if (( REPORTS_WRITTEN == 0 )) && (( ${#REPORT_IDS[@]} > 0 )); then
+    echo "INCOMPLETE_TRIGGERED"
+  fi
+  echo "CLEANUP_RAN count=$CLEANUP_COUNT cases_run=${#REPORT_IDS[@]}"
+  exit "$rc"
+}
+trap cleanup EXIT INT TERM
+
+case_pass() { return 0; }
+case_fail() { CASE_FAIL_REASON="deliberate failure"; return 1; }
+case_sigterm_self() { kill -TERM "$BASHPID"; }
+case_timeout() { sleep 10; }
+case_after_signals() { return 0; }
+
+run_case() {
+  local cid="$1" wd_timeout="${2:-${STRESS_PER_CASE_TIMEOUT}}"
+  local reason_file err_file case_pid wd_pid rc=0
+  reason_file="$(mktemp)"
+  err_file="$(mktemp)"
+  (
+    set -euo pipefail
+    trap - INT TERM
+    CASE_FAIL_REASON=""
+    trap '[[ -n "$CASE_FAIL_REASON" ]] && printf "%s" "$CASE_FAIL_REASON" > "'"$reason_file"'"' EXIT
+    "$cid"
+  ) 2>"$err_file" &
+  case_pid=$!
+  (
+    trap - EXIT INT TERM
+    sleep "$wd_timeout"
+    if kill -0 "$case_pid" 2>/dev/null; then
+      printf 'case watchdog timeout after %ss' "$wd_timeout" > "$reason_file"
+      kill -TERM "$case_pid" 2>/dev/null || true
+      sleep 1
+      kill -KILL "$case_pid" 2>/dev/null || true
+    fi
+  ) &
+  wd_pid=$!
+  if wait "$case_pid" 2>/dev/null; then
+    rc=0
+  else
+    rc=$?
+  fi
+  kill "$wd_pid" 2>/dev/null || true
+  wait "$wd_pid" 2>/dev/null || true
+  rm -f "$reason_file" "$err_file"
+  REPORT_IDS+=("$cid:$rc")
+}
+
+run_case case_pass
+run_case case_fail
+run_case case_sigterm_self
+run_case case_timeout 1
+run_case case_after_signals
+
+REPORTS_WRITTEN=1
+echo "ALL_CASES_FINISHED count=${#REPORT_IDS[@]}"
+TRAPEOF
+chmod +x "$_trap_runner"
+_trap_out="$(bash "$_trap_runner")"
+rm -rf "$_trap_tmp"
+if echo "$_trap_out" | grep -q "INCOMPLETE_TRIGGERED"; then
+  echo "FAIL: cleanup triggered mid-run (INCOMPLETE_TRIGGERED)" >&2
+  exit 1
+fi
+if ! echo "$_trap_out" | grep -q "ALL_CASES_FINISHED count=5"; then
+  echo "FAIL: not all 5 trap-integrity cases finished" >&2
+  exit 1
+fi
+if [[ "$(echo "$_trap_out" | grep -c "^CLEANUP_RAN count=1 cases_run=5$" || true)" -ne 1 ]]; then
+  echo "FAIL: expected exactly one CLEANUP_RAN at end with cases_run=5" >&2
+  exit 1
+fi
+
 echo "test-harness: OK"
