@@ -1,5 +1,5 @@
-//! The NATIVE agy plugin carrying the A2A hook channel (design §7.14,
-//! phase 2; verified live against agy 1.5.5). agy rejects Claude-format
+//! The NATIVE antigravity plugin carrying the A2A hook channel (design §7.14,
+//! phase 2; verified live against antigravity 1.5.5). antigravity rejects Claude-format
 //! plugins for hooks (a converted plugin's `PreInvocation` is dropped) and
 //! rejects `--settings` hooks, so the plugin is native: a plugin ROOT with
 //! `.antigravity-plugin/plugin.json` plus `hooks.json` AT THE PLUGIN ROOT,
@@ -15,8 +15,8 @@
 //! (`KUBEADP_A2A_INBOX_DIR`, set per run by the launcher): `PreInvocation`
 //! injects before every model call (the `hook` channel), `PostInvocation`
 //! re-enters the loop with `terminationBehavior: force_continue` and `Stop`
-//! returns `{"decision":"continue",...}` (the agy `idle_turn` channel). The
-//! worker installs the plugin (`agy plugin install <dir>`); it never touches
+//! returns `{"decision":"continue",...}` (the antigravity `idle_turn` channel). The
+//! worker installs the plugin (`antigravity plugin install <dir>`); it never touches
 //! the user's other plugins.
 
 use std::path::{Path, PathBuf};
@@ -26,10 +26,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 /// Name of the plugin under the run state root (`<state_root>/a2a-plugin/`).
 pub const PLUGIN_DIR_NAME: &str = "a2a-plugin";
 
-/// The plugin name (also the `hooks.json` top-level key agy matches under).
+/// The plugin name (also the `hooks.json` top-level key antigravity matches under).
 pub const PLUGIN_NAME: &str = "a2a";
 
-/// How long the worker waits for `agy plugin install` (best effort: the
+/// How long the worker waits for `antigravity plugin install` (best effort: the
 /// plugin files stay on disk and the hook channel simply never fires until
 /// it is installed).
 pub const INSTALL_TIMEOUT: Duration = Duration::from_secs(30);
@@ -79,7 +79,7 @@ pub fn plugin_json() -> serde_json::Value {
     })
 }
 
-/// Writes the NATIVE agy plugin into `dir`:
+/// Writes the NATIVE antigravity plugin into `dir`:
 /// `<dir>/.antigravity-plugin/plugin.json` plus `hooks.json` AT THE PLUGIN
 /// ROOT (next to the manifest), with the flat handler-list structure above.
 /// Idempotent: an identical rewrite leaves the files unchanged.
@@ -123,39 +123,43 @@ fn write_if_changed(path: &Path, content: &str) -> Result<(), String> {
 /// Installs the plugin for the worker's runs (the content is
 /// run-independent -- each hook reads the run's inbox from the environment
 /// -- so one install covers every run): writes it under
-/// `<state_root>/a2a-plugin/` and runs `<agy> plugin install <dir>` with the
-/// job's agy home (`HOME`). Best effort: a missing agy binary or a failed
+/// `<state_root>/a2a-plugin/` and runs `<antigravity> plugin install <dir>` with the
+/// job's antigravity home (`HOME`). Best effort: a missing antigravity binary or a failed
 /// install is an error for the caller to log (the hook channel then never
 /// fires; `tool_result` still delivers) -- never aborts the worker.
-pub fn install(state_root: &Path, agy_path: &Path, agy_home: &Path) -> Result<(), String> {
+pub fn install(
+    state_root: &Path,
+    antigravity_path: &Path,
+    antigravity_home: &Path,
+) -> Result<(), String> {
     let dir = plugin_dir_for(state_root);
     write_plugin(&dir)?;
-    if !agy_path.is_file() {
+    if !antigravity_path.is_file() {
         return Err(format!(
-            "agy binary {} not found: the a2a plugin is written ({}) but not installed",
-            agy_path.display(),
+            "antigravity binary {} not found: the a2a plugin is written ({}) but not installed",
+            antigravity_path.display(),
             dir.display()
         ));
     }
-    let mut cmd = Command::new(agy_path);
+    let mut cmd = Command::new(antigravity_path);
     cmd.arg("plugin")
         .arg("install")
         .arg(&dir)
-        .env("HOME", agy_home)
+        .env("HOME", antigravity_home)
         .env_remove("ANTIGRAVITY_API_KEY")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
-    let child = crate::core::spawn::spawn_command_tracked(&mut cmd, "agy plugin install")
-        .map_err(|e| format!("failed to run `agy plugin install {dir:?}`: {e}"))?;
+    let child = crate::core::spawn::spawn_command_tracked(&mut cmd, "antigravity plugin install")
+        .map_err(|e| format!("failed to run `antigravity plugin install {dir:?}`: {e}"))?;
     match wait_with_timeout(child, INSTALL_TIMEOUT) {
         Ok(status) if status.success() => Ok(()),
         Ok(status) => Err(format!(
-            "`agy plugin install` failed (exit {status}); the plugin is written at {}",
+            "`antigravity plugin install` failed (exit {status}); the plugin is written at {}",
             dir.display()
         )),
         Err(_) => Err(format!(
-            "`agy plugin install` timed out after {}s; the plugin is written at {}",
+            "`antigravity plugin install` timed out after {}s; the plugin is written at {}",
             INSTALL_TIMEOUT.as_secs(),
             dir.display()
         )),

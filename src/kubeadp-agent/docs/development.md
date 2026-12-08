@@ -13,7 +13,7 @@ Library modules under `src/`:
 - `core/`: Common execution library: Git worktree logic, process runners, SQLite persistence, activity monitoring, Hindsight client code, and (behind the `server` cargo feature) the axum-based HTTP server module with its router and SSE handlers.
 - `cli/`: Client shim implementation, argument definitions, and HTTP client.
 - `server/`: API server router, sessions, events, auth, and engine run registry.
-- `engine/`: Engine abstraction (`agy`, `claude`, `opencode`) and the emulation layer.
+- `engine/`: Engine abstraction (`antigravity`, `claude`, `opencode`) and the emulation layer.
 - `orchestrate/`: Supervised long-running sessions.
 - `sandbox/`: Sandbox execution and probing.
 - `state/`: Shared state and store.
@@ -50,7 +50,7 @@ cargo test --manifest-path src/kubeadp-agent/Cargo.toml
 ```
 
 ### Black-Box Integration Tests
-The suite in `src/kubeadp-agent/tests/cli/run-tests.sh` spins up an ephemeral `kubeadp-agent` instance on `127.0.0.1:18002` backed by a fake `agy` implementation (`fake-agy.sh`). It verifies full lifecycle behavior without requiring external network access or real credentials.
+The suite in `src/kubeadp-agent/tests/cli/run-tests.sh` spins up an ephemeral `kubeadp-agent` instance on `127.0.0.1:18002` backed by a fake `antigravity` implementation (`fake-antigravity.sh`). It verifies full lifecycle behavior without requiring external network access or real credentials.
 
 ```bash
 # Run black-box suite

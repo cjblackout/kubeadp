@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { useParams, Link, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import api, { ShareTokenResponse, Agent, Team } from '../api/client';
+import api, { ShareTokenResponse, Agent, Team, engineDisplayName } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import Labels from '../components/Labels';
 import AgentStatusBadge from '../components/AgentStatusBadge';
@@ -686,7 +686,7 @@ function AgentDetailPage() {
                 <h2 className="font-display text-xl font-bold text-stone-900">{agent.name}</h2>
                 {agent.engine && (
                   <span className="text-xs px-2 py-0.5 rounded bg-stone-100 text-stone-800 font-mono font-medium border border-stone-200">
-                    {agent.engine}
+                    {engineDisplayName(agent.engine)}
                   </span>
                 )}
                 <AgentStatusBadge

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useParams, Link, useNavigate, useLocation } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import api from '../api/client';
+import api, { engineDisplayName } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import Labels from '../components/Labels';
 import AgentStatusBadge from '../components/AgentStatusBadge';
@@ -205,7 +205,7 @@ function AgentTemplateDetailPage() {
                 {tmpl.engine && (
                   <div>
                     <dt className="text-xs text-stone-400">Engine</dt>
-                    <dd className="mt-1 text-sm text-stone-700 font-mono">{tmpl.engine}</dd>
+                    <dd className="mt-1 text-sm text-stone-700 font-mono">{engineDisplayName(tmpl.engine)}</dd>
                   </div>
                 )}
                 {(tmpl.kubeadpImage || tmpl.agentImage) && (

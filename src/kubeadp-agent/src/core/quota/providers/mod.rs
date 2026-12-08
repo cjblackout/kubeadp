@@ -1,4 +1,4 @@
-pub mod agy;
+pub mod antigravity;
 pub mod claude;
 pub mod headers;
 pub mod ledger;

@@ -58,7 +58,7 @@ pub fn run(config: &Config, args: &JobIdArg) -> Result<CommandOutput> {
     output.push_out(format!("Project:      {}", meta.project));
     output.push_out(format!("Status:       {}", status));
     output.push_out(format!("Elapsed:      {}", elapsed_str));
-    // Informational-only activity signal: a long `agy -p` job writes nothing
+    // Informational-only activity signal: a long `antigravity -p` job writes nothing
     // to its log until it exits, so "Elapsed" alone could not distinguish
     // "working" from "stalled". Never touches job state; every missing
     // input (missing log/worktree, no /proc) degrades to a n/a value.

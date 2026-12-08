@@ -1,8 +1,8 @@
-//! Recovers agy conversation IDs from agy's own on-disk conversation files.
+//! Recovers antigravity conversation IDs from antigravity's own on-disk conversation files.
 //!
-//! When a job's agy process dies before printing its final JSON line (e.g. the
+//! When a job's antigravity process dies before printing its final JSON line (e.g. the
 //! server pod is rolled out mid-run), the job log carries no conversation ID
-//! and `retry` refuses: nothing was captured. agy itself, however, persists
+//! and `retry` refuses: nothing was captured. antigravity itself, however, persists
 //! every conversation under `<home>/.gemini/antigravity-cli/conversations` as
 //! `<conversation-id>.db` (SQLite, plus `-wal`/`-shm` side files): the prompt
 //! text the job ran with appears verbatim inside `steps.step_payload`, so the
@@ -14,7 +14,7 @@
 //! UUID-named) contains the prompt marker. Zero or several matches both
 //! yield `None` -- agent-run never guesses a conversation to resume.
 //!
-//! Uniqueness by construction: every prompt the runner hands agy carries a
+//! Uniqueness by construction: every prompt the runner hands antigravity carries a
 //! per-job, per-turn reference line (`[agent-run ref <job_id>#<turn>]`, see
 //! [`ref_token`]). The marker for such a job is that line's bytes, not the
 //! prompt's 80-byte prefix: two jobs started in the same second with prompts
@@ -33,7 +33,7 @@ use rusqlite::{params, Connection, OpenFlags};
 
 /// The antigravity-cli conversation store under `home`:
 /// `<home>/.gemini/antigravity-cli/conversations`. Mirrors
-/// `agy_cleanup::default_antigravity_dir` (same home lookup, deeper path).
+/// `antigravity_cleanup::default_antigravity_dir` (same home lookup, deeper path).
 pub fn conversations_dir(home: &Path) -> PathBuf {
     home.join(".gemini")
         .join("antigravity-cli")
@@ -41,7 +41,7 @@ pub fn conversations_dir(home: &Path) -> PathBuf {
 }
 
 /// Resolves the conversation directory, using `home` when given and falling
-/// back to the process home directory otherwise (`Config::agy_home` is the
+/// back to the process home directory otherwise (`Config::antigravity_home` is the
 /// test hook; production passes `None`).
 pub fn effective_conversations_dir(home: Option<&Path>) -> Option<PathBuf> {
     home.map(PathBuf::from)
@@ -52,10 +52,10 @@ pub fn effective_conversations_dir(home: Option<&Path>) -> Option<PathBuf> {
 /// Builds the legacy blob marker: the first up to 80 bytes of the prompt,
 /// used ONLY for job rows created before per-turn reference tokens existed
 /// (their stored prompts carry no `[agent-run ref ...]` line, and neither do
-/// the conversation files their agy runs wrote). See [`recovery_marker_for`].
+/// the conversation files their antigravity runs wrote). See [`recovery_marker_for`].
 ///
-/// agy stores the prompt sent to the model inside `steps.step_payload`
-/// (protobuf), so the first bytes of the exact text the runner handed agy are
+/// antigravity stores the prompt sent to the model inside `steps.step_payload`
+/// (protobuf), so the first bytes of the exact text the runner handed antigravity are
 /// a reliable in-blob signature. Trims whitespace, strips a leading
 /// `<recalled-context>...</recalled-context>` block (retries with
 /// auto-recall prepend one: the recalled bytes belong to the memory bank, not
@@ -94,7 +94,7 @@ pub fn prompt_marker(prompt: &str) -> Option<Vec<u8>> {
 }
 
 /// Builds the per-job, per-turn reference line appended to every prompt the
-/// runner hands agy: `[agent-run ref <job_id>#<turn>]`.
+/// runner hands antigravity: `[agent-run ref <job_id>#<turn>]`.
 ///
 /// `<job_id>` is the job's own 8-hex id (unique across the state database)
 /// and `<turn>` is 0 for the start prompt and the attempt number for each
@@ -132,7 +132,7 @@ pub fn strip_ref_line<'a>(prompt: &'a str, job_id: &str) -> &'a str {
 }
 
 /// Returns the prompt `prompt` is normalized to before it is stored or
-/// passed to agy for attempt `turn` of job `job_id`: any reference line this
+/// passed to antigravity for attempt `turn` of job `job_id`: any reference line this
 /// job already carries is replaced by this turn's line, so a prompt always
 /// carries exactly one token, for its current turn.
 ///
@@ -176,7 +176,7 @@ pub fn recovery_marker_for(prompt: &str, job_id: &str) -> Option<Vec<u8>> {
 }
 
 /// Returns `true` for a 36-character UUID-shaped name: 8-4-4-4-12 ASCII hex
-/// digits separated by hyphens. agy names conversation files after the
+/// digits separated by hyphens. antigravity names conversation files after the
 /// (UUID) conversation ID; anything else in the directory (temp files,
 /// non-UUID experiments, stray copies) must never be treated as a candidate.
 fn is_uuid_like(name: &str) -> bool {
@@ -197,16 +197,16 @@ fn is_uuid_like(name: &str) -> bool {
 /// `dir` for `<uuid>.db` files.
 ///
 /// Candidate rules -- anything failing one is skipped, never an error:
-/// - the file name stem is UUID-shaped (agy's conversation ID format),
+/// - the file name stem is UUID-shaped (antigravity's conversation ID format),
 /// - its mtime is at least `not_before - 5s` (the -5s slack absorbs clock
-///   skew between the moment the runner spawned agy and the file mtime),
+///   skew between the moment the runner spawned antigravity and the file mtime),
 /// - its stem is not in `claimed` (a conversation ID another job row already
 ///   owns must not be re-adopted).
 ///
 /// Each candidate is opened READ-ONLY; open and query failures are ignored
-/// because side files may be locked by a running agy, truncated by a kill,
+/// because side files may be locked by a running antigravity, truncated by a kill,
 /// or not be SQLite at all. The probe is the same one verified against live
-/// agy databases: a `steps` row whose `step_payload` blob contains the
+/// antigravity databases: a `steps` row whose `step_payload` blob contains the
 /// marker.
 ///
 /// Returns `Some(id)` ONLY when exactly one candidate matches; zero or
@@ -391,7 +391,7 @@ mod tests {
     use tempfile::tempdir;
 
     /// Creates `<stem>.db` with a `steps` table and one row whose payload
-    /// embeds `marker` inside protobuf-ish framing (like agy's blobs: the
+    /// embeds `marker` inside protobuf-ish framing (like antigravity's blobs: the
     /// prompt bytes sit inside a larger payload), so matches are found the
     /// same way as on live databases.
     fn insert_conv_db(dir: &Path, stem: &str, marker: &str) {
@@ -459,7 +459,7 @@ mod tests {
         assert_eq!(
             marker,
             "fix the bug".as_bytes(),
-            "the recalled block is agy-internal and must not be the marker"
+            "the recalled block is antigravity-internal and must not be the marker"
         );
     }
 
@@ -729,8 +729,8 @@ mod tests {
 
     /// The incident shape: two jobs whose prompts are identical for the first
     /// 200 bytes (well past the old 80-byte prefix) and differ only at the
-    /// end; each conversation db holds the full prompt its agy ran with,
-    /// framed the way agy protobuf step payloads frame it (via
+    /// end; each conversation db holds the full prompt its antigravity ran with,
+    /// framed the way antigravity protobuf step payloads frame it (via
     /// `insert_conv_db`).
     fn twin_jobs_dir(dir: &Path, job_a: &str, job_b: &str, stem_a: &str, stem_b: &str) {
         let common = "c".repeat(200);

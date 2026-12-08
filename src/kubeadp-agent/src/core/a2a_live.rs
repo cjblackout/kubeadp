@@ -1,9 +1,9 @@
 //! Live delivery of A2A messages to a RUNNING job over its stdin pipe.
 //!
-//! Design : instead of killing a running `agy` attempt and resuming
+//! Design : instead of killing a running `antigravity` attempt and resuming
 //! the job with the message as a follow-up turn (the interrupt-and-resume
 //! path in `worker/a2a.rs`), a job that is a member of a real A2A mesh
-//! (jobset) is launched in *live mode*: its `agy` process reads newline
+//! (jobset) is launched in *live mode*: its `antigravity` process reads newline
 //! delimited JSON from a pipe the worker holds as its stdin (`--print ""
 //! --input-format stream-json`), and an inbound A2A message is delivered as a
 //! single `{"event":"user","message":{"content":"..."}}` line over that pipe —
@@ -43,7 +43,7 @@
 //!
 //! The channel is closed (its `Drop`-less cleanup) on EVERY monitor exit path
 //! through [`LiveChannelGuard`]: taking the stored stdin handle and dropping
-//! it sends EOF to `agy`, which in stream-json mode finishes its current turn
+//! it sends EOF to `antigravity`, which in stream-json mode finishes its current turn
 //! and exits normally, so the job goes `Done` through the ordinary classifier.
 //!
 //! # Idle close
@@ -51,7 +51,7 @@
 //! When `config.a2a_live_idle_secs > 0`, a per-channel watchdog thread closes
 //! the stdin (EOF) once the channel has been idle for that long AND the job's
 //! log file has not been written for that long either: no new message and no
-//! turn output means `agy` finished the turn and is just waiting for input, so
+//! turn output means `antigravity` finished the turn and is just waiting for input, so
 //! EOF lets it exit instead of hanging. `0` (never close) is the "stay until
 //! the job ends on its own" mode. Any watchdog errors are best-effort.
 
@@ -154,7 +154,7 @@ pub fn live_member(state_root: &Path, job_id: &str) -> bool {
 /// recycled pid). Shared between the monitor (which registered it), the
 /// deliverer and the idle watchdog through the registry's `Arc`.
 pub struct LiveChannel {
-    /// The agy process pid the channel was registered for.
+    /// The antigravity process pid the channel was registered for.
     pub pid: u32,
     /// The process start time recorded at spawn (identity, like the job row).
     pub pid_start_time: Option<u64>,
@@ -235,7 +235,7 @@ impl LiveChannel {
     }
 }
 
-/// Frames a delivery payload as the NDJSON line agy's stream-json input
+/// Frames a delivery payload as the NDJSON line antigravity's stream-json input
 /// expects: `{"event":"user","message":{"content":"<text>"}}` + newline. The
 /// content is already-framed inbound A2A text (or, for the initial turn, the
 /// job's normalized prompt); JSON-encoding makes it safe to embed arbitrary
@@ -332,7 +332,7 @@ const WATCHDOG_POLL: Duration = Duration::from_secs(1);
 /// Spawns the idle watchdog for a live channel. When `idle_secs > 0`, the
 /// watchdog closes the channel's stdin (EOf) once the channel has seen no
 /// delivery AND the job's log file has been untouched for `idle_secs`: both
-/// silent means `agy` finished the turn and is waiting for input, so EOF lets
+/// silent means `antigravity` finished the turn and is waiting for input, so EOF lets
 /// it exit and the job classify `Done`. The watchdog stops when the channel is
 /// closed/unregistered or the process is gone. Best effort: errors only warn.
 ///
@@ -367,7 +367,7 @@ pub fn spawn_idle_watchdog(job_id: &str, idle_secs: u64) {
                     Err(_) => Duration::ZERO,
                 };
                 if channel_idle >= idle && log_idle >= idle {
-                    // Both silent long enough: close stdin (EOF), let agy
+                    // Both silent long enough: close stdin (EOF), let antigravity
                     // finish and exit; the job classifies Done normally.
                     close_for(&job_id);
                     break;
@@ -395,7 +395,7 @@ mod tests {
     #[test]
     fn frame_user_line_json_encodes_embedded_newlines_and_quotes() {
         // The already-framed A2A text can contain newlines, quotes and the
-        // nonce delimiters; it must arrive as ONE JSON-encoded line so agy's
+        // nonce delimiters; it must arrive as ONE JSON-encoded line so antigravity's
         // NDJSON reader sees a single message.
         let text = "line one\n--- BEGIN CONTENT (abc) ---\n\"quoted\"\n--- END CONTENT (abc) ---";
         let line = frame_user_line(text);

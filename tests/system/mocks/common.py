@@ -16,7 +16,7 @@ state paths). The mocks:
 
 Invocation log: every launch appends a JSON line to
 ``$MOCK_ENGINE_LOG`` (defaults to ``$HOME/.kubeadp-mock/invocations.jsonl``).
-Line: {"ts": iso, "binary": "agy|opencode|claude", "argv": [...],
+Line: {"ts": iso, "binary": "antigravity|opencode|claude", "argv": [...],
        "env_subset": {...}, "cwd": str, "scenario": str, "mode":
        "job|models|serve|auth|rc", "exit": int}
 """
@@ -34,7 +34,7 @@ import uuid
 # Scenario names are embedded in the prompt as: scenario:<name>
 SCENARIO_RE = re.compile(r"scenario:([a-z0-9_\-]+)")
 
-MOCK_VERSIONS = {"agy": "0.0.0-mock-1", "opencode": "1.19.4", "claude": "1.0.52"}
+MOCK_VERSIONS = {"antigravity": "0.0.0-mock-1", "opencode": "1.19.4", "claude": "1.0.52"}
 
 # A stalled engine does not exit: it stays alive and silent until the product
 # stops/kills it. The mock therefore HOLDS the process for the stall's duration
@@ -109,7 +109,7 @@ VALUELESS_FLAGS = frozenset(
 )
 
 # Flags that ALWAYS take the following token as their value, even if that
-# token starts with '-' (e.g. `--print ''` in agy live mode, or an empty
+# token starts with '-' (e.g. `--print ''` in antigravity live mode, or an empty
 # prompt).
 FORCED_VALUE_FLAGS = frozenset({"--print"})
 
@@ -183,7 +183,7 @@ def scenario_from(text):
 
 def usage_obj(kind, u):
     """Normalize the scenario usage dict into the engine-native shape."""
-    if kind == "agy":
+    if kind == "antigravity":
         return {
             "input_tokens": u.get("input_tokens", 0),
             "output_tokens": u.get("output_tokens", 0),

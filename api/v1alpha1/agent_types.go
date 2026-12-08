@@ -551,7 +551,7 @@ type AgentSpec struct {
 	// Engine specifies the execution engine for the Agent.
 	// Single source of truth that maps to worker.default_engine.
 	// +optional
-	// +kubebuilder:validation:Enum=opencode;agy;claude
+	// +kubebuilder:validation:Enum=opencode;antigravity;claude
 	Engine *AgentEngine `json:"engine,omitempty"`
 
 	// Worker configures the kubeadp-agent worker daemon settings.

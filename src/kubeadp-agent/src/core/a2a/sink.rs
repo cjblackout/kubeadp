@@ -56,7 +56,7 @@ pub trait AgentSink: Send + Sync {
 
     /// Whether the run is idle at a turn boundary (the `idle_turn` applies
     /// only past `ack_secs` AND when this is true). A finished run is idle; a
-    /// RUNNING agy job is idle only with a live stdin channel; a running
+    /// RUNNING antigravity job is idle only with a live stdin channel; a running
     /// interactive session is idle between turns.
     fn is_idle(&self, run_id: &str) -> bool;
 

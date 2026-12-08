@@ -16,7 +16,7 @@ import (
 func TestRenderWorkerConfigGolden(t *testing.T) {
 	ptrBool := func(b bool) *bool { return &b }
 	ptrInt32 := func(i int32) *int32 { return &i }
-	engAgy := kubeadpv1alpha1.AgentEngineAgy
+	engAntigravity := kubeadpv1alpha1.AgentEngineAntigravity
 	engOpenCode := kubeadpv1alpha1.AgentEngineOpenCode
 	proxyVal := "http://proxy.corp.internal:8080"
 
@@ -34,7 +34,7 @@ func TestRenderWorkerConfigGolden(t *testing.T) {
 
 	tmpl := &kubeadpv1alpha1.AgentTemplate{
 		Spec: kubeadpv1alpha1.AgentTemplateSpec{
-			Engine: &engAgy,
+			Engine: &engAntigravity,
 			Worker: &kubeadpv1alpha1.WorkerConfig{
 				MaxParallel:  ptrInt32(8),
 				DefaultModel: "template-model",
@@ -57,7 +57,7 @@ func TestRenderWorkerConfigGolden(t *testing.T) {
 			Namespace: "default",
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Engine: &engAgy,
+			Engine: &engAntigravity,
 			Worker: &kubeadpv1alpha1.WorkerConfig{
 				MaxParallel:       ptrInt32(16), // Overrides tmpl (8) and cluster (4)
 				LaunchTimeoutSecs: ptrInt32(25),
@@ -107,7 +107,7 @@ func TestRenderWorkerConfigGolden(t *testing.T) {
 		`a2a_echo = true`,
 		`a2a_interrupt_min_secs = 15`,
 		`a2a_live_stdin = true`,
-		`default_engine = "agy"`,
+		`default_engine = "antigravity"`,
 		`default_model = "template-model"`,
 		`gc_max_age_days = 14`,
 		`hindsight_auto_recall = true`,

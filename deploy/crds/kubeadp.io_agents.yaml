@@ -549,11 +549,11 @@ spec:
                 allOf:
                 - enum:
                   - opencode
-                  - agy
+                  - antigravity
                   - claude
                 - enum:
                   - opencode
-                  - agy
+                  - antigravity
                   - claude
                 description: |-
                   Engine specifies the execution engine for the Agent.
@@ -6870,11 +6870,11 @@ spec:
                     allOf:
                     - enum:
                       - opencode
-                      - agy
+                      - antigravity
                       - claude
                     - enum:
                       - opencode
-                      - agy
+                      - antigravity
                       - claude
                     description: |-
                       DefaultEngine specifies default engine.
@@ -7618,7 +7618,7 @@ spec:
                             state for a specific engine.
                           properties:
                             engine:
-                              description: Engine name (e.g., opencode, agy, claude).
+                              description: Engine name (e.g., opencode, antigravity, claude).
                               type: string
                             state:
                               description: State of engine authentication.

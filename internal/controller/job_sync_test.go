@@ -66,7 +66,7 @@ func TestJobSyncTransitions(t *testing.T) {
 	fw.AddJob(&kubeadp.Job{
 		JobID:  jobID,
 		Status: "running",
-		Engine: "agy",
+		Engine: "antigravity",
 	})
 	fw.SetTodos(jobID, []kubeadp.TodoItem{
 		{Content: "Implement sync", Status: "in_progress"},
@@ -113,7 +113,7 @@ func TestJobSyncTransitions(t *testing.T) {
 	fw.AddJob(&kubeadp.Job{
 		JobID:  jobIDDone,
 		Status: "done",
-		Engine: "agy",
+		Engine: "antigravity",
 	})
 	fw.SetResult(jobIDDone, &kubeadp.JobResult{
 		JobID:    jobIDDone,
@@ -248,7 +248,7 @@ func TestBuildJobSubmitCommandPerSpecField(t *testing.T) {
 	ptrBool := func(b bool) *bool { return &b }
 	dur := metav1.Duration{Duration: 45 * time.Minute}
 	printDur := metav1.Duration{Duration: 15 * time.Second}
-	eng := kubeadpv1alpha1.AgentEngineAgy
+	eng := kubeadpv1alpha1.AgentEngineAntigravity
 
 	job := &kubeadpv1alpha1.Job{
 		Spec: kubeadpv1alpha1.JobSpec{
@@ -287,7 +287,7 @@ func TestBuildJobSubmitCommandPerSpecField(t *testing.T) {
 		"--url http://server:4096",
 		"--job-file /workspace/job.md",
 		"--project backend-service",
-		"--engine agy",
+		"--engine antigravity",
 		"--model claude-3-7-sonnet",
 		"--effort high",
 		"--git-ref feature/v2",
@@ -532,7 +532,7 @@ func TestJobSyncKeepsLastKnownCommitWhenWorktreeCleaned(t *testing.T) {
 	fw.AddJob(&kubeadp.Job{
 		JobID:          jobID,
 		Status:         "running",
-		Engine:         "agy",
+		Engine:         "antigravity",
 		Commit:         "abc123",
 		Commits:        []string{"abc123"},
 		ElapsedSeconds: 5,
@@ -578,7 +578,7 @@ func TestJobSyncKeepsLastKnownCommitWhenWorktreeCleaned(t *testing.T) {
 	fw.AddJob(&kubeadp.Job{
 		JobID:  jobID,
 		Status: "running",
-		Engine: "agy",
+		Engine: "antigravity",
 	})
 
 	// Re-read so the second sync starts from the recorded status.

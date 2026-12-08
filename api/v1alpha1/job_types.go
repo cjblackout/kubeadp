@@ -717,7 +717,7 @@ type WorkerJobStatus struct {
 	// +kubebuilder:validation:Enum=running;done;failed;self-terminated;killed;incomplete;quota-exhausted;lost
 	Status string `json:"status,omitempty"`
 
-	// Engine executing this job (e.g. opencode, agy, claude).
+	// Engine executing this job (e.g. opencode, antigravity, claude).
 	// +optional
 	Engine string `json:"engine,omitempty"`
 

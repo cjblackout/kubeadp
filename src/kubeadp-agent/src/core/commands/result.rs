@@ -148,7 +148,7 @@ pub fn final_error_text(log: &str) -> Option<String> {
     let mut last: Option<Option<String>> = None;
     for line in log.lines() {
         // A claude stream-json terminal line (`result`/`system` with
-        // `type`), which `structured_value`'s agy status-field recognition
+        // `type`), which `structured_value`'s antigravity status-field recognition
         // would skip: its error text is the `error`/`message` payload.
         if let Some((st, text)) = crate::core::job::claude_structured_text(line) {
             last = Some(if matches!(st, crate::core::job::StructuredStatus::Error) {

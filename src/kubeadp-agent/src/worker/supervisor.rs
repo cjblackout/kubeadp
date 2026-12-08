@@ -1,4 +1,4 @@
-//! Background supervisor for the agy remote-control daemon.
+//! Background supervisor for the antigravity remote-control daemon.
 //!
 //! Supervises the lifecycle of the remote-control background daemon when
 //! `AGENT_RUN_REMOTE_CONTROL_AUTOSTART` is enabled. It ensures the daemon is started
@@ -19,20 +19,20 @@ pub const MAX_BACKOFF: Duration = Duration::from_secs(300);
 
 /// Pure gate check: determines whether the supervisor should start, and returns an optional warning.
 ///
-/// The remote-control daemon is an agy-only surface. When the worker's job
-/// engine is not agy (claude/opencode answer 501 on the `/api/v1/remote-control/*`
-/// routes), the supervisor has nothing to supervise and must not spawn an agy
+/// The remote-control daemon is an antigravity-only surface. When the worker's job
+/// engine is not antigravity (claude/opencode answer 501 on the `/api/v1/remote-control/*`
+/// routes), the supervisor has nothing to supervise and must not spawn an antigravity
 /// daemon on autostart; it is gated on the engine id too.
 pub fn should_start_supervisor(
     remote_control: bool,
     autostart: bool,
     engine_id: Option<&str>,
 ) -> (bool, Option<&'static str>) {
-    let agy_engine = engine_id.is_none_or(|id| id == "agy");
-    if !agy_engine {
+    let antigravity_engine = engine_id.is_none_or(|id| id == "antigravity");
+    if !antigravity_engine {
         return (
             false,
-            Some("remote control is only supported by the agy engine; supervisor will not start"),
+            Some("remote control is only supported by the antigravity engine; supervisor will not start"),
         );
     }
     if autostart && !remote_control {
@@ -331,32 +331,33 @@ mod tests {
     #[test]
     fn test_gate_check_should_start_supervisor() {
         assert_eq!(
-            should_start_supervisor(false, false, Some("agy")),
+            should_start_supervisor(false, false, Some("antigravity")),
             (false, None)
         );
         assert_eq!(
-            should_start_supervisor(true, false, Some("agy")),
+            should_start_supervisor(true, false, Some("antigravity")),
             (false, None)
         );
         assert_eq!(
-            should_start_supervisor(true, true, Some("agy")),
+            should_start_supervisor(true, true, Some("antigravity")),
             (true, None)
         );
-        // No engine id means the agy default applies.
+        // No engine id means the antigravity default applies.
         assert_eq!(should_start_supervisor(true, true, None), (true, None));
 
-        let (should_start, warn) = should_start_supervisor(false, true, Some("agy"));
+        let (should_start, warn) = should_start_supervisor(false, true, Some("antigravity"));
         assert!(!should_start);
         assert!(warn.is_some());
         assert!(warn.unwrap().contains("AGENT_RUN_REMOTE_CONTROL_AUTOSTART"));
 
-        // Non-agy engines never start the agy remote-control supervisor.
+        // Non-antigravity engines never start the antigravity remote-control supervisor.
         for engine in ["claude", "opencode"] {
             let (should_start, warn) = should_start_supervisor(true, true, Some(engine));
             assert!(!should_start, "engine {engine}");
             assert!(warn.is_some(), "engine {engine}");
             assert!(
-                warn.unwrap().contains("only supported by the agy engine"),
+                warn.unwrap()
+                    .contains("only supported by the antigravity engine"),
                 "engine {engine}"
             );
         }
@@ -430,12 +431,17 @@ mod tests {
         assert_eq!(ev, None);
 
         // Active -> Error => Error event
-        let (s, ev) = evaluate_state_transition(SupervisorState::Active, false, Err("agy timeout"));
+        let (s, ev) =
+            evaluate_state_transition(SupervisorState::Active, false, Err("antigravity timeout"));
         assert_eq!(s, SupervisorState::Error);
-        assert_eq!(ev, Some(SupervisorEvent::Error("agy timeout".to_string())));
+        assert_eq!(
+            ev,
+            Some(SupervisorEvent::Error("antigravity timeout".to_string()))
+        );
 
         // Error -> Error => No event (do not repeat error log on every tick)
-        let (s, ev) = evaluate_state_transition(SupervisorState::Error, false, Err("agy timeout"));
+        let (s, ev) =
+            evaluate_state_transition(SupervisorState::Error, false, Err("antigravity timeout"));
         assert_eq!(s, SupervisorState::Error);
         assert_eq!(ev, None);
 

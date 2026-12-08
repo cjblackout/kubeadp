@@ -33,7 +33,7 @@
 //! the job store (`core::job`), so the engine is stateless and cheaply shared
 //! behind an `Arc`. The job driver is synchronous (the runner spawns and
 //! monitors the process; status classification reads the job store), exactly
-//! like [`crate::engine::agy::AgyEngine`].
+//! like [`crate::engine::antigravity::AntigravityEngine`].
 
 /// The NDJSON event parser (2018 file+dir layout).
 pub mod events;
@@ -95,7 +95,7 @@ pub struct OpenCodeEngine {
     pty: Option<ClaudePtyAdapter>,
     /// The at-most-one in-progress native `opencode auth login` flow. The
     /// engine owns it (the device-code flow is opencode's NATIVE facility);
-    /// unlike agy's PTY flow the opencode CLI has no code-submission
+    /// unlike antigravity's PTY flow the opencode CLI has no code-submission
     /// subcommand, so the child is parked until authorized or cancelled.
     auth_slot: std::sync::Mutex<Option<OpencodeAuthFlow>>,
 }
@@ -147,7 +147,7 @@ impl OpenCodeEngine {
     /// (the typed surface the trait exposes; the raw `/log` byte contract stays
     /// engine-independent). Each NDJSON event line becomes an
     /// [`EngineEvent`]; non-`{` lines are skipped. `after` is accepted for
-    /// signature compatibility; like the agy adapter this is cursor-ignoring
+    /// signature compatibility; like the antigravity adapter this is cursor-ignoring
     /// (cursor semantics arrive with the emulation layer).
     pub(crate) fn events_of(&self, run: &Run, _after: u64) -> Result<Vec<EngineEvent>> {
         let log_path = JobMetadata::log_path(&self.config.state_root, &run.id);
@@ -165,8 +165,8 @@ impl OpenCodeEngine {
 }
 
 /// Maps the opencode job taxonomy to the engine [`RunStatus`]. The
-/// `From<JobStatus> for RunStatus` implementation is shared with the agy
-/// engine (defined in [`crate::engine::agy`]): every engine maps the same
+/// `From<JobStatus> for RunStatus` implementation is shared with the antigravity
+/// engine (defined in [`crate::engine::antigravity`]): every engine maps the same
 /// `JobStatus` taxonomy to the same `RunStatus` union.
 #[async_trait]
 impl Engine for OpenCodeEngine {
@@ -185,7 +185,7 @@ impl Engine for OpenCodeEngine {
         // derivable from the trait's `JobSpec`. Today's `/api/v1/jobs` endpoint
         // drives the engine's `job_command` (through `core::runner`) and never
         // reaches this async seam. It therefore answers `Internal` (never
-        // 501), exactly like the agy engine.
+        // 501), exactly like the antigravity engine.
         Err(EngineError::Internal(
             "opencode start_job is driven by the job command layer (built JobMetadata row)"
                 .to_string(),
@@ -444,7 +444,7 @@ impl Engine for OpenCodeEngine {
     }
 
     /// opencode sessions run the engine's own binary (the configured
-    /// `opencode_path`), not the per-session agy/claude binaries.
+    /// `opencode_path`), not the per-session antigravity/claude binaries.
     fn readiness(
         &self,
         session: &SessionDef,
@@ -609,7 +609,7 @@ impl Engine for OpenCodeEngine {
             ));
         }
 
-        // One flow per engine instance (mirrors the agy single-slot contract).
+        // One flow per engine instance (mirrors the antigravity single-slot contract).
         {
             let mut slot = self.auth_slot.lock().unwrap();
             if let Some(flow) = slot.as_mut() {
@@ -921,11 +921,11 @@ impl Engine for OpenCodeEngine {
     }
 
     fn capabilities(&self) -> CapabilityTable {
-        // opencode is engine-parity with agy/claude for the job surface (the
+        // opencode is engine-parity with antigravity/claude for the job surface (the
         // engine-aware runner provides the same start/status/retry/events
         // lifecycle over the JSON-event log) plus `workspace.*` (operates on
         // the job row / worktree, engine-independent). Session mode mirrors
-        // the agy live-stream PTY. `interrupt`/`pause`/`fork`/`compact`/
+        // the antigravity live-stream PTY. `interrupt`/`pause`/`fork`/`compact`/
         // `revert`/`todo` are emulated by the E4 layer, never 501. The A2A
         // inject channels (KA-7) are `hook`, `tool_result` and `idle_turn`,
         // carried by the harness plugin + `mcp-a2a` config (SPEC §7.14).
@@ -955,7 +955,7 @@ impl Engine for OpenCodeEngine {
             "a2a.send_message",
         ];
         // `Emulated` wins over `Native` in the builder (see capability.rs), so
-        // the declared sets mirror the agy fixture exactly.
+        // the declared sets mirror the antigravity fixture exactly.
         let _ = Capability::Emulated;
         CapabilityTable::builder(OPENCODE_ENGINE_ID)
             .native(native)
@@ -1501,7 +1501,7 @@ fn extract_url_from_line(line: &str) -> Option<String> {
 }
 
 /// Kills the child's process group (SIGTERM, 2s grace, then SIGKILL) and
-/// reaps it: the same pattern the agy auth flow uses (the child is a session
+/// reaps it: the same pattern the antigravity auth flow uses (the child is a session
 /// leader via `runner::detached_session`).
 fn kill_child_tree(child: &mut std::process::Child) {
     let pid = child.id() as i32;
@@ -1678,7 +1678,7 @@ mod tests {
             session_id: "sess-123".to_string(),
             claude_binary: PathBuf::from("claude"),
             claude_args: Vec::new(),
-            agy_binary: PathBuf::from("agy"),
+            antigravity_binary: PathBuf::from("antigravity"),
             env: env_map,
             session_file: None,
             transcript_path: None,

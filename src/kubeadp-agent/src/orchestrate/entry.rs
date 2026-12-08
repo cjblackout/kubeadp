@@ -261,11 +261,11 @@ fn load_base_config(config_path: Option<PathBuf>) -> SupervisorConfig {
         log_event("supervisor", &e);
         std::process::exit(1);
     }
-    // The agy binary for cross-engine sessions (E5): env wins over the
-    // config file's `agy_path`, mirroring `AGENT_RUN_AGY_PATH` on the worker.
-    if cfg.agy_path.is_none() {
-        if let Ok(p) = std::env::var("AGENT_ORCHESTRATE_AGY_PATH") {
-            cfg.agy_path = Some(PathBuf::from(p));
+    // The antigravity binary for cross-engine sessions (E5): env wins over the
+    // config file's `antigravity_path`, mirroring `AGENT_RUN_ANTIGRAVITY_PATH` on the worker.
+    if cfg.antigravity_path.is_none() {
+        if let Ok(p) = std::env::var("AGENT_ORCHESTRATE_ANTIGRAVITY_PATH") {
+            cfg.antigravity_path = Some(PathBuf::from(p));
         }
     }
     for s in &mut cfg.sessions {

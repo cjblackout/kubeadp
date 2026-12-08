@@ -12,7 +12,7 @@
 //! interval; [`enforce_once`] performs one scan-and-enforce pass. It only
 //! ever acts on jobs that [`crate::core::job::compute_status`] reports as
 //! `Running` with a live, identity-verified PID, and it terminates them
-//! exactly the way [`crate::core::commands::kill`] does (SIGTERM the agy process
+//! exactly the way [`crate::core::commands::kill`] does (SIGTERM the antigravity process
 //! group, escalate to SIGKILL, then mark the row `killed`), adding a
 //! `max runtime exceeded (<limit>)` line to the job log.
 //!

@@ -14,7 +14,7 @@ pub enum JobStatus {
     Failed,
     SelfTerminated,
     Killed,
-    /// The process exited cleanly but agy never produced a structured
+    /// The process exited cleanly but antigravity never produced a structured
     /// SUCCESS result with non-empty response text.
     Incomplete,
     /// The log shows a quota/rate-limit exhaustion signal from the upstream
@@ -149,8 +149,8 @@ pub struct JobMetadata {
     /// and info can print it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sandbox_info: Option<crate::sandbox::SandboxInfo>,
-    /// The engine this job runs on (`"agy"`, `"claude"`, ...). `None` for
-    /// rows created before engine selection existed (they are agy jobs by
+    /// The engine this job runs on (`"antigravity"`, `"claude"`, ...). `None` for
+    /// rows created before engine selection existed (they are antigravity jobs by
     /// definition). Resolved from request > config > role default at start
     /// (E1 §3.1), persisted so status/retry/kill re-derive the right
     /// driver after a server restart (E5).
@@ -532,7 +532,7 @@ pub fn get_process_start_time(pid: u32) -> Option<u64> {
 /// Conservative process-identity check for rows that have NO recorded
 /// `pid_start_time` (rows written before that column existed): the PID is
 /// only accepted as the job's own if its `/proc/<pid>/cmdline` still looks
-/// like a job process (the `agy`/`claude` engine, the always-on
+/// like a job process (the `antigravity`/`claude` engine, the always-on
 /// `sandbox-exec` wrapper they run under, the engine itself, or a test
 /// runner process such as `sleep`).
 ///
@@ -546,7 +546,7 @@ pub(crate) fn is_job_process_cmdline(pid: u32) -> bool {
         _ => return false,
     };
     const EXPECTED: &[&str] = &[
-        "agy",
+        "antigravity",
         "claude",
         "sandbox-exec",
         "agent-run",
@@ -584,7 +584,7 @@ pub fn is_exit_pending_in_waiter(meta: &JobMetadata) -> bool {
 ///      (`JobStatus::QuotaExhausted`) beats all remaining signals, so a quota
 ///      job is classified immediately instead of waiting for the print timeout.
 ///    - A background-task cutoff signal in the log forces `JobStatus::Incomplete`
-///      instead of `JobStatus::Done`: agy cut the turn off with pending
+///      instead of `JobStatus::Done`: antigravity cut the turn off with pending
 ///      background work, so the response is a "will wait" promise, not a
 ///      final answer. A quota signal present alongside it still wins.
 ///    - Exit code 0 with no complete SUCCESS (empty response or no structured
@@ -655,7 +655,7 @@ pub fn compute_status(meta: &JobMetadata, state_root: &Path) -> JobStatus {
 
     // 3. Use the recorded exit code from the job record.
     //
-    // The log is a raw capture of agy's stdout/stderr (plus appended retry
+    // The log is a raw capture of antigravity's stdout/stderr (plus appended retry
     // banners and diagnostics) and is not guaranteed to be valid UTF-8: a
     // single stray byte (e.g. from a crashed tool inside the job) must not
     // make the whole read fail and the log come back EMPTY, which would
@@ -920,7 +920,7 @@ pub fn cached_status_engine_registry_pub() -> &'static crate::engine::EngineRegi
     cached_status_engine_registry()
 }
 
-/// Status classification from structured agy JSON output.
+/// Status classification from structured antigravity JSON output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StructuredStatus {
     Success,
@@ -938,12 +938,12 @@ pub enum StructuredStatus {
 /// the scan going at earlier lines.
 ///
 /// An ERROR/FAILED line carries its own `response` field (empty string when
-/// absent): agy can finish a turn with a complete answer and still report a
+/// absent): antigravity can finish a turn with a complete answer and still report a
 /// transient upstream error afterwards, so a recognized failure line can hold
 /// finished work worth surfacing.
 fn scan_final_structured(log: &str) -> Option<(StructuredStatus, String)> {
     for line in log.lines().rev() {
-        // A claude stream-json terminal line has no agy `status` field, so
+        // A claude stream-json terminal line has no antigravity `status` field, so
         // `structured_value` would skip it; recognize it first (its text is
         // the `result`/`error`/`message` payload).
         if let Some((outcome, text)) = claude_structured_text(line) {
@@ -963,7 +963,7 @@ fn scan_final_structured(log: &str) -> Option<(StructuredStatus, String)> {
             }
             "ERROR" | "FAILED" => {
                 // The terminal ERROR/FAILED line may still carry a complete
-                // `response` (e.g. agy finished its turn and produced a full
+                // `response` (e.g. antigravity finished its turn and produced a full
                 // answer, then reported a transient upstream 5xx on a later
                 // retry attempt). Preserve that text so the `result` command
                 // can surface it instead of discarding the finished work. The
@@ -1074,7 +1074,7 @@ fn is_raw_provider_quota_stderr(line: &str) -> bool {
 /// Engine content (model text, tool I/O, final answer text) is emitted as
 /// structured JSON stream events (`Data`, except for explicit error/failing
 /// result objects whose structured error fields are `Control`). Plain non-JSON
-/// lines (worker banners, `[agent-run:ctl] ` lines, `ERROR:` lines, agy exit
+/// lines (worker banners, `[agent-run:ctl] ` lines, `ERROR:` lines, antigravity exit
 /// notices, provider stderr) are `Control`.
 fn classify_log_line(line: &str) -> LogPlane {
     let Some(val) = json_object_line(line) else {
@@ -1137,7 +1137,7 @@ fn classify_log_line(line: &str) -> LogPlane {
         return LogPlane::Data;
     }
 
-    // (c) agy `event:"result"` or legacy top-level `status` with a failing status
+    // (c) antigravity `event:"result"` or legacy top-level `status` with a failing status
     if let Some((status, _)) = structured_value(line) {
         return if !status.eq_ignore_ascii_case("SUCCESS")
             && !status.eq_ignore_ascii_case("OK")
@@ -1202,7 +1202,7 @@ fn control_line_has_quota_signal(line: &str) -> bool {
         return false;
     }
 
-    // (c) agy failing `event:"result"` or legacy top-level `status`: inspect `error` only
+    // (c) antigravity failing `event:"result"` or legacy top-level `status`: inspect `error` only
     if let Some((_, inner)) = structured_value(line) {
         if let Some(err) = inner.get("error") {
             return json_field_has_quota_signal(err);
@@ -1217,7 +1217,7 @@ fn control_line_has_quota_signal(line: &str) -> bool {
 ///
 /// Uses an allowlist (`classify_log_line`) so only control-plane lines
 /// (opencode `type:"error"` events, claude error `result` / `system` events,
-/// agy failing `event:"result"` lines, worker-prefixed `[agent-run:ctl] `
+/// antigravity failing `event:"result"` lines, worker-prefixed `[agent-run:ctl] `
 /// lines, and raw provider 429/`RESOURCE_EXHAUSTED` stderr lines) are scanned.
 /// Data-plane lines (model text, tool inputs/outputs, file contents, final
 /// answers, plain stdout) are never scanned.
@@ -1270,7 +1270,7 @@ fn json_object_line(line: &str) -> Option<serde_json::Value> {
     val.is_object().then_some(val)
 }
 
-/// Recognizes one of agy's structured JSON result objects in EITHER output
+/// Recognizes one of antigravity's structured JSON result objects in EITHER output
 /// format. Returns the `status` string and the structured object that
 /// `response` / `error` are read from.
 ///
@@ -1303,27 +1303,27 @@ pub(crate) fn structured_value(line: &str) -> Option<(String, serde_json::Value)
     Some((status.to_string(), val))
 }
 
-/// Returns true when `log` contains agy's own exit message for terminating
+/// Returns true when `log` contains antigravity's own exit message for terminating
 /// still-pending background tasks (e.g. "terminating 1 background task(s) on
-/// exit"). agy prints this when it deliberately ends a turn while background
+/// exit"). antigravity prints this when it deliberately ends a turn while background
 /// work is still running, so the "SUCCESS" response of that turn is a "will
 /// wait" promise rather than a final answer.
 ///
 /// Matching is case-insensitive and line-based: a single log line must
 /// contain "background task" (covers "task(s)" and "tasks"), a "terminat*"
 /// verb form ("terminating", "terminated", "termination"), AND "on exit" --
-/// this last anchor is required (not optional) because agy's structured
+/// this last anchor is required (not optional) because antigravity's structured
 /// JSON response line is itself emitted as a single line, so a genuinely
 /// completed turn whose own response text happens to mention both
 /// "background task" and "terminat*" (e.g. describing work it just did)
 /// would otherwise false-trigger this check and downgrade a real `Done` to
-/// `Incomplete`. Requiring "on exit" too keeps the match anchored to agy's
+/// `Incomplete`. Requiring "on exit" too keeps the match anchored to antigravity's
 /// own specific exit notice rather than arbitrary narrative text, while
 /// still tolerating wording variance in the "background task(s)" phrasing
 /// itself (count, plural, punctuation).
 ///
 /// One further anchor, required because the JSON `response` field is free
-/// text: a line that parses as a JSON object is never that notice -- agy
+/// text: a line that parses as a JSON object is never that notice -- antigravity
 /// prints the notice as plain text, so a completed turn whose response merely
 /// QUOTES the notice ("terminating 1 background task(s) on exit") inside a
 /// JSON line must not false-trigger this check.
@@ -1346,7 +1346,7 @@ pub fn has_pending_background_task_signal(log: &str) -> bool {
 
 /// Pure logic to determine status from recorded exit code (if any) and log output.
 ///
-/// Anchors status detection specifically to agy's structured JSON output
+/// Anchors status detection specifically to antigravity's structured JSON output
 /// (`--output-format stream-json`, and legacy `--output-format json`) by
 /// finding the last valid JSON result object with a recognized status field,
 /// avoiding false positives from substring matches within the AI model's
@@ -1355,7 +1355,7 @@ pub fn has_pending_background_task_signal(log: &str) -> bool {
 /// `JobStatus::Done` is reserved for a structured SUCCESS whose `response`
 /// field carries non-empty text; a process that exits cleanly without that is
 /// `JobStatus::Incomplete`. A background-task cutoff signal in the log forces
-/// `JobStatus::Incomplete` even over such a SUCCESS: agy cut the turn off with
+/// `JobStatus::Incomplete` even over such a SUCCESS: antigravity cut the turn off with
 /// pending background work, so the response is a "will wait" promise, not a
 /// final answer. A quota/rate-limit signal anywhere in the log is
 /// `JobStatus::QuotaExhausted` (checked before the exit-code fallbacks, so a
@@ -1379,7 +1379,7 @@ pub fn determine_status_from_signals(exit_code: Option<i32>, log: &str) -> JobSt
     let pending_bg_task = has_pending_background_task_signal(current);
 
     // A complete structured SUCCESS is the only thing that counts as Done --
-    // unless agy cut the turn off with background tasks still pending, in
+    // unless antigravity cut the turn off with background tasks still pending, in
     // which case the non-empty response is a "will wait" promise, not a
     // final answer.
     if success_complete && !pending_bg_task {
@@ -1397,7 +1397,7 @@ pub fn determine_status_from_signals(exit_code: Option<i32>, log: &str) -> JobSt
         return JobStatus::QuotaExhausted;
     }
 
-    // agy terminated pending background tasks on exit, or the engine
+    // antigravity terminated pending background tasks on exit, or the engine
     // emulation interrupted the run: the work is not actually done, so the
     // job is Incomplete regardless of the recorded exit code or structured status.
     if pending_bg_task || has_engine_interrupt_signal(current) {
@@ -1482,7 +1482,7 @@ fn claude_line_outcome(line: &str) -> Option<ClaudeOutcome> {
 }
 
 /// The last claude terminal outcome in `log` (scanning backwards), restricted
-/// to the LAST attempt like the agy scan, so a stale `result` from a
+/// to the LAST attempt like the antigravity scan, so a stale `result` from a
 /// superseded attempt never misclassifies a later attempt.
 fn scan_claude_outcome(log: &str) -> Option<ClaudeOutcome> {
     for line in last_attempt_log(log).lines().rev() {
@@ -1545,7 +1545,7 @@ pub(crate) fn claude_structured_text(line: &str) -> Option<(StructuredStatus, St
 
 /// True when `log` carries a claude stream-json shape: a `[claude-code:...]`
 /// marker line or any `assistant`/`result`/`system` JSON event line. The
-/// reason-fallback scan (_HL-71 S1_) only applies to such logs, so an agy
+/// reason-fallback scan (_HL-71 S1_) only applies to such logs, so an antigravity
 /// job's unstructured tail (agent chatter) can never be mistaken for an
 /// error reason.
 fn looks_like_claude_stream(log: &str) -> bool {
@@ -1621,7 +1621,7 @@ fn last_non_json_line(log: &str) -> Option<String> {
 /// 2. the last non-JSON log line (the `[claude-code:...]` marker / stderr
 ///    tail).
 ///
-/// Only applies to claude-shaped logs; returns `None` otherwise so agy and
+/// Only applies to claude-shaped logs; returns `None` otherwise so antigravity and
 /// quota-classified jobs are untouched.
 pub(crate) fn claude_fallback_error_text(log: &str) -> Option<String> {
     let last_attempt = last_attempt_log(log);
@@ -1638,10 +1638,10 @@ pub(crate) fn claude_fallback_error_text(log: &str) -> Option<String> {
 
 /// Status classification for a claude stream-json job log (E5).
 ///
-/// Rules, mirroring the agy taxonomy on the claude contract:
-/// - A terminal `result` success (the claude analogue of a complete agy
+/// Rules, mirroring the antigravity taxonomy on the claude contract:
+/// - A terminal `result` success (the claude analogue of a complete antigravity
 ///   SUCCESS) is `Done`. claude exits 0 on a successful `result`, so the
-///   outcome carries the same weight as agy's structured SUCCESS.
+///   outcome carries the same weight as antigravity's structured SUCCESS.
 /// - A `result`/`system` error line is `Failed` -- but a 137/143 kill without
 ///   an error line stays `SelfTerminated` (the external-kill taxonomy).
 /// - A quota/rate-limit exhaustion signal anywhere in the log is
@@ -1663,7 +1663,7 @@ pub fn determine_status_from_claude(exit_code: Option<i32>, log: &str) -> JobSta
     }
 
     // Quota/rate-limit exhaustion (same markers and last-attempt scoping as
-    // the agy scan; claude emits the upstream error text on its error lines,
+    // the antigravity scan; claude emits the upstream error text on its error lines,
     // which the marker scan catches).
     if has_quota_exhaustion_signal(last_attempt_log(log)) {
         return JobStatus::QuotaExhausted;
@@ -1705,7 +1705,7 @@ pub fn determine_status_from_claude(exit_code: Option<i32>, log: &str) -> JobSta
 ///
 /// opencode `run --format json` emits one NDJSON event per line: `step_start`,
 /// `text`, `step_finish`, `tool_use` and (on failure, before exit 1)
-/// `error`. Rules, mirroring the agy/claude taxonomy on the opencode contract:
+/// `error`. Rules, mirroring the antigravity/claude taxonomy on the opencode contract:
 /// - A complete run ends with a `step_finish` whose `reason` is `"stop"` (an
 ///   answered turn); that is `Done` (the opencode analogue of a structured
 ///   SUCCESS / terminal `result`). Tool-calling turns (`reason:"tool-calls"`)
@@ -1809,7 +1809,7 @@ fn scan_opencode_error(log: &str) -> bool {
 /// Returns the opencode job's final response text: the concatenated `text`
 /// event parts from the LAST attempt whose run data (the last `step_finish`
 /// or `error` event) follows any retry marker, joined by newlines. opencode
-/// has no single SUCCESS payload like agy/claude; the surfaced "response" is
+/// has no single SUCCESS payload like antigravity/claude; the surfaced "response" is
 /// the visible assistant text of the last completed turn.
 pub fn extract_opencode_response(log: &str) -> Option<String> {
     let current = last_attempt_log(log);
@@ -1921,9 +1921,9 @@ pub fn extract_opencode_usage(log: &str) -> Option<crate::engine::JobUsage> {
     })
 }
 
-/// Extracts token usage from an agy job log.
+/// Extracts token usage from an antigravity job log.
 ///
-/// agy's structured result object (in either the legacy whole-line shape or
+/// antigravity's structured result object (in either the legacy whole-line shape or
 /// the stream `{"event":"result","result":{...}}` shape, both recognised by
 /// [`structured_value`]) carries a `usage` object with `input_tokens`,
 /// `output_tokens`, `thinking_tokens`, `cache_read_tokens` and
@@ -1931,7 +1931,7 @@ pub fn extract_opencode_usage(log: &str) -> Option<crate::engine::JobUsage> {
 /// that carries a `usage` object wins (never summed across lines). Only the
 /// last attempt is considered ([`last_attempt_log`]). Returns `None` when no
 /// structured result with usage is found.
-pub fn extract_agy_usage(log: &str) -> Option<crate::engine::JobUsage> {
+pub fn extract_antigravity_usage(log: &str) -> Option<crate::engine::JobUsage> {
     let mut found: Option<crate::engine::JobUsage> = None;
     for line in last_attempt_log(log).lines() {
         let Some((_, value)) = structured_value(line) else {
@@ -2106,12 +2106,12 @@ pub fn find_uuid_in_line(line: &str) -> Option<String> {
     None
 }
 
-/// Attempts to parse an agy conversation ID from the job log.
+/// Attempts to parse an antigravity conversation ID from the job log.
 pub fn extract_conversation_id_from_log(log_path: &Path) -> Option<String> {
     if !log_path.exists() {
         return None;
     }
-    // The log is a raw capture of agy's stdout/stderr and is not guaranteed to
+    // The log is a raw capture of antigravity's stdout/stderr and is not guaranteed to
     // be valid UTF-8: a single stray byte must not make the whole read fail
     // and the conversation id go uncaptured (compute_status already decodes
     // the same file lossily).
@@ -2172,7 +2172,7 @@ pub fn extract_conversation_id(log: &str) -> Option<String> {
 
         // Pattern 2b: claude stream-json carries the harness session id on
         // `"session_id"` (assistant/result lines). This is the resume key for
-        // a claude job, so it is captured exactly like an agy conversation id:
+        // a claude job, so it is captured exactly like an antigravity conversation id:
         // `retry` / resume reuse the same `conversation_id` field.
         if let Some(pos) = line.find("\"session_id\"") {
             let rest = line[pos + "\"session_id\"".len()..].trim_start();
@@ -2192,7 +2192,7 @@ pub fn extract_conversation_id(log: &str) -> Option<String> {
         // Pattern 2c: opencode JSON events carry the harness session id on
         // `"sessionID"` (every event line: step_start/text/tool_use/
         // step_finish/error). This is the resume key for an opencode job
-        // (`--session <id>`), captured like an agy/claude conversation id so
+        // (`--session <id>`), captured like an antigravity/claude conversation id so
         // `retry` / resume reuse the same `conversation_id` field.
         if let Some(pos) = line.find("\"sessionID\"") {
             let rest = line[pos + "\"sessionID\"".len()..].trim_start();
@@ -2209,9 +2209,9 @@ pub fn extract_conversation_id(log: &str) -> Option<String> {
             }
         }
 
-        // Pattern 3: Early agy notice emitted before first turn completes:
+        // Pattern 3: Early antigravity notice emitted before first turn completes:
         // "Forwarding user message to conversation <id>"
-        // Real agy format: "Forwarding user message to conversation %s (items=%d, media=%d)"
+        // Real antigravity format: "Forwarding user message to conversation %s (items=%d, media=%d)"
         if let Some(pos) = line.find("Forwarding user message to conversation ") {
             let rest = line[pos + "Forwarding user message to conversation ".len()..].trim();
             let token = rest.split_whitespace().next().unwrap_or("");
@@ -2501,7 +2501,7 @@ Running integration tests...
             "complete SUCCESS without the background-task marker must still be Done (None exit code)"
         );
 
-        // agy cut the turn off with a background task still pending: the
+        // antigravity cut the turn off with a background task still pending: the
         // non-empty "will wait" response must NOT count as Done.
         let bg_task_log = r#"
 Kicking off the long build in the background...
@@ -2537,7 +2537,7 @@ terminating 1 background task(s) on exit
         ));
         // "on exit" must be required, not optional: a genuinely completed
         // turn whose own response text happens to mention both other words
-        // (describing work it just did, not agy's own exit notice) must not
+        // (describing work it just did, not antigravity's own exit notice) must not
         // false-trigger. Single-line because the structured JSON response is
         // itself emitted as one line -- exactly where this false positive
         // would actually occur.
@@ -2560,15 +2560,15 @@ terminating 1 background task(s) on exit
     fn test_status_background_task_notice_quoted_in_structured_json() {
         // Regression (false positive 2026-09-30): a job that finished
         // normally with a complete structured SUCCESS was demoted to
-        // Incomplete because the agy notice "terminating N background
+        // Incomplete because the antigravity notice "terminating N background
         // task(s) on exit" appeared only as a QUOTE inside the `response`
         // text of the structured JSON result line -- the review answer was
-        // explaining that bug. The notice match must be anchored to agy's
+        // explaining that bug. The notice match must be anchored to antigravity's
         // own plain-text exit notice, not narrative text (even text
         // embedded inside a JSON line).
         let quoted_in_success = r#"
 Reviewing the agent's logs...
-{"conversation_id":"conv-fp260930","status":"SUCCESS","response":"Fixed the job status classification. The notice (\"terminating 1 background task(s) on exit\") was matched even when the agent's own answer quoted it while explaining the bug; the fix anchors the match to agy's plain-text exit notice, so this completed run is now classified Done.","duration_seconds":74.2,"num_turns":9,"usage":{"input_tokens":120000,"output_tokens":3400,"total_tokens":123400}}
+{"conversation_id":"conv-fp260930","status":"SUCCESS","response":"Fixed the job status classification. The notice (\"terminating 1 background task(s) on exit\") was matched even when the agent's own answer quoted it while explaining the bug; the fix anchors the match to antigravity's plain-text exit notice, so this completed run is now classified Done.","duration_seconds":74.2,"num_turns":9,"usage":{"input_tokens":120000,"output_tokens":3400,"total_tokens":123400}}
 "#;
         assert!(
             !has_pending_background_task_signal(quoted_in_success),
@@ -2585,14 +2585,14 @@ Reviewing the agent's logs...
             "complete SUCCESS whose response QUOTES the notice must be Done (None exit code)"
         );
 
-        // But agy's own plain-text notice is still the cutoff signal: notice
+        // But antigravity's own plain-text notice is still the cutoff signal: notice
         // line followed by a SUCCESS JSON line must remain Incomplete.
         let notice_then_success = "terminating 1 background task(s) on exit\n{\"conversation_id\":\"conv-789\",\"status\":\"SUCCESS\",\"response\":\"The build is running in the background, I will wait for it and report the result.\"}";
         assert!(has_pending_background_task_signal(notice_then_success));
         assert_eq!(
             determine_status_from_signals(Some(0), notice_then_success),
             JobStatus::Incomplete,
-            "agy's own plain-text notice must still force Incomplete over the SUCCESS"
+            "antigravity's own plain-text notice must still force Incomplete over the SUCCESS"
         );
 
         // And a quote inside an ERROR JSON line must not flip a Failed job
@@ -2758,7 +2758,7 @@ Step 2 completed successfully.
     #[test]
     fn test_extract_conversation_id() {
         let log_sample = r#"
-2026-09-23T10:00:00Z INFO agy: starting
+2026-09-23T10:00:00Z INFO antigravity: starting
 Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
 {"status":"ok"}
 "#;
@@ -2775,8 +2775,8 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
     }
 
     #[test]
-    fn test_extract_conversation_id_real_agy_json_output() {
-        // Real success JSON output from agy
+    fn test_extract_conversation_id_real_antigravity_json_output() {
+        // Real success JSON output from antigravity
         let success_json = r#"{"conversation_id":"9fa0bf8a-807e-4cb8-838a-f52a724e532c","status":"SUCCESS","response":"Hello there, friend!\n","duration_seconds":3.6133411730000002,"num_turns":1,"usage":{"input_tokens":11849,"output_tokens":219,"thinking_tokens":214,"cache_read_tokens":0,"total_tokens":12068}}"#;
         assert_eq!(
             extract_conversation_id(success_json),
@@ -2784,7 +2784,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             "Success line must extract the exact conversation ID"
         );
 
-        // Real error JSON output from agy with empty conversation_id
+        // Real error JSON output from antigravity with empty conversation_id
         let error_json = r#"{"conversation_id":"","status":"ERROR","response":"","error":"authentication failed or timed out","duration_seconds":0,"num_turns":0,"usage":{"input_tokens":0,"output_tokens":0,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":0}}"#;
         assert_eq!(
             extract_conversation_id(error_json),
@@ -2806,7 +2806,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
         );
 
         // Also handles variations with timestamp, brackets, punctuation, or 'conversation:'
-        let early_log_prefixed = "2026-09-25T04:20:00Z INFO [agy] Forwarding user message to conversation 29376801-94e5-48b6-9c02-f7a10b6d32b1...\nProcess terminated with signal SIGTERM";
+        let early_log_prefixed = "2026-09-25T04:20:00Z INFO [antigravity] Forwarding user message to conversation 29376801-94e5-48b6-9c02-f7a10b6d32b1...\nProcess terminated with signal SIGTERM";
         assert_eq!(
             extract_conversation_id(early_log_prefixed),
             Some("29376801-94e5-48b6-9c02-f7a10b6d32b1".to_string()),
@@ -2833,14 +2833,14 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
     }
 
     #[test]
-    fn test_extract_conversation_id_real_agy_wording_and_ansi() {
-        // Real literal format string and line from agy binary / cli.log:
+    fn test_extract_conversation_id_real_antigravity_wording_and_ansi() {
+        // Real literal format string and line from antigravity binary / cli.log:
         // "Forwarding user message to conversation %s (items=%d, media=%d)"
         let real_line = "I0923 12:01:03.585938       1 conversation_manager.go:699] Forwarding user message to conversation 9b9e1255-014d-4eff-9db9-a2979b17e900 (items=1, media=0)\n";
         assert_eq!(
             extract_conversation_id(real_line),
             Some("9b9e1255-014d-4eff-9db9-a2979b17e900".to_string()),
-            "Real agy log line format must extract conversation UUID"
+            "Real antigravity log line format must extract conversation UUID"
         );
 
         // Line with ANSI color codes wrapping the phrase and conversation ID
@@ -3145,7 +3145,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
         // `killed` (the kill/runner race) -- but conversation_id is NOT
         // part of that race (kill.rs never sets it) and is persisted
         // unconditionally whenever a new one is given, since clean/gc need
-        // it to purge agy's conversation artifacts even for a killed job.
+        // it to purge antigravity's conversation artifacts even for a killed job.
         let applied = save_final_status_unless_killed(
             temp_dir.path(),
             "condkill01",
@@ -4181,7 +4181,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
     // ---------------------------------------------------------------------
     // stream-json (`--output-format stream-json`) log handling. The fixtures
     // mirror /workspace/in/stream-success.ndjson and
-    // /workspace/in/stream-error.ndjson (real agy stream output); only the
+    // /workspace/in/stream-error.ndjson (real antigravity stream output); only the
     // very long `tools` array in the real init event is trimmed down.
     // ---------------------------------------------------------------------
     const STREAM_SUCCESS_LOG: &str = r#"{"event":"init","conversation_id":"67b3c7c6-9bd7-48e8-8eb6-6cecf92565a8","init":{"model":"gemini-3.8-flash-low","cwd":"/tmp/sj","tools":["run_command","read_url_content","send_message"],"permission_mode":"always-proceed"}}
@@ -4246,9 +4246,9 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
 
     #[test]
     fn test_stream_json_background_task_signal_skips_step_update() {
-        // A `step_update` line whose `text_delta` QUOTES agy's exit notice must
+        // A `step_update` line whose `text_delta` QUOTES antigravity's exit notice must
         // NOT trigger the pending-background-task signal: the text is the
-        // agent's own narrative inside a JSON event, not agy's plain-text
+        // agent's own narrative inside a JSON event, not antigravity's plain-text
         // notice (the JSON line is skipped wholesale).
         let quoted_in_step = r#"{"event":"step_update","step_update":{"conversation_id":"c1","step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"The log said: terminating 1 background task(s) on exit, so the build was cut off."}}"#;
         assert!(
@@ -4256,11 +4256,11 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             "a quoted notice inside a step_update text_delta must not trigger"
         );
 
-        // But agy's own plain-text notice (a non-JSON line) still triggers.
+        // But antigravity's own plain-text notice (a non-JSON line) still triggers.
         let plain_notice = "terminating 1 background task(s) on exit";
         assert!(
             has_pending_background_task_signal(plain_notice),
-            "agy's plain-text notice must still trigger"
+            "antigravity's plain-text notice must still trigger"
         );
     }
 
@@ -4730,7 +4730,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
     #[test]
     fn test_determine_status_from_claude_killed() {
         // A kill (137/143) with no error line is SelfTerminated, mirroring
-        // the agy taxonomy: `kill` marks the row Killed via mark_job_killed,
+        // the antigravity taxonomy: `kill` marks the row Killed via mark_job_killed,
         // but the signal-based fall-through must agree.
         assert_eq!(
             determine_status_from_claude(Some(137), ""),
@@ -4767,7 +4767,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
     #[test]
     fn test_determine_status_from_claude_rejects_stale_attempt() {
         // A terminal `result` from a superseded attempt must not classify the
-        // current one (last_attempt scoping, as in the agy scan).
+        // current one (last_attempt scoping, as in the antigravity scan).
         let stale_then_fail = format!(
             "{}\n==================== RETRY AT 2024-01-01T00:00:00Z ====================\n{}",
             CLAUDE_RESULT_OK, CLAUDE_RESULT_ERR
@@ -4894,7 +4894,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
         // the log has NO terminal error `result` line, the error reason must
         // still surface: link 1 = the last synthetic `assistant` message text,
         // link 2 = the last non-JSON log line. A non-claude log must NOT match
-        // (an agy tail of plain chatter is not an error reason).
+        // (an antigravity tail of plain chatter is not an error reason).
 
         // Link 1: only the synthetic assistant message carries the reason; no
         // agent_error `result` line at all.
@@ -4936,19 +4936,19 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
         );
 
         // Non-claude logs must never match: no marker and no claude JSON event
-        // (an agy run, or pure chatter) -> None.
-        let agy_tail = "agent chatter only\nno structured terminal line\n";
+        // (an antigravity run, or pure chatter) -> None.
+        let antigravity_tail = "agent chatter only\nno structured terminal line\n";
         assert_eq!(
-            claude_fallback_error_text(agy_tail),
+            claude_fallback_error_text(antigravity_tail),
             None,
-            "an agy-chatter tail must never be surfaced as a claude reason"
+            "an antigravity-chatter tail must never be surfaced as a claude reason"
         );
-        let agy_structured = r#"{"conversation_id":"c1","status":"SUCCESS","response":"done"}
+        let antigravity_structured = r#"{"conversation_id":"c1","status":"SUCCESS","response":"done"}
 "#;
         assert_eq!(
-            claude_fallback_error_text(agy_structured),
+            claude_fallback_error_text(antigravity_structured),
             None,
-            "an agy structured log must not match the claude fallback"
+            "an antigravity structured log must not match the claude fallback"
         );
 
         // The fallback respects the last-attempt boundary (a synthetic failed
@@ -4973,15 +4973,15 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
     #[test]
     fn test_compute_status_dispatches_on_engine_field() {
         // The recorded `engine` selects the status taxonomy whose stream the
-        // job log carries (agy's classifier also recognises claude's
+        // job log carries (antigravity's classifier also recognises claude's
         // stream-json `result` lines via the shared `scan_final_structured`,
         // so the divergence is the OTHER direction): a claude row is
-        // classified ONLY by claude terminal shapes, so an agy-shaped log on
-        // a claude row is Incomplete, while the same log on an agy row is
+        // classified ONLY by claude terminal shapes, so an antigravity-shaped log on
+        // a claude row is Incomplete, while the same log on an antigravity row is
         // Done. This proves `compute_status` dispatches on `meta.engine`.
         let temp_dir = tempfile::tempdir().unwrap();
 
-        let agy_done = r#"{"conversation_id":"c1","status":"SUCCESS","response":"ok"}"#;
+        let antigravity_done = r#"{"conversation_id":"c1","status":"SUCCESS","response":"ok"}"#;
 
         let mut claude_meta = make_test_metadata("cledsp01", "proj", 0);
         claude_meta.engine = Some("claude".to_string());
@@ -4991,25 +4991,25 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
         claude_meta.save(temp_dir.path()).unwrap();
         std::fs::create_dir_all(JobMetadata::log_dir(temp_dir.path())).unwrap();
         let log_path = JobMetadata::log_path(temp_dir.path(), "cledsp01");
-        std::fs::write(&log_path, agy_done).unwrap();
+        std::fs::write(&log_path, antigravity_done).unwrap();
         assert_eq!(
             compute_status(&claude_meta, temp_dir.path()),
             JobStatus::Incomplete,
-            "a claude row must not take the agy taxonomy (agy-shaped log -> Incomplete)"
+            "a claude row must not take the antigravity taxonomy (antigravity-shaped log -> Incomplete)"
         );
 
-        // The same agy-shaped log on an agy row is Done (agy path unchanged).
-        let mut agy_meta = make_test_metadata("agedsp01", "proj", 0);
-        agy_meta.pid = None;
-        agy_meta.exit_code = Some(0);
-        agy_meta.status = None;
-        agy_meta.save(temp_dir.path()).unwrap();
+        // The same antigravity-shaped log on an antigravity row is Done (antigravity path unchanged).
+        let mut antigravity_meta = make_test_metadata("agedsp01", "proj", 0);
+        antigravity_meta.pid = None;
+        antigravity_meta.exit_code = Some(0);
+        antigravity_meta.status = None;
+        antigravity_meta.save(temp_dir.path()).unwrap();
         let log_path = JobMetadata::log_path(temp_dir.path(), "agedsp01");
-        std::fs::write(&log_path, agy_done).unwrap();
+        std::fs::write(&log_path, antigravity_done).unwrap();
         assert_eq!(
-            compute_status(&agy_meta, temp_dir.path()),
+            compute_status(&antigravity_meta, temp_dir.path()),
             JobStatus::Done,
-            "an agy/default row keeps the agy taxonomy (agy-shaped log -> Done)"
+            "an antigravity/default row keeps the antigravity taxonomy (antigravity-shaped log -> Done)"
         );
 
         // And the claude taxonomy's own happy path (a claude stream-json
@@ -5352,7 +5352,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
 
     #[test]
     fn test_two_plane_control_vs_data_allowlist() {
-        // 1. opencode, claude, agy data-plane lines containing quota/rate-limit
+        // 1. opencode, claude, antigravity data-plane lines containing quota/rate-limit
         //    words in tool output, model text, and final answer => NOT QuotaExhausted.
         let opencode_data = concat!(
             r#"{"type":"tool_use","part":{"tool":"bash","state":{"output":"quota exceeded; rate limit; too many requests"}}}"#,
@@ -5374,14 +5374,14 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
         );
         assert!(!has_quota_exhaustion_signal(claude_data));
 
-        let agy_data = concat!(
+        let antigravity_data = concat!(
             r#"{"event":"step_update","text_delta":"rate limit / too many requests / quota exceeded"}"#,
             "\n",
             r#"{"event":"result","result":{"status":"SUCCESS","response":"Explained quota exceeded."}}"#,
         );
-        assert!(!has_quota_exhaustion_signal(agy_data));
+        assert!(!has_quota_exhaustion_signal(antigravity_data));
         assert_eq!(
-            determine_status_from_signals(Some(0), agy_data),
+            determine_status_from_signals(Some(0), antigravity_data),
             JobStatus::Done
         );
 
@@ -5595,11 +5595,12 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
     }
 
     #[test]
-    fn extract_agy_usage_handles_both_structured_shapes() {
+    fn extract_antigravity_usage_handles_both_structured_shapes() {
         use crate::engine::JobUsage;
 
         let legacy = r#"{"conversation_id":"c1","status":"SUCCESS","response":"done","usage":{"input_tokens":1200,"output_tokens":300,"thinking_tokens":150,"cache_read_tokens":500,"total_tokens":1700}}"#;
-        let u = extract_agy_usage(legacy).expect("legacy agy result should yield usage");
+        let u = extract_antigravity_usage(legacy)
+            .expect("legacy antigravity result should yield usage");
         assert_eq!(u.input_tokens, 1200);
         assert_eq!(u.output_tokens, 300);
         assert_eq!(u.reasoning_tokens, Some(150));
@@ -5607,7 +5608,8 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
         assert_eq!(u.cost, None);
 
         let stream = r#"{"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","usage":{"input_tokens":800,"output_tokens":100,"thinking_tokens":40,"cache_read_tokens":0,"total_tokens":900}}}"#;
-        let u = extract_agy_usage(stream).expect("stream agy result should yield usage");
+        let u = extract_antigravity_usage(stream)
+            .expect("stream antigravity result should yield usage");
         assert_eq!(u.input_tokens, 800);
         assert_eq!(u.output_tokens, 100);
         assert_eq!(u.reasoning_tokens, Some(40));
@@ -5615,11 +5617,11 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
 
         // The LAST usage-bearing result line wins (run-total semantics, never summed).
         let multi = format!("{legacy}\n{stream}");
-        let u = extract_agy_usage(&multi).expect("multi-line should yield usage");
+        let u = extract_antigravity_usage(&multi).expect("multi-line should yield usage");
         assert_eq!(u.input_tokens, 800);
         assert_eq!(u.output_tokens, 100);
 
-        assert_eq!(extract_agy_usage("no structured output here"), None);
+        assert_eq!(extract_antigravity_usage("no structured output here"), None);
         let _ = JobUsage::default();
     }
 
@@ -5759,5 +5761,13 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             compute_live_info(&meta, status_after, state_root).is_none(),
             "terminal job must have no live info"
         );
+    }
+
+    #[test]
+    fn stored_engine_ids_are_canonical() {
+        assert_eq!(crate::core::normalize_engine("agy"), "antigravity");
+        for id in ["antigravity", "claude", "opencode"] {
+            assert_eq!(crate::core::normalize_engine(id), id);
+        }
     }
 }

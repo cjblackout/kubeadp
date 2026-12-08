@@ -170,7 +170,7 @@ impl RunRegistry {
             if let Ok(job) = db.jobs().resolve(id) {
                 let engine = match job.engine.as_deref() {
                     Some(e) => e.to_string(),
-                    None => "agy".to_string(),
+                    None => "antigravity".to_string(),
                 };
                 let mut run = Run::from_job(&job, &engine, &self.state_root);
                 // Lazy import from worktree files if present
@@ -268,7 +268,7 @@ impl RunRegistry {
                     for job in jobs {
                         let engine = match job.engine.as_deref() {
                             Some(e) => e.to_string(),
-                            None => "agy".to_string(),
+                            None => "antigravity".to_string(),
                         };
                         let mut run = Run::from_job(&job, &engine, &self.state_root);
                         if let Ok(Some(meta)) = db.runs_meta().get(&job.job_id) {

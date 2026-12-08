@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -52,7 +53,7 @@ func TestJobJSONRoundTrip(t *testing.T) {
 			JobID: "job-456",
 			Worker: &WorkerJobStatus{
 				Status:         "running",
-				Engine:         "agy",
+				Engine:         "antigravity",
 				Model:          "claude-3-7-sonnet",
 				ElapsedSeconds: 42,
 				ConversationID: "conv-789",
@@ -100,7 +101,10 @@ func TestJobJSONRoundTrip(t *testing.T) {
 func TestAgentWorkerConfigJSONRoundTrip(t *testing.T) {
 	ptrBool := func(b bool) *bool { return &b }
 	ptrInt32 := func(i int32) *int32 { return &i }
-	eng := AgentEngineAgy
+	eng := AgentEngineAntigravity
+	if EngineDisplayName(string(eng)) != "Antigravity" {
+		t.Fatalf("expected Antigravity display name, got %q", EngineDisplayName(string(eng)))
+	}
 
 	agent := Agent{
 		TypeMeta: metav1.TypeMeta{
@@ -177,12 +181,12 @@ func TestAgentWorkerConfigJSONRoundTrip(t *testing.T) {
 					State: "ok",
 					Engines: []WorkerEngineAuthState{
 						{Engine: "opencode", State: "authenticated"},
-						{Engine: "agy", State: "authenticated"},
+						{Engine: "antigravity", State: "authenticated"},
 					},
 				},
 				Capabilities: []WorkerCapability{
 					{
-						Engine:    "agy",
+						Engine:    "antigravity",
 						Transport: "local",
 						Endpoints: map[string]string{
 							"job_start": "native",
@@ -267,7 +271,7 @@ func TestCRDYAMLsContainCELRulesAndEnums(t *testing.T) {
 			for _, exp := range []string{
 				"spec.engine must match spec.worker.defaultEngine when both are",
 				"opencode",
-				"agy",
+				"antigravity",
 				"claude",
 				"roPaths entries must be absolute paths without",
 			} {
@@ -290,4 +294,38 @@ func searchString(s, substr string) bool {
 		}
 	}
 	return false
+}
+
+func TestAgentCRDEngineEnum(t *testing.T) {
+	for _, rel := range []string{
+		filepath.Join("..", "..", "deploy", "crds", "kubeadp.io_agents.yaml"),
+		filepath.Join("..", "..", "deploy", "crds", "kubeadp.io_agenttemplates.yaml"),
+		filepath.Join("..", "..", "charts", "kubeadp", "crds", "kubeadp.io_agents.yaml"),
+		filepath.Join("..", "..", "charts", "kubeadp", "crds", "kubeadp.io_agenttemplates.yaml"),
+	} {
+		data, err := os.ReadFile(rel)
+		if err != nil {
+			t.Fatalf("read %s: %v", rel, err)
+		}
+		text := string(data)
+		for _, eng := range []string{"opencode", "antigravity", "claude"} {
+			if !strings.Contains(text, "- "+eng+"\n") {
+				t.Fatalf("%s must allow %s", rel, eng)
+			}
+		}
+	}
+}
+
+func TestEngineDisplayName(t *testing.T) {
+	cases := map[string]string{
+		"antigravity": "Antigravity",
+		"opencode":    "OpenCode",
+		"claude":      "Claude Code",
+		"custom":      "custom",
+	}
+	for in, want := range cases {
+		if got := EngineDisplayName(in); got != want {
+			t.Fatalf("EngineDisplayName(%q) = %q, want %q", in, got, want)
+		}
+	}
 }

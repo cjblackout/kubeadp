@@ -481,11 +481,11 @@ spec:
                 allOf:
                 - enum:
                   - opencode
-                  - agy
+                  - antigravity
                   - claude
                 - enum:
                   - opencode
-                  - agy
+                  - antigravity
                   - claude
                 description: |-
                   Engine specifies the default execution engine for Agents using this template.
@@ -6512,11 +6512,11 @@ spec:
                     allOf:
                     - enum:
                       - opencode
-                      - agy
+                      - antigravity
                       - claude
                     - enum:
                       - opencode
-                      - agy
+                      - antigravity
                       - claude
                     description: |-
                       DefaultEngine specifies default engine.

@@ -369,11 +369,11 @@ spec:
                     allOf:
                     - enum:
                       - opencode
-                      - agy
+                      - antigravity
                       - claude
                     - enum:
                       - opencode
-                      - agy
+                      - antigravity
                       - claude
                     description: |-
                       DefaultEngine specifies default engine.

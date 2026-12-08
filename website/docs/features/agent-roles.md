@@ -226,7 +226,7 @@ Sessions live on the **Agent page** of the orchestrator they belong to: a **Sess
 
 ### Engine login on the Agent page
 
-Each engine signs in through its **own** login flow, proxied by the server to the Agent's worker surface (`worker/auth/start`, `auth/code`, `auth/cancel`): `agy` opens its OAuth flow, `opencode` uses a device code you enter on the provider page, and `claude` runs a guided flow in the terminal. The **Auth** tab on the Agent page shows the login state per engine (`status.worker.auth`) and walks through the flow of the Agent's engine. A surface an engine does not support answers `501` — there is no fallback to another engine's flow.
+Each engine signs in through its **own** login flow, proxied by the server to the Agent's worker surface (`worker/auth/start`, `auth/code`, `auth/cancel`): Antigravity opens its OAuth flow, OpenCode uses a device code you enter on the provider page, and Claude Code runs a guided flow in the terminal. The **Auth** tab on the Agent page shows the login state per engine (`status.worker.auth`) and walks through the flow of the Agent's engine. A surface an engine does not support answers `501` — there is no fallback to another engine's flow.
 
 The REST API maps Kubernetes API status errors to standard HTTP status codes (`422` for validation/Invalid errors, `409` for AlreadyExists/Conflict, `404` for NotFound, `400` for BadRequest, `403` for Forbidden, `429` for TooManyRequests).
 

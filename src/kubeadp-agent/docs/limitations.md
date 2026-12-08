@@ -7,8 +7,8 @@ This document lists the architectural constraints, design limitations, and opera
    - *Impact*: When `api_allow_unauthenticated` is enabled, any process capable of routing traffic to port 8002 can call `/api/v1`.
    - *Workaround*: Provide `KUBEADP_API_TOKEN_FILE` in production and enforce Kubernetes `CiliumNetworkPolicy`.
 
-2. **agy self-termination (`self-terminated` state)**
-   - *Statement*: `agy` has been observed to exit cleanly after about 4.5-5 minutes while blocked on a long-running shell command, with no error and no signal received. A process that ends with exit status 137/143 and no structured error JSON is classified `self-terminated`, distinct from `failed`.
+2. **antigravity self-termination (`self-terminated` state)**
+   - *Statement*: `antigravity` has been observed to exit cleanly after about 4.5-5 minutes while blocked on a long-running shell command, with no error and no signal received. A process that ends with exit status 137/143 and no structured error JSON is classified `self-terminated`, distinct from `failed`.
    - *Impact*: The job ends without a final answer; work already written to the worktree is retained.
    - *Workaround*: `agent-run retry <job_id> --prompt "<follow-up>"` resumes the same conversation in the same worktree. Jobs always run in the background for this reason.
 
@@ -28,7 +28,7 @@ This document lists the architectural constraints, design limitations, and opera
    - *Workaround*: Export committed changes using `agent-run export <job_id>` and push from a host with write credentials.
 
 6. **Quota exhaustion termination**
-   - *Statement*: When upstream model rate limits or token quotas are depleted, `agy` fails and transitions jobs to `quota-exhausted`.
+   - *Statement*: When upstream model rate limits or token quotas are depleted, `antigravity` fails and transitions jobs to `quota-exhausted`.
    - *Impact*: The job cannot progress until provider quota windows reset.
    - *Workaround*: Check quota windows via `agent-run quota --fresh` or launch jobs with an alternate model using `--model`.
 
@@ -53,16 +53,16 @@ This document lists the architectural constraints, design limitations, and opera
     - *Workaround*: Restrict API access by network policy (see limitation 1).
 
 11. **Untracked remote-control daemon sessions**
-    - *Statement*: Sessions started through the `agy remote-control` daemon are not tracked by agent-run: they have no job record in SQLite, no dedicated worktree, and no captured log file. The daemon process does not automatically restart if it crashes or across container/pod restarts. Additionally, whether headless job conversations started via agent-run appear under the remote-control instance is unverified.
+    - *Statement*: Sessions started through the `antigravity remote-control` daemon are not tracked by agent-run: they have no job record in SQLite, no dedicated worktree, and no captured log file. The daemon process does not automatically restart if it crashes or across container/pod restarts. Additionally, whether headless job conversations started via agent-run appear under the remote-control instance is unverified.
     - *Impact*: Remote-control interactions cannot be inspected, tailed, waited on, or cancelled via standard `agent-run` job commands (`status`, `log`, `tail`, `kill`, `result`).
     - *Workaround*: Manage the daemon lifecycle explicitly with `agent-run remote-control` commands and inspect the daemon logs on disk directly when needed.
 
 12. **Raw NDJSON Log Output**
-    - *Statement*: `agent-run log` and `agent-run tail` emit captured job logs as raw text combining `agent-run` prefixed lines and `agy` NDJSON event streams. Neither the CLI nor the server performs human-readable formatting or pretty-printing, and none is planned.
+    - *Statement*: `agent-run log` and `agent-run tail` emit captured job logs as raw text combining `agent-run` prefixed lines and `antigravity` NDJSON event streams. Neither the CLI nor the server performs human-readable formatting or pretty-printing, and none is planned.
     - *Impact*: Reviewing execution progress directly from terminal output requires reading raw JSON records or piping the stream through external tools.
     - *Workaround*: Filter structured step updates using `jq`: `agent-run log <id> | grep '^{' | jq -c 'select(.event=="step_update") | .step_update | {step_index,state,step_type,tool_name}'`.
 
 13. **Engine-specific model listing and remote-control facility gaps**
     - *Statement*: `GET /api/v1/models`, `/api/v1/remote-control/*`, and `/api/v1/auth/status` dispatch through the target engine's native facility. `claude` exposes no `models` subcommand or static model catalog (`list_models` reads the `ANTHROPIC_MODEL`/`CLAUDE_MODEL` environment instead), and `claude`/`opencode` remote control and `opencode` auth-restored state depend on the engine's own daemon (`remote-control`) / config, so results vary by engine.
-    - *Impact*: A `claude`-only deployment gets an empty model list through `/api/v1/models`, and remote-control status reflects the engine's own pid-file daemon rather than the agy daemon.
+    - *Impact*: A `claude`-only deployment gets an empty model list through `/api/v1/models`, and remote-control status reflects the engine's own pid-file daemon rather than the antigravity daemon.
     - *Workaround*: Configure explicit model IDs via `--model` / `AGENT_RUN_DEFAULT_MODEL`; manage each engine's remote-control daemon through the same endpoints (the worker resolves the configured engine).

@@ -265,7 +265,7 @@ mod tests {
             session_id: format!("session-{name}"),
             claude_binary: std::path::PathBuf::from("/bin/true"),
             claude_args: vec![],
-            agy_binary: std::path::PathBuf::from("agy"),
+            antigravity_binary: std::path::PathBuf::from("antigravity"),
             env: Default::default(),
             session_file: None,
             memory_file: None,

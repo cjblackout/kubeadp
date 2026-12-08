@@ -50,7 +50,7 @@ Runs are resolved through the unified `RunRegistry` view over the authoritative 
 
 ### 2.2 Supported Engines
 
-- **`agy`**: Execution driver for headless coding tasks. Runs as a background child process inside a private Git worktree.
+- **`antigravity`**: Execution driver for headless coding tasks. Runs as a background child process inside a private Git worktree.
 - **`claude`**: Execution driver for interactive sessions and structured automation. Operates in two transport modes:
   - `pty_remote_control`: Interactive PTY process group.
   - `stream_json`: Headless JSON streaming via standard input/output.
@@ -62,22 +62,22 @@ Engines build their process launch parameters and dispatch lifecycle operations 
 - `session_command(session, resume) -> Result<LaunchPlan, EngineError>`: Emits a `LaunchPlan` for orchestrator sessions according to `ResumeMode` (`Start` vs `Resume`).
 - `classify_exit(exit, log_tail) -> JobStatus`: Interprets process exit code/signals and output log tail according to the engine's status taxonomy.
 - `conversation_id(job) -> Option<ContextId>`: Extracts the engine's conversation/session identifier from job metadata or execution logs.
-- `normalize_prompt(prompt, job_id, retry_count) -> String`: Normalizes prompt text before execution (e.g. agy reference line tags); default is identity.
-- `display_name() -> &str`: Returns the user-facing display name of the engine (e.g. `"agy"`, `"claude"`).
+- `normalize_prompt(prompt, job_id, retry_count) -> String`: Normalizes prompt text before execution (e.g. antigravity reference line tags); default is identity.
+- `display_name() -> &str`: Returns the user-facing display name of the engine (e.g. `"antigravity"`, `"claude"`).
 - `configured_program(config) -> PathBuf`: Returns the engine's configured binary path from `Config`.
 - `prepare_session(session, cfg_path, settings_path) -> Result<(), String>`: Performs engine-specific setup (e.g. Claude headless config and A2A hooks).
 - `readiness(session, poll_interval, shutdown, paused) -> (bool, String)`: Verifies engine readiness before session startup (e.g. binary exec check vs Claude login wait).
 - `session_file(supervisor_config, session) -> PathBuf`: Resolves transcript file path for the session if supported.
 - `has_session_transcript() -> bool`: Reports whether the engine uses session transcripts.
 - `supports_legacy_memory_file() -> bool`: Reports whether legacy `memory_file` fallback is supported when `instructions_file` is absent.
-- `frame_pty_message(payload) -> Vec<u8>`: Formats PTY input frames (e.g. NDJSON user line for agy; bracketed paste for Claude).
+- `frame_pty_message(payload) -> Vec<u8>`: Formats PTY input frames (e.g. NDJSON user line for antigravity; bracketed paste for Claude).
 - `materialize_instructions(home, workdir, global, per, log) -> bool`: Materialises instruction witness files into engine-specific locations (`~/.claude/CLAUDE.md` + `<workdir>/CLAUDE.md` vs `<home>/.gemini/config/AGENTS.md`).
 
 ### 2.3 Engine Selection Precedence
 
 Engine resolution (`EngineRegistry::resolve(kind, request, configured)`) is strict and independent of pod role:
-- **Jobs**: explicit request (`--engine <name>` on `agent-run start`, the `engine` string in `POST /api/v1/jobs`) > configured `default_engine` > kind default `agy`.
-- **Sessions**: no explicit request and no kind default. Every session runs on the Agent's engine — the configured `default_session_engine`, which the operator always passes (`AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE`). The daemon uses it for every session, refuses a per-session `engine` override in the sessions API with a clear `400`, and has no silent `claude`/`agy`/`opencode` fallback.
+- **Jobs**: explicit request (`--engine <name>` on `agent-run start`, the `engine` string in `POST /api/v1/jobs`) > configured `default_engine` > kind default `antigravity`.
+- **Sessions**: no explicit request and no kind default. Every session runs on the Agent's engine — the configured `default_session_engine`, which the operator always passes (`AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE`). The daemon uses it for every session, refuses a per-session `engine` override in the sessions API with a clear `400`, and has no silent `claude`/`antigravity`/`opencode` fallback.
 
 If an unknown or unregistered engine identifier is requested, the API returns HTTP 400 (`{"code": "unknown_engine"}`). If a known engine lacks support for the requested operation, the API returns HTTP 501 (`{"code": "unsupported", "engine": "<name>"}`).
 
@@ -87,7 +87,7 @@ Sessions API endpoints (`/api/v1/sessions/*`) are dynamically attached via `rout
 
 Endpoints are classified as `native`, `emulated`, or `unsupported`:
 
-| Endpoint Key | Job | Session | `agy` Capability | `claude` Capability | `opencode` Capability | Notes |
+| Endpoint Key | Job | Session | `antigravity` Capability | `claude` Capability | `opencode` Capability | Notes |
 |---|---|---|---|---|---|---|
 | `job.start` | Yes | No | Native | Native | Native | Starts a job run |
 | `job.status` | Yes | No | Native | Native | Native | Retrieves job state and metadata |
@@ -114,10 +114,10 @@ Endpoints are classified as `native`, `emulated`, or `unsupported`:
 
 > The `interrupt`/`pause`/`fork`/`a2a.send_message` rows above show the
 > *effective* (post-S2 emulation) values. The `opencode` column mirrors the
-> `agy` column (opencode has no native session surface; its session mode is a
+> `antigravity` column (opencode has no native session surface; its session mode is a
 > supervised headless `opencode serve` driven through the same emulation
 > layer). SPEC.md §5.5, a locked normative table, still records the
-> historical values for `agy.pause` (native), `agy.fork` (unsupported),
+> historical values for `antigravity.pause` (native), `antigravity.fork` (unsupported),
 > `claude.interrupt` (native), `claude.pause` (unsupported), `claude.fork`
 > (unsupported) and `claude.a2a.send_message` (native); those SPEC.md rows
 > are the KNOWN_GAPS the conformance suite pins (see §8) and are not edited
@@ -170,7 +170,7 @@ The sandbox policy controls network namespace isolation via the `net` field:
 Every sandboxed policy automatically applies access restrictions to host credentials:
 - **Operator Token File (`KUBEADP_API_TOKEN_FILE`)**: Hidden via mount overmounting. Sandboxed processes cannot inspect host API bearer tokens.
 - **Jobset Root Key File (`KUBEADP_JOBSET_ROOT_KEY_FILE`)**: Hidden via mount overmounting. Derived secrets are supplied exclusively via private file descriptors.
-- **Agy Home Directory Override (`KUBEADP_AGY_HOME`)**: Overrides `Config::agy_home` (directory holding agy's state and SQLite conversation store at `.gemini/antigravity-cli/conversations`) for conversation recovery and testing. Allowed across the sandbox via `KUBEADP_*`.
+- **Antigravity Home Directory Override (`KUBEADP_ANTIGRAVITY_HOME`)**: Overrides `Config::antigravity_home` (directory holding antigravity's state and SQLite conversation store at `.gemini/antigravity-cli/conversations`) for conversation recovery and testing. Allowed across the sandbox via `KUBEADP_*`.
 - **Sandbox Home Directory Override (`KUBEADP_SANDBOX_HOME`)**: Overrides `Config::sandbox_home` (default `/home/agent`) granted `shared_rw` in sandboxed worker jobs.
 - **Secret Channel**: Temporary credentials pass into the sandbox via an inherited file descriptor (`secret.fd`), written to a mode `0400` private file inside the agent's private temporary directory.
 
@@ -288,8 +288,8 @@ Incoming messages delivered via `POST /message:send` pass through strict ingress
   --- END CONTENT (<nonce>) ---
   ```
 - **Receiving Behavior**:
-  - **Orchestrator**: An inbound message is enqueued into the session's durable inbox and delivered by the escalation ladder (§4.6); the queued PTY input (claude: bracketed paste `ESC[200~ ... ESC[201~`, followed by a newline; agy: one `{"event":"user","message":{"content":"..."}}` NDJSON line plus Enter) is the `idle_turn`/`interrupt` escalation step, applied only past `a2a_ack_secs` with the session running (or immediately for `interrupt: true` / past `a2a_force_secs`). Nothing is killed.
-  - **Worker (live stdin, idle turn only)**: A RUNNING agy that was launched in live mode (a jobset member, `[worker] a2a_live_stdin` on) reads its next turn from a stdin pipe; the ladder's `idle_turn` step writes the message into that pipe as a single `{"event":"user","message":{"content":"..."}}` NDJSON line — no kill, no restart, the same conversation continues. The live stdin path stays off otherwise.
+  - **Orchestrator**: An inbound message is enqueued into the session's durable inbox and delivered by the escalation ladder (§4.6); the queued PTY input (claude: bracketed paste `ESC[200~ ... ESC[201~`, followed by a newline; antigravity: one `{"event":"user","message":{"content":"..."}}` NDJSON line plus Enter) is the `idle_turn`/`interrupt` escalation step, applied only past `a2a_ack_secs` with the session running (or immediately for `interrupt: true` / past `a2a_force_secs`). Nothing is killed.
+  - **Worker (live stdin, idle turn only)**: A RUNNING antigravity that was launched in live mode (a jobset member, `[worker] a2a_live_stdin` on) reads its next turn from a stdin pipe; the ladder's `idle_turn` step writes the message into that pipe as a single `{"event":"user","message":{"content":"..."}}` NDJSON line — no kill, no restart, the same conversation continues. The live stdin path stays off otherwise.
   - **Worker (interrupt-and-resume)**: The explicit last resort only (`interrupt: true` messages or a message still queued past `a2a_force_secs`, default 0 = never): the worker interrupts the active execution turn cleanly (via process group SIGTERM), appends the message to the conversation history, and restarts execution.
   - **Rate Limiting**: Session delivery is metered per (session, sender) pair at 30 messages per minute. Throttled requests receive HTTP 429 with `Retry-After`.
 
@@ -326,7 +326,7 @@ Incoming A2A messages for a run land in a durable per-run inbox (`core/a2a/inbox
 **Sandbox reachability (phase 3)**: the shared database is host-owned — a sandboxed run gets NO database (and no directory) grant. The receive side runs as separate processes inside the sandbox and reaches its run's inbox only through the pod-local HTTP API (`core/a2a/http.rs`: `POST /a2a-inbox/peek`, `/claim`, `/mark-injected`, mounted by the host's HTTP server after the bearer layer, `127.0.0.1:8002` orchestrator / `0.0.0.0:8002` worker) under a per-run bearer token `hex(hmac_sha256(jobset_root_key, "kubeadp-a2a-inbox-v2" || 0x00 || run_id || 0x00 || started_at))` handed to the sandbox in `KUBEADP_A2A_INBOX_TOKEN` (the sandbox never sees the root key; the token is bound to the run's start time and is accepted only while the run is live, so it expires the moment the run finishes and a retried job mints a fresh one). The receive side falls back to the direct inbox when the token is unset. Two-phase receive: `claim` LEASES (60 s, `CLAIM_LEASE_SECS`) without acknowledging, `mark-injected` is the idempotent ack, `peek` reports pending without consuming; a leased-but-unacked message returns to the queue after the lease, and concurrent claimers never both win a message. The receive side reuses ONE blocking HTTP client per process (a `OnceLock`) with a bounded connect phase (`INBOX_CONNECT_TIMEOUT`, 5 s) and a bounded per-request deadline (`INBOX_REQUEST_TIMEOUT`, 10 s), so a hung or unreachable pod-local inbox FAILS CLOSED with a clear error inside the deadline instead of silently reading as empty: `a2a-hook` exits `1` (NON-blocking — exit `2` on Claude Code hooks is a blocking error and must never come from a hub/inbox outage or a misconfigured hook) with the endpoint and the deadline on stderr (a broken delivery is never silently invisible; a failed ack after the text already reached stdout keeps exit `0` because the claim lease then re-delivers it), and `mcp-a2a`'s `wait_message` answers `{code:"a2a_inbox_unreachable"}` while every `tool_result` drain reports the same `a2a_inbox_unreachable` on the result without acknowledging.
 
 - **`tool_result` (both engines)**: the `mcp-a2a` server appends the queued messages (full framed text, untrusted data, size-capped) to the result of every one of its tool calls, and `wait_message {timeout_s}` is a blocking receive whose result is the message (returns the moment one is queued; capped at 25 s). There is no model-driven `inbox` read tool.
-- **`hook` (both engines)**: `kubeadp-agent a2a-hook <event>` reads the inbox and prints the hook JSON for the engine's native hook: Claude Code `PostToolUse`/`UserPromptSubmit` (`additionalContext`) and `Stop` (`decision: block` + `reason`, so a session about to end its turn continues with the message); agy's verified native plugin hooks `pre-invocation` (stdout `injectSteps` system message put into the model's context before every model call), `post-invocation` (`injectSteps` + `terminationBehavior: force_continue`) and `stop` (`decision: continue` + `reason`). Claude Code events print nothing, exit 0, when nothing is queued; the agy events print `{}` (agy parses the stdout of every hook invocation). **User-visible echo (3.7)**: the Claude Code events additionally answer a TOP-LEVEL `systemMessage` -- one short line per incoming message (`A2A from <sender> (hop n): <first 200 characters>`) -- so the user sees every message in the transcript. `systemMessage` is a universal Claude Code hook-output field shown to the user (a sibling of `hookSpecificOutput`, `continue`, `stopReason`, `decision`, `reason`; nested inside `hookSpecificOutput`, where only `hookEventName` and event-specific fields like `additionalContext` belong, it would be ignored), so the echo never becomes model input. The outgoing `send_message`/`reply` results carry the mirror line (`A2A to <target> (hop n): ...`, field `a2a_echo`). The echoed content is the message text without the frame, control characters removed and capped at 200 characters; the full framed text stays model-only. The whole echo is behind ONE switch (`[worker] a2a_echo` / `AGENT_RUN_A2A_ECHO`, default on; the launcher hands the run `KUBEADP_A2A_ECHO`).
+- **`hook` (both engines)**: `kubeadp-agent a2a-hook <event>` reads the inbox and prints the hook JSON for the engine's native hook: Claude Code `PostToolUse`/`UserPromptSubmit` (`additionalContext`) and `Stop` (`decision: block` + `reason`, so a session about to end its turn continues with the message); antigravity's verified native plugin hooks `pre-invocation` (stdout `injectSteps` system message put into the model's context before every model call), `post-invocation` (`injectSteps` + `terminationBehavior: force_continue`) and `stop` (`decision: continue` + `reason`). Claude Code events print nothing, exit 0, when nothing is queued; the antigravity events print `{}` (antigravity parses the stdout of every hook invocation). **User-visible echo (3.7)**: the Claude Code events additionally answer a TOP-LEVEL `systemMessage` -- one short line per incoming message (`A2A from <sender> (hop n): <first 200 characters>`) -- so the user sees every message in the transcript. `systemMessage` is a universal Claude Code hook-output field shown to the user (a sibling of `hookSpecificOutput`, `continue`, `stopReason`, `decision`, `reason`; nested inside `hookSpecificOutput`, where only `hookEventName` and event-specific fields like `additionalContext` belong, it would be ignored), so the echo never becomes model input. The outgoing `send_message`/`reply` results carry the mirror line (`A2A to <target> (hop n): ...`, field `a2a_echo`). The echoed content is the message text without the frame, control characters removed and capped at 200 characters; the full framed text stays model-only. The whole echo is behind ONE switch (`[worker] a2a_echo` / `AGENT_RUN_A2A_ECHO`, default on; the launcher hands the run `KUBEADP_A2A_ECHO`).
 - **`idle_turn` / `interrupt`**: the escalation ladder (`core/a2a/delivery.rs`), below.
 
 Exactly once by message id across all channels: the inbox row is the dedupe store, and a message another channel injected first is never delivered twice.
@@ -348,7 +348,7 @@ Exactly once by message id across all channels: the inbox row is the dedupe stor
 
 #### 4.6.1 The escalation ladder (`core/a2a/delivery.rs`)
 
-One state machine, shared by the worker job path (agy) and the orchestrator session path (Claude Code):
+One state machine, shared by the worker job path (antigravity) and the orchestrator session path (Claude Code):
 
 ```text
 queued -> injection at the next boundary of any available channel (the hook
@@ -366,8 +366,8 @@ queued -> injection at the next boundary of any available channel (the hook
 - **Restart recovery**: the ladder watchers are in-memory threads. At startup each sink starts a watcher for every run that still holds an uninjected message (`inbox::runs_with_uninjected`) and prunes acknowledged rows and expiry records older than 24 h (`INJECTED_RETENTION_SECS`; the same prune runs per run at every enqueue). Inside that window an acknowledged row is the dedupe store; a message id re-sent later is a new message.
 - **Pod-local API and paths**: the `inbox` value a sandboxed run sends to `/a2a-inbox/*` only names the run (last path segment); the host always resolves it under its own state root.
 - **Ingress text**: control characters (escape sequences, NUL, CR; newline and tab are kept) are removed from the message text before framing.
-- **agy (worker)**: the `idle_turn` step writes the message into a RUNNING live-mode job's stdin pipe (the live stdin transport of SPEC.md §7.11/§7.14, used only by the idle turn); a finished job is resumed with the message as the next turn. The `interrupt` step is the existing kill-and-resume.
-- **Claude Code (orchestrator)**: the `idle_turn`/`interrupt` steps write the message as queued PTY input (bracketed paste) into the running claude session; the Stop hook re-enters the loop at the turn boundary. Nothing is killed on the session path. An agy session receives the same escalation as a single NDJSON user line (the engine-aware `deliver_message` picks the frame).
+- **antigravity (worker)**: the `idle_turn` step writes the message into a RUNNING live-mode job's stdin pipe (the live stdin transport of SPEC.md §7.11/§7.14, used only by the idle turn); a finished job is resumed with the message as the next turn. The `interrupt` step is the existing kill-and-resume.
+- **Claude Code (orchestrator)**: the `idle_turn`/`interrupt` steps write the message as queued PTY input (bracketed paste) into the running claude session; the Stop hook re-enters the loop at the turn boundary. Nothing is killed on the session path. An antigravity session receives the same escalation as a single NDJSON user line (the engine-aware `deliver_message` picks the frame).
 - **Config keys** (`[worker]` of the agent-run config file; the same file serves the orchestrator):
 
 | Key | Env | Default | Meaning |
@@ -377,12 +377,12 @@ queued -> injection at the next boundary of any available channel (the hook
 | `a2a_inbox_ttl_secs` | `AGENT_RUN_A2A_INBOX_TTL_SECS` | `3600` | TTL for uninjected messages (floor 10 s): past it the message stops being served and the sender task fails with a clear reason. |
 | `a2a_echo` | `AGENT_RUN_A2A_ECHO` | `true` | User-visible A2A echo (§4.6/§7.14.1): the Claude Code hooks answer `systemMessage` per message and the outgoing `send_message`/`reply` echo themselves (`A2A to ...`, field `a2a_echo`), so the user sees every message in the transcript. `false` turns the echo off (the model channel is unaffected). |
 
-#### 4.6.2 The agy plugin and the Claude Code hook settings
+#### 4.6.2 The antigravity plugin and the Claude Code hook settings
 
-- **agy**: the worker installs a NATIVE agy plugin (`worker/agy_plugin.rs`, `agy plugin install <dir>` into the job's agy home; never touches the user's other plugins). The plugin root holds `.antigravity-plugin/plugin.json` plus `hooks.json` AT THE PLUGIN ROOT with flat handler lists: `{"a2a":{"PreInvocation":[{"type":"command","command":"<abs> a2a-hook pre-invocation"}],"PostInvocation":[...],"Stop":[...]}}`. Hook commands run via `sh -c` with cwd = the plugin dir, so the binary path is absolute. Install is best effort (logged, never fatal); the hook channel then simply never fires and `tool_result` still delivers.
+- **antigravity**: the worker installs a NATIVE antigravity plugin (`worker/antigravity_plugin.rs`, `antigravity plugin install <dir>` into the job's antigravity home; never touches the user's other plugins). The plugin root holds `.antigravity-plugin/plugin.json` plus `hooks.json` AT THE PLUGIN ROOT with flat handler lists: `{"a2a":{"PreInvocation":[{"type":"command","command":"<abs> a2a-hook pre-invocation"}],"PostInvocation":[...],"Stop":[...]}}`. Hook commands run via `sh -c` with cwd = the plugin dir, so the binary path is absolute. Install is best effort (logged, never fatal); the hook channel then simply never fires and `tool_result` still delivers.
 - **Busy-child detection (`status`, `list`, `live.busy_child`)**: `live_children_in` resolves the engine PID past any `sandbox-exec` wrapper chain and counts only live non-zombie tool descendants under the engine, excluding the engine itself and long-lived MCP servers (`mcp-a2a` and configured stdio servers plus their descendants).
 - **Claude Code**: the supervisor merges the A2A hooks into the session settings (`~/.claude/settings.json`, `orchestrate/claude_config.rs`): `PostToolUse`, `UserPromptSubmit` and `Stop` entries pointing at `<abs> a2a-hook <event>`, keeping every existing hook entry and setting (idempotent: when all three are present the file is not rewritten).
-- **Residual risk of the agy hook channel (accepted)**: on agy the untrusted message reaches the model as a `systemMessage` (`injectSteps` system message printed by the `a2a-hook` invocations; Claude Code instead delivers the same text as `hookSpecificOutput.additionalContext`, a lower-authority context injection). The text is framed as untrusted data from the sender whose A2A connection was verified (the sender identity itself is only claimed), length-capped (`MAX_INJECT_BYTES`, 16 KiB per boundary) and control-character-stripped before framing. This residual risk — a system-role message carrying untrusted content — is accepted because agy has no other hook output: it parses the stdout of every hook invocation and offers no additionalContext-equivalent channel, so the verified plugin's `injectSteps` system message is the only way to reach the model from a hook. The user-visible echo (3.7) does not add to this: it is a TOP-LEVEL `systemMessage` to the TRANSCRIPT (Claude Code only, the same universal top-level field Claude Code shows for any hook; never extra model input), and the echoed content is capped and sanitized.
+- **Residual risk of the antigravity hook channel (accepted)**: on antigravity the untrusted message reaches the model as a `systemMessage` (`injectSteps` system message printed by the `a2a-hook` invocations; Claude Code instead delivers the same text as `hookSpecificOutput.additionalContext`, a lower-authority context injection). The text is framed as untrusted data from the sender whose A2A connection was verified (the sender identity itself is only claimed), length-capped (`MAX_INJECT_BYTES`, 16 KiB per boundary) and control-character-stripped before framing. This residual risk — a system-role message carrying untrusted content — is accepted because antigravity has no other hook output: it parses the stdout of every hook invocation and offers no additionalContext-equivalent channel, so the verified plugin's `injectSteps` system message is the only way to reach the model from a hook. The user-visible echo (3.7) does not add to this: it is a TOP-LEVEL `systemMessage` to the TRANSCRIPT (Claude Code only, the same universal top-level field Claude Code shows for any hook; never extra model input), and the echoed content is capped and sanitized.
 
 ---
 
@@ -407,13 +407,13 @@ All `/api/v1` endpoints require a bearer token matching `KUBEADP_API_TOKEN_FILE`
       "git_ref": "main",
       "model": "gemini-2.5-pro",
       "mode": "normal",
-      "engine": "agy",
+      "engine": "antigravity",
       "jobset": "optional-jobset-id"
     }
     ```
   - Response (200): `{"job_id": "ab12cd34", "status": "running"}`
   - Status codes: `400` invalid request or unknown engine, `501` unsupported engine operation.
-- `GET /api/v1/jobs`: Lists jobs. Supports filtering via `?project=<name>`, `?status=<status>` (repeatable, comma allowed) and `?engine=<name>` (`agy`/`claude`; unknown → 400). The table includes an `ENGINE` column between `ACTIVITY` and `PROMPT` (legacy rows show `agy`).
+- `GET /api/v1/jobs`: Lists jobs. Supports filtering via `?project=<name>`, `?status=<status>` (repeatable, comma allowed) and `?engine=<name>` (`antigravity`/`claude`; unknown → 400). The table includes an `ENGINE` column between `ACTIVITY` and `PROMPT` (legacy rows show `antigravity`).
 - `GET /api/v1/jobs/{job_id}`: Retrieves complete job status and metadata.
 - `GET /api/v1/jobs/{job_id}/log?offset=0`: Streams raw log bytes starting from the given byte offset. Returns `Agent-Run-Log-Offset` header.
 - `GET /api/v1/jobs/{job_id}/events`: Streams Server-Sent Events (SSE) representing execution updates.
@@ -453,7 +453,7 @@ Job statuses: `running`, `done`, `failed`, `self-terminated`, `killed`, `incompl
 - `POST /api/v1/sessions/{name}/stop`: Halts a running session.
 - `POST /api/v1/sessions/{name}/restart`: Restarts a session process group.
 - `GET /api/v1/sessions/{name}/log?tail=5000`: Returns sanitized log lines from the session ring buffer.
-- `POST /api/v1/sessions/{name}/message`: Injects text into the session PTY (`{"text": "..."}`); delivery format follows the session's engine (claude: bracketed paste; agy: one stream-json user NDJSON line).
+- `POST /api/v1/sessions/{name}/message`: Injects text into the session PTY (`{"text": "..."}`); delivery format follows the session's engine (claude: bracketed paste; antigravity: one stream-json user NDJSON line).
 
 | Outcome | HTTP | Body `code` |
 |---|---|---|
@@ -467,7 +467,7 @@ Job statuses: `running`, `done`, `failed`, `self-terminated`, `killed`, `incompl
 
 The message is delivered per the session's engine (E5): a claude
 session receives a bracketed paste (`ESC[200~ ... ESC[201~`) so pasted
-newlines never submit early and the text cannot run as a command; an agy
+newlines never submit early and the text cannot run as a command; an antigravity
 session receives a single `{"event":"user","message":{"content":"..."}}`
 NDJSON line plus Enter, its live stream-json stdin contract (the same frame
 the worker's live A2A path uses). Both are followed by a single Enter and
@@ -550,15 +550,15 @@ global → per-session/project appended last):
 - **claude**: global → `~/.claude/CLAUDE.md`; per-session → `CLAUDE.md` in the
   run's workdir, git-excluded via `.git/info/exclude` (a tracked `CLAUDE.md`
   is never touched).
-- **agy**: `~/.gemini/config/AGENTS.md`.
+- **antigravity**: `~/.gemini/config/AGENTS.md`.
 
 The agent writes only a **managed block** delimited by the marker lines
 `<!-- kubeadp-agent instructions: begin -->` … `<!-- kubeadp-agent
 instructions: end -->`; inside it, each level appears in hierarchy order under
 a `## kubeadp-agent instructions (source: <path>)` heading. Every run
 **replaces** the block (or **removes** it when no level exists) and leaves all
-other content of the file untouched — the agy `AGENTS.md` also holds the MCP
-configuration, and the worker's agy home is persistent and shared by every
+other content of the file untouched — the antigravity `AGENTS.md` also holds the MCP
+configuration, and the worker's antigravity home is persistent and shared by every
 job. This keeps the materialisation idempotent (the same inputs leave the file
 byte-identical) and project-safe (two different projects in sequence never see
 each other's text), and a file that holds user content outside the block keeps
@@ -702,14 +702,14 @@ agent-run --remote http://<worker-api>:8002 repair --all
 The engine conformance suite (`tests/conformance.rs`, compiled only with
 `--features engine,test-hooks`, i.e. the CI gate's `--features a2a,test-hooks`)
 holds the shipped engine layer to the contract of this document and of
-SPEC.md §3/§5.5/§12. It is hermetic: it drives a fake `agy` and `claude`
+SPEC.md §3/§5.5/§12. It is hermetic: it drives a fake `antigravity` and `claude`
 binary through the real `/api/v1` routes (job lifecycle, control surface,
 selection, `/capabilities`) and never touches a live harness, a real cluster
 or the process HOME state root.
 
 What the suite pins:
 
-- **Job lifecycle** (`job_lifecycle_agy_hermetic`,
+- **Job lifecycle** (`job_lifecycle_antigravity_hermetic`,
   `job_lifecycle_claude_hermetic`): real `POST /api/v1/jobs` start → status →
   list → events → result → kill → clean for the fake engines, plus the
   `workspace.*` inspection endpoints.
@@ -732,20 +732,20 @@ What the suite pins:
 - **Documented-contract parity** (`capabilities_match_documented_tables`): the
   `/capabilities` report matches the §2.4 tables above exactly. The live-vs-
   SPEC.md §5.5 divergences are asserted exactly as KNOWN_GAPS (six rows:
-  `agy.pause` native, `agy.fork` unsupported, `claude.interrupt` native,
+  `antigravity.pause` native, `antigravity.fork` unsupported, `claude.interrupt` native,
   `claude.pause` unsupported, `claude.fork` unsupported,
   `claude.a2a.send_message` native -- all effectively emulated after S2); a fix
   to SPEC.md §5.5 (or a change to an engine's table) forces those rows '
   removal here.
-- **Coverage guards**: an engine outside the admitted set (`agy`, `claude`),
+- **Coverage guards**: an engine outside the admitted set (`antigravity`, `claude`),
   a static endpoint key without a conformance case, or a declared key without
   a case fails the gate -- the suite cannot silently lose coverage as the
   engine set grows.
 - **CLI black-box additions** (T189-T191 in `tests/cli/run-tests.sh`): bogus
   `--engine` → client error naming the unknown engine; the `/capabilities`
   report completeness (all 22 keys, `permissions` unsupported, claude
-  `session.*` native, agy `session.*` emulated, `todo`/`a2a.send_message`
-  emulated); explicit `--engine agy` runs the agy driver with the row's
+  `session.*` native, antigravity `session.*` emulated, `todo`/`a2a.send_message`
+  emulated); explicit `--engine antigravity` runs the antigravity driver with the row's
   `engine` field set.
 
 The suite belongs to the CI gate's `cargo test --locked --features a2a,test-hooks`.

@@ -69,7 +69,7 @@ impl InjectChannel {
 
 /// The injection channels each engine supports (design §7.14). All
 /// engines support `hook`, `tool_result` and `idle_turn` (the parity
-/// requirement: the agy hook channel is a native agy plugin `PreInvocation`
+/// requirement: the antigravity hook channel is a native antigravity plugin `PreInvocation`
 /// hook, verified live; the Claude Code hook channel is the
 /// PostToolUse/UserPromptSubmit/Stop hooks; the opencode hook channel is the
 /// harness's `experimental.chat.messages.transform` plugin, KA-7, which
@@ -86,7 +86,7 @@ pub fn inject_channels(engine: &str) -> &'static [InjectChannel] {
         InjectChannel::IdleTurn,
     ];
     match engine {
-        "claude" | "agy" | "opencode" => CHANNELS,
+        "claude" | "antigravity" | "opencode" => CHANNELS,
         _ => &[],
     }
 }
@@ -336,7 +336,7 @@ impl CapabilityTableBuilder {
 mod tests {
     use super::*;
 
-    const AGY_NATIVE: &[CapEndpointKey] = &[
+    const ANTIGRAVITY_NATIVE: &[CapEndpointKey] = &[
         "job.start",
         "job.status",
         "job.list",
@@ -347,7 +347,7 @@ mod tests {
         "pause",
         "workspace.*",
     ];
-    const AGY_EMULATED: &[CapEndpointKey] = &[
+    const ANTIGRAVITY_EMULATED: &[CapEndpointKey] = &[
         "interrupt",
         "session.start",
         "session.stop",
@@ -404,11 +404,11 @@ mod tests {
     #[test]
     fn inject_channels_are_declared_per_engine() {
         // The design parity: every engine supports hook + tool_result +
-        // idle_turn (the agy hook channel is the verified native agy plugin
+        // idle_turn (the antigravity hook channel is the verified native antigravity plugin
         // PreInvocation hook; the opencode hook channel is the harness's
         // messages.transform plugin, KA-7). Interrupt is the last resort,
         // never an advertised channel.
-        for engine in ["claude", "agy", "opencode"] {
+        for engine in ["claude", "antigravity", "opencode"] {
             assert_eq!(
                 inject_channels(engine),
                 &[
@@ -434,18 +434,21 @@ mod tests {
 
     #[test]
     fn inject_channels_land_in_the_table() {
-        let agy = CapabilityTable::builder("agy")
+        let antigravity = CapabilityTable::builder("antigravity")
             .native(&["a2a.inject"])
             .build();
         assert_eq!(
-            agy.inject_channels,
+            antigravity.inject_channels,
             vec![
                 InjectChannel::Hook,
                 InjectChannel::ToolResult,
                 InjectChannel::IdleTurn
             ]
         );
-        assert_eq!(agy.capability("a2a.inject"), Some(Capability::Native));
+        assert_eq!(
+            antigravity.capability("a2a.inject"),
+            Some(Capability::Native)
+        );
 
         // An engine without injection omits the field entirely.
         let other = CapabilityTable::builder("testcfg").build();
@@ -453,7 +456,7 @@ mod tests {
         let value = serde_json::to_value(&other).unwrap();
         assert!(value.get("inject_channels").is_none());
         // A table with channels serializes them.
-        let value = serde_json::to_value(&agy).unwrap();
+        let value = serde_json::to_value(&antigravity).unwrap();
         assert_eq!(
             value["inject_channels"],
             serde_json::json!(["hook", "tool_result", "idle_turn"])
@@ -462,9 +465,9 @@ mod tests {
 
     #[test]
     fn builder_marks_native_emulated_rest_unsupported() {
-        let table = CapabilityTable::builder("agy")
-            .native(AGY_NATIVE)
-            .emulated(AGY_EMULATED)
+        let table = CapabilityTable::builder("antigravity")
+            .native(ANTIGRAVITY_NATIVE)
+            .emulated(ANTIGRAVITY_EMULATED)
             .build();
 
         // Every static endpoint key has a value in the table.
@@ -488,7 +491,7 @@ mod tests {
 
     #[test]
     fn emulated_wins_over_native_in_builder() {
-        let table = CapabilityTable::builder("agy")
+        let table = CapabilityTable::builder("antigravity")
             .native(&["job.start"])
             .emulated(&["job.start", "todo"])
             .build();
@@ -498,7 +501,7 @@ mod tests {
 
     #[test]
     fn with_emulated_flips_rows_and_ignores_unknown() {
-        let table = CapabilityTable::builder("agy")
+        let table = CapabilityTable::builder("antigravity")
             .native(&["job.start"])
             .build()
             .with_emulated(&["job.start", "no.such.key"]);
@@ -540,7 +543,7 @@ mod tests {
         assert_eq!(value["endpoints"]["fork"], "unsupported");
 
         // A non-claude table omits transport entirely.
-        let value = serde_json::to_value(CapabilityTable::builder("agy").build()).unwrap();
+        let value = serde_json::to_value(CapabilityTable::builder("antigravity").build()).unwrap();
         assert!(value.get("transport").is_none());
     }
 
@@ -557,21 +560,21 @@ mod tests {
         // Assert each engine's CapabilityTable equals a literal copy of SPEC §3.5
         // and that no cell other than permissions is Unsupported.
         use crate::core::config::Config;
-        use crate::engine::agy::AgyEngine;
+        use crate::engine::antigravity::AntigravityEngine;
         use crate::engine::claude::ClaudeEngine;
         use crate::engine::Engine;
         use std::sync::Arc;
 
-        let agy = AgyEngine::new(Arc::new(Config::default()));
+        let antigravity = AntigravityEngine::new(Arc::new(Config::default()));
         let claude = ClaudeEngine::new(std::path::PathBuf::from("claude"), None);
         let opencode = crate::engine::opencode::OpenCodeEngine::new(Arc::new(Config::default()));
 
-        let agy_table = agy.capabilities();
+        let antigravity_table = antigravity.capabilities();
         let claude_table = claude.capabilities();
         let opencode_table = opencode.capabilities();
 
         // SPEC §3.5 literal expected values:
-        let spec_3_4_agy: &[(&str, Capability)] = &[
+        let spec_3_4_antigravity: &[(&str, Capability)] = &[
             ("job.start", Capability::Native),
             ("job.status", Capability::Native),
             ("job.list", Capability::Native),
@@ -621,10 +624,10 @@ mod tests {
             ("a2a.inject", Capability::Native),
         ];
 
-        // opencode (KA-4): the agy job surface native + `workspace.*`
+        // opencode (KA-4): the antigravity job surface native + `workspace.*`
         // (engine-independent) + `a2a.inject` (idle_turn-only channel, still a
         // native channel), the E4 control and session surface emulated, exactly
-        // like the agy fixture (SPEC §3.5).
+        // like the antigravity fixture (SPEC §3.5).
         let spec_3_4_opencode: &[(&str, Capability)] = &[
             ("job.start", Capability::Native),
             ("job.status", Capability::Native),
@@ -650,17 +653,17 @@ mod tests {
             ("a2a.inject", Capability::Native),
         ];
 
-        for (key, expected) in spec_3_4_agy {
+        for (key, expected) in spec_3_4_antigravity {
             assert_eq!(
-                agy_table.capability(key),
+                antigravity_table.capability(key),
                 Some(*expected),
-                "agy capability for '{key}' must match SPEC §3.5"
+                "antigravity capability for '{key}' must match SPEC §3.5"
             );
             if *key != "permissions" {
                 assert_ne!(
-                    agy_table.capability(key),
+                    antigravity_table.capability(key),
                     Some(Capability::Unsupported),
-                    "no agy cell other than permissions may be Unsupported ('{key}')"
+                    "no antigravity cell other than permissions may be Unsupported ('{key}')"
                 );
             }
         }

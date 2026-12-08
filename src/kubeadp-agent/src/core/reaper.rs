@@ -2,7 +2,7 @@
 //! an init/tini in its pod).
 //!
 //! Why: every job monitor ([`crate::core::runner::run_internal_runner`]) owns its
-//! agy child and always `wait()`s it, but agy (and the black-box/fake-agy
+//! antigravity child and always `wait()`s it, but antigravity (and the black-box/fake-antigravity
 //! test harnesses) occasionally leave background children (`sleep 1 &`, ...)
 //! that die while still reparented to the server (via
 //! `PR_SET_CHILD_SUBREAPER`). With no init to reap them, they accumulate as
@@ -18,7 +18,7 @@
 //!   the whole round is skipped -- that owner is inside its own wait window
 //!   and must not lose its exit status to a concurrent `waitpid(-1)`.
 //! - Otherwise it drains `waitpid(-1, _, WNOHANG)` until empty. Any orphan
-//!   (the normal case: agy's background children) is reaped and counted.
+//!   (the normal case: antigravity's background children) is reaped and counted.
 //!   If a TRACKED pid does exit inside the tiny scan-then-drain window
 //!   (TOCTOU residue), its status is stashed and handed back to the owner
 //!   through [`wait_stashed_exit`] instead of being lost.

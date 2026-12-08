@@ -1,7 +1,7 @@
 import React from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import api, { TeamMember, TeamSession } from '../api/client';
+import api, { TeamMember, TeamSession, engineDisplayName } from '../api/client';
 import Breadcrumbs from '../components/Breadcrumbs';
 import StatusBadge from '../components/StatusBadge';
 import { DetailSkeleton } from '../components/Skeleton';
@@ -37,7 +37,7 @@ function SessionNode({ session, ns, agentName }: { session: TeamSession; ns: str
           {session.name}
         </Link>
         <StatusBadge phase={session.phase} />
-        {session.engine && <span className="text-xs font-mono text-stone-400">{session.engine}</span>}
+        {session.engine && <span className="text-xs font-mono text-stone-400">{engineDisplayName(session.engine)}</span>}
         {(session.restarts ?? 0) > 0 && (
           <span className="text-xs text-stone-400">{session.restarts} restarts</span>
         )}

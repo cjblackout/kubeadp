@@ -105,7 +105,7 @@ pub fn prune_single_job_opts_to(
 
     // Re-load the row before any destructive step: `run` snapshots terminal
     // jobs up front, and a concurrent `retry` (which reuses this row, bumps
-    // retry_count, marks it running and relaunches agy in the same worktree)
+    // retry_count, marks it running and relaunches antigravity in the same worktree)
     // can land between the snapshot and this prune. Destroying the
     // worktree/branch/row would kill the new attempt, so skip if the row is
     // already gone or its state changed (same re-check as `clean.rs`).
@@ -389,15 +389,15 @@ pub fn prune_single_job_opts_to(
 
     // 3. Conversation artifacts
     if let Some(conversation_id) = job.conversation_id.as_deref() {
-        match crate::core::agy_cleanup::default_antigravity_dir() {
+        match crate::core::antigravity_cleanup::default_antigravity_dir() {
             Some(root) => {
-                crate::core::agy_cleanup::cleanup_conversation(&root, conversation_id);
+                crate::core::antigravity_cleanup::cleanup_conversation(&root, conversation_id);
                 actually_removed.push("conversation".to_string());
             }
             None => {
                 emit(
                     true,
-                    "Warning: could not resolve home directory; skipping agy conversation cleanup"
+                    "Warning: could not resolve home directory; skipping antigravity conversation cleanup"
                         .to_string(),
                 );
             }

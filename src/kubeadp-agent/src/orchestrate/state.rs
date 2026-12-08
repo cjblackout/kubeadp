@@ -53,7 +53,7 @@ pub struct SessionState {
     pub last_exit_reason: Option<String>,
     pub status: SessionStatus,
     pub last_health_result: Option<String>,
-    /// The engine this session runs on (`"claude"`, `"agy"`, ...). `None`
+    /// The engine this session runs on (`"claude"`, `"antigravity"`, ...). `None`
     /// for sessions created before engine selection existed (they are claude
     /// sessions by definition). Resolved from request > config > role default
     /// at start (E1 §3.1) and persisted so the session survives a
@@ -362,15 +362,15 @@ mod tests {
         let root = test_state_root("roundtrip");
 
         let mut state = sample_state(42);
-        let mut sess = SessionState::new("agy-sess".to_string());
+        let mut sess = SessionState::new("antigravity-sess".to_string());
         sess.status = SessionStatus::Backoff;
-        sess.engine = Some("agy".to_string());
+        sess.engine = Some("antigravity".to_string());
         sess.restart_count = 7;
         sess.last_exit_reason = Some("exit: 1".to_string());
         sess.start_time = Some("2026-01-01T00:00:00Z".to_string());
         sess.start_time_epoch = Some(1234);
         sess.uptime_secs = Some(42.5);
-        state.sessions.insert("agy-sess".to_string(), sess);
+        state.sessions.insert("antigravity-sess".to_string(), sess);
 
         save_supervisor_state(&root, &state).expect("save must succeed");
         assert!(state_db_path(&root).exists());
@@ -382,13 +382,18 @@ mod tests {
         assert_eq!(read.status, "running");
         assert_eq!(read.sessions["sess1"].status, SessionStatus::Running);
         assert_eq!(read.sessions["sess1"].pid, Some(1001));
-        assert_eq!(read.sessions["agy-sess"].engine.as_deref(), Some("agy"));
-        assert_eq!(read.sessions["agy-sess"].restart_count, 7);
         assert_eq!(
-            read.sessions["agy-sess"].last_exit_reason.as_deref(),
+            read.sessions["antigravity-sess"].engine.as_deref(),
+            Some("antigravity")
+        );
+        assert_eq!(read.sessions["antigravity-sess"].restart_count, 7);
+        assert_eq!(
+            read.sessions["antigravity-sess"]
+                .last_exit_reason
+                .as_deref(),
             Some("exit: 1")
         );
-        assert_eq!(read.sessions["agy-sess"].uptime_secs, Some(42.5));
+        assert_eq!(read.sessions["antigravity-sess"].uptime_secs, Some(42.5));
 
         let _ = fs::remove_dir_all(&root);
     }

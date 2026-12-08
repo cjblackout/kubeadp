@@ -29,7 +29,7 @@ class CaseSpec:
     journey: str
     description: str
     run: Callable[["Context", str], None]
-    engines: List[str] = field(default_factory=lambda: ["agy", "claude", "opencode"])
+    engines: List[str] = field(default_factory=lambda: ["antigravity", "claude", "opencode"])
     capabilities: List[str] = field(default_factory=list)
 
     @property

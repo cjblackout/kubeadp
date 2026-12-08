@@ -158,6 +158,29 @@ def run_health_ready(ctx, engine):
     ctx.assert_eq("ready.status", (body or {}).get("status"), "ok")
 
 
+def run_engine_enum_admission(ctx, engine):
+    name = f"j11-eng-{engine}"
+    accepted = False
+    try:
+        ctx.env.cluster.create_agent(
+            name, _ns(ctx), {"engine": engine, "workspaceDir": "/workspace"}
+        )
+        accepted = True
+    except Exception:
+        accepted = False
+    ctx.assert_true("valid.engine.accepted", accepted, f"valid engine {engine} accepted")
+    rejected = False
+    try:
+        ctx.env.cluster.create_agent(
+            f"j11-eng-bad-{engine}",
+            _ns(ctx),
+            {"engine": "unknown-engine", "workspaceDir": "/workspace"},
+        )
+    except Exception:
+        rejected = True
+    ctx.assert_true("unknown.engine.rejected", rejected, "unknown engine rejected at admission")
+
+
 CASES = [
     CaseSpec(case_id="J11-01", title="smallest CPU limit round-trips to the Agent CRD",
              journey="J11",
@@ -179,4 +202,9 @@ CASES = [
               description="GET /health -> 200 {status:ok, version:<non-empty build version>}; "
                           "GET /ready -> 200 {status:ok}",
               run=run_health_ready),
+    CaseSpec(case_id="J11-05", title="Agent.spec.engine accepts declared set and refuses unknown",
+             journey="J11",
+             description="each engine id of the declared set is accepted for Agent.spec.engine "
+                         "and an unknown engine value is refused at admission",
+             run=run_engine_enum_admission),
 ]

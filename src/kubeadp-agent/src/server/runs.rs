@@ -106,7 +106,7 @@ fn resolve_run_control(
 /// The job surface (`/api/v1/jobs/{id}/...`) resolves the job row on demand
 /// ([`crate::core::job::JobMetadata::resolve`], prefix-tolerant) and builds
 /// the trait `Run` from it; the engine is the row's recorded engine (falling
-/// back to the config's job default, then "agy" for rows written before
+/// back to the config's job default, then "antigravity" for rows written before
 /// engine selection existed). No in-memory registry is consulted, so the
 /// routes keep working across process restarts and agree with `status`/
 /// `retry`/`kill`, which all resolve the row the same way.
@@ -311,7 +311,7 @@ pub async fn permissions_run(
 //
 // The job surface resolves the job row on demand (prefix-tolerant) and gates
 // on the recorded engine's reported capability; the same emulation wrapper
-// the run surface uses fronts the endpoint, so claude/agy jobs answer
+// the run surface uses fronts the endpoint, so claude/antigravity jobs answer
 // interrupt/pause/message/fork/compact/revert/todo with real behaviour --
 // never 501 because of the engine. `/api/v1/runs/{id}/*` resolves no runs in
 // production (the run registry is populated only by tests); the job-scoped

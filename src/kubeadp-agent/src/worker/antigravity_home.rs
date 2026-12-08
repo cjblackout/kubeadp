@@ -1,11 +1,11 @@
-//! Self-healing setup of agy's home directory.
+//! Self-healing setup of antigravity's home directory.
 //!
 //! A ConfigMap file mounted with a `subPath` under `~/.gemini/config` makes the kubelet
-//! create the missing parent directories as root, after which agy (running as the server's
+//! create the missing parent directories as root, after which antigravity (running as the server's
 //! uid) cannot create `~/.gemini/config/projects` or `~/.gemini/antigravity-cli`. When the
-//! MCP config is mounted at a neutral path (`AGENT_RUN_AGY_MCP_SOURCE`) this module creates
+//! MCP config is mounted at a neutral path (`AGENT_RUN_ANTIGRAVITY_MCP_SOURCE`) this module creates
 //! the `.gemini` tree itself, as the server's uid, and installs the config there. It only
-//! creates missing directories and rewrites `mcp_config.json`; agy's credentials under
+//! creates missing directories and rewrites `mcp_config.json`; antigravity's credentials under
 //! `~/.gemini/antigravity-cli` are never touched.
 //!
 //! When the config key `a2a_mcp_enabled` (`AGENT_RUN_A2A_MCP_ENABLED`) is set, an `a2a`
@@ -37,7 +37,7 @@ pub fn a2a_mcp_command() -> Vec<String> {
 /// server is enabled (`a2a_mcp_enabled`, see [`A2A_MCP_ENABLED_ENV`]), the sourced
 /// servers are merged with an `a2a` entry pointing at the current executable before the
 /// write (keep other servers, idempotent, nothing secret).
-pub fn prepare_agy_home(home: &Path, mcp_source: Option<&Path>) -> Result<(), String> {
+pub fn prepare_antigravity_home(home: &Path, mcp_source: Option<&Path>) -> Result<(), String> {
     let config_dir = home.join(".gemini").join("config");
     fs::create_dir_all(&config_dir).map_err(|e| {
         format!(
@@ -139,7 +139,7 @@ mod tests {
         let src = t.path().join("src.json");
         fs::write(&src, b"{\"mcpServers\":{}}").unwrap();
         let home = t.path().join("home");
-        prepare_agy_home(&home, Some(&src)).unwrap();
+        prepare_antigravity_home(&home, Some(&src)).unwrap();
         let got = fs::read(home.join(".gemini/config/mcp_config.json")).unwrap();
         assert_eq!(got, b"{\"mcpServers\":{}}");
     }
@@ -153,7 +153,7 @@ mod tests {
         fs::write(home.join(".gemini/config/mcp_config.json"), b"stale").unwrap();
         let src = t.path().join("src.json");
         fs::write(&src, b"fresh").unwrap();
-        prepare_agy_home(&home, Some(&src)).unwrap();
+        prepare_antigravity_home(&home, Some(&src)).unwrap();
         assert_eq!(
             fs::read(home.join(".gemini/config/mcp_config.json")).unwrap(),
             b"fresh"
@@ -164,7 +164,7 @@ mod tests {
     fn unset_source_only_creates_the_dirs() {
         let _guard = lock_env();
         let t = tempfile::tempdir().unwrap();
-        prepare_agy_home(t.path(), None).unwrap();
+        prepare_antigravity_home(t.path(), None).unwrap();
         assert!(t.path().join(".gemini/config").is_dir());
         assert!(!t.path().join(".gemini/config/mcp_config.json").exists());
     }
@@ -173,19 +173,20 @@ mod tests {
     fn missing_source_is_an_error_but_dirs_exist() {
         let _guard = lock_env();
         let t = tempfile::tempdir().unwrap();
-        let err = prepare_agy_home(t.path(), Some(&t.path().join("nope.json"))).unwrap_err();
+        let err =
+            prepare_antigravity_home(t.path(), Some(&t.path().join("nope.json"))).unwrap_err();
         assert!(err.contains("cannot read MCP config source"));
         assert!(t.path().join(".gemini/config").is_dir());
     }
 
     #[test]
-    fn leaves_agy_credentials_alone() {
+    fn leaves_antigravity_credentials_alone() {
         let _guard = lock_env();
         let t = tempfile::tempdir().unwrap();
         let cli = t.path().join(".gemini/antigravity-cli");
         fs::create_dir_all(&cli).unwrap();
         fs::write(cli.join("antigravity-oauth-token"), b"secret").unwrap();
-        prepare_agy_home(t.path(), None).unwrap();
+        prepare_antigravity_home(t.path(), None).unwrap();
         assert_eq!(
             fs::read(cli.join("antigravity-oauth-token")).unwrap(),
             b"secret"
@@ -263,7 +264,7 @@ mod tests {
     }
 
     #[test]
-    fn prepare_agy_home_merges_a2a_when_enabled_and_is_noop_when_disabled() {
+    fn prepare_antigravity_home_merges_a2a_when_enabled_and_is_noop_when_disabled() {
         let _guard = lock_env();
         let t = tempfile::tempdir().unwrap();
         let src = t.path().join("src.json");
@@ -272,14 +273,14 @@ mod tests {
 
         // Disabled (default): the source is copied verbatim, no a2a entry.
         let home_off = t.path().join("home-off");
-        prepare_agy_home(&home_off, Some(&src)).unwrap();
+        prepare_antigravity_home(&home_off, Some(&src)).unwrap();
         let off = fs::read(home_off.join(".gemini/config/mcp_config.json")).unwrap();
         assert_eq!(off, source_json.as_bytes());
 
         // Enabled: the a2a entry is merged in, other servers kept, no secret.
         std::env::set_var(A2A_MCP_ENABLED_ENV, "true");
         let home_on = t.path().join("home-on");
-        prepare_agy_home(&home_on, Some(&src)).unwrap();
+        prepare_antigravity_home(&home_on, Some(&src)).unwrap();
         let on = fs::read(home_on.join(".gemini/config/mcp_config.json")).unwrap();
         let doc: serde_json::Value = serde_json::from_slice(&on).unwrap();
         assert_eq!(doc["mcpServers"]["keep"]["serverUrl"], "http://k/mcp");
@@ -287,7 +288,7 @@ mod tests {
         // Re-run with the same config is a no-op (byte-identical file).
         let tmp = home_on.join(".gemini/config/mcp_config.json");
         let before = fs::read(&tmp).unwrap();
-        prepare_agy_home(&home_on, Some(&src)).unwrap();
+        prepare_antigravity_home(&home_on, Some(&src)).unwrap();
         let after = fs::read(&tmp).unwrap();
         assert_eq!(before, after, "idempotent write");
         std::env::remove_var(A2A_MCP_ENABLED_ENV);

@@ -92,7 +92,7 @@ class FakeSessionBackend:
         """Simulate the agentsession controller: converge status from the spec
         + the owning Agent (internal/controller/agentsession_controller.go)."""
         agent = self._agent((crd["spec"]["agentRef"] or {}).get("name", "")) or {}
-        engine = (agent.get("spec") or {}).get("engine", "") or "agy"
+        engine = (agent.get("spec") or {}).get("engine", "") or "antigravity"
         crd["status"].update({
             "phase": "Pending",
             "engine": engine,

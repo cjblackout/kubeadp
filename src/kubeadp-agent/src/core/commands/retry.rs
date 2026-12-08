@@ -5,7 +5,7 @@ use serde_json::json;
 use std::fs::OpenOptions;
 use std::io::Write;
 
-use crate::core::agy_conversations;
+use crate::core::antigravity_conversations;
 use crate::core::args::{HindsightFlag, RetryArgs};
 use crate::core::commands::start::check_parallel_limit;
 use crate::core::config::Config;
@@ -23,15 +23,17 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
     let mut meta = JobMetadata::resolve(&config.state_root, &args.job_id)?;
 
     // The engine this job runs on: the recorded engine, else the job role
-    // default (a `None` row is agy by the legacy-row convention). Drives
+    // default (a `None` row is antigravity by the legacy-row convention). Drives
     // engine-specific conversation recovery, the E4 drain and quota
     // admission below.
     #[cfg(feature = "engine")]
     let job_engine: std::sync::Arc<dyn crate::engine::Engine> = {
         let registry = crate::engine::EngineRegistry::with_builtin(config);
-        registry
-            .for_job(&meta)
-            .unwrap_or_else(|_| registry.engine("agy").expect("agy is a builtin engine"))
+        registry.for_job(&meta).unwrap_or_else(|_| {
+            registry
+                .engine("antigravity")
+                .expect("antigravity is a builtin engine")
+        })
     };
     let status = compute_status(&meta, &config.state_root);
 
@@ -137,7 +139,7 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
     }
 
     // A git-sync repo re-init can orphan this worktree: re-attach it before
-    // the new agy run does any git work in it (no-op when healthy).
+    // the new antigravity run does any git work in it (no-op when healthy).
     crate::core::repos::auto_repair_worktree(config, &meta);
 
     // Validate the follow-up prompt before any job state changes: the size
@@ -178,7 +180,7 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
     let fork_fresh = meta.forked_from.is_some() && meta.conversation_id.is_none();
 
     // Look for a conversation ID from the previous run if not already
-    // recorded. Dispatched through the job's engine: agy and opencode
+    // recorded. Dispatched through the job's engine: antigravity and opencode
     // parse their run log, claude keeps its row-only convention. A fresh
     // fork deliberately has none and must not be refused for it.
     if !fork_fresh && meta.conversation_id.is_none() {
@@ -196,19 +198,19 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
     }
 
     // No conversation ID in the row and none in the log: the final JSON line
-    // never landed (agy was killed mid-run). Before refusing, search agy's
+    // never landed (antigravity was killed mid-run). Before refusing, search antigravity's
     // own conversation store for the conversation this prompt started; a
     // recovered ID is only used when exactly one candidate conversation
-    // contains the prompt (never a guess). The store lives under agy's home,
-    // so this recovery only applies to agy jobs.
+    // contains the prompt (never a guess). The store lives under antigravity's home,
+    // so this recovery only applies to antigravity jobs.
     #[cfg(feature = "engine")]
-    let is_agy_job = job_engine.id() == "agy";
+    let is_antigravity_job = job_engine.id() == "antigravity";
     #[cfg(not(feature = "engine"))]
-    let is_agy_job = meta.engine.is_none() || meta.engine.as_deref() == Some("agy");
-    let mut searched_agy_store = false;
-    if meta.conversation_id.is_none() && is_agy_job {
+    let is_antigravity_job = meta.engine.is_none() || meta.engine.as_deref() == Some("antigravity");
+    let mut searched_antigravity_store = false;
+    if meta.conversation_id.is_none() && is_antigravity_job {
         // The conversation on disk was started by the ORIGINAL prompt
-        // (a follow-up prompt was never sent to agy), so the marker always
+        // (a follow-up prompt was never sent to antigravity), so the marker always
         // comes from the stored prompt, not from `--prompt`.
         //
         // Jobs whose stored prompt carries this job's reference line
@@ -219,21 +221,22 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
         // legacy 80-byte prompt prefix (the same conservative
         // single-match/claimed/created-window scan as before).
         if let Some(marker) =
-            agy_conversations::recovery_marker_for(&meta.resolved_prompt, &meta.job_id)
+            antigravity_conversations::recovery_marker_for(&meta.resolved_prompt, &meta.job_id)
         {
-            if let Some(dir) =
-                agy_conversations::effective_conversations_dir(config.agy_home.as_deref())
-            {
-                searched_agy_store = true;
-                let claimed = agy_conversations::claimed_conversation_ids(&config.state_root);
-                if let Some(conv_id) = agy_conversations::find_conversation_id(
+            if let Some(dir) = antigravity_conversations::effective_conversations_dir(
+                config.antigravity_home.as_deref(),
+            ) {
+                searched_antigravity_store = true;
+                let claimed =
+                    antigravity_conversations::claimed_conversation_ids(&config.state_root);
+                if let Some(conv_id) = antigravity_conversations::find_conversation_id(
                     &dir,
                     &marker,
                     std::time::SystemTime::from(meta.created_at),
                     &claimed,
                 ) {
                     output.push_out(format!(
-                        "Recovered conversation ID '{}' from agy's conversation files.",
+                        "Recovered conversation ID '{}' from antigravity's conversation files.",
                         conv_id
                     ));
                     // Targeted single-column UPDATE (no-op if an ID was
@@ -254,18 +257,18 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
     }
 
     // When no conversation ID was captured, agent-run cannot automatically resume the session:
-    // bare `agy --continue` (without -p) opens an interactive session picker requiring a TTY (which
+    // bare `antigravity --continue` (without -p) opens an interactive session picker requiring a TTY (which
     // fails in detached background runs), and agent-run does not currently implement headless session
     // resolution without an explicit conversation ID. Refuse cleanly here rather than launching
     // a background process that cannot proceed. A fresh fork is the one deliberate
     // exception: it starts a fresh conversation instead of resuming one.
     if !fork_fresh && meta.conversation_id.is_none() {
-        // Only claim the store search actually ran: it is agy-specific, and
+        // Only claim the store search actually ran: it is antigravity-specific, and
         // a claude/opencode job was never searched.
-        let message = if searched_agy_store {
+        let message = if searched_antigravity_store {
             format!(
                 "Cannot retry job '{}': no conversation ID was captured from the previous run \
-                  (also searched agy's conversation files), and \
+                  (also searched antigravity's conversation files), and \
                   agent-run currently requires an explicit conversation ID to resume a session headlessly. \
                   This job cannot be resumed automatically; inspect its log with 'agent-run log {}' and \
                   start a fresh job with 'agent-run start' instead.",
@@ -311,7 +314,7 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
     let prompt_text = match &args.prompt {
         Some(follow_up) => extract_prompt_text(follow_up, true),
         None => extract_prompt_text(
-            agy_conversations::strip_ref_line(
+            antigravity_conversations::strip_ref_line(
                 meta.retry_prompt
                     .as_deref()
                     .unwrap_or(&meta.resolved_prompt),
@@ -408,8 +411,11 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
     // AFTER `claim_retry_attempt` has already marked the row running --
     // bailing here, before the claim, keeps the row untouched.
     if let Some(final_prompt) = retry_prompt.as_deref() {
-        let with_ref =
-            agy_conversations::normalize_ref_prompt(final_prompt, &meta.job_id, meta.retry_count);
+        let with_ref = antigravity_conversations::normalize_ref_prompt(
+            final_prompt,
+            &meta.job_id,
+            meta.retry_count,
+        );
         if with_ref.len() > PROMPT_ARGV_MAX_BYTES {
             bail!(
                 "prompt is {} bytes, longer than the {} byte limit for a single turn prompt; provide the prompt via a file (@path) or shorten it",
@@ -456,7 +462,8 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
     // `meta.retry_count` holds this attempt's number (bumped above, ahead of
     // the claim).
     if let Some(text) = &mut retry_prompt {
-        *text = agy_conversations::normalize_ref_prompt(text, &meta.job_id, meta.retry_count);
+        *text =
+            antigravity_conversations::normalize_ref_prompt(text, &meta.job_id, meta.retry_count);
     }
 
     meta.status = Some(JobStatus::Running);
@@ -519,7 +526,7 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
             .engine
             .as_deref()
             .or(config.default_engine.as_deref())
-            .unwrap_or("agy");
+            .unwrap_or("antigravity");
         let quota_model = meta.model.as_deref().or(config.default_model.as_deref());
         let quota_decision = crate::core::quota::admit(config, quota_engine, quota_model);
         if !quota_decision.allowed {
@@ -573,7 +580,7 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
 ///
 /// Two concurrent `retry` invocations both pass the terminal-status gate from
 /// the same stale read of the row; left unchecked, each would bump
-/// retry_count in memory and launch a monitor thread, so two agy processes
+/// retry_count in memory and launch a monitor thread, so two antigravity processes
 /// run on the same worktree (the last full-row save wins). The single-row
 /// conditional UPDATE -- guarded on the retry_count the caller read -- makes
 /// at most one claim succeed: a competing claim bumps retry_count, so the
@@ -811,7 +818,7 @@ mod tests {
             state_root: temp.path().join("state"),
             repos_root: temp.path().join("ws").join(".agent-repos"),
             workspace_root: temp.path().join("ws"),
-            agy_path: temp.path().join("fake-agy"),
+            antigravity_path: temp.path().join("fake-antigravity"),
             max_parallel: 4,
             ..Default::default()
         };
@@ -826,14 +833,14 @@ mod tests {
         );
         // The fresh FORK record (no conversation of its own).
         save_fork_job(&config.state_root, "ffork2", "fsrc", &forkwt);
-        fake_agy(&config.agy_path, &forkwt, "forked turn");
+        fake_antigravity(&config.antigravity_path, &forkwt, "forked turn");
 
         const PROMPT: &str = "now continue the build";
         let output = run(&config, &retry_args("ffork2", Some(PROMPT)))
             .expect("a fork retried with a prompt must launch a fresh conversation");
         assert!(
             output.data["pid"].is_u64(),
-            "the launch must report the agy pid, got: {}",
+            "the launch must report the antigravity pid, got: {}",
             output.data
         );
 
@@ -1097,12 +1104,12 @@ mod tests {
         }
     }
 
-    /// Writes an executable fake `agy` whose recorded argv lands in
+    /// Writes an executable fake `antigravity` whose recorded argv lands in
     /// `worktree/argv.txt` and whose recorded stdin (the framed prompt line,
     /// one element per line plus the first stdin line) lands in
     /// `worktree/stdin.txt` (the runner sets the child's cwd to the worktree)
     /// and which then emits a structured SUCCESS line for its turn.
-    fn fake_agy(bin: &std::path::Path, worktree: &std::path::Path, response: &str) {
+    fn fake_antigravity(bin: &std::path::Path, worktree: &std::path::Path, response: &str) {
         std::fs::write(
             bin,
             format!(
@@ -1116,14 +1123,14 @@ mod tests {
         std::fs::set_permissions(bin, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
-    /// Decodes the framed first stdin line the fake agy recorded into
+    /// Decodes the framed first stdin line the fake antigravity recorded into
     /// `worktree/stdin.txt` and returns its user message content. The runner
     /// sends the turn prompt as a `{"event":"user","message":{"content":..}}`
     /// line (one physical line; embedded newlines are JSON-escaped), so the
     /// content is compared after decoding, never as a raw substring.
     fn framed_first_stdin_content(worktree: &std::path::Path) -> String {
         let raw = std::fs::read_to_string(worktree.join("stdin.txt"))
-            .expect("the fake agy must record its stdin");
+            .expect("the fake antigravity must record its stdin");
         let v: serde_json::Value =
             serde_json::from_str(raw.trim_end()).expect("the framed first stdin line must be JSON");
         assert_eq!(
@@ -1148,7 +1155,7 @@ mod tests {
             state_root: temp.path().join("state"),
             repos_root: temp.path().join("ws").join(".agent-repos"),
             workspace_root: temp.path().join("ws"),
-            agy_path: temp.path().join("fake-agy"),
+            antigravity_path: temp.path().join("fake-antigravity"),
             claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
@@ -1204,14 +1211,14 @@ mod tests {
         let temp = tempdir().unwrap();
         let worktree = temp.path().join("wt");
         std::fs::create_dir_all(&worktree).unwrap();
-        // agy_home points at a dir without a conversation store: recovery
+        // antigravity_home points at a dir without a conversation store: recovery
         // must find nothing and stay a no-op, and the test must not depend
         // on whatever lives in the real process home.
         let config = Config {
             state_root: temp.path().join("state"),
             repos_root: temp.path().join("ws").join(".agent-repos"),
             workspace_root: temp.path().join("ws"),
-            agy_home: Some(temp.path().join("no-agy-home")),
+            antigravity_home: Some(temp.path().join("no-antigravity-home")),
             ..Default::default()
         };
         save_job(
@@ -1237,23 +1244,23 @@ mod tests {
     }
 
     #[test]
-    fn test_retry_recovers_conversation_id_from_agy_files() {
+    fn test_retry_recovers_conversation_id_from_antigravity_files() {
         // Simulates the abrupt-kill rollout case: the row carries no
-        // conversation id, the log is empty (agy never wrote its final JSON
-        // line), but agy persisted the conversation to disk. The retry must
-        // recover the ID from agy's conversation files and proceed.
+        // conversation id, the log is empty (antigravity never wrote its final JSON
+        // line), but antigravity persisted the conversation to disk. The retry must
+        // recover the ID from antigravity's conversation files and proceed.
         let temp = tempdir().unwrap();
         let worktree = temp.path().join("wt");
         std::fs::create_dir_all(&worktree).unwrap();
-        let home = temp.path().join("agy-home");
+        let home = temp.path().join("antigravity-home");
         let config = Config {
             state_root: temp.path().join("state"),
             repos_root: temp.path().join("ws").join(".agent-repos"),
             workspace_root: temp.path().join("ws"),
-            agy_path: temp.path().join("fake-agy"),
+            antigravity_path: temp.path().join("fake-antigravity"),
             claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
-            agy_home: Some(home.clone()),
+            antigravity_home: Some(home.clone()),
             max_parallel: 4,
             ..Default::default()
         };
@@ -1275,8 +1282,8 @@ mod tests {
         }
         std::fs::write(&log_path, "").unwrap();
 
-        // agy's conversation store: the job's conversation (its steps payload
-        // holds the prompt, framed like agy's protobuf blobs) plus a
+        // antigravity's conversation store: the job's conversation (its steps payload
+        // holds the prompt, framed like antigravity's protobuf blobs) plus a
         // distractor conversation from a different job.
         let conv_dir = home
             .join(".gemini")
@@ -1290,7 +1297,7 @@ mod tests {
         recovered_db
             .execute_batch("CREATE TABLE steps (idx INTEGER, step_payload BLOB);")
             .unwrap();
-        // The payload frames the prompt like agy's protobuf blobs.
+        // The payload frames the prompt like antigravity's protobuf blobs.
         recovered_db
             .execute(
                 "INSERT INTO steps (idx, step_payload) VALUES (1, ?1)",
@@ -1308,7 +1315,7 @@ mod tests {
             )
             .unwrap();
 
-        fake_agy(&config.agy_path, &worktree, "recovered-turn");
+        fake_antigravity(&config.antigravity_path, &worktree, "recovered-turn");
         let out = run(&config, &retry_args("jlost", None))
             .expect("retry must succeed via the recovered conversation id");
         assert!(
@@ -1331,7 +1338,7 @@ mod tests {
             "the retry proceeds normally (claim applied)"
         );
 
-        // And agy itself must be launched with the recovered id.
+        // And antigravity itself must be launched with the recovered id.
         let argv = worktree.join("argv.txt");
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         let text = loop {
@@ -1342,13 +1349,13 @@ mod tests {
             }
             assert!(
                 std::time::Instant::now() < deadline,
-                "the fake agy never recorded its argv"
+                "the fake antigravity never recorded its argv"
             );
             std::thread::sleep(std::time::Duration::from_millis(50));
         };
         assert!(
             text.lines().any(|l| l == recovered),
-            "agy must receive --conversation <recovered id>, argv: {text}"
+            "antigravity must receive --conversation <recovered id>, argv: {text}"
         );
     }
 
@@ -1436,7 +1443,7 @@ mod tests {
         let worktree = temp.path().join("wt");
         std::fs::create_dir_all(&worktree).unwrap();
         let (config, log_path) = save_done_job(&temp, "jdone2", &worktree);
-        fake_agy(&config.agy_path, &worktree, "follow-up ok");
+        fake_antigravity(&config.antigravity_path, &worktree, "follow-up ok");
 
         const CONV: &str = "550e8400-e29b-41d4-a716-446655440000";
         const PROMPT: &str = "now fix the flake";
@@ -1444,7 +1451,7 @@ mod tests {
             .expect("a follow-up on a done job must launch");
         assert!(
             output.data["pid"].is_u64(),
-            "the launch must report the agy pid, got: {}",
+            "the launch must report the antigravity pid, got: {}",
             output.data
         );
 
@@ -1465,7 +1472,7 @@ mod tests {
         );
         assert_eq!(after.conversation_id.as_deref(), Some(CONV));
 
-        // Wait for the fake agy's turn to land in the log.
+        // Wait for the fake antigravity's turn to land in the log.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
         let log_content;
         loop {
@@ -1513,7 +1520,7 @@ mod tests {
             "result must show the last turn's response"
         );
 
-        // Once the fake agy is reaped the job classifies from the new attempt.
+        // Once the fake antigravity is reaped the job classifies from the new attempt.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
         loop {
             if compute_status(&after, &config.state_root) == JobStatus::Done {
@@ -1526,7 +1533,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
 
-        // The fake agy received the conversation id and the NEW prompt text.
+        // The fake antigravity received the conversation id and the NEW prompt text.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         let argv = loop {
             if let Ok(s) = std::fs::read_to_string(worktree.join("argv.txt")) {
@@ -1534,7 +1541,7 @@ mod tests {
             }
             assert!(
                 std::time::Instant::now() < deadline,
-                "the fake agy never recorded its argv"
+                "the fake antigravity never recorded its argv"
             );
             std::thread::sleep(std::time::Duration::from_millis(50));
         };
@@ -1571,7 +1578,7 @@ mod tests {
             state_root: temp.path().join("state"),
             repos_root: temp.path().join("ws").join(".agent-repos"),
             workspace_root: temp.path().join("ws"),
-            agy_path: temp.path().join("fake-agy"),
+            antigravity_path: temp.path().join("fake-antigravity"),
             claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
@@ -1589,7 +1596,7 @@ mod tests {
         if let Some(parent) = log_path.parent() {
             std::fs::create_dir_all(parent).unwrap();
         }
-        fake_agy(&config.agy_path, &worktree, "retried");
+        fake_antigravity(&config.antigravity_path, &worktree, "retried");
 
         run(&config, &retry_args("jfail", None))
             .expect("a plain retry of a failed job must launch");
@@ -1638,7 +1645,7 @@ mod tests {
             }
             assert!(
                 std::time::Instant::now() < deadline,
-                "the fake agy never recorded its argv"
+                "the fake antigravity never recorded its argv"
             );
             std::thread::sleep(std::time::Duration::from_millis(50));
         };
@@ -1673,7 +1680,7 @@ mod tests {
             state_root: temp.path().join("state"),
             repos_root: temp.path().join("ws").join(".agent-repos"),
             workspace_root: temp.path().join("ws"),
-            agy_path: temp.path().join("fake-agy"),
+            antigravity_path: temp.path().join("fake-antigravity"),
             claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
@@ -1691,7 +1698,7 @@ mod tests {
         let mut row = JobMetadata::load(&config.state_root, "jfu").unwrap();
         row.retry_prompt = Some("the failed follow-up".to_string());
         row.save(&config.state_root).unwrap();
-        fake_agy(&config.agy_path, &worktree, "retried follow-up");
+        fake_antigravity(&config.antigravity_path, &worktree, "retried follow-up");
 
         run(&config, &retry_args("jfu", None))
             .expect("a plain retry after a failed follow-up must launch");
@@ -1706,7 +1713,7 @@ mod tests {
         );
         assert_eq!(after.retry_count, 1);
 
-        // The fake agy must actually receive the retry prompt via -p.
+        // The fake antigravity must actually receive the retry prompt via -p.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         let argv = loop {
             if let Ok(s) = std::fs::read_to_string(worktree.join("argv.txt")) {
@@ -1714,7 +1721,7 @@ mod tests {
             }
             assert!(
                 std::time::Instant::now() < deadline,
-                "the fake agy never recorded its argv"
+                "the fake antigravity never recorded its argv"
             );
             std::thread::sleep(std::time::Duration::from_millis(50));
         };
@@ -1746,7 +1753,7 @@ mod tests {
             state_root: temp.path().join("state"),
             repos_root: temp.path().join("ws").join(".agent-repos"),
             workspace_root: temp.path().join("ws"),
-            agy_path: temp.path().join("fake-agy"),
+            antigravity_path: temp.path().join("fake-antigravity"),
             claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             hindsight_bank: Some("bank-h".to_string()),
@@ -1769,7 +1776,7 @@ mod tests {
         if let Some(parent) = log_path.parent() {
             std::fs::create_dir_all(parent).unwrap();
         }
-        fake_agy(&config.agy_path, &worktree, "recalled turn");
+        fake_antigravity(&config.antigravity_path, &worktree, "recalled turn");
 
         // Fake hindsight: records the query it was asked for and answers with
         // one recalled memory.
@@ -1816,7 +1823,7 @@ mod tests {
         // stamped with this attempt's reference line (turn 1).
         let after = JobMetadata::load(&config.state_root, "jrecall").unwrap();
         let expected = prepend_recalled_context("recalled fact", PROMPT);
-        let stamped = agy_conversations::normalize_ref_prompt(&expected, "jrecall", 1);
+        let stamped = antigravity_conversations::normalize_ref_prompt(&expected, "jrecall", 1);
         assert_eq!(after.retry_prompt.as_deref(), Some(stamped.as_str()));
     }
 
@@ -1834,7 +1841,7 @@ mod tests {
             state_root: temp.path().join("state"),
             repos_root: temp.path().join("ws").join(".agent-repos"),
             workspace_root: temp.path().join("ws"),
-            agy_path: temp.path().join("fake-agy"),
+            antigravity_path: temp.path().join("fake-antigravity"),
             claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             hindsight_bank: Some("bank-big".to_string()),
@@ -1933,7 +1940,7 @@ mod tests {
             hindsight_auto_retain: true,
             ..config
         };
-        fake_agy(&config.agy_path, &worktree, "follow-up ok");
+        fake_antigravity(&config.antigravity_path, &worktree, "follow-up ok");
 
         let mut args = retry_args("joff", Some("again"));
         args.hindsight = Some(HindsightFlag::Off);
@@ -1973,7 +1980,7 @@ mod tests {
             state_root: temp.path().join("state"),
             repos_root: temp.path().join("ws").join(".agent-repos"),
             workspace_root: temp.path().join("ws"),
-            agy_path: temp.path().join("fake-agy"),
+            antigravity_path: temp.path().join("fake-antigravity"),
             claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             hindsight_bank: Some(bank.to_string()),
@@ -1998,7 +2005,7 @@ mod tests {
         if let Some(parent) = log_path.parent() {
             std::fs::create_dir_all(parent).unwrap();
         }
-        fake_agy(&config.agy_path, &worktree, "recalled turn");
+        fake_antigravity(&config.antigravity_path, &worktree, "recalled turn");
 
         let hindsight = temp.path().join("fake-hindsight");
         std::fs::write(
@@ -2060,7 +2067,7 @@ mod tests {
         assert_eq!(after.hindsight_query.as_deref(), Some("stored query"));
         // The retry prompt is the recalled context prepended to the follow-up.
         let expected = prepend_recalled_context("recalled fact", PROMPT);
-        let stamped = agy_conversations::normalize_ref_prompt(&expected, "jstored", 1);
+        let stamped = antigravity_conversations::normalize_ref_prompt(&expected, "jstored", 1);
         assert_eq!(after.retry_prompt.as_deref(), Some(stamped.as_str()));
     }
 

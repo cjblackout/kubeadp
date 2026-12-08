@@ -121,7 +121,7 @@ const JOBS_V1_COLUMNS: &[(&str, &str)] = &[
     ("hindsight_query", "TEXT"),
     ("sandbox_info", "TEXT"),
     // Engine selection (E5): an optional TEXT column defaulting to
-    // NULL. NULL rows are the historical agy jobs (the agy engine was the
+    // NULL. NULL rows are the historical antigravity jobs (the antigravity engine was the
     // only driver before engine selection existed) -- `engine` resolves to
     // the configured/role default at read time, so NULL never changes
     // status/retry behaviour.

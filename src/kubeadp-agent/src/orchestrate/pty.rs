@@ -378,7 +378,7 @@ impl PtyInput {
 ///
 /// With `start_time: None` (no anchor ever recorded) the check falls back to
 /// requiring the live process's `/proc/<pid>/cmdline` to still look like a
-/// supervised agent process (claude / agy / the sandbox-exec wrapper), so a
+/// supervised agent process (claude / antigravity / the sandbox-exec wrapper), so a
 /// recycled PID held by an unrelated process is still refused rather than
 /// signalled. Zombies are never considered alive (`core::job::is_pid_alive`).
 pub fn is_same_process(pid: u32, start_time: Option<u64>) -> bool {

@@ -16,7 +16,7 @@ pub const DEFAULT_JOBS_DIR_NAME: &str = ".agent-jobs";
 /// literal `{workspace_root}` is expanded against the resolved workspace
 /// root when the config is loaded.
 pub const DEFAULT_REPOS_ROOT_TEMPLATE: &str = "{workspace_root}/.agent-repos";
-pub const DEFAULT_AGY_PATH: &str = "/usr/local/libexec/agy";
+pub const DEFAULT_ANTIGRAVITY_PATH: &str = "/usr/local/libexec/agy";
 pub const DEFAULT_CLAUDE_PATH: &str = "/usr/local/bin/claude";
 /// Default opencode binary path (resolved from `$PATH` at spawn when the
 /// configured value is a bare name).
@@ -51,20 +51,20 @@ pub const DEFAULT_A2A_INBOX_TTL_SECS: u64 = 3600;
 /// would expire every message almost instantly (dropping all delivery), so
 /// values below the floor are clamped up.
 pub const MIN_A2A_INBOX_TTL_SECS: u64 = 10;
-/// Whether a meshed job is launched in live mode: its `agy` process gets a
+/// Whether a meshed job is launched in live mode: its `antigravity` process gets a
 /// pipe as stdin (`--print "" --input-format stream-json`) and A2A messages
 /// are delivered to the RUNNING job as NDJSON lines over that pipe instead of
 /// killing and resuming it. See [`config::a2a_live_stdin`] for the full
 /// contract; `false` forces the interrupt-and-resume path for every job.
 pub const DEFAULT_A2A_LIVE_STDIN: bool = true;
 /// How long (seconds) a live job's stdin stays open after its last delivered
-/// message / log write before the watchdog closes it (EOF), letting agy finish
+/// message / log write before the watchdog closes it (EOF), letting antigravity finish
 /// the turn and the job go `Done` through the normal classifier.
 /// `0` means never close (the channel lives until the job ends on its own).
 /// Non-zero values below [`MIN_A2A_LIVE_IDLE_SECS`] are clamped up.
 pub const DEFAULT_A2A_LIVE_IDLE_SECS: u64 = 120;
 /// Floor for a non-zero [`config::a2a_live_idle_secs`]: a live channel must
-/// not be closed after a sub-second idle (agy needs time to flush its
+/// not be closed after a sub-second idle (antigravity needs time to flush its
 /// response), so values below this are clamped up. `0` (never close) is
 /// unaffected.
 pub const MIN_A2A_LIVE_IDLE_SECS: u64 = 10;
@@ -90,7 +90,7 @@ pub struct ConfigFile {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub jobs_dir_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub agy_path: Option<String>,
+    pub antigravity_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub claude_path: Option<String>,
     /// `opencode_path` config key (the opencode engine binary).
@@ -236,7 +236,7 @@ pub struct Config {
     pub config_path: Option<PathBuf>,
     pub workspace_root: PathBuf,
     pub jobs_dir_name: String,
-    pub agy_path: PathBuf,
+    pub antigravity_path: PathBuf,
     /// The claude stream-json binary path, used to launch claude jobs (
     /// E5). The union image bakes claude at this path on every pod (worker and
     /// orchestrator). Overridable via `AGENT_RUN_CLAUDE_PATH` / the
@@ -257,11 +257,11 @@ pub struct Config {
     /// Overridable via `AGENT_RUN_REPOS_ROOT`; defaults to
     /// `<workspace_root>/.agent-repos`.
     pub repos_root: PathBuf,
-    /// Optional override of the home directory that holds agy's own state
+    /// Optional override of the home directory that holds antigravity's own state
     /// (`~/.gemini/antigravity-cli`). `None` (the production default) resolves
     /// the home directory at use time; set in tests to point conversation-id
     /// recovery at a temp dir without touching the process environment.
-    pub agy_home: Option<PathBuf>,
+    pub antigravity_home: Option<PathBuf>,
     /// Path granted rw to the sandboxed agent (the policy's `shared_rw`
     /// entry, default `/home/agent`). The default is the production layout.
     /// Overridable so tests can point it at a creatable temp dir when the
@@ -276,10 +276,10 @@ pub struct Config {
     pub max_parallel: u32,
     pub shutdown_grace_secs: u64,
     /// How long `start`/`retry`/`review` wait for the job monitor to confirm
-    /// the spawned agy's PID before declaring the launch failed (seconds).
+    /// the spawned antigravity's PID before declaring the launch failed (seconds).
     /// A launch declared failed cancels its monitor, which kills the
-    /// just-spawned agy (or never spawns it), so a failed launch never leaves
-    /// a running agy behind. Invalid or non-positive values of
+    /// just-spawned antigravity (or never spawns it), so a failed launch never leaves
+    /// a running antigravity behind. Invalid or non-positive values of
     /// `AGENT_RUN_LAUNCH_TIMEOUT_SECS` fall back to the file/default value
     /// with a warning (unlike the fail-loud `AGENT_RUN_GC_MAX_AGE_DAYS` et al).
     pub launch_timeout_secs: u64,
@@ -318,7 +318,7 @@ pub struct Config {
     /// job (see [`DEFAULT_A2A_INTERRUPT_MIN_SECS`]); `0` disables the interval.
     pub a2a_interrupt_min_secs: u64,
     /// Whether a job that belongs to an A2A mesh is launched in live mode: its
-    /// `agy` process reads A2A messages from its stdin pipe (`--print ""
+    /// `antigravity` process reads A2A messages from its stdin pipe (`--print ""
     /// --input-format stream-json`) and an inbound message is delivered to the
     /// RUNNING process as an NDJSON line instead of killing and resuming it.
     /// When this is on, a job is live-eligible only when the worker is itself
@@ -328,7 +328,7 @@ pub struct Config {
     pub a2a_live_stdin: bool,
     /// How long (seconds) a live job's stdin stays open after its last
     /// delivered message / job-log write before the watchdog closes it (EOF),
-    /// letting agy finish the turn and the job go `Done` through the normal
+    /// letting antigravity finish the turn and the job go `Done` through the normal
     /// classifier. `0` means never close. Non-zero values below
     /// [`MIN_A2A_LIVE_IDLE_SECS`] are clamped up.
     pub a2a_live_idle_secs: u64,
@@ -371,7 +371,7 @@ impl Default for Config {
             config_path: default_config_file_path(),
             workspace_root: workspace_root.clone(),
             jobs_dir_name: DEFAULT_JOBS_DIR_NAME.to_string(),
-            agy_path: PathBuf::from(DEFAULT_AGY_PATH),
+            antigravity_path: PathBuf::from(DEFAULT_ANTIGRAVITY_PATH),
             claude_path: PathBuf::from(DEFAULT_CLAUDE_PATH),
             opencode_path: PathBuf::from(DEFAULT_OPENCODE_PATH),
             default_model: None,
@@ -379,7 +379,7 @@ impl Default for Config {
             default_base_branch: DEFAULT_BASE_BRANCH.to_string(),
             state_root,
             repos_root: expand_path(DEFAULT_REPOS_ROOT_TEMPLATE, &workspace_root),
-            agy_home: None,
+            antigravity_home: None,
             sandbox_home: PathBuf::from(DEFAULT_SANDBOX_HOME),
             sandbox_ro_paths: Vec::new(),
             sandbox_env_allow: Vec::new(),
@@ -481,12 +481,12 @@ impl Config {
             .unwrap_or_else(|| DEFAULT_JOBS_DIR_NAME.to_string());
 
         // 5. Resolve binary paths
-        let agy_path_raw = env_vars
-            .get("AGENT_RUN_AGY_PATH")
+        let antigravity_path_raw = env_vars
+            .get("AGENT_RUN_ANTIGRAVITY_PATH")
             .cloned()
-            .or_else(|| file_cfg.agy_path.clone())
-            .unwrap_or_else(|| DEFAULT_AGY_PATH.to_string());
-        let agy_path = expand_path(&agy_path_raw, &workspace_root);
+            .or_else(|| file_cfg.antigravity_path.clone())
+            .unwrap_or_else(|| DEFAULT_ANTIGRAVITY_PATH.to_string());
+        let antigravity_path = expand_path(&antigravity_path_raw, &workspace_root);
 
         let claude_path_raw = env_vars
             .get("AGENT_RUN_CLAUDE_PATH")
@@ -559,9 +559,9 @@ impl Config {
             _ => expand_path(DEFAULT_REPOS_ROOT_TEMPLATE, &workspace_root),
         };
 
-        // 8c. Resolve agy_home (KUBEADP_AGY_HOME override)
-        let agy_home_raw = env_vars.get("KUBEADP_AGY_HOME").cloned();
-        let agy_home = agy_home_raw
+        // 8c. Resolve antigravity_home (KUBEADP_ANTIGRAVITY_HOME override)
+        let antigravity_home_raw = env_vars.get("KUBEADP_ANTIGRAVITY_HOME").cloned();
+        let antigravity_home = antigravity_home_raw
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
             .map(|s| expand_path(&s, &workspace_root));
@@ -718,7 +718,7 @@ impl Config {
         // 10e3. Resolve a2a_live_idle_secs: how long a live job's stdin stays
         // open after its last activity before the watchdog closes it (EOF).
         // `0` (never close) is valid; non-zero values below the floor are
-        // clamped up so a live channel is never closed before agy can flush
+        // clamped up so a live channel is never closed before antigravity can flush
         // its current turn; anything unparseable falls back with a warning.
         let a2a_live_idle_secs = if let Some(env_val) = env_vars
             .get("AGENT_RUN_A2A_LIVE_IDLE_SECS")
@@ -1094,7 +1094,7 @@ impl Config {
             config_path,
             workspace_root,
             jobs_dir_name,
-            agy_path,
+            antigravity_path,
             claude_path,
             opencode_path,
             default_model,
@@ -1102,7 +1102,7 @@ impl Config {
             default_base_branch,
             state_root,
             repos_root,
-            agy_home,
+            antigravity_home,
             sandbox_home,
             sandbox_ro_paths,
             sandbox_env_allow,
@@ -1396,6 +1396,20 @@ mod tests {
     }
 
     #[test]
+    fn test_antigravity_env_override() {
+        let mut env = HashMap::new();
+        env.insert(
+            "AGENT_RUN_ANTIGRAVITY_PATH".to_string(),
+            "/tmp/custom-antigravity".to_string(),
+        );
+        let cfg = Config::load_with_env(&env).expect("load with env");
+        assert_eq!(
+            cfg.antigravity_path,
+            PathBuf::from("/tmp/custom-antigravity")
+        );
+    }
+
+    #[test]
     fn test_default_config() {
         let env = HashMap::new();
         // Isolate from any real ~/.agent-run/config.toml on the test host.
@@ -1403,7 +1417,10 @@ mod tests {
 
         assert_eq!(cfg.workspace_root, PathBuf::from("/workspace"));
         assert_eq!(cfg.jobs_dir_name, ".agent-jobs");
-        assert_eq!(cfg.agy_path, PathBuf::from("/usr/local/libexec/agy"));
+        assert_eq!(
+            cfg.antigravity_path,
+            PathBuf::from("/usr/local/libexec/agy")
+        );
         assert_eq!(cfg.default_base_branch, "main");
         assert_eq!(cfg.gc_max_age_days, 14);
         assert_eq!(cfg.max_parallel, 3);
@@ -1551,7 +1568,10 @@ launch_timeout_secs = 4
         assert_eq!(cfg.default_base_branch, "file-branch");
 
         // DEFAULT used for anything untouched
-        assert_eq!(cfg.agy_path, PathBuf::from("/usr/local/libexec/agy"));
+        assert_eq!(
+            cfg.antigravity_path,
+            PathBuf::from("/usr/local/libexec/agy")
+        );
     }
 
     #[test]
@@ -1617,7 +1637,7 @@ hindsight_profile = "file-profile"
         let serialized = toml::to_string(&file).unwrap();
         assert!(serialized.contains(r#"workspace_root = "/custom""#));
         assert!(serialized.contains("gc_max_age_days = 7"));
-        assert!(!serialized.contains("agy_path"));
+        assert!(!serialized.contains("antigravity_path"));
         assert!(!serialized.contains("hindsight_bank"));
     }
 
@@ -2105,31 +2125,31 @@ no_proxy = "file-no-proxy"
     }
 
     #[test]
-    fn test_kubeadp_agy_home_env_knob() {
+    fn test_kubeadp_antigravity_home_env_knob() {
         let temp_dir = tempdir().unwrap();
         let state_root = temp_dir.path().join("state").to_str().unwrap().to_string();
 
         // 1. Unset by default -> None
         let env_unset = env_with(&[("AGENT_RUN_STATE_ROOT", &state_root)]);
         let cfg = Config::load_with_env(&env_unset).unwrap();
-        assert_eq!(cfg.agy_home, None);
+        assert_eq!(cfg.antigravity_home, None);
 
         // 2. Set to path -> Some(PathBuf)
-        let custom_home = temp_dir.path().join("custom_agy_home");
+        let custom_home = temp_dir.path().join("custom_antigravity_home");
         let env_set = env_with(&[
             ("AGENT_RUN_STATE_ROOT", &state_root),
-            ("KUBEADP_AGY_HOME", custom_home.to_str().unwrap()),
+            ("KUBEADP_ANTIGRAVITY_HOME", custom_home.to_str().unwrap()),
         ]);
         let cfg = Config::load_with_env(&env_set).unwrap();
-        assert_eq!(cfg.agy_home, Some(custom_home));
+        assert_eq!(cfg.antigravity_home, Some(custom_home));
 
         // 3. Whitespace-only -> None
         let env_blank = env_with(&[
             ("AGENT_RUN_STATE_ROOT", &state_root),
-            ("KUBEADP_AGY_HOME", "   "),
+            ("KUBEADP_ANTIGRAVITY_HOME", "   "),
         ]);
         let cfg = Config::load_with_env(&env_blank).unwrap();
-        assert_eq!(cfg.agy_home, None);
+        assert_eq!(cfg.antigravity_home, None);
     }
 
     #[test]

@@ -159,7 +159,7 @@ pub trait TaskBackend: Send + Sync {
 ///
 /// - `Running` -> [`TaskState::Working`] (the agent is actively working)
 /// - `Done` -> [`TaskState::Completed`]
-/// - `Failed`, `Incomplete` (agy exited cleanly with no usable result) and
+/// - `Failed`, `Incomplete` (antigravity exited cleanly with no usable result) and
 ///   `QuotaExhausted` (upstream model quota) -> [`TaskState::Failed`]
 /// - `SelfTerminated` (137/143, killed by a signal) and `Killed`
 ///   (explicitly killed) -> [`TaskState::Canceled`] (the run stopped before

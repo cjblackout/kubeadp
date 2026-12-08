@@ -49,7 +49,7 @@ async function runSection(page, h, ctx) {
       clone.querySelectorAll('pre, code, .cm-editor, .xterm').forEach((n) => n.remove());
       return clone.innerText || '';
     });
-    const bad = text.match(/spec\.|status\.|peerGroup|daemon|supervis|reconcil|kubeopencode|\bPTY\b|CRD\b|KA-\d+|engine_ready|worker API/i);
+    const bad = text.match(/spec\.|status\.|peerGroup|daemon|supervis|reconcil|kubeopencode|\bPTY\b|CRD\b|KA-\d+|engine_ready|worker API|\bagy\b/i);
     h.assert(!bad, `Forbidden internal term in UI: ${bad && bad[0]}`);
   });
 }

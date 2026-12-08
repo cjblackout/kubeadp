@@ -63,14 +63,14 @@ Example: `agent-run init --from-env SECRET_KEY --to /home/agent/.secrets/key`
 agent-run start [OPTIONS] <PROJECT> <PROMPT>
 ```
 
-Creates an isolated Git worktree and launches the configured engine (`agy` by default) in the background.
+Creates an isolated Git worktree and launches the configured engine (`antigravity` by default) in the background.
 
 | Option | Argument | Default | Meaning |
 | :--- | :--- | :--- | :--- |
 | `--ref` | `<REF>` | `HEAD` | Git ref or branch to branch worktree from. |
 | `--model` | `<MODEL>` | Server default | Model identifier passed to the engine. |
 | `--effort` | `<EFFORT>` | Server default | Reasoning effort (`low`, `medium`, `high`). |
-| `--engine` | `<ENGINE>` | Server default (`agy`) | Engine to run the job on (`agy`, `claude`, `opencode`, or an emulated backend). |
+| `--engine` | `<ENGINE>` | Server default (`antigravity`) | Engine to run the job on (`antigravity`, `claude`, `opencode`, or an emulated backend). |
 | `--sandbox` | None | Disabled | Run the engine in sandbox mode with restricted terminal access. |
 | `--add-dir` | `<ADD_DIR>` | None | Additional directory to add to workspace (repeatable). |
 | `--print-timeout` | `<PRINT_TIMEOUT>` | None | Optional time limit for print mode. |
@@ -154,7 +154,7 @@ Lists known jobs with project name, creation age, status, and prompt preview.
 | Option | Argument | Default | Meaning |
 | :--- | :--- | :--- | :--- |
 | `--project` | `<PROJECT>` | None | Filter displayed jobs by project name. |
-| `--engine` | `<ENGINE>` | None | Filter displayed jobs by engine (`agy`, `claude`, `opencode`). |
+| `--engine` | `<ENGINE>` | None | Filter displayed jobs by engine (`antigravity`, `claude`, `opencode`). |
 | `--status` | `<STATUS>` | None | Filter by job status (repeatable, comma-separated). |
 
 Exit status: 0 on success, 1 on error.
@@ -466,7 +466,7 @@ Example: `agent-run watch a1b2c3d4 --timeout 45m`
 agent-run remote-control <enable|disable|status>
 ```
 
-Manages the lifecycle of the configured engine's remote-control daemon on the API server (`agy remote-control`, `claude remote-control`; an engine without native remote control answers 501).
+Manages the lifecycle of the configured engine's remote-control daemon on the API server (`antigravity remote-control`, `claude remote-control`; an engine without native remote control answers 501).
 
 The instance name is picked up automatically from the hostname of the API pod (for example `agent-run-api-7dd98d589f-9hbdd`); it cannot be set per call. It changes whenever the pod is replaced, so run `enable` again after a rollout. The commands require `AGENT_RUN_REMOTE_CONTROL` to be enabled on the server (see [Configuration](configuration.md)); otherwise the server answers 403 `remote_control_disabled`.
 

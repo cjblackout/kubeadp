@@ -9,9 +9,9 @@
 //!
 //! Hook formats: Claude PostToolUse/UserPromptSubmit return
 //! `hookSpecificOutput.additionalContext`, Stop returns
-//! `{"decision":"block",...}` (the session continues with the message); agy
+//! `{"decision":"block",...}` (the session continues with the message); antigravity
 //! `pre-invocation` returns `injectSteps` (or `{}` when empty),
-//! `post-invocation` adds `terminationBehavior: force_continue` (the agy
+//! `post-invocation` adds `terminationBehavior: force_continue` (the antigravity
 //! `idle_turn` channel) and `stop` returns `{"decision":"continue",...}`;
 //! opencode `transform` prints the plain joined framed text (the harness
 //! plugin splices it into the outgoing model messages, KA-7).
@@ -23,7 +23,7 @@
 //! `systemMessage` is a universal Claude Code hook-output field Claude Code
 //! shows to the user (a sibling of `hookSpecificOutput`, `continue`,
 //! `stopReason`, `decision`, `reason`; nested inside `hookSpecificOutput` it
-//! would be ignored). agy, which already delivers a model-visible
+//! would be ignored). antigravity, which already delivers a model-visible
 //! `systemMessage` through `injectSteps` and has no transcript the harness
 //! reaches, is left unchanged. The whole echo is behind ONE switch
 //! ([`A2A_ECHO_ENV`]/`KUBEADP_A2A_ECHO`, default on).
@@ -165,23 +165,23 @@ fn echo_text(raw: &str) -> String {
     }
 }
 
-/// The Claude Code / agy hook JSON for one event and the joined framed
+/// The Claude Code / antigravity hook JSON for one event and the joined framed
 /// messages.
 ///
 /// - Claude Code `PostToolUse` / `UserPromptSubmit`: the message lands in the
 ///   model's context via `hookSpecificOutput.additionalContext`.
 /// - Claude Code `Stop`: `decision: block` with the messages as the `reason`,
 ///   so a session about to end its turn continues with the message instead.
-/// - agy `pre-invocation`: the native agy plugin `PreInvocation` hook (runs
+/// - antigravity `pre-invocation`: the native antigravity plugin `PreInvocation` hook (runs
 ///   before every model call, so right after each tool result); its stdout
 ///   `injectSteps` system message is put into the model's context.
-/// - agy `post-invocation`: re-enters the loop with `injectSteps` plus
-///   `terminationBehavior: force_continue` (the agy `idle_turn` channel).
-/// - agy `stop`: `decision: continue` with the messages as the `reason`
-///   (the agy idle-turn channel at the Stop boundary).
+/// - antigravity `post-invocation`: re-enters the loop with `injectSteps` plus
+///   `terminationBehavior: force_continue` (the antigravity `idle_turn` channel).
+/// - antigravity `stop`: `decision: continue` with the messages as the `reason`
+///   (the antigravity idle-turn channel at the Stop boundary).
 ///
 /// An unknown event is an error (the contract events are the design's three
-/// Claude Code events plus agy's verified `pre-invocation`/`post-invocation`/
+/// Claude Code events plus antigravity's verified `pre-invocation`/`post-invocation`/
 /// `stop`).
 pub fn hook_json(event: &str, framed: &str) -> Result<serde_json::Value, String> {
     match event {
@@ -233,17 +233,17 @@ pub fn hook_json(event: &str, framed: &str) -> Result<serde_json::Value, String>
 ///   echo line as a top-level `systemMessage` next to it (the turn re-enters
 ///   with `decision: block`, so the transcript shows the echo while the model
 ///   sees the full framed text).
-/// - agy events are left unchanged: agy already delivers a *model-visible*
+/// - antigravity events are left unchanged: antigravity already delivers a *model-visible*
 ///   `systemMessage` through `injectSteps` and has no transcript the harness
 ///   reaches, so an echo there would only dilute the injected model context.
 ///
-/// Returns None for the agy events.
+/// Returns None for the antigravity events.
 pub fn hook_json_with_echo(
     event: &str,
     framed: &str,
     echo: &str,
 ) -> Result<Option<serde_json::Value>, String> {
-    if is_agy_event(event) {
+    if is_antigravity_event(event) {
         return Ok(None);
     }
     let mut value = hook_json(event, framed)?;
@@ -256,8 +256,8 @@ pub fn hook_json_with_echo(
 
 /// The injection channel a hook event delivers through (the inbox marker's
 /// `channel` field). The mid-turn hooks (PostToolUse, UserPromptSubmit,
-/// agy's PreInvocation, opencode's `transform`) are the `hook` channel; the
-/// turn-boundary hooks that re-enter the loop (Claude Code's Stop, agy's
+/// antigravity's PreInvocation, opencode's `transform`) are the `hook` channel; the
+/// turn-boundary hooks that re-enter the loop (Claude Code's Stop, antigravity's
 /// PostInvocation/Stop) are the `idle_turn` channel.
 fn event_channel(event: &str) -> &'static str {
     match event {
@@ -266,12 +266,12 @@ fn event_channel(event: &str) -> &'static str {
     }
 }
 
-/// Whether an event is an agy native plugin hook: agy expects a JSON object
+/// Whether an event is an antigravity native plugin hook: antigravity expects a JSON object
 /// on stdout for every invocation, so an empty inbox prints `{}` (which
 /// injects nothing) instead of no output. The opencode `transform` event
 /// behaves the same way: the plugin reads stdout and expects a parseable
 /// token (`{}` for empty) so it never mistakes "no output" for a failure.
-fn is_agy_event(event: &str) -> bool {
+fn is_antigravity_event(event: &str) -> bool {
     matches!(
         event,
         "pre-invocation" | "post-invocation" | "stop" | "transform"
@@ -292,8 +292,8 @@ fn is_opencode_transform(event: &str) -> bool {
 /// event's channel and prints the hook JSON to stdout.
 ///
 /// Claude Code events print nothing and exit 0 on an empty inbox (a hook
-/// that prints nothing injects nothing). The agy native plugin events print
-/// `{}` on an empty inbox (agy parses the stdout of every invocation; `{}`
+/// that prints nothing injects nothing). The antigravity native plugin events print
+/// `{}` on an empty inbox (antigravity parses the stdout of every invocation; `{}`
 /// injects nothing). The opencode `transform` event prints the JOINED FRAMED
 /// TEXT on stdout (opencode's `experimental.chat.messages.transform` plugin
 /// reads it and appends it to the model messages; `{}` when empty), never a
@@ -305,7 +305,7 @@ fn is_opencode_transform(event: &str) -> bool {
 /// turn on Claude Code hooks (exit `2` would be a blocking hook error there;
 /// the deliberate `decision: block` / `decision: continue` re-entry is
 /// answered on stdout JSON, never on the exit code) and stays non-blocking
-/// on the agy hooks. A hook never exits `2`.
+/// on the antigravity hooks. A hook never exits `2`.
 pub fn run_a2a_hook(args: &[String]) -> i32 {
     let Some(event) = args.first() else {
         eprintln!(
@@ -346,10 +346,10 @@ pub fn run_a2a_hook(args: &[String]) -> i32 {
     }
     let Some(receive) = crate::core::a2a::receive::ReceiveInbox::from_env() else {
         // No inbox for this run (KUBEADP_A2A_INBOX_DIR unset): nothing to
-        // inject. The agy/opencode events still print `{}` (agy parses the
+        // inject. The antigravity/opencode events still print `{}` (antigravity parses the
         // stdout of every hook invocation; the opencode plugin reads a token).
-        return if is_agy_event(event) {
-            print_agy_empty()
+        return if is_antigravity_event(event) {
+            print_antigravity_empty()
         } else {
             0
         };
@@ -373,8 +373,8 @@ pub fn run_a2a_hook(args: &[String]) -> i32 {
         }
     };
     if messages.is_empty() {
-        return if is_agy_event(event) {
-            print_agy_empty()
+        return if is_antigravity_event(event) {
+            print_antigravity_empty()
         } else {
             0
         };
@@ -444,7 +444,7 @@ pub fn run_a2a_hook(args: &[String]) -> i32 {
 ///   splices it into the model messages); `{}` when nothing is queued (the
 ///   plugin reads a token). No echo: opencode has no transcript the harness
 ///   reaches.
-/// - every other event delegates to [`hook_output`] (the Claude/agy JSON).
+/// - every other event delegates to [`hook_output`] (the Claude/antigravity JSON).
 fn hook_stdout_payload(
     event: &str,
     framed: &str,
@@ -459,7 +459,7 @@ fn hook_stdout_payload(
 /// The hook JSON for `event`/`framed` with the user-visible echo included:
 /// [`hook_json`] with the top-level `systemMessage`
 /// (one short line per incoming message) added for the Claude Code events,
-/// driven by the one [`a2a_echo_enabled`] switch. agy events are left
+/// driven by the one [`a2a_echo_enabled`] switch. antigravity events are left
 /// unchanged. The full framed text always stays ONLY in the model channel.
 /// Pure (no I/O), so tests can check the exact output without stdout capture.
 fn hook_output(
@@ -467,19 +467,19 @@ fn hook_output(
     framed: &str,
     messages: &[QueuedMessage],
 ) -> Result<serde_json::Value, String> {
-    if !is_agy_event(event) && a2a_echo_enabled() {
+    if !is_antigravity_event(event) && a2a_echo_enabled() {
         let echo = a2a_echo_block(messages);
         if !echo.is_empty() {
             return hook_json_with_echo(event, framed, &echo)
-                .map(|v| v.expect("non-agy echo is Some"));
+                .map(|v| v.expect("non-antigravity echo is Some"));
         }
     }
     hook_json(event, framed)
 }
 
-/// Prints the empty agy hook object (`{}`): agy parses the stdout of every
+/// Prints the empty antigravity hook object (`{}`): antigravity parses the stdout of every
 /// plugin hook invocation, and `{}` injects nothing.
-fn print_agy_empty() -> i32 {
+fn print_antigravity_empty() -> i32 {
     let mut out = std::io::stdout();
     match (writeln!(out, "{{}}"), out.flush()) {
         (Ok(()), Ok(())) => 0,
@@ -545,7 +545,7 @@ mod tests {
             v,
             serde_json::json!({ "decision": "block", "reason": "MSG" })
         );
-        // agy's verified native pre-invocation: the injectSteps system
+        // antigravity's verified native pre-invocation: the injectSteps system
         // message.
         let v = hook_json("pre-invocation", "MSG").unwrap();
         assert_eq!(
@@ -556,8 +556,8 @@ mod tests {
                 ]
             })
         );
-        // agy post-invocation: injectSteps plus the force_continue
-        // termination behavior (the agy idle-turn channel).
+        // antigravity post-invocation: injectSteps plus the force_continue
+        // termination behavior (the antigravity idle-turn channel).
         let v = hook_json("post-invocation", "MSG").unwrap();
         assert_eq!(
             v,
@@ -568,7 +568,7 @@ mod tests {
                 "terminationBehavior": "force_continue",
             })
         );
-        // agy stop: decision continue with the messages as the reason.
+        // antigravity stop: decision continue with the messages as the reason.
         let v = hook_json("stop", "MSG").unwrap();
         assert_eq!(
             v,
@@ -606,7 +606,7 @@ mod tests {
             v["hookSpecificOutput"].get("systemMessage").is_none(),
             "Stop: no systemMessage inside hookSpecificOutput"
         );
-        // agy events are left unchanged (no echo): None.
+        // antigravity events are left unchanged (no echo): None.
         for event in ["pre-invocation", "post-invocation", "stop"] {
             assert!(
                 hook_json_with_echo(event, "FULL", "e").unwrap().is_none(),
@@ -744,10 +744,10 @@ mod tests {
 
     #[test]
     fn run_a2a_hook_marks_injected_through_the_events_channel() {
-        // The mid-turn hooks (PostToolUse, UserPromptSubmit, agy's
+        // The mid-turn hooks (PostToolUse, UserPromptSubmit, antigravity's
         // pre-invocation, opencode's transform) inject through the `hook`
         // channel; the turn-boundary hooks that re-enter the loop (Claude's
-        // Stop, agy's post-invocation/stop) inject through the `idle_turn`
+        // Stop, antigravity's post-invocation/stop) inject through the `idle_turn`
         // channel.
         assert_eq!(event_channel("PostToolUse"), "hook");
         assert_eq!(event_channel("UserPromptSubmit"), "hook");
@@ -756,10 +756,10 @@ mod tests {
         assert_eq!(event_channel("Stop"), "idle_turn");
         assert_eq!(event_channel("post-invocation"), "idle_turn");
         assert_eq!(event_channel("stop"), "idle_turn");
-        assert!(!is_agy_event("Stop"));
-        assert!(!is_agy_event("PostToolUse"));
+        assert!(!is_antigravity_event("Stop"));
+        assert!(!is_antigravity_event("PostToolUse"));
         for event in ["pre-invocation", "post-invocation", "stop", "transform"] {
-            assert!(is_agy_event(event), "{event}");
+            assert!(is_antigravity_event(event), "{event}");
         }
         assert!(is_opencode_transform("transform"));
         assert!(!is_opencode_transform("pre-invocation"));
@@ -785,7 +785,7 @@ mod tests {
         assert!(inbox.pending().is_empty());
 
         // On an empty inbox the transform event prints `{}` (the plugin
-        // expects a parseable token), like the agy events.
+        // expects a parseable token), like the antigravity events.
         let code = crate::core::a2a::testenv::with_env(
             &[(
                 crate::core::a2a::inbox::INBOX_ENV,
@@ -798,7 +798,7 @@ mod tests {
 
     #[test]
     fn transform_stdout_payload_is_plain_text() {
-        // Unlike the Claude/agy events (hook JSON), the opencode transform
+        // Unlike the Claude/antigravity events (hook JSON), the opencode transform
         // event delegates to the plain framed text with no echo wrapper.
         let m = msg("m1", "the message");
         let payload = hook_stdout_payload("transform", "FRAMED", std::slice::from_ref(&m))
@@ -816,7 +816,7 @@ mod tests {
     /// An UNREACHABLE pod-local inbox must make EVERY hook event fail closed
     /// and NON-blocking: exit `1` (never `2`, which on Claude Code hooks is
     /// a blocking error that would block a prompt or loop a turn), for the
-    /// Claude Code AND the agy events alike. (The stuck-not-unreachable case
+    /// Claude Code AND the antigravity events alike. (The stuck-not-unreachable case
     /// is covered at the receive layer; the hook code path is the same
     /// `claim_capped` error.)
     #[test]

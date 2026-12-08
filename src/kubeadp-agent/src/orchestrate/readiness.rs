@@ -48,9 +48,9 @@ pub fn is_executable_binary(binary: &Path) -> bool {
     resolve_executable_binary(binary, &HashMap::new()).is_some()
 }
 
-/// Engine-agnostic readiness for a session that needs no login gate (an agy
+/// Engine-agnostic readiness for a session that needs no login gate (an antigravity
 /// session, E5 cross-use): the binary must resolve (and be executable);
-/// agy has no `auth status` concept, so a successful resolution is enough.
+/// antigravity has no `auth status` concept, so a successful resolution is enough.
 pub fn binary_ready(
     binary: &Path,
     env_vars: &HashMap<String, String>,

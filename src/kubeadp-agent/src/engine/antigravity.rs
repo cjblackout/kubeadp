@@ -1,4 +1,4 @@
-//! The agy engine (design section 4, item E3): the agy job driver
+//! The antigravity engine (design section 4, item E3): the antigravity job driver
 //! behind the [`Engine`] trait.
 //!
 //! This is migration step M2 of the design, scoped as a THIN ADAPTER: every
@@ -16,7 +16,7 @@
 //! helpers -- one source of truth, no fork in behaviour between the two
 //! entry points.
 //!
-//! `AgyEngine` carries only the process-wide [`Config`] (paths, the agy
+//! `AntigravityEngine` carries only the process-wide [`Config`] (paths, the antigravity
 //! binary, the sandbox launcher, the perf limits); per-run state always lives
 //! in the job store (`core::job`), so the engine is stateless and cheaply
 //! shared behind an `Arc`.
@@ -39,9 +39,9 @@ use crate::engine::{
 };
 use std::path::PathBuf;
 
-/// The stable agy engine id (the value `config`/request `engine` bodies and
+/// The stable antigravity engine id (the value `config`/request `engine` bodies and
 /// the capability tables carry).
-pub const AGY_ENGINE_ID: &str = "agy";
+pub const ANTIGRAVITY_ENGINE_ID: &str = "antigravity";
 
 /// Maps a `core::commands` result into the engine error type, preserving the
 /// typed status of refusals. The core classifies permission/safety-gate
@@ -65,16 +65,16 @@ fn map_core_error(e: anyhow::Error) -> EngineError {
     EngineError::Internal(e.to_string())
 }
 
-/// The agy job engine: a thin wrapper over the existing agy job driver.
-pub struct AgyEngine {
+/// The antigravity job engine: a thin wrapper over the existing antigravity job driver.
+pub struct AntigravityEngine {
     config: Arc<Config>,
-    /// The agy OAuth flow manager: the single in-progress login slot. The
+    /// The antigravity OAuth flow manager: the single in-progress login slot. The
     /// engine owns it (KA-113: the login surface is engine-isolated, and the
-    /// agy flow is agy's NATIVE facility).
+    /// antigravity flow is antigravity's NATIVE facility).
     auth: Arc<AuthManager>,
 }
 
-impl AgyEngine {
+impl AntigravityEngine {
     /// Constructs the engine over the process-wide config.
     pub fn new(config: Arc<Config>) -> Self {
         Self {
@@ -96,13 +96,13 @@ impl AgyEngine {
         &self.config
     }
 
-    /// A registry carrying the agy engine (the per-role default for jobs). The
+    /// A registry carrying the antigravity engine (the per-role default for jobs). The
     /// worker role builds this at startup so `/api/v1/jobs` and
     /// `/api/v1/capabilities` resolve it through the trait. When the config
     /// sets `default_engine` (E1, selection precedence level 2) it
-    /// becomes the registry's job fallback (level 3 is per-role "agy").
+    /// becomes the registry's job fallback (level 3 is per-role "antigravity").
     ///
-    /// The E4 emulation layer is armed for every control endpoint the agy
+    /// The E4 emulation layer is armed for every control endpoint the antigravity
     /// engine lacks natively (fork/compact/revert, plus interrupt/todo from
     /// the base wrapper) so the shared control routes answer them as
     /// `emulated` -- never 501 because of the engine (S2). `pause` is
@@ -112,7 +112,7 @@ impl AgyEngine {
     pub fn build_registry(config: Arc<Config>) -> crate::engine::EngineRegistry {
         let mut registry = crate::engine::EngineRegistry::new();
         registry.register(Arc::new(Self::new(config.clone())));
-        // Arm the E4 emulation for endpoints the agy engine has no native
+        // Arm the E4 emulation for endpoints the antigravity engine has no native
         // implementation for (fork/compact/revert; interrupt/todo already
         // emulated by the wrapper's base table). The worker entry point then
         // runs `enable_all_emulated` again -- idempotent.
@@ -128,7 +128,7 @@ impl AgyEngine {
     }
 
     /// [`build_registry`] with the server's shared auth-flow manager (KA-113):
-    /// the agy engine in the registry dispatches `/auth/*` through `auth`
+    /// the antigravity engine in the registry dispatches `/auth/*` through `auth`
     /// instead of a private copy.
     pub fn build_registry_with_auth(
         config: Arc<Config>,
@@ -151,17 +151,17 @@ impl AgyEngine {
     //     job command layer; each method calls the SAME function the command
     //     calls directly) ---------------------------------------------------
 
-    /// Launches a job row in the background and returns the confirmed agy
+    /// Launches a job row in the background and returns the confirmed antigravity
     /// PID. Delegates to the shared launch path
     /// ([`launch_background_job`]) exactly as `commands::start` and
     /// `commands::retry` do -- the command layer builds the `JobMetadata`
-    /// row (worktree, branch, prompt, ...), and this drives the agy spawn +
+    /// row (worktree, branch, prompt, ...), and this drives the antigravity spawn +
     /// monitor thread.
     pub fn launch(&self, meta: &mut JobMetadata) -> Result<u32> {
         launch_background_job(&self.config, meta)
     }
 
-    /// The job's current status, classified from the row + log by the agy
+    /// The job's current status, classified from the row + log by the antigravity
     /// exit/log taxonomy ([`compute_status`]).
     pub(crate) fn classify(&self, meta: &JobMetadata) -> JobStatus {
         compute_status(meta, &self.config.state_root)
@@ -275,7 +275,7 @@ fn map_auth_err(err: anyhow::Error) -> EngineError {
     EngineError::Internal(err.to_string())
 }
 
-/// Maps the agy job taxonomy to the engine [`RunStatus`]. Total over
+/// Maps the antigravity job taxonomy to the engine [`RunStatus`]. Total over
 /// [`JobStatus`], keeping the 137/143-relevant `Killed` distinct.
 impl From<JobStatus> for RunStatus {
     fn from(status: JobStatus) -> Self {
@@ -292,9 +292,9 @@ impl From<JobStatus> for RunStatus {
 }
 
 #[async_trait]
-impl Engine for AgyEngine {
+impl Engine for AntigravityEngine {
     fn id(&self) -> String {
-        AGY_ENGINE_ID.to_string()
+        ANTIGRAVITY_ENGINE_ID.to_string()
     }
 
     async fn start_job(
@@ -302,18 +302,19 @@ impl Engine for AgyEngine {
         spec: JobSpec,
         ctx: &mut dyn EngineCtx,
     ) -> Result<RunId, EngineError> {
-        // The agy job launch needs the fully-built `JobMetadata` row (worktree,
+        // The antigravity job launch needs the fully-built `JobMetadata` row (worktree,
         // branch, prompt, hindsight, ...) that the job command layer
         // (`commands::start`) constructs before launching; the row is not
         // derivable from the trait's `JobSpec` (a superset lives in the state
         // store). Until E5 makes the row build engine-independent, today's
         // `/api/v1/jobs` endpoint drives the engine's sync driver
-        // (`AgyEngine::launch`) through `commands::start` and never reaches
+        // (`AntigravityEngine::launch`) through `commands::start` and never reaches
         // this async seam. It therefore answers `Internal` (never 501): this
         // is a "not wired yet" state, not a gap in the engine's capabilities.
         let _ = (spec, ctx);
         Err(EngineError::Internal(
-            "agy start_job is driven by the job command layer (built JobMetadata row)".to_string(),
+            "antigravity start_job is driven by the job command layer (built JobMetadata row)"
+                .to_string(),
         ))
     }
 
@@ -323,7 +324,8 @@ impl Engine for AgyEngine {
         // reachable when the endpoint layer routes through the trait (E5).
         let _ = (run, prompt);
         Err(EngineError::Internal(
-            "agy resume_job is driven by the job command layer (built JobMetadata row)".to_string(),
+            "antigravity resume_job is driven by the job command layer (built JobMetadata row)"
+                .to_string(),
         ))
     }
 
@@ -392,7 +394,7 @@ impl Engine for AgyEngine {
         spec: SessionSpec,
         ctx: &mut dyn EngineCtx,
     ) -> Result<RunId, EngineError> {
-        // agy has no session mode; sessions (E5) run on the claude engine.
+        // antigravity has no session mode; sessions (E5) run on the claude engine.
         let _ = (spec, ctx);
         Err(EngineError::unsupported(self.id(), "session.start"))
     }
@@ -427,7 +429,7 @@ impl Engine for AgyEngine {
         // The prompt never travels on the command line: it is written to the
         // child's stdin as the first NDJSON user envelope (the SAME framing the
         // live A2A path uses, so argv is identical for live and non-live jobs
-        // and the prompt is invisible in the process list). agy therefore
+        // and the prompt is invisible in the process list). antigravity therefore
         // always takes an empty `--print ""` placeholder plus
         // `--input-format stream-json`; the runner keeps stdin open for live
         // jobs and writes the framed first line (then EOF) for non-live ones.
@@ -487,7 +489,7 @@ impl Engine for AgyEngine {
         }
 
         Ok(LaunchPlan {
-            program: self.config.agy_path.clone(),
+            program: self.config.antigravity_path.clone(),
             args,
             env: Vec::new(),
             stdin,
@@ -506,8 +508,8 @@ impl Engine for AgyEngine {
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
 
-        let use_interactive = crate::server::attach::agy_interactive_enabled()
-            && crate::server::attach::probe_agy_interactive(&session.agy_binary);
+        let use_interactive = crate::server::attach::antigravity_interactive_enabled()
+            && crate::server::attach::probe_antigravity_interactive(&session.antigravity_binary);
 
         let args = if use_interactive {
             if !env.iter().any(|(k, _)| k == "TERM") {
@@ -533,7 +535,7 @@ impl Engine for AgyEngine {
         env.sort_by(|a, b| a.0.cmp(&b.0));
 
         Ok(LaunchPlan {
-            program: session.agy_binary.clone(),
+            program: session.antigravity_binary.clone(),
             args,
             env,
             stdin: StdinMode::Null,
@@ -565,7 +567,7 @@ impl Engine for AgyEngine {
         &self,
         config: &crate::core::config::Config,
     ) -> Result<Vec<(String, String)>, EngineError> {
-        crate::core::commands::models::list_agy_models(config)
+        crate::core::commands::models::list_antigravity_models(config)
             .map_err(|e| EngineError::Internal(e.to_string()))
     }
 
@@ -634,19 +636,19 @@ impl Engine for AgyEngine {
         // native provider probe would otherwise shadow them.
         if let Some(snap) = crate::core::quota::providers::ledger::ledger_snapshot_if_budgeted(
             conn,
-            "agy",
+            "antigravity",
             account_key,
             &config.quota.budgets,
             now,
         ) {
             return Ok(vec![snap]);
         }
-        crate::core::quota::providers::agy::refresh_agy(config, account_key)
+        crate::core::quota::providers::antigravity::refresh_antigravity(config, account_key)
             .map_err(|e| EngineError::Internal(e.to_string()))
     }
 
     fn capabilities(&self) -> CapabilityTable {
-        // The agy job endpoints are native; the control surface the E4
+        // The antigravity job endpoints are native; the control surface the E4
         // emulation layer fronts (interrupt via kill, the session surface for
         // E5 cross-use, mid-run messages) is reported emulated from the start;
         // permissions are unsupported-by-design (headless auto-approve) -- a
@@ -682,22 +684,22 @@ impl Engine for AgyEngine {
         // `Emulated` wins over `Native` in the builder (see capability.rs), so
         // the declared sets mirror the E1 no-op fixture exactly.
         let _ = Capability::Emulated;
-        CapabilityTable::builder(AGY_ENGINE_ID)
+        CapabilityTable::builder(ANTIGRAVITY_ENGINE_ID)
             .native(native)
             .emulated(emulated)
             .build()
     }
 
     fn display_name(&self) -> &str {
-        "agy"
+        "antigravity"
     }
 
     fn normalize_prompt(&self, prompt: &str, job_id: &str, retry_count: u32) -> String {
-        crate::core::agy_conversations::normalize_ref_prompt(prompt, job_id, retry_count)
+        crate::core::antigravity_conversations::normalize_ref_prompt(prompt, job_id, retry_count)
     }
 
     fn extract_usage(&self, log: &str) -> Option<crate::engine::JobUsage> {
-        crate::core::job::extract_agy_usage(log)
+        crate::core::job::extract_antigravity_usage(log)
     }
 
     fn extract_todos(&self, log: &str) -> Vec<crate::engine::run::TodoItem> {
@@ -747,7 +749,7 @@ impl Engine for AgyEngine {
     }
 
     fn configured_program(&self, config: &crate::core::config::Config) -> PathBuf {
-        config.agy_path.clone()
+        config.antigravity_path.clone()
     }
 
     fn prepare_session(
@@ -767,7 +769,7 @@ impl Engine for AgyEngine {
         _paused: &std::sync::atomic::AtomicBool,
     ) -> (bool, String) {
         crate::orchestrate::readiness::binary_ready(
-            &session.agy_binary,
+            &session.antigravity_binary,
             &session.env,
             poll_interval,
             shutdown,
@@ -806,7 +808,7 @@ impl Engine for AgyEngine {
         per_session_text: Option<(PathBuf, String)>,
         log: &mut Vec<String>,
     ) -> bool {
-        crate::core::instructions::materialize_agy(home, global_text, per_session_text, log)
+        crate::core::instructions::materialize_antigravity(home, global_text, per_session_text, log)
     }
 }
 
@@ -865,7 +867,7 @@ mod tests {
 
     #[test]
     fn job_status_maps_taxonomy_to_run_status() {
-        // The mapping from the agy `JobStatus` taxonomy to the engine
+        // The mapping from the antigravity `JobStatus` taxonomy to the engine
         // `RunStatus` is total and keeps the 137/143-relevant Killed distinct.
         let cases: [(JobStatus, RunStatus); 7] = [
             (JobStatus::Running, RunStatus::Running),
@@ -884,12 +886,12 @@ mod tests {
 
     #[test]
     fn capabilities_report_native_job_endpoints() {
-        // The agy engine's own capability table: job endpoints native, pause native
+        // The antigravity engine's own capability table: job endpoints native, pause native
         // (SPEC §3.5), a2a.send_message native, the E4 control surface emulated,
         // permissions unsupported (never a 501).
-        let engine = AgyEngine::new(Arc::new(Config::default()));
+        let engine = AntigravityEngine::new(Arc::new(Config::default()));
         let table = engine.capabilities();
-        assert_eq!(table.engine, "agy");
+        assert_eq!(table.engine, "antigravity");
         assert_eq!(table.capability("job.start"), Some(Capability::Native));
         assert_eq!(table.capability("job.kill"), Some(Capability::Native));
         assert_eq!(
@@ -911,18 +913,18 @@ mod tests {
     }
 
     #[test]
-    fn registry_resolves_agy_and_rejects_unknown_engine() {
-        let registry = AgyEngine::build_registry(Arc::new(Config::default()));
-        assert!(registry.contains("agy"));
+    fn registry_resolves_antigravity_and_rejects_unknown_engine() {
+        let registry = AntigravityEngine::build_registry(Arc::new(Config::default()));
+        assert!(registry.contains("antigravity"));
         let resolved = registry
-            .resolve(crate::engine::run::RunKind::Job, Some("agy"), None)
-            .expect("agy must resolve");
-        assert_eq!(resolved.id(), "agy");
-        // The per-role default (no request/config) is agy for jobs.
+            .resolve(crate::engine::run::RunKind::Job, Some("antigravity"), None)
+            .expect("antigravity must resolve");
+        assert_eq!(resolved.id(), "antigravity");
+        // The per-role default (no request/config) is antigravity for jobs.
         let resolved = registry
             .resolve(crate::engine::run::RunKind::Job, None, None)
             .expect("default job engine must resolve");
-        assert_eq!(resolved.id(), "agy");
+        assert_eq!(resolved.id(), "antigravity");
         // A named-but-unregistered engine is a selection error (400), never a
         // 501 (design 2.4 hard rule).
         let err = registry
@@ -940,7 +942,7 @@ mod tests {
         let wt = tmp.path().join("wt");
         fs::create_dir_all(&wt).unwrap();
 
-        let engine = AgyEngine::new(Arc::new(Config {
+        let engine = AntigravityEngine::new(Arc::new(Config {
             state_root: state_root.clone(),
             ..Default::default()
         }));
@@ -973,7 +975,7 @@ mod tests {
         let wt = tmp.path().join("wt");
         fs::create_dir_all(&wt).unwrap();
 
-        let engine = AgyEngine::new(Arc::new(Config {
+        let engine = AntigravityEngine::new(Arc::new(Config {
             state_root: state_root.clone(),
             ..Default::default()
         }));
@@ -995,7 +997,7 @@ some non-json noise line
 
         let run = Run {
             id: job_id.clone(),
-            engine: "agy".to_string(),
+            engine: "antigravity".to_string(),
             transport: None,
             kind: crate::engine::run::RunKind::Job,
             context_id: Some("c1".to_string()),
@@ -1025,7 +1027,7 @@ some non-json noise line
 
     #[test]
     fn extract_todos_parses_latest_tool_todo_step() {
-        let engine = AgyEngine::new(Arc::new(Config::default()));
+        let engine = AntigravityEngine::new(Arc::new(Config::default()));
         let log = "\
 {\"event\":\"init\",\"init\":{\"conversation_id\":\"c1\"}}
 {\"event\":\"step_update\",\"step_update\":{\"conversation_id\":\"c1\",\"step_index\":2,\"state\":\"DONE\",\"step_type\":\"tool\",\"tool_name\":\"todo_write\",\"tool_info\":{\"name\":\"todo_write\",\"parameters\":{\"todos\":[{\"content\":\"First\",\"status\":\"in_progress\"}]}}}}
@@ -1045,7 +1047,7 @@ some non-json noise line
                     status: Some("pending".to_string()),
                 },
             ],
-            "agy todo extraction must take the LATEST todo_write step"
+            "antigravity todo extraction must take the LATEST todo_write step"
         );
 
         // Non-tool steps and missing todos arrays are skipped.
@@ -1071,28 +1073,28 @@ some non-json noise line
     }
 
     /// Hermetic end-to-end across the engine's sync launch driver (`launch`,
-    /// the exact path `commands::start`/`commands::retry` use): a fake agy
-    /// that records its argv must be spawned with the exact agy contract
+    /// the exact path `commands::start`/`commands::retry` use): a fake antigravity
+    /// that records its argv must be spawned with the exact antigravity contract
     /// arguments. Runs under `test-hooks` where the sandbox passthrough seam
-    /// (default ON) returns the plain agy argv, so the assertion sees the
+    /// (default ON) returns the plain antigravity argv, so the assertion sees the
     /// real command line.
     #[cfg(feature = "test-hooks")]
     #[test]
-    fn start_path_spawns_agy_with_exact_argv() {
+    fn start_path_spawns_antigravity_with_exact_argv() {
         let tmp = tempdir().unwrap();
         let state_root = tmp.path().join("state");
         let workspace_root = tmp.path().join("ws");
         fs::create_dir_all(&state_root).unwrap();
         fs::create_dir_all(&workspace_root).unwrap();
 
-        let agy = tmp.path().join("fake-agy");
-        let argvfile = tmp.path().join("fake-agy.argv");
-        let pidfile = tmp.path().join("fake-agy.pid");
+        let antigravity = tmp.path().join("fake-antigravity");
+        let argvfile = tmp.path().join("fake-antigravity.argv");
+        let pidfile = tmp.path().join("fake-antigravity.pid");
         // Record argv (one element per line) so the test can assert the exact
         // command, then park until the launcher confirms the PID (saving the
         // pid lets the test kill the process group cleanly at the end).
         fs::write(
-            &agy,
+            &antigravity,
             format!(
                 "#!/bin/sh\nprintf '%s\\n' \"$@\" > {}\necho $$ > {}\nsleep 30\n",
                 argvfile.display(),
@@ -1100,19 +1102,19 @@ some non-json noise line
             ),
         )
         .unwrap();
-        fs::set_permissions(&agy, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&antigravity, fs::Permissions::from_mode(0o755)).unwrap();
 
-        let engine = AgyEngine::new(Arc::new(Config {
+        let engine = AntigravityEngine::new(Arc::new(Config {
             workspace_root,
             state_root: state_root.clone(),
-            agy_path: agy.clone(),
+            antigravity_path: antigravity.clone(),
             claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
-            agy_home: Some(tmp.path().join("agy-home")),
+            antigravity_home: Some(tmp.path().join("antigravity-home")),
             ..Default::default()
         }));
 
-        let job_id = format!("agyyargv{}", std::process::id());
+        let job_id = format!("antigravityargv{}", std::process::id());
         let wt = tmp.path().join("wt");
         fs::create_dir_all(&wt).unwrap();
         let mut meta = test_meta(&job_id, &wt);
@@ -1121,23 +1123,26 @@ some non-json noise line
         // Route the launch through the engine (the same function the commands
         // use).
         let pid = engine.launch(&mut meta).expect("launch through the engine");
-        assert!(pid > 1, "the engine must return a real agy PID");
+        assert!(pid > 1, "the engine must return a real antigravity PID");
 
         let argv = poll_until(4000, || fs::read_to_string(&argvfile).is_ok())
             .then(|| fs::read_to_string(&argvfile).unwrap())
-            .expect("fake agy must record its argv");
+            .expect("fake antigravity must record its argv");
         let args: Vec<&str> = argv.lines().collect();
         assert!(
             args.contains(&"--dangerously-skip-permissions"),
-            "agy argv missing --dangerously-skip-permissions: {args:?}"
+            "antigravity argv missing --dangerously-skip-permissions: {args:?}"
         );
         // The prompt must NOT appear on the command line (no -p, and no argv
         // element carrying the prompt text): it travels as the framed first
         // stdin line.
-        assert!(!args.contains(&"-p"), "agy argv must not pass -p: {args:?}");
+        assert!(
+            !args.contains(&"-p"),
+            "antigravity argv must not pass -p: {args:?}"
+        );
         assert!(
             !args.iter().any(|a| a.contains("do the thing")),
-            "agy argv must not carry the prompt: {args:?}"
+            "antigravity argv must not carry the prompt: {args:?}"
         );
         assert!(
             args.iter()
@@ -1145,10 +1150,10 @@ some non-json noise line
                 .and_then(|i| args.get(i + 1).copied())
                 .map(|s| s.contains(wt.to_string_lossy().as_ref()))
                 .unwrap_or(false),
-            "agy argv must pass the worktree as --add-dir: {args:?}"
+            "antigravity argv must pass the worktree as --add-dir: {args:?}"
         );
 
-        // Clean up: terminate the spawned fake agy process group so the test
+        // Clean up: terminate the spawned fake antigravity process group so the test
         // host is left clean (the job monitor thread reaps the child).
         let _ = crate::core::commands::kill::send_signal(pid, "KILL");
         crate::core::reaper::untrack_child(pid);
@@ -1156,7 +1161,7 @@ some non-json noise line
 
     /// S2 parity: through the exact production registry wiring
     /// (`build_registry` + claude registration + `attach_config` +
-    /// `enable_all_emulated`, mirroring `worker/entry.rs`), agy and claude
+    /// `enable_all_emulated`, mirroring `worker/entry.rs`), antigravity and claude
     /// report the SAME effective capability for every job-control endpoint
     /// the emulation layer fronts -- `Native` for the proven job lifecycle,
     /// `Emulated` for interrupt/pause/message/fork/compact/revert/todo. No
@@ -1164,14 +1169,14 @@ some non-json noise line
     /// the other (owner rule: no job-control route answers 501 because of the
     /// engine). Table-driven over the endpoint keys.
     #[test]
-    fn agy_claude_job_control_parity_after_enable_all_emulated() {
+    fn antigravity_claude_job_control_parity_after_enable_all_emulated() {
         use crate::engine::capability::CapEndpointKey;
         use crate::engine::capability::Capability;
         use crate::engine::claude::ClaudeEngine;
         use crate::engine::opencode::OpenCodeEngine;
 
         let config = Arc::new(Config::default());
-        let mut registry = AgyEngine::build_registry(Arc::clone(&config));
+        let mut registry = AntigravityEngine::build_registry(Arc::clone(&config));
         registry.register(Arc::new(ClaudeEngine::new(
             std::path::PathBuf::from("claude"),
             None,
@@ -1181,7 +1186,7 @@ some non-json noise line
         registry.enable_all_emulated();
 
         // Job lifecycle endpoints stay native for all engines (parity with the
-        // black-box suite's T172-T180 proof for claude, T02-T46 for agy, and
+        // black-box suite's T172-T180 proof for claude, T02-T46 for antigravity, and
         // opencode job lifecycle).
         for key in [
             "job.start",
@@ -1193,9 +1198,9 @@ some non-json noise line
             "job.result",
             "workspace.*",
         ] {
-            let agy_cap = registry
-                .emulating("agy")
-                .expect("agy wrapper")
+            let antigravity_cap = registry
+                .emulating("antigravity")
+                .expect("antigravity wrapper")
                 .capability(key);
             let claude_cap = registry
                 .emulating("claude")
@@ -1206,17 +1211,17 @@ some non-json noise line
                 .expect("opencode wrapper")
                 .capability(key);
             assert_eq!(
-                agy_cap, claude_cap,
-                "parity: agy and claude must both report the same effective capability for '{key}' (agy={agy_cap:?} claude={claude_cap:?})"
+                antigravity_cap, claude_cap,
+                "parity: antigravity and claude must both report the same effective capability for '{key}' (antigravity={antigravity_cap:?} claude={claude_cap:?})"
             );
             assert_eq!(
-                agy_cap, opencode_cap,
-                "parity: agy and opencode must both report the same effective capability for '{key}' (agy={agy_cap:?} opencode={opencode_cap:?})"
+                antigravity_cap, opencode_cap,
+                "parity: antigravity and opencode must both report the same effective capability for '{key}' (antigravity={antigravity_cap:?} opencode={opencode_cap:?})"
             );
             assert_eq!(
-                agy_cap,
+                antigravity_cap,
                 Capability::Native,
-                "proven job endpoint '{key}' must stay native for agy"
+                "proven job endpoint '{key}' must stay native for antigravity"
             );
         }
 
@@ -1232,9 +1237,9 @@ some non-json noise line
             "todo",
         ];
         for key in control_keys {
-            let agy_cap = registry
-                .emulating("agy")
-                .expect("agy wrapper")
+            let antigravity_cap = registry
+                .emulating("antigravity")
+                .expect("antigravity wrapper")
                 .capability(key);
             let claude_cap = registry
                 .emulating("claude")
@@ -1245,17 +1250,17 @@ some non-json noise line
                 .expect("opencode wrapper")
                 .capability(key);
             assert_eq!(
-                agy_cap, claude_cap,
-                "parity: agy and claude must declare '{key}' identically (agy={agy_cap:?} claude={claude_cap:?})"
+                antigravity_cap, claude_cap,
+                "parity: antigravity and claude must declare '{key}' identically (antigravity={antigravity_cap:?} claude={claude_cap:?})"
             );
             assert_eq!(
-                agy_cap, opencode_cap,
-                "parity: agy and opencode must declare '{key}' identically (agy={agy_cap:?} opencode={opencode_cap:?})"
+                antigravity_cap, opencode_cap,
+                "parity: antigravity and opencode must declare '{key}' identically (antigravity={antigravity_cap:?} opencode={opencode_cap:?})"
             );
             assert_ne!(
-                agy_cap,
+                antigravity_cap,
                 Capability::Unsupported,
-                "owner rule: job-control endpoint '{key}' must never be unsupported for agy"
+                "owner rule: job-control endpoint '{key}' must never be unsupported for antigravity"
             );
             assert_ne!(
                 claude_cap,
@@ -1271,14 +1276,14 @@ some non-json noise line
     }
 
     #[test]
-    fn test_agy_job_command_start_normal_pinned() {
+    fn test_antigravity_job_command_start_normal_pinned() {
         use std::path::Path;
         let config = Arc::new(Config {
-            agy_path: PathBuf::from("/usr/local/bin/agy"),
+            antigravity_path: PathBuf::from("/usr/local/bin/antigravity"),
             ..Config::default()
         });
-        let engine = AgyEngine::new(config);
-        let mut meta = test_meta("job-agy-start", Path::new("/tmp/wt"));
+        let engine = AntigravityEngine::new(config);
+        let mut meta = test_meta("job-antigravity-start", Path::new("/tmp/wt"));
         meta.mode = "normal".to_string();
         meta.model = Some("gemini-2.5-flash".to_string());
         meta.effort = Some("medium".to_string());
@@ -1296,7 +1301,7 @@ some non-json noise line
             )
             .expect("plan");
 
-        assert_eq!(plan.program, PathBuf::from("/usr/local/bin/agy"));
+        assert_eq!(plan.program, PathBuf::from("/usr/local/bin/antigravity"));
         assert_eq!(
             plan.args,
             vec![
@@ -1333,21 +1338,21 @@ some non-json noise line
                 );
                 assert!(line.ends_with('\n'));
             }
-            _ => panic!("agy must deliver the prompt via StdinMode::Pipe"),
+            _ => panic!("antigravity must deliver the prompt via StdinMode::Pipe"),
         }
         assert!(!plan.args.iter().any(|a| a.contains("initial task prompt")));
         assert!(!plan.pty);
     }
 
     #[test]
-    fn test_agy_job_command_resume_with_conversation_pinned() {
+    fn test_antigravity_job_command_resume_with_conversation_pinned() {
         use std::path::Path;
         let config = Arc::new(Config {
-            agy_path: PathBuf::from("/usr/local/bin/agy"),
+            antigravity_path: PathBuf::from("/usr/local/bin/antigravity"),
             ..Config::default()
         });
-        let engine = AgyEngine::new(config);
-        let mut meta = test_meta("job-agy-resume", Path::new("/tmp/wt"));
+        let engine = AntigravityEngine::new(config);
+        let mut meta = test_meta("job-antigravity-resume", Path::new("/tmp/wt"));
         meta.mode = "normal".to_string();
 
         let plan = engine
@@ -1361,7 +1366,7 @@ some non-json noise line
             )
             .expect("plan");
 
-        assert_eq!(plan.program, PathBuf::from("/usr/local/bin/agy"));
+        assert_eq!(plan.program, PathBuf::from("/usr/local/bin/antigravity"));
         assert_eq!(
             plan.args,
             vec![
@@ -1390,7 +1395,7 @@ some non-json noise line
                 );
                 assert!(line.ends_with('\n'));
             }
-            _ => panic!("agy must deliver the prompt via StdinMode::Pipe"),
+            _ => panic!("antigravity must deliver the prompt via StdinMode::Pipe"),
         }
         assert!(!plan
             .args
@@ -1400,14 +1405,14 @@ some non-json noise line
     }
 
     #[test]
-    fn test_agy_job_command_resume_without_conversation_pinned() {
+    fn test_antigravity_job_command_resume_without_conversation_pinned() {
         use std::path::Path;
         let config = Arc::new(Config {
-            agy_path: PathBuf::from("/usr/local/bin/agy"),
+            antigravity_path: PathBuf::from("/usr/local/bin/antigravity"),
             ..Config::default()
         });
-        let engine = AgyEngine::new(config);
-        let mut meta = test_meta("job-agy-resume-bare", Path::new("/tmp/wt"));
+        let engine = AntigravityEngine::new(config);
+        let mut meta = test_meta("job-antigravity-resume-bare", Path::new("/tmp/wt"));
         meta.mode = "plan".to_string();
 
         let plan = engine
@@ -1445,23 +1450,23 @@ some non-json noise line
                 assert!(line.contains("continue prompt"), "argv-free prompt: {line}");
                 assert!(line.ends_with('\n'));
             }
-            _ => panic!("agy must deliver the prompt via StdinMode::Pipe"),
+            _ => panic!("antigravity must deliver the prompt via StdinMode::Pipe"),
         }
         assert!(!plan.args.iter().any(|a| a.contains("continue prompt")));
     }
 
     #[test]
-    fn test_agy_job_command_live_mode_pinned() {
+    fn test_antigravity_job_command_live_mode_pinned() {
         use std::path::Path;
         let temp = tempfile::tempdir().unwrap();
         let state_root = temp.path().to_path_buf();
         let config = Arc::new(Config {
-            agy_path: PathBuf::from("/usr/local/bin/agy"),
+            antigravity_path: PathBuf::from("/usr/local/bin/antigravity"),
             state_root: state_root.clone(),
             a2a_live_stdin: true,
             ..Config::default()
         });
-        let engine = AgyEngine::new(config);
+        let engine = AntigravityEngine::new(config);
         let mut meta = test_meta("job-live-1", Path::new("/tmp/wt"));
         meta.mode = "normal".to_string();
 
@@ -1495,7 +1500,7 @@ some non-json noise line
             ]
         );
         // The prompt is the framed first stdin line (argv is identical for
-        // live and non-live; framing is stripped by agy, so the content the
+        // live and non-live; framing is stripped by antigravity, so the content the
         // model sees is the raw prompt).
         assert_eq!(
             plan.stdin,
@@ -1506,16 +1511,16 @@ some non-json noise line
     }
 
     #[test]
-    fn test_agy_classify_exit_and_conversation_id() {
+    fn test_antigravity_classify_exit_and_conversation_id() {
         use std::path::Path;
         let temp = tempfile::tempdir().unwrap();
         let state_root = temp.path().to_path_buf();
         let config = Arc::new(Config {
-            agy_path: PathBuf::from("/usr/local/bin/agy"),
+            antigravity_path: PathBuf::from("/usr/local/bin/antigravity"),
             state_root: state_root.clone(),
             ..Config::default()
         });
-        let engine = AgyEngine::new(config);
+        let engine = AntigravityEngine::new(config);
 
         let exit_0 = ExitInfo {
             code: Some(0),
@@ -1554,9 +1559,9 @@ some non-json noise line
     }
 
     #[test]
-    fn test_agy_session_command() {
+    fn test_antigravity_session_command() {
         let config = Arc::new(Config::default());
-        let engine = AgyEngine::new(config);
+        let engine = AntigravityEngine::new(config);
 
         let mut env_map = std::collections::HashMap::new();
         env_map.insert("FOO".to_string(), "bar".to_string());
@@ -1568,7 +1573,7 @@ some non-json noise line
             session_id: "sid-123".to_string(),
             claude_binary: PathBuf::from("claude"),
             claude_args: vec![],
-            agy_binary: PathBuf::from("/opt/tools/agy"),
+            antigravity_binary: PathBuf::from("/opt/tools/antigravity"),
             env: env_map,
             session_file: None,
             transcript_path: None,
@@ -1596,7 +1601,7 @@ some non-json noise line
         let plan_start = engine
             .session_command(&session, ResumeMode::Start)
             .expect("session_command Start");
-        assert_eq!(plan_start.program, PathBuf::from("/opt/tools/agy"));
+        assert_eq!(plan_start.program, PathBuf::from("/opt/tools/antigravity"));
         assert_eq!(
             plan_start.args,
             vec![
@@ -1626,7 +1631,7 @@ some non-json noise line
         let plan_resume = engine
             .session_command(&session, ResumeMode::Resume)
             .expect("session_command Resume");
-        // agy has identical arguments on resume (stream-json idle PTY)
+        // antigravity has identical arguments on resume (stream-json idle PTY)
         assert_eq!(plan_resume.args, plan_start.args);
         assert_eq!(plan_resume.program, plan_start.program);
     }
@@ -1642,7 +1647,7 @@ some non-json noise line
 
         // No credentials on disk: unauthenticated.
         std::env::set_var("HOME", &home);
-        let engine = AgyEngine::new(Arc::new(Config::default()));
+        let engine = AntigravityEngine::new(Arc::new(Config::default()));
         assert!(
             !engine.auth_status(&Config::default()).expect("status"),
             "empty home must be unauthenticated"

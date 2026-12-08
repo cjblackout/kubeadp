@@ -545,7 +545,7 @@ struct SessionIterationContext<'a> {
 /// The session engine is ALWAYS the Agent's resolved engine, which the operator
 /// passes as `AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE` (core config
 /// `default_session_engine`). There is no per-session override and no silent
-/// fallback to another engine (claude/agy/opencode): when the Agent's engine is
+/// fallback to another engine (claude/antigravity/opencode): when the Agent's engine is
 /// missing or empty this returns `Err` instead of defaulting, and an engine the
 /// pod does not register is likewise rejected. Callers log the returned
 /// `EngineError` and treat it as a spawn failure.
@@ -610,7 +610,7 @@ fn run_session_iteration(
     // `AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE` (core config
     // `default_session_engine`); this is the only source. It selects the
     // spawn args, the setup steps and the message-delivery format. claude is
-    // the historical supervisor PTY path; agy uses its live stream-json mode
+    // the historical supervisor PTY path; antigravity uses its live stream-json mode
     // (`--print "" --input-format stream-json`) reading consecutive turns
     // from the PTY, supervised by the same crash/restart/backoff loop.
     let core_config = crate::core::config::Config::load().unwrap_or_default();
@@ -635,7 +635,7 @@ fn run_session_iteration(
 
     // 1. Engine-specific setup. claude needs its headless configuration
     // (onboarding/trust/dangerous-mode), the A2A hook settings, the
-    // per-project CLAUDE.md and the transcript machinery; an agy session
+    // per-project CLAUDE.md and the transcript machinery; an antigravity session
     // needs none of those (its prompts travel as stream-json lines, and A2A
     // delivery uses the typed user events below).
     if let Err(e) = eng.prepare_session(session, cfg_path, settings_path) {
@@ -822,7 +822,7 @@ fn run_session_iteration(
     }
 
     // 3. Check session transcript validity (fix #2: new policy). Claude-only:
-    // agy sessions have no ~/.claude transcript; `resolve_session_file` and
+    // antigravity sessions have no ~/.claude transcript; `resolve_session_file` and
     // the quarantine/resume logic are claude-specific.
     let session_file = eng.session_file(supervisor_config, session);
     if eng.has_session_transcript() {
@@ -1513,7 +1513,7 @@ fn run_session_iteration(
 
     // Record this run's usage into the quota ledger (best-effort). Sessions
     // keep no durable log file, so the only usage source is the structured
-    // output this run captured on the PTY (agy's stream-json emits it; claude
+    // output this run captured on the PTY (antigravity's stream-json emits it; claude
     // and opencode session transports generally do not). Keyed on
     // `(session_name, run_index)` so each spawn-to-exit run records exactly
     // once across the session's resume/restart cycles.
@@ -1528,8 +1528,8 @@ fn run_session_iteration(
         );
     }
     let tail_str = &tail_str_owned;
-    // The claude-only resume/transcript machinery: an agy session never
-    // resumes a claude transcript (its conversation lives in agy's own store,
+    // The claude-only resume/transcript machinery: an antigravity session never
+    // resumes a claude transcript (its conversation lives in antigravity's own store,
     // keyed by `--conversation`), so the `already in use` switch and the
     // fast-resume quarantine do not apply.
     if eng.has_session_transcript() {
@@ -1948,7 +1948,7 @@ mod tests {
             session_id: "id-test".to_string(),
             claude_binary: PathBuf::from("claude"),
             claude_args: vec![],
-            agy_binary: std::path::PathBuf::from("agy"),
+            antigravity_binary: std::path::PathBuf::from("antigravity"),
             env: std::collections::HashMap::new(),
             session_file: None,
             transcript_path: None,
@@ -2129,7 +2129,7 @@ mod tests {
             session_id: "iso-1234".to_string(),
             claude_binary: dir.join("claude"),
             claude_args: vec![],
-            agy_binary: dir.join("agy"),
+            antigravity_binary: dir.join("antigravity"),
             env: std::collections::HashMap::new(),
             session_file: None,
             transcript_path: None,
@@ -2162,7 +2162,7 @@ mod tests {
     fn iso_agent_config(dir: &Path, engine: Option<&str>) -> crate::core::config::Config {
         crate::core::config::Config {
             claude_path: iso_fake_binary(dir, "claude"),
-            agy_path: iso_fake_binary(dir, "agy"),
+            antigravity_path: iso_fake_binary(dir, "antigravity"),
             opencode_path: iso_fake_binary(dir, "opencode"),
             state_root: dir.to_path_buf(),
             default_session_engine: engine.map(str::to_string),
@@ -2176,7 +2176,7 @@ mod tests {
         // resolved engine MUST be that engine and its launch plan MUST name that
         // engine's own binary -- never another engine's binary.
         let dir = iso_test_dir();
-        for engine in ["claude", "agy", "opencode"] {
+        for engine in ["claude", "antigravity", "opencode"] {
             let cfg = iso_agent_config(&dir, Some(engine));
             let resolved = resolve_session_engine(&cfg).unwrap_or_else(|e| panic!("{engine}: {e}"));
             assert_eq!(resolved.id(), engine, "resolved engine id");
@@ -2188,7 +2188,7 @@ mod tests {
             let mut session = iso_session_config(&dir);
             match engine {
                 "claude" => session.claude_binary = agent_bin.clone(),
-                "agy" => session.agy_binary = agent_bin.clone(),
+                "antigravity" => session.antigravity_binary = agent_bin.clone(),
                 _ => {} // opencode launches config.opencode_path (set in cfg)
             }
             let plan = resolved
@@ -2211,7 +2211,7 @@ mod tests {
                 );
             }
             // ...and NOT any of the other engines' default binary names.
-            for other in ["claude", "agy", "opencode"] {
+            for other in ["claude", "antigravity", "opencode"] {
                 if other != engine {
                     assert!(
                         !plan_program.ends_with(&format!("/{other}")),
@@ -2231,11 +2231,11 @@ mod tests {
         let record = dir.join("invoked");
 
         // Agent engine = claude. Point claude's binary at a fake that records
-        // how it was invoked; agy/opencode stay distinct (and are not invoked).
+        // how it was invoked; antigravity/opencode stay distinct (and are not invoked).
         let claude_bin = iso_fake_binary_record(&dir, "claude", &record);
         let cfg = crate::core::config::Config {
             claude_path: claude_bin.clone(),
-            agy_path: iso_fake_binary(&dir, "agy"),
+            antigravity_path: iso_fake_binary(&dir, "antigravity"),
             opencode_path: iso_fake_binary(&dir, "opencode"),
             state_root: dir.to_path_buf(),
             default_session_engine: Some("claude".to_string()),
@@ -2288,7 +2288,9 @@ mod tests {
             "the claude (agent) engine binary must be the one invoked: {invoked:?} (expected {program_base})"
         );
         assert!(
-            !invoked.iter().any(|b| b == "agy" || b == "opencode"),
+            !invoked
+                .iter()
+                .any(|b| b == "antigravity" || b == "opencode"),
             "another engine's binary must not be invoked: {invoked:?}"
         );
     }
@@ -2296,7 +2298,7 @@ mod tests {
     #[test]
     fn session_engine_isolation_refuses_without_an_agent_engine() {
         // No Agent engine (AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE unset): the
-        // session must be refused, NOT silently started on claude/agy/opencode.
+        // session must be refused, NOT silently started on claude/antigravity/opencode.
         let dir = iso_test_dir();
         let record = dir.join("invoked");
         let cfg = iso_agent_config(&dir, None);

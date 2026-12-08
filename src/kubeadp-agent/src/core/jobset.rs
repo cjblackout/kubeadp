@@ -2262,7 +2262,7 @@ mod tests {
             "--policy".to_string(),
             dir.path().join("policy.json").to_string_lossy().to_string(),
             "--".to_string(),
-            "/usr/local/bin/agy".to_string(),
+            "/usr/local/bin/antigravity".to_string(),
         ];
         // Env is passed via the process environment (filtered), not argv; the
         // argv is the same regardless of the jobset env. Assert the secret is

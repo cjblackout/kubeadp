@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import Select from './Select';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import api, { Agent, WorkerJob, ProjectEntry, QuotaResponse, AuthStatusResponse, AuthStartResponse, CapabilitiesResponse, RemoteControlStatusResponse, capabilitiesFor } from '../api/client';
+import api, { Agent, WorkerJob, ProjectEntry, QuotaResponse, AuthStatusResponse, AuthStartResponse, CapabilitiesResponse, RemoteControlStatusResponse, capabilitiesFor, engineDisplayName } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import { AgentQuotaPanel } from './QuotaPanel';
 
@@ -109,7 +109,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
     onSuccess: (res) => {
       setAuthInProgress(false);
       setAuthStartResult(res);
-      const engine = res.engine ? ` (${res.engine})` : '';
+      const engine = res.engine ? ` (${engineDisplayName(res.engine)})` : '';
       addToast(`Auth session initiated${engine}`, 'info');
     },
     onError: (err: Error) => {
@@ -319,9 +319,9 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
               onChange={setJobEngineFilter}
               options={[
                 { value: '', label: 'All Engines' },
-                { value: 'opencode', label: 'opencode' },
-                { value: 'agy', label: 'agy' },
-                { value: 'claude', label: 'claude' },
+                { value: 'opencode', label: engineDisplayName('opencode') },
+                { value: 'antigravity', label: engineDisplayName('antigravity') },
+                { value: 'claude', label: engineDisplayName('claude') },
               ]}
             />
             <Select
@@ -367,7 +367,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
                     </span>
                     {job.engine && (
                       <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-stone-100 text-stone-600">
-                        {job.engine}
+                        {engineDisplayName(job.engine)}
                       </span>
                     )}
                   </div>
@@ -483,7 +483,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
                 <div className="space-y-3">
                   {authStartResult.engine && (
                     <p className="text-[11px] text-stone-500">
-                      Engine: <span className="font-mono font-semibold text-stone-700">{authStartResult.engine}</span>
+                      Engine: <span className="font-mono font-semibold text-stone-700">{engineDisplayName(authStartResult.engine)}</span>
                     </p>
                   )}
                   {authStartResult.prompt && (
@@ -569,7 +569,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
           matrices.map((m) => (
             <div key={m.engine} className="border border-stone-200 rounded-lg overflow-hidden bg-white">
               <div className="px-4 py-2 bg-stone-50 border-b border-stone-200 flex justify-between items-center text-xs font-mono">
-                <span className="font-semibold text-stone-800">Engine: {m.engine}</span>
+                <span className="font-semibold text-stone-800">Engine: {engineDisplayName(m.engine)}</span>
               </div>
               <div className="divide-y divide-stone-100">
                 {Object.entries(m.endpoints).map(([endpoint, support]) => (

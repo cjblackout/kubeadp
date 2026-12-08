@@ -795,7 +795,7 @@ mod tests {
     #[tokio::test]
     async fn test_table_valid_token_accepted_on_every_protected_route() {
         let app = full_router(AuthState::token("sekret-token".to_string()));
-        // /models and /quota need the agy binary (absent in tests) and 500
+        // /models and /quota need the antigravity binary (absent in tests) and 500
         // even with a valid token; their auth gate is proven by the 401 cases.
         for uri in [
             "/api/v1/jobs",

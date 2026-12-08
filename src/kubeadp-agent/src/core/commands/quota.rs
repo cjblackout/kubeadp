@@ -1,16 +1,16 @@
-//! `agent-run quota`: shows the account's agy usage quota with a single
+//! `agent-run quota`: shows the account's antigravity usage quota with a single
 //! `-p "/usage"` turn (no model turn is consumed).
 //!
-//! The child runs the configured agy (`<config.agy_path>`) with the same
-//! environment the job runner gives agy (the server's own environment,
+//! The child runs the configured antigravity (`<config.antigravity_path>`) with the same
+//! environment the job runner gives antigravity (the server's own environment,
 //! including `HOME`, plus the resolved proxy variables -- `apply_proxy`),
 //! but with no prompt file and no worktree:
-//! `<agy_path> -p "/usage" --output-format json`, cwd = `config.workspace_root`,
-//! stdin closed. agy's `response` field carries one tab-separated line per
+//! `<antigravity_path> -p "/usage" --output-format json`, cwd = `config.workspace_root`,
+//! stdin closed. antigravity's `response` field carries one tab-separated line per
 //! bucket: `<group>\t<limit name>\t<remaining>%\t<reset time RFC3339 UTC>`.
 //!
 //! The last successful result is cached in memory for 60 s per process so
-//! repeated calls do not hammer agy; `--fresh` bypasses the cache.
+//! repeated calls do not hammer antigravity; `--fresh` bypasses the cache.
 
 use std::io::Read;
 use std::process::{Command, Stdio};
@@ -29,10 +29,10 @@ use crate::core::output::CommandOutput;
 /// How long a successful quota result is served from the in-memory cache.
 pub const CACHE_TTL: Duration = Duration::from_secs(60);
 
-/// How long `run` waits for agy to answer `/usage` before killing the child.
-pub const AGY_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long `run` waits for antigravity to answer `/usage` before killing the child.
+pub const ANTIGRAVITY_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// One usage bucket from agy's `/usage` report.
+/// One usage bucket from antigravity's `/usage` report.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QuotaBucket {
     pub group: String,
@@ -75,7 +75,7 @@ pub fn weekly_pacing(bucket: &QuotaBucket, now: DateTime<Utc>) -> Option<Pacing>
     })
 }
 
-/// Parses the tab-separated `response` text of an agy `/usage` result into
+/// Parses the tab-separated `response` text of an antigravity `/usage` result into
 /// buckets. Blank or malformed lines (fewer than 4 tab fields, or a
 /// non-numeric percent) are skipped, not errors.
 pub fn parse_usage(response: &str) -> Vec<QuotaBucket> {
@@ -132,7 +132,7 @@ struct QuotaCacheEntry {
 
 static QUOTA_CACHE: Mutex<Option<QuotaCacheEntry>> = Mutex::new(None);
 
-/// Queries agy's `/usage`: `<agy_path> -p "/usage" --output-format json` with
+/// Queries antigravity's `/usage`: `<antigravity_path> -p "/usage" --output-format json` with
 /// cwd = `config.workspace_root`, stdin closed, stdout+stderr captured, the
 /// inherited server environment (including `HOME`) with the job-runner proxy
 /// settings applied (`apply_proxy`, so an upstream behind the corporate proxy
@@ -142,7 +142,7 @@ pub fn fetch_quota(
     config: &Config,
     timeout: Duration,
 ) -> Result<(DateTime<Utc>, Vec<QuotaBucket>)> {
-    let mut cmd = Command::new(&config.agy_path);
+    let mut cmd = Command::new(&config.antigravity_path);
     cmd.args(["-p", "/usage", "--output-format", "json"])
         .current_dir(&config.workspace_root)
         .stdin(Stdio::null())
@@ -151,8 +151,13 @@ pub fn fetch_quota(
     crate::core::proxy::apply_proxy(&mut cmd, Some(config), None);
 
     let started = Instant::now();
-    let mut child = crate::core::spawn::spawn_command_tracked(&mut cmd, "agy")
-        .with_context(|| format!("could not spawn agy at {}", config.agy_path.display()))?;
+    let mut child = crate::core::spawn::spawn_command_tracked(&mut cmd, "antigravity")
+        .with_context(|| {
+            format!(
+                "could not spawn antigravity at {}",
+                config.antigravity_path.display()
+            )
+        })?;
     // Register the child so the in-server zombie reaper (PID 1) can never
     // steal this helper's exit status between the `try_wait()` polls; on the
     // rare TOCTOU ECHILD the status is handed back from the reaper's stash.
@@ -177,7 +182,10 @@ pub fn fetch_quota(
                 if started.elapsed() >= timeout {
                     let _ = child.kill();
                     let _ = child.wait();
-                    bail!("agy /usage did not finish within {}s", timeout.as_secs());
+                    bail!(
+                        "antigravity /usage did not finish within {}s",
+                        timeout.as_secs()
+                    );
                 }
                 std::thread::sleep(Duration::from_millis(25));
             }
@@ -188,11 +196,11 @@ pub fn fetch_quota(
     let mut stderr_buf = Vec::new();
     if let Some(mut so) = child.stdout.take() {
         so.read_to_end(&mut stdout_buf)
-            .context("could not read agy /usage stdout")?;
+            .context("could not read antigravity /usage stdout")?;
     }
     if let Some(mut se) = child.stderr.take() {
         se.read_to_end(&mut stderr_buf)
-            .context("could not read agy /usage stderr")?;
+            .context("could not read antigravity /usage stderr")?;
     }
     let stdout = String::from_utf8_lossy(&stdout_buf);
     let stderr = String::from_utf8_lossy(&stderr_buf);
@@ -204,7 +212,7 @@ pub fn fetch_quota(
             stderr.trim().to_string()
         };
         bail!(
-            "agy /usage exited with status {}: {}",
+            "antigravity /usage exited with status {}: {}",
             status.code().unwrap_or(-1),
             detail
         );
@@ -216,7 +224,7 @@ pub fn fetch_quota(
         } else {
             stderr.trim().to_string()
         };
-        format!("agy /usage returned no usable output: {detail}")
+        format!("antigravity /usage returned no usable output: {detail}")
     })?;
 
     let status_str = obj.get("status").and_then(Value::as_str).unwrap_or("");
@@ -232,7 +240,7 @@ pub fn fetch_quota(
         } else {
             response
         };
-        bail!("agy /usage reported status {status_str:?}: {detail}");
+        bail!("antigravity /usage reported status {status_str:?}: {detail}");
     }
 
     let response = obj.get("response").and_then(Value::as_str).unwrap_or("");
@@ -286,7 +294,7 @@ pub fn run(config: &Config, args: &QuotaArgs) -> Result<CommandOutput> {
         {
             (entry.fetched_at, entry.buckets.clone())
         } else {
-            let (fetched_at, buckets) = fetch_quota(config, AGY_TIMEOUT)?;
+            let (fetched_at, buckets) = fetch_quota(config, ANTIGRAVITY_TIMEOUT)?;
             *guard = Some(QuotaCacheEntry {
                 at: now,
                 fetched_at,
@@ -400,7 +408,7 @@ mod tests {
     use super::*;
     use std::path::{Path, PathBuf};
 
-    /// Real abbreviated agy `/usage` sample (2026-09-30, one line per bucket).
+    /// Real abbreviated antigravity `/usage` sample (2026-09-30, one line per bucket).
     const SAMPLE_USAGE: &str = "Gemini Models\tWeekly Limit Remaining\t5%\t2026-09-30T17:45:53Z\nGemini Models\tFive Hour Limit Remaining\t100%\t2026-09-30T21:31:52Z\nClaude and GPT models\tWeekly Limit Remaining\t100%\t2026-10-07T16:52:58Z\nClaude and GPT models\tFive Hour Limit Remaining\t100%\t2026-09-30T21:52:58Z\n";
 
     fn sample_json() -> String {
@@ -415,9 +423,14 @@ mod tests {
         .to_string()
     }
 
-    /// Writes a fake agy shell script (chmod 755) that prints `body`; when
+    /// Writes a fake antigravity shell script (chmod 755) that prints `body`; when
     /// `count_file` is given, appends `x` to it on every invocation.
-    fn write_fake_agy(dir: &Path, body: &str, count_file: Option<&Path>, name: &str) -> PathBuf {
+    fn write_fake_antigravity(
+        dir: &Path,
+        body: &str,
+        count_file: Option<&Path>,
+        name: &str,
+    ) -> PathBuf {
         let body_path = dir.join(format!("{name}.body"));
         std::fs::write(&body_path, body).unwrap();
         let mut script = String::from("#!/bin/sh\n");
@@ -430,9 +443,9 @@ mod tests {
         path
     }
 
-    fn test_config(dir: &Path, agy: &Path) -> Config {
+    fn test_config(dir: &Path, antigravity: &Path) -> Config {
         Config {
-            agy_path: agy.to_path_buf(),
+            antigravity_path: antigravity.to_path_buf(),
             claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             repos_root: dir.to_path_buf().join(".agent-repos"),
@@ -641,11 +654,11 @@ mod tests {
     }
 
     #[test]
-    fn run_success_uses_fake_agy_and_warns() {
+    fn run_success_uses_fake_antigravity_and_warns() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().to_path_buf();
         let count = dir.join("count");
-        let fake = write_fake_agy(&dir, &sample_json(), Some(&count), "fake-agy");
+        let fake = write_fake_antigravity(&dir, &sample_json(), Some(&count), "fake-antigravity");
         let config = test_config(&dir, &fake);
 
         let out = run(&config, &QuotaArgs { fresh: true }).unwrap();
@@ -709,7 +722,7 @@ mod tests {
         assert_eq!(
             invocation_count(&count),
             1,
-            "fresh call must hit the fake agy"
+            "fresh call must hit the fake antigravity"
         );
     }
 
@@ -717,7 +730,7 @@ mod tests {
     fn run_reports_trimmed_stderr_on_failure() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().to_path_buf();
-        let fail = dir.join("fake-agy-fail");
+        let fail = dir.join("fake-antigravity-fail");
         crate::core::spawn::write_executable_script(
             &fail,
             "#!/bin/sh\necho '   quota blew up   ' >&2\nexit 1\n",
@@ -732,10 +745,10 @@ mod tests {
     }
 
     #[test]
-    fn run_kills_agy_on_timeout() {
+    fn run_kills_antigravity_on_timeout() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().to_path_buf();
-        let sleeper = dir.join("fake-agy-slow");
+        let sleeper = dir.join("fake-antigravity-slow");
         crate::core::spawn::write_executable_script(&sleeper, "#!/bin/sh\nexec sleep 30\n")
             .unwrap();
         let config = test_config(&dir, &sleeper);
@@ -750,17 +763,17 @@ mod tests {
     }
 
     #[test]
-    fn run_applies_config_proxy_env_to_agy_child() {
+    fn run_applies_config_proxy_env_to_antigravity_child() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().to_path_buf();
         let body = dir.join("usage.body");
         std::fs::write(&body, sample_json()).unwrap();
-        // The fake agy records the proxy variables it actually sees into a
+        // The fake antigravity records the proxy variables it actually sees into a
         // file (fetch_quota discards the child's stdout after parsing the
         // JSON, so stdout is not a usable observation channel here), then
         // prints the usage JSON.
         let env_file = dir.join("child.env");
-        let fake = dir.join("fake-agy-proxy");
+        let fake = dir.join("fake-antigravity-proxy");
         let script = format!(
             "#!/bin/sh\necho \"HTTP_PROXY=${{HTTP_PROXY}}\" > '{env}'\necho \"HTTPS_PROXY=${{HTTPS_PROXY}}\" >> '{env}'\necho \"NO_PROXY=${{NO_PROXY}}\" >> '{env}'\ncat '{body}'\n",
             env = env_file.display(),
@@ -775,8 +788,8 @@ mod tests {
         let out = run(&config, &QuotaArgs { fresh: true }).unwrap();
         // The usage payload must still parse regardless of the proxy env.
         assert_eq!(out.data["buckets"].as_array().map(|b| b.len()), Some(4));
-        let child_env =
-            std::fs::read_to_string(&env_file).expect("fake agy must have written the env file");
+        let child_env = std::fs::read_to_string(&env_file)
+            .expect("fake antigravity must have written the env file");
         assert!(
             child_env.contains("HTTP_PROXY=http://quota-proxy:8080"),
             "child did not receive HTTP_PROXY: {child_env}"
@@ -797,7 +810,8 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().to_path_buf();
         let count = dir.join("count");
-        let fake = write_fake_agy(&dir, &sample_json(), Some(&count), "fake-agy-cache");
+        let fake =
+            write_fake_antigravity(&dir, &sample_json(), Some(&count), "fake-antigravity-cache");
         let config = test_config(&dir, &fake);
 
         let first = run(&config, &QuotaArgs { fresh: false }).unwrap();
@@ -807,13 +821,16 @@ mod tests {
         // this same sample, in which case the fake is never invoked at all.
         assert!(
             invocation_count(&count) <= 1,
-            "agy invoked {} times for two cached calls",
+            "antigravity invoked {} times for two cached calls",
             invocation_count(&count)
         );
 
-        // --fresh bypasses the cache and always re-invokes agy.
+        // --fresh bypasses the cache and always re-invokes antigravity.
         let fresh = run(&config, &QuotaArgs { fresh: true }).unwrap();
         assert_eq!(fresh.data["buckets"], first.data["buckets"]);
-        assert!(invocation_count(&count) >= 1, "--fresh must re-invoke agy");
+        assert!(
+            invocation_count(&count) >= 1,
+            "--fresh must re-invoke antigravity"
+        );
     }
 }

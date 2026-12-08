@@ -19,7 +19,7 @@ attach to, through a WebSocket served by the orchestrator's `kubeadp-agent` daem
 |--------|-----------|--------------------|
 | claude | Shared PTY fan-out | A tap on the session's supervised PTY; the single writer feeds input into the same PTY |
 | opencode | One TUI client per viewer | A sandboxed `opencode attach http://127.0.0.1:<serve port> --session <id> --dir <workdir>` client for each viewer; the server password is passed only in the child process environment |
-| agy | `pty-interactive` | `agy --conversation <id>` running as an interactive TUI in the supervised PTY (like claude); `stream-json` remains the fallback transport. Two agy processes never share one conversation |
+| Antigravity (`antigravity`) | `pty-interactive` | `antigravity --conversation <id>` running as an interactive TUI in the supervised PTY (like Claude Code); `stream-json` remains the fallback transport. Two Antigravity processes never share one conversation |
 
 ## Read-only vs read-write
 

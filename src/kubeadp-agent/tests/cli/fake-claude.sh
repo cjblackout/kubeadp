@@ -11,7 +11,7 @@
 # STRICT flag validation (S1): this fake mirrors the real `claude`
 # CLI's arg parser for the options it knows -- any option outside the
 # allow-list makes it exit 1 with `error: unknown option '<flag>'` (the
-# exact failure the real claude 2.1.322 gave for the agy-only `--mode`
+# exact failure the real claude 2.1.322 gave for the antigravity-only `--mode`
 # flag), and `--permission-mode` must be one of
 # default|acceptEdits|plan|bypassPermissions (exit 2 with `invalid value`
 # otherwise). Without this the fake swallowed every argv the runner
