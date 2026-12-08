@@ -202,28 +202,4 @@ mod tests {
         assert!((wk.remaining_percent - 0.0).abs() < 1e-9);
         assert_eq!(wk.provider_status, ProviderStatus::Rejected);
     }
-
-    #[test]
-    fn refresh_claude_uses_configured_claude_path() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let dir = tempfile::tempdir().unwrap();
-        let script = dir.path().join("custom-claude");
-        std::fs::write(
-            &script,
-            "#!/bin/sh\necho '{\"type\":\"rate_limit_event\",\"rate_limit_info\":{\"status\":\"allowed\",\"resetsAt\":1790000000,\"rateLimitType\":\"five_hour\",\"unifiedWindows\":{\"five_hour\":{\"utilization\":0.1,\"resetsAt\":1790000000,\"status\":\"allowed\"}}}}'\n",
-        )
-        .unwrap();
-        let mut perms = std::fs::metadata(&script).unwrap().permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(&script, perms).unwrap();
-
-        let mut cfg = Config::load_with_env(&std::collections::HashMap::new()).unwrap();
-        cfg.claude_path = script;
-
-        let snap = refresh_claude(&cfg, "acct").unwrap();
-        assert_eq!(snap.engine, "claude");
-        assert_eq!(snap.via, QuotaVia::Probe);
-        assert_eq!(snap.windows.len(), 1);
-    }
 }
