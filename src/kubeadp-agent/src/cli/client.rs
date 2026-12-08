@@ -3691,7 +3691,7 @@ mod tests {
                 "can_use_percent": 0.0,
                 "stale": false,
                 "refreshed": true,
-                "engine": "claude",
+                "engine": "claude-code",
                 "decided_at": "2026-12-02T02:54:00Z"
             }
         });

@@ -23,7 +23,7 @@ fn default_sandbox() -> bool {
     true
 }
 
-fn default_claude_binary() -> PathBuf {
+fn default_claude_code_binary() -> PathBuf {
     PathBuf::from("claude")
 }
 
@@ -408,8 +408,8 @@ pub struct SessionConfig {
     pub workdir: PathBuf,
     pub session_id: String,
 
-    #[serde(default = "default_claude_binary")]
-    pub claude_binary: PathBuf,
+    #[serde(default = "default_claude_code_binary")]
+    pub claude_code_binary: PathBuf,
 
     #[serde(default = "default_claude_args")]
     pub claude_args: Vec<String>,
@@ -791,7 +791,7 @@ mod tests {
         assert_eq!(s.name, "sess1");
         assert_eq!(s.workdir, PathBuf::from("/tmp/work"));
         assert_eq!(s.session_id, "1111-2222");
-        assert_eq!(s.claude_binary, PathBuf::from("claude"));
+        assert_eq!(s.claude_code_binary, PathBuf::from("claude"));
         assert_eq!(
             s.claude_args,
             vec![
@@ -822,7 +822,7 @@ mod tests {
                     "name": "custom",
                     "workdir": "/workspace",
                     "session_id": "custom-id",
-                    "claude_binary": "/usr/local/bin/my-claude",
+                    "claude_code_binary": "/usr/local/bin/my-claude",
                     "claude_args": ["--foo", "bar"],
                     "env": {"KEY": "VAL"},
                     "session_file": "/custom/session.jsonl",
@@ -845,7 +845,10 @@ mod tests {
         assert_eq!(cfg.shutdown_grace_secs, 2.5);
         let s = &cfg.sessions[0];
         assert_eq!(s.name, "custom");
-        assert_eq!(s.claude_binary, PathBuf::from("/usr/local/bin/my-claude"));
+        assert_eq!(
+            s.claude_code_binary,
+            PathBuf::from("/usr/local/bin/my-claude")
+        );
         assert_eq!(s.env.get("KEY").unwrap(), "VAL");
         assert_eq!(s.session_file, Some(PathBuf::from("/custom/session.jsonl")));
         assert_eq!(s.hang_timeout_secs, 5.0);
@@ -891,7 +894,7 @@ shutdown_grace_secs = 2.5
 name = "sess1"
 workdir = "/tmp/work"
 session_id = "1111-2222"
-claude_binary = "/usr/local/bin/my-claude"
+claude_code_binary = "/usr/local/bin/my-claude"
 claude_args = ["--foo", "bar"]
 env = { KEY = "VAL" }
 session_file = "/custom/session.jsonl"
@@ -912,7 +915,10 @@ backoff_window_secs = 120.0
         assert_eq!(cfg.shutdown_grace_secs, 2.5);
         let s = &cfg.sessions[0];
         assert_eq!(s.name, "sess1");
-        assert_eq!(s.claude_binary, PathBuf::from("/usr/local/bin/my-claude"));
+        assert_eq!(
+            s.claude_code_binary,
+            PathBuf::from("/usr/local/bin/my-claude")
+        );
         assert_eq!(s.claude_args, vec!["--foo".to_string(), "bar".to_string()]);
         assert_eq!(s.env.get("KEY").unwrap(), "VAL");
         assert_eq!(s.session_file, Some(PathBuf::from("/custom/session.jsonl")));
@@ -944,7 +950,7 @@ session_id = "id-b"
         assert_eq!(cfg.sessions.len(), 2);
         for s in &cfg.sessions {
             // Defaults applied identically to the JSON path.
-            assert_eq!(s.claude_binary, PathBuf::from("claude"));
+            assert_eq!(s.claude_code_binary, PathBuf::from("claude"));
             assert_eq!(s.max_crashes, 5);
             assert_eq!(s.hang_timeout_secs, 0.0);
             assert_eq!(s.readiness_poll_secs, 5.0);
@@ -1085,7 +1091,7 @@ session_id = "id-b"
             name: "test".to_string(),
             workdir: PathBuf::from("/workspace/foo"),
             session_id: "id-123".to_string(),
-            claude_binary: PathBuf::from("claude"),
+            claude_code_binary: PathBuf::from("claude"),
             claude_args: vec![],
             antigravity_binary: std::path::PathBuf::from("antigravity"),
             env: HashMap::new(),
@@ -1131,7 +1137,7 @@ session_id = "id-b"
             name: name.to_string(),
             workdir: PathBuf::from("/tmp"),
             session_id: "id-test".to_string(),
-            claude_binary: PathBuf::from("claude"),
+            claude_code_binary: PathBuf::from("claude"),
             claude_args: vec![],
             antigravity_binary: std::path::PathBuf::from("antigravity"),
             env: HashMap::new(),

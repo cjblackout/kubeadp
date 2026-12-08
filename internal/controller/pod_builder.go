@@ -49,7 +49,7 @@ type agentConfig struct {
 	serverReady            bool                                      // Whether Agent server is ready (from status)
 	extraEnv               []corev1.EnvVar                           // Extra env vars injected into ALL containers
 	systemContainers       *kubeadpv1alpha1.SystemContainerOverrides // Per-container-type env/mount overrides
-	engine                 *kubeadpv1alpha1.AgentEngine              // Execution engine (opencode, antigravity, claude)
+	engine                 *kubeadpv1alpha1.AgentEngine              // Execution engine (opencode, antigravity, claude-code)
 	worker                 *kubeadpv1alpha1.WorkerConfig             // Typed worker config
 	template               *kubeadpv1alpha1.AgentTemplate            // Resolved AgentTemplate (when spec.templateRef is set)
 }

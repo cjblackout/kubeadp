@@ -82,7 +82,7 @@ func TestLoadAllComputesTeam(t *testing.T) {
 		agent("w2", "ns1", "team-a", kubeadpv1alpha1.AgentRoleWorker, false),
 		agent("w3", "ns1", "team-b", kubeadpv1alpha1.AgentRoleWorker, true),
 		agent("solo", "ns1", "", kubeadpv1alpha1.AgentRoleWorker, true),
-		session("s1", "ns1", "orch", kubeadpv1alpha1.AgentSessionPhaseRunning, "claude", 2),
+		session("s1", "ns1", "orch", kubeadpv1alpha1.AgentSessionPhaseRunning, "claude-code", 2),
 		job("adopted-1", "ns1", "w1", kubeadpv1alpha1.JobPhaseRunning, map[string]string{
 			"kubeadp.io/origin": "session", "kubeadp.io/team": "team-a", "kubeadp.io/origin-session": "s1",
 		}),
@@ -129,7 +129,7 @@ func TestLoadAllComputesTeam(t *testing.T) {
 	if orch.Role != "orchestrator" || !orch.Ready || orch.ActiveJobs != 0 || len(orch.Sessions) != 1 {
 		t.Errorf("orchestrator member = %+v", orch)
 	}
-	if orch.Sessions[0].Name != "s1" || orch.Sessions[0].Phase != "Running" || orch.Sessions[0].Engine != "claude" || orch.Sessions[0].Restart != 2 {
+	if orch.Sessions[0].Name != "s1" || orch.Sessions[0].Phase != "Running" || orch.Sessions[0].Engine != "claude-code" || orch.Sessions[0].Restart != 2 {
 		t.Errorf("session = %+v", orch.Sessions[0])
 	}
 	if len(orch.Sessions[0].Jobs) != 2 {

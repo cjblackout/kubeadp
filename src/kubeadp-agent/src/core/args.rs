@@ -618,7 +618,7 @@ pub struct InfoArgs {}
 #[derive(Debug, Args, Clone, serde::Deserialize)]
 pub struct ProjectsArgs {}
 
-/// Lifecycle management of the antigravity remote-control daemon.
+/// Lifecycle management of the agy remote-control daemon.
 #[derive(Debug, Args, Clone, serde::Deserialize)]
 pub struct RemoteControlArgs {
     #[command(subcommand)]
@@ -674,10 +674,10 @@ pub struct RevertArgs {
 }
 #[derive(Debug, Subcommand, Clone, PartialEq, Eq, serde::Deserialize)]
 pub enum RemoteControlAction {
-    /// Enable and start the antigravity remote-control daemon
+    /// Enable and start the agy remote-control daemon
     Enable,
-    /// Stop the antigravity remote-control daemon
+    /// Stop the agy remote-control daemon
     Disable,
-    /// Show current status of the antigravity remote-control daemon
+    /// Show current status of the agy remote-control daemon
     Status,
 }

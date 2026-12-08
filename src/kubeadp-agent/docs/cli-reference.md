@@ -466,7 +466,7 @@ Example: `agent-run watch a1b2c3d4 --timeout 45m`
 agent-run remote-control <enable|disable|status>
 ```
 
-Manages the lifecycle of the configured engine's remote-control daemon on the API server (`antigravity remote-control`, `claude remote-control`; an engine without native remote control answers 501).
+Manages the lifecycle of the configured engine's remote-control daemon on the API server (`agy remote-control`, `claude remote-control`; an engine without native remote control answers 501).
 
 The instance name is picked up automatically from the hostname of the API pod (for example `agent-run-api-7dd98d589f-9hbdd`); it cannot be set per call. It changes whenever the pod is replaced, so run `enable` again after a rollout. The commands require `AGENT_RUN_REMOTE_CONTROL` to be enabled on the server (see [Configuration](configuration.md)); otherwise the server answers 403 `remote_control_disabled`.
 

@@ -206,7 +206,7 @@ pub enum MaterializeOutcome {
 
 /// Materialises the full hierarchy for a run on an engine.
 ///
-/// `engine` is a registered engine id (`"antigravity"`, `"claude"`, `"opencode"`);
+/// `engine` is a registered engine id (`"antigravity"`, `"claude-code"`, `"opencode"`);
 /// an unregistered id falls back to `"antigravity"`, the job role default (a `None`
 /// job row is antigravity by the legacy-row convention). `home` is the effective run home
 /// (the process `HOME` for a trusted run, the `<sandbox-home>` path the way
@@ -255,7 +255,7 @@ pub fn materialize(
 /// [`BLOCK_BEGIN`]) so user content outside the block is kept; the workdir
 /// file is excluded via `.git/info/exclude` (a tracked `CLAUDE.md` is never
 /// touched).
-pub fn materialize_claude(
+pub fn materialize_claude_code(
     home: &Path,
     workdir: &Path,
     global_text: Option<(PathBuf, String)>,
@@ -882,13 +882,13 @@ mod tests {
 
     #[test]
     fn test_claude_materialize_writes_global_and_per_session_and_excludes() {
-        let root = unique_temp_dir("claude");
+        let root = unique_temp_dir("claude-code");
         let home = root.join("home");
         let work = root.join("repo-workdir");
         std::fs::create_dir_all(&work).unwrap();
         git_init(&work);
         let (outcome, log) = materialize(
-            "claude",
+            "claude-code",
             &home,
             &work,
             Some((PathBuf::from("/g.md"), "global rule\n".to_string())),
@@ -935,7 +935,7 @@ mod tests {
         let work = root.join("work");
         std::fs::create_dir_all(&work).unwrap();
         let (outcome, log) = materialize(
-            "claude",
+            "claude-code",
             &home,
             &work,
             Some((PathBuf::from("/g.md"), "global rule\n".to_string())),
@@ -972,7 +972,7 @@ mod tests {
             .unwrap();
         let home = root.join("home");
         let (outcome, log) = materialize(
-            "claude",
+            "claude-code",
             &home,
             &work,
             None,
@@ -1029,7 +1029,7 @@ mod tests {
         std::fs::create_dir_all(&work).unwrap();
         let home = root.join("home");
         let (outcome, _log) = materialize(
-            "claude",
+            "claude-code",
             &home,
             &work,
             None,
@@ -1215,7 +1215,7 @@ mod tests {
         let foreign = "# my user notes\nkeep this\n";
         std::fs::write(&g, foreign).unwrap();
         materialize(
-            "claude",
+            "claude-code",
             &home,
             &work,
             Some((PathBuf::from("/g.md"), "global rule\n".to_string())),
@@ -1227,7 +1227,7 @@ mod tests {
         // Idempotent: same inputs again leave the file byte-identical.
         let before = std::fs::read(&g).unwrap();
         materialize(
-            "claude",
+            "claude-code",
             &home,
             &work,
             Some((PathBuf::from("/g.md"), "global rule\n".to_string())),
@@ -1260,7 +1260,7 @@ mod tests {
                 for t in 0..16usize {
                     s.spawn(move || {
                         let (outcome, log) = materialize(
-                            "claude",
+                            "claude-code",
                             home,
                             work,
                             Some((
@@ -1366,7 +1366,7 @@ mod tests {
 
         // 1. Files exist -> global + per-session text materialised into witness files
         let (outcome1, _log1) = materialize(
-            "claude",
+            "claude-code",
             &home,
             &work,
             Some((PathBuf::from("/global.md"), "GLOBAL-RULE\n".to_string())),
@@ -1402,7 +1402,7 @@ mod tests {
         );
 
         // 2. Files do not exist (None / Missing) -> no error, witness managed block removed/noop
-        let (outcome2, _log2) = materialize("claude", &home, &work, None, None);
+        let (outcome2, _log2) = materialize("claude-code", &home, &work, None, None);
         assert_eq!(outcome2, MaterializeOutcome::Written); // removed previously written block
         let pfile_after = std::fs::read_to_string(work.join("CLAUDE.md")).unwrap();
         assert_eq!(pfile_after, "");

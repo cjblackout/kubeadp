@@ -482,11 +482,11 @@ spec:
                 - enum:
                   - opencode
                   - antigravity
-                  - claude
+                  - claude-code
                 - enum:
                   - opencode
                   - antigravity
-                  - claude
+                  - claude-code
                 description: |-
                   Engine specifies the default execution engine for Agents using this template.
                   Maps to worker.default_engine.
@@ -6513,11 +6513,11 @@ spec:
                     - enum:
                       - opencode
                       - antigravity
-                      - claude
+                      - claude-code
                     - enum:
                       - opencode
                       - antigravity
-                      - claude
+                      - claude-code
                     description: |-
                       DefaultEngine specifies default engine.
                       Maps to [worker] default_engine / AGENT_RUN_DEFAULT_ENGINE.

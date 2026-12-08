@@ -19,7 +19,7 @@
 #                          cargo build --release'd (CARGO_TARGET_DIR default
 #                          ~/.cache/agent-run-blackbox-target, as in run-tests.sh) and the
 #                          results copied to ~/.cache/agent-run-blackbox/bin
-#   ANTIGRAVITY_PATH               the real antigravity binary (default /usr/local/libexec/antigravity)
+#   ANTIGRAVITY_PATH               the real antigravity binary (default /usr/local/libexec/agy)
 #   ANTIGRAVITY_AUTH_CODE          for `login`: passed as --code instead of reading stdin
 #   WORK                   workspace/state/results dir (default $HOME/.agent-run-real-test)
 #   ANTIGRAVITY_TEST_HOME          token dir (default $WORK/home, mode 700)
@@ -55,7 +55,7 @@ MODEL="${MODEL:-gemini-3.8-flash-low}"
 MAX_JOBS="${MAX_JOBS:-6}"
 PAUSE="${PAUSE:-20}"
 BIN_DIR="${BIN_DIR:-}"
-ANTIGRAVITY="${ANTIGRAVITY_PATH:-/usr/local/libexec/antigravity}"
+ANTIGRAVITY="${ANTIGRAVITY_PATH:-/usr/local/libexec/agy}"
 WORK="${WORK:-$HOME/.agent-run-real-test}"
 ANTIGRAVITY_TEST_HOME="${ANTIGRAVITY_TEST_HOME:-$WORK/home}"
 

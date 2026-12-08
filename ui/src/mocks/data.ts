@@ -395,7 +395,7 @@ export const mockAgentSessions: AgentSession[] = [
     name: 's2',
     namespace: 'test',
     agentName: 'server-agent',
-    engine: 'claude',
+    engine: 'claude-code',
     phase: 'Stopped',
     uptimeSecs: 0,
     restartCount: 0,

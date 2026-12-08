@@ -1946,7 +1946,7 @@ mod tests {
             name: name.to_string(),
             workdir: PathBuf::from("/tmp"),
             session_id: "id-test".to_string(),
-            claude_binary: PathBuf::from("claude"),
+            claude_code_binary: PathBuf::from("claude"),
             claude_args: vec![],
             antigravity_binary: std::path::PathBuf::from("antigravity"),
             env: std::collections::HashMap::new(),
@@ -2127,7 +2127,7 @@ mod tests {
             name: "iso-session".to_string(),
             workdir: dir.to_path_buf(),
             session_id: "iso-1234".to_string(),
-            claude_binary: dir.join("claude"),
+            claude_code_binary: dir.join("claude-code"),
             claude_args: vec![],
             antigravity_binary: dir.join("antigravity"),
             env: std::collections::HashMap::new(),
@@ -2161,7 +2161,7 @@ mod tests {
     /// opencode `serve` state file can be written.
     fn iso_agent_config(dir: &Path, engine: Option<&str>) -> crate::core::config::Config {
         crate::core::config::Config {
-            claude_path: iso_fake_binary(dir, "claude"),
+            claude_code_path: iso_fake_binary(dir, "claude-code"),
             antigravity_path: iso_fake_binary(dir, "antigravity"),
             opencode_path: iso_fake_binary(dir, "opencode"),
             state_root: dir.to_path_buf(),
@@ -2176,7 +2176,7 @@ mod tests {
         // resolved engine MUST be that engine and its launch plan MUST name that
         // engine's own binary -- never another engine's binary.
         let dir = iso_test_dir();
-        for engine in ["claude", "antigravity", "opencode"] {
+        for engine in ["claude-code", "antigravity", "opencode"] {
             let cfg = iso_agent_config(&dir, Some(engine));
             let resolved = resolve_session_engine(&cfg).unwrap_or_else(|e| panic!("{engine}: {e}"));
             assert_eq!(resolved.id(), engine, "resolved engine id");
@@ -2187,7 +2187,7 @@ mod tests {
             let agent_bin = iso_fake_binary(&dir, &format!("agent-{engine}"));
             let mut session = iso_session_config(&dir);
             match engine {
-                "claude" => session.claude_binary = agent_bin.clone(),
+                "claude-code" => session.claude_code_binary = agent_bin.clone(),
                 "antigravity" => session.antigravity_binary = agent_bin.clone(),
                 _ => {} // opencode launches config.opencode_path (set in cfg)
             }
@@ -2211,7 +2211,7 @@ mod tests {
                 );
             }
             // ...and NOT any of the other engines' default binary names.
-            for other in ["claude", "antigravity", "opencode"] {
+            for other in ["claude-code", "antigravity", "opencode"] {
                 if other != engine {
                     assert!(
                         !plan_program.ends_with(&format!("/{other}")),
@@ -2232,21 +2232,21 @@ mod tests {
 
         // Agent engine = claude. Point claude's binary at a fake that records
         // how it was invoked; antigravity/opencode stay distinct (and are not invoked).
-        let claude_bin = iso_fake_binary_record(&dir, "claude", &record);
+        let claude_bin = iso_fake_binary_record(&dir, "claude-code", &record);
         let cfg = crate::core::config::Config {
-            claude_path: claude_bin.clone(),
+            claude_code_path: claude_bin.clone(),
             antigravity_path: iso_fake_binary(&dir, "antigravity"),
             opencode_path: iso_fake_binary(&dir, "opencode"),
             state_root: dir.to_path_buf(),
-            default_session_engine: Some("claude".to_string()),
+            default_session_engine: Some("claude-code".to_string()),
             ..Default::default()
         };
 
         let resolved = resolve_session_engine(&cfg).expect("resolve the agent engine (claude)");
-        assert_eq!(resolved.id(), "claude");
+        assert_eq!(resolved.id(), "claude-code");
 
         let mut session = iso_session_config(&dir);
-        session.claude_binary = claude_bin.clone();
+        session.claude_code_binary = claude_bin.clone();
         let plan = resolved
             .session_command(&session, crate::engine::ResumeMode::Start)
             .expect("claude session command");

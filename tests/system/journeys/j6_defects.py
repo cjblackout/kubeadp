@@ -88,7 +88,7 @@ def _cond(conds, ctype, reason=None) -> bool:
 # ---------------------------------------------------------------------------
 def run_models_nonempty(ctx, engine):
     spec: dict = {"engine": engine}
-    if engine == "claude":
+    if engine == "claude-code":
         spec["podSpec"] = {"extraEnv": [{"name": "ANTHROPIC_MODEL", "value": "mock-model-a"}]}
     _agent(ctx, MODELS_AGENT, spec)
     code, body = ctx.env.rest.get_json(_agent_worker_path(ctx, MODELS_AGENT, "models"))

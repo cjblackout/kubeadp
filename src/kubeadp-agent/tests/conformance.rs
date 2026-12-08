@@ -81,10 +81,9 @@ fn production_registry() -> EngineRegistry {
 fn production_registry_with_config(config: Arc<Config>) -> EngineRegistry {
     let mut registry =
         kubeadp_agent::engine::AntigravityEngine::build_registry(Arc::clone(&config));
-    registry.register(Arc::new(kubeadp_agent::engine::claude::ClaudeEngine::new(
-        PathBuf::from("claude"),
-        None,
-    )));
+    registry.register(Arc::new(
+        kubeadp_agent::engine::claude_code::ClaudeCodeEngine::new(PathBuf::from("claude"), None),
+    ));
     registry.register(Arc::new(
         kubeadp_agent::engine::opencode::OpenCodeEngine::new(Arc::clone(&config)),
     ));
@@ -449,7 +448,7 @@ case "$1" in
     exit 0 ;;
   --print)
     # The antigravity OAuth login is spawned with the LONG print flag and the prompt as
-    # a single argument: `antigravity --print "agent-run auth"` (PTY stdin) -- prints
+    # a single argument: `agy --print "agent-run auth"` (PTY stdin) -- prints
     # the URL, reads the pasted code, confirms. The antigravity JOB uses the short `-p`
     # form instead.
     if [ "$2" = "agent-run auth" ]; then
@@ -512,7 +511,7 @@ fn hermetic_config(root: TempDir, engine_name: &str) -> HermeticConfig {
         repos_root: workspace_root.join(".agent-repos"),
         state_root: state_root.clone(),
         antigravity_path: fake_antigravity(root.path()),
-        claude_path: fake_claude(root.path()),
+        claude_code_path: fake_claude(root.path()),
         opencode_path: fake_opencode(root.path()),
         sandbox_home: workspace_root.join("sandbox-home"),
         ..Default::default()
@@ -533,10 +532,9 @@ fn hermetic_config(root: TempDir, engine_name: &str) -> HermeticConfig {
 fn hermetic_app(cfg: &HermeticConfig) -> Router {
     let mut registry =
         kubeadp_agent::engine::AntigravityEngine::build_registry(Arc::new(cfg.config.clone()));
-    registry.register(Arc::new(kubeadp_agent::engine::claude::ClaudeEngine::new(
-        PathBuf::from("claude"),
-        None,
-    )));
+    registry.register(Arc::new(
+        kubeadp_agent::engine::claude_code::ClaudeCodeEngine::new(PathBuf::from("claude"), None),
+    ));
     registry.register(Arc::new(
         kubeadp_agent::engine::opencode::OpenCodeEngine::new(Arc::new(cfg.config.clone())),
     ));
@@ -776,7 +774,7 @@ async fn engine_selection_and_capabilities_listing() {
         engines,
         vec![
             "antigravity".to_string(),
-            "claude".to_string(),
+            "claude-code".to_string(),
             "opencode".to_string()
         ]
     );
@@ -992,7 +990,7 @@ async fn job_lifecycle_antigravity_hermetic() {
     let _ = pid;
 }
 
-/// The claude job lifecycle: `POST /api/v1/jobs` with `"engine":"claude"`
+/// The claude job lifecycle: `POST /api/v1/jobs` with `"engine":"claude-code"`
 /// runs the claude stream-json harness (the fake claude writes a terminal
 /// `result`), so the claude taxonomy classifies `done`. The job endpoints
 /// (status/list/kill/events/result) are engine-independent: they operate on
@@ -1000,14 +998,14 @@ async fn job_lifecycle_antigravity_hermetic() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn job_lifecycle_claude_hermetic() {
     let root = TempDir::new().unwrap();
-    let hcfg = hermetic_config(root, "claude");
+    let hcfg = hermetic_config(root, "claude-code");
     let app = hermetic_app(&hcfg);
 
     let (status, value) = body_json(
         app.clone()
             .oneshot(post_json(
                 "/api/v1/jobs",
-                r#"{"project":"proj","prompt":"conformance claude job","sandbox":false,"engine":"claude"}"#,
+                r#"{"project":"proj","prompt":"conformance claude job","sandbox":false,"engine":"claude-code"}"#,
             ))
             .await
             .unwrap(),
@@ -1311,13 +1309,13 @@ async fn dead_pid_job_returns_computed_self_terminated_in_get_and_list() {
 ///   work was discarded, so unrevert is a graceful no-op).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn job_control_surface_answers_usable_bodies() {
-    for engine_name in ["antigravity", "claude", "opencode"] {
+    for engine_name in ["antigravity", "claude-code", "opencode"] {
         let root = TempDir::new().unwrap();
         let hcfg = hermetic_config(root, engine_name);
         let app = hermetic_app(&hcfg);
 
-        let engine_field = if engine_name == "claude" {
-            r#","engine":"claude""#
+        let engine_field = if engine_name == "claude-code" {
+            r#","engine":"claude-code""#
         } else if engine_name == "opencode" {
             r#","engine":"opencode""#
         } else {
@@ -1503,7 +1501,7 @@ async fn capabilities_match_documented_tables() {
 
     // Doc rows from DOCS.md §2.4 (the reported "effective" view).
     let antigravity = by_engine.get("antigravity").expect("antigravity reported");
-    let claude = by_engine.get("claude").expect("claude reported");
+    let claude = by_engine.get("claude-code").expect("claude reported");
     let opencode = by_engine.get("opencode").expect("opencode reported");
     let antigravity_eps = antigravity["endpoints"].as_object().unwrap();
     let claude_eps = claude["endpoints"].as_object().unwrap();
@@ -1594,7 +1592,7 @@ async fn capabilities_match_documented_tables() {
     let mut failures: Vec<String> = Vec::new();
     for (engine, eps, doc) in [
         ("antigravity", antigravity_eps, &antigravity_doc),
-        ("claude", claude_eps, &claude_doc),
+        ("claude-code", claude_eps, &claude_doc),
         ("opencode", opencode_eps, &opencode_doc),
     ] {
         for (key, expected) in doc {
@@ -1646,10 +1644,10 @@ async fn capabilities_match_documented_tables() {
     let known_gaps: [(&str, &str, &str, &str); 6] = [
         ("pause", "native", "emulated", "antigravity"), // S2 arms emulated pause
         ("fork", "unsupported", "emulated", "antigravity"), // S2 arms emulated fork
-        ("interrupt", "native", "emulated", "claude"),  // S2 arms emulated interrupt
-        ("pause", "unsupported", "emulated", "claude"), // S2 arms emulated pause
-        ("fork", "unsupported", "emulated", "claude"),  // S2 arms emulated fork
-        ("a2a.send_message", "native", "emulated", "claude"), // job surface is queued, not PTY
+        ("interrupt", "native", "emulated", "claude-code"), // S2 arms emulated interrupt
+        ("pause", "unsupported", "emulated", "claude-code"), // S2 arms emulated pause
+        ("fork", "unsupported", "emulated", "claude-code"), // S2 arms emulated fork
+        ("a2a.send_message", "native", "emulated", "claude-code"), // job surface is queued, not PTY
     ];
     for (key, spec_value, effective, engine) in known_gaps {
         let actual = report_value(
@@ -1698,7 +1696,7 @@ async fn coverage_guard_rejects_undeclared_engine() {
     // conformance case must break the gate.
     let registry = production_registry();
     let ids = registry.enabled_ids();
-    let known = ["antigravity", "claude", "opencode"];
+    let known = ["antigravity", "claude-code", "opencode"];
     for id in &ids {
         assert!(
             known.contains(&id.as_str()),
@@ -1708,7 +1706,7 @@ async fn coverage_guard_rejects_undeclared_engine() {
     }
     assert!(
         ids.iter().any(|e| e == "antigravity")
-            && ids.iter().any(|e| e == "claude")
+            && ids.iter().any(|e| e == "claude-code")
             && ids.iter().any(|e| e == "opencode"),
         "production registry must carry antigravity + claude + opencode: {ids:?}"
     );
@@ -1913,7 +1911,7 @@ fn fake_recording_engine_dispatches_and_records() {
 async fn engine_native_endpoints_run_only_the_target_engine_binary() {
     const ENGINES: [(&str, &str); 3] = [
         ("antigravity", ""),
-        ("claude", r#","engine":"claude""#),
+        ("claude-code", r#","engine":"claude-code""#),
         ("opencode", r#","engine":"opencode""#),
     ];
     // Point opencode's config discovery (XDG_CONFIG_HOME) at the test root so
@@ -1925,7 +1923,7 @@ async fn engine_native_endpoints_run_only_the_target_engine_binary() {
         let root = TempDir::new().unwrap();
         let record = root.path().join("record.txt");
         let bin_antigravity = root.path().join("fake-antigravity");
-        let bin_claude = root.path().join("fake-claude");
+        let bin_claude = root.path().join("fake-claude-code");
         let bin_opencode = root.path().join("fake-opencode");
 
         let antigravity_job = [
@@ -1958,7 +1956,7 @@ async fn engine_native_endpoints_run_only_the_target_engine_binary() {
             repos_root: workspace_root.join(".agent-repos"),
             state_root: state_root.clone(),
             antigravity_path: bin_antigravity.clone(),
-            claude_path: bin_claude.clone(),
+            claude_code_path: bin_claude.clone(),
             opencode_path: bin_opencode.clone(),
             sandbox_home: workspace_root.join("sandbox-home"),
             remote_control: true,
@@ -1969,14 +1967,16 @@ async fn engine_native_endpoints_run_only_the_target_engine_binary() {
             ..Default::default()
         });
         testhook::set_sandbox_passthrough(true);
-        // Register claude with the config path (not the bare "claude" argv) so
+        // Register claude with the config path (not the bare "claude-code" argv) so
         // the job runner spawns the fake claude binary on disk.
         let mut registry =
             kubeadp_agent::engine::AntigravityEngine::build_registry(Arc::clone(&config));
-        registry.register(Arc::new(kubeadp_agent::engine::claude::ClaudeEngine::new(
-            config.claude_path.clone(),
-            None,
-        )));
+        registry.register(Arc::new(
+            kubeadp_agent::engine::claude_code::ClaudeCodeEngine::new(
+                config.claude_code_path.clone(),
+                None,
+            ),
+        ));
         registry.register(Arc::new(
             kubeadp_agent::engine::opencode::OpenCodeEngine::new(Arc::clone(&config)),
         ));

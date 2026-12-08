@@ -24,8 +24,8 @@ from typing import Any, Dict, List, Optional
 # the worker is pointed at them via AGENT_RUN_*_PATH (the environment always
 # wins over the operator-rendered config.toml, which never sets the *_path
 # keys). See Cluster.provision_agent.
-MOCK_ENGINES = ["antigravity", "claude", "opencode"]
-MOCK_FILES = ["antigravity", "claude", "opencode", "common.py", "scenarios.py"]
+MOCK_ENGINES = ["antigravity", "claude-code", "opencode"]
+MOCK_FILES = ["antigravity", "claude-code", "opencode", "common.py", "scenarios.py"]
 MOCK_CONFIGMAP = "sys-mock-engines"
 MOCK_SERVICEACCOUNT = "sys-mock-sa"
 MOCK_MOUNT = "/mocks"
@@ -238,7 +238,7 @@ class Cluster:
                 "podSpec": {
                     "extraEnv": [
                         {"name": "AGENT_RUN_ANTIGRAVITY_PATH", "value": MOCK_MOUNT + "/antigravity"},
-                        {"name": "AGENT_RUN_CLAUDE_PATH", "value": MOCK_MOUNT + "/claude"},
+                        {"name": "AGENT_RUN_CLAUDE_PATH", "value": MOCK_MOUNT + "/claude-code"},
                         {"name": "AGENT_RUN_OPENCODE_PATH", "value": MOCK_MOUNT + "/opencode"},
                     ],
                     "extraVolumeMounts": [{"name": "mocks", "mountPath": MOCK_MOUNT}],
@@ -439,7 +439,7 @@ class Cluster:
                 "podSpec": {
                     "extraEnv": [
                         {"name": "AGENT_RUN_ANTIGRAVITY_PATH", "value": MOCK_MOUNT + "/antigravity"},
-                        {"name": "AGENT_RUN_CLAUDE_PATH", "value": MOCK_MOUNT + "/claude"},
+                        {"name": "AGENT_RUN_CLAUDE_PATH", "value": MOCK_MOUNT + "/claude-code"},
                         {"name": "AGENT_RUN_OPENCODE_PATH", "value": MOCK_MOUNT + "/opencode"},
                     ],
                     "extraVolumeMounts": [{"name": "mocks", "mountPath": MOCK_MOUNT}],
@@ -863,7 +863,7 @@ def expected_usage_for_engine(engine: str, usage: Dict[str, Any]) -> Dict[str, A
             "cache_read_tokens": u.get("cache_read_tokens", 0),
             "total_tokens": u.get("total_tokens", 0),
         }
-    if engine == "claude":
+    if engine == "claude-code":
         return {
             "input_tokens": u.get("input_tokens", 0),
             "output_tokens": u.get("output_tokens", 0),

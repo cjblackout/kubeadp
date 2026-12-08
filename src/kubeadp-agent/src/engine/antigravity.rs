@@ -928,7 +928,7 @@ mod tests {
         // A named-but-unregistered engine is a selection error (400), never a
         // 501 (design 2.4 hard rule).
         let err = registry
-            .resolve(crate::engine::run::RunKind::Job, Some("claude"), None)
+            .resolve(crate::engine::run::RunKind::Job, Some("claude-code"), None)
             .err()
             .expect("unregistered engine must not resolve");
         assert!(matches!(err, EngineError::UnknownEngine { .. }), "{err:?}");
@@ -1108,7 +1108,7 @@ some non-json noise line
             workspace_root,
             state_root: state_root.clone(),
             antigravity_path: antigravity.clone(),
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             antigravity_home: Some(tmp.path().join("antigravity-home")),
             ..Default::default()
@@ -1172,12 +1172,12 @@ some non-json noise line
     fn antigravity_claude_job_control_parity_after_enable_all_emulated() {
         use crate::engine::capability::CapEndpointKey;
         use crate::engine::capability::Capability;
-        use crate::engine::claude::ClaudeEngine;
+        use crate::engine::claude_code::ClaudeCodeEngine;
         use crate::engine::opencode::OpenCodeEngine;
 
         let config = Arc::new(Config::default());
         let mut registry = AntigravityEngine::build_registry(Arc::clone(&config));
-        registry.register(Arc::new(ClaudeEngine::new(
+        registry.register(Arc::new(ClaudeCodeEngine::new(
             std::path::PathBuf::from("claude"),
             None,
         )));
@@ -1203,7 +1203,7 @@ some non-json noise line
                 .expect("antigravity wrapper")
                 .capability(key);
             let claude_cap = registry
-                .emulating("claude")
+                .emulating("claude-code")
                 .expect("claude wrapper")
                 .capability(key);
             let opencode_cap = registry
@@ -1242,7 +1242,7 @@ some non-json noise line
                 .expect("antigravity wrapper")
                 .capability(key);
             let claude_cap = registry
-                .emulating("claude")
+                .emulating("claude-code")
                 .expect("claude wrapper")
                 .capability(key);
             let opencode_cap = registry
@@ -1571,7 +1571,7 @@ some non-json noise line
             name: "test-sess".to_string(),
             workdir: PathBuf::from("/workspace/repo"),
             session_id: "sid-123".to_string(),
-            claude_binary: PathBuf::from("claude"),
+            claude_code_binary: PathBuf::from("claude"),
             claude_args: vec![],
             antigravity_binary: PathBuf::from("/opt/tools/antigravity"),
             env: env_map,

@@ -5,7 +5,7 @@
 //! conversation's artifacts under `~/.gemini/antigravity-cli`:
 //!
 //! - the `conversation_summaries` row in `database/conversation_summary.db`
-//!   (kept, with a hint to `antigravity conversation prune`, when other summaries
+//!   (kept, with a hint to `agy conversation prune`, when other summaries
 //!   still reference the conversation as parent or winning conversation),
 //! - the raw per-conversation files (`conversations/<id>.db`,
 //!   `presence/<id>.lock`, `annotations/<id>.pbtxt`),
@@ -70,7 +70,7 @@ pub fn cleanup_conversation(antigravity_root: &Path, conversation_id: &str) {
 
 /// Deletes the `conversation_summaries` row for the conversation, unless other
 /// rows still reference it (as parent or winning conversation), in which case
-/// the row is kept and the user is pointed at `antigravity conversation prune`.
+/// the row is kept and the user is pointed at `agy conversation prune`.
 ///
 /// Best-effort: a failure here prints a warning and does not abort the rest
 /// of the cleanup.
@@ -129,7 +129,7 @@ fn delete_summary_row(db_path: &Path, conversation_id: &str) -> Result<SummaryRo
         .map_err(|e| format!("could not read {}: {}", db_path.display(), e))?;
     if referenced > 0 {
         eprintln!(
-            "Warning: keeping conversation_summary row for '{}' because {} other conversation(s) still reference it; run `antigravity conversation prune {}` to clean those up",
+            "Warning: keeping conversation_summary row for '{}' because {} other conversation(s) still reference it; run `agy conversation prune {}` to clean those up",
             conversation_id, referenced, conversation_id
         );
         return Ok(SummaryRowOutcome::Kept);

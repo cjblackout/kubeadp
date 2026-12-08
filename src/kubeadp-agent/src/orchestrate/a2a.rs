@@ -18,7 +18,7 @@
 //! [`crate::core::a2a::delivery`]): an accepted message is enqueued into the
 //! session's durable inbox (queued -> sender task `submitted`), the hook
 //! channel (the session's Claude Code hook settings,
-//! [`crate::orchestrate::claude_config::ensure_a2a_hooks`]) injects it at the
+//! [`crate::orchestrate::claude_code_config::ensure_a2a_hooks`]) injects it at the
 //! next tool call / prompt / turn boundary, and the ladder escalates to the
 //! `idle_turn` step (the queued PTY input) after `a2a_ack_secs` with the
 //! session running and to the `interrupt` step immediately for
@@ -615,7 +615,7 @@ mod tests {
                 name: "sess-1".to_string(),
                 workdir: std::path::PathBuf::from("/tmp"),
                 session_id: "s1".to_string(),
-                claude_binary: std::path::PathBuf::from("/bin/true"),
+                claude_code_binary: std::path::PathBuf::from("/bin/true"),
                 claude_args: vec![],
                 antigravity_binary: std::path::PathBuf::from("antigravity"),
                 env: Default::default(),
@@ -1181,7 +1181,7 @@ mod tests {
             name: session.to_string(),
             workdir: std::path::PathBuf::from("/tmp"),
             session_id: "id-1".to_string(),
-            claude_binary: std::path::PathBuf::from("claude"),
+            claude_code_binary: std::path::PathBuf::from("claude"),
             claude_args: vec![],
             antigravity_binary: std::path::PathBuf::from("antigravity"),
             env: std::collections::HashMap::new(),

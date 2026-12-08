@@ -1,7 +1,7 @@
 #[cfg(feature = "a2a")]
 pub mod a2a;
 pub mod backoff;
-pub mod claude_config;
+pub mod claude_code_config;
 pub mod config;
 pub mod http_server;
 pub mod logging;

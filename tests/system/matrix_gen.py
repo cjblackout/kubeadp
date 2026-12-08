@@ -491,7 +491,7 @@ J5J6_NOTE = {
                      "and never falls back across engines (server/mod.rs models_cmd); a job "
                      "error/quota 429 is classified distinctly (J5-01/J5-02) via /result",
     "worker.auth": "auth start returns an oauth link the user can act on for every engine "
-                   "(antigravity, claude, opencode all have a native login) -- never a start with "
+                   "(Antigravity, Claude Code, OpenCode all have a native login) -- never a start with "
                    "neither link nor code (KA-123)",
     "worker.info": "the worker's /info reports disk numbers that match the pod filesystem "
                    "(df), the global-instructions state (loaded/missing/not_configured), and "

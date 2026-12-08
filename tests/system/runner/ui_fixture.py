@@ -155,7 +155,7 @@ def _ensure_auth_agent(
             auth_name,
             namespace,
             {
-                "engine": "claude",
+                "engine": "claude-code",
                 "workspaceDir": workdir,
                 **imgs,
             },
@@ -398,7 +398,7 @@ def _collect_fixture(
         "sessions": sessions_list,
         "authAgent": "j1-auth-agent",
         "auth": {
-            "engine": "claude",
+            "engine": "claude-code",
             "authenticated": bool(auth_status.get("authenticated", False)),
             "oauth_url": "https://oauth.example.com/claude/login?code=MOCK-CLAUDE-1",
         },

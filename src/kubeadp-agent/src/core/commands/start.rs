@@ -1191,7 +1191,7 @@ mod tests {
                 workspace_root: workspace_root.clone(),
                 state_root: temp_dir.path().join("state"),
                 antigravity_path: antigravity,
-                claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+                claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
                 opencode_path: std::path::PathBuf::from("opencode"),
                 ..Default::default()
             };
@@ -1241,7 +1241,7 @@ mod tests {
             workspace_root: workspace_root.clone(),
             state_root: temp_dir.path().join("state"),
             antigravity_path: antigravity,
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
@@ -1301,7 +1301,7 @@ mod tests {
             workspace_root: workspace_root.clone(),
             state_root: temp_dir.path().join("state"),
             antigravity_path: antigravity,
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             hindsight_enabled: true,
             hindsight_auto_recall: true,
@@ -1370,7 +1370,7 @@ mod tests {
             workspace_root: workspace_root.clone(),
             state_root: temp_dir.path().join("state"),
             antigravity_path: antigravity,
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             hindsight_enabled: true,
             hindsight_auto_recall: true,
@@ -1495,7 +1495,7 @@ mod tests {
             workspace_root: workspace_root.clone(),
             state_root: temp_dir.path().join("state"),
             antigravity_path: antigravity,
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
@@ -1673,7 +1673,7 @@ mod tests {
             workspace_root: workspace_root.clone(),
             state_root: temp_dir.path().join("state"),
             antigravity_path: antigravity,
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
@@ -1721,7 +1721,7 @@ mod tests {
             workspace_root: workspace_root.clone(),
             state_root: temp_dir.path().join("state"),
             antigravity_path: antigravity,
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
@@ -1802,7 +1802,7 @@ mod tests {
             workspace_root: workspace_root.clone(),
             state_root: temp_dir.path().join("state"),
             antigravity_path: antigravity,
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             hindsight_bank: Some("bank-big".to_string()),
             hindsight_path: hindsight,
@@ -1872,7 +1872,7 @@ mod tests {
             workspace_root: workspace_root.clone(),
             state_root: state_root.clone(),
             antigravity_path: antigravity,
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             hindsight_bank: Some("bank-q".to_string()),
             hindsight_path: hindsight,
@@ -2029,7 +2029,7 @@ mod tests {
             workspace_root: workspace_root.clone(),
             state_root: temp_dir.path().join("state"),
             antigravity_path: antigravity,
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             hindsight_enabled: false,
             hindsight_auto_recall: true,

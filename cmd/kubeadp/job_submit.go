@@ -84,7 +84,7 @@ func init() {
 	jobSubmitCmd.Flags().StringVar(&jobSubmitJobFile, "job-file", "", "Path to the job prompt file")
 	jobSubmitCmd.Flags().StringVar(&jobSubmitTokenFile, "token-file", "", "Path to the bearer token file")
 	jobSubmitCmd.Flags().StringVar(&jobSubmitProject, "project", "workspace", "Project (git repository directory under the worker workspace root) the job runs in")
-	jobSubmitCmd.Flags().StringVar(&jobSubmitEngine, "engine", "opencode", "Engine for job execution (opencode, antigravity, claude)")
+	jobSubmitCmd.Flags().StringVar(&jobSubmitEngine, "engine", "opencode", "Engine for job execution (opencode, antigravity, claude-code)")
 	jobSubmitCmd.Flags().StringVar(&jobSubmitModel, "model", "", "Model for job execution")
 	jobSubmitCmd.Flags().StringVar(&jobSubmitEffort, "effort", "", "Effort level")
 	jobSubmitCmd.Flags().StringVar(&jobSubmitGitRef, "git-ref", "", "Git ref to checkout")

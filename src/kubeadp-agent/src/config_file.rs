@@ -52,7 +52,7 @@
 //!   workspace_root          -> AGENT_RUN_WORKSPACE_ROOT
 //!   jobs_dir_name           -> AGENT_RUN_JOBS_DIR_NAME
 //!   antigravity_path                -> AGENT_RUN_ANTIGRAVITY_PATH
-//!   claude_path             -> AGENT_RUN_CLAUDE_PATH
+//!   claude_code_path             -> AGENT_RUN_CLAUDE_CODE_PATH
 //!   opencode_path           -> AGENT_RUN_OPENCODE_PATH
 //!   default_model           -> AGENT_RUN_DEFAULT_MODEL
 //!   default_effort          -> AGENT_RUN_DEFAULT_EFFORT
@@ -311,7 +311,7 @@ fn var_for_section_key(section: &str, key: &str) -> Option<String> {
         ("worker", "workspace_root") => Some("AGENT_RUN_WORKSPACE_ROOT".to_string()),
         ("worker", "jobs_dir_name") => Some("AGENT_RUN_JOBS_DIR_NAME".to_string()),
         ("worker", "antigravity_path") => Some("AGENT_RUN_ANTIGRAVITY_PATH".to_string()),
-        ("worker", "claude_path") => Some("AGENT_RUN_CLAUDE_PATH".to_string()),
+        ("worker", "claude_code_path") => Some("AGENT_RUN_CLAUDE_CODE_PATH".to_string()),
         ("worker", "opencode_path") => Some("AGENT_RUN_OPENCODE_PATH".to_string()),
         ("worker", "default_model") => Some("AGENT_RUN_DEFAULT_MODEL".to_string()),
         ("worker", "default_effort") => Some("AGENT_RUN_DEFAULT_EFFORT".to_string()),
@@ -478,7 +478,7 @@ fn section_keys(section: &str) -> Vec<&'static str> {
             "workspace_root",
             "jobs_dir_name",
             "antigravity_path",
-            "claude_path",
+            "claude_code_path",
             "opencode_path",
             "default_model",
             "default_effort",
@@ -1063,12 +1063,12 @@ a2a_echo = false
     fn test_engine_default_keys_map_to_env() {
         // E1: per-role engine selection defaults (precedence level 3).
         let vars = parse(
-            "[worker]\ndefault_engine = \"claude\"\n\
+            "[worker]\ndefault_engine = \"claude-code\"\n\
              [orchestrator]\ndefault_session_engine = \"antigravity\"\n",
         );
         assert_eq!(
             vars.get("AGENT_RUN_DEFAULT_ENGINE").map(|s| s.as_str()),
-            Some("claude")
+            Some("claude-code")
         );
         assert_eq!(
             vars.get("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE")
@@ -1078,11 +1078,11 @@ a2a_echo = false
     }
 
     #[test]
-    fn test_claude_path_key_maps_to_env() {
+    fn test_claude_code_path_key_maps_to_env() {
         // E5: the worker's claude job engine binary path.
-        let vars = parse("[worker]\nclaude_path = \"/opt/claude/bin/claude\"\n");
+        let vars = parse("[worker]\nclaude_code_path = \"/opt/claude/bin/claude\"\n");
         assert_eq!(
-            vars.get("AGENT_RUN_CLAUDE_PATH").map(|s| s.as_str()),
+            vars.get("AGENT_RUN_CLAUDE_CODE_PATH").map(|s| s.as_str()),
             Some("/opt/claude/bin/claude")
         );
     }

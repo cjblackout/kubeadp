@@ -335,7 +335,7 @@ pub fn admit(config: &Config, engine: &str, model: Option<&str>) -> QuotaDecisio
                 }
                 Err(_) => cached.into_iter().map(|(s, _)| s).collect(),
             },
-            "claude" => match refresh_claude(config, &policy.account_key) {
+            "claude-code" => match refresh_claude(config, &policy.account_key) {
                 Ok(snap) => {
                     refreshed = true;
                     let _ = upsert_snapshot(&conn, &snap, now_ts);
@@ -422,9 +422,9 @@ mod tests {
         let mut p = QuotaPolicyConfig::default();
         let d_off = evaluate_snapshots(
             &p,
-            "claude",
+            "claude-code",
             None,
-            &[sample_snap("claude", 0.0, fresh)],
+            &[sample_snap("claude-code", 0.0, fresh)],
             false,
             now,
         );
@@ -434,9 +434,9 @@ mod tests {
         p.mode = QuotaMode::Strict;
         let d_strict = evaluate_snapshots(
             &p,
-            "claude",
+            "claude-code",
             None,
-            &[sample_snap("claude", 5.0, fresh)],
+            &[sample_snap("claude-code", 5.0, fresh)],
             false,
             now,
         );
@@ -446,9 +446,9 @@ mod tests {
         p.mode = QuotaMode::Warn;
         let d_warn = evaluate_snapshots(
             &p,
-            "claude",
+            "claude-code",
             None,
-            &[sample_snap("claude", 5.0, fresh)],
+            &[sample_snap("claude-code", 5.0, fresh)],
             false,
             now,
         );
@@ -459,9 +459,9 @@ mod tests {
         p.on_stale = OnStale::Deny;
         let d_stale = evaluate_snapshots(
             &p,
-            "claude",
+            "claude-code",
             None,
-            &[sample_snap("claude", 50.0, old)],
+            &[sample_snap("claude-code", 50.0, old)],
             false,
             now,
         );

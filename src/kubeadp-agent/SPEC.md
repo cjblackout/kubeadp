@@ -2176,7 +2176,7 @@ sections; they are the separate trusted config of §4.2.
 | `api_listen` | `AGENT_RUN_API_LISTEN` | `0.0.0.0:8002` |
 | `workspace_root` | `AGENT_RUN_WORKSPACE_ROOT` | `/workspace` |
 | `jobs_dir_name` | `AGENT_RUN_JOBS_DIR_NAME` | `.agent-jobs` |
-| `antigravity_path` | `AGENT_RUN_ANTIGRAVITY_PATH` | `/usr/local/libexec/antigravity` |
+| `antigravity_path` | `AGENT_RUN_ANTIGRAVITY_PATH` | `/usr/local/libexec/agy` |
 | `claude_path` | `AGENT_RUN_CLAUDE_PATH` | `/usr/local/bin/claude`; binary for claude jobs |
 | `opencode_path` | `AGENT_RUN_OPENCODE_PATH` | `opencode`; binary for opencode jobs |
 | `default_model` | `AGENT_RUN_DEFAULT_MODEL` | passed to jobs |
@@ -2358,7 +2358,7 @@ A2A routes).
 ### 11.1 One image, two roles
 A single image `ghcr.io/cjblackout/kubeadp-agent` serves both roles,
 built with features `a2a` (plus `cli,server`), containing `kubeadp-agent` and `agent-run` and
-the engine harnesses (`claude`, `antigravity` at `/usr/local/libexec/antigravity`, `ttyd`,
+the engine harnesses (`claude`, `antigravity` at `/usr/local/libexec/agy`, `ttyd`,
 `tini`). `KUBEADP_ROLE` invalid exits 2. Every on-main image build bumps the
 single `kubeadp-agent` version key and rewrites the worker's image line; the
 orchestrator takes its tag from the same key, so an on-main build rolls both. PR

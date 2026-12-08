@@ -79,7 +79,7 @@ mod tests {
     #[test]
     fn snapshot_serde_snake_case_round_trip() {
         let snap = QuotaSnapshot {
-            engine: "claude".to_string(),
+            engine: "claude-code".to_string(),
             account_key: "default".to_string(),
             source: QuotaSource::Native,
             via: QuotaVia::Passive,

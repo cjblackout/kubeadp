@@ -27,7 +27,7 @@ pub mod run;
 
 /// The claude engine (E2): stream-json job driver, transcript parser
 /// and the PTY session adapter over the supervisor machinery.
-pub mod claude;
+pub mod claude_code;
 
 /// The opencode engine (KA-4): a job driver over the opencode `run` CLI and a
 /// PTY session adapter mirroring the antigravity live mode.
@@ -194,7 +194,7 @@ pub enum ServerDelivery {
 /// still satisfies the conformance contract honestly.
 #[async_trait]
 pub trait Engine: Send + Sync {
-    /// The stable engine identifier (`"claude"`, `"antigravity"`, ...).
+    /// The stable engine identifier (`"claude-code"`, `"antigravity"`, ...).
     fn id(&self) -> EngineId;
 
     // ---- job mode -------------------------------------------------------
@@ -606,7 +606,7 @@ impl Default for RoleDefaults {
     fn default() -> Self {
         Self {
             job: "antigravity".to_string(),
-            session: "claude".to_string(),
+            session: "claude-code".to_string(),
         }
     }
 }
@@ -638,8 +638,8 @@ impl EngineRegistry {
     pub fn with_builtin(config: &crate::core::config::Config) -> Self {
         let mut reg = Self::new();
         reg.register(Arc::new(AntigravityEngine::new(Arc::new(config.clone()))));
-        reg.register(Arc::new(claude::ClaudeEngine::new(
-            config.claude_path.clone(),
+        reg.register(Arc::new(claude_code::ClaudeCodeEngine::new(
+            config.claude_code_path.clone(),
             None,
         )));
         reg.register(Arc::new(opencode::OpenCodeEngine::new(Arc::new(
@@ -662,8 +662,8 @@ impl EngineRegistry {
             Arc::new(config.clone()),
             auth,
         )));
-        reg.register(Arc::new(claude::ClaudeEngine::new(
-            config.claude_path.clone(),
+        reg.register(Arc::new(claude_code::ClaudeCodeEngine::new(
+            config.claude_code_path.clone(),
             None,
         )));
         reg.register(Arc::new(opencode::OpenCodeEngine::new(Arc::new(
@@ -917,10 +917,10 @@ mod tests {
             }
         }
 
-        pub(crate) fn claude() -> Self {
+        pub(crate) fn claude_code() -> Self {
             Self {
-                id: "claude",
-                capabilities: CapabilityTable::builder("claude")
+                id: "claude-code",
+                capabilities: CapabilityTable::builder("claude-code")
                     .transport(Transport::StreamJson)
                     .native(&[
                         "session.start",
@@ -1018,7 +1018,7 @@ mod tests {
     fn registry_with_defaults() -> EngineRegistry {
         let mut reg = EngineRegistry::new();
         reg.register(Arc::new(NoopEngine::antigravity()));
-        reg.register(Arc::new(NoopEngine::claude()));
+        reg.register(Arc::new(NoopEngine::claude_code()));
         reg
     }
 
@@ -1028,10 +1028,10 @@ mod tests {
         assert_eq!(reg.len(), 2);
         assert_eq!(
             reg.enabled_ids(),
-            vec!["antigravity".to_string(), "claude".to_string()]
+            vec!["antigravity".to_string(), "claude-code".to_string()]
         );
-        let table = reg.capability_table("claude").unwrap();
-        assert_eq!(table.engine, "claude");
+        let table = reg.capability_table("claude-code").unwrap();
+        assert_eq!(table.engine, "claude-code");
         assert_eq!(table.transport, Some(Transport::StreamJson));
         assert_eq!(reg.capability_table("bogus"), None);
     }
@@ -1045,15 +1045,15 @@ mod tests {
         let engine = reg.resolve(kind, None, None).expect("default resolve");
         assert_eq!(engine.id(), "antigravity");
 
-        // Config (level 2) beats the default: "claude" is registered.
+        // Config (level 2) beats the default: "claude-code" is registered.
         let engine = reg
-            .resolve(kind, None, Some("claude"))
+            .resolve(kind, None, Some("claude-code"))
             .expect("config resolve");
-        assert_eq!(engine.id(), "claude");
+        assert_eq!(engine.id(), "claude-code");
 
         // Request (level 1) beats config.
         let engine = reg
-            .resolve(kind, Some("antigravity"), Some("claude"))
+            .resolve(kind, Some("antigravity"), Some("claude-code"))
             .expect("request resolve");
         assert_eq!(engine.id(), "antigravity");
     }
@@ -1061,12 +1061,12 @@ mod tests {
     #[test]
     fn resolve_per_kind_session_default() {
         let reg = registry_with_defaults();
-        // Sessions default to "claude"; callers can still pick antigravity
+        // Sessions default to "claude-code"; callers can still pick antigravity
         // explicitly (any role, any engine).
         let engine = reg
             .resolve(RunKind::Session, None, None)
             .expect("session default");
-        assert_eq!(engine.id(), "claude");
+        assert_eq!(engine.id(), "claude-code");
         let engine = reg
             .resolve(RunKind::Session, Some("antigravity"), None)
             .expect("explicit session engine");
@@ -1097,15 +1097,15 @@ mod tests {
     fn set_default_changes_fallback() {
         let mut reg = registry_with_defaults();
         assert_eq!(reg.default_for(RunKind::Job), "antigravity");
-        reg.set_default(RunKind::Job, "claude");
-        assert_eq!(reg.default_for(RunKind::Job), "claude");
+        reg.set_default(RunKind::Job, "claude-code");
+        assert_eq!(reg.default_for(RunKind::Job), "claude-code");
     }
 
     #[tokio::test]
     async fn unsupported_defaults_answer_documented_keys() {
         // Methods the no-op engine does not implement fall back to the
         // default Unsupported answer -- the honest 501 contract surface.
-        let engine: Arc<dyn Engine> = Arc::new(NoopEngine::claude());
+        let engine: Arc<dyn Engine> = Arc::new(NoopEngine::claude_code());
         let run = Run::new("r", RunKind::Session, "/workspace/proj");
         let cases: [(EngineError, &str); 6] = [
             (engine.interrupt(&run).await.unwrap_err(), "interrupt"),
@@ -1133,18 +1133,21 @@ mod tests {
     fn engine_trait_parity_unit_tests() {
         let config = crate::core::config::Config {
             antigravity_path: PathBuf::from("/bin/custom-antigravity"),
-            claude_path: PathBuf::from("/bin/custom-claude"),
+            claude_code_path: PathBuf::from("/bin/custom-claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
         let antigravity = AntigravityEngine::new(std::sync::Arc::new(config.clone()));
-        let claude = crate::engine::claude::ClaudeEngine::new(config.claude_path.clone(), None);
+        let claude = crate::engine::claude_code::ClaudeCodeEngine::new(
+            config.claude_code_path.clone(),
+            None,
+        );
         let opencode =
             crate::engine::opencode::OpenCodeEngine::new(std::sync::Arc::new(config.clone()));
 
         // 1. Display name
         assert_eq!(antigravity.display_name(), "antigravity");
-        assert_eq!(claude.display_name(), "claude");
+        assert_eq!(claude.display_name(), "claude-code");
 
         // 2. Normalization
         let raw_prompt = "Fix bug";
@@ -1327,14 +1330,14 @@ mod tests {
 
     #[test]
     fn engine_registry_ids_are_the_declared_set() {
-        const EXPECTED: &[&str] = &["antigravity", "claude", "opencode"];
+        const EXPECTED: &[&str] = &["antigravity", "claude-code", "opencode"];
         let cfg = Arc::new(
             crate::core::config::Config::load_with_env(&std::collections::HashMap::new())
                 .expect("load config"),
         );
         let mut ids: Vec<String> = vec![
             AntigravityEngine::new(cfg.clone()).id(),
-            claude::ClaudeEngine::new(PathBuf::from("claude"), None).id(),
+            claude_code::ClaudeCodeEngine::new(PathBuf::from("claude"), None).id(),
             opencode::OpenCodeEngine::new(cfg).id(),
         ];
         ids.sort();

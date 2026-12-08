@@ -34,7 +34,7 @@ Parameters are resolved in descending order of precedence:
 | `AGENT_RUN_WORKSPACE_ROOT` | Path | `/workspace` | Server/Core | Directory containing repository project checkouts. |
 | `AGENT_RUN_JOBS_DIR_NAME` | String | `.agent-jobs` | Server/Core | Directory name inside workspace containing job worktrees. |
 | `AGENT_RUN_STATE_ROOT` | Path | `~/.agent-run` | Server/Core | Directory holding `state.sqlite`, `logs/`, and `patches/`. |
-| `AGENT_RUN_ANTIGRAVITY_PATH` | Path | `/usr/local/libexec/antigravity` | Server/Core | Path to the `antigravity` executable binary. |
+| `AGENT_RUN_ANTIGRAVITY_PATH` | Path | `/usr/local/libexec/agy` | Server/Core | Path to the `agy` executable binary. |
 | `AGENT_RUN_CLAUDE_PATH` | Path | `/usr/local/bin/claude` | Server/Core | Path to the `claude` executable binary. |
 | `AGENT_RUN_OPENCODE_PATH` | Path | `opencode` | Server/Core | Path to the `opencode` executable binary. |
 | `AGENT_RUN_CONFIG` | Path | `~/.agent-run/config.toml` | Server/Core | Explicit path to the TOML configuration file read by the worker/orchestrator config loader (empty string is an error). |

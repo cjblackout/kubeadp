@@ -130,7 +130,7 @@ pub enum Commands {
     /// Stream a job's log and status changes live (SSE), until it ends
     Watch(WatchOpts),
 
-    /// Manage the antigravity remote-control daemon on the API server
+    /// Manage the agy remote-control daemon on the API server
     RemoteControl(RemoteControlArgs),
 
     /// End a jobset: bump its epoch and mark it ended (old credentials stop
@@ -447,7 +447,7 @@ mod tests {
 
     #[test]
     fn engine_flag_accepts_declared_set() {
-        const VALID: &[&str] = &["antigravity", "claude", "opencode"];
+        const VALID: &[&str] = &["antigravity", "claude-code", "opencode"];
         for id in VALID {
             let args = parsed_start(&["--engine", id]);
             assert_eq!(args.engine.as_deref(), Some(*id));

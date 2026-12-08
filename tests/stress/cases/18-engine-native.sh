@@ -42,7 +42,7 @@ case_engine_native_04_quota_refresh() {
   fi
 }
 
-for eng in antigravity claude opencode; do
+for eng in antigravity claude-code opencode; do
   kubectl apply --dry-run=server -f - <<YAML >/dev/null
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent

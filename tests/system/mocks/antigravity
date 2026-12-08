@@ -5,7 +5,7 @@ Implements the command line and output formats the kubeadp-agent worker
 consumes (src/kubeadp-agent/src/engine/antigravity.rs + core/job.rs +
 core/commands/models.rs):
 
-  * `antigravity --dangerously-skip-permissions --mode <m> --output-format stream-json
+  * `agy --dangerously-skip-permissions --mode <m> --output-format stream-json
      [-p <prompt> | --print '' --input-format stream-json] [--conversation
      <id> | --continue]` for jobs; the structured final line is either the
      legacy JSON object with top-level `status` or the stream

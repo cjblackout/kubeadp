@@ -162,7 +162,7 @@ describe('AgentWorkerTabs', () => {
     vi.mocked(api.startAgentWorkerAuth).mockRejectedValueOnce(new Error('auth_in_progress'));
     vi.mocked(api.cancelAgentWorkerAuth).mockResolvedValueOnce({ status: 'cancelled' });
 
-    renderWithProviders(<AgentWorkerTabs agent={{ ...mockAgent, engine: 'claude' }} tab="auth" />);
+    renderWithProviders(<AgentWorkerTabs agent={{ ...mockAgent, engine: 'claude-code' }} tab="auth" />);
 
     await waitFor(() => expect(screen.getByText('Unauthenticated')).toBeInTheDocument());
 

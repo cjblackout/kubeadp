@@ -161,7 +161,7 @@ fn message_role(role: &str) -> Option<Role> {
 
 /// Parses whole transcript content into engine events, skipping tolerated
 /// entries. The returned events carry no cursor semantics themselves; the
-/// caller assigns those (see [`crate::engine::claude`]).
+/// caller assigns those (see [`crate::engine::claude_code`]).
 pub fn parse_transcript(content: &str) -> Result<Vec<EngineEvent>, String> {
     let mut events = Vec::new();
     for line in content.lines() {

@@ -13,7 +13,7 @@ use crate::core::output::CommandOutput;
 /// selection existed) have `engine == None` and are antigravity jobs by definition
 /// (the same default `compute_status` applies), so `antigravity` matches both explicit
 /// antigravity rows and `None`/legacy rows.
-const VALID_ENGINES: &[&str] = &["antigravity", "claude", "opencode"];
+const VALID_ENGINES: &[&str] = &["antigravity", "claude-code", "opencode"];
 
 /// The effective engine label of a job row for display and filtering.
 fn effective_engine(job: &JobMetadata) -> &str {
@@ -615,7 +615,7 @@ mod tests {
         let claude_done = r#"{"type":"result","subtype":"success","is_error":false,"result":"ok","session_id":"c1"}"#;
         save_engine_job(&state_dir, "engjob01", 0, None);
         save_engine_job(&state_dir, "engjob02", 0, Some("antigravity"));
-        save_engine_job(&state_dir, "engjob03", 0, Some("claude"));
+        save_engine_job(&state_dir, "engjob03", 0, Some("claude-code"));
         let log_dir = JobMetadata::log_dir(&state_dir);
         std::fs::create_dir_all(&log_dir).unwrap();
         std::fs::write(
@@ -645,7 +645,7 @@ mod tests {
         for (id, expected_engine) in [
             ("engjob01", "antigravity"),
             ("engjob02", "antigravity"),
-            ("engjob03", "claude"),
+            ("engjob03", "claude-code"),
         ] {
             let row = text
                 .lines()
@@ -663,7 +663,7 @@ mod tests {
             &config,
             &ListArgs {
                 project: None,
-                engine: Some("claude".to_string()),
+                engine: Some("claude-code".to_string()),
                 status: Vec::new(),
             },
         )
@@ -694,7 +694,7 @@ mod tests {
             &config,
             &ListArgs {
                 project: None,
-                engine: Some("claude".to_string()),
+                engine: Some("claude-code".to_string()),
                 status: vec!["done".to_string()],
             },
         )
@@ -704,7 +704,7 @@ mod tests {
             &config,
             &ListArgs {
                 project: None,
-                engine: Some("claude".to_string()),
+                engine: Some("claude-code".to_string()),
                 status: vec!["failed".to_string()],
             },
         )

@@ -42,7 +42,7 @@ tests/system/
     j10_access.py    J10, 8 cases (viewer/operator/admin RBAC + share links)
     j11_health.py    J11, 4 cases (CPU limit, concurrency, no restarts, latency)
   mocks/
-    antigravity claude opencode   mock engine binaries (real CLI + HTTP + output formats)
+    antigravity claude-code opencode   mock engine binaries (real CLI + HTTP + output formats)
     common.py scenarios.py
     samples/               recorded real-engine samples (see samples/README.md)
   reports/             system-<mode>-<stamp>.{json,junit.xml}
@@ -67,7 +67,7 @@ make system-lint       # rules 1 & 4
 ```
 
 Options for `run.py`: `--only <substring>` (repeatable), `--self-proof`,
-`--fake`, `--engines antigravity,claude,opencode`, `--namespace <ns>`,
+`--fake`, `--engines antigravity,claude-code,opencode`, `--namespace <ns>`,
 `--skip-matrix`. Reports land in `tests/system/reports/`.
 
 The mock engines reach the worker pod through the product's existing

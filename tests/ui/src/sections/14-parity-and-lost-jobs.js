@@ -1,7 +1,7 @@
 async function runSection(page, h, ctx) {
   await h.loginWithToken(page, ctx.baseUrl, ctx.token);
 
-  const engines = ['opencode', 'claude', 'antigravity'];
+  const engines = ['opencode', 'claude-code', 'antigravity'];
   const tabs = ['overview', 'models', 'quota', 'projects', 'worker_jobs', 'auth', 'capabilities', 'maintenance', 'terminal', 'share', 'yaml'];
 
   const ns = ctx.namespace || 'default';

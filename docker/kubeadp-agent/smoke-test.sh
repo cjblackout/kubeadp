@@ -132,7 +132,7 @@ check make 'make --version'
 check pkg-config 'pkg-config --version'
 # antigravity at the core's default antigravity_path: executable plus --version where it is
 # supported (it is a Node-backed CLI; --version may fall back to --help).
-check_version antigravity /usr/local/libexec/antigravity
+check_version agy /usr/local/libexec/agy
 
 # agent-run comes with the image (workers reach jobs).
 # kubeadp-agent orchestrator --help must print its usage and exit 0.

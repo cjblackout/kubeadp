@@ -53,7 +53,7 @@ This document lists the architectural constraints, design limitations, and opera
     - *Workaround*: Restrict API access by network policy (see limitation 1).
 
 11. **Untracked remote-control daemon sessions**
-    - *Statement*: Sessions started through the `antigravity remote-control` daemon are not tracked by agent-run: they have no job record in SQLite, no dedicated worktree, and no captured log file. The daemon process does not automatically restart if it crashes or across container/pod restarts. Additionally, whether headless job conversations started via agent-run appear under the remote-control instance is unverified.
+    - *Statement*: Sessions started through the `agy remote-control` daemon are not tracked by agent-run: they have no job record in SQLite, no dedicated worktree, and no captured log file. The daemon process does not automatically restart if it crashes or across container/pod restarts. Additionally, whether headless job conversations started via agent-run appear under the remote-control instance is unverified.
     - *Impact*: Remote-control interactions cannot be inspected, tailed, waited on, or cancelled via standard `agent-run` job commands (`status`, `log`, `tail`, `kill`, `result`).
     - *Workaround*: Manage the daemon lifecycle explicitly with `agent-run remote-control` commands and inspect the daemon logs on disk directly when needed.
 

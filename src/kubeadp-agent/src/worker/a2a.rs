@@ -1165,7 +1165,7 @@ mod tests {
             workspace_root: temp.path().join("ws"),
             repos_root: temp.path().join("ws").join(".agent-repos"),
             antigravity_path: temp.path().join("fake-antigravity"),
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             a2a_interrupt_min_secs: min_secs,
             ..Default::default()
@@ -1906,7 +1906,7 @@ mod tests {
                 workspace_root: temp.path().join("ws"),
                 repos_root: temp.path().join("ws").join(".agent-repos"),
                 antigravity_path: temp.path().join("fake-antigravity"),
-                claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+                claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
                 opencode_path: std::path::PathBuf::from("opencode"),
                 a2a_interrupt_min_secs: 0,
                 a2a_live_stdin: true,

@@ -257,7 +257,7 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
     }
 
     // When no conversation ID was captured, agent-run cannot automatically resume the session:
-    // bare `antigravity --continue` (without -p) opens an interactive session picker requiring a TTY (which
+    // bare `agy --continue` (without -p) opens an interactive session picker requiring a TTY (which
     // fails in detached background runs), and agent-run does not currently implement headless session
     // resolution without an explicit conversation ID. Refuse cleanly here rather than launching
     // a background process that cannot proceed. A fresh fork is the one deliberate
@@ -1156,7 +1156,7 @@ mod tests {
             repos_root: temp.path().join("ws").join(".agent-repos"),
             workspace_root: temp.path().join("ws"),
             antigravity_path: temp.path().join("fake-antigravity"),
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
@@ -1258,7 +1258,7 @@ mod tests {
             repos_root: temp.path().join("ws").join(".agent-repos"),
             workspace_root: temp.path().join("ws"),
             antigravity_path: temp.path().join("fake-antigravity"),
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             antigravity_home: Some(home.clone()),
             max_parallel: 4,
@@ -1579,7 +1579,7 @@ mod tests {
             repos_root: temp.path().join("ws").join(".agent-repos"),
             workspace_root: temp.path().join("ws"),
             antigravity_path: temp.path().join("fake-antigravity"),
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
@@ -1681,7 +1681,7 @@ mod tests {
             repos_root: temp.path().join("ws").join(".agent-repos"),
             workspace_root: temp.path().join("ws"),
             antigravity_path: temp.path().join("fake-antigravity"),
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
@@ -1754,7 +1754,7 @@ mod tests {
             repos_root: temp.path().join("ws").join(".agent-repos"),
             workspace_root: temp.path().join("ws"),
             antigravity_path: temp.path().join("fake-antigravity"),
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             hindsight_bank: Some("bank-h".to_string()),
             hindsight_auto_recall: true,
@@ -1842,7 +1842,7 @@ mod tests {
             repos_root: temp.path().join("ws").join(".agent-repos"),
             workspace_root: temp.path().join("ws"),
             antigravity_path: temp.path().join("fake-antigravity"),
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             hindsight_bank: Some("bank-big".to_string()),
             hindsight_auto_recall: true,
@@ -1981,7 +1981,7 @@ mod tests {
             repos_root: temp.path().join("ws").join(".agent-repos"),
             workspace_root: temp.path().join("ws"),
             antigravity_path: temp.path().join("fake-antigravity"),
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             hindsight_bank: Some(bank.to_string()),
             hindsight_auto_recall: true,

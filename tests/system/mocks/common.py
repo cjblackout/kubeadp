@@ -34,7 +34,7 @@ import uuid
 # Scenario names are embedded in the prompt as: scenario:<name>
 SCENARIO_RE = re.compile(r"scenario:([a-z0-9_\-]+)")
 
-MOCK_VERSIONS = {"antigravity": "0.0.0-mock-1", "opencode": "1.19.4", "claude": "1.0.52"}
+MOCK_VERSIONS = {"antigravity": "0.0.0-mock-1", "opencode": "1.19.4", "claude-code": "1.0.52"}
 
 # A stalled engine does not exit: it stays alive and silent until the product
 # stops/kills it. The mock therefore HOLDS the process for the stall's duration
@@ -196,7 +196,7 @@ def usage_obj(kind, u):
                 + u.get("thinking_tokens", 0),
             ),
         }
-    if kind == "claude":
+    if kind == "claude-code":
         return {
             "input_tokens": u.get("input_tokens", 0),
             "output_tokens": u.get("output_tokens", 0),

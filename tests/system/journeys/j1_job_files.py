@@ -66,7 +66,7 @@ def _log_terminal_lines(engine: str, log: str, text: str) -> bool:
         return any(isinstance(o, dict) and o.get("event") == "result"
                    and (o.get("result") or {}).get("status") == "SUCCESS"
                    and (o.get("result") or {}).get("response") == text for o in objs)
-    if engine == "claude":
+    if engine == "claude-code":
         return any(isinstance(o, dict) and o.get("type") == "result"
                    and not o.get("is_error")
                    and (o.get("subtype") in (None, "success"))

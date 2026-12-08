@@ -19,7 +19,7 @@ function AgentCreatePage() {
   // Basic fields
   const [name, setName] = useState('');
   const [role, setRole] = useState<'worker' | 'orchestrator'>('worker');
-  const [engine, setEngine] = useState<'opencode' | 'antigravity' | 'claude' | ''>('');
+  const [engine, setEngine] = useState<'opencode' | 'antigravity' | 'claude-code' | ''>('');
   const [profile, setProfile] = useState('');
   const [workspaceDir, setWorkspaceDir] = useState('/workspace');
   const [serviceAccountName, setServiceAccountName] = useState('default');
@@ -384,7 +384,7 @@ function AgentCreatePage() {
                   { value: '', label: 'Default (OpenCode)' },
                   { value: 'opencode', label: 'OpenCode' },
                   { value: 'antigravity', label: 'Antigravity' },
-                  { value: 'claude', label: 'Claude Code' },
+                  { value: 'claude-code', label: 'Claude Code' },
                 ]}
               />
             </div>

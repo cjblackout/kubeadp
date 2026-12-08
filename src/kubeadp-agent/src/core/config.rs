@@ -92,7 +92,7 @@ pub struct ConfigFile {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub antigravity_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub claude_path: Option<String>,
+    pub claude_code_path: Option<String>,
     /// `opencode_path` config key (the opencode engine binary).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opencode_path: Option<String>,
@@ -239,9 +239,9 @@ pub struct Config {
     pub antigravity_path: PathBuf,
     /// The claude stream-json binary path, used to launch claude jobs (
     /// E5). The union image bakes claude at this path on every pod (worker and
-    /// orchestrator). Overridable via `AGENT_RUN_CLAUDE_PATH` / the
-    /// `claude_path` config key.
-    pub claude_path: PathBuf,
+    /// orchestrator). Overridable via `AGENT_RUN_CLAUDE_CODE_PATH` / the
+    /// `claude_code_path` config key.
+    pub claude_code_path: PathBuf,
     /// The opencode binary path, used to launch opencode jobs and sessions.
     /// The union image bakes opencode on `$PATH` on every pod; overridable via
     /// `AGENT_RUN_OPENCODE_PATH` / the `opencode_path` config key.
@@ -372,7 +372,7 @@ impl Default for Config {
             workspace_root: workspace_root.clone(),
             jobs_dir_name: DEFAULT_JOBS_DIR_NAME.to_string(),
             antigravity_path: PathBuf::from(DEFAULT_ANTIGRAVITY_PATH),
-            claude_path: PathBuf::from(DEFAULT_CLAUDE_PATH),
+            claude_code_path: PathBuf::from(DEFAULT_CLAUDE_PATH),
             opencode_path: PathBuf::from(DEFAULT_OPENCODE_PATH),
             default_model: None,
             default_effort: None,
@@ -488,12 +488,12 @@ impl Config {
             .unwrap_or_else(|| DEFAULT_ANTIGRAVITY_PATH.to_string());
         let antigravity_path = expand_path(&antigravity_path_raw, &workspace_root);
 
-        let claude_path_raw = env_vars
-            .get("AGENT_RUN_CLAUDE_PATH")
+        let claude_code_path_raw = env_vars
+            .get("AGENT_RUN_CLAUDE_CODE_PATH")
             .cloned()
-            .or_else(|| file_cfg.claude_path.clone())
+            .or_else(|| file_cfg.claude_code_path.clone())
             .unwrap_or_else(|| DEFAULT_CLAUDE_PATH.to_string());
-        let claude_path = expand_path(&claude_path_raw, &workspace_root);
+        let claude_code_path = expand_path(&claude_code_path_raw, &workspace_root);
 
         let opencode_path_raw = env_vars
             .get("AGENT_RUN_OPENCODE_PATH")
@@ -1095,7 +1095,7 @@ impl Config {
             workspace_root,
             jobs_dir_name,
             antigravity_path,
-            claude_path,
+            claude_code_path,
             opencode_path,
             default_model,
             default_effort,

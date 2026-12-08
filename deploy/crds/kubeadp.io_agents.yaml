@@ -550,11 +550,11 @@ spec:
                 - enum:
                   - opencode
                   - antigravity
-                  - claude
+                  - claude-code
                 - enum:
                   - opencode
                   - antigravity
-                  - claude
+                  - claude-code
                 description: |-
                   Engine specifies the execution engine for the Agent.
                   Single source of truth that maps to worker.default_engine.
@@ -6871,11 +6871,11 @@ spec:
                     - enum:
                       - opencode
                       - antigravity
-                      - claude
+                      - claude-code
                     - enum:
                       - opencode
                       - antigravity
-                      - claude
+                      - claude-code
                     description: |-
                       DefaultEngine specifies default engine.
                       Maps to [worker] default_engine / AGENT_RUN_DEFAULT_ENGINE.
@@ -7618,7 +7618,7 @@ spec:
                             state for a specific engine.
                           properties:
                             engine:
-                              description: Engine name (e.g., opencode, antigravity, claude).
+                              description: Engine name (e.g., opencode, antigravity, claude-code).
                               type: string
                             state:
                               description: State of engine authentication.

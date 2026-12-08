@@ -565,7 +565,7 @@ rows:
     capability: worker.auth
     cases:
     - J6-03
-    note: auth start returns an oauth link the user can act on for every engine (antigravity, claude, opencode all have a native login) -- never a start with neither link nor code (KA-123)
+    note: auth start returns an oauth link the user can act on for every engine (Antigravity, Claude Code, OpenCode all have a native login) -- never a start with neither link nor code (KA-123)
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/status
     capability: unproven.status
@@ -576,19 +576,19 @@ rows:
     capability: worker.auth
     cases:
     - J6-03
-    note: auth start returns an oauth link the user can act on for every engine (antigravity, claude, opencode all have a native login) -- never a start with neither link nor code (KA-123)
+    note: auth start returns an oauth link the user can act on for every engine (Antigravity, Claude Code, OpenCode all have a native login) -- never a start with neither link nor code (KA-123)
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/code
     capability: worker.auth
     cases:
     - J6-03
-    note: auth start returns an oauth link the user can act on for every engine (antigravity, claude, opencode all have a native login) -- never a start with neither link nor code (KA-123)
+    note: auth start returns an oauth link the user can act on for every engine (Antigravity, Claude Code, OpenCode all have a native login) -- never a start with neither link nor code (KA-123)
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/cancel
     capability: worker.auth
     cases:
     - J6-03
-    note: auth start returns an oauth link the user can act on for every engine (antigravity, claude, opencode all have a native login) -- never a start with neither link nor code (KA-123)
+    note: auth start returns an oauth link the user can act on for every engine (Antigravity, Claude Code, OpenCode all have a native login) -- never a start with neither link nor code (KA-123)
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/enable
     capability: worker.remote-control

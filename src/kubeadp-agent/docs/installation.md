@@ -37,7 +37,7 @@ The server container is defined in `docker/kubeadp-agent/Dockerfile` and publish
 
 Contents:
 - Base system: Debian/Ubuntu Linux containing `git`, `curl`, `ca-certificates`, `procps`, `gcc`, and `libc6-dev`.
-- Engine binaries: `antigravity` installed at `/usr/local/libexec/antigravity`.
+- Engine binaries: `agy` installed at `/usr/local/libexec/agy`.
 - Server binary: `kubeadp-agent` placed at `/usr/local/bin/kubeadp-agent`.
 - Shared tools: Mounted at runtime from `ghcr.io/cjblackout/kubeadp/modules:<TAG>` into `/opt/tools`.
 

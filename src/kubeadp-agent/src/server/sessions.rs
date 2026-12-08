@@ -1280,7 +1280,7 @@ mod tests {
                 name: "sess-a".to_string(),
                 workdir: std::path::PathBuf::from("/tmp"),
                 session_id: "session-a".to_string(),
-                claude_binary: std::path::PathBuf::from("/bin/true"),
+                claude_code_binary: std::path::PathBuf::from("/bin/true"),
                 claude_args: vec![],
                 antigravity_binary: std::path::PathBuf::from("antigravity"),
                 env: Default::default(),

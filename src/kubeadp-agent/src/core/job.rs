@@ -149,7 +149,7 @@ pub struct JobMetadata {
     /// and info can print it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sandbox_info: Option<crate::sandbox::SandboxInfo>,
-    /// The engine this job runs on (`"antigravity"`, `"claude"`, ...). `None` for
+    /// The engine this job runs on (`"antigravity"`, `"claude-code"`, ...). `None` for
     /// rows created before engine selection existed (they are antigravity jobs by
     /// definition). Resolved from request > config > role default at start
     /// (E1 §3.1), persisted so status/retry/kill re-derive the right
@@ -547,7 +547,7 @@ pub(crate) fn is_job_process_cmdline(pid: u32) -> bool {
     };
     const EXPECTED: &[&str] = &[
         "antigravity",
-        "claude",
+        "claude-code",
         "sandbox-exec",
         "agent-run",
         "kubeadp-agent",
@@ -1970,7 +1970,7 @@ pub fn extract_antigravity_usage(log: &str) -> Option<crate::engine::JobUsage> {
 /// result line that carries a `usage` object wins (claude reports run-total
 /// usage, never per-line increments). Returns `None` when no result line
 /// with usage is found.
-pub fn extract_claude_usage(log: &str) -> Option<crate::engine::JobUsage> {
+pub fn extract_claude_code_usage(log: &str) -> Option<crate::engine::JobUsage> {
     let mut found: Option<crate::engine::JobUsage> = None;
     for line in last_attempt_log(log).lines() {
         let Some(value) = json_object_line(line) else {
@@ -3030,7 +3030,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
                 runtime: "gvisor".to_string(),
                 policy_path: "/tmp/roundtrip.policy.json".to_string(),
             }),
-            engine: Some("claude".to_string()),
+            engine: Some("claude-code".to_string()),
             finished_at: None,
 
             forked_from: None,
@@ -3668,7 +3668,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             runtime: "runc".to_string(),
             policy_path: "/tmp/migrated.policy.json".to_string(),
         });
-        meta.engine = Some("claude".to_string());
+        meta.engine = Some("claude-code".to_string());
         meta.save(temp_dir.path()).unwrap();
         let reloaded = JobMetadata::load(temp_dir.path(), "oldjob01").unwrap();
         assert!(reloaded.read_only);
@@ -3683,7 +3683,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
                 policy_path: "/tmp/migrated.policy.json".to_string(),
             })
         );
-        assert_eq!(reloaded.engine, Some("claude".to_string()));
+        assert_eq!(reloaded.engine, Some("claude-code".to_string()));
     }
 
     #[test]
@@ -4984,7 +4984,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
         let antigravity_done = r#"{"conversation_id":"c1","status":"SUCCESS","response":"ok"}"#;
 
         let mut claude_meta = make_test_metadata("cledsp01", "proj", 0);
-        claude_meta.engine = Some("claude".to_string());
+        claude_meta.engine = Some("claude-code".to_string());
         claude_meta.pid = None;
         claude_meta.exit_code = Some(0);
         claude_meta.status = None;
@@ -5015,7 +5015,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
         // And the claude taxonomy's own happy path (a claude stream-json
         // success on a claude row) is Done.
         let mut claude_meta2 = make_test_metadata("cledsp02", "proj", 0);
-        claude_meta2.engine = Some("claude".to_string());
+        claude_meta2.engine = Some("claude-code".to_string());
         claude_meta2.pid = None;
         claude_meta2.exit_code = Some(0);
         claude_meta2.status = None;
@@ -5629,7 +5629,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
     fn extract_claude_usage_reads_result_usage_and_cost() {
         let log = r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"thinking"}]}}
 {"type":"result","subtype":"success","is_error":false,"duration_ms":123,"total_cost_usd":0.0421,"usage":{"input_tokens":1500,"output_tokens":250,"cache_creation_input_tokens":200,"cache_read_input_tokens":300}}"#;
-        let u = extract_claude_usage(log).expect("claude result should yield usage");
+        let u = extract_claude_code_usage(log).expect("claude result should yield usage");
         assert_eq!(u.input_tokens, 1500);
         assert_eq!(u.output_tokens, 250);
         assert_eq!(u.cache_tokens, Some(500));
@@ -5637,18 +5637,18 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
 
         // Only `type:"result"` lines are considered; assistant lines are skipped.
         let only_assistant = r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"hi"}]}}"#;
-        assert_eq!(extract_claude_usage(only_assistant), None);
+        assert_eq!(extract_claude_code_usage(only_assistant), None);
 
         // Result line without usage yields None.
         let no_usage = r#"{"type":"result","subtype":"success","is_error":false}`"#;
-        assert_eq!(extract_claude_usage(no_usage), None);
+        assert_eq!(extract_claude_code_usage(no_usage), None);
     }
 
     #[test]
     fn extract_claude_usage_takes_last_result_line() {
         let log = r#"{"type":"result","subtype":"success","total_cost_usd":0.1,"usage":{"input_tokens":100,"output_tokens":10}}
 {"type":"result","subtype":"success","total_cost_usd":0.5,"usage":{"input_tokens":500,"output_tokens":50}}"#;
-        let u = extract_claude_usage(log).expect("should yield usage");
+        let u = extract_claude_code_usage(log).expect("should yield usage");
         assert_eq!(u.input_tokens, 500);
         assert_eq!(u.output_tokens, 50);
         assert_eq!(u.cost, Some(0.5));
@@ -5678,7 +5678,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
 
         for (engine, log_line) in [
             (
-                "claude",
+                "claude-code",
                 "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false}\n",
             ),
             (
@@ -5736,7 +5736,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
         let fake_pid = 999_998;
         crate::core::reaper::track_child(fake_pid);
         let mut meta = make_test_metadata(job_id, "workspace", 0);
-        meta.engine = Some("claude".to_string());
+        meta.engine = Some("claude-code".to_string());
         meta.pid = Some(fake_pid);
         meta.pid_start_time = Some(123_456);
         meta.status = Some(JobStatus::Running);
@@ -5766,7 +5766,8 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
     #[test]
     fn stored_engine_ids_are_canonical() {
         assert_eq!(crate::core::normalize_engine("agy"), "antigravity");
-        for id in ["antigravity", "claude", "opencode"] {
+        assert_eq!(crate::core::normalize_engine("claude"), "claude-code");
+        for id in ["antigravity", "claude-code", "opencode"] {
             assert_eq!(crate::core::normalize_engine(id), id);
         }
     }

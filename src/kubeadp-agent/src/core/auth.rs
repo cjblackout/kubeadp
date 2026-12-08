@@ -17,7 +17,7 @@
 //! 1. [`AuthManager::start`] first checks the server's own
 //!    `$HOME/.gemini/oauth_creds.json` (valid `refresh_token` =>
 //!    [`AuthStart::AlreadyAuthenticated`], no antigravity spawn). Otherwise it
-//!    spawns `antigravity --print "agent-run auth"` (print mode triggers the
+//!    spawns `agy --print "agent-run auth"` (print mode triggers the
 //!    interactive OAuth flow) with the server's real home as `HOME` and
 //!    working directory, a minimal environment (PATH/HOME/TERM/LANG plus
 //!    the resolved proxy variables, if configured -- deliberately no git
@@ -908,7 +908,7 @@ mod tests {
             workspace_root: tmp.join("ws"),
             state_root: tmp.join("state"),
             antigravity_path: antigravity.to_path_buf(),
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         }

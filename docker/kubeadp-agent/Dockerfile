@@ -9,8 +9,8 @@
 #   - the `kubeadp-agent` binary (role chosen by KUBEADP_ROLE=orchestrator|worker
 #     or subcommand; unset/other exits 2) and the CLI agent-run
 #   - BOTH harness engines: claude-code (+ its node runtime) as the previous
-#     orchestrator image builds it, and antigravity at the core's default antigravity_path
-#     /usr/local/libexec/antigravity as docker/agent-run-api/ installs it
+#     orchestrator image builds it, and agy at the core's default antigravity_path
+#     /usr/local/libexec/agy as docker/agent-run-api/ installs it
 #   - ttyd (pinned release + checksum, as in the previous orchestrator image) so the
 #     orchestrator pod can run its interactive OAuth shell as a sidecar container
 #     from this same image
@@ -289,14 +289,14 @@ RUN apt_update() { for i in 1 2 3 4 5 6; do apt-get -o Acquire::Retries=5 update
 # pod behaves like today's code-server shell.
 RUN groupadd -g 1000 agent && useradd -m -u 1000 -g 1000 -s /bin/bash agent
 
-# antigravity (antigravity CLI), installed at the core's default antigravity_path
-# /usr/local/libexec/antigravity exactly as docker/agent-run-api/Dockerfile does (this
-# image has no antigravity shim; both harness engines call the binary directly).
+# agy (Antigravity CLI), installed at the core's default antigravity_path
+# /usr/local/libexec/agy exactly as docker/agent-run-api/Dockerfile does (this
+# image has no agy shim; both harness engines call the binary directly).
 # Bundled in the agent-run-api consumer Dockerfile itself (bookworm-slim and its
 # glibc), so debian:bookworm-slim is the right place for it here too.
 RUN mkdir -p /usr/local/libexec \
     && curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors https://antigravity.google/cli/install.sh | bash -s -- -d /usr/local/libexec \
-    && chmod 755 /usr/local/libexec/antigravity
+    && chmod 755 /usr/local/libexec/agy
 
 # ttyd (web terminal), pinned 1.7.7 with its release checksum, exactly as
 # the previous orchestrator image does -- the orchestrator pod's interactive

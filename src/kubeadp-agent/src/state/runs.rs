@@ -202,7 +202,7 @@ impl RunRegistry {
                         "failed" => RunStatus::Failed,
                         _ => RunStatus::Pending,
                     };
-                    let engine_str = engine.unwrap_or_else(|| "claude".to_string());
+                    let engine_str = engine.unwrap_or_else(|| "claude-code".to_string());
                     let mut run = Run::new(name.clone(), RunKind::Session, db.state_root());
                     run.engine = engine_str;
                     run.status = status;
@@ -302,7 +302,7 @@ impl RunRegistry {
                                 "failed" => RunStatus::Failed,
                                 _ => RunStatus::Pending,
                             };
-                            let engine_str = engine.unwrap_or_else(|| "claude".to_string());
+                            let engine_str = engine.unwrap_or_else(|| "claude-code".to_string());
                             let mut run =
                                 Run::new(name.clone(), RunKind::Session, db.state_root());
                             run.engine = engine_str;

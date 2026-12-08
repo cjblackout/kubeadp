@@ -270,7 +270,7 @@ func boolToStr(b bool) string {
 func TestEvaluateQuotaZeroUsableWindowSetsCanUseZero(t *testing.T) {
 	now := time.Now()
 	snap := &kubeadp.QuotaSnapshot{
-		Engine:    "claude",
+		Engine:    "claude-code",
 		FetchedAt: now.Format(time.RFC3339),
 		Windows: []kubeadp.QuotaWindow{
 			{Name: string(kubeadp.QuotaWindowFiveHour), RemainingPercent: 0, UsedPercent: 100, ProviderStatus: kubeadp.QuotaProviderStatusRejected},

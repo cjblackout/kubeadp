@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 /// (`orchestrate/state.rs`); the trait speaks in this id.
 pub type RunId = String;
 
-/// An engine's stable identifier (`"claude"`, `"antigravity"`, ...): the value the
+/// An engine's stable identifier (`"claude-code"`, `"antigravity"`, ...): the value the
 /// `engine` fields of config bodies carry, and the `engine` key of the 501
 /// body and of `CapabilityTable`.
 pub type EngineId = String;
@@ -278,7 +278,7 @@ mod tests {
     fn run_serde_roundtrip() {
         let run = Run {
             id: "r-2".to_string(),
-            engine: "claude".to_string(),
+            engine: "claude-code".to_string(),
             transport: Some(Transport::StreamJson),
             kind: RunKind::Session,
             context_id: Some("ctx-9".to_string()),

@@ -111,7 +111,7 @@ func engineSurfaceSupported(agent *kubeadpv1alpha1.Agent, surface string) bool {
 		switch *agent.Spec.Engine {
 		case kubeadpv1alpha1.AgentEngineAntigravity,
 			kubeadpv1alpha1.AgentEngineOpenCode,
-			kubeadpv1alpha1.AgentEngineClaude:
+			kubeadpv1alpha1.AgentEngineClaudeCode:
 			return true
 		default:
 			return false

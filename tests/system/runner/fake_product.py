@@ -154,7 +154,7 @@ QUOTA_MARKERS = [
 # ---------------------------------------------------------------------------
 ENGINE_MODELS = {
     "antigravity": [("mock-model-a", "Mock Model A"), ("mock-model-b", "Mock Model B")],
-    "claude": [("mock-model-a", "Mock Model A")],
+    "claude-code": [("mock-model-a", "Mock Model A")],
     "opencode": [("mock/provider-a", "Mock Provider A"),
                  ("mock/provider-b", "Mock Provider B")],
 }
@@ -164,7 +164,7 @@ ENGINE_MODELS = {
 # native endpoint.
 ENGINE_SUPPORTS = {
     "antigravity": {"auth": True, "remote_control": True},
-    "claude": {"auth": True, "remote_control": True},
+    "claude-code": {"auth": True, "remote_control": True},
     "opencode": {"auth": True, "remote_control": True},
 }
 
@@ -210,7 +210,7 @@ def build_job_argv(engine: str, prompt: str, workdir: str, resume: bool = False)
         else:
             argv += ["-p", prompt]
         return argv, None
-    if engine == "claude":
+    if engine == "claude-code":
         argv = [
             mock, "--dangerously-skip-permissions", "-p",
             "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
@@ -238,7 +238,7 @@ def classify_log(engine: str, log: str, rc: int) -> str:
         if '"status":"SUCCESS"' in last or '"status": "SUCCESS"' in last:
             return "done"
         return "incomplete"
-    if engine == "claude":
+    if engine == "claude-code":
         for line in reversed(log.splitlines()):
             try:
                 obj = json.loads(line)
@@ -284,7 +284,7 @@ def extract_response_and_usage(engine: str, log: str) -> Tuple[str, Optional[Dic
                 if r.get("usage"):
                     usage = r["usage"]
         return resp, usage
-    if engine == "claude":
+    if engine == "claude-code":
         resp, usage = "", None
         for line in log.splitlines():
             try:
@@ -385,7 +385,7 @@ def extract_conversation_id(engine: str, log: str) -> str:
             continue
         if engine == "antigravity" and isinstance(obj, dict) and obj.get("event") == "init":
             return obj.get("conversation_id", "")
-        if engine == "claude" and isinstance(obj, dict) and obj.get("type") == "system":
+        if engine == "claude-code" and isinstance(obj, dict) and obj.get("type") == "system":
             return obj.get("session_id", "")
         if engine == "opencode" and isinstance(obj, dict) and obj.get("type") == "step_start":
             return obj.get("sessionID", "")
@@ -435,7 +435,7 @@ def extract_todos(engine: str, log: str) -> List[Dict[str, Any]]:
                     parsed = [it for it in (_item(t) for t in todos) if it is not None]
                     if parsed:
                         latest = parsed
-        elif engine == "claude":
+        elif engine == "claude-code":
             content = (obj.get("message") or {}).get("content")
             if not isinstance(content, list):
                 content = obj.get("content")
@@ -1824,7 +1824,7 @@ class FakeREST(RESTMixin):
     def _w_quota_refresh(self, agent, body, params):
         if isinstance(body, dict) and body:
             bad = body.get("engine", "")
-            if bad and bad not in ("antigravity", "claude", "opencode"):
+            if bad and bad not in ("antigravity", "claude-code", "opencode"):
                 return self._ok({"error": "unknown engine %s" % bad,
                                  "code": "invalid_engine"}, 400)
         view = self._quota_view(agent)

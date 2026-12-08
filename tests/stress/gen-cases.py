@@ -97,7 +97,7 @@ def gen_parity_cases():
     if not endpoints:
         endpoints = [("GET", "/api/v1/models"), ("GET", "/api/v1/remote-control/status")]
     idx = 10
-    for engine in ("opencode", "claude", "antigravity"):
+    for engine in ("opencode", "claude-code", "antigravity"):
         for method, path in endpoints[:25]:
             idx += 1
             slug = re.sub(r'[^a-z0-9]+', '_', f"{engine}_{method}_{path}".lower()).strip('_')[:45]

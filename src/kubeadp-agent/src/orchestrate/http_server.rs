@@ -92,7 +92,10 @@ pub fn build_router_with_state(api_state: Arc<SessionsApiState>) -> Result<Route
         // The claude session engine fronts the supervisor machinery; antigravity is
         // the job engine (and reports its capability surface).
         registry.register(std::sync::Arc::new(
-            crate::engine::claude::ClaudeEngine::new(core_config.claude_path.clone(), None),
+            crate::engine::claude_code::ClaudeCodeEngine::new(
+                core_config.claude_code_path.clone(),
+                None,
+            ),
         ));
         registry.register(std::sync::Arc::new(crate::engine::AntigravityEngine::new(
             std::sync::Arc::new(core_config.clone()),

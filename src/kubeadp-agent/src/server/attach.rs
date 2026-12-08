@@ -108,7 +108,7 @@ impl AttachTransport {
     }
 }
 
-/// Pure spawn plan for an `antigravity --conversation <id>` interactive TUI.
+/// Pure spawn plan for an `agy --conversation <id>` interactive TUI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AntigravityInteractivePlan {
     pub program: PathBuf,
@@ -117,7 +117,7 @@ pub struct AntigravityInteractivePlan {
     pub workdir: PathBuf,
 }
 
-/// Builds the `antigravity --conversation <id>` spawn plan without spawning any process.
+/// Builds the `agy --conversation <id>` spawn plan without spawning any process.
 pub fn build_antigravity_interactive_plan(
     antigravity_binary: &Path,
     conversation_id: &str,
@@ -165,7 +165,7 @@ pub fn select_attach_transport(
     antigravity_interactive_available: bool,
 ) -> Result<AttachTransport, &'static str> {
     match engine {
-        "" | "claude" => Ok(AttachTransport::PtyRemoteControl),
+        "" | "claude-code" => Ok(AttachTransport::PtyRemoteControl),
         "opencode" => Ok(AttachTransport::OpencodeAttach),
         "antigravity" => {
             if antigravity_interactive_enabled && antigravity_interactive_available {
@@ -823,7 +823,7 @@ mod tests {
             Ok(AttachTransport::PtyRemoteControl)
         );
         assert_eq!(
-            select_attach_transport("claude", true, true),
+            select_attach_transport("claude-code", true, true),
             Ok(AttachTransport::PtyRemoteControl)
         );
         assert_eq!(
@@ -909,18 +909,14 @@ mod tests {
         let ok_bin = dir.join("antigravity-ok");
         std::fs::write(
             &ok_bin,
-            "#!/bin/sh\necho 'usage: antigravity --conversation <id>'\n",
+            "#!/bin/sh\necho 'usage: agy --conversation <id>'\n",
         )
         .unwrap();
         std::fs::set_permissions(&ok_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(probe_antigravity_interactive(&ok_bin));
 
         let no_flag_bin = dir.join("antigravity-no-flag");
-        std::fs::write(
-            &no_flag_bin,
-            "#!/bin/sh\necho 'usage: antigravity --print'\n",
-        )
-        .unwrap();
+        std::fs::write(&no_flag_bin, "#!/bin/sh\necho 'usage: agy --print'\n").unwrap();
         std::fs::set_permissions(&no_flag_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(!probe_antigravity_interactive(&no_flag_bin));
 

@@ -43,12 +43,12 @@ pub mod runner;
 pub mod spawn;
 pub mod workspace_layout;
 
-/// Normalises legacy engine identifiers (e.g. `"agy"` -> `"antigravity"`).
+/// Normalises stored engine identifiers (e.g. `"agy"` -> `"antigravity"`, `"claude"` -> `"claude-code"`).
 pub fn normalize_engine(engine: &str) -> &str {
-    if engine == "agy" {
-        "antigravity"
-    } else {
-        engine
+    match engine {
+        "agy" => "antigravity",
+        "claude" => "claude-code",
+        _ => engine,
     }
 }
 
@@ -57,7 +57,7 @@ pub fn engine_display_name(engine: &str) -> &str {
     match engine {
         "antigravity" => "Antigravity",
         "opencode" => "OpenCode",
-        "claude" => "Claude Code",
+        "claude-code" => "Claude Code",
         other => other,
     }
 }

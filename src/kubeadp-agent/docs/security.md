@@ -17,7 +17,7 @@ The HTTP API server is independently authenticated at the application layer: the
 
 ## Remote Control Daemon Exposure
 
-The `remote-control` subcommand group controls the background daemon of the server's `antigravity` installation (`antigravity remote-control serve`). When active, this daemon exposes the host machine's `antigravity` instance—which runs with permissions auto-approved—to anyone logged in to the associated Google account on Antigravity (`https://antigravity.google.com`).
+The `remote-control` subcommand group controls the background daemon of the server's `antigravity` installation (`agy remote-control serve`). When active, this daemon exposes the host machine's `antigravity` instance—which runs with permissions auto-approved—to anyone logged in to the associated Google account on Antigravity (`https://antigravity.google.com`).
 
 Enabling remote control is gated by the `AGENT_RUN_REMOTE_CONTROL` environment variable on the server. `POST /api/v1/remote-control/enable` (`agent-run remote-control enable`) is refused with HTTP 403 (`remote_control_disabled`) unless `AGENT_RUN_REMOTE_CONTROL` is explicitly set to `1` or `true` (case-insensitive). The `disable` and `status` operations remain available without the gate.
 

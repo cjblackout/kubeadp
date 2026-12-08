@@ -170,15 +170,21 @@ def run_engine_enum_admission(ctx, engine):
         accepted = False
     ctx.assert_true("valid.engine.accepted", accepted, f"valid engine {engine} accepted")
     rejected = False
+    err_msg = ""
     try:
         ctx.env.cluster.create_agent(
             f"j11-eng-bad-{engine}",
             _ns(ctx),
             {"engine": "unknown-engine", "workspaceDir": "/workspace"},
         )
-    except Exception:
-        rejected = True
-    ctx.assert_true("unknown.engine.rejected", rejected, "unknown engine rejected at admission")
+    except Exception as exc:
+        err_msg = str(exc)
+        rejected = all(valid in err_msg for valid in ("antigravity", "claude-code", "opencode"))
+    ctx.assert_true(
+        "unknown.engine.rejected",
+        rejected,
+        f"unknown engine rejected at admission naming valid ids (got: {err_msg})",
+    )
 
 
 CASES = [

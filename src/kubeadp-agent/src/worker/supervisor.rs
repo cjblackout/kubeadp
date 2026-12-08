@@ -1,4 +1,4 @@
-//! Background supervisor for the antigravity remote-control daemon.
+//! Background supervisor for the agy remote-control daemon.
 //!
 //! Supervises the lifecycle of the remote-control background daemon when
 //! `AGENT_RUN_REMOTE_CONTROL_AUTOSTART` is enabled. It ensures the daemon is started
@@ -350,8 +350,8 @@ mod tests {
         assert!(warn.is_some());
         assert!(warn.unwrap().contains("AGENT_RUN_REMOTE_CONTROL_AUTOSTART"));
 
-        // Non-antigravity engines never start the antigravity remote-control supervisor.
-        for engine in ["claude", "opencode"] {
+        // Non-antigravity engines never start the agy remote-control supervisor.
+        for engine in ["claude-code", "opencode"] {
             let (should_start, warn) = should_start_supervisor(true, true, Some(engine));
             assert!(!should_start, "engine {engine}");
             assert!(warn.is_some(), "engine {engine}");

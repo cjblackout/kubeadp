@@ -962,7 +962,7 @@ spec:
                     format: int64
                     type: integer
                   engine:
-                    description: Engine executing this job (e.g. opencode, antigravity, claude).
+                    description: Engine executing this job (e.g. opencode, antigravity, claude-code).
                     type: string
                   finishedAt:
                     description: FinishedAt is when the job finished on the worker.

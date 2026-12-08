@@ -1069,7 +1069,7 @@ async fn quota_refresh(State(config): State<AppState>, body: axum::body::Bytes) 
                 .clone()
                 .unwrap_or_else(|| "antigravity".to_string())
         });
-    if !matches!(engine.as_str(), "antigravity" | "claude" | "opencode") {
+    if !matches!(engine.as_str(), "antigravity" | "claude-code" | "opencode") {
         return (
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({
@@ -2241,7 +2241,7 @@ mod tests {
         let res = app
             .oneshot(post_json_request(
                 "/api/v1/quota/refresh",
-                "{\"engine\":\"claude",
+                "{\"engine\":\"claude-code",
             ))
             .await
             .unwrap();
@@ -2775,14 +2775,15 @@ mod tests {
 
         // `engine` is single-valued (last occurrence wins) and combines with
         // the other filters; URL-encoding is undone.
-        let q = parse_list_query(Some("engine=claude&project=alpha")).unwrap();
-        assert_eq!(q.engine.as_deref(), Some("claude"));
+        let q = parse_list_query(Some("engine=claude-code&project=alpha")).unwrap();
+        assert_eq!(q.engine.as_deref(), Some("claude-code"));
         assert_eq!(q.project.as_deref(), Some("alpha"));
-        let q = parse_list_query(Some("status=done&engine=claude&engine=antigravity")).unwrap();
+        let q =
+            parse_list_query(Some("status=done&engine=claude-code&engine=antigravity")).unwrap();
         assert_eq!(q.engine.as_deref(), Some("antigravity"));
         assert_eq!(q.status, vec!["done".to_string()]);
-        let q = parse_list_query(Some("engine=claude")).unwrap();
-        assert_eq!(q.engine.as_deref(), Some("claude"));
+        let q = parse_list_query(Some("engine=claude-code")).unwrap();
+        assert_eq!(q.engine.as_deref(), Some("claude-code"));
         assert!(q.project.is_none());
         assert!(q.status.is_empty());
     }
@@ -3200,9 +3201,7 @@ mod tests {
         );
         // ---- 500 (untyped): unexpected I/O/spawn/DB + misconfiguration ----
         assert_untyped("Failed to read log file at /x");
-        assert_untyped(
-            "Configured antigravity binary does not exist at '/usr/local/libexec/antigravity'",
-        );
+        assert_untyped("Configured agy binary does not exist at '/usr/local/libexec/agy'");
         assert_untyped("database is locked");
         assert_untyped(
             "Failed to spawn executable (check that the binary exists and is executable, or check configured path)",
@@ -3304,7 +3303,7 @@ mod tests {
             workspace_root: tmp.join("ws"),
             state_root: tmp.join("state"),
             antigravity_path: antigravity.to_path_buf(),
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         })
@@ -4452,7 +4451,7 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
 
     // -------------------------------------------------------------------
     // POST /api/v1/jobs engine field (E3): the antigravity engine is the job
-    // default; "claude" answers 501 (a real engine this pod does not host);
+    // default; "claude-code" answers 501 (a real engine this pod does not host);
     // any other name answers 400 unknown_engine (a selection error).
     // -------------------------------------------------------------------
 
@@ -4460,7 +4459,7 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
     #[cfg(feature = "engine")]
     async fn test_start_job_claude_request_reaches_command_path() {
         // E5 cross-use: with the `engine` feature the claude engine is a
-        // registered job engine, so an explicit `engine: "claude"` request is
+        // registered job engine, so an explicit `engine: "claude-code"` request is
         // accepted by engine selection (never a 501 because of the engine) and
         // fails later at the command layer for the missing project directory.
         let tmp = tempfile::tempdir().unwrap();
@@ -4469,7 +4468,7 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
                 workspace_root: tmp.path().join("ws"),
                 state_root: tmp.path().join("state"),
                 antigravity_path: tmp.path().join("no-such-antigravity"),
-                claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+                claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
                 opencode_path: std::path::PathBuf::from("opencode"),
                 ..Default::default()
             }),
@@ -4478,7 +4477,7 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
         let res = app
             .oneshot(post_json_request(
                 "/api/v1/jobs",
-                r#"{"project":"p","prompt":"hi","engine":"claude"}"#,
+                r#"{"project":"p","prompt":"hi","engine":"claude-code"}"#,
             ))
             .await
             .unwrap();
@@ -4497,16 +4496,16 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
         let res = app
             .oneshot(post_json_request(
                 "/api/v1/jobs",
-                r#"{"project":"p","prompt":"hi","engine":"claude"}"#,
+                r#"{"project":"p","prompt":"hi","engine":"claude-code"}"#,
             ))
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::NOT_IMPLEMENTED);
         let value: Value = serde_json::from_str(&body_string(res.into_body()).await).unwrap();
         assert_eq!(value["code"], "unsupported");
-        assert_eq!(value["engine"], "claude");
+        assert_eq!(value["engine"], "claude-code");
         assert!(
-            value["error"].as_str().unwrap().contains("claude"),
+            value["error"].as_str().unwrap().contains("claude-code"),
             "501 body should name the engine: {value}"
         );
     }
@@ -4541,7 +4540,7 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
                 workspace_root: tmp.path().join("ws"),
                 state_root: tmp.path().join("state"),
                 antigravity_path: tmp.path().join("no-such-antigravity"),
-                claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+                claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
                 opencode_path: std::path::PathBuf::from("opencode"),
                 ..Default::default()
             }),
@@ -4573,7 +4572,7 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
     #[cfg(feature = "engine")]
     async fn test_start_job_config_default_engine_applies_without_request_field() {
         // E5 precedence: request engine > configured default >
-        // per-role default. With `default_engine = "claude"` and NO engine in
+        // per-role default. With `default_engine = "claude-code"` and NO engine in
         // the body the job is routed as a claude job (accepted by engine
         // selection, then fails at the command layer for the missing project)
         // -- never a 501. A bogus configured default answers 400
@@ -4585,9 +4584,9 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
                 workspace_root: tmp.path().join("ws1"),
                 state_root: tmp.path().join("state1"),
                 antigravity_path: tmp.path().join("no-such-antigravity"),
-                claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+                claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
                 opencode_path: std::path::PathBuf::from("opencode"),
-                default_engine: Some("claude".to_string()),
+                default_engine: Some("claude-code".to_string()),
                 ..Default::default()
             }),
             Arc::new(AuthManager::new()),
@@ -4612,7 +4611,7 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
                 workspace_root: tmp.path().join("ws2"),
                 state_root: tmp.path().join("state2"),
                 antigravity_path: tmp.path().join("no-such-antigravity"),
-                claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+                claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
                 opencode_path: std::path::PathBuf::from("opencode"),
                 default_engine: Some("warp".to_string()),
                 ..Default::default()
@@ -4722,7 +4721,7 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
                 workspace_root: tmp.path().join("ws"),
                 state_root: tmp.path().join("state"),
                 antigravity_path: tmp.path().join("no-such-antigravity"),
-                claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+                claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
                 opencode_path: std::path::PathBuf::from("opencode"),
                 ..Default::default()
             }),
@@ -4772,7 +4771,7 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
             workspace_root: dir.path().join("ws"),
             state_root: state.clone(),
             antigravity_path: dir.path().join("no-antigravity"),
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: opencode,
             default_engine: Some("opencode".to_string()),
             ..Default::default()

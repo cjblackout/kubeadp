@@ -125,6 +125,18 @@ The canonical engine identifier is now `antigravity` (across `spec.engine`, `wor
 
 Persisted worker state (job and session records written under `agy`) is migrated on read to `antigravity`.
 
+### Breaking change: engine ID `claude` renamed to `claude-code`
+
+The canonical engine identifier is now `claude-code` (across `spec.engine`, `worker.defaultEngine`, CLI flags, and environment/config keys). The old `claude` value is no longer accepted on input. Before upgrading, update every `Agent`, `AgentTemplate`, and configuration file from `claude` to `claude-code`, and rename the following configuration keys and environment variables:
+
+| Old | New |
+|-----|-----|
+| `AGENT_RUN_CLAUDE_PATH` | `AGENT_RUN_CLAUDE_CODE_PATH` |
+| `claude_path` | `claude_code_path` |
+| `claude_binary` | `claude_code_binary` |
+
+Persisted worker state (job and session records written under `claude`) is migrated on read to `claude-code`.
+
 ### Quota accounting
 
 Provider quota usage is recorded when a Job or session run ends, so the mirrored quota in the Agent status updates at run end rather than at submission. Provider enforcement works without the `maxJobStarts`/`windowSeconds` start-rate pair; when no enforcement is configured the default behaviour is warn-only. `GET .../worker/quota?fresh=true` refreshes the cached snapshot.

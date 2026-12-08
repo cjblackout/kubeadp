@@ -298,7 +298,7 @@ func (w *Worker) initDefaults() {
 				InjectChannels: []string{"hook", "tool_result", "idle_turn"},
 			},
 			{
-				Engine:    "claude",
+				Engine:    "claude-code",
 				Transport: "pty",
 				Endpoints: map[string]string{
 					"job.start":        "native",
@@ -313,7 +313,7 @@ func (w *Worker) initDefaults() {
 		},
 		Defaults: map[string]string{
 			"job":     "opencode",
-			"session": "claude",
+			"session": "claude-code",
 		},
 	}
 

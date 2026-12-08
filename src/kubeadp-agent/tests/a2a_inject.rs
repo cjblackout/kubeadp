@@ -338,7 +338,7 @@ async fn b_busy_member_gets_the_message_at_the_next_boundary() {
     let tmp = TempDir::new().unwrap();
     let inbox = Inbox::new(tmp.path());
     let antigravity = FakeEngine::new("antigravity");
-    let claude = FakeEngine::new("claude");
+    let claude = FakeEngine::new("claude-code");
 
     // A "busy" member (a long command in flight) has the message queued while
     // it works; nothing delivers mid-command and nothing kills.
@@ -392,7 +392,7 @@ fn c_idle_turn_is_declared_for_both_engines_and_injects() {
     // The parity requirement (design §7.14): both engines support hook +
     // tool_result + idle_turn (the antigravity hook channel is the verified native
     // antigravity plugin PreInvocation hook).
-    for engine in ["claude", "antigravity"] {
+    for engine in ["claude-code", "antigravity"] {
         let channels = inject_channels(engine);
         assert!(
             channels.contains(&InjectChannel::IdleTurn)
@@ -423,7 +423,7 @@ async fn d_no_channel_kills_by_default() {
     let tmp = TempDir::new().unwrap();
     let inbox = Inbox::new(tmp.path());
     let antigravity = FakeEngine::new("antigravity");
-    let claude = FakeEngine::new("claude");
+    let claude = FakeEngine::new("claude-code");
 
     // Three messages delivered through the phase-1 boundaries: the fake
     // engines are never interrupted (kill-and-resume is the explicit last
@@ -882,7 +882,7 @@ fn delivery_state_mapping_is_untouched() {
 fn i_l_ladder_contracts_both_engines() {
     use kubeadp_agent::core::a2a::delivery::{next_step, LadderConfig, LadderInput, LadderStep};
     let antigravity = FakeEngine::new("antigravity");
-    let claude = FakeEngine::new("claude");
+    let claude = FakeEngine::new("claude-code");
     let d = LadderConfig {
         ack_secs: 45,
         force_secs: 0,
@@ -904,7 +904,7 @@ fn i_l_ladder_contracts_both_engines() {
             config: cfg,
         }
     }
-    for engine in ["antigravity", "claude"] {
+    for engine in ["antigravity", "claude-code"] {
         // Inside the ack window: queued; past it with the run idle:
         // idle_turn (never a kill). A busy run: queued however late (the
         // default never escalates to interrupt). interrupt:true escalates
@@ -1044,7 +1044,10 @@ fn c3_shared_ladder_idle_via_engine_trait_both_engines() {
     use kubeadp_agent::core::a2a::inbox::now_unix;
     use kubeadp_agent::core::a2a::sink;
 
-    for engine in [&FakeEngine::new("antigravity"), &FakeEngine::new("claude")] {
+    for engine in [
+        &FakeEngine::new("antigravity"),
+        &FakeEngine::new("claude-code"),
+    ] {
         let engine = Arc::clone(engine);
         let sink = EngineDrivenSink::new(&format!("run-{}", engine.id), engine.clone());
         let inbox = sink.inbox();

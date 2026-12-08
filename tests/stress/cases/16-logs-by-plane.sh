@@ -27,7 +27,7 @@ case_logs_03_plane_all_and_sse() {
 case_logs_04_engine_parity_typed_entries() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
   local eng agent_name
-  for eng in opencode claude antigravity; do
+  for eng in opencode claude-code antigravity; do
     agent_name="stress-worker-${eng}"
     if ! kctl -n "$STRESS_NS" get agent "$agent_name" >/dev/null 2>&1; then
       agent_name="stress-worker"

@@ -23,7 +23,7 @@ parts:
 - Both harness engines:
   - claude-code (npm `@anthropic-ai/claude-code`) plus its node runtime, built
     exactly as the previous orchestrator image's `tools-builder` stage does;
-  - antigravity at the core's default `antigravity_path` `/usr/local/libexec/antigravity`, installed
+  - `agy` at the core's default `antigravity_path` `/usr/local/libexec/agy`, installed
     as `docker/agent-run-api/Dockerfile` does.
 - ttyd `1.7.7`, pinned with its release checksum, as in the previous
   orchestrator image —

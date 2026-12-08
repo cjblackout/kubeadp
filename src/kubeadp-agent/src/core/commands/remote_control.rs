@@ -1,4 +1,4 @@
-//! Lifecycle management of the antigravity remote-control daemon.
+//! Lifecycle management of the agy remote-control daemon.
 //!
 //! Controls `<antigravity_path> remote-control start|stop|status` so the machine running
 //! `agent-run-api` appears in the Antigravity "Remote Control" instance list under
@@ -15,10 +15,10 @@ use crate::core::config::Config;
 use crate::core::error::AgentRunError;
 use crate::core::output::CommandOutput;
 
-/// Maximum time to wait for antigravity remote-control commands to finish.
+/// Maximum time to wait for agy remote-control commands to finish.
 const REMOTE_CONTROL_TIMEOUT: Duration = Duration::from_secs(180);
 
-/// Parsed representation of `antigravity remote-control status`.
+/// Parsed representation of `agy remote-control status`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemoteControlStatus {
     pub active: bool,
@@ -88,7 +88,7 @@ fn extract_pid(s: &str) -> Option<u32> {
     }
 }
 
-/// Parses the standard stdout of `antigravity remote-control status`.
+/// Parses the standard stdout of `agy remote-control status`.
 pub fn parse_status(stdout: &str) -> RemoteControlStatus {
     let mut lines = stdout.lines();
     let message = lines

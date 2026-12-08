@@ -321,7 +321,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
                 { value: '', label: 'All Engines' },
                 { value: 'opencode', label: engineDisplayName('opencode') },
                 { value: 'antigravity', label: engineDisplayName('antigravity') },
-                { value: 'claude', label: engineDisplayName('claude') },
+                { value: 'claude-code', label: engineDisplayName('claude-code') },
               ]}
             />
             <Select

@@ -152,7 +152,7 @@ fn config_section(config: &Config) -> (Value, Vec<String>) {
         .clone()
         .unwrap_or_else(|| "antigravity".to_string());
     let default_engine_path: &std::path::Path = match default_engine.as_str() {
-        "claude" => &config.claude_path,
+        "claude-code" => &config.claude_code_path,
         "opencode" => &config.opencode_path,
         _ => &config.antigravity_path,
     };

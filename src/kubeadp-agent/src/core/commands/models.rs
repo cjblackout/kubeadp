@@ -233,7 +233,7 @@ mod tests {
     fn config_with_antigravity(antigravity: std::path::PathBuf) -> Config {
         Config {
             antigravity_path: antigravity,
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         }

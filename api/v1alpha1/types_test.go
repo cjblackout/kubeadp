@@ -272,7 +272,7 @@ func TestCRDYAMLsContainCELRulesAndEnums(t *testing.T) {
 				"spec.engine must match spec.worker.defaultEngine when both are",
 				"opencode",
 				"antigravity",
-				"claude",
+				"claude-code",
 				"roPaths entries must be absolute paths without",
 			} {
 				if !contains(content, exp) {
@@ -308,7 +308,7 @@ func TestAgentCRDEngineEnum(t *testing.T) {
 			t.Fatalf("read %s: %v", rel, err)
 		}
 		text := string(data)
-		for _, eng := range []string{"opencode", "antigravity", "claude"} {
+		for _, eng := range []string{"opencode", "antigravity", "claude-code"} {
 			if !strings.Contains(text, "- "+eng+"\n") {
 				t.Fatalf("%s must allow %s", rel, eng)
 			}
@@ -320,7 +320,7 @@ func TestEngineDisplayName(t *testing.T) {
 	cases := map[string]string{
 		"antigravity": "Antigravity",
 		"opencode":    "OpenCode",
-		"claude":      "Claude Code",
+		"claude-code": "Claude Code",
 		"custom":      "custom",
 	}
 	for in, want := range cases {

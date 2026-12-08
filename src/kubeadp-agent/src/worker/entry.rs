@@ -224,9 +224,12 @@ pub async fn run() -> Result<()> {
             );
             // The claude job engine's capabilities and registry presence come
             // from the trait; the launcher is the engine-aware runner
-            // (`meta.engine == "claude"`), not the trait's in-memory driver.
+            // (`meta.engine == "claude-code"`), not the trait's in-memory driver.
             registry.register(std::sync::Arc::new(
-                crate::engine::claude::ClaudeEngine::new(state.claude_path.clone(), None),
+                crate::engine::claude_code::ClaudeCodeEngine::new(
+                    state.claude_code_path.clone(),
+                    None,
+                ),
             ));
             // The opencode job engine (KA-4): the same trait surface as the
             // antigravity/claude job engines, driven by the engine-aware runner

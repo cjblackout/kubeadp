@@ -11,10 +11,10 @@
 //! will wire up.
 //!
 //! Structured reads are served from the claude transcript
-//! ([`crate::engine::claude::transcript`]) instead of the raw PTY log, using
+//! ([`crate::engine::claude_code::transcript`]) instead of the raw PTY log, using
 //! the same monotone event cursor as [`crate::engine::run::Run::events_seq`].
 
-use crate::engine::claude::transcript::{read_transcript, transcript_path};
+use crate::engine::claude_code::transcript::{read_transcript, transcript_path};
 use crate::engine::run::{EngineEvent, Run};
 use crate::engine::EngineError;
 use crate::orchestrate::session_control::{set_paused, SessionControl};
@@ -186,7 +186,7 @@ mod tests {
     fn parse_from_transcript_module_smokes() {
         let content = r#"{"type":"user","cwd":"/w","sessionId":"s","message":{"role":"user","content":[{"type":"text","text":"hi"}]},"uuid":"u1"}
 {"type":"assistant","cwd":"/w","sessionId":"s","message":{"role":"assistant","content":[{"type":"text","text":"yo"}]},"uuid":"u2"}"#;
-        let events = crate::engine::claude::transcript::parse_transcript(content).unwrap();
+        let events = crate::engine::claude_code::transcript::parse_transcript(content).unwrap();
         assert_eq!(events.len(), 2);
         // The cursor helper composes with a parsed list.
         assert_eq!(events_after_cursor(events.clone(), 1).len(), 1);

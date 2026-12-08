@@ -205,7 +205,7 @@ export interface AssemblyPluginInput {
 export interface CreateAgentTemplateRequest {
   role?: AgentRole;
   name: string;
-  engine?: 'opencode' | 'antigravity' | 'claude';
+  engine?: 'opencode' | 'antigravity' | 'claude-code';
   worker?: WorkerConfigInput;
   workspaceDir?: string;
   serviceAccountName?: string;
@@ -285,7 +285,7 @@ export interface WorkerConfigInput {
   defaultModel?: string;
   defaultEffort?: string;
   defaultBaseBranch?: string;
-  defaultEngine?: 'opencode' | 'antigravity' | 'claude';
+  defaultEngine?: 'opencode' | 'antigravity' | 'claude-code';
   maxRuntime?: string;
   jobsDirName?: string;
   reposRoot?: string;
@@ -299,7 +299,7 @@ export interface CreateAgentRequest {
   name: string;
   role?: AgentRole;
   profile?: string;
-  engine?: 'opencode' | 'antigravity' | 'claude';
+  engine?: 'opencode' | 'antigravity' | 'claude-code';
   worker?: WorkerConfigInput;
   orchestrator?: OrchestratorConfig;
   templateRef?: AgentReference;
@@ -434,7 +434,7 @@ export function capabilitiesFor(
 const ENGINE_DISPLAY_NAMES: Record<string, string> = {
   antigravity: 'Antigravity',
   opencode: 'OpenCode',
-  claude: 'Claude Code',
+  'claude-code': 'Claude Code',
 };
 
 /** Returns the human-readable display name for an engine identifier. */
@@ -581,7 +581,7 @@ export interface AuthStartResponse {
   /** The device/verification code to enter on the provider's page, when the
    *  engine's NATIVE flow is a device-code flow (opencode). */
   code?: string;
-  /** The engine that owns the flow ("antigravity" | "opencode" | "claude"). */
+  /** The engine that owns the flow ("antigravity" | "opencode" | "claude-code"). */
   engine?: string;
   /** Engine guidance / instructions printed during the flow start. */
   prompt?: string;
@@ -666,7 +666,7 @@ export interface Agent {
   role?: AgentRole;
   peerGroup?: string;
   profile?: string;
-  engine?: 'opencode' | 'antigravity' | 'claude';
+  engine?: 'opencode' | 'antigravity' | 'claude-code';
   worker?: WorkerConfigInput;
   orchestrator?: OrchestratorConfig;
   orchestratorStatus?: OrchestratorStatus;
@@ -702,7 +702,7 @@ export interface AgentTemplate {
   name: string;
   namespace: string;
   role?: AgentRole;
-  engine?: 'opencode' | 'antigravity' | 'claude';
+  engine?: 'opencode' | 'antigravity' | 'claude-code';
   worker?: WorkerConfigInput;
   orchestrator?: OrchestratorConfig;
   agentImage?: string;

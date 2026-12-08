@@ -1,6 +1,6 @@
 //! The claude engine (design E2).
 //!
-//! [`ClaudeEngine`] implements the E1 [`crate::engine::Engine`] trait for the
+//! [`ClaudeCodeEngine`] implements the E1 [`crate::engine::Engine`] trait for the
 //! claude harness, supporting both transports:
 //!
 //! - **job mode** via headless `claude -p --input-format stream-json
@@ -14,8 +14,8 @@
 
 use crate::core::job::{JobMetadata, JobStatus};
 use crate::engine::capability::CapabilityTable;
-use crate::engine::claude::session_pty::ClaudePtyAdapter;
-use crate::engine::claude::stream_json::{
+use crate::engine::claude_code::session_pty::ClaudePtyAdapter;
+use crate::engine::claude_code::stream_json::{
     parse_result_session_id, parse_stream_json_line, render_text_request, stream_events,
     StreamJsonArgs, StreamJsonMode,
 };
@@ -44,7 +44,7 @@ pub mod stream_json;
 pub mod transcript;
 
 /// The stable engine identifier.
-pub const ENGINE_ID: &str = "claude";
+pub const ENGINE_ID: &str = "claude-code";
 
 /// Bounded event buffer size per job (drop-oldest), so an idle engine does not
 /// accumulate an unbounded transcript for a long-lived job.
@@ -133,8 +133,8 @@ impl Drop for JobHandle {
 /// browser login (KA-113). Unlike opencode's self-completing device-code
 /// flow, Claude Code's browser flow hands a code back to the terminal at the
 /// "Paste code here if prompted" prompt, so the child keeps a PTY master open
-/// and blocks reading it; [`ClaudeEngine::auth_submit_code`] writes the pasted
-/// code to that master and [`ClaudeEngine::auth_cancel`] kills the child.
+/// and blocks reading it; [`ClaudeCodeEngine::auth_submit_code`] writes the pasted
+/// code to that master and [`ClaudeCodeEngine::auth_cancel`] kills the child.
 struct ClaudeAuthFlow {
     child: Child,
     /// The PTY master: writing a line here delivers it to the child's stdin
@@ -154,7 +154,7 @@ const CLAUDE_AUTH_URL_TIMEOUT: std::time::Duration = std::time::Duration::from_s
 const CLAUDE_AUTH_CODE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// The claude engine.
-pub struct ClaudeEngine {
+pub struct ClaudeCodeEngine {
     /// The claude binary path.
     binary: std::path::PathBuf,
     /// Session-mode adapter over the supervisor API state (`None` when the
@@ -174,7 +174,7 @@ pub struct ClaudeEngine {
     auth_slot: Mutex<Option<ClaudeAuthFlow>>,
 }
 
-impl ClaudeEngine {
+impl ClaudeCodeEngine {
     /// Builds the engine with a supervisor-adapter (`pty`) and a binary.
     /// `None` disables session mode (operations answer `unsupported`).
     pub fn new(binary: std::path::PathBuf, pty: Option<ClaudePtyAdapter>) -> Self {
@@ -273,7 +273,8 @@ fn spawn_job(
     crate::sandbox::SandboxPolicy::write_policy_file(&base_policy, &policy_path)
         .map_err(|e| EngineError::Internal(format!("failed to write sandbox policy: {e}")))?;
 
-    let launch = crate::engine::claude::stream_json::launch_argv(binary, &argv[1..], &policy_path);
+    let launch =
+        crate::engine::claude_code::stream_json::launch_argv(binary, &argv[1..], &policy_path);
     let mut cmd = std::process::Command::new(&launch[0]);
     cmd.args(&launch[1..]);
     cmd.current_dir(&workdir);
@@ -338,7 +339,7 @@ fn a2a_mcp_config() -> Option<String> {
 }
 
 #[async_trait]
-impl Engine for ClaudeEngine {
+impl Engine for ClaudeCodeEngine {
     fn id(&self) -> EngineId {
         ENGINE_ID.to_string()
     }
@@ -584,7 +585,7 @@ impl Engine for ClaudeEngine {
                     joined,
                     false,
                 );
-                crate::engine::claude::session_pty::outcome_to_error(outcome, &run_for)
+                crate::engine::claude_code::session_pty::outcome_to_error(outcome, &run_for)
             }
         }
     }
@@ -719,7 +720,7 @@ impl Engine for ClaudeEngine {
         env.sort_by(|a, b| a.0.cmp(&b.0));
 
         Ok(LaunchPlan {
-            program: session.claude_binary.clone(),
+            program: session.claude_code_binary.clone(),
             args,
             env,
             stdin: StdinMode::Null,
@@ -1173,7 +1174,7 @@ impl Engine for ClaudeEngine {
         // native provider probe would otherwise shadow them.
         if let Some(snap) = crate::core::quota::providers::ledger::ledger_snapshot_if_budgeted(
             conn,
-            "claude",
+            "claude-code",
             account_key,
             &config.quota.budgets,
             now,
@@ -1228,7 +1229,7 @@ impl Engine for ClaudeEngine {
     }
 
     fn display_name(&self) -> &str {
-        "claude"
+        "claude-code"
     }
 
     fn classify_status(&self, exit_code: Option<i32>, log: &str) -> JobStatus {
@@ -1240,11 +1241,11 @@ impl Engine for ClaudeEngine {
     }
 
     fn extract_usage(&self, log: &str) -> Option<crate::engine::JobUsage> {
-        crate::core::job::extract_claude_usage(log)
+        crate::core::job::extract_claude_code_usage(log)
     }
 
     fn configured_program(&self, config: &crate::core::config::Config) -> PathBuf {
-        config.claude_path.clone()
+        config.claude_code_path.clone()
     }
 
     fn prepare_session(
@@ -1253,12 +1254,12 @@ impl Engine for ClaudeEngine {
         cfg_path: &std::path::Path,
         settings_path: &std::path::Path,
     ) -> Result<(), String> {
-        crate::orchestrate::claude_config::ensure_claude_config(
+        crate::orchestrate::claude_code_config::ensure_claude_config(
             cfg_path,
             settings_path,
             &[&session.workdir],
         )?;
-        crate::orchestrate::claude_config::ensure_a2a_hooks(settings_path)?;
+        crate::orchestrate::claude_code_config::ensure_a2a_hooks(settings_path)?;
         Ok(())
     }
 
@@ -1270,7 +1271,7 @@ impl Engine for ClaudeEngine {
         paused: &std::sync::atomic::AtomicBool,
     ) -> (bool, String) {
         crate::orchestrate::readiness::wait_until_ready_with_pause(
-            &session.claude_binary,
+            &session.claude_code_binary,
             &session.env,
             &session.name,
             poll_interval,
@@ -1317,7 +1318,7 @@ impl Engine for ClaudeEngine {
         per_session_text: Option<(PathBuf, String)>,
         log: &mut Vec<String>,
     ) -> bool {
-        crate::core::instructions::materialize_claude(
+        crate::core::instructions::materialize_claude_code(
             home,
             workdir,
             global_text,
@@ -1605,20 +1606,20 @@ exit 0
         }
     }
 
-    /// Builds a `ClaudeEngine` whose binary is a fake claude script written
+    /// Builds a `ClaudeCodeEngine` whose binary is a fake claude script written
     /// into `tmp`, with the `test-hooks` sandbox passthrough explicitly on so
     /// the child runs unwrapped.
     #[cfg(feature = "test-hooks")]
-    fn job_engine_with(tmp: &tempfile::TempDir) -> ClaudeEngine {
+    fn job_engine_with(tmp: &tempfile::TempDir) -> ClaudeCodeEngine {
         let fake = write_fake_claude(tmp.path());
         crate::sandbox::testhook::set_sandbox_passthrough(true);
-        ClaudeEngine::new(fake, None)
+        ClaudeCodeEngine::new(fake, None)
     }
 
     #[test]
     fn id_is_stable() {
-        let engine = ClaudeEngine::new(std::path::PathBuf::from("claude"), None);
-        assert_eq!(engine.id(), "claude");
+        let engine = ClaudeCodeEngine::new(std::path::PathBuf::from("claude"), None);
+        assert_eq!(engine.id(), "claude-code");
     }
 
     #[test]
@@ -1639,7 +1640,7 @@ exit 0
 
     #[test]
     fn session_ops_without_supervisor_answer_unsupported() {
-        let engine = ClaudeEngine::new(std::path::PathBuf::from("claude"), None);
+        let engine = ClaudeCodeEngine::new(std::path::PathBuf::from("claude"), None);
         let mut ctx = crate::engine::EmptyEngineCtx;
         let spec = SessionSpec {
             workdir: std::path::PathBuf::from("/workspace/proj"),
@@ -1662,9 +1663,9 @@ exit 0
 
     #[test]
     fn capabilities_honest_transport_and_keys() {
-        let engine = ClaudeEngine::new(std::path::PathBuf::from("claude"), None);
+        let engine = ClaudeCodeEngine::new(std::path::PathBuf::from("claude"), None);
         let table = engine.capabilities();
-        assert_eq!(table.engine, "claude");
+        assert_eq!(table.engine, "claude-code");
         assert_eq!(table.transport, Some(Transport::StreamJson));
         assert_eq!(table.capability("job.start"), Some(Capability::Native));
         assert_eq!(table.capability("job.status"), Some(Capability::Native));
@@ -1703,7 +1704,7 @@ exit 0
 
     #[test]
     fn unsupported_job_resume_is_honest() {
-        let engine = ClaudeEngine::new(std::path::PathBuf::from("claude"), None);
+        let engine = ClaudeCodeEngine::new(std::path::PathBuf::from("claude"), None);
         let run = Run::new("nope", RunKind::Job, "/workspace/proj");
         let rt = tokio::runtime::Builder::new_current_thread()
             .build()
@@ -1714,7 +1715,7 @@ exit 0
 
     #[test]
     fn event_gap_for_unknown_job_is_not_found() {
-        let engine = ClaudeEngine::new(std::path::PathBuf::from("claude"), None);
+        let engine = ClaudeCodeEngine::new(std::path::PathBuf::from("claude"), None);
         let run = Run::new("missing", RunKind::Job, "/workspace/proj");
         let rt = tokio::runtime::Builder::new_current_thread()
             .build()
@@ -1891,7 +1892,7 @@ exit 0
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         crate::sandbox::testhook::set_sandbox_passthrough(true);
-        let engine = ClaudeEngine::new(script, None);
+        let engine = ClaudeCodeEngine::new(script, None);
         let spec = job_spec(tmp.path(), "slow");
         let rt = tokio::runtime::Builder::new_current_thread()
             .build()
@@ -1979,7 +1980,7 @@ exit 0
             started_at: None,
             hindsight_query: None,
             sandbox_info: None,
-            engine: Some("claude".to_string()),
+            engine: Some("claude-code".to_string()),
             finished_at: None,
 
             forked_from: None,
@@ -1989,7 +1990,7 @@ exit 0
     #[test]
     fn test_claude_job_command_start_normal_pinned() {
         use std::path::{Path, PathBuf};
-        let engine = ClaudeEngine::new(PathBuf::from("/usr/local/bin/claude"), None);
+        let engine = ClaudeCodeEngine::new(PathBuf::from("/usr/local/bin/claude"), None);
         let mut meta = test_job_meta("claude-start-1", Path::new("/tmp/claude-wt"));
         meta.mode = "normal".to_string();
         meta.model = Some("claude-3-5-sonnet-20241022".to_string());
@@ -2054,7 +2055,7 @@ exit 0
     #[test]
     fn test_claude_job_command_plan_mode_pinned() {
         use std::path::{Path, PathBuf};
-        let engine = ClaudeEngine::new(PathBuf::from("/usr/local/bin/claude"), None);
+        let engine = ClaudeCodeEngine::new(PathBuf::from("/usr/local/bin/claude"), None);
         let mut meta = test_job_meta("claude-plan-1", Path::new("/tmp/claude-wt"));
         meta.mode = "plan".to_string();
 
@@ -2099,7 +2100,7 @@ exit 0
     #[test]
     fn test_claude_job_command_resume_pinned() {
         use std::path::{Path, PathBuf};
-        let engine = ClaudeEngine::new(PathBuf::from("/usr/local/bin/claude"), None);
+        let engine = ClaudeCodeEngine::new(PathBuf::from("/usr/local/bin/claude"), None);
         let meta = test_job_meta("claude-resume-1", Path::new("/tmp/claude-wt"));
 
         let plan = engine
@@ -2143,7 +2144,7 @@ exit 0
     #[test]
     fn test_claude_classify_exit_and_conversation_id() {
         use std::path::{Path, PathBuf};
-        let engine = ClaudeEngine::new(PathBuf::from("/usr/local/bin/claude"), None);
+        let engine = ClaudeCodeEngine::new(PathBuf::from("/usr/local/bin/claude"), None);
 
         let exit_0 = ExitInfo {
             code: Some(0),
@@ -2191,7 +2192,7 @@ exit 0
 
     #[test]
     fn test_claude_session_command_start_and_resume() {
-        let engine = ClaudeEngine::new(PathBuf::from("/usr/local/bin/claude"), None);
+        let engine = ClaudeCodeEngine::new(PathBuf::from("/usr/local/bin/claude"), None);
 
         let mut env_map = HashMap::new();
         env_map.insert("ZZZ".to_string(), "last".to_string());
@@ -2201,7 +2202,7 @@ exit 0
             name: "test-sess".to_string(),
             workdir: PathBuf::from("/workspace/claude-repo"),
             session_id: "session-uuid-123".to_string(),
-            claude_binary: PathBuf::from("/opt/tools/claude"),
+            claude_code_binary: PathBuf::from("/opt/tools/claude"),
             claude_args: vec![
                 "--dangerously-skip-permissions".to_string(),
                 "--verbose".to_string(),
@@ -2331,7 +2332,7 @@ exit 0
         // Cap at 2 before a new insert: evicts the terminal handles oldest
         // first (down to max-1 = 1 to make room for the pending insert),
         // leaving the live handle untouched.
-        ClaudeEngine::evict_terminal_jobs(&mut jobs, &mut order, 2);
+        ClaudeCodeEngine::evict_terminal_jobs(&mut jobs, &mut order, 2);
         assert!(!jobs.contains_key("t1"), "oldest terminal handle evicted");
         assert!(
             !jobs.contains_key("t2"),
@@ -2349,7 +2350,7 @@ exit 0
         order2.push_back("a".to_string());
         jobs2.insert("b".to_string(), make_handle(true));
         order2.push_back("b".to_string());
-        ClaudeEngine::evict_terminal_jobs(&mut jobs2, &mut order2, 1);
+        ClaudeCodeEngine::evict_terminal_jobs(&mut jobs2, &mut order2, 1);
         assert_eq!(jobs2.len(), 2, "all-live handles must never be evicted");
 
         // Cleanup: kill the live children so no test leaks a process group.
@@ -2381,11 +2382,11 @@ exit 0
         std::fs::set_permissions(&authed, std::fs::Permissions::from_mode(0o755)).unwrap();
 
         let cfg = crate::core::config::Config {
-            claude_path: authed,
+            claude_code_path: authed,
             state_root: state.clone(),
             ..Default::default()
         };
-        let engine = ClaudeEngine::new(cfg.claude_path.clone(), None);
+        let engine = ClaudeCodeEngine::new(cfg.claude_code_path.clone(), None);
         assert!(
             engine.auth_status(&cfg).expect("status probe"),
             "claude auth status exit 0 must report authenticated"
@@ -2400,11 +2401,11 @@ exit 0
         .unwrap();
         std::fs::set_permissions(&unauth, std::fs::Permissions::from_mode(0o755)).unwrap();
         let cfg2 = crate::core::config::Config {
-            claude_path: unauth,
+            claude_code_path: unauth,
             state_root: dir.path().join("state2"),
             ..Default::default()
         };
-        let engine2 = ClaudeEngine::new(cfg2.claude_path.clone(), None);
+        let engine2 = ClaudeCodeEngine::new(cfg2.claude_code_path.clone(), None);
         assert!(
             !engine2.auth_status(&cfg2).expect("status probe"),
             "claude auth status non-zero must report unauthenticated"
@@ -2420,7 +2421,7 @@ exit 0
                 code,
                 ..
             }) => {
-                assert_eq!(eng, "claude", "engine field must name claude");
+                assert_eq!(eng, "claude-code", "engine field must name claude");
                 assert!(code.is_none(), "no code line is expected from claude");
                 assert!(
                     oauth_url.contains("claude.ai/login"),
@@ -2434,7 +2435,7 @@ exit 0
 
         match engine.auth_submit_code(&cfg, "the-pasted-code") {
             Ok(result) => {
-                assert_eq!(result.engine, "claude");
+                assert_eq!(result.engine, "claude-code");
                 assert!(
                     result
                         .stdout_lines
@@ -2466,11 +2467,11 @@ exit 0
         .unwrap();
         std::fs::set_permissions(&sleeper, std::fs::Permissions::from_mode(0o755)).unwrap();
         let cfg3 = crate::core::config::Config {
-            claude_path: sleeper,
+            claude_code_path: sleeper,
             state_root: dir.path().join("state3"),
             ..Default::default()
         };
-        let engine3 = ClaudeEngine::new(cfg3.claude_path.clone(), None);
+        let engine3 = ClaudeCodeEngine::new(cfg3.claude_code_path.clone(), None);
         assert!(
             matches!(
                 engine3.auth_start(&cfg3, None, None),
@@ -2490,7 +2491,7 @@ exit 0
             "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"TodoWrite\",\"input\":{\"todos\":[{\"content\":\"Step 1\",\"status\":\"in_progress\"}]}}]}}\n",
             "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"TodoWrite\",\"input\":{\"todos\":[{\"content\":\"Step 1\",\"status\":\"completed\"},{\"content\":\"Step 2\",\"status\":\"in_progress\"}]}}]}}\n"
         );
-        let engine = ClaudeEngine::new(std::path::PathBuf::from("claude"), None);
+        let engine = ClaudeCodeEngine::new(std::path::PathBuf::from("claude"), None);
         let todos = engine.extract_todos(log);
         assert_eq!(todos.len(), 2);
         assert_eq!(todos[0].content, "Step 1");

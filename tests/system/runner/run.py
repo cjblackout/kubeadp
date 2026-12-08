@@ -190,10 +190,16 @@ def parse_args(argv: List[str]) -> argparse.Namespace:
     p.add_argument("--keep", action="store_true", help="real run: keep the namespace for inspection")
     p.add_argument("--workdir", default=os.path.join("/tmp", "kubeadp-system-%d" % os.getpid()))
     p.add_argument("--report-dir", default=os.path.join(HERE, "..", "reports"))
-    p.add_argument("--engines", default="antigravity,claude,opencode")
+    p.add_argument("--engines", default=",".join(framework.ENGINES))
     p.add_argument("--skip-matrix", action="store_true", help="skip the coverage-hole gate (development only)")
     args = p.parse_args(argv)
     args.engine_list = [e for e in args.engines.split(",") if e]
+    unknown = [e for e in args.engine_list if e not in framework.ENGINES]
+    if unknown or not args.engine_list:
+        p.error(
+            "unknown engine(s) %s; valid engines: %s"
+            % (", ".join(unknown) or "<empty>", ", ".join(framework.ENGINES))
+        )
     return args
 
 
@@ -266,6 +272,12 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     summary = framework.summarize(results)
     print("mode=%s cases=%d pass=%d fail=%d error=%d" % (mode, summary["total"], summary["pass"], summary["fail"], summary["error"]))
+    per_engine = {e: sum(1 for r in results if r.engine == e) for e in args.engine_list}
+    print("per-engine: " + " ".join("%s=%d" % (e, per_engine[e]) for e in args.engine_list))
+    counts = list(per_engine.values())
+    engine_counts_ok = all(c > 0 for c in counts) and len(set(counts)) == 1
+    if not engine_counts_ok:
+        print("ERROR: engine case counts must be equal and non-zero: %s" % per_engine)
     for r in results:
         if r.status != "pass":
             print("  [%s] %s %s: %s" % (r.status.upper(), r.case_id, r.engine, "; ".join(r.failures[:3])))
@@ -275,10 +287,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             print("  - " + h)
 
     if args.self_proof:
-        ok = summary["fail"] == summary["total"] and summary["total"] > 0 and not holes
+        ok = summary["fail"] == summary["total"] and summary["total"] > 0 and not holes and engine_counts_ok
         print("self-proof: %s (all %d case runs must FAIL against the stub)" % ("OK" if ok else "BROKEN", summary["total"]))
     else:
-        ok = summary["fail"] == 0 and summary["error"] == 0 and not holes
+        ok = summary["fail"] == 0 and summary["error"] == 0 and not holes and engine_counts_ok
     print("reports: %s ; %s" % (json_path, junit_path))
     if mode == "real" and not args.keep:
         # Self-contained run: clean up the namespace the runner provisioned.

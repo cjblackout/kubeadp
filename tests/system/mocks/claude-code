@@ -67,7 +67,7 @@ def _first_stdin_request():
 
 
 def _run(sc, workdir, session_id):
-    usage = common.usage_obj("claude", sc.get("usage") or {})
+    usage = common.usage_obj("claude-code", sc.get("usage") or {})
     result_text = sc.get("result_text") or ""
     status = sc.get("status")
     sid = session_id or _session_id()
@@ -241,7 +241,7 @@ def cmd_job(flags):
     # echo the session id early so the worker captures the resume key
     common.emit({"type": "system", "subtype": "init", "session_id": sid})
     exit_code = _run(sc, workdir, sid)
-    common.invocation_log("claude", sys.argv[1:], "job", scen_name, exit_code, {"model": flags.get("--model")})
+    common.invocation_log("claude-code", sys.argv[1:], "job", scen_name, exit_code, {"model": flags.get("--model")})
     return exit_code
 
 
@@ -251,7 +251,7 @@ def cmd_session(flags):
     workdir = os.getcwd()
     tdir = _transcript_dir(workdir)
     tpath = os.path.join(tdir, session_id + ".jsonl")
-    common.invocation_log("claude", sys.argv[1:], "session", None, 0, {"session_id": session_id})
+    common.invocation_log("claude-code", sys.argv[1:], "session", None, 0, {"session_id": session_id})
     try:
         for line in sys.stdin:
             line = line.strip()
@@ -285,21 +285,21 @@ def _append_transcript(path, session_id, role, text):
 def main():
     argv = sys.argv[1:]
     if not argv:
-        common.invocation_log("claude", argv, "help", None, 0)
+        common.invocation_log("claude-code", argv, "help", None, 0)
         sys.exit(0)
     flags, positional = common.parse_args(argv)
     if argv[0] == "auth":
         sub = argv[1] if len(argv) > 1 else ""
         if sub == "status":
             if "--json" in argv:
-                common.invocation_log("claude", argv, "auth-status", None, 0)
+                common.invocation_log("claude-code", argv, "auth-status", None, 0)
                 sys.stdout.write('{"loggedIn": true}\n')
                 sys.stdout.flush()
                 sys.exit(0)
-            common.invocation_log("claude", argv, "auth-status", None, 1)
+            common.invocation_log("claude-code", argv, "auth-status", None, 1)
             sys.exit(1)
         if sub == "login":
-            common.invocation_log("claude", argv, "auth-login", None, 0)
+            common.invocation_log("claude-code", argv, "auth-login", None, 0)
             sys.stdout.write("Open the link below to authorize your engine.\n")
             sys.stdout.write("https://oauth.example.com/claude/login?code=MOCK-CLAUDE-1\n")
             sys.stdout.flush()
@@ -311,7 +311,7 @@ def main():
     if argv[0] == "models":
         # claude has no models subcommand; record and fail loudly so a case
         # that expects a model list from claude can detect the mismatch.
-        common.invocation_log("claude", argv, "models-unsupported", None, 2)
+        common.invocation_log("claude-code", argv, "models-unsupported", None, 2)
         sys.stderr.write("claude: unknown command 'models'\n")
         sys.exit(2)
     if "-p" in flags:

@@ -7,7 +7,7 @@
 //! / [`crate::engine::EngineEvent`] surface.
 //!
 //! Only the pure parts (argv, render, parse) are implemented here and unit
-//! tested; the engine spans the actual child process in [`crate::engine::claude`].
+//! tested; the engine spans the actual child process in [`crate::engine::claude_code`].
 
 use crate::engine::run::{EngineEvent, Role, RunStatus};
 
@@ -341,7 +341,7 @@ mod tests {
     #[test]
     fn argv_resume_and_plan() {
         let args = StreamJsonArgs {
-            binary: "claude".to_string(),
+            binary: "claude-code".to_string(),
             workdir: std::path::PathBuf::from("/w"),
             session_id: Some("ctx-1".to_string()),
             resume: None,
@@ -366,7 +366,7 @@ mod tests {
     fn argv_never_carries_antigravity_mode_flag() {
         for mode in [StreamJsonMode::Normal, StreamJsonMode::Plan] {
             let args = StreamJsonArgs {
-                binary: "claude".to_string(),
+                binary: "claude-code".to_string(),
                 workdir: std::path::PathBuf::from("/w"),
                 session_id: Some("sid".to_string()),
                 resume: Some("res".to_string()),
@@ -384,7 +384,7 @@ mod tests {
     #[test]
     fn argv_resume_field_adds_resume_flag() {
         let args = StreamJsonArgs {
-            binary: "claude".to_string(),
+            binary: "claude-code".to_string(),
             workdir: std::path::PathBuf::from("/w"),
             session_id: None,
             resume: Some("res-1".to_string()),

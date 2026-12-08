@@ -160,7 +160,7 @@ type AgentTemplateSpec struct {
 	// Engine specifies the default execution engine for Agents using this template.
 	// Maps to worker.default_engine.
 	// +optional
-	// +kubebuilder:validation:Enum=opencode;antigravity;claude
+	// +kubebuilder:validation:Enum=opencode;antigravity;claude-code
 	Engine *AgentEngine `json:"engine,omitempty"`
 
 	// Worker configures default worker daemon settings for Agents using this template.

@@ -147,7 +147,7 @@ pub fn build_command_and_args(
             antigravity_args.push("--conversation".to_string());
             antigravity_args.push(conv_id.clone());
         } else {
-            // Bare `antigravity --continue` opens an interactive resume picker when run without -p,
+            // Bare `agy --continue` opens an interactive resume picker when run without -p,
             // which requires a TTY and cannot proceed in background execution.
             // `commands::retry::run` refuses retries without a conversation ID before
             // reaching here; kept so this function remains a total mapping over InvocationMode.
@@ -1740,7 +1740,7 @@ mod tests {
     fn test_build_command_bare_antigravity_args() {
         let config = Config {
             antigravity_path: PathBuf::from("/usr/local/bin/antigravity"),
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
@@ -1795,12 +1795,12 @@ mod tests {
 
     #[test]
     fn test_build_command_live_antigravity_args() {
-        // A live (meshed) job must invoke `antigravity --print "" --input-format
+        // A live (meshed) job must invoke `agy --print "" --input-format
         // stream-json ...` (prompt travels over stdin, not `-p`), with every
         // other element identical to the non-live invocation.
         let config = Config {
             antigravity_path: PathBuf::from("/usr/local/bin/antigravity"),
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
@@ -1845,13 +1845,13 @@ mod tests {
     fn test_build_command_claude_args() {
         let config = Config {
             antigravity_path: PathBuf::from("/usr/local/bin/antigravity"),
-            claude_path: PathBuf::from("/usr/local/bin/claude"),
+            claude_code_path: PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
 
         let mut meta = test_meta_overrides();
-        meta.engine = Some("claude".to_string());
+        meta.engine = Some("claude-code".to_string());
 
         // A retry resumes the harness conversation via --resume.
         meta.conversation_id = Some("conv-uuid-999".to_string());
@@ -1887,7 +1887,7 @@ mod tests {
 
         // Plan mode: --permission-mode plan.
         let mut plan_meta = test_meta_overrides();
-        plan_meta.engine = Some("claude".to_string());
+        plan_meta.engine = Some("claude-code".to_string());
         plan_meta.mode = "plan".to_string();
         let start_mode = InvocationMode::Start {
             resolved_prompt: "plan prompt".to_string(),
@@ -1911,12 +1911,12 @@ mod tests {
     fn test_claude_args_never_carry_mode_flag() {
         let config = Config {
             antigravity_path: PathBuf::from("/usr/local/bin/antigravity"),
-            claude_path: PathBuf::from("/usr/local/bin/claude"),
+            claude_code_path: PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
         let mut meta = test_meta_overrides();
-        meta.engine = Some("claude".to_string());
+        meta.engine = Some("claude-code".to_string());
         meta.conversation_id = Some("conv-1".to_string());
         meta.retry_count = 1;
 
@@ -2105,7 +2105,7 @@ mod tests {
     fn test_validate_executable_paths_missing_antigravity() {
         let config = Config {
             antigravity_path: PathBuf::from("/nonexistent/antigravity-binary"),
-            claude_path: std::path::PathBuf::from("claude"),
+            claude_code_path: std::path::PathBuf::from("claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
@@ -2114,7 +2114,7 @@ mod tests {
         // A relative antigravity path is resolved at spawn time and is not validated.
         let rel_config = Config {
             antigravity_path: PathBuf::from("antigravity"),
-            claude_path: std::path::PathBuf::from("claude"),
+            claude_code_path: std::path::PathBuf::from("claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
@@ -2123,28 +2123,28 @@ mod tests {
         // An absolute path that exists passes validation.
         let ok_config = Config {
             antigravity_path: PathBuf::from("/bin/sh"),
-            claude_path: std::path::PathBuf::from("claude"),
+            claude_code_path: std::path::PathBuf::from("claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
         assert!(validate_executable_paths(&ok_config).is_ok());
 
-        // A claude job checks claude_path, not antigravity_path.
+        // A claude job checks claude_code_path, not antigravity_path.
         let claude_only_config = Config {
             antigravity_path: PathBuf::from("/nonexistent/antigravity-binary"),
-            claude_path: PathBuf::from("/bin/sh"),
+            claude_code_path: PathBuf::from("/bin/sh"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
-        assert!(validate_engine_executable_path(&claude_only_config, Some("claude")).is_ok());
-        assert!(validate_engine_executable_path(&config, Some("claude")).is_ok());
+        assert!(validate_engine_executable_path(&claude_only_config, Some("claude-code")).is_ok());
+        assert!(validate_engine_executable_path(&config, Some("claude-code")).is_ok());
         let bad_claude_config = Config {
             antigravity_path: PathBuf::from("/bin/sh"),
-            claude_path: PathBuf::from("/nonexistent/claude-binary"),
+            claude_code_path: PathBuf::from("/nonexistent/claude-binary"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
-        assert!(validate_engine_executable_path(&bad_claude_config, Some("claude")).is_err());
+        assert!(validate_engine_executable_path(&bad_claude_config, Some("claude-code")).is_err());
     }
 
     #[test]
@@ -2172,7 +2172,7 @@ mod tests {
             workspace_root,
             state_root: state_root.clone(),
             antigravity_path: antigravity.clone(),
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
@@ -2244,7 +2244,7 @@ mod tests {
             workspace_root,
             state_root: state_root.clone(),
             antigravity_path: antigravity,
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             antigravity_home: Some(home.clone()),
             ..Default::default()
@@ -2342,7 +2342,7 @@ mod tests {
             workspace_root,
             state_root: state_root.clone(),
             antigravity_path: antigravity,
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             antigravity_home: Some(home.clone()),
             ..Default::default()
@@ -2439,7 +2439,7 @@ mod tests {
             workspace_root,
             state_root: state_root.clone(),
             antigravity_path: antigravity.clone(),
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
@@ -2681,7 +2681,7 @@ mod tests {
             workspace_root,
             state_root: state_root.clone(),
             antigravity_path: PathBuf::from("/bin/sh"),
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
@@ -2773,7 +2773,7 @@ mod tests {
             workspace_root,
             state_root: state_root.clone(),
             antigravity_path: antigravity.clone(),
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
@@ -2869,7 +2869,7 @@ mod tests {
             workspace_root,
             state_root: state_root.clone(),
             antigravity_path: antigravity.clone(),
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
@@ -3026,7 +3026,7 @@ mod tests {
             workspace_root,
             state_root: state_root.clone(),
             antigravity_path: antigravity.clone(),
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
@@ -3194,7 +3194,7 @@ mod tests {
             workspace_root,
             state_root: state_root.clone(),
             antigravity_path: antigravity,
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
@@ -3261,7 +3261,7 @@ mod tests {
             workspace_root,
             state_root: state_root.clone(),
             antigravity_path: antigravity,
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             launch_timeout_secs: 1,
             ..Default::default()
@@ -3387,7 +3387,7 @@ mod tests {
             workspace_root,
             state_root,
             antigravity_path: antigravity,
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             // Point the policy's writable shared path (the agent's home) at a
             // temp dir the sandbox backend can actually create; the production
@@ -3476,7 +3476,7 @@ mod tests {
             workspace_root,
             state_root,
             antigravity_path: std::path::PathBuf::from("/usr/local/bin/antigravity"),
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             sandbox_home: tmp.path().join("sbx-home"),
             ..Default::default()
@@ -3487,7 +3487,7 @@ mod tests {
 
         // claude job: the written policy lists the env NAME.
         let mut meta = test_meta_overrides();
-        meta.engine = Some("claude".to_string());
+        meta.engine = Some("claude-code".to_string());
         meta.job_id = "clj71claude".to_string();
         build_command(&config, &meta, &mode, false).expect("claude job builds");
         let claude_policy_path =
@@ -3519,7 +3519,7 @@ mod tests {
     fn test_exact_launch_plan_antigravity_start_and_resume() {
         let config = Config {
             antigravity_path: PathBuf::from("/usr/local/bin/antigravity"),
-            claude_path: PathBuf::from("/usr/local/bin/claude"),
+            claude_code_path: PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
@@ -3596,7 +3596,7 @@ mod tests {
     fn test_exact_launch_plan_claude_start_and_resume() {
         let config = Config {
             antigravity_path: PathBuf::from("/usr/local/bin/antigravity"),
-            claude_path: PathBuf::from("/usr/local/bin/claude"),
+            claude_code_path: PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
@@ -3604,7 +3604,7 @@ mod tests {
         let mut meta = test_meta_overrides();
         meta.job_id = "test-job-claude".to_string();
         meta.mode = "normal".to_string();
-        meta.engine = Some("claude".to_string());
+        meta.engine = Some("claude-code".to_string());
 
         let engine = registry.for_job(&meta).expect("engine for claude");
 
@@ -3659,14 +3659,14 @@ mod tests {
     #[test]
     fn test_claude_job_command_preserves_prompt_with_fake_markers_and_cwd() {
         let config = Config {
-            claude_path: PathBuf::from("/usr/local/bin/claude"),
+            claude_code_path: PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
         let registry = EngineRegistry::with_builtin(&config);
         let mut meta = test_meta_overrides();
         meta.job_id = "test-job-markers".to_string();
-        meta.engine = Some("claude".to_string());
+        meta.engine = Some("claude-code".to_string());
         meta.worktree_path = PathBuf::from("/workspace/test-wt");
 
         let engine = registry.for_job(&meta).expect("engine for claude");

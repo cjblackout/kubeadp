@@ -131,12 +131,12 @@ func TestIsProviderQuotaDenied(t *testing.T) {
 }
 
 func TestQuotaResponseUnmarshalArrayPacing(t *testing.T) {
-	raw := []byte(`{"buckets":[],"pacing":[],"snapshots":[{"engine":"claude","account_key":"default"}]}`)
+	raw := []byte(`{"buckets":[],"pacing":[],"snapshots":[{"engine":"claude-code","account_key":"default"}]}`)
 	var q kubeadp.QuotaResponse
 	if err := json.Unmarshal(raw, &q); err != nil {
 		t.Fatalf("QuotaResponse should unmarshal array pacing: %v", err)
 	}
-	if len(q.Snapshots) != 1 || q.Snapshots[0].Engine != "claude" {
+	if len(q.Snapshots) != 1 || q.Snapshots[0].Engine != "claude-code" {
 		t.Fatalf("unexpected snapshots: %+v", q.Snapshots)
 	}
 }

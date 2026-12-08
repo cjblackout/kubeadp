@@ -22,6 +22,9 @@ class CaseError(Exception):
     """Raised by a case to abort with an explicit failure message."""
 
 
+ENGINES = ("antigravity", "claude-code", "opencode")
+
+
 @dataclass
 class CaseSpec:
     case_id: str
@@ -29,7 +32,7 @@ class CaseSpec:
     journey: str
     description: str
     run: Callable[["Context", str], None]
-    engines: List[str] = field(default_factory=lambda: ["antigravity", "claude", "opencode"])
+    engines: List[str] = field(default_factory=lambda: list(ENGINES))
     capabilities: List[str] = field(default_factory=list)
 
     @property

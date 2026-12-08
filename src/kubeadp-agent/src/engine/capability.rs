@@ -86,7 +86,7 @@ pub fn inject_channels(engine: &str) -> &'static [InjectChannel] {
         InjectChannel::IdleTurn,
     ];
     match engine {
-        "claude" | "antigravity" | "opencode" => CHANNELS,
+        "claude-code" | "antigravity" | "opencode" => CHANNELS,
         _ => &[],
     }
 }
@@ -408,7 +408,7 @@ mod tests {
         // PreInvocation hook; the opencode hook channel is the harness's
         // messages.transform plugin, KA-7). Interrupt is the last resort,
         // never an advertised channel.
-        for engine in ["claude", "antigravity", "opencode"] {
+        for engine in ["claude-code", "antigravity", "opencode"] {
             assert_eq!(
                 inject_channels(engine),
                 &[
@@ -531,12 +531,12 @@ mod tests {
 
     #[test]
     fn table_serialises_engine_transport_endpoints() {
-        let table = CapabilityTable::builder("claude")
+        let table = CapabilityTable::builder("claude-code")
             .transport(Transport::StreamJson)
             .native(&["job.start", "session.start"])
             .build();
         let value = serde_json::to_value(&table).unwrap();
-        assert_eq!(value["engine"], "claude");
+        assert_eq!(value["engine"], "claude-code");
         assert_eq!(value["transport"], "stream_json");
         assert!(value["endpoints"].is_object());
         assert_eq!(value["endpoints"]["job.start"], "native");
@@ -561,12 +561,12 @@ mod tests {
         // and that no cell other than permissions is Unsupported.
         use crate::core::config::Config;
         use crate::engine::antigravity::AntigravityEngine;
-        use crate::engine::claude::ClaudeEngine;
+        use crate::engine::claude_code::ClaudeCodeEngine;
         use crate::engine::Engine;
         use std::sync::Arc;
 
         let antigravity = AntigravityEngine::new(Arc::new(Config::default()));
-        let claude = ClaudeEngine::new(std::path::PathBuf::from("claude"), None);
+        let claude = ClaudeCodeEngine::new(std::path::PathBuf::from("claude"), None);
         let opencode = crate::engine::opencode::OpenCodeEngine::new(Arc::new(Config::default()));
 
         let antigravity_table = antigravity.capabilities();

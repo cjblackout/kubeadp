@@ -51,7 +51,7 @@ use crate::core::config::Config;
 use crate::core::job::{compute_status, JobMetadata, JobStatus};
 
 use crate::engine::capability::{Capability, CapabilityTable};
-use crate::engine::claude::session_pty::ClaudePtyAdapter;
+use crate::engine::claude_code::session_pty::ClaudePtyAdapter;
 use crate::engine::run::{ContextId, EngineEvent, ExitInfo, Run, RunId, RunKind, RunStatus};
 use crate::engine::{
     Engine, EngineCtx, EngineError, JobSpec, LaunchPlan, ResumeMode, ServerDelivery, SessionDef,
@@ -276,7 +276,7 @@ impl Engine for OpenCodeEngine {
                     joined,
                     false,
                 );
-                crate::engine::claude::session_pty::outcome_to_error(outcome, &run_for)
+                crate::engine::claude_code::session_pty::outcome_to_error(outcome, &run_for)
             }
         }
     }
@@ -1676,7 +1676,7 @@ mod tests {
             name: "test-sess".to_string(),
             workdir: PathBuf::from("/workspace/test-repo"),
             session_id: "sess-123".to_string(),
-            claude_binary: PathBuf::from("claude"),
+            claude_code_binary: PathBuf::from("claude"),
             claude_args: Vec::new(),
             antigravity_binary: PathBuf::from("antigravity"),
             env: env_map,

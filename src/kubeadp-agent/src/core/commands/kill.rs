@@ -13,7 +13,7 @@ use crate::core::output::CommandOutput;
 pub use crate::core::job::get_process_start_time;
 
 /// Returns the basename stem of a configured engine path (e.g.
-/// `/usr/local/libexec/antigravity` -> `antigravity`, `/usr/local/bin/claude` -> `claude`, a
+/// `/usr/local/libexec/agy` -> `antigravity`, `/usr/local/bin/claude` -> `claude`, a
 /// fake test script -> its filename), lowercased. The stem is the token the
 /// cmdline match compares against, since the configured path may be a
 /// symlink/copy (in tests the fake harness has an arbitrary temp filename).
@@ -140,7 +140,7 @@ pub(crate) fn cmdline_matches_expected_targets(cmdline: &[u8], expected: &[&str]
 /// `/proc/<pid>/cmdline` nor `/proc/<pid>/exe` can be inspected.
 pub(crate) fn is_pid_plausible_job_process(config: &Config, pid: u32) -> bool {
     let antigravity_stem = engine_stem(&config.antigravity_path);
-    let claude_stem = engine_stem(&config.claude_path);
+    let claude_stem = engine_stem(&config.claude_code_path);
     let opencode_stem = engine_stem(&config.opencode_path);
     let mut expected: Vec<&str> = vec![
         "antigravity",
@@ -568,7 +568,7 @@ mod tests {
 
         let config = Config {
             antigravity_path: antigravity.clone(),
-            claude_path: claude.clone(),
+            claude_code_path: claude.clone(),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
@@ -636,7 +636,7 @@ mod tests {
         let claude = write_sleep_script(dir.path(), "claude");
         let config = Config {
             antigravity_path: dir.path().join("antigravity"),
-            claude_path: claude.clone(),
+            claude_code_path: claude.clone(),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
@@ -1332,7 +1332,7 @@ mod tests {
             "sleep",
         ];
 
-        // Unrelated command whose arguments contain "claude", "antigravity", or "sleep"
+        // Unrelated command whose arguments contain "claude-code", "antigravity", or "sleep"
         // as path segments or flag values must NOT match.
         let unrelated_python =
             b"python3\0/workspace/claude-eval/run_antigravity_benchmark.py\0--sleep=10\0";
