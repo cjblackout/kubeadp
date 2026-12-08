@@ -67,7 +67,7 @@ def _ensure_agent(
                 {
                     "name": "j1-proj",
                     "type": "Git",
-                    "mountPath": "projects/j1-proj",
+                    "mountPath": "j1-proj",
                     "git": {"repository": repo_url},
                 }
             ],
@@ -335,7 +335,14 @@ def _collect_fixture(
              % (workdir.rstrip("/"), status.get("jobId") or worker_cr.get("jobId") or "none")],
         ).strip()
         worktree = found or workdir
-    files = _read_worktree_files(cluster, server_pod, namespace, worktree, ["notes/plan.md", "src/main.py"])
+    try:
+        files = _read_worktree_files(cluster, server_pod, namespace, worktree, ["notes/plan.md", "src/main.py"])
+    except truth.ClusterError as exc:
+        listing = cluster.exec_in_pod(
+            server_pod, namespace,
+            ["sh", "-c", "ls -la %s %s/.agent-jobs/* 2>&1 | head -40" % (worktree, workdir.rstrip("/"))])
+        raise truth.ClusterError("%s\njobId=%r worker=%r worktree=%r\nstatus=%r\n%s" % (
+            exc, status.get("jobId"), worker_cr, worktree, status, listing))
 
     worker_obj: Dict[str, Any] = {
         "status": worker_cr.get("status") or worker_api.get("status") or "done",
