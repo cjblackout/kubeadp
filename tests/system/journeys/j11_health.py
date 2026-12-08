@@ -138,7 +138,7 @@ def run_api_latency_under_load(ctx, engine):
             break
     ctx.assert_true("all %d rounds x %d job-status calls returned 200/Completed within "
                     "%.0fs (worst %.3fs)" % (ROUNDS, len(names), BOUND, worst),
-                    detail == "")
+                    detail == "", detail)
 
 
 # ---------------------------------------------------------------------------
