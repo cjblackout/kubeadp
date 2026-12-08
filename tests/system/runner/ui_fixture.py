@@ -326,8 +326,16 @@ def _collect_fixture(
 
     # the worktree lives in the agent's server pod (status.podName is the finished submit pod)
     server_pod, _ = cluster.agent_server_pod(agent_name, namespace)
-    files = _read_worktree_files(cluster, server_pod, namespace,
-                                 worker_cr.get("worktree") or workdir, ["notes/plan.md", "src/main.py"])
+    worktree = worker_cr.get("worktree") or ""
+    if not worktree:
+        # the project (and so the directory) depends on the Agent's repositories: find it by job id
+        found = cluster.exec_in_pod(
+            server_pod, namespace,
+            ["sh", "-c", "ls -d %s/.agent-jobs/*/%s 2>/dev/null | head -1"
+             % (workdir.rstrip("/"), status.get("jobId") or worker_cr.get("jobId") or "none")],
+        ).strip()
+        worktree = found or workdir
+    files = _read_worktree_files(cluster, server_pod, namespace, worktree, ["notes/plan.md", "src/main.py"])
 
     worker_obj: Dict[str, Any] = {
         "status": worker_cr.get("status") or worker_api.get("status") or "done",
