@@ -18,6 +18,7 @@ core/commands/models.rs):
 Work (file writes, shell) happens in the job worktree (cwd), for real.
 """
 
+import json
 import os
 import sys
 import time
