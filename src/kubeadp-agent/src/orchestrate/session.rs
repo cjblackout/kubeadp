@@ -951,7 +951,8 @@ fn run_session_iteration(
             &session.session_id,
             &session.workdir,
             grants_cfg,
-        );
+        )
+        .with_program_ro_paths(&launch_plan.program);
         let base_policy = if let Ok(cfg) = crate::core::config::Config::load() {
             base_policy
                 .with_workspace_root(&cfg.workspace_root, Some(&cfg.jobs_dir_name))

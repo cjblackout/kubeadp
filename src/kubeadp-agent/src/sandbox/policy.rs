@@ -598,6 +598,22 @@ impl SandboxPolicy {
         self
     }
 
+    /// Appends an executable's path and its parent directory to the policy's
+    /// read-only list when `program` is absolute (matching `for_job` for
+    /// custom-mounted engine binaries).
+    pub fn with_program_ro_paths(self, program: &Path) -> Self {
+        if !program.is_absolute() {
+            return self;
+        }
+        let mut paths = vec![program.to_path_buf()];
+        if let Some(parent) = program.parent() {
+            if !parent.as_os_str().is_empty() && parent != Path::new("/") {
+                paths.push(parent.to_path_buf());
+            }
+        }
+        self.with_extra_ro_paths(&paths)
+    }
+
     /// Appends extra environment allow-list patterns to the policy. Duplicates are ignored.
     pub fn with_extra_env_allow(mut self, envs: &[String]) -> Self {
         for e in envs {
@@ -1638,5 +1654,26 @@ mod tests {
         assert!(!with_wildcard.is_env_allowed("KUBEADP_API_TOKEN_FILE"));
         assert!(!with_wildcard.is_env_allowed("KUBEADP_GIT_CREDENTIALS"));
         assert!(!with_wildcard.is_env_allowed("FOO_TOKEN_FILE"));
+    }
+
+    #[test]
+    fn test_with_program_ro_paths() {
+        let base = SandboxPolicy::for_session("s-prog", Path::new("/tmp/work"), None);
+
+        // Absolute path adds both the binary and its parent directory.
+        let with_abs = base
+            .clone()
+            .with_program_ro_paths(Path::new("/mocks/opencode"));
+        assert!(with_abs.ro.contains(&PathBuf::from("/mocks/opencode")));
+        assert!(with_abs.ro.contains(&PathBuf::from("/mocks")));
+
+        // Relative path is ignored.
+        let with_rel = base.clone().with_program_ro_paths(Path::new("opencode"));
+        assert_eq!(with_rel.ro, base.ro);
+
+        // Root-level binary adds the binary but not "/".
+        let with_root = base.clone().with_program_ro_paths(Path::new("/opencode"));
+        assert!(with_root.ro.contains(&PathBuf::from("/opencode")));
+        assert!(!with_root.ro.contains(&PathBuf::from("/")));
     }
 }
