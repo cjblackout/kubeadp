@@ -238,7 +238,7 @@ class Cluster:
                 "podSpec": {
                     "extraEnv": [
                         {"name": "AGENT_RUN_ANTIGRAVITY_PATH", "value": MOCK_MOUNT + "/antigravity"},
-                        {"name": "AGENT_RUN_CLAUDE_PATH", "value": MOCK_MOUNT + "/claude-code"},
+                        {"name": "AGENT_RUN_CLAUDE_CODE_PATH", "value": MOCK_MOUNT + "/claude-code"},
                         {"name": "AGENT_RUN_OPENCODE_PATH", "value": MOCK_MOUNT + "/opencode"},
                     ],
                     "extraVolumeMounts": [{"name": "mocks", "mountPath": MOCK_MOUNT}],
@@ -439,7 +439,7 @@ class Cluster:
                 "podSpec": {
                     "extraEnv": [
                         {"name": "AGENT_RUN_ANTIGRAVITY_PATH", "value": MOCK_MOUNT + "/antigravity"},
-                        {"name": "AGENT_RUN_CLAUDE_PATH", "value": MOCK_MOUNT + "/claude-code"},
+                        {"name": "AGENT_RUN_CLAUDE_CODE_PATH", "value": MOCK_MOUNT + "/claude-code"},
                         {"name": "AGENT_RUN_OPENCODE_PATH", "value": MOCK_MOUNT + "/opencode"},
                     ],
                     "extraVolumeMounts": [{"name": "mocks", "mountPath": MOCK_MOUNT}],
