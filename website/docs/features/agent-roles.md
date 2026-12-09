@@ -17,7 +17,7 @@ kind: Agent
 metadata: {name: orchestrator, namespace: agents}
 spec:
   role: orchestrator
-  engine: claude                  # default session engine
+  engine: claude-code                # default session engine
   workspaceDir: /workspace
   serviceAccountName: orchestrator
   persistence:

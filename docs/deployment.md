@@ -86,7 +86,7 @@ metadata:
   name: my-agent
   namespace: default
 spec:
-  engine: claude # Supported: opencode, antigravity, claude
+  engine: claude-code # Supported: opencode, antigravity, claude-code
   workspaceDir: /workspace
   serviceAccountName: default
   worker:
