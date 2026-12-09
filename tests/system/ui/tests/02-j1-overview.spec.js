@@ -8,6 +8,7 @@
 
 const { test } = require('./fixtures');
 const { equal, deepEqual, includes, expectRelativeTime, fail } = require('../lib/assert');
+const { engineDisplayName } = require('../lib/env');
 
 test.describe('J1 job detail — overview', () => {
   test('header, grid, description, agent, worker panel and conditions match API + CR', async ({
@@ -74,7 +75,7 @@ test.describe('J1 job detail — overview', () => {
 
     equal(wp['Job ID'], apiJob.jobId, 'worker panel Job ID');
     equal(wp['Status'], w.status, 'worker panel Status');
-    equal(wp['Engine'], w.engine, 'worker panel Engine');
+    equal(wp['Engine'], engineDisplayName(w.engine), 'worker panel Engine');
     equal(wp['Model'], w.model || '-', 'worker panel Model');
     equal(wp['Branch'], w.branch, 'worker panel Branch');
     // commit is shown truncated to 12 chars

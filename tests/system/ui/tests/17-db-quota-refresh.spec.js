@@ -41,7 +41,7 @@ test.describe('quota refresh without data (J6-08)', () => {
       fail('Quota tab lost its snapshot after refresh (usage bars dropped)');
     }
     equal(after.windowName, win.name, 'post-refresh quota window name (dashboard vs fixture)');
-    equal(after.used, win.used_percent, 'post-refresh five_hour used% (dashboard vs fixture)');
-    equal(after.remaining, win.remaining_percent, 'post-refresh five_hour remaining% (dashboard vs fixture)');
+    equal(after.used, Math.round(win.used_percent), 'post-refresh five_hour used% (dashboard vs fixture)');
+    equal(after.remaining, Math.round(win.remaining_percent), 'post-refresh five_hour remaining% (dashboard vs fixture)');
   });
 });

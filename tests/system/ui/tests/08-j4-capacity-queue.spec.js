@@ -56,8 +56,8 @@ test.describe('J4 dashboard — capacity & queueing', () => {
       equal(q.enforcement, want.enforcement, 'agent quota enforcement (dashboard vs fixture)');
       if (!q.hasSnapshot) fail('agent quota panel shows no provider quota snapshot bar');
       equal(q.windowName, win.name, 'agent quota window name (dashboard vs fixture)');
-      equal(q.used, win.used_percent, 'agent quota five_hour used% (dashboard vs fixture)');
-      equal(q.remaining, win.remaining_percent, 'agent quota five_hour remaining% (dashboard vs fixture)');
+      equal(q.used, Math.round(win.used_percent), 'agent quota five_hour used% (dashboard vs fixture)');
+      equal(q.remaining, Math.round(win.remaining_percent), 'agent quota five_hour remaining% (dashboard vs fixture)');
     }
   });
 });

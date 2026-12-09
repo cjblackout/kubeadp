@@ -58,6 +58,9 @@ test.describe('D5 agent detail — login flow link', () => {
       equal(start.code, wantAuth.code, `auth/start code (REST vs fixture)`);
     }
 
+    // Cancel the REST-started flow so the dashboard's Start OAuth Flow does not hit auth_in_progress.
+    await rest.cancelAgentWorkerAuth(ns, agent).catch(() => {});
+
     // ================= dashboard Auth tab =================
     await agentDetail.open('auth');
     const state = await agentDetail.authState();

@@ -19,6 +19,7 @@
 
 const { test } = require('./fixtures.js');
 const { equal, fail } = require('../lib/assert');
+const { engineDisplayName } = require('../lib/env');
 const { AgentDetailPage } = require('../pages/agentDetail.page');
 
 test.describe('D4 agent detail — session engine', () => {
@@ -50,7 +51,7 @@ test.describe('D4 agent detail — session engine', () => {
       // On narrow viewports it is hidden; the desktop reader still runs the
       // comparison, and the agree-sub-check below is viewport independent.
       if (row.engine !== null) {
-        equal(row.engine, wantEngine, `session[${i}] engine (dashboard vs fixture agent engine)`);
+        equal(row.engine, engineDisplayName(wantEngine), `session[${i}] engine (dashboard vs fixture agent engine)`);
       }
     }
 
@@ -72,7 +73,7 @@ test.describe('D4 agent detail — session engine', () => {
     // sub-check: the dashboard and the REST endpoint agree on the engine per row
     for (let i = 0; i < rows.length; i++) {
       if (rows[i].engine !== null) {
-        equal(rows[i].engine, apiRows[i % apiRows.length].engine, `session[${i}] engine (dashboard vs REST)`);
+        equal(rows[i].engine, engineDisplayName(apiRows[i % apiRows.length].engine), `session[${i}] engine (dashboard vs REST)`);
       }
     }
   });

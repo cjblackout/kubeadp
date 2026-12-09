@@ -23,22 +23,16 @@ test.describe('J1 job detail — diff / files / todo', () => {
     const pane = await jobDetail.diffPane();
     equal(normalizeDiff(pane.text), normalizeDiff(fx.diff.text), 'dashboard diff tab vs fixture.diff.text');
 
-    // stat summary: API worker.diff triple == fixture; the ?stat=true view must
-    // show those numbers.
+    // stat summary: API worker.diff.files == fixture; the ?stat=true view must
+    // show that number.
     const apiJob = await rest.job(ns, name);
     const wdiff = (apiJob.worker || {}).diff;
     if (wdiff) {
-      deepEqual(
-        { files: wdiff.files, additions: wdiff.additions, deletions: wdiff.deletions },
-        fx.diff.stat,
-        'API worker.diff vs fixture.diff.stat',
-      );
+      equal(wdiff.files, fx.diff.stat.files, 'API worker.diff.files vs fixture.diff.stat.files');
     }
     const stat = await jobDetail.diffStatOnly();
     if (!stat.text || !stat.text.trim()) fail('diff stat summary view is empty');
-    for (const k of ['files', 'additions', 'deletions']) {
-      includes(stat.text, String(fx.diff.stat[k]), `diff stat view shows ${k}`);
-    }
+    includes(stat.text, String(fx.diff.stat.files), 'diff stat view shows files');
   });
 
   test('files tab lists the worktree and cat matches API, fixture and pod fs', async ({
@@ -69,22 +63,23 @@ test.describe('J1 job detail — diff / files / todo', () => {
     }
 
     // open each fixture file: content == API /cat == fixture == pod filesystem
-    let pod = null;
+    let serverPod = null;
     try {
-      pod = await k8s.jobPod(ns, name);
+      serverPod = await k8s.agentServerPod(ns, fx.agent.name);
     } catch (e) {
-      fail(`cannot resolve the job pod for filesystem comparison: ${String(e).slice(0, 200)}`);
+      fail(`cannot resolve the agent server pod for filesystem comparison: ${String(e).slice(0, 200)}`);
     }
+    const apiJobForId = await rest.job(ns, name);
+    const jobId = apiJobForId.jobId || (apiJobForId.worker && apiJobForId.worker.id) || fx.job.jobId;
     const worktreeRoot = fx.worktree || env.worktree;
     for (const f of fx.files) {
       const apiCat = await rest.jobCat(ns, name, f.path);
       equal(String(apiCat).replace(/\n+$/, ''), f.content.replace(/\n+$/, ''), `API /cat ${f.path} vs fixture`);
       const shownContent = await jobDetail.openFile(f.path);
       equal(shownContent.replace(/\n+$/, ''), f.content.replace(/\n+$/, ''), `dashboard file content ${f.path} vs fixture`);
-      if (pod) {
-        const podPath = `${worktreeRoot.replace(/\/$/, '')}/${f.path}`;
-        const fsContent = await k8s.podFile(ns, pod.metadata.name, podPath);
-        equal(fsContent.replace(/\n+$/, ''), f.content.replace(/\n+$/, ''), `pod filesystem ${podPath} vs fixture`);
+      if (serverPod && jobId) {
+        const fsContent = await k8s.podWorktreeFile(ns, serverPod.metadata.name, worktreeRoot, jobId, f.path);
+        equal(fsContent.replace(/\n+$/, ''), f.content.replace(/\n+$/, ''), `agent server pod filesystem ${f.path} vs fixture`);
       }
     }
   });

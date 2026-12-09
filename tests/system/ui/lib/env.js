@@ -50,4 +50,14 @@ function newSuiteJobName() {
   return 'j1-ui-' + t + r + counter;
 }
 
-module.exports = { env, assertEnv, newSuiteJobName };
+const ENGINE_DISPLAY_NAMES = {
+  antigravity: 'Antigravity',
+  'claude-code': 'Claude Code',
+  opencode: 'OpenCode',
+};
+
+function engineDisplayName(id) {
+  return ENGINE_DISPLAY_NAMES[id] || id;
+}
+
+module.exports = { env, assertEnv, newSuiteJobName, ENGINE_DISPLAY_NAMES, engineDisplayName };

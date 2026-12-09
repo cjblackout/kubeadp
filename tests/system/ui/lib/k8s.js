@@ -145,6 +145,27 @@ const k8s = {
   podExec(ns, podName, cmdArgs) {
     return runKubectl(['-n', ns, 'exec', podName, '--', ...cmdArgs]);
   },
+
+  agentServerPod(ns, agentName) {
+    if (env.selfProof) return { metadata: { name: `${agentName}-server-0` } };
+    const selector = `app.kubernetes.io/component=server,app.kubernetes.io/instance=${agentName},kubeadp.io/agent=${agentName}`;
+    const res = runKubectlJson(['-n', ns, 'get', 'pods', '-l', selector]);
+    const pods = (res.items || []).filter(
+      (p) => p.status && p.status.phase === 'Running' && !(p.metadata && p.metadata.deletionTimestamp),
+    );
+    if (pods.length === 0) {
+      throw new Error(`no running server pod found for agent ${agentName} in ${ns}`);
+    }
+    return pods[0];
+  },
+
+  podWorktreeFile(ns, podName, worktreeRoot, jobId, relPath) {
+    if (env.selfProof) return 'STUB FILE CONTENT\n';
+    const root = worktreeRoot.replace(/\/$/, '');
+    const rel = relPath.replace(/^\//, '');
+    const cmd = `cat ${root}/.agent-jobs/*/${jobId}/${rel}`;
+    return runKubectl(['-n', ns, 'exec', podName, '-c', 'kubeadp-agent', '--', 'sh', '-c', cmd]);
+  },
 };
 
 module.exports = { k8s };

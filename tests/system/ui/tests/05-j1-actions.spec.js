@@ -51,8 +51,8 @@ test.describe('J1 job detail — actions', () => {
           fail(`export archive is neither raw tar nor gzip: ${e.message}`);
         }
       }
-      if (!hit) fail(`export archive does not contain hello.txt; entries=${JSON.stringify(entries.map((e) => e.name))}`);
-      equal(hit.content.toString('utf8'), fx.files[0].content, 'export archive hello.txt content vs fixture');
+      if (!hit) fail(`export archive does not contain ${fx.files[0].path}; entries=${JSON.stringify(entries.map((e) => e.name))}`);
+      equal(hit.content.toString('utf8'), fx.files[0].content, `export archive ${fx.files[0].path} content vs fixture`);
 
       // the REST export must contain the same file (independent of the browser)
       const apiExport = await rest.exportJob(ns, name);
@@ -62,8 +62,8 @@ test.describe('J1 job detail — actions', () => {
         apiEntries = parseTar(zlib.gunzipSync(apiExport.bytes));
       }
       const apiHit = apiEntries.find((e) => e.name.endsWith(fx.files[0].path));
-      if (!apiHit) fail('REST export archive does not contain hello.txt');
-      equal(apiHit.content.toString('utf8'), fx.files[0].content, 'REST export hello.txt content vs fixture');
+      if (!apiHit) fail(`REST export archive does not contain ${fx.files[0].path}`);
+      equal(apiHit.content.toString('utf8'), fx.files[0].content, `REST export ${fx.files[0].path} content vs fixture`);
     }
 
     // ================= review =================

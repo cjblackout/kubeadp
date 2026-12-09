@@ -348,9 +348,10 @@ class JobDetailPage {
     await p.getByRole('button', { name: /^Delete$/ }).first().click({ timeout: 10000 });
     const dialog = p.locator('div', { has: p.locator('h3:text-is("Delete Job")') }).last();
     await dialog.waitFor({ state: 'visible', timeout: 10000 });
-    const delRes = p.waitForResponse((r) => r.request().method() === 'DELETE' && /\/jobs\//.test(r.url()), { timeout: 15000 }).catch(() => null);
+    const delRes = p.waitForResponse((r) => r.request().method() === 'DELETE' && /\/jobs\//.test(r.url()), { timeout: 30000 });
     await dialog.locator('button', { hasText: /^Delete$/ }).click();
     await delRes;
+    await p.waitForURL(/\/jobs(\?|$)/, { timeout: 30000 });
   }
 
   stopButton() {

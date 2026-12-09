@@ -10,7 +10,7 @@ const { test } = require('./fixtures.js');
 const { equal, includes, fail } = require('../lib/assert');
 
 test.describe('J1 job detail — logs / yaml', () => {
-  test('logs tab shows the full authoritative log body in order', async ({ fixture: fx, rest, jobDetail }) => {
+  test('logs tab shows the full authoritative log body in order', async ({ fixture: fx, runner, jobDetail }) => {
     const ns = fx.namespace;
     const name = fx.job.name;
 
@@ -21,9 +21,18 @@ test.describe('J1 job detail — logs / yaml', () => {
     if (!expected.length) fail('fixture log is empty; cannot prove the logs tab');
 
     await jobDetail.open('logs');
-    const logs = await jobDetail.logsState();
+    let shown = [];
+    await runner
+      .waitFor(
+        async () => {
+          const logs = await jobDetail.logsState();
+          shown = logs.lines.map((l) => l.trimEnd());
+          return expected.every((line) => shown.includes(line));
+        },
+        { timeout: 15000, message: 'logs tab to receive all authoritative lines' },
+      )
+      .catch(() => {});
 
-    const shown = logs.lines.map((l) => l.trimEnd());
     // every authoritative line must appear
     for (const line of expected) {
       if (!shown.includes(line)) {
