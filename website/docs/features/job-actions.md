@@ -125,7 +125,7 @@ Each level configures the same fields (`spec.stallPolicy` on the Job, `spec.work
 | `backoff` | `1m` | Delay before the first retry; it doubles after every retry. |
 | `backoffMax` | `10m` | Upper bound for the doubled backoff. |
 
-After `maxRetries` stalled attempts the job is aborted and marked `Failed` with reason `JobStalled`. Progress (current phase, attempt number, next action time) is kept in `status.stall` and survives a controller restart, so a job that was already stalling continues its schedule after an upgrade. The Agent reports the raw staleness of its jobs with the `WorkerSyncStale` condition on the job.
+After `maxRetries` stalled attempts the job is aborted and marked `Failed` with reason `JobStalled`. A job is also aborted this way at once when the worker refuses its retry for good (a 4xx answer, for example because the run never reported a conversation id to resume); temporary errors keep being retried. The worker records the conversation id of every engine while the run is live, so a stalled run can be resumed. Progress (current phase, attempt number, next action time) is kept in `status.stall` and survives a controller restart, so a job that was already stalling continues its schedule after an upgrade. The Agent reports the raw staleness of its jobs with the `WorkerSyncStale` condition on the job.
 
 ## Answers of the REST endpoints
 

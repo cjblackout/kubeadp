@@ -380,7 +380,7 @@ type AgentSpec struct {
     Suspend            bool
     Standby            *StandbyConfig
     Share              *ShareConfig
-    Engine             *AgentEngine              // Execution engine (opencode, antigravity, claude)
+    Engine             *AgentEngine              // Execution engine (opencode, antigravity, claude-code)
     Worker             *WorkerConfig             // Typed worker configuration (SPEC 9.2)
 }
 
