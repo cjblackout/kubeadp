@@ -13,7 +13,7 @@ case_engine_native_01_models_list() {
 
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/models"
   assert_http_status 200 "models list returns 200" || return 1
-  assert_jq "${REST_BODY}" '.data.models | type' "models body is a JSON object with a models array" || return 1
+  assert_jq "${REST_BODY}" 'type == "array"' "models body is a JSON array of models" || return 1
 }
 
 case_engine_native_02_remote_control_status() {
@@ -21,7 +21,7 @@ case_engine_native_02_remote_control_status() {
 
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/remote-control/status"
   assert_http_status 200 "remote-control status returns 200" || return 1
-  assert_jq "${REST_BODY}" '.status' "remote-control status body carries a status field" || return 1
+  assert_jq "${REST_BODY}" '.enabled | type == "boolean"' "remote-control status body carries an enabled boolean" || return 1
 }
 
 case_engine_native_03_auth_status() {
@@ -35,10 +35,10 @@ case_engine_native_03_auth_status() {
 case_engine_native_04_quota_refresh() {
   require_agent_ready "stress-worker" || return $?
 
-  rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/quota/refresh" "{}"
+  rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/quota/refresh" "{}"
   assert_http_in "200 429" "quota refresh returns 200 or 429 (rate limited)" || return 1
   if [ "${REST_STATUS}" = "200" ]; then
-    assert_jq "${REST_BODY}" '.snapshots | type' "quota refresh body carries a snapshots field" || return 1
+    assert_jq "${REST_BODY}" 'type == "object"' "quota refresh body is a JSON object" || return 1
   fi
 }
 
