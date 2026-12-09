@@ -42,8 +42,10 @@ case_engine_native_04_quota_refresh() {
   fi
 }
 
-for eng in antigravity claude-code opencode; do
-  kubectl apply --dry-run=server -f - <<YAML >/dev/null
+# Every engine id the CRD declares is accepted by the API server.
+engine_accepted() {
+  local eng="$1"
+  kctl -n "$STRESS_NS" apply --dry-run=server -f - >/dev/null <<YAML
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
@@ -52,10 +54,23 @@ spec:
   engine: ${eng}
   workspaceDir: /workspace
 YAML
-done
+}
 
-# Unknown engine must be rejected with 422.
-if kubectl apply -f - <<'YAML' >/dev/null 2>&1; then
+case_engine_native_05_engine_antigravity_accepted() {
+  engine_accepted antigravity || { echo "Agent with engine antigravity must be accepted"; return 1; }
+}
+
+case_engine_native_06_engine_claude_code_accepted() {
+  engine_accepted claude-code || { echo "Agent with engine claude-code must be accepted"; return 1; }
+}
+
+case_engine_native_07_engine_opencode_accepted() {
+  engine_accepted opencode || { echo "Agent with engine opencode must be accepted"; return 1; }
+}
+
+# An engine id the CRD does not declare is rejected.
+case_engine_native_08_unknown_engine_rejected() {
+  if kctl -n "$STRESS_NS" apply --dry-run=server -f - >/dev/null 2>&1 <<'YAML'; then
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
@@ -64,6 +79,7 @@ spec:
   engine: unknown-engine
   workspaceDir: /workspace
 YAML
-  echo "FAIL: expected Agent with unknown engine to be rejected" >&2
-  exit 1
-fi
+    echo "Agent with an undeclared engine id must be rejected"
+    return 1
+  fi
+}
