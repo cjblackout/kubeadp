@@ -18,6 +18,7 @@
 
 const { test } = require('./fixtures.js');
 const { equal, fail, match } = require('../lib/assert');
+const { engineDisplayName } = require('../lib/env');
 const { AgentDetailPage } = require('../pages/agentDetail.page');
 
 test.describe('D5 agent detail — login flow link', () => {
@@ -81,7 +82,7 @@ test.describe('D5 agent detail — login flow link', () => {
       equal(state.prompt.replace(/\s+/g, ' ').trim(), wantAuth.prompt.replace(/\s+/g, ' ').trim(), `auth/start instructions (dashboard vs fixture)`);
     }
     if (state.engine) {
-      equal(state.engine, wantAuth.engine, `auth/start engine (dashboard vs fixture)`);
+      equal(state.engine, engineDisplayName(wantAuth.engine), `auth/start engine (dashboard vs fixture)`);
     }
 
     // sub-check: the dashboard and the REST endpoint agree on the link

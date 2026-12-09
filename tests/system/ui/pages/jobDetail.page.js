@@ -204,6 +204,10 @@ class JobDetailPage {
 
   async openFile(path) {
     const p = this.page;
+    // Reset to worktree root if currently inside a subdirectory.
+    while (await p.locator('button[aria-label="Up one directory"]').count()) {
+      await p.locator('button[aria-label="Up one directory"]').first().click({ timeout: 10000 });
+    }
     const parts = path.split('/').filter(Boolean);
     for (let i = 1; i < parts.length; i++) {
       const dirPath = parts.slice(0, i).join('/');

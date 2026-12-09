@@ -149,7 +149,7 @@ const k8s = {
   agentServerPod(ns, agentName) {
     if (env.selfProof) return { metadata: { name: `${agentName}-server-0` } };
     const selector = `app.kubernetes.io/component=server,app.kubernetes.io/instance=${agentName},kubeadp.io/agent=${agentName}`;
-    const res = runKubectlJson(['-n', ns, 'get', 'pods', '-l', selector]);
+    const res = json(['-n', ns, 'get', 'pods', '-l', selector, '-o', 'json']);
     const pods = (res.items || []).filter(
       (p) => p.status && p.status.phase === 'Running' && !(p.metadata && p.metadata.deletionTimestamp),
     );
@@ -165,6 +165,15 @@ const k8s = {
     const rel = relPath.replace(/^\//, '');
     const cmd = `cat ${root}/.agent-jobs/*/${jobId}/${rel}`;
     return runKubectl(['-n', ns, 'exec', podName, '-c', 'kubeadp-agent', '--', 'sh', '-c', cmd]);
+  },
+
+  writePodWorktreeFile(ns, podName, worktreeRoot, jobId, relPath, content) {
+    if (env.selfProof) return;
+    const root = worktreeRoot.replace(/\/$/, '');
+    const rel = relPath.replace(/^\//, '');
+    const b64 = Buffer.from(content, 'utf8').toString('base64');
+    const cmd = `f=$(echo ${root}/.agent-jobs/*/${jobId})/${rel}; mkdir -p "$(dirname "$f")" && printf '%s' '${b64}' | base64 -d > "$f"`;
+    runKubectl(['-n', ns, 'exec', podName, '-c', 'kubeadp-agent', '--', 'sh', '-c', cmd]);
   },
 };
 

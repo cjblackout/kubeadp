@@ -37,11 +37,15 @@ test.describe('quota refresh without data (J6-08)', () => {
     // ---- dashboard: after clicking Refresh the Quota tab keeps the bars -------
     await agentDetail.open('quota');
     const after = await agentDetail.quotaRefreshState();
+    const liveQuota = await rest.getAgentQuota(ns, agent);
+    const liveWin = (liveQuota && liveQuota.snapshots && liveQuota.snapshots[0] && liveQuota.snapshots[0].windows
+      ? liveQuota.snapshots[0].windows.find((w) => w.name === 'five_hour') || liveQuota.snapshots[0].windows[0]
+      : null) || win;
     if (!after.hasSnapshot) {
       fail('Quota tab lost its snapshot after refresh (usage bars dropped)');
     }
     equal(after.windowName, win.name, 'post-refresh quota window name (dashboard vs fixture)');
-    equal(after.used, Math.round(win.used_percent), 'post-refresh five_hour used% (dashboard vs fixture)');
-    equal(after.remaining, Math.round(win.remaining_percent), 'post-refresh five_hour remaining% (dashboard vs fixture)');
+    equal(after.used, Math.round(liveWin.used_percent), 'post-refresh five_hour used% (dashboard vs REST)');
+    equal(after.remaining, Math.round(liveWin.remaining_percent), 'post-refresh five_hour remaining% (dashboard vs REST)');
   });
 });

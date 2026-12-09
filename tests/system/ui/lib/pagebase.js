@@ -46,9 +46,15 @@ class UIRunner {
     p.on('pageerror', (err) => {
       this.pageErrors.push(String(err && err.message ? err.message : err));
     });
-    p.on('requestfailed', (req) => {
+    p.on('requestfailed', async (req) => {
       const failure = req.failure();
-      this.failedRequests.push(`${req.method()} ${req.url()} :: ${failure ? failure.errorText : 'unknown'}`);
+      const res = await req.response().catch(() => null);
+      const answered = res ? `answered ${res.status()}` : 'never answered';
+      // A request the server answered successfully reached its destination: the
+      // browser reports ERR_ABORTED for it only when the page moved on while the
+      // empty response was being closed. That is not a failed request.
+      if (res && res.status() < 400 && failure && failure.errorText === 'net::ERR_ABORTED') return;
+      this.failedRequests.push(`${req.method()} ${req.url()} :: ${failure ? failure.errorText : 'unknown'} (${answered}, page at ${p.url()})`);
     });
     p.on('response', (res) => {
       if (res.status() >= 400) {

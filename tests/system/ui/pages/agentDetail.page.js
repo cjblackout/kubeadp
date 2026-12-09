@@ -207,11 +207,13 @@ class AgentDetailPage {
     await this.r.goto(link);
     const p = this.page;
     const drawer = p.locator('[data-testid="session-drawer"]');
-    // Agents with sessions render the drawer; where the redirect landed on
-    // something else there is no drawer at all.
-    const onAgent = await drawer.count();
-    if (!onAgent) return { landedOnAgent: false, path: await p.evaluate(() => location.pathname + location.search) };
-    await drawer.waitFor({ state: 'visible', timeout: 15000 });
+    // SessionsRedirectPage fetches the session asynchronously before navigating
+    // to /agents/<ns>/<agent>?session=<name>, so wait for the drawer to appear.
+    try {
+      await drawer.waitFor({ state: 'visible', timeout: 15000 });
+    } catch {
+      return { landedOnAgent: false, path: await p.evaluate(() => location.pathname + location.search) };
+    }
     await this.r.waitFor(async () => {
       if (await drawer.locator('button[aria-controls^="session-body-"]').count()) return true;
       if (await drawer.locator('text=/No sessions for this agent yet/').count()) return true;

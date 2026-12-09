@@ -78,8 +78,8 @@ test.describe('J1 job detail — overview', () => {
     equal(wp['Engine'], engineDisplayName(w.engine), 'worker panel Engine');
     equal(wp['Model'], w.model || '-', 'worker panel Model');
     equal(wp['Branch'], w.branch, 'worker panel Branch');
-    // commit is shown truncated to 12 chars
-    equal(wp['Commit'], String(w.commit).slice(0, 12), 'worker panel Commit (12 chars)');
+    // commit is shown truncated to 12 chars (or '-' when absent)
+    equal(wp['Commit'], w.commit ? String(w.commit).slice(0, 12) : '-', 'worker panel Commit (12 chars)');
 
     // tokens: "N in / M out"
     if (w.usage) {

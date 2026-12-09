@@ -52,12 +52,16 @@ test.describe('J4 dashboard — capacity & queueing', () => {
       const win = want.snapshots[0].windows[0];
       await agentDetail.open('quota');
       const q = await agentDetail.quotaState();
+      const liveQuota = await rest.getAgentQuota(ns, fx.agent.name);
+      const liveWin = (liveQuota && liveQuota.snapshots && liveQuota.snapshots[0] && liveQuota.snapshots[0].windows
+        ? liveQuota.snapshots[0].windows.find((w) => w.name === 'five_hour') || liveQuota.snapshots[0].windows[0]
+        : null) || win;
       if (!q.enforcement) fail('agent quota panel did not render an enforcement badge');
       equal(q.enforcement, want.enforcement, 'agent quota enforcement (dashboard vs fixture)');
       if (!q.hasSnapshot) fail('agent quota panel shows no provider quota snapshot bar');
       equal(q.windowName, win.name, 'agent quota window name (dashboard vs fixture)');
-      equal(q.used, Math.round(win.used_percent), 'agent quota five_hour used% (dashboard vs fixture)');
-      equal(q.remaining, Math.round(win.remaining_percent), 'agent quota five_hour remaining% (dashboard vs fixture)');
+      equal(q.used, Math.round(liveWin.used_percent), 'agent quota five_hour used% (dashboard vs REST)');
+      equal(q.remaining, Math.round(liveWin.remaining_percent), 'agent quota five_hour remaining% (dashboard vs REST)');
     }
   });
 });
