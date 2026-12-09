@@ -57,12 +57,13 @@ EOF
 }
 
 # KA-155: Failed session leaves session log and stop calls reachable (/readyz stays 200)
-case_sessions_05_failed_session_api_reachable() {
+session_with_failing_engine_program() {
+  local eng="$1"
   local img_yaml=""
   [[ -n "${STRESS_AGENT_IMAGE:-}" ]] && img_yaml="
   kubeadpImage: ${STRESS_AGENT_IMAGE}"
-  local rc=0 eng orch_name sess_name
-  for eng in opencode claude-code antigravity; do
+  local rc=0 orch_name sess_name
+  {
     orch_name="stress-orch-fail-${eng}"
     sess_name="stress-sess-fail-${eng}"
     kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
@@ -143,6 +144,18 @@ EOF
 
     kctl -n "$STRESS_NS" delete agentsessions.kubeadp.io "$sess_name" --wait=true >/dev/null 2>&1 || true
     kctl -n "$STRESS_NS" delete agents.kubeadp.io "$orch_name" --wait=true >/dev/null 2>&1 || true
-  done
+  }
   return "$rc"
+}
+
+case_sessions_05_failed_session_api_reachable_opencode() {
+  session_with_failing_engine_program opencode
+}
+
+case_sessions_06_failed_session_api_reachable_claude_code() {
+  session_with_failing_engine_program claude-code
+}
+
+case_sessions_07_failed_session_api_reachable_antigravity() {
+  session_with_failing_engine_program antigravity
 }

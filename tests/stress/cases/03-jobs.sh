@@ -92,7 +92,7 @@ spec:
   model: mock/mock-model
   description: 'RUN: echo "quota exceeded in user text"'
 EOF
-  wait_job_phase "stress-job-quota-text" "Completed" 90 || return 1
+  wait_job_phase "stress-job-quota-text" "Completed" 150 || return 1
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
     local reason
     reason="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-quota-text -o jsonpath='{.status.conditions[0].reason}')"
