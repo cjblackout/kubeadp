@@ -70,7 +70,12 @@ function createHarness(section, knownDefects, opts = {}) {
   }
 
   async function waitForClientURL(page, predicate, timeout = 15000) {
-    await page.waitForURL(predicate, { timeout, waitUntil: 'commit' });
+    try {
+      await page.waitForURL(predicate, { timeout, waitUntil: 'commit' });
+    } catch (e) {
+      const text = await page.locator('body').innerText().catch(() => '');
+      throw new Error(`URL did not reach the expected target; page is at ${page.url()} showing: ${text.replace(/\s+/g, ' ').slice(0, 300)}`);
+    }
   }
 
   return {
