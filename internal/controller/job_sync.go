@@ -559,34 +559,12 @@ func (r *JobReconciler) syncStallStatus(
 	// Abort: maxRetries exhausted. Stop the worker run (best-effort) and end
 	// the Job Failed with reason JobStalled.
 	if dec.StallPhase == StallPhaseAborted {
-		job.Status.Phase = kubeadpv1alpha1.JobPhaseFailed
-		job.Status.ObservedGeneration = job.Generation
-		if job.Status.CompletionTime == nil {
-			job.Status.CompletionTime = &nowMeta
-		}
-		stall.AbortedAt = &nowMeta
 		actionCtx, cancel := context.WithTimeout(ctx, workerCallTimeout)
 		if killErr := wclient.Kill(actionCtx, in.JobID); killErr != nil {
 			logger.Error(killErr, "failed to stop worker job while aborting stalled job", "jobId", in.JobID)
 		}
 		cancel()
-		setStatusConditionSanitized(&job.Status.Conditions, metav1.Condition{
-			Type:               kubeadpv1alpha1.ConditionTypeJobStalled,
-			Status:             metav1.ConditionTrue,
-			Reason:             kubeadpv1alpha1.ReasonJobStalled,
-			Message:            dec.StallMessage,
-			ObservedGeneration: job.Generation,
-		})
-		setStatusConditionSanitized(&job.Status.Conditions, metav1.Condition{
-			Type:               kubeadpv1alpha1.ConditionTypeSucceeded,
-			Status:             metav1.ConditionFalse,
-			Reason:             kubeadpv1alpha1.ReasonJobStalled,
-			Message:            dec.StallMessage,
-			ObservedGeneration: job.Generation,
-		})
-		if r.Recorder != nil {
-			r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "JobStalledAborted", "JobStalledAborted", "%s", dec.StallMessage)
-		}
+		r.abortStalledJob(job, stall, nowMeta, dec.StallMessage)
 		logger.Info("job aborted after exhausting stall retries", "attempt", dec.StallAttempt, "message", dec.StallMessage)
 		return
 	}
@@ -615,6 +593,15 @@ func (r *JobReconciler) syncStallStatus(
 		retryErr := wclient.RetryWithOptions(retryCtx, in.JobID, StallFollowUpPrompt, kubeadp.RetryOptions{})
 		cancelRetry()
 		if retryErr != nil {
+			if isPermanentStallRetryError(retryErr) {
+				msg := fmt.Sprintf("Job %s stalled; retry failed permanently: %v", in.JobID, retryErr)
+				stall.Phase = StallPhaseAborted
+				stall.Message = msg
+				stall.NextActionAt = nil
+				r.abortStalledJob(job, stall, nowMeta, msg)
+				logger.Error(retryErr, "job aborted after permanent stall retry failure", "jobId", in.JobID, "attempt", dec.StallAttempt)
+				return
+			}
 			logger.Error(retryErr, "failed to retry stalled job; will retry the action", "jobId", in.JobID)
 			stall.Phase = StallPhaseWaiting
 			stall.Attempt = dec.StallAttempt - 1
@@ -632,6 +619,40 @@ func (r *JobReconciler) syncStallStatus(
 		logger.Info("restarted stalled job", "jobId", in.JobID, "attempt", dec.StallAttempt)
 		return
 	}
+}
+
+// abortStalledJob marks a stalled Job as Failed with reason JobStalled.
+func (r *JobReconciler) abortStalledJob(job *kubeadpv1alpha1.Job, stall *kubeadpv1alpha1.JobStallStatus, nowMeta metav1.Time, msg string) {
+	job.Status.Phase = kubeadpv1alpha1.JobPhaseFailed
+	job.Status.ObservedGeneration = job.Generation
+	if job.Status.CompletionTime == nil {
+		job.Status.CompletionTime = &nowMeta
+	}
+	stall.AbortedAt = &nowMeta
+	setStatusConditionSanitized(&job.Status.Conditions, metav1.Condition{
+		Type:               kubeadpv1alpha1.ConditionTypeJobStalled,
+		Status:             metav1.ConditionTrue,
+		Reason:             kubeadpv1alpha1.ReasonJobStalled,
+		Message:            msg,
+		ObservedGeneration: job.Generation,
+	})
+	setStatusConditionSanitized(&job.Status.Conditions, metav1.Condition{
+		Type:               kubeadpv1alpha1.ConditionTypeSucceeded,
+		Status:             metav1.ConditionFalse,
+		Reason:             kubeadpv1alpha1.ReasonJobStalled,
+		Message:            msg,
+		ObservedGeneration: job.Generation,
+	})
+	if r.Recorder != nil {
+		r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "JobStalledAborted", "JobStalledAborted", "%s", msg)
+	}
+}
+
+// isPermanentStallRetryError reports whether a worker retry error is a 4xx
+// client error (such as retry_no_conversation) that will not succeed on retry.
+func isPermanentStallRetryError(err error) bool {
+	var apiErr *kubeadp.APIError
+	return stderrors.As(err, &apiErr) && apiErr.Status >= 400 && apiErr.Status < 500
 }
 
 // ensureJobStall returns (creating if needed) the stalled-job status stub.

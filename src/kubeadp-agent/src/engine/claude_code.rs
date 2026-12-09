@@ -739,6 +739,18 @@ impl Engine for ClaudeCodeEngine {
                 return Some(conv_id.clone());
             }
         }
+        let run_id = run_id_from_workdir(&job.worktree_path);
+        if let Ok(jobs) = self.jobs.lock() {
+            if let Some(handle) = jobs.get(&run_id) {
+                if let Ok(slot) = handle.session_id.lock() {
+                    if let Some(ref id) = *slot {
+                        if !id.trim().is_empty() {
+                            return Some(id.clone());
+                        }
+                    }
+                }
+            }
+        }
         None
     }
 
@@ -2188,6 +2200,49 @@ exit 0
 
         meta.conversation_id = Some("sess-999".to_string());
         assert_eq!(engine.conversation_id(&meta).as_deref(), Some("sess-999"));
+    }
+
+    #[tokio::test]
+    async fn test_claude_conversation_id_captured_while_running() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = tmp.path().join("fake-claude");
+        std::fs::write(
+            &bin,
+            "#!/bin/sh\nprintf '%s\\n' '{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"cls_live_123\"}'\nsleep 10\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let workdir = tmp.path().join("wt-live");
+        std::fs::create_dir_all(&workdir).unwrap();
+
+        let engine = ClaudeCodeEngine::new(bin, None);
+        let mut ctx = crate::engine::EmptyEngineCtx;
+        let spec = JobSpec {
+            prompt: "hello".to_string(),
+            conversation_id: None,
+            mode: "normal".to_string(),
+            workdir: workdir.clone(),
+            project: String::new(),
+            options: Default::default(),
+        };
+        let run_id = engine.start_job(spec, &mut ctx).await.unwrap();
+
+        let meta = test_job_meta("meta-live", &workdir);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let mut captured = None;
+        while std::time::Instant::now() < deadline {
+            if let Some(id) = engine.conversation_id(&meta) {
+                captured = Some(id);
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert_eq!(captured.as_deref(), Some("cls_live_123"));
+
+        let run = Run::new(run_id, RunKind::Job, &workdir);
+        let _ = engine.interrupt(&run).await;
     }
 
     #[test]

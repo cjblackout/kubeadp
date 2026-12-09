@@ -4,10 +4,15 @@ package controller
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/go-logr/logr"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -600,5 +605,109 @@ func TestJobSyncKeepsLastKnownCommitWhenWorktreeCleaned(t *testing.T) {
 	}
 	if got.Status.Worker.FinishedAt == nil {
 		t.Fatalf("second sync: FinishedAt clobbered to nil")
+	}
+}
+
+func TestStallRetryOutcome(t *testing.T) {
+	cases := []struct {
+		name           string
+		stallPhase     string
+		stallAttempt   int32
+		retryStatus    int
+		retryBody      string
+		wantJobPhase   kubeadpv1alpha1.JobPhase
+		wantStallPhase string
+		wantReason     string
+	}{
+		{
+			name:           "retry impossible (4xx) aborts as Failed/JobStalled",
+			stallPhase:     StallPhaseRestarting,
+			stallAttempt:   1,
+			retryStatus:    http.StatusBadRequest,
+			retryBody:      `{"code":"retry_no_conversation","error":"no conversation ID"}`,
+			wantJobPhase:   kubeadpv1alpha1.JobPhaseFailed,
+			wantStallPhase: StallPhaseAborted,
+			wantReason:     kubeadpv1alpha1.ReasonJobStalled,
+		},
+		{
+			name:           "transient error keeps retrying",
+			stallPhase:     StallPhaseRestarting,
+			stallAttempt:   1,
+			retryStatus:    http.StatusServiceUnavailable,
+			retryBody:      `{"code":"unavailable","error":"try again"}`,
+			wantJobPhase:   kubeadpv1alpha1.JobPhaseRunning,
+			wantStallPhase: StallPhaseWaiting,
+		},
+		{
+			name:           "retries exhausted aborts as Failed/JobStalled",
+			stallPhase:     StallPhaseAborted,
+			stallAttempt:   2,
+			wantJobPhase:   kubeadpv1alpha1.JobPhaseFailed,
+			wantStallPhase: StallPhaseAborted,
+			wantReason:     kubeadpv1alpha1.ReasonJobStalled,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var retryHits atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/kill") {
+					w.WriteHeader(http.StatusOK)
+					return
+				}
+				if strings.HasSuffix(r.URL.Path, "/retry") {
+					retryHits.Add(1)
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(tc.retryStatus)
+					_, _ = w.Write([]byte(tc.retryBody))
+					return
+				}
+				w.WriteHeader(http.StatusNotFound)
+			}))
+			defer srv.Close()
+
+			r := &JobReconciler{}
+			job := &kubeadpv1alpha1.Job{}
+			job.Status.Phase = kubeadpv1alpha1.JobPhaseRunning
+
+			in := JobStateInput{JobID: "job-1"}
+			dec := JobStateDecision{
+				Kind:         JobDecisionStalled,
+				StallPhase:   tc.stallPhase,
+				StallAttempt: tc.stallAttempt,
+				StallMessage: "job stalled",
+				StallAct:     true,
+			}
+			wc, err := kubeadp.New(srv.URL, "")
+			if err != nil {
+				t.Fatalf("kubeadp.New: %v", err)
+			}
+
+			r.syncStallStatus(context.Background(), job, in, dec, wc, logr.Discard())
+
+			if tc.stallPhase == StallPhaseRestarting && retryHits.Load() == 0 {
+				t.Fatalf("expected /retry handler to be called")
+			}
+
+			if job.Status.Phase != tc.wantJobPhase {
+				t.Fatalf("Phase = %q, want %q", job.Status.Phase, tc.wantJobPhase)
+			}
+			if job.Status.Stall == nil || job.Status.Stall.Phase != tc.wantStallPhase {
+				t.Fatalf("Stall.Phase = %v, want %q", job.Status.Stall, tc.wantStallPhase)
+			}
+			if tc.wantReason != "" {
+				var found bool
+				for _, cond := range job.Status.Conditions {
+					if cond.Type == kubeadpv1alpha1.ConditionTypeSucceeded && cond.Reason == tc.wantReason {
+						found = true
+						break
+					}
+				}
+				if !found {
+					t.Fatalf("expected Succeeded condition with reason %q, got %+v", tc.wantReason, job.Status.Conditions)
+				}
+			}
+		})
 	}
 }
