@@ -87,13 +87,13 @@ spec:
         memory: ${STRESS_POD_MEMORY_LIMIT}
     extraEnv:
     - name: AGENT_ORCHESTRATE_ANTIGRAVITY_PATH
-      value: "/nonexistent/antigravity"
+      value: "/bin/false"
     - name: AGENT_RUN_ANTIGRAVITY_PATH
-      value: "/nonexistent/antigravity"
+      value: "/bin/false"
     - name: AGENT_RUN_CLAUDE_CODE_PATH
-      value: "/nonexistent/claude"
+      value: "/bin/false"
     - name: AGENT_RUN_OPENCODE_PATH
-      value: "/nonexistent/opencode"
+      value: "/bin/false"
 EOF
     if ! wait_agent_ready "$orch_name" 120; then
       kctl -n "$STRESS_NS" delete agents.kubeadp.io "$orch_name" --wait=true >/dev/null 2>&1 || true
@@ -110,19 +110,28 @@ spec:
     name: ${orch_name}
   maxCrashes: 1
 EOF
+    # An engine program that always exits 1: a session on opencode starts it
+    # and fails once its crash budget is spent; claude-code and antigravity
+    # first check their engine and keep the session Pending (retrying) while
+    # that check fails, so the session never reaches Failed.
+    local want="Pending"
+    [ "$eng" = "opencode" ] && want="Failed"
     local deadline=$(( $(date +%s) + 90 ))
     local phase=""
     while [ "$(date +%s)" -lt "$deadline" ]; do
       phase=$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$sess_name" -o jsonpath='{.status.phase}' 2>/dev/null || true)
-      if [ "$phase" = "Failed" ]; then
+      if [ "$want" = "Failed" ] && [ "$phase" = "Failed" ]; then
         break
       fi
       sleep 2
+      if [ "$want" = "Pending" ] && [ "$(( $(date +%s) + 45 ))" -ge "$deadline" ]; then
+        break
+      fi
     done
-    if [ "$phase" != "Failed" ]; then
+    if [ "$phase" != "$want" ]; then
       kctl -n "$STRESS_NS" delete agentsessions.kubeadp.io "$sess_name" --wait=true >/dev/null 2>&1 || true
       kctl -n "$STRESS_NS" delete agents.kubeadp.io "$orch_name" --wait=true >/dev/null 2>&1 || true
-      echo "Expected failed session phase Failed for engine ${eng}, got '$phase'"
+      echo "Expected session phase ${want} for engine ${eng} with a failing engine program, got '$phase'"
       return 1
     fi
 
