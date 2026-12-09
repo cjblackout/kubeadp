@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/signal"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/remotecommand"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -124,13 +126,53 @@ or the REST API for those.`,
 			if err != nil {
 				return fmt.Errorf("failed to create kubernetes client: %w", err)
 			}
-			return printAgentQuota(cmd.Context(), k8sClient, resolveNamespace(namespace), args[0], refresh, cmd.OutOrStdout())
+			ns := resolveNamespace(namespace)
+			if refresh {
+				if err := triggerAgentQuotaRefresh(cmd.Context(), cfg, ns, args[0]); err != nil {
+					return err
+				}
+			}
+			return printAgentQuota(cmd.Context(), k8sClient, ns, args[0], refresh, cmd.OutOrStdout())
 		},
 	}
 
 	cmd.Flags().StringVarP(&namespace, "namespace", "n", "", "Agent namespace (defaults to current kubeconfig context)")
-	cmd.Flags().BoolVar(&refresh, "refresh", false, "Re-read the agent (provider windows refresh server-side)")
+	cmd.Flags().BoolVar(&refresh, "refresh", false, "Ask the kubeadp server to re-probe provider quota windows, then re-read the agent")
 	return cmd
+}
+
+// triggerAgentQuotaRefresh asks the kubeadp server (POST
+// /api/v1/namespaces/{ns}/agents/{name}/quota/refresh) to re-probe the agent's
+// provider quota windows; the server writes the fresh snapshots into the Agent
+// status, which the subsequent read prints. In-cluster the server URL is
+// derived from the KubeadpConfig; outside the cluster set KUBEADP_SERVER_URL.
+func triggerAgentQuotaRefresh(ctx context.Context, cfg *rest.Config, namespace, agentName string) error {
+	serverURL := os.Getenv("KUBEADP_SERVER_URL")
+	if serverURL == "" {
+		var err error
+		serverURL, err = defaultServerURL(ctx, namespace)
+		if err != nil {
+			return err
+		}
+	}
+	endpoint := fmt.Sprintf("%s/api/v1/namespaces/%s/agents/%s/quota/refresh", strings.TrimRight(serverURL, "/"), namespace, agentName)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, nil)
+	if err != nil {
+		return fmt.Errorf("failed to build quota refresh request: %w", err)
+	}
+	if token := kubeconfigBearerToken(cfg); token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("quota refresh request failed (is the kubeadp server reachable? set KUBEADP_SERVER_URL to override): %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return fmt.Errorf("quota refresh failed: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	return nil
 }
 
 func printAgentQuota(ctx context.Context, k8sClient client.Client, namespace, agentName string, refresh bool, out io.Writer) error {
@@ -148,15 +190,25 @@ func printAgentQuota(ctx context.Context, k8sClient client.Client, namespace, ag
 
 	fmt.Fprintf(out, "Agent: %s/%s\n", namespace, agentName)
 
+	if qs := agent.Status.Quota; qs != nil {
+		fmt.Fprintf(out, "Provider quota: enforcement=%s canUse=%d%%\n", qs.Enforcement, qs.CanUsePercent)
+		for _, snap := range qs.Snapshots {
+			for _, w := range snap.Windows {
+				fmt.Fprintf(out, "  %s/%s: remaining=%d%% used=%d%% status=%s\n",
+					snap.Engine, w.Name, w.RemainingPercent, w.UsedPercent, w.ProviderStatus)
+			}
+		}
+	}
+
 	q := agent.Spec.Quota
-	if q == nil {
+	if q == nil || q.MaxJobStarts == nil || q.WindowSeconds == nil {
 		fmt.Fprintln(out, "No Job start-rate quota configured on this agent.")
 		fmt.Fprintln(out, "Provider windows (five-hour, weekly, per-minute, budget) are shown in the dashboard agent Quota tab or via the REST API.")
 		return nil
 	}
 
 	// Count Job starts whose recorded start time is inside the sliding window.
-	window := time.Duration(q.WindowSeconds) * time.Second
+	window := time.Duration(*q.WindowSeconds) * time.Second
 	now := time.Now()
 	inWindow := 0
 	for _, rec := range agent.Status.JobStartHistory {
@@ -164,13 +216,13 @@ func printAgentQuota(ctx context.Context, k8sClient client.Client, namespace, ag
 			inWindow++
 		}
 	}
-	remaining := int(q.MaxJobStarts) - inWindow
+	remaining := int(*q.MaxJobStarts) - inWindow
 	if remaining < 0 {
 		remaining = 0
 	}
 	percent := 0
-	if q.MaxJobStarts > 0 {
-		percent = int(float64(inWindow) * 100 / float64(q.MaxJobStarts))
+	if *q.MaxJobStarts > 0 {
+		percent = int(float64(inWindow) * 100 / float64(*q.MaxJobStarts))
 	}
 	if percent > 100 {
 		percent = 100
@@ -179,9 +231,9 @@ func printAgentQuota(ctx context.Context, k8sClient client.Client, namespace, ag
 	w := newTableWriter()
 	w.writerow("Window", "Used", "Limit", "Remaining", "Used%")
 	w.writerow(
-		fmt.Sprintf("job starts / %ds", q.WindowSeconds),
+		fmt.Sprintf("job starts / %ds", *q.WindowSeconds),
 		fmt.Sprintf("%d", inWindow),
-		fmt.Sprintf("%d", q.MaxJobStarts),
+		fmt.Sprintf("%d", *q.MaxJobStarts),
 		fmt.Sprintf("%d", remaining),
 		fmt.Sprintf("%d%%", percent),
 	)

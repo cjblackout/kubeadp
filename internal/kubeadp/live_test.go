@@ -75,9 +75,9 @@ func TestLiveWorkerContract(t *testing.T) {
 	if err != nil || (len(caps.Capabilities) == 0 && len(caps.Engines) == 0) {
 		t.Errorf("Capabilities: %+v, %v", caps, err)
 	}
-	// Models and Quota ask the agy engine, which needs a login on the worker: informational only.
+	// Models and Quota ask the antigravity engine, which needs a login on the worker: informational only.
 	if _, err := c.Models(ctx); err != nil {
-		t.Logf("Models (needs an agy login on the worker): %v", err)
+		t.Logf("Models (needs an antigravity login on the worker): %v", err)
 	}
 	if _, err := c.RemoteControlStatus(ctx); err != nil {
 		t.Errorf("RemoteControlStatus: %v", err)

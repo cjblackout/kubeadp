@@ -79,20 +79,21 @@ Session names defined in orchestrator session configuration (`config`) are valid
 | `[orchestrator]` | `config` | `AGENT_ORCHESTRATE_CONFIG` | Path to session definition file (`.json` or `.toml`) |
 | `[orchestrator]` | `workspaces` | `CLAUDE_WORKSPACES` | Comma/whitespace list of workspace names, or `auto` |
 | `[orchestrator]` | `workspace_root` | `CLAUDE_WORKSPACE_ROOT` | Base directory for workspaces (default: `/workspace`) |
-| `[orchestrator]` | `remote_prefix` | `CLAUDE_REMOTE_PREFIX` | Prefix for session remote names (default: `ai-server`) |
+| `[orchestrator]` | `remote_prefix` | `CLAUDE_REMOTE_PREFIX` | Prefix for session remote names (default: `kubeadp`) |
+| `[orchestrator]` | `legacy_session_prefix` | `CLAUDE_LEGACY_SESSION_PREFIX` | Session prefix used before the current derivation; a workspace with stored state under it keeps its old session id and remote prefix (default: unset) |
 | `[orchestrator]` | `default_session` | `CLAUDE_DEFAULT_SESSION` | Boolean; controls auto-inclusion of default session |
 | `[orchestrator]` | `default_session_id` | `CLAUDE_DEFAULT_SESSION_ID` | UUID for default session |
 | `[orchestrator]` | `session_args` | `CLAUDE_SESSION_ARGS` | Extra CLI arguments appended to session processes |
 | `[orchestrator]` | `claude_max_crashes` | `CLAUDE_MAX_CRASHES` | Maximum crashes within window before failing (default: 0 = unlimited) |
-| `[orchestrator]` | `default_session_engine` | `AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE` | Default engine for sessions (default: `claude`) |
+ | `[orchestrator]` | `default_session_engine` | `AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE` | The Agent's engine — the operator always sets it; every session runs on this engine (no per-session override, no fallback) |
 | `[worker]` | `api_listen` | `AGENT_RUN_API_LISTEN` | Listen address (default: `0.0.0.0:8002`) |
 | `[worker]` | `workspace_root` | `AGENT_RUN_WORKSPACE_ROOT` | Base directory for workspace operations |
 | `[worker]` | `jobs_dir_name` | `AGENT_RUN_JOBS_DIR_NAME` | Subdirectory name for job worktrees |
-| `[worker]` | `agy_path` | `AGENT_RUN_AGY_PATH` | Path to `agy` executable |
+| `[worker]` | `antigravity_path` | `AGENT_RUN_ANTIGRAVITY_PATH` | Path to `antigravity` executable |
 | `[worker]` | `default_model` | `AGENT_RUN_DEFAULT_MODEL` | Default model string passed to agent jobs |
 | `[worker]` | `default_effort` | `AGENT_RUN_DEFAULT_EFFORT` | Default reasoning effort setting |
 | `[worker]` | `default_base_branch` | `AGENT_RUN_DEFAULT_BASE_BRANCH` | Default base branch for repository checkouts |
-| `[worker]` | `default_engine` | `AGENT_RUN_DEFAULT_ENGINE` | Default engine for jobs (default: `agy`) |
+| `[worker]` | `default_engine` | `AGENT_RUN_DEFAULT_ENGINE` | Default engine for jobs (default: `antigravity`) |
 | `[worker]` | `state_root` | `AGENT_RUN_STATE_ROOT` | Path to persistent SQLite and runtime state |
 | `[worker]` | `repos_root` | `AGENT_RUN_REPOS_ROOT` | Base path for bare Git cache repositories |
 | `[worker]` | `gc_max_age_days` | `AGENT_RUN_GC_MAX_AGE_DAYS` | Threshold for automatic job garbage collection |
@@ -112,7 +113,7 @@ Session names defined in orchestrator session configuration (`config`) are valid
 | `[worker]` | `remote_control` | `AGENT_RUN_REMOTE_CONTROL` | Boolean; enables remote control supervisor |
 | `[worker]` | `remote_control_autostart` | `AGENT_RUN_REMOTE_CONTROL_AUTOSTART` | Boolean; automatically starts remote control |
 | `[worker]` | `remote_control_check_secs` | `AGENT_RUN_REMOTE_CONTROL_CHECK_SECS` | Health check interval for remote control |
-| `[worker]` | `agy_mcp_source` | `AGENT_RUN_AGY_MCP_SOURCE` | Path to template MCP configuration file |
+| `[worker]` | `antigravity_mcp_source` | `AGENT_RUN_ANTIGRAVITY_MCP_SOURCE` | Path to template MCP configuration file |
 | `[worker]` | `a2a_interrupt_min_secs` | `AGENT_RUN_A2A_INTERRUPT_MIN_SECS` | Minimum seconds between incoming A2A job interrupts (default: 20) |
 | `[worker]` | `a2a_mcp_enabled` | `AGENT_RUN_A2A_MCP_ENABLED` | Boolean; injects `mcp-a2a` server into job configuration (default: false) |
 
@@ -140,7 +141,7 @@ default_session_engine = "claude"
 
 [worker]
 max_parallel = 4
-default_engine = "agy"
+default_engine = "antigravity"
 a2a_mcp_enabled = true
 ```
 
@@ -152,7 +153,7 @@ Variables that are read at runtime and have no configuration-file key. Environme
 |---|---|---|
 | `CLAUDE_SANDBOX` | Orchestrator (generated sessions) | Sandbox override for GENERATED sessions (the legacy default session and `CLAUDE_WORKSPACES` workspace sessions): wins over the supervisor session config's `default_sandbox` (default `true`). Has no configuration-file key; file-defined sessions always use their own `sandbox` key. |
 | `KUBEADP_API_ALLOW_OPEN` | none | Retired: the A2A routes accept jobset credentials only, so this flag no longer changes anything. |
-| `KUBEADP_AGY_HOME` | Conversation recovery / `agy` home | Path override for `Config::agy_home` holding `agy`'s own state (`~/.gemini/antigravity-cli`). Passes into the sandbox via `KUBEADP_*`. |
+| `KUBEADP_ANTIGRAVITY_HOME` | Conversation recovery / `antigravity` home | Path override for `Config::antigravity_home` holding `antigravity`'s own state (`~/.gemini/antigravity-cli`). Passes into the sandbox via `KUBEADP_*`. |
 | `KUBEADP_SANDBOX_HOME` | Sandbox policy | Path override for `Config::sandbox_home` (default `/home/agent`) granted `shared_rw` in sandboxed worker jobs. |
 | `KUBEADP_INSTRUCTIONS_SESSIONS_DIR` | Both long-lived roles | Sessions base for the per-session / per-project instruction files (`<name>.md` / `<project>.md`, default `/etc/kubeadp-agent/instructions/sessions`); env-only, no config-file key (`SPEC.md` §4.10). |
 | `A2A_NAMESPACES` | A2A discovery (`mcp-a2a`, A2A client) | Comma-separated namespaces to scan for Services labelled `a2a.kubeadp/agent=true`, in addition to the pod's own namespace. |
@@ -192,22 +193,22 @@ kubeadp-agent
 
 Start a background job via the remote CLI:
 ```bash
-agent-run --remote http://agent-run-api:8002 start project-a "Update documentation"
+agent-run --remote http://<worker-api>:8002 start project-a "Update documentation"
 ```
 
 Select an explicit execution engine:
 ```bash
-agent-run --remote http://agent-run-api:8002 start --engine agy project-a "Run test suite"
+agent-run --remote http://<worker-api>:8002 start --engine antigravity project-a "Run test suite"
 ```
 
 Monitor job status:
 ```bash
-agent-run --remote http://agent-run-api:8002 status <job-id>
+agent-run --remote http://<worker-api>:8002 status <job-id>
 ```
 
 Tail job execution logs:
 ```bash
-agent-run --remote http://agent-run-api:8002 tail <job-id>
+agent-run --remote http://<worker-api>:8002 tail <job-id>
 ```
 
 Inspect sandbox status on a host:

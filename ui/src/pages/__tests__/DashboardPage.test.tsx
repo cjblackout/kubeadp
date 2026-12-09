@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../mocks/server';
 import { renderWithProviders } from '../../test/utils';
@@ -163,6 +163,62 @@ describe('DashboardPage', () => {
     await waitFor(() => {
       expect(screen.getByText('No agents configured')).toBeInTheDocument();
     });
+  });
+
+  it('shows a three-segment success rate bar with legend counts', async () => {
+    renderWithProviders(<DashboardPage />, { initialEntries: ['/'] });
+
+    // Mock data (all namespaces): 5 completed, 5 running, 3 failed → 8 finished.
+    const card = await screen.findByText('Success Rate');
+    const successCard = card.closest<HTMLElement>('div.bg-white')!;
+
+    // Headline is completed / (completed + failed).
+    expect(within(successCard).getByText('63%')).toBeInTheDocument();
+    expect(within(successCard).getByText('8 finished')).toBeInTheDocument();
+
+    // Bar segments are proportional to completed + running + failed (13 total).
+    const segments = Array.from(successCard.querySelectorAll<HTMLElement>('.overflow-hidden > div'));
+    expect(segments).toHaveLength(3);
+    expect(segments[0].className).toContain('bg-emerald-400');
+    expect(segments[0].style.width).toBe(`${(5 / 13) * 100}%`);
+    expect(segments[1].className).toContain('bg-blue-400');
+    expect(segments[1].style.width).toBe(`${(5 / 13) * 100}%`);
+    expect(segments[2].className).toContain('bg-red-400');
+    expect(segments[2].style.width).toBe(`${(3 / 13) * 100}%`);
+
+    // Legend shows each count.
+    expect(within(successCard).getByText('5 completed')).toBeInTheDocument();
+    expect(within(successCard).getByText('5 running')).toBeInTheDocument();
+    expect(within(successCard).getByText('3 failed')).toBeInTheDocument();
+  });
+
+  it('shows a dash and empty bar in the success rate card when no jobs exist', async () => {
+    server.use(
+      http.get('/api/v1/jobs', () => {
+        return HttpResponse.json({
+          jobs: [],
+          total: 0,
+          pagination: { limit: 100, offset: 0, totalCount: 0, hasMore: false },
+        });
+      })
+    );
+
+    renderWithProviders(<DashboardPage />, { initialEntries: ['/'] });
+
+    const card = await screen.findByText('Success Rate');
+    const successCard = card.closest<HTMLElement>('div.bg-white')!;
+
+    // No finished jobs → dash headline, no "N finished" subtext.
+    expect(within(successCard).getByText('-')).toBeInTheDocument();
+    expect(within(successCard).queryByText(/finished/)).not.toBeInTheDocument();
+
+    // Bar renders with zero-width segments and a zero legend.
+    const segments = Array.from(successCard.querySelectorAll<HTMLElement>('.overflow-hidden > div'));
+    expect(segments).toHaveLength(3);
+    segments.forEach((seg) => expect(seg.style.width).toBe('0%'));
+    expect(within(successCard).getByText('0 completed')).toBeInTheDocument();
+    expect(within(successCard).getByText('0 running')).toBeInTheDocument();
+    expect(within(successCard).getByText('0 failed')).toBeInTheDocument();
   });
 
   it('shows loading dashes while data is fetching', () => {

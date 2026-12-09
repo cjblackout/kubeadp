@@ -13,7 +13,7 @@ use crate::core::job::open_state_db;
 use super::ledger::{load_all_snapshots, load_snapshot, upsert_snapshot};
 use super::model::{QuotaSnapshot, QuotaSource, WindowName};
 use super::pacing::evaluate_window;
-use super::providers::agy::{model_to_group, refresh_agy};
+use super::providers::antigravity::{model_to_group, refresh_antigravity};
 use super::providers::claude::refresh_claude;
 use super::providers::ledger::{snapshot_from_ledger, LedgerBudgets};
 use super::providers::opencode::refresh_opencode;
@@ -164,17 +164,19 @@ pub fn evaluate_snapshots(
         };
     }
 
-    let relevant: Vec<&QuotaSnapshot> = if engine == "agy" {
-        let agy_snaps: Vec<&QuotaSnapshot> =
-            snapshots.iter().filter(|s| s.engine == "agy").collect();
-        let owned: Vec<QuotaSnapshot> = agy_snaps.iter().map(|s| (*s).clone()).collect();
+    let relevant: Vec<&QuotaSnapshot> = if engine == "antigravity" {
+        let antigravity_snaps: Vec<&QuotaSnapshot> = snapshots
+            .iter()
+            .filter(|s| s.engine == "antigravity")
+            .collect();
+        let owned: Vec<QuotaSnapshot> = antigravity_snaps.iter().map(|s| (*s).clone()).collect();
         if let Some(group) = model_to_group(model, &owned) {
-            agy_snaps
+            antigravity_snaps
                 .into_iter()
                 .filter(|s| s.windows.iter().any(|w| w.group == group))
                 .collect()
         } else {
-            agy_snaps
+            antigravity_snaps
         }
     } else {
         snapshots.iter().filter(|s| s.engine == engine).collect()
@@ -309,9 +311,21 @@ pub fn admit(config: &Config, engine: &str, model: Option<&str>) -> QuotaDecisio
             .iter()
             .any(|(_, ts)| now_ts.saturating_sub(*ts) as u64 >= policy.min_refresh_interval_secs);
 
-    let snapshots: Vec<QuotaSnapshot> = if needs_refresh {
+    let snapshots: Vec<QuotaSnapshot> = if policy.budgets.has_any() {
+        // Configured budgets are enforced locally from the usage ledger for every
+        // engine (the ledger is recomputed live, so the native probe is bypassed
+        // and would otherwise shadow the budget window).
+        match snapshot_from_ledger(&conn, engine, &policy.account_key, &policy.budgets, now) {
+            Ok(snap) => {
+                refreshed = true;
+                let _ = upsert_snapshot(&conn, &snap, now_ts);
+                vec![snap]
+            }
+            Err(_) => cached.into_iter().map(|(s, _)| s).collect(),
+        }
+    } else if needs_refresh {
         match engine {
-            "agy" => match refresh_agy(config, &policy.account_key) {
+            "antigravity" => match refresh_antigravity(config, &policy.account_key) {
                 Ok(snaps) => {
                     refreshed = true;
                     for s in &snaps {
@@ -321,7 +335,7 @@ pub fn admit(config: &Config, engine: &str, model: Option<&str>) -> QuotaDecisio
                 }
                 Err(_) => cached.into_iter().map(|(s, _)| s).collect(),
             },
-            "claude" => match refresh_claude(config, &policy.account_key) {
+            "claude-code" => match refresh_claude(config, &policy.account_key) {
                 Ok(snap) => {
                     refreshed = true;
                     let _ = upsert_snapshot(&conn, &snap, now_ts);
@@ -408,9 +422,9 @@ mod tests {
         let mut p = QuotaPolicyConfig::default();
         let d_off = evaluate_snapshots(
             &p,
-            "claude",
+            "claude-code",
             None,
-            &[sample_snap("claude", 0.0, fresh)],
+            &[sample_snap("claude-code", 0.0, fresh)],
             false,
             now,
         );
@@ -420,9 +434,9 @@ mod tests {
         p.mode = QuotaMode::Strict;
         let d_strict = evaluate_snapshots(
             &p,
-            "claude",
+            "claude-code",
             None,
-            &[sample_snap("claude", 5.0, fresh)],
+            &[sample_snap("claude-code", 5.0, fresh)],
             false,
             now,
         );
@@ -432,9 +446,9 @@ mod tests {
         p.mode = QuotaMode::Warn;
         let d_warn = evaluate_snapshots(
             &p,
-            "claude",
+            "claude-code",
             None,
-            &[sample_snap("claude", 5.0, fresh)],
+            &[sample_snap("claude-code", 5.0, fresh)],
             false,
             now,
         );
@@ -445,9 +459,9 @@ mod tests {
         p.on_stale = OnStale::Deny;
         let d_stale = evaluate_snapshots(
             &p,
-            "claude",
+            "claude-code",
             None,
-            &[sample_snap("claude", 50.0, old)],
+            &[sample_snap("claude-code", 50.0, old)],
             false,
             now,
         );

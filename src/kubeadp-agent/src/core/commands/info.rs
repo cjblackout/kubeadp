@@ -44,8 +44,10 @@ pub fn run(config: &Config, _args: &InfoArgs) -> Result<CommandOutput> {
     let (auth_data, auth_lines) = auth_section(config);
     let (tool_data, tool_lines) = toolchains_section();
     let (sandbox_data, sandbox_lines) = sandbox_section(config);
+    let (instructions_data, instructions_lines) = instructions_section();
 
     let mut output = CommandOutput::new(json!({
+        "boot_id": config.boot_id,
         "server": server_data,
         "config": config_data,
         "capacity": capacity_data,
@@ -53,6 +55,7 @@ pub fn run(config: &Config, _args: &InfoArgs) -> Result<CommandOutput> {
         "auth": auth_data,
         "toolchains": tool_data,
         "sandbox": sandbox_data,
+        "instructions": instructions_data,
     }));
 
     for lines in [
@@ -63,6 +66,7 @@ pub fn run(config: &Config, _args: &InfoArgs) -> Result<CommandOutput> {
         auth_lines,
         tool_lines,
         sandbox_lines,
+        instructions_lines,
     ] {
         for line in lines {
             output.push_out(line);
@@ -135,9 +139,26 @@ fn fmt_uptime(secs: u64) -> String {
 // ---------------------------------------------------------------------------
 
 fn config_section(config: &Config) -> (Value, Vec<String>) {
-    let agy_exists = config.agy_path.is_file();
-    let agy_executable = agy_exists
-        && std::fs::metadata(&config.agy_path)
+    let antigravity_exists = config.antigravity_path.is_file();
+    let antigravity_executable = antigravity_exists
+        && std::fs::metadata(&config.antigravity_path)
+            .map(|m| m.permissions().mode() & 0o111 != 0)
+            .unwrap_or(false);
+
+    // The engine new jobs default to (explicit config, else the job role
+    // default antigravity) and that engine's binary, probed like the antigravity one.
+    let default_engine = config
+        .default_engine
+        .clone()
+        .unwrap_or_else(|| "antigravity".to_string());
+    let default_engine_path: &std::path::Path = match default_engine.as_str() {
+        "claude-code" => &config.claude_code_path,
+        "opencode" => &config.opencode_path,
+        _ => &config.antigravity_path,
+    };
+    let default_engine_exists = default_engine_path.is_file();
+    let default_engine_executable = default_engine_exists
+        && std::fs::metadata(default_engine_path)
             .map(|m| m.permissions().mode() & 0o111 != 0)
             .unwrap_or(false);
 
@@ -216,10 +237,24 @@ fn config_section(config: &Config) -> (Value, Vec<String>) {
         no_p.as_deref().unwrap_or("none")
     ));
     lines.push(format!(
-        "  agy: {} ({})",
-        config.agy_path.display(),
-        if agy_exists {
-            if agy_executable {
+        "  antigravity: {} ({})",
+        config.antigravity_path.display(),
+        if antigravity_exists {
+            if antigravity_executable {
+                "ok"
+            } else {
+                "not executable"
+            }
+        } else {
+            "missing"
+        }
+    ));
+    lines.push(format!(
+        "  default_engine: {} -> {} ({})",
+        default_engine,
+        default_engine_path.display(),
+        if default_engine_exists {
+            if default_engine_executable {
                 "ok"
             } else {
                 "not executable"
@@ -258,9 +293,13 @@ fn config_section(config: &Config) -> (Value, Vec<String>) {
                 "https_proxy": https_p,
                 "no_proxy": no_p,
             },
-            "agy_path": config.agy_path.display().to_string(),
-            "agy_path_exists": agy_exists,
-            "agy_path_executable": agy_executable,
+            "antigravity_path": config.antigravity_path.display().to_string(),
+            "antigravity_path_exists": antigravity_exists,
+            "antigravity_path_executable": antigravity_executable,
+            "default_engine": default_engine,
+            "default_engine_path": default_engine_path.display().to_string(),
+            "default_engine_path_exists": default_engine_exists,
+            "default_engine_path_executable": default_engine_executable,
         }),
         lines,
     )
@@ -403,6 +442,75 @@ fn fmt_bytes(bytes: u64) -> String {
 }
 
 // ---------------------------------------------------------------------------
+// instructions
+// ---------------------------------------------------------------------------
+
+/// Global-instructions section: whether the worker's global instruction file
+/// is loaded, and if not why -- without ever exposing its contents. Mirrors
+/// `core::instructions::ReadOutcome`:
+/// - `not_configured`: the default path is absent and `KUBEADP_INSTRUCTIONS_FILE`
+///   is unset (jobs run without a global block).
+/// - `missing`: a file is configured (the env var is set to a path that does
+///   not exist).
+/// - `unreadable`: the path exists but cannot be read (a directory, a
+///   permissions error, ...); `reason` carries the short error.
+/// - `loaded`: the file was read; `path` and `size_bytes` are reported but the
+///   content is never included.
+fn instructions_section() -> (Value, Vec<String>) {
+    use crate::core::instructions::{
+        global_instructions_path, read, ReadOutcome, INSTRUCTIONS_FILE_ENV,
+    };
+
+    let explicitly_configured = std::env::var(INSTRUCTIONS_FILE_ENV)
+        .map(|v| !v.trim().is_empty())
+        .unwrap_or(false);
+    let path = global_instructions_path();
+    let outcome = read(&path);
+
+    let mut lines = vec!["instructions".to_string()];
+    lines.push(format!("  global: {}", path.display()));
+
+    let data = match outcome {
+        ReadOutcome::Content { .. } => {
+            let size_bytes = std::fs::metadata(&path).ok().map(|m| m.len()).unwrap_or(0);
+            lines.push(format!(
+                "  global instructions: loaded ({} bytes)",
+                size_bytes
+            ));
+            json!({
+                "state": "loaded",
+                "path": path,
+                "size_bytes": size_bytes,
+            })
+        }
+        ReadOutcome::Missing(_) if explicitly_configured => {
+            lines.push("  global instructions: configured but missing".to_string());
+            json!({
+                "state": "missing",
+                "path": path,
+            })
+        }
+        ReadOutcome::Missing(_) | ReadOutcome::None => {
+            lines.push("  global instructions: not configured".to_string());
+            json!({
+                "state": "not_configured",
+                "path": path,
+            })
+        }
+        ReadOutcome::Unreadable { reason, .. } => {
+            lines.push(format!("  global instructions: unreadable ({reason})"));
+            json!({
+                "state": "unreadable",
+                "path": path,
+                "reason": reason,
+            })
+        }
+    };
+
+    (data, lines)
+}
+
+// ---------------------------------------------------------------------------
 // sandbox
 // ---------------------------------------------------------------------------
 
@@ -466,7 +574,7 @@ fn sandbox_section(config: &Config) -> (Value, Vec<String>) {
 
 /// Presence + credential-file mtime, using exactly the paths `auth.rs`
 /// checks: `$HOME/.gemini/oauth_creds.json` or
-/// `$HOME/.gemini/antigravity-cli/antigravity-oauth-token`. No agy spawn,
+/// `$HOME/.gemini/antigravity-cli/antigravity-oauth-token`. No antigravity spawn,
 /// no network -- files only. Credential contents are never read or printed.
 fn cred_presence() -> (bool, Option<DateTime<Utc>>) {
     let present = crate::core::auth::server_credentials_valid();
@@ -723,18 +831,60 @@ mod tests {
             "auth",
             "toolchains",
             "sandbox",
+            "instructions",
         ] {
             assert!(out.data.get(key).is_some(), "missing data section {key}");
         }
         assert!(out.stdout_lines.iter().any(|l| l == "server"));
         assert!(out.stdout_lines.iter().any(|l| l == "toolchains"));
+        assert!(out.stdout_lines.iter().any(|l| l == "instructions"));
         assert!(out.data["server"]["version"].is_string());
         assert!(out.data["capacity"]["total_jobs"].is_u64());
         assert!(out.data["capacity"]["by_status"].is_object());
         assert!(out.data["auth"]["present"].is_boolean());
         assert!(out.data["toolchains"].get("git").is_some());
+        assert!(out.data["instructions"]["state"].is_string());
         assert!(out.exit_code == 0);
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_instructions_section_reflects_file_state() {
+        // Loaded: a temp file at the configured path reports state + size and
+        // never the contents.
+        let dir = std::env::temp_dir().join(format!(
+            "agent-run-instr-section-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+
+        let file = dir.join("global.md");
+        std::fs::write(&file, "rule one\nrule two\n").expect("write instructions file");
+
+        std::env::set_var(crate::core::instructions::INSTRUCTIONS_FILE_ENV, &file);
+        let (data, lines) = instructions_section();
+        assert_eq!(data["state"], "loaded");
+        assert_eq!(data["path"], file.to_string_lossy().as_ref());
+        assert!(data["size_bytes"].is_u64());
+        let text = format!("{data:?}");
+        assert!(!text.contains("rule one"), "must not leak contents: {text}");
+        assert!(lines.iter().any(|l| l.contains("loaded")), "{lines:?}");
+
+        // Missing: configured env var pointing at a non-existent path.
+        let missing = dir.join("nope.md");
+        std::env::set_var(crate::core::instructions::INSTRUCTIONS_FILE_ENV, &missing);
+        let (data, _) = instructions_section();
+        assert_eq!(data["state"], "missing");
+
+        // Unreadable: a directory at the configured path.
+        std::env::set_var(crate::core::instructions::INSTRUCTIONS_FILE_ENV, &dir);
+        let (data, _) = instructions_section();
+        assert_eq!(data["state"], "unreadable");
+        assert!(data["reason"].is_string());
+
+        std::env::remove_var(crate::core::instructions::INSTRUCTIONS_FILE_ENV);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

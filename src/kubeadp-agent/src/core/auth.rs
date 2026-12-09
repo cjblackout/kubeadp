@@ -1,11 +1,11 @@
-//! agy OAuth flow management (`agent-run auth`).
+//! antigravity OAuth flow management (`agent-run auth`).
 //!
-//! The agent-run-api server owns agy's interactive OAuth flow on behalf of
+//! The agent-run-api server owns antigravity's interactive OAuth flow on behalf of
 //! remote `agent-run` clients. The API server runs as its own pod
 //! (its own Deployment, Service port 8002)
 //! with its own writable home (`/home/agent` on the `agent-run-api-home`
 //! volume), so
-//! agy **writes the finished credentials into its own home**
+//! antigravity **writes the finished credentials into its own home**
 //! (`$HOME/.gemini/...`) as part of the exchange: the server never
 //! transfers credential bytes over the wire and the CLI installs nothing.
 //!
@@ -16,7 +16,7 @@
 //!
 //! 1. [`AuthManager::start`] first checks the server's own
 //!    `$HOME/.gemini/oauth_creds.json` (valid `refresh_token` =>
-//!    [`AuthStart::AlreadyAuthenticated`], no agy spawn). Otherwise it
+//!    [`AuthStart::AlreadyAuthenticated`], no antigravity spawn). Otherwise it
 //!    spawns `agy --print "agent-run auth"` (print mode triggers the
 //!    interactive OAuth flow) with the server's real home as `HOME` and
 //!    working directory, a minimal environment (PATH/HOME/TERM/LANG plus
@@ -24,27 +24,27 @@
 //!    credentials, no hindsight), and its own
 //!    session/process group (same pattern as the job runner's detached
 //!    spawn, so the deadlines can kill the whole child tree). Its stdin is
-//!    the **slave of a PTY**, not a plain pipe: agy refuses the interactive
+//!    the **slave of a PTY**, not a plain pipe: antigravity refuses the interactive
 //!    flow when stdin is a plain pipe (it polls for input, sees none, and
-//!    bails with "authentication required. Run 'agy' to log in, then
+//!    bails with "authentication required. Run 'antigravity' to log in, then
 //!    retry."), but a TTY on stdin makes it print the OAuth URL and block
 //!    reading the code. The parent keeps the PTY **master** to deliver the
 //!    code. stdout/stderr stay plain pipes (the line reader strips any
 //!    stray terminal escapes). It then waits ([`URL_TIMEOUT`] by default)
 //!    for the OAuth URL to appear on the child's stdout and hands back
-//!    [`AuthStart::Pending`] with the URL and everything agy printed so far.
+//!    [`AuthStart::Pending`] with the URL and everything antigravity printed so far.
 //! 2. [`AuthManager::submit_code`] writes the user's code to the child's
 //!    stdin (via the PTY master), then waits ([`CODE_TIMEOUT`] by
 //!    default) for the exchange to finish: either the child exits, or
-//!    agy's own credential write lands in the flow's home. Success = the
-//!    home now holds valid credentials (agy writes them itself), or exit
+//!    antigravity's own credential write lands in the flow's home. Success = the
+//!    home now holds valid credentials (antigravity writes them itself), or exit
 //!    0 AND the "authentication completed" marker (secondary signal, the
-//!    local agy layout; the pod agy prints no marker and keeps running
+//!    local antigravity layout; the pod antigravity prints no marker and keeps running
 //!    its `--print` prompt after the exchange, so a still-running child
 //!    is killed the moment the credentials land). The slot is cleared on
 //!    every exit path.
 //!
-//! A flow is **ended** the moment its child exits: if agy dies on its own
+//! A flow is **ended** the moment its child exits: if antigravity dies on its own
 //! (its internal code timeout, a crash, an external kill) the slot is
 //! cleared lazily on the next start/submit -- a second `start` sees a free
 //! slot (no conflict), and `submit_code` bails immediately with the exit
@@ -89,7 +89,7 @@ pub const PARKED_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 /// A plain `http://` URL is only accepted as the OAuth URL (the fallback
 /// in [`extract_url`]) once the transcript has been quiet this long: the
-/// transcript is still growing while agy runs, and an early http line
+/// transcript is still growing while antigravity runs, and an early http line
 /// (a proxy banner, a localhost callback) must not shadow the https URL
 /// printed later.
 const HTTP_FALLBACK_QUIET: Duration = Duration::from_millis(500);
@@ -99,37 +99,46 @@ const DRAIN_INTERVAL: Duration = Duration::from_millis(100);
 /// Result of starting the auth flow.
 #[derive(Debug)]
 pub enum AuthStart {
-    /// The server already holds valid agy credentials: nothing to do.
+    /// The server already holds valid antigravity credentials: nothing to do.
     AlreadyAuthenticated,
-    /// An interactive OAuth flow is in progress: the agy child is parked
+    /// An interactive OAuth flow is in progress: the antigravity child is parked
     /// in the manager's single slot. The user opens `oauth_url` in a
     /// browser and returns the code shown on the auth-success page via
     /// [`AuthManager::submit_code`].
     Pending {
         /// The OAuth URL the user should open in a browser.
         oauth_url: String,
-        /// Everything agy printed to stdout/stderr so far (up to and
+        /// The engine that owns the flow (used by the server layer to tag
+        /// the response and let the client render engine-specific guidance).
+        engine: String,
+        /// An optional device/verification code the user must enter on the
+        /// provider's device page (engines with a device-code NATIVE flow,
+        /// e.g. opencode). `None` for the classic antigravity copy-paste flow.
+        code: Option<String>,
+        /// Everything the engine printed to stdout/stderr so far (up to and
         /// including the URL line; the "paste the code" prompt may arrive
         /// with it). The client prints this verbatim, exactly once.
         prompt_lines: Vec<String>,
     },
 }
 
-/// Result of a successful code submission: the tail of agy's post-code
-/// output. agy has already written the credential files into its own home
+/// Result of a successful code submission: the tail of the engine's post-code
+/// output. antigravity has already written the credential files into its own home
 /// -- the server (and this struct) carry no credential bytes.
 #[derive(Debug)]
 pub struct AuthResult {
-    /// agy's stdout after the code was submitted (the start response
+    /// The engine that owns the flow.
+    pub engine: String,
+    /// The engine's stdout after the code was submitted (the start response
     /// already carried the earlier lines, so they are not repeated).
     pub stdout_lines: Vec<String>,
-    /// agy's stderr after the code was submitted (may be empty).
+    /// The engine's stderr after the code was submitted (may be empty).
     pub stderr_lines: Vec<String>,
 }
 
-/// One in-progress OAuth flow: the agy child, the PTY master we keep to
+/// One in-progress OAuth flow: the antigravity child, the PTY master we keep to
 /// write the code into the child's stdin, the home the child ran with
-/// (where agy writes the finished credentials), and the captured
+/// (where antigravity writes the finished credentials), and the captured
 /// stdout/stderr transcripts.
 struct InProgress {
     child: Mutex<Child>,
@@ -138,20 +147,20 @@ struct InProgress {
     /// `submit_code`).
     _tracked: crate::core::reaper::TrackedChild,
     /// Parent side of the PTY the child's stdin is attached to. Writing a
-    /// line here delivers it to agy's stdin. Kept open for the flow's
-    /// whole life (closing it would hang up agy's terminal); dropped when
+    /// line here delivers it to antigravity's stdin. Kept open for the flow's
+    /// whole life (closing it would hang up antigravity's terminal); dropped when
     /// the flow ends.
     pty_master: OwnedFd,
     out_lines: Arc<Mutex<Vec<String>>>,
     err_lines: Arc<Mutex<Vec<String>>>,
-    /// The home the child ran with (agy's `$HOME`): where agy writes the
+    /// The home the child ran with (antigravity's `$HOME`): where antigravity writes the
     /// finished credentials (the success check in `submit_code`).
     home: PathBuf,
     /// When the flow was parked in the slot (URL captured, awaiting code).
     parked_at: Instant,
 }
 
-/// Owns the server process's at-most-one in-progress agy OAuth flow.
+/// Owns the server process's at-most-one in-progress antigravity OAuth flow.
 /// One global instance is created by the API server at startup and shared
 /// as an axum extension.
 pub struct AuthManager {
@@ -187,7 +196,7 @@ impl AuthManager {
     }
 
     /// Clears the slot when the flow is over: the child has already
-    /// exited (agy's own code timeout, a crash, an external kill -- the
+    /// exited (antigravity's own code timeout, a crash, an external kill -- the
     /// flow is ended the moment the child dies, regardless of age), or the
     /// child is still alive but parked past the parked deadline (the
     /// client abandoned it, e.g. bailed out before submitting the code):
@@ -214,7 +223,7 @@ impl AuthManager {
     ///
     /// No-op ([`AuthStart::AlreadyAuthenticated`]) when the server's own
     /// `$HOME/.gemini/oauth_creds.json` already carries a valid
-    /// `refresh_token`; otherwise spawns the agy OAuth child and waits for
+    /// `refresh_token`; otherwise spawns the antigravity OAuth child and waits for
     /// its URL (see the module docs for the full flow).
     pub fn start(&self, config: &Config) -> Result<AuthStart> {
         let home = dirs::home_dir();
@@ -238,17 +247,17 @@ impl AuthManager {
             .or_else(dirs::home_dir)
             .context("could not determine the server home directory (HOME) for the auth flow")?;
 
-        // agy refuses to run the interactive OAuth flow with a plain
+        // antigravity refuses to run the interactive OAuth flow with a plain
         // pipe on stdin: it polls for input, sees none, and bails with
-        // "authentication required. Run 'agy' to log in, then retry."
-        // (verified against agy 1.2.13: TTY stdin or an immediately
+        // "authentication required. Run 'antigravity' to log in, then retry."
+        // (verified against antigravity 1.2.13: TTY stdin or an immediately
         // readable stdin enters the flow; an idle pipe does not). The
         // child therefore gets a PTY slave as stdin -- it sees a TTY,
         // prints the OAuth URL and blocks reading the code. stdout and
         // stderr stay plain pipes so the transcripts have no terminal
         // rendering (the line reader still strips stray escapes).
         let (pty_master, pty_slave) = open_auth_pty()?;
-        let mut cmd = Command::new(config.agy_path.clone());
+        let mut cmd = Command::new(config.antigravity_path.clone());
         cmd.args(["--print", "agent-run auth"])
             .env_clear()
             .envs(auth_env(&home_path, config))
@@ -259,11 +268,11 @@ impl AuthManager {
         // Own session + process group (same pattern as the job runner's
         // detached spawn) so the deadline kills reach the whole child tree.
         crate::core::runner::detached_session(&mut cmd);
-        let mut child =
-            crate::core::spawn::spawn_command_tracked(&mut cmd, "agy").with_context(|| {
+        let mut child = crate::core::spawn::spawn_command_tracked(&mut cmd, "antigravity")
+            .with_context(|| {
                 format!(
-                    "Failed to spawn agy for the auth flow (configured path: {})",
-                    config.agy_path.display()
+                    "Failed to spawn antigravity for the auth flow (configured path: {})",
+                    config.antigravity_path.display()
                 )
             })?;
         // Register the child with the in-server zombie reaper for the whole
@@ -287,7 +296,7 @@ impl AuthManager {
         // The transcript is still growing, so the http:// fallback of
         // `extract_url` is only trusted once it has been quiet for
         // HTTP_FALLBACK_QUIET (or the child exited, or the deadline hits):
-        // an early plain-http line must not shadow the https URL that agy
+        // an early plain-http line must not shadow the https URL that antigravity
         // prints later. An https:// URL is always accepted immediately.
         let deadline = Instant::now() + self.url_timeout;
         let mut last_len = 0;
@@ -308,13 +317,13 @@ impl AuthManager {
                         break url;
                     }
                     bail!(
-                        "agy exited before printing the OAuth URL (exit code {}):\n{}",
+                        "antigravity exited before printing the OAuth URL (exit code {}):\n{}",
                         status.code().unwrap_or(-1),
                         all.join("\n")
                     );
                 }
                 Ok(None) => {}
-                Err(e) => bail!("Failed to poll the agy auth child: {e}"),
+                Err(e) => bail!("Failed to poll the antigravity auth child: {e}"),
             }
             if all.len() != last_len {
                 last_len = all.len();
@@ -334,7 +343,7 @@ impl AuthManager {
                 match extract_url(&transcript(&out_lines, &err_lines)) {
                     Some(url) => break url,
                     None => bail!(
-                        "Auth flow timed out waiting for the OAuth URL ({}s). agy output so far:\n{}",
+                        "Auth flow timed out waiting for the OAuth URL ({}s). antigravity output so far:\n{}",
                         self.url_timeout.as_secs(),
                         transcript(&out_lines, &err_lines).join("\n")
                     ),
@@ -366,12 +375,14 @@ impl AuthManager {
         *slot = Some(in_progress);
         Ok(AuthStart::Pending {
             oauth_url: url,
+            engine: "antigravity".to_string(),
+            code: None,
             prompt_lines,
         })
     }
 
     /// Submits the user's code to the in-progress flow and waits for the
-    /// exchange to finish (see the module docs). Success = agy's own
+    /// exchange to finish (see the module docs). Success = antigravity's own
     /// credential write lands in the flow's home, or exit 0 AND the
     /// success marker (secondary signal); a still-running child is killed
     /// when the credentials land first. The slot is cleared on every exit
@@ -384,7 +395,7 @@ impl AuthManager {
         };
 
         // A flow is ended the moment its child exits: probe before
-        // touching the PTY so a dead child (agy's own code timeout, a
+        // touching the PTY so a dead child (antigravity's own code timeout, a
         // crash, an external kill) bails immediately with the exit code
         // and the transcript -- no CODE_TIMEOUT wait on a corpse.
         match in_progress.child.lock().unwrap().try_wait() {
@@ -392,12 +403,12 @@ impl AuthManager {
                 let exit_code = status.code().unwrap_or(-1);
                 thread::sleep(DRAIN_INTERVAL);
                 bail!(
-                    "authentication flow already ended (agy exited with code {exit_code}): {}",
+                    "authentication flow already ended (antigravity exited with code {exit_code}): {}",
                     transcript(&in_progress.out_lines, &in_progress.err_lines).join("\n")
                 );
             }
             Ok(None) => {}
-            Err(e) => bail!("Failed to wait on the agy auth child: {e}"),
+            Err(e) => bail!("Failed to wait on the antigravity auth child: {e}"),
         }
 
         // Parked past the deadline while the child is still alive: the
@@ -408,12 +419,12 @@ impl AuthManager {
             return Err(no_flow_error());
         }
 
-        // 1. Hand the code to agy: write the line to the PTY master,
-        //    which delivers it to agy's stdin (canonical line discipline:
-        //    agy's read returns the line at the newline). The master
-        //    stays open afterwards -- agy reads one line and proceeds;
+        // 1. Hand the code to antigravity: write the line to the PTY master,
+        //    which delivers it to antigravity's stdin (canonical line discipline:
+        //    antigravity's read returns the line at the newline). The master
+        //    stays open afterwards -- antigravity reads one line and proceeds;
         //    closing the PTY would hang up its terminal. A failed write
-        //    (agy already gave up) is fine: the exit status decides the
+        //    (antigravity already gave up) is fine: the exit status decides the
         //    outcome below. `pre_out`/`pre_err` mark where the
         //    client-visible transcript begins (everything before it was
         //    already sent in the start response).
@@ -423,7 +434,7 @@ impl AuthManager {
         let mut written = 0usize;
         while written < code_line.len() {
             // SAFETY: `pty_master` is a valid, open fd and the buffer
-            // outlives the call. n <= 0 (agy already hung up) breaks the
+            // outlives the call. n <= 0 (antigravity already hung up) breaks the
             // loop; the exit status below decides the outcome.
             let n = unsafe {
                 libc::write(
@@ -441,12 +452,12 @@ impl AuthManager {
         // 2. Wait for the exchange to finish (deadline: code_timeout).
         // Two win conditions, polled each iteration: the child exits, or
         // the credential blob lands in the flow's home. The blob
-        // (`antigravity-cli/antigravity-oauth-token`) is the pod agy's
+        // (`antigravity-cli/antigravity-oauth-token`) is the pod antigravity's
         // only credential write (and the LAST write of fixtures that
-        // write both layouts), so it is the signal that agy's write
+        // write both layouts), so it is the signal that antigravity's write
         // burst is complete; breaking on the earlier `oauth_creds.json`
         // would kill the child mid-burst and leave the blob missing.
-        // The local agy layout (oauth_creds.json, no blob) exits 0 on
+        // The local antigravity layout (oauth_creds.json, no blob) exits 0 on
         // its own, so the child-exit path still covers it via the
         // "authentication completed" marker / credentials check below.
         let deadline = Instant::now() + self.code_timeout;
@@ -454,16 +465,16 @@ impl AuthManager {
             match in_progress.child.lock().unwrap().try_wait() {
                 Ok(Some(status)) => break Some(status),
                 Ok(None) => {}
-                Err(e) => bail!("Failed to wait on the agy auth child: {e}"),
+                Err(e) => bail!("Failed to wait on the antigravity auth child: {e}"),
             }
             if token_blob_present(&in_progress.home) {
-                break None; // the credential blob (agy's final write) landed
+                break None; // the credential blob (antigravity's final write) landed
             }
             if Instant::now() >= deadline {
                 kill_child_tree(&mut in_progress.child.lock().unwrap());
                 thread::sleep(DRAIN_INTERVAL);
                 bail!(
-                    "Auth flow timed out waiting for agy to finish ({}s)",
+                    "Auth flow timed out waiting for antigravity to finish ({}s)",
                     self.code_timeout.as_secs()
                 );
             }
@@ -483,13 +494,13 @@ impl AuthManager {
             }
         };
 
-        // Give the line readers a moment to deliver the last bytes agy
+        // Give the line readers a moment to deliver the last bytes antigravity
         // wrote before the pipe closed.
         thread::sleep(DRAIN_INTERVAL);
         let out_transcript = read_lines(&in_progress.out_lines);
         let err_transcript = read_lines(&in_progress.err_lines);
 
-        // 4. Success = the home now holds valid credentials, or agy
+        // 4. Success = the home now holds valid credentials, or antigravity
         //    exited 0 with the success marker in the transcript.
         let success = match &child_exited {
             None => true,
@@ -514,10 +525,12 @@ impl AuthManager {
             let mut tail = stdout_lines;
             tail.extend(stderr_lines);
             let mut message = if exit_code == 0 {
-                "agy exited 0 without printing the success marker (authentication did not complete)"
+                "antigravity exited 0 without printing the success marker (authentication did not complete)"
                     .to_string()
             } else {
-                format!("agy exited with code {exit_code} without completing authentication")
+                format!(
+                    "antigravity exited with code {exit_code} without completing authentication"
+                )
             };
             if !tail.is_empty() {
                 message.push_str(&format!(
@@ -529,12 +542,13 @@ impl AuthManager {
         }
 
         Ok(AuthResult {
+            engine: "antigravity".to_string(),
             stdout_lines,
             stderr_lines,
         })
     }
 
-    /// Cancels the in-progress flow: kills the agy child tree (SIGTERM,
+    /// Cancels the in-progress flow: kills the antigravity child tree (SIGTERM,
     /// 2 s grace, SIGKILL) and clears the slot so a fresh flow can start.
     /// A flow whose child has already exited is simply cleared. No flow in
     /// progress -> the same error as [`submit_code`]'s no-flow case (the
@@ -567,20 +581,20 @@ fn in_progress_conflict() -> anyhow::Error {
     .into()
 }
 
-/// Whether `home` already holds valid agy OAuth credentials. Two
+/// Whether `home` already holds valid antigravity OAuth credentials. Two
 /// observed layouts:
 /// - `$HOME/.gemini/oauth_creds.json` parses as JSON and carries a
-///   non-empty `refresh_token` (the local-user agy layout), OR
+///   non-empty `refresh_token` (the local-user antigravity layout), OR
 /// - `$HOME/.gemini/antigravity-cli/antigravity-oauth-token` exists and
-///   is non-empty (the pod agy layout: the OAuth exchange writes the
+///   is non-empty (the pod antigravity layout: the OAuth exchange writes the
 ///   0600 token blob there and NO oauth_creds.json at all).
 pub fn credentials_valid(home: &Path) -> bool {
     oauth_creds_valid(home) || token_blob_present(home)
 }
 
-/// The pod agy layout: the OAuth exchange writes the 0600 token blob to
+/// The pod antigravity layout: the OAuth exchange writes the 0600 token blob to
 /// `$HOME/.gemini/antigravity-cli/antigravity-oauth-token` (and no
-/// oauth_creds.json at all). This is the LAST file agy writes, so its
+/// oauth_creds.json at all). This is the LAST file antigravity writes, so its
 /// presence (non-empty) doubles as a barrier on the whole write burst:
 /// the wait loop in `submit_code` breaks on it before killing the child.
 fn token_blob_present(home: &Path) -> bool {
@@ -607,20 +621,26 @@ fn oauth_creds_valid(home: &Path) -> bool {
         .is_some_and(|token| !token.is_empty())
 }
 
-/// Whether the server process's own home (`$HOME`) already holds valid agy
-/// credentials (the `GET /auth/status` answer; no agy spawn).
+/// Whether the server process's own home (`$HOME`) already holds valid antigravity
+/// credentials (the `GET /auth/status` answer; no antigravity spawn).
 pub fn server_credentials_valid() -> bool {
     dirs::home_dir().is_some_and(|home| credentials_valid(&home))
 }
 
-/// The minimal environment for the auth child: PATH/HOME/TERM/LANG plus the
+/// The minimal environment for an auth child: PATH/HOME/TERM/LANG plus the
 /// resolved proxy variables (see [`crate::core::proxy::resolved_proxy_env`]).
 /// Deliberately NO git credentials (no GH tokens) and NO hindsight vars --
 /// the child may only do OAuth. The proxy variables are re-injected because
 /// the child runs with `env_clear()`: without them the OAuth token exchange
-/// could not reach an agy backend that sits behind a proxy, even though job
-/// children in the same deployment get the proxy via their inherited env.
-fn auth_env(home: &Path, config: &Config) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+/// could not reach an engine backend that sits behind a proxy, even though
+/// job children in the same deployment get the proxy via their inherited env.
+///
+/// This is the engine-neutral auth environment: any engine's NATIVE login
+/// child (antigravity, opencode, ...) runs with it.
+pub fn auth_flow_env(
+    home: &Path,
+    config: &Config,
+) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
     let mut env = Vec::new();
     for var in ["PATH", "TERM", "LANG"] {
         if let Ok(value) = std::env::var(var) {
@@ -645,11 +665,16 @@ fn auth_env(home: &Path, config: &Config) -> Vec<(std::ffi::OsString, std::ffi::
     env
 }
 
+/// Alias kept for the antigravity flow (which historically called `auth_env`).
+fn auth_env(home: &Path, config: &Config) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+    auth_flow_env(home, config)
+}
+
 /// Allocates a pseudoterminal and returns `(master, slave)`.
 ///
-/// agy refuses to run its interactive OAuth flow when stdin is a plain
+/// antigravity refuses to run its interactive OAuth flow when stdin is a plain
 /// pipe (it polls stdin, sees no data, and bails with "authentication
-/// required. Run 'agy' to log in, then retry."). Giving the child a real
+/// required. Run 'antigravity' to log in, then retry."). Giving the child a real
 /// TTY on stdin (the PTY slave) makes it enter the interactive flow: it
 /// prints the OAuth URL and blocks reading the code. The parent keeps the
 /// master to write the code back.
@@ -658,7 +683,7 @@ fn open_auth_pty() -> Result<(OwnedFd, OwnedFd)> {
     let raw_master = unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY) };
     if raw_master < 0 {
         bail!(
-            "could not allocate a PTY for the agy auth flow (posix_openpt: {}); \
+            "could not allocate a PTY for the antigravity auth flow (posix_openpt: {}); \
              the container must expose /dev/ptmx",
             IoError::last_os_error()
         );
@@ -877,13 +902,13 @@ mod tests {
     use std::path::PathBuf;
     use tempfile::tempdir;
 
-    fn test_config(tmp: &Path, agy: &Path) -> Config {
+    fn test_config(tmp: &Path, antigravity: &Path) -> Config {
         Config {
             repos_root: tmp.join("ws").join(".agent-repos"),
             workspace_root: tmp.join("ws"),
             state_root: tmp.join("state"),
-            agy_path: agy.to_path_buf(),
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            antigravity_path: antigravity.to_path_buf(),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         }
@@ -897,159 +922,159 @@ mod tests {
         manager(Duration::from_secs(5), Duration::from_secs(5))
     }
 
-    /// Fake `agy` for the happy path: banner + OAuth URL + paste prompt,
+    /// Fake `antigravity` for the happy path: banner + OAuth URL + paste prompt,
     /// reads one line from stdin, prints the success markers, writes the
-    /// three credential files into its own `$HOME/.gemini` (agy owns its
-    /// credentials), then keeps running briefly (like the real agy's
+    /// three credential files into its own `$HOME/.gemini` (antigravity owns its
+    /// credentials), then keeps running briefly (like the real antigravity's
     /// post-exchange `--print` prompt) before exiting 0.
-    fn fake_agy_success(tmp: &Path) -> PathBuf {
-        let agy = tmp.join("fake-agy-success");
+    fn fake_antigravity_success(tmp: &Path) -> PathBuf {
+        let antigravity = tmp.join("fake-antigravity-success");
         fs::write(
-            &agy,
+            &antigravity,
             "#!/bin/sh\necho 'Opening the browser for authentication...'\necho 'Please visit https://antigravity.google/auth?session=fake123 and sign in'\necho 'After authenticating, copy the code displayed in the browser and paste it below:'\nread code\necho 'Completing authentication...'\necho 'authentication completed successfully'\nmkdir -p \"$HOME/.gemini/antigravity-cli\"\nprintf '{\"refresh_token\":\"rt-fake\",\"access_token\":\"at-fake\",\"token_type\":\"Bearer\"}' > \"$HOME/.gemini/oauth_creds.json\"\nprintf '[{\"email\":\"dev@example.com\"}]' > \"$HOME/.gemini/google_accounts.json\"\nprintf 'token-fake-bytes' > \"$HOME/.gemini/antigravity-cli/antigravity-oauth-token\"\nsleep 0.2\nexit 0\n",
         )
         .unwrap();
-        fs::set_permissions(&agy, fs::Permissions::from_mode(0o755)).unwrap();
-        agy
+        fs::set_permissions(&antigravity, fs::Permissions::from_mode(0o755)).unwrap();
+        antigravity
     }
 
-    /// Fake `agy` that reads the code, writes ONLY the pod-layout token
+    /// Fake `antigravity` that reads the code, writes ONLY the pod-layout token
     /// file (32 bytes; no oauth_creds.json, no success marker), and then
-    /// sleeps forever (the real agy would now run its `--print` prompt)
+    /// sleeps forever (the real antigravity would now run its `--print` prompt)
     /// -- the credentials-first success path.
-    fn fake_agy_token_only_sleeper(tmp: &Path, pid_file: &Path) -> PathBuf {
-        let agy = tmp.join("fake-agy-token-sleeper");
+    fn fake_antigravity_token_only_sleeper(tmp: &Path, pid_file: &Path) -> PathBuf {
+        let antigravity = tmp.join("fake-antigravity-token-sleeper");
         fs::write(
-            &agy,
+            &antigravity,
             format!(
                 "#!/bin/sh\necho 'Please visit https://antigravity.google/auth?session=token123 and sign in'\necho $$ > {}\nread code\nmkdir -p \"$HOME/.gemini/antigravity-cli\"\nprintf 'token-only-bytes-0123456789abcde' > \"$HOME/.gemini/antigravity-cli/antigravity-oauth-token\"\nsleep 30\n",
                 pid_file.display()
             ),
         )
         .unwrap();
-        fs::set_permissions(&agy, fs::Permissions::from_mode(0o755)).unwrap();
-        agy
+        fs::set_permissions(&antigravity, fs::Permissions::from_mode(0o755)).unwrap();
+        antigravity
     }
 
-    /// Fake `agy` that prints the URL, reads the code, prints an error, and
+    /// Fake `antigravity` that prints the URL, reads the code, prints an error, and
     /// exits 1.
-    fn fake_agy_failure(tmp: &Path) -> PathBuf {
-        let agy = tmp.join("fake-agy-failure");
+    fn fake_antigravity_failure(tmp: &Path) -> PathBuf {
+        let antigravity = tmp.join("fake-antigravity-failure");
         fs::write(
-            &agy,
+            &antigravity,
             "#!/bin/sh\necho 'Please visit https://antigravity.google/auth?session=fail123 and sign in'\nread code\necho 'ERROR: the code was rejected'\nexit 1\n",
         )
         .unwrap();
-        fs::set_permissions(&agy, fs::Permissions::from_mode(0o755)).unwrap();
-        agy
+        fs::set_permissions(&antigravity, fs::Permissions::from_mode(0o755)).unwrap();
+        antigravity
     }
 
-    /// Fake `agy` that prints the URL, reads the code, writes a credential
+    /// Fake `antigravity` that prints the URL, reads the code, writes a credential
     /// file, exits 0 -- but WITHOUT the success marker (success must
     /// require the marker, not just exit 0).
-    fn fake_agy_no_marker(tmp: &Path) -> PathBuf {
-        let agy = tmp.join("fake-agy-no-marker");
+    fn fake_antigravity_no_marker(tmp: &Path) -> PathBuf {
+        let antigravity = tmp.join("fake-antigravity-no-marker");
         fs::write(
-            &agy,
+            &antigravity,
             "#!/bin/sh\necho 'Please visit https://antigravity.google/auth?session=nomarker'\nread code\nmkdir -p \"$HOME/.gemini\"\nprintf '{\"refresh_token\":\"\"}' > \"$HOME/.gemini/oauth_creds.json\"\necho 'done, but no marker'\nexit 0\n",
         )
         .unwrap();
-        fs::set_permissions(&agy, fs::Permissions::from_mode(0o755)).unwrap();
-        agy
+        fs::set_permissions(&antigravity, fs::Permissions::from_mode(0o755)).unwrap();
+        antigravity
     }
 
-    /// Fake `agy` that only sleeps (never prints a URL) and records its own
+    /// Fake `antigravity` that only sleeps (never prints a URL) and records its own
     /// PID first (the tests assert the kill actually reached it).
-    fn fake_agy_sleeper(tmp: &Path, pid_file: &Path) -> PathBuf {
-        let agy = tmp.join("fake-agy-sleeper");
+    fn fake_antigravity_sleeper(tmp: &Path, pid_file: &Path) -> PathBuf {
+        let antigravity = tmp.join("fake-antigravity-sleeper");
         fs::write(
-            &agy,
+            &antigravity,
             format!("#!/bin/sh\necho $$ > {}\nsleep 30\n", pid_file.display()),
         )
         .unwrap();
-        fs::set_permissions(&agy, fs::Permissions::from_mode(0o755)).unwrap();
-        agy
+        fs::set_permissions(&antigravity, fs::Permissions::from_mode(0o755)).unwrap();
+        antigravity
     }
 
-    /// Fake `agy` that prints the URL, records its PID, and sleeps
+    /// Fake `antigravity` that prints the URL, records its PID, and sleeps
     /// (ignoring stdin) -- the in-progress / code-timeout kill paths.
-    fn fake_agy_url_sleeper(tmp: &Path, pid_file: &Path) -> PathBuf {
-        let agy = tmp.join("fake-agy-url-sleeper");
+    fn fake_antigravity_url_sleeper(tmp: &Path, pid_file: &Path) -> PathBuf {
+        let antigravity = tmp.join("fake-antigravity-url-sleeper");
         fs::write(
-            &agy,
+            &antigravity,
             format!(
                 "#!/bin/sh\necho 'Please visit https://antigravity.google/auth?session=sleep123 and sign in'\necho $$ > {}\nsleep 30\n",
                 pid_file.display()
             ),
         )
         .unwrap();
-        fs::set_permissions(&agy, fs::Permissions::from_mode(0o755)).unwrap();
-        agy
+        fs::set_permissions(&antigravity, fs::Permissions::from_mode(0o755)).unwrap();
+        antigravity
     }
 
-    /// Fake `agy` that dumps the git/hindsight-relevant environment it was
+    /// Fake `antigravity` that dumps the git/hindsight-relevant environment it was
     /// spawned with, prints a URL, records its PID, and sleeps (the
     /// minimal-env assertion + a parked child to kill).
-    fn fake_agy_env_sleeper(tmp: &Path, pid_file: &Path) -> PathBuf {
-        let agy = tmp.join("fake-agy-env-sleeper");
+    fn fake_antigravity_env_sleeper(tmp: &Path, pid_file: &Path) -> PathBuf {
+        let antigravity = tmp.join("fake-antigravity-env-sleeper");
         fs::write(
-            &agy,
+            &antigravity,
             format!(
                 "#!/bin/sh\necho \"GH=[$(printenv AGENT_RUN_TEST_GH_TOKEN || true)]\"\necho \"HINDSIGHT=[$(printenv AGENT_RUN_TEST_HINDSIGHT_URL || true)]\"\necho \"HOME=$HOME\"\necho 'visit https://envcheck.example/auth now'\necho $$ > {}\nsleep 30\n",
                 pid_file.display()
             ),
         )
         .unwrap();
-        fs::set_permissions(&agy, fs::Permissions::from_mode(0o755)).unwrap();
-        agy
+        fs::set_permissions(&antigravity, fs::Permissions::from_mode(0o755)).unwrap();
+        antigravity
     }
 
-    /// Fake `agy` for the URL-priority races: prints an early plain-http
+    /// Fake `antigravity` for the URL-priority races: prints an early plain-http
     /// URL, then (optionally, when `delay_s` is set) prints the https URL
     /// only after `delay_s` seconds so any single early poll sees only the
     /// http line. Records its PID so the test can kill the parked child.
-    fn fake_agy_mixed_urls(
+    fn fake_antigravity_mixed_urls(
         tmp: &Path,
         name: &str,
         pid_file: &Path,
         https_delay_s: Option<&str>,
     ) -> PathBuf {
-        let agy = tmp.join(name);
+        let antigravity = tmp.join(name);
         let https_line = match https_delay_s {
             Some(delay) => format!("sleep {delay}\necho 'visit https://secure.example/auth'"),
             None => "echo 'visit https://secure.example/auth'".to_string(),
         };
         fs::write(
-            &agy,
+            &antigravity,
             format!(
                 "#!/bin/sh\necho 'see http://plain.example/cb'\n{https_line}\necho $$ > {}\nsleep 30\n",
                 pid_file.display()
             ),
         )
         .unwrap();
-        fs::set_permissions(&agy, fs::Permissions::from_mode(0o755)).unwrap();
-        agy
+        fs::set_permissions(&antigravity, fs::Permissions::from_mode(0o755)).unwrap();
+        antigravity
     }
 
-    /// Fake `agy` that prints ONLY a plain-http URL and then sleeps: the
+    /// Fake `antigravity` that prints ONLY a plain-http URL and then sleeps: the
     /// http fallback must be accepted once the transcript has been quiet
     /// for a settle window. Records its PID so the test can kill the
     /// parked child.
-    fn fake_agy_http_only_sleeper(tmp: &Path, pid_file: &Path) -> PathBuf {
-        let agy = tmp.join("fake-agy-http-only");
+    fn fake_antigravity_http_only_sleeper(tmp: &Path, pid_file: &Path) -> PathBuf {
+        let antigravity = tmp.join("fake-antigravity-http-only");
         fs::write(
-            &agy,
+            &antigravity,
             format!(
                 "#!/bin/sh\necho 'visit http://plain.example/auth'\necho $$ > {}\nsleep 30\n",
                 pid_file.display()
             ),
         )
         .unwrap();
-        fs::set_permissions(&agy, fs::Permissions::from_mode(0o755)).unwrap();
-        agy
+        fs::set_permissions(&antigravity, fs::Permissions::from_mode(0o755)).unwrap();
+        antigravity
     }
 
-    /// Polls until `path` exists and is non-empty (the fake agy writes
+    /// Polls until `path` exists and is non-empty (the fake antigravity writes
     /// asynchronously and its writes may land after the flow call
     /// returned), up to 10 s in 20 ms steps.
     fn wait_for_file(path: &Path) -> String {
@@ -1062,7 +1087,7 @@ mod tests {
             }
             assert!(
                 Instant::now() < deadline,
-                "file {} never appeared (or stayed empty) within 10 s: the async agy write did not land",
+                "file {} never appeared (or stayed empty) within 10 s: the async antigravity write did not land",
                 path.display()
             );
             thread::sleep(Duration::from_millis(20));
@@ -1083,7 +1108,7 @@ mod tests {
             }
             assert!(
                 Instant::now() < deadline,
-                "token file {} did not reach {} bytes in time (async agy write race)",
+                "token file {} did not reach {} bytes in time (async antigravity write race)",
                 path.display(),
                 expected_len
             );
@@ -1103,22 +1128,22 @@ mod tests {
         }
     }
 
-    /// Fake `agy` that prints the URL, records its PID, sleeps briefly
+    /// Fake `antigravity` that prints the URL, records its PID, sleeps briefly
     /// (so the URL is captured first), and exits non-zero on its own --
-    /// agy's internal timeout / a crash: the child dies while the flow is
+    /// antigravity's internal timeout / a crash: the child dies while the flow is
     /// parked.
-    fn fake_agy_url_dead(tmp: &Path, pid_file: &Path) -> PathBuf {
-        let agy = tmp.join("fake-agy-url-dead");
+    fn fake_antigravity_url_dead(tmp: &Path, pid_file: &Path) -> PathBuf {
+        let antigravity = tmp.join("fake-antigravity-url-dead");
         fs::write(
-            &agy,
+            &antigravity,
             format!(
                 "#!/bin/sh\necho 'Please visit https://antigravity.google/auth?session=dead123 and sign in'\necho $$ > {}\nsleep 0.3\nexit 1\n",
                 pid_file.display()
             ),
         )
         .unwrap();
-        fs::set_permissions(&agy, fs::Permissions::from_mode(0o755)).unwrap();
-        agy
+        fs::set_permissions(&antigravity, fs::Permissions::from_mode(0o755)).unwrap();
+        antigravity
     }
 
     /// Waits until the process has exited: gone from /proc, or a zombie
@@ -1157,6 +1182,7 @@ mod tests {
             AuthStart::Pending {
                 oauth_url,
                 prompt_lines,
+                ..
             } => (oauth_url, prompt_lines),
             other => panic!("expected an in-progress flow, got {other:?}"),
         }
@@ -1352,18 +1378,18 @@ mod tests {
         let home = tmp.path().join("home");
         fs::create_dir_all(&home).unwrap();
         let pid_file = tmp.path().join("proxy.pid");
-        let agy = tmp.path().join("fake-agy-proxy");
+        let antigravity = tmp.path().join("fake-antigravity-proxy");
         fs::write(
-            &agy,
+            &antigravity,
             format!(
                 "#!/bin/sh\necho \"PROXY=[$(printenv HTTPS_PROXY || true)]\"\necho \"NOPROXY=[$(printenv NO_PROXY || true)]\"\necho 'visit https://proxycheck.example/auth now'\necho $$ > {}\nsleep 30\n",
                 pid_file.display()
             ),
         )
         .unwrap();
-        fs::set_permissions(&agy, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&antigravity, fs::Permissions::from_mode(0o755)).unwrap();
 
-        let mut config = test_config(tmp.path(), &agy);
+        let mut config = test_config(tmp.path(), &antigravity);
         config.https_proxy = Some("http://auth-proxy:8443".to_string());
         let mgr = manager(Duration::from_secs(5), Duration::from_millis(300));
 
@@ -1390,17 +1416,17 @@ mod tests {
             .expect_err("sleeper must time out on the code deadline");
         assert!(
             err.to_string()
-                .contains("timed out waiting for agy to finish"),
+                .contains("timed out waiting for antigravity to finish"),
             "unexpected: {err}"
         );
         wait_for_pid_gone(wait_for_file(&pid_file).parse().unwrap());
     }
 
-    // -- flow (fake agy only) -------------------------------------------------
+    // -- flow (fake antigravity only) -------------------------------------------------
 
     /// Regression: an early plain-http line must not be returned as the
     /// OAuth URL on an early poll while the transcript is still growing.
-    /// The fake agy prints `http://plain.example/cb` first and only 0.3 s
+    /// The fake antigravity prints `http://plain.example/cb` first and only 0.3 s
     /// later prints the https URL -- with the 50 ms poll cadence (and
     /// especially under CPU load) an early poll is guaranteed to see only
     /// the http line, but the wait must keep going until the https URL
@@ -1411,8 +1437,13 @@ mod tests {
         let home = tmp.path().join("home");
         fs::create_dir_all(&home).unwrap();
         let pid_file = tmp.path().join("mixed.pid");
-        let agy = fake_agy_mixed_urls(tmp.path(), "fake-agy-mixed", &pid_file, Some("0.3"));
-        let config = test_config(tmp.path(), &agy);
+        let antigravity = fake_antigravity_mixed_urls(
+            tmp.path(),
+            "fake-antigravity-mixed",
+            &pid_file,
+            Some("0.3"),
+        );
+        let config = test_config(tmp.path(), &antigravity);
         let mgr = manager(Duration::from_secs(5), Duration::from_millis(300));
 
         let (url, _) = start_pending(&mgr, &config, &home);
@@ -1423,7 +1454,7 @@ mod tests {
             .expect_err("sleeper must time out on the code deadline");
         assert!(
             err.to_string()
-                .contains("timed out waiting for agy to finish"),
+                .contains("timed out waiting for antigravity to finish"),
             "unexpected: {err}"
         );
         wait_for_pid_gone(wait_for_file(&pid_file).parse().unwrap());
@@ -1440,8 +1471,8 @@ mod tests {
         let home = tmp.path().join("home");
         fs::create_dir_all(&home).unwrap();
         let pid_file = tmp.path().join("http-only.pid");
-        let agy = fake_agy_http_only_sleeper(tmp.path(), &pid_file);
-        let config = test_config(tmp.path(), &agy);
+        let antigravity = fake_antigravity_http_only_sleeper(tmp.path(), &pid_file);
+        let config = test_config(tmp.path(), &antigravity);
         let mgr = manager(Duration::from_secs(3), Duration::from_millis(300));
 
         let (url, _) = start_pending(&mgr, &config, &home);
@@ -1452,15 +1483,15 @@ mod tests {
             .expect_err("sleeper must time out on the code deadline");
         assert!(
             err.to_string()
-                .contains("timed out waiting for agy to finish"),
+                .contains("timed out waiting for antigravity to finish"),
             "unexpected: {err}"
         );
         wait_for_pid_gone(wait_for_file(&pid_file).parse().unwrap());
     }
 
     /// Regression for the PTY gate: the auth child must see a TTY on
-    /// stdin (a plain pipe makes agy refuse the OAuth flow entirely:
-    /// "authentication required. Run 'agy' to log in, then retry."). Also
+    /// stdin (a plain pipe makes antigravity refuse the OAuth flow entirely:
+    /// "authentication required. Run 'antigravity' to log in, then retry."). Also
     /// pins that an ANSI-wrapped URL is extracted and reported cleanly,
     /// since a PTY invites terminal rendering.
     #[test]
@@ -1468,15 +1499,15 @@ mod tests {
         let tmp = tempdir().unwrap();
         let home = tmp.path().join("home");
         fs::create_dir_all(&home).unwrap();
-        let agy = tmp.path().join("fake-agy-tty");
+        let antigravity = tmp.path().join("fake-antigravity-tty");
         fs::write(
-            &agy,
+            &antigravity,
             "#!/bin/sh\necho \"STDIN_TTY=$([ -t 0 ] && echo yes || echo no)\"\nprintf '\\033[1;32mPlease visit https://tty.example/auth?session=t1\\033[0m and sign in\\n'\nread code\necho 'authentication completed successfully'\nexit 0\n",
         )
         .unwrap();
-        fs::set_permissions(&agy, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&antigravity, fs::Permissions::from_mode(0o755)).unwrap();
 
-        let config = test_config(tmp.path(), &agy);
+        let config = test_config(tmp.path(), &antigravity);
         let mgr = production_manager();
         let (url, prompt) = start_pending(&mgr, &config, &home);
         assert_eq!(url, "https://tty.example/auth?session=t1");
@@ -1504,8 +1535,8 @@ mod tests {
         std::env::set_var("AGENT_RUN_TEST_GH_TOKEN", "must-not-leak");
         std::env::set_var("AGENT_RUN_TEST_HINDSIGHT_URL", "http://hindsight.test");
         let pid_file = tmp.path().join("sleeper.pid");
-        let agy = fake_agy_env_sleeper(tmp.path(), &pid_file);
-        let config = test_config(tmp.path(), &agy);
+        let antigravity = fake_antigravity_env_sleeper(tmp.path(), &pid_file);
+        let config = test_config(tmp.path(), &antigravity);
         let mgr = manager(Duration::from_secs(5), Duration::from_millis(300));
 
         let (url, prompt_lines) = start_pending(&mgr, &config, &home);
@@ -1531,7 +1562,7 @@ mod tests {
             .expect_err("sleeper must time out on the code deadline");
         assert!(
             err.to_string()
-                .contains("timed out waiting for agy to finish"),
+                .contains("timed out waiting for antigravity to finish"),
             "unexpected: {err}"
         );
         wait_for_pid_gone(wait_for_file(&pid_file).parse().unwrap());
@@ -1550,16 +1581,16 @@ mod tests {
         )
         .unwrap();
 
-        // A sleeper agy proves no child is spawned on the no-op path.
+        // A sleeper antigravity proves no child is spawned on the no-op path.
         let pid_file = tmp.path().join("never.pid");
-        let agy = fake_agy_sleeper(tmp.path(), &pid_file);
-        let config = test_config(tmp.path(), &agy);
+        let antigravity = fake_antigravity_sleeper(tmp.path(), &pid_file);
+        let config = test_config(tmp.path(), &antigravity);
 
         let started = production_manager()
             .start_with_home(&config, Some(&home))
             .expect("start");
         assert!(matches!(started, AuthStart::AlreadyAuthenticated));
-        assert!(!pid_file.exists(), "no agy child on the no-op path");
+        assert!(!pid_file.exists(), "no antigravity child on the no-op path");
         assert!(
             !config.state_root.join("auth").exists(),
             "no state dir created on the no-op path"
@@ -1572,8 +1603,8 @@ mod tests {
         let home = tmp.path().join("home");
         fs::create_dir_all(&home).unwrap();
         let pid_file = tmp.path().join("sleeper.pid");
-        let agy = fake_agy_url_sleeper(tmp.path(), &pid_file);
-        let config = test_config(tmp.path(), &agy);
+        let antigravity = fake_antigravity_url_sleeper(tmp.path(), &pid_file);
+        let config = test_config(tmp.path(), &antigravity);
         let mgr = manager(Duration::from_secs(5), Duration::from_millis(300));
 
         let (url, prompt_lines) = start_pending(&mgr, &config, &home);
@@ -1600,7 +1631,7 @@ mod tests {
             .expect_err("sleeper must time out on the code deadline");
         assert!(
             err.to_string()
-                .contains("timed out waiting for agy to finish"),
+                .contains("timed out waiting for antigravity to finish"),
             "unexpected: {err}"
         );
         wait_for_pid_gone(wait_for_file(&pid_file).parse().unwrap());
@@ -1611,8 +1642,8 @@ mod tests {
         let tmp = tempdir().unwrap();
         let home = tmp.path().join("home"); // empty: no server-side creds
         fs::create_dir_all(&home).unwrap();
-        let agy = fake_agy_success(tmp.path());
-        let config = test_config(tmp.path(), &agy);
+        let antigravity = fake_antigravity_success(tmp.path());
+        let config = test_config(tmp.path(), &antigravity);
         let mgr = production_manager();
 
         let (url, prompt_lines) = start_pending(&mgr, &config, &home);
@@ -1638,7 +1669,7 @@ mod tests {
             "start-phase lines must not repeat in the submit output: {result:?}"
         );
 
-        // agy wrote the credential files ITSELF, into its own home -- the
+        // antigravity wrote the credential files ITSELF, into its own home -- the
         // result carries no file bytes (there is nowhere to put them).
         let gemini = home.join(".gemini");
         let creds_path = gemini.join("oauth_creds.json");
@@ -1646,7 +1677,7 @@ mod tests {
         let token_path = gemini
             .join("antigravity-cli")
             .join("antigravity-oauth-token");
-        // agy may write these AFTER submit returns; poll until present.
+        // antigravity may write these AFTER submit returns; poll until present.
         wait_for_file(&creds_path);
         assert_eq!(
             fs::read_to_string(&creds_path).unwrap(),
@@ -1669,14 +1700,14 @@ mod tests {
         let tmp = tempdir().unwrap();
         let home = tmp.path().join("home"); // empty: no server-side creds
         fs::create_dir_all(&home).unwrap();
-        let agy = fake_agy_success(tmp.path());
-        let config = test_config(tmp.path(), &agy);
+        let antigravity = fake_antigravity_success(tmp.path());
+        let config = test_config(tmp.path(), &antigravity);
         let mgr = production_manager();
 
         start_pending(&mgr, &config, &home);
         mgr.submit_code("ABC123").expect("submit");
 
-        // agy may still be writing the credential files when submit
+        // antigravity may still be writing the credential files when submit
         // returned; poll until they have landed before the check.
         wait_for_file(&home.join(".gemini").join("oauth_creds.json"));
         wait_for_token_file(
@@ -1686,14 +1717,14 @@ mod tests {
                 .join("antigravity-oauth-token"),
             b"token-fake-bytes".len(),
         );
-        // agy's own write into the home is what authenticates the server:
+        // antigravity's own write into the home is what authenticates the server:
         assert!(
             credentials_valid(&home),
-            "agy's own credential write must make the home authenticated"
+            "antigravity's own credential write must make the home authenticated"
         );
         // ... and the flow is not re-run while the credentials are valid.
         let pid_file = tmp.path().join("second.pid");
-        let sleeper = fake_agy_sleeper(tmp.path(), &pid_file);
+        let sleeper = fake_antigravity_sleeper(tmp.path(), &pid_file);
         let sleeper_config = test_config(tmp.path(), &sleeper);
         let started = mgr
             .start_with_home(&sleeper_config, Some(&home))
@@ -1704,7 +1735,7 @@ mod tests {
         );
         assert!(
             !pid_file.exists(),
-            "no agy child on the already-authenticated path"
+            "no antigravity child on the already-authenticated path"
         );
     }
 
@@ -1713,8 +1744,8 @@ mod tests {
         let tmp = tempdir().unwrap();
         let home = tmp.path().join("home");
         fs::create_dir_all(&home).unwrap();
-        let agy = fake_agy_failure(tmp.path());
-        let config = test_config(tmp.path(), &agy);
+        let antigravity = fake_antigravity_failure(tmp.path());
+        let config = test_config(tmp.path(), &antigravity);
         let mgr = production_manager();
 
         start_pending(&mgr, &config, &home);
@@ -1725,7 +1756,7 @@ mod tests {
         assert!(msg.contains("exited with code 1"), "unexpected: {msg}");
         assert!(
             msg.contains("ERROR: the code was rejected"),
-            "agy's output must be surfaced: {msg}"
+            "antigravity's output must be surfaced: {msg}"
         );
         assert!(
             mgr.slot.lock().unwrap().is_none(),
@@ -1738,8 +1769,8 @@ mod tests {
         let tmp = tempdir().unwrap();
         let home = tmp.path().join("home");
         fs::create_dir_all(&home).unwrap();
-        let agy = fake_agy_no_marker(tmp.path());
-        let config = test_config(tmp.path(), &agy);
+        let antigravity = fake_antigravity_no_marker(tmp.path());
+        let config = test_config(tmp.path(), &antigravity);
         let mgr = production_manager();
 
         start_pending(&mgr, &config, &home);
@@ -1754,7 +1785,7 @@ mod tests {
 
         // The slot was cleared: a fresh flow can start.
         let pid_file = tmp.path().join("sleeper.pid");
-        let sleeper = fake_agy_url_sleeper(tmp.path(), &pid_file);
+        let sleeper = fake_antigravity_url_sleeper(tmp.path(), &pid_file);
         let sleeper_config = test_config(tmp.path(), &sleeper);
         let (url, _) = start_pending(&mgr, &sleeper_config, &home);
         assert_eq!(url, "https://antigravity.google/auth?session=sleep123");
@@ -1763,7 +1794,7 @@ mod tests {
             .expect_err("cleanup: sleeper must time out on the code deadline");
         assert!(err
             .to_string()
-            .contains("timed out waiting for agy to finish"));
+            .contains("timed out waiting for antigravity to finish"));
         wait_for_pid_gone(wait_for_file(&pid_file).parse().unwrap());
     }
 
@@ -1785,8 +1816,8 @@ mod tests {
         let home = tmp.path().join("home");
         fs::create_dir_all(&home).unwrap();
         let pid_file = tmp.path().join("sleeper1.pid");
-        let agy = fake_agy_url_sleeper(tmp.path(), &pid_file);
-        let config = test_config(tmp.path(), &agy);
+        let antigravity = fake_antigravity_url_sleeper(tmp.path(), &pid_file);
+        let config = test_config(tmp.path(), &antigravity);
         let mgr = manager(Duration::from_secs(5), Duration::from_millis(300));
 
         start_pending(&mgr, &config, &home);
@@ -1805,14 +1836,14 @@ mod tests {
             .expect_err("sleeper must time out on the code deadline");
         assert!(
             err.to_string()
-                .contains("timed out waiting for agy to finish"),
+                .contains("timed out waiting for antigravity to finish"),
             "unexpected: {err}"
         );
         wait_for_pid_gone(wait_for_file(&pid_file).parse().unwrap());
 
         let pid_file2 = tmp.path().join("sleeper2.pid");
-        let agy2 = fake_agy_url_sleeper(tmp.path(), &pid_file2);
-        let config2 = test_config(tmp.path(), &agy2);
+        let antigravity2 = fake_antigravity_url_sleeper(tmp.path(), &pid_file2);
+        let config2 = test_config(tmp.path(), &antigravity2);
         let (url, _) = start_pending(&mgr, &config2, &home);
         assert_eq!(url, "https://antigravity.google/auth?session=sleep123");
         let _ = mgr.submit_code("x").expect_err("cleanup");
@@ -1824,14 +1855,14 @@ mod tests {
         let tmp = tempdir().unwrap();
         let home = tmp.path().join("home");
         fs::create_dir_all(&home).unwrap();
-        let agy = tmp.path().join("fake-agy-no-url");
+        let antigravity = tmp.path().join("fake-antigravity-no-url");
         fs::write(
-            &agy,
+            &antigravity,
             "#!/bin/sh\necho 'auth disabled in this build'\nexit 3\n",
         )
         .unwrap();
-        fs::set_permissions(&agy, fs::Permissions::from_mode(0o755)).unwrap();
-        let config = test_config(tmp.path(), &agy);
+        fs::set_permissions(&antigravity, fs::Permissions::from_mode(0o755)).unwrap();
+        let config = test_config(tmp.path(), &antigravity);
         let mgr = production_manager();
 
         let err = mgr
@@ -1853,7 +1884,7 @@ mod tests {
 
         // A fresh flow can start after the failure.
         let pid_file = tmp.path().join("sleeper.pid");
-        let sleeper = fake_agy_url_sleeper(tmp.path(), &pid_file);
+        let sleeper = fake_antigravity_url_sleeper(tmp.path(), &pid_file);
         let sleeper_config = test_config(tmp.path(), &sleeper);
         let mgr = manager(Duration::from_secs(5), Duration::from_millis(300));
         let _ = start_pending(&mgr, &sleeper_config, &home);
@@ -1866,17 +1897,17 @@ mod tests {
         let tmp = tempdir().unwrap();
         let home = tmp.path().join("home");
         fs::create_dir_all(&home).unwrap();
-        let config = test_config(tmp.path(), &tmp.path().join("no-such-agy"));
+        let config = test_config(tmp.path(), &tmp.path().join("no-such-antigravity"));
 
         let err = production_manager()
             .start_with_home(&config, Some(&home))
-            .expect_err("missing agy must fail");
+            .expect_err("missing antigravity must fail");
         let msg = err.to_string();
         assert!(
-            msg.contains("Failed to spawn agy for the auth flow"),
+            msg.contains("Failed to spawn antigravity for the auth flow"),
             "unexpected: {msg}"
         );
-        assert!(msg.contains("no-such-agy"), "unexpected: {msg}");
+        assert!(msg.contains("no-such-antigravity"), "unexpected: {msg}");
     }
 
     #[test]
@@ -1885,8 +1916,8 @@ mod tests {
         let home = tmp.path().join("home");
         fs::create_dir_all(&home).unwrap();
         let pid_file = tmp.path().join("sleeper.pid");
-        let agy = fake_agy_sleeper(tmp.path(), &pid_file);
-        let config = test_config(tmp.path(), &agy);
+        let antigravity = fake_antigravity_sleeper(tmp.path(), &pid_file);
+        let config = test_config(tmp.path(), &antigravity);
         let mgr = manager(Duration::from_millis(500), Duration::from_secs(5));
 
         let err = mgr
@@ -1910,8 +1941,8 @@ mod tests {
         let home = tmp.path().join("home");
         fs::create_dir_all(&home).unwrap();
         let pid_file = tmp.path().join("sleeper.pid");
-        let agy = fake_agy_url_sleeper(tmp.path(), &pid_file);
-        let config = test_config(tmp.path(), &agy);
+        let antigravity = fake_antigravity_url_sleeper(tmp.path(), &pid_file);
+        let config = test_config(tmp.path(), &antigravity);
         let mgr = manager(Duration::from_secs(5), Duration::from_millis(500));
 
         start_pending(&mgr, &config, &home);
@@ -1920,7 +1951,7 @@ mod tests {
         let err = mgr.submit_code("ABC").expect_err("code wait must time out");
         assert!(
             err.to_string()
-                .contains("timed out waiting for agy to finish"),
+                .contains("timed out waiting for antigravity to finish"),
             "unexpected: {err}"
         );
         assert!(
@@ -1936,8 +1967,8 @@ mod tests {
         let home = tmp.path().join("home");
         fs::create_dir_all(&home).unwrap();
         let pid_file = tmp.path().join("sleeper1.pid");
-        let agy = fake_agy_url_sleeper(tmp.path(), &pid_file);
-        let config = test_config(tmp.path(), &agy);
+        let antigravity = fake_antigravity_url_sleeper(tmp.path(), &pid_file);
+        let config = test_config(tmp.path(), &antigravity);
         // URL/code deadlines generous; parked deadline tiny (test seam).
         let mut mgr = manager(Duration::from_secs(5), Duration::from_secs(5));
         mgr.parked_timeout = Duration::from_millis(300);
@@ -1958,8 +1989,8 @@ mod tests {
         // abandoned flow and proceeds with a fresh one.
         thread::sleep(Duration::from_millis(400));
         let pid_file2 = tmp.path().join("sleeper2.pid");
-        let agy2 = fake_agy_url_sleeper(tmp.path(), &pid_file2);
-        let config2 = test_config(tmp.path(), &agy2);
+        let antigravity2 = fake_antigravity_url_sleeper(tmp.path(), &pid_file2);
+        let config2 = test_config(tmp.path(), &antigravity2);
         let (url, _) = start_pending(&mgr, &config2, &home);
         assert_eq!(url, "https://antigravity.google/auth?session=sleep123");
         wait_for_pid_gone(pid); // the stale child was killed
@@ -1970,13 +2001,13 @@ mod tests {
             .expect_err("sleeper must time out on the code deadline");
         assert!(err
             .to_string()
-            .contains("timed out waiting for agy to finish"));
+            .contains("timed out waiting for antigravity to finish"));
         wait_for_pid_gone(wait_for_file(&pid_file2).parse().unwrap());
     }
 
     // -- flow lifecycle: dead child / cancel --------------------------------
 
-    /// The parked child dies on its own (agy's own timeout / a crash): the
+    /// The parked child dies on its own (antigravity's own timeout / a crash): the
     /// slot must be cleared automatically, so a second start does NOT
     /// report in-progress -- regardless of the parked deadline.
     #[test]
@@ -1985,8 +2016,8 @@ mod tests {
         let home = tmp.path().join("home");
         fs::create_dir_all(&home).unwrap();
         let pid_file = tmp.path().join("dead.pid");
-        let agy = fake_agy_url_dead(tmp.path(), &pid_file);
-        let config = test_config(tmp.path(), &agy);
+        let antigravity = fake_antigravity_url_dead(tmp.path(), &pid_file);
+        let config = test_config(tmp.path(), &antigravity);
         let mgr = production_manager();
 
         let (url, _) = start_pending(&mgr, &config, &home);
@@ -1996,7 +2027,7 @@ mod tests {
 
         // A fresh flow starts cleanly on the auto-cleared slot.
         let pid_file2 = tmp.path().join("sleeper.pid");
-        let sleeper = fake_agy_url_sleeper(tmp.path(), &pid_file2);
+        let sleeper = fake_antigravity_url_sleeper(tmp.path(), &pid_file2);
         let sleeper_config = test_config(tmp.path(), &sleeper);
         let (url2, _) = start_pending(&mgr, &sleeper_config, &home);
         assert_eq!(url2, "https://antigravity.google/auth?session=sleep123");
@@ -2007,7 +2038,7 @@ mod tests {
             .expect_err("sleeper must time out on the code deadline");
         assert!(
             err.to_string()
-                .contains("timed out waiting for agy to finish"),
+                .contains("timed out waiting for antigravity to finish"),
             "unexpected: {err}"
         );
         wait_for_pid_gone(wait_for_file(&pid_file2).parse().unwrap());
@@ -2022,8 +2053,8 @@ mod tests {
         let home = tmp.path().join("home");
         fs::create_dir_all(&home).unwrap();
         let pid_file = tmp.path().join("dead.pid");
-        let agy = fake_agy_url_dead(tmp.path(), &pid_file);
-        let config = test_config(tmp.path(), &agy);
+        let antigravity = fake_antigravity_url_dead(tmp.path(), &pid_file);
+        let config = test_config(tmp.path(), &antigravity);
         // Generous code deadline: the bail must not wait it out.
         let mgr = manager(Duration::from_secs(5), Duration::from_secs(10));
 
@@ -2042,7 +2073,7 @@ mod tests {
             "must bail immediately (no code-deadline wait), took {elapsed:?}"
         );
         assert!(
-            msg.contains("authentication flow already ended (agy exited with code 1)"),
+            msg.contains("authentication flow already ended (antigravity exited with code 1)"),
             "the exit code must be surfaced: {msg}"
         );
         assert!(
@@ -2063,8 +2094,8 @@ mod tests {
         let home = tmp.path().join("home");
         fs::create_dir_all(&home).unwrap();
         let pid_file = tmp.path().join("sleeper.pid");
-        let agy = fake_agy_url_sleeper(tmp.path(), &pid_file);
-        let config = test_config(tmp.path(), &agy);
+        let antigravity = fake_antigravity_url_sleeper(tmp.path(), &pid_file);
+        let config = test_config(tmp.path(), &antigravity);
         let mgr = production_manager();
 
         start_pending(&mgr, &config, &home);
@@ -2079,8 +2110,8 @@ mod tests {
 
         // A fresh flow can start on the freed slot.
         let pid_file2 = tmp.path().join("sleeper2.pid");
-        let agy2 = fake_agy_url_sleeper(tmp.path(), &pid_file2);
-        let config2 = test_config(tmp.path(), &agy2);
+        let antigravity2 = fake_antigravity_url_sleeper(tmp.path(), &pid_file2);
+        let config2 = test_config(tmp.path(), &antigravity2);
         let (url, _) = start_pending(&mgr, &config2, &home);
         assert_eq!(url, "https://antigravity.google/auth?session=sleep123");
 
@@ -2090,7 +2121,7 @@ mod tests {
             .expect_err("sleeper must time out on the code deadline");
         assert!(
             err.to_string()
-                .contains("timed out waiting for agy to finish"),
+                .contains("timed out waiting for antigravity to finish"),
             "unexpected: {err}"
         );
         wait_for_pid_gone(wait_for_file(&pid_file2).parse().unwrap());
@@ -2106,7 +2137,7 @@ mod tests {
         );
     }
 
-    /// The pod agy writes ONLY the token file (no oauth_creds.json, no
+    /// The pod antigravity writes ONLY the token file (no oauth_creds.json, no
     /// success marker) and then keeps running (its `--print` prompt): the
     /// submit must succeed via the credentials check and kill the
     /// still-running child.
@@ -2116,8 +2147,8 @@ mod tests {
         let home = tmp.path().join("home");
         fs::create_dir_all(&home).unwrap();
         let pid_file = tmp.path().join("token-sleeper.pid");
-        let agy = fake_agy_token_only_sleeper(tmp.path(), &pid_file);
-        let config = test_config(tmp.path(), &agy);
+        let antigravity = fake_antigravity_token_only_sleeper(tmp.path(), &pid_file);
+        let config = test_config(tmp.path(), &antigravity);
         let mgr = production_manager();
 
         start_pending(&mgr, &config, &home);

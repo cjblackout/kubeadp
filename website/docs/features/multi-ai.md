@@ -37,3 +37,7 @@ spec:
     name: team-config
   description: "Run linting and formatting checks"
 ```
+
+## Engines
+
+The engine (`opencode`, `antigravity`, or `claude`) is chosen on the Agent or AgentTemplate with `spec.engine`; a Job and an AgentSession always run the engine of the Agent they reference (there is no per-job or per-session override). Each engine answers its own login flow from the Agent page (OAuth for Antigravity, device code for OpenCode, a terminal flow for Claude Code), and an engine surface another engine would provide answers `501` rather than shelling out to a different engine.

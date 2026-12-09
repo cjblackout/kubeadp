@@ -2,9 +2,9 @@
 # Smoke test for the kubeadp-agent image, run in CI between the final image
 # build and `docker push` (see .github/workflows/build-kubeadp-agent.yml).
 # Covers BOTH old images' checks in one superset:
-#   ai-server:      claude, node, npm, npx, git, tini, code-server (dropped:
+#   previous orchestrator: claude, node, npm, npx, git, tini, code-server (dropped:
 #                   code-server is gone from the image), orchestrator role
-#   agent-run-api:  worker role boot on /healthz, agy, git, curl, gcc, make,
+#   agent-run-api:        worker role boot on /healthz, antigravity, git, curl, gcc, make,
 #                   pkg-config
 #   new:            the role dispatcher (bogus role -> exit 2), agent-run,
 #                   opencode (KA-16: bundled engine CLI), ttyd (version +
@@ -130,7 +130,7 @@ check curl 'curl --version'
 check gcc 'gcc --version'
 check make 'make --version'
 check pkg-config 'pkg-config --version'
-# agy at the core's default agy_path: executable plus --version where it is
+# antigravity at the core's default antigravity_path: executable plus --version where it is
 # supported (it is a Node-backed CLI; --version may fall back to --help).
 check_version agy /usr/local/libexec/agy
 
@@ -248,7 +248,7 @@ fi
 # The 2026.09.10 claude failure mode, generalized: `cp -a` staging kept the
 # symlink but not its target, so it dangled in the final image. Any dangling
 # link in the tool trees fails the build (as in both old smoke tests; the
-# ai-server tree also scanned /home/coder, this image's home is /home/agent).
+# previous orchestrator tree also scanned /home/coder, this image's home is /home/agent).
 out=$(find /usr/local /opt /home/agent -xtype l 2>/dev/null | sort)
 if [ -z "$out" ]; then
   echo "ok symlinks: no dangling symlinks in /usr/local /opt /home/agent"

@@ -1,0 +1,337 @@
+"""Fault-injecting stub for --self-proof.
+
+The stub mimics a BROKEN product: empty lists, empty objects, empty text,
+204 No Content, 501 for every action. It also seeds a fake job that "finished"
+with an empty worktree. Every real case must FAIL against this target; the
+runner fails the whole run if any case passes (proving the case can actually
+detect a product that does nothing).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from typing import Any, Dict, List, Optional, Tuple
+
+from rest import RESTMixin
+from stub_j7 import StubSessionBackend
+from stub_j8 import StubCronBackend
+from truth import PodFS
+
+STUB_POD = "stub-worker-pod"
+STUB_WORKDIR = "/workspace/job"
+
+
+class StubCluster:
+    def get(self, kind: str, name: str, namespace: str) -> Optional[Dict[str, Any]]:
+        if kind.lower() in ("job", "jobs"):
+            return {
+                "apiVersion": "kubeadp.io/v1alpha1",
+                "kind": "Job",
+                "metadata": {"name": name, "namespace": namespace, "uid": "stub-uid"},
+                "spec": {},
+                "status": {
+                    "phase": "Completed",
+                    "jobId": "",
+                    "podName": STUB_POD,
+                    "worker": {"status": "done", "engine": "", "conversationId": "",
+                               "log": "", "response": ""},
+                    "actions": [],
+                },
+            }
+        return {"metadata": {"name": name, "namespace": namespace}, "spec": {}}
+
+    def list(self, kind: str, namespace: str) -> List[Dict[str, Any]]:
+        return []
+
+    def apply(self, obj: Dict[str, Any]) -> Dict[str, Any]:
+        return {"stdout": ""}
+
+    def put(self, obj: Dict[str, Any]) -> Dict[str, Any]:
+        # The broken product does not persist the write: a later get still
+        # answers an empty object, so a case asserting on it fails.
+        return obj
+
+    def delete(self, kind: str, name: str, namespace: str) -> None:
+        # The broken product does not delete: a later get still answers.
+        return None
+
+    def create_job(self, name: str, namespace: str, spec: Dict[str, Any],
+                   scenario: str, engine: str, prompt: str,
+                   max_runtime: Optional[float] = None,
+                   wait_terminal: bool = True) -> Dict[str, Any]:
+        return self.get("job", name, namespace) or {}
+
+    def record_action(self, job: Dict[str, Any], action_type: str, err: str = "") -> str:
+        return ""
+
+    # J3/J4 harness surface: the broken product has none of this, so every
+    # call answers a broken (empty / unlimited) value. A case must FAIL on an
+    # assertion about these, not error on a missing method (which would break
+    # --self-proof, where a case that raises is not a pass).
+    def create_project(self, name: str, namespace: str, spec: Dict[str, Any]) -> Dict[str, Any]:
+        return {"metadata": {"name": name, "namespace": namespace}, "spec": {},
+                "status": {"secrets": [], "agents": [], "conditions": []}}
+
+    def create_agent(self, name: str, namespace: str, spec: Dict[str, Any]) -> Dict[str, Any]:
+        return {"metadata": {"name": name, "namespace": namespace}, "spec": {},
+                "status": {"conditions": []}}
+
+    def list_labeled(self, kind: str, namespace: str, label_key: str,
+                     label_value: str) -> List[Dict[str, Any]]:
+        return []
+
+    def worker_projects(self, agent: str, namespace: str) -> List[Dict[str, Any]]:
+        return []
+
+    def running_count(self, namespace: str, agent: str, except_name: str = "") -> int:
+        return 0
+
+    def first_repo(self, project: Dict[str, Any]) -> Dict[str, Any]:
+        return {}
+
+    def _agent_max(self, namespace: str, spec: Dict[str, Any]) -> int:
+        return 0
+
+    def free_job(self, name: str, namespace: str) -> Dict[str, Any]:
+        return {}
+
+    def dequeue(self, namespace: str, agent: str) -> List[Dict[str, Any]]:
+        return []
+
+    def retry_job(self, job: Dict[str, Any], prompt: str,
+                  engine: Optional[str] = None) -> Dict[str, Any]:
+        return job
+
+    def cancel_retry(self, job: Dict[str, Any]) -> None:
+        return None
+
+    def promote_retry(self, job: Dict[str, Any]) -> Dict[str, Any]:
+        return job
+
+    def fork_job(self, job: Dict[str, Any], namespace: str) -> str:
+        return ""
+
+    def pod_for_job(self, pod_name: str, namespace: str) -> Optional[str]:
+        return STUB_POD
+
+    def worktrees(self, name: str):
+        raise KeyError("stub has no worktrees")
+
+    # J5/J6 harness surface (restart / lost-job / disk): the broken product
+    # answers a broken (zero / unchanged) value so the case FAILS on an
+    # assertion, never errors on a missing method (which would break
+    # --self-proof, where a raising case is not a pass).
+    def disk_stats(self, root: str) -> Dict[str, Any]:
+        return {"total_bytes": 0, "used_bytes": 0, "available_bytes": 0,
+                "used_percent": 0.0}
+
+    def default_disk(self) -> Dict[str, Any]:
+        return {"total_bytes": 0, "used_bytes": 0, "available_bytes": 0,
+                "used_percent": 0.0}
+
+    def restart_worker_job(self, name: str, namespace: str,
+                           persist: bool = True) -> Dict[str, Any]:
+        # The broken product does not re-attach: the job keeps its (wrong)
+        # state, so the restart case fails its assertion about recovery/loss.
+        return self.get("job", name, namespace) or {}
+
+    def stall_abort(self, name: str, namespace: str, attempts: int = 2) -> Dict[str, Any]:
+        # The broken product leaves the stalled job in its (wrong) state.
+        return self.get("job", name, namespace) or {}
+
+    def restart_controller(self) -> None:
+        return None
+
+    def purge_job_row(self, name: str, namespace: str) -> None:
+        return None
+
+
+class StubPodFS(PodFS):
+    """Pod exec truth that answers nothing: no files, empty reads."""
+
+    def __init__(self) -> None:
+        pass
+
+    def read(self, rel: str) -> str:
+        return ""
+
+    def exists(self, rel: str) -> bool:
+        return False
+
+    def list_dir(self, rel: str = ".") -> List[str]:
+        return []
+
+
+class StubREST(RESTMixin):
+    """Every J1 route answers with empty/zero values (a product that does nothing)."""
+
+    def __init__(self, cluster: StubCluster, namespace: str) -> None:
+        self.cluster = cluster
+        self.namespace = namespace
+        self._sessions = StubSessionBackend(namespace)
+        self._cron = StubCronBackend(namespace)
+        # J10: the stub product denies every role-gated mutation and answers
+        # share surfaces broken, so every J10 assertion fails in --self-proof.
+        self._role = "viewer"
+        self._client_ip = "127.0.0.1"
+
+    def _empty_json(self, status: int = 200) -> Tuple[int, Dict[str, str], bytes]:
+        return status, {"Content-Type": "application/json"}, b"{}"
+
+    def _r_cron(self, method: str, path: str, body: Optional[Any],
+                params: Dict[str, str]) -> Tuple[int, Dict[str, str], bytes]:
+        """J8 CronJob routes -> broken (empty) answers (stub_j8)."""
+        b = self._cron
+        if re.match(r"^/api/v1/cronjobs$", path) and method == "GET":
+            res = b.list()
+        elif re.match(r"^/api/v1/namespaces/[^/]+/cronjobs/?$", path):
+            if method == "GET":
+                res = b.list()
+            elif method == "POST":
+                res = b.create(body or {})
+            else:
+                return 405, {}, b"{}"
+        else:
+            m = re.match(r"^/api/v1/namespaces/[^/]+/cronjobs/([^/]+)$", path)
+            if m and method == "GET":
+                res = b.get(m.group(1))
+            elif m and method == "PUT":
+                res = b.update(m.group(1), body or {})
+            elif m and method == "DELETE":
+                res = b.delete(m.group(1))
+            else:
+                m = re.match(r"^/api/v1/namespaces/[^/]+/cronjobs/([^/]+)/(\w+)$", path)
+                if m and method == "POST":
+                    sub = m.group(2)
+                    if sub == "suspend":
+                        res = b.suspend(m.group(1))
+                    elif sub == "resume":
+                        res = b.resume(m.group(1))
+                    elif sub == "trigger":
+                        res = b.trigger(m.group(1))
+                    else:
+                        return 404, {}, b"{}"
+                elif m and method == "GET" and m.group(2) == "history":
+                    res = b.history(m.group(1))
+                else:
+                    return 404, {}, b"{}"
+        code = res["code"]
+        obj = res.get("obj")
+        if obj is None:
+            return code, {}, b""
+        return code, {"Content-Type": "application/json"}, json.dumps(obj).encode("utf-8")
+
+    def _r_session(self, method: str, path: str, body: Optional[Any],
+                   params: Dict[str, str]) -> Tuple[int, Dict[str, str], bytes]:
+        """J7 AgentSession routes -> broken (empty) answers (stub_j7)."""
+        b = self._sessions
+        if re.match(r"^/api/v1/agentsessions$", path) and method == "GET":
+            res = b.list()
+        elif re.match(r"^/api/v1/namespaces/[^/]+/agentsessions/?$", path):
+            if method == "GET":
+                res = b.list()
+            elif method == "POST":
+                res = b.create(body or {})
+            else:
+                return 405, {}, b"{}"
+        else:
+            m = re.match(r"^/api/v1/namespaces/[^/]+/agentsessions/([^/]+)$", path)
+            if m and method == "GET":
+                res = b.get(m.group(1))
+            elif m and method == "DELETE":
+                res = b.delete(m.group(1))
+            else:
+                m = re.match(r"^/api/v1/namespaces/[^/]+/agentsessions/([^/]+)/(\w+)$", path)
+                if m and method == "POST":
+                    sub = m.group(2)
+                    if sub == "start":
+                        res = b.start(m.group(1))
+                    elif sub == "stop":
+                        res = b.stop(m.group(1))
+                    elif sub == "restart":
+                        res = b.restart(m.group(1))
+                    elif sub == "message":
+                        res = b.message(m.group(1), body or {})
+                    else:
+                        return 404, {}, b"{}"
+                elif m and method == "GET" and m.group(2) == "log":
+                    res = b.log(m.group(1), params or {})
+                else:
+                    return 404, {}, b"{}"
+        code = res["code"]
+        if "text" in res:
+            return code, {"Content-Type": "text/plain; charset=utf-8"}, res["text"].encode("utf-8")
+        obj = res.get("obj")
+        if obj is None:
+            return code, {}, b""
+        return code, {"Content-Type": "application/json"}, json.dumps(obj).encode("utf-8")
+
+    def _r_j10(self, method: str, path: str) -> Tuple[int, Dict[str, str], bytes]:
+        """J10 routes -> broken answers: share /s/ + agent-share 404, role-gated
+        mutations 403, everything else empty, so J10 assertions fail cleanly."""
+        if re.match(r"^/s/[^/]+/info$", path):
+            return 404, {"Content-Type": "application/json"}, b'{}'
+        if re.match(r"^/api/v1/namespaces/[^/]+/agents/[^/]+/share$", path):
+            return 404, {"Content-Type": "application/json"}, b'{}'
+        if re.match(r"^/api/v1/namespaces/[^/]+/agents/?$", path) and method == "POST":
+            return 403, {"Content-Type": "application/json"}, b'{}'
+        if re.match(r"^/api/v1/namespaces/[^/]+/agents/[^/]+$", path) and method in ("PUT", "DELETE"):
+            return 403, {"Content-Type": "application/json"}, b'{}'
+        if re.match(r"^/api/v1/namespaces/[^/]+/jobs/?$", path) and method == "POST":
+            return 403, {"Content-Type": "application/json"}, b'{}'
+        return self._empty_json()
+
+    def request(self, method: str, path: str, body: Optional[Any] = None,
+                params: Optional[Dict[str, str]] = None,
+                headers: Optional[Dict[str, str]] = None) -> Tuple[int, Dict[str, str], bytes]:
+        # Real-mode callers may pass an Authorization header; the stub ignores it.
+        # J11: health + ready are broken (not ready) in the stub.
+        if method == "GET" and path in ("/health", "/ready"):
+            return self._empty_json(503)
+        if re.match(r"^/s/[^/]+/info$", path):
+            return self._r_j10(method, path)
+        # J10 agent share + agent CRUD only (worker proxy / quota routes for J6
+        # must still fall through to their own broken answers).
+        if re.match(r"^/api/v1/namespaces/[^/]+/agents/[^/]+/share$", path):
+            return self._r_j10(method, path)
+        if re.match(r"^/api/v1/namespaces/[^/]+/agents/?$", path) and method in ("GET", "POST"):
+            return self._r_j10(method, path)
+        if re.match(r"^/api/v1/namespaces/[^/]+/agents/[^/]+$", path):
+            return self._r_j10(method, path)
+        if re.match(r"^/api/v1/namespaces/[^/]+/jobs/?$", path) and method == "POST":
+            return self._r_j10(method, path)
+        if "/cronjobs" in path:
+            return self._r_cron(method, path, body, params or {})
+        if "/agentsessions" in path:
+            return self._r_session(method, path, body, params or {})
+        if method == "GET":
+            if path.rstrip("/").endswith(("/log", "/job-log")):
+                return self._empty_json()
+            if path.rstrip("/").endswith(("/files",)):
+                return 200, {"Content-Type": "application/json"}, b"[]"
+            if path.rstrip("/").endswith(("/cat",)):
+                return 200, {"Content-Type": "text/plain; charset=utf-8"}, b""
+            if path.rstrip("/").endswith(("/events",)):
+                return 200, {"Content-Type": "text/event-stream"}, b""
+            if path.rstrip("/").endswith(("/export",)):
+                return 204, {}, b""
+            if path.rstrip("/").endswith(("/diff",)):
+                return 200, {"Content-Type": "text/plain; charset=utf-8"}, b""
+            if path.rstrip("/").endswith(("/result",)):
+                return self._empty_json()
+            return self._empty_json()
+        if method == "POST":
+            return 204, {}, b""
+        return 501, {}, b"{}"
+
+    def get_sse(self, path: str, timeout_s: float = 10.0) -> Tuple[int, List[Tuple[str, str]]]:
+        return 200, []
+
+
+def make_stub_env(root: str) -> Tuple[StubCluster, StubREST, StubPodFS]:
+    cluster = StubCluster()
+    rest = StubREST(cluster, "default")
+    podfs = StubPodFS()
+    return cluster, rest, podfs

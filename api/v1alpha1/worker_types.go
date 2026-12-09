@@ -9,17 +9,31 @@ import (
 )
 
 // AgentEngine represents the execution engine type.
-// +kubebuilder:validation:Enum=opencode;agy;claude
+// +kubebuilder:validation:Enum=opencode;antigravity;claude-code
 type AgentEngine string
 
 const (
 	// AgentEngineOpenCode represents the OpenCode engine.
 	AgentEngineOpenCode AgentEngine = "opencode"
-	// AgentEngineAgy represents the agy engine.
-	AgentEngineAgy AgentEngine = "agy"
-	// AgentEngineClaude represents the Claude Code engine.
-	AgentEngineClaude AgentEngine = "claude"
+	// AgentEngineAntigravity represents the Antigravity engine.
+	AgentEngineAntigravity AgentEngine = "antigravity"
+	// AgentEngineClaudeCode represents the Claude Code engine.
+	AgentEngineClaudeCode AgentEngine = "claude-code"
 )
+
+// EngineDisplayName returns the human-readable display name for an engine identifier.
+func EngineDisplayName(engine string) string {
+	switch AgentEngine(engine) {
+	case AgentEngineAntigravity:
+		return "Antigravity"
+	case AgentEngineOpenCode:
+		return "OpenCode"
+	case AgentEngineClaudeCode:
+		return "Claude Code"
+	default:
+		return engine
+	}
+}
 
 // ValueOrSecretRef represents a string configuration value that can either be
 // specified directly inline or retrieved from a Secret.
@@ -214,6 +228,16 @@ type WorkerConfig struct {
 	// +kubebuilder:validation:Minimum=1
 	StallMinutes *int32 `json:"stallMinutes,omitempty"`
 
+	// StallPolicy configures the operator's stalled-job retry-with-backoff-then-abort
+	// behaviour for Jobs managed by this Agent/AgentTemplate (or, at the cluster
+	// level via KubeadpConfig.spec.workerDefaults.stallPolicy, for all Jobs).
+	// Precedence: Job.spec.stallPolicy > Agent/Template worker config
+	// (stallPolicy) > KubeadpConfig workerDefaults.stallPolicy > defaults.
+	// Only the fields set here override the level below; a nil StallPolicy
+	// inherits entirely from the level below.
+	// +optional
+	StallPolicy *StallPolicy `json:"stallPolicy,omitempty"`
+
 	// LaunchTimeoutSecs specifies timeout in seconds for agent process launch.
 	// Maps to [worker] launch_timeout_secs / AGENT_RUN_LAUNCH_TIMEOUT_SECS.
 	// +optional
@@ -244,7 +268,7 @@ type WorkerConfig struct {
 	// DefaultEngine specifies default engine.
 	// Maps to [worker] default_engine / AGENT_RUN_DEFAULT_ENGINE.
 	// +optional
-	// +kubebuilder:validation:Enum=opencode;agy;claude
+	// +kubebuilder:validation:Enum=opencode;antigravity;claude-code
 	DefaultEngine *AgentEngine `json:"defaultEngine,omitempty"`
 
 	// MaxRuntime specifies maximum execution duration string for jobs (e.g. "2h", "30m").
@@ -307,7 +331,7 @@ type WorkerDiskStatus struct {
 
 // WorkerEngineAuthState describes authentication state for a specific engine.
 type WorkerEngineAuthState struct {
-	// Engine name (e.g., opencode, agy, claude).
+	// Engine name (e.g., opencode, antigravity, claude-code).
 	Engine string `json:"engine"`
 
 	// State of engine authentication.
@@ -404,6 +428,14 @@ type WorkerStatus struct {
 	// +optional
 	LastSyncTime *metav1.Time `json:"lastSyncTime,omitempty"`
 
+	// BootID is the worker's current boot_id from /api/v1/info.
+	// +optional
+	BootID string `json:"bootId,omitempty"`
+
+	// ObservedPodUID is the UID of the worker Pod last observed for this Agent.
+	// +optional
+	ObservedPodUID string `json:"observedPodUid,omitempty"`
+
 	// Capacity holds running and maximum parallel job counts.
 	// +optional
 	Capacity *WorkerCapacityStatus `json:"capacity,omitempty"`
@@ -446,4 +478,25 @@ type WorkerStatus struct {
 	// RemoteControl reports status of remote control daemon.
 	// +optional
 	RemoteControl *WorkerRemoteControlStatus `json:"remoteControl,omitempty"`
+
+	// Instructions reports the state of the worker's global instructions file
+	// (state: loaded / not_configured / missing / unreadable), its path and,
+	// when loaded, its size in bytes. Contents are never mirrored.
+	// +optional
+	Instructions *WorkerInstructionsStatus `json:"instructions,omitempty"`
+}
+
+// WorkerInstructionsStatus reflects the worker's global-instructions state from
+// GET /api/v1/info (`instructions` section). `State` is one of `loaded`,
+// `not_configured`, `missing` or `unreadable`. `Reason` is only set when
+// `State` is `unreadable`. `SizeBytes` is only set when `State` is `loaded`.
+type WorkerInstructionsStatus struct {
+	// State is loaded, not_configured, missing or unreadable.
+	State string `json:"state"`
+	// Path is the instructions file the worker resolved.
+	Path string `json:"path,omitempty"`
+	// Reason explains an unreadable state (directory, permissions, ...).
+	Reason string `json:"reason,omitempty"`
+	// SizeBytes is the size of the loaded file in bytes.
+	SizeBytes int64 `json:"sizeBytes,omitempty"`
 }

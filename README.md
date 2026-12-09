@@ -37,7 +37,7 @@ helm install kubeadp oci://ghcr.io/cjblackout/helm-charts/kubeadp \
   --set server.enabled=true
 ```
 
-The chart installs the operator (controller) and the dashboard/REST server together in the release namespace; Agents and Jobs live in your own namespaces. The server authenticates callers with Kubernetes bearer tokens and, optionally, with an external OIDC provider (`server.auth.oidc.*`, see [Security](website/docs/security.md)). Open the dashboard with `kubectl port-forward -n kubeadp-system svc/kubeadp-server 2746:2746` and sign in with a ServiceAccount token (`kubectl create token <sa> -n <ns>`).
+The chart installs the operator (controller) and the dashboard/REST server together in the release namespace; Agents and Jobs live in your own namespaces. The server authenticates callers with Kubernetes bearer tokens and, optionally, with an external OIDC provider (`server.auth.oidc.*`, see [Security](website/docs/security.md)). The dashboard ships a light/dark theme (system, light or dark). Open the dashboard with `kubectl port-forward -n kubeadp-system svc/kubeadp-server 2746:2746` and sign in with a ServiceAccount token (`kubectl create token <sa> -n <ns>`).
 
 > **Upgrading from Task/CronTask:** `Task` became `Job` and `CronTask` became `CronJob`; see [Upgrading](website/docs/operations/upgrading.md) before replacing the CRDs, because removing the old CRDs deletes their resources.
 
@@ -85,7 +85,38 @@ spec:
     - {id: a2, type: retry, prompt: "continue and fix the lint errors"}
 ```
 
-An **orchestrator** Agent (`spec.role: orchestrator`) supervises interactive sessions (`AgentSession`) instead of running jobs; see [Agent roles](website/docs/features/agent-roles.md).
+An **orchestrator** Agent (`spec.role: orchestrator`) supervises interactive sessions (`AgentSession`) instead of running jobs; sessions are managed on the orchestrator's **Agent page** in the dashboard and always run with that Agent's engine (there is no per-session engine override). See [Agent roles](website/docs/features/agent-roles.md).
+
+#### Projects
+
+A **Project** (`kubeadp.io/v1alpha1`, kind `Project`) groups shared configuration for the Agents of a namespace: display name, description, Git repositories, contexts, skills, plugins, credentials and ExternalSecrets. Every Agent belongs to at least one project (`spec.projects`, default: the project `default`, created automatically). Project configuration is prepended to each attached Agent's own.
+
+Inside an Agent workspace, repositories live under a `projects/` subdirectory and the default project repository is `<workspaceDir>/projects/workspace` (created on first start; a legacy checkout at the old direct path is moved in and kept reachable through a symlink). A Job runs in `spec.project`, else in the repository named by the `kubeadp.io/project` annotation, else in the Agent's Git-context repo when exactly one exists, else in the default project — a Job on an Agent with several repositories never picks an arbitrary one, so name the project explicitly there. See [Projects](website/docs/features/projects.md).
+
+#### Engine login and engine endpoints
+
+Each engine signs in through its **own** flow, driven from the Agent page (OAuth for Antigravity, device code for OpenCode, a terminal flow for Claude Code); login state per engine is reported on the Agent status. Engine surfaces the running engine does not support answer `501` — there is no fallback to another engine's flow.
+
+#### Quota and job sandbox
+
+Beyond `maxConcurrentJobs`, an Agent can enforce a **provider quota** (per-model spending windows with `Off`/`Audit`/`Warn`/`Strict` enforcement and a start-rate sliding window `quota.maxJobStarts`/`windowSeconds`); usage is recorded when a job or session run ends and mirrored into the Agent status. Jobs run in a sandbox with their own private `/tmp` and `HOME`; `worker.sandbox.roPaths` and `worker.sandbox.envAllow` make extra files and environment variables visible, and the Agent reports the result as the `MountsVisible` condition (plus `InstructionsLoaded` for the global-instructions state). See [Agent configuration](website/docs/features/agent-configuration.md) and [Concurrency & quota](website/docs/features/concurrency-quota.md).
+
+#### Stalled jobs
+
+An agent job can stall: its process is alive but makes no progress. By default the
+operator detects this (no activity for `stallPolicy.threshold`, default 20m, and no
+live child process), waits a backoff, then stops the run and retries the same worker
+job with a short follow-up prompt, keeping its worktree and conversation. After
+`stallPolicy.maxRetries` stalls (default 2), the job is failed with reason
+`JobStalled`. Configure per-job (`spec.stallPolicy`), per agent/template
+(`worker.stallPolicy`) or cluster-wide (`kubeadpConfig.workerDefaults.stallPolicy`);
+set `stallPolicy.enabled: false` to only warn as before. Progress in `status.stall`
+(attempt, next action) survives controller restarts.
+
+A queued retry waits without limit while the Agent is only busy (it stays visible in
+status and remains cancellable); only a retry held because the Agent is suspended
+times out (30m). An orchestrator that must keep pre-scheme session ids in an old
+workspace sets `orchestrator.supervisor.legacySessionPrefix` (unset by default).
 
 ```bash
 # Open a shell in the agent's server pod from your terminal

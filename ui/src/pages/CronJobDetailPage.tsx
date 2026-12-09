@@ -101,7 +101,10 @@ function CronJobDetailPage() {
       queryClient.invalidateQueries({ queryKey: ['cronjob-history', namespace, name] });
     },
     onError: (err: Error) => {
-      addToast(`Failed to trigger CronJob: ${err.message}`, 'error');
+      const status = (err as Error & { status?: number }).status;
+      addToast(status === 409
+        ? `CronJob trigger skipped: ${err.message}`
+        : `Failed to trigger CronJob: ${err.message}`, 'error');
     },
   });
 

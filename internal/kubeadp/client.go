@@ -302,20 +302,39 @@ func parseAPIError(status int, body []byte) *APIError {
 	}
 
 	var jsonErr struct {
-		Error   string `json:"error"`
-		Code    string `json:"code"`
-		Message string `json:"message"`
-		Title   string `json:"title"`
+		Error   json.RawMessage `json:"error"`
+		Code    string          `json:"code"`
+		Message string          `json:"message"`
+		Title   string          `json:"title"`
 	}
 
 	if len(body) > 0 && json.Unmarshal(body, &jsonErr) == nil {
 		apiErr.Code = jsonErr.Code
-		if jsonErr.Error != "" {
-			apiErr.Message = jsonErr.Error
-		} else if jsonErr.Message != "" {
-			apiErr.Message = jsonErr.Message
-		} else if jsonErr.Title != "" {
-			apiErr.Message = jsonErr.Title
+		if len(jsonErr.Error) > 0 {
+			var errStr string
+			if json.Unmarshal(jsonErr.Error, &errStr) == nil && errStr != "" {
+				apiErr.Message = errStr
+			} else {
+				var nested struct {
+					Code    string `json:"code"`
+					Message string `json:"message"`
+				}
+				if json.Unmarshal(jsonErr.Error, &nested) == nil {
+					if nested.Code != "" && apiErr.Code == "" {
+						apiErr.Code = nested.Code
+					}
+					if nested.Message != "" {
+						apiErr.Message = nested.Message
+					}
+				}
+			}
+		}
+		if apiErr.Message == "" {
+			if jsonErr.Message != "" {
+				apiErr.Message = jsonErr.Message
+			} else if jsonErr.Title != "" {
+				apiErr.Message = jsonErr.Title
+			}
 		}
 	}
 

@@ -1,4 +1,4 @@
-import type { Job } from '../api/client';
+import { engineDisplayName, type Job } from '../api/client';
 
 function fmt(t?: string) {
   if (!t) return '-';
@@ -13,12 +13,15 @@ export function JobWorkerPanel({ job }: { job: Job }) {
   const rows: [string, React.ReactNode][] = [
     ['Job ID', <span className="font-mono">{job.jobId}</span>],
     ['Status', w.status || '-'],
-    ['Engine', w.engine || '-'],
+    ['Engine', w.engine ? engineDisplayName(w.engine) : '-'],
     ['Model', w.model || '-'],
     ['Started', fmt(w.startedAt)],
     ['Finished', fmt(w.finishedAt)],
+    ['Elapsed', w.elapsedSeconds ? `${Math.round(w.elapsedSeconds)}s` : '-'],
     ['Branch', w.branch ? <span className="font-mono">{w.branch}</span> : '-'],
     ['Commit', w.commit ? <span className="font-mono">{w.commit.slice(0, 12)}</span> : '-'],
+    ['Worktree', w.worktree ? <span className="font-mono">{w.worktree}</span> : '-'],
+    ['Conversation', w.conversationId ? <span className="font-mono">{w.conversationId}</span> : '-'],
   ];
   if (w.usage) {
     rows.push(['Tokens', `${w.usage.input ?? 0} in / ${w.usage.output ?? 0} out`]);
@@ -38,6 +41,20 @@ export function JobWorkerPanel({ job }: { job: Job }) {
         )}
       </dt>
       <dd className="bg-stone-50 rounded-lg p-4 border border-stone-100">
+        {w.status === 'lost' && (
+          <div
+            role="status"
+            data-testid="worker-job-lost-banner"
+            className="mb-3 rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900"
+          >
+            <p className="font-semibold">Worker job lost</p>
+            <p className="mt-1">
+              The worker no longer has a record of this job (for example, after a worker restart without persistence).
+              Enable Agent persistence to keep jobs across restarts, or create a new Job.
+            </p>
+          </div>
+        )}
+        <StallBanner job={job} />
         <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-sm text-stone-700">
           {rows.map(([k, v]) => (
             <div key={k} className="flex justify-between gap-3">
@@ -57,6 +74,41 @@ export function JobWorkerPanel({ job }: { job: Job }) {
           </pre>
         )}
       </dd>
+    </div>
+  );
+}
+
+// StallBanner surfaces the stalled-job retry state (status.stall).
+function StallBanner({ job }: { job: Job }) {
+  const s = job.stall;
+  if (!s || !s.phase) return null;
+  const info =
+    s.phase === 'Waiting' || s.phase === 'Restarting'
+      ? {
+          tone: 'bg-amber-50 border-amber-200 text-amber-900',
+          label: s.phase === 'Waiting' ? 'Job stalled' : 'Restarting stalled job',
+        }
+      : s.phase === 'Aborted'
+        ? { tone: 'bg-red-50 border-red-200 text-red-900', label: 'Job aborted (stalled)' }
+        : { tone: 'bg-emerald-50 border-emerald-200 text-emerald-900', label: 'Job recovered' };
+  const title = `${info.label}${s.maxRetries != null && s.phase !== 'Recovered' ? ` — attempt ${s.attempt ?? 0} of ${s.maxRetries}` : ''}`;
+  return (
+    <div
+      role="status"
+      data-testid="job-stall-banner"
+      className={`mb-3 rounded-md border p-3 text-xs ${info.tone}`}
+    >
+      <p className="font-semibold">{title}</p>
+      {s.message && <p className="mt-1 break-words">{s.message}</p>}
+      <p className="mt-1 text-stone-600">
+        {s.nextActionAt
+          ? `Next action at ${fmt(s.nextActionAt)}.`
+          : s.lastRecoveredAt
+            ? `Resumed at ${fmt(s.lastRecoveredAt)}.`
+            : s.abortedAt
+              ? `Aborted at ${fmt(s.abortedAt)}.`
+              : ''}
+      </p>
     </div>
   );
 }

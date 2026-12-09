@@ -1,0 +1,323 @@
+#!/usr/bin/env python3
+"""Mock `claude` (Claude Code) engine binary.
+
+Implements the command line and output formats the kubeadp-agent worker
+consumes (src/kubeadp-agent/src/engine/claude*.rs + core/job.rs):
+
+  * Job: `claude --dangerously-skip-permissions -p --input-format stream-json
+     --output-format stream-json --verbose [--permission-mode plan] [--model
+     <m>] [--resume <conv>]`. The prompt arrives as the FIRST STDIN LINE
+     (a rendered user request JSON object). Output is NDJSON:
+     `assistant`/`user` message lines, then a final `result` line
+     (subtype error / is_error true => failure; else success, with `usage`
+     and `total_cost_usd`). `session_id` is echoed on lines.
+  * Session: `claude --dangerously-skip-permissions [--session-id X |
+     --resume X]` (PTY). Writes a jsonl transcript to
+     `~/.claude/projects/<cwd-slug>/<session-id>.jsonl` (user/assistant
+     entries with message.content parts).
+  * `claude` has NO `models` subcommand (the worker returns env-based models);
+     invoking one must be observable.
+  * Every launch is recorded in the mock invocation log.
+
+Work (file writes, shell) happens in the worktree, for real.
+"""
+
+import json
+import os
+import re
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import common  # noqa: E402
+import scenarios  # noqa: E402
+
+
+def _ts():
+    return int(time.time() * 1000)
+
+
+def _session_id():
+    return common.new_session_id("cls_")
+
+
+def _transcript_dir(cwd):
+    slug = re.sub(r"[^a-zA-Z0-9]", "-", cwd)
+    base = os.path.join(os.path.expanduser("~"), ".claude", "projects", slug)
+    os.makedirs(base, exist_ok=True)
+    return base
+
+
+def _first_stdin_request():
+    line = common.read_first_stdin_line()
+    if not line:
+        return None
+    try:
+        obj = json.loads(line)
+    except json.JSONDecodeError:
+        return line
+    # rendered user request: {"type":"user","message":{"content":[{"type":"text","text":...}]}}
+    try:
+        parts = obj.get("message", {}).get("content", [])
+        texts = [p.get("text", "") for p in parts if isinstance(p, dict) and p.get("type") == "text"]
+        return "\n".join(t for t in texts if t)
+    except AttributeError:
+        return line
+
+
+def _run(sc, workdir, session_id):
+    usage = common.usage_obj("claude-code", sc.get("usage") or {})
+    result_text = sc.get("result_text") or ""
+    status = sc.get("status")
+    sid = session_id or _session_id()
+    total_cost = round((usage.get("input_tokens", 0) * 3 + usage.get("output_tokens", 0) * 15) / 1e6, 6)
+
+    for entry in sc.get("files", []):
+        rel, content = entry[0], entry[1]
+        common.write_file(workdir, rel, content)
+        common.emit(
+            {
+                "type": "assistant",
+                "session_id": sid,
+                "message": {
+                    "role": "assistant",
+                    "content": [
+                        {"type": "tool_use", "id": "tu_1", "name": "Write", "input": {"file_path": rel}}
+                    ],
+                },
+            }
+        )
+    if sc.get("shell"):
+        rc, out = common.run_shell(sc["shell"], workdir)
+        common.emit(
+            {
+                "type": "assistant",
+                "session_id": sid,
+                "message": {
+                    "role": "assistant",
+                    "content": [
+                        {"type": "tool_use", "id": "tu_2", "name": "Bash", "input": {"command": sc["shell"]}}
+                    ],
+                },
+            }
+        )
+    # The model updates its to-do list: claude surfaces it as a TodoWrite
+    # tool_use; the worker's extract_todos reads the latest `input.todos`.
+    todos = common.todo_items(sc)
+    if todos:
+        common.emit(
+            {
+                "type": "assistant",
+                "session_id": sid,
+                "message": {
+                    "role": "assistant",
+                    "content": [
+                        {"type": "tool_use", "id": "tu_todo", "name": "TodoWrite",
+                         "input": {"todos": todos}}
+                    ],
+                },
+            }
+        )
+
+    if status == "quota":
+        # Real claude signals a quota/rate-limit rejection with a stream-json
+        # `rate_limit_event` line carrying `rate_limit_info.status` (the worker
+        # reads rate_limit_info.status in {rejected, exhausted} for quota
+        # classification -- core/job.rs control_line_has_quota_signal). The
+        # result line below carries the human text; the rate_limit_event is the
+        # machine signal.
+        err = sc.get("error", "429 quota exceeded")
+        common.emit(
+            {
+                "type": "rate_limit_event",
+                "session_id": sid,
+                "message": err,
+                "rate_limit_info": {
+                    "status": "rejected",
+                    "rateLimitType": "five_hour",
+                    "resetsAt": int(time.time()) + 1799,
+                    "unifiedWindows": {
+                        "five_hour": {
+                            "utilization": 1.0,
+                            "resetsAt": int(time.time()) + 1799,
+                            "status": "rejected",
+                        }
+                    },
+                },
+            }
+        )
+        common.emit(
+            {
+                "type": "result",
+                "subtype": "error",
+                "is_error": True,
+                "session_id": sid,
+                "result": err,
+                "usage": usage,
+                "total_cost_usd": 0.0,
+            }
+        )
+        return 1
+    if status == "error":
+        common.emit(
+            {
+                "type": "result",
+                "subtype": "error",
+                "is_error": True,
+                "session_id": sid,
+                "result": sc.get("error", "provider 500"),
+                "usage": usage,
+                "total_cost_usd": 0.0,
+            }
+        )
+        return 1
+    if status == "stall":
+        # The stalled engine stays alive and silent until the product stops or
+        # kills it (a clean exit would let the run finish, not stall).
+        return common.stall_hold(sc)
+    if status == "stub-empty":
+        common.emit(
+            {
+                "type": "result",
+                "subtype": "success",
+                "is_error": False,
+                "session_id": sid,
+                "result": "",
+                "usage": {"input_tokens": 0, "output_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0},
+                "total_cost_usd": 0.0,
+            }
+        )
+        return 0
+
+    common.emit(
+        {
+            "type": "rate_limit_event",
+            "session_id": sid,
+            "rate_limit_info": {
+                "status": "allowed",
+                "rateLimitType": "five_hour",
+                "resetsAt": int(time.time()) + 1799,
+                "unifiedWindows": {
+                    "five_hour": {
+                        "utilization": 0.05,
+                        "resetsAt": int(time.time()) + 1799,
+                        "status": "allowed",
+                    }
+                },
+            },
+        }
+    )
+    if result_text:
+        common.emit(
+            {
+                "type": "assistant",
+                "session_id": sid,
+                "message": {"role": "assistant", "content": [{"type": "text", "text": result_text}]},
+            }
+        )
+    common.emit(
+        {
+            "type": "result",
+            "subtype": "success",
+            "is_error": False,
+            "session_id": sid,
+            "result": result_text,
+            "usage": usage,
+            "total_cost_usd": total_cost,
+        }
+    )
+    return 0
+
+
+def cmd_job(flags):
+    prompt = _first_stdin_request() or os.environ.get("MOCK_ENGINE_SCENARIO") or ""
+    scen_name = common.scenario_from(prompt) or os.environ.get("MOCK_ENGINE_SCENARIO")
+    workdir = os.getcwd()
+    resume = flags.get("--resume")
+    scen_name, sc = common.resolve_scenario(scen_name, resume, scenarios)
+    sid = resume or _session_id()
+    common.record_session_scenario(sid, scen_name, sc)
+    # echo the session id early so the worker captures the resume key
+    common.emit({"type": "system", "subtype": "init", "session_id": sid})
+    exit_code = _run(sc, workdir, sid)
+    common.invocation_log("claude-code", sys.argv[1:], "job", scen_name, exit_code, {"model": flags.get("--model")})
+    return exit_code
+
+
+def cmd_session(flags):
+    """PTY session mode: write a transcript for each stdin user message."""
+    session_id = flags.get("--session-id") or flags.get("--resume") or _session_id()
+    workdir = os.getcwd()
+    tdir = _transcript_dir(workdir)
+    tpath = os.path.join(tdir, session_id + ".jsonl")
+    common.invocation_log("claude-code", sys.argv[1:], "session", None, 0, {"session_id": session_id})
+    try:
+        for line in sys.stdin:
+            line = line.strip()
+            if not line:
+                continue
+            scen_name = common.scenario_from(line) or os.environ.get("MOCK_ENGINE_SCENARIO")
+            sc = scenarios.get(scen_name)
+            _append_transcript(tpath, session_id, "user", line)
+            # perform work for real
+            for entry in sc.get("files", []):
+                common.write_file(workdir, entry[0], entry[1])
+            _append_transcript(tpath, session_id, "assistant", sc.get("result_text") or "ok")
+            sys.stdout.write(sc.get("result_text") or "ok")
+            sys.stdout.flush()
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+def _append_transcript(path, session_id, role, text):
+    entry = {
+        "type": role,
+        "session_id": session_id,
+        "timestamp": _ts(),
+        "message": {"role": role, "content": [{"type": "text", "text": text}]},
+    }
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(json.dumps(entry, separators=(",", ":")) + "\n")
+
+
+def main():
+    argv = sys.argv[1:]
+    if not argv:
+        common.invocation_log("claude-code", argv, "help", None, 0)
+        sys.exit(0)
+    flags, positional = common.parse_args(argv)
+    if argv[0] == "auth":
+        sub = argv[1] if len(argv) > 1 else ""
+        if sub == "status":
+            if "--json" in argv:
+                common.invocation_log("claude-code", argv, "auth-status", None, 0)
+                sys.stdout.write('{"loggedIn": true}\n')
+                sys.stdout.flush()
+                sys.exit(0)
+            common.invocation_log("claude-code", argv, "auth-status", None, 1)
+            sys.exit(1)
+        if sub == "login":
+            common.invocation_log("claude-code", argv, "auth-login", None, 0)
+            sys.stdout.write("Open the link below to authorize your engine.\n")
+            sys.stdout.write("https://oauth.example.com/claude/login?code=MOCK-CLAUDE-1\n")
+            sys.stdout.flush()
+            try:
+                sys.stdin.readline()
+            except Exception:
+                pass
+            sys.exit(0)
+    if argv[0] == "models":
+        # claude has no models subcommand; record and fail loudly so a case
+        # that expects a model list from claude can detect the mismatch.
+        common.invocation_log("claude-code", argv, "models-unsupported", None, 2)
+        sys.stderr.write("claude: unknown command 'models'\n")
+        sys.exit(2)
+    if "-p" in flags:
+        sys.exit(cmd_job(flags))
+    sys.exit(cmd_session(flags))
+
+
+if __name__ == "__main__":
+    main()

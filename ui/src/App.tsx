@@ -12,9 +12,7 @@ import AgentCreatePage from './pages/AgentCreatePage';
 import AgentTemplatesPage from './pages/AgentTemplatesPage';
 import AgentTemplateDetailPage from './pages/AgentTemplateDetailPage';
 import AgentTemplateCreatePage from './pages/AgentTemplateCreatePage';
-import AgentSessionsPage from './pages/AgentSessionsPage';
-import AgentSessionDetailPage from './pages/AgentSessionDetailPage';
-import AgentSessionCreatePage from './pages/AgentSessionCreatePage';
+import SessionsRedirectPage from './pages/SessionsRedirectPage';
 import TeamsPage from './pages/TeamsPage';
 import TeamDetailPage from './pages/TeamDetailPage';
 import RegistriesPage from './pages/RegistriesPage';
@@ -59,9 +57,9 @@ function App() {
           <Route path="templates" element={<AgentTemplatesPage />} />
           <Route path="templates/create" element={<AgentTemplateCreatePage />} />
           <Route path="templates/:namespace/:name" element={<AgentTemplateDetailPage />} />
-          <Route path="sessions" element={<AgentSessionsPage />} />
-          <Route path="sessions/create" element={<AgentSessionCreatePage />} />
-          <Route path="sessions/:namespace/:name" element={<AgentSessionDetailPage />} />
+          <Route path="sessions" element={<SessionsRedirectPage />} />
+          <Route path="sessions/create" element={<SessionsRedirectPage />} />
+          <Route path="sessions/:namespace/:name" element={<SessionsRedirectPage />} />
           <Route path="registries" element={<RegistriesPage />} />
           <Route path="registries/:namespace/:name/assemble" element={<RegistryAssemblePage />} />
           <Route path="registries/:namespace/:name" element={<RegistryDetailPage />} />

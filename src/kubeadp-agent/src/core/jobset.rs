@@ -55,7 +55,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
 use rand::RngCore;
@@ -119,6 +119,11 @@ pub type Epoch = u64;
 /// Whether a missing root key warning has already been emitted (emitted at
 /// most once per process).
 static WARNED_NO_ROOT_KEY: AtomicBool = AtomicBool::new(false);
+
+/// Process-wide sequence number making every membership temp file name
+/// unique per call (together with the pid), so concurrent `save_memberships`
+/// calls in the same process cannot share a temp file.
+static MEMBERSHIP_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// The strict derivation domain for jobset secrets.
 ///
@@ -1465,13 +1470,13 @@ fn write_atomic_0600(path: &std::path::Path, bytes: &[u8]) -> Result<(), String>
 
     let dir = path.parent().unwrap_or_else(|| std::path::Path::new("."));
     let tmp = dir.join(format!(
-        "{}.tmp-{}",
+        "{}.tmp-{}-{}",
         MEMBERSHIP_FILE_NAME,
-        std::process::id()
+        std::process::id(),
+        MEMBERSHIP_TMP_SEQ.fetch_add(1, Ordering::Relaxed)
     ));
     let mut f = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(true)
+        .create_new(true)
         .write(true)
         .open(&tmp)
         .map_err(|e| format!("failed to create '{}': {e}", tmp.display()))?;
@@ -2257,7 +2262,7 @@ mod tests {
             "--policy".to_string(),
             dir.path().join("policy.json").to_string_lossy().to_string(),
             "--".to_string(),
-            "/usr/local/bin/agy".to_string(),
+            "/usr/local/bin/antigravity".to_string(),
         ];
         // Env is passed via the process environment (filtered), not argv; the
         // argv is the same regardless of the jobset env. Assert the secret is

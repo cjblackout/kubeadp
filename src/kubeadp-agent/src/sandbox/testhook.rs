@@ -7,9 +7,9 @@
 //!
 //! The seam is a process-global switch, `SANDBOX_PASSTHROUGH`, that
 //! `core::runner::build_command` consults. When it is set (the default under
-//! `test-hooks`) the launcher returns the plain `agy` command instead of the
-//! `kubeadp-agent sandbox-exec ... -- agy ...` wrapper. This is what lets the
-//! unit tests that drive a fake `agy` script through the real launcher run
+//! `test-hooks`) the launcher returns the plain `antigravity` command instead of the
+//! `kubeadp-agent sandbox-exec ... -- antigravity ...` wrapper. This is what lets the
+//! unit tests that drive a fake `antigravity` script through the real launcher run
 //! without a working sandbox runtime (a plain Docker build container cannot
 //! isolate), while still exercising the launcher's spawn/PID/cancel machinery.
 //!
@@ -21,11 +21,11 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// When true, `build_command` launches the plain `agy` command instead of
+/// When true, `build_command` launches the plain `antigravity` command instead of
 /// wrapping it in `sandbox-exec`. Default ON under `test-hooks`.
 static SANDBOX_PASSTHROUGH: AtomicBool = AtomicBool::new(true);
 
-/// Returns whether the launcher currently passes `agy` through unwrapped.
+/// Returns whether the launcher currently passes `antigravity` through unwrapped.
 pub fn sandbox_passthrough() -> bool {
     SANDBOX_PASSTHROUGH.load(Ordering::SeqCst)
 }

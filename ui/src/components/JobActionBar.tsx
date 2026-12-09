@@ -14,9 +14,11 @@ interface JobActionBarProps {
   isCompleted?: boolean;
   /** Worker status of the bound job (a job that finished successfully can only be retried with a follow-up prompt). */
   workerStatus?: string;
+  /** True when the job's worktree has uncommitted changes (job.worker.diff.files > 0). */
+  hasUncommitted?: boolean;
 }
 
-export default function JobActionBar({ namespace, name, agentName, jobId, engine, isCompleted, workerStatus }: JobActionBarProps) {
+export default function JobActionBar({ namespace, name, agentName, jobId, engine, isCompleted, workerStatus, hasUncommitted }: JobActionBarProps) {
   const queryClient = useQueryClient();
   const { addToast } = useToast();
 
@@ -24,11 +26,12 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
   const [promptText, setPromptText] = useState('');
   const [showPromptModal, setShowPromptModal] = useState<string | null>(null);
 
-  // Fetch agent worker capabilities if agentName is present
+  // Fetch agent worker capabilities if agentName is present.
+  // A lost job has no worker job to talk to, so skip the worker endpoint entirely.
   const { data: caps } = useQuery({
     queryKey: ['agentWorkerCaps', namespace, agentName],
     queryFn: () => (agentName ? api.getAgentWorkerCapabilities(namespace, agentName) : null),
-    enabled: !!agentName,
+    enabled: !!agentName && workerStatus !== 'lost',
   });
 
   const endpoints = capabilitiesFor(caps, engine)?.endpoints || {};
@@ -171,9 +174,10 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
   const isEmulated = (endpoint: string) => caps && endpoints[capabilityKey[endpoint] ?? endpoint] === 'emulated';
 
   if (workerStatus === 'lost') {
+    // The lost explanation is shown once, by the Worker Job panel; keep this bar neutral.
     return (
-      <div role="alert" className="p-3 bg-amber-50 border border-amber-200 rounded-xl my-4 text-xs text-amber-800">
-        Worker job record was lost. Enable Agent persistence to keep jobs across restarts.
+      <div className="p-3 bg-stone-50 border border-stone-200 rounded-xl my-4 text-xs text-stone-500">
+        Worker actions are unavailable for this job.
       </div>
     );
   }
@@ -328,11 +332,16 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
 
       {/* Export download */}
       <button
-        onClick={() =>
-          downloadFile(api.getJobExportUrl(namespace, name), `${name}.tar.gz`).catch((e: Error) =>
-            addToast(`Export failed: ${e.message}`, 'error'),
-          )
-        }
+        onClick={() => {
+          if (hasUncommitted) {
+            setPromptText(`Export ${name}`);
+            setShowPromptModal('export');
+          } else {
+            downloadFile(api.getJobExportUrl(namespace, name), `${name}.tar.gz`).catch((e: Error) =>
+              addToast(`Export failed: ${e.message}`, 'error'),
+            );
+          }
+        }}
         className="px-2.5 py-1 text-xs font-medium text-stone-700 bg-white border border-stone-200 rounded-lg hover:bg-stone-50 transition-colors shadow-sm"
       >
         Export tar.gz
@@ -347,10 +356,17 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
               {showPromptModal === 'message' && 'Send message to job'}
               {showPromptModal === 'commit' && 'Commit changes'}
               {showPromptModal === 'discard' && 'Delete untracked files'}
+              {showPromptModal === 'export' && 'Commit changes to export'}
             </h3>
             {showPromptModal === 'retry' && workerStatus === 'done' && (
               <p className="text-xs text-stone-500">
                 This job finished successfully. A retry needs a follow-up prompt that tells it what to do next.
+              </p>
+            )}
+            {showPromptModal === 'export' && (
+              <p className="text-xs text-stone-500">
+                This job has uncommitted changes. They are committed with the message below before the archive is
+                exported.
               </p>
             )}
             <textarea
@@ -359,9 +375,11 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
               placeholder={
                 showPromptModal === 'commit'
                   ? 'Commit message'
-                  : showPromptModal === 'discard'
-                    ? 'One untracked file path per line'
-                    : 'Enter text...'
+                  : showPromptModal === 'export'
+                    ? 'Commit message'
+                    : showPromptModal === 'discard'
+                      ? 'One untracked file path per line'
+                      : 'Enter text...'
               }
               rows={4}
               className="w-full text-xs font-mono p-2 border border-stone-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-primary-500"
@@ -381,6 +399,16 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
                   if (showPromptModal === 'retry') retryMut.mutate(promptText);
                   if (showPromptModal === 'message') messageMut.mutate(promptText);
                   if (showPromptModal === 'commit') commitMut.mutate(promptText);
+                  if (showPromptModal === 'export') {
+                    const message = promptText.trim();
+                    const url =
+                      message.length > 0
+                        ? api.getJobExportUrl(namespace, name, message)
+                        : api.getJobExportUrl(namespace, name);
+                    downloadFile(url, `${name}.tar.gz`).catch((e: Error) =>
+                      addToast(`Export failed: ${friendlyExportError(e.message)}`, 'error'),
+                    );
+                  }
                   if (showPromptModal === 'discard') {
                     discardMut.mutate(promptText.split('\n').map((l) => l.trim()).filter(Boolean));
                   }
@@ -417,4 +445,23 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
       />
     </div>
   );
+}
+
+/**
+ * Maps a worker export error to a dashboard-appropriate message. The worker's
+ * export_uncommitted error text names CLI commands (agent-run commit, -m/--message),
+ * which are meaningless on the dashboard, so replace it with plain wording.
+ */
+function friendlyExportError(message: string): string {
+  const lower = message.toLowerCase();
+  if (
+    lower.includes('export_uncommitted') ||
+    lower.includes('uncommitted changes') ||
+    lower.includes('agent-run') ||
+    lower.includes('--message') ||
+    lower.includes('-m/--message')
+  ) {
+    return 'This job has uncommitted changes; add a commit message to export it.';
+  }
+  return message;
 }

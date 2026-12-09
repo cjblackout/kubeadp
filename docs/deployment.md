@@ -86,7 +86,7 @@ metadata:
   name: my-agent
   namespace: default
 spec:
-  engine: claude # Supported: opencode, agy, claude
+  engine: claude # Supported: opencode, antigravity, claude
   workspaceDir: /workspace
   serviceAccountName: default
   worker:
@@ -152,7 +152,6 @@ metadata:
 spec:
   agentRef:
     name: my-orchestrator
-  engine: claude
   sandbox: true
 ```
 

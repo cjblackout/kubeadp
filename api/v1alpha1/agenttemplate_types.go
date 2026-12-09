@@ -58,7 +58,7 @@ type AgentTemplateSpec struct {
 	// bundled opencode CLI; it runs the worker as the server container by
 	// default, and carries the kubeadp-init container that copies the binaries
 	// to /tools when an explicit executorImage is used.
-	// If not specified, defaults to "ghcr.io/cjblackout/kubeadp-agent:2026.11.64".
+	// If not specified, defaults to "ghcr.io/cjblackout/kubeadp-agent:2026.12.4".
 	// +optional
 	KubeadpImage string `json:"kubeadpImage,omitempty"`
 
@@ -160,7 +160,7 @@ type AgentTemplateSpec struct {
 	// Engine specifies the default execution engine for Agents using this template.
 	// Maps to worker.default_engine.
 	// +optional
-	// +kubebuilder:validation:Enum=opencode;agy;claude
+	// +kubebuilder:validation:Enum=opencode;antigravity;claude-code
 	Engine *AgentEngine `json:"engine,omitempty"`
 
 	// Worker configures default worker daemon settings for Agents using this template.

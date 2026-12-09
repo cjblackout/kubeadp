@@ -23,19 +23,19 @@ fn default_sandbox() -> bool {
     true
 }
 
-fn default_claude_binary() -> PathBuf {
+fn default_claude_code_binary() -> PathBuf {
     PathBuf::from("claude")
 }
 
-fn default_agy_binary() -> PathBuf {
-    PathBuf::from("agy")
+fn default_antigravity_binary() -> PathBuf {
+    PathBuf::from("antigravity")
 }
 
 fn default_claude_args() -> Vec<String> {
     vec![
         "--dangerously-skip-permissions".to_string(),
         "--remote-control".to_string(),
-        "ai-server".to_string(),
+        "kubeadp".to_string(),
     ]
 }
 
@@ -408,27 +408,18 @@ pub struct SessionConfig {
     pub workdir: PathBuf,
     pub session_id: String,
 
-    /// The engine this session runs on (E5 cross-use). `None` uses the
-    /// orchestrator's `default_session_engine` (or the per-role default
-    /// "claude"). The supervisor currently drives the claude PTY transport;
-    /// an explicitly requested engine that cannot back a session here is
-    /// resolved against the engine registry at start (an unregistered engine
-    /// is a selection error, never a 501).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub engine: Option<String>,
-
-    #[serde(default = "default_claude_binary")]
-    pub claude_binary: PathBuf,
+    #[serde(default = "default_claude_code_binary")]
+    pub claude_code_binary: PathBuf,
 
     #[serde(default = "default_claude_args")]
     pub claude_args: Vec<String>,
 
-    /// Binary invoked for an agy session (E5 cross-use). Defaults to
-    /// `"agy"`; the supervisor-level `agy_path` (env
-    /// `AGENT_ORCHESTRATE_AGY_PATH`) overrides it for every session that runs
-    /// on the agy engine. Mirrors the worker-side `[worker] agy_path`.
-    #[serde(default = "default_agy_binary")]
-    pub agy_binary: PathBuf,
+    /// Binary invoked for an antigravity session (E5 cross-use). Defaults to
+    /// `"antigravity"`; the supervisor-level `antigravity_path` (env
+    /// `AGENT_ORCHESTRATE_ANTIGRAVITY_PATH`) overrides it for every session that runs
+    /// on the antigravity engine. Mirrors the worker-side `[worker] antigravity_path`.
+    #[serde(default = "default_antigravity_binary")]
+    pub antigravity_binary: PathBuf,
 
     #[serde(default)]
     pub env: HashMap<String, String>,
@@ -513,18 +504,6 @@ pub struct SessionConfig {
 }
 
 impl SessionConfig {
-    /// Resolves this session's engine with the selection precedence
-    /// (E1/E5): per-session `engine` > `default_session_engine` >
-    /// per-role default ("claude"). The empty string is treated as unset.
-    pub fn effective_engine(&self, default_session_engine: Option<&str>) -> String {
-        self.engine
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-            .or_else(|| default_session_engine.filter(|s| !s.trim().is_empty()))
-            .unwrap_or("claude")
-            .to_string()
-    }
-
     /// Computes the canonical JSON string (sorted keys) and its SHA-256 hex digest.
     pub fn canonical_json_and_hash(&self) -> Result<(String, String), serde_json::Error> {
         let val = canonical_json_value(serde_json::to_value(self)?);
@@ -603,20 +582,13 @@ pub struct SupervisorConfig {
     #[serde(default)]
     pub claude_config_dir: Option<PathBuf>,
 
-    /// Default engine for sessions that do not set `engine` themselves
-    /// (E5 selection precedence level 2; the per-role default is
-    /// "claude"). Mirrors the worker-side `[orchestrator]
-    /// default_session_engine` config key and `AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE`.
+    /// The antigravity binary used for every antigravity session (E5 cross-use),
+    /// falling back to each session's `antigravity_binary` then the `PATH` default
+    /// `"antigravity"`. Loaded from the config and the
+    /// `AGENT_ORCHESTRATE_ANTIGRAVITY_PATH` environment variable (mirrors the
+    /// worker-side `[worker] antigravity_path` / `AGENT_RUN_ANTIGRAVITY_PATH`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub default_session_engine: Option<String>,
-
-    /// The agy binary used for every agy session (E5 cross-use),
-    /// falling back to each session's `agy_binary` then the `PATH` default
-    /// `"agy"`. Loaded from the config and the
-    /// `AGENT_ORCHESTRATE_AGY_PATH` environment variable (mirrors the
-    /// worker-side `[worker] agy_path` / `AGENT_RUN_AGY_PATH`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agy_path: Option<PathBuf>,
+    pub antigravity_path: Option<PathBuf>,
 
     /// Default `sandbox` setting for generated sessions (the legacy default
     /// session and `CLAUDE_WORKSPACES` workspace sessions) when not overridden
@@ -636,8 +608,7 @@ impl Default for SupervisorConfig {
             stale_heartbeat_secs: default_stale_heartbeat(),
             shutdown_grace_secs: default_shutdown_grace(),
             claude_config_dir: None,
-            default_session_engine: None,
-            agy_path: None,
+            antigravity_path: None,
             default_sandbox: None,
             sessions: Vec::new(),
         }
@@ -820,13 +791,13 @@ mod tests {
         assert_eq!(s.name, "sess1");
         assert_eq!(s.workdir, PathBuf::from("/tmp/work"));
         assert_eq!(s.session_id, "1111-2222");
-        assert_eq!(s.claude_binary, PathBuf::from("claude"));
+        assert_eq!(s.claude_code_binary, PathBuf::from("claude"));
         assert_eq!(
             s.claude_args,
             vec![
                 "--dangerously-skip-permissions",
                 "--remote-control",
-                "ai-server"
+                "kubeadp"
             ]
         );
         assert_eq!(s.hang_timeout_secs, 0.0);
@@ -851,7 +822,7 @@ mod tests {
                     "name": "custom",
                     "workdir": "/workspace",
                     "session_id": "custom-id",
-                    "claude_binary": "/usr/local/bin/my-claude",
+                    "claude_code_binary": "/usr/local/bin/my-claude",
                     "claude_args": ["--foo", "bar"],
                     "env": {"KEY": "VAL"},
                     "session_file": "/custom/session.jsonl",
@@ -874,7 +845,10 @@ mod tests {
         assert_eq!(cfg.shutdown_grace_secs, 2.5);
         let s = &cfg.sessions[0];
         assert_eq!(s.name, "custom");
-        assert_eq!(s.claude_binary, PathBuf::from("/usr/local/bin/my-claude"));
+        assert_eq!(
+            s.claude_code_binary,
+            PathBuf::from("/usr/local/bin/my-claude")
+        );
         assert_eq!(s.env.get("KEY").unwrap(), "VAL");
         assert_eq!(s.session_file, Some(PathBuf::from("/custom/session.jsonl")));
         assert_eq!(s.hang_timeout_secs, 5.0);
@@ -920,7 +894,7 @@ shutdown_grace_secs = 2.5
 name = "sess1"
 workdir = "/tmp/work"
 session_id = "1111-2222"
-claude_binary = "/usr/local/bin/my-claude"
+claude_code_binary = "/usr/local/bin/my-claude"
 claude_args = ["--foo", "bar"]
 env = { KEY = "VAL" }
 session_file = "/custom/session.jsonl"
@@ -941,7 +915,10 @@ backoff_window_secs = 120.0
         assert_eq!(cfg.shutdown_grace_secs, 2.5);
         let s = &cfg.sessions[0];
         assert_eq!(s.name, "sess1");
-        assert_eq!(s.claude_binary, PathBuf::from("/usr/local/bin/my-claude"));
+        assert_eq!(
+            s.claude_code_binary,
+            PathBuf::from("/usr/local/bin/my-claude")
+        );
         assert_eq!(s.claude_args, vec!["--foo".to_string(), "bar".to_string()]);
         assert_eq!(s.env.get("KEY").unwrap(), "VAL");
         assert_eq!(s.session_file, Some(PathBuf::from("/custom/session.jsonl")));
@@ -973,7 +950,7 @@ session_id = "id-b"
         assert_eq!(cfg.sessions.len(), 2);
         for s in &cfg.sessions {
             // Defaults applied identically to the JSON path.
-            assert_eq!(s.claude_binary, PathBuf::from("claude"));
+            assert_eq!(s.claude_code_binary, PathBuf::from("claude"));
             assert_eq!(s.max_crashes, 5);
             assert_eq!(s.hang_timeout_secs, 0.0);
             assert_eq!(s.readiness_poll_secs, 5.0);
@@ -984,69 +961,6 @@ session_id = "id-b"
             PathBuf::from("/tmp/claude-supervisor-state.json")
         );
         assert_eq!(cfg.heartbeat_interval_secs, 2.0);
-    }
-
-    #[test]
-    fn test_effective_engine_selection_precedence() {
-        // E5 selection precedence: per-session `engine` > configured
-        // `default_session_engine` > per-role default ("claude"). Empty values
-        // count as unset.
-        let base = SessionConfig {
-            name: "s".to_string(),
-            workdir: PathBuf::from("/tmp"),
-            session_id: "i".to_string(),
-            engine: None,
-            claude_binary: PathBuf::from("claude"),
-            claude_args: vec![],
-            agy_binary: std::path::PathBuf::from("agy"),
-            env: HashMap::new(),
-            session_file: None,
-            transcript_path: None,
-            memory_file: None,
-            instructions_file: None,
-            readiness_poll_secs: 5.0,
-            hang_timeout_secs: 0.0,
-            kill_grace_secs: 5.0,
-            pty_eof_grace_secs: 10.0,
-            kill_wait_secs: 15.0,
-            sandbox: true,
-            grants: None,
-            base_backoff_secs: 2.0,
-            max_backoff_secs: 60.0,
-            healthy_run_secs: 30.0,
-            max_crashes: 5,
-            crash_window_secs: 60.0,
-            prefix_output: false,
-            failed_cooldown_secs: 300.0,
-            backoff_window_secs: 600.0,
-            resume_fail_quarantine_after: 5,
-            resume_fail_uptime_secs: 5.0,
-        };
-
-        // 1. No engine, no default -> claude.
-        assert_eq!(base.effective_engine(None), "claude");
-        // 2. No engine, default -> uses the default.
-        assert_eq!(base.effective_engine(Some("agy")), "agy");
-        // 3. Per-session engine wins over the default.
-        let with_engine = SessionConfig {
-            engine: Some("agy".to_string()),
-            ..base.clone()
-        };
-        assert_eq!(with_engine.effective_engine(Some("claude")), "agy");
-        // 4. Empty strings are treated as unset.
-        let default_only = SessionConfig {
-            engine: Some("  ".to_string()),
-            ..base.clone()
-        };
-        assert_eq!(default_only.effective_engine(Some("agy")), "agy");
-        assert_eq!(default_only.effective_engine(Some("")), "claude");
-        // 5. An unrecognised engine is NOT coerced here: it flows to the
-        //    registry/start validation (a selection error, never a 501).
-        let bogus = SessionConfig {
-            engine: Some("warp".to_string()),
-            ..base
-        };
-        assert_eq!(bogus.effective_engine(Some("claude")), "warp");
     }
 
     #[test]
@@ -1177,10 +1091,9 @@ session_id = "id-b"
             name: "test".to_string(),
             workdir: PathBuf::from("/workspace/foo"),
             session_id: "id-123".to_string(),
-            engine: None,
-            claude_binary: PathBuf::from("claude"),
+            claude_code_binary: PathBuf::from("claude"),
             claude_args: vec![],
-            agy_binary: std::path::PathBuf::from("agy"),
+            antigravity_binary: std::path::PathBuf::from("antigravity"),
             env: HashMap::new(),
             session_file: Some(PathBuf::from("/old/session.jsonl")),
             transcript_path: Some(PathBuf::from("/custom/explicit/transcript.jsonl")),
@@ -1224,10 +1137,9 @@ session_id = "id-b"
             name: name.to_string(),
             workdir: PathBuf::from("/tmp"),
             session_id: "id-test".to_string(),
-            engine: None,
-            claude_binary: PathBuf::from("claude"),
+            claude_code_binary: PathBuf::from("claude"),
             claude_args: vec![],
-            agy_binary: std::path::PathBuf::from("agy"),
+            antigravity_binary: std::path::PathBuf::from("antigravity"),
             env: HashMap::new(),
             session_file: None,
             transcript_path: None,

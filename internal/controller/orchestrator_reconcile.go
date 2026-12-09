@@ -139,6 +139,83 @@ func (r *AgentReconciler) reconcilePreviewService(ctx context.Context, agent *ku
 	return err
 }
 
+// repoSyncSidecarReady reports whether the repo-sync sidecar container is ready
+// in the running server pod of the Agent.
+func (r *AgentReconciler) repoSyncSidecarReady(ctx context.Context, namespace, agentName string) bool {
+	var pods corev1.PodList
+	if err := r.List(ctx, &pods,
+		client.InNamespace(namespace),
+		client.MatchingLabels(getServerLabels(agentName)),
+	); err != nil {
+		return false
+	}
+	for i := range pods.Items {
+		p := &pods.Items[i]
+		if p.Status.Phase != corev1.PodRunning {
+			continue
+		}
+		ready := false
+		for _, cond := range p.Status.Conditions {
+			if cond.Type == corev1.PodReady && cond.Status == corev1.ConditionTrue {
+				ready = true
+				break
+			}
+		}
+		if !ready {
+			continue
+		}
+		for _, cs := range p.Status.ContainerStatuses {
+			if cs.Name == RepoSyncContainerName && cs.Ready {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// reconcileOrchestratorComponentStatus populates the operator-managed component
+// status of an orchestrator Agent on Agent.status.orchestrator. deploymentReady
+// reports whether the orchestrator Deployment has fully rolled out; the repo-sync
+// sidecar readiness is derived from the running server pod and left nil when no
+// repo-sync sidecar is configured.
+func (r *AgentReconciler) reconcileOrchestratorComponentStatus(ctx context.Context, agent *kubeadpv1alpha1.Agent, deploymentReady bool) {
+	if !IsOrchestrator(agent) {
+		return
+	}
+	if agent.Status.Orchestrator == nil {
+		agent.Status.Orchestrator = &kubeadpv1alpha1.OrchestratorStatus{}
+	}
+	st := agent.Status.Orchestrator
+	st.DeploymentReady = deploymentReady
+
+	if st.RepoSyncRepos > 0 {
+		ready := r.repoSyncSidecarReady(ctx, agent.Namespace, agent.Name)
+		st.RepoSyncReady = &ready
+	} else {
+		st.RepoSyncReady = nil
+	}
+
+	services := []string{ServerServiceName(agent.Name)}
+	if orchestratorSpec(agent).Preview != nil {
+		services = append(services, PreviewServiceName(agent.Name))
+	}
+	st.Services = services
+
+	var pvcs []string
+	if agent.Spec.Persistence != nil {
+		if agent.Spec.Persistence.Sessions != nil {
+			pvcs = append(pvcs, ServerSessionPVCName(agent.Name))
+		}
+		if agent.Spec.Persistence.Workspace != nil {
+			pvcs = append(pvcs, ServerWorkspacePVCName(agent.Name))
+		}
+	}
+	st.PVCs = pvcs
+
+	now := metav1.Now()
+	st.ObservedAt = now
+}
+
 // findOrchestratorsForConfigMap maps a user-owned instructions ConfigMap to the
 // orchestrators that mount it.
 func (r *AgentReconciler) findOrchestratorsForConfigMap(ctx context.Context, obj client.Object) []reconcile.Request {

@@ -13,7 +13,7 @@ vi.mock('../../components/TimeAgo', () => ({
 
 describe('JobCreatePage', () => {
   it('renders the create job form', async () => {
-    renderWithProviders(<JobCreatePage />, { initialEntries: ['/jobs/create'] });
+    renderWithProviders(<JobCreatePage />, { initialEntries: ['/jobs/create?namespace=default'] });
 
     // Use heading role to avoid matching breadcrumb text
     expect(screen.getByRole('heading', { name: 'Create Job' })).toBeInTheDocument();
@@ -23,7 +23,7 @@ describe('JobCreatePage', () => {
   });
 
   it('loads namespaces from API', async () => {
-    renderWithProviders(<JobCreatePage />, { initialEntries: ['/jobs/create'] });
+    renderWithProviders(<JobCreatePage />, { initialEntries: ['/jobs/create?namespace=default'] });
 
     await waitFor(() => {
       // SearchableSelect renders the namespace. The page should have "default" visible.
@@ -32,7 +32,7 @@ describe('JobCreatePage', () => {
   });
 
   it('loads agents from API', async () => {
-    renderWithProviders(<JobCreatePage />, { initialEntries: ['/jobs/create'] });
+    renderWithProviders(<JobCreatePage />, { initialEntries: ['/jobs/create?namespace=default'] });
 
     await waitFor(() => {
       expect(screen.getByText(/\d+ agents? available/)).toBeInTheDocument();
@@ -40,7 +40,7 @@ describe('JobCreatePage', () => {
   });
 
   it('disables Create Job button when form is invalid', async () => {
-    renderWithProviders(<JobCreatePage />, { initialEntries: ['/jobs/create'] });
+    renderWithProviders(<JobCreatePage />, { initialEntries: ['/jobs/create?namespace=default'] });
 
     // Wait for agents to load so the page is ready
     await waitFor(() => {
@@ -72,7 +72,7 @@ describe('JobCreatePage', () => {
 
   it('enables Create Job button when description and agent are set', async () => {
     const user = userEvent.setup();
-    renderWithProviders(<JobCreatePage />, { initialEntries: ['/jobs/create'] });
+    renderWithProviders(<JobCreatePage />, { initialEntries: ['/jobs/create?namespace=default'] });
 
     // Wait for agents to load
     await waitFor(() => {
@@ -89,14 +89,14 @@ describe('JobCreatePage', () => {
 
     // Wait for dropdown options to appear and click the first agent
     await waitFor(() => {
-      const options = screen.getAllByRole('button').filter(
-        (btn) => btn.textContent?.includes('/') && btn.closest('.absolute')
+      const options = screen.getAllByRole('option').filter(
+        (btn) => btn.textContent?.includes('/')
       );
       expect(options.length).toBeGreaterThan(0);
     });
 
-    const agentOptions = screen.getAllByRole('button').filter(
-      (btn) => btn.textContent?.includes('/') && btn.closest('.absolute')
+    const agentOptions = screen.getAllByRole('option').filter(
+      (btn) => btn.textContent?.includes('/')
     );
     await user.click(agentOptions[0]);
 
@@ -122,7 +122,7 @@ describe('JobCreatePage', () => {
       })
     );
 
-    renderWithProviders(<JobCreatePage />, { initialEntries: ['/jobs/create'] });
+    renderWithProviders(<JobCreatePage />, { initialEntries: ['/jobs/create?namespace=default'] });
 
     await waitFor(() => {
       expect(screen.getByText(/agents? available/)).toBeInTheDocument();
@@ -137,14 +137,14 @@ describe('JobCreatePage', () => {
     await user.click(agentButton);
 
     await waitFor(() => {
-      const options = screen.getAllByRole('button').filter(
-        (btn) => btn.textContent?.includes('/') && btn.closest('.absolute')
+      const options = screen.getAllByRole('option').filter(
+        (btn) => btn.textContent?.includes('/')
       );
       expect(options.length).toBeGreaterThan(0);
     });
 
-    const agentOptions = screen.getAllByRole('button').filter(
-      (btn) => btn.textContent?.includes('/') && btn.closest('.absolute')
+    const agentOptions = screen.getAllByRole('option').filter(
+      (btn) => btn.textContent?.includes('/')
     );
     await user.click(agentOptions[0]);
 
@@ -168,7 +168,7 @@ describe('JobCreatePage', () => {
       })
     );
 
-    renderWithProviders(<JobCreatePage />, { initialEntries: ['/jobs/create'] });
+    renderWithProviders(<JobCreatePage />, { initialEntries: ['/jobs/create?namespace=default'] });
 
     await waitFor(() => {
       expect(screen.getByText(/agents? available/)).toBeInTheDocument();
@@ -180,13 +180,13 @@ describe('JobCreatePage', () => {
     const agentButton = screen.getByText('Select an agent...');
     await user.click(agentButton);
     await waitFor(() => {
-      const options = screen.getAllByRole('button').filter(
-        (btn) => btn.textContent?.includes('/') && btn.closest('.absolute')
+      const options = screen.getAllByRole('option').filter(
+        (btn) => btn.textContent?.includes('/')
       );
       expect(options.length).toBeGreaterThan(0);
     });
-    const agentOptions = screen.getAllByRole('button').filter(
-      (btn) => btn.textContent?.includes('/') && btn.closest('.absolute')
+    const agentOptions = screen.getAllByRole('option').filter(
+      (btn) => btn.textContent?.includes('/')
     );
     await user.click(agentOptions[0]);
 
@@ -198,7 +198,7 @@ describe('JobCreatePage', () => {
   });
 
   it('renders Cancel link back to jobs', () => {
-    renderWithProviders(<JobCreatePage />, { initialEntries: ['/jobs/create'] });
+    renderWithProviders(<JobCreatePage />, { initialEntries: ['/jobs/create?namespace=default'] });
     const cancelLink = screen.getByText('Cancel');
     expect(cancelLink.closest('a')).toHaveAttribute('href', expect.stringContaining('/jobs'));
   });

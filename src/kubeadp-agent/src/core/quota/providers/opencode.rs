@@ -280,47 +280,64 @@ pub fn probe_provider(
     Ok(None)
 }
 
-fn default_opencode_config_path() -> Option<PathBuf> {
-    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
-        if !xdg.trim().is_empty() {
-            return Some(PathBuf::from(xdg).join("opencode").join("opencode.json"));
+/// Resolves the opencode configuration file(s) the way `opencode` itself does.
+///
+/// - `OPENCODE_CONFIG` (when set to a non-empty value) points at the Agent's
+///   own opencode config file -- the worker runs with this set, so configured
+///   providers/models would otherwise never be read. It takes precedence.
+/// - The global config at `$XDG_CONFIG_HOME/opencode/opencode.json` (default
+///   `~/.config/opencode/opencode.json`) is always included after it.
+///
+/// Callers merge the models/providers of every returned file, de-duplicating
+/// by id.
+pub fn opencode_config_paths() -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    if let Ok(cfg) = std::env::var("OPENCODE_CONFIG") {
+        if !cfg.trim().is_empty() {
+            paths.push(PathBuf::from(cfg));
         }
     }
-    std::env::var("HOME")
-        .ok()
-        .filter(|h| !h.trim().is_empty())
-        .map(|h| {
-            PathBuf::from(h)
-                .join(".config")
-                .join("opencode")
-                .join("opencode.json")
-        })
+    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
+        if !xdg.trim().is_empty() {
+            paths.push(PathBuf::from(xdg).join("opencode").join("opencode.json"));
+            return paths;
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        if !home.trim().is_empty() {
+            paths.push(
+                PathBuf::from(home)
+                    .join(".config")
+                    .join("opencode")
+                    .join("opencode.json"),
+            );
+        }
+    }
+    paths
 }
 
 /// Probes all configured opencode providers (at most once per provider).
 pub fn refresh_opencode(_config: &Config, account_key: &str) -> Result<Vec<QuotaSnapshot>> {
-    let Some(path) = default_opencode_config_path() else {
-        return Ok(Vec::new());
-    };
-    let Ok(raw) = std::fs::read_to_string(&path) else {
-        return Ok(Vec::new());
-    };
-    let Ok(val) = serde_json::from_str::<Value>(&raw) else {
-        return Ok(Vec::new());
-    };
-    let entries = parse_opencode_providers(&val);
     let now = Utc::now();
     let mut snapshots = Vec::new();
 
-    for entry in entries {
-        if let Ok(Some(obs)) = probe_provider(&entry, now) {
-            snapshots.push(observation_to_snapshot(
-                &entry.id,
-                account_key,
-                &obs,
-                QuotaVia::Probe,
-                now,
-            ));
+    for path in opencode_config_paths() {
+        let Ok(raw) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(val) = serde_json::from_str::<Value>(&raw) else {
+            continue;
+        };
+        for entry in parse_opencode_providers(&val) {
+            if let Ok(Some(obs)) = probe_provider(&entry, now) {
+                snapshots.push(observation_to_snapshot(
+                    &entry.id,
+                    account_key,
+                    &obs,
+                    QuotaVia::Probe,
+                    now,
+                ));
+            }
         }
     }
 
@@ -344,9 +361,10 @@ mod tests {
             max_budget: None,
             response_cost: Some(0.0001),
         };
-        let snap = observation_to_snapshot("chat-hydra", "default", &obs, QuotaVia::Passive, now);
+        let snap =
+            observation_to_snapshot("chat-provider", "default", &obs, QuotaVia::Passive, now);
         assert_eq!(snap.source, QuotaSource::Native);
-        assert_eq!(snap.provider.as_deref(), Some("chat-hydra"));
+        assert_eq!(snap.provider.as_deref(), Some("chat-provider"));
         assert_eq!(snap.note.as_deref(), Some("no upstream limit reported"));
 
         let policy = QuotaPolicyConfig {
@@ -362,7 +380,7 @@ mod tests {
     fn probe_403_is_remembered_for_six_hours() {
         clear_probe_skip_cache();
         let now_ts = 1_700_000_000;
-        let key = "chat-hydra:http://127.0.0.1:9999/v1/chat/completions";
+        let key = "chat-provider:http://127.0.0.1:9999/v1/chat/completions";
         assert!(!should_skip_probe(key, now_ts));
         record_probe_failure(key, now_ts);
         assert!(should_skip_probe(key, now_ts + 100));

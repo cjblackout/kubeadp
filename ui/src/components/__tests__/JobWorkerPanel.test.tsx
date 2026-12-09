@@ -14,11 +14,11 @@ describe('JobWorkerPanel', () => {
   it('shows job fields and result', () => {
     render(
       <JobWorkerPanel
-        job={{ ...base, jobId: 'j1', worker: { status: 'done', engine: 'agy', commit: 'abcdef1234567890', result: 'all good', usage: { input: 3, output: 4 } } }}
+        job={{ ...base, jobId: 'j1', worker: { status: 'done', engine: 'antigravity', commit: 'abcdef1234567890', result: 'all good', usage: { input: 3, output: 4 } } }}
       />,
     );
     expect(screen.getByText('j1')).toBeTruthy();
-    expect(screen.getByText('agy')).toBeTruthy();
+    expect(screen.getByText('Antigravity')).toBeTruthy();
     expect(screen.getByText('abcdef123456')).toBeTruthy();
     expect(screen.getByText('all good')).toBeTruthy();
     expect(screen.getByText('3 in / 4 out')).toBeTruthy();
@@ -31,6 +31,37 @@ describe('JobWorkerPanel', () => {
       />,
     );
     expect(screen.getByRole('status')).toHaveTextContent('2 pending permissions');
+  });
+
+  it('shows the stalled-job banner with attempt and next action', () => {
+    render(
+      <JobWorkerPanel
+        job={{
+          ...base,
+          jobId: 'j1',
+          worker: { status: 'running' },
+          stall: { phase: 'Waiting', attempt: 1, maxRetries: 2, nextActionAt: '2026-01-01T01:00:00Z', message: 'Job stall stalled' },
+        }}
+      />,
+    );
+    expect(screen.getByTestId('job-stall-banner')).toHaveTextContent('attempt 1 of 2');
+    expect(screen.getByTestId('job-stall-banner')).toHaveTextContent('Job stall stalled');
+    expect(screen.getByTestId('job-stall-banner')).toHaveTextContent('Next action at');
+  });
+
+  it('shows the aborted banner', () => {
+    render(
+      <JobWorkerPanel
+        job={{
+          ...base,
+          jobId: 'j1',
+          worker: { status: 'failed' },
+          stall: { phase: 'Aborted', attempt: 2, maxRetries: 2, abortedAt: '2026-01-01T02:00:00Z', message: 'Job stall aborted' },
+        }}
+      />,
+    );
+    expect(screen.getByTestId('job-stall-banner')).toHaveTextContent('Job aborted (stalled)');
+    expect(screen.getByTestId('job-stall-banner')).toHaveTextContent('2 of 2');
   });
 });
 

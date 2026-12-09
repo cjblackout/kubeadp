@@ -266,3 +266,42 @@ func boolToStr(b bool) string {
 	}
 	return "false"
 }
+
+func TestEvaluateQuotaZeroUsableWindowSetsCanUseZero(t *testing.T) {
+	now := time.Now()
+	snap := &kubeadp.QuotaSnapshot{
+		Engine:    "claude-code",
+		FetchedAt: now.Format(time.RFC3339),
+		Windows: []kubeadp.QuotaWindow{
+			{Name: string(kubeadp.QuotaWindowFiveHour), RemainingPercent: 0, UsedPercent: 100, ProviderStatus: kubeadp.QuotaProviderStatusRejected},
+			{Name: string(kubeadp.QuotaWindowWeekly), RemainingPercent: 80, UsedPercent: 20, ProviderStatus: kubeadp.QuotaProviderStatusAllowed},
+		},
+	}
+	_, canUse, violations := EvaluateQuota(&kubeadpv1alpha1.QuotaProvider{}, snap, now)
+	if canUse != 0 {
+		t.Fatalf("canUse = %d, want 0 when five_hour is exhausted", canUse)
+	}
+	if len(violations) == 0 {
+		t.Fatalf("expected violations for exhausted five_hour window")
+	}
+}
+
+func TestAdoptionConfigNilEnabledDefaultsTrue(t *testing.T) {
+	orch := &kubeadpv1alpha1.Agent{
+		Spec: kubeadpv1alpha1.AgentSpec{
+			Role: kubeadpv1alpha1.AgentRoleOrchestrator,
+			Orchestrator: &kubeadpv1alpha1.OrchestratorConfig{
+				Adoption: &kubeadpv1alpha1.OrchestratorAdoptionConfig{
+					MaxActiveJobs: 50,
+				},
+			},
+		},
+	}
+	cfg := adoptionConfig([]*kubeadpv1alpha1.Agent{orch})
+	if cfg.Enabled == nil || !*cfg.Enabled {
+		t.Fatalf("expected Enabled=true when Adoption.Enabled is nil, got %v", cfg.Enabled)
+	}
+	if cfg.MaxActiveJobs != 50 {
+		t.Fatalf("MaxActiveJobs = %d, want 50", cfg.MaxActiveJobs)
+	}
+}

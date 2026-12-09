@@ -2,7 +2,7 @@
 name = "kubeadp-agent"
 version = "0.1.0"
 edition = "2021"
-description = "One package for the agy AI coding agent stack: core job-execution engine, the agent orchestrator (process supervisor + REST API) and the agent-run worker/CLI (job execution API daemon and remote CLI client). Consolidates the former agent-core, agent-orchestrate, agent-run-api and agent-run-cli crates."
+description = "One package for the antigravity AI coding agent stack: core job-execution engine, the agent orchestrator (process supervisor + REST API) and the agent-run worker/CLI (job execution API daemon and remote CLI client). Consolidates the former agent-core, agent-orchestrate, agent-run-api and agent-run-cli crates."
 
 [lib]
 name = "kubeadp_agent"
@@ -69,7 +69,7 @@ tokio-stream = { version = "0.1", optional = true }
 serde_urlencoded = { version = "0.7", optional = true }
 tower = { version = "0.5", features = ["util"], optional = true }
 http-body-util = { version = "0.1", optional = true }
-uuid = { version = "1", features = ["v5"], optional = true }
+uuid = { version = "1", features = ["v4", "v5"], optional = true }
 ureq = { version = "2", features = ["json"], optional = true }
 a2a = { package = "a2a-lf", version = "=0.4.2", optional = true }
 a2a-server-lf = { version = "=0.5.3", default-features = false, optional = true }

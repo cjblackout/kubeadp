@@ -170,9 +170,9 @@ impl RunRegistry {
             if let Ok(job) = db.jobs().resolve(id) {
                 let engine = match job.engine.as_deref() {
                     Some(e) => e.to_string(),
-                    None => "agy".to_string(),
+                    None => "antigravity".to_string(),
                 };
-                let mut run = Run::from_job(&job, &engine);
+                let mut run = Run::from_job(&job, &engine, &self.state_root);
                 // Lazy import from worktree files if present
                 self.lazy_import_worktree_files(&run);
 
@@ -202,7 +202,7 @@ impl RunRegistry {
                         "failed" => RunStatus::Failed,
                         _ => RunStatus::Pending,
                     };
-                    let engine_str = engine.unwrap_or_else(|| "claude".to_string());
+                    let engine_str = engine.unwrap_or_else(|| "claude-code".to_string());
                     let mut run = Run::new(name.clone(), RunKind::Session, db.state_root());
                     run.engine = engine_str;
                     run.status = status;
@@ -268,9 +268,9 @@ impl RunRegistry {
                     for job in jobs {
                         let engine = match job.engine.as_deref() {
                             Some(e) => e.to_string(),
-                            None => "agy".to_string(),
+                            None => "antigravity".to_string(),
                         };
-                        let mut run = Run::from_job(&job, &engine);
+                        let mut run = Run::from_job(&job, &engine, &self.state_root);
                         if let Ok(Some(meta)) = db.runs_meta().get(&job.job_id) {
                             apply_meta_to_run(&mut run, &meta);
                         }
@@ -302,7 +302,7 @@ impl RunRegistry {
                                 "failed" => RunStatus::Failed,
                                 _ => RunStatus::Pending,
                             };
-                            let engine_str = engine.unwrap_or_else(|| "claude".to_string());
+                            let engine_str = engine.unwrap_or_else(|| "claude-code".to_string());
                             let mut run =
                                 Run::new(name.clone(), RunKind::Session, db.state_root());
                             run.engine = engine_str;

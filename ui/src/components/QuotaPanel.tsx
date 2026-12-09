@@ -1,6 +1,6 @@
 import React from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import api, { Agent, AgentQuota, QuotaResponse, QuotaSnapshot, QuotaWindow, QuotaEnforcement } from '../api/client';
+import api, { Agent, AgentQuota, QuotaResponse, QuotaSnapshot, QuotaWindow, QuotaEnforcement, engineDisplayName } from '../api/client';
 
 const STALE_MS = 6 * 60 * 60 * 1000;
 
@@ -307,7 +307,7 @@ const SnapshotCard: React.FC<{ snap: QuotaSnapshot; canUse: number; now: number 
   return (
     <div className="bg-stone-50 border border-stone-200 rounded-lg p-3 space-y-3">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-mono font-semibold text-stone-800">{snap.engine}</span>
+        <span className="text-xs font-mono font-semibold text-stone-800">{engineDisplayName(snap.engine)}</span>
         <span className="flex items-center gap-1.5">
           <span className="px-1.5 py-0.5 rounded bg-stone-200/60 text-[10px] text-stone-600">
             {sourceLabel}
@@ -388,10 +388,14 @@ export const AgentQuotaPanel: React.FC<AgentQuotaPanelProps> = ({ agent, legacyQ
   });
 
   const [retryAfter, setRetryAfter] = React.useState<number | null>(null);
+  const [refreshError, setRefreshError] = React.useState<string | null>(null);
 
   const refreshMutation = useMutation({
     mutationFn: () => api.refreshAgentQuota(agent.namespace, agent.name),
-    onMutate: () => setRetryAfter(null),
+    onMutate: () => {
+      setRetryAfter(null);
+      setRefreshError(null);
+    },
     onSuccess: (fresh) => {
       // POST then replace: swap in the fresh snapshot without issuing a new GET.
       queryClient.setQueryData(key, fresh);
@@ -401,12 +405,19 @@ export const AgentQuotaPanel: React.FC<AgentQuotaPanelProps> = ({ agent, legacyQ
       if (status === 429) {
         const ra = (err as { retryAfter?: number })?.retryAfter;
         setRetryAfter(typeof ra === 'number' ? ra : 5);
+        return;
       }
+      setRefreshError(err instanceof Error ? err.message : 'Failed to refresh provider quota');
     },
   });
 
   return (
     <div>
+      {refreshError && (
+        <div className="mx-6 mt-4 rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700">
+          {refreshError}
+        </div>
+      )}
       <QuotaPanel
         quota={quota ?? null}
         loading={isLoading}
@@ -423,22 +434,20 @@ export const AgentQuotaPanel: React.FC<AgentQuotaPanelProps> = ({ agent, legacyQ
           </div>
           {legacyLoading ? (
             <p className="text-xs text-stone-400">Loading quota...</p>
-          ) : legacyQuota?.groups && Object.keys(legacyQuota.groups).length > 0 ? (
+          ) : legacyQuota?.buckets && legacyQuota.buckets.length > 0 ? (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {Object.entries(legacyQuota.groups).map(([grp, entry]) => (
-                <div key={grp} className="bg-stone-50 border border-stone-200 rounded-lg p-3">
+              {legacyQuota.buckets.map((entry) => (
+                <div key={entry.name} className="bg-stone-50 border border-stone-200 rounded-lg p-3">
                   <div className="flex items-center justify-between gap-3 mb-1">
-                    <span className="text-xs font-medium text-stone-800 font-mono">{grp}</span>
+                    <span className="text-xs font-medium text-stone-800 font-mono">{entry.name}</span>
                     {entry.remaining !== undefined && entry.limit !== undefined && (
                       <span className="text-xs font-mono text-stone-600 font-semibold">
                         {entry.remaining} / {entry.limit}
                       </span>
                     )}
                   </div>
-                  {entry.reset && (
-                    <p className="text-[11px] text-stone-400">
-                      Resets: {new Date(entry.reset).toLocaleString()}
-                    </p>
+                  {entry.percent !== undefined && (
+                    <p className="text-[11px] text-stone-400">{entry.percent.toFixed(0)}% used</p>
                   )}
                 </div>
               ))}

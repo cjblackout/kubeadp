@@ -1,0 +1,281 @@
+#!/usr/bin/env python3
+"""Mock `antigravity` engine binary.
+
+Implements the command line and output formats the kubeadp-agent worker
+consumes (src/kubeadp-agent/src/engine/antigravity.rs + core/job.rs +
+core/commands/models.rs):
+
+  * `agy --dangerously-skip-permissions --mode <m> --output-format stream-json
+     [-p <prompt> | --print '' --input-format stream-json] [--conversation
+     <id> | --continue]` for jobs; the structured final line is either the
+     legacy JSON object with top-level `status` or the stream
+     `{"event":"result","result":{...}}` shape; an `{"event":"init",
+     "conversation_id":...}` line is emitted first so the worker captures the
+     conversation id.
+  * `antigravity models` -> progress line then `<id>\t<label>` per line.
+  * Every launch is recorded in the mock invocation log.
+
+Work (file writes, shell) happens in the job worktree (cwd), for real.
+"""
+
+import json
+import os
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import common  # noqa: E402
+import scenarios  # noqa: E402
+
+
+def cmd_models():
+    common.emit_raw("Fetching available models...")
+    for mid, label in [
+        ("mock-model-a", "Mock Model A"),
+        ("mock-model-b", "Mock Model B"),
+    ]:
+        common.emit_raw("%s\t%s" % (mid, label))
+    return 0
+
+
+def cmd_job(flags, positional):
+    # The prompt was already read (from -p or the live stdin first line) in
+    # main(); it is passed back via MOCK_ENGINE_PROMPT so stdin is consumed
+    # exactly once.
+    prompt = os.environ.get("MOCK_ENGINE_PROMPT") or ""
+    conv_resume = flags.get("--conversation")
+    workdir = common.worktree_from_args(flags, positional, os.getcwd())
+    if prompt == "/usage":
+        common.invocation_log("antigravity", argv_orig, "quota-usage", None, 0)
+        usage_text = (
+            "Gemini Models\tWeekly Limit Remaining\t95%\t2026-09-30T17:45:53Z\n"
+            "Gemini Models\tFive Hour Limit Remaining\t100%\t2026-09-30T21:31:52Z\n"
+            "Claude and GPT models\tWeekly Limit Remaining\t100%\t2026-10-07T16:52:58Z\n"
+            "Claude and GPT models\tFive Hour Limit Remaining\t100%\t2026-09-30T21:52:58Z\n"
+        )
+        if flags.get("--output-format") == "json":
+            sys.stdout.write(json.dumps({"status": "SUCCESS", "response": usage_text}) + "\n")
+        else:
+            sys.stdout.write(usage_text)
+        sys.stdout.flush()
+        sys.exit(0)
+    scen_name = common.scenario_from(prompt) or os.environ.get(
+        "MOCK_ENGINE_SCENARIO"
+    ) or None
+    scen_name, sc = common.resolve_scenario(scen_name, conv_resume, scenarios)
+
+    conv_id = conv_resume or common.new_conversation_id()
+    common.record_session_scenario(conv_id, scen_name, sc)
+    common.emit({"event": "init", "conversation_id": conv_id})
+
+    # Perform the scripted work for real.
+    for entry in sc.get("files", []):
+        rel, content = entry[0], entry[1]
+        common.write_file(workdir, rel, content)
+    if sc.get("shell"):
+        rc, out = common.run_shell(sc["shell"], workdir)
+        if out:
+            common.emit({"event": "tool", "tool": "bash", "output": out})
+    # The model updates its to-do list: antigravity surfaces it as a tool step_update
+    # carrying the todo_write parameters (the worker's extract_todos reads the
+    # latest non-empty `todos` array from these lines).
+    todos = common.todo_items(sc)
+    if todos:
+        common.emit({"event": "step_update",
+                     "step_update": {"step_index": 0, "state": "DONE",
+                                     "step_type": "tool",
+                                     "tool_name": "todo_write",
+                                     "tool_info": {"name": "todo_write",
+                                                   "parameters": {"todos": todos}}}})
+
+    usage = common.usage_obj("antigravity", sc.get("usage") or {})
+    result_text = sc.get("result_text") or ""
+    status = sc.get("status")
+
+    if status == "stall":
+        # emit an init line, then go silent and stay alive; the product's stall
+        # detector must classify the job, not us (a clean exit would let the
+        # run finish, not stall).
+        return common.stall_hold(sc)
+
+    if status == "quota":
+        # The quota marker must appear in the log (quota scan, last attempt).
+        common.emit_raw(sc.get("error", "429 Too Many Requests"))
+        common.emit(
+            {
+                "event": "result",
+                "result": {
+                    "conversation_id": conv_id,
+                    "status": "ERROR",
+                    "response": "",
+                    "error": sc.get("error", "quota exceeded"),
+                    "usage": usage,
+                },
+            }
+        )
+        return 1
+    if status == "error":
+        common.emit_raw(sc.get("error", "provider error"))
+        common.emit(
+            {
+                "event": "result",
+                "result": {
+                    "conversation_id": conv_id,
+                    "status": "ERROR",
+                    "response": "",
+                    "error": sc.get("error", "error"),
+                    "usage": usage,
+                },
+            }
+        )
+        return 1
+    if status == "stub-empty":
+        common.emit(
+            {
+                "event": "result",
+                "result": {
+                    "conversation_id": conv_id,
+                    "status": "SUCCESS",
+                    "response": "",
+                    "usage": {},
+                }
+            }
+        )
+        return 0
+    # success
+    if result_text:
+        common.emit({"event": "text", "text": result_text})
+    common.emit(
+        {
+            "event": "result",
+            "result": {
+                "conversation_id": conv_id,
+                "status": "SUCCESS",
+                "response": result_text,
+                "usage": usage,
+            }
+        }
+    )
+    return 0
+
+
+def cmd_session(flags, positional, argv_orig):
+    """Long-lived session mode: emit init, then read NDJSON/text lines from stdin."""
+    conv_id = flags.get("--conversation") or common.new_conversation_id()
+    common.emit({"event": "init", "conversation_id": conv_id})
+    common.invocation_log("antigravity", argv_orig, "session", None, 0, {"conversation_id": conv_id})
+    try:
+        for line in sys.stdin:
+            line = line.strip()
+            if not line:
+                continue
+            text = line
+            try:
+                msg = json.loads(line)
+                if isinstance(msg, dict):
+                    content = msg.get("content") or msg.get("text") or ""
+                    if isinstance(content, list):
+                        text = " ".join(
+                            p.get("text", "") for p in content if isinstance(p, dict)
+                        )
+                    else:
+                        text = str(content)
+            except Exception:
+                pass
+            scen_name = common.scenario_from(text) or os.environ.get("MOCK_ENGINE_SCENARIO")
+            sc = scenarios.get(scen_name)
+            result_text = sc.get("result_text") or "ok"
+            common.emit({"event": "text", "text": result_text})
+            common.emit(
+                {
+                    "event": "result",
+                    "result": {
+                        "conversation_id": conv_id,
+                        "status": "SUCCESS",
+                        "response": result_text,
+                        "usage": common.usage_obj("antigravity", sc.get("usage") or {}),
+                    },
+                }
+            )
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+def main():
+    argv = sys.argv[1:]
+    if not argv:
+        common.invocation_log("antigravity", argv, "help", None, 0)
+        sys.exit(0)
+    if argv[0] == "auth":
+        sub = argv[1] if len(argv) > 1 else ""
+        if sub == "status":
+            common.invocation_log("antigravity", argv, "auth-status", None, 1)
+            sys.exit(1)
+        if sub == "login":
+            common.invocation_log("antigravity", argv, "auth-login", None, 0)
+            sys.stdout.write("https://oauth.example.com/antigravity/start?code=MOCK-ANTIGRAVITY-1\n")
+            sys.stdout.flush()
+            try:
+                sys.stdin.readline()
+            except Exception:
+                pass
+            sys.exit(0)
+    if argv == ["--print", "agent-run auth"]:
+        common.invocation_log("antigravity", argv, "auth-login", None, 0)
+        sys.stdout.write("https://oauth.example.com/antigravity/start?code=MOCK-ANTIGRAVITY-1\n")
+        sys.stdout.flush()
+        try:
+            sys.stdin.readline()
+        except Exception:
+            pass
+        sys.exit(0)
+    if argv[0] == "models":
+        common.invocation_log("antigravity", argv, "models", None, 0)
+        sys.exit(cmd_models())
+    argv_orig = list(argv)
+    # antigravity's `-p <prompt>` takes a value (claude's -p is a switch), so pull it
+    # out before the generic parse.
+    prompt = ""
+    if "-p" in argv:
+        i = argv.index("-p")
+        if i + 1 < len(argv):
+            prompt = argv[i + 1]
+            del argv[i : i + 2]
+    flags, positional = common.parse_args(argv)
+    if (
+        flags.get("--input-format") == "stream-json"
+        and "--print" not in flags
+        and not prompt
+    ) or ("--conversation" in flags and "--print" not in flags and not prompt):
+        sys.exit(cmd_session(flags, positional, argv_orig))
+    mode = "resume" if ("--conversation" in flags or "--continue" in flags) else "job"
+    if "--print" in flags and not prompt:
+        first = common.read_first_stdin_line()
+        if first:
+            prompt = first
+    if prompt == "/usage":
+        common.invocation_log("antigravity", argv_orig, "quota-usage", None, 0)
+        usage_text = (
+            "Gemini Models\tWeekly Limit Remaining\t95%\t2026-09-30T17:45:53Z\n"
+            "Gemini Models\tFive Hour Limit Remaining\t100%\t2026-09-30T21:31:52Z\n"
+            "Claude and GPT models\tWeekly Limit Remaining\t100%\t2026-10-07T16:52:58Z\n"
+            "Claude and GPT models\tFive Hour Limit Remaining\t100%\t2026-09-30T21:52:58Z\n"
+        )
+        if flags.get("--output-format") == "json":
+            sys.stdout.write(json.dumps({"status": "SUCCESS", "response": usage_text}) + "\n")
+        else:
+            sys.stdout.write(usage_text)
+        sys.stdout.flush()
+        sys.exit(0)
+    scen_name = common.scenario_from(prompt)
+    os.environ["MOCK_ENGINE_SCENARIO"] = scen_name or ""
+    os.environ["MOCK_ENGINE_PROMPT"] = prompt
+    exit_code = cmd_job(flags, positional)
+    common.invocation_log("antigravity", argv_orig, mode, scen_name, exit_code)
+    sys.exit(exit_code)
+
+
+if __name__ == "__main__":
+    main()

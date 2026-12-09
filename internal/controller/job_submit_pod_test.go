@@ -28,12 +28,18 @@ func TestJobProject(t *testing.T) {
 		{"default without git contexts", mk(nil), nil, DefaultJobProject},
 		{"annotation wins", mk(map[string]string{JobProjectAnnotation: "my-repo"}), []gitMount{{mountPath: "/workspace/other"}}, "my-repo"},
 		{"annotation path is reduced to its base name", mk(map[string]string{JobProjectAnnotation: "../../etc/passwd"}), nil, "passwd"},
-		{"first git mount below the workspace", mk(nil), []gitMount{{mountPath: "/workspace/app"}, {mountPath: "/workspace/lib"}}, "app"},
+		{"the only git mount below the workspace", mk(nil), []gitMount{{mountPath: "/workspace/app"}}, "app"},
+		{"two mounts of one repository directory", mk(nil), []gitMount{{mountPath: "/workspace/app/a"}, {mountPath: "app/b"}}, "app"},
+		{"several repositories pick none", mk(nil), []gitMount{{mountPath: "/workspace/app"}, {mountPath: "/workspace/lib"}}, DefaultJobProject},
 		{"nested mount path uses the first segment", mk(nil), []gitMount{{mountPath: "/workspace/app/sub/dir"}}, "app"},
 		{"relative mount path", mk(nil), []gitMount{{mountPath: "app"}}, "app"},
 		{"mount outside the workspace is ignored", mk(nil), []gitMount{{mountPath: "/opt/skills"}}, DefaultJobProject},
 		{"mount at the workspace root is ignored", mk(nil), []gitMount{{mountPath: "/workspace"}}, DefaultJobProject},
 		{"empty mount path is skipped", mk(nil), []gitMount{{mountPath: ""}, {mountPath: "/workspace/second"}}, "second"},
+		{"relative projects mount", mk(nil), []gitMount{{mountPath: "projects/j1-proj"}}, "j1-proj"},
+		{"nested projects mount", mk(nil), []gitMount{{mountPath: "projects/j1-proj/sub"}}, "j1-proj"},
+		{"absolute projects mount", mk(nil), []gitMount{{mountPath: "/workspace/projects/j1-proj"}}, "j1-proj"},
+		{"mix of two repos in projects and root", mk(nil), []gitMount{{mountPath: "projects/j1-proj"}, {mountPath: "/workspace/other"}}, DefaultJobProject},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -105,10 +111,12 @@ func TestBuildKubeadpClientVolumeProjectsOnlyTheToken(t *testing.T) {
 func TestWorkspaceInitScript(t *testing.T) {
 	s := workspaceInitScript("/workspace", "exec /tools/kubeadp-agent worker")
 	for _, want := range []string{
-		"mkdir -p '/workspace/workspace'",
-		"[ ! -d '/workspace/workspace'/.git ]",
-		"init -q -b main",
+		"mkdir -p '/workspace/projects'",
+		"mv '/workspace/workspace' '/workspace/projects/workspace'",
+		"[ ! -d '/workspace/projects/workspace'/.git ]",
+		"git -C '/workspace/projects/workspace' init -q -b main",
 		"commit -q --allow-empty",
+		"ln -sfn '/workspace/projects/workspace' '/workspace/workspace'",
 		"exec /tools/kubeadp-agent worker",
 	} {
 		if !strings.Contains(s, want) {
@@ -117,6 +125,21 @@ func TestWorkspaceInitScript(t *testing.T) {
 	}
 	if !strings.HasSuffix(s, "exec /tools/kubeadp-agent worker") {
 		t.Errorf("the worker command must come last: %s", s)
+	}
+}
+
+// A pre-existing default repository at the legacy direct path must be moved
+// into the projects directory (data preserved) and the legacy path left as a
+// compatibility symlink.
+func TestWorkspaceInitScriptMovesTheLegacyDefaultRepository(t *testing.T) {
+	s := workspaceInitScript("/workspace", "worker")
+	// move only when the legacy repo exists and the projects one does not
+	if !strings.Contains(s, "if [ -d '/workspace/workspace'/.git ] && [ ! -d '/workspace/projects/workspace' ]; then mv '/workspace/workspace' '/workspace/projects/workspace'; fi") {
+		t.Errorf("the legacy default repository must be moved, got:\n%s", s)
+	}
+	// the symlink is only created when the legacy path is absent
+	if !strings.Contains(s, "if [ ! -L '/workspace/workspace' ] && [ ! -d '/workspace/workspace' ]; then ln -sfn '/workspace/projects/workspace' '/workspace/workspace'; fi") {
+		t.Errorf("the compatibility symlink guard is wrong:\n%s", s)
 	}
 }
 

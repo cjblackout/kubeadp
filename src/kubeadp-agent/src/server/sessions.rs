@@ -309,8 +309,12 @@ impl ApplyRateLimiter {
     pub fn check_and_record(&mut self, caller: &str) -> Result<(), u64> {
         let now = Instant::now();
         let cutoff = now.checked_sub(APPLY_RATE_WINDOW).unwrap_or(now);
+        // Evict stale caller entries to prevent unbounded memory growth.
+        self.windows.retain(|_, ts| {
+            ts.retain(|&t| t > cutoff);
+            !ts.is_empty()
+        });
         let entry = self.windows.entry(caller.to_string()).or_default();
-        entry.retain(|&t| t > cutoff);
         if entry.len() >= APPLY_RATE_MAX {
             let oldest = entry[0];
             let wait = oldest
@@ -383,7 +387,22 @@ async fn apply_session(
         );
     }
 
-    let cfg: crate::orchestrate::config::SessionConfig = match serde_json::from_slice(&body) {
+    // Engine isolation: a session always runs on its Agent's engine, which the
+    // operator passes as the daemon's default session engine. The sessions API
+    // must never honour a per-session engine override, so refuse any body that
+    // carries a top-level "engine" key (checked before SessionConfig is parsed,
+    // since that field no longer exists).
+    if let Ok(Value::Object(fields)) = serde_json::from_slice::<Value>(&body) {
+        if fields.contains_key("engine") {
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                "engine_not_allowed",
+                "a per-session 'engine' override is not supported; the session always runs on its Agent's engine",
+            );
+        }
+    }
+
+    let mut cfg: crate::orchestrate::config::SessionConfig = match serde_json::from_slice(&body) {
         Ok(c) => c,
         Err(e) => {
             return api_error(
@@ -407,6 +426,13 @@ async fn apply_session(
 
     if let Err(msg) = cfg.validate_durations() {
         return api_error(StatusCode::BAD_REQUEST, "invalid_config", msg);
+    }
+    if let Some(ref mut grants) = cfg.grants {
+        // Dropped grants (sandbox-isolation-relevant) must stay auditable on
+        // the API path too, not only on the config-file load path.
+        for warning in grants.sanitize(&name) {
+            log_event(&name, &warning);
+        }
     }
 
     if let Some(existing) = state.controls.get(&name) {
@@ -813,6 +839,19 @@ impl MessageRateLimiter {
         None
     }
 
+    /// Removes the most recent accepted message from `sender` into `session`.
+    /// Used when the delivery that consumed the budget subsequently failed
+    /// (PTY write timeout), so a failed attempt does not eat the allowance.
+    pub fn refund(&mut self, session: &str, sender: &str) {
+        let key = format!("{session}\x1f{sender}");
+        if let Some(window) = self.per_sender.get_mut(&key) {
+            window.pop();
+            if window.is_empty() {
+                self.per_sender.remove(&key);
+            }
+        }
+    }
+
     fn cleanup(&mut self, now: Instant) {
         self.per_sender.retain(|_, ts| {
             ts.retain(|&t| now.duration_since(t) < MESSAGE_RATE_WINDOW);
@@ -962,11 +1001,25 @@ async fn inject_message(
     // child cannot hold a worker thread (and the mutex) and starve /healthz.
     let state = Arc::clone(&state);
     let closure_name = name.clone();
-    let outcome = tokio::task::spawn_blocking(move || {
+    let outcome = match tokio::task::spawn_blocking(move || {
         deliver_message(&state, &closure_name, REST_SENDER, &text, true)
     })
     .await
-    .expect("spawn_blocking task panicked or runtime shut down");
+    {
+        Ok(outcome) => outcome,
+        Err(err) if err.is_panic() => {
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal",
+                "message delivery task panicked",
+            );
+        }
+        // Runtime shutdown: nothing sensible to serve; report the delivery as
+        // not running so the client can retry against a restarted server.
+        Err(_) => {
+            return (StatusCode::CONFLICT, Json(json!({ "code": "not_running" }))).into_response()
+        }
+    };
     message_response(&name, outcome)
 }
 
@@ -992,7 +1045,7 @@ pub enum DeliverOutcome {
     /// server-backed engine is dead/missing. The sessions API answers
     /// `409 not_running`.
     NotRunning,
-    /// An interactive TUI attachment (`rw`) is currently driving this `agy`
+    /// An interactive TUI attachment (`rw`) is currently driving this `antigravity`
     /// conversation; `stream-json` message injection is refused (`409
     /// interactive_tui_attached`).
     InteractiveAttached,
@@ -1033,12 +1086,13 @@ pub fn deliver_message(
     // cold server): the caller answers a retryable 503 `not_ready` instead of
     // the 409 `not_running` a dead/missing server produces.
     let mut server_not_ready = false;
-    // The engine this session runs on (E5 cross-use): read from the
-    // resolved session state (the supervisor seeded it there when it spawned
-    // the thread) and fall back to the config's effective engine. It selects
+    // The engine this session runs on (E5 cross-use): read from the resolved
+    // session state (the supervisor seeded it there when it spawned the
+    // thread), falling back to the Agent's engine (core config
+    // `default_session_engine`, always passed by the operator). It selects
     // the PTY payload format: claude gets the bracketed paste (so newlines
-    // never submit early), agy gets a single stream-json user NDJSON line
-    // (agy's live stdin contract, see `core::a2a_live::frame_user_line`).
+    // never submit early), antigravity gets a single stream-json user NDJSON line
+    // (antigravity's live stdin contract, see `core::a2a_live::frame_user_line`).
     let engine = {
         let st = state
             .supervisor_state
@@ -1047,11 +1101,18 @@ pub fn deliver_message(
         st.sessions
             .get(name)
             .and_then(|s| s.engine.clone())
-            .unwrap_or_else(|| control.config.effective_engine(None))
+            .or_else(|| {
+                crate::core::config::Config::load()
+                    .ok()
+                    .and_then(|c| c.default_session_engine)
+            })
     };
-    if engine == "agy" && control.rw_attached.load(Ordering::SeqCst) {
+    if engine.as_deref() == Some("antigravity") && control.rw_attached.load(Ordering::SeqCst) {
         return DeliverOutcome::InteractiveAttached;
     }
+    // Whether this call consumed the (session, sender) message budget; refunded
+    // below when the delivery ultimately fails so retries are not penalized.
+    let mut charged_budget = false;
     let write_ok = {
         let mut slot = control.pty_input.lock().unwrap_or_else(|e| e.into_inner());
         if !slot.taken() {
@@ -1070,6 +1131,7 @@ pub fn deliver_message(
                         retry_after_secs: retry_after,
                     };
                 }
+                charged_budget = true;
             }
             // The PTY write is bounded by a deadline (see PtyInput::write_all):
             // a stuck child that never drains its input queue turns into a
@@ -1080,7 +1142,8 @@ pub fn deliver_message(
             let deadline = Instant::now() + crate::orchestrate::pty::PTY_WRITE_TOTAL_DEADLINE;
             let core_config = crate::core::config::Config::load().unwrap_or_default();
             let registry = crate::engine::EngineRegistry::with_builtin(&core_config);
-            let resolved = registry.resolve(crate::engine::RunKind::Session, Some(&engine), None);
+            let resolved =
+                registry.resolve(crate::engine::RunKind::Session, engine.as_deref(), None);
             // A server-backed engine (opencode) delivers over its own channel
             // instead of the PTY and never falls back to the PTY (`opencode
             // serve` has no stdin consumer, so the text would be lost). Every
@@ -1130,6 +1193,15 @@ pub fn deliver_message(
     let n = payload.len();
 
     if !write_ok {
+        // The budget was charged before the PTY write; give it back so a
+        // failed delivery does not consume the (session, sender) allowance.
+        if charged_budget {
+            let mut limits = state
+                .message_limits
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            limits.refund(name, sender);
+        }
         // A server-backed engine that is still warming up answers a retryable
         // 503, distinct from the 409 of a dead/missing server.
         if server_not_ready {
@@ -1208,10 +1280,9 @@ mod tests {
                 name: "sess-a".to_string(),
                 workdir: std::path::PathBuf::from("/tmp"),
                 session_id: "session-a".to_string(),
-                engine: None,
-                claude_binary: std::path::PathBuf::from("/bin/true"),
+                claude_code_binary: std::path::PathBuf::from("/bin/true"),
                 claude_args: vec![],
-                agy_binary: std::path::PathBuf::from("agy"),
+                antigravity_binary: std::path::PathBuf::from("antigravity"),
                 env: Default::default(),
                 session_file: None,
                 memory_file: None,
@@ -1783,6 +1854,25 @@ mod tests {
     }
 
     #[test]
+    fn test_message_rate_limiter_refund_restores_budget() {
+        // A charged message whose PTY write failed is refunded, so the retry
+        // is not rejected as rate-limited.
+        let mut lim = MessageRateLimiter::new();
+        let now = Instant::now();
+        for _ in 0..MESSAGE_RATE_MAX {
+            assert!(lim.record("s", REST_SENDER, now).is_none());
+        }
+        // At the limit...
+        assert!(lim.record("s", REST_SENDER, now).is_some());
+        // ...the failed delivery is refunded...
+        lim.refund("s", REST_SENDER);
+        assert!(lim.record("s", REST_SENDER, now).is_none());
+        // Refunding an empty budget is a no-op.
+        lim.refund("s", REST_SENDER);
+        lim.refund("ghost", REST_SENDER);
+    }
+
+    #[test]
     fn test_message_rate_limiter_sliding_window() {
         let mut lim = MessageRateLimiter::new();
         let now = Instant::now();
@@ -1975,9 +2065,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_inject_agy_session_is_ndjson_user_line_not_paste() {
-        // E5 cross-use: an agy session's `/message` writes one
-        // stream-json user NDJSON line (agy's live stdin contract) instead of
+    async fn test_inject_antigravity_session_is_ndjson_user_line_not_paste() {
+        // E5 cross-use: an antigravity session's `/message` writes one
+        // stream-json user NDJSON line (antigravity's live stdin contract) instead of
         // the claude bracketed paste. The outcome/staleness/rate contract is
         // otherwise identical (no engine-dependent status, never a 501).
         let st = seeded_registry_state();
@@ -1986,7 +2076,7 @@ mod tests {
                 .supervisor_state
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
-            st.sessions.get_mut("sess-a").unwrap().engine = Some("agy".to_string());
+            st.sessions.get_mut("sess-a").unwrap().engine = Some("antigravity".to_string());
         }
         let pty = crate::orchestrate::pty::Pty::open().expect("pty");
         make_slave_raw(pty.slave);
@@ -2012,7 +2102,7 @@ mod tests {
         assert_eq!(
             received,
             [expected_line.as_bytes(), b"\r"].concat(),
-            "agy session must see one framed NDJSON user line + one final Enter"
+            "antigravity session must see one framed NDJSON user line + one final Enter"
         );
     }
 

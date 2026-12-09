@@ -48,9 +48,9 @@ pub fn is_executable_binary(binary: &Path) -> bool {
     resolve_executable_binary(binary, &HashMap::new()).is_some()
 }
 
-/// Engine-agnostic readiness for a session that needs no login gate (an agy
+/// Engine-agnostic readiness for a session that needs no login gate (an antigravity
 /// session, E5 cross-use): the binary must resolve (and be executable);
-/// agy has no `auth status` concept, so a successful resolution is enough.
+/// antigravity has no `auth status` concept, so a successful resolution is enough.
 pub fn binary_ready(
     binary: &Path,
     env_vars: &HashMap<String, String>,
@@ -98,6 +98,7 @@ pub fn claude_readiness(
         Ok(c) => c,
         Err(e) => return (false, format!("binary-broken ({})", e)),
     };
+    let tracked = crate::core::reaper::TrackedChild::new(child.id());
 
     // Helper: kill + reap child before returning.
     // We use a macro so the borrow checker is satisfied for each early return.
@@ -126,6 +127,11 @@ pub fn claude_readiness(
             }
             Ok(None) => thread::sleep(Duration::from_millis(50)),
             Err(e) => {
+                if let Some(status) = tracked.recover_echild(&e) {
+                    exited = true;
+                    exit_status = Some(status);
+                    break;
+                }
                 kill_and_wait!(child);
                 return (false, format!("binary-broken ({})", e));
             }

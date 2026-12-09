@@ -3,7 +3,11 @@
 package handlers
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"testing"
+
+	"github.com/cjblackout/kubeadp/internal/kubeadp"
 )
 
 func TestValidateServerURL(t *testing.T) {
@@ -108,6 +112,45 @@ func TestValidateServerURL(t *testing.T) {
 			err := validateServerURL(tt.url, tt.clusterDomain)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("validateServerURL(%q) error = %v, wantErr %v", tt.url, err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestWriteWorkerError(t *testing.T) {
+	tests := []struct {
+		name       string
+		err        error
+		wantStatus int
+	}{
+		{
+			name:       "501 Not Implemented passes through",
+			err:        &kubeadp.APIError{Status: http.StatusNotImplemented, Message: "unsupported"},
+			wantStatus: http.StatusNotImplemented,
+		},
+		{
+			name:       "404 Not Found passes through",
+			err:        &kubeadp.APIError{Status: http.StatusNotFound, Message: "not found"},
+			wantStatus: http.StatusNotFound,
+		},
+		{
+			name:       "500 Internal Server Error maps to 502 Bad Gateway",
+			err:        &kubeadp.APIError{Status: http.StatusInternalServerError, Message: "boom"},
+			wantStatus: http.StatusBadGateway,
+		},
+		{
+			name:       "503 Service Unavailable passes through",
+			err:        &kubeadp.APIError{Status: http.StatusServiceUnavailable, Message: "not_ready"},
+			wantStatus: http.StatusServiceUnavailable,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			writeWorkerError(rec, tt.err)
+			if rec.Code != tt.wantStatus {
+				t.Errorf("writeWorkerError() status = %d, want %d", rec.Code, tt.wantStatus)
 			}
 		})
 	}

@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -20,11 +21,17 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
 	"k8s.io/client-go/util/workqueue"
+	"k8s.io/utils/clock"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
+	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+	"sigs.k8s.io/controller-runtime/pkg/source"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
@@ -143,6 +150,49 @@ type JobReconciler struct {
 	// learn the worker job id while the job-submit pod is still running (the
 	// pod prints it right after the worker accepted the job). Optional.
 	PodLogReader func(ctx context.Context, namespace, pod, container string, limitBytes int64) (string, error)
+
+	// ReenqueueEvents receives periodic anti-entropy re-enqueue triggers. Optional.
+	ReenqueueEvents <-chan event.GenericEvent
+
+	// Clock provides current time (defaults to clock.RealClock{}).
+	Clock clock.PassiveClock
+
+	metaFetchMu   sync.Mutex
+	lastMetaFetch map[types.UID]time.Time
+}
+
+const runningMetaFetchInterval = 15 * time.Second
+
+func (r *JobReconciler) shouldFetchRunningMeta(uid types.UID, now time.Time) bool {
+	if uid == "" {
+		return true
+	}
+	r.metaFetchMu.Lock()
+	defer r.metaFetchMu.Unlock()
+	if r.lastMetaFetch == nil {
+		r.lastMetaFetch = make(map[types.UID]time.Time)
+	}
+	if prev, ok := r.lastMetaFetch[uid]; ok && now.Sub(prev) < runningMetaFetchInterval {
+		return false
+	}
+	r.lastMetaFetch[uid] = now
+	return true
+}
+
+func (r *JobReconciler) clearRunningMetaFetch(uid types.UID) {
+	if uid == "" {
+		return
+	}
+	r.metaFetchMu.Lock()
+	defer r.metaFetchMu.Unlock()
+	delete(r.lastMetaFetch, uid)
+}
+
+func (r *JobReconciler) now() time.Time {
+	if r.Clock != nil {
+		return r.Clock.Now()
+	}
+	return time.Now()
 }
 
 var workerJobCreatedRE = regexp.MustCompile(`job created: ([0-9A-Za-z_-]+)`)
@@ -172,18 +222,36 @@ func NewJobReconciler(c client.Client, scheme *runtime.Scheme, recorder events.E
 
 // Reconcile is part of the main kubernetes reconciliation loop
 func (r *JobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	log := log.FromContext(ctx)
+	return recoverReconcile(ctx, "Job", req, r.Client, &kubeadpv1alpha1.Job{}, func(obj client.Object, cond metav1.Condition) {
+		setStatusConditionSanitized(&obj.(*kubeadpv1alpha1.Job).Status.Conditions, cond)
+	}, r.Recorder, func() (ctrl.Result, error) {
+		log := log.FromContext(ctx)
 
-	// Get Job CR
-	job := &kubeadpv1alpha1.Job{}
-	if err := r.Get(ctx, req.NamespacedName, job); err != nil {
-		if errors.IsNotFound(err) {
-			// Job deleted, nothing to do
-			return ctrl.Result{}, nil
+		// Get Job CR
+		job := &kubeadpv1alpha1.Job{}
+		if err := r.Get(ctx, req.NamespacedName, job); err != nil {
+			if errors.IsNotFound(err) {
+				// Job deleted, nothing to do
+				return ctrl.Result{}, nil
+			}
+			log.Error(err, "unable to fetch Job")
+			return ctrl.Result{}, err
 		}
-		log.Error(err, "unable to fetch Job")
-		return ctrl.Result{}, err
-	}
+
+		res, err := r.reconcileJob(ctx, job)
+		if err == nil && job.DeletionTimestamp.IsZero() && !isJobFinished(job.Status.Phase) {
+			if !res.Requeue && res.RequeueAfter <= 0 {
+				res.RequeueAfter = JobDefaultPollInterval
+			} else if res.RequeueAfter > JobMaxRequeueInterval {
+				res.RequeueAfter = JobMaxRequeueInterval
+			}
+		}
+		return res, err
+	})
+}
+
+func (r *JobReconciler) reconcileJob(ctx context.Context, job *kubeadpv1alpha1.Job) (ctrl.Result, error) {
+	log := log.FromContext(ctx)
 
 	// A Job and its worker job share one lifecycle (see job_lifecycle.go).
 	if !job.DeletionTimestamp.IsZero() {
@@ -265,7 +333,7 @@ func (r *JobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 		if ref := jobTimeoutReference(job); ref != nil {
 			remaining := job.Spec.Timeout.Duration - time.Since(ref.Time)
 			if remaining > 0 {
-				return ctrl.Result{RequeueAfter: remaining}, nil
+				return ctrl.Result{RequeueAfter: capNonTerminalRequeue(remaining)}, nil
 			}
 		}
 	}
@@ -274,6 +342,10 @@ func (r *JobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 	// requeue quickly so PodLogReader discovers the JobID promptly.
 	if job.Status.Phase == kubeadpv1alpha1.JobPhaseRunning && job.Status.JobID == "" && job.Status.PodName != "" {
 		return ctrl.Result{RequeueAfter: 3 * time.Second}, nil
+	}
+
+	if !isJobFinished(job.Status.Phase) {
+		return ctrl.Result{RequeueAfter: JobDefaultPollInterval}, nil
 	}
 
 	return ctrl.Result{}, nil
@@ -309,6 +381,14 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 		if err != nil {
 			log.Error(err, "unable to get Agent")
 			return r.updateJobFailed(ctx, job, kubeadpv1alpha1.ReasonAgentError, err)
+		}
+
+		var agent kubeadpv1alpha1.Agent
+		if err := r.Get(ctx, client.ObjectKey{Namespace: job.Namespace, Name: refName}, &agent); err == nil {
+			if agent.Spec.Role == kubeadpv1alpha1.AgentRoleOrchestrator {
+				return r.updateJobFailed(ctx, job, kubeadpv1alpha1.ReasonAgentIsOrchestrator,
+					fmt.Errorf("agent %s is an orchestrator; jobs run on worker agents (use a session on an orchestrator)", refName))
+			}
 		}
 
 		// Agent always has a server — compute the URL for --attach
@@ -356,6 +436,7 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 			job.Status.ObservedGeneration = job.Generation
 			job.Status.Phase = kubeadpv1alpha1.JobPhaseQueued
 			job.Status.AgentRef = &kubeadpv1alpha1.AgentReference{Name: refName}
+			r.ensureQueuedAt(job)
 
 			meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
 				Type:    kubeadpv1alpha1.ConditionTypeQueued,
@@ -379,6 +460,7 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 			job.Status.ObservedGeneration = job.Generation
 			job.Status.Phase = kubeadpv1alpha1.JobPhaseQueued
 			job.Status.AgentRef = &kubeadpv1alpha1.AgentReference{Name: refName}
+			r.ensureQueuedAt(job)
 
 			meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
 				Type:    kubeadpv1alpha1.ConditionTypeQueued,
@@ -394,9 +476,16 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 			return ctrl.Result{RequeueAfter: DefaultQueuedRequeueDelay}, nil
 		}
 
-		// Check agent capacity if MaxConcurrentJobs is set
+		// Check agent capacity if MaxConcurrentJobs is set. The Job's established
+		// wait start (status.queuedAt, or now for a Job that never waited) decides
+		// its queue place: checking against now would let the Job lose its place
+		// every time it re-enters initialization from the dequeue.
 		if cfg.maxConcurrentJobs != nil && *cfg.maxConcurrentJobs > 0 {
-			hasCapacity, err := r.checkAgentCapacity(ctx, job.Namespace, refName, job.Name, time.Now(), *cfg.maxConcurrentJobs)
+			since := r.now()
+			if t, ok := waiterSince(job); ok {
+				since = t
+			}
+			hasCapacity, err := r.checkAgentCapacity(ctx, job.Namespace, refName, job.Name, since, job.CreationTimestamp.Time, *cfg.maxConcurrentJobs)
 			if err != nil {
 				log.Error(err, "unable to check agent capacity")
 				return ctrl.Result{}, err
@@ -411,6 +500,7 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 				job.Status.AgentRef = &kubeadpv1alpha1.AgentReference{
 					Name: refName,
 				}
+				r.ensureQueuedAt(job)
 
 				meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
 					Type:    kubeadpv1alpha1.ConditionTypeQueued,
@@ -445,22 +535,23 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 			if !hasQuota {
 				log.Info("agent quota exceeded, queueing job",
 					"agent", refName,
-					"maxJobStarts", cfg.quota.MaxJobStarts,
-					"windowSeconds", cfg.quota.WindowSeconds)
-				r.Recorder.Eventf(job, nil, corev1.EventTypeNormal, "QuotaExceeded", "Queued", "Agent %q quota exceeded (max: %d per %ds), job queued", refName, cfg.quota.MaxJobStarts, cfg.quota.WindowSeconds)
+					"maxJobStarts", *cfg.quota.MaxJobStarts,
+					"windowSeconds", *cfg.quota.WindowSeconds)
+				r.Recorder.Eventf(job, nil, corev1.EventTypeNormal, "QuotaExceeded", "Queued", "Agent %q quota exceeded (max: %d per %ds), job queued", refName, *cfg.quota.MaxJobStarts, *cfg.quota.WindowSeconds)
 
 				job.Status.ObservedGeneration = job.Generation
 				job.Status.Phase = kubeadpv1alpha1.JobPhaseQueued
 				job.Status.AgentRef = &kubeadpv1alpha1.AgentReference{
 					Name: refName,
 				}
+				r.ensureQueuedAt(job)
 
 				meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
 					Type:   kubeadpv1alpha1.ConditionTypeQueued,
 					Status: metav1.ConditionTrue,
 					Reason: kubeadpv1alpha1.ReasonQuotaExceeded,
 					Message: fmt.Sprintf("Waiting for agent %q quota (max: %d per %ds)",
-						refName, cfg.quota.MaxJobStarts, cfg.quota.WindowSeconds),
+						refName, *cfg.quota.MaxJobStarts, *cfg.quota.WindowSeconds),
 				})
 
 				if err := r.Status().Update(ctx, job); err != nil {
@@ -475,7 +566,7 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 			// the enforcement mode. This is independent of the start-rate limit
 			// checked above.
 			if cfg.quota.Provider != nil {
-				if res, err := r.admitJobProviderQuota(ctx, job, refName, agent); err != nil {
+				if res, err := r.admitJobProviderQuota(ctx, job, refName, agent, cfg.quota.Provider); err != nil {
 					return res, err
 				} else if job.Status.Phase == kubeadpv1alpha1.JobPhasePending || job.Status.Phase == kubeadpv1alpha1.JobPhaseFailed {
 					// Held (Warn) or denied (Strict): stop admission here and do
@@ -498,6 +589,7 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 		}
 		now := metav1.Now()
 		job.Status.StartTime = &now
+		job.Status.QueuedAt = nil // admitted: the Job no longer waits for the Agent
 
 		// Store session title for agentRef Jobs (used to look up session later).
 		// The same title is passed to `opencode run --title` in the Pod command.
@@ -776,7 +868,9 @@ func (r *JobReconciler) updateJobStatusFromPod(ctx context.Context, job *kubeadp
 		}
 		r.resolveSessionInfo(ctx, job, pod)
 		if job.Status.JobID != "" {
-			_, _ = r.syncWorkerJob(ctx, job)
+			if _, err := r.syncWorkerJob(ctx, job); err == nil {
+				return nil
+			}
 		}
 		return r.Status().Update(ctx, job)
 	case corev1.PodFailed:
@@ -830,7 +924,9 @@ func (r *JobReconciler) updateJobStatusFromPod(ctx context.Context, job *kubeadp
 		}
 		r.resolveSessionInfo(ctx, job, pod)
 		if job.Status.JobID != "" {
-			_, _ = r.syncWorkerJob(ctx, job)
+			if _, err := r.syncWorkerJob(ctx, job); err == nil {
+				return nil
+			}
 		}
 		return r.Status().Update(ctx, job)
 	}
@@ -944,6 +1040,30 @@ func jobIDFromPod(pod *corev1.Pod) string {
 	return ""
 }
 
+// bindJobIDFromPod attempts to determine the worker job ID from the submit pod
+// (termination message first, then container log) and records it in job.Status.JobID.
+func (r *JobReconciler) bindJobIDFromPod(ctx context.Context, job *kubeadpv1alpha1.Job, pod *corev1.Pod) string {
+	if job.Status.JobID != "" {
+		return job.Status.JobID
+	}
+	if pod == nil {
+		return ""
+	}
+	if id := jobIDFromPod(pod); id != "" {
+		job.Status.JobID = id
+		return id
+	}
+	if r.PodLogReader != nil {
+		if logs, err := r.PodLogReader(ctx, job.Namespace, pod.Name, jobSubmitContainerName, 8192); err == nil {
+			if m := workerJobCreatedRE.FindStringSubmatch(logs); m != nil {
+				job.Status.JobID = m[1]
+				return m[1]
+			}
+		}
+	}
+	return ""
+}
+
 // resolveSessionInfo resolves the kubeadp-agent job that ran this Job and
 // populates job.Status.Session: the ID is the job ID (published by the Job
 // Pod through its termination message) and the summary carries token usage and
@@ -1021,17 +1141,65 @@ func (r *JobReconciler) resolveSessionInfo(ctx context.Context, job *kubeadpv1al
 
 // SetupWithManager sets up the controller with the Manager.
 // Pods have OwnerReferences to Jobs (same namespace), so we use Owns for automatic mapping.
+const jobAgentRefIndexField = "spec.agentRef.name"
+
 func (r *JobReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewControllerManagedBy(mgr).
-		For(&kubeadpv1alpha1.Job{}).
+	if err := mgr.GetFieldIndexer().IndexField(context.Background(), &kubeadpv1alpha1.Job{}, jobAgentRefIndexField, func(obj client.Object) []string {
+		j, ok := obj.(*kubeadpv1alpha1.Job)
+		if !ok || j.Spec.AgentRef == nil || j.Spec.AgentRef.Name == "" {
+			return nil
+		}
+		return []string{j.Spec.AgentRef.Name}
+	}); err != nil {
+		return fmt.Errorf("indexing Job %s: %w", jobAgentRefIndexField, err)
+	}
+
+	b := ctrl.NewControllerManagedBy(mgr).
+		For(&kubeadpv1alpha1.Job{}, builder.WithPredicates(specOrMetaChangedPredicate())).
 		Owns(&corev1.Pod{}).
+		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(r.enqueueJobsForAgentPod), builder.WithPredicates(predicate.ResourceVersionChangedPredicate{})).
 		WithOptions(controller.Options{
+			MaxConcurrentReconciles: 4,
 			// A rejected or conflicting status write is retried with backoff. The default backoff grows to
 			// about 16 minutes, which makes a Job look stuck Running (holding its concurrency slot) long
 			// after the worker finished; cap it.
 			RateLimiter: workqueue.NewTypedItemExponentialFailureRateLimiter[reconcile.Request](time.Second, 30*time.Second),
-		}).
-		Complete(r)
+		})
+	if r.ReenqueueEvents != nil {
+		b = b.WatchesRawSource(source.Channel(r.ReenqueueEvents, &handler.EnqueueRequestForObject{}))
+	}
+	return b.Complete(r)
+}
+
+// enqueueJobsForAgentPod enqueues all non-terminal Jobs referencing an Agent
+// when one of that Agent's server Pods changes (e.g. restart/eviction).
+func (r *JobReconciler) enqueueJobsForAgentPod(ctx context.Context, obj client.Object) []reconcile.Request {
+	labels := obj.GetLabels()
+	if labels == nil || labels["app.kubernetes.io/component"] != "server" {
+		return nil
+	}
+	agentName := labels[AgentLabelKey]
+	if agentName == "" {
+		return nil
+	}
+	var jobs kubeadpv1alpha1.JobList
+	if err := r.List(ctx, &jobs, client.InNamespace(obj.GetNamespace()), client.MatchingFields{jobAgentRefIndexField: agentName}); err != nil {
+		// Fallback for unit-test fake clients without a field index registered.
+		if err := r.List(ctx, &jobs, client.InNamespace(obj.GetNamespace())); err != nil {
+			return nil
+		}
+	}
+	var reqs []reconcile.Request
+	for i := range jobs.Items {
+		j := &jobs.Items[i]
+		if isJobFinished(j.Status.Phase) {
+			continue
+		}
+		if j.Spec.AgentRef != nil && j.Spec.AgentRef.Name == agentName {
+			reqs = append(reqs, reconcile.Request{NamespacedName: types.NamespacedName{Namespace: j.Namespace, Name: j.Name}})
+		}
+	}
+	return reqs
 }
 
 // getAgentConfigWithName retrieves the agent configuration and returns the agent name.
@@ -1205,7 +1373,7 @@ func (r *JobReconciler) processAllContexts(ctx context.Context, job *kubeadpv1al
 	jobMdPath := cfg.workspaceDir + "/job.md"
 	if len(jobMdParts) > 0 {
 		jobMdContent := strings.Join(jobMdParts, "\n\n")
-		configMapData["workspace-job.md"] = jobMdContent
+		configMapData[sanitizeConfigMapKey(jobMdPath)] = jobMdContent
 		fileMounts = append(fileMounts, fileMount{filePath: jobMdPath})
 	}
 
@@ -1322,13 +1490,13 @@ func resolveMountPath(mountPath, workspaceDir string) string {
 	return workspaceDir + "/" + mountPath
 }
 
-// checkAgentCapacity checks whether a Job that started to wait at `since` may start now: the running
-// Jobs of the Agent plus the waiters that started to wait before it (new Jobs and retries of finished
-// Jobs, see job_scheduling.go) must be fewer than maxConcurrent.
-func (r *JobReconciler) checkAgentCapacity(ctx context.Context, namespace, agentName, self string, since time.Time, maxConcurrent int32) (bool, error) {
+// checkAgentCapacity checks whether a Job that started to wait at `since` (created at `selfCreated`)
+// may start now: the running Jobs of the Agent plus the waiters that started to wait before it (new
+// Jobs and retries of finished Jobs, see job_scheduling.go) must be fewer than maxConcurrent.
+func (r *JobReconciler) checkAgentCapacity(ctx context.Context, namespace, agentName, self string, since, selfCreated time.Time, maxConcurrent int32) (bool, error) {
 	log := log.FromContext(ctx)
 
-	running, ahead, err := r.agentLoad(ctx, namespace, agentName, self, since)
+	running, ahead, err := r.agentLoad(ctx, namespace, agentName, self, since, selfCreated)
 	if err != nil {
 		return false, err
 	}
@@ -1339,6 +1507,25 @@ func (r *JobReconciler) checkAgentCapacity(ctx context.Context, namespace, agent
 	AgentQueueLength.WithLabelValues(agentName, namespace).Set(float64(ahead))
 
 	return int32(running+ahead) < maxConcurrent, nil //nolint:gosec // small counts
+}
+
+// ensureQueuedAt fixes up status.queuedAt on the way to a queue: it records
+// when the Job first started to wait (kept stable while the Job keeps waiting,
+// so its place in the FIFO queue survives queue-reason and status changes).
+// Jobs that were already waiting before this field existed fall back to the
+// Queued condition's last transition time, which is their original wait start.
+func (r *JobReconciler) ensureQueuedAt(job *kubeadpv1alpha1.Job) {
+	if job.Status.QueuedAt != nil {
+		return
+	}
+	t := r.now()
+	if job.Status.Phase == kubeadpv1alpha1.JobPhaseQueued {
+		if c := meta.FindStatusCondition(job.Status.Conditions, kubeadpv1alpha1.ConditionTypeQueued); c != nil && c.Status == metav1.ConditionTrue {
+			t = c.LastTransitionTime.Time
+		}
+	}
+	now := metav1.NewTime(t)
+	job.Status.QueuedAt = &now
 }
 
 // handleQueuedJob checks if a queued job can now be started
@@ -1416,6 +1603,7 @@ func (r *JobReconciler) handleQueuedJob(ctx context.Context, job *kubeadpv1alpha
 	if !hasCapacityLimit && !hasQuotaLimit {
 		log.Info("no limits configured, proceeding with job", "agent", agentName)
 		job.Status.Phase = ""
+		job.Status.QueuedAt = nil // admitted: the Job no longer waits for the Agent
 		meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
 			Type:    kubeadpv1alpha1.ConditionTypeQueued,
 			Status:  metav1.ConditionFalse,
@@ -1428,10 +1616,12 @@ func (r *JobReconciler) handleQueuedJob(ctx context.Context, job *kubeadpv1alpha
 		return ctrl.Result{Requeue: true}, nil
 	}
 
-	// Check capacity if limit is set
+	// Check capacity if limit is set. The Job's established wait start (not
+	// now) decides its queue place, so the same Job re-checked later keeps its
+	// position.
 	if hasCapacityLimit {
 		since, _ := waiterSince(job)
-		hasCapacity, err := r.checkAgentCapacity(ctx, job.Namespace, agentName, job.Name, since, *agentCfg.maxConcurrentJobs)
+		hasCapacity, err := r.checkAgentCapacity(ctx, job.Namespace, agentName, job.Name, since, job.CreationTimestamp.Time, *agentCfg.maxConcurrentJobs)
 		if err != nil {
 			log.Error(err, "unable to check agent capacity")
 			return ctrl.Result{}, err
@@ -1462,8 +1652,8 @@ func (r *JobReconciler) handleQueuedJob(ctx context.Context, job *kubeadpv1alpha
 			// Quota still exceeded, update condition and requeue
 			log.V(1).Info("agent quota still exceeded, remaining queued",
 				"agent", agentName,
-				"maxJobStarts", agentCfg.quota.MaxJobStarts,
-				"windowSeconds", agentCfg.quota.WindowSeconds)
+				"maxJobStarts", *agentCfg.quota.MaxJobStarts,
+				"windowSeconds", *agentCfg.quota.WindowSeconds)
 
 			// Ensure AgentRef is set (may be missing from older jobs)
 			if job.Status.AgentRef == nil {
@@ -1471,13 +1661,14 @@ func (r *JobReconciler) handleQueuedJob(ctx context.Context, job *kubeadpv1alpha
 					Name: agentName,
 				}
 			}
+			r.ensureQueuedAt(job)
 
 			meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
 				Type:   kubeadpv1alpha1.ConditionTypeQueued,
 				Status: metav1.ConditionTrue,
 				Reason: kubeadpv1alpha1.ReasonQuotaExceeded,
 				Message: fmt.Sprintf("Waiting for agent %q quota (max: %d per %ds)",
-					agentName, agentCfg.quota.MaxJobStarts, agentCfg.quota.WindowSeconds),
+					agentName, *agentCfg.quota.MaxJobStarts, *agentCfg.quota.WindowSeconds),
 			})
 
 			if err := r.Status().Update(ctx, job); err != nil {
@@ -1511,11 +1702,14 @@ func (r *JobReconciler) handleQueuedJob(ctx context.Context, job *kubeadpv1alpha
 // admitJobProviderQuota runs the provider-backed quota gate for a first-time
 // Job start. Returned non-empty (res, err) means the reconcile should stop:
 // the Job was held (Warn), denied (Strict) or the admission failed.
-func (r *JobReconciler) admitJobProviderQuota(ctx context.Context, job *kubeadpv1alpha1.Job, refName string, agent *kubeadpv1alpha1.Agent) (ctrl.Result, error) {
+func (r *JobReconciler) admitJobProviderQuota(ctx context.Context, job *kubeadpv1alpha1.Job, refName string, agent *kubeadpv1alpha1.Agent, provider *kubeadpv1alpha1.QuotaProvider) (ctrl.Result, error) {
 	log := log.FromContext(ctx)
 
-	provider := agent.Spec.Quota
-	if provider == nil || provider.Provider == nil {
+	if provider == nil || r.Gate == nil {
+		return ctrl.Result{}, nil
+	}
+	if job.Annotations[kubeadpv1alpha1.AnnotationQuotaOverride] == "true" &&
+		effectiveEnforcement(provider) == kubeadpv1alpha1.QuotaEnforcementWarn {
 		return ctrl.Result{}, nil
 	}
 
@@ -1525,7 +1719,7 @@ func (r *JobReconciler) admitJobProviderQuota(ctx context.Context, job *kubeadpv
 		return ctrl.Result{}, err
 	}
 
-	dec, err := r.Gate.Check(ctx, worker, agent, provider.Provider, QuotaKindJob, r.Recorder)
+	dec, err := r.Gate.Check(ctx, worker, agent, provider, QuotaKindJob, r.Recorder)
 	if err != nil {
 		log.Error(err, "unable to evaluate provider quota")
 		return ctrl.Result{}, err
@@ -1534,8 +1728,10 @@ func (r *JobReconciler) admitJobProviderQuota(ctx context.Context, job *kubeadpv
 	switch {
 	case dec.Held:
 		log.Info("provider quota warning, holding job", "agent", refName, "reasons", dec.Reasons)
-		r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "QuotaHeld", "HeldForQuota",
-			"Provider quota would deny this job (can use %d%%): %s; patching kubeadp.io/quota-override=true lets it proceed", dec.CanUsePercent, strings.Join(dec.Reasons, "; "))
+		if r.Recorder != nil {
+			r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "QuotaHeld", "HeldForQuota",
+				"Provider quota would deny this job (can use %d%%): %s; patching kubeadp.io/quota-override=true lets it proceed", dec.CanUsePercent, strings.Join(dec.Reasons, "; "))
+		}
 		if job.Labels == nil {
 			job.Labels = map[string]string{}
 		}
@@ -1577,8 +1773,10 @@ func (r *JobReconciler) admitJobProviderQuota(ctx context.Context, job *kubeadpv
 		return ctrl.Result{RequeueAfter: heldQuotaRecheckInterval}, nil
 	case !dec.Allowed:
 		log.Info("provider quota denied, failing job", "agent", refName, "reasons", dec.Reasons)
-		r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "QuotaDenied", "ProviderQuotaDenied",
-			"Provider quota denied job start (can use %d%%): %s", dec.CanUsePercent, strings.Join(dec.Reasons, "; "))
+		if r.Recorder != nil {
+			r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "QuotaDenied", "ProviderQuotaDenied",
+				"Provider quota denied job start (can use %d%%): %s", dec.CanUsePercent, strings.Join(dec.Reasons, "; "))
+		}
 		job.Status.ObservedGeneration = job.Generation
 		job.Status.Phase = kubeadpv1alpha1.JobPhaseFailed
 		now := metav1.Now()
@@ -1602,8 +1800,10 @@ func (r *JobReconciler) admitJobProviderQuota(ctx context.Context, job *kubeadpv
 				job.Annotations = map[string]string{}
 			}
 			job.Annotations[kubeadpv1alpha1.AnnotationQuotaAudit] = strings.Join(dec.Reasons, "; ")
-			r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "QuotaAuditWouldDeny", "Audit",
-				"Provider quota would deny this job (can use %d%%): %s", dec.CanUsePercent, strings.Join(dec.Reasons, "; "))
+			if r.Recorder != nil {
+				r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "QuotaAuditWouldDeny", "Audit",
+					"Provider quota would deny this job (can use %d%%): %s", dec.CanUsePercent, strings.Join(dec.Reasons, "; "))
+			}
 			if err := r.Update(ctx, job); err != nil {
 				log.Error(err, "unable to annotate audited job")
 				return ctrl.Result{}, err
@@ -1676,12 +1876,14 @@ func (r *JobReconciler) reconcileHeldJob(ctx context.Context, job *kubeadpv1alph
 	// Reset to empty phase so the Job re-runs normal admission (initializeJob)
 	// once; the gate then refreshes and decides again.
 	job.Status.Phase = ""
-	if override {
-		r.Recorder.Eventf(job, nil, corev1.EventTypeNormal, "QuotaOverride", "HeldForQuota",
-			"Provider quota overridden, job proceeds")
-	} else {
-		r.Recorder.Eventf(job, nil, corev1.EventTypeNormal, "QuotaReleased", "HeldForQuota",
-			"Job released from provider quota hold, admission re-evaluated")
+	if r.Recorder != nil {
+		if override {
+			r.Recorder.Eventf(job, nil, corev1.EventTypeNormal, "QuotaOverride", "HeldForQuota",
+				"Provider quota overridden, job proceeds")
+		} else {
+			r.Recorder.Eventf(job, nil, corev1.EventTypeNormal, "QuotaReleased", "HeldForQuota",
+				"Job released from provider quota hold, admission re-evaluated")
+		}
 	}
 	// The Job has a status subresource: metadata (label removal) and status
 	// (condition removal, phase reset) persist through separate channels.
@@ -1710,23 +1912,40 @@ func (r *JobReconciler) reconcileHeldJob(ctx context.Context, job *kubeadpv1alph
 func (r *JobReconciler) handleStop(ctx context.Context, job *kubeadpv1alpha1.Job) (ctrl.Result, error) {
 	log := log.FromContext(ctx)
 	log.Info("user-initiated stop detected", "job", job.Name)
+
+	var pod *corev1.Pod
+	if job.Status.PodName != "" {
+		p := &corev1.Pod{}
+		podKey := types.NamespacedName{Name: job.Status.PodName, Namespace: job.Namespace}
+		if err := r.Get(ctx, podKey, p); err == nil {
+			pod = p
+		}
+	}
+
+	if job.Status.JobID == "" && pod != nil {
+		if r.bindJobIDFromPod(ctx, job, pod) == "" &&
+			pod.Status.Phase == corev1.PodRunning &&
+			pod.DeletionTimestamp.IsZero() &&
+			r.PodLogReader != nil &&
+			pod.Status.StartTime != nil &&
+			time.Since(pod.Status.StartTime.Time) < 10*time.Second {
+			return ctrl.Result{RequeueAfter: 500 * time.Millisecond}, nil
+		}
+	}
+
 	r.killWorkerJob(ctx, job)
 
 	// Delete the Pod if it exists
-	if job.Status.PodName != "" {
-		pod := &corev1.Pod{}
-		podKey := types.NamespacedName{Name: job.Status.PodName, Namespace: job.Namespace}
-		if err := r.Get(ctx, podKey, pod); err == nil {
-			// Delete the Pod - Kubernetes will automatically:
-			// 1. Send SIGTERM to the Pod
-			// 2. Wait for graceful termination period (default 30s)
-			// 3. Forcefully kill if still running
-			if err := r.Delete(ctx, pod); err != nil {
-				log.Error(err, "failed to delete pod")
-				return ctrl.Result{}, err
-			}
-			log.Info("deleted pod for stopped job", "pod", job.Status.PodName)
+	if pod != nil {
+		// Delete the Pod - Kubernetes will automatically:
+		// 1. Send SIGTERM to the Pod
+		// 2. Wait for graceful termination period (default 30s)
+		// 3. Forcefully kill if still running
+		if err := r.Delete(ctx, pod); err != nil {
+			log.Error(err, "failed to delete pod")
+			return ctrl.Result{}, err
 		}
+		log.Info("deleted pod for stopped job", "pod", job.Status.PodName)
 	}
 
 	// Update Job status to Completed with Stopped condition
@@ -1763,19 +1982,36 @@ func (r *JobReconciler) handleTimeout(ctx context.Context, job *kubeadpv1alpha1.
 	log := log.FromContext(ctx)
 	timeoutDuration := job.Spec.Timeout.Duration
 	log.Info("job timeout exceeded", "job", job.Name, "timeout", timeoutDuration)
+
+	var pod *corev1.Pod
+	if job.Status.PodName != "" {
+		p := &corev1.Pod{}
+		podKey := types.NamespacedName{Name: job.Status.PodName, Namespace: job.Namespace}
+		if err := r.Get(ctx, podKey, p); err == nil {
+			pod = p
+		}
+	}
+
+	if job.Status.JobID == "" && pod != nil {
+		if r.bindJobIDFromPod(ctx, job, pod) == "" &&
+			pod.Status.Phase == corev1.PodRunning &&
+			pod.DeletionTimestamp.IsZero() &&
+			r.PodLogReader != nil &&
+			job.Status.StartTime != nil &&
+			time.Since(job.Status.StartTime.Time) < timeoutDuration+10*time.Second {
+			return ctrl.Result{RequeueAfter: 500 * time.Millisecond}, nil
+		}
+	}
+
 	r.killWorkerJob(ctx, job)
 
 	// Delete the Pod if it exists
-	if job.Status.PodName != "" {
-		pod := &corev1.Pod{}
-		podKey := types.NamespacedName{Name: job.Status.PodName, Namespace: job.Namespace}
-		if err := r.Get(ctx, podKey, pod); err == nil {
-			if err := r.Delete(ctx, pod); err != nil {
-				log.Error(err, "failed to delete pod")
-				return ctrl.Result{}, err
-			}
-			log.Info("deleted pod for timed out job", "pod", job.Status.PodName)
+	if pod != nil {
+		if err := r.Delete(ctx, pod); err != nil {
+			log.Error(err, "failed to delete pod")
+			return ctrl.Result{}, err
 		}
+		log.Info("deleted pod for timed out job", "pod", job.Status.PodName)
 	}
 
 	// Update Job status to Completed with Stopped condition (reason: Timeout)
@@ -2081,25 +2317,33 @@ func calculateQuotaRequeueDelay(history []kubeadpv1alpha1.JobStartRecord, window
 func (r *JobReconciler) checkAgentQuota(ctx context.Context, agent *kubeadpv1alpha1.Agent, quota *kubeadpv1alpha1.QuotaConfig) (bool, time.Duration, error) {
 	log := log.FromContext(ctx)
 
-	if quota == nil {
+	// A provider-only quota (no start-rate pair) does not rate-limit job starts.
+	if quota == nil || !hasStartRateQuota(quota) {
 		return true, 0, nil
 	}
 
-	activeRecords := pruneJobStartHistory(agent.Status.JobStartHistory, quota.WindowSeconds)
+	activeRecords := pruneJobStartHistory(agent.Status.JobStartHistory, *quota.WindowSeconds)
 	currentCount := int32(len(activeRecords)) //nolint:gosec // len() is always non-negative and bounded by slice capacity
 
 	log.V(1).Info("quota check",
 		"agent", agent.Name,
 		"activeCount", currentCount,
-		"maxJobStarts", quota.MaxJobStarts,
-		"windowSeconds", quota.WindowSeconds)
+		"maxJobStarts", *quota.MaxJobStarts,
+		"windowSeconds", *quota.WindowSeconds)
 
-	if currentCount >= quota.MaxJobStarts {
-		requeueDelay := calculateQuotaRequeueDelay(agent.Status.JobStartHistory, quota.WindowSeconds)
+	if currentCount >= *quota.MaxJobStarts {
+		requeueDelay := calculateQuotaRequeueDelay(agent.Status.JobStartHistory, *quota.WindowSeconds)
 		return false, requeueDelay, nil
 	}
 
 	return true, 0, nil
+}
+
+// hasStartRateQuota reports whether the quota configures a start-rate window,
+// which requires both MaxJobStarts and WindowSeconds. A provider-only quota has
+// no start-rate limit.
+func hasStartRateQuota(q *kubeadpv1alpha1.QuotaConfig) bool {
+	return q != nil && q.MaxJobStarts != nil && q.WindowSeconds != nil
 }
 
 // recordJobStart adds a JobStartRecord to the Agent's status.
@@ -2107,7 +2351,9 @@ func (r *JobReconciler) checkAgentQuota(ctx context.Context, agent *kubeadpv1alp
 func (r *JobReconciler) recordJobStart(ctx context.Context, agent *kubeadpv1alpha1.Agent, job *kubeadpv1alpha1.Job, quota *kubeadpv1alpha1.QuotaConfig) error {
 	log := log.FromContext(ctx)
 
-	if quota == nil {
+	// Nothing to record for a provider-only quota: the start-rate window tracks
+	// history only when both MaxJobStarts and WindowSeconds are configured.
+	if quota == nil || !hasStartRateQuota(quota) {
 		return nil
 	}
 
@@ -2121,7 +2367,7 @@ func (r *JobReconciler) recordJobStart(ctx context.Context, agent *kubeadpv1alph
 		// Prune old records and add new one
 		freshAgent.Status.JobStartHistory = pruneJobStartHistory(
 			freshAgent.Status.JobStartHistory,
-			quota.WindowSeconds,
+			*quota.WindowSeconds,
 		)
 		freshAgent.Status.JobStartHistory = append(freshAgent.Status.JobStartHistory, kubeadpv1alpha1.JobStartRecord{
 			JobName:      job.Name,
@@ -2153,7 +2399,8 @@ func (r *JobReconciler) recordJobStart(ctx context.Context, agent *kubeadpv1alph
 func (r *JobReconciler) removeJobStart(ctx context.Context, agent *kubeadpv1alpha1.Agent, job *kubeadpv1alpha1.Job, quota *kubeadpv1alpha1.QuotaConfig) error {
 	log := log.FromContext(ctx)
 
-	if quota == nil {
+	// Provider-only quota records no start-rate history, so there is nothing to remove.
+	if quota == nil || !hasStartRateQuota(quota) {
 		return nil
 	}
 

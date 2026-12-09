@@ -5,6 +5,7 @@ package controller
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -17,11 +18,16 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
+	"k8s.io/client-go/util/workqueue"
+	"k8s.io/utils/clock"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
@@ -60,6 +66,11 @@ const (
 // CountActiveJobsFunc is the function signature for counting active jobs.
 type CountActiveJobsFunc func(ctx context.Context, agentName, namespace string) (int, error)
 
+// errStatusConflict marks a status write that hit a Conflict: callers requeue
+// quietly instead of returning an error, because the concurrent writer that
+// caused the conflict also triggers a fresh reconcile that retries the write.
+var errStatusConflict = errors.New("status update conflict")
+
 // AgentReconciler reconciles Agent resources.
 // It manages the Deployment and Service for each Agent.
 type AgentReconciler struct {
@@ -69,6 +80,23 @@ type AgentReconciler struct {
 
 	// CountActiveJobsFn counts active jobs. Defaults to r.countActiveJobs.
 	CountActiveJobsFn CountActiveJobsFunc
+
+	// APIReader reads directly from the API server, bypassing the informer
+	// cache. Defaults to nil (cache-only reads); SetupWithManager wires it.
+	// Used to confirm a Project is really absent before reporting
+	// InvalidProjects — the cache can lag behind an ensureDefaultProject
+	// create by a moment.
+	APIReader client.Reader
+
+	// Clock provides current time (defaults to clock.RealClock{}).
+	Clock clock.PassiveClock
+}
+
+func (r *AgentReconciler) now() time.Time {
+	if r.Clock != nil {
+		return r.Clock.Now()
+	}
+	return time.Now()
 }
 
 // +kubebuilder:rbac:groups=kubeadp.io,resources=agents,verbs=get;list;watch;update;patch
@@ -85,6 +113,14 @@ type AgentReconciler struct {
 // Reconcile handles Agent reconciliation.
 // It ensures the Deployment and Service exist and are up-to-date.
 func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	return recoverReconcile(ctx, "Agent", req, r.Client, &kubeadpv1alpha1.Agent{}, func(obj client.Object, cond metav1.Condition) {
+		setStatusConditionSanitized(&obj.(*kubeadpv1alpha1.Agent).Status.Conditions, cond)
+	}, r.Recorder, func() (ctrl.Result, error) {
+		return r.reconcileAgent(ctx, req)
+	})
+}
+
+func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
 
 	// Fetch the Agent
@@ -117,6 +153,29 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		return ctrl.Result{}, err
 	}
 
+	// A workspaceDir is required to build the server Deployment (it is the
+	// volume mount path). Without it the Deployment is rejected with
+	// "volumeMounts[]: mountPath: Required value" forever. Guard here so the
+	// Agent shows a clear ConfigValid=False reason instead of looping.
+	if agentCfg.workspaceDir == "" {
+		logger.Info("Agent has no workspaceDir", "agent", agent.Name, "namespace", agent.Namespace)
+		meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
+			Type:    kubeadpv1alpha1.ConditionTypeConfigValid,
+			Status:  metav1.ConditionFalse,
+			Reason:  "InvalidWorkspaceDir",
+			Message: "spec.workspaceDir is required (it must resolve to a non-empty path, either on the Agent or its AgentTemplate)",
+		})
+		r.Recorder.Eventf(&agent, nil, corev1.EventTypeWarning, "InvalidWorkspaceDir", "ConfigValidation", "spec.workspaceDir is required")
+		if updateErr := r.Status().Update(ctx, &agent); updateErr != nil {
+			if errors.Is(updateErr, errStatusConflict) {
+				return ctrl.Result{Requeue: true}, nil
+			}
+			logger.Error(updateErr, "Failed to update Agent status after workspaceDir validation failure")
+			return ctrl.Result{}, updateErr
+		}
+		return ctrl.Result{RequeueAfter: DefaultServerReconcileInterval}, nil
+	}
+
 	logger.Info("Reconciling Agent", "agent", agent.Name)
 	sysCfg := r.getSystemConfig(ctx)
 
@@ -127,7 +186,7 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	if err := ensureDefaultProject(ctx, r.Client, &agent); err != nil {
 		return ctrl.Result{}, err
 	}
-	if err := applyProjects(ctx, r.Client, &agent, &agentCfg); err != nil {
+	if err := applyProjects(ctx, confirmMissingReader{Client: r.Client, APIReader: r.APIReader}, &agent, &agentCfg); err != nil {
 		logger.Error(err, "Failed to apply Agent projects")
 		meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
 			Type:    kubeadpv1alpha1.ConditionTypeConfigValid,
@@ -288,6 +347,9 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 
 	// Update Agent status (needed before reconcileShare to have Ready status)
 	if err := r.updateAgentStatus(ctx, &agent); err != nil {
+		if errors.Is(err, errStatusConflict) {
+			return ctrl.Result{Requeue: true}, nil
+		}
 		logger.Error(err, "Failed to update Agent status")
 		return ctrl.Result{}, err
 	}
@@ -303,6 +365,9 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 
 		// If worker sync updated conditions or ready state, update Agent status again
 		if err := r.updateAgentStatus(ctx, &agent); err != nil {
+			if errors.Is(err, errStatusConflict) {
+				return ctrl.Result{Requeue: true}, nil
+			}
 			logger.Error(err, "Failed to update Agent status after worker sync")
 			return ctrl.Result{}, err
 		}
@@ -324,6 +389,9 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 				prevShareStatus.SecretName != agent.Status.Share.SecretName))
 	if shareChanged {
 		if err := r.Status().Update(ctx, &agent); err != nil {
+			if errors.Is(err, errStatusConflict) {
+				return ctrl.Result{Requeue: true}, nil
+			}
 			logger.Error(err, "Failed to update Agent status after share reconciliation")
 			return ctrl.Result{}, err
 		}
@@ -384,8 +452,12 @@ func (r *AgentReconciler) reconcileDeployment(ctx context.Context, agent *kubead
 		return fmt.Errorf("failed to get Deployment: %w", err)
 	}
 
-	// Update the Deployment if needed
-	// For now, we do a simple update of the spec
+	// Preserve unmanaged pod-template annotations (e.g. kubectl.kubernetes.io/restartedAt)
+	// while still updating and removing controller-managed annotations.
+	desired.Spec.Template.Annotations = mergePodTemplateAnnotations(
+		existing.Spec.Template.Annotations,
+		desired.Spec.Template.Annotations,
+	)
 	existing.Spec = desired.Spec
 	existing.Labels = desired.Labels
 	if err := r.Update(ctx, &existing); err != nil {
@@ -393,6 +465,37 @@ func (r *AgentReconciler) reconcileDeployment(ctx context.Context, agent *kubead
 	}
 
 	return nil
+}
+
+// preservedPodTemplateAnnotations lists pod-template annotations owned by
+// external tools (e.g. kubectl rollout restart) that must survive reconcile
+// when not explicitly set by the controller.
+var preservedPodTemplateAnnotations = []string{
+	"kubectl.kubernetes.io/restartedAt",
+}
+
+// mergePodTemplateAnnotations preserves external-tool annotations from existing
+// when desired does not set them; all other annotations follow desired.
+func mergePodTemplateAnnotations(existing, desired map[string]string) map[string]string {
+	var merged map[string]string
+	for k, v := range desired {
+		if merged == nil {
+			merged = make(map[string]string, len(desired))
+		}
+		merged[k] = v
+	}
+	for _, k := range preservedPodTemplateAnnotations {
+		if _, set := merged[k]; set {
+			continue
+		}
+		if v, ok := existing[k]; ok {
+			if merged == nil {
+				merged = make(map[string]string, 1)
+			}
+			merged[k] = v
+		}
+	}
+	return merged
 }
 
 // reconcileService ensures the Service exists and is up-to-date.
@@ -459,6 +562,10 @@ func (r *AgentReconciler) updateAgentStatus(ctx context.Context, agent *kubeadpv
 		agent.Status.Suspended = true
 		agent.Status.Ready = false
 
+		if IsOrchestrator(agent) {
+			r.reconcileOrchestratorComponentStatus(ctx, agent, false)
+		}
+
 		// Determine suspend reason
 		reason := "UserRequested"
 		message := "Agent is suspended"
@@ -480,6 +587,9 @@ func (r *AgentReconciler) updateAgentStatus(ctx context.Context, agent *kubeadpv
 			}
 			agent.Status.Ready = false
 			setAgentCondition(agent, AgentConditionServerHealthy, metav1.ConditionFalse, "DeploymentNotFound", "Agent deployment not found")
+			if IsOrchestrator(agent) {
+				r.reconcileOrchestratorComponentStatus(ctx, agent, false)
+			}
 		} else {
 			deploymentReady := deploymentRolledOut(&deployment)
 			// Gate Agent readiness on deployment ready AND worker readiness if worker status is present
@@ -488,6 +598,10 @@ func (r *AgentReconciler) updateAgentStatus(ctx context.Context, agent *kubeadpv
 				workerReady = agent.Status.Worker.Ready
 			}
 			agent.Status.Ready = deploymentReady && workerReady
+
+			if IsOrchestrator(agent) {
+				r.reconcileOrchestratorComponentStatus(ctx, agent, deploymentReady)
+			}
 
 			if deploymentReady {
 				setAgentCondition(agent, AgentConditionServerHealthy, metav1.ConditionTrue, "DeploymentHealthy", "Agent deployment is ready")
@@ -529,6 +643,9 @@ func (r *AgentReconciler) updateAgentStatus(ctx context.Context, agent *kubeadpv
 
 	// Update the status
 	if err := r.Status().Update(ctx, agent); err != nil {
+		if apierrors.IsConflict(err) {
+			return errStatusConflict
+		}
 		return fmt.Errorf("failed to update Agent status: %w", err)
 	}
 
@@ -1106,13 +1223,38 @@ func (r *AgentReconciler) reconcileKubeadpSecret(ctx context.Context, agent *kub
 	return nil
 }
 
+// confirmMissingReader re-checks a NotFound Get against the API server (when an
+// APIReader is available) before reporting it. ensureDefaultProject creates the
+// default Project right before applyProjects reads it; the informer cache can
+// lag behind that create, which would otherwise mark the Agent InvalidProjects
+// for a Project that exists.
+type confirmMissingReader struct {
+	client.Client
+	APIReader client.Reader
+}
+
+func (r confirmMissingReader) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	err := r.Client.Get(ctx, key, obj, opts...)
+	if apierrors.IsNotFound(err) && r.APIReader != nil {
+		if directErr := r.APIReader.Get(ctx, key, obj, opts...); directErr == nil {
+			return nil
+		}
+	}
+	return err
+}
+
+func (r confirmMissingReader) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	return r.Client.List(ctx, list, opts...)
+}
+
 // SetupWithManager sets up the controller with the Manager.
 func (r *AgentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if r.CountActiveJobsFn == nil {
 		r.CountActiveJobsFn = r.countActiveJobs
 	}
+	r.APIReader = mgr.GetAPIReader()
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&kubeadpv1alpha1.Agent{}).
+		For(&kubeadpv1alpha1.Agent{}, builder.WithPredicates(specOrMetaChangedPredicate())).
 		Owns(&appsv1.Deployment{}).
 		Owns(&corev1.Service{}).
 		Owns(&corev1.ConfigMap{}).
@@ -1125,5 +1267,19 @@ func (r *AgentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			return []reconcile.Request{{NamespacedName: types.NamespacedName{Namespace: obj.GetNamespace(), Name: obj.(*kubeadpv1alpha1.AgentSession).Spec.AgentRef.Name}}}
 		})).
 		Watches(&corev1.ConfigMap{}, handler.EnqueueRequestsFromMapFunc(r.findOrchestratorsForConfigMap)).
+		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(func(_ context.Context, obj client.Object) []reconcile.Request {
+			labels := obj.GetLabels()
+			if labels == nil || labels["app.kubernetes.io/component"] != "server" {
+				return nil
+			}
+			if name := labels[AgentLabelKey]; name != "" {
+				return []reconcile.Request{{NamespacedName: types.NamespacedName{Namespace: obj.GetNamespace(), Name: name}}}
+			}
+			return nil
+		}), builder.WithPredicates(predicate.ResourceVersionChangedPredicate{})).
+		WithOptions(controller.Options{
+			MaxConcurrentReconciles: 2,
+			RateLimiter:             workqueue.NewTypedItemExponentialFailureRateLimiter[reconcile.Request](time.Second, 30*time.Second),
+		}).
 		Complete(r)
 }

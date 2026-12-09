@@ -142,7 +142,7 @@ metadata:
   name: private-registry-agent
 spec:
   profile: "Agent using images from private registries"
-  executorImage: registry.corp.example.com/kubeadp/agent-devbox:latest
+  executorImage: registry.corp.example.com/kubeadp/kubeadp-devbox:latest
   workspaceDir: /workspace
   serviceAccountName: kubeadp-agent
   imagePullSecrets:

@@ -4,7 +4,10 @@ package kubeadp_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
@@ -124,5 +127,39 @@ func TestIsProviderQuotaDenied(t *testing.T) {
 	}
 	if !kubeadp.IsRateLimited(&kubeadp.APIError{Status: 429, Code: "rate_limited"}) {
 		t.Fatalf("expected rate_limited to match ErrRateLimited")
+	}
+}
+
+func TestQuotaResponseUnmarshalArrayPacing(t *testing.T) {
+	raw := []byte(`{"buckets":[],"pacing":[],"snapshots":[{"engine":"claude-code","account_key":"default"}]}`)
+	var q kubeadp.QuotaResponse
+	if err := json.Unmarshal(raw, &q); err != nil {
+		t.Fatalf("QuotaResponse should unmarshal array pacing: %v", err)
+	}
+	if len(q.Snapshots) != 1 || q.Snapshots[0].Engine != "claude-code" {
+		t.Fatalf("unexpected snapshots: %+v", q.Snapshots)
+	}
+}
+
+func TestParseAPIErrorNestedObject(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Retry-After", "5")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"error":{"code":"rate_limited","message":"too many refreshes"}}`))
+	}))
+	defer srv.Close()
+
+	c, err := kubeadp.New(srv.URL, "tok")
+	if err != nil {
+		t.Fatalf("kubeadp.New: %v", err)
+	}
+	_, err = c.RefreshQuota(context.Background(), kubeadp.RefreshQuotaRequest{AccountKey: "default"})
+	if !kubeadp.IsRateLimited(err) {
+		t.Fatalf("expected IsRateLimited for nested error object, got %v", err)
+	}
+	var apiErr *kubeadp.APIError
+	if !errors.As(err, &apiErr) || apiErr.Code != "rate_limited" || apiErr.Message != "too many refreshes" {
+		t.Fatalf("unexpected APIError: %+v", apiErr)
 	}
 }

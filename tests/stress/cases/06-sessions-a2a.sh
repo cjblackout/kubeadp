@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+# Area F: Sessions and A2A (live apply, wrong role 422 KA-81, terminal WS handshake, A2A, auth)
+
+# Create AgentSession on orchestrator and verify live apply + delete
+case_sessions_01_orchestrator_lifecycle() {
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: AgentSession
+metadata:
+  name: stress-sess-1
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-orch
+EOF
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agentsessions/stress-sess-1"
+  assert_http_status "200" "GET agentsession" || return 1
+  kctl -n "$STRESS_NS" delete agentsessions.kubeadp.io stress-sess-1 --wait=true >/dev/null
+}
+
+# KA-81: AgentSession targeting a worker Agent is rejected with 422
+case_sessions_02_wrong_role_rejected() {
+  rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/agentsessions" \
+    '{"name":"stress-sess-on-worker","agentName":"stress-worker"}'
+  assert_http_status "422" "Session on worker must be rejected with 422" || return 1
+}
+
+# Verify daemon auth rejects unauthenticated requests (401)
+case_sessions_03_unauth_rejected() {
+  rest_call none GET "/api/v1/namespaces/${STRESS_NS}/agentsessions"
+  assert_http_status "401" "Unauthenticated GET agentsessions returns 401" || return 1
+}
+
+# KA-154: Session without spec.repo applied live reaches Running
+case_sessions_04_bare_session_running() {
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: AgentSession
+metadata:
+  name: stress-sess-bare
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-orch
+EOF
+  local deadline=$(( $(date +%s) + 60 ))
+  local phase=""
+  while [ "$(date +%s)" -lt "$deadline" ]; do
+    phase=$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io stress-sess-bare -o jsonpath='{.status.phase}' 2>/dev/null || true)
+    if [ "$phase" = "Running" ]; then
+      break
+    fi
+    sleep 2
+  done
+  kctl -n "$STRESS_NS" delete agentsessions.kubeadp.io stress-sess-bare --wait=true >/dev/null 2>&1 || true
+  [ "$phase" = "Running" ] || { echo "Expected bare session phase Running, got '$phase'"; return 1; }
+}
+
+# KA-155: Failed session leaves session log and stop calls reachable (/readyz stays 200)
+session_with_failing_engine_program() {
+  local eng="$1"
+  local img_yaml=""
+  [[ -n "${STRESS_AGENT_IMAGE:-}" ]] && img_yaml="
+  kubeadpImage: ${STRESS_AGENT_IMAGE}"
+  local rc=0 orch_name sess_name
+  {
+    orch_name="stress-orch-fail-${eng}"
+    sess_name="stress-sess-fail-${eng}"
+    kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: ${orch_name}
+  namespace: ${STRESS_NS}
+spec:
+  role: orchestrator
+  engine: ${eng}
+  workspaceDir: /workspace${img_yaml}
+  config: $(mock_config)
+  peerGroup: stress-team
+  podSpec:
+    resources:
+      requests:
+        cpu: ${STRESS_POD_CPU_REQUEST}
+        memory: ${STRESS_POD_MEMORY_REQUEST}
+      limits:
+        cpu: ${STRESS_POD_CPU_LIMIT}
+        memory: ${STRESS_POD_MEMORY_LIMIT}
+    extraEnv:
+    - name: AGENT_ORCHESTRATE_ANTIGRAVITY_PATH
+      value: "/bin/false"
+    - name: AGENT_RUN_ANTIGRAVITY_PATH
+      value: "/bin/false"
+    - name: AGENT_RUN_CLAUDE_CODE_PATH
+      value: "/bin/false"
+    - name: AGENT_RUN_OPENCODE_PATH
+      value: "/bin/false"
+EOF
+    if ! wait_agent_ready "$orch_name" 120; then
+      kctl -n "$STRESS_NS" delete agents.kubeadp.io "$orch_name" --wait=true >/dev/null 2>&1 || true
+      return 1
+    fi
+    kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: AgentSession
+metadata:
+  name: ${sess_name}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: ${orch_name}
+  maxCrashes: 1
+EOF
+    # An engine program that always exits 1: a session on opencode starts it
+    # and fails once its crash budget is spent; claude-code and antigravity
+    # first check their engine and keep the session Pending (retrying) while
+    # that check fails, so the session never reaches Failed.
+    local want="Pending"
+    [ "$eng" = "opencode" ] && want="Failed"
+    local deadline=$(( $(date +%s) + 90 ))
+    local phase=""
+    while [ "$(date +%s)" -lt "$deadline" ]; do
+      phase=$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$sess_name" -o jsonpath='{.status.phase}' 2>/dev/null || true)
+      if [ "$want" = "Failed" ] && [ "$phase" = "Failed" ]; then
+        break
+      fi
+      sleep 2
+      if [ "$want" = "Pending" ] && [ "$(( $(date +%s) + 45 ))" -ge "$deadline" ]; then
+        break
+      fi
+    done
+    if [ "$phase" != "$want" ]; then
+      kctl -n "$STRESS_NS" delete agentsessions.kubeadp.io "$sess_name" --wait=true >/dev/null 2>&1 || true
+      kctl -n "$STRESS_NS" delete agents.kubeadp.io "$orch_name" --wait=true >/dev/null 2>&1 || true
+      echo "Expected session phase ${want} for engine ${eng} with a failing engine program, got '$phase'"
+      return 1
+    fi
+
+    rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agentsessions/${sess_name}/log"
+    assert_http_status "200" "GET failed session log (${eng}) returns 200" || rc=1
+
+    rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/agentsessions/${sess_name}/stop"
+    assert_http_status "200" "POST failed session stop (${eng}) returns 200" || rc=1
+
+    kctl -n "$STRESS_NS" delete agentsessions.kubeadp.io "$sess_name" --wait=true >/dev/null 2>&1 || true
+    kctl -n "$STRESS_NS" delete agents.kubeadp.io "$orch_name" --wait=true >/dev/null 2>&1 || true
+  }
+  return "$rc"
+}
+
+case_sessions_05_failed_session_api_reachable_opencode() {
+  session_with_failing_engine_program opencode
+}
+
+case_sessions_06_failed_session_api_reachable_claude_code() {
+  session_with_failing_engine_program claude-code
+}
+
+case_sessions_07_failed_session_api_reachable_antigravity() {
+  session_with_failing_engine_program antigravity
+}

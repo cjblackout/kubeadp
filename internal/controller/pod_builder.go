@@ -22,63 +22,84 @@ import (
 
 // agentConfig holds the resolved configuration from Agent or AgentTemplate
 type agentConfig struct {
-	kubeadpImage          string   // kubeadp-agent image (server container by default; init container when executorImage is set)
-	executorImage         string   // Worker container image for job execution
-	executorImageExplicit bool     // True when executorImage was explicitly set (Agent or template), false when defaulted
-	command               []string // Command for agent container (optional, has default)
-	workspaceDir          string
-	contexts              []kubeadpv1alpha1.ContextItem
-	skills                []kubeadpv1alpha1.SkillSource
-	plugins               []kubeadpv1alpha1.PluginSpec          // OpenCode plugins to load
-	config                *runtime.RawExtension                 // OpenCode config (inline JSON object, resolved from configRef if set)
-	configRef             *kubeadpv1alpha1.OpenCodeConfigSource // OpenCode config from external source (resolved into config by reconciler)
-	credentials           []kubeadpv1alpha1.Credential
-	podSpec               *kubeadpv1alpha1.AgentPodSpec
-	serviceAccountName    string
-	kubeadpSecretName     string // Secret with the Agent's API token and jobset root key (group Secret for a peerGroup)
-	maxConcurrentJobs     *int32
-	quota                 *kubeadpv1alpha1.QuotaConfig
-	caBundle              *kubeadpv1alpha1.CABundleConfig           // Custom CA bundle configuration (nil = no custom CA)
-	proxy                 *kubeadpv1alpha1.ProxyConfig              // HTTP/HTTPS proxy configuration (nil = no proxy)
-	imagePullSecrets      []corev1.LocalObjectReference             // Image pull secrets for private registries
-	port                  int32                                     // Server port (default 4096)
-	extraPorts            []kubeadpv1alpha1.ExtraPort               // Additional ports to expose on Service/Deployment
-	persistence           *kubeadpv1alpha1.PersistenceConfig        // Persistence configuration
-	suspend               bool                                      // Whether Agent is suspended
-	serverReady           bool                                      // Whether Agent server is ready (from status)
-	extraEnv              []corev1.EnvVar                           // Extra env vars injected into ALL containers
-	systemContainers      *kubeadpv1alpha1.SystemContainerOverrides // Per-container-type env/mount overrides
-	engine                *kubeadpv1alpha1.AgentEngine              // Execution engine (opencode, agy, claude)
-	worker                *kubeadpv1alpha1.WorkerConfig             // Typed worker config
+	kubeadpImage           string   // kubeadp-agent image (server container by default; init container when executorImage is set)
+	executorImage          string   // Worker container image for job execution
+	executorImageExplicit  bool     // True when executorImage was explicitly set (Agent or template), false when defaulted
+	command                []string // Command for agent container (optional, has default)
+	workspaceDir           string
+	contexts               []kubeadpv1alpha1.ContextItem
+	skills                 []kubeadpv1alpha1.SkillSource
+	plugins                []kubeadpv1alpha1.PluginSpec          // OpenCode plugins to load
+	config                 *runtime.RawExtension                 // OpenCode config (inline JSON object, resolved from configRef if set)
+	configRef              *kubeadpv1alpha1.OpenCodeConfigSource // OpenCode config from external source (resolved into config by reconciler)
+	credentials            []kubeadpv1alpha1.Credential
+	podSpec                *kubeadpv1alpha1.AgentPodSpec
+	serviceAccountName     string
+	explicitServiceAccount bool
+	kubeadpSecretName      string // Secret with the Agent's API token and jobset root key (group Secret for a peerGroup)
+	maxConcurrentJobs      *int32
+	quota                  *kubeadpv1alpha1.QuotaConfig
+	caBundle               *kubeadpv1alpha1.CABundleConfig           // Custom CA bundle configuration (nil = no custom CA)
+	proxy                  *kubeadpv1alpha1.ProxyConfig              // HTTP/HTTPS proxy configuration (nil = no proxy)
+	imagePullSecrets       []corev1.LocalObjectReference             // Image pull secrets for private registries
+	port                   int32                                     // Server port (default 4096)
+	extraPorts             []kubeadpv1alpha1.ExtraPort               // Additional ports to expose on Service/Deployment
+	persistence            *kubeadpv1alpha1.PersistenceConfig        // Persistence configuration
+	suspend                bool                                      // Whether Agent is suspended
+	serverReady            bool                                      // Whether Agent server is ready (from status)
+	extraEnv               []corev1.EnvVar                           // Extra env vars injected into ALL containers
+	systemContainers       *kubeadpv1alpha1.SystemContainerOverrides // Per-container-type env/mount overrides
+	engine                 *kubeadpv1alpha1.AgentEngine              // Execution engine (opencode, antigravity, claude-code)
+	worker                 *kubeadpv1alpha1.WorkerConfig             // Typed worker config
+	template               *kubeadpv1alpha1.AgentTemplate            // Resolved AgentTemplate (when spec.templateRef is set)
+}
+
+// resolveDefaultEngine resolves the single engine an Agent's daemon runs every
+// session/job on. The Agent's own engine (already template-merged by
+// MergeAgentWithTemplate) wins; otherwise the typed worker default applies;
+// otherwise the platform default ("opencode"). The orchestrator and the
+// worker/server both derive their per-role default from here so the engine a
+// session lands on is always the Agent's engine, never a per-session override
+// and never a silent fallback to another engine.
+func (c agentConfig) resolveDefaultEngine() string {
+	const def = "opencode"
+	if c.engine != nil && *c.engine != "" {
+		return string(*c.engine)
+	}
+	if c.worker != nil && c.worker.DefaultEngine != nil && *c.worker.DefaultEngine != "" {
+		return string(*c.worker.DefaultEngine)
+	}
+	return def
 }
 
 // ResolveAgentConfig extracts configuration from the Agent spec.
 func ResolveAgentConfig(agent *kubeadpv1alpha1.Agent) agentConfig {
 	cfg := agentConfig{
-		kubeadpImage:       defaultString(agent.Spec.KubeadpImage, DefaultKubeadpImage),
-		command:            agent.Spec.Command,
-		workspaceDir:       agent.Spec.WorkspaceDir,
-		contexts:           agent.Spec.Contexts,
-		skills:             agent.Spec.Skills,
-		plugins:            agent.Spec.Plugins,
-		config:             agent.Spec.Config,
-		configRef:          agent.Spec.ConfigRef,
-		credentials:        agent.Spec.Credentials,
-		podSpec:            agent.Spec.PodSpec,
-		serviceAccountName: agent.Spec.ServiceAccountName,
-		kubeadpSecretName:  KubeadpSecretNameFor(agent),
-		maxConcurrentJobs:  agent.Spec.MaxConcurrentJobs,
-		quota:              agent.Spec.Quota,
-		caBundle:           agent.Spec.CABundle,
-		proxy:              agent.Spec.Proxy,
-		imagePullSecrets:   agent.Spec.ImagePullSecrets,
-		port:               agent.Spec.Port,
-		extraPorts:         agent.Spec.ExtraPorts,
-		persistence:        agent.Spec.Persistence,
-		suspend:            agent.Spec.Suspend,
-		serverReady:        agent.Status.Ready,
-		engine:             agent.Spec.Engine,
-		worker:             agent.Spec.Worker,
+		kubeadpImage:           defaultString(agent.Spec.KubeadpImage, DefaultKubeadpImage),
+		command:                agent.Spec.Command,
+		workspaceDir:           agent.Spec.WorkspaceDir,
+		contexts:               agent.Spec.Contexts,
+		skills:                 agent.Spec.Skills,
+		plugins:                agent.Spec.Plugins,
+		config:                 agent.Spec.Config,
+		configRef:              agent.Spec.ConfigRef,
+		credentials:            agent.Spec.Credentials,
+		podSpec:                agent.Spec.PodSpec,
+		serviceAccountName:     agent.Spec.ServiceAccountName,
+		explicitServiceAccount: agent.Spec.ServiceAccountName != "",
+		kubeadpSecretName:      KubeadpSecretNameFor(agent),
+		maxConcurrentJobs:      agent.Spec.MaxConcurrentJobs,
+		quota:                  agent.Spec.Quota,
+		caBundle:               agent.Spec.CABundle,
+		proxy:                  agent.Spec.Proxy,
+		imagePullSecrets:       agent.Spec.ImagePullSecrets,
+		port:                   agent.Spec.Port,
+		extraPorts:             agent.Spec.ExtraPorts,
+		persistence:            agent.Spec.Persistence,
+		suspend:                agent.Spec.Suspend,
+		serverReady:            agent.Status.Ready,
+		engine:                 agent.Spec.Engine,
+		worker:                 agent.Spec.Worker,
 	}
 	if agent.Spec.ExecutorImage != "" {
 		cfg.executorImage = agent.Spec.ExecutorImage
@@ -101,21 +122,22 @@ func ResolveAgentConfig(agent *kubeadpv1alpha1.Agent) agentConfig {
 // port, persistence, and suspend are also not applicable for ephemeral Pods.
 func ResolveTemplateToConfig(tmpl *kubeadpv1alpha1.AgentTemplate) agentConfig {
 	cfg := agentConfig{
-		kubeadpImage:       defaultString(tmpl.Spec.KubeadpImage, DefaultKubeadpImage),
-		command:            tmpl.Spec.Command,
-		workspaceDir:       tmpl.Spec.WorkspaceDir,
-		contexts:           tmpl.Spec.Contexts,
-		skills:             tmpl.Spec.Skills,
-		plugins:            tmpl.Spec.Plugins,
-		config:             tmpl.Spec.Config,
-		configRef:          tmpl.Spec.ConfigRef,
-		credentials:        tmpl.Spec.Credentials,
-		podSpec:            tmpl.Spec.PodSpec,
-		serviceAccountName: tmpl.Spec.ServiceAccountName,
-		caBundle:           tmpl.Spec.CABundle,
-		proxy:              tmpl.Spec.Proxy,
-		imagePullSecrets:   tmpl.Spec.ImagePullSecrets,
-		extraPorts:         tmpl.Spec.ExtraPorts,
+		kubeadpImage:           defaultString(tmpl.Spec.KubeadpImage, DefaultKubeadpImage),
+		command:                tmpl.Spec.Command,
+		workspaceDir:           tmpl.Spec.WorkspaceDir,
+		contexts:               tmpl.Spec.Contexts,
+		skills:                 tmpl.Spec.Skills,
+		plugins:                tmpl.Spec.Plugins,
+		config:                 tmpl.Spec.Config,
+		configRef:              tmpl.Spec.ConfigRef,
+		credentials:            tmpl.Spec.Credentials,
+		podSpec:                tmpl.Spec.PodSpec,
+		serviceAccountName:     tmpl.Spec.ServiceAccountName,
+		explicitServiceAccount: tmpl.Spec.ServiceAccountName != "",
+		caBundle:               tmpl.Spec.CABundle,
+		proxy:                  tmpl.Spec.Proxy,
+		imagePullSecrets:       tmpl.Spec.ImagePullSecrets,
+		extraPorts:             tmpl.Spec.ExtraPorts,
 	}
 	if tmpl.Spec.ExecutorImage != "" {
 		cfg.executorImage = tmpl.Spec.ExecutorImage
@@ -273,12 +295,12 @@ func defaultString(val, defaultVal string) string {
 
 const (
 	// DefaultKubeadpImage is the default kubeadp-agent image. It carries the
-	// kubeadp-agent and agent-run binaries, the claude-code and agy harness
+	// kubeadp-agent and agent-run binaries, the claude-code and Antigravity harness
 	// engines and the bundled opencode CLI engine (KA-16). It is the default
 	// server container image of Agent Deployments, and the image of the
 	// kubeadp-init container that provisions /tools when an explicit
 	// executorImage is used or a Job Pod runs opencode from /tools.
-	DefaultKubeadpImage = "ghcr.io/cjblackout/kubeadp-agent:2026.12.3"
+	DefaultKubeadpImage = "ghcr.io/cjblackout/kubeadp-agent:2026.12.4"
 
 	// DefaultExecutorImage is the default worker container image for job execution.
 	// This is the development environment where jobs actually run.
@@ -315,6 +337,29 @@ const (
 
 	// OpenCodeConfigPath is the path where OpenCode config (server) is written
 	OpenCodeConfigPath = "/tools/opencode.json"
+
+	// OpenCodeDepsSrcPath is the prebaked @opencode-ai/plugin dependency tree
+	// (package.json + package-lock.json + node_modules, at exactly the bundled
+	// opencode version) inside the kubeadp-agent image. It is baked at build
+	// time so a cold start never has to run the multi-minute npm install into
+	// the opencode config dir (which the 15 s models probe would otherwise
+	// kill mid-flight).
+	OpenCodeDepsSrcPath = "/opt/opencode-deps"
+
+	// OpenCodeDepsDstPath is where kubeadp-init copies the prebaked dependency
+	// tree to /tools so an explicit-executor worker (whose home is /tmp and
+	// whose root is read-only) can seed ~/.config/opencode without a network
+	// install.
+	OpenCodeDepsDstPath = "/tools/opencode-deps"
+
+	// KubeadpInitCopyCmd is the sh -c command of the kubeadp-init container:
+	// it copies the kubeadp-agent, agent-run and opencode binaries AND the
+	// prebaked @opencode-ai/plugin dependency tree (OpenCodeDepsSrcPath) into
+	// the shared /tools volume. The deps copy is best-effort ("|| true"): an
+	// image without the baked dir degrades to the current behaviour (opencode
+	// does its own install at first start), so the init container must not
+	// fail the Pod over it.
+	KubeadpInitCopyCmd = "cp /usr/local/bin/kubeadp-agent /tools/kubeadp-agent && cp /usr/local/bin/agent-run /tools/agent-run && cp /usr/local/bin/opencode /tools/opencode && chmod +x /tools/kubeadp-agent /tools/agent-run /tools/opencode && (cp -a /opt/opencode-deps /tools/opencode-deps || true)"
 
 	// OpenCodeTUIConfigPath is the path where OpenCode TUI config is written
 	OpenCodeTUIConfigPath = "/tools/tui.json"
@@ -438,10 +483,7 @@ func buildKubeadpInitContainer(kubeadpImage string) corev1.Container {
 		Name:            "kubeadp-init",
 		Image:           kubeadpImage,
 		ImagePullPolicy: inferImagePullPolicy(kubeadpImage),
-		Command: []string{
-			"sh", "-c",
-			"cp /usr/local/bin/kubeadp-agent /tools/kubeadp-agent && cp /usr/local/bin/agent-run /tools/agent-run && cp /usr/local/bin/opencode /tools/opencode && chmod +x /tools/kubeadp-agent /tools/agent-run /tools/opencode",
-		},
+		Command:         []string{"sh", "-c", KubeadpInitCopyCmd},
 		VolumeMounts: []corev1.VolumeMount{
 			{Name: ToolsVolumeName, MountPath: ToolsMountPath},
 		},
@@ -464,7 +506,6 @@ func buildGitInitContainer(gm gitMount, volumeName string, index int, sysCfg sys
 	// causing HOME=/ (not writable) and SHELL=/sbin/nologin.
 	// git-init calls os.UserHomeDir() and then runs "git config --global" which writes
 	// to $HOME/.gitconfig — this fails with exit 255 if HOME is not writable.
-	// See ADR 0006 and ADR 0038 for details.
 	envVars := []corev1.EnvVar{
 		{Name: "HOME", Value: DefaultHomeDir},
 		{Name: "SHELL", Value: DefaultShell},
@@ -587,7 +628,7 @@ type contextInitDirMapping struct {
 // The init container uses /kubeadp context-init command which reads configuration from environment variables.
 func buildContextInitContainer(workspaceDir string, fileMounts []fileMount, dirMounts []dirMount, sysCfg systemConfig) corev1.Container {
 	// HOME and SHELL are set for SCC (Security Context Constraints) compatibility.
-	// See buildGitInitContainer comment and ADR 0006/0038 for details.
+	// See buildGitInitContainer comment for details.
 	envVars := []corev1.EnvVar{
 		{Name: "HOME", Value: DefaultHomeDir},
 		{Name: "SHELL", Value: DefaultShell},
@@ -662,7 +703,7 @@ func buildPluginInitContainer(plugins []kubeadpv1alpha1.PluginSpec, sysCfg syste
 		ImagePullPolicy: sysCfg.systemImagePullPolicy,
 		Command:         []string{"/kubeadp", "plugin-init"},
 		// HOME and SHELL are set for SCC compatibility — npm install may write to ~/.npmrc.
-		// See buildGitInitContainer comment and ADR 0006/0038 for details.
+		// See buildGitInitContainer comment for details.
 		Env: []corev1.EnvVar{
 			{Name: "HOME", Value: DefaultHomeDir},
 			{Name: "SHELL", Value: DefaultShell},
@@ -1748,6 +1789,10 @@ func buildPod(job *kubeadpv1alpha1.Job, podName string, cfg agentConfig, context
 		Containers:         containers,
 		Volumes:            volumes,
 		RestartPolicy:      corev1.RestartPolicyNever,
+	}
+	if !cfg.explicitServiceAccount {
+		f := false
+		podSpec.AutomountServiceAccountToken = &f
 	}
 
 	// Add imagePullSecrets for private registry authentication

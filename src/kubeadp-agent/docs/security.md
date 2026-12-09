@@ -4,27 +4,26 @@ This document specifies the security boundaries, network access controls, creden
 
 ## Trust Model
 
-The `agent-run-api` server executes arbitrary code and terminal commands inside local Git worktrees via the `agy` agent running with `--dangerously-skip-permissions`. Callers with access to the API possess full execution privileges within the container environment.
+The `kubeadp-agent` server executes arbitrary code and terminal commands inside local Git worktrees via the `antigravity` agent running with `--dangerously-skip-permissions`. Callers with access to the API possess full execution privileges within the container environment.
 
 ## Authentication and Network Exposure
 
 The HTTP API server is independently authenticated at the application layer: the operator bearer token or the jobset identity on the `/api/v1` route group, and the jobset secret + proof on the A2A routes. Network policy back this up, they are not the only gate.
 
-- **Bearer token (optional)**: When a token is configured (agent-orchestrate via `AGENT_ORCHESTRATE_TOKEN` or `AGENT_ORCHESTRATE_TOKEN_FILE`), every `/api/v1/*` route -- the shared agent-run routes and the supervisor's `/api/v1/sessions` group alike -- requires `Authorization: Bearer <token>`, enforced once by a single router layer, so a new route added to the group is authenticated automatically. The comparison is constant-time and repeated failures are throttled per peer (`429 rate_limited` with `Retry-After`). The unauthenticated `/healthz` and `/readyz` probes are never gated.
-- **No token for agent-run-api**: `agent-run-api` deliberately does not configure a bearer token of its own; it authenticates callers through the jobset identity (secret + proof) on the A2A routes, and its NetworkPolicy restricts who may reach it at all.
+- **Bearer token (mandatory by default)**: Servers refuse to start without a bearer token (`KUBEADP_API_TOKEN_FILE` / `AGENT_ORCHESTRATE_TOKEN_FILE`) unless `KUBEADP_API_ALLOW_UNAUTHENTICATED` (`api_allow_unauthenticated`) is explicitly enabled. When configured, every `/api/v1/*` and `/metrics` route requires `Authorization: Bearer <token>` (or jobset identity headers `X-Jobset-Id`, `X-Jobset-Secret`, `X-Agent-Id`, `X-Agent-Proof` on allowed job-control routes), enforced once by `BearerAuthLayer`. Comparison is constant-time over SHA-256 digests and repeated failures are throttled per peer (`429 rate_limited` with `Retry-After`). `/healthz` and `/readyz` are never gated.
 - **Network exposure**: Plaintext HTTP on port 8002. Not exposed to the LAN or public internet.
 - **Cluster network policy**: Ingress to port 8002 is restricted by `CiliumNetworkPolicy` (an ingress policy) exclusively to the orchestrator pods (matched by label and ServiceAccount). The API layer itself is independently authenticated: the operator bearer token or the jobset identity on `/api/v1`, and the jobset secret + proof on the A2A routes. There is no gateway route.
 - **Internal isolation**: Untrusted agent pods cannot access port 8002.
 
 ## Remote Control Daemon Exposure
 
-The `remote-control` subcommand group controls the background daemon of the server's `agy` installation (`agy remote-control serve`). When active, this daemon exposes the host machine's `agy` instance—which runs with permissions auto-approved—to anyone logged in to the associated Google account on Antigravity (`https://antigravity.google.com`).
+The `remote-control` subcommand group controls the background daemon of the server's `antigravity` installation (`agy remote-control serve`). When active, this daemon exposes the host machine's `antigravity` instance—which runs with permissions auto-approved—to anyone logged in to the associated Google account on Antigravity (`https://antigravity.google.com`).
 
-Because `agent-run-api` implements no authentication at the HTTP layer, enabling remote control is gated by the `AGENT_RUN_REMOTE_CONTROL` environment variable on the server. `POST /api/v1/remote-control/enable` (`agent-run remote-control enable`) is refused with HTTP 403 (`remote_control_disabled`) unless `AGENT_RUN_REMOTE_CONTROL` is explicitly set to `1` or `true` (case-insensitive). The `disable` and `status` operations remain available without the gate.
+Enabling remote control is gated by the `AGENT_RUN_REMOTE_CONTROL` environment variable on the server. `POST /api/v1/remote-control/enable` (`agent-run remote-control enable`) is refused with HTTP 403 (`remote_control_disabled`) unless `AGENT_RUN_REMOTE_CONTROL` is explicitly set to `1` or `true` (case-insensitive). The `disable` and `status` operations remain available without the gate.
 
 ## Credential Handling
 
-- **agy OAuth state**: Stored under `/home/agent/.gemini/antigravity-cli` on the persistent home volume. The client never transmits credential tokens over the HTTP API during `agent-run auth`; `agy` directly writes tokens to the server's filesystem upon receiving the authorization code.
+- **antigravity OAuth state**: Stored under `/home/agent/.gemini/antigravity-cli` on the persistent home volume. The client never transmits credential tokens over the HTTP API during `agent-run auth`; `antigravity` directly writes tokens to the server's filesystem upon receiving the authorization code.
 - **Git credentials**: Read-only GitHub PAT supplied via the `GH_TOKEN` environment variable from Kubernetes secret `gh-kubeoc-token`. Git operations can clone and fetch from repositories but cannot push commits or create remote branches.
 - **Environment extraction**: `agent-run init --from-env <VAR> --to <PATH>` extracts designated environment variables to disk with strict `0600` permissions.
 
@@ -32,7 +31,7 @@ Because `agent-run-api` implements no authentication at the HTTP layer, enabling
 
 - **Worktree isolation**: Each job operates within an independent Git worktree. Jobs cannot write to or mutate the primary project repository checkouts under `/workspace/<project>`.
 - **Process groups**: Every agent process tree is launched in a new session via `setsid()`, isolating signals from the server daemon and other jobs.
-- **Sandbox execution**: The `--sandbox` flag passes terminal restrictions to the underlying `agy` invocation.
+- **Sandbox execution (`sandbox-exec`)**: Every engine process runs inside `kubeadp-agent sandbox-exec` with auto-detected backend (`gvisor` unprivileged namespaces, `kata` Landlock ABI >= 6 + subreaper, or `runc` probe-driven). Environment variables are filtered by `env_allow` and hard-denied by `is_env_denied` (`KUBEADP_API_TOKEN*`, `KUBEADP_JOBSET_ROOT_KEY*`, `KUBEADP_GIT_*`, `*_TOKEN_FILE`, `*_ROOT_KEY_FILE`). Secret files (bearer token, jobset root key) are hidden via `/dev/null` bind mounts (gVisor) or entry-by-entry Landlock exclusion (Kata/runc), verified fail-closed before `exec` by `verify_hidden_paths` (exit 125 on any readable byte). Jobset credentials travel over fd 3 into a `0400` file in private tmp.
 - **Container boundary**: The server pod runs inside a hardware-isolated Kata Virtual Machine (`runtimeClassName: kata`), providing a kernel boundary between host and agent execution.
 
 ## Input Validation and Logs

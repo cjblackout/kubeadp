@@ -81,7 +81,7 @@ pub fn build_router_with_state(api_state: Arc<SessionsApiState>) -> Result<Route
     // Engine-aware base router (E1/E5): the orchestrator merges the
     // same router the worker uses so `/api/v1/capabilities` and the E4
     // run-control routes resolve; the registry carries the claude session
-    // engine and the agy job engine (the orchestrator's roles per the E5
+    // engine and the antigravity job engine (the orchestrator's roles per the E5
     // cross-use matrix). The shared/router_with_engines is behaviourally
     // identical to router_with_rc except for these engine routes.
     #[cfg(feature = "engine")]
@@ -89,21 +89,24 @@ pub fn build_router_with_state(api_state: Arc<SessionsApiState>) -> Result<Route
         use crate::engine::EngineRegistry;
         use crate::engine::RunKind;
         let mut registry = EngineRegistry::new();
-        // The claude session engine fronts the supervisor machinery; agy is
+        // The claude session engine fronts the supervisor machinery; antigravity is
         // the job engine (and reports its capability surface).
         registry.register(std::sync::Arc::new(
-            crate::engine::claude::ClaudeEngine::new(core_config.claude_path.clone(), None),
+            crate::engine::claude_code::ClaudeCodeEngine::new(
+                core_config.claude_code_path.clone(),
+                None,
+            ),
         ));
-        registry.register(std::sync::Arc::new(crate::engine::AgyEngine::new(
+        registry.register(std::sync::Arc::new(crate::engine::AntigravityEngine::new(
             std::sync::Arc::new(core_config.clone()),
         )));
-        // The opencode job engine (KA-4): same trait surface as agy/claude,
+        // The opencode job engine (KA-4): same trait surface as antigravity/claude,
         // driven by the engine-aware runner.
         registry.register(std::sync::Arc::new(
             crate::engine::opencode::OpenCodeEngine::new(std::sync::Arc::new(core_config.clone())),
         ));
         // Selection precedence level 2 (config): the configured defaults
-        // override the per-role fallbacks (agy for jobs, claude for
+        // override the per-role fallbacks (antigravity for jobs, claude for
         // sessions); a request still wins. Empty values keep the fallback.
         if let Some(default) = core_config
             .default_engine
@@ -190,7 +193,8 @@ pub fn build_router_with_state(api_state: Arc<SessionsApiState>) -> Result<Route
         let state = Arc::clone(&state);
         Arc::new(move || -> Result<(), String> {
             let st = state.lock().map_err(|e| e.to_string())?;
-            crate::orchestrate::state::check_status(&st, 60.0).map_err(|e| format!("{e:?}"))
+            crate::orchestrate::state::check_daemon_readiness(&st, 60.0)
+                .map_err(|e| format!("{e:?}"))
         })
     };
     let state_metrics = {
@@ -281,7 +285,14 @@ pub fn spawn_http_server_with_state(
     let thread = std::thread::Builder::new()
         .name("http-server".to_string())
         .spawn(move || {
+            // A fixed worker-thread floor (like the worker role): the queries
+            // here -- /healthz, /readyz, /metrics and the kubelet probes --
+            // must not stall because `available_parallelism()` reports 1 under
+            // a CPU quota and one handler (a session PTY delivery, a blocking
+            // opencode HTTP poll) wedges the sole worker. Serve the merged
+            // agent-run + sessions surface on >=4 workers.
             let rt = match tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(4)
                 .enable_all()
                 .build()
             {

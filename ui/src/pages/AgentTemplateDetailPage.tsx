@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useParams, Link, useNavigate, useLocation } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import api from '../api/client';
+import api, { engineDisplayName } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import Labels from '../components/Labels';
 import AgentStatusBadge from '../components/AgentStatusBadge';
@@ -205,7 +205,7 @@ function AgentTemplateDetailPage() {
                 {tmpl.engine && (
                   <div>
                     <dt className="text-xs text-stone-400">Engine</dt>
-                    <dd className="mt-1 text-sm text-stone-700 font-mono">{tmpl.engine}</dd>
+                    <dd className="mt-1 text-sm text-stone-700 font-mono">{engineDisplayName(tmpl.engine)}</dd>
                   </div>
                 )}
                 {(tmpl.kubeadpImage || tmpl.agentImage) && (
@@ -389,7 +389,7 @@ function AgentTemplateDetailPage() {
           <div className="px-6 py-5">
             {referencingAgents.length === 0 ? (
               <div className="text-center py-8">
-                <svg className="w-10 h-10 text-stone-300 mx-auto mb-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                <svg className="w-10 h-10 text-stone-300 dark:text-stone-400 mx-auto mb-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
                   <rect x="5" y="11" width="14" height="10" rx="2" />
                   <circle cx="9" cy="16" r="1" />
                   <circle cx="15" cy="16" r="1" />
@@ -427,7 +427,7 @@ function AgentTemplateDetailPage() {
                         suspended={agent.serverStatus?.suspended}
                         ready={agent.serverStatus?.ready}
                       />
-                      <svg className="w-4 h-4 text-stone-300 group-hover:text-stone-500 transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <svg className="w-4 h-4 text-stone-300 dark:text-stone-400 group-hover:text-stone-500 transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                         <path d="M9 5l7 7-7 7" strokeLinecap="round" strokeLinejoin="round" />
                       </svg>
                     </div>

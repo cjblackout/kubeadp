@@ -541,7 +541,7 @@ impl JobMessageSink {
     }
 
     /// Resume the job's conversation with `prompt` as the next turn. For a
-    /// RUNNING job the current `agy` attempt is stopped cleanly first (the
+    /// RUNNING job the current `antigravity` attempt is stopped cleanly first (the
     /// retry follow-up path refuses `Running` jobs); a finished job is resumed
     /// directly. The resume goes through `retry::run` with a follow-up prompt,
     /// which continues the SAME conversation (conversation_id) with the new
@@ -589,7 +589,7 @@ impl JobMessageSink {
 
         // Resume the same conversation with the framed message as a follow-up
         // turn. `retry::run` re-reads the row, recovers the conversation id if
-        // the row lost it, bumps the attempt, and launches agy continuing the
+        // the row lost it, bumps the attempt, and launches antigravity continuing the
         // prior conversation with `prompt` as the new prompt.
         let args = RetryArgs {
             job_id: meta.job_id.clone(),
@@ -830,6 +830,9 @@ mod tests {
             hindsight_query: None,
             sandbox_info: None,
             engine: None,
+            finished_at: None,
+
+            forked_from: None,
         };
         meta.save(&config.state_root).unwrap();
 
@@ -1110,13 +1113,41 @@ mod tests {
 
     const CONV: &str = "550e8400-e29b-41d4-a716-446655440000";
 
-    /// A fake agy that records its argv and prints a structured SUCCESS.
-    fn write_fake_agy(bin: &std::path::Path, worktree: &std::path::Path) {
+    /// A fake antigravity that records its argv (one arg per line) and its framed
+    /// first stdin line, and prints a structured SUCCESS. The stdin capture
+    /// is safe for jobs launched without a piped stdin (`head`/`cat` hit
+    /// EOF immediately on a closed stdin).
+    fn write_fake_antigravity(bin: &std::path::Path, worktree: &std::path::Path) {
         let script = format!(
-            "#!/bin/sh\n{{ printf '%s\\n' \"$@\" > {argv}; echo '{{\"status\":\"SUCCESS\",\"response\":\"ok\"}}'\n}}\n",
+            "#!/bin/sh\n{{ printf '%s\\n' \"$@\" > {argv}; head -n 1 > {stdin} 2>/dev/null; cat >/dev/null 2>&1; echo '{{\"status\":\"SUCCESS\",\"response\":\"ok\"}}'\n}}\n",
             argv = worktree.join("argv.txt").display(),
+            stdin = worktree.join("stdin.txt").display(),
         );
         crate::core::spawn::write_executable_script(bin, &script).unwrap();
+    }
+
+    /// Decodes the framed first stdin line the fake antigravity recorded into
+    /// `worktree/stdin.txt` (empty when the job was launched without a piped
+    /// stdin) and returns its user message content. The turn prompt travels as
+    /// a `{"event":"user","message":{"content":..}}` line, one physical line
+    /// (embedded newlines JSON-escaped), so the content is compared after
+    /// decoding, never as a raw argv element.
+    fn framed_first_stdin_content(worktree: &std::path::Path) -> String {
+        let raw = std::fs::read_to_string(worktree.join("stdin.txt")).unwrap_or_default();
+        if raw.trim().is_empty() {
+            return String::new();
+        }
+        let v: serde_json::Value =
+            serde_json::from_str(raw.trim_end()).expect("the framed first stdin line must be JSON");
+        assert_eq!(
+            v["event"].as_str(),
+            Some("user"),
+            "the framed line must be a user event: {raw}"
+        );
+        v["message"]["content"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
     }
 
     /// Saves a DONE job (exit 0 + structured SUCCESS + a conversation id) whose
@@ -1133,8 +1164,8 @@ mod tests {
             state_root: state_root.clone(),
             workspace_root: temp.path().join("ws"),
             repos_root: temp.path().join("ws").join(".agent-repos"),
-            agy_path: temp.path().join("fake-agy"),
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            antigravity_path: temp.path().join("fake-antigravity"),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             a2a_interrupt_min_secs: min_secs,
             ..Default::default()
@@ -1172,8 +1203,11 @@ mod tests {
             max_runtime: None,
             started_at: None,
             hindsight_query: None,
+            finished_at: None,
             sandbox_info: None,
             engine: None,
+
+            forked_from: None,
         };
         meta.save(&state_root).unwrap();
         let log_path = JobMetadata::log_path(&state_root, job_id);
@@ -1243,9 +1277,12 @@ mod tests {
             proxy: None,
             max_runtime: None,
             started_at: None,
+            finished_at: None,
             hindsight_query: None,
             sandbox_info: None,
             engine: None,
+
+            forked_from: None,
         };
         meta.save(&state_root).unwrap();
 
@@ -1307,10 +1344,13 @@ mod tests {
             hindsight_bank: None,
             proxy: None,
             max_runtime: None,
+            finished_at: None,
             started_at: None,
             hindsight_query: None,
             sandbox_info: None,
             engine: None,
+
+            forked_from: None,
         };
         meta.save(&state_root).unwrap();
 
@@ -1326,7 +1366,7 @@ mod tests {
         let _proc_lock = crate::core::reaper::lock_proc_child_tests();
         let temp = TempDir::new().unwrap();
         let (config, worktree) = save_resumable_done_job(&temp, "ratelimit", 3600);
-        write_fake_agy(&config.agy_path, &worktree);
+        write_fake_antigravity(&config.antigravity_path, &worktree);
         let sink = JobMessageSink::new(Arc::new(config));
 
         let interrupt = DeliveryMeta {
@@ -1364,7 +1404,7 @@ mod tests {
     fn sink_applies_a_message_id_only_once() {
         let temp = TempDir::new().unwrap();
         let (config, worktree) = save_resumable_done_job(&temp, "idem", 0);
-        write_fake_agy(&config.agy_path, &worktree);
+        write_fake_antigravity(&config.antigravity_path, &worktree);
         let state_root = config.state_root.clone();
         let sink = JobMessageSink::new(Arc::new(config));
 
@@ -1402,8 +1442,8 @@ mod tests {
             a2a_ack_secs: 300,
             ..config
         };
-        let agy = config.agy_path.clone();
-        write_fake_agy(&agy, &worktree);
+        let antigravity = config.antigravity_path.clone();
+        write_fake_antigravity(&antigravity, &worktree);
         let state_root = config.state_root.clone();
         let sink = JobMessageSink::new(Arc::new(config));
         // Drive the ladder only through the explicit pass below: without this
@@ -1454,19 +1494,20 @@ mod tests {
             "the resume must continue the same conversation"
         );
 
-        // The resumed turn actually ran: the fake agy recorded its argv and its
-        // SUCCESS line lands in the log.
+        // The resumed turn actually ran: the fake antigravity received the delivered
+        // message as the framed first stdin line (the prompt no longer travels
+        // on the command line) and its SUCCESS line lands in the log.
         let log_path = JobMetadata::log_path(&state_root, "e2e");
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
         loop {
-            let argv = std::fs::read_to_string(worktree.join("argv.txt")).unwrap_or_default();
+            let content = framed_first_stdin_content(&worktree);
             let log = std::fs::read_to_string(&log_path).unwrap_or_default();
-            if argv.contains("please fix the flake") && log.contains("SUCCESS") {
+            if content.contains("please fix the flake") && log.contains("SUCCESS") {
                 break;
             }
             assert!(
                 std::time::Instant::now() < deadline,
-                "the resumed turn never reached agy / its SUCCESS line never landed"
+                "the resumed turn never reached antigravity / its SUCCESS line never landed"
             );
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
@@ -1507,7 +1548,7 @@ mod tests {
                 a2a_ack_secs: 300,
                 ..config
             };
-            write_fake_agy(&config.agy_path, &worktree);
+            write_fake_antigravity(&config.antigravity_path, &worktree);
             let state_root = config.state_root.clone();
             let sink = JobMessageSink::new(Arc::new(config));
             // Drive the ladder only through the two explicit passes below:
@@ -1585,7 +1626,7 @@ mod tests {
             a2a_inbox_ttl_secs: 3600,
             ..config
         };
-        write_fake_agy(&config.agy_path, &worktree);
+        write_fake_antigravity(&config.antigravity_path, &worktree);
         let sink = JobMessageSink::new(Arc::new(config.clone()));
         // Drive the ladder only through the explicit passes below (no
         // background watcher racing this test thread).
@@ -1622,7 +1663,7 @@ mod tests {
     fn rejected_delivery_stays_retryable_under_the_same_message_id() {
         let temp = TempDir::new().unwrap();
         let (config, worktree) = save_resumable_done_job(&temp, "retry", 0);
-        write_fake_agy(&config.agy_path, &worktree);
+        write_fake_antigravity(&config.antigravity_path, &worktree);
         let sink = JobMessageSink::new(Arc::new(config));
         let plain = DeliveryMeta::default();
         // The first attempt addresses a job that does not exist: rejected,
@@ -1644,7 +1685,7 @@ mod tests {
         // The default ack window (45 s) keeps the background watcher from
         // resuming the job before the kill below is recorded.
         let (config, worktree) = save_resumable_done_job(&temp, "latekill", 0);
-        write_fake_agy(&config.agy_path, &worktree);
+        write_fake_antigravity(&config.antigravity_path, &worktree);
         let state_root = config.state_root.clone();
         let sink = JobMessageSink::new(Arc::new(config));
         sink.deliver_with_meta("latekill", "sender", "hello", "m1", DeliveryMeta::default())
@@ -1679,7 +1720,7 @@ mod tests {
             a2a_inbox_ttl_secs: 3600,
             ..config
         };
-        write_fake_agy(&config.agy_path, &worktree);
+        write_fake_antigravity(&config.antigravity_path, &worktree);
         let sink = JobMessageSink::new(Arc::new(config.clone()));
         // Drive the ladder only through the explicit passes below (no
         // background watcher racing this test thread).
@@ -1714,7 +1755,7 @@ mod tests {
     fn recover_pending_starts_a_watcher_for_messages_queued_before_a_restart() {
         let temp = TempDir::new().unwrap();
         let (config, worktree) = save_resumable_done_job(&temp, "recover", 0);
-        write_fake_agy(&config.agy_path, &worktree);
+        write_fake_antigravity(&config.antigravity_path, &worktree);
         save_running_job(&config, "recover", &worktree);
         // A message left in the durable inbox by the previous process.
         let dir = crate::core::a2a::inbox::inbox_dir_for(&config.state_root, "recover");
@@ -1741,11 +1782,11 @@ mod tests {
 
     // ---- Live stdin delivery ---------------------------------------------
 
-    /// A fake agy that records its argv and reads NDJSON `user` messages from
+    /// A fake antigravity that records its argv and reads NDJSON `user` messages from
     /// stdin, appending each delivered content line to `received.txt` (one per
     /// line), then prints a structured SUCCESS and exits. Used to verify the
     /// live fast path wrote directly into a RUNNING process.
-    fn write_fake_agy_live(bin: &std::path::Path, worktree: &std::path::Path) {
+    fn write_fake_antigravity_live(bin: &std::path::Path, worktree: &std::path::Path) {
         let script = format!(
             "#!/bin/sh\n\
              {{\n\
@@ -1763,7 +1804,7 @@ mod tests {
     }
 
     /// Saves a RUNNING job row (live pid, matching start time via `this`
-    /// process) whose worktree exists and whose agy path is already wired, so
+    /// process) whose worktree exists and whose antigravity path is already wired, so
     /// the live channel can be registered against it and `deliver` takes the
     /// fast path. The row's pid points at the CURRENT test process (alive), so
     /// `is_alive_for` and `compute_status == Running` both pass.
@@ -1798,11 +1839,14 @@ mod tests {
             external_worktree: false,
             hindsight_bank: None,
             proxy: None,
+            finished_at: None,
             max_runtime: None,
             started_at: None,
             hindsight_query: None,
             sandbox_info: None,
             engine: None,
+
+            forked_from: None,
         };
         meta.save(&config.state_root).unwrap();
         let log_path = JobMetadata::log_path(&config.state_root, job_id);
@@ -1861,8 +1905,8 @@ mod tests {
                 state_root: state_root.clone(),
                 workspace_root: temp.path().join("ws"),
                 repos_root: temp.path().join("ws").join(".agent-repos"),
-                agy_path: temp.path().join("fake-agy"),
-                claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+                antigravity_path: temp.path().join("fake-antigravity"),
+                claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
                 opencode_path: std::path::PathBuf::from("opencode"),
                 a2a_interrupt_min_secs: 0,
                 a2a_live_stdin: true,
@@ -1872,7 +1916,7 @@ mod tests {
                 ..Default::default()
             };
             let meta = save_running_job(&config, "livedel", &worktree);
-            write_fake_agy_live(&config.agy_path, &worktree);
+            write_fake_antigravity_live(&config.antigravity_path, &worktree);
             let mut reader = register_live_channel_for_test(&config, "livedel", &meta, &worktree);
 
             let sink = JobMessageSink::new(Arc::new(config));
@@ -1938,7 +1982,7 @@ mod tests {
     fn slot_map_is_bounded_and_evicts_oldest_first() {
         let temp = TempDir::new().unwrap();
         let (config, worktree) = save_resumable_done_job(&temp, "slotbound", 0);
-        write_fake_agy(&config.agy_path, &worktree);
+        write_fake_antigravity(&config.antigravity_path, &worktree);
         let sink = JobMessageSink::new(Arc::new(config));
 
         // Create slots for MAX_SLOTS + margin distinct jobs. `slot` is a

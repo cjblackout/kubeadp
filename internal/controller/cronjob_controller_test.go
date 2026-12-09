@@ -361,6 +361,320 @@ var _ = Describe("CronJobController", func() {
 			By("Cleaning up")
 			Expect(k8sClient.Delete(ctx, cronJob)).Should(Succeed())
 		})
+
+		It("Should honor concurrencyPolicy Forbid on a manual trigger", func() {
+			cronJobName := fmt.Sprintf("ct-trigforbid-%d", time.Now().UnixNano())
+			cronJob := newCronJob(cronJobName, farFutureSchedule)
+			cronJob.Spec.ConcurrencyPolicy = kubeadpv1alpha1.ForbidConcurrent
+
+			By("Creating the CronJob with a far future schedule and Forbid policy")
+			Expect(k8sClient.Create(ctx, cronJob)).Should(Succeed())
+
+			By("Triggering the first Job via annotation")
+			lookup := types.NamespacedName{Name: cronJobName, Namespace: cronJobNamespace}
+			jobList := &kubeadpv1alpha1.JobList{}
+			triggerCronJob := func() {
+				created := &kubeadpv1alpha1.CronJob{}
+				Expect(k8sClient.Get(ctx, lookup, created)).Should(Succeed())
+				if created.Annotations == nil {
+					created.Annotations = make(map[string]string)
+				}
+				created.Annotations[kubeadpv1alpha1.CronJobTriggerAnnotation] = "true"
+				Expect(k8sClient.Update(ctx, created)).Should(Succeed())
+			}
+			triggerCronJob()
+			Eventually(func() int {
+				if err := k8sClient.List(ctx, jobList,
+					client.InNamespace(cronJobNamespace),
+					client.MatchingLabels{kubeadpv1alpha1.CronJobLabelKey: cronJobName},
+				); err != nil {
+					return -1
+				}
+				return len(jobList.Items)
+			}, timeout, interval).Should(Equal(1))
+
+			By("Triggering again while the first Job is active")
+			triggerCronJob()
+
+			By("Verifying the ActiveJobExists condition is set and no second Job is created")
+			createdCronJob := &kubeadpv1alpha1.CronJob{}
+			Eventually(func() bool {
+				if err := k8sClient.Get(ctx, lookup, createdCronJob); err != nil {
+					return false
+				}
+				for _, c := range createdCronJob.Status.Conditions {
+					if c.Type == "Ready" && c.Reason == "ActiveJobExists" {
+						return true
+					}
+				}
+				return false
+			}, timeout, interval).Should(BeTrue())
+			Consistently(func() int {
+				if err := k8sClient.List(ctx, jobList,
+					client.InNamespace(cronJobNamespace),
+					client.MatchingLabels{kubeadpv1alpha1.CronJobLabelKey: cronJobName},
+				); err != nil {
+					return -1
+				}
+				return len(jobList.Items)
+			}, 3*time.Second, interval).Should(Equal(1))
+
+			By("Cleaning up")
+			Expect(k8sClient.Delete(ctx, cronJob)).Should(Succeed())
+		})
+
+		It("Should honor concurrencyPolicy Replace on a manual trigger", func() {
+			cronJobName := fmt.Sprintf("ct-trigreplace-%d", time.Now().UnixNano())
+			cronJob := newCronJob(cronJobName, farFutureSchedule)
+			cronJob.Spec.ConcurrencyPolicy = kubeadpv1alpha1.ReplaceConcurrent
+
+			By("Creating the CronJob with a far future schedule and Replace policy")
+			Expect(k8sClient.Create(ctx, cronJob)).Should(Succeed())
+
+			By("Triggering the first Job via annotation")
+			lookup := types.NamespacedName{Name: cronJobName, Namespace: cronJobNamespace}
+			jobList := &kubeadpv1alpha1.JobList{}
+			triggerCronJob := func() {
+				created := &kubeadpv1alpha1.CronJob{}
+				Expect(k8sClient.Get(ctx, lookup, created)).Should(Succeed())
+				if created.Annotations == nil {
+					created.Annotations = make(map[string]string)
+				}
+				created.Annotations[kubeadpv1alpha1.CronJobTriggerAnnotation] = "true"
+				Expect(k8sClient.Update(ctx, created)).Should(Succeed())
+			}
+			triggerCronJob()
+			Eventually(func() int {
+				if err := k8sClient.List(ctx, jobList,
+					client.InNamespace(cronJobNamespace),
+					client.MatchingLabels{kubeadpv1alpha1.CronJobLabelKey: cronJobName},
+				); err != nil {
+					return -1
+				}
+				return len(jobList.Items)
+			}, timeout, interval).Should(Equal(1))
+			firstJobName := jobList.Items[0].Name
+
+			By("Triggering again (Replace should stop the first Job and create a second)")
+			triggerCronJob()
+			Eventually(func() int {
+				if err := k8sClient.List(ctx, jobList,
+					client.InNamespace(cronJobNamespace),
+					client.MatchingLabels{kubeadpv1alpha1.CronJobLabelKey: cronJobName},
+				); err != nil {
+					return -1
+				}
+				return len(jobList.Items)
+			}, timeout, interval).Should(Equal(2))
+
+			By("Verifying the first Job got the stop annotation")
+			firstJob := &kubeadpv1alpha1.Job{}
+			Eventually(func() bool {
+				if err := k8sClient.Get(ctx, types.NamespacedName{Name: firstJobName, Namespace: cronJobNamespace}, firstJob); err != nil {
+					return false
+				}
+				return firstJob.Annotations != nil && firstJob.Annotations["kubeadp.io/stop"] == "true"
+			}, timeout, interval).Should(BeTrue())
+
+			By("Cleaning up")
+			Expect(k8sClient.Delete(ctx, cronJob)).Should(Succeed())
+		})
+
+		It("Should honor concurrencyPolicy Allow on a manual trigger", func() {
+			cronJobName := fmt.Sprintf("ct-trigallow-%d", time.Now().UnixNano())
+			cronJob := newCronJob(cronJobName, farFutureSchedule)
+			cronJob.Spec.ConcurrencyPolicy = kubeadpv1alpha1.AllowConcurrent
+
+			By("Creating the CronJob with a far future schedule and Allow policy")
+			Expect(k8sClient.Create(ctx, cronJob)).Should(Succeed())
+
+			By("Triggering twice while the first Job is active")
+			lookup := types.NamespacedName{Name: cronJobName, Namespace: cronJobNamespace}
+			jobList := &kubeadpv1alpha1.JobList{}
+			triggerCronJob := func() {
+				created := &kubeadpv1alpha1.CronJob{}
+				Expect(k8sClient.Get(ctx, lookup, created)).Should(Succeed())
+				if created.Annotations == nil {
+					created.Annotations = make(map[string]string)
+				}
+				created.Annotations[kubeadpv1alpha1.CronJobTriggerAnnotation] = "true"
+				Expect(k8sClient.Update(ctx, created)).Should(Succeed())
+			}
+			triggerCronJob()
+			Eventually(func() int {
+				if err := k8sClient.List(ctx, jobList,
+					client.InNamespace(cronJobNamespace),
+					client.MatchingLabels{kubeadpv1alpha1.CronJobLabelKey: cronJobName},
+				); err != nil {
+					return -1
+				}
+				return len(jobList.Items)
+			}, timeout, interval).Should(Equal(1))
+			triggerCronJob()
+
+			By("Verifying two Jobs exist and none is stopped")
+			Eventually(func() int {
+				if err := k8sClient.List(ctx, jobList,
+					client.InNamespace(cronJobNamespace),
+					client.MatchingLabels{kubeadpv1alpha1.CronJobLabelKey: cronJobName},
+				); err != nil {
+					return -1
+				}
+				return len(jobList.Items)
+			}, timeout, interval).Should(Equal(2))
+			for _, job := range jobList.Items {
+				Expect(job.Annotations).ShouldNot(HaveKey("kubeadp.io/stop"))
+			}
+
+			By("Cleaning up")
+			Expect(k8sClient.Delete(ctx, cronJob)).Should(Succeed())
+		})
+
+		It("Should skip a manual trigger at the maxRetainedJobs limit and set the condition", func() {
+			cronJobName := fmt.Sprintf("ct-trigretain-%d", time.Now().UnixNano())
+			cronJob := newCronJob(cronJobName, farFutureSchedule)
+			maxRetained := int32(1)
+			cronJob.Spec.MaxRetainedJobs = &maxRetained
+
+			By("Creating the CronJob with a far future schedule and maxRetainedJobs=1")
+			Expect(k8sClient.Create(ctx, cronJob)).Should(Succeed())
+
+			By("Triggering the first Job via annotation")
+			lookup := types.NamespacedName{Name: cronJobName, Namespace: cronJobNamespace}
+			jobList := &kubeadpv1alpha1.JobList{}
+			triggerCronJob := func() {
+				created := &kubeadpv1alpha1.CronJob{}
+				Expect(k8sClient.Get(ctx, lookup, created)).Should(Succeed())
+				if created.Annotations == nil {
+					created.Annotations = make(map[string]string)
+				}
+				created.Annotations[kubeadpv1alpha1.CronJobTriggerAnnotation] = "true"
+				Expect(k8sClient.Update(ctx, created)).Should(Succeed())
+			}
+			triggerCronJob()
+			Eventually(func() int {
+				if err := k8sClient.List(ctx, jobList,
+					client.InNamespace(cronJobNamespace),
+					client.MatchingLabels{kubeadpv1alpha1.CronJobLabelKey: cronJobName},
+				); err != nil {
+					return -1
+				}
+				return len(jobList.Items)
+			}, timeout, interval).Should(Equal(1))
+
+			By("Triggering again at the retained limit")
+			triggerCronJob()
+
+			By("Verifying the MaxRetainedJobsReached condition is set and no second Job is created")
+			createdCronJob := &kubeadpv1alpha1.CronJob{}
+			Eventually(func() bool {
+				if err := k8sClient.Get(ctx, lookup, createdCronJob); err != nil {
+					return false
+				}
+				for _, c := range createdCronJob.Status.Conditions {
+					if c.Type == "Ready" && c.Reason == "MaxRetainedJobsReached" {
+						return true
+					}
+				}
+				return false
+			}, timeout, interval).Should(BeTrue())
+			Consistently(func() int {
+				if err := k8sClient.List(ctx, jobList,
+					client.InNamespace(cronJobNamespace),
+					client.MatchingLabels{kubeadpv1alpha1.CronJobLabelKey: cronJobName},
+				); err != nil {
+					return -1
+				}
+				return len(jobList.Items)
+			}, 3*time.Second, interval).Should(Equal(1))
+
+			By("Cleaning up")
+			Expect(k8sClient.Delete(ctx, cronJob)).Should(Succeed())
+		})
+
+		It("Should consume a trigger annotation set while suspended without firing after resume", func() {
+			cronJobName := fmt.Sprintf("ct-trigsuspend-%d", time.Now().UnixNano())
+			cronJob := newCronJob(cronJobName, farFutureSchedule)
+			suspend := true
+			cronJob.Spec.Suspend = &suspend
+
+			By("Creating a suspended CronJob with a far future schedule")
+			Expect(k8sClient.Create(ctx, cronJob)).Should(Succeed())
+
+			By("Waiting for the initial suspended reconciliation")
+			lookup := types.NamespacedName{Name: cronJobName, Namespace: cronJobNamespace}
+			created := &kubeadpv1alpha1.CronJob{}
+			Eventually(func() bool {
+				if err := k8sClient.Get(ctx, lookup, created); err != nil {
+					return false
+				}
+				for _, c := range created.Status.Conditions {
+					if c.Type == "Ready" && c.Reason == "Suspended" {
+						return true
+					}
+				}
+				return false
+			}, timeout, interval).Should(BeTrue())
+
+			By("Setting the trigger annotation while suspended")
+			Expect(k8sClient.Get(ctx, lookup, created)).Should(Succeed())
+			if created.Annotations == nil {
+				created.Annotations = make(map[string]string)
+			}
+			created.Annotations[kubeadpv1alpha1.CronJobTriggerAnnotation] = "true"
+			Expect(k8sClient.Update(ctx, created)).Should(Succeed())
+
+			By("Verifying the annotation is consumed and no Job is created")
+			Eventually(func() bool {
+				if err := k8sClient.Get(ctx, lookup, created); err != nil {
+					return false
+				}
+				_, exists := created.Annotations[kubeadpv1alpha1.CronJobTriggerAnnotation]
+				return !exists
+			}, timeout, interval).Should(BeTrue())
+			jobList := &kubeadpv1alpha1.JobList{}
+			Consistently(func() int {
+				if err := k8sClient.List(ctx, jobList,
+					client.InNamespace(cronJobNamespace),
+					client.MatchingLabels{kubeadpv1alpha1.CronJobLabelKey: cronJobName},
+				); err != nil {
+					return -1
+				}
+				return len(jobList.Items)
+			}, 3*time.Second, interval).Should(Equal(0))
+
+			By("Resuming and triggering again")
+			Expect(k8sClient.Get(ctx, lookup, created)).Should(Succeed())
+			suspend = false
+			created.Spec.Suspend = &suspend
+			Expect(k8sClient.Update(ctx, created)).Should(Succeed())
+			Expect(k8sClient.Get(ctx, lookup, created)).Should(Succeed())
+			created.Annotations[kubeadpv1alpha1.CronJobTriggerAnnotation] = "true"
+			Expect(k8sClient.Update(ctx, created)).Should(Succeed())
+
+			By("Verifying exactly one Job is created (no leaked trigger)")
+			Eventually(func() int {
+				if err := k8sClient.List(ctx, jobList,
+					client.InNamespace(cronJobNamespace),
+					client.MatchingLabels{kubeadpv1alpha1.CronJobLabelKey: cronJobName},
+				); err != nil {
+					return -1
+				}
+				return len(jobList.Items)
+			}, timeout, interval).Should(Equal(1))
+			Consistently(func() int {
+				if err := k8sClient.List(ctx, jobList,
+					client.InNamespace(cronJobNamespace),
+					client.MatchingLabels{kubeadpv1alpha1.CronJobLabelKey: cronJobName},
+				); err != nil {
+					return -1
+				}
+				return len(jobList.Items)
+			}, 3*time.Second, interval).Should(Equal(1))
+
+			By("Cleaning up")
+			Expect(k8sClient.Delete(ctx, cronJob)).Should(Succeed())
+		})
 	})
 
 	Context("ConcurrencyPolicy Replace", func() {

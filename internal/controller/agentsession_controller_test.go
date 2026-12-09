@@ -23,7 +23,7 @@ func TestMirrorSessionStatus(t *testing.T) {
 	}
 
 	pid := 1234
-	engine := "claude"
+	engine := "claude-code"
 	engineReady := true
 	wSession := &kubeadp.Session{
 		Name:             "test-session",
@@ -54,8 +54,8 @@ func TestMirrorSessionStatus(t *testing.T) {
 	if session.Status.RestartCount != 2 {
 		t.Errorf("expected restarts 2, got %d", session.Status.RestartCount)
 	}
-	if session.Status.Engine != "claude" {
-		t.Errorf("expected engine claude, got %s", session.Status.Engine)
+	if session.Status.Engine != "claude-code" {
+		t.Errorf("expected engine claude-code, got %s", session.Status.Engine)
 	}
 	if session.Status.EngineReady == nil || !*session.Status.EngineReady {
 		t.Errorf("expected engineReady true")

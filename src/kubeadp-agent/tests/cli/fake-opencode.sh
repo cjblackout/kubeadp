@@ -8,8 +8,8 @@
 #                       [--session <session-id> | --continue] \
 #                       --dir <worktree> [message...]
 # cwd is the job worktree; stdout+stderr are captured into the job log. The
-# prompt is the trailing message positional (opencode's CLI contract: the
-# message is NOT read from stdin).
+# prompt is read from stdin when stdin is not a TTY (and/or trailing message
+# positional, matching opencode 1.19.4's `Bun.stdin.text()` merge).
 #
 # Output: opencode's `run --format json` NDJSON event stream, matching the
 # event shapes captured live from opencode 1.19.4:
@@ -121,6 +121,13 @@ while [ $# -gt 0 ]; do
       ;;
   esac
 done
+
+if [ ! -t 0 ]; then
+  STDIN_TEXT=$(cat)
+  if [ -n "$STDIN_TEXT" ]; then
+    PROMPT="${PROMPT:+$PROMPT$'\n'}$STDIN_TEXT"
+  fi
+fi
 
 if [ -n "${FAKE_PROMPT_LOG:-}" ]; then
   printf '%s\n' "$PROMPT" >>"$FAKE_PROMPT_LOG" 2>/dev/null || true

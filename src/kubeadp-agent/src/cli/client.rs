@@ -37,7 +37,7 @@ const TAIL_LOG_WAIT_RETRIES: u32 = 20;
 const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Read timeout for ordinary (short-lived) calls.
 const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(60);
-/// Read timeout for calls that may do git/worktree/agy work server-side
+/// Read timeout for calls that may do git/worktree/antigravity work server-side
 /// (`start`, `retry`, `clean`, `gc`, `commit`, `review`).
 const LONG_READ_TIMEOUT: Duration = Duration::from_secs(300);
 /// Extra seconds added on top of the user's `--timeout` for the `wait` call.
@@ -268,7 +268,7 @@ pub fn dispatch(cli: &Cli, base_url: &str) -> ! {
 
     match &cli.command {
         Commands::Init(args) => {
-            // init first makes sure the server is authenticated (agy owns
+            // init first makes sure the server is authenticated (antigravity owns
             // its credentials; see run_auth_flow), then does the setup.
             // Auth waits on a human -- no read timeout.
             let agent_auth = build_agent(None);
@@ -865,14 +865,14 @@ pub fn dispatch(cli: &Cli, base_url: &str) -> ! {
 }
 
 // ---------------------------------------------------------------------------
-// auth: the server drives the flow; agy owns the credentials
+// auth: the server drives the flow; antigravity owns the credentials
 // ---------------------------------------------------------------------------
 
 /// `agent-run auth` (and the first step of `init`): check the server's
 /// auth status (`GET /auth/status`); when unauthenticated, start the flow
-/// (`POST /auth`), print the OAuth URL + agy's prompt exactly once, get
+/// (`POST /auth`), print the OAuth URL + antigravity's prompt exactly once, get
 /// the code (`--code` or one line of interactive stdin), and relay it
-/// (`POST /auth/code`). agy itself writes the finished credentials into
+/// (`POST /auth/code`). antigravity itself writes the finished credentials into
 /// the server's home -- the client installs nothing and no credential
 /// bytes cross the wire. When the start is refused because a flow is
 /// already parked on the server (409) and the code is already in hand,
@@ -880,7 +880,7 @@ pub fn dispatch(cli: &Cli, base_url: &str) -> ! {
 /// started the flow) and relays the code directly.
 pub(crate) fn run_auth_flow(agent: &ureq::Agent, base: &str, code: Option<&str>) -> Result<()> {
     if auth_status(agent, base)? {
-        println!("Already authenticated (the server holds valid agy credentials).");
+        println!("Already authenticated (the server holds valid Antigravity credentials).");
         return Ok(());
     }
     let start = match auth_start(agent, base) {
@@ -898,11 +898,11 @@ pub(crate) fn run_auth_flow(agent: &ureq::Agent, base: &str, code: Option<&str>)
     if let Some(start) = start {
         if start.authenticated {
             // Credentials became valid between the status check and the start.
-            println!("Already authenticated (the server holds valid agy credentials).");
+            println!("Already authenticated (the server holds valid Antigravity credentials).");
             return Ok(());
         }
-        // Print the URL + agy's prompt exactly once (the prompt lines
-        // carry the URL line agy printed; fall back to the raw URL if not)
+        // Print the URL + antigravity's prompt exactly once (the prompt lines
+        // carry the URL line antigravity printed; fall back to the raw URL if not)
         let url = start.oauth_url.clone().unwrap_or_default();
         if !url.is_empty() && !start.prompt_lines.iter().any(|l| l.contains(&url)) {
             println!("{url}");
@@ -928,8 +928,8 @@ pub(crate) fn run_auth_flow(agent: &ureq::Agent, base: &str, code: Option<&str>)
     Ok(())
 }
 
-/// `GET /auth/status` -- whether the server's home already holds valid agy
-/// credentials (the server answers without spawning agy).
+/// `GET /auth/status` -- whether the server's home already holds valid antigravity
+/// credentials (the server answers without spawning antigravity).
 fn auth_status(agent: &ureq::Agent, base: &str) -> Result<bool> {
     let output = call(
         agent,
@@ -947,7 +947,7 @@ fn auth_status(agent: &ureq::Agent, base: &str) -> Result<bool> {
 
 /// The machine-readable part of a `POST /auth` response: whether the
 /// server is already authenticated, the OAuth URL when a flow was started,
-/// and the prompt/URL lines agy printed so far (printed verbatim).
+/// and the prompt/URL lines antigravity printed so far (printed verbatim).
 #[derive(Debug)]
 pub(crate) struct AuthStartResponse {
     pub authenticated: bool,
@@ -1012,8 +1012,8 @@ fn auth_start(agent: &ureq::Agent, base: &str) -> Result<AuthStartResponse, Auth
     }
 }
 
-/// `POST /auth/code` -- relay the user's code to the in-progress agy child
-/// (fixed path, no session id) and wait for agy to finish.
+/// `POST /auth/code` -- relay the user's code to the in-progress antigravity child
+/// (fixed path, no session id) and wait for antigravity to finish.
 fn auth_submit_code(agent: &ureq::Agent, base: &str, code: &str) -> Result<CommandOutput> {
     Ok(call(
         agent,
@@ -1029,7 +1029,7 @@ pub(crate) fn auth_code_body(code: &str) -> Value {
     json!({ "code": code })
 }
 
-/// `POST /auth/cancel` -- kill the parked agy child on the server and
+/// `POST /auth/cancel` -- kill the parked antigravity child on the server and
 /// clear its slot so a fresh flow can start. On 200 the response is the
 /// server's CommandOutput with `data.cancelled == true`; non-2xx and
 /// transport errors are fatal in the contract's error format (a 404 no
@@ -1252,11 +1252,11 @@ fn render_unified_quota(
     }
 
     let mut rows = Vec::new();
-    let mut non_agy_notes = Vec::new();
+    let mut non_antigravity_notes = Vec::new();
 
     for snap in &unified.snapshots {
         for w in &snap.windows {
-            let group = if snap.engine != "agy" {
+            let group = if snap.engine != "antigravity" {
                 if let Some(provider) = &snap.provider {
                     format!("{provider}/{}", w.group)
                 } else if w.group == "account" || w.group == "default" {
@@ -1276,7 +1276,7 @@ fn render_unified_quota(
                 is_weekly: w.name == WindowName::Weekly,
             });
         }
-        if snap.engine != "agy" {
+        if snap.engine != "antigravity" {
             let mut note = format!(
                 "{} ({:?}, via {:?})",
                 snap.provider.as_deref().unwrap_or(&snap.engine),
@@ -1286,11 +1286,13 @@ fn render_unified_quota(
             if let Some(n) = &snap.note {
                 note.push_str(&format!(": {n}"));
             }
-            non_agy_notes.push(note);
+            non_antigravity_notes.push(note);
         }
     }
 
-    if !rows.is_empty() {
+    if rows.is_empty() {
+        output.push_out("no cached snapshot; run with --fresh".to_string());
+    } else {
         let group_w = rows
             .iter()
             .map(|r| r.group.len())
@@ -1380,7 +1382,7 @@ fn render_unified_quota(
         }
     }
 
-    for note in non_agy_notes {
+    for note in non_antigravity_notes {
         output.push_out(format!("source: {note}"));
     }
 
@@ -2250,7 +2252,7 @@ mod tests {
         args.hindsight_query = Some("short query".to_string());
         args.proxy = Some("http://proxy:8080".to_string());
         args.jobset_id = Some("js-caller".to_string());
-        args.engine = Some("agy".to_string());
+        args.engine = Some("antigravity".to_string());
 
         let body = start_body(&args, std::path::Path::new("/tmp")).expect("start body");
         assert_eq!(
@@ -2271,7 +2273,7 @@ mod tests {
                 "proxy": "http://proxy:8080",
                 "jobset_id": "js-caller",
                 "from_worktree": "/wt/one",
-                "engine": "agy",
+                "engine": "antigravity",
             })
         );
 
@@ -3548,7 +3550,7 @@ mod tests {
     }
 
     #[test]
-    fn quota_renders_agy_table_pacing_warnings_and_decision() {
+    fn quota_renders_antigravity_table_pacing_warnings_and_decision() {
         let now = chrono::DateTime::parse_from_rfc3339("2026-09-30T15:00:00Z")
             .unwrap()
             .with_timezone(&chrono::Utc);
@@ -3557,7 +3559,7 @@ mod tests {
             "fetched_at": null,
             "pacing": [],
             "snapshots": [{
-                "engine": "agy",
+                "engine": "antigravity",
                 "account_key": "default",
                 "source": "native",
                 "via": "probe",
@@ -3591,7 +3593,7 @@ mod tests {
                 "can_use_percent": 5.0,
                 "stale": false,
                 "refreshed": false,
-                "engine": "agy",
+                "engine": "antigravity",
                 "decided_at": "2026-09-30T15:00:00Z"
             }
         });
@@ -3649,7 +3651,10 @@ mod tests {
         assert_eq!(out.data, payload);
         assert_eq!(
             out.stdout_lines,
-            vec!["decision: mode=off, can_use=100.0%, allowed=true"]
+            vec![
+                "no cached snapshot; run with --fresh",
+                "decision: mode=off, can_use=100.0%, allowed=true",
+            ]
         );
         assert!(out.stderr_lines.is_empty());
     }
@@ -3686,13 +3691,18 @@ mod tests {
                 "can_use_percent": 0.0,
                 "stale": false,
                 "refreshed": true,
-                "engine": "claude",
+                "engine": "claude-code",
                 "decided_at": "2026-12-02T02:54:00Z"
             }
         });
         let out = parse_quota_response(payload.clone()).unwrap();
         assert_eq!(out.data, payload);
-        assert!(out.stdout_lines[0]
-            .contains("mode=strict, can_use=0.0%, allowed=false (weekly quota exhausted)"));
+        assert!(out
+            .stdout_lines
+            .iter()
+            .any(|l| l == "no cached snapshot; run with --fresh"));
+        assert!(out.stdout_lines.iter().any(|l| {
+            l.contains("mode=strict, can_use=0.0%, allowed=false (weekly quota exhausted)")
+        }));
     }
 }

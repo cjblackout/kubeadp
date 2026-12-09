@@ -215,20 +215,296 @@ pub fn truncate_cmdline(raw: &str, max_chars: usize) -> String {
     s
 }
 
-/// Live (non-zombie) descendants of `job_pid`, found through a
+/// Read `/proc/<pid>/cmdline` as a list of NUL-separated arguments.
+fn read_cmdline_args(proc_root: &Path, pid: u32) -> Option<Vec<String>> {
+    let raw = std::fs::read(proc_root.join(pid.to_string()).join("cmdline")).ok()?;
+    Some(
+        raw.split(|b| *b == 0)
+            .filter(|s| !s.is_empty())
+            .map(|s| String::from_utf8_lossy(s).into_owned())
+            .collect(),
+    )
+}
+
+fn cmd_basename(s: &str) -> &str {
+    s.rsplit('/').next().unwrap_or(s)
+}
+
+/// Returns `true` if `args` is a `sandbox-exec` wrapper invocation
+/// (`<exe> sandbox-exec --policy ... -- <engine> ...`).
+fn is_sandbox_exec_invocation(args: &[String]) -> bool {
+    let Some(pos) = args.iter().position(|a| a == "sandbox-exec") else {
+        return false;
+    };
+    pos <= 1
+}
+
+/// Returns `true` if `args` is a known sandbox/launcher wrapper layer between
+/// `sandbox-exec` and the engine process (e.g. `bwrap`, `unshare`, `nsenter`).
+fn is_wrapper_process(args: &[String]) -> bool {
+    let Some(first) = args.first() else {
+        return false;
+    };
+    let base = cmd_basename(first);
+    if matches!(base, "bwrap" | "unshare" | "nsenter") {
+        return true;
+    }
+    is_sandbox_exec_invocation(args)
+}
+
+/// Resolves the engine PID from `job_pid`.
+///
+/// When `job_pid` is a `sandbox-exec` wrapper, walks down through any wrapper
+/// layers to find the engine process itself (including interpreter launchers
+/// that keep the engine's PID, e.g. `node /path/to/engine`). Returns `None` if
+/// `sandbox-exec` has not yet spawned the engine.
+///
+/// When `job_pid` is not a `sandbox-exec` wrapper, `job_pid` itself is the
+/// engine.
+fn resolve_engine_pid(
+    job_pid: u32,
+    proc_root: &Path,
+    children_of: &BTreeMap<u32, Vec<u32>>,
+) -> Option<u32> {
+    let Some(root_args) = read_cmdline_args(proc_root, job_pid) else {
+        return Some(job_pid);
+    };
+    if !is_sandbox_exec_invocation(&root_args) {
+        return Some(job_pid);
+    }
+
+    let mut queue = VecDeque::new();
+    let mut seen = BTreeSet::new();
+    for &c in children_of.get(&job_pid).into_iter().flatten() {
+        if seen.insert(c) {
+            queue.push_back(c);
+        }
+    }
+    while let Some(pid) = queue.pop_front() {
+        let args = read_cmdline_args(proc_root, pid).unwrap_or_default();
+        if is_wrapper_process(&args) {
+            for &c in children_of.get(&pid).into_iter().flatten() {
+                if seen.insert(c) {
+                    queue.push_back(c);
+                }
+            }
+            continue;
+        }
+        return Some(pid);
+    }
+    None
+}
+
+/// Returns `true` if `args` is a long-lived MCP server process (either the
+/// injected `mcp-a2a` server or one of `mcp_cmds` from the engine's MCP
+/// configuration, including shell-wrapped invocations like `sh -c "<cmd> ..."`).
+fn is_mcp_server_process(args: &[String], mcp_cmds: &[Vec<String>]) -> bool {
+    if args.is_empty() {
+        return false;
+    }
+    // Injected harness A2A MCP server: `<exe> mcp-a2a ...`
+    if args.get(1).map(|s| s.as_str()) == Some("mcp-a2a") {
+        return true;
+    }
+    let matches_cmd = |cmd_args: &[String], candidate: &[String]| -> bool {
+        let Some(first) = candidate.first() else {
+            return false;
+        };
+        let Some(actual_first) = cmd_args.first() else {
+            return false;
+        };
+        if cmd_basename(actual_first) != cmd_basename(first) {
+            return false;
+        }
+        candidate[1..]
+            .iter()
+            .zip(cmd_args[1..].iter())
+            .all(|(a, b)| a == b)
+            && cmd_args.len() >= candidate.len()
+    };
+    for mcp in mcp_cmds {
+        if matches_cmd(args, mcp) {
+            return true;
+        }
+        // Shell-wrapped MCP server: `sh -c "<cmd> ..."` or `bash -c "<cmd> ..."`
+        let base = cmd_basename(&args[0]);
+        if matches!(base, "sh" | "bash" | "dash") && args.get(1).map(|s| s.as_str()) == Some("-c") {
+            if let Some(script) = args.get(2) {
+                let parts: Vec<String> = script.split_whitespace().map(str::to_string).collect();
+                if matches_cmd(&parts, mcp) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Context for locating the job's MCP server configuration.
+#[derive(Debug, Clone, Default)]
+pub struct McpLookupContext<'a> {
+    /// The job's `HOME` directory (`config.sandbox_home`), not the worker's `HOME`.
+    pub job_home: Option<&'a Path>,
+    /// The job's worktree directory (for project-local `.mcp.json` / `opencode.json`).
+    pub worktree_path: Option<&'a Path>,
+}
+
+fn push_mcp_servers_from_json(val: &serde_json::Value, cmds: &mut Vec<Vec<String>>) {
+    if let Some(servers) = val.get("mcpServers").and_then(|v| v.as_object()) {
+        for srv in servers.values() {
+            if let Some(cmd) = srv.get("command").and_then(|v| v.as_str()) {
+                let mut entry = vec![cmd.to_string()];
+                if let Some(args) = srv.get("args").and_then(|v| v.as_array()) {
+                    for a in args {
+                        if let Some(s) = a.as_str() {
+                            entry.push(s.to_string());
+                        }
+                    }
+                }
+                cmds.push(entry);
+            }
+        }
+    }
+}
+
+fn push_mcp_servers_from_file(path: &Path, cmds: &mut Vec<Vec<String>>) {
+    if let Ok(raw) = std::fs::read_to_string(path) {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+            push_mcp_servers_from_json(&val, cmds);
+        }
+    }
+}
+
+fn push_opencode_mcp_from_file(path: &Path, cmds: &mut Vec<Vec<String>>) {
+    if let Ok(raw) = std::fs::read_to_string(path) {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+            if let Some(mcp) = val.get("mcp").and_then(|v| v.as_object()) {
+                for srv in mcp.values() {
+                    if let Some(arr) = srv.get("command").and_then(|v| v.as_array()) {
+                        let entry: Vec<String> = arr
+                            .iter()
+                            .filter_map(|v| v.as_str().map(str::to_string))
+                            .collect();
+                        if !entry.is_empty() {
+                            cmds.push(entry);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Extracts stdio MCP server commands from the job's engine configuration:
+/// - claude: `--mcp-config <json|path>` on `engine_args`, `<job_home>/.claude.json`, `<worktree>/.mcp.json`
+/// - antigravity: `<job_home>/.gemini/config/mcp_config.json`
+/// - opencode: `OPENCODE_CONFIG` or `<job_home>/.config/opencode/opencode.json` (and `<worktree>/opencode.json`)
+fn collect_configured_mcp_commands(
+    ctx: &McpLookupContext<'_>,
+    engine_args: &[String],
+) -> Vec<Vec<String>> {
+    let mut cmds = Vec::new();
+    let home = ctx
+        .job_home
+        .map(std::path::Path::to_path_buf)
+        .or_else(|| std::env::var_os("HOME").map(std::path::PathBuf::from));
+
+    // 1. Claude `--mcp-config` on engine command line (inline JSON or file path).
+    let mut i = 0;
+    while i < engine_args.len() {
+        let arg = &engine_args[i];
+        let val_opt = if let Some(rest) = arg.strip_prefix("--mcp-config=") {
+            Some(rest)
+        } else if arg == "--mcp-config" {
+            i += 1;
+            engine_args.get(i).map(|s| s.as_str())
+        } else {
+            None
+        };
+        if let Some(v) = val_opt {
+            if v.trim_start().starts_with('{') {
+                if let Ok(val) = serde_json::from_str::<serde_json::Value>(v) {
+                    push_mcp_servers_from_json(&val, &mut cmds);
+                }
+            } else {
+                push_mcp_servers_from_file(Path::new(v), &mut cmds);
+            }
+        }
+        i += 1;
+    }
+
+    if let Some(ref h) = home {
+        // Claude user config: <job_home>/.claude.json
+        push_mcp_servers_from_file(&h.join(".claude.json"), &mut cmds);
+        // Antigravity config: <job_home>/.gemini/config/mcp_config.json
+        push_mcp_servers_from_file(&h.join(".gemini/config/mcp_config.json"), &mut cmds);
+    }
+
+    if let Some(wt) = ctx.worktree_path {
+        // Claude project config: <worktree>/.mcp.json
+        push_mcp_servers_from_file(&wt.join(".mcp.json"), &mut cmds);
+        // OpenCode project config: <worktree>/opencode.json
+        push_opencode_mcp_from_file(&wt.join("opencode.json"), &mut cmds);
+    }
+
+    let opencode_cfg = std::env::var_os("OPENCODE_CONFIG")
+        .map(std::path::PathBuf::from)
+        .or_else(|| home.map(|h| h.join(".config/opencode/opencode.json")));
+    if let Some(path) = opencode_cfg {
+        push_opencode_mcp_from_file(&path, &mut cmds);
+    }
+    cmds
+}
+
+/// Live (non-zombie) busy-child descendants of `job_pid`, found through a
 /// `/proc`-like root: `(count, newest child's command line)`. "Newest" is the
 /// descendant with the largest start time (start ticks from its `stat`).
+///
+/// Excludes the `sandbox-exec` wrapper chain, the engine process itself, and
+/// long-lived MCP server processes (injected `mcp-a2a` and configured stdio
+/// servers in `mcp_cmds`) along with their descendants.
+///
 /// Returns `None` when the `/proc` root is unavailable; an unknown or already
-/// gone `job_pid` yields `Some(0, None)`.
-pub fn live_children_in(job_pid: u32, proc_root: &Path) -> Option<(u32, Option<String>)> {
+/// gone `job_pid` yields `Some((0, None))`.
+pub fn live_children_in_with_mcp(
+    job_pid: u32,
+    proc_root: &Path,
+    mcp_cmds: &[Vec<String>],
+) -> Option<(u32, Option<String>)> {
+    live_children_in_impl(job_pid, proc_root, mcp_cmds, None)
+}
+
+pub fn live_children_in_with_context(
+    job_pid: u32,
+    proc_root: &Path,
+    ctx: &McpLookupContext<'_>,
+) -> Option<(u32, Option<String>)> {
+    live_children_in_impl(job_pid, proc_root, &[], Some(ctx))
+}
+
+fn live_children_in_impl(
+    job_pid: u32,
+    proc_root: &Path,
+    extra_mcp_cmds: &[Vec<String>],
+    ctx: Option<&McpLookupContext<'_>>,
+) -> Option<(u32, Option<String>)> {
     let snap = proc_snapshot_in(proc_root)?;
     let mut children_of: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
     for (&pid, &(ppid, _, _)) in &snap {
         children_of.entry(ppid).or_default().push(pid);
     }
+    let Some(engine_pid) = resolve_engine_pid(job_pid, proc_root, &children_of) else {
+        return Some((0, None));
+    };
+    let mut all_mcp_cmds = extra_mcp_cmds.to_vec();
+    if let Some(c) = ctx {
+        let engine_args = read_cmdline_args(proc_root, engine_pid).unwrap_or_default();
+        all_mcp_cmds.extend(collect_configured_mcp_commands(c, &engine_args));
+    }
+    let mcp_cmds = &all_mcp_cmds;
     let mut queue = VecDeque::new();
     let mut seen = BTreeSet::new();
-    for &c in children_of.get(&job_pid).into_iter().flatten() {
+    for &c in children_of.get(&engine_pid).into_iter().flatten() {
         if seen.insert(c) {
             queue.push_back(c);
         }
@@ -237,6 +513,11 @@ pub fn live_children_in(job_pid: u32, proc_root: &Path) -> Option<(u32, Option<S
     let mut newest: Option<(u64, u32)> = None;
     while let Some(pid) = queue.pop_front() {
         let entry = &snap[&pid];
+        let args = read_cmdline_args(proc_root, pid).unwrap_or_default();
+        if is_mcp_server_process(&args, mcp_cmds) {
+            // Skip the MCP server and its entire subtree.
+            continue;
+        }
         if entry.1 != 'Z' {
             count = count.saturating_add(1);
             if newest.is_none_or(|(t, _)| entry.2 > t) {
@@ -250,26 +531,56 @@ pub fn live_children_in(job_pid: u32, proc_root: &Path) -> Option<(u32, Option<S
         }
     }
     let cmdline = newest.and_then(|(_, pid)| {
-        let raw = std::fs::read(proc_root.join(pid.to_string()).join("cmdline")).ok()?;
-        let text: Vec<String> = raw
-            .split(|b| *b == 0)
-            .filter(|s| !s.is_empty())
-            .map(|s| String::from_utf8_lossy(s).into_owned())
-            .collect();
+        let text = read_cmdline_args(proc_root, pid)?;
         Some(truncate_cmdline(&text.join(" "), CMDLINE_TRUNCATE))
     });
     Some((count, cmdline))
 }
 
+/// Live (non-zombie) busy-child descendants of `job_pid`, found through a
+/// `/proc`-like root: `(count, newest child's command line)`.
+pub fn live_children_in(job_pid: u32, proc_root: &Path) -> Option<(u32, Option<String>)> {
+    live_children_in_with_mcp(job_pid, proc_root, &[])
+}
+
+/// Live descendants from the real `/proc` (degrades to `None` off-Linux).
+#[cfg(unix)]
+pub fn live_children_with_context(
+    job_pid: u32,
+    ctx: &McpLookupContext<'_>,
+) -> Option<(u32, Option<String>)> {
+    live_children_in_with_context(job_pid, Path::new("/proc"), ctx)
+}
+
+#[cfg(not(unix))]
+pub fn live_children_with_context(
+    _job_pid: u32,
+    _ctx: &McpLookupContext<'_>,
+) -> Option<(u32, Option<String>)> {
+    None
+}
+
 /// Live descendants from the real `/proc` (degrades to `None` off-Linux).
 #[cfg(unix)]
 pub fn live_children(job_pid: u32) -> Option<(u32, Option<String>)> {
-    live_children_in(job_pid, Path::new("/proc"))
+    live_children_with_context(job_pid, &McpLookupContext::default())
 }
 
 #[cfg(not(unix))]
 pub fn live_children(_job_pid: u32) -> Option<(u32, Option<String>)> {
     None
+}
+
+/// Live-descendant count from the real `/proc`, `None` when unavailable.
+pub fn live_children_in_proc_with_context(job_pid: u32, ctx: &McpLookupContext<'_>) -> Option<u32> {
+    live_children_with_context(job_pid, ctx).map(|(count, _)| count)
+}
+
+/// Live-descendant count from the real `/proc`, `None` when unavailable.
+/// Convenience wrapper (drops the newest-command-line detail) used when the
+/// caller only needs the busy-child evidence.
+pub fn live_children_in_proc(job_pid: u32) -> Option<u32> {
+    live_children(job_pid).map(|(count, _)| count)
 }
 
 #[derive(Debug, Clone)]
@@ -293,15 +604,20 @@ pub struct Activity {
 /// "last activity" signal plus the live-child summary. `fallback_start` is
 /// the job's `created_at`, used only when neither source produced an mtime.
 /// Never fails: every missing piece degrades to `None`.
-pub fn collect_activity(
+pub fn collect_activity_with_home(
     log_path: &Path,
     worktree_path: &Path,
     job_pid: Option<u32>,
     fallback_start: SystemTime,
+    job_home: Option<&Path>,
 ) -> Activity {
     let log_m = log_mtime(log_path);
     let worktree = scan_worktree(worktree_path, WORKTREE_SCAN_BUDGET);
-    let children = job_pid.and_then(live_children);
+    let ctx = McpLookupContext {
+        job_home,
+        worktree_path: Some(worktree_path),
+    };
+    let children = job_pid.and_then(|pid| live_children_with_context(pid, &ctx));
 
     let (last, source) = match (log_m, worktree.as_ref().and_then(|w| w.newest)) {
         (Some(l), Some(w)) => {
@@ -326,6 +642,15 @@ pub fn collect_activity(
         child_count: children.as_ref().map(|(c, _)| *c),
         newest_child_cmdline: children.as_ref().and_then(|(_, cmd)| cmd.clone()),
     }
+}
+
+pub fn collect_activity(
+    log_path: &Path,
+    worktree_path: &Path,
+    job_pid: Option<u32>,
+    fallback_start: SystemTime,
+) -> Activity {
+    collect_activity_with_home(log_path, worktree_path, job_pid, fallback_start, None)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -634,7 +959,7 @@ mod tests {
             .unwrap();
             std::fs::write(d.join("cmdline"), cmdline).unwrap();
         };
-        mk(100, 1, 'S', 10, b"agy\x00-r\x00");
+        mk(100, 1, 'S', 10, b"antigravity\x00-r\x00");
         mk(101, 100, 'S', 20, b"sh\x00-c\x00cmd\x00");
         mk(102, 101, 'R', 30, b"sleep\x0099\x00");
         mk(103, 101, 'Z', 40, b"sleep\x00\x00");
@@ -733,5 +1058,268 @@ mod tests {
             20,
             "rfc3339 with whole seconds: YYYY-MM-DDTHH:MM:SSZ"
         );
+    }
+
+    #[test]
+    fn busy_child_evidence_propagates_from_proc() {
+        use std::time::UNIX_EPOCH;
+        // The worker must report busy-child evidence (a positive child count)
+        // so the operator can tell an idling-but-working job from a stalled
+        // one. Use the real /proc only when a PID is available; otherwise
+        // exercise the assessment rule directly (old activity + zero children
+        // => stalled; old activity + live children => NOT stalled).
+        let now = UNIX_EPOCH + Duration::from_secs(10_000);
+        let old = UNIX_EPOCH + Duration::from_secs(1_000);
+        let threshold = Duration::from_secs(20 * 60);
+        let fallback = UNIX_EPOCH + Duration::from_secs(5_000);
+
+        // Old activity AND no live children => stalled.
+        let a = assess_stall(Some(old), fallback, Some(0), now, threshold);
+        assert!(a.possibly_stalled);
+
+        // Old activity but a live child => working, NOT stalled. This is the
+        // busy-child evidence rule: a descendant process that is consuming
+        // CPU/writing output means the job is alive and making progress even
+        // though its activity log has not changed.
+        let a = assess_stall(Some(old), fallback, Some(1), now, threshold);
+        assert!(!a.possibly_stalled);
+
+        // /proc unavailable (children unknown) => conservative, NOT stalled.
+        let a = assess_stall(Some(old), fallback, None, now, threshold);
+        assert!(!a.possibly_stalled);
+
+        // live_children on an unknown PID yields zero, not None.
+        if live_children(999_999_999).is_some() {
+            assert_eq!(live_children(999_999_999), Some((0, None)));
+        }
+    }
+
+    fn write_fake_proc(root: &Path, pid: u32, ppid: u32, state: char, ticks: u64, cmdline: &[u8]) {
+        let d = root.join(pid.to_string());
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(
+            d.join("stat"),
+            format!("{pid} (comm) {state} {ppid} 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 {ticks}"),
+        )
+        .unwrap();
+        std::fs::write(d.join("cmdline"), cmdline).unwrap();
+    }
+
+    #[test]
+    fn live_children_wrapper_and_engine_only_is_zero() {
+        let t = tempfile::tempdir().unwrap();
+        write_fake_proc(
+            t.path(),
+            100,
+            1,
+            'S',
+            10,
+            b"/usr/local/bin/kubeadp-agent\x00sandbox-exec\x00--policy\x00/tmp/p.json\x00--\x00/usr/local/bin/claude\x00-p\x00hi\x00",
+        );
+        // Engine process (interpreter launcher keeping one PID).
+        write_fake_proc(
+            t.path(),
+            101,
+            100,
+            'S',
+            20,
+            b"/usr/bin/node\x00/usr/local/bin/claude\x00-p\x00hi\x00",
+        );
+        let (count, cmdline) = live_children_in(100, t.path()).unwrap();
+        assert_eq!(count, 0);
+        assert_eq!(cmdline, None);
+    }
+
+    #[test]
+    fn live_children_excludes_mcp_servers_and_their_descendants() {
+        let t = tempfile::tempdir().unwrap();
+        write_fake_proc(
+            t.path(),
+            100,
+            1,
+            'S',
+            10,
+            b"/usr/local/bin/kubeadp-agent\x00sandbox-exec\x00--policy\x00/tmp/p.json\x00--\x00claude\x00",
+        );
+        write_fake_proc(t.path(), 101, 100, 'S', 20, b"claude\x00");
+        // Injected mcp-a2a server.
+        write_fake_proc(
+            t.path(),
+            102,
+            101,
+            'S',
+            30,
+            b"/usr/local/bin/kubeadp-agent\x00mcp-a2a\x00",
+        );
+        // Configured stdio MCP server launched via shell, plus its child.
+        write_fake_proc(
+            t.path(),
+            103,
+            101,
+            'S',
+            40,
+            b"/bin/sh\x00-c\x00npx -y @example/mcp-server\x00",
+        );
+        write_fake_proc(
+            t.path(),
+            104,
+            103,
+            'S',
+            50,
+            b"node\x00/root/.npm/_npx/mcp-server/index.js\x00",
+        );
+        let mcp_cmds = vec![vec![
+            "npx".to_string(),
+            "-y".to_string(),
+            "@example/mcp-server".to_string(),
+        ]];
+        let (count, cmdline) = live_children_in_with_mcp(100, t.path(), &mcp_cmds).unwrap();
+        assert_eq!(count, 0);
+        assert_eq!(cmdline, None);
+    }
+
+    #[test]
+    fn live_children_counts_shell_command_under_engine() {
+        let t = tempfile::tempdir().unwrap();
+        write_fake_proc(
+            t.path(),
+            100,
+            1,
+            'S',
+            10,
+            b"/usr/local/bin/kubeadp-agent\x00sandbox-exec\x00--policy\x00/tmp/p.json\x00--\x00claude\x00",
+        );
+        write_fake_proc(t.path(), 101, 100, 'S', 20, b"claude\x00");
+        write_fake_proc(
+            t.path(),
+            102,
+            101,
+            'S',
+            30,
+            b"/usr/local/bin/kubeadp-agent\x00mcp-a2a\x00",
+        );
+        // Tool shell command + its child under the engine.
+        write_fake_proc(t.path(), 105, 101, 'S', 60, b"sh\x00-c\x00cargo test\x00");
+        write_fake_proc(t.path(), 106, 105, 'R', 70, b"cargo\x00test\x00");
+
+        let (count, cmdline) = live_children_in(100, t.path()).unwrap();
+        assert_eq!(count, 2);
+        assert_eq!(cmdline.as_deref(), Some("cargo test"));
+    }
+
+    #[test]
+    fn live_children_engine_without_wrapper() {
+        let t = tempfile::tempdir().unwrap();
+        // Recorded PID is the engine itself (no sandbox-exec wrapper).
+        write_fake_proc(t.path(), 200, 1, 'S', 10, b"opencode\x00run\x00");
+        write_fake_proc(
+            t.path(),
+            201,
+            200,
+            'S',
+            20,
+            b"/usr/local/bin/kubeadp-agent\x00mcp-a2a\x00",
+        );
+        let (count, _) = live_children_in(200, t.path()).unwrap();
+        assert_eq!(count, 0);
+
+        write_fake_proc(t.path(), 202, 200, 'R', 30, b"bash\x00-c\x00sleep 5\x00");
+        let (count, cmdline) = live_children_in(200, t.path()).unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(cmdline.as_deref(), Some("bash -c sleep 5"));
+    }
+
+    #[test]
+    fn live_children_reads_mcp_from_job_home_worktree_and_claude_flag() {
+        let t = tempfile::tempdir().unwrap();
+        let proc_root = t.path().join("proc");
+        let job_home = t.path().join("sandbox_home");
+        let worktree = t.path().join("worktree");
+        std::fs::create_dir_all(job_home.join(".gemini/config")).unwrap();
+        std::fs::create_dir_all(job_home.join(".config/opencode")).unwrap();
+        std::fs::create_dir_all(&worktree).unwrap();
+
+        // <job_home>/.claude.json
+        std::fs::write(
+            job_home.join(".claude.json"),
+            r#"{"mcpServers":{"c1":{"command":"claude-mcp-bin","args":["--stdio"]}}}"#,
+        )
+        .unwrap();
+        // <worktree>/.mcp.json
+        std::fs::write(
+            worktree.join(".mcp.json"),
+            r#"{"mcpServers":{"w1":{"command":"wt-mcp-bin","args":[]}}}"#,
+        )
+        .unwrap();
+        // <job_home>/.gemini/config/mcp_config.json
+        std::fs::write(
+            job_home.join(".gemini/config/mcp_config.json"),
+            r#"{"mcpServers":{"a1":{"command":"antigravity-mcp-bin","args":["serve"]}}}"#,
+        )
+        .unwrap();
+        // <job_home>/.config/opencode/opencode.json
+        std::fs::write(
+            job_home.join(".config/opencode/opencode.json"),
+            r#"{"mcp":{"o1":{"command":["oc-mcp-bin","--port","0"]}}}"#,
+        )
+        .unwrap();
+
+        write_fake_proc(
+            &proc_root,
+            100,
+            1,
+            'S',
+            10,
+            b"/usr/local/bin/kubeadp-agent\x00sandbox-exec\x00--policy\x00/tmp/p.json\x00--\x00claude\x00",
+        );
+        // Engine with inline --mcp-config JSON
+        write_fake_proc(
+            &proc_root,
+            101,
+            100,
+            'S',
+            20,
+            b"claude\x00--mcp-config\x00{\"mcpServers\":{\"inline\":{\"command\":\"inline-mcp-bin\",\"args\":[]}}}\x00",
+        );
+        write_fake_proc(
+            &proc_root,
+            102,
+            101,
+            'S',
+            30,
+            b"claude-mcp-bin\x00--stdio\x00",
+        );
+        write_fake_proc(&proc_root, 103, 101, 'S', 31, b"wt-mcp-bin\x00");
+        write_fake_proc(
+            &proc_root,
+            104,
+            101,
+            'S',
+            32,
+            b"antigravity-mcp-bin\x00serve\x00",
+        );
+        write_fake_proc(
+            &proc_root,
+            105,
+            101,
+            'S',
+            33,
+            b"oc-mcp-bin\x00--port\x000\x00",
+        );
+        write_fake_proc(&proc_root, 106, 101, 'S', 34, b"inline-mcp-bin\x00");
+
+        let ctx = McpLookupContext {
+            job_home: Some(&job_home),
+            worktree_path: Some(&worktree),
+        };
+        let (count, cmdline) = live_children_in_with_context(100, &proc_root, &ctx).unwrap();
+        assert_eq!(count, 0);
+        assert_eq!(cmdline, None);
+
+        // A real tool process under the engine is still counted.
+        write_fake_proc(&proc_root, 107, 101, 'R', 40, b"sh\x00-c\x00ls -la\x00");
+        let (count, cmdline) = live_children_in_with_context(100, &proc_root, &ctx).unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(cmdline.as_deref(), Some("sh -c ls -la"));
     }
 }

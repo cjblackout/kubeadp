@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 
-use super::{agy_home, agy_plugin, opencode_config, server, supervisor};
+use super::{antigravity_home, antigravity_plugin, opencode_config, server, supervisor};
 use crate::core::auth::AuthManager;
 use crate::core::config::Config;
 use crate::core::runner::mark_child_subreaper;
@@ -33,27 +33,41 @@ pub async fn run() -> Result<()> {
         );
     }
 
-    // agy's home (~/.gemini/config) is created here as the server's uid, so a root-owned
-    // directory created by a kubelet subPath mount cannot block agy. Never fatal.
+    // Migrate a pre-upgrade ("flat") workspace to the projects/ layout: move
+    // repositories still checked out directly under the workspace root into
+    // projects/ (keeping a compat symlink at the old path). Best effort, never
+    // fatal; repo-sync checkouts are re-pointed, data is never deleted.
+    match crate::core::workspace_layout::migrate_workspace_layout(&config.workspace_root) {
+        Ok(0) => {}
+        Ok(n) => eprintln!(
+            "agent-run-api: workspace layout: migrated {n} project checkout(s) into {}",
+            crate::core::workspace_layout::projects_dir(&config.workspace_root).display()
+        ),
+        Err(e) => eprintln!("agent-run-api: warning: workspace layout migration: {e} (continuing)"),
+    }
+
+    // antigravity's home (~/.gemini/config) is created here as the server's uid, so a root-owned
+    // directory created by a kubelet subPath mount cannot block antigravity. Never fatal.
     let home = std::path::PathBuf::from(
         std::env::var("HOME").unwrap_or_else(|_| "/home/agent".to_string()),
     );
-    let mcp_source = std::env::var_os("AGENT_RUN_AGY_MCP_SOURCE").map(std::path::PathBuf::from);
-    if let Err(e) = agy_home::prepare_agy_home(&home, mcp_source.as_deref()) {
-        eprintln!("agent-run-api: ERROR: agy home setup: {e}");
+    let mcp_source =
+        std::env::var_os("AGENT_RUN_ANTIGRAVITY_MCP_SOURCE").map(std::path::PathBuf::from);
+    if let Err(e) = antigravity_home::prepare_antigravity_home(&home, mcp_source.as_deref()) {
+        eprintln!("agent-run-api: ERROR: antigravity home setup: {e}");
     }
 
-    // The A2A hook channel (phase 2): install the NATIVE agy plugin
-    // (flat PreInvocation/PostInvocation/Stop handler lists) via `agy plugin
+    // The A2A hook channel (phase 2): install the NATIVE antigravity plugin
+    // (flat PreInvocation/PostInvocation/Stop handler lists) via `antigravity plugin
     // install`. The content is run-independent (each hook reads the run's
     // inbox from the environment), so one install covers every run; it never
     // touches the user's other plugins. Best effort, never fatal.
-    match agy_plugin::install(&config.state_root, &config.agy_path, &home) {
+    match antigravity_plugin::install(&config.state_root, &config.antigravity_path, &home) {
         Ok(()) => eprintln!(
-            "agent-run-api: a2a agy plugin installed ({}), hook channel armed",
-            agy_plugin::plugin_dir_for(&config.state_root).display()
+            "agent-run-api: a2a antigravity plugin installed ({}), hook channel armed",
+            antigravity_plugin::plugin_dir_for(&config.state_root).display()
         ),
-        Err(e) => eprintln!("agent-run-api: warning: a2a agy plugin install: {e}"),
+        Err(e) => eprintln!("agent-run-api: warning: a2a antigravity plugin install: {e}"),
     }
 
     // The A2A injection channels for opencode (KA-7): write the harness opencode
@@ -71,13 +85,13 @@ pub async fn run() -> Result<()> {
         );
     }
 
-    // Process-wide orphan-reparenting target for agy's own `cmd &` children
+    // Process-wide orphan-reparenting target for antigravity's own `cmd &` children
     // (the flag lives in the process signal struct, so this one call covers
     // every runner thread -- see mark_child_subreaper's docs).
     mark_child_subreaper();
 
     // This pod has no init (no tini): the server is PID 1, so orphaned
-    // children that agy (or the black-box/fake-agy test harness) leaves
+    // children that antigravity (or the black-box/fake-antigravity test harness) leaves
     // behind -- e.g. its background `sleep 1 &` -- would linger as
     // `[sleep] <defunct>` zombies for the pod's lifetime. Start the
     // in-server reaper (background thread, `waitpid(-1, WNOHANG)`, skips the
@@ -133,10 +147,10 @@ pub async fn run() -> Result<()> {
 
     // Startup config summary: which settings are actually active.
     eprintln!(
-        "agent-run-api: config -- workspace root: {}, state root: {}, agy: {}, max parallel jobs: {}, default model: {}, default effort: {}, default base branch: {}, gc max age: {}d, hindsight: {}{}",
+        "agent-run-api: config -- workspace root: {}, state root: {}, antigravity: {}, max parallel jobs: {}, default model: {}, default effort: {}, default base branch: {}, gc max age: {}d, hindsight: {}{}",
         config.workspace_root.display(),
         config.state_root.display(),
-        config.agy_path.display(),
+        config.antigravity_path.display(),
         config.max_parallel,
         config.default_model.as_deref().unwrap_or("(none)"),
         config.default_effort.as_deref().unwrap_or("(none)"),
@@ -199,20 +213,26 @@ pub async fn run() -> Result<()> {
     let app = {
         #[cfg(feature = "engine")]
         {
-            // Register the agy engine (the per-role default for jobs) and the
+            // Register the antigravity engine (the per-role default for jobs) and the
             // claude engine (E5 cross-use: claude drives jobs through
             // the engine-aware runner and reports its capabilities) so
             // /api/v1/jobs and /api/v1/capabilities resolve them through the
             // trait (E3/E5).
-            let mut registry = crate::engine::AgyEngine::build_registry(Arc::clone(&state));
+            let mut registry = crate::engine::AntigravityEngine::build_registry_with_auth(
+                Arc::clone(&state),
+                Arc::clone(&auth),
+            );
             // The claude job engine's capabilities and registry presence come
             // from the trait; the launcher is the engine-aware runner
-            // (`meta.engine == "claude"`), not the trait's in-memory driver.
+            // (`meta.engine == "claude-code"`), not the trait's in-memory driver.
             registry.register(std::sync::Arc::new(
-                crate::engine::claude::ClaudeEngine::new(state.claude_path.clone(), None),
+                crate::engine::claude_code::ClaudeCodeEngine::new(
+                    state.claude_code_path.clone(),
+                    None,
+                ),
             ));
             // The opencode job engine (KA-4): the same trait surface as the
-            // agy/claude job engines, driven by the engine-aware runner
+            // antigravity/claude job engines, driven by the engine-aware runner
             // (`meta.engine == "opencode"`); it reports its capabilities and
             // resolves via request/config through the registry.
             registry.register(std::sync::Arc::new(
@@ -223,11 +243,15 @@ pub async fn run() -> Result<()> {
             // emulated interrupt terminates the job's child process group).
             registry.attach_config(Arc::clone(&state));
             // Arm the E4 emulation for every control endpoint each inner
-            // engine lacks: claude interrupt/pause/fork/compact/revert and agy
+            // engine lacks: claude interrupt/pause/fork/compact/revert and antigravity
             // fork/compact/revert become emulated (never unsupported), so no
             // /api/v1/jobs control route answers 501 because of the engine.
             registry.enable_all_emulated();
             let engines = std::sync::Arc::new(registry);
+            // Warm the opencode models cache in the background so the first
+            // client /api/v1/models call does not pay a cold-start probe and
+            // answer 503 not_ready (KA-111).
+            crate::engine::opencode::warm_opencode_models_cache(&state);
             server::obs::add_observability(
                 server::router_with_engines(state.clone(), auth, rc_state.clone(), engines),
                 auth_state.clone(),
@@ -303,8 +327,11 @@ pub async fn run() -> Result<()> {
         .await
         .with_context(|| format!("failed to bind {listen}"))?;
 
-    let (start_supervisor, warning) =
-        supervisor::should_start_supervisor(state.remote_control, state.remote_control_autostart);
+    let (start_supervisor, warning) = supervisor::should_start_supervisor(
+        state.remote_control,
+        state.remote_control_autostart,
+        state.default_engine.as_deref(),
+    );
     if let Some(msg) = warning {
         eprintln!("agent-run-api: warning: {msg}");
     }
@@ -318,11 +345,11 @@ pub async fn run() -> Result<()> {
     };
 
     // Graceful shutdown on SIGTERM/SIGINT: stop accepting new connections,
-    // then give running agy jobs a clean SIGTERM so each one writes its final
+    // then give running antigravity jobs a clean SIGTERM so each one writes its final
     // structured JSON line (conversation id + status) to its job log instead
     // of a pod death leaving the row without a conversation id. The in-process
     // job monitor threads then persist the final status themselves; the drain
-    // only waits for the agy processes plus a short monitor tail. Never
+    // only waits for the antigravity processes plus a short monitor tail. Never
     // SIGKILL -- the pod's own termination grace period does that if needed.
     let _tap_port = crate::core::quota::tap::spawn_opencode_tap_if_enabled(&state).await;
 

@@ -21,17 +21,28 @@ import (
 // Scheduling of the work an Agent runs: new Jobs and the retry of a finished Job compete for the same
 // slots (maxConcurrentJobs) and the same start quota, in the order they started to wait.
 //
-//   - A waiter is a Job in phase Queued (since its Queued condition turned True) or a Job whose
-//     ActionQueued condition is True (since that condition turned True). A waiter may start only when
-//     the running Jobs plus the waiters ahead of it are fewer than maxConcurrentJobs, so a younger Job
-//     never overtakes an older one and a free slot is never left unused behind a blocked waiter.
+//   - A waiter is a Job in phase Queued, a Job that is being admitted (phase just reset to empty by
+//     the dequeue, still holding its QueuedAt) or a Job whose ActionQueued condition is True. A waiter
+//     may start only when the running Jobs plus the waiters ahead of it are fewer than maxConcurrentJobs,
+//     so a younger Job never overtakes an older one and a free slot is never left unused behind a
+//     blocked waiter.
+//   - The wait start of a new Job is status.queuedAt: the moment the Job first started to wait, kept
+//     stable while it waits (the Queued condition's lastTransitionTime would move whenever the reason
+//     or status of the condition changes, which would silently reshuffle the queue). Retries keep the
+//     ActionQueued condition's lastTransitionTime as their wait start. Ties (same wait start, down to
+//     the second) are broken by the Job's creation time, then by its name.
 //   - A retry of a finished Job is admitted like a new Job: slot, quota, a suspended or not ready
 //     server. Until it is admitted it stays in spec.actionRequests without a status.actions entry.
 //   - A worker that refuses the start because its own max_parallel is reached is a wait, not a failure.
-//   - A retry waits at most actionQueueTimeout; then it is recorded as failed. Killing or stopping the
-//     Job cancels its waiting retries.
+//   - A retry waiting because the Agent is only busy (slot, worker parallel limit or start quota) waits
+//     without limit, like a Queued Job: it stays visible in the ActionQueued condition and remains
+//     cancellable. Only a wait that can never make progress — the Agent suspended or its server not
+//     ready — is time-boxed by actionQueueTimeout, after which the retry is recorded as failed.
+//     Killing or stopping the Job cancels its waiting retries.
 
-// actionQueueTimeout is how long a retry waits for the Agent before it is recorded as failed.
+// actionQueueTimeout is how long a retry waits before it is recorded as failed when the wait is
+// pointless (the Agent is suspended or its server is not ready). Watches due to a merely busy Agent
+// are not limited by this timeout and may last indefinitely.
 var actionQueueTimeout = 30 * time.Minute
 
 // waiterSince reports whether the Job waits for its Agent and since when.
@@ -39,11 +50,20 @@ func waiterSince(job *kubeadpv1alpha1.Job) (time.Time, bool) {
 	if !job.DeletionTimestamp.IsZero() {
 		return time.Time{}, false
 	}
-	if job.Status.Phase == kubeadpv1alpha1.JobPhaseQueued {
-		if c := meta.FindStatusCondition(job.Status.Conditions, kubeadpv1alpha1.ConditionTypeQueued); c != nil && c.Status == metav1.ConditionTrue {
-			return c.LastTransitionTime.Time, true
+	if job.Status.Phase == kubeadpv1alpha1.JobPhaseQueued || job.Status.Phase == "" {
+		// A Job being admitted (phase just reset to empty by the dequeue) still
+		// holds its slot reservation, so it counts as a waiter until it is
+		// pre-occupied (which clears QueuedAt).
+		if job.Status.QueuedAt != nil {
+			return job.Status.QueuedAt.Time, true
 		}
-		return job.CreationTimestamp.Time, true
+		if job.Status.Phase == kubeadpv1alpha1.JobPhaseQueued {
+			if c := meta.FindStatusCondition(job.Status.Conditions, kubeadpv1alpha1.ConditionTypeQueued); c != nil && c.Status == metav1.ConditionTrue {
+				return c.LastTransitionTime.Time, true
+			}
+			return job.CreationTimestamp.Time, true
+		}
+		return time.Time{}, false
 	}
 	if c := meta.FindStatusCondition(job.Status.Conditions, kubeadpv1alpha1.ConditionTypeActionQueued); c != nil && c.Status == metav1.ConditionTrue {
 		return c.LastTransitionTime.Time, true
@@ -57,18 +77,44 @@ func actionQueued(job *kubeadpv1alpha1.Job) bool {
 	return c != nil && c.Status == metav1.ConditionTrue
 }
 
-// waitsBehind reports whether a waiter that started waiting at (t, name) goes before (since, self).
-func waitsBehind(t time.Time, name string, since time.Time, self string) bool {
-	if t.Equal(since) {
-		return name < self
+// actionQueuedReason returns the reason of the ActionQueued condition ("" when
+// the Job does not wait), used to tell a pointless wait from a busy Agent.
+func actionQueuedReason(job *kubeadpv1alpha1.Job) string {
+	c := meta.FindStatusCondition(job.Status.Conditions, kubeadpv1alpha1.ConditionTypeActionQueued)
+	if c == nil || c.Status != metav1.ConditionTrue {
+		return ""
 	}
-	return t.Before(since)
+	return c.Reason
+}
+
+// actionWaitIsPointless reports whether a queued retry's wait is not worth
+// keeping forever, so the actionQueueTimeout should drop it. Waiting because the
+// Agent is only busy (its max_concurrent_jobs slots, the worker's own
+// max_parallel, or the start quota) is a real wait like a Queued Job's: it must
+// last without limit and stay cancellable. Waiting because the Agent is
+// suspended (or its server is persistently not ready) cannot make progress, so
+// there the timeout still applies.
+func actionWaitIsPointless(job *kubeadpv1alpha1.Job) bool {
+	return actionQueuedReason(job) == kubeadpv1alpha1.ReasonActionWaitingForAgent
+}
+
+// waitsBehind reports whether a waiter that started waiting at (t, created, name) goes before
+// (since, selfCreated, self). The order is the wait start, then the Job's creation time, then the
+// Job's name — the last two break the ties that a second-resolution wait start cannot.
+func waitsBehind(t, created time.Time, name string, since, selfCreated time.Time, self string) bool {
+	if !t.Equal(since) {
+		return t.Before(since)
+	}
+	if !created.Equal(selfCreated) {
+		return created.Before(selfCreated)
+	}
+	return name < self
 }
 
 // agentLoad counts the Jobs of an Agent that run and the waiters that started to wait before
-// (since, self). The count is read from the API server (not the cache): the Job that took the last
-// slot has just been written and a cache that lags would admit one Job too many.
-func (r *JobReconciler) agentLoad(ctx context.Context, namespace, agentName, self string, since time.Time) (running, ahead int, err error) {
+// (since, selfCreated, self). The count is read from the API server (not the cache): the Job that
+// took the last slot has just been written and a cache that lags would admit one Job too many.
+func (r *JobReconciler) agentLoad(ctx context.Context, namespace, agentName, self string, since, selfCreated time.Time) (running, ahead int, err error) {
 	reader := client.Reader(r.Client)
 	if r.APIReader != nil {
 		reader = r.APIReader
@@ -86,7 +132,7 @@ func (r *JobReconciler) agentLoad(ctx context.Context, namespace, agentName, sel
 			running++
 			continue
 		}
-		if t, ok := waiterSince(j); ok && waitsBehind(t, j.Name, since, self) {
+		if t, ok := waiterSince(j); ok && waitsBehind(t, j.CreationTimestamp.Time, j.Name, since, selfCreated, self) {
 			ahead++
 		}
 	}
@@ -122,7 +168,7 @@ func (r *JobReconciler) admitRetry(ctx context.Context, job *kubeadpv1alpha1.Job
 		since = t
 	}
 	if cfg.maxConcurrentJobs != nil && *cfg.maxConcurrentJobs > 0 {
-		running, ahead, err := r.agentLoad(ctx, job.Namespace, agentName, job.Name, since)
+		running, ahead, err := r.agentLoad(ctx, job.Namespace, agentName, job.Name, since, job.CreationTimestamp.Time)
 		if err != nil {
 			return admission{}, err
 		}
@@ -143,7 +189,7 @@ func (r *JobReconciler) admitRetry(ctx context.Context, job *kubeadpv1alpha1.Job
 		}
 		if !hasQuota {
 			return admission{reason: kubeadpv1alpha1.ReasonActionWaitingForQuota,
-				message: fmt.Sprintf("Agent %q quota is used up (max: %d per %ds)", agentName, cfg.quota.MaxJobStarts, cfg.quota.WindowSeconds),
+				message: fmt.Sprintf("Agent %q quota is used up (max: %d per %ds)", agentName, *cfg.quota.MaxJobStarts, *cfg.quota.WindowSeconds),
 				requeue: delay}, nil
 		}
 
@@ -159,8 +205,10 @@ func (r *JobReconciler) admitRetry(ctx context.Context, job *kubeadpv1alpha1.Job
 				return admission{}, err
 			}
 			if !dec.Allowed {
-				r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "QuotaDenied", "Retry",
-					"Provider quota denied retry (can use %d%%): %s", dec.CanUsePercent, strings.Join(dec.Reasons, "; "))
+				if r.Recorder != nil {
+					r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "QuotaDenied", "Retry",
+						"Provider quota denied retry (can use %d%%): %s", dec.CanUsePercent, strings.Join(dec.Reasons, "; "))
+				}
 				return admission{ok: false, denied: true, reason: kubeadpv1alpha1.ReasonProviderQuotaDenied,
 					message: fmt.Sprintf("Provider quota denied retry (can use %d%%): %s", dec.CanUsePercent, strings.Join(dec.Reasons, "; "))}, nil
 			}

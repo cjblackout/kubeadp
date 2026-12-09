@@ -6,7 +6,7 @@
 //!   outside the project checkout),
 //! - the job monitor (`runner::run_internal_runner`), which runs on an
 //!   in-process OS thread spawned by [`runner::launch_background_job`],
-//! - hindsight recall/retain integration and agy conversation cleanup,
+//! - hindsight recall/retain integration and antigravity conversation cleanup,
 //! - the uniform [`output::CommandOutput`] contract that both the
 //!   `agent-run` CLI shim (which renders it) and the `agent-run-api`
 //!   server (which returns it as JSON) build on.
@@ -18,8 +18,8 @@
 
 pub mod a2a_live;
 pub mod activity;
-pub mod agy_cleanup;
-pub mod agy_conversations;
+pub mod antigravity_cleanup;
+pub mod antigravity_conversations;
 pub mod args;
 pub mod auth;
 pub mod commands;
@@ -41,6 +41,26 @@ pub mod repos;
 pub mod reposync;
 pub mod runner;
 pub mod spawn;
+pub mod workspace_layout;
+
+/// Normalises stored engine identifiers (e.g. `"agy"` -> `"antigravity"`, `"claude"` -> `"claude-code"`).
+pub fn normalize_engine(engine: &str) -> &str {
+    match engine {
+        "agy" => "antigravity",
+        "claude" => "claude-code",
+        _ => engine,
+    }
+}
+
+/// Returns the human-readable display name for an engine identifier.
+pub fn engine_display_name(engine: &str) -> &str {
+    match engine {
+        "antigravity" => "Antigravity",
+        "opencode" => "OpenCode",
+        "claude-code" => "Claude Code",
+        other => other,
+    }
+}
 
 #[cfg(feature = "server")]
 pub mod server;

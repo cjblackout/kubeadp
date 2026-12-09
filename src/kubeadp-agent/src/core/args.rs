@@ -59,7 +59,7 @@ pub struct InitArgs {
     pub hindsight_profile: Option<String>,
 }
 
-/// Launch a new agy agent job in an isolated git worktree.
+/// Launch a new antigravity agent job in an isolated git worktree.
 #[derive(Debug, Args, Clone, Default)]
 pub struct StartArgs {
     /// Project directory name under workspace_root
@@ -73,7 +73,7 @@ pub struct StartArgs {
     #[arg(long = "ref")]
     pub git_ref: Option<String>,
 
-    /// Override model for agy session
+    /// Override model for antigravity session
     #[arg(long)]
     pub model: Option<String>,
 
@@ -84,7 +84,7 @@ pub struct StartArgs {
     )]
     pub effort: Option<String>,
 
-    /// Run agy in sandbox mode with terminal restrictions
+    /// Run antigravity in sandbox mode with terminal restrictions
     #[arg(long)]
     pub sandbox: bool,
 
@@ -151,7 +151,7 @@ pub struct StartArgs {
     #[arg(long = "jobset")]
     pub jobset_id: Option<String>,
     /// Engine to run this job with (E3, selection precedence level 1).
-    /// `agy` (the default) uses the agy job driver; `claude` is a claude
+    /// `antigravity` (the default) uses the antigravity job driver; `claude` is a claude
     /// engine this pod does not host yet (the request answers 501); any other
     /// value is an unregistered engine the server refuses with 400.
     #[arg(long, value_name = "<engine>")]
@@ -226,7 +226,7 @@ impl<'de> serde::Deserialize<'de> for StartArgs {
     }
 }
 
-/// Re-launch agy in the same worktree continuing the previous conversation.
+/// Re-launch antigravity in the same worktree continuing the previous conversation.
 #[derive(Debug, Args, Clone, Default)]
 pub struct RetryArgs {
     /// Short unique job ID
@@ -326,9 +326,9 @@ pub struct ListArgs {
     #[serde(default)]
     pub project: Option<String>,
 
-    /// Only show jobs that run on this engine (`agy` is the default for rows
-    /// recorded before engine selection existed, so `--engine agy` matches
-    /// both explicit agy jobs and legacy rows). An unknown engine is an error
+    /// Only show jobs that run on this engine (`antigravity` is the default for rows
+    /// recorded before engine selection existed, so `--engine antigravity` matches
+    /// both explicit antigravity jobs and legacy rows). An unknown engine is an error
     /// listing the valid names.
     #[arg(long, value_name = "ENGINE")]
     #[serde(default)]
@@ -593,16 +593,16 @@ pub struct CatArgs {
     pub max_bytes: Option<u64>,
 }
 
-/// Show the agy quota (Gemini / Claude+GPT, weekly and five-hour limits).
+/// Show the antigravity quota (Gemini / Claude+GPT, weekly and five-hour limits).
 #[derive(Debug, Args, Clone, serde::Deserialize)]
 pub struct QuotaArgs {
-    /// Bypass the 60 s in-memory cache and re-query agy
+    /// Bypass the 60 s in-memory cache and re-query antigravity
     #[arg(long)]
     #[serde(default)]
     pub fresh: bool,
 }
 
-/// List the models agy can use (from the server's agy).
+/// List the models antigravity can use (from the server's antigravity).
 #[derive(Debug, Args, Clone, serde::Deserialize)]
 pub struct ModelsArgs {}
 

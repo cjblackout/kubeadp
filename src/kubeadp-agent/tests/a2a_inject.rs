@@ -26,9 +26,9 @@
 //!     ladder timing half of (d); the default never kills);
 //! (k) TTL expiry fails the sender task with a clear reason;
 //! (l) the sender task state mapping (submitted -> working on injection);
-//! (m) the agy hook JSON per event and the plugin/hook-settings writer
+//! (m) the antigravity hook JSON per event and the plugin/hook-settings writer
 //!     structures (covered in the module unit tests of inject.rs,
-//!     agy_plugin.rs and claude_config.rs).
+//!     antigravity_plugin.rs and claude_config.rs).
 #![cfg(feature = "a2a")]
 
 use std::sync::{Arc, Mutex};
@@ -289,7 +289,7 @@ fn age_message_file(inbox: &Inbox, message_id: &str, seconds: u64) {
 async fn a_wait_message_is_woken_by_the_message_within_2s() {
     let tmp = TempDir::new().unwrap();
     let inbox = Inbox::new(tmp.path());
-    let engine = FakeEngine::new("agy");
+    let engine = FakeEngine::new("antigravity");
 
     let client = mcp_client(mcp_server_with_inbox(inbox.clone()).await).await;
 
@@ -337,18 +337,18 @@ async fn a_wait_message_is_woken_by_the_message_within_2s() {
 async fn b_busy_member_gets_the_message_at_the_next_boundary() {
     let tmp = TempDir::new().unwrap();
     let inbox = Inbox::new(tmp.path());
-    let agy = FakeEngine::new("agy");
-    let claude = FakeEngine::new("claude");
+    let antigravity = FakeEngine::new("antigravity");
+    let claude = FakeEngine::new("claude-code");
 
     // A "busy" member (a long command in flight) has the message queued while
     // it works; nothing delivers mid-command and nothing kills.
     inbox
         .enqueue(queued_msg("m1", "for the busy member"))
         .unwrap();
-    assert_eq!(agy.kill_count(), 0);
+    assert_eq!(antigravity.kill_count(), 0);
     assert_eq!(claude.kill_count(), 0);
 
-    // agy boundary: the tool_result injection appends the FULL framed text to
+    // antigravity boundary: the tool_result injection appends the FULL framed text to
     // the result of its next A2A tool call.
     let client = mcp_client(mcp_server_with_inbox(inbox.clone()).await).await;
     let result = client
@@ -363,7 +363,7 @@ async fn b_busy_member_gets_the_message_at_the_next_boundary() {
             .contains("for the busy member"),
         "the tool result carries the full framed message: {value}"
     );
-    assert_eq!(agy.kill_count(), 0, "tool_result never kills");
+    assert_eq!(antigravity.kill_count(), 0, "tool_result never kills");
 
     // Claude boundary: the hook after the tool call carries the next message.
     inbox
@@ -390,9 +390,9 @@ fn c_idle_turn_is_declared_for_both_engines_and_injects() {
     let inbox = Inbox::new(tmp.path());
 
     // The parity requirement (design §7.14): both engines support hook +
-    // tool_result + idle_turn (the agy hook channel is the verified native
-    // agy plugin PreInvocation hook).
-    for engine in ["claude", "agy"] {
+    // tool_result + idle_turn (the antigravity hook channel is the verified native
+    // antigravity plugin PreInvocation hook).
+    for engine in ["claude-code", "antigravity"] {
         let channels = inject_channels(engine);
         assert!(
             channels.contains(&InjectChannel::IdleTurn)
@@ -422,8 +422,8 @@ fn c_idle_turn_is_declared_for_both_engines_and_injects() {
 async fn d_no_channel_kills_by_default() {
     let tmp = TempDir::new().unwrap();
     let inbox = Inbox::new(tmp.path());
-    let agy = FakeEngine::new("agy");
-    let claude = FakeEngine::new("claude");
+    let antigravity = FakeEngine::new("antigravity");
+    let claude = FakeEngine::new("claude-code");
 
     // Three messages delivered through the phase-1 boundaries: the fake
     // engines are never interrupted (kill-and-resume is the explicit last
@@ -456,7 +456,11 @@ async fn d_no_channel_kills_by_default() {
     drop(_guard);
     assert_eq!(code, 0);
 
-    assert_eq!(agy.kill_count(), 0, "no channel may kill by default");
+    assert_eq!(
+        antigravity.kill_count(),
+        0,
+        "no channel may kill by default"
+    );
     assert_eq!(claude.kill_count(), 0, "no channel may kill by default");
 }
 
@@ -681,11 +685,11 @@ fn h_a2a_hook_output_format_per_event() {
     assert_eq!(v["decision"], "block");
     assert_eq!(v["reason"], framed);
 
-    // agy's verified native pre-invocation: the injectSteps system message.
+    // antigravity's verified native pre-invocation: the injectSteps system message.
     let v = kubeadp_agent::core::a2a::inject::hook_json("pre-invocation", &framed).unwrap();
     assert_eq!(
         v["injectSteps"][0]["systemMessage"]["systemMessage"], framed,
-        "the agy PreInvocation hook carries the full framed message"
+        "the antigravity PreInvocation hook carries the full framed message"
     );
 
     // An unknown event is refused, never guessed.
@@ -767,7 +771,7 @@ fn h2_echo_both_channels_and_cap() {
     let line = a2a_echo_line("to", "ops/peer", 3, &over);
     assert!(line.starts_with("A2A to ops/peer (hop 3): "));
 
-    // The agy events are left unchanged (no transcript, no echo).
+    // The antigravity events are left unchanged (no transcript, no echo).
     for event in ["pre-invocation", "post-invocation", "stop"] {
         assert!(
             hook_json_with_echo(event, "FULL", "e").unwrap().is_none(),
@@ -877,8 +881,8 @@ fn delivery_state_mapping_is_untouched() {
 #[test]
 fn i_l_ladder_contracts_both_engines() {
     use kubeadp_agent::core::a2a::delivery::{next_step, LadderConfig, LadderInput, LadderStep};
-    let agy = FakeEngine::new("agy");
-    let claude = FakeEngine::new("claude");
+    let antigravity = FakeEngine::new("antigravity");
+    let claude = FakeEngine::new("claude-code");
     let d = LadderConfig {
         ack_secs: 45,
         force_secs: 0,
@@ -900,7 +904,7 @@ fn i_l_ladder_contracts_both_engines() {
             config: cfg,
         }
     }
-    for engine in ["agy", "claude"] {
+    for engine in ["antigravity", "claude-code"] {
         // Inside the ack window: queued; past it with the run idle:
         // idle_turn (never a kill). A busy run: queued however late (the
         // default never escalates to interrupt). interrupt:true escalates
@@ -927,7 +931,7 @@ fn i_l_ladder_contracts_both_engines() {
             LadderStep::Expired { .. }
         ));
         // The fake engines were never driven to a kill by this suite.
-        assert_eq!(agy.kill_count(), 0, "{engine}");
+        assert_eq!(antigravity.kill_count(), 0, "{engine}");
         assert_eq!(claude.kill_count(), 0, "{engine}");
     }
     let tmp = TempDir::new().unwrap();
@@ -1040,7 +1044,10 @@ fn c3_shared_ladder_idle_via_engine_trait_both_engines() {
     use kubeadp_agent::core::a2a::inbox::now_unix;
     use kubeadp_agent::core::a2a::sink;
 
-    for engine in [&FakeEngine::new("agy"), &FakeEngine::new("claude")] {
+    for engine in [
+        &FakeEngine::new("antigravity"),
+        &FakeEngine::new("claude-code"),
+    ] {
         let engine = Arc::clone(engine);
         let sink = EngineDrivenSink::new(&format!("run-{}", engine.id), engine.clone());
         let inbox = sink.inbox();

@@ -65,6 +65,9 @@ pub struct RepoSyncFile {
     /// Path of a file whose trimmed content is the token.
     #[serde(default)]
     pub token_file: Option<String>,
+    /// Name of the env var holding the git username (optional; unset or empty falls back to `git-sync`).
+    #[serde(default)]
+    pub username_env: Option<String>,
 }
 
 impl RepoSyncFile {
@@ -73,6 +76,7 @@ impl RepoSyncFile {
             repos: Vec::new(),
             token_env: None,
             token_file: None,
+            username_env: None,
             max_failures: None,
         }
     }
@@ -97,6 +101,9 @@ pub struct RepoFile {
     /// `token_env`/`token_file`, so repos on different Git hosts can use different tokens.
     #[serde(default)]
     pub token_env: Option<String>,
+    /// Name of the env var holding THIS repo's git username (optional; overrides file-level `username_env`).
+    #[serde(default)]
+    pub username_env: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -113,6 +120,8 @@ pub struct Repo {
     pub fetch_timeout: Duration,
     /// Env var holding this repo's own token (see [`RepoFile::token_env`]); `None` uses the file-level token.
     pub token_env: Option<String>,
+    /// Env var holding this repo's own git username; `None` uses the file-level `username_env`.
+    pub username_env: Option<String>,
 }
 
 impl Repo {
@@ -152,11 +161,13 @@ pub struct RepoSyncConfig {
     pub max_failures: i64,
     pub token_env: Option<String>,
     pub token_file: Option<String>,
+    pub username_env: Option<String>,
 }
 
 /// A resolved credential. The token string lives only in this struct (and on the stdin of a `git credential approve` child), never argv/config/logs.
 #[derive(Clone)]
 pub struct TokenCtx {
+    username: String,
     value: String,
 }
 
@@ -350,6 +361,12 @@ fn resolve_file_config(file: RepoSyncFile) -> Result<RepoSyncConfig> {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(str::to_string),
+            username_env: r
+                .username_env
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
         });
     }
     if repos.is_empty() {
@@ -360,6 +377,12 @@ fn resolve_file_config(file: RepoSyncFile) -> Result<RepoSyncConfig> {
         max_failures: file.max_failures.unwrap_or(0),
         token_env: file.token_env,
         token_file: file.token_file,
+        username_env: file
+            .username_env
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
     })
 }
 
@@ -443,15 +466,40 @@ fn load_config_impl(env: &HashMap<String, String>) -> Result<RepoSyncConfig> {
     Ok(cfg)
 }
 
+fn resolve_username_env(env_name: Option<&str>) -> Result<String> {
+    let Some(env_name) = env_name else {
+        return Ok(GIT_USERNAME.to_string());
+    };
+    match std::env::var(env_name) {
+        Ok(v) => {
+            let trimmed = v.trim();
+            if trimmed.is_empty() {
+                return Ok(GIT_USERNAME.to_string());
+            }
+            if trimmed.contains('\n') || trimmed.contains('\r') {
+                bail!("repo-sync: username_env '{env_name}' must not contain newlines");
+            }
+            Ok(trimmed.to_string())
+        }
+        Err(_) => Ok(GIT_USERNAME.to_string()),
+    }
+}
+
 /// Resolves the credential of one repo: its own `token_env` when set (an unset or empty variable is an
 /// error naming the variable, never a silent anonymous fetch of a private repo), else the file-level
 /// token ([`refresh_token`]). Re-read every cycle.
 pub fn refresh_repo_token(cfg: &RepoSyncConfig, repo: &Repo) -> Result<Option<TokenCtx>> {
+    let username_env = repo.username_env.as_deref().or(cfg.username_env.as_deref());
     let Some(env_name) = repo.token_env.as_deref() else {
-        return refresh_token(cfg);
+        let Some(mut tok) = refresh_token(cfg)? else {
+            return Ok(None);
+        };
+        tok.username = resolve_username_env(username_env)?;
+        return Ok(Some(tok));
     };
     match std::env::var(env_name) {
         Ok(v) if !v.trim().is_empty() => Ok(Some(TokenCtx {
+            username: resolve_username_env(username_env)?,
             value: v.trim().to_string(),
         })),
         Ok(_) => bail!(
@@ -500,7 +548,8 @@ pub fn refresh_token(cfg: &RepoSyncConfig) -> Result<Option<TokenCtx>> {
     let Some(value) = value else {
         return Ok(None);
     };
-    Ok(Some(TokenCtx { value }))
+    let username = resolve_username_env(cfg.username_env.as_deref())?;
+    Ok(Some(TokenCtx { username, value }))
 }
 
 fn strip_url_userinfo(url: &str) -> String {
@@ -677,9 +726,12 @@ fn run_git_with_io(
 }
 
 fn store_credentials(url: &str, token: &TokenCtx) -> Result<()> {
+    if token.username.contains('\n') || token.username.contains('\r') {
+        bail!("repo-sync: git username must not contain newlines");
+    }
     let creds = format!(
-        "url={url}\nusername={GIT_USERNAME}\npassword={}\n",
-        token.value
+        "url={url}\nusername={}\npassword={}\n",
+        token.username, token.value
     );
     let out = run_git_with_stdin(
         git_base_command().args(["credential", "approve"]),
@@ -1474,6 +1526,7 @@ mod tests {
 
     fn token_for(value: &str) -> TokenCtx {
         TokenCtx {
+            username: GIT_USERNAME.to_string(),
             value: value.to_string(),
         }
     }
@@ -1646,6 +1699,7 @@ link = "/workspace/c"
         std::env::set_var("KUBEADP_REPO_SYNC_TEST_ONLY_REFRESH_TOKEN", "env-secret");
         let cfg = RepoSyncConfig {
             token_env: Some("KUBEADP_REPO_SYNC_TEST_ONLY_REFRESH_TOKEN".to_string()),
+            username_env: None,
             ..RepoSyncConfig::default()
         };
         let t = refresh_token(&cfg).unwrap().expect("token");
@@ -1714,6 +1768,7 @@ link = "/workspace/c"
                 depth: 0,
                 fetch_timeout: Duration::from_secs(DEFAULT_FETCH_TIMEOUT_SECS),
                 token_env: None,
+                username_env: None,
             };
             init_repo(&repo).unwrap();
             assert!(root.join(".git").is_dir(), ".git must exist after init");
@@ -1750,6 +1805,7 @@ link = "/workspace/c"
                 depth: 0,
                 fetch_timeout: Duration::from_secs(DEFAULT_FETCH_TIMEOUT_SECS),
                 token_env: None,
+                username_env: None,
             };
             assert!(!sanity_check_repo(&repo), "garbage dir must fail sanity");
             init_repo(&repo).unwrap();
@@ -1863,6 +1919,7 @@ link = "/workspace/c"
             depth: 0,
             fetch_timeout: Duration::from_secs(5),
             token_env: None,
+            username_env: None,
         };
         // First publication is atomic too.
         publish_symlink(&repo, &Worktree(a.clone())).unwrap();
@@ -1911,5 +1968,80 @@ link = "/workspace/c"
             let mode = fs::metadata(p).unwrap().permissions().mode();
             assert_eq!(mode & 0o222, 0, "{p:?} still writable: {mode:o}");
         }
+    }
+
+    #[test]
+    fn username_env_precedence_fallback_and_newline_rejection() {
+        let toml = r#"
+[repo_sync]
+token_env = "KUBEADP_RS_TEST_FILE_TOK"
+username_env = "KUBEADP_RS_TEST_FILE_USER"
+
+[[repo_sync.repos]]
+name = "repo-override"
+url = "https://github.com/o/a.git"
+link = "/workspace/a"
+username_env = "KUBEADP_RS_TEST_REPO_USER"
+
+[[repo_sync.repos]]
+name = "repo-file-default"
+url = "https://github.com/o/b.git"
+link = "/workspace/b"
+
+[[repo_sync.repos]]
+name = "repo-unset-user"
+url = "https://github.com/o/c.git"
+link = "/workspace/c"
+username_env = "KUBEADP_RS_TEST_UNSET_USER"
+"#;
+        let cfg = parse_config_document("test.toml", toml).unwrap();
+        assert_eq!(
+            cfg.username_env.as_deref(),
+            Some("KUBEADP_RS_TEST_FILE_USER")
+        );
+        assert_eq!(
+            cfg.repos[0].username_env.as_deref(),
+            Some("KUBEADP_RS_TEST_REPO_USER")
+        );
+        assert_eq!(cfg.repos[1].username_env, None);
+
+        std::env::set_var("KUBEADP_RS_TEST_FILE_TOK", "tok");
+        std::env::set_var("KUBEADP_RS_TEST_FILE_USER", "file-user");
+        std::env::set_var("KUBEADP_RS_TEST_REPO_USER", "repo-user");
+        std::env::remove_var("KUBEADP_RS_TEST_UNSET_USER");
+
+        let t0 = refresh_repo_token(&cfg, &cfg.repos[0]).unwrap().unwrap();
+        assert_eq!(t0.username, "repo-user");
+
+        let t1 = refresh_repo_token(&cfg, &cfg.repos[1]).unwrap().unwrap();
+        assert_eq!(t1.username, "file-user");
+
+        // Unset or empty username_env falls back to GIT_USERNAME, never an error.
+        let t2 = refresh_repo_token(&cfg, &cfg.repos[2]).unwrap().unwrap();
+        assert_eq!(t2.username, GIT_USERNAME);
+
+        std::env::set_var("KUBEADP_RS_TEST_UNSET_USER", "   ");
+        let t2_empty = refresh_repo_token(&cfg, &cfg.repos[2]).unwrap().unwrap();
+        assert_eq!(t2_empty.username, GIT_USERNAME);
+
+        // Newlines in username_env are rejected without leaking the value.
+        std::env::set_var("KUBEADP_RS_TEST_REPO_USER", "bad\nuser");
+        let err = refresh_repo_token(&cfg, &cfg.repos[0])
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("must not contain newlines"), "err: {err}");
+        assert!(!err.contains("bad\nuser"), "err leaked value: {err}");
+
+        // store_credentials also rejects newlines in username.
+        let bad_ctx = TokenCtx {
+            username: "bad\r\nuser".to_string(),
+            value: "tok".to_string(),
+        };
+        assert!(store_credentials("https://github.com/o/a.git", &bad_ctx).is_err());
+
+        std::env::remove_var("KUBEADP_RS_TEST_FILE_TOK");
+        std::env::remove_var("KUBEADP_RS_TEST_FILE_USER");
+        std::env::remove_var("KUBEADP_RS_TEST_REPO_USER");
+        std::env::remove_var("KUBEADP_RS_TEST_UNSET_USER");
     }
 }

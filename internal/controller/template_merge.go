@@ -35,12 +35,14 @@ func ResolveAgentConfigFromTemplate(ctx context.Context, reader client.Reader, a
 		}
 
 		cfg = MergeAgentWithTemplate(agent, tmpl)
+		cfg.template = tmpl
 		if cfg.workspaceDir == "" {
 			return agentConfig{}, fmt.Errorf("agent %q has empty workspaceDir after template merge", agent.Name)
 		}
 	}
 
 	// Like a Pod, an Agent without a ServiceAccount runs as the namespace's default one.
+	cfg.explicitServiceAccount = cfg.serviceAccountName != ""
 	if cfg.serviceAccountName == "" {
 		cfg.serviceAccountName = DefaultServiceAccountName
 	}
@@ -81,7 +83,7 @@ func MergeAgentWithTemplate(agent *kubeadpv1alpha1.Agent, tmpl *kubeadpv1alpha1.
 		kubeadpSecretName:  KubeadpSecretNameFor(agent),
 
 		maxConcurrentJobs: firstNonNilPtr(agent.Spec.MaxConcurrentJobs, tmpl.Spec.MaxConcurrentJobs),
-		quota:             firstNonNilPtr(agent.Spec.Quota, tmpl.Spec.Quota),
+		quota:             mergeQuota(agent.Spec.Quota, tmpl.Spec.Quota),
 
 		command:          firstNonEmptyStringSlice(agent.Spec.Command, tmpl.Spec.Command),
 		contexts:         firstNonNilSlice(agent.Spec.Contexts, tmpl.Spec.Contexts),
@@ -140,6 +142,137 @@ func firstNonNilSlice[T any](a, b []T) []T {
 
 func firstNonNilPtr[T any](a, b *T) *T {
 	if a != nil {
+		return a
+	}
+	return b
+}
+
+// mergeQuota deep-merges an Agent's quota config with its template's. The Agent
+// wins on any explicitly-set field; the template fills the gaps. This lets a
+// template define provider budgets (or window thresholds) that an Agent inherits
+// unless it overrides them, instead of the Agent's quota wholesale-replacing the
+// template's. When only one side is non-nil it is returned as-is.
+func mergeQuota(a, b *kubeadpv1alpha1.QuotaConfig) *kubeadpv1alpha1.QuotaConfig {
+	if a == nil {
+		return b
+	}
+	if b == nil {
+		return a
+	}
+	return &kubeadpv1alpha1.QuotaConfig{
+		MaxJobStarts:  firstNonNilPtr(a.MaxJobStarts, b.MaxJobStarts),
+		WindowSeconds: firstNonNilPtr(a.WindowSeconds, b.WindowSeconds),
+		Provider:      mergeQuotaProvider(a.Provider, b.Provider),
+	}
+}
+
+// mergeQuotaProvider deep-merges a QuotaProvider. The agent (a) wins on
+// explicitly-set fields; the template (b) fills the gaps. Durations are treated
+// as unset when zero (the API server applies CRD defaults after admission, but a
+// zero duration in a merged in-memory struct means "not provided").
+func mergeQuotaProvider(a, b *kubeadpv1alpha1.QuotaProvider) *kubeadpv1alpha1.QuotaProvider {
+	if a == nil {
+		return b
+	}
+	if b == nil {
+		return a
+	}
+	out := *a
+	if a.Enforcement == "" {
+		out.Enforcement = b.Enforcement
+	}
+	if a.AccountKey == "" {
+		out.AccountKey = b.AccountKey
+	}
+	if a.OnStale == "" {
+		out.OnStale = b.OnStale
+	}
+	if a.StaleAfter.Duration == 0 {
+		out.StaleAfter = b.StaleAfter
+	}
+	if a.MinRefreshInterval.Duration == 0 {
+		out.MinRefreshInterval = b.MinRefreshInterval
+	}
+	out.Windows = mergeQuotaWindows(a.Windows, b.Windows)
+	out.Budgets = mergeQuotaBudgets(a.Budgets, b.Budgets)
+	return &out
+}
+
+// mergeQuotaWindows deep-merges per-window thresholds. A window present on only
+// one side is used as-is; a window on both is field-merged (agent wins).
+func mergeQuotaWindows(a, b *kubeadpv1alpha1.QuotaWindows) *kubeadpv1alpha1.QuotaWindows {
+	if a == nil {
+		return b
+	}
+	if b == nil {
+		return a
+	}
+	return &kubeadpv1alpha1.QuotaWindows{
+		FiveHour: mergeQuotaWindow(a.FiveHour, b.FiveHour),
+		Weekly:   mergeQuotaWindow(a.Weekly, b.Weekly),
+	}
+}
+
+// mergeQuotaWindow field-merges one window. MinRemainingPercent and
+// ReservePercent (int32) use the agent value when non-zero, else the template's.
+// Pacing is a plain bool with no "unset" value: when the agent defines the
+// window, its pacing value wins (it can turn off a template's pacing); when the
+// agent omits the window, the template's is used as-is.
+func mergeQuotaWindow(a, b *kubeadpv1alpha1.QuotaWindow) *kubeadpv1alpha1.QuotaWindow {
+	if a == nil {
+		return b
+	}
+	if b == nil {
+		return a
+	}
+	out := *a
+	if a.MinRemainingPercent == 0 {
+		out.MinRemainingPercent = b.MinRemainingPercent
+	}
+	if a.ReservePercent == 0 {
+		out.ReservePercent = b.ReservePercent
+	}
+	// The agent defined the window, so its Pacing stands (out := *a).
+	return &out
+}
+
+// mergeQuotaBudgets deep-merges ledger budgets per window. A window present on
+// only one side is used as-is; a window on both is field-merged (agent wins).
+func mergeQuotaBudgets(a, b *kubeadpv1alpha1.QuotaBudgets) *kubeadpv1alpha1.QuotaBudgets {
+	if a == nil {
+		return b
+	}
+	if b == nil {
+		return a
+	}
+	return &kubeadpv1alpha1.QuotaBudgets{
+		FiveHour: mergeQuotaBudget(a.FiveHour, b.FiveHour),
+		Weekly:   mergeQuotaBudget(a.Weekly, b.Weekly),
+		CostUSD:  orDefaultString(a.CostUSD, b.CostUSD),
+	}
+}
+
+// mergeQuotaBudget field-merges one budget. Tokens (int64) uses the agent value
+// when non-zero, else the template's; CostUSD uses the agent value when non-empty.
+func mergeQuotaBudget(a, b *kubeadpv1alpha1.QuotaBudget) *kubeadpv1alpha1.QuotaBudget {
+	if a == nil {
+		return b
+	}
+	if b == nil {
+		return a
+	}
+	out := *a
+	if a.Tokens == 0 {
+		out.Tokens = b.Tokens
+	}
+	if a.CostUSD == "" {
+		out.CostUSD = b.CostUSD
+	}
+	return &out
+}
+
+func orDefaultString(a, b string) string {
+	if a != "" {
 		return a
 	}
 	return b
@@ -331,5 +464,6 @@ func MergeOrchestrator(a, t *kubeadpv1alpha1.OrchestratorConfig) *kubeadpv1alpha
 		Preview:      firstNonNilPtr(a.Preview, t.Preview),
 		Instructions: firstNonNilPtr(a.Instructions, t.Instructions),
 		Supervisor:   firstNonNilPtr(a.Supervisor, t.Supervisor),
+		Adoption:     firstNonNilPtr(a.Adoption, t.Adoption),
 	}
 }

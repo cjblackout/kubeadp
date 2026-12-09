@@ -36,8 +36,8 @@ func TestInheritedTemplateQuotaEnforced(t *testing.T) {
 		},
 	}
 	quota := &kubeadpv1alpha1.QuotaConfig{
-		MaxJobStarts:  1,
-		WindowSeconds: 3600,
+		MaxJobStarts:  int32Ptr(1),
+		WindowSeconds: int32Ptr(3600),
 	}
 
 	c := fake.NewClientBuilder().

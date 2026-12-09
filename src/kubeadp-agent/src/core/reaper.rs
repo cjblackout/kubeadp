@@ -2,7 +2,7 @@
 //! an init/tini in its pod).
 //!
 //! Why: every job monitor ([`crate::core::runner::run_internal_runner`]) owns its
-//! agy child and always `wait()`s it, but agy (and the black-box/fake-agy
+//! antigravity child and always `wait()`s it, but antigravity (and the black-box/fake-antigravity
 //! test harnesses) occasionally leave background children (`sleep 1 &`, ...)
 //! that die while still reparented to the server (via
 //! `PR_SET_CHILD_SUBREAPER`). With no init to reap them, they accumulate as
@@ -18,7 +18,7 @@
 //!   the whole round is skipped -- that owner is inside its own wait window
 //!   and must not lose its exit status to a concurrent `waitpid(-1)`.
 //! - Otherwise it drains `waitpid(-1, _, WNOHANG)` until empty. Any orphan
-//!   (the normal case: agy's background children) is reaped and counted.
+//!   (the normal case: antigravity's background children) is reaped and counted.
 //!   If a TRACKED pid does exit inside the tiny scan-then-drain window
 //!   (TOCTOU residue), its status is stashed and handed back to the owner
 //!   through [`wait_stashed_exit`] instead of being lost.
@@ -46,12 +46,49 @@ pub fn lock_proc_child_tests() -> std::sync::MutexGuard<'static, ()> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Test-only: when set to a pid, [`reap_round`]'s blind drain waits only for
-/// that pid instead of `waitpid(-1)`. Under `cfg(test)` the suite runs many
-/// tests in one process and other tests' `Command::output()`/`wait()`
-/// children share that process; a `waitpid(-1)` drain would reap their
-/// exited children and surface spurious ECHILD failures. Tests that spawn
-/// a zombie they want [`reap_round`] to reap set this to that pid (see
+/// Default grace period a zombie must remain unwaited before the reaper
+/// considers it an orphan and reaps it. Owners of real work (`Command::output`,
+/// `Child::wait`, etc.) wait within milliseconds of exit; only true orphans
+/// stay zombies for seconds.
+pub const ZOMBIE_GRACE: Duration = Duration::from_secs(2);
+
+#[cfg(test)]
+static TEST_ZOMBIE_GRACE_MS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(ZOMBIE_GRACE.as_millis() as u64);
+
+#[cfg(test)]
+pub struct TestZombieGraceScope {
+    prev_ms: u64,
+}
+
+#[cfg(test)]
+impl Drop for TestZombieGraceScope {
+    fn drop(&mut self) {
+        TEST_ZOMBIE_GRACE_MS.store(self.prev_ms, Ordering::SeqCst);
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn set_test_zombie_grace(grace: Duration) -> TestZombieGraceScope {
+    let prev_ms = TEST_ZOMBIE_GRACE_MS.swap(grace.as_millis() as u64, Ordering::SeqCst);
+    TestZombieGraceScope { prev_ms }
+}
+
+fn zombie_grace() -> Duration {
+    #[cfg(test)]
+    {
+        Duration::from_millis(TEST_ZOMBIE_GRACE_MS.load(Ordering::SeqCst))
+    }
+    #[cfg(not(test))]
+    {
+        ZOMBIE_GRACE
+    }
+}
+
+/// Test-only: when set to a pid, [`reap_round`] restricts its zombie scan to
+/// that pid. Under `cfg(test)` the suite runs many tests in one process and
+/// other tests' children share that process. Tests that spawn a zombie they
+/// want [`reap_round`] to reap can set this to that pid (see
 /// [`set_test_reap_only`]). The production path never reads it.
 ///
 /// An atomic (not a mutex): the guard returned by `set_test_reap_only`
@@ -120,9 +157,12 @@ pub struct ReapRound {
 struct ReaperState {
     /// Pids owned by an in-flight `Child::wait` (registered by the runner).
     tracked: Mutex<BTreeSet<u32>>,
-    /// Exits the reaper captured before their owner's `wait` could.
+    /// Exits the reaper captured before their owner's `wait` could (kept for
+    /// owners that were reaped by an older reaper).
     stashed: Mutex<BTreeMap<u32, ReapedExit>>,
     stashed_cv: Condvar,
+    /// First time each currently-observed zombie child was seen by `reap_round`.
+    first_seen: Mutex<BTreeMap<u32, Instant>>,
     orphans: AtomicU32,
 }
 
@@ -132,6 +172,7 @@ fn state() -> &'static ReaperState {
         tracked: Mutex::new(BTreeSet::new()),
         stashed: Mutex::new(BTreeMap::new()),
         stashed_cv: Condvar::new(),
+        first_seen: Mutex::new(BTreeMap::new()),
         orphans: AtomicU32::new(0),
     })
 }
@@ -150,6 +191,7 @@ pub fn is_tracked(pid: u32) -> bool {
     state().tracked.lock().unwrap().contains(&pid)
 }
 
+#[cfg(test)]
 fn stash_exit(pid: u32, status: i32) {
     let exit = ReapedExit {
         code: if (status & 0x7f) == 0 {
@@ -195,17 +237,48 @@ pub fn wait_stashed_exit(pid: u32, timeout: Duration) -> Option<ReapedExit> {
     }
 }
 
+/// State char and parent pid from `/proc/<pid>/stat` (`None` when the proc
+/// is gone or `/proc` is unavailable).
+fn proc_pid_state_and_ppid(pid: u32) -> Option<(char, u32)> {
+    let content = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let close = content.rfind(')')?;
+    let rest = content.get(close + 1..)?.trim_start();
+    let mut parts = rest.split_whitespace();
+    let state = parts.next()?.chars().next()?;
+    let ppid: u32 = parts.next()?.parse().ok()?;
+    Some((state, ppid))
+}
+
 /// State char from `/proc/<pid>/stat` (`None` when the proc is gone or
 /// `/proc` is unavailable).
 /// The process state character of `pid` from `/proc/<pid>/stat` (the char
 /// after the last ')'), or None when the process is gone: 'Z' marks a zombie
 /// (killed but not yet reaped by its parent).
 pub fn proc_pid_state(pid: u32) -> Option<char> {
-    let content = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let close = content.rfind(')')?;
-    let rest = content.get(close + 1..)?.trim_start();
-    let state = rest.chars().next()?;
-    Some(state)
+    proc_pid_state_and_ppid(pid).map(|(state, _)| state)
+}
+
+/// List all current zombie children of this process by scanning `/proc/<pid>/stat`.
+fn list_zombie_children() -> Vec<u32> {
+    let our_pid = std::process::id();
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    let mut zombies = Vec::new();
+    for entry in entries.flatten() {
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        let Ok(pid) = name.parse::<u32>() else {
+            continue;
+        };
+        if let Some(('Z', ppid)) = proc_pid_state_and_ppid(pid) {
+            if ppid == our_pid {
+                zombies.push(pid);
+            }
+        }
+    }
+    zombies
 }
 
 /// One synchronous reap pass. SAFE to call from any thread (the tests call
@@ -253,50 +326,59 @@ pub fn reap_round() -> ReapRound {
         }
     }
 
-    let mut stashed = Vec::new();
-    let mut orphans = 0u32;
-    loop {
-        let mut status: i32 = 0;
-        // Under `cfg(test)` the blind drain is either restricted to a single
-        // pid a test registered (its own zombie, via `set_test_reap_only`) or
-        // skipped entirely, so a test's `waitpid` can never steal the exited
-        // children of other tests running in the same process. Production
-        // always drains with -1 (any exitable child of this process).
+    let zombies: Vec<u32> = {
         #[cfg(test)]
-        let pid = match test_reap_only() {
-            Some(pid) => {
-                // SAFETY: `status` is in scope for the call; `pid` is the
-                // test's own zombie child registered via `set_test_reap_only`.
-                unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) }
+        if let Some(only_pid) = test_reap_only() {
+            let only = only_pid as u32;
+            if proc_pid_state(only) == Some('Z') {
+                vec![only]
+            } else {
+                Vec::new()
             }
-            None => break,
-        };
-        #[cfg(not(test))]
-        let pid = unsafe {
-            // SAFETY: `status` is in scope for the duration of the call;
-            // `-1` with `WNOHANG` waits for any exitable child of this
-            // process (children are process-wide on Linux, so this works
-            // from a non-spawning thread).
-            libc::waitpid(-1, &mut status, libc::WNOHANG)
-        };
-        if pid <= 0 {
-            break;
-        }
-        let pid = pid as u32;
-        if st.tracked.lock().unwrap().contains(&pid) {
-            // TOCTOU residue: the child exited between the guard pass and
-            // the drain. The owner's `Child::wait` will see ECHILD and take
-            // the exit back from here.
-            stash_exit(pid, status);
-            stashed.push(pid);
         } else {
+            list_zombie_children()
+        }
+        #[cfg(not(test))]
+        {
+            list_zombie_children()
+        }
+    };
+
+    let now = Instant::now();
+    let grace = zombie_grace();
+    let due_pids: Vec<u32> = {
+        let zombie_set: BTreeSet<u32> = zombies.iter().copied().collect();
+        let mut first_seen = st.first_seen.lock().unwrap();
+        first_seen.retain(|pid, _| zombie_set.contains(pid));
+        let mut due = Vec::new();
+        for pid in zombies {
+            let seen_at = *first_seen.entry(pid).or_insert(now);
+            if now.duration_since(seen_at) >= grace {
+                due.push(pid);
+            }
+        }
+        due
+    };
+
+    let mut orphans = 0u32;
+    for pid in due_pids {
+        if st.tracked.lock().unwrap().contains(&pid) {
+            continue;
+        }
+        let mut status: i32 = 0;
+        // SAFETY: `status` is in scope for the duration of the call; `pid`
+        // was observed as our zombie child for at least `grace` and is not
+        // tracked.
+        let reaped = unsafe { libc::waitpid(pid as i32, &mut status, libc::WNOHANG) };
+        if reaped > 0 {
+            st.first_seen.lock().unwrap().remove(&pid);
             orphans = orphans.saturating_add(1);
             st.orphans.fetch_add(1, Ordering::SeqCst);
         }
     }
     ReapRound {
         skipped: false,
-        stashed,
+        stashed: Vec::new(),
         orphans,
     }
 }
@@ -527,7 +609,14 @@ mod tests {
         // Scope the drain to our own zombie so it cannot touch the exited
         // children of other tests running in this process.
         let _reap_only = set_test_reap_only(pid);
+        let _grace = set_test_zombie_grace(Duration::from_millis(50));
 
+        let round = reap_round();
+        assert!(
+            !round.skipped,
+            "no tracked child is a zombie, so the round must not skip"
+        );
+        std::thread::sleep(Duration::from_millis(60));
         let round = reap_round();
         assert!(
             !round.skipped,
@@ -622,7 +711,14 @@ mod tests {
         let target = spawn_exiting_child();
         wait_zombie(target);
         let _reap_only = set_test_reap_only(target);
+        let _grace = set_test_zombie_grace(Duration::from_millis(50));
 
+        let round = reap_round();
+        assert!(
+            !round.skipped,
+            "scoped reap_round must not skip because of an unrelated tracked zombie"
+        );
+        std::thread::sleep(Duration::from_millis(60));
         let round = reap_round();
         assert!(
             !round.skipped,
@@ -667,6 +763,7 @@ mod tests {
         // loop below then actively waits ONLY that pid, so it exercises the
         // concurrent reap while never stealing other tests' children.
         let _reap_only = set_test_reap_only(grandchild);
+        let _grace = set_test_zombie_grace(Duration::from_millis(50));
 
         // A reaper loop on another thread, exactly like the production
         // background thread (minus its 100 ms sleep: the tighter the loop, the
@@ -710,5 +807,128 @@ mod tests {
             before,
             orphan_reap_count()
         );
+    }
+
+    #[test]
+    fn tracked_helpers_survive_hundreds_of_fast_exits_under_reaper() {
+        let _lock = lock_proc_child_tests();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_flag = std::sync::Arc::clone(&stop);
+        let reaper_thread = std::thread::spawn(move || {
+            while !stop_flag.load(std::sync::atomic::Ordering::SeqCst) {
+                let _ = reap_round();
+            }
+        });
+
+        for i in 0..200u32 {
+            let expected = (i % 7) as i32;
+            let mut cmd = std::process::Command::new("sh");
+            cmd.arg("-c").arg(format!("exit {expected}"));
+            if i % 2 == 0 {
+                let out = output_tracked(&mut cmd).unwrap_or_else(|e| {
+                    panic!("output_tracked iteration {i} failed (unexpected ECHILD?): {e}")
+                });
+                assert_eq!(out.status.code(), Some(expected));
+            } else {
+                let status = status_tracked(&mut cmd).unwrap_or_else(|e| {
+                    panic!("status_tracked iteration {i} failed (unexpected ECHILD?): {e}")
+                });
+                assert_eq!(status.code(), Some(expected));
+            }
+        }
+
+        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        reaper_thread.join().expect("reaper test thread panicked");
+    }
+
+    #[test]
+    fn untracked_command_output_survives_concurrent_reap_round() {
+        let _lock = lock_proc_child_tests();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_flag = std::sync::Arc::clone(&stop);
+        let reaper_thread = std::thread::spawn(move || {
+            while !stop_flag.load(std::sync::atomic::Ordering::SeqCst) {
+                let _ = reap_round();
+            }
+        });
+
+        for i in 0..300u32 {
+            let expected = (i % 7) as i32;
+            let out = std::process::Command::new("sh")
+                .arg("-c")
+                .arg(format!("exit {expected}"))
+                .output()
+                .unwrap_or_else(|e| {
+                    panic!(
+                        "untracked Command::output iteration {i} failed (unexpected ECHILD?): {e}"
+                    )
+                });
+            assert_eq!(out.status.code(), Some(expected));
+        }
+
+        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        reaper_thread.join().expect("reaper test thread panicked");
+    }
+
+    #[test]
+    fn true_orphan_grandchild_is_reaped_after_grace() {
+        let _lock = lock_proc_child_tests();
+        let _grace = set_test_zombie_grace(Duration::from_millis(50));
+        let before = orphan_reap_count();
+
+        crate::core::runner::mark_child_subreaper();
+        let parent = std::process::Command::new("sh")
+            .arg("-c")
+            .arg("sleep 0.2 & echo $!")
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn parent for orphan test");
+        let out = parent.wait_with_output().expect("wait for parent");
+        let grandchild: u32 = String::from_utf8_lossy(&out.stdout)
+            .trim()
+            .parse()
+            .expect("sh must print the background grandchild pid");
+        let _reap_only = set_test_reap_only(grandchild);
+
+        wait_zombie(grandchild);
+        let first = reap_round();
+        assert!(!first.skipped);
+        assert_eq!(
+            first.orphans, 0,
+            "orphan must not be reaped before ZOMBIE_GRACE elapses"
+        );
+
+        std::thread::sleep(Duration::from_millis(60));
+        let second = reap_round();
+        assert!(!second.skipped);
+        assert!(
+            orphan_reap_count() > before,
+            "orphan_reap_count must increment after grace (before={before}, now={})",
+            orphan_reap_count()
+        );
+    }
+
+    #[test]
+    fn tracked_child_is_never_reaped_even_after_grace() {
+        let _lock = lock_proc_child_tests();
+        let _grace = set_test_zombie_grace(Duration::from_millis(50));
+        let pid = spawn_exiting_child();
+        track_child(pid);
+        wait_zombie(pid);
+        let _reap_only = set_test_reap_only(pid);
+
+        let _ = reap_round();
+        std::thread::sleep(Duration::from_millis(60));
+        let round = reap_round();
+        assert!(
+            round.skipped,
+            "tracked zombie must still make the round skip"
+        );
+        assert_eq!(round.orphans, 0);
+
+        let mut status: i32 = 0;
+        let r = unsafe { libc::waitpid(pid as i32, &mut status, 0) };
+        assert_eq!(r, pid as i32, "owner must still be able to waitpid {pid}");
+        untrack_child(pid);
     }
 }

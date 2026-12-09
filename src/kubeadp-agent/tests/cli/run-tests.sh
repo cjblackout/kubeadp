@@ -4,9 +4,9 @@
 # Run with:  bash run-tests.sh
 #
 # The suite starts its OWN private worker server on 127.0.0.1 (default
-# port 18002) with a scripted fake `agy` (fake-agy.sh), a fresh git project
+# port 18002) with a scripted fake `antigravity` (fake-antigravity.sh), a fresh git project
 # and a temp state root. It never talks to any other server and never uses a
-# real agy login.
+# real antigravity login.
 #
 # Environment knobs:
 #   BIN_DIR  dir holding prebuilt `agent-run` and `kubeadp-agent` binaries.
@@ -19,7 +19,7 @@
 #
 # Safety: AGENT_RUN_REMOTE (set to the real server in the orchestrator pod) is
 # ignored with a warning and unset, and every call passes --remote explicitly.
-# The server runs with a temp HOME, a fake agy path,
+# The server runs with a temp HOME, a fake antigravity path,
 # GH_TOKEN/GITHUB_TOKEN unset and Hindsight disabled.
 
 set -u
@@ -116,9 +116,9 @@ CUR_SERVER_LOG="$SERVER_LOG"
 RESULTS="$TMPROOT/results.tsv"
 printf 'id\tresult\tmessage\n' > "$RESULTS"
 
-FAKE_AGY="$TMPROOT/fake-agy.sh"
-cp "$SCRIPT_DIR/fake-agy.sh" "$FAKE_AGY" || die "could not copy fake-agy.sh"
-chmod +x "$FAKE_AGY"
+FAKE_ANTIGRAVITY="$TMPROOT/fake-antigravity.sh"
+cp "$SCRIPT_DIR/fake-antigravity.sh" "$FAKE_ANTIGRAVITY" || die "could not copy fake-antigravity.sh"
+chmod +x "$FAKE_ANTIGRAVITY"
 
 FAKE_CLAUDE="$TMPROOT/fake-claude.sh"
 cp "$SCRIPT_DIR/fake-claude.sh" "$FAKE_CLAUDE" || die "could not copy fake-claude.sh"
@@ -159,7 +159,7 @@ start_server() {
       HOME="$FAKE_HOME" \
       KUBEADP_API_ALLOW_UNAUTHENTICATED=true \
       KUBEADP_API_ALLOW_OPEN=true \
-      KUBEADP_AGY_HOME="$FAKE_HOME" \
+      KUBEADP_ANTIGRAVITY_HOME="$FAKE_HOME" \
       KUBEADP_SANDBOX_HOME="$FAKE_HOME" \
       GIT_AUTHOR_NAME="$GIT_AUTHOR_NAME" \
       GIT_AUTHOR_EMAIL="$GIT_AUTHOR_EMAIL" \
@@ -168,7 +168,7 @@ start_server() {
       AGENT_RUN_API_LISTEN="127.0.0.1:$PORT" \
       AGENT_RUN_WORKSPACE_ROOT="$WORKSPACE" \
       AGENT_RUN_STATE_ROOT="$STATE_ROOT" \
-      AGENT_RUN_AGY_PATH="$FAKE_AGY" \
+      AGENT_RUN_ANTIGRAVITY_PATH="$FAKE_ANTIGRAVITY" \
       AGENT_RUN_CLAUDE_PATH="$FAKE_CLAUDE" \
       AGENT_RUN_JOBS_DIR_NAME=".agent-jobs" \
       AGENT_RUN_MAX_PARALLEL=3 \
@@ -178,6 +178,7 @@ start_server() {
       KUBEADP_ARGV_LOG="$FAKE_HOME/argv.log" \
       KUBEADP_CONVMAP_LOG="$FAKE_HOME/convmap.log" \
       KUBEADP_ROLE=worker \
+      KUBEADP_STDIN_LOG="$FAKE_HOME/stdin.log" \
       "$KUBEADP_AGENT" >"$logname" 2>&1
   ) &
   SERVER_PID=$!
@@ -476,7 +477,7 @@ t_t162() {
 
 # T163: FAKE_NOTICE_QUOTED response must still classify as done, not incomplete.
 t_t163() {
-  start_job "FAKE_NOTICE_QUOTED prompt quoting agy exit notice"
+  start_job "FAKE_NOTICE_QUOTED prompt quoting antigravity exit notice"
   if [ "$START_RC" -ne 0 ]; then
     rec T163 FAIL "start exited $START_RC: $START_OUT"
     return
@@ -559,7 +560,7 @@ t_t06() {
   local st
   # The engine classifies a clean exit 0 with no structured output as
   # `incomplete` (job.rs determine_status_from_signals): it cannot distinguish
-  # an agy self-termination from any other silent clean exit. We assert the
+  # an antigravity self-termination from any other silent clean exit. We assert the
   # ACTUAL documented classification and note it here.
   st=$(wait_state "$id" incomplete 60) || {
     cleanup_job "$id"
@@ -596,11 +597,11 @@ t_t07() {
     rec T07 FAIL "job not killed after kill (last status: $st)"
     return
   }
-  if pgrep -f "$FAKE_AGY" >/dev/null 2>&1; then
+  if pgrep -f "$FAKE_ANTIGRAVITY" >/dev/null 2>&1; then
     local leftovers
-    leftovers=$(pgrep -af "$FAKE_AGY" 2>/dev/null | head -n 5 || true)
+    leftovers=$(pgrep -af "$FAKE_ANTIGRAVITY" 2>/dev/null | head -n 5 || true)
     cleanup_job "$id"
-    rec T07 FAIL "fake-agy process still alive after kill: $leftovers"
+    rec T07 FAIL "fake-antigravity process still alive after kill: $leftovers"
     return
   fi
   local rout
@@ -616,7 +617,7 @@ t_t07() {
     *) cleanup_job "$id"; rec T07 FAIL "retry refusal text unexpected: $rout"; return ;;
   esac
   cleanup_job "$id"
-  rec T07 PASS "kill -> killed, no fake-agy left; retry on killed job refused with clear no-conversation-id message (job $id)"
+  rec T07 PASS "kill -> killed, no fake-antigravity left; retry on killed job refused with clear no-conversation-id message (job $id)"
 }
 
 t_t08() {
@@ -766,7 +767,7 @@ t_t11() {
   }
   local wt="$WORKSPACE/.agent-jobs/proj/$id"
   git -C "$wt" add committed-file.txt
-  git -C "$wt" commit -q -m "work done by fake agy"
+  git -C "$wt" commit -q -m "work done by fake antigravity"
   local d
   d=$(ar diff "$id" 2>&1)
   rc=$?
@@ -1398,7 +1399,7 @@ t_t20() {
     *"==================== RETRY AT"*) ;;
     *) cleanup_job "$id"; rec T20 FAIL "no retry banner in the log"; return ;;
   esac
-  # Each agy attempt of this prompt prints exactly one structured ERROR JSON
+  # Each antigravity attempt of this prompt prints exactly one structured ERROR JSON
   # line. The original attempt already printed one; exactly ONE such line after
   # the retry banner proves the retried attempt ran exactly once, i.e.
   # retry_count advanced exactly once.
@@ -1552,12 +1553,12 @@ t_t25() {
     *"$WORKSPACE/proj"*) ;;
     *) rec T25 FAIL "main worktree missing from: $wts"; return ;;
   esac
-  pids=$(pgrep -f "$FAKE_AGY" 2>/dev/null || true)
+  pids=$(pgrep -f "$FAKE_ANTIGRAVITY" 2>/dev/null || true)
   if [ -n "$pids" ]; then
-    rec T25 FAIL "fake-agy processes still running: $pids"
+    rec T25 FAIL "fake-antigravity processes still running: $pids"
     return
   fi
-  rec T25 PASS "no agent-run/* branches, no orphan worktrees, no fake-agy processes left"
+  rec T25 PASS "no agent-run/* branches, no orphan worktrees, no fake-antigravity processes left"
 }
 
 t_t26() {
@@ -1610,7 +1611,7 @@ t_t27() {
   printf '%s\n' "$out" | grep -q "  jobs_dir: .agent-jobs / max_parallel: 3" || bad="$bad missing-jobs_dir"
   printf '%s\n' "$out" | grep -q "  running: " || bad="$bad missing-running"
   printf '%s\n' "$out" | grep -q "hindsight: disabled" || bad="$bad missing-hindsight-disabled"
-  printf '%s\n' "$out" | grep -q "$FAKE_AGY" || bad="$bad missing-agy-path"
+  printf '%s\n' "$out" | grep -q "$FAKE_ANTIGRAVITY" || bad="$bad missing-antigravity-path"
   printf '%s\n' "$out" | grep -q "  credentials: " || bad="$bad missing-credentials"
   for tool in git gh go rustc cargo python3 pip3; do
     printf '%s\n' "$out" | grep -q "^  $tool: " || bad="$bad missing-tool:$tool"
@@ -1643,13 +1644,13 @@ t_t28() {
     rec T28 FAIL "models output bad:$bad: $out"
     return
   fi
-  # The model list must really come from the server's agy (fake-agy): the
+  # The model list must really come from the server's antigravity (fake-antigravity): the
   # invocation of the models subcommand must have been logged by the fake.
   if [ -f "$FAKE_HOME/argv.log" ] && ! tail -n 1 "$FAKE_HOME/argv.log" | grep -q "models"; then
-    rec T28 FAIL "fake-agy argv log shows no recent 'models' invocation (list not served by the server's agy): $(tail -n 1 "$FAKE_HOME/argv.log")"
+    rec T28 FAIL "fake-antigravity argv log shows no recent 'models' invocation (list not served by the server's antigravity): $(tail -n 1 "$FAKE_HOME/argv.log")"
     return
   fi
-  rec T28 PASS "models lists all three fake agy models with their labels (LABEL table, served by the server's agy)"
+  rec T28 PASS "models lists all three fake antigravity models with their labels (LABEL table, served by the server's antigravity)"
 }
 
 t_t29() {
@@ -2073,32 +2074,42 @@ t_t36() {
     rec T36 FAIL "follow-up attempt did not finish done (last: $st)"
     return
   }
-  # The engine must have passed the NEW prompt to agy via -p: find the argv
-  # line that carries the tag and check the argument after -p.
-  local argv wt argvf
+  # The follow-up prompt travels to antigravity over stdin (never on the command
+  # line): the framed user envelope in the stdin log carries the tag, and the
+  # argv log line for the retry is prompt-free but resumes the conversation.
+  local argv wt argvf stdinf stdin_line i
   wt="$WORKSPACE/.agent-jobs/proj/$id"
   argvf="$wt/.fake-argv"
+  stdinf="$FAKE_HOME/stdin.log"
+  for i in $(seq 1 20); do
+    [ -s "$stdinf" ] && break
+    sleep 0.5
+  done
+  stdin_line=$(grep -F "please apply $tag now" "$stdinf" 2>/dev/null | tail -n 1)
+  if [ -z "$stdin_line" ]; then
+    cleanup_job "$id"
+    rec T36 FAIL "the follow-up prompt never reached antigravity over stdin (stdin log tail: $(tail -n 3 "$stdinf" 2>/dev/null))"
+    return
+  fi
+  # The prompt must NOT appear anywhere on the command line.
+  if grep -F "please apply $tag now" "$argvf" 2>/dev/null | grep -q .; then
+    cleanup_job "$id"
+    rec T36 FAIL "the follow-up prompt leaked onto antigravity's argv: $(grep -F "please apply $tag now" "$argvf")"
+    return
+  fi
   if [ ! -f "$argvf" ]; then
     cleanup_job "$id"
-    rec T36 FAIL "fake-agy argv log missing ($argvf not created)"
+    rec T36 FAIL "fake-antigravity argv log missing ($argvf not created)"
     return
   fi
-  argv=$(grep -F "please apply $tag now" "$argvf" | tail -n 1)
+  # And it continued the original conversation (the retry line carries
+  # --conversation; the start turn line has none, so take the last one).
+  argv=$(grep -F -- "--conversation" "$argvf" | tail -n 1)
   if [ -z "$argv" ]; then
     cleanup_job "$id"
-    rec T36 FAIL "the follow-up prompt never reached agy (argv log: $(tail -n 3 "$argvf"))"
+    rec T36 FAIL "follow-up argv has no --conversation (argv log: $(tail -n 3 "$argvf"))"
     return
   fi
-  # argv layout: ... -p <prompt> --add-dir <wt>: the tag follows -p.
-  case "$argv" in
-    *$'-p\tplease apply '"$(printf '%s' "$tag")"' now'*) ;;
-    *) cleanup_job "$id"; rec T36 FAIL "follow-up prompt not the -p argument in argv: $argv"; return ;;
-  esac
-  # And it continued the original conversation.
-  case "$argv" in
-    *--conversation*) ;;
-    *) cleanup_job "$id"; rec T36 FAIL "follow-up argv has no --conversation: $argv"; return ;;
-  esac
   # The log keeps the follow-up banner with its size annotation.
   local log
   log=$(ar log "$id" 2>&1)
@@ -2107,7 +2118,7 @@ t_t36() {
     *) cleanup_job "$id"; rec T36 FAIL "log has no follow-up retry banner: $log"; return ;;
   esac
   cleanup_job "$id"
-  rec T36 PASS "retry --prompt on a done job launches a follow-up turn: agy receives the NEW prompt via -p with --conversation, banner annotated, job ends done (job $id)"
+  rec T36 PASS "retry --prompt on a done job launches a follow-up turn: antigravity receives the NEW prompt over stdin (absent from argv) and resumes via --conversation, banner annotated, job ends done (job $id)"
 }
 
 t_t37() {
@@ -2125,7 +2136,7 @@ t_t37() {
     rec T37 FAIL "FAKE_CONV_DB job did not reach done (last: $st)"
     return
   }
-  # The engine must have recovered the conversation id from agy's own
+  # The engine must have recovered the conversation id from antigravity's own
   # conversation files: status shows it, the log carries the recovery note.
   out=$(ar status "$id" 2>&1)
   conv=""
@@ -2151,8 +2162,8 @@ t_t37() {
     *) cleanup_job "$id"; rec T37 FAIL "log has no recovery note for the id (log tail): $(tail -n 5 "$log")"; return ;;
   esac
   # A follow-up retry must now use the recovered conversation id: the command
-  # reports it, and the agy argv carries --conversation <recovered-id>.
-  local r1 argv2
+  # reports it, and the antigravity argv carries --conversation <recovered-id>.
+  local r1 stdin_line convline
   r1=$(ar retry "$id" --prompt "t37 follow-up turn" 2>&1)
   rc=$?
   case "$r1" in
@@ -2168,18 +2179,27 @@ t_t37() {
     rec T37 FAIL "follow-up retry did not finish done (last: $st)"
     return
   }
-  argv2=$(grep -F "t37 follow-up turn" "$FAKE_HOME/argv.log" | tail -n 1)
-  if [ -z "$argv2" ]; then
+  # The follow-up prompt travels over stdin (framed); the argv log carries
+  # only the flags, including the recovered --conversation <id>.
+  stdin_line=$(grep -F "t37 follow-up turn" "$FAKE_HOME/stdin.log" 2>/dev/null | tail -n 1)
+  if [ -z "$stdin_line" ]; then
     cleanup_job "$id"
-    rec T37 FAIL "the follow-up prompt never reached agy (argv log tail: $(tail -n 3 "$FAKE_HOME/argv.log"))"
+    rec T37 FAIL "the follow-up prompt never reached antigravity over stdin (stdin log tail: $(tail -n 3 "$FAKE_HOME/stdin.log" 2>/dev/null))"
     return
   fi
-  case "$argv2" in
-    *"--conversation	$conv"*) ;;
-    *) cleanup_job "$id"; rec T37 FAIL "retried argv carries no '--conversation <recovered id>': $argv2"; return ;;
-  esac
+  if grep -F "t37 follow-up turn" "$FAKE_HOME/argv.log" 2>/dev/null | grep -q .; then
+    cleanup_job "$id"
+    rec T37 FAIL "the follow-up prompt leaked onto antigravity's argv: $(grep -F "t37 follow-up turn" "$FAKE_HOME/argv.log")"
+    return
+  fi
+  convline=$(grep -F -- "--conversation	$conv" "$FAKE_HOME/argv.log" | tail -n 1)
+  if [ -z "$convline" ]; then
+    cleanup_job "$id"
+    rec T37 FAIL "retried argv carries no '--conversation <recovered id>' (argv log tail: $(tail -n 3 "$FAKE_HOME/argv.log"))"
+    return
+  fi
   cleanup_job "$id"
-  rec T37 PASS "SUCCESS with an empty conversation_id recovers the id from the agy conversation db: status shows 'Conversation: <uuid>', log has the recovery note, and a retry --prompt resumes via --conversation <uuid> (job $id)"
+  rec T37 PASS "SUCCESS with an empty conversation_id recovers the id from the antigravity conversation db: status shows 'Conversation: <uuid>', log has the recovery note, and a retry --prompt resumes via --conversation <uuid> (job $id)"
 }
 
 t_t38() {
@@ -2208,13 +2228,13 @@ t_t38() {
     sleep 1
   fi
   SERVER_PID=""
-  # The fake agy must have been signalled (its log shows interrupt) and must
+  # The fake antigravity must have been signalled (its log shows interrupt) and must
   # not be left running; the server's OWN log (the one the just-stopped
   # server wrote to, tracked by CUR_SERVER_LOG) shows the graceful drain.
   local leftovers
-  leftovers=$(pgrep -f "$FAKE_AGY" 2>/dev/null || true)
+  leftovers=$(pgrep -f "$FAKE_ANTIGRAVITY" 2>/dev/null || true)
   if [ -n "$leftovers" ]; then
-    rec T38 FAIL "fake-agy process still alive after the server's graceful shutdown: $leftovers"
+    rec T38 FAIL "fake-antigravity process still alive after the server's graceful shutdown: $leftovers"
     return
   fi
   local sl
@@ -2240,7 +2260,7 @@ t_t38() {
     killed|self-terminated|failed) ;;
     *) cleanup_job "$id"; rec T38 FAIL "status after graceful shutdown unexpected: '$st' (output: $out)"; return ;;
   esac
-  # The interrupted JSON line with the conversation id (empty here: fake agy
+  # The interrupted JSON line with the conversation id (empty here: fake antigravity
   # cannot know one) must be in the job log.
   local log
   log=$(ar log "$id" 2>&1)
@@ -2249,7 +2269,7 @@ t_t38() {
     *) cleanup_job "$id"; rec T38 FAIL "job log lacks the SIGTERM interrupt line: $(tail -n 5 "$log")"; return ;;
   esac
   cleanup_job "$id"
-  rec T38 PASS "SIGTERM on the server drained the FAKE_HANG job: no fake-agy left, server log shows the SIGTERM, job ended '$st' with the interrupt line in its log, restarted server answers status (job $id)"
+  rec T38 PASS "SIGTERM on the server drained the FAKE_HANG job: no fake-antigravity left, server log shows the SIGTERM, job ended '$st' with the interrupt line in its log, restarted server answers status (job $id)"
 }
 
 t_t39() {
@@ -2333,7 +2353,7 @@ t_t41() {
    rec T41 PASS "wait with no job ids fails cleanly at argument parsing (rc=$rc, no server round-trip)"
 }
 
-# shared: prints the first conversation id the fake-agy convmap log attributes
+# shared: prints the first conversation id the fake-antigravity convmap log attributes
 # to a prompt embedding the marker (the db filename IS the conversation id;
 # the fake frames the full -p text inside the stored step payload, so every
 # db created while that prompt was running embeds the marker)
@@ -2382,7 +2402,7 @@ t_t42() {
     *"[agent-run ref"*) rec T42 FAIL "list leaks the reference line: $(printf '%s\n' "$lst" | grep -F "$a_id" | head -n 1)"; return ;;
   esac
   # (b) start job B -- with the same opening bytes -- while A is still
-  # running: B's agy sees A's conversation file (and vice versa), so a
+  # running: B's antigravity sees A's conversation file (and vice versa), so a
   # prefix-based recovery could adopt the other job's conversation.
   start_job "$common tail B FAKE_CONV_DB FAKE_SLEEP=2"
   if [ "$START_RC" -ne 0 ]; then
@@ -2432,8 +2452,9 @@ t_t42() {
     rec T42 FAIL "job B's recovered id '$b_conv' is not the conversation embedding B's own token (convmap says '$b_db')"
     return
   fi
-  # (d) retry --prompt on one of them resumes ITS conversation (argv log shows --conversation <that id>)
-  local r1 argv
+  # (d) retry --prompt on one of them resumes ITS conversation: the prompt
+  # travels over stdin, and the argv log shows --conversation <that id>.
+  local r1 argv stdin_line
   r1=$(ar retry "$a_id" --prompt "t42 resume turn" 2>&1)
   if [ $? -ne 0 ]; then
     cleanup_job "$a_id"; cleanup_job "$b_id"
@@ -2441,16 +2462,23 @@ t_t42() {
     return
   fi
   wait_state "$a_id" terminal 60 >/dev/null
-  argv=$(grep -F -- $'\tt42 resume turn' "$FAKE_HOME/argv.log" 2>/dev/null | tail -n 1)
-  if [ -z "$argv" ]; then
+  stdin_line=$(grep -F -- "t42 resume turn" "$FAKE_HOME/stdin.log" 2>/dev/null | tail -n 1)
+  if [ -z "$stdin_line" ]; then
     cleanup_job "$a_id"; cleanup_job "$b_id"
-    rec T42 FAIL "the resume prompt never reached agy (argv log tail: $(tail -n 3 "$FAKE_HOME/argv.log"))"
+    rec T42 FAIL "the resume prompt never reached antigravity over stdin (stdin log tail: $(tail -n 3 "$FAKE_HOME/stdin.log" 2>/dev/null))"
     return
   fi
-  case "$argv" in
-    *"--conversation	$a_conv"*) ;;
-    *) cleanup_job "$a_id"; cleanup_job "$b_id"; rec T42 FAIL "resume argv carries no --conversation <recovered id '$a_conv'>: $argv"; return ;;
-  esac
+  if grep -F -- "t42 resume turn" "$FAKE_HOME/argv.log" 2>/dev/null | grep -q .; then
+    cleanup_job "$a_id"; cleanup_job "$b_id"
+    rec T42 FAIL "the resume prompt leaked onto antigravity's argv: $(grep -F -- "t42 resume turn" "$FAKE_HOME/argv.log")"
+    return
+  fi
+  argv=$(grep -F -- "--conversation	$a_conv" "$FAKE_HOME/argv.log" 2>/dev/null | tail -n 1)
+  if [ -z "$argv" ]; then
+    cleanup_job "$a_id"; cleanup_job "$b_id"
+    rec T42 FAIL "resume argv carries no --conversation <recovered id '$a_conv'> (argv log tail: $(tail -n 3 "$FAKE_HOME/argv.log"))"
+    return
+  fi
   cleanup_job "$a_id"
   cleanup_job "$b_id"
   rec T42 PASS "twin jobs sharing ~200 prompt bytes each recover their OWN distinct conversation (token match, cross-checked; list shows clean prompt; retry resumes its conversation) (jobs $a_id/$b_id)"
@@ -2477,7 +2505,7 @@ t_t43() {
     *) rec T43 FAIL "kill did not report a termination (rc $rc): $out"; return ;;
   esac
   wait_state "$id" terminal 30 >/dev/null
-  # The engine must have recovered the conversation id from agy's own
+  # The engine must have recovered the conversation id from antigravity's own
   # conversation files (status shows it and the log carries the note).
   conv=""
   local i
@@ -2498,8 +2526,9 @@ t_t43() {
     *) cleanup_job "$id"; rec T43 FAIL "log has no recovery note for '$conv' (tail): $(tail -n 5 "$log")"; return ;;
   esac
   # A retry --prompt must resume EXACTLY the recovered conversation: the
-  # command reports it and the agy argv carries --conversation <id>.
-  local r1 argv
+  # command reports it, the prompt travels over stdin, and the antigravity argv
+  # carries --conversation <id>.
+  local r1 argv stdin_line
   r1=$(ar retry "$id" --prompt "t43 resume turn" 2>&1)
   rc=$?
   case "$r1" in
@@ -2507,16 +2536,23 @@ t_t43() {
     *) cleanup_job "$id"; rec T43 FAIL "retry --prompt did not launch (rc $rc): $r1"; return ;;
   esac
   wait_state "$id" terminal 60 >/dev/null
-  argv=$(grep -F -- $'\tt43 resume turn' "$FAKE_HOME/argv.log" 2>/dev/null | tail -n 1)
-  if [ -z "$argv" ]; then
+  stdin_line=$(grep -F -- "t43 resume turn" "$FAKE_HOME/stdin.log" 2>/dev/null | tail -n 1)
+  if [ -z "$stdin_line" ]; then
     cleanup_job "$id"
-    rec T43 FAIL "the resume prompt never reached agy (argv log tail: $(tail -n 3 "$FAKE_HOME/argv.log"))"
+    rec T43 FAIL "the resume prompt never reached antigravity over stdin (stdin log tail: $(tail -n 3 "$FAKE_HOME/stdin.log" 2>/dev/null))"
     return
   fi
-  case "$argv" in
-    *"--conversation	$conv"*) ;;
-    *) cleanup_job "$id"; rec T43 FAIL "resume argv carries no --conversation <recovered id '$conv'>: $argv"; return ;;
-  esac
+  if grep -F -- "t43 resume turn" "$FAKE_HOME/argv.log" 2>/dev/null | grep -q .; then
+    cleanup_job "$id"
+    rec T43 FAIL "the resume prompt leaked onto antigravity's argv: $(grep -F -- "t43 resume turn" "$FAKE_HOME/argv.log")"
+    return
+  fi
+  argv=$(grep -F -- "--conversation	$conv" "$FAKE_HOME/argv.log" 2>/dev/null | tail -n 1)
+  if [ -z "$argv" ]; then
+    cleanup_job "$id"
+    rec T43 FAIL "resume argv carries no --conversation <recovered id '$conv'> (argv log tail: $(tail -n 3 "$FAKE_HOME/argv.log"))"
+    return
+  fi
   # ...and the row still reports the same id afterwards.
   if [ "$(status_conv "$id")" != "$conv" ]; then
     cleanup_job "$id"
@@ -2524,7 +2560,7 @@ t_t43() {
     return
   fi
   cleanup_job "$id"
-  rec T43 PASS "killed job recovers its conversation from the agy db and a retry --prompt resumes via --conversation <recovered id> (job $id)"
+  rec T43 PASS "killed job recovers its conversation from the antigravity db and a retry --prompt resumes via --conversation <recovered id> (job $id)"
 }
 
 db_field() {
@@ -2622,7 +2658,7 @@ t_t44() {
       HOME="$FAKE_HOME" \
       KUBEADP_API_ALLOW_UNAUTHENTICATED=true \
       KUBEADP_API_ALLOW_OPEN=true \
-      KUBEADP_AGY_HOME="$FAKE_HOME" \
+      KUBEADP_ANTIGRAVITY_HOME="$FAKE_HOME" \
       KUBEADP_SANDBOX_HOME="$FAKE_HOME" \
       GIT_AUTHOR_NAME="$GIT_AUTHOR_NAME" \
       GIT_AUTHOR_EMAIL="$GIT_AUTHOR_EMAIL" \
@@ -2631,7 +2667,7 @@ t_t44() {
       AGENT_RUN_API_LISTEN="127.0.0.1:$PORT" \
       AGENT_RUN_WORKSPACE_ROOT="$WORKSPACE" \
       AGENT_RUN_STATE_ROOT="$STATE_ROOT" \
-      AGENT_RUN_AGY_PATH="$FAKE_AGY" \
+      AGENT_RUN_ANTIGRAVITY_PATH="$FAKE_ANTIGRAVITY" \
       AGENT_RUN_JOBS_DIR_NAME=".agent-jobs" \
       AGENT_RUN_MAX_PARALLEL=3 \
       AGENT_RUN_HINDSIGHT_ENABLED=true \
@@ -2775,7 +2811,7 @@ t_t46() {
 t_t47() {
   local id wt out rc n
   # A finished job whose worktree holds two new untracked files (plus the
-  # tracked README.txt that fake-agy commits' base brings in).
+  # tracked README.txt that fake-antigravity commits' base brings in).
   start_job "FAKE_WRITE=pick-me.txt FAKE_WRITE=leave-me.txt job with two new files"
   if [ "$START_RC" -ne 0 ]; then
     rec T47 FAIL "start exited $START_RC: $START_OUT"
@@ -2995,8 +3031,8 @@ t_t50() {
   id="$START_JOB_ID"
   wait_state "$id" done 60 >/dev/null || { cleanup_job "$id"; rec T50 FAIL "job did not reach done"; return; }
   # (a) each structured command must emit valid JSON on stdout.
-  # `models` is intentionally NOT looped here: it spawns the server's agy, and
-  # the fake-agy `models` invocation was observed to intermittently fail in this
+  # `models` is intentionally NOT looped here: it spawns the server's antigravity, and
+  # the fake-antigravity `models` invocation was observed to intermittently fail in this
   # harness (a `models` endpoint flake, not a --json-specific break; the
   # non-json T28 exercises the same endpoint and the fake answers it fine).
   local cmd
@@ -3041,7 +3077,7 @@ t_t50() {
   printf '%s' "$out" | tail -n 1 | python3 -c 'import json,sys; d=json.load(sys.stdin); assert "error" in d and "code" in d' 2>/dev/null || { cleanup_job "$id"; rec T50 FAIL "--json error line lacks error/code: $out"; return; }
   # (d) raw-text commands stay byte-for-byte identical under --json (the flag
   # is ignored for them). "not valid JSON" would be a false check here: the
-  # fake agy's log content is itself a JSON line.
+  # fake antigravity's log content is itself a JSON line.
   ar --json log "$id" >"$TMPROOT/t50.log.json" 2>/dev/null; jrc=$?
   ar log "$id" >"$TMPROOT/t50.log.plain" 2>/dev/null; prc=$?
   if [ $jrc -ne 0 ] || [ $prc -ne 0 ] || ! cmp -s "$TMPROOT/t50.log.json" "$TMPROOT/t50.log.plain"; then
@@ -3542,7 +3578,7 @@ t_t112() {
     rec T112 FAIL "watch of a killed job exited $rc, expected 2: $(cat "$TMPROOT/t112b.err")"
     return
   fi
-  # a job killed with SIGTERM ends `failed` here: the fake agy records an
+  # a job killed with SIGTERM ends `failed` here: the fake antigravity records an
   # `interrupted` error line (same as T38); accept any terminal non-done banner
   case "$(cat "$TMPROOT/t112b.err")" in
     *"status: failed"*|*"status: killed"*) ;;
@@ -4011,7 +4047,7 @@ EOF
       HOME="$FAKE_HOME" \
       KUBEADP_API_ALLOW_UNAUTHENTICATED=true \
       KUBEADP_API_ALLOW_OPEN=true \
-      KUBEADP_AGY_HOME="$FAKE_HOME" \
+      KUBEADP_ANTIGRAVITY_HOME="$FAKE_HOME" \
       KUBEADP_SANDBOX_HOME="$FAKE_HOME" \
       GIT_AUTHOR_NAME="$GIT_AUTHOR_NAME" \
       GIT_AUTHOR_EMAIL="$GIT_AUTHOR_EMAIL" \
@@ -4020,7 +4056,7 @@ EOF
       AGENT_RUN_API_LISTEN="127.0.0.1:$PORT" \
       AGENT_RUN_WORKSPACE_ROOT="$WORKSPACE" \
       AGENT_RUN_STATE_ROOT="$STATE_ROOT" \
-      AGENT_RUN_AGY_PATH="$FAKE_AGY" \
+      AGENT_RUN_ANTIGRAVITY_PATH="$FAKE_ANTIGRAVITY" \
       AGENT_RUN_JOBS_DIR_NAME=".agent-jobs" \
       AGENT_RUN_MAX_PARALLEL=3 \
       AGENT_RUN_HINDSIGHT_ENABLED=true \
@@ -4402,8 +4438,8 @@ t_t170() {
 
 # T171: the E4 emulation layer's per-run message queue contract (2.5).
 # A message written into the run worktree's `.engine-message-queue` while the
-# job runs (the agy channel has no live mid-run prompt surface) is delivered on
-# the next turn: a follow-up retry resumes the conversation and the fake agy
+# job runs (the antigravity channel has no live mid-run prompt surface) is delivered on
+# the next turn: a follow-up retry resumes the conversation and the fake antigravity
 # folds the queued text into its result.
 t_t171() {
   start_job "FAKE_SLEEP=8 emulated message queue probe"
@@ -4445,7 +4481,7 @@ t_t171() {
   }
 
   # A follow-up retry on the done job resumes the conversation; the emulation
-  # drains the queue into the resume prompt. The fake agy reads the file and
+  # drains the queue into the resume prompt. The fake antigravity reads the file and
   # reports "DELIVERED:<text>".
   local out rc
   out=$(ar retry "$id" --prompt "FAKE_DELIVER_QUEUE continue the work" 2>&1)
@@ -4511,7 +4547,7 @@ t_t172() {
     return
   fi
   # The stream-json init/assistant lines are emitted at the START of the
-  # run, so the log is live while the job runs (like agy's stream-json
+  # run, so the log is live while the job runs (like antigravity's stream-json
   # prelude). Poll the log (the job may finish before the first poll, so
   # don't assert the live `running` status -- the retained lines prove the
   # prelude arrived).
@@ -4708,7 +4744,7 @@ t_t177() {
   argvf="$FAKE_HOME/argv.log"
   # Take a snapshot of the claude invocation count before this test so the
   # assertions below only look at THIS test's invocations (the log is shared
-  # with agy jobs and earlier claude tests).
+  # with antigravity jobs and earlier claude tests).
   local before
   before=$(grep -c "fake-claude.sh" "$argvf" 2>/dev/null || true)
   before=${before:-0}
@@ -4778,9 +4814,9 @@ t_t177() {
 }
 
 # T178: claude list engine column + filter -- `list` shows ENGINE between
-# ACTIVITY and PROMPT (agy for legacy/agy rows, claude for claude jobs);
-# `list --engine claude` keeps only claude rows; `list --engine agy` keeps
-# the agy/legacy rows; an unknown engine is a typed error listing the names.
+# ACTIVITY and PROMPT (antigravity for legacy/antigravity rows, claude for claude jobs);
+# `list --engine claude` keeps only claude rows; `list --engine antigravity` keeps
+# the antigravity/legacy rows; an unknown engine is a typed error listing the names.
 t_t178() {
   local cid aid out hdr crow arow rc j
   start_job "FAKE_SLEEP=1 claude list job" --engine claude
@@ -4790,14 +4826,14 @@ t_t178() {
   fi
   cid="$START_JOB_ID"
   wait_state "$cid" done 60 >/dev/null || { cleanup_job "$cid"; rec T178 FAIL "claude list job not done"; return; }
-  start_job "FAKE_SLEEP=1 agy list job"
+  start_job "FAKE_SLEEP=1 antigravity list job"
   if [ "$START_RC" -ne 0 ] || [ -z "$START_JOB_ID" ]; then
     cleanup_job "$cid"
-    rec T178 FAIL "start agy list: $START_OUT"
+    rec T178 FAIL "start antigravity list: $START_OUT"
     return
   fi
   aid="$START_JOB_ID"
-  wait_state "$aid" done 60 >/dev/null || { cleanup_job "$aid"; cleanup_job "$cid"; rec T178 FAIL "agy list job not done"; return; }
+  wait_state "$aid" done 60 >/dev/null || { cleanup_job "$aid"; cleanup_job "$cid"; rec T178 FAIL "antigravity list job not done"; return; }
 
   out=$(ar list 2>&1); rc=$?
   if [ $rc -ne 0 ]; then
@@ -4815,7 +4851,7 @@ t_t178() {
   arow=$(printf '%s\n' "$out" | grep -E "^${aid} " || true)
   if [ -z "$crow" ] || [ -z "$arow" ]; then
     cleanup_job "$aid"; cleanup_job "$cid"
-    rec T178 FAIL "claude/agy rows missing from list: $out"
+    rec T178 FAIL "claude/antigravity rows missing from list: $out"
     return
   fi
   # fields: id(1) project(2) status(3) created-date(4) created-time(5)
@@ -4823,9 +4859,9 @@ t_t178() {
   local cengine aengine
   cengine=$(printf '%s\n' "$crow" | awk '{print $8}')
   aengine=$(printf '%s\n' "$arow" | awk '{print $8}')
-  if [ "$cengine" != "claude" ] || [ "$aengine" != "agy" ]; then
+  if [ "$cengine" != "claude" ] || [ "$aengine" != "antigravity" ]; then
     cleanup_job "$aid"; cleanup_job "$cid"
-    rec T178 FAIL "ENGINE cells wrong (claude [$cengine] agy [$aengine]): $crow | $arow"
+    rec T178 FAIL "ENGINE cells wrong (claude [$cengine] antigravity [$aengine]): $crow | $arow"
     return
   fi
 
@@ -4838,7 +4874,7 @@ t_t178() {
   fi
   if printf '%s\n' "$out" | grep -Eq "^${aid} "; then
     cleanup_job "$aid"; cleanup_job "$cid"
-    rec T178 FAIL "list --engine claude leaked an agy row: $out"
+    rec T178 FAIL "list --engine claude leaked an antigravity row: $out"
     return
   fi
   if ! printf '%s\n' "$out" | grep -Eq "^${cid} "; then
@@ -4847,21 +4883,21 @@ t_t178() {
     return
   fi
 
-  # --engine agy keeps the agy row (and any legacy rows) but hides claude.
-  out=$(ar list --engine agy 2>&1); rc=$?
+  # --engine antigravity keeps the antigravity row (and any legacy rows) but hides claude.
+  out=$(ar list --engine antigravity 2>&1); rc=$?
   if [ $rc -ne 0 ]; then
     cleanup_job "$aid"; cleanup_job "$cid"
-    rec T178 FAIL "list --engine agy exited $rc: $out"
+    rec T178 FAIL "list --engine antigravity exited $rc: $out"
     return
   fi
   if printf '%s\n' "$out" | grep -Eq "^${cid} "; then
     cleanup_job "$aid"; cleanup_job "$cid"
-    rec T178 FAIL "list --engine agy leaked a claude row: $out"
+    rec T178 FAIL "list --engine antigravity leaked a claude row: $out"
     return
   fi
   if ! printf '%s\n' "$out" | grep -Eq "^${aid} "; then
     cleanup_job "$aid"; cleanup_job "$cid"
-    rec T178 FAIL "list --engine agy hid the agy row: $out"
+    rec T178 FAIL "list --engine antigravity hid the antigravity row: $out"
     return
   fi
 
@@ -4877,16 +4913,16 @@ t_t178() {
     *) cleanup_job "$aid"; cleanup_job "$cid"; rec T178 FAIL "wrong error for unknown engine: $out"; return ;;
   esac
   case "$out" in
-    *agy*claude*|*claude*agy*) ;;
+    *antigravity*claude*|*claude*antigravity*) ;;
     *) cleanup_job "$aid"; cleanup_job "$cid"; rec T178 FAIL "error must list valid engines: $out"; return ;;
   esac
 
   cleanup_job "$aid"; cleanup_job "$cid"
-  rec T178 PASS "list shows ENGINE column between ACTIVITY and PROMPT; --engine claude/agy filter; unknown engine is a 400 listing valid engines"
+  rec T178 PASS "list shows ENGINE column between ACTIVITY and PROMPT; --engine claude/antigravity filter; unknown engine is a 400 listing valid engines"
 }
 
 # T179: claude watch/events SSE -- `watch` streams the claude log and reports
-# the done transition (exit 0) exactly like agy (T112 pattern).
+# the done transition (exit 0) exactly like antigravity (T112 pattern).
 t_t179() {
   local id out rc
   start_job "FAKE_SLEEP=1 claude watch done" --engine claude
@@ -4911,8 +4947,8 @@ t_t179() {
   rec T179 PASS "claude watch streams the log and exits 0 for a done job (job $id)"
 }
 
-# T180: table-driven agy-vs-claude parity (S1). The SAME scenario list
-# runs against the fake agy (no --engine) and the fake claude (--engine
+# T180: table-driven antigravity-vs-claude parity (S1). The SAME scenario list
+# runs against the fake antigravity (no --engine) and the fake claude (--engine
 # claude); each scenario reduces to a canonical engine-agnostic signature
 # (final statuses, result presence + exit code, kill return code + final
 # status, retry outcome + retry count, SSE event kinds). The two engines must
@@ -5024,9 +5060,9 @@ t_t180() {
   psig=$(parity_sig_done "--engine claude"); psig="$psig|$(parity_sig_kill "--engine claude")"
   psig="$psig|$(parity_sig_retry "--engine claude")"; psig="$psig|$(parity_sig_events "--engine claude")"
   if [ "$esig" = "$psig" ]; then
-    rec T180 PASS "agy and claude produce identical job signatures for done/kill/retry/events: agy[$esig] claude[$psig]"
+    rec T180 PASS "antigravity and claude produce identical job signatures for done/kill/retry/events: antigravity[$esig] claude[$psig]"
   else
-    rec T180 FAIL "agy/claude signatures differ: agy[$esig] claude[$psig]"
+    rec T180 FAIL "antigravity/claude signatures differ: antigravity[$esig] claude[$psig]"
   fi
 }
 
@@ -5034,16 +5070,16 @@ t_t180() {
 # /api/v1/capabilities endpoint reports the claude (stream-json) engine's
 # job endpoints (job.list, job.kill, job.result, workspace.*) native, exactly
 # because the black-box suite drives them end to end (T172-T180). Also
-# asserts agy declares the same set native (parity). Since S2, every
+# asserts antigravity declares the same set native (parity). Since S2, every
 # job control endpoint the emulation layer fronts is declared emulated (never
 # unsupported) for BOTH engines: claude interrupt/pause/fork/compact/revert,
-# message, and agy pause/fork/compact/revert -- so no /api/v1/jobs control
+# message, and antigravity pause/fork/compact/revert -- so no /api/v1/jobs control
 # route can answer 501 because of the engine.
 t_t181() {
-  local body agy_claude claude_joblist claude_jobkill claude_jobresult claude_ws
-  local agy_joblist agy_jobkill agy_jobresult agy_ws claude_interrupt claude_fork
+  local body antigravity_claude claude_joblist claude_jobkill claude_jobresult claude_ws
+  local antigravity_joblist antigravity_jobkill antigravity_jobresult antigravity_ws claude_interrupt claude_fork
   local claude_pause claude_message claude_compact claude_revert claude_todo
-  local agy_pause agy_fork agy_compact agy_revert agy_todo
+  local antigravity_pause antigravity_fork antigravity_compact antigravity_revert antigravity_todo
   local opencode_joblist opencode_jobkill opencode_jobresult opencode_ws
   local opencode_interrupt opencode_fork opencode_pause opencode_message
   local opencode_compact opencode_revert opencode_todo
@@ -5053,8 +5089,8 @@ t_t181() {
     return
   fi
   # Parse each field with python3; echo NONE for a missing engine/key.
-  read -r agy_joblist agy_jobkill agy_jobresult agy_ws \
-        agy_pause agy_fork agy_compact agy_revert agy_todo \
+  read -r antigravity_joblist antigravity_jobkill antigravity_jobresult antigravity_ws \
+        antigravity_pause antigravity_fork antigravity_compact antigravity_revert antigravity_todo \
         claude_joblist claude_jobkill claude_jobresult claude_ws \
         claude_interrupt claude_fork claude_pause claude_message \
         claude_compact claude_revert claude_todo \
@@ -5071,15 +5107,15 @@ def cap(eng, key):
     return t.get("endpoints", {}).get(key, "NONE")
 def row(eng, keys):
     return " ".join(cap(eng, k) for k in keys)
-agy = row("agy", ["job.list","job.kill","job.result","workspace.*","pause","fork","compact","revert","todo"])
+antigravity = row("antigravity", ["job.list","job.kill","job.result","workspace.*","pause","fork","compact","revert","todo"])
 claude = row("claude", ["job.list","job.kill","job.result","workspace.*","interrupt","fork","pause","a2a.send_message","compact","revert","todo"])
 opencode = row("opencode", ["job.list","job.kill","job.result","workspace.*","interrupt","fork","pause","a2a.send_message","compact","revert","todo"])
-print(agy, claude, opencode)
+print(antigravity, claude, opencode)
 ')
 EOF
-  if [ "$agy_joblist" != "native" ] || [ "$agy_jobkill" != "native" ] \
-     || [ "$agy_jobresult" != "native" ] || [ "$agy_ws" != "native" ]; then
-    rec T181 FAIL "agy capability table does not declare all proven job endpoints native (list=$agy_joblist kill=$agy_jobkill result=$agy_jobresult ws=$agy_ws): $body"
+  if [ "$antigravity_joblist" != "native" ] || [ "$antigravity_jobkill" != "native" ] \
+     || [ "$antigravity_jobresult" != "native" ] || [ "$antigravity_ws" != "native" ]; then
+    rec T181 FAIL "antigravity capability table does not declare all proven job endpoints native (list=$antigravity_joblist kill=$antigravity_jobkill result=$antigravity_jobresult ws=$antigravity_ws): $body"
     return
   fi
   if [ "$claude_joblist" != "native" ] || [ "$claude_jobkill" != "native" ] \
@@ -5102,10 +5138,10 @@ EOF
     rec T181 FAIL "claude capability table must declare the emulated job control endpoints emulated (interrupt=$claude_interrupt fork=$claude_fork pause=$claude_pause message=$claude_message compact=$claude_compact revert=$claude_revert todo=$claude_todo): $body"
     return
   fi
-  if [ "$agy_pause" != "emulated" ] || [ "$agy_fork" != "emulated" ] \
-     || [ "$agy_compact" != "emulated" ] || [ "$agy_revert" != "emulated" ] \
-     || [ "$agy_todo" != "emulated" ]; then
-    rec T181 FAIL "agy capability table must declare the emulated job control endpoints emulated (pause=$agy_pause fork=$agy_fork compact=$agy_compact revert=$agy_revert todo=$agy_todo): $body"
+  if [ "$antigravity_pause" != "emulated" ] || [ "$antigravity_fork" != "emulated" ] \
+     || [ "$antigravity_compact" != "emulated" ] || [ "$antigravity_revert" != "emulated" ] \
+     || [ "$antigravity_todo" != "emulated" ]; then
+    rec T181 FAIL "antigravity capability table must declare the emulated job control endpoints emulated (pause=$antigravity_pause fork=$antigravity_fork compact=$antigravity_compact revert=$antigravity_revert todo=$antigravity_todo): $body"
     return
   fi
   if [ "$opencode_interrupt" != "emulated" ] || [ "$opencode_fork" != "emulated" ] \
@@ -5115,7 +5151,7 @@ EOF
     rec T181 FAIL "opencode capability table must declare the emulated job control endpoints emulated (interrupt=$opencode_interrupt fork=$opencode_fork pause=$opencode_pause message=$opencode_message compact=$opencode_compact revert=$opencode_revert todo=$opencode_todo): $body"
     return
   fi
-  rec T181 PASS "capabilities: agy, claude, and opencode declare job.list/kill/result/workspace.* native; every emulated job-control endpoint (interrupt/pause/message/fork/compact/revert/todo) declared emulated for all"
+  rec T181 PASS "capabilities: antigravity, claude, and opencode declare job.list/kill/result/workspace.* native; every emulated job-control endpoint (interrupt/pause/message/fork/compact/revert/todo) declared emulated for all"
 }
 
 # ---- T182+ : emulated job-control surface (S2) --------------------------
@@ -5123,13 +5159,13 @@ EOF
 # compact/revert/todo) is fronted by the E4 emulation layer for BOTH engines,
 # so no job-control route answers 501 because of the engine. T183-T186 drive
 # them end to end through the `agent-run` client against the private server
-# (fake claude / fake agy). The design decisions under test: interrupt is an
+# (fake claude / fake antigravity). The design decisions under test: interrupt is an
 # emulated process-group SIGTERM->SIGKILL WITHOUT kill bookkeeping (the job
 # stays resumable with `retry`); messages queue to `.engine-message-queue`
 # and are drained into the next turn's prompt (retry.rs / resume_job); fork
 # returns a fresh run/worktree; compact/revert/todo answer usable bodies.
 
-# T183: `interrupt` on a running job (claude and agy) -- the emulated
+# T183: `interrupt` on a running job (claude and antigravity) -- the emulated
 # process-group stop terminates the job without kill bookkeeping, so a retry
 # resumes the (formerly running) job into a fresh turn.
 t_t183() {
@@ -5188,10 +5224,10 @@ t_t183() {
   esac
   cleanup_job "$cid"
 
-  # (b) agy engine
-  start_job "FAKE_HANG agy interrupt target"
+  # (b) antigravity engine
+  start_job "FAKE_HANG antigravity interrupt target"
   if [ "$START_RC" -ne 0 ] || [ -z "$START_JOB_ID" ]; then
-    rec T183 FAIL "start agy interrupt target: $START_OUT"
+    rec T183 FAIL "start antigravity interrupt target: $START_OUT"
     return
   fi
   local aid="$START_JOB_ID"
@@ -5202,37 +5238,37 @@ t_t183() {
   done
   if [ "$st" != "running" ]; then
     cleanup_job "$aid"
-    rec T183 FAIL "agy job never showed running before interrupt (last status: $st)"
+    rec T183 FAIL "antigravity job never showed running before interrupt (last status: $st)"
     return
   fi
   out=$(ar interrupt "$aid" 2>&1); rc=$?
   if [ $rc -ne 0 ]; then
     cleanup_job "$aid"
-    rec T183 FAIL "agy interrupt exited $rc: $out"
+    rec T183 FAIL "antigravity interrupt exited $rc: $out"
     return
   fi
   st=$(wait_state "$aid" terminal 60) || {
     cleanup_job "$aid"
-    rec T183 FAIL "agy interrupt left no terminal state (last: $st)"
+    rec T183 FAIL "antigravity interrupt left no terminal state (last: $st)"
     return
   }
-  out=$(ar retry "$aid" --prompt "agy resumed after interrupt" 2>&1); rc=$?
+  out=$(ar retry "$aid" --prompt "antigravity resumed after interrupt" 2>&1); rc=$?
   if [ $rc -ne 0 ]; then
     cleanup_job "$aid"
-    rec T183 FAIL "agy retry after interrupt exited $rc: $out"
+    rec T183 FAIL "antigravity retry after interrupt exited $rc: $out"
     return
   fi
   case "$out" in
     *"retry launched in background"*) ;;
-    *) cleanup_job "$aid"; rec T183 FAIL "agy retry after interrupt did not launch: $out"; return ;;
+    *) cleanup_job "$aid"; rec T183 FAIL "antigravity retry after interrupt did not launch: $out"; return ;;
   esac
-  st=$(wait_state "$aid" done 60) || { cleanup_job "$aid"; rec T183 FAIL "agy resumed turn not done (last: $st)"; return; }
+  st=$(wait_state "$aid" done 60) || { cleanup_job "$aid"; rec T183 FAIL "antigravity resumed turn not done (last: $st)"; return; }
   cleanup_job "$aid"
 
-  # (c) pause/resume on a live agy job (the E4 per-run flag; never 501)
-  start_job "FAKE_HANG agy pause target"
+  # (c) pause/resume on a live antigravity job (the E4 per-run flag; never 501)
+  start_job "FAKE_HANG antigravity pause target"
   if [ "$START_RC" -ne 0 ] || [ -z "$START_JOB_ID" ]; then
-    rec T183 FAIL "start agy pause target: $START_OUT"
+    rec T183 FAIL "start antigravity pause target: $START_OUT"
     return
   fi
   local pid="$START_JOB_ID"
@@ -5243,44 +5279,44 @@ t_t183() {
   done
   if [ "$st" != "running" ]; then
     cleanup_job "$pid"
-    rec T183 FAIL "agy pause target never showed running (last status: $st)"
+    rec T183 FAIL "antigravity pause target never showed running (last status: $st)"
     return
   fi
   out=$(ar pause "$pid" 2>&1); rc=$?
   if [ $rc -ne 0 ]; then
     cleanup_job "$pid"
-    rec T183 FAIL "agy pause exited $rc: $out"
+    rec T183 FAIL "antigravity pause exited $rc: $out"
     return
   fi
   case "$out" in
     *"paused"*) ;;
-    *) cleanup_job "$pid"; rec T183 FAIL "agy pause did not report paused: $out"; return ;;
+    *) cleanup_job "$pid"; rec T183 FAIL "antigravity pause did not report paused: $out"; return ;;
   esac
   out=$(ar pause "$pid" --paused false 2>&1); rc=$?
   if [ $rc -ne 0 ]; then
     cleanup_job "$pid"
-    rec T183 FAIL "agy resume exited $rc: $out"
+    rec T183 FAIL "antigravity resume exited $rc: $out"
     return
   fi
   case "$out" in
     *"resumed"*) ;;
-    *) cleanup_job "$pid"; rec T183 FAIL "agy resume did not report resumed: $out"; return ;;
+    *) cleanup_job "$pid"; rec T183 FAIL "antigravity resume did not report resumed: $out"; return ;;
   esac
   cleanup_job "$pid"
 
-  rec T183 PASS "interrupt terminates a running claude and agy job (process-group SIGTERM->SIGKILL, no kill bookkeeping) and a retry resumes both; pause/resume answers on a live agy job"
+  rec T183 PASS "interrupt terminates a running claude and antigravity job (process-group SIGTERM->SIGKILL, no kill bookkeeping) and a retry resumes both; pause/resume answers on a live antigravity job"
 }
 
 # T184: `message` on a running job queues to `.engine-message-queue`; on the
 # next turn (interrupt + retry) the queue is drained into the resume prompt
-# and the fake agy delivers a "DELIVERED:<text>" marker. The queue file is
+# and the fake antigravity delivers a "DELIVERED:<text>" marker. The queue file is
 # gone after the drain -- the same contract T171 asserts via a hand-written
 # queue file, here through the real `message` client route.
 t_t184() {
   local st out rc
-  start_job "FAKE_HANG agy message target"
+  start_job "FAKE_HANG antigravity message target"
   if [ "$START_RC" -ne 0 ] || [ -z "$START_JOB_ID" ]; then
-    rec T184 FAIL "start agy message target: $START_OUT"
+    rec T184 FAIL "start antigravity message target: $START_OUT"
     return
   fi
   local id="$START_JOB_ID"
@@ -5292,7 +5328,7 @@ t_t184() {
   done
   if [ "$st" != "running" ]; then
     cleanup_job "$id"
-    rec T184 FAIL "agy message target never showed running (last status: $st)"
+    rec T184 FAIL "antigravity message target never showed running (last status: $st)"
     return
   fi
   local worktree
@@ -5361,7 +5397,7 @@ t_t184() {
   rec T184 PASS "message queues to .engine-message-queue on a running job; the queued text is delivered on the next turn and the queue file is drained (job $id)"
 }
 
-# T185: fork/compact/revert on a done job (claude and agy) answer usable,
+# T185: fork/compact/revert on a done job (claude and antigravity) answer usable,
 # non-501 bodies: fork returns a NEW run id, compact reports compacted, and
 # revert reports reverted/unreverted.
 t_t185() {
@@ -5440,24 +5476,24 @@ t_t185() {
   esac
   cleanup_job "$c2"
 
-  # (c) agy fork/compact/revert
-  start_job "FAKE_SLEEP=1 agy fork compact revert target"
+  # (c) antigravity fork/compact/revert
+  start_job "FAKE_SLEEP=1 antigravity fork compact revert target"
   if [ "$START_RC" -ne 0 ] || [ -z "$START_JOB_ID" ]; then
-    rec T185 FAIL "start agy fork target: $START_OUT"
+    rec T185 FAIL "start antigravity fork target: $START_OUT"
     return
   fi
   local aid="$START_JOB_ID"
-  st=$(wait_state "$aid" done 60) || { cleanup_job "$aid"; rec T185 FAIL "agy fork target not done (last: $st)"; return; }
+  st=$(wait_state "$aid" done 60) || { cleanup_job "$aid"; rec T185 FAIL "antigravity fork target not done (last: $st)"; return; }
   out=$(ar fork "$aid" 2>&1); rc=$?
   if [ $rc -ne 0 ]; then
     cleanup_job "$aid"
-    rec T185 FAIL "agy fork exited $rc: $out"
+    rec T185 FAIL "antigravity fork exited $rc: $out"
     return
   fi
   newid=$(printf '%s\n' "$out" | sed -nE "s/.*as run '([^']+)'.*/\1/p" | head -n1)
   if [ -z "$newid" ]; then
     cleanup_job "$aid"
-    rec T185 FAIL "agy fork did not report the new run id: $out"
+    rec T185 FAIL "antigravity fork did not report the new run id: $out"
     return
   fi
   src_worktree=$(db_field "$aid" "worktree_path")
@@ -5469,13 +5505,13 @@ t_t185() {
   done
   if [ -z "$fw" ]; then
     cleanup_job "$aid"
-    rec T185 FAIL "agy fork produced no fork worktree in $parent (run id $newid): $out"
+    rec T185 FAIL "antigravity fork produced no fork worktree in $parent (run id $newid): $out"
     return
   fi
   cleanup_job "$aid"
   rm -rf "$fw" 2>/dev/null || true
 
-  rec T185 PASS "fork/compact/revert answer non-501 bodies on done claude and agy jobs (fork returns a fresh run/worktree, compact/revert report success)"
+  rec T185 PASS "fork/compact/revert answer non-501 bodies on done claude and antigravity jobs (fork returns a fresh run/worktree, compact/revert report success)"
 }
 
 # T186: `todo` on a done job returns a usable JSON list (empty is fine) for
@@ -5503,30 +5539,30 @@ t_t186() {
   fi
   cleanup_job "$cid"
 
-  start_job "FAKE_SLEEP=1 agy todo target"
+  start_job "FAKE_SLEEP=1 antigravity todo target"
   if [ "$START_RC" -ne 0 ] || [ -z "$START_JOB_ID" ]; then
-    rec T186 FAIL "start agy todo target: $START_OUT"
+    rec T186 FAIL "start antigravity todo target: $START_OUT"
     return
   fi
   local aid="$START_JOB_ID"
-  st=$(wait_state "$aid" done 60) || { cleanup_job "$aid"; rec T186 FAIL "agy todo target not done (last: $st)"; return; }
+  st=$(wait_state "$aid" done 60) || { cleanup_job "$aid"; rec T186 FAIL "antigravity todo target not done (last: $st)"; return; }
   out=$(ar todo "$aid" 2>&1); rc=$?
   if [ $rc -ne 0 ]; then
     cleanup_job "$aid"
-    rec T186 FAIL "agy todo exited $rc: $out"
+    rec T186 FAIL "antigravity todo exited $rc: $out"
     return
   fi
   if ! printf '%s' "$out" | grep -qi "todo item"; then
     cleanup_job "$aid"
-    rec T186 FAIL "agy todo did not report the todo list: $out"
+    rec T186 FAIL "antigravity todo did not report the todo list: $out"
     return
   fi
   cleanup_job "$aid"
-  rec T186 PASS "todo returns a usable todos list for done claude and agy jobs"
+  rec T186 PASS "todo returns a usable todos list for done claude and antigravity jobs"
 }
 
 # T182: claude plan mode argv (S1). A plan-mode claude job must reach
-# the harness with `--permission-mode plan` and WITHOUT the agy-only `--mode`
+# the harness with `--permission-mode plan` and WITHOUT the antigravity-only `--mode`
 # flag (the live failure: real claude 2.1.322 exited with
 # `error: unknown option '--mode'` and every claude job failed). Also: the
 # normal-mode claude argv carries no --permission-mode at all, and every
@@ -5577,7 +5613,7 @@ t_t182() {
   case "$line" in
     *--mode*|*$'\t--mode'*)
       cleanup_job "$id"
-      rec T182 FAIL "claude plan argv carried the agy-only --mode flag: $line"
+      rec T182 FAIL "claude plan argv carried the antigravity-only --mode flag: $line"
       return
       ;;
   esac
@@ -5585,7 +5621,7 @@ t_t182() {
   # rejects it with `error: unknown option '--mode'`).
   if printf '%s' "$line" | tr '\t' ' ' | grep -q -- "--mode "; then
     cleanup_job "$id"
-    rec T182 FAIL "claude plan argv carried the agy-only --mode flag: $line"
+    rec T182 FAIL "claude plan argv carried the antigravity-only --mode flag: $line"
     return
   fi
   case "$line" in
@@ -5811,7 +5847,7 @@ t_t189() {
 # for the job surface, and `permissions` is unsupported-by-design for both
 # (never a 501). Complements T181 (which proves the job control keys).
 t_t190() {
-  local body agy_ws agy_todo agy_perm agy_msg agy_inject agy_ss agy_st agy_sr agy_sl agy_sm
+  local body antigravity_ws antigravity_todo antigravity_perm antigravity_msg antigravity_inject antigravity_ss antigravity_st antigravity_sr antigravity_sl antigravity_sm
   local claude_ws claude_todo claude_perm claude_msg claude_inject claude_ss claude_st claude_sr claude_sl claude_sm
   local opencode_ws opencode_todo opencode_perm opencode_msg opencode_inject opencode_ss opencode_st opencode_sr opencode_sl opencode_sm
   body=$(curl -s --max-time 10 "http://127.0.0.1:$PORT/api/v1/capabilities")
@@ -5819,7 +5855,7 @@ t_t190() {
     rec T190 FAIL "capabilities endpoint returned no/invalid JSON: $body"
     return
   fi
-  read -r agy_ws agy_todo agy_perm agy_msg agy_inject agy_ss agy_st agy_sr agy_sl agy_sm \
+  read -r antigravity_ws antigravity_todo antigravity_perm antigravity_msg antigravity_inject antigravity_ss antigravity_st antigravity_sr antigravity_sl antigravity_sm \
         claude_ws claude_todo claude_perm claude_msg claude_inject claude_ss claude_st claude_sr claude_sl claude_sm \
         opencode_ws opencode_todo opencode_perm opencode_msg opencode_inject opencode_ss opencode_st opencode_sr opencode_sl opencode_sm <<EOF
 $(printf '%s' "$body" | python3 -c '
@@ -5831,7 +5867,7 @@ def cap(eng, key):
     if not t: return "NONE"
     return t.get("endpoints", {}).get(key, "NONE")
 keys = ["workspace.*","todo","permissions","a2a.send_message","a2a.inject","session.start","session.stop","session.restart","session.log","session.message"]
-print(" ".join(row for eng in ("agy","claude","opencode") for key in keys for row in [cap(eng, key)]))
+print(" ".join(row for eng in ("antigravity","claude","opencode") for key in keys for row in [cap(eng, key)]))
 ')
 EOF
   # Complete endpoint presence: every one of the 22 static keys must be in
@@ -5855,25 +5891,25 @@ print(" ".join(bad))
     return
   fi
   # Exact labels for the no-route / control surfaces not covered by T181.
-  if [ "$agy_ws" != "native" ] || [ "$claude_ws" != "native" ] || [ "$opencode_ws" != "native" ]; then
-    rec T190 FAIL "workspace.* must be native for all (agy=$agy_ws claude=$claude_ws opencode=$opencode_ws)"
+  if [ "$antigravity_ws" != "native" ] || [ "$claude_ws" != "native" ] || [ "$opencode_ws" != "native" ]; then
+    rec T190 FAIL "workspace.* must be native for all (antigravity=$antigravity_ws claude=$claude_ws opencode=$opencode_ws)"
     return
   fi
-  if [ "$agy_todo" != "emulated" ] || [ "$claude_todo" != "emulated" ] || [ "$opencode_todo" != "emulated" ]; then
-    rec T190 FAIL "todo must be emulated for all (agy=$agy_todo claude=$claude_todo opencode=$opencode_todo)"
+  if [ "$antigravity_todo" != "emulated" ] || [ "$claude_todo" != "emulated" ] || [ "$opencode_todo" != "emulated" ]; then
+    rec T190 FAIL "todo must be emulated for all (antigravity=$antigravity_todo claude=$claude_todo opencode=$opencode_todo)"
     return
   fi
-  if [ "$agy_msg" != "emulated" ] || [ "$claude_msg" != "emulated" ] || [ "$opencode_msg" != "emulated" ]; then
-    rec T190 FAIL "a2a.send_message must be emulated for the job surface (agy=$agy_msg claude=$claude_msg opencode=$opencode_msg)"
+  if [ "$antigravity_msg" != "emulated" ] || [ "$claude_msg" != "emulated" ] || [ "$opencode_msg" != "emulated" ]; then
+    rec T190 FAIL "a2a.send_message must be emulated for the job surface (antigravity=$antigravity_msg claude=$claude_msg opencode=$opencode_msg)"
     return
   fi
   # a2a.inject is native for all (the harness puts queued A2A messages into
   # the model context; design §7.14).
-  if [ "$agy_inject" != "native" ] || [ "$claude_inject" != "native" ] || [ "$opencode_inject" != "native" ]; then
-    rec T190 FAIL "a2a.inject must be native for all (agy=$agy_inject claude=$claude_inject opencode=$opencode_inject)"
+  if [ "$antigravity_inject" != "native" ] || [ "$claude_inject" != "native" ] || [ "$opencode_inject" != "native" ]; then
+    rec T190 FAIL "a2a.inject must be native for all (antigravity=$antigravity_inject claude=$claude_inject opencode=$opencode_inject)"
     return
   fi
-  # claude drives sessions natively (PTY adapter); agy and opencode have no native
+  # claude drives sessions natively (PTY adapter); antigravity and opencode have no native
   # supervisor PTY adapter wired inside the engine, so their session.* keys report emulated (the E4 session surface).
   if [ "$claude_ss" != "native" ] || [ "$claude_st" != "native" ] \
      || [ "$claude_sr" != "native" ] || [ "$claude_sl" != "native" ] \
@@ -5881,10 +5917,10 @@ print(" ".join(bad))
     rec T190 FAIL "claude session.* must be native (start=$claude_ss stop=$claude_st restart=$claude_sr log=$claude_sl message=$claude_sm)"
     return
   fi
-  if [ "$agy_ss" != "emulated" ] || [ "$agy_st" != "emulated" ] \
-     || [ "$agy_sr" != "emulated" ] || [ "$agy_sl" != "emulated" ] \
-     || [ "$agy_sm" != "emulated" ]; then
-    rec T190 FAIL "agy session.* must be emulated (start=$agy_ss stop=$agy_st restart=$agy_sr log=$agy_sl message=$agy_sm)"
+  if [ "$antigravity_ss" != "emulated" ] || [ "$antigravity_st" != "emulated" ] \
+     || [ "$antigravity_sr" != "emulated" ] || [ "$antigravity_sl" != "emulated" ] \
+     || [ "$antigravity_sm" != "emulated" ]; then
+    rec T190 FAIL "antigravity session.* must be emulated (start=$antigravity_ss stop=$antigravity_st restart=$antigravity_sr log=$antigravity_sl message=$antigravity_sm)"
     return
   fi
   if [ "$opencode_ss" != "emulated" ] || [ "$opencode_st" != "emulated" ] \
@@ -5895,42 +5931,42 @@ print(" ".join(bad))
   fi
   # permissions: unsupported-by-design (headless auto-approve) for all --
   # never a 501.
-  if [ "$agy_perm" != "unsupported" ] || [ "$claude_perm" != "unsupported" ] || [ "$opencode_perm" != "unsupported" ]; then
-    rec T190 FAIL "permissions must be unsupported for all (agy=$agy_perm claude=$claude_perm opencode=$opencode_perm)"
+  if [ "$antigravity_perm" != "unsupported" ] || [ "$claude_perm" != "unsupported" ] || [ "$opencode_perm" != "unsupported" ]; then
+    rec T190 FAIL "permissions must be unsupported for all (antigravity=$antigravity_perm claude=$claude_perm opencode=$opencode_perm)"
     return
   fi
-  rec T190 PASS "capabilities: all three engines report the full 22-key table; workspace.*/a2a.inject native, todo/a2a.send_message emulated, claude session.* native, agy/opencode session.* emulated, permissions unsupported"
+  rec T190 PASS "capabilities: all three engines report the full 22-key table; workspace.*/a2a.inject native, todo/a2a.send_message emulated, claude session.* native, antigravity/opencode session.* emulated, permissions unsupported"
 }
 
-# T191: an EXPLICIT `--engine agy` selects the agy driver and the row carries
-# engine=agy -- the same visible effect as the default, but driven through the
+# T191: an EXPLICIT `--engine antigravity` selects the antigravity driver and the row carries
+# engine=antigravity -- the same visible effect as the default, but driven through the
 # explicit flag (the claude explicit-flag path is covered by T172/T182).
 t_t191() {
   local id out engine st
-  start_job "FAKE_SLEEP=1 engine agy explicit" --engine agy
+  start_job "FAKE_SLEEP=1 engine antigravity explicit" --engine antigravity
   if [ "$START_RC" -ne 0 ] || [ -z "$START_JOB_ID" ]; then
-    rec T191 FAIL "start --engine agy: $START_OUT"
+    rec T191 FAIL "start --engine antigravity: $START_OUT"
     return
   fi
   id="$START_JOB_ID"
   engine=$(db_field "$id" "engine")
-  if [ "$engine" != "agy" ]; then
+  if [ "$engine" != "antigravity" ]; then
     cleanup_job "$id"
-    rec T191 FAIL "db engine expected 'agy' for explicit --engine agy, got '$engine'"
+    rec T191 FAIL "db engine expected 'antigravity' for explicit --engine antigravity, got '$engine'"
     return
   fi
   st=$(wait_state "$id" done 60) || {
     cleanup_job "$id"
-    rec T191 FAIL "agy job did not reach done (last status: $st)"
+    rec T191 FAIL "antigravity job did not reach done (last status: $st)"
     return
   }
   out=$(ar result "$id" 2>&1)
   case "$out" in
     *FAKE-DONE*) ;;
-    *) cleanup_job "$id"; rec T191 FAIL "agy --engine agy result missing FAKE-DONE: $out"; return ;;
+    *) cleanup_job "$id"; rec T191 FAIL "antigravity --engine antigravity result missing FAKE-DONE: $out"; return ;;
   esac
   cleanup_job "$id"
-  rec T191 PASS "explicit --engine agy runs the agy driver; db engine=agy and FAKE-DONE result (job $id)"
+  rec T191 PASS "explicit --engine antigravity runs the antigravity driver; db engine=antigravity and FAKE-DONE result (job $id)"
 }
 
 # ==============================================================================
@@ -5962,7 +5998,7 @@ EOF
       HOME="$FAKE_HOME" \
       KUBEADP_API_ALLOW_UNAUTHENTICATED=true \
       KUBEADP_API_ALLOW_OPEN=true \
-      KUBEADP_AGY_HOME="$FAKE_HOME" \
+      KUBEADP_ANTIGRAVITY_HOME="$FAKE_HOME" \
       KUBEADP_SANDBOX_HOME="$FAKE_HOME" \
       GIT_AUTHOR_NAME="$GIT_AUTHOR_NAME" \
       GIT_AUTHOR_EMAIL="$GIT_AUTHOR_EMAIL" \
@@ -5971,7 +6007,7 @@ EOF
       AGENT_RUN_API_LISTEN="127.0.0.1:$PORT" \
       AGENT_RUN_WORKSPACE_ROOT="$WORKSPACE" \
       AGENT_RUN_STATE_ROOT="$STATE_ROOT" \
-      AGENT_RUN_AGY_PATH="$FAKE_AGY" \
+      AGENT_RUN_ANTIGRAVITY_PATH="$FAKE_ANTIGRAVITY" \
       AGENT_RUN_CLAUDE_PATH="$FAKE_CLAUDE" \
       AGENT_RUN_JOBS_DIR_NAME=".agent-jobs" \
       AGENT_RUN_MAX_PARALLEL=3 \
@@ -5989,8 +6025,8 @@ EOF
   CUR_SERVER_LOG="$TMPROOT/server-instr.log"
   wait_for_server "$TMPROOT/server-instr.log"
 
-  # Default engine is agy -> witnesses land in the agy AGENTS.md.
-  start_job "FAKE_SLEEP=1 t192 agy instructions"
+  # Default engine is antigravity -> witnesses land in the antigravity AGENTS.md.
+  start_job "FAKE_SLEEP=1 t192 antigravity instructions"
   if [ "$START_RC" -ne 0 ] || [ -z "$START_JOB_ID" ]; then
     stop_server; start_server; wait_for_server
     rec T192 FAIL "start failed (rc $START_RC): $START_OUT"
@@ -6008,7 +6044,7 @@ EOF
   if [ ! -f "$agents" ]; then
     cleanup_job "$id"
     stop_server; start_server; wait_for_server
-    rec T192 FAIL "agy AGENTS.md not materialised at $agents"
+    rec T192 FAIL "antigravity AGENTS.md not materialised at $agents"
     return
   fi
   local text gi pi
@@ -6016,7 +6052,7 @@ EOF
   if [[ "$text" != *"GLOBAL-RULE-192"* ]] || [[ "$text" != *"PROJECT-RULE-192"* ]]; then
     cleanup_job "$id"
     stop_server; start_server; wait_for_server
-    rec T192 FAIL "agy AGENTS.md lacks global/project rules: $text"
+    rec T192 FAIL "antigravity AGENTS.md lacks global/project rules: $text"
     return
   fi
   gi=$(grep -n "GLOBAL-RULE-192" "$agents" | head -n1 | cut -d: -f1)
@@ -6030,7 +6066,7 @@ EOF
   cleanup_job "$id"
   # restore the standard server
   stop_server; start_server; wait_for_server
-  rec T192 PASS "agy job materialised global + per-project rules into AGENTS.md, project appended last (job $id)"
+  rec T192 PASS "antigravity job materialised global + per-project rules into AGENTS.md, project appended last (job $id)"
 }
 
 t_t193() {
@@ -6056,7 +6092,7 @@ EOF
       HOME="$FAKE_HOME" \
       KUBEADP_API_ALLOW_UNAUTHENTICATED=true \
       KUBEADP_API_ALLOW_OPEN=true \
-      KUBEADP_AGY_HOME="$FAKE_HOME" \
+      KUBEADP_ANTIGRAVITY_HOME="$FAKE_HOME" \
       KUBEADP_SANDBOX_HOME="$FAKE_HOME" \
       GIT_AUTHOR_NAME="$GIT_AUTHOR_NAME" \
       GIT_AUTHOR_EMAIL="$GIT_AUTHOR_EMAIL" \
@@ -6065,7 +6101,7 @@ EOF
       AGENT_RUN_API_LISTEN="127.0.0.1:$PORT" \
       AGENT_RUN_WORKSPACE_ROOT="$WORKSPACE" \
       AGENT_RUN_STATE_ROOT="$STATE_ROOT" \
-      AGENT_RUN_AGY_PATH="$FAKE_AGY" \
+      AGENT_RUN_ANTIGRAVITY_PATH="$FAKE_ANTIGRAVITY" \
       AGENT_RUN_CLAUDE_PATH="$FAKE_CLAUDE" \
       AGENT_RUN_JOBS_DIR_NAME=".agent-jobs" \
       AGENT_RUN_MAX_PARALLEL=3 \
@@ -6150,7 +6186,7 @@ EOF
       HOME="$FAKE_HOME" \
       KUBEADP_API_ALLOW_UNAUTHENTICATED=true \
       KUBEADP_API_ALLOW_OPEN=true \
-      KUBEADP_AGY_HOME="$FAKE_HOME" \
+      KUBEADP_ANTIGRAVITY_HOME="$FAKE_HOME" \
       KUBEADP_SANDBOX_HOME="$FAKE_HOME" \
       GIT_AUTHOR_NAME="$GIT_AUTHOR_NAME" \
       GIT_AUTHOR_EMAIL="$GIT_AUTHOR_EMAIL" \
@@ -6159,7 +6195,7 @@ EOF
       AGENT_RUN_API_LISTEN="127.0.0.1:$PORT" \
       AGENT_RUN_WORKSPACE_ROOT="$WORKSPACE" \
       AGENT_RUN_STATE_ROOT="$STATE_ROOT" \
-      AGENT_RUN_AGY_PATH="$FAKE_AGY" \
+      AGENT_RUN_ANTIGRAVITY_PATH="$FAKE_ANTIGRAVITY" \
       AGENT_RUN_CLAUDE_PATH="$FAKE_CLAUDE" \
       AGENT_RUN_JOBS_DIR_NAME=".agent-jobs" \
       AGENT_RUN_MAX_PARALLEL=3 \
@@ -6217,11 +6253,11 @@ teardown() {
   TEARDOWN_DONE=1
   local rc=$?
   stop_server
-  # kill any leftover fake agy/claude processes spawned under the temp root
-  pkill -f "$TMPROOT/fake-agy.sh" 2>/dev/null || true
+  # kill any leftover fake antigravity/claude processes spawned under the temp root
+  pkill -f "$TMPROOT/fake-antigravity.sh" 2>/dev/null || true
   pkill -f "$TMPROOT/fake-claude.sh" 2>/dev/null || true
   sleep 0.5
-  pkill -KILL -f "$TMPROOT/fake-agy.sh" 2>/dev/null || true
+  pkill -KILL -f "$TMPROOT/fake-antigravity.sh" 2>/dev/null || true
   pkill -KILL -f "$TMPROOT/fake-claude.sh" 2>/dev/null || true
   if [ "${KEEP:-0}" = "1" ]; then
     echo "KEEP=1: leaving temp root at $TMPROOT (server log: $SERVER_LOG, results: $RESULTS)"

@@ -66,3 +66,11 @@ internal/opencode-app/dist/
 /*_token
 /*_token.*
 ui/node_modules
+tests/stress/reports/
+tests/ui/.generated/
+
+# Tracked sources that the patterns above would otherwise swallow
+!src/kubeadp-agent/src/bin/
+!src/kubeadp-agent/src/bin/*.rs
+!src/kubeadp-agent/tests/sandbox/cases/R06_secret.sh
+!src/kubeadp-agent/tests/sandbox/py/read_secret.py

@@ -11,7 +11,7 @@ describe('Layout sidebar accessibility and collapsed navigation', () => {
     window.fetch = vi.fn(async () => new Response(JSON.stringify({ namespaces: ['default'], version: 'v1' }), { status: 200 })) as unknown as typeof fetch;
   });
 
-  it('has aria-labels on toggle buttons and includes Sessions link when collapsed', () => {
+  it('has aria-labels on toggle buttons and no Sessions entry when collapsed', () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={qc}>
@@ -30,7 +30,7 @@ describe('Layout sidebar accessibility and collapsed navigation', () => {
     expect(screen.getByRole('button', { name: 'Open navigation menu' })).toBeInTheDocument();
 
     fireEvent.click(collapseBtn);
-    const sessionsLink = screen.getByTitle('Sessions');
-    expect(sessionsLink).toHaveAttribute('href', '/sessions');
+    // The global Sessions page is gone: no Sessions entry in the sidebar
+    expect(screen.queryByTitle('Sessions')).not.toBeInTheDocument();
   });
 });

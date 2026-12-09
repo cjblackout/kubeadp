@@ -40,8 +40,8 @@ const (
 type QuotaWindow struct {
 	Name             string              `json:"name,omitempty"`
 	Group            string              `json:"group,omitempty"`
-	UsedPercent      float64             `json:"used_percent,omitempty"`
-	RemainingPercent float64             `json:"remaining_percent,omitempty"`
+	UsedPercent      float64             `json:"used_percent"`
+	RemainingPercent float64             `json:"remaining_percent"`
 	ResetsAt         string              `json:"resets_at,omitempty"`
 	ProviderStatus   QuotaProviderStatus `json:"provider_status,omitempty"`
 }
@@ -61,12 +61,12 @@ type QuotaSnapshot struct {
 // QuotaDecision is the worker's evaluation of the provider snapshot.
 type QuotaDecision struct {
 	Mode          string   `json:"mode,omitempty"`
-	Allowed       bool     `json:"allowed,omitempty"`
-	WouldDeny     bool     `json:"would_deny,omitempty"`
+	Allowed       bool     `json:"allowed"`
+	WouldDeny     bool     `json:"would_deny"`
 	Reasons       []string `json:"reasons,omitempty"`
-	CanUsePercent float64  `json:"can_use_percent,omitempty"`
-	Stale         bool     `json:"stale,omitempty"`
-	Refreshed     bool     `json:"refreshed,omitempty"`
+	CanUsePercent float64  `json:"can_use_percent"`
+	Stale         bool     `json:"stale"`
+	Refreshed     bool     `json:"refreshed"`
 }
 
 // RefreshQuotaRequest is the optional body of POST /api/v1/quota/refresh.

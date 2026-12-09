@@ -1,8 +1,8 @@
 //! `agent-run models` -- list the model names `start --model` accepts, by
-//! asking the server's own `agy` to print them.
+//! asking the server's own `antigravity` to print them.
 //!
 //! The child inherits the server environment (including `HOME`) with the
-//! job-runner proxy settings applied (`apply_proxy`), same as a job's agy.
+//! job-runner proxy settings applied (`apply_proxy`), same as a job's antigravity.
 
 use std::io::Read;
 use std::process::Command;
@@ -15,12 +15,12 @@ use crate::core::args::ModelsArgs;
 use crate::core::config::Config;
 use crate::core::output::CommandOutput;
 
-/// `agy models` is expected to finish quickly; 30 s is generous but
+/// `antigravity models` is expected to finish quickly; 30 s is generous but
 /// guarantees we never hang the caller forever.
-const AGY_MODELS_TIMEOUT: Duration = Duration::from_secs(30);
+const ANTIGRAVITY_MODELS_TIMEOUT: Duration = Duration::from_secs(30);
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
-/// `agy models` prints a progress line first (e.g. "Fetching available
+/// `antigravity models` prints a progress line first (e.g. "Fetching available
 /// models...") and then one line per model: `<id>\t<label>`. Lines without a
 /// TAB are not model lines and are dropped; blank lines and CRLF endings are
 /// tolerated.
@@ -40,21 +40,73 @@ pub fn parse_models(stdout: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Spawns `<config.agy_path> models` (with the job-runner proxy settings
-/// applied via `apply_proxy`), waits up to `AGY_MODELS_TIMEOUT` (killing the
+/// Spawns `<config.antigravity_path> models` (with the job-runner proxy settings
+/// applied via `apply_proxy`), waits up to `ANTIGRAVITY_MODELS_TIMEOUT` (killing the
 /// child on timeout) and returns `(stdout, trimmed stderr)`. Fails (never
 /// panics) on spawn failure, timeout, or non-zero exit, including the trimmed
 /// stderr in the error text.
-fn run_agy_models(config: &Config) -> Result<(String, String)> {
-    let agy = config.agy_path.to_string_lossy().to_string();
-    let mut cmd = Command::new(&config.agy_path);
+type AntigravityModelsResult = Result<(String, String), String>;
+type AntigravityModelsCacheMap =
+    std::collections::HashMap<std::path::PathBuf, (Instant, AntigravityModelsResult)>;
+
+static ANTIGRAVITY_MODELS_FLIGHT: std::sync::OnceLock<std::sync::Mutex<()>> =
+    std::sync::OnceLock::new();
+static ANTIGRAVITY_MODELS_CACHE: std::sync::OnceLock<std::sync::Mutex<AntigravityModelsCacheMap>> =
+    std::sync::OnceLock::new();
+
+fn run_antigravity_models(config: &Config) -> Result<(String, String)> {
+    let key = config.antigravity_path.clone();
+    let now = Instant::now();
+    {
+        let cache = ANTIGRAVITY_MODELS_CACHE
+            .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some((expires_at, res)) = cache.get(&key) {
+            if *expires_at > now {
+                return res.clone().map_err(|e| anyhow::anyhow!("{e}"));
+            }
+        }
+    }
+    let _flight = ANTIGRAVITY_MODELS_FLIGHT
+        .get_or_init(|| std::sync::Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
+    {
+        let cache = ANTIGRAVITY_MODELS_CACHE
+            .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some((expires_at, res)) = cache.get(&key) {
+            if *expires_at > now {
+                return res.clone().map_err(|e| anyhow::anyhow!("{e}"));
+            }
+        }
+    }
+    let res = run_antigravity_models_uncached(config);
+    let (cached, ttl) = match &res {
+        Ok(v) => (Ok(v.clone()), Duration::from_secs(60)),
+        Err(e) => (Err(e.to_string()), Duration::from_secs(15)),
+    };
+    ANTIGRAVITY_MODELS_CACHE
+        .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(key, (Instant::now() + ttl, cached));
+    res
+}
+
+fn run_antigravity_models_uncached(config: &Config) -> Result<(String, String)> {
+    let antigravity = config.antigravity_path.to_string_lossy().to_string();
+    let mut cmd = Command::new(&config.antigravity_path);
     cmd.arg("models")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
     crate::core::proxy::apply_proxy(&mut cmd, Some(config), None);
-    let mut child = crate::core::spawn::spawn_command_tracked(&mut cmd, "`agy models`")
-        .with_context(|| format!("failed to spawn `{agy} models`"))?;
+    let mut child = crate::core::spawn::spawn_command_tracked(&mut cmd, "`antigravity models`")
+        .with_context(|| format!("failed to spawn `{antigravity} models`"))?;
     // Register the child so the in-server zombie reaper (PID 1) can never
     // steal this helper's exit status between the `try_wait()` polls; on the
     // rare TOCTOU ECHILD the status is handed back from the reaper's stash.
@@ -62,7 +114,7 @@ fn run_agy_models(config: &Config) -> Result<(String, String)> {
     let mut stdout_pipe = child.stdout.take().context("piped stdout")?;
     let mut stderr_pipe = child.stderr.take().context("piped stderr")?;
 
-    let deadline = Instant::now() + AGY_MODELS_TIMEOUT;
+    let deadline = Instant::now() + ANTIGRAVITY_MODELS_TIMEOUT;
     let (status, timed_out) = loop {
         // Recover an ECHILD (the reaper won the TOCTOU race) into its stashed
         // exit status; a genuine wait error still propagates unchanged.
@@ -70,7 +122,7 @@ fn run_agy_models(config: &Config) -> Result<(String, String)> {
             Ok(status) => status,
             Err(e) => match tracked.recover_echild(&e) {
                 Some(status) => Some(status),
-                None => return Err(anyhow::anyhow!("`agy models` wait: {e}")),
+                None => return Err(anyhow::anyhow!("`antigravity models` wait: {e}")),
             },
         };
         match poll_status {
@@ -89,18 +141,18 @@ fn run_agy_models(config: &Config) -> Result<(String, String)> {
     let mut stdout_buf = Vec::new();
     stdout_pipe
         .read_to_end(&mut stdout_buf)
-        .context("failed to read `agy models` stdout")?;
+        .context("failed to read `antigravity models` stdout")?;
     let mut stderr_buf = Vec::new();
     stderr_pipe
         .read_to_end(&mut stderr_buf)
-        .context("failed to read `agy models` stderr")?;
+        .context("failed to read `antigravity models` stderr")?;
     let stdout = String::from_utf8_lossy(&stdout_buf).to_string();
     let stderr = String::from_utf8_lossy(&stderr_buf).trim().to_string();
 
     if timed_out {
         anyhow::bail!(
-            "`{agy} models` timed out after {} s{}",
-            AGY_MODELS_TIMEOUT.as_secs(),
+            "`{antigravity} models` timed out after {} s{}",
+            ANTIGRAVITY_MODELS_TIMEOUT.as_secs(),
             if stderr.is_empty() {
                 String::new()
             } else {
@@ -108,23 +160,23 @@ fn run_agy_models(config: &Config) -> Result<(String, String)> {
             }
         );
     }
-    let status = status.ok_or_else(|| anyhow::anyhow!("`{agy} models` exited unexpectedly"))?;
+    let status =
+        status.ok_or_else(|| anyhow::anyhow!("`{antigravity} models` exited unexpectedly"))?;
     if !status.success() {
         anyhow::bail!(
-            "`{agy} models` exited with code {}: {stderr}",
+            "`{antigravity} models` exited with code {}: {stderr}",
             crate::core::runner::exit_code_from_status(status)
         );
     }
     Ok((stdout, stderr))
 }
 
-pub fn run(config: &Config, args: &ModelsArgs) -> Result<CommandOutput> {
-    let _ = args;
-    let (stdout, stderr) = run_agy_models(config)?;
+pub fn list_antigravity_models(config: &Config) -> Result<Vec<(String, String)>> {
+    let (stdout, stderr) = run_antigravity_models(config)?;
     let models = parse_models(&stdout);
     if models.is_empty() {
         anyhow::bail!(
-            "`agy models` produced no model lines (stderr: {}): {}",
+            "`antigravity models` produced no model lines (stderr: {}): {}",
             if stderr.is_empty() {
                 "<empty>".to_string()
             } else {
@@ -133,7 +185,10 @@ pub fn run(config: &Config, args: &ModelsArgs) -> Result<CommandOutput> {
             stdout.trim()
         );
     }
+    Ok(models)
+}
 
+pub fn format_models_output(models: Vec<(String, String)>) -> CommandOutput {
     // Aligned table header: `MODEL  LABEL` (id column width from the data).
     let id_width = models
         .iter()
@@ -154,7 +209,13 @@ pub fn run(config: &Config, args: &ModelsArgs) -> Result<CommandOutput> {
         .collect();
     output.data["models"] = json!(model_entries);
 
-    Ok(output)
+    output
+}
+
+pub fn run(config: &Config, args: &ModelsArgs) -> Result<CommandOutput> {
+    let _ = args;
+    let models = list_antigravity_models(config)?;
+    Ok(format_models_output(models))
 }
 
 #[cfg(test)]
@@ -163,16 +224,16 @@ mod tests {
 
     use super::*;
 
-    fn write_fake_agy(dir: &std::path::Path, script: &str) -> std::path::PathBuf {
-        let agy = dir.join("agy");
-        crate::core::spawn::write_executable_script(&agy, script).unwrap();
-        agy
+    fn write_fake_antigravity(dir: &std::path::Path, script: &str) -> std::path::PathBuf {
+        let antigravity = dir.join("antigravity");
+        crate::core::spawn::write_executable_script(&antigravity, script).unwrap();
+        antigravity
     }
 
-    fn config_with_agy(agy: std::path::PathBuf) -> Config {
+    fn config_with_antigravity(antigravity: std::path::PathBuf) -> Config {
         Config {
-            agy_path: agy,
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            antigravity_path: antigravity,
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         }
@@ -214,7 +275,7 @@ mod tests {
     }
 
     #[test]
-    fn test_run_with_fake_agy_lists_models() {
+    fn test_run_with_fake_antigravity_lists_models() {
         use tempfile::tempdir;
 
         let temp_dir = tempdir().unwrap();
@@ -225,8 +286,8 @@ mod tests {
             "printf 'model-a\\tLabel A\\n'\n",
             "\n"
         );
-        let agy = write_fake_agy(temp_dir.path(), script);
-        let config = config_with_agy(agy);
+        let antigravity = write_fake_antigravity(temp_dir.path(), script);
+        let config = config_with_antigravity(antigravity);
 
         let output = run(&config, &ModelsArgs {}).unwrap();
         assert_eq!(output.data["models"].as_array().unwrap().len(), 2);
@@ -255,13 +316,13 @@ mod tests {
     }
 
     #[test]
-    fn test_run_with_fake_agy_nonzero_exit_errors_with_stderr() {
+    fn test_run_with_fake_antigravity_nonzero_exit_errors_with_stderr() {
         use tempfile::tempdir;
 
         let temp_dir = tempdir().unwrap();
         let script = "#!/bin/sh\necho 'model fetch failed' >&2\nexit 1\n";
-        let agy = write_fake_agy(temp_dir.path(), script);
-        let config = config_with_agy(agy);
+        let antigravity = write_fake_antigravity(temp_dir.path(), script);
+        let config = config_with_antigravity(antigravity);
 
         let err = run(&config, &ModelsArgs {}).unwrap_err();
         let msg = err.to_string();
@@ -272,33 +333,33 @@ mod tests {
     }
 
     #[test]
-    fn test_run_with_fake_agy_zero_models_errors() {
+    fn test_run_with_fake_antigravity_zero_models_errors() {
         use tempfile::tempdir;
 
         let temp_dir = tempdir().unwrap();
         let script = "#!/bin/sh\necho 'Fetching available models...'\n";
-        let agy = write_fake_agy(temp_dir.path(), script);
-        let config = config_with_agy(agy);
+        let antigravity = write_fake_antigravity(temp_dir.path(), script);
+        let config = config_with_antigravity(antigravity);
 
         let err = run(&config, &ModelsArgs {}).unwrap_err();
         assert!(err.to_string().contains("no model lines"), "got: {}", err);
     }
 
     #[test]
-    fn test_run_applies_config_proxy_env_to_agy_child() {
+    fn test_run_applies_config_proxy_env_to_antigravity_child() {
         use tempfile::tempdir;
 
         let temp_dir = tempdir().unwrap();
-        // The fake agy records the proxy variables it actually sees into an
+        // The fake antigravity records the proxy variables it actually sees into an
         // absolutely-pathed file (its own stdout is consumed by
-        // run_agy_models for the model lines), then prints a model line.
+        // run_antigravity_models for the model lines), then prints a model line.
         let env_file = temp_dir.path().join("child.env");
         let script = format!(
             "#!/bin/sh\necho \"HTTPS_PROXY=${{HTTPS_PROXY}}\" > '{env}'\necho \"NO_PROXY=${{NO_PROXY}}\" >> '{env}'\nprintf 'model-a\\tLabel A\\n'\n",
             env = env_file.display()
         );
-        let agy = write_fake_agy(temp_dir.path(), &script);
-        let mut config = config_with_agy(agy);
+        let antigravity = write_fake_antigravity(temp_dir.path(), &script);
+        let mut config = config_with_antigravity(antigravity);
         config.https_proxy = Some("http://models-proxy:8443".to_string());
         config.no_proxy = Some("corp.local".to_string());
 

@@ -15,14 +15,14 @@
 //! per-run config > per-role default.
 
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// A run's identity, unique within its registry. Today the job API uses the
 /// job id (`core/job.rs`) and the sessions API the session name
 /// (`orchestrate/state.rs`); the trait speaks in this id.
 pub type RunId = String;
 
-/// An engine's stable identifier (`"claude"`, `"agy"`, ...): the value the
+/// An engine's stable identifier (`"claude-code"`, `"antigravity"`, ...): the value the
 /// `engine` fields of config bodies carry, and the `engine` key of the 501
 /// body and of `CapabilityTable`.
 pub type EngineId = String;
@@ -41,7 +41,7 @@ pub struct JobUsage {
     pub cost: Option<f64>,
 }
 
-/// The harness's own context id for a run: the claude session id / agy
+/// The harness's own context id for a run: the claude session id / antigravity
 /// conversation id. `None` until the engine has created one.
 pub type ContextId = String;
 
@@ -199,11 +199,11 @@ impl Run {
     ///
     /// The job API stays authoritative; this is the union view the engine
     /// control surface talks to. The run id is the job id, the engine is the
-    /// row's recorded engine (defaulting to the config default / "agy"), and
+    /// row's recorded engine (defaulting to the config default / "antigravity"), and
     /// `meta` carries the process identity (`pid`/`pid_start_time`/`retry_count`)
     /// plus the worktree + conversation id so the emulation layer can drive
     /// real process/state control (S2).
-    pub fn from_job(meta: &crate::core::job::JobMetadata, engine: &str) -> Self {
+    pub fn from_job(meta: &crate::core::job::JobMetadata, engine: &str, state_root: &Path) -> Self {
         let status = match meta.status {
             Some(crate::core::job::JobStatus::Running) => RunStatus::Running,
             Some(crate::core::job::JobStatus::Done) => RunStatus::Done,
@@ -220,6 +220,7 @@ impl Run {
             code: Some(code),
             signal: None,
         });
+        let log_path = crate::core::job::JobMetadata::log_path(state_root, &job_id);
         let meta_value = serde_json::json!({
             "pid": meta.pid,
             "pid_start_time": meta.pid_start_time,
@@ -227,6 +228,7 @@ impl Run {
             "conversation_id": context_id,
             "job_id": job_id,
             "project": meta.project,
+            "log_path": log_path,
         });
         Self {
             id: job_id,
@@ -276,7 +278,7 @@ mod tests {
     fn run_serde_roundtrip() {
         let run = Run {
             id: "r-2".to_string(),
-            engine: "claude".to_string(),
+            engine: "claude-code".to_string(),
             transport: Some(Transport::StreamJson),
             kind: RunKind::Session,
             context_id: Some("ctx-9".to_string()),

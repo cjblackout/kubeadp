@@ -1,25 +1,25 @@
 //! The pluggable engine layer (design section 2).
 //!
 //! [`Engine`] is the object-safe, async, `Send + Sync` trait every harness
-//! (claude, agy, later engines) implements. It has a job mode and a session
+//! (claude, antigravity, later engines) implements. It has a job mode and a session
 //! mode plus the shared control surface whose E4 emulation layer fronts. The
 //! endpoint layer only ever talks to the trait (or to an emulation wrapper)
-//! -- no endpoint may name `agy`/`claude` after E1.
+//! -- no endpoint may name `antigravity`/`claude` after E1.
 //!
 //! E1 wires the module tree, the run model, the capability table and the 501
-//! plumbing. E3 adds the agy job engine ([`agy::AgyEngine`]) behind the trait
+//! plumbing. E3 adds the antigravity job engine ([`antigravity::AntigravityEngine`]) behind the trait
 //! (design migration step M2): a thin adapter that delegates to the exact
 //! `core::commands::*` / `core::runner` functions the job API already uses,
 //! so no behaviour moves and no existing endpoint changes. The registry and
 //! the selection precedence (request > config > per-role default) still
-//! exist; the worker role registers the agy engine at startup so `/api/v1`
+//! exist; the worker role registers the antigravity engine at startup so `/api/v1`
 //! resolves and reports it. The claude engine and the emulation layer follow
 //! in E2/E4.
 //!
 //! The module is behind the `server` feature so the pure `cli` build stays
 //! untouched.
 
-pub mod agy;
+pub mod antigravity;
 pub mod capability;
 pub mod emulate;
 pub mod errors;
@@ -27,16 +27,16 @@ pub mod run;
 
 /// The claude engine (E2): stream-json job driver, transcript parser
 /// and the PTY session adapter over the supervisor machinery.
-pub mod claude;
+pub mod claude_code;
 
 /// The opencode engine (KA-4): a job driver over the opencode `run` CLI and a
-/// PTY session adapter mirroring the agy live mode.
+/// PTY session adapter mirroring the antigravity live mode.
 pub mod opencode;
 
 mod agnostic;
 
 pub use agnostic::EmptyEngineCtx;
-pub use agy::AgyEngine;
+pub use antigravity::AntigravityEngine;
 pub use errors::EngineError;
 pub use run::{
     ContextId, EngineEvent, EngineId, ExitInfo, JobUsage, PodRole, Run, RunId, RunKind, RunStatus,
@@ -48,7 +48,7 @@ use crate::engine::capability::CapabilityTable;
 pub use crate::orchestrate::config::SessionConfig as SessionDef;
 use async_trait::async_trait;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 /// Everything the trait methods need that today is globbed in `Config` /
 /// `SupervisorConfig` (paths, perf limits, kill bounds, sandbox launcher),
@@ -194,7 +194,7 @@ pub enum ServerDelivery {
 /// still satisfies the conformance contract honestly.
 #[async_trait]
 pub trait Engine: Send + Sync {
-    /// The stable engine identifier (`"claude"`, `"agy"`, ...).
+    /// The stable engine identifier (`"claude-code"`, `"antigravity"`, ...).
     fn id(&self) -> EngineId;
 
     // ---- job mode -------------------------------------------------------
@@ -246,11 +246,18 @@ pub trait Engine: Send + Sync {
     /// Extracts or returns the engine-specific conversation context identifier.
     fn conversation_id(&self, job: &JobMetadata) -> Option<ContextId>;
 
+    /// Whether the engine's job mode speaks `stream-json` over a live stdin
+    /// pipe (so A2A messages can be delivered into a running process without
+    /// closing stdin). Engines that read stdin until EOF must return `false`.
+    fn supports_live_stdin(&self) -> bool {
+        false
+    }
+
     // ---- A2A idle step (design §7.14, stream-3 C3) -----------------
 
     /// Whether the run is idle at a turn boundary -- the `idle_turn` step of
     /// the A2A escalation ladder (§7.14) may start the next turn with a queued
-    /// message only when this is true. A finished job is idle; a RUNNING agy
+    /// message only when this is true. A finished job is idle; a RUNNING antigravity
     /// job is idle only while a live stdin channel can carry the message; a
     /// running interactive session is idle between turns. The ladder watchers
     /// (`core/a2a/sink.rs`) consult this through the engine before applying an
@@ -264,7 +271,7 @@ pub trait Engine: Send + Sync {
     /// claimed pending messages) as the input to the agent's context -- the
     /// `idle_turn` channel of §7.14. For a finished job this resumes the same
     /// conversation with the message as the follow-up turn; for a RUNNING live
-    /// agy job it writes the framed message into the live stdin channel; for a
+    /// antigravity job it writes the framed message into the live stdin channel; for a
     /// running interactive session it delivers the message as the next user
     /// input. Never kills. Default: unsupported.
     async fn idle_turn(&self, run: &Run, joined: &str) -> Result<(), EngineError> {
@@ -316,6 +323,121 @@ pub trait Engine: Send + Sync {
     /// The engine's capability report (see [`capability`]).
     fn capabilities(&self) -> CapabilityTable;
 
+    /// Lists the models configured or available for this engine as `(id, label)` pairs.
+    fn list_models(
+        &self,
+        config: &crate::core::config::Config,
+    ) -> Result<Vec<(String, String)>, EngineError> {
+        let _ = config;
+        Ok(Vec::new())
+    }
+
+    /// Whether this engine supports the `/api/v1/remote-control/*` daemon endpoints.
+    fn supports_remote_control(&self) -> bool {
+        false
+    }
+
+    /// Whether this engine supports the `/api/v1/auth*` login endpoints.
+    fn supports_auth(&self) -> bool {
+        false
+    }
+
+    /// Whether the server's own home already holds valid credentials for
+    /// this engine's account surface (no engine spawn). Default:
+    /// unsupported -- engines without a native credential store answer 501.
+    fn auth_status(&self, _config: &crate::core::config::Config) -> Result<bool, EngineError> {
+        Err(EngineError::unsupported(self.id(), "auth"))
+    }
+
+    /// Starts (or no-ops) the engine's NATIVE login flow.
+    ///
+    /// `provider` and `method` are engine-specific selectors (e.g. opencode's
+    /// provider id and method label); `None` means "the engine's default /
+    /// interactive selection". Returns either "already authenticated" or a
+    /// parked in-progress flow carrying the actionable URL (+ optional device
+    /// code) and any guidance the engine printed. Default: unsupported.
+    fn auth_start(
+        &self,
+        _config: &crate::core::config::Config,
+        _provider: Option<&str>,
+        _method: Option<&str>,
+    ) -> Result<crate::core::auth::AuthStart, EngineError> {
+        Err(EngineError::unsupported(self.id(), "auth"))
+    }
+
+    /// Submits the user's code/verification to the in-progress NATIVE flow and
+    /// waits for it to finish. A device-code flow that auto-completes without
+    /// a user-typed code returns the engine's post-start guidance. Default:
+    /// unsupported.
+    fn auth_submit_code(
+        &self,
+        _config: &crate::core::config::Config,
+        _code: &str,
+    ) -> Result<crate::core::auth::AuthResult, EngineError> {
+        Err(EngineError::unsupported(self.id(), "auth"))
+    }
+
+    /// Cancels the in-progress NATIVE flow (kills the parked engine child /
+    /// device-code poller). Default: unsupported.
+    fn auth_cancel(&self, _config: &crate::core::config::Config) -> Result<(), EngineError> {
+        Err(EngineError::unsupported(self.id(), "auth"))
+    }
+
+    /// Enables and starts the engine's native remote-control daemon.
+    fn remote_control_enable(
+        &self,
+        config: &crate::core::config::Config,
+    ) -> Result<crate::core::output::CommandOutput, EngineError> {
+        let _ = config;
+        Err(EngineError::Unsupported {
+            engine: self.id(),
+            endpoint: "remote_control_enable",
+        })
+    }
+
+    /// Disables and stops the engine's native remote-control daemon.
+    fn remote_control_disable(
+        &self,
+        config: &crate::core::config::Config,
+    ) -> Result<crate::core::output::CommandOutput, EngineError> {
+        let _ = config;
+        Err(EngineError::Unsupported {
+            engine: self.id(),
+            endpoint: "remote_control_disable",
+        })
+    }
+
+    /// Queries the status of the engine's native remote-control daemon.
+    fn remote_control_status(
+        &self,
+        config: &crate::core::config::Config,
+    ) -> Result<crate::core::output::CommandOutput, EngineError> {
+        let _ = config;
+        Err(EngineError::Unsupported {
+            engine: self.id(),
+            endpoint: "remote_control_status",
+        })
+    }
+
+    /// Refreshes quota snapshots using the engine's native provider.
+    fn refresh_quota(
+        &self,
+        config: &crate::core::config::Config,
+        conn: &rusqlite::Connection,
+        account_key: &str,
+    ) -> Result<Vec<crate::core::quota::model::QuotaSnapshot>, EngineError> {
+        let now = chrono::Utc::now();
+        crate::core::quota::providers::ledger::snapshot_from_ledger(
+            conn,
+            self.id().as_str(),
+            account_key,
+            &config.quota.budgets,
+            now,
+        )
+        .map(|s| vec![s])
+        .map_err(|e| EngineError::Internal(e.to_string()))
+    }
+
     // ---- engine identity and normalization -------------------------------
 
     /// User-facing display name of the engine (defaults to `id()`).
@@ -333,6 +455,11 @@ pub trait Engine: Send + Sync {
     /// Default implementation delegates to [`crate::core::job::extract_final_response`].
     fn extract_response(&self, log: &str) -> Option<String> {
         crate::core::job::extract_final_response(log)
+    }
+
+    /// Extracts the latest structured todo list from the engine's log output.
+    fn extract_todos(&self, _log: &str) -> Vec<crate::engine::run::TodoItem> {
+        Vec::new()
     }
 
     /// Extracts the final error text from the job log.
@@ -355,7 +482,7 @@ pub trait Engine: Send + Sync {
 
     /// Returns the engine's configured program binary path from `Config`.
     fn configured_program(&self, config: &crate::core::config::Config) -> PathBuf {
-        config.agy_path.clone()
+        config.antigravity_path.clone()
     }
 
     // ---- session lifecycle and inspection --------------------------------
@@ -379,7 +506,7 @@ pub trait Engine: Send + Sync {
         _paused: &std::sync::atomic::AtomicBool,
     ) -> (bool, String) {
         crate::orchestrate::readiness::binary_ready(
-            &session.agy_binary,
+            &session.antigravity_binary,
             &session.env,
             poll_interval,
             shutdown,
@@ -460,7 +587,7 @@ pub trait Engine: Send + Sync {
         per_session_text: Option<(PathBuf, String)>,
         log: &mut Vec<String>,
     ) -> bool {
-        crate::core::instructions::materialize_agy(home, global_text, per_session_text, log)
+        crate::core::instructions::materialize_antigravity(home, global_text, per_session_text, log)
     }
 }
 
@@ -478,8 +605,8 @@ pub struct RoleDefaults {
 impl Default for RoleDefaults {
     fn default() -> Self {
         Self {
-            job: "agy".to_string(),
-            session: "claude".to_string(),
+            job: "antigravity".to_string(),
+            session: "claude-code".to_string(),
         }
     }
 }
@@ -507,12 +634,36 @@ impl EngineRegistry {
         self.resolve(RunKind::Job, job.engine.as_deref(), None)
     }
 
-    /// Creates an engine registry pre-populated with the builtin engines (agy, claude, opencode).
+    /// Creates an engine registry pre-populated with the builtin engines (antigravity, claude, opencode).
     pub fn with_builtin(config: &crate::core::config::Config) -> Self {
         let mut reg = Self::new();
-        reg.register(Arc::new(AgyEngine::new(Arc::new(config.clone()))));
-        reg.register(Arc::new(claude::ClaudeEngine::new(
-            config.claude_path.clone(),
+        reg.register(Arc::new(AntigravityEngine::new(Arc::new(config.clone()))));
+        reg.register(Arc::new(claude_code::ClaudeCodeEngine::new(
+            config.claude_code_path.clone(),
+            None,
+        )));
+        reg.register(Arc::new(opencode::OpenCodeEngine::new(Arc::new(
+            config.clone(),
+        ))));
+        reg
+    }
+
+    /// [`with_builtin`] with the antigravity engine sharing the server's injected
+    /// auth-flow manager (KA-113): the API server owns the single
+    /// [`AuthManager`] extension, and the antigravity engine dispatches `/auth/*`
+    /// through it instead of a private copy, so flow lifetime and deadlines
+    /// are the server's.
+    pub fn with_builtin_auth(
+        config: &crate::core::config::Config,
+        auth: Arc<crate::core::auth::AuthManager>,
+    ) -> Self {
+        let mut reg = Self::new();
+        reg.register(Arc::new(AntigravityEngine::with_auth(
+            Arc::new(config.clone()),
+            auth,
+        )));
+        reg.register(Arc::new(claude_code::ClaudeCodeEngine::new(
+            config.claude_code_path.clone(),
             None,
         )));
         reg.register(Arc::new(opencode::OpenCodeEngine::new(Arc::new(
@@ -563,6 +714,14 @@ impl EngineRegistry {
         self.engines.contains_key(engine_id)
     }
 
+    /// Returns the registered engine for `engine_id`, if any.
+    pub fn engine(&self, engine_id: &str) -> Option<Arc<dyn Engine>> {
+        self.engines
+            .get(engine_id)
+            .cloned()
+            .map(|e| e as Arc<dyn Engine>)
+    }
+
     /// The registered engine count (for tests / `/info`).
     pub fn len(&self) -> usize {
         self.engines.len()
@@ -587,7 +746,7 @@ impl EngineRegistry {
 
     /// The concrete E4 emulation wrapper for one registered engine, or `None`.
     /// The run-control routes use this to reach the emulated `/todo` list and
-    /// the enabled capability gates without naming `agy`/`claude` in the
+    /// the enabled capability gates without naming `antigravity`/`claude` in the
     /// endpoint layer.
     pub fn emulating(&self, engine_id: &str) -> Option<Arc<emulate::EmulatingEngine>> {
         self.engines.get(engine_id).cloned()
@@ -606,7 +765,7 @@ impl EngineRegistry {
 
     /// Arms the emulation (E4) for every control endpoint the inner engine
     /// does not implement natively, for every registered wrapper. The worker
-    /// role calls this after registration so claude/agy jobs report
+    /// role calls this after registration so claude/antigravity jobs report
     /// interrupt/pause/fork/compact/revert/todo emulated (never unsupported);
     /// the capability table and the endpoint guard then agree. A self-recursive
     /// call is impossible: [`emulate::EMULATED_KEYS`] are the only keys it
@@ -647,6 +806,88 @@ impl EngineRegistry {
     }
 }
 
+pub(crate) fn spawn_remote_control_daemon(
+    program: &Path,
+    args: &[&str],
+    pid_path: &Path,
+) -> Result<crate::core::output::CommandOutput, EngineError> {
+    if let Some(pid) = read_alive_pid(pid_path) {
+        let mut out = crate::core::output::CommandOutput::new(serde_json::json!({
+            "enabled": true,
+            "running": true,
+            "pid": pid,
+        }));
+        out.push_out(format!("remote-control daemon already running (pid {pid})"));
+        return Ok(out);
+    }
+    if let Some(parent) = pid_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let child = std::process::Command::new(program)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| {
+            EngineError::Internal(format!("failed to start remote-control daemon: {e}"))
+        })?;
+    let pid = child.id();
+    std::fs::write(pid_path, pid.to_string())
+        .map_err(|e| EngineError::Internal(format!("failed to write pidfile: {e}")))?;
+    let mut out = crate::core::output::CommandOutput::new(serde_json::json!({
+        "enabled": true,
+        "running": true,
+        "pid": pid,
+    }));
+    out.push_out(format!("remote-control daemon started (pid {pid})"));
+    Ok(out)
+}
+
+pub(crate) fn stop_remote_control_daemon(
+    pid_path: &Path,
+) -> Result<crate::core::output::CommandOutput, EngineError> {
+    if let Some(pid) = read_alive_pid(pid_path) {
+        let mut cmd = std::process::Command::new("kill");
+        cmd.args(["-TERM", &pid.to_string()]);
+        let _ = crate::core::reaper::status_tracked(&mut cmd);
+    }
+    let _ = std::fs::remove_file(pid_path);
+    let mut out = crate::core::output::CommandOutput::new(serde_json::json!({
+        "enabled": false,
+        "running": false,
+    }));
+    out.push_out("remote-control daemon stopped".to_string());
+    Ok(out)
+}
+
+pub(crate) fn status_remote_control_daemon(
+    pid_path: &Path,
+) -> Result<crate::core::output::CommandOutput, EngineError> {
+    let pid = read_alive_pid(pid_path);
+    let running = pid.is_some();
+    Ok(crate::core::output::CommandOutput::new(serde_json::json!({
+        "enabled": running,
+        "running": running,
+        "pid": pid,
+    })))
+}
+
+fn read_alive_pid(pid_path: &Path) -> Option<u32> {
+    let raw = std::fs::read_to_string(pid_path).ok()?;
+    let pid: u32 = raw.trim().parse().ok()?;
+    let mut cmd = std::process::Command::new("kill");
+    cmd.args(["-0", &pid.to_string()]);
+    let ok = crate::core::reaper::status_tracked(&mut cmd)
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if ok {
+        Some(pid)
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -660,10 +901,10 @@ mod tests {
     }
 
     impl NoopEngine {
-        pub(crate) fn agy() -> Self {
+        pub(crate) fn antigravity() -> Self {
             Self {
-                id: "agy",
-                capabilities: CapabilityTable::builder("agy")
+                id: "antigravity",
+                capabilities: CapabilityTable::builder("antigravity")
                     .native(&[
                         "job.start",
                         "job.status",
@@ -676,10 +917,10 @@ mod tests {
             }
         }
 
-        pub(crate) fn claude() -> Self {
+        pub(crate) fn claude_code() -> Self {
             Self {
-                id: "claude",
-                capabilities: CapabilityTable::builder("claude")
+                id: "claude-code",
+                capabilities: CapabilityTable::builder("claude-code")
                     .transport(Transport::StreamJson)
                     .native(&[
                         "session.start",
@@ -776,8 +1017,8 @@ mod tests {
 
     fn registry_with_defaults() -> EngineRegistry {
         let mut reg = EngineRegistry::new();
-        reg.register(Arc::new(NoopEngine::agy()));
-        reg.register(Arc::new(NoopEngine::claude()));
+        reg.register(Arc::new(NoopEngine::antigravity()));
+        reg.register(Arc::new(NoopEngine::claude_code()));
         reg
     }
 
@@ -787,10 +1028,10 @@ mod tests {
         assert_eq!(reg.len(), 2);
         assert_eq!(
             reg.enabled_ids(),
-            vec!["agy".to_string(), "claude".to_string()]
+            vec!["antigravity".to_string(), "claude-code".to_string()]
         );
-        let table = reg.capability_table("claude").unwrap();
-        assert_eq!(table.engine, "claude");
+        let table = reg.capability_table("claude-code").unwrap();
+        assert_eq!(table.engine, "claude-code");
         assert_eq!(table.transport, Some(Transport::StreamJson));
         assert_eq!(reg.capability_table("bogus"), None);
     }
@@ -800,36 +1041,36 @@ mod tests {
         let reg = registry_with_defaults();
         let kind = RunKind::Job;
 
-        // No request/config: the per-role default ("agy" for jobs) wins.
+        // No request/config: the per-role default ("antigravity" for jobs) wins.
         let engine = reg.resolve(kind, None, None).expect("default resolve");
-        assert_eq!(engine.id(), "agy");
+        assert_eq!(engine.id(), "antigravity");
 
-        // Config (level 2) beats the default: "claude" is registered.
+        // Config (level 2) beats the default: "claude-code" is registered.
         let engine = reg
-            .resolve(kind, None, Some("claude"))
+            .resolve(kind, None, Some("claude-code"))
             .expect("config resolve");
-        assert_eq!(engine.id(), "claude");
+        assert_eq!(engine.id(), "claude-code");
 
         // Request (level 1) beats config.
         let engine = reg
-            .resolve(kind, Some("agy"), Some("claude"))
+            .resolve(kind, Some("antigravity"), Some("claude-code"))
             .expect("request resolve");
-        assert_eq!(engine.id(), "agy");
+        assert_eq!(engine.id(), "antigravity");
     }
 
     #[test]
     fn resolve_per_kind_session_default() {
         let reg = registry_with_defaults();
-        // Sessions default to "claude"; callers can still pick agy
+        // Sessions default to "claude-code"; callers can still pick antigravity
         // explicitly (any role, any engine).
         let engine = reg
             .resolve(RunKind::Session, None, None)
             .expect("session default");
-        assert_eq!(engine.id(), "claude");
+        assert_eq!(engine.id(), "claude-code");
         let engine = reg
-            .resolve(RunKind::Session, Some("agy"), None)
+            .resolve(RunKind::Session, Some("antigravity"), None)
             .expect("explicit session engine");
-        assert_eq!(engine.id(), "agy");
+        assert_eq!(engine.id(), "antigravity");
     }
 
     #[test]
@@ -855,16 +1096,16 @@ mod tests {
     #[test]
     fn set_default_changes_fallback() {
         let mut reg = registry_with_defaults();
-        assert_eq!(reg.default_for(RunKind::Job), "agy");
-        reg.set_default(RunKind::Job, "claude");
-        assert_eq!(reg.default_for(RunKind::Job), "claude");
+        assert_eq!(reg.default_for(RunKind::Job), "antigravity");
+        reg.set_default(RunKind::Job, "claude-code");
+        assert_eq!(reg.default_for(RunKind::Job), "claude-code");
     }
 
     #[tokio::test]
     async fn unsupported_defaults_answer_documented_keys() {
         // Methods the no-op engine does not implement fall back to the
         // default Unsupported answer -- the honest 501 contract surface.
-        let engine: Arc<dyn Engine> = Arc::new(NoopEngine::claude());
+        let engine: Arc<dyn Engine> = Arc::new(NoopEngine::claude_code());
         let run = Run::new("r", RunKind::Session, "/workspace/proj");
         let cases: [(EngineError, &str); 6] = [
             (engine.interrupt(&run).await.unwrap_err(), "interrupt"),
@@ -891,29 +1132,34 @@ mod tests {
     #[test]
     fn engine_trait_parity_unit_tests() {
         let config = crate::core::config::Config {
-            agy_path: PathBuf::from("/bin/custom-agy"),
-            claude_path: PathBuf::from("/bin/custom-claude"),
+            antigravity_path: PathBuf::from("/bin/custom-antigravity"),
+            claude_code_path: PathBuf::from("/bin/custom-claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
-        let agy = AgyEngine::new(std::sync::Arc::new(config.clone()));
-        let claude = crate::engine::claude::ClaudeEngine::new(config.claude_path.clone(), None);
+        let antigravity = AntigravityEngine::new(std::sync::Arc::new(config.clone()));
+        let claude = crate::engine::claude_code::ClaudeCodeEngine::new(
+            config.claude_code_path.clone(),
+            None,
+        );
+        let opencode =
+            crate::engine::opencode::OpenCodeEngine::new(std::sync::Arc::new(config.clone()));
 
         // 1. Display name
-        assert_eq!(agy.display_name(), "agy");
-        assert_eq!(claude.display_name(), "claude");
+        assert_eq!(antigravity.display_name(), "antigravity");
+        assert_eq!(claude.display_name(), "claude-code");
 
         // 2. Normalization
         let raw_prompt = "Fix bug";
-        let norm_agy = agy.normalize_prompt(raw_prompt, "job-1", 1);
-        assert!(norm_agy.contains("[agent-run ref job-1#1]"));
+        let norm_antigravity = antigravity.normalize_prompt(raw_prompt, "job-1", 1);
+        assert!(norm_antigravity.contains("[agent-run ref job-1#1]"));
         let norm_claude = claude.normalize_prompt(raw_prompt, "job-1", 1);
         assert_eq!(norm_claude, raw_prompt);
 
         // 3. Configured program
         assert_eq!(
-            agy.configured_program(&config),
-            PathBuf::from("/bin/custom-agy")
+            antigravity.configured_program(&config),
+            PathBuf::from("/bin/custom-antigravity")
         );
         assert_eq!(
             claude.configured_program(&config),
@@ -921,21 +1167,31 @@ mod tests {
         );
 
         // 4. Session transcript tracking
-        assert!(!agy.has_session_transcript());
+        assert!(!antigravity.has_session_transcript());
         assert!(claude.has_session_transcript());
 
         // 5. Legacy memory_file support
-        assert!(!agy.supports_legacy_memory_file());
+        assert!(!antigravity.supports_legacy_memory_file());
         assert!(claude.supports_legacy_memory_file());
+
+        // 5a. Remote control + auth surface (antigravity and claude both support the
+        // native surfaces; claude's `remote-control` daemon and `auth status`
+        // were wired in as part of the engine-native endpoints work; opencode
+        // supports auth natively).
+        assert!(antigravity.supports_remote_control());
+        assert!(claude.supports_remote_control());
+        assert!(antigravity.supports_auth());
+        assert!(claude.supports_auth());
+        assert!(opencode.supports_auth());
 
         // 6. PTY framing
         let msg = b"hello agent";
-        let agy_frame = agy.frame_pty_message(msg);
-        let agy_expected = format!(
+        let antigravity_frame = antigravity.frame_pty_message(msg);
+        let antigravity_expected = format!(
             "{}\r",
             crate::core::a2a_live::frame_user_line("hello agent")
         );
-        assert_eq!(agy_frame, agy_expected.as_bytes());
+        assert_eq!(antigravity_frame, antigravity_expected.as_bytes());
 
         let claude_frame = claude.frame_pty_message(msg);
         let mut claude_expected = Vec::new();
@@ -1070,5 +1326,22 @@ mod tests {
             resolved.extract_error("arbitrary log").as_deref(),
             Some("custom error text")
         );
+    }
+
+    #[test]
+    fn engine_registry_ids_are_the_declared_set() {
+        const EXPECTED: &[&str] = &["antigravity", "claude-code", "opencode"];
+        let cfg = Arc::new(
+            crate::core::config::Config::load_with_env(&std::collections::HashMap::new())
+                .expect("load config"),
+        );
+        let mut ids: Vec<String> = vec![
+            AntigravityEngine::new(cfg.clone()).id(),
+            claude_code::ClaudeCodeEngine::new(PathBuf::from("claude"), None).id(),
+            opencode::OpenCodeEngine::new(cfg).id(),
+        ];
+        ids.sort();
+        let actual: Vec<&str> = ids.iter().map(String::as_str).collect();
+        assert_eq!(actual, EXPECTED);
     }
 }

@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { useParams, Link, useNavigate, useLocation } from 'react-router-dom';
+import { useParams, Link, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import api, { ShareTokenResponse, Agent, Team, AgentSession } from '../api/client';
+import api, { ShareTokenResponse, Agent, Team, engineDisplayName } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import Labels from '../components/Labels';
 import AgentStatusBadge from '../components/AgentStatusBadge';
@@ -13,8 +13,37 @@ import TerminalPanel from '../components/TerminalPanel';
 import { AgentWorkerTabs } from '../components/AgentWorkerTabs';
 import { EnforcementBadge } from '../components/QuotaPanel';
 import { DetailSkeleton } from '../components/Skeleton';
+import SessionDrawer from '../components/SessionDrawer';
 
 type TabId = 'overview' | 'sessions' | 'models' | 'quota' | 'projects' | 'jobs' | 'auth' | 'capabilities' | 'maintenance' | 'terminal' | 'share' | 'yaml';
+
+function conditionLabel(condition: { type: string; status: string; reason?: string; message?: string }): string | undefined {
+  switch (condition.type) {
+    case 'InstructionsLoaded': {
+      if (condition.status === 'True') {
+        return 'Global instructions: loaded';
+      }
+      if (condition.reason === 'NotConfigured') {
+        return 'Global instructions: not configured';
+      }
+      if (condition.reason === 'Missing') {
+        return 'Global instructions: configured but unreadable';
+      }
+      return 'Global instructions';
+    }
+    case 'MountsVisible': {
+      if (condition.status === 'True') {
+        return 'Mounted files and env vars: visible to jobs';
+      }
+      if (condition.reason === 'Invisible') {
+        return 'Mounted files or env vars hidden from jobs';
+      }
+      return 'Mounted files and env vars';
+    }
+    default:
+      return condition.type;
+  }
+}
 
 function SuspendResumeButton({ namespace, name, suspended, onSuccess }: { namespace: string; name: string; suspended: boolean; onSuccess: () => void }) {
   const [loading, setLoading] = useState(false);
@@ -74,7 +103,6 @@ function SuspendResumeButton({ namespace, name, suspended, onSuccess }: { namesp
 
 function ServerConnectCommands({ namespace, agentName }: { namespace: string; agentName: string }) {
   const kocCmd = `kubeoc agent attach ${agentName} -n ${namespace}`;
-  const goInstallCmd = 'git clone https://github.com/cjblackout/kubeadp.git && cd kubeadp && go install ./cmd/kubeoc';
 
   return (
     <div>
@@ -82,17 +110,11 @@ function ServerConnectCommands({ namespace, agentName }: { namespace: string; ag
       <div className="space-y-3">
         <div>
           <p className="text-xs text-stone-500 mb-1.5">
-            One-click attach via kubeadp CLI
+            Attach from a terminal:
           </p>
           <div className="always-dark flex items-center gap-2 bg-stone-900 rounded-lg px-4 py-2.5 border border-stone-700">
             <code className="text-xs text-emerald-400 font-mono flex-1">{kocCmd}</code>
             <CopyButton text={kocCmd} />
-          </div>
-          <div className="mt-1.5 bg-stone-50 rounded-lg px-3 py-2 border border-stone-100">
-            <p className="text-[11px] text-stone-400">
-              Install kubeadp CLI:{' '}
-              <code className="bg-stone-100 px-1.5 py-0.5 rounded text-stone-500 font-mono select-all cursor-pointer">{goInstallCmd}</code>
-            </p>
           </div>
         </div>
       </div>
@@ -278,7 +300,7 @@ function ShareLinkSection({ namespace, name, shareStatus }: {
                   ? `Expires: ${new Date(shareStatus.expiresAt).toLocaleString()}`
                   : 'No expiration'}
               </span>
-              <span className="text-stone-300">|</span>
+              <span className="text-stone-300 dark:text-stone-400">|</span>
               <span>
                 {shareStatus?.allowedIPs && shareStatus.allowedIPs.length > 0
                   ? `IPs: ${shareStatus.allowedIPs.join(', ')}`
@@ -526,15 +548,9 @@ function TeamPanel({ agent }: { agent: Agent }) {
         <p className="text-sm text-stone-400">Loading team…</p>
       ) : (
         <div className="space-y-3">
-          <div className="grid grid-cols-2 gap-x-6 gap-y-2">
-            <div>
-              <dt className="text-xs text-stone-400">Group</dt>
-              <dd className="mt-0.5 text-sm text-stone-700 font-mono">{team.group}</dd>
-            </div>
-            <div>
-              <dt className="text-xs text-stone-400">Shared Secret</dt>
-              <dd className="mt-0.5 text-sm text-stone-700 font-mono">{team.secretName}</dd>
-            </div>
+          <div>
+            <dt className="text-xs text-stone-400">Team</dt>
+            <dd className="mt-0.5 text-sm text-stone-700 font-mono">{team.group}</dd>
           </div>
           <ul className="space-y-1">
             {team.members.map((m) => (
@@ -561,87 +577,8 @@ function TeamPanel({ agent }: { agent: Agent }) {
             ))}
           </ul>
           <p className="text-xs text-stone-500 leading-relaxed">
-            Agents join a team by setting <span className="font-mono">spec.peerGroup</span> and leave by clearing
-            it. Every member authenticates under the shared Secret shown above, so an orchestrator can start jobs
-             on the workers of its group.
-           </p>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function sessionPhaseBadgeClasses(phase: string): string {
-  if (phase === 'Running') return 'bg-emerald-100 text-emerald-700';
-  if (phase === 'Stopped') return 'bg-stone-100 text-stone-600';
-  if (phase === 'Failed') return 'bg-rose-100 text-rose-700';
-  return 'bg-blue-100 text-blue-700';
-}
-
-function OrchestratorSessionsPanel({
-  namespace,
-  agentName,
-  sessions,
-  loading,
-}: {
-  namespace: string;
-  agentName: string;
-  sessions: AgentSession[];
-  loading: boolean;
-}) {
-  if (loading && sessions.length === 0) {
-    return (
-      <div className="px-6 py-5">
-        <p className="text-xs text-stone-400">Loading sessions…</p>
-      </div>
-    );
-  }
-
-  return (
-    <div className="px-6 py-5 space-y-3">
-      <div className="flex items-center justify-between gap-3">
-        <h3 className="text-sm font-medium text-stone-200">Orchestrator Sessions</h3>
-        <Link
-          to="/sessions"
-          className="px-3 py-1.5 text-xs font-medium rounded bg-stone-800 hover:bg-stone-700 text-stone-100 border border-stone-700"
-        >
-          Manage Sessions
-        </Link>
-      </div>
-      {sessions.length === 0 ? (
-        <p className="text-xs text-stone-400">
-          No AgentSessions target <span className="text-stone-200 font-mono">{agentName}</span> in this namespace yet.
-        </p>
-      ) : (
-        <div className="divide-y divide-stone-800 border border-stone-800 rounded-lg overflow-hidden">
-          {sessions.map((s) => (
-            <div key={s.name} className="flex items-center gap-3 px-3 py-2 bg-stone-900">
-              <span
-                className={`shrink-0 text-xs px-2 py-0.5 rounded font-medium ${sessionPhaseBadgeClasses(s.phase)}`}
-              >
-                {s.phase || 'Pending'}
-              </span>
-              <Link
-                to={`/sessions/${s.namespace}/${s.name}`}
-                className="text-sm text-stone-100 font-mono hover:underline truncate"
-                title={`Open ${s.name}`}
-              >
-                {s.name}
-              </Link>
-              <span className="hidden sm:inline text-xs text-stone-500 font-mono truncate">
-                {s.engine || 'default engine'}
-              </span>
-              <span className="ml-auto text-xs text-stone-500 whitespace-nowrap">
-                {s.uptimeSecs != null ? `up ${s.uptimeSecs}s` : ''}
-              </span>
-              <Link
-                to={`/sessions/${s.namespace}/${s.name}`}
-                className="shrink-0 px-2.5 py-1 text-xs font-medium rounded bg-primary-600 hover:bg-primary-700 text-white transition-colors"
-              >
-                Open terminal
-              </Link>
-            </div>
-          ))}
+            Agents with the same team name can collaborate and share jobs.
+          </p>
         </div>
       )}
     </div>
@@ -680,15 +617,22 @@ function AgentDetailPage() {
     },
   });
 
-  const { data: sessionsData, isLoading: sessionsLoading } = useQuery({
-    queryKey: ['agentsessions', namespace, 'by-agent', name],
-    queryFn: () => api.listAgentSessions(namespace!),
-    enabled: !!namespace && !!name && agent?.role === 'orchestrator' && activeTab === 'sessions',
-    refetchInterval: 3000,
-  });
-  const agentSessions: AgentSession[] = (sessionsData?.sessions ?? []).filter(
-    (s) => s.agentName === name
-  );
+  const [searchParams] = useSearchParams();
+  const initialSession = searchParams.get('session');
+  const [createSignal, setCreateSignal] = useState(0);
+
+  // A ?session=X in the URL expands that session on the Sessions tab;
+  // ?create=1 opens the "new session" form there.
+  useEffect(() => {
+    const wantsSession = searchParams.get('session');
+    const wantsCreate = searchParams.get('create');
+    if (wantsSession || wantsCreate) {
+      setActiveTab('sessions');
+      if (wantsCreate) setCreateSignal((n) => n + 1);
+      window.history.replaceState(null, '', location.pathname);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   if (isLoading) {
     return <DetailSkeleton />;
@@ -742,7 +686,7 @@ function AgentDetailPage() {
                 <h2 className="font-display text-xl font-bold text-stone-900">{agent.name}</h2>
                 {agent.engine && (
                   <span className="text-xs px-2 py-0.5 rounded bg-stone-100 text-stone-800 font-mono font-medium border border-stone-200">
-                    {agent.engine}
+                    {engineDisplayName(agent.engine)}
                   </span>
                 )}
                 <AgentStatusBadge
@@ -764,15 +708,28 @@ function AgentDetailPage() {
                   onSuccess={() => refetch()}
                 />
               )}
-              <Link
-                to={`/jobs/create?agent=${agent.namespace}/${agent.name}`}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 transition-colors"
-              >
-                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M12 5v14M5 12h14" strokeLinecap="round" />
-                </svg>
-                Create Job
-              </Link>
+              {agent.role === 'orchestrator' ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('sessions');
+                    setCreateSignal((n) => n + 1);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-primary-700 bg-primary-50 border border-primary-200 rounded-lg hover:bg-primary-100 transition-colors"
+                >
+                  New session
+                </button>
+              ) : (
+                <Link
+                  to={`/jobs/create?agent=${agent.namespace}/${agent.name}`}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 transition-colors"
+                >
+                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M12 5v14M5 12h14" strokeLinecap="round" />
+                  </svg>
+                  Create Job
+                </Link>
+              )}
               <button
                 onClick={() => setShowDeleteDialog(true)}
                 className="px-3 py-1.5 rounded-lg text-xs font-medium text-red-600 bg-red-50 border border-red-200 hover:bg-red-100 transition-colors"
@@ -883,6 +840,55 @@ function AgentDetailPage() {
               </div>
             )}
 
+            {/* Storage */}
+            {(() => {
+              const persistence = agent.persistence;
+              const volumes = [
+                persistence?.sessions
+                  ? {
+                      label: 'Sessions',
+                      pvc: `${agent.name}-server-sessions`,
+                      size: persistence.sessions.size || '1Gi',
+                      storageClassName: persistence.sessions.storageClassName,
+                    }
+                  : null,
+                persistence?.workspace
+                  ? {
+                      label: 'Workspace',
+                      pvc: `${agent.name}-server-workspace`,
+                      size: persistence.workspace.size || '10Gi',
+                      storageClassName: persistence.workspace.storageClassName,
+                    }
+                  : null,
+              ].filter(Boolean) as { label: string; pvc: string; size: string; storageClassName?: string }[];
+              return (
+                <div>
+                  <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-4">Storage</h3>
+                  {volumes.length > 0 ? (
+                    <div className="space-y-2">
+                      {volumes.map((vol) => (
+                        <div key={vol.label} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
+                          <div className="flex items-center justify-between gap-3">
+                            <span className="text-sm font-medium text-stone-800">{vol.label} (persistent)</span>
+                            <span className="text-xs text-stone-500 font-mono">{vol.size}</span>
+                          </div>
+                          <p className="text-xs text-stone-500 mt-1 font-mono break-all">
+                            PVC {vol.pvc}
+                            {vol.storageClassName ? ` · storageClass ${vol.storageClassName}` : ' · default storage class'}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="bg-stone-50 rounded-lg p-3 border border-stone-100 text-xs text-stone-600">
+                      Ephemeral storage: no persistent volumes are configured for this Agent. Session data and workspace
+                      files are lost when the server Pod restarts.
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
             {/* Runtime */}
             {(agent.workspaceDir || agent.serviceAccountName) && (
               <div>
@@ -902,7 +908,7 @@ function AgentDetailPage() {
                   )}
                   {agent.worker && Object.keys(agent.worker).length > 0 && (
                     <div className="col-span-2">
-                      <dt className="text-xs text-stone-400">Worker Settings (spec.worker)</dt>
+                      <dt className="text-xs text-stone-400">Worker Settings</dt>
                       <dd className="mt-1 text-xs text-stone-700 font-mono bg-stone-50 px-3 py-2 rounded-lg border border-stone-100 whitespace-pre-wrap">
                         {JSON.stringify(agent.worker, null, 2)}
                       </dd>
@@ -959,7 +965,7 @@ function AgentDetailPage() {
             {agent.workerStatus && (
               <div>
                 <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-4">
-                  Worker Daemon Live State
+                  Worker Live State
                 </h3>
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                   <div className="bg-stone-50 p-3 rounded-lg border border-stone-100">
@@ -969,7 +975,7 @@ function AgentDetailPage() {
                     </dd>
                   </div>
                   <div className="bg-stone-50 p-3 rounded-lg border border-stone-100">
-                    <dt className="text-[11px] text-stone-400">Daemon Readiness</dt>
+                    <dt className="text-[11px] text-stone-400">Readiness</dt>
                     <dd className="mt-1 text-xs font-semibold">
                       {agent.workerStatus.ready ? (
                         <span className="text-emerald-600">Ready (/readyz)</span>
@@ -987,8 +993,8 @@ function AgentDetailPage() {
                   <div className="bg-stone-50 p-3 rounded-lg border border-stone-100">
                     <dt className="text-[11px] text-stone-400">Storage Free</dt>
                     <dd className="mt-1 text-xs font-mono text-stone-800">
-                      {agent.workerStatus.disk?.freeBytes !== undefined
-                        ? `${(agent.workerStatus.disk.freeBytes / 1024 / 1024 / 1024).toFixed(1)} GB`
+                      {agent.workerStatus.disk?.totalBytes !== undefined
+                        ? `${((agent.workerStatus.disk.freeBytes ?? 0) / 1024 / 1024 / 1024).toFixed(1)} GB`
                         : '-'}
                     </dd>
                   </div>
@@ -1095,10 +1101,12 @@ function AgentDetailPage() {
                   {agent.conditions.map((condition, idx) => (
                     <div key={idx} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
                       <div className="flex items-center justify-between gap-3">
-                        <span className="font-medium text-sm text-stone-800">{condition.type}</span>
+                        <span className="font-medium text-sm text-stone-800">{conditionLabel(condition)}</span>
                         <span className={`text-[11px] px-2 py-0.5 rounded-md border font-medium ${
                           condition.status === 'True'
                             ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : condition.type === 'MountsVisible' && condition.reason === 'Invisible'
+                            ? 'bg-red-50 text-red-700 border-red-200'
                             : 'bg-stone-50 text-stone-500 border-stone-200'
                         }`}>
                           {condition.status}
@@ -1272,34 +1280,34 @@ function AgentDetailPage() {
         )}
 
         {agent.role === 'orchestrator' && activeTab === 'overview' && (
-          <div className="px-6 py-4 border-t border-stone-800 space-y-4">
-            <h3 className="text-sm font-medium text-stone-200">Orchestrator Configuration &amp; Status</h3>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs text-stone-300">
-              <div className="rounded-lg bg-stone-900 border border-stone-800 p-3 space-y-1">
-                <div className="font-medium text-stone-200">Settings</div>
-                <div>Role: <span className="text-stone-100">{agent.role}</span></div>
+          <div className="px-6 py-4 border-t border-stone-100 space-y-4">
+            <h3 className="text-sm font-medium text-stone-800">Orchestrator Configuration &amp; Status</h3>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs text-stone-600">
+              <div className="rounded-lg bg-stone-50 border border-stone-200 p-3 space-y-1">
+                <div className="font-medium text-stone-800">Settings</div>
+                <div>Role: <span className="text-stone-900 font-medium">{agent.role}</span></div>
                 <div>A2A: {agent.orchestrator?.a2a?.enabled !== false ? 'enabled' : 'disabled'} (port {agent.orchestrator?.a2a?.port ?? 8002})</div>
                 <div>Web Terminal: {agent.orchestrator?.webTerminal?.enabled ? `enabled (port ${agent.orchestrator?.webTerminal?.port ?? 8443})` : 'disabled'}</div>
                 <div>Repo Sync Period: {agent.orchestrator?.repoSync?.periodSeconds ?? 60}s</div>
                 <div>Persistence: {agent.orchestrator?.persistence?.enabled ? `enabled (${agent.orchestrator?.persistence?.size ?? 'default'})` : 'disabled'}</div>
               </div>
-              <div className="rounded-lg bg-stone-900 border border-stone-800 p-3 space-y-1">
-                <div className="font-medium text-stone-200">Live Component Status</div>
-                <div>Deployment Ready: {agent.orchestratorStatus?.deploymentReady ? 'Yes' : 'No'}</div>
-                <div>Repo-Sync Sidecar Ready: {agent.orchestratorStatus?.repoSyncReady ? 'Yes' : 'No'}</div>
-                <div>Services: {agent.orchestratorStatus?.services?.join(', ') || 'None'}</div>
-                <div>PVCs: {agent.orchestratorStatus?.pvcs?.join(', ') || 'None'}</div>
+              <div className="rounded-lg bg-stone-50 border border-stone-200 p-3 space-y-1">
+                <div className="font-medium text-stone-800">Live Component Status</div>
+                <div>Deployment Ready: {agent.orchestratorStatus?.deploymentReady === undefined ? 'unknown' : agent.orchestratorStatus?.deploymentReady ? 'Yes' : 'No'}</div>
+                <div>Repo-Sync Sidecar Ready: {agent.orchestratorStatus?.repoSyncReady === undefined ? 'unknown' : agent.orchestratorStatus?.repoSyncReady ? 'Yes' : 'No'}</div>
+                <div>Services: {agent.orchestratorStatus?.services === undefined ? 'unknown' : agent.orchestratorStatus?.services?.join(', ') || 'None'}</div>
+                <div>PVCs: {agent.orchestratorStatus?.pvcs === undefined ? 'unknown' : agent.orchestratorStatus?.pvcs?.join(', ') || 'None'}</div>
               </div>
             </div>
           </div>
         )}
 
         {activeTab === 'sessions' && agent.role === 'orchestrator' && (
-          <OrchestratorSessionsPanel
+          <SessionDrawer
             namespace={agent.namespace}
             agentName={agent.name}
-            sessions={agentSessions}
-            loading={sessionsLoading}
+            initialOpenSession={initialSession}
+            createSignal={createSignal}
           />
         )}
 

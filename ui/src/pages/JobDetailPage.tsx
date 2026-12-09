@@ -183,11 +183,19 @@ function JobDetailPage() {
   }
 
   const hasLogs = job.phase === 'Running' || job.phase === 'Completed' || job.phase === 'Failed';
+  const isLost = job.worker?.status === 'lost';
+  // A lost job gets exactly one lost explanation: the Worker Job panel banner
+  // (which requires a jobId). Without a jobId the banner cannot render, so the
+  // JobLost condition stays visible as the explanation instead.
+  const lostBannerShown = isLost && !!job.jobId;
+  const visibleConditions = (job.conditions || []).filter((c) => !(lostBannerShown && c.type === 'JobLost'));
 
   const quotaWarningLabel = job.labels?.['kubeadp.io/quota-warning'];
   const quotaDeniedCondition = job.conditions?.find((c) => c.type === 'QuotaDenied' && c.status === 'True');
   const quotaHoldCondition = job.conditions?.find(
-    (c) => (c.type === 'QuotaExceeded' || c.type === 'WaitingForQuota' || c.type === 'QuotaExhausted') && c.status === 'True',
+    (c) =>
+      (c.type === 'QuotaWarning' || c.type === 'QuotaExceeded' || c.type === 'WaitingForQuota' || c.type === 'QuotaExhausted') &&
+      c.status === 'True',
   );
   const quotaHoldMessage =
     quotaHoldCondition?.message || quotaWarningLabel || 'The job exceeds the agent provider quota.';
@@ -245,7 +253,8 @@ function JobDetailPage() {
           <nav className="tabbar-nav" aria-label="Tabs">
             {JOB_TABS.map((tab) => {
               const isActive = activeTab === tab.id;
-              if (tab.id === 'logs' && !hasLogs) return null;
+              if (tab.id === 'logs' && (!hasLogs || isLost)) return null;
+              if ((tab.id === 'diff' || tab.id === 'files' || tab.id === 'todo') && isLost) return null;
               return (
                 <button
                   key={tab.id}
@@ -303,6 +312,7 @@ function JobDetailPage() {
               engine={job.worker?.engine}
               workerStatus={job.worker?.status}
               isCompleted={job.phase === 'Completed' || job.phase === 'Failed'}
+              hasUncommitted={(job.worker?.diff?.files ?? 0) > 0}
             />
             {/* Labels */}
             {job.labels && Object.keys(job.labels).length > 0 && (
@@ -406,11 +416,11 @@ function JobDetailPage() {
               <SessionPanel session={job.session} />
             )}
 
-            {job.conditions && job.conditions.length > 0 && (
+            {visibleConditions.length > 0 && (
               <div>
                 <dt className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-2">Conditions</dt>
                 <dd className="space-y-2">
-                  {job.conditions.map((condition, idx) => (
+                  {visibleConditions.map((condition, idx) => (
                     <div key={idx} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
                       <div className="flex items-center justify-between gap-3">
                         <span className="font-medium text-sm text-stone-800">{condition.type}</span>
@@ -439,28 +449,28 @@ function JobDetailPage() {
         )}
 
         {/* Diff Tab */}
-        {activeTab === 'diff' && (
+        {activeTab === 'diff' && job.worker?.status !== 'lost' && (
           <div className="px-6 py-5">
             <JobDiffViewer namespace={namespace!} name={name!} />
           </div>
         )}
 
         {/* Files Tab */}
-        {activeTab === 'files' && (
+        {activeTab === 'files' && job.worker?.status !== 'lost' && (
           <div className="px-6 py-5">
             <JobFilesViewer namespace={namespace!} name={name!} />
           </div>
         )}
 
         {/* Todo Tab */}
-        {activeTab === 'todo' && (
+        {activeTab === 'todo' && job.worker?.status !== 'lost' && (
           <div className="px-6 py-5">
             <JobTodoViewer namespace={namespace!} name={name!} />
           </div>
         )}
 
         {/* Logs Tab */}
-        {activeTab === 'logs' && hasLogs && (
+        {activeTab === 'logs' && hasLogs && job.worker?.status !== 'lost' && (
           <div className="p-4">
             <LogViewer
               namespace={namespace!}

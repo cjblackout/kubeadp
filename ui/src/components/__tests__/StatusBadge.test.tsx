@@ -11,7 +11,7 @@ describe('StatusBadge', () => {
   it.each([
     ['Pending', 'text-slate-600'],
     ['Queued', 'text-amber-700'],
-    ['Running', 'text-primary-700'],
+    ['Running', 'text-blue-700'],
     ['Completed', 'text-emerald-700'],
     ['Failed', 'text-red-700'],
   ])('applies correct text class for %s phase', (phase, expectedClass) => {
@@ -24,7 +24,7 @@ describe('StatusBadge', () => {
     const { container } = render(<StatusBadge phase="Running" />);
     const animatedDot = container.querySelector('.animate-ping');
     expect(animatedDot).toBeInTheDocument();
-    expect(animatedDot?.className).toContain('bg-primary-');
+    expect(animatedDot?.className).toContain('bg-blue-400');
   });
 
   it('shows animated dot for Queued phase', () => {
@@ -46,7 +46,7 @@ describe('StatusBadge', () => {
   it('handles case-insensitive phases', () => {
     render(<StatusBadge phase="running" />);
     const badge = screen.getByText('running');
-    expect(badge.className).toContain('text-primary-700');
+    expect(badge.className).toContain('text-blue-700');
   });
 
   it('uses default style for unknown phases', () => {

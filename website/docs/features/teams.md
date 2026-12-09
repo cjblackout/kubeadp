@@ -45,18 +45,17 @@ of truth.
 ## Adopted jobs and their origin labels
 
 A job an orchestrator starts on a team worker is *adopted* by the team: the Teams page shows
-it alongside the worker's own jobs. Each adopted Job carries **origin labels** recording
-which orchestrator and which session (or jobset) produced it, so a job started by the team
-is distinguishable from a job submitted directly to the worker. The exact label names are
-**planned**.
+it alongside the worker's own jobs. Each adopted Job carries origin labels (`kubeadp.io/adopted`,
+`kubeadp.io/origin`, `kubeadp.io/team`, and `kubeadp.io/origin-session`) and annotations
+(`kubeadp.io/adopted-from`, `kubeadp.io/adopted-prompt`) recording which team and session
+(or jobset) produced it, so a job started by the team is distinguishable from a job submitted
+directly to the worker.
 
 ## `grants.team`
 
-Sessions on the orchestrator already receive the group API token via session grants
-(`grants.roPaths: [/etc/kubeadp/api-token]` and `grants.env` with
-`KUBEADP_API_TOKEN_FILE`). `grants.team` extends grants to **team scope**: one place to
-declare what the team's sessions may access on team workers (paths, environment, service
-account) instead of repeating it per session. The schema is **planned**.
+Sessions on the orchestrator can set `spec.grants.team: true` to receive read access to the
+group API token file (`/etc/kubeadp/api-token`) and `KUBEADP_API_TOKEN_FILE` without repeating
+`grants.roPaths` and `grants.env` per session.
 
 ## Secret rotation
 

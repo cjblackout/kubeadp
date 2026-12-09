@@ -198,6 +198,36 @@ describe('SessionTerminal', () => {
     expect(MockWebSocket.instances.length).toBe(0);
   });
 
+  it('centres the fallback panel and keeps it fully visible at narrow widths', () => {
+    render(<SessionTerminal namespace="default" sessionName="sess-1" phase="Stopped" />);
+
+    // The fallback message lives inside a capped, centred content block.
+    const message = screen.getByText('Session is not running');
+    const content = message.closest('.max-w-md') as HTMLElement;
+    expect(content).toBeTruthy();
+    // Full-width up to the cap and centred text so it never hugs the right
+    // edge and gets clipped on the left.
+    expect(content.className).toContain('w-full');
+    expect(content.className).toContain('max-w-md');
+    expect(content.className).toContain('text-center');
+
+    // The flex wrapper both axes-centres the content and spans its container.
+    const wrapper = content.parentElement as HTMLElement;
+    expect(wrapper.className).toContain('items-center');
+    expect(wrapper.className).toContain('justify-center');
+    expect(wrapper.className).toContain('w-full');
+    expect(wrapper.className).toContain('min-w-0');
+
+    // The panel and its terminal container are width-capped to their
+    // containing block (w-full + min-w-0 + max-w-full) so they never overflow
+    // a narrow (phone) container and push content off the right edge.
+    const panel = wrapper.closest('.overflow-hidden') as HTMLElement;
+    expect(panel).toBeTruthy();
+    expect(panel.className).toContain('w-full');
+    expect(panel.className).toContain('min-w-0');
+    expect(panel.className).toContain('max-w-full');
+  });
+
   it('shows session not found when the session disappears and stops dialing', () => {
     const { rerender } = render(<SessionTerminal namespace="default" sessionName="sess-1" exists />);
     const ws = MockWebSocket.instances[0];

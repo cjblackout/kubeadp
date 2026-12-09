@@ -14,9 +14,19 @@ type AuthStatusResponse struct {
 
 // AuthStartResponse represents the response of POST /api/v1/auth.
 type AuthStartResponse struct {
-	Authenticated bool   `json:"authenticated,omitempty"`
+	Authenticated bool   `json:"authenticated"`
 	OAuthURL      string `json:"oauth_url,omitempty"`
+	Code          string `json:"code,omitempty"`
+	Engine        string `json:"engine,omitempty"`
 	Prompt        string `json:"prompt,omitempty"`
+}
+
+// AuthStartRequest is the optional body of POST /api/v1/auth. It carries the
+// engine-specific selectors for the NATIVE login flow (e.g. opencode requires
+// a provider id and an auth method label); both are optional and engine-tied.
+type AuthStartRequest struct {
+	Provider string `json:"provider,omitempty"`
+	Method   string `json:"method,omitempty"`
 }
 
 // AuthStatus checks whether valid agent credentials exist on the server.
@@ -29,10 +39,12 @@ func (c *Client) AuthStatus(ctx context.Context) (*AuthStatusResponse, error) {
 	return &resp, nil
 }
 
-// AuthStart starts an OAuth flow or returns already authenticated.
-func (c *Client) AuthStart(ctx context.Context) (*AuthStartResponse, error) {
+// AuthStart starts an OAuth flow or returns already authenticated. `req`
+// carries the engine-specific provider/method selectors; an empty request
+// (all zero fields) is sent as `{}` and selects the engine's default.
+func (c *Client) AuthStart(ctx context.Context, req AuthStartRequest) (*AuthStartResponse, error) {
 	var resp AuthStartResponse
-	_, err := c.do(ctx, http.MethodPost, "/api/v1/auth", nil, struct{}{}, &resp)
+	_, err := c.do(ctx, http.MethodPost, "/api/v1/auth", nil, req, &resp)
 	if err != nil {
 		return nil, err
 	}

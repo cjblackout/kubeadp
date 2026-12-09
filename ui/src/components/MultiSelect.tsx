@@ -40,10 +40,12 @@ function MultiSelect({ options, selected, onChange, label, allLabel = 'All' }: M
   useEffect(() => {
     if (open) {
       setSearch('');
-      // Focus search input when dropdown opens
-      setTimeout(() => searchRef.current?.focus(), 0);
+      if (options.length > 8) {
+        // Focus search input when dropdown opens
+        setTimeout(() => searchRef.current?.focus(), 0);
+      }
     }
-  }, [open]);
+  }, [open, options.length]);
 
   const toggle = (value: string) => {
     if (selected.includes(value)) {
@@ -71,14 +73,15 @@ function MultiSelect({ options, selected, onChange, label, allLabel = 'All' }: M
   return (
     <div className="relative" ref={ref}>
       <button
+        type="button"
         onClick={() => setOpen(!open)}
         className={`
-          flex items-center gap-1.5 pl-2.5 pr-2 py-1.5 rounded-md border text-xs transition-all
+          flex items-center gap-1.5 pl-2.5 pr-2 py-1.5 rounded-md border text-xs transition-colors
           ${open
-            ? 'border-primary-300 ring-1 ring-primary-100 bg-white'
+            ? 'border-primary-500 ring-1 ring-primary-200 bg-white'
             : selected.length > 0
               ? 'border-primary-200 bg-primary-50/50 text-primary-700'
-              : 'border-stone-200 bg-stone-50 text-stone-600 hover:border-stone-300'
+              : 'border-stone-200 bg-white text-stone-600 hover:border-stone-300'
           }
         `}
       >
@@ -99,17 +102,18 @@ function MultiSelect({ options, selected, onChange, label, allLabel = 'All' }: M
 
       {open && (
         <div className="absolute top-full left-0 mt-1 min-w-[180px] bg-white border border-stone-200 rounded-lg shadow-lg z-50 animate-fade-in overflow-hidden">
-          {/* Search input */}
-          <div className="px-2 pt-2 pb-1">
-            <input
-              ref={searchRef}
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search..."
-              className="w-full px-2 py-1 text-xs border border-stone-200 rounded-md bg-stone-50 focus:bg-white focus:border-primary-300 focus:ring-1 focus:ring-primary-100 focus:outline-none text-stone-600 placeholder:text-stone-300 transition-colors"
-            />
-          </div>
+          {options.length > 8 && (
+            <div className="px-2 pt-2 pb-1">
+              <input
+                ref={searchRef}
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search..."
+                className="w-full px-2 py-1 text-xs border border-stone-200 rounded-md bg-stone-50 focus:bg-white focus:border-primary-300 focus:ring-1 focus:ring-primary-100 focus:outline-none text-stone-600 placeholder:text-stone-300 transition-colors"
+              />
+            </div>
+          )}
 
           <div className="max-h-[200px] overflow-y-auto py-1">
             {filteredOptions.length === 0 ? (
@@ -120,6 +124,7 @@ function MultiSelect({ options, selected, onChange, label, allLabel = 'All' }: M
                 return (
                   <button
                     key={option.value}
+                    type="button"
                     onClick={() => toggle(option.value)}
                     className={`w-full text-left px-3 py-1.5 text-xs flex items-center gap-2 transition-colors ${
                       checked ? 'bg-primary-50/50 text-primary-700' : 'text-stone-600 hover:bg-stone-50'
@@ -150,6 +155,7 @@ function MultiSelect({ options, selected, onChange, label, allLabel = 'All' }: M
               <div className="mx-2 border-t border-stone-100" />
               <div className="py-1">
                 <button
+                  type="button"
                   onClick={clearAll}
                   className="w-full text-left px-3 py-1.5 text-xs text-stone-400 hover:text-stone-600 transition-colors"
                 >

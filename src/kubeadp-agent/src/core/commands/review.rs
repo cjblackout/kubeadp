@@ -148,8 +148,11 @@ Be specific: cite file and line. If the diff is fine, say so.\n\n\
         hindsight_query: None,
         sandbox_info: None,
         // The review job runs on the same engine as the target job it
-        // reviews (an agy review of a claude job must drive claude).
+        // reviews (an antigravity review of a claude job must drive claude).
         engine: target.engine.clone(),
+        finished_at: None,
+
+        forked_from: None,
     };
 
     // Enforce the same max-parallel limit `start` applies before

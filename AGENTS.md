@@ -31,6 +31,11 @@ kubeadp brings Agentic AI capabilities into the Kubernetes ecosystem. By leverag
 5. **KubeadpConfig** - Cluster-scoped system-level configuration (optional, singleton named `cluster`)
 6. **AgentSession** - A supervised interactive session on an **orchestrator** Agent (not a Job)
 7. **Registry** - Catalog of images, skills and plugins for assembling Agents
+8. **Project** - Namespaced bundle of shared Agent configuration (display name, Git repos, contexts, skills, plugins, credentials, ExternalSecrets); every Agent belongs to at least one project (`spec.projects`, default `default`, auto-created). The controller only maintains Project status (`Valid` condition); the Agent controller injects the config (prepended to the Agent's own).
+
+### Projects and the workspace layout
+
+Agent workspaces keep repository checkouts under `<workspaceDir>/projects/` (`repo_sync.go`); the default project repository is `<workspaceDir>/projects/workspace`, created once by the server pod (empty initial commit on `main`). A legacy checkout at the old direct path `<workspaceDir>/<name>` (including `<workspaceDir>/workspace`) is moved into the projects directory with the old path kept as a compatibility symlink; sub-path or absolute context mounts are unchanged and a context mount path that would collide with the projects directory is rejected. Job project resolution (`job_submit_pod.go jobProject`): `spec.project` > `kubeadp.io/project` annotation > the Agent Git-context repo when exactly one lives below the workspace dir > default project `workspace` — with several repos none is picked, so name the project explicitly.
 
 ### The Job model (a Job is one worker job)
 
@@ -41,13 +46,20 @@ A `Job` is bound one to one to a job on its Agent's `kubeadp-agent` worker, and 
 - **Delete:** the finalizer `kubeadp.io/worker-job` kills (if running) and cleans the worker job; `kubeadp.io/retain-worker-job: "true"` keeps it. A worker that is down does not block the deletion.
 - **Actions:** `spec.actionRequests` (append-only, executed once per `id`, results in `status.actions`): retry, kill, interrupt, pause, resume, message, compact, fork, revert, unrevert, commit, discard, review, clean. Shortcut annotations: `kubeadp.io/retry=<nonce>` (+ `kubeadp.io/retry-prompt`) and `kubeadp.io/stop=true`. `resume` is the worker's pause with `paused:false`, `unrevert` is revert with an empty commit; a fork becomes its own Job when the worker has a job record for it.
 - **Lost:** if the worker no longer knows the job (for example a restart without persistence) the Job fails with worker status `lost`; enable Agent persistence to keep jobs across restarts.
-- Engine is selectable only on Agent/AgentTemplate (`spec.engine`), never per Job.
+- **State truth:** `syncWorkerJob` and `Reconcile` drive non-terminal Jobs through the pure `decideJobState` function (`job_state.go`), requiring liveness evidence (`status.worker.live`), tracking `status.worker.observedAt`/`bootId`, bounding all non-terminal requeues to `<= 30s`, and re-enqueuing non-terminal Jobs/Sessions on Agent Pod changes and every `60s` (`PeriodicReenqueuer`).
+- **Condition & status resilience:** every condition is normalized with `sanitizeCondition`, status writes use `updateStatusWithFallback` (conflict retry + minimal fallback), and reconcilers are wrapped with `recoverReconcile` (`ReconcileError`).
+- Engine is selectable only on Agent/AgentTemplate (`spec.engine`), never per Job and never per AgentSession (a session always runs the engine of its Agent; `AgentSession.spec.engine` was removed — `status.engine`/`status.engineReady` report the engine the supervisor uses).
+- **Stalled jobs:** `decideJobState` flags a stalled run (no progress for `stallPolicy.threshold`, no busy child), then retries it with backoff and aborts after `stallPolicy.maxRetries` (`Failed`, reason `JobStalled`); progress lives in `status.stall` and survives restarts. Policy precedence: Job > Agent/template > KubeadpConfig `workerDefaults` > built-in defaults; execution-starting actions (retry) that wait for admission show `ActionQueued` and only time out after 30m when the wait can never progress (suspended Agent / server not ready).
 
 ### Agent roles and sessions
 
 `Agent.spec.role` is `worker` (default; runs `kubeadp-agent worker`, the job API) or `orchestrator` (runs `kubeadp-agent orchestrate`; supervises interactive sessions, A2A, optional ttyd and preview ports; configured by `spec.orchestrator`). `role` is immutable. `AgentSession` resources exist on orchestrator Agents only; when the daemon advertises `sessions.apply` in `Agent.status.worker.features`, `AgentSessionReconciler` applies and deletes sessions live via the daemon API (rolling the pod only for `spec.repo` or `spec.instructions` changes), whereas older daemons fall back to the orchestrator ConfigMap (`orchestrator.go`, `orchestrator_reconcile.go`).
 
 The session terminal cockpit (dashboard session page + `kubeoc session attach`) attaches over WebSocket to `GET /api/v1/namespaces/{ns}/agentsessions/{name}/terminal` (`agentsessions/terminal` subresource; `get` for read-only, `update` additionally for read-write). The server handler (`agentsession_terminal_handler.go`) bridges to the orchestrator's `/api/v1/sessions/{name}/attach` endpoint with the Agent's bearer token, forwarding binary (terminal) and text (state/resize/error) frames both ways.
+
+### Worker status, conditions, instructions and mount visibility
+
+`worker_sync.go` mirrors the worker's `/api/v1/info` view into `Agent.status.worker` (capacity, disk, toolchains, per-engine `capabilities` and `auth`, `models`, `quota`, `projects`, `remoteControl`, `instructions`) and sets the Agent conditions `WorkerReachable`, `WorkerSyncStale`, `InstructionsLoaded` (reasons `Loaded`/`NotConfigured`/`Missing`; `False`+`Missing` raises Warning event `InstructionsMissing`) and `MountsVisible` (`Visible`/`Invisible`). `mount_visibility.go` inspects the Agent/template `podSpec.extraVolumeMounts`, credential mounts and `extraEnv` against what a job sandbox can see (jobs get a private `/tmp` and their own `HOME`; controller-created mounts are always visible and never reported) and names each invisible mount or allow-listed env var in the condition message with the fix. Global-instruction files come from `orchestrator.instructions` (ConfigMap keys `global.md` and `session-<name>.md` mounted at `/etc/kubeadp-agent/instructions`, user-owned ConfigMaps, pod rolls on data change); the worker's view of them is reported in `status.worker.instructions` (`state`/`path`/`reason`/`sizeBytes`).
 
 ### Credentials and trust between Agents
 
@@ -76,7 +88,7 @@ Key behaviors:
 
 ### Agent Configuration (Summary)
 
-Key Agent spec fields: `templateRef`, `profile`, `kubeadpImage` (initializes `/tools` with kubeadp-agent + opencode when provisioning is needed), `executorImage` (worker container; default == kubeadp image), `agentImage`/`attachImage` (deprecated, ignored), `command` (optional, has default), `workspaceDir` (required), `port` (default: 4096), `extraPorts` (additional Service/Deployment ports for DinD, VS Code, etc.), `persistence`, `suspend`, `standby` (automatic suspend/resume lifecycle), `contexts`, `skills` (external SKILL.md sources from Git repos, auto-injects `skills.paths` into OpenCode config), `plugins` (OpenCode plugins installed via npm; controller creates a plugin-init container that runs `npm install` into a shared `/plugins` volume, loads via `file:///plugins/node_modules/<package>` path into OpenCode config's `plugin` array — executor container does not need npm), `config` (inline YAML/JSON object → `/tools/opencode.json`), `credentials`, `caBundle`, `proxy`, `imagePullSecrets`, `podSpec`, `serviceAccountName`, `maxConcurrentJobs`, `quota`, `share` (shareable terminal link).
+Key Agent spec fields: `templateRef`, `profile`, `engine` (opencode|antigravity|claude; single source of truth, must match `worker.defaultEngine` when both set), `role` (worker|orchestrator, immutable), `projects` (project references; default `default`, MinItems 1), `kubeadpImage` (initializes `/tools` with kubeadp-agent + opencode when provisioning is needed), `executorImage` (worker container; default == kubeadp image), `agentImage`/`attachImage` (deprecated, ignored), `command` (optional, has default), `workspaceDir` (required), `port` (default: 4096), `extraPorts` (additional Service/Deployment ports for DinD, VS Code, etc.), `persistence`, `suspend`, `standby` (automatic suspend/resume lifecycle), `contexts`, `skills` (external SKILL.md sources from Git repos, auto-injects `skills.paths` into OpenCode config), `plugins` (OpenCode plugins installed via npm; controller creates a plugin-init container that runs `npm install` into a shared `/plugins` volume, loads via `file:///plugins/node_modules/<package>` path into OpenCode config's `plugin` array — executor container does not need npm), `config` (inline YAML/JSON object → `/tools/opencode.json`), `credentials`, `caBundle`, `proxy`, `imagePullSecrets`, `podSpec`, `serviceAccountName`, `maxConcurrentJobs`, `quota` (start-rate pair and/or provider enforcement), `worker` (daemon config incl. `sandbox.roPaths`/`envAllow` and `stallPolicy`; forbidden on orchestrators), `share` (shareable terminal link).
 
 > See `website/docs/features.md` for detailed YAML examples of Agent configuration, proxy, credentials, concurrency, quota, persistence, and Git auto-sync.
 
@@ -92,13 +104,13 @@ Reusable blueprint serving two roles: (1) base configuration for Agents via `spe
 
 ### Agent Lifecycle
 
-Agent always creates a Deployment + Service running `kubeadp-agent worker`. Supports persistence (sessions/workspace PVCs), manual suspend/resume (`suspend`), and standby mode (`standby` auto-suspends after idle, auto-resumes when new job arrives). Standby is connection-aware: active web terminal or CLI attach sessions prevent auto-suspend via annotation heartbeat (`kubeadp.io/last-connection-active`). See ADR 0028, ADR 0042.
+Agent always creates a Deployment + Service running `kubeadp-agent worker`. Supports persistence (sessions/workspace PVCs), manual suspend/resume (`suspend`), and standby mode (`standby` auto-suspends after idle, auto-resumes when new job arrives). Standby is connection-aware: active web terminal or CLI attach sessions prevent auto-suspend via annotation heartbeat (`kubeadp.io/last-connection-active`).
 
 > See `website/docs/features.md` for Agent setup, persistence, suspend/resume, and comparison table.
 
 ### Agent Share Link
 
-Agents support shareable terminal links for users without Kubernetes credentials. When `spec.share.enabled: true`, the controller generates a cryptographic token (32-byte, base64url) stored in a Secret `{agent-name}-share`. The server exposes a standalone terminal page at `/s/{token}` outside the auth middleware. Options: `expiresAt` (expiry time), `allowedIPs` (CIDR allowlist). CLI: `kubeoc agent share/unshare`. See ADR 0033.
+Agents support shareable terminal links for users without Kubernetes credentials. When `spec.share.enabled: true`, the controller generates a cryptographic token (32-byte, base64url) stored in a Secret `{agent-name}-share`. The server exposes a standalone terminal page at `/s/{token}` outside the auth middleware. Options: `expiresAt` (expiry time), `allowedIPs` (CIDR allowlist). CLI: `kubeoc agent share/unshare`.
 
 ### REST API authorization and login
 
@@ -106,7 +118,7 @@ Every REST route has exactly one rule in `internal/server/authz.go` (`RouteAuthz
 
 ### Job Timeout
 
-Jobs support an optional `timeout` field (Go duration string, e.g., `"30m"`, `"1h"`, `"2h30m"`). The timeout clock starts when the Job enters the Running phase (`status.startTime`), not at creation time. Queue time (Pending/Queued phases) is excluded. When the timeout is exceeded, the controller deletes the Pod (SIGTERM) and sets `Phase=Completed` with condition `Stopped`, reason `Timeout`. If not set, the Job runs indefinitely (backward compatible). See ADR 0037.
+Jobs support an optional `timeout` field (Go duration string, e.g., `"30m"`, `"1h"`, `"2h30m"`). The timeout clock starts when the Job enters the Running phase (`status.startTime`), not at creation time. Queue time (Pending/Queued phases) is excluded. When the timeout is exceeded, the controller deletes the Pod (SIGTERM) and sets `Phase=Completed` with condition `Stopped`, reason `Timeout`. If not set, the Job runs indefinitely (backward compatible).
 
 ### Job Stop
 
@@ -123,8 +135,6 @@ CronJob creates Jobs on a cron schedule. Key fields: `schedule` (cron expression
 - Manual trigger: annotation `kubeadp.io/trigger=true` or API `POST /trigger`
 - CronJob does NOT delete Jobs — cleanup is handled by global KubeadpConfig
 - Generated Jobs are named `{cronjob-name}-{unix-timestamp}` with label `kubeadp.io/cronjob={name}`
-
-> See `docs/adr/0025-cronjob.md` for design decisions.
 
 ## Code Standards
 
@@ -316,7 +326,6 @@ docs/                     # Documentation
 **9. Documentation**
 - [ ] `website/docs/architecture.md` — Architecture, resource relationships
 - [ ] `website/docs/features.md` — Feature details, YAML examples
-- [ ] `docs/adr/` — ADR for design decisions (recommended for new features)
 - [ ] `README.md` — User-facing feature summary
 - [ ] `AGENTS.md` — Update AI assistant guidelines
 - [ ] `deploy/local-dev/` — Example YAML for local testing
@@ -324,7 +333,11 @@ docs/                     # Documentation
 **10. Website**
 - [ ] `website/docs/` — Sync with `docs/` (architecture.md, features.md, etc.)
 
-**11. Build Verification**
+**11. Production suites**
+- [ ] `tests/stress/` — New cases for the feature (valid, invalid, every engine)
+- [ ] `tests/ui/` — New Playwright cases (desktop, mobile, light, dark) and baselines
+
+**12. Build Verification**
 - [ ] `make update && make build && make test && make lint && make verify`
 - [ ] `go.mod` / `go.sum` / `vendor/` — If new dependencies added
 
@@ -367,6 +380,20 @@ Three-tier strategy: unit (`make test`), integration (`make integration-test`, u
 - Integration test files live alongside source code in `internal/controller/`
 - E2E tests in `e2e/` directory
 
+## Production stress test and dashboard suite
+
+Two suites cover everything kubeadp does end to end and run against the deployed system (production) after every deploy and before a release is called done:
+
+- `tests/stress/` (`tests/stress/run.sh`): the stress test. It talks to the cluster with `kubectl`, to the operator REST API with a bearer token and to the workers through the operator. It covers every CRD (valid and invalid objects, defaults, immutability), every Agent role and lifecycle (worker, orchestrator, suspend, standby, persistence, restarts), every Job option and every Job action, CronJobs, AgentTemplates, Registries, Projects, Teams, Sessions (apply, update, delete, terminal handshake), quota (start-rate and provider, audit/warn/strict, refresh only on demand), A2A, the full REST route table with every role level (default-deny, per-namespace, per-subresource), `kubeoc`/`kubeadp-cli`, sandbox hardening, security headers and trusted proxies, resilience (controller and agent pod kills, lost and self-terminated jobs converge) and an engine parity matrix (every worker endpoint against every engine; an endpoint that works for one engine and shells out to another engine's binary fails the test).
+- `tests/ui/` (Playwright, `cd tests/ui && npx playwright test`): the same coverage through the dashboard, desktop and mobile, light and dark: every page, tab, button, dropdown and form (valid and invalid input), every empty, loading and error state (simulated with route interception), terminals, theme switch, console and network error budgets, accessibility and colour contrast (axe), link crawl, wording lint (no internal terms such as `spec.`, `daemon`, `peerGroup`, `kubeopencode` in user-facing text) and per-page screenshots compared with the committed baselines.
+
+Rules:
+- Safe to run in production: everything runs in the dedicated namespace `kubeadp-stress` (created and removed by the run), with its own mock LLM (no provider calls, no cost), its own ServiceAccounts and a namespace-scoped Role; it never changes objects outside that namespace and always cleans up (trap), also on failure. A run is time-boxed (at most 25 minutes) and idempotent; a leftover namespace from a crashed run is removed at the start of the next one.
+- Output: a human summary, `report.json` and JUnit XML; exit code 0 only when every case passes. No skipped cases without an open issue that is named in the skip reason.
+- Every new feature or bug fix adds its cases to BOTH suites in the same change (add the item to the New Feature Checklist below); a bug found in production first becomes a failing case, then gets fixed.
+- The orchestrator runs both suites after every deploy of a new release and posts the result in the release task; a failing case blocks closing the release.
+- Never hard-code one engine: the parity matrix runs each endpoint and each dashboard control for every engine that exists (opencode, claude, antigravity) and expects either the engine-appropriate result or a clear "not supported by this engine" (HTTP 501, `code: unsupported`).
+
 ## Documentation
 
 | File | When to Update |
@@ -375,6 +402,7 @@ Three-tier strategy: unit (`make test`), integration (`make integration-test`, u
 | `website/docs/getting-started.md` | Helm installation, first-use examples |
 | `CONTRIBUTING.md` | Local development setup, contributor workflow |
 | `website/docs/features.md` | Context, concurrency, quota, pod config, server mode |
+| `website/docs/features/projects.md` | Project CR, projects/ workspace layout, job project resolution |
 | `docs/agent-images.md` | Agent image changes |
 | `website/docs/security.md` | RBAC, credentials |
 | `website/docs/architecture.md` | System design, API reference |
@@ -382,9 +410,7 @@ Three-tier strategy: unit (`make test`), integration (`make integration-test`, u
 | `charts/kubeadp/README.md` | Helm values |
 | `AGENTS.md` | API changes (also update inline godoc) |
 
-> **IMPORTANT**: Always update ALL relevant documentation when making changes. ADRs go in `docs/adr/`.
-
-> **ADR Archive Policy**: Only active ADRs live in `docs/adr/`. Superseded, fully-implemented, and research-only ADRs are moved to `docs/adr/archived/`. When a feature fully implements an Accepted ADR, move the ADR to `archived/` and ensure key decisions are captured in `AGENTS.md`. AI agents should NOT load `docs/adr/archived/` into context unless explicitly investigating historical decisions.
+> **IMPORTANT**: Always update ALL relevant documentation when making changes. Designs and specs for open work belong in the issue tracker; repository docs describe what exists.
 
 ## Git Workflow
 

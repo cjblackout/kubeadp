@@ -2,12 +2,41 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --bg-page: #f8fafc;
+  --bg-surface: #ffffff;
+  --text-primary: #1e293b;
+  --text-secondary: #64748b;
+  --border-subtle: #e2e8f0;
+}
+
+.dark {
+  color-scheme: dark;
+  --bg-page: #020617;
+  --bg-surface: #0f172a;
+  --text-primary: #f1f5f9;
+  --text-secondary: #94a3b8;
+  --border-subtle: #1e293b;
+  --stone-50: 12 10 9;
+  --stone-100: 28 25 23;
+  --stone-200: 41 37 36;
+  --stone-300: 68 64 60;
+  --stone-400: 120 113 108;
+  --stone-500: 168 162 158;
+  --stone-600: 214 211 209;
+  --stone-700: 231 229 228;
+  --stone-800: 245 245 244;
+  --stone-900: 250 250 249;
+  --stone-950: 255 255 255;
+}
+
 @layer base {
   body {
     font-family: 'DM Sans', system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-    @apply text-slate-800;
+    background-color: var(--bg-page);
+    color: var(--text-primary);
   }
 
   h1, h2, h3, h4, h5, h6 {
@@ -75,7 +104,7 @@
 }
 
 .status-running {
-  @apply bg-red-50 text-red-700;
+  @apply bg-blue-50 text-blue-700;
 }
 
 .status-completed {
@@ -86,8 +115,9 @@
   @apply bg-red-50 text-red-700;
 }
 
-/* Dark theme: follows prefers-color-scheme. The stone scale is inverted through
-   CSS variables (see tailwind.config.js); tinted status colours are remapped below. */
+/* Light-theme stone scale: inverted into the dark scale by the .dark variables
+   below (see tailwind.config.js, which wires stone-N to these vars); tinted
+   status colours are remapped in the class-driven .dark block further down. */
 :root {
   --stone-50: 250 250 249;
   --stone-100: 245 245 244;
@@ -107,108 +137,128 @@
   --stone-400: 168 162 158; --stone-500: 120 113 108; --stone-600: 87 83 78; --stone-700: 68 64 60;
   --stone-800: 41 37 36; --stone-900: 28 25 23; --stone-950: 12 10 9;
 }
-@media (prefers-color-scheme: dark) {
-  :root { color-scheme: dark;
-    --stone-50: 12 10 9;
-    --stone-100: 28 25 23;
-    --stone-200: 41 37 36;
-    --stone-300: 68 64 60;
-    --stone-400: 120 113 108;
-    --stone-500: 168 162 158;
-    --stone-600: 214 211 209;
-    --stone-700: 231 229 228;
-    --stone-800: 245 245 244;
-    --stone-900: 250 250 249;
-    --stone-950: 255 255 255;
-  }
-  input:not([type="checkbox"]):not([type="radio"]), textarea, select { background-color: rgb(12 10 9); color: rgb(231 229 228); }
-  input::placeholder, textarea::placeholder { color: rgb(120 113 108); opacity: 1; }
-  .bg-white, .bg-sidebar { background-color: rgb(28 25 23); }
-  .bg-surface-50, .bg-sidebar-light { background-color: rgb(12 10 9); }
-  .bg-surface-100 { background-color: rgb(28 25 23); }
-  .bg-sidebar-hover { background-color: rgb(69 15 14 / 0.45); }
-  .text-sidebar-text { color: rgb(231 229 228); }
-  .text-sidebar-muted { color: rgb(168 162 158); }
-  .border-sidebar-border, .border-surface-200 { border-color: rgb(41 37 36); }
-  .bg-white\/60 { background-color: rgb(12 10 9 / 0.6); }
-  .bg-slate-50, .bg-slate-100 { background-color: rgb(41 37 36 / 0.6); }
-  .border-slate-200 { border-color: rgb(68 64 60); }
-  .text-slate-500 { color: rgb(168 162 158); }
-  .text-slate-600, .text-slate-700 { color: rgb(214 211 209); }
-  .text-slate-800, .text-slate-900 { color: rgb(250 250 249); }
-  .bg-primary-50\/80, .bg-primary-50\/60, .bg-primary-50\/50, .bg-primary-50\/40, .bg-primary-50\/30 { background-color: rgb(254 242 242 / 0.14); }
-  .bg-red-50\/80 { background-color: rgb(254 242 242 / 0.14); }
-  .bg-amber-50\/80 { background-color: rgb(255 251 235 / 0.14); }
-  .bg-emerald-50\/80 { background-color: rgb(236 253 245 / 0.14); }
-  .bg-amber-100\/50 { background-color: rgb(254 243 199 / 0.2); }
-  .text-red-900, .text-primary-900 { color: rgb(254 202 202); }
-  .text-amber-900 { color: rgb(253 230 138); }
-  .text-emerald-900 { color: rgb(167 243 208); }
-  .bg-red-50 { background-color: rgb(254 242 242 / 0.14); }
-  .bg-red-100 { background-color: rgb(254 226 226 / 0.2); }
-  .bg-red-200 { background-color: rgb(254 202 202 / 0.28); }
-  .border-red-200 { border-color: rgb(254 202 202 / 0.4); }
-  .border-red-300 { border-color: rgb(252 165 165 / 0.4); }
-  .text-red-600 { color: rgb(248 113 113); }
-  .text-red-700 { color: rgb(252 165 165); }
-  .text-red-800 { color: rgb(254 202 202); }
-  .bg-amber-50 { background-color: rgb(255 251 235 / 0.14); }
-  .bg-amber-100 { background-color: rgb(254 243 199 / 0.2); }
-  .bg-amber-200 { background-color: rgb(253 230 138 / 0.28); }
-  .border-amber-200 { border-color: rgb(253 230 138 / 0.4); }
-  .border-amber-300 { border-color: rgb(252 211 77 / 0.4); }
-  .text-amber-600 { color: rgb(251 191 36); }
-  .text-amber-700 { color: rgb(252 211 77); }
-  .text-amber-800 { color: rgb(253 230 138); }
-  .bg-emerald-50 { background-color: rgb(236 253 245 / 0.14); }
-  .bg-emerald-100 { background-color: rgb(209 250 229 / 0.2); }
-  .bg-emerald-200 { background-color: rgb(167 243 208 / 0.28); }
-  .border-emerald-200 { border-color: rgb(167 243 208 / 0.4); }
-  .border-emerald-300 { border-color: rgb(110 231 183 / 0.4); }
-  .text-emerald-600 { color: rgb(52 211 153); }
-  .text-emerald-700 { color: rgb(110 231 183); }
-  .text-emerald-800 { color: rgb(167 243 208); }
-  .bg-rose-50 { background-color: rgb(255 241 242 / 0.14); }
-  .bg-rose-100 { background-color: rgb(255 228 230 / 0.2); }
-  .bg-rose-200 { background-color: rgb(254 205 211 / 0.28); }
-  .border-rose-200 { border-color: rgb(254 205 211 / 0.4); }
-  .border-rose-300 { border-color: rgb(253 164 175 / 0.4); }
-  .text-rose-600 { color: rgb(251 113 133); }
-  .text-rose-700 { color: rgb(253 164 175); }
-  .text-rose-800 { color: rgb(254 205 211); }
-  .bg-blue-50 { background-color: rgb(239 246 255 / 0.14); }
-  .bg-blue-100 { background-color: rgb(219 234 254 / 0.2); }
-  .bg-blue-200 { background-color: rgb(191 219 254 / 0.28); }
-  .border-blue-200 { border-color: rgb(191 219 254 / 0.4); }
-  .border-blue-300 { border-color: rgb(147 197 253 / 0.4); }
-  .text-blue-600 { color: rgb(96 165 250); }
-  .text-blue-700 { color: rgb(147 197 253); }
-  .text-blue-800 { color: rgb(191 219 254); }
-  .bg-violet-50 { background-color: rgb(245 243 255 / 0.14); }
-  .bg-violet-100 { background-color: rgb(237 233 254 / 0.2); }
-  .bg-violet-200 { background-color: rgb(221 214 254 / 0.28); }
-  .border-violet-200 { border-color: rgb(221 214 254 / 0.4); }
-  .border-violet-300 { border-color: rgb(196 181 253 / 0.4); }
-  .text-violet-600 { color: rgb(167 139 250); }
-  .text-violet-700 { color: rgb(196 181 253); }
-  .text-violet-800 { color: rgb(221 214 254); }
-  .bg-teal-50 { background-color: rgb(240 253 250 / 0.14); }
-  .bg-teal-100 { background-color: rgb(204 251 241 / 0.2); }
-  .bg-teal-200 { background-color: rgb(153 246 228 / 0.28); }
-  .border-teal-200 { border-color: rgb(153 246 228 / 0.4); }
-  .border-teal-300 { border-color: rgb(94 234 212 / 0.4); }
-  .text-teal-600 { color: rgb(45 212 191); }
-  .text-teal-700 { color: rgb(94 234 212); }
-  .text-teal-800 { color: rgb(153 246 228); }
-  .bg-primary-50 { background-color: rgb(255 241 240 / 0.14); }
-  .bg-primary-100 { background-color: rgb(255 224 222 / 0.2); }
-  .bg-primary-200 { background-color: rgb(255 198 194 / 0.28); }
-  .border-primary-200 { border-color: rgb(255 198 194 / 0.4); }
-  .border-primary-300 { border-color: rgb(255 154 148 / 0.4); }
-  .text-primary-600 { color: rgb(246 87 79); }
-  .text-primary-700 { color: rgb(255 154 148); }
-  .text-primary-800 { color: rgb(255 198 194); }
+/* Class-driven dark remaps: tinted status colours, non-stone surfaces, and
+   native form-control placeholders (stone-N utilities already flip via the
+   CSS variables set on .dark above). Kept as explicit .dark descendant rules
+   so the toggle works regardless of the OS prefers-color-scheme. */
+.dark input::placeholder,
+.dark textarea::placeholder {
+  color: rgb(120 113 108);
+  opacity: 1;
 }
+.dark input[type="checkbox"],
+.dark input[type="radio"] {
+  background-color: transparent;
+}
+/* Focused search inputs use a focus:bg-white variant, which the plain .dark .bg-white
+   remap does not reach (different class name); pin it to the dark surface so a focused
+   field does not flash light in dark mode. */
+.dark .focus\:bg-white {
+  background-color: var(--bg-surface);
+}
+/* State-variant colours the base-class remaps do not reach (the remap matches the
+   plain utility, not the hover:/focus: variant): pin the sidebar-nav hover and the
+   light-tint hover fills used on tinted action chips so they stay readable in dark. */
+.dark .hover\:bg-sidebar-hover { background-color: rgb(69 15 14 / 0.45); }
+.dark .hover\:text-sidebar-text { color: rgb(231 229 228); }
+.dark .hover\:bg-amber-100 { background-color: rgb(254 243 199 / 0.2); }
+.dark .hover\:bg-red-100 { background-color: rgb(254 226 226 / 0.2); }
+.dark .hover\:bg-rose-100 { background-color: rgb(255 228 230 / 0.2); }
+.dark .hover\:bg-emerald-100 { background-color: rgb(209 250 229 / 0.2); }
+.dark .bg-sidebar { background-color: rgb(28 25 23); }
+.dark .bg-sidebar-light { background-color: rgb(12 10 9); }
+.dark .bg-surface-100 { background-color: rgb(28 25 23); }
+.dark .bg-sidebar-hover { background-color: rgb(69 15 14 / 0.45); }
+.dark .text-sidebar-text { color: rgb(231 229 228); }
+.dark .text-sidebar-muted { color: rgb(168 162 158); }
+.dark .border-sidebar-border, .dark .border-surface-200 { border-color: rgb(41 37 36); }
+.dark .bg-white\/60 { background-color: rgb(12 10 9 / 0.6); }
+.dark .bg-slate-100 { background-color: rgb(41 37 36 / 0.6); }
+.dark .bg-primary-50\/80, .dark .bg-primary-50\/60, .dark .bg-primary-50\/50, .dark .bg-primary-50\/40, .dark .bg-primary-50\/30 { background-color: rgb(254 242 242 / 0.14); }
+.dark .bg-red-50\/80 { background-color: rgb(254 242 242 / 0.14); }
+.dark .bg-amber-50\/80 { background-color: rgb(255 251 235 / 0.14); }
+.dark .bg-emerald-50\/80 { background-color: rgb(236 253 245 / 0.14); }
+.dark .bg-amber-100\/50 { background-color: rgb(254 243 199 / 0.2); }
+.dark .text-red-900, .dark .text-primary-900 { color: rgb(254 202 202); }
+.dark .text-amber-900 { color: rgb(253 230 138); }
+.dark .text-emerald-900 { color: rgb(167 243 208); }
+.dark .bg-red-50 { background-color: rgb(254 242 242 / 0.14); }
+.dark .bg-red-100 { background-color: rgb(254 226 226 / 0.2); }
+.dark .bg-red-200 { background-color: rgb(254 202 202 / 0.28); }
+.dark .border-red-200 { border-color: rgb(254 202 202 / 0.4); }
+.dark .border-red-300 { border-color: rgb(252 165 165 / 0.4); }
+.dark .text-red-600 { color: rgb(248 113 113); }
+.dark .text-red-700 { color: rgb(252 165 165); }
+.dark .text-red-800 { color: rgb(254 202 202); }
+.dark .bg-amber-50 { background-color: rgb(255 251 235 / 0.14); }
+.dark .bg-amber-100 { background-color: rgb(254 243 199 / 0.2); }
+.dark .bg-amber-200 { background-color: rgb(253 230 138 / 0.28); }
+.dark .border-amber-200 { border-color: rgb(253 230 138 / 0.4); }
+.dark .border-amber-300 { border-color: rgb(252 211 77 / 0.4); }
+.dark .text-amber-600 { color: rgb(251 191 36); }
+.dark .text-amber-700 { color: rgb(252 211 77); }
+.dark .text-amber-800 { color: rgb(253 230 138); }
+.dark .bg-emerald-50 { background-color: rgb(236 253 245 / 0.14); }
+.dark .bg-emerald-100 { background-color: rgb(209 250 229 / 0.2); }
+.dark .bg-emerald-200 { background-color: rgb(167 243 208 / 0.28); }
+.dark .border-emerald-200 { border-color: rgb(167 243 208 / 0.4); }
+.dark .border-emerald-300 { border-color: rgb(110 231 183 / 0.4); }
+.dark .text-emerald-600 { color: rgb(52 211 153); }
+.dark .text-emerald-700 { color: rgb(110 231 183); }
+.dark .text-emerald-800 { color: rgb(167 243 208); }
+.dark .bg-rose-50 { background-color: rgb(255 241 242 / 0.14); }
+.dark .bg-rose-100 { background-color: rgb(255 228 230 / 0.2); }
+.dark .bg-rose-200 { background-color: rgb(254 205 211 / 0.28); }
+.dark .border-rose-200 { border-color: rgb(254 205 211 / 0.4); }
+.dark .border-rose-300 { border-color: rgb(253 164 175 / 0.4); }
+.dark .text-rose-600 { color: rgb(251 113 133); }
+.dark .text-rose-700 { color: rgb(253 164 175); }
+.dark .text-rose-800 { color: rgb(254 205 211); }
+.dark .bg-blue-50 { background-color: rgb(239 246 255 / 0.14); }
+.dark .bg-blue-100 { background-color: rgb(219 234 254 / 0.2); }
+.dark .bg-blue-200 { background-color: rgb(191 219 254 / 0.28); }
+.dark .border-blue-200 { border-color: rgb(191 219 254 / 0.4); }
+.dark .border-blue-300 { border-color: rgb(147 197 253 / 0.4); }
+.dark .text-blue-600 { color: rgb(96 165 250); }
+.dark .text-blue-700 { color: rgb(147 197 253); }
+.dark .text-blue-800 { color: rgb(191 219 254); }
+.dark .bg-blue-50\/80 { background-color: rgb(239 246 255 / 0.14); }
+.dark .border-blue-100 { border-color: rgb(219 234 254 / 0.4); }
+.dark .text-blue-900 { color: rgb(191 219 254); }
+.dark .bg-violet-50 { background-color: rgb(245 243 255 / 0.14); }
+.dark .bg-violet-100 { background-color: rgb(237 233 254 / 0.2); }
+.dark .bg-violet-200 { background-color: rgb(221 214 254 / 0.28); }
+.dark .border-violet-200 { border-color: rgb(221 214 254 / 0.4); }
+.dark .border-violet-300 { border-color: rgb(196 181 253 / 0.4); }
+.dark .text-violet-600 { color: rgb(167 139 250); }
+.dark .text-violet-700 { color: rgb(196 181 253); }
+.dark .text-violet-800 { color: rgb(221 214 254); }
+.dark .bg-teal-50 { background-color: rgb(240 253 250 / 0.14); }
+.dark .bg-teal-100 { background-color: rgb(204 251 241 / 0.2); }
+.dark .bg-teal-200 { background-color: rgb(153 246 228 / 0.28); }
+.dark .border-teal-200 { border-color: rgb(153 246 228 / 0.4); }
+.dark .border-teal-300 { border-color: rgb(94 234 212 / 0.4); }
+.dark .text-teal-600 { color: rgb(45 212 191); }
+.dark .text-teal-700 { color: rgb(94 234 212); }
+.dark .text-teal-800 { color: rgb(153 246 228); }
+.dark .bg-primary-50 { background-color: rgb(255 241 240 / 0.14); }
+.dark .bg-primary-100 { background-color: rgb(255 224 222 / 0.2); }
+.dark .bg-primary-200 { background-color: rgb(255 198 194 / 0.28); }
+.dark .border-primary-200 { border-color: rgb(255 198 194 / 0.4); }
+.dark .border-primary-300 { border-color: rgb(255 154 148 / 0.4); }
+.dark .text-primary-600 { color: rgb(246 87 79); }
+.dark .text-primary-700 { color: rgb(255 154 148); }
+.dark .text-primary-800 { color: rgb(255 198 194); }
+.dark .bg-sky-50 { background-color: rgb(240 249 255 / 0.14); }
+.dark .bg-sky-100 { background-color: rgb(224 242 254 / 0.2); }
+.dark .border-sky-200 { border-color: rgb(186 230 253 / 0.4); }
+.dark .text-sky-700 { color: rgb(125 211 252); }
+.dark .text-sky-800 { color: rgb(186 230 253); }
+.dark .bg-indigo-50 { background-color: rgb(238 242 255 / 0.14); }
+.dark .bg-indigo-100 { background-color: rgb(224 231 255 / 0.2); }
+.dark .border-indigo-200 { border-color: rgb(199 210 254 / 0.4); }
+.dark .text-indigo-700 { color: rgb(165 180 252); }
+.dark .bg-red-50\/60 { background-color: rgb(254 242 242 / 0.12); }
 
 @layer components {
   /* Tab bars of the detail pages: pills in a quiet track, scrolling without a visible scrollbar. */
@@ -231,4 +281,39 @@
   .tab-idle {
     @apply text-stone-500 hover:text-stone-700 hover:bg-stone-100;
   }
+}
+
+/* Shared dark-mode token mappings for surface, text, border, and form controls */
+.dark .bg-white {
+  background-color: var(--bg-surface);
+}
+.dark .bg-stone-50,
+.dark .bg-slate-50,
+.dark .bg-surface-50 {
+  background-color: var(--bg-page);
+}
+.dark .text-slate-900,
+.dark .text-slate-800,
+.dark .text-stone-900,
+.dark .text-stone-800,
+.dark .text-stone-700 {
+  color: var(--text-primary);
+}
+.dark .text-slate-600,
+.dark .text-slate-500,
+.dark .text-stone-600,
+.dark .text-stone-500 {
+  color: var(--text-secondary);
+}
+.dark .border-slate-200,
+.dark .border-stone-200,
+.dark .border-stone-100 {
+  border-color: var(--border-subtle);
+}
+.dark input,
+.dark select,
+.dark textarea {
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  border-color: var(--border-subtle);
 }

@@ -98,7 +98,7 @@ Agent Deployments run the `kubeadp-agent` image by default (which bundles `kubea
 
 | Field | Container | Default |
 |-------|-----------|---------|
-| `kubeadpImage` | Server Container (default) / Init Container (explicit executor) | `ghcr.io/cjblackout/kubeadp-agent:2026.12.3` |
+| `kubeadpImage` | Server Container (default) / Init Container (explicit executor) | `ghcr.io/cjblackout/kubeadp-agent:2026.12.4` |
 | `executorImage` | Worker Container (Server) | `kubeadpImage` (kubeadp-agent image itself) |
 | `agentImage` | Deprecated, ignored | — |
 | `attachImage` | Deprecated, ignored | — |
@@ -136,7 +136,7 @@ See [Job actions](features/job-actions.md) for the full list and the mapping to 
 
 ### Control plane: the operator-daemon contract
 
-The controller talks to every `kubeadp-agent` daemon through one typed Go client (`internal/kubeadp`), shared by the controllers, the API server and the task-submit pods (ADR 0043). The control plane is layered: Kubernetes objects hold desired state, the daemon holds live state, and the operator keeps them in agreement.
+The controller talks to every `kubeadp-agent` daemon through one typed Go client (`internal/kubeadp`), shared by the controllers, the API server and the task-submit pods. The control plane is layered: Kubernetes objects hold desired state, the daemon holds live state, and the operator keeps them in agreement.
 
 **Who writes what:**
 
@@ -147,7 +147,7 @@ The controller talks to every `kubeadp-agent` daemon through one typed Go client
 | Daemon (`kubeadp-agent`) | Its own state store (jobs, sessions, quota snapshots); the `/api/v1` read surface | Kubernetes objects (it is not a client of the API server) |
 | Server (dashboard) | Nothing durable; proxies reads, actions and the session terminal to workers/orchestrators | Desired state (it applies changes as the user, after an RBAC check) |
 
-**Capabilities handshake.** Before using a daemon feature the controller checks `GET /api/v1/capabilities`. The response carries a top-level `features` array — `sessions.apply` (live session apply), `session.attach` (session terminal WebSocket), `quota.v2` (unified provider quota snapshot). One operator image therefore works against older daemons: a daemon without `sessions.apply` gets the ConfigMap + pod-roll path (ADR 0044), one without `quota.v2` is treated as having no provider quota data.
+**Capabilities handshake.** Before using a daemon feature the controller checks `GET /api/v1/capabilities`. The response carries a top-level `features` array — `sessions.apply` (live session apply), `session.attach` (session terminal WebSocket), `quota.v2` (unified provider quota snapshot). One operator image therefore works against older daemons: a daemon without `sessions.apply` gets the ConfigMap + pod-roll path, one without `quota.v2` is treated as having no provider quota data.
 
 **Status mirroring rules.** Status is mirrored, never authored: the daemon is the source of truth for live state (`GET /api/v1/jobs/{id}`, `GET /api/v1/sessions`), the controller copies what it observes into object status and does not invent values the daemon did not report. Mirroring is periodic plus event-driven; a field the daemon stops reporting is eventually dropped from status rather than frozen. The CRD spec remains the only place users declare intent.
 
@@ -167,6 +167,7 @@ Every REST route has a rule in a default-deny table: the Kubernetes resource, ve
 | **CronJob** | Scheduled/recurring job execution | Stable |
 | **Agent** | Running AI agent instance (Deployment + Service) | Stable |
 | **AgentTemplate** | Reusable blueprint for Agents and ephemeral Jobs | Stable |
+| **Project** | Shared repositories, contexts, skills, plugins, and credentials attached to Agents | Alpha |
 | **AgentSession** | Supervised interactive session on an orchestrator Agent | Alpha |
 | **KubeadpConfig** | Cluster-scoped system-level configuration (singleton named `cluster`) | Stable |
 | **Registry** | Enterprise agent catalog and marketplace (Alpha) | Alpha |
@@ -210,6 +211,7 @@ Job (single job execution)
     ├── agentRef: *AgentReference          (resolved Agent reference)
     ├── templateRef: *AgentTemplateReference (resolved template reference)
     ├── podName: string
+    ├── queuedAt: *metav1.Time             (when the Job first started to wait for its Agent; stable FIFO queue place while waiting, cleared on admission)
     ├── session: *SessionInfo              (OpenCode session info)
     ├── jobId: string                      (the worker job this Job is bound to)
     ├── worker: *WorkerJobStatus           (state mirrored from the worker job)
@@ -378,7 +380,7 @@ type AgentSpec struct {
     Suspend            bool
     Standby            *StandbyConfig
     Share              *ShareConfig
-    Engine             *AgentEngine              // Execution engine (opencode, agy, claude)
+    Engine             *AgentEngine              // Execution engine (opencode, antigravity, claude)
     Worker             *WorkerConfig             // Typed worker configuration (SPEC 9.2)
 }
 

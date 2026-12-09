@@ -107,12 +107,6 @@ type AgentSessionSpec struct {
 	// +kubebuilder:validation:MaxLength=128
 	RemoteName string `json:"remoteName,omitempty"`
 
-	// Engine specifies the execution engine (claude, agy, opencode).
-	// If omitted, the supervisor's default session engine applies.
-	// +optional
-	// +kubebuilder:validation:Enum=opencode;agy;claude
-	Engine *AgentEngine `json:"engine,omitempty"`
-
 	// ClaudeArgs are the engine arguments. Default:
 	// --dangerously-skip-permissions --remote-control <remoteName>.
 	// +optional

@@ -4,6 +4,8 @@ import { useQuery, useQueries } from '@tanstack/react-query';
 import api, { Team } from '../api/client';
 import { useNamespace } from '../contexts/NamespaceContext';
 import EmptyState from '../components/EmptyState';
+import StatusBadge from '../components/StatusBadge';
+import ResourceFilter from '../components/ResourceFilter';
 import { TableSkeleton } from '../components/Skeleton';
 
 const UsersIcon = () => (
@@ -58,8 +60,8 @@ function TeamCard({ team, namespace }: { team: Team; namespace: string }) {
         </div>
         <div className="flex items-center justify-between">
           <span className="text-stone-500">Health</span>
-          <span className={`font-medium ${team.valid ? 'text-emerald-600' : 'text-amber-600'}`}>
-            {team.valid ? 'Ready' : 'Not Ready'}
+          <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${team.valid ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>
+            {team.valid ? 'Valid' : 'Invalid'}
           </span>
         </div>
       </div>
@@ -96,7 +98,9 @@ function TeamsPage() {
     ? namespacesQuery.isLoading || perNsQueries.some((q) => q.isLoading)
     : singleQuery.isLoading;
 
-  const error = isAllNamespaces ? namespacesQuery.error || null : singleQuery.error;
+  const error = isAllNamespaces
+    ? namespacesQuery.error || perNsQueries.find((q) => q.error)?.error || null
+    : singleQuery.error;
 
   let allTeams: Array<{ team: Team; namespace: string }> = [];
   if (isAllNamespaces) {
@@ -118,19 +122,15 @@ function TeamsPage() {
       <div>
         <h2 className="font-display text-2xl font-bold text-stone-900 tracking-tight">Teams</h2>
         <p className="mt-1 text-sm text-stone-500">
-          Groups of Agents that share a peer group, an orchestrator and its workers, and their jobs
+          Teams of Agents that collaborate on shared work.
         </p>
       </div>
 
-      <div className="flex items-center gap-3">
-        <input
-          type="text"
-          value={searchTerm}
-          onChange={(e) => setSearchTerm(e.target.value)}
-          placeholder="Filter teams by name or namespace..."
-          className="block w-64 px-3 py-2 rounded-lg border border-stone-200 text-sm placeholder:text-stone-300 focus:border-primary-500 focus:ring-primary-500 bg-white"
-        />
-      </div>
+      <ResourceFilter
+        filters={{ name: searchTerm, labelSelector: '' }}
+        onFilterChange={(f) => setSearchTerm(f.name)}
+        placeholder="Filter teams by name or namespace..."
+      />
 
       {isLoading ? (
         <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card">
@@ -144,17 +144,8 @@ function TeamsPage() {
         <EmptyState
           icon={<UsersIcon />}
           title="No teams yet"
-          description="A team is the Agents of a namespace that share the same spec.peerGroup — typically one orchestrator and its workers, authenticating under one shared Secret — so set peerGroup on your Agents to form one."
-        >
-          <p className="mt-4 text-sm">
-            <a
-              href="/docs/features/agent-roles"
-              className="text-primary-600 hover:text-primary-700 hover:underline focus:outline-none focus:ring-2 focus:ring-primary-500 rounded"
-            >
-              Read about agent roles and teams
-            </a>
-          </p>
-        </EmptyState>
+          description="Assign the same team name to multiple Agents to group them together."
+        />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {filtered.map(({ team, namespace }) => (

@@ -1,14 +1,14 @@
-//! Graceful-shutdown drain for running agy jobs.
+//! Graceful-shutdown drain for running antigravity jobs.
 //!
 //! When the agent-run-api pod receives SIGTERM (a rollout), the HTTP server
 //! first stops accepting new connections; before the process then exits,
 //! [`terminate_running_jobs_gracefully`] sends SIGTERM to the *process group*
-//! of every job whose status computes to `Running`, so agy gets a clean
+//! of every job whose status computes to `Running`, so antigravity gets a clean
 //! signal and writes its final structured JSON line (conversation id +
 //! status) into the job log -- instead of the pod killing it abruptly and
 //! leaving the job row without a conversation id. The in-process job monitor
-//! thread (see `runner::run_internal_runner`) reaps agy and persists the
-//! final status itself; this function only waits for the agy processes to
+//! thread (see `runner::run_internal_runner`) reaps antigravity and persists the
+//! final status itself; this function only waits for the antigravity processes to
 //! die (at most `grace`, polling every 250 ms) plus a short tail so the
 //! monitor threads can finish their DB write. SIGKILL is deliberately never
 //! sent here -- the pod's own termination grace period does that if needed.
@@ -23,12 +23,12 @@ use crate::core::job::{compute_status, list_jobs, JobStatus};
 /// Drain-wait polling interval.
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
 
-/// Extra tail after the agy processes are gone, giving the in-process job
+/// Extra tail after the antigravity processes are gone, giving the in-process job
 /// monitor threads time to finish their final status DB write.
 const MONITOR_WRITE_TAIL: Duration = Duration::from_millis(500);
 
 /// Sends SIGTERM to the process groups of all currently running jobs and
-/// waits for those agy processes to exit -- at most `grace`, polling every
+/// waits for those antigravity processes to exit -- at most `grace`, polling every
 /// 250 ms -- plus a short tail so the in-process job monitor threads finish
 /// their final status DB write before the server process exits.
 ///
@@ -74,7 +74,7 @@ pub fn terminate_running_jobs_gracefully(config: &Config, grace: Duration) -> Ve
         match send_signal(identity.pid, "TERM") {
             Ok(()) => {
                 eprintln!(
-                    "agent-run: graceful shutdown: sent SIGTERM to job '{}' (PID {}); waiting up to {:?} for agy to finish",
+                    "agent-run: graceful shutdown: sent SIGTERM to job '{}' (PID {}); waiting up to {:?} for antigravity to finish",
                     job_id, identity.pid, grace
                 );
                 signaled.push(job_id.clone());
@@ -87,7 +87,7 @@ pub fn terminate_running_jobs_gracefully(config: &Config, grace: Duration) -> Ve
     }
 
     // Poll only the process groups we actually signalled; once none of them
-    // answer the identity check anymore, agy has exited and the monitor
+    // answer the identity check anymore, antigravity has exited and the monitor
     // thread is writing the final status.
     let wait_for: Vec<(String, ProcessIdentity)> = candidates
         .into_iter()
@@ -123,7 +123,7 @@ pub fn terminate_running_jobs_gracefully(config: &Config, grace: Duration) -> Ve
     }
 
     // Give the monitor threads a short tail to finish their final status DB
-    // write now that the agy processes are gone (or the grace period expired).
+    // write now that the antigravity processes are gone (or the grace period expired).
     thread::sleep(MONITOR_WRITE_TAIL);
 
     signaled
@@ -177,23 +177,26 @@ mod tests {
             hindsight_query: None,
             sandbox_info: None,
             engine: None,
+            finished_at: None,
+
+            forked_from: None,
         }
     }
 
-    /// Like the real agy on shutdown: sleeps until signalled, then on SIGTERM
+    /// Like the real antigravity on shutdown: sleeps until signalled, then on SIGTERM
     /// writes its final structured JSON line (conversation id + status) and
     /// exits 0. `sleep & wait` keeps the trap responsive (a bare `sleep 60`
     /// would swallow the signal until it finished).
-    const FAKE_AGY_TERM_SCRIPT: &str = "#!/bin/sh\n\
+    const FAKE_ANTIGRAVITY_TERM_SCRIPT: &str = "#!/bin/sh\n\
         trap 'printf \"%s\\n\" \"{\\\"status\\\":\\\"SUCCESS\\\",\\\"response\\\":\\\"term-drain-ok\\\",\\\"conversation_id\\\":\\\"conv-term-1\\\"}\"; exit 0' TERM\n\
         echo \"ready\"\n\
         sleep 60 &\n\
         wait $!\n\
         exit 0\n";
 
-    /// A one-shot fake agy that prints a final structured line and exits 0
+    /// A one-shot fake antigravity that prints a final structured line and exits 0
     /// immediately.
-    const FAKE_AGY_FAST_SCRIPT: &str = "#!/bin/sh\n\
+    const FAKE_ANTIGRAVITY_FAST_SCRIPT: &str = "#!/bin/sh\n\
         echo '{\"status\":\"SUCCESS\",\"response\":\"already-done\",\"conversation_id\":\"conv-done-1\"}'\n\
         exit 0\n";
 
@@ -225,16 +228,16 @@ mod tests {
         fs::create_dir_all(&ws).unwrap();
         ensure_state_store(&state_root).unwrap();
 
-        let agy = tmp.path().join("fake-agy");
-        fs::write(&agy, FAKE_AGY_TERM_SCRIPT).unwrap();
-        fs::set_permissions(&agy, fs::Permissions::from_mode(0o755)).unwrap();
+        let antigravity = tmp.path().join("fake-antigravity");
+        fs::write(&antigravity, FAKE_ANTIGRAVITY_TERM_SCRIPT).unwrap();
+        fs::set_permissions(&antigravity, fs::Permissions::from_mode(0o755)).unwrap();
 
         let config = Config {
             repos_root: ws.join(".agent-repos"),
             workspace_root: ws,
             state_root: state_root.clone(),
-            agy_path: agy,
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            antigravity_path: antigravity,
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
@@ -244,12 +247,12 @@ mod tests {
         fs::create_dir_all(&wt).unwrap();
         let mut meta = fresh_meta(&job_id, wt);
         // Started the way the runner starts jobs: the monitor thread holds
-        // the agy child, so the PID is the real (setsid'd) agy process.
+        // the antigravity child, so the PID is the real (setsid'd) antigravity process.
         let pid = launch_background_job(&config, &mut meta).expect("launch should confirm a PID");
         assert!(pid > 1, "expected a real child PID");
         assert!(
             is_pid_alive(pid),
-            "fake agy must still be running before the drain"
+            "fake antigravity must still be running before the drain"
         );
 
         let log_path = JobMetadata::log_path(&state_root, &job_id);
@@ -273,17 +276,17 @@ mod tests {
         );
         assert!(
             started.elapsed() < Duration::from_secs(10),
-            "drain must return once agy exits on TERM, not wait out the grace period"
+            "drain must return once antigravity exits on TERM, not wait out the grace period"
         );
 
-        // The monitor thread (still inside our process) reaped agy and
-        // persisted the final row from the line agy wrote on SIGTERM.
+        // The monitor thread (still inside our process) reaped antigravity and
+        // persisted the final row from the line antigravity wrote on SIGTERM.
         let deadline = Instant::now() + Duration::from_secs(10);
         let meta = wait_for_exit_code(&state_root, &job_id, deadline);
         assert_eq!(
             meta.exit_code,
             Some(0),
-            "agy exited 0 from its TERM handler"
+            "antigravity exited 0 from its TERM handler"
         );
         assert_eq!(meta.status, Some(JobStatus::Done));
         assert_eq!(
@@ -296,7 +299,7 @@ mod tests {
         let log = fs::read_to_string(JobMetadata::log_path(&state_root, &job_id)).unwrap();
         assert!(
             log.contains("term-drain-ok"),
-            "job log must contain agy's final JSON line: {log}"
+            "job log must contain antigravity's final JSON line: {log}"
         );
     }
 
@@ -308,16 +311,16 @@ mod tests {
         fs::create_dir_all(&ws).unwrap();
         ensure_state_store(&state_root).unwrap();
 
-        let agy = tmp.path().join("fake-agy");
-        fs::write(&agy, FAKE_AGY_TERM_SCRIPT).unwrap();
-        fs::set_permissions(&agy, fs::Permissions::from_mode(0o755)).unwrap();
+        let antigravity = tmp.path().join("fake-antigravity");
+        fs::write(&antigravity, FAKE_ANTIGRAVITY_TERM_SCRIPT).unwrap();
+        fs::set_permissions(&antigravity, fs::Permissions::from_mode(0o755)).unwrap();
 
         let config = Config {
             repos_root: ws.join(".agent-repos"),
             workspace_root: ws,
             state_root: state_root.clone(),
-            agy_path: agy,
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            antigravity_path: antigravity,
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
@@ -343,7 +346,7 @@ mod tests {
             "no final line may have been written by the drain: {log}"
         );
 
-        // Cleanup: kill the fake agy so the test leaves no 60 s sleep behind.
+        // Cleanup: kill the fake antigravity so the test leaves no 60 s sleep behind.
         let _ = send_signal(pid, "KILL");
         let deadline = Instant::now() + Duration::from_secs(5);
         while is_pid_alive(pid) && Instant::now() < deadline {
@@ -362,19 +365,19 @@ mod tests {
         fs::create_dir_all(&ws).unwrap();
         ensure_state_store(&state_root).unwrap();
 
-        let agy = tmp.path().join("fake-agy");
-        fs::write(&agy, FAKE_AGY_FAST_SCRIPT).unwrap();
-        fs::set_permissions(&agy, fs::Permissions::from_mode(0o755)).unwrap();
+        let antigravity = tmp.path().join("fake-antigravity");
+        fs::write(&antigravity, FAKE_ANTIGRAVITY_FAST_SCRIPT).unwrap();
+        fs::set_permissions(&antigravity, fs::Permissions::from_mode(0o755)).unwrap();
 
-        // A store holding one FINISHED job (dead agy, terminal status row):
+        // A store holding one FINISHED job (dead antigravity, terminal status row):
         // it exists, but nothing is running, so it must not be picked up and
         // the drain must return immediately (no 500 ms monitor tail).
         let config = Config {
             repos_root: ws.join(".agent-repos"),
             workspace_root: ws,
             state_root: state_root.clone(),
-            agy_path: agy,
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            antigravity_path: antigravity,
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
@@ -389,7 +392,10 @@ mod tests {
             Instant::now() + Duration::from_secs(10),
         );
         assert_eq!(meta.status, Some(JobStatus::Done));
-        assert!(!is_pid_alive(pid), "one-shot fake agy must already be gone");
+        assert!(
+            !is_pid_alive(pid),
+            "one-shot fake antigravity must already be gone"
+        );
 
         let started = Instant::now();
         let signaled = terminate_running_jobs_gracefully(&config, Duration::from_secs(20));

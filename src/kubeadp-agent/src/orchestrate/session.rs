@@ -32,6 +32,39 @@ pub fn format_tail_utf8_safe(buf: &[u8], max_bytes: usize) -> String {
     String::from_utf8_lossy(slice).replace('\n', "\\n")
 }
 
+/// Ensures a session's working directory exists, creating it if missing.
+/// Refuses unsafe paths (relative paths, `..` components, or `/`).
+pub fn ensure_session_workdir(workdir: &Path) -> Result<(), String> {
+    if !workdir.is_absolute() {
+        return Err(format!(
+            "refusing to create non-absolute session workdir '{}'",
+            workdir.display()
+        ));
+    }
+    if workdir
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(format!(
+            "refusing to create session workdir with '..': '{}'",
+            workdir.display()
+        ));
+    }
+    if workdir.parent().is_none() {
+        return Err("refusing to use '/' as session workdir".to_string());
+    }
+    if !workdir.exists() {
+        std::fs::create_dir_all(workdir).map_err(|e| {
+            format!(
+                "failed to create session workdir '{}': {}",
+                workdir.display(),
+                e
+            )
+        })?;
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn run_session_loop(
     session: SessionConfig,
@@ -507,6 +540,41 @@ struct SessionIterationContext<'a> {
     paused: &'a Arc<AtomicBool>,
 }
 
+/// Resolves the engine a session must run on, enforcing engine isolation.
+///
+/// The session engine is ALWAYS the Agent's resolved engine, which the operator
+/// passes as `AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE` (core config
+/// `default_session_engine`). There is no per-session override and no silent
+/// fallback to another engine (claude/antigravity/opencode): when the Agent's engine is
+/// missing or empty this returns `Err` instead of defaulting, and an engine the
+/// pod does not register is likewise rejected. Callers log the returned
+/// `EngineError` and treat it as a spawn failure.
+fn resolve_session_engine(
+    core_config: &crate::core::config::Config,
+) -> Result<std::sync::Arc<dyn crate::engine::Engine>, crate::engine::EngineError> {
+    let agent_session_engine = core_config
+        .default_session_engine
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let agent_session_engine = match agent_session_engine {
+        Some(e) => e,
+        None => {
+            return Err(crate::engine::EngineError::Internal(
+                "no Agent engine configured (AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE unset); \
+                 a session always runs on its Agent's engine, never on a fallback"
+                    .to_string(),
+            ));
+        }
+    };
+    let registry = crate::engine::EngineRegistry::with_builtin(core_config);
+    registry.resolve(
+        crate::engine::RunKind::Session,
+        None,
+        Some(agent_session_engine),
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_session_iteration(
     session: &SessionConfig,
@@ -536,31 +604,17 @@ fn run_session_iteration(
         paused,
     };
 
-    // The engine this session runs on (E5 cross-use): per-session
-    // `engine` > `default_session_engine` > "claude". It selects the spawn
-    // args, the setup steps and the message-delivery format. claude is the
-    // historical supervisor PTY path; agy uses its live stream-json mode
+    // The engine this session runs on is ALWAYS the Agent's resolved engine:
+    // there is no per-session override and no silent fallback to another
+    // engine (engine isolation). The operator passes the Agent's engine as
+    // `AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE` (core config
+    // `default_session_engine`); this is the only source. It selects the
+    // spawn args, the setup steps and the message-delivery format. claude is
+    // the historical supervisor PTY path; antigravity uses its live stream-json mode
     // (`--print "" --input-format stream-json`) reading consecutive turns
     // from the PTY, supervised by the same crash/restart/backoff loop.
-    // `default_session_engine` may come from the supervisor config OR the
-    // worker-side core config file (mirror of `AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE`
-    // on the supervisor side); both are resolved here so the seed below agrees
-    // with the engine actually launched.
-    let default_session_engine = supervisor_config
-        .default_session_engine
-        .clone()
-        .or_else(|| {
-            crate::core::config::Config::load()
-                .ok()
-                .and_then(|c| c.default_session_engine)
-        });
     let core_config = crate::core::config::Config::load().unwrap_or_default();
-    let registry = crate::engine::EngineRegistry::with_builtin(&core_config);
-    let eng = match registry.resolve(
-        crate::engine::RunKind::Session,
-        session.engine.as_deref(),
-        default_session_engine.as_deref(),
-    ) {
+    let eng = match resolve_session_engine(&core_config) {
         Ok(e) => e,
         Err(e) => {
             log_event(
@@ -581,7 +635,7 @@ fn run_session_iteration(
 
     // 1. Engine-specific setup. claude needs its headless configuration
     // (onboarding/trust/dangerous-mode), the A2A hook settings, the
-    // per-project CLAUDE.md and the transcript machinery; an agy session
+    // per-project CLAUDE.md and the transcript machinery; an antigravity session
     // needs none of those (its prompts travel as stream-json lines, and A2A
     // delivery uses the typed user events below).
     if let Err(e) = eng.prepare_session(session, cfg_path, settings_path) {
@@ -768,7 +822,7 @@ fn run_session_iteration(
     }
 
     // 3. Check session transcript validity (fix #2: new policy). Claude-only:
-    // agy sessions have no ~/.claude transcript; `resolve_session_file` and
+    // antigravity sessions have no ~/.claude transcript; `resolve_session_file` and
     // the quarantine/resume logic are claude-specific.
     let session_file = eng.session_file(supervisor_config, session);
     if eng.has_session_transcript() {
@@ -828,6 +882,18 @@ fn run_session_iteration(
         }
     };
 
+    if let Err(e) = ensure_session_workdir(&session.workdir) {
+        log_event(&session.name, &e);
+        handle_spawn_error(
+            &ctx,
+            swb,
+            crash_tracker,
+            restart_count,
+            format!("workdir-error: {}", e),
+        );
+        return true;
+    }
+
     let mut cmd = Command::new(&launch_plan.program);
     cmd.current_dir(&session.workdir);
     cmd.envs(launch_plan.env.iter().cloned());
@@ -885,7 +951,8 @@ fn run_session_iteration(
             &session.session_id,
             &session.workdir,
             grants_cfg,
-        );
+        )
+        .with_program_ro_paths(&launch_plan.program);
         let base_policy = if let Ok(cfg) = crate::core::config::Config::load() {
             base_policy
                 .with_workspace_root(&cfg.workspace_root, Some(&cfg.jobs_dir_name))
@@ -1094,7 +1161,16 @@ fn run_session_iteration(
     let mut child = match spawn_in_pty(cmd, &pty, session_secret_fd) {
         Ok(c) => c,
         Err(e) => {
-            log_event(&session.name, &format!("Failed to spawn Claude: {}", e));
+            log_event(
+                &session.name,
+                &format!(
+                    "Failed to spawn {} (program '{}', workdir '{}'): {}",
+                    eng.id(),
+                    launch_plan.program.display(),
+                    session.workdir.display(),
+                    e
+                ),
+            );
             handle_spawn_error(
                 &ctx,
                 swb,
@@ -1433,9 +1509,27 @@ fn run_session_iteration(
 
     // Self-healing: if launch with --session-id exited within 15s and output contains "already in use",
     // switch to --resume for subsequent launches in memory.
-    let tail_str = String::from_utf8_lossy(&tail_buf);
-    // The claude-only resume/transcript machinery: an agy session never
-    // resumes a claude transcript (its conversation lives in agy's own store,
+    let tail_str_owned = String::from_utf8_lossy(&tail_buf).into_owned();
+
+    // Record this run's usage into the quota ledger (best-effort). Sessions
+    // keep no durable log file, so the only usage source is the structured
+    // output this run captured on the PTY (antigravity's stream-json emits it; claude
+    // and opencode session transports generally do not). Keyed on
+    // `(session_name, run_index)` so each spawn-to-exit run records exactly
+    // once across the session's resume/restart cycles.
+    if let Some(usage) = eng.extract_usage(&tail_str_owned) {
+        crate::core::quota::ledger::record_usage_for_session(
+            state_root,
+            &session.name,
+            &engine,
+            "",
+            *restart_count,
+            &usage,
+        );
+    }
+    let tail_str = &tail_str_owned;
+    // The claude-only resume/transcript machinery: an antigravity session never
+    // resumes a claude transcript (its conversation lives in antigravity's own store,
     // keyed by `--conversation`), so the `already in use` switch and the
     // fast-resume quarantine do not apply.
     if eng.has_session_transcript() {
@@ -1460,7 +1554,7 @@ fn run_session_iteration(
         }
 
         if is_resume && exit_code != Some(0) && uptime <= session.resume_fail_uptime_secs {
-            if output_contains_resume_not_found(&tail_str) {
+            if output_contains_resume_not_found(tail_str) {
                 if fingerprint_before.is_some() && fingerprint_after == fingerprint_before {
                     let count = resume_fail_tracker.record_failure(fingerprint_after);
                     if session.resume_fail_quarantine_after > 0
@@ -1852,10 +1946,9 @@ mod tests {
             name: name.to_string(),
             workdir: PathBuf::from("/tmp"),
             session_id: "id-test".to_string(),
-            engine: None,
-            claude_binary: PathBuf::from("claude"),
+            claude_code_binary: PathBuf::from("claude"),
             claude_args: vec![],
-            agy_binary: std::path::PathBuf::from("agy"),
+            antigravity_binary: std::path::PathBuf::from("antigravity"),
             env: std::collections::HashMap::new(),
             session_file: None,
             transcript_path: None,
@@ -1971,5 +2064,275 @@ mod tests {
         } else {
             std::env::remove_var("A2A_SELF_NAME");
         }
+    }
+
+    // -- Engine isolation: a session always runs on its Agent's engine, and no
+    //    other engine's binary may be launched for it. --
+
+    static ISO_DIR_COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    fn iso_test_dir() -> PathBuf {
+        let cnt = ISO_DIR_COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::SystemTime::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "session_engine_iso_{}_{}_{}",
+            std::process::id(),
+            cnt,
+            nanos
+        ));
+        std::fs::create_dir_all(&dir).expect("create test dir");
+        dir
+    }
+
+    /// A tiny executable shell script that just succeeds (used as a stand-in
+    /// engine binary so `session_command` / spawn can be exercised without a
+    /// real engine).
+    fn iso_fake_binary(dir: &Path, name: &str) -> PathBuf {
+        let bin = dir.join(name);
+        std::fs::write(&bin, "#!/bin/sh\nexit 0\n").expect("write fake engine binary");
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = std::fs::metadata(&bin)
+            .expect("fake engine binary")
+            .permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&bin, perms).expect("chmod fake engine binary");
+        bin
+    }
+
+    /// Same, but records which binary was launched (its `argv[0]`, i.e. the
+    /// full path the engine resolves to) by appending to `record`, then
+    /// succeeds. Lets a test assert exactly WHICH engine binary was invoked.
+    fn iso_fake_binary_record(dir: &Path, name: &str, record: &Path) -> PathBuf {
+        let bin = dir.join(name);
+        let record = record.to_string_lossy().to_string();
+        std::fs::write(
+            &bin,
+            format!("#!/bin/sh\necho \"$0\" >> {record}\nexit 0\n"),
+        )
+        .expect("write recording fake engine binary");
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = std::fs::metadata(&bin)
+            .expect("fake engine binary")
+            .permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&bin, perms).expect("chmod fake engine binary");
+        bin
+    }
+
+    fn iso_session_config(dir: &Path) -> SessionConfig {
+        SessionConfig {
+            name: "iso-session".to_string(),
+            workdir: dir.to_path_buf(),
+            session_id: "iso-1234".to_string(),
+            claude_code_binary: dir.join("claude-code"),
+            claude_args: vec![],
+            antigravity_binary: dir.join("antigravity"),
+            env: std::collections::HashMap::new(),
+            session_file: None,
+            transcript_path: None,
+            memory_file: None,
+            instructions_file: None,
+            readiness_poll_secs: 5.0,
+            hang_timeout_secs: 0.0,
+            kill_grace_secs: 5.0,
+            pty_eof_grace_secs: 10.0,
+            kill_wait_secs: 15.0,
+            sandbox: true,
+            grants: None,
+            base_backoff_secs: 2.0,
+            max_backoff_secs: 60.0,
+            healthy_run_secs: 30.0,
+            max_crashes: 5,
+            crash_window_secs: 60.0,
+            prefix_output: false,
+            failed_cooldown_secs: 300.0,
+            backoff_window_secs: 600.0,
+            resume_fail_quarantine_after: 5,
+            resume_fail_uptime_secs: 5.0,
+        }
+    }
+
+    /// A core `Config` whose default session engine (the Agent's engine) is
+    /// `engine`, with a distinct fake binary per engine so a cross-engine
+    /// selection would be detectable. `state_root` is the (existing) dir so an
+    /// opencode `serve` state file can be written.
+    fn iso_agent_config(dir: &Path, engine: Option<&str>) -> crate::core::config::Config {
+        crate::core::config::Config {
+            claude_code_path: iso_fake_binary(dir, "claude-code"),
+            antigravity_path: iso_fake_binary(dir, "antigravity"),
+            opencode_path: iso_fake_binary(dir, "opencode"),
+            state_root: dir.to_path_buf(),
+            default_session_engine: engine.map(str::to_string),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn session_engine_isolation_uses_agent_engine_only() {
+        // For each built-in engine, when the Agent's engine is that engine the
+        // resolved engine MUST be that engine and its launch plan MUST name that
+        // engine's own binary -- never another engine's binary.
+        let dir = iso_test_dir();
+        for engine in ["claude-code", "antigravity", "opencode"] {
+            let cfg = iso_agent_config(&dir, Some(engine));
+            let resolved = resolve_session_engine(&cfg).unwrap_or_else(|e| panic!("{engine}: {e}"));
+            assert_eq!(resolved.id(), engine, "resolved engine id");
+
+            // Point the binary this engine launches at a distinct fake; the
+            // other engines' binaries stay distinct, so a cross-engine launch
+            // plan would name one of them.
+            let agent_bin = iso_fake_binary(&dir, &format!("agent-{engine}"));
+            let mut session = iso_session_config(&dir);
+            match engine {
+                "claude-code" => session.claude_code_binary = agent_bin.clone(),
+                "antigravity" => session.antigravity_binary = agent_bin.clone(),
+                _ => {} // opencode launches config.opencode_path (set in cfg)
+            }
+            let plan = resolved
+                .session_command(&session, crate::engine::ResumeMode::Start)
+                .unwrap_or_else(|e| panic!("{engine}: session_command: {e}"));
+            let plan_program = plan.program.to_string_lossy().to_string();
+
+            // The launch plan names the Agent engine's own binary...
+            if engine == "opencode" {
+                assert_eq!(
+                    plan_program,
+                    cfg.opencode_path.to_string_lossy().to_string(),
+                    "{engine}: plan program"
+                );
+            } else {
+                assert_eq!(
+                    plan_program,
+                    agent_bin.to_string_lossy().to_string(),
+                    "{engine}: plan program"
+                );
+            }
+            // ...and NOT any of the other engines' default binary names.
+            for other in ["claude-code", "antigravity", "opencode"] {
+                if other != engine {
+                    assert!(
+                        !plan_program.ends_with(&format!("/{other}")),
+                        "{engine}: launch plan points at another engine's binary: {plan_program}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn session_engine_isolation_invoked_binary_is_the_agent_engine() {
+        // Prove end-to-end (without a real engine) that the resolved engine
+        // launches the Agent engine's binary: the fake records its invocation,
+        // and we assert it is the Agent engine's, not another engine's.
+        let dir = iso_test_dir();
+        let record = dir.join("invoked");
+
+        // Agent engine = claude. Point claude's binary at a fake that records
+        // how it was invoked; antigravity/opencode stay distinct (and are not invoked).
+        let claude_bin = iso_fake_binary_record(&dir, "claude-code", &record);
+        let cfg = crate::core::config::Config {
+            claude_code_path: claude_bin.clone(),
+            antigravity_path: iso_fake_binary(&dir, "antigravity"),
+            opencode_path: iso_fake_binary(&dir, "opencode"),
+            state_root: dir.to_path_buf(),
+            default_session_engine: Some("claude-code".to_string()),
+            ..Default::default()
+        };
+
+        let resolved = resolve_session_engine(&cfg).expect("resolve the agent engine (claude)");
+        assert_eq!(resolved.id(), "claude-code");
+
+        let mut session = iso_session_config(&dir);
+        session.claude_code_binary = claude_bin.clone();
+        let plan = resolved
+            .session_command(&session, crate::engine::ResumeMode::Start)
+            .expect("claude session command");
+        assert_eq!(
+            plan.program, claude_bin,
+            "claude must launch the agent engine's (claude) binary"
+        );
+
+        // Run the plan's program once; the fake records its argv[0].
+        let _proc_lock = crate::core::reaper::lock_proc_child_tests();
+        let status = Command::new(&plan.program)
+            .args(&plan.args)
+            .spawn()
+            .expect("spawn claude fake binary")
+            .wait()
+            .expect("wait");
+        assert!(status.success(), "claude fake binary should succeed");
+
+        // The fake recorded the launched program's `argv[0]` (full path). Its
+        // basename MUST be the Agent engine's (claude) binary, and no other
+        // engine's binary may appear in the record.
+        let program_base = plan
+            .program
+            .file_name()
+            .map(|b| b.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let record_text = std::fs::read_to_string(&record).unwrap_or_default();
+        let invoked: Vec<String> = record_text
+            .lines()
+            .map(|p| {
+                std::path::Path::new(p)
+                    .file_name()
+                    .map(|b| b.to_string_lossy().to_string())
+                    .unwrap_or_else(|| p.to_string())
+            })
+            .collect();
+        assert!(
+            invoked.contains(&program_base),
+            "the claude (agent) engine binary must be the one invoked: {invoked:?} (expected {program_base})"
+        );
+        assert!(
+            !invoked
+                .iter()
+                .any(|b| b == "antigravity" || b == "opencode"),
+            "another engine's binary must not be invoked: {invoked:?}"
+        );
+    }
+
+    #[test]
+    fn session_engine_isolation_refuses_without_an_agent_engine() {
+        // No Agent engine (AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE unset): the
+        // session must be refused, NOT silently started on claude/antigravity/opencode.
+        let dir = iso_test_dir();
+        let record = dir.join("invoked");
+        let cfg = iso_agent_config(&dir, None);
+        let err = resolve_session_engine(&cfg)
+            .err()
+            .expect("must refuse when no Agent engine is configured");
+        assert!(
+            matches!(err, crate::engine::EngineError::Internal(_)),
+            "{err:?}"
+        );
+        // Nothing was launched: the record stays empty (no fallback engine ran).
+        assert!(
+            std::fs::read_to_string(&record)
+                .map(|s| s.trim().is_empty())
+                .unwrap_or(true),
+            "no engine binary may be invoked without an Agent engine"
+        );
+    }
+
+    #[test]
+    fn test_ensure_session_workdir() {
+        assert!(ensure_session_workdir(Path::new("relative/path")).is_err());
+        assert!(ensure_session_workdir(Path::new("/tmp/../etc")).is_err());
+        assert!(ensure_session_workdir(Path::new("/")).is_err());
+
+        let base = std::env::temp_dir().join(format!(
+            "test_ensure_session_workdir_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        let nested = base.join("sessions").join("s1");
+        assert!(!nested.exists());
+        ensure_session_workdir(&nested).expect("creates missing workdir");
+        assert!(nested.is_dir());
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

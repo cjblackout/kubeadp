@@ -229,7 +229,11 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
     // 2a. Enforce the max-parallel limit before creating any state.
     check_parallel_limit(config)?;
 
-    let quota_engine = config.default_engine.as_deref().unwrap_or("agy");
+    let quota_engine = args
+        .engine
+        .as_deref()
+        .or(config.default_engine.as_deref())
+        .unwrap_or("antigravity");
     let quota_model = args.model.as_deref().or(config.default_model.as_deref());
     let quota_decision = crate::core::quota::admit(config, quota_engine, quota_model);
     if !quota_decision.allowed {
@@ -272,7 +276,7 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
         None
     };
 
-    // 2c. --plan forces plan mode (agy plan mode is the enforcement mechanism).
+    // 2c. --plan forces plan mode (antigravity plan mode is the enforcement mechanism).
     let mode = if args.plan {
         "plan".to_string()
     } else {
@@ -470,7 +474,7 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
     };
 
     // 8. Auto-recall from Hindsight if enabled
-    let mut agy_prompt = resolved_prompt.clone();
+    let mut antigravity_prompt = resolved_prompt.clone();
 
     if hindsight_enabled && auto_recall {
         if let Some(bank) = &resolved_bank {
@@ -493,7 +497,7 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
             ) {
                 Ok(json_output) => {
                     if let Some(recalled_text) = parse_recall_response(&json_output) {
-                        agy_prompt = prepend_recalled_context(&recalled_text, &prompt_text);
+                        antigravity_prompt = prepend_recalled_context(&recalled_text, &prompt_text);
                         append_to_log_file(
                             &log_path,
                             &format!(
@@ -528,11 +532,14 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
     // writes the row, and tear down the worktree created in step 6 so the
     // start leaves neither a row nor a worktree nor a branch behind -- the
     // same guarantee the failed-launch path provides.
-    let final_prompt =
-        crate::core::agy_conversations::normalize_ref_prompt(&agy_prompt, &job_id, 0);
+    let final_prompt = crate::core::antigravity_conversations::normalize_ref_prompt(
+        &antigravity_prompt,
+        &job_id,
+        0,
+    );
     if final_prompt.len() > crate::core::runner::PROMPT_ARGV_MAX_BYTES {
         let message = format!(
-            "prompt is {} bytes, longer than the {} byte limit for prompts passed to agy as an argv element (execve would fail with E2BIG); provide the prompt via a file (@path) or shorten it",
+            "prompt is {} bytes, longer than the {} byte limit for a single turn prompt; provide the prompt via a file (@path) or shorten it",
             final_prompt.len(),
             crate::core::runner::PROMPT_ARGV_MAX_BYTES
         );
@@ -548,12 +555,12 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
 
     // 8b. Stamp the prompt with this job's turn-0 reference line
     // (`[agent-run ref <job_id>#0]`) before it is stored and sent: the line
-    // lands in agy's conversation db (agy stores the prompt it receives) and
+    // lands in antigravity's conversation db (antigravity stores the prompt it receives) and
     // is what the engine uses to recover this job's conversation id --
     // unique per job by construction, where an 80-byte prompt prefix is not.
     // The raw user prompt (`prompt`) is stored separately and is what
-    // `status`/`list` show; the line only rides along for agy.
-    agy_prompt = final_prompt;
+    // `status`/`list` show; the line only rides along for antigravity.
+    antigravity_prompt = final_prompt;
 
     // 9. Assemble JobMetadata
     let bank_display = resolved_bank.as_deref().unwrap_or("none").to_string();
@@ -561,7 +568,7 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
         job_id: job_id.clone(),
         project: args.project.clone(),
         prompt: args.prompt.clone(),
-        resolved_prompt: agy_prompt,
+        resolved_prompt: antigravity_prompt,
         model,
         effort,
         sandbox: args.sandbox,
@@ -594,6 +601,9 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
         // (request > config > role default). Stored so status/retry/kill
         // re-derive the right driver after a restart (E5).
         engine: args.engine.clone(),
+        finished_at: None,
+
+        forked_from: None,
     };
 
     // 9a. Reserve a `max_parallel` slot atomically with inserting the new
@@ -642,7 +652,7 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
                     jobset_id,
                 );
                 // A caller-chosen jobset is a real A2A mesh: mark the job
-                // live-eligible so its agy runs in live mode (stdin pipe for
+                // live-eligible so its antigravity runs in live mode (stdin pipe for
                 // A2A messages), `[worker] a2a_live_stdin` permitting. See
                 // [`crate::core::a2a_live`].
                 crate::core::a2a_live::set_live_member(&config.state_root, &meta.job_id, true);
@@ -903,7 +913,10 @@ mod tests {
                 started_at: None,
                 hindsight_query: None,
                 sandbox_info: None,
+                finished_at: None,
                 engine: None,
+
+                forked_from: None,
             };
             meta.save(&state_dir).unwrap();
         }
@@ -979,8 +992,11 @@ mod tests {
                         max_runtime: None,
                         started_at: Some(Utc::now()),
                         hindsight_query: None,
+                        finished_at: None,
                         sandbox_info: None,
                         engine: None,
+
+                        forked_from: None,
                     };
                     meta.insert_new(&cfg.state_root)?;
                     Ok::<(), anyhow::Error>(())
@@ -1161,21 +1177,21 @@ mod tests {
             let project_dir = workspace_root.join("test-repo");
             init_fixture_repo(&project_dir);
 
-            // A non-executable absolute agy path: `start` registers the job in
+            // A non-executable absolute antigravity path: `start` registers the job in
             // the jobset registry just before `launch_background_job`, and the
             // launch then fails synchronously in `validate_executable_paths`
             // (step 0). The `Err(e)` branch must `drop_agent`, leaving no
             // ghost registry entry (F6).
-            let agy = temp_dir.path().join("fake-agy");
-            fs::write(&agy, "#!/bin/sh\nexit 0\n").unwrap();
-            fs::set_permissions(&agy, fs::Permissions::from_mode(0o644)).unwrap();
+            let antigravity = temp_dir.path().join("fake-antigravity");
+            fs::write(&antigravity, "#!/bin/sh\nexit 0\n").unwrap();
+            fs::set_permissions(&antigravity, fs::Permissions::from_mode(0o644)).unwrap();
 
             let config = Config {
                 repos_root: workspace_root.clone().join(".agent-repos"),
                 workspace_root: workspace_root.clone(),
                 state_root: temp_dir.path().join("state"),
-                agy_path: agy,
-                claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+                antigravity_path: antigravity,
+                claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
                 opencode_path: std::path::PathBuf::from("opencode"),
                 ..Default::default()
             };
@@ -1214,18 +1230,18 @@ mod tests {
         let project_dir = workspace_root.join("test-repo");
         init_fixture_repo(&project_dir);
 
-        // Fake `agy`: exists so executable-path validation passes and the
+        // Fake `antigravity`: exists so executable-path validation passes and the
         // job monitor has something to spawn; it exits immediately.
-        let agy = temp_dir.path().join("fake-agy");
-        fs::write(&agy, "#!/bin/sh\nexit 0\n").unwrap();
-        fs::set_permissions(&agy, fs::Permissions::from_mode(0o755)).unwrap();
+        let antigravity = temp_dir.path().join("fake-antigravity");
+        fs::write(&antigravity, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&antigravity, fs::Permissions::from_mode(0o755)).unwrap();
 
         let config = Config {
             repos_root: workspace_root.clone().join(".agent-repos"),
             workspace_root: workspace_root.clone(),
             state_root: temp_dir.path().join("state"),
-            agy_path: agy,
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            antigravity_path: antigravity,
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
@@ -1273,9 +1289,9 @@ mod tests {
         let project_dir = workspace_root.join("test-repo");
         init_fixture_repo(&project_dir);
 
-        let agy = temp_dir.path().join("fake-agy");
-        fs::write(&agy, "#!/bin/sh\nexit 0\n").unwrap();
-        fs::set_permissions(&agy, fs::Permissions::from_mode(0o755)).unwrap();
+        let antigravity = temp_dir.path().join("fake-antigravity");
+        fs::write(&antigravity, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&antigravity, fs::Permissions::from_mode(0o755)).unwrap();
 
         // The server has Hindsight fully enabled (as AGENT_RUN_HINDSIGHT
         // AUTO_RECALL=true would imply, including the enabled flag itself):
@@ -1284,8 +1300,8 @@ mod tests {
             repos_root: workspace_root.clone().join(".agent-repos"),
             workspace_root: workspace_root.clone(),
             state_root: temp_dir.path().join("state"),
-            agy_path: agy,
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            antigravity_path: antigravity,
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             hindsight_enabled: true,
             hindsight_auto_recall: true,
@@ -1343,9 +1359,9 @@ mod tests {
         let project_dir = workspace_root.join("test-repo");
         init_fixture_repo(&project_dir);
 
-        let agy = temp_dir.path().join("fake-agy");
-        fs::write(&agy, "#!/bin/sh\nexit 0\n").unwrap();
-        fs::set_permissions(&agy, fs::Permissions::from_mode(0o755)).unwrap();
+        let antigravity = temp_dir.path().join("fake-antigravity");
+        fs::write(&antigravity, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&antigravity, fs::Permissions::from_mode(0o755)).unwrap();
 
         // The server enables recall by default but not retain; `on` picks up
         // exactly those defaults.
@@ -1353,8 +1369,8 @@ mod tests {
             repos_root: workspace_root.clone().join(".agent-repos"),
             workspace_root: workspace_root.clone(),
             state_root: temp_dir.path().join("state"),
-            agy_path: agy,
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            antigravity_path: antigravity,
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             hindsight_enabled: true,
             hindsight_auto_recall: true,
@@ -1468,18 +1484,18 @@ mod tests {
         let project_dir = workspace_root.join("test-repo");
         init_fixture_repo(&project_dir);
 
-        // Non-executable fake agy: a launch that gets this far would time out
+        // Non-executable fake antigravity: a launch that gets this far would time out
         // confirming a PID (used for the end-to-end half of this test).
-        let agy = temp_dir.path().join("fake-agy");
-        std::fs::write(&agy, "#!/bin/sh\nexit 0\n").unwrap();
-        std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let antigravity = temp_dir.path().join("fake-antigravity");
+        std::fs::write(&antigravity, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&antigravity, std::fs::Permissions::from_mode(0o644)).unwrap();
 
         let config = Config {
             repos_root: workspace_root.clone().join(".agent-repos"),
             workspace_root: workspace_root.clone(),
             state_root: temp_dir.path().join("state"),
-            agy_path: agy,
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            antigravity_path: antigravity,
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
@@ -1550,10 +1566,13 @@ mod tests {
             external_worktree: false,
             proxy: None,
             max_runtime: None,
+            finished_at: None,
             started_at: None,
             hindsight_query: None,
             sandbox_info: None,
             engine: None,
+
+            forked_from: None,
         };
 
         // A failed insert of a worktree this start created must tear the
@@ -1639,22 +1658,22 @@ mod tests {
         let project_dir = workspace_root.join("test-repo");
         init_fixture_repo(&project_dir);
 
-        // Non-executable fake agy: the launcher refuses the binary up front
+        // Non-executable fake antigravity: the launcher refuses the binary up front
         // (every job now goes through the `sandbox-exec` wrapper, which always
-        // spawns, so an unrunnable agy would otherwise confirm the wrapper's
+        // spawns, so an unrunnable antigravity would otherwise confirm the wrapper's
         // PID and be reported as a started job). The launch still bails after
         // the worktree and the job row have been created -- the leak scenario
         // this test guards against.
-        let agy = temp_dir.path().join("fake-agy");
-        fs::write(&agy, "#!/bin/sh\nexit 0\n").unwrap();
-        fs::set_permissions(&agy, fs::Permissions::from_mode(0o644)).unwrap();
+        let antigravity = temp_dir.path().join("fake-antigravity");
+        fs::write(&antigravity, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&antigravity, fs::Permissions::from_mode(0o644)).unwrap();
 
         let config = Config {
             repos_root: workspace_root.clone().join(".agent-repos"),
             workspace_root: workspace_root.clone(),
             state_root: temp_dir.path().join("state"),
-            agy_path: agy,
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            antigravity_path: antigravity,
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
@@ -1690,19 +1709,19 @@ mod tests {
         let project_dir = workspace_root.join("test-repo");
         init_fixture_repo(&project_dir);
 
-        // Executable fake agy: nothing spawns, so the oversized-prompt check
+        // Executable fake antigravity: nothing spawns, so the oversized-prompt check
         // in `launch_background_job_with_timeout` is what must refuse the job
         // -- AFTER `insert_new` has written the row.
-        let agy = temp_dir.path().join("fake-agy");
-        fs::write(&agy, "#!/bin/sh\nexit 0\n").unwrap();
-        fs::set_permissions(&agy, fs::Permissions::from_mode(0o755)).unwrap();
+        let antigravity = temp_dir.path().join("fake-antigravity");
+        fs::write(&antigravity, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&antigravity, fs::Permissions::from_mode(0o755)).unwrap();
 
         let config = Config {
             repos_root: workspace_root.clone().join(".agent-repos"),
             workspace_root: workspace_root.clone(),
             state_root: temp_dir.path().join("state"),
-            agy_path: agy,
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            antigravity_path: antigravity,
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
@@ -1751,12 +1770,12 @@ mod tests {
         let project_dir = workspace_root.join("test-repo");
         init_fixture_repo(&project_dir);
 
-        // Executable fake agy: if the launch is ever reached it exits 0, so
+        // Executable fake antigravity: if the launch is ever reached it exits 0, so
         // the refusal must come from the post-recall size check BEFORE the
         // job row is inserted.
-        let agy = temp_dir.path().join("fake-agy");
-        fs::write(&agy, "#!/bin/sh\nexit 0\n").unwrap();
-        fs::set_permissions(&agy, fs::Permissions::from_mode(0o755)).unwrap();
+        let antigravity = temp_dir.path().join("fake-antigravity");
+        fs::write(&antigravity, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&antigravity, fs::Permissions::from_mode(0o755)).unwrap();
 
         // Fake hindsight: answers with ONE recalled memory large enough to
         // push the FINAL prompt (recalled context + raw prompt) over the
@@ -1782,8 +1801,8 @@ mod tests {
             repos_root: workspace_root.clone().join(".agent-repos"),
             workspace_root: workspace_root.clone(),
             state_root: temp_dir.path().join("state"),
-            agy_path: agy,
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            antigravity_path: antigravity,
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             hindsight_bank: Some("bank-big".to_string()),
             hindsight_path: hindsight,
@@ -1805,12 +1824,6 @@ mod tests {
             "the FINAL prompt (with recalled context) must be size-checked: {}",
             err
         );
-        assert!(
-            err.to_string().contains("(execve would fail with E2BIG)"),
-            "got: {}",
-            err
-        );
-
         // The refusal must happen BEFORE the row insert: no job record at
         // all, and no leaked worktree or branch.
         assert!(
@@ -1837,9 +1850,9 @@ mod tests {
         let project_dir = workspace_root.join("test-repo");
         init_fixture_repo(&project_dir);
 
-        let agy = temp_dir.path().join("fake-agy");
-        fs::write(&agy, "#!/bin/sh\nexit 0\n").unwrap();
-        fs::set_permissions(&agy, fs::Permissions::from_mode(0o755)).unwrap();
+        let antigravity = temp_dir.path().join("fake-antigravity");
+        fs::write(&antigravity, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&antigravity, fs::Permissions::from_mode(0o755)).unwrap();
 
         let state_root = temp_dir.path().join("state");
         // Fake hindsight: captures the recall argv and returns one memory.
@@ -1858,8 +1871,8 @@ mod tests {
             repos_root: workspace_root.clone().join(".agent-repos"),
             workspace_root: workspace_root.clone(),
             state_root: state_root.clone(),
-            agy_path: agy,
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            antigravity_path: antigravity,
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             hindsight_bank: Some("bank-q".to_string()),
             hindsight_path: hindsight,
@@ -2005,9 +2018,9 @@ mod tests {
         let project_dir = workspace_root.join("test-repo");
         init_fixture_repo(&project_dir);
 
-        let agy = temp_dir.path().join("fake-agy");
-        fs::write(&agy, "#!/bin/sh\nexit 0\n").unwrap();
-        fs::set_permissions(&agy, fs::Permissions::from_mode(0o755)).unwrap();
+        let antigravity = temp_dir.path().join("fake-antigravity");
+        fs::write(&antigravity, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&antigravity, fs::Permissions::from_mode(0o755)).unwrap();
 
         // Hindsight is disabled server-wide and the job does not enable it:
         // the flag is accepted and persisted, but never used for a recall.
@@ -2015,8 +2028,8 @@ mod tests {
             repos_root: workspace_root.clone().join(".agent-repos"),
             workspace_root: workspace_root.clone(),
             state_root: temp_dir.path().join("state"),
-            agy_path: agy,
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            antigravity_path: antigravity,
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             hindsight_enabled: false,
             hindsight_auto_recall: true,

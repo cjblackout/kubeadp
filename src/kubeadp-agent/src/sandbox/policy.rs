@@ -247,7 +247,7 @@ impl SandboxPolicy {
         job_id: &str,
         worktree_path: &Path,
         project_root: Option<&Path>,
-        agy_path: Option<&Path>,
+        antigravity_path: Option<&Path>,
         shared_rw: Option<Vec<PathBuf>>,
     ) -> Self {
         let mut policy = Self {
@@ -265,12 +265,12 @@ impl SandboxPolicy {
                 policy.ro.push(proj.to_path_buf());
             }
         }
-        if let Some(agy) = agy_path {
-            let agy_buf = agy.to_path_buf();
-            if !policy.ro.contains(&agy_buf) {
-                policy.ro.push(agy_buf);
+        if let Some(antigravity) = antigravity_path {
+            let antigravity_buf = antigravity.to_path_buf();
+            if !policy.ro.contains(&antigravity_buf) {
+                policy.ro.push(antigravity_buf);
             }
-            if let Some(parent) = agy.parent() {
+            if let Some(parent) = antigravity.parent() {
                 let parent_buf = parent.to_path_buf();
                 if !policy.ro.contains(&parent_buf) {
                     policy.ro.push(parent_buf);
@@ -558,7 +558,7 @@ impl SandboxPolicy {
     /// Adds `CLAUDE_CODE_OAUTH_TOKEN` to the policy's `env_allow` list so a
     /// claude-engine job receives the pod's durable claude login through the
     /// env_allow filter. Callers use it ONLY for claude-engine job policies
-    /// (agy jobs keep the default allowlist). Idempotent: an entry already
+    /// (antigravity jobs keep the default allowlist). Idempotent: an entry already
     /// present (e.g. a hand-written policy) is not duplicated. The allowlist
     /// carries the variable NAME only: the token VALUE stays in the pod
     /// environment and reaches the job exclusively through the filtered
@@ -596,6 +596,22 @@ impl SandboxPolicy {
             }
         }
         self
+    }
+
+    /// Appends an executable's path and its parent directory to the policy's
+    /// read-only list when `program` is absolute (matching `for_job` for
+    /// custom-mounted engine binaries).
+    pub fn with_program_ro_paths(self, program: &Path) -> Self {
+        if !program.is_absolute() {
+            return self;
+        }
+        let mut paths = vec![program.to_path_buf()];
+        if let Some(parent) = program.parent() {
+            if !parent.as_os_str().is_empty() && parent != Path::new("/") {
+                paths.push(parent.to_path_buf());
+            }
+        }
+        self.with_extra_ro_paths(&paths)
     }
 
     /// Appends extra environment allow-list patterns to the policy. Duplicates are ignored.
@@ -680,6 +696,10 @@ pub fn is_env_denied(var_name: &str) -> bool {
     if var_name.starts_with("KUBEADP_API_TOKEN")
         || var_name.starts_with("KUBEADP_JOBSET_ROOT_KEY")
         || var_name.starts_with("KUBEADP_GIT_")
+        || var_name == "AGENT_ORCHESTRATE_TOKEN"
+        || var_name == "OPENCODE_SERVER_PASSWORD"
+        || var_name == "KUBEADP_REPO_SYNC_TOKEN"
+        || var_name == "KUBEADP_A2A_INBOX_TOKEN"
         || var_name.ends_with("_TOKEN_FILE")
         || var_name.ends_with("_ROOT_KEY_FILE")
     {
@@ -692,14 +712,20 @@ pub fn is_env_denied(var_name: &str) -> bool {
             let p = Path::new(val_trimmed);
             if let Some(token_p) = operator_token_file_path() {
                 if p == token_p
-                    || std::fs::canonicalize(p).ok() == std::fs::canonicalize(&token_p).ok()
+                    || matches!(
+                        (std::fs::canonicalize(p), std::fs::canonicalize(&token_p)),
+                        (Ok(a), Ok(b)) if a == b
+                    )
                 {
                     return true;
                 }
             }
             if let Some(root_p) = jobset_root_key_file_path() {
                 if p == root_p
-                    || std::fs::canonicalize(p).ok() == std::fs::canonicalize(&root_p).ok()
+                    || matches!(
+                        (std::fs::canonicalize(p), std::fs::canonicalize(&root_p)),
+                        (Ok(a), Ok(b)) if a == b
+                    )
                 {
                     return true;
                 }
@@ -951,7 +977,7 @@ mod tests {
     #[test]
     fn test_allow_claude_oauth_env_name_only() {
         // The default for_job policy does NOT pass the claude OAuth token env
-        // (the name matches no literal and no wildcard pattern), so agy jobs
+        // (the name matches no literal and no wildcard pattern), so antigravity jobs
         // keep it out of their environment.
         let base = SandboxPolicy::for_job(
             "job-71",
@@ -1628,5 +1654,26 @@ mod tests {
         assert!(!with_wildcard.is_env_allowed("KUBEADP_API_TOKEN_FILE"));
         assert!(!with_wildcard.is_env_allowed("KUBEADP_GIT_CREDENTIALS"));
         assert!(!with_wildcard.is_env_allowed("FOO_TOKEN_FILE"));
+    }
+
+    #[test]
+    fn test_with_program_ro_paths() {
+        let base = SandboxPolicy::for_session("s-prog", Path::new("/tmp/work"), None);
+
+        // Absolute path adds both the binary and its parent directory.
+        let with_abs = base
+            .clone()
+            .with_program_ro_paths(Path::new("/mocks/opencode"));
+        assert!(with_abs.ro.contains(&PathBuf::from("/mocks/opencode")));
+        assert!(with_abs.ro.contains(&PathBuf::from("/mocks")));
+
+        // Relative path is ignored.
+        let with_rel = base.clone().with_program_ro_paths(Path::new("opencode"));
+        assert_eq!(with_rel.ro, base.ro);
+
+        // Root-level binary adds the binary but not "/".
+        let with_root = base.clone().with_program_ro_paths(Path::new("/opencode"));
+        assert!(with_root.ro.contains(&PathBuf::from("/opencode")));
+        assert!(!with_root.ro.contains(&PathBuf::from("/")));
     }
 }

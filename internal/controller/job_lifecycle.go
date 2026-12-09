@@ -118,8 +118,16 @@ func (r *JobReconciler) recordAdoptionTombstone(ctx context.Context, job *kubead
 				_ = err
 			}
 		}
-		if err := r.Create(ctx, cm); err != nil && !apierrors.IsAlreadyExists(err) {
-			return
+		if err := r.Create(ctx, cm); err != nil {
+			if !apierrors.IsAlreadyExists(err) {
+				return
+			}
+			// Another reconcile created the ConfigMap concurrently; re-fetch so we
+			// preserve its existing entries and ResourceVersion before updating.
+			cm = &corev1.ConfigMap{}
+			if err := r.Get(ctx, key, cm); err != nil {
+				return
+			}
 		}
 	}
 	if cm.Data == nil {
@@ -170,9 +178,13 @@ func (r *JobReconciler) killWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 		return
 	}
 	// The Job is finished from here on and is no longer synced: record the kill in the mirror.
-	if job.Status.Worker != nil {
-		job.Status.Worker.Status = "killed"
+	// A Job that timed out before the worker job was ever mirrored (status.worker still nil)
+	// must still end up with status.worker.status = "killed", so create the mirror with the
+	// minimum valid fields (every WorkerJobStatus field is optional in the CRD).
+	if job.Status.Worker == nil {
+		job.Status.Worker = &kubeadpv1alpha1.WorkerJobStatus{}
 	}
+	job.Status.Worker.Status = "killed"
 }
 
 func isWorkerNotFound(err error) bool {

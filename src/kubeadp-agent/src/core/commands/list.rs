@@ -6,18 +6,18 @@ use serde_json::json;
 use crate::core::activity;
 use crate::core::args::ListArgs;
 use crate::core::config::Config;
-use crate::core::job::{compute_status, list_jobs, JobMetadata, JobStatus};
+use crate::core::job::{compute_and_persist_status, list_jobs, JobMetadata, JobStatus};
 use crate::core::output::CommandOutput;
 
 /// The engines a job row can report. Legacy rows (written before engine
-/// selection existed) have `engine == None` and are agy jobs by definition
-/// (the same default `compute_status` applies), so `agy` matches both explicit
-/// agy rows and `None`/legacy rows.
-const VALID_ENGINES: &[&str] = &["agy", "claude"];
+/// selection existed) have `engine == None` and are antigravity jobs by definition
+/// (the same default `compute_status` applies), so `antigravity` matches both explicit
+/// antigravity rows and `None`/legacy rows.
+const VALID_ENGINES: &[&str] = &["antigravity", "claude-code", "opencode"];
 
 /// The effective engine label of a job row for display and filtering.
 fn effective_engine(job: &JobMetadata) -> &str {
-    job.engine.as_deref().unwrap_or("agy")
+    job.engine.as_deref().unwrap_or("antigravity")
 }
 
 /// Parses the `--engine` value (blank/absent = no filter). An unrecognized
@@ -120,26 +120,29 @@ pub fn run_filtered(
         .as_deref()
         .map(str::trim)
         .filter(|p| !p.is_empty());
-    let jobs: Vec<JobMetadata> = list_jobs(&config.state_root, project_filter)?
+    let mut jobs: Vec<JobMetadata> = list_jobs(&config.state_root, project_filter)?
         .into_iter()
         .filter(|job| keep(job))
         .collect();
 
-    // Compute each job's (live) status once: it drives both the --status
-    // filter and the display (including the running-job stall markers).
-    let rows: Vec<(&JobMetadata, JobStatus)> = jobs
-        .iter()
-        .map(|job| (job, compute_status(job, &config.state_root)))
+    // Compute each job's (live) status once (persisting terminal transitions):
+    // it drives both the --status filter and the display.
+    let rows: Vec<(JobMetadata, JobStatus)> = jobs
+        .iter_mut()
+        .map(|job| {
+            let status = compute_and_persist_status(job, &config.state_root);
+            (job.clone(), status)
+        })
         .collect();
     let status_filter = parse_status_filter(&args.status)?;
-    let rows: Vec<(&JobMetadata, JobStatus)> = match &status_filter {
+    let rows: Vec<(JobMetadata, JobStatus)> = match &status_filter {
         Some(set) => rows.into_iter().filter(|(_, s)| set.contains(s)).collect(),
         None => rows,
     };
-    // Engine filter (ANDs with project and status). `agy` also matches
-    // legacy `engine IS NULL` rows, which are agy jobs by definition.
+    // Engine filter (ANDs with project and status). `antigravity` also matches
+    // legacy `engine IS NULL` rows, which are antigravity jobs by definition.
     let engine_filter = parse_engine_filter(&args.engine)?;
-    let rows: Vec<(&JobMetadata, JobStatus)> = match &engine_filter {
+    let rows: Vec<(JobMetadata, JobStatus)> = match &engine_filter {
         Some(engine) => rows
             .into_iter()
             .filter(|(job, _)| effective_engine(job) == engine.as_str())
@@ -189,7 +192,7 @@ pub fn run_filtered(
         // ("[agent-run ref <job_id>#<n>]"): strip it so the table shows the
         // user's own text (rows are identified by job id anyway).
         let prompt_source =
-            crate::core::agy_conversations::strip_ref_line(prompt_source, &job.job_id);
+            crate::core::antigravity_conversations::strip_ref_line(prompt_source, &job.job_id);
         let one_line_prompt = prompt_source.replace(['\n', '\r', '\t'], " ");
         let truncated_prompt = if one_line_prompt.chars().count() > 45 {
             let s: String = one_line_prompt.chars().take(42).collect();
@@ -210,7 +213,13 @@ pub fn run_filtered(
                 ))
                 .unwrap_or(std::time::UNIX_EPOCH);
             let log_path = JobMetadata::log_path(&config.state_root, &job.job_id);
-            let act = activity::collect_activity(&log_path, &job.worktree_path, job.pid, fallback);
+            let act = activity::collect_activity_with_home(
+                &log_path,
+                &job.worktree_path,
+                job.pid,
+                fallback,
+                Some(&config.sandbox_home),
+            );
             let threshold = std::time::Duration::from_secs(config.stall_minutes * 60);
             let stall = activity::assess_stall(
                 act.last_activity,
@@ -273,10 +282,13 @@ pub fn run_filtered(
             None => (String::from("-"), None, false),
         };
 
+        // The default project is not a listed project: show jobs that run on
+        // it as having no project (matches the `job_to_json` mapping).
+        let display_project = crate::core::workspace_layout::display_project(&job.project);
         output.push_out(format!(
             "{:<10} {:<16} {:<16} {:<20} {:<8} {:<10} {:<6} {}",
             job.job_id,
-            job.project,
+            display_project,
             running_status_str,
             created_str,
             age_str,
@@ -285,8 +297,12 @@ pub fn run_filtered(
             truncated_prompt
         ));
 
-        let mut entry = serde_json::to_value(job)?;
-        entry["status"] = json!(status.as_str());
+        let mut entry = crate::core::job::job_to_json_with_home(
+            job,
+            status,
+            &config.state_root,
+            Some(&config.sandbox_home),
+        )?;
         // Additive keys for every job (old clients ignore them): elapsed
         // since creation, seconds since the last activity anchor (null when
         // the job is not running or has no anchor), and the stall flag
@@ -315,7 +331,7 @@ mod tests {
 
     /// Builds a `JobMetadata` row (pid None, so `compute_status` classifies
     /// it from exit code + log, never as Running) and writes the given
-    /// terminal-success `agy` line to its log when `Some`.
+    /// terminal-success `antigravity` line to its log when `Some`.
     fn save_job(
         state_root: &std::path::Path,
         job_id: &str,
@@ -356,6 +372,9 @@ mod tests {
             hindsight_query: None,
             sandbox_info: None,
             engine: None,
+            finished_at: None,
+
+            forked_from: None,
         };
         meta.save(state_root).unwrap();
         if let Some(line) = log_line {
@@ -570,7 +589,10 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             sandbox_info: None,
+            finished_at: None,
             engine: engine.map(str::to_string),
+
+            forked_from: None,
         };
         meta.save(state_root).unwrap();
     }
@@ -585,22 +607,30 @@ mod tests {
             ..Default::default()
         };
 
-        // Three rows: a legacy agy (engine NULL), an explicit agy, and a
-        // claude. The agy rows carry an agy SUCCESS line (status Done); the
+        // Three rows: a legacy antigravity (engine NULL), an explicit antigravity, and a
+        // claude. The antigravity rows carry an antigravity SUCCESS line (status Done); the
         // claude row carries a claude stream-json success `result` line (its
         // own taxonomy, status Done).
-        let agy_done = r#"{"conversation_id":"c1","status":"SUCCESS","response":"ok"}"#;
+        let antigravity_done = r#"{"conversation_id":"c1","status":"SUCCESS","response":"ok"}"#;
         let claude_done = r#"{"type":"result","subtype":"success","is_error":false,"result":"ok","session_id":"c1"}"#;
         save_engine_job(&state_dir, "engjob01", 0, None);
-        save_engine_job(&state_dir, "engjob02", 0, Some("agy"));
-        save_engine_job(&state_dir, "engjob03", 0, Some("claude"));
+        save_engine_job(&state_dir, "engjob02", 0, Some("antigravity"));
+        save_engine_job(&state_dir, "engjob03", 0, Some("claude-code"));
         let log_dir = JobMetadata::log_dir(&state_dir);
         std::fs::create_dir_all(&log_dir).unwrap();
-        std::fs::write(JobMetadata::log_path(&state_dir, "engjob01"), agy_done).unwrap();
-        std::fs::write(JobMetadata::log_path(&state_dir, "engjob02"), agy_done).unwrap();
+        std::fs::write(
+            JobMetadata::log_path(&state_dir, "engjob01"),
+            antigravity_done,
+        )
+        .unwrap();
+        std::fs::write(
+            JobMetadata::log_path(&state_dir, "engjob02"),
+            antigravity_done,
+        )
+        .unwrap();
         std::fs::write(JobMetadata::log_path(&state_dir, "engjob03"), claude_done).unwrap();
 
-        // Unfiltered: every row carries its ENGINE cell (agy defaults for the
+        // Unfiltered: every row carries its ENGINE cell (antigravity defaults for the
         // legacy row), in the expected column position (field 7).
         let out = run(
             &config,
@@ -613,9 +643,9 @@ mod tests {
         .unwrap();
         let text = out.stdout_lines.join("\n");
         for (id, expected_engine) in [
-            ("engjob01", "agy"),
-            ("engjob02", "agy"),
-            ("engjob03", "claude"),
+            ("engjob01", "antigravity"),
+            ("engjob02", "antigravity"),
+            ("engjob03", "claude-code"),
         ] {
             let row = text
                 .lines()
@@ -633,7 +663,7 @@ mod tests {
             &config,
             &ListArgs {
                 project: None,
-                engine: Some("claude".to_string()),
+                engine: Some("claude-code".to_string()),
                 status: Vec::new(),
             },
         )
@@ -642,12 +672,12 @@ mod tests {
         assert_eq!(jobs.len(), 1);
         assert_eq!(jobs[0]["job_id"], "engjob03");
 
-        // --engine agy keeps both the explicit and the legacy (NULL) rows.
+        // --engine antigravity keeps both the explicit and the legacy (NULL) rows.
         let out = run(
             &config,
             &ListArgs {
                 project: None,
-                engine: Some("agy".to_string()),
+                engine: Some("antigravity".to_string()),
                 status: Vec::new(),
             },
         )
@@ -664,7 +694,7 @@ mod tests {
             &config,
             &ListArgs {
                 project: None,
-                engine: Some("claude".to_string()),
+                engine: Some("claude-code".to_string()),
                 status: vec!["done".to_string()],
             },
         )
@@ -674,7 +704,7 @@ mod tests {
             &config,
             &ListArgs {
                 project: None,
-                engine: Some("claude".to_string()),
+                engine: Some("claude-code".to_string()),
                 status: vec!["failed".to_string()],
             },
         )
@@ -831,6 +861,16 @@ mod tests {
                     .expect("key must exist")
                     .is_null(),
                 "last_activity_seconds is null for non-running jobs: {job}"
+            );
+            // The worktree git facts are status-route-only: the list route must
+            // not carry them (a git call per job would stall under load).
+            assert!(
+                job.get("commit").is_none(),
+                "list entries must not carry a commit field: {job}"
+            );
+            assert!(
+                job.get("commits").is_none(),
+                "list entries must not carry a commits field: {job}"
             );
         }
     }

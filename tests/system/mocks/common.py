@@ -1,0 +1,297 @@
+"""Shared plumbing for the three mock engines.
+
+A mock engine binary is launched by the kubeadp-agent worker exactly the same
+way the real engine binary is (same argv shapes, same stdin protocol, same
+state paths). The mocks:
+
+  * parse the argv they were given (recording it in the invocation log so a
+    case can prove that the *right* binary was invoked),
+  * pick the scripted scenario named in the prompt (scenario contract in
+    ``scenarios.py``),
+  * perform the work for real where the contract says so (write files, run
+    shell commands) inside the job worktree,
+  * emit the engine's native event stream on stdout in the exact line
+    formats the kubeadp-agent worker parses,
+  * report the contract's usage numbers in the engine-native shape.
+
+Invocation log: every launch appends a JSON line to
+``$MOCK_ENGINE_LOG`` (defaults to ``$HOME/.kubeadp-mock/invocations.jsonl``).
+Line: {"ts": iso, "binary": "antigravity|opencode|claude", "argv": [...],
+       "env_subset": {...}, "cwd": str, "scenario": str, "mode":
+       "job|models|serve|auth|rc", "exit": int}
+"""
+
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+import uuid
+
+# Scenario names are embedded in the prompt as: scenario:<name>
+SCENARIO_RE = re.compile(r"scenario:([a-z0-9_\-]+)")
+
+MOCK_VERSIONS = {"antigravity": "0.0.0-mock-1", "opencode": "1.19.4", "claude-code": "1.0.52"}
+
+# A stalled engine does not exit: it stays alive and silent until the product
+# stops/kills it. The mock therefore HOLDS the process for the stall's duration
+# (not a short sleep that exits clean). MOCK_ENGINE_HOLD_S overrides the hold in
+# seconds (the in-memory fake sets it to 0 so its synchronous subprocess does not
+# block); with no override the hold is a long bound so a real job stays Running
+# until the case acts on it.
+DEFAULT_STALL_HOLD_S = 3600.0
+
+
+def stall_hold(scenario):
+    """Block the engine process while the run is stalled. Returns the exit code
+    once the hold elapses (a clean exit only happens if nothing killed us)."""
+    try:
+        hold = float(os.environ.get("MOCK_ENGINE_HOLD_S", DEFAULT_STALL_HOLD_S))
+    except (TypeError, ValueError):
+        hold = DEFAULT_STALL_HOLD_S
+    if hold > 0:
+        time.sleep(hold)
+    return 0
+
+
+def log_path():
+    return os.environ.get(
+        "MOCK_ENGINE_LOG",
+        os.path.join(os.path.expanduser("~"), ".kubeadp-mock", "invocations.jsonl"),
+    )
+
+
+def invocation_log(binary, argv, mode, scenario, exit_code, extra=None):
+    entry = {
+        "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "binary": binary,
+        "argv": argv,
+        "mode": mode,
+        "scenario": scenario,
+        "exit": exit_code,
+    }
+    if extra:
+        entry.update(extra)
+    try:
+        os.makedirs(os.path.dirname(log_path()), exist_ok=True)
+        with open(log_path(), "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, sort_keys=True) + "\n")
+    except OSError:
+        pass
+
+
+def emit(obj):
+    sys.stdout.write(json.dumps(obj, separators=(",", ":")) + "\n")
+    sys.stdout.flush()
+
+
+def emit_raw(line):
+    sys.stdout.write(line if line.endswith("\n") else line + "\n")
+    sys.stdout.flush()
+
+
+# Flags that never take a following value (boolean switches).
+VALUELESS_FLAGS = frozenset(
+    {
+        "--dangerously-skip-permissions",
+        "--verbose",
+        "--auto",
+        "--continue",
+        "--continue=",
+        "-c",
+        "--version",
+        "--help",
+        "-p",  # claude: -p is the print switch; the prompt arrives via stdin
+    }
+)
+
+# Flags that ALWAYS take the following token as their value, even if that
+# token starts with '-' (e.g. `--print ''` in antigravity live mode, or an empty
+# prompt).
+FORCED_VALUE_FLAGS = frozenset({"--print"})
+
+
+def parse_args(argv):
+    """Split argv into flags {flag: value} (value None for bare boolean flags)
+    and a list of positional args."""
+    flags = {}
+    positional = []
+    i = 0
+    n = len(argv)
+    while i < n:
+        a = argv[i]
+        if a.startswith("-") and a != "-":
+            if "=" in a and not a.startswith("--"):
+                # short combined form is not used; treat like --k=v below
+                k, v = a.split("=", 1)
+                flags[k] = v
+                i += 1
+                continue
+            if "=" in a:
+                k, v = a.split("=", 1)
+                flags[k] = v
+                i += 1
+                continue
+            if a in FORCED_VALUE_FLAGS:
+                flags[a] = argv[i + 1] if i + 1 < n else ""
+                i += 2
+                continue
+            if a in VALUELESS_FLAGS:
+                flags[a] = None
+                i += 1
+                continue
+            if i + 1 < n and not argv[i + 1].startswith("-"):
+                flags[a] = argv[i + 1]
+                i += 2
+            else:
+                flags[a] = None
+                i += 1
+        else:
+            positional.append(a)
+            i += 1
+    return flags, positional
+
+
+def read_first_stdin_line():
+    try:
+        if sys.stdin is None or sys.stdin.closed:
+            return None
+        line = sys.stdin.readline()
+        return line.strip() if line else None
+    except Exception:
+        return None
+
+
+def worktree_from_args(flags, positional, cwd):
+    """Resolve the directory the scenario must operate in."""
+    if "--dir" in flags and flags["--dir"]:
+        return flags["--dir"]
+    if "--add-dir" in flags and flags["--add-dir"]:
+        return flags["--add-dir"]
+    return cwd
+
+
+def scenario_from(text):
+    if not text:
+        return None
+    m = SCENARIO_RE.search(text)
+    return m.group(1) if m else None
+
+
+def usage_obj(kind, u):
+    """Normalize the scenario usage dict into the engine-native shape."""
+    if kind == "antigravity":
+        return {
+            "input_tokens": u.get("input_tokens", 0),
+            "output_tokens": u.get("output_tokens", 0),
+            "thinking_tokens": u.get("thinking_tokens", 0),
+            "cache_read_tokens": u.get("cache_read_tokens", 0),
+            "total_tokens": u.get(
+                "total_tokens",
+                u.get("input_tokens", 0)
+                + u.get("output_tokens", 0)
+                + u.get("thinking_tokens", 0),
+            ),
+        }
+    if kind == "claude-code":
+        return {
+            "input_tokens": u.get("input_tokens", 0),
+            "output_tokens": u.get("output_tokens", 0),
+            "cache_creation_input_tokens": u.get("cache_creation_input_tokens", 0),
+            "cache_read_input_tokens": u.get(
+                "cache_read_input_tokens", u.get("cache_read_tokens", 0)
+            ),
+        }
+    # opencode: per step_finish event tokens
+    return {
+        "total": u.get("total_tokens", 0),
+        "input": u.get("input_tokens", 0),
+        "output": u.get("output_tokens", 0),
+        "reasoning": u.get("reasoning_tokens", 0),
+        "cache": {"write": 0, "read": u.get("cache_read_tokens", 0)},
+    }
+
+
+def run_shell(cmd, cwd):
+    """Run a scenario shell command for real; returns (rc, combined_out)."""
+    try:
+        p = subprocess.run(
+            cmd, shell=True, cwd=cwd, capture_output=True, text=True, timeout=60
+        )
+        return p.returncode, (p.stdout + p.stderr).strip()
+    except Exception as e:  # noqa: BLE001
+        return 127, str(e)
+
+
+def write_file(base, rel, content):
+    """Write a scenario file into the worktree (final content; scenarios list
+    entries in the order the model performs them, last write wins)."""
+    path = os.path.join(base, rel)
+    d = os.path.dirname(path)
+    if d:
+        os.makedirs(d, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(content)
+
+
+def todo_items(sc):
+    """The scenario's to-do list as the engines' native TodoWrite input: a list
+    of {content, status} (the native format has no per-item id)."""
+    return [{"content": t.get("content", ""), "status": t.get("status", "")}
+            for t in (sc or {}).get("todos") or []]
+
+
+def new_session_id(prefix):
+    return prefix + uuid.uuid4().hex[:12]
+
+
+def new_conversation_id():
+    return str(uuid.uuid4())
+
+
+def session_state_dir():
+    return os.environ.get(
+        "MOCK_ENGINE_STATE_DIR",
+        os.path.join(os.path.expanduser("~"), ".kubeadp-mock", "sessions"),
+    )
+
+
+def _session_state_path(session_id):
+    safe = re.sub(r"[^a-zA-Z0-9_.\-]", "_", session_id)
+    return os.path.join(session_state_dir(), safe + ".json")
+
+
+def record_session_scenario(session_id, scen_name, scenario):
+    """Persist a persistent_stall scenario for a session/conversation so a
+    resumed turn with no scenario in the prompt stalls again."""
+    if not session_id or not scen_name or not (scenario or {}).get("persistent_stall"):
+        return
+    try:
+        os.makedirs(session_state_dir(), exist_ok=True)
+        with open(_session_state_path(session_id), "w", encoding="utf-8") as f:
+            json.dump({"scenario": scen_name}, f)
+    except OSError:
+        pass
+
+
+def resolve_scenario(scen_name, session_id, scenarios_mod):
+    """Return (scen_name, scenario_dict), falling back to the persisted
+    session scenario when resuming without an explicit scenario in the prompt."""
+    if not scen_name and session_id:
+        try:
+            with open(_session_state_path(session_id), "r", encoding="utf-8") as f:
+                data = json.load(f)
+            scen_name = data.get("scenario") or None
+        except (OSError, ValueError):
+            pass
+    return scen_name, scenarios_mod.get(scen_name)
+
+
+def die(code, msg=None):
+    if msg:
+        sys.stderr.write(msg.rstrip("\n") + "\n")
+        sys.stderr.flush()
+    sys.exit(code)

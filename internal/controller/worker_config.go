@@ -286,6 +286,27 @@ func RenderWorkerConfig(
 		}
 	}
 
+	// Quota provider. Rendered as a [quota] TOML section so the worker enforces
+	// the same provider quota the operator gates on. Use the SAME deep-merge the
+	// gate uses (mergeQuota, via MergeAgentWithTemplate) rather than the agent's
+	// provider wholesale: an Agent that sets only e.g. enforcement and inherits
+	// its budgets from the template must still render those budgets to the
+	// worker. Changing budgets changes the rendered TOML, which changes the
+	// worker config hash and rolls the Agent.
+	var effectiveProvider *kubeadpv1alpha1.QuotaProvider
+	var agentQuota, tmplQuota *kubeadpv1alpha1.QuotaConfig
+	if agent != nil {
+		agentQuota = agent.Spec.Quota
+	}
+	if tmpl != nil {
+		tmplQuota = tmpl.Spec.Quota
+	}
+	if mergedQuota := mergeQuota(agentQuota, tmplQuota); mergedQuota != nil {
+		effectiveProvider = mergedQuota.Provider
+	}
+	quotaKeys, quotaErrs := renderQuotaTOML(effectiveProvider)
+	errors = append(errors, quotaErrs...)
+
 	// Render TOML with deterministic key order
 	var buf bytes.Buffer
 	if len(commonKeys) > 0 {
@@ -297,6 +318,19 @@ func RenderWorkerConfig(
 		sort.Strings(sortedKeys)
 		for _, k := range sortedKeys {
 			buf.WriteString(fmt.Sprintf("%s = %s\n", k, commonKeys[k]))
+		}
+		buf.WriteString("\n")
+	}
+
+	if len(quotaKeys) > 0 {
+		buf.WriteString("[quota]\n")
+		var sortedKeys []string
+		for k := range quotaKeys {
+			sortedKeys = append(sortedKeys, k)
+		}
+		sort.Strings(sortedKeys)
+		for _, k := range sortedKeys {
+			buf.WriteString(fmt.Sprintf("%s = %s\n", k, quotaKeys[k]))
 		}
 		buf.WriteString("\n")
 	}
@@ -322,6 +356,108 @@ func RenderWorkerConfig(
 
 func quoteTOML(s string) string {
 	return strconv.Quote(s)
+}
+
+// renderQuotaTOML maps an effective QuotaProvider onto the worker's [quota]
+// TOML keys. It returns the rendered keys (nil when there is no provider) and
+// any validation errors (e.g. a cost budget that does not parse as a number).
+func renderQuotaTOML(provider *kubeadpv1alpha1.QuotaProvider) (map[string]string, []WorkerConfigError) {
+	if provider == nil {
+		return nil, nil
+	}
+	keys := make(map[string]string)
+	var errs []WorkerConfigError
+	addErr := func(key, msg string) {
+		errs = append(errs, WorkerConfigError{Key: key, Message: msg})
+	}
+
+	// mode: enforcement (Off/Audit/Warn/Strict) -> off/audit/warn/strict.
+	if provider.Enforcement != "" {
+		keys["mode"] = quoteTOML(strings.ToLower(string(provider.Enforcement)))
+	}
+
+	// Window thresholds.
+	if provider.Windows != nil {
+		if w := provider.Windows.FiveHour; w != nil {
+			if w.MinRemainingPercent != 0 {
+				keys["five_hour_min_remaining_percent"] = strconv.FormatFloat(float64(w.MinRemainingPercent), 'f', -1, 64)
+			}
+			if w.ReservePercent != 0 {
+				keys["five_hour_reserve_percent"] = strconv.FormatFloat(float64(w.ReservePercent), 'f', -1, 64)
+			}
+		}
+		if w := provider.Windows.Weekly; w != nil {
+			if w.MinRemainingPercent != 0 {
+				keys["weekly_min_remaining_percent"] = strconv.FormatFloat(float64(w.MinRemainingPercent), 'f', -1, 64)
+			}
+			if w.ReservePercent != 0 {
+				keys["weekly_reserve_percent"] = strconv.FormatFloat(float64(w.ReservePercent), 'f', -1, 64)
+			}
+			// weekly_pacing is emitted only when true (default is false).
+			if w.Pacing {
+				keys["weekly_pacing"] = "true"
+			}
+		}
+	}
+
+	// Ledger budgets.
+	if provider.Budgets != nil {
+		if b := provider.Budgets.FiveHour; b != nil {
+			if b.Tokens != 0 {
+				keys["five_hour_tokens"] = strconv.FormatInt(b.Tokens, 10)
+			}
+			if b.CostUSD != "" {
+				if _, err := strconv.ParseFloat(b.CostUSD, 64); err != nil {
+					addErr("quota.budgets.fiveHour.costUSD", fmt.Sprintf("invalid number %q", b.CostUSD))
+				} else {
+					keys["five_hour_cost_usd"] = strconv.FormatFloat(mustParseFloat(b.CostUSD), 'f', -1, 64)
+				}
+			}
+		}
+		if b := provider.Budgets.Weekly; b != nil {
+			if b.Tokens != 0 {
+				keys["weekly_tokens"] = strconv.FormatInt(b.Tokens, 10)
+			}
+			if b.CostUSD != "" {
+				if _, err := strconv.ParseFloat(b.CostUSD, 64); err != nil {
+					addErr("quota.budgets.weekly.costUSD", fmt.Sprintf("invalid number %q", b.CostUSD))
+				} else {
+					keys["weekly_cost_usd"] = strconv.FormatFloat(mustParseFloat(b.CostUSD), 'f', -1, 64)
+				}
+			}
+		}
+		// provider.Budgets.CostUSD (top-level) is informational only; it has no
+		// worker field and is intentionally not rendered.
+	}
+
+	// Account key.
+	if provider.AccountKey != "" {
+		keys["account_key"] = quoteTOML(provider.AccountKey)
+	}
+
+	// Staleness and refresh cadence (emit when set to a non-zero duration).
+	if provider.StaleAfter.Duration > 0 {
+		keys["stale_after_secs"] = strconv.FormatInt(int64(provider.StaleAfter.Seconds()), 10)
+	}
+	if provider.MinRefreshInterval.Duration > 0 {
+		keys["min_refresh_interval_secs"] = strconv.FormatInt(int64(provider.MinRefreshInterval.Seconds()), 10)
+	}
+
+	// on_stale: Allow/Deny -> allow/deny.
+	if provider.OnStale != "" {
+		keys["on_stale"] = quoteTOML(strings.ToLower(string(provider.OnStale)))
+	}
+
+	if len(keys) == 0 {
+		return nil, errs
+	}
+	return keys, errs
+}
+
+// mustParseFloat parses s as a float. Callers must have validated s first.
+func mustParseFloat(s string) float64 {
+	f, _ := strconv.ParseFloat(s, 64)
+	return f
 }
 
 // MergeWorkerConfigs merges Agent, Template, and Cluster WorkerConfig objects.

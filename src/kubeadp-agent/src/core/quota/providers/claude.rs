@@ -107,7 +107,7 @@ pub fn parse_rate_limit_event_line(
     }
 
     Some(QuotaSnapshot {
-        engine: "claude".to_string(),
+        engine: "claude-code".to_string(),
         account_key: account_key.to_string(),
         source: QuotaSource::Native,
         via,
@@ -121,8 +121,7 @@ pub fn parse_rate_limit_event_line(
 /// Runs a minimal one-turn probe with the `claude` binary, reads the first
 /// `rate_limit_event` line, and kills the child.
 pub fn refresh_claude(config: &Config, account_key: &str) -> Result<QuotaSnapshot> {
-    let bin = std::env::var("CLAUDE_BIN").unwrap_or_else(|_| "claude".to_string());
-    let mut cmd = Command::new(&bin);
+    let mut cmd = Command::new(&config.claude_code_path);
     cmd.args([
         "-p",
         "ok",
@@ -140,7 +139,12 @@ pub fn refresh_claude(config: &Config, account_key: &str) -> Result<QuotaSnapsho
     crate::core::proxy::apply_proxy(&mut cmd, Some(config), None);
 
     let mut child = crate::core::spawn::spawn_command_tracked(&mut cmd, "claude-quota-probe")
-        .with_context(|| format!("could not spawn claude binary '{bin}'"))?;
+        .with_context(|| {
+            format!(
+                "could not spawn claude binary '{}'",
+                config.claude_code_path.display()
+            )
+        })?;
     let stdout = child
         .stdout
         .take()
@@ -181,7 +185,7 @@ mod tests {
             .unwrap()
             .with_timezone(&Utc);
         let snap = parse_rate_limit_event_line(line, "default", QuotaVia::Passive, now).unwrap();
-        assert_eq!(snap.engine, "claude");
+        assert_eq!(snap.engine, "claude-code");
         assert_eq!(snap.source, QuotaSource::Native);
         assert_eq!(snap.via, QuotaVia::Passive);
         assert_eq!(snap.windows.len(), 2);

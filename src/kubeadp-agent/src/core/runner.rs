@@ -10,7 +10,7 @@ use std::sync::{
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
-use crate::core::agy_conversations;
+use crate::core::antigravity_conversations;
 use crate::core::config::Config;
 use crate::core::hindsight::{
     append_to_log_file, build_retain_context, build_retain_finding, execute_retain, should_retain,
@@ -23,7 +23,7 @@ pub use crate::engine::{LaunchPlan, StdinMode, TurnInput};
 
 /// Resolves a prompt argument.
 ///
-/// If `prompt` starts with `@`, it indicates a file path (mirroring `agy`'s
+/// If `prompt` starts with `@`, it indicates a file path (mirroring `antigravity`'s
 /// `-p "@file"` convention). The file is read and its contents returned as
 /// literal text. The `agent-run` CLI shim resolves `@file` prompts itself
 /// (against the caller's cwd) before sending the request, so this path is
@@ -63,7 +63,7 @@ pub fn resolve_prompt(raw_prompt: &str, caller_cwd: &Path) -> Result<String> {
     }
 }
 
-/// Mode of invocation for agy.
+/// Mode of invocation for antigravity.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InvocationMode {
     Start {
@@ -78,16 +78,16 @@ pub enum InvocationMode {
 /// Builds the underlying command path and argument list according to
 /// configuration and job metadata.
 ///
-/// The engine has no privilege separation: agy always runs as the process
+/// The engine has no privilege separation: antigravity always runs as the process
 /// user of the agent-run-api server, inheriting its environment (which is
-/// how the pod's `GH_TOKEN`, the declarative git identity, and agy's
+/// how the pod's `GH_TOKEN`, the declarative git identity, and antigravity's
 /// credential files in the home volume reach the job).
 ///
-/// `<agy_path> --dangerously-skip-permissions --mode <m> --output-format stream-json ...`
+/// `<antigravity_path> --dangerously-skip-permissions --mode <m> --output-format stream-json ...`
 ///
 /// `live` (a live-mode job, see [`crate::core::a2a_live`]) changes the
 /// invocation: the prompt is no longer handed on `-p` but as the FIRST stdin
-/// line (`--input-format stream-json`); agy still requires a prompt argument,
+/// line (`--input-format stream-json`); antigravity still requires a prompt argument,
 /// so `--print ""` is passed in its place. Every other element is unchanged,
 /// and the caller writes the (normalized) prompt over the piped stdin.
 pub fn build_command_and_args(
@@ -117,12 +117,12 @@ pub fn build_command_and_args(
         }
     }
 
-    // Build agy arguments:
+    // Build antigravity arguments:
     // ALWAYS pass --dangerously-skip-permissions, --mode, and --output-format stream-json
     // unconditionally. Stream-JSON emits NDJSON step events as they happen, so
     // the job log shows live progress while the final `event: result` object
     // keeps the structured status/result contract.
-    let mut agy_args: Vec<String> = vec![
+    let mut antigravity_args: Vec<String> = vec![
         "--dangerously-skip-permissions".to_string(),
         "--mode".to_string(),
         meta.mode.clone(),
@@ -130,83 +130,70 @@ pub fn build_command_and_args(
         "stream-json".to_string(),
     ];
 
-    // Prompt or Retry continuation
-    match mode {
-        InvocationMode::Start { resolved_prompt } => {
-            if live {
-                // Live mode: the prompt travels as the first stdin line; agy
-                // still requires a prompt arg, so supply an empty one here.
-                agy_args.push("--print".to_string());
-                agy_args.push("".to_string());
-            } else {
-                agy_args.push("-p".to_string());
-                agy_args.push(resolved_prompt.clone());
-            }
-        }
-        InvocationMode::Retry {
-            conversation_id,
-            prompt,
-        } => {
-            if let Some(conv_id) = conversation_id {
-                agy_args.push("--conversation".to_string());
-                agy_args.push(conv_id.clone());
-            } else {
-                // Bare `agy --continue` opens an interactive resume picker when run without -p,
-                // which requires a TTY and cannot proceed in background execution.
-                // `commands::retry::run` refuses retries without a conversation ID before
-                // reaching here; kept so this function remains a total mapping over InvocationMode.
-                agy_args.push("--continue".to_string());
-            }
-            if live {
-                agy_args.push("--print".to_string());
-                agy_args.push("".to_string());
-            } else if let Some(p) = prompt {
-                agy_args.push("-p".to_string());
-                agy_args.push(p.clone());
-            }
+    // Turn continuation. The prompt itself NEVER appears on the command line:
+    // antigravity takes an empty `--print ""` placeholder and the prompt is written to
+    // its stdin as the first NDJSON user envelope by the spawn path (see
+    // [`Engine::job_command`]). This legacy argv builder therefore carries no
+    // prompt element at all.
+    let prompt = match mode {
+        InvocationMode::Start { resolved_prompt } => Some(resolved_prompt.clone()),
+        InvocationMode::Retry { prompt, .. } => prompt.clone(),
+    };
+    if let InvocationMode::Retry {
+        conversation_id, ..
+    } = mode
+    {
+        if let Some(conv_id) = conversation_id {
+            antigravity_args.push("--conversation".to_string());
+            antigravity_args.push(conv_id.clone());
+        } else {
+            // Bare `agy --continue` opens an interactive resume picker when run without -p,
+            // which requires a TTY and cannot proceed in background execution.
+            // `commands::retry::run` refuses retries without a conversation ID before
+            // reaching here; kept so this function remains a total mapping over InvocationMode.
+            antigravity_args.push("--continue".to_string());
         }
     }
-
-    // Live mode: A2A messages arrive as NDJSON over stdin, so switch the input
-    // transport to stream-json (the prompt itself is the first stdin line).
-    if live {
-        agy_args.push("--input-format".to_string());
-        agy_args.push("stream-json".to_string());
+    if prompt.as_deref().map(str::is_empty) != Some(true) {
+        antigravity_args.push("--print".to_string());
+        antigravity_args.push("".to_string());
+        antigravity_args.push("--input-format".to_string());
+        antigravity_args.push("stream-json".to_string());
     }
 
     // Model
     if let Some(m) = &meta.model {
-        agy_args.push("--model".to_string());
-        agy_args.push(m.clone());
+        antigravity_args.push("--model".to_string());
+        antigravity_args.push(m.clone());
     }
 
     // Effort
     if let Some(e) = &meta.effort {
-        agy_args.push("--effort".to_string());
-        agy_args.push(e.clone());
+        antigravity_args.push("--effort".to_string());
+        antigravity_args.push(e.clone());
     }
 
     // Sandbox
     if meta.sandbox {
-        agy_args.push("--sandbox".to_string());
+        antigravity_args.push("--sandbox".to_string());
     }
 
     // Add dirs: the worktree path must ALWAYS be passed first unconditionally
-    agy_args.push("--add-dir".to_string());
-    agy_args.push(meta.worktree_path.to_string_lossy().to_string());
+    antigravity_args.push("--add-dir".to_string());
+    antigravity_args.push(meta.worktree_path.to_string_lossy().to_string());
 
     for dir in &meta.add_dirs {
-        agy_args.push("--add-dir".to_string());
-        agy_args.push(dir.to_string_lossy().to_string());
+        antigravity_args.push("--add-dir".to_string());
+        antigravity_args.push(dir.to_string_lossy().to_string());
     }
 
     // Print timeout
     if let Some(timeout) = &meta.print_timeout {
-        agy_args.push("--print-timeout".to_string());
-        agy_args.push(timeout.clone());
+        antigravity_args.push("--print-timeout".to_string());
+        antigravity_args.push(timeout.clone());
     }
 
-    (config.agy_path.clone(), agy_args)
+    (config.antigravity_path.clone(), antigravity_args)
 }
 
 /// Builds the `std::process::Command` according to configuration and job metadata.
@@ -219,7 +206,7 @@ pub fn build_command_and_args(
 /// file that cannot be written makes the launch fail here -- the command must
 /// never run without isolation.
 ///
-/// On success the returned `Command` wraps `sandbox-exec ... -- <agy> ...`;
+/// On success the returned `Command` wraps `sandbox-exec ... -- <antigravity> ...`;
 /// the policy file path is also reported back in `policy_path` so callers can
 /// surface it in job status/info output.
 /// The private bare repository a job worktree is linked to: the `gitdir:`
@@ -422,9 +409,9 @@ pub fn apply_a2a_self_name(cmd: &mut Command, id: &str) {
 /// always-on `sandbox-exec` wrapping can be asserted directly.
 ///
 /// `passthrough == false` (production, always; or a test that opted back in):
-/// the agy command is wrapped in `kubeadp-agent sandbox-exec --policy <file>
-/// -- <agy> ...`. `passthrough == true` (only reachable under the `test-hooks`
-/// feature, default on there): the plain agy argv, so fake-agy unit tests run
+/// the antigravity command is wrapped in `kubeadp-agent sandbox-exec --policy <file>
+/// -- <antigravity> ...`. `passthrough == true` (only reachable under the `test-hooks`
+/// feature, default on there): the plain antigravity argv, so fake-antigravity unit tests run
 /// without a working sandbox runtime.
 fn launch_argv(
     prog: &std::path::Path,
@@ -498,10 +485,10 @@ pub fn exit_code_from_status(status: std::process::ExitStatus) -> i32 {
 /// The existence check catches a missing binary. The executability check
 /// catches one that exists but cannot be run: every job is launched through
 /// the `sandbox-exec` wrapper (see [`build_command`]), which always spawns
-/// successfully, so an unrunnable agy no longer surfaces as a `spawn()` EACCES
+/// successfully, so an unrunnable antigravity no longer surfaces as a `spawn()` EACCES
 /// in the monitor (it would only show up later as the wrapper's exit code
 /// 126, with the wrapper's PID already confirmed as a "successful" launch).
-/// Failing fast here keeps an unrunnable agy from ever being reported as a
+/// Failing fast here keeps an unrunnable antigravity from ever being reported as a
 /// started job, so the caller can bail and tear down the worktree/branch it
 /// just created. `access(X_OK)` mirrors exactly what the sandbox's `execvpe`
 /// will enforce for the (same-uid) agent.
@@ -543,7 +530,7 @@ pub fn validate_engine_executable_path(config: &Config, engine: Option<&str>) ->
 /// Puts a spawned child into its own new session and process group by
 /// calling `setsid()` between fork and exec (async-signal-safe).
 ///
-/// Applied to the agy job process and the auth child: the process is then
+/// Applied to the antigravity job process and the auth child: the process is then
 /// unreachable from any terminal session (SIGHUP does not kill it), and
 /// kills can target the whole tree by the process group of its PID (a
 /// group leader with `pgid == pid`).
@@ -682,9 +669,9 @@ fn attach_session_and_secret(cmd: &mut Command, mut secret: Option<String>) -> R
 /// terminal/process-group signalling; it does NOT make the process a reaping
 /// ancestor for its own (grand)children. As a subreaper, any descendant that
 /// gets orphaned while this process is still alive is reparented here instead
-/// of skipping past it to PID 1. That is exactly what happens when agy runs
+/// of skipping past it to PID 1. That is exactly what happens when antigravity runs
 /// `some-long-command &` and then exits its own turn: the background command's
-/// process is orphaned the moment agy exits, and without a subreaper it would
+/// process is orphaned the moment antigravity exits, and without a subreaper it would
 /// land on PID 1, which in the api pod is the server process itself (single
 /// container, no reaping init).
 ///
@@ -711,15 +698,15 @@ pub fn mark_child_subreaper() {
 // thread (`run_internal_runner`) coordinate via an `Arc<AtomicU8>` state machine:
 //
 // 1. Initial state is LAUNCH_STATE_PENDING (0).
-// 2. Monitor checks state before spawn; if CANCELLED (2), it exits without spawning agy.
-// 3. Monitor spawns agy, then attempts CAS: compare_exchange(PENDING, RUNNING).
+// 2. Monitor checks state before spawn; if CANCELLED (2), it exits without spawning antigravity.
+// 3. Monitor spawns antigravity, then attempts CAS: compare_exchange(PENDING, RUNNING).
 // 4. Launcher polls disk row for PID until timeout; on timeout, attempts CAS: compare_exchange(PENDING, CANCELLED).
 // 5. If launcher wins CAS (PENDING -> CANCELLED): monitor's CAS fails, monitor immediately kills the
 //    process group of the spawned child, reaps it, records no state, and launcher fails cleanly.
 // 6. If monitor wins CAS (PENDING -> RUNNING): launcher's CAS fails, monitor proceeds to save PID row,
 //    and launcher waits a bounded grace period (up to 5s) for the row to land on disk and returns Ok(pid).
 //
-// Exactly one side wins: a failed launch never leaves a running agy process or resurrected row.
+// Exactly one side wins: a failed launch never leaves a running antigravity process or resurrected row.
 
 pub const LAUNCH_STATE_PENDING: u8 = 0;
 pub const LAUNCH_STATE_RUNNING: u8 = 1;
@@ -804,16 +791,16 @@ fn execute_test_post_spawn_hook(_job_id: &str) {}
 ///
 /// The agent-run-api server is the only execution engine and a long-lived
 /// process, so the monitor lives in-process: the thread holds the `Child`
-/// handle and `wait()`s, so the agy process is always reaped (no zombies, no
+/// handle and `wait()`s, so the antigravity process is always reaped (no zombies, no
 /// detached helper binary needed). The thread moves its own clone of the
 /// `Config` (no env-var serialization of the config, no secrets in argv).
 ///
-/// Returns the actual agy process PID after the monitor has recorded it (or
+/// Returns the actual antigravity process PID after the monitor has recorded it (or
 /// bails if the PID was not confirmed within `config.launch_timeout_secs`,
 /// the confirmation window set by `AGENT_RUN_LAUNCH_TIMEOUT_SECS`, default
 /// 20 s). A launch that times out is cancelled: the poll loop arbitrates with
 /// the monitor via an atomic compare-exchange state machine (see
-/// [`launch_background_job_with_timeout`]) so it never leaves a running agy
+/// [`launch_background_job_with_timeout`]) so it never leaves a running antigravity
 /// behind.
 pub fn launch_background_job(config: &Config, meta: &mut JobMetadata) -> Result<u32> {
     launch_background_job_with_timeout(
@@ -835,25 +822,26 @@ pub fn launch_background_job_with_timeout(
     // 0. Validate executable paths upfront before creating state files
     validate_engine_executable_path(config, meta.engine.as_deref())?;
 
-    // 0a. The prompt travels as a single argv element to agy; a prompt longer
-    // than PROMPT_ARGV_MAX_BYTES would make execve fail with E2BIG, surfacing
-    // as a misleading spawn error. The spawned element follows `mode`
-    // selection in `run_internal_runner` (resolved prompt for start
-    // attempts, retry prompt for retries), each normalized with the
-    // per-turn reference line, so check that same (tokenized) value and
-    // return a clear error to the caller before any job row or state file
-    // exists.
-    let argv_prompt_len = if meta.retry_count > 0 {
+    // 0a. The turn prompt is size-capped: antigravity and claude receive it as the
+    // first stdin line and opencode as a single argv element (a too-long
+    // argv element would make execve fail with E2BIG, surfacing as a
+    // misleading spawn error). The spawned prompt follows `mode` selection in
+    // `run_internal_runner` (resolved prompt for start attempts, retry prompt
+    // for retries), each normalized with the per-turn reference line, so check
+    // that same (tokenized) value and return a clear error to the caller
+    // before any job row or state file exists.
+    let prompt_len = if meta.retry_count > 0 {
         meta.retry_prompt.as_deref().map_or(0, |s| {
-            agy_conversations::normalize_ref_prompt(s, &meta.job_id, meta.retry_count).len()
+            antigravity_conversations::normalize_ref_prompt(s, &meta.job_id, meta.retry_count).len()
         })
     } else {
-        agy_conversations::normalize_ref_prompt(&meta.resolved_prompt, &meta.job_id, 0).len()
+        antigravity_conversations::normalize_ref_prompt(&meta.resolved_prompt, &meta.job_id, 0)
+            .len()
     };
-    if argv_prompt_len > PROMPT_ARGV_MAX_BYTES {
+    if prompt_len > PROMPT_ARGV_MAX_BYTES {
         bail!(
-            "prompt is {} bytes, longer than the {} byte limit for prompts passed to agy as an argv element (execve would fail with E2BIG); provide the prompt via a file (@path) or shorten it",
-            argv_prompt_len,
+            "prompt is {} bytes, longer than the {} byte limit for a single turn prompt; provide the prompt via a file (@path) or shorten it",
+            prompt_len,
             PROMPT_ARGV_MAX_BYTES
         );
     }
@@ -908,7 +896,7 @@ pub fn launch_background_job_with_timeout(
                 run_internal_runner(&thread_config, &thread_job_id, Some(thread_handshake))
             {
                 // run_internal_runner already appended a diagnostic to the job
-                // log for the common case (agy spawn failure); this covers the
+                // log for the common case (antigravity spawn failure); this covers the
                 // rest (state store I/O, ...) on the server's own stderr.
                 eprintln!(
                     "agent-run: job monitor for '{}' exited with error: {}",
@@ -941,17 +929,17 @@ pub fn launch_background_job_with_timeout(
     ) {
         Ok(_) => {
             // Launcher won the CAS: state is CANCELLED.
-            // Monitor is guaranteed to either not spawn agy or, if already spawned,
+            // Monitor is guaranteed to either not spawn antigravity or, if already spawned,
             // kill its process group, reap it, and record nothing.
             bail!(
-                "job launch did not confirm a PID within {}ms -- the job monitor thread likely failed to spawn agy; check the job log and server output (job id: {})",
+                "job launch did not confirm a PID within {}ms -- the job monitor thread likely failed to spawn antigravity; check the job log and server output (job id: {})",
                 timeout.as_millis(),
                 meta.job_id
             );
         }
         Err(_) => {
             // Monitor won the CAS: state is RUNNING.
-            // Monitor has spawned agy and is writing the PID row to disk.
+            // Monitor has spawned antigravity and is writing the PID row to disk.
             // Wait boundedly (up to 5s) for the row to become visible.
             let grace_deadline = std::time::Instant::now() + Duration::from_secs(5);
             while std::time::Instant::now() < grace_deadline {
@@ -972,12 +960,12 @@ pub fn launch_background_job_with_timeout(
     }
 }
 
-/// Aborts a launch whose monitor has already spawned agy but whose launcher
-/// has just declared the launch failed: signals the agy process group (agy
+/// Aborts a launch whose monitor has already spawned antigravity but whose launcher
+/// has just declared the launch failed: signals the antigravity process group (antigravity
 /// is a session/process-group leader via [`detached_session`], so the group
-/// signal also reaches anything agy forked), reaps the child, and leaves a
+/// signal also reaches anything antigravity forked), reaps the child, and leaves a
 /// cancellation note in the job log WITHOUT recording any job state -- so the
-/// row the launcher is about to discard is never resurrected and no agy
+/// row the launcher is about to discard is never resurrected and no antigravity
 /// process is left running (the orphan bug this whole handshake exists to
 /// prevent).
 fn abort_cancelled_launch(
@@ -988,10 +976,10 @@ fn abort_cancelled_launch(
 ) {
     if let Err(e) = crate::core::commands::kill::send_signal(pid, "KILL") {
         eprintln!(
-            "agent-run: warning: could not signal a cancelled agy (pid {pid}, job '{job_id}'): {e}"
+            "agent-run: warning: could not signal a cancelled antigravity (pid {pid}, job '{job_id}'): {e}"
         );
     }
-    // Reap the child here: this monitor is the only reaper of the agy
+    // Reap the child here: this monitor is the only reaper of the antigravity
     // process, and a killed-but-unreaped child would linger as a zombie.
     // ECHILD arm: the in-server zombie reaper took it first (TOCTOU
     // residue) -- its exit status is irrelevant on this cancellation path.
@@ -1003,22 +991,22 @@ fn abort_cancelled_launch(
     crate::core::reaper::untrack_child(pid);
     append_to_log_file(
         log_path,
-        "[agent-run] launch cancelled: agy's process group was terminated, no job state recorded.",
+        "[agent-run] launch cancelled: antigravity's process group was terminated, no job state recorded.",
     );
 }
 
-/// The job monitor: spawns the `agy` process for a job, records the PID,
+/// The job monitor: spawns the `antigravity` process for a job, records the PID,
 /// waits for completion, records the exit code in the job record, extracts
 /// the conversation ID, computes and persists the final status, and runs the
 /// hindsight auto-retain hook.
 ///
 /// Runs on the in-process monitor thread spawned by
 /// [`launch_background_job_with_timeout`]. It is the only code that reaps
-/// the agy child (it always `wait()`s), so the agy process is never left
+/// the antigravity child (it always `wait()`s), so the antigravity process is never left
 /// orphaned or un-reaped.
 ///
 /// `handshake` is the atomic state machine with the launcher:
-/// - Before spawn: if CANCELLED, agy is not spawned.
+/// - Before spawn: if CANCELLED, antigravity is not spawned.
 /// - After spawn: CAS `PENDING -> RUNNING`. If failed (state is CANCELLED),
 ///   the spawned child's process group is killed, child reaped, and nothing recorded.
 /// - `None` means direct invocation without a launcher (e.g. direct test runs).
@@ -1027,8 +1015,8 @@ pub fn run_internal_runner(
     job_id: &str,
     handshake: Option<Arc<AtomicU8>>,
 ) -> Result<()> {
-    // Become the reparenting target for orphans this job's agy leaves
-    // behind (e.g. agy's own `cmd &` background children) so they are
+    // Become the reparenting target for orphans this job's antigravity leaves
+    // behind (e.g. antigravity's own `cmd &` background children) so they are
     // reaped here instead of leaking to a non-reaping PID 1.
     mark_child_subreaper();
 
@@ -1052,7 +1040,8 @@ pub fn run_internal_runner(
     // JSON from its stdin (`--print "" --input-format stream-json`) instead of
     // taking the prompt on `-p`, and A2A messages are delivered to the running
     // process over that pipe rather than by killing and resuming it.
-    let live = config.a2a_live_stdin
+    let live = engine.supports_live_stdin()
+        && config.a2a_live_stdin
         && (crate::core::jobset::host_jobset().is_some()
             || crate::core::a2a_live::live_member(&config.state_root, job_id));
 
@@ -1067,7 +1056,15 @@ pub fn run_internal_runner(
         engine.normalize_prompt(&meta.resolved_prompt, &meta.job_id, 0)
     };
 
-    let turn_input = if meta.retry_count > 0 {
+    // A retry normally RESUMES the job's conversation. A fork's first retry is
+    // the one exception: it has no conversation id yet (its worktree is a fresh
+    // copy, not a git worktree of the source), so it must START a fresh
+    // conversation whose first prompt already carries the source's compact
+    // summary. Once that first fork turn captures a conversation id, later
+    // retries resume it like any other job. (Normal retries always have a
+    // conversation id -- retry refuses a bare resume without one -- so this
+    // only changes fresh-fork behaviour.)
+    let turn_input = if meta.retry_count > 0 && meta.conversation_id.is_some() {
         TurnInput::Resume {
             prompt: &prompt_text,
             conversation: meta.conversation_id.as_deref(),
@@ -1133,7 +1130,7 @@ pub fn run_internal_runner(
         if state.load(Ordering::SeqCst) == LAUNCH_STATE_CANCELLED {
             append_to_log_file(
                 &log_path,
-                "[agent-run:ctl] launch cancelled: the launch was not confirmed in time, agy was not spawned.",
+                "[agent-run:ctl] launch cancelled: the launch was not confirmed in time, antigravity was not spawned.",
             );
             return Ok(());
         }
@@ -1166,14 +1163,14 @@ pub fn run_internal_runner(
     // thread never reaps THIS child out from under our `Child::wait` below
     // (it skips rounds while a tracked child is a zombie, and hands back --
     // instead of losing -- an exit it captures in the tiny scan-then-drain
-    // TOCTOU window). Untracked orphans (agy's `cmd &` children) are reaped.
+    // TOCTOU window). Untracked orphans (antigravity's `cmd &` children) are reaped.
     crate::core::reaper::track_child(pid);
 
     execute_test_post_spawn_hook(job_id);
 
     // Atomic CAS transition: PENDING -> RUNNING.
     // If this CAS fails, the launcher timed out and set state to CANCELLED.
-    // The launcher won: kill agy's process group, reap it, and record nothing.
+    // The launcher won: kill antigravity's process group, reap it, and record nothing.
     if let Some(ref state) = handshake {
         if state
             .compare_exchange(
@@ -1197,10 +1194,10 @@ pub fn run_internal_runner(
     // Live mode: hand the pipe write end to the live-channel registry (keyed by
     // the job id, with the process identity) so `JobMessageSink::deliver` can
     // write A2A messages into the RUNNING process, then deliver the initial
-    // prompt as the first NDJSON line -- the exact same normalized text agy
+    // prompt as the first NDJSON line -- the exact same normalized text antigravity
     // would have received on `-p`, so conversation-id recovery still matches.
     // The `JobsetDropGuard`-style RAII guard below closes the channel (EOF to
-    // agy) on EVERY exit path of this monitor.
+    // antigravity) on EVERY exit path of this monitor.
     let _live_drop = crate::core::a2a_live::LiveChannelGuard::new(job_id);
     if live {
         if let Some(stdin) = child.stdin.take() {
@@ -1228,29 +1225,35 @@ pub fn run_internal_runner(
                 }
             }
             // Idle watchdog: after `a2a_live_idle_secs` of no delivery and no
-            // log output, close stdin (EOF) so agy finishes the turn and the
+            // log output, close stdin (EOF) so antigravity finishes the turn and the
             // job classifies Done instead of hanging.
             crate::core::a2a_live::spawn_idle_watchdog(job_id, config.a2a_live_idle_secs);
         }
     }
 
-    // Deliver initial line if specified by StdinMode::Pipe { first_line }
+    // Deliver initial line if specified by StdinMode::Pipe { first_line }.
+    // Write in a background thread so a large prompt (> pipe buffer) cannot
+    // deadlock if the child has not started reading yet, then explicitly drop
+    // stdin to close the write end (EOF).
     if let StdinMode::Pipe {
         first_line: Some(line),
     } = &stdin_mode
     {
         if let Some(mut stdin) = child.stdin.take() {
-            use std::io::Write;
-            let _ = stdin.write_all(line.as_bytes());
-            let _ = stdin.flush();
-            let _ = stdin;
+            let payload = line.clone();
+            std::thread::spawn(move || {
+                use std::io::Write;
+                let _ = stdin.write_all(payload.as_bytes());
+                let _ = stdin.flush();
+                drop(stdin);
+            });
         }
     }
 
     // While the child runs, the final JSON line (and with it the
-    // conversation ID) is still in the future; if agy never writes it,
+    // conversation ID) is still in the future; if antigravity never writes it,
     // recovery would only work AFTER the fact (from `retry`). Recover it
-    // up front instead: the prompt sent to agy is the same text that lands
+    // up front instead: the prompt sent to antigravity is the same text that lands
     // in its conversation db, so a background poller can match it while
     // the run is live. The poller is best-effort (never blocks the wait,
     // never fails the job) and is stopped the moment the child exits.
@@ -1265,17 +1268,19 @@ pub fn run_internal_runner(
     // The marker is the per-turn reference token of the job's stored start
     // prompt (its conversation-creating turn), or -- for rows stored before
     // per-turn tokens existed -- the legacy 80-byte prefix of the stored
-    // prompt: [`agy_conversations::recovery_marker_for`] picks between them,
+    // prompt: [`antigravity_conversations::recovery_marker_for`] picks between them,
     // so a tokenized job can never be matched through another job's prefix.
     let conv_lookup: Option<(std::path::PathBuf, Vec<u8>, SystemTime)> =
         if meta.conversation_id.is_none() {
             match (
-                agy_conversations::recovery_marker_for(&meta.resolved_prompt, &meta.job_id),
+                antigravity_conversations::recovery_marker_for(&meta.resolved_prompt, &meta.job_id),
                 SystemTime::now().checked_sub(Duration::from_secs(5)),
             ) {
                 (Some(marker), Some(not_before)) => {
-                    agy_conversations::effective_conversations_dir(config.agy_home.as_deref())
-                        .map(|conv_dir| (conv_dir, marker, not_before))
+                    antigravity_conversations::effective_conversations_dir(
+                        config.antigravity_home.as_deref(),
+                    )
+                    .map(|conv_dir| (conv_dir, marker, not_before))
                 }
                 _ => None,
             }
@@ -1312,14 +1317,15 @@ pub fn run_internal_runner(
     let exit_status = match child.wait() {
         Ok(s) => s,
         Err(e) if e.raw_os_error() == Some(libc::ECHILD) => {
-            crate::core::reaper::untrack_child(pid);
-            crate::core::reaper::wait_stashed_exit(pid, Duration::from_secs(10))
-                .map(|reaped| reaped.into_exit_status())
-                .ok_or_else(|| {
-                    anyhow::anyhow!(
+            match crate::core::reaper::wait_stashed_exit(pid, Duration::from_secs(10)) {
+                Some(reaped) => reaped.into_exit_status(),
+                None => {
+                    crate::core::reaper::untrack_child(pid);
+                    return Err(anyhow::anyhow!(
                         "child {pid} was reaped by the concurrent zombie reaper before its exit status was recorded"
-                    )
-                })?
+                    ));
+                }
+            }
         }
         Err(e) => {
             return Err(anyhow::anyhow!("Failed to wait on child process: {e}"));
@@ -1339,14 +1345,11 @@ pub fn run_internal_runner(
     let exit_code = exit_code_from_status(exit_status);
     // Best-effort reap of any OTHER processes reparented to us during the
     // run: as a child subreaper (see `mark_child_subreaper`), orphans left
-    // behind by agy (its own background children) reparent here instead of
+    // behind by antigravity (its own background children) reparent here instead of
     // to PID 1. Non-blocking drain of everything that has already exited
     // by now; anything still running is left behind and reparents to the
     // next reaping ancestor when this monitor exits.
     drain_orphans();
-    // The monitor no longer owns this pid: from here on the reaper may reap
-    // anything (idempotent if the ECHILD arm above already untracked it).
-    crate::core::reaper::untrack_child(pid);
 
     // Update metadata with final results
     meta.exit_code = Some(exit_code);
@@ -1357,7 +1360,7 @@ pub fn run_internal_runner(
     }
 
     // The poller was stopped the moment the child exited: for a fast (or
-    // killed) agy its first check may never have run, and no other code
+    // killed) antigravity its first check may never have run, and no other code
     // recovers the id when the final JSON line is never written. Make ONE
     // synchronous recovery attempt before the final status row is written,
     // using the same marker/not_before the poller used. Bounded work,
@@ -1408,6 +1411,10 @@ pub fn run_internal_runner(
             false
         }
     };
+    // Keep the child tracked until `save_final_status_unless_killed` has
+    // persisted `exit_code` so readers never observe an untracked child with
+    // `exit_code == None`.
+    crate::core::reaper::untrack_child(pid);
     // If the update was skipped, the row already carries `killed` (or a newer
     // retry attempt owns it) -- keep the in-memory status consistent with
     // what is on disk for the code below (retain gating, log messages). A
@@ -1418,6 +1425,26 @@ pub fn run_internal_runner(
         crate::core::job::JobStatus::Killed
     };
     meta.status = Some(final_status);
+
+    // Quota ledger: record this attempt's engine usage exactly once when the
+    // job reaches a terminal state. The engine extracts usage from the log
+    // (antigravity/claude/opencode); a retried attempt (bumped retry_count) records
+    // its own row via the (job_id, retry_count) dedup. Best-effort.
+    if final_status.is_terminal() {
+        if let Ok(bytes) = std::fs::read(&log_path) {
+            let log = String::from_utf8_lossy(&bytes).into_owned();
+            if let Some(usage) = engine.extract_usage(&log) {
+                crate::core::quota::ledger::record_usage_for_job(
+                    &config.state_root,
+                    &meta.job_id,
+                    meta.engine.as_deref().unwrap_or("unknown"),
+                    meta.model.as_deref().unwrap_or(""),
+                    meta.retry_count,
+                    &usage,
+                );
+            }
+        }
+    }
 
     // Auto-retain hook: only if hindsight enabled, auto-retain on, and job reached Done
     let hindsight_enabled = meta.hindsight.unwrap_or(config.hindsight_enabled);
@@ -1498,7 +1525,7 @@ pub fn run_internal_runner(
 /// `marker` is the precomputed recovery bytes for the job's stored start
 /// prompt (the per-turn reference token, or the legacy 80-byte prefix for
 /// rows from before the token existed -- see
-/// [`agy_conversations::recovery_marker_for`]).
+/// [`antigravity_conversations::recovery_marker_for`]).
 fn attempt_conversation_id_recovery(
     state_root: &std::path::Path,
     job_id: &str,
@@ -1516,8 +1543,9 @@ fn attempt_conversation_id_recovery(
     if cur.conversation_id.is_some() {
         return None;
     }
-    let claimed = agy_conversations::claimed_conversation_ids(state_root);
-    let conv_id = agy_conversations::find_conversation_id(conv_dir, marker, not_before, &claimed)?;
+    let claimed = antigravity_conversations::claimed_conversation_ids(state_root);
+    let conv_id =
+        antigravity_conversations::find_conversation_id(conv_dir, marker, not_before, &claimed)?;
     let stored = match restore_conversation_id(state_root, job_id, &conv_id) {
         Ok(stored) => stored,
         Err(e) => {
@@ -1534,7 +1562,7 @@ fn attempt_conversation_id_recovery(
         append_to_log_file(
             log_path,
             &format!(
-                "[agy] Recovered conversation ID '{}' from agy's conversation files.",
+                "[antigravity] Recovered conversation ID '{}' from antigravity's conversation files.",
                 conv_id
             ),
         );
@@ -1542,7 +1570,7 @@ fn attempt_conversation_id_recovery(
     stored.then_some(conv_id)
 }
 
-/// The conversation-ID recovery poller for a live agy child (spawned by
+/// The conversation-ID recovery poller for a live antigravity child (spawned by
 /// [`run_internal_runner`]).
 ///
 /// Each tick runs the shared [`attempt_conversation_id_recovery`] pass
@@ -1671,6 +1699,9 @@ mod tests {
             hindsight_query: None,
             sandbox_info: None,
             engine: None,
+            finished_at: None,
+
+            forked_from: None,
         }
     }
 
@@ -1706,10 +1737,10 @@ mod tests {
     }
 
     #[test]
-    fn test_build_command_bare_agy_args() {
+    fn test_build_command_bare_antigravity_args() {
         let config = Config {
-            agy_path: PathBuf::from("/usr/local/bin/agy"),
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            antigravity_path: PathBuf::from("/usr/local/bin/antigravity"),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
@@ -1721,24 +1752,33 @@ mod tests {
         meta.add_dirs = vec![PathBuf::from("/extra/dir")];
         meta.print_timeout = Some("30s".to_string());
 
-        // `run_internal_runner` hands agy the prompt normalized with the
-        // job's turn-0 reference line; the -p element carries exactly that.
-        let start_prompt = agy_conversations::normalize_ref_prompt("Test prompt", &meta.job_id, 0);
+        // `run_internal_runner` hands antigravity the prompt normalized with the
+        // job's turn-0 reference line; the prompt travels over stdin (the
+        // framed first line), so the command line carries NO prompt element --
+        // only the empty `--print ""` placeholder + `--input-format stream-json`.
+        let start_prompt =
+            antigravity_conversations::normalize_ref_prompt("Test prompt", &meta.job_id, 0);
         let mode = InvocationMode::Start {
             resolved_prompt: start_prompt.clone(),
         };
 
         let (prog, args) = build_command_and_args(&config, &meta, &mode, false);
 
-        assert_eq!(prog, PathBuf::from("/usr/local/bin/agy"));
+        assert_eq!(prog, PathBuf::from("/usr/local/bin/antigravity"));
         assert!(args.contains(&"--dangerously-skip-permissions".to_string()));
         assert!(args.contains(&"--mode".to_string()));
         assert!(args.contains(&"accept-edits".to_string()));
         assert!(args.contains(&"--output-format".to_string()));
         assert!(args.contains(&"stream-json".to_string()));
-        assert!(args.contains(&"-p".to_string()));
-        assert!(args.contains(&start_prompt));
-        assert!(args.contains(&format!("Test prompt\n\n[agent-run ref {}#0]", meta.job_id)));
+        // The prompt must NOT appear anywhere on the command line (no -p, and
+        // no element equal to the prompt or its stamped form).
+        assert!(!args.contains(&"-p".to_string()));
+        assert!(!args.contains(&start_prompt));
+        assert!(!args.contains(&format!("Test prompt\n\n[agent-run ref {}#0]", meta.job_id)));
+        assert!(!args.iter().any(|a| a.contains("Test prompt")));
+        // antigravity takes the empty --print placeholder + stream-json input transport.
+        assert!(args.contains(&"--print".to_string()));
+        assert!(args.contains(&"--input-format".to_string()));
         assert!(args.contains(&"--model".to_string()));
         assert!(args.contains(&"gemini-pro".to_string()));
         assert!(args.contains(&"--effort".to_string()));
@@ -1754,13 +1794,13 @@ mod tests {
     }
 
     #[test]
-    fn test_build_command_live_agy_args() {
+    fn test_build_command_live_antigravity_args() {
         // A live (meshed) job must invoke `agy --print "" --input-format
         // stream-json ...` (prompt travels over stdin, not `-p`), with every
         // other element identical to the non-live invocation.
         let config = Config {
-            agy_path: PathBuf::from("/usr/local/bin/agy"),
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            antigravity_path: PathBuf::from("/usr/local/bin/antigravity"),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
@@ -1774,9 +1814,9 @@ mod tests {
 
         let (prog, args) = build_command_and_args(&config, &meta, &mode, true);
 
-        assert_eq!(prog, PathBuf::from("/usr/local/bin/agy"));
+        assert_eq!(prog, PathBuf::from("/usr/local/bin/antigravity"));
         assert!(args.contains(&"--print".to_string()));
-        // The empty-string prompt placeholder agy requires in live mode.
+        // The empty-string prompt placeholder antigravity requires in live mode.
         assert!(args.contains(&"".to_string()));
         assert!(args.contains(&"--input-format".to_string()));
         assert!(args.contains(&"stream-json".to_string()));
@@ -1796,7 +1836,7 @@ mod tests {
     }
 
     /// The claude job argv (E5) must use the REAL `claude` CLI flags
-    /// only. The live finding (claude 2.1.322 in the worker pod): the agy
+    /// only. The live finding (claude 2.1.322 in the worker pod): the antigravity
     /// `--mode` flag made every claude job fail immediately with
     /// `error: unknown option '--mode'`. Plan mode maps to
     /// `--permission-mode plan`, normal mode passes no `--permission-mode`,
@@ -1804,14 +1844,14 @@ mod tests {
     #[test]
     fn test_build_command_claude_args() {
         let config = Config {
-            agy_path: PathBuf::from("/usr/local/bin/agy"),
-            claude_path: PathBuf::from("/usr/local/bin/claude"),
+            antigravity_path: PathBuf::from("/usr/local/bin/antigravity"),
+            claude_code_path: PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
 
         let mut meta = test_meta_overrides();
-        meta.engine = Some("claude".to_string());
+        meta.engine = Some("claude-code".to_string());
 
         // A retry resumes the harness conversation via --resume.
         meta.conversation_id = Some("conv-uuid-999".to_string());
@@ -1839,7 +1879,7 @@ mod tests {
         // No model configured -> no --model flag (test meta has model: None).
         assert!(!args.contains(&"--model".to_string()));
         // With a model set, the claude argv passes it through as
-        // `--model <name>`, exactly like the agy builder.
+        // `--model <name>`, exactly like the antigravity builder.
         meta.model = Some("sonnet".to_string());
         let (_, args_model) = build_command_and_args(&config, &meta, &mode, false);
         let m_idx = args_model.iter().position(|a| a == "--model").unwrap();
@@ -1847,7 +1887,7 @@ mod tests {
 
         // Plan mode: --permission-mode plan.
         let mut plan_meta = test_meta_overrides();
-        plan_meta.engine = Some("claude".to_string());
+        plan_meta.engine = Some("claude-code".to_string());
         plan_meta.mode = "plan".to_string();
         let start_mode = InvocationMode::Start {
             resolved_prompt: "plan prompt".to_string(),
@@ -1866,17 +1906,17 @@ mod tests {
 
     /// Regression guard for the live `unknown option '--mode'` failure: no
     /// claude job argv element may ever start with `--mode` (that flag is
-    /// agy-specific; the claude CLI's mode knob is `--permission-mode`).
+    /// antigravity-specific; the claude CLI's mode knob is `--permission-mode`).
     #[test]
     fn test_claude_args_never_carry_mode_flag() {
         let config = Config {
-            agy_path: PathBuf::from("/usr/local/bin/agy"),
-            claude_path: PathBuf::from("/usr/local/bin/claude"),
+            antigravity_path: PathBuf::from("/usr/local/bin/antigravity"),
+            claude_code_path: PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
         let mut meta = test_meta_overrides();
-        meta.engine = Some("claude".to_string());
+        meta.engine = Some("claude-code".to_string());
         meta.conversation_id = Some("conv-1".to_string());
         meta.retry_count = 1;
 
@@ -1895,7 +1935,7 @@ mod tests {
                     let (_, args) = build_command_and_args(&config, &meta, &invocation, live);
                     assert!(
                         !args.iter().any(|a| a.starts_with("--mode")),
-                        "claude job argv must not carry the agy-only --mode flag (mode={job_mode}, live={live}): {args:?}"
+                        "claude job argv must not carry the antigravity-only --mode flag (mode={job_mode}, live={live}): {args:?}"
                     );
                 }
             }
@@ -1987,7 +2027,7 @@ mod tests {
         let recalled = "<recalled-context>\nxyz\n</recalled-context>\n\nOld prompt";
         let mode3 = InvocationMode::Retry {
             conversation_id: Some("conv-uuid-999".to_string()),
-            prompt: Some(agy_conversations::normalize_ref_prompt(
+            prompt: Some(antigravity_conversations::normalize_ref_prompt(
                 recalled,
                 &meta.job_id,
                 meta.retry_count,
@@ -1995,11 +2035,16 @@ mod tests {
         };
         let (_, args3) = build_command_and_args(&config, &meta, &mode3, false);
         assert!(args3.contains(&"--conversation".to_string()));
-        assert!(args3.contains(&"-p".to_string()));
-        assert!(args3.contains(&format!(
+        // A prompt-bearing retry travels over stdin (empty --print
+        // placeholder + stream-json input), never as an argv element.
+        assert!(!args3.contains(&"-p".to_string()));
+        assert!(args3.contains(&"--print".to_string()));
+        assert!(args3.contains(&"--input-format".to_string()));
+        assert!(!args3.contains(&format!(
             "{recalled}\n\n[agent-run ref {}#{}]",
             meta.job_id, meta.retry_count
         )));
+        assert!(!args3.iter().any(|a| a.contains("Old prompt")));
     }
 
     #[test]
@@ -2057,19 +2102,19 @@ mod tests {
     }
 
     #[test]
-    fn test_validate_executable_paths_missing_agy() {
+    fn test_validate_executable_paths_missing_antigravity() {
         let config = Config {
-            agy_path: PathBuf::from("/nonexistent/agy-binary"),
-            claude_path: std::path::PathBuf::from("claude"),
+            antigravity_path: PathBuf::from("/nonexistent/antigravity-binary"),
+            claude_code_path: std::path::PathBuf::from("claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
         assert!(validate_executable_paths(&config).is_err());
 
-        // A relative agy path is resolved at spawn time and is not validated.
+        // A relative antigravity path is resolved at spawn time and is not validated.
         let rel_config = Config {
-            agy_path: PathBuf::from("agy"),
-            claude_path: std::path::PathBuf::from("claude"),
+            antigravity_path: PathBuf::from("antigravity"),
+            claude_code_path: std::path::PathBuf::from("claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
@@ -2077,34 +2122,34 @@ mod tests {
 
         // An absolute path that exists passes validation.
         let ok_config = Config {
-            agy_path: PathBuf::from("/bin/sh"),
-            claude_path: std::path::PathBuf::from("claude"),
+            antigravity_path: PathBuf::from("/bin/sh"),
+            claude_code_path: std::path::PathBuf::from("claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
         assert!(validate_executable_paths(&ok_config).is_ok());
 
-        // A claude job checks claude_path, not agy_path.
+        // A claude job checks claude_code_path, not antigravity_path.
         let claude_only_config = Config {
-            agy_path: PathBuf::from("/nonexistent/agy-binary"),
-            claude_path: PathBuf::from("/bin/sh"),
+            antigravity_path: PathBuf::from("/nonexistent/antigravity-binary"),
+            claude_code_path: PathBuf::from("/bin/sh"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
-        assert!(validate_engine_executable_path(&claude_only_config, Some("claude")).is_ok());
-        assert!(validate_engine_executable_path(&config, Some("claude")).is_ok());
+        assert!(validate_engine_executable_path(&claude_only_config, Some("claude-code")).is_ok());
+        assert!(validate_engine_executable_path(&config, Some("claude-code")).is_ok());
         let bad_claude_config = Config {
-            agy_path: PathBuf::from("/bin/sh"),
-            claude_path: PathBuf::from("/nonexistent/claude-binary"),
+            antigravity_path: PathBuf::from("/bin/sh"),
+            claude_code_path: PathBuf::from("/nonexistent/claude-binary"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
-        assert!(validate_engine_executable_path(&bad_claude_config, Some("claude")).is_err());
+        assert!(validate_engine_executable_path(&bad_claude_config, Some("claude-code")).is_err());
     }
 
     #[test]
     fn test_launch_background_job_in_process_thread() {
-        // Spawns a real child (fake agy); take the process-child test lock so
+        // Spawns a real child (fake antigravity); take the process-child test lock so
         // it never races the zombie reaper tests (a tracked-zombie window
         // could otherwise make `reap_round` skip).
         let _proc_lock = crate::core::reaper::lock_proc_child_tests();
@@ -2114,20 +2159,20 @@ mod tests {
         fs::create_dir_all(&state_root).unwrap();
         fs::create_dir_all(&workspace_root).unwrap();
 
-        // Fake agy: prints a structured SUCCESS line and exits 0.
-        let agy = tmp.path().join("fake-agy");
+        // Fake antigravity: prints a structured SUCCESS line and exits 0.
+        let antigravity = tmp.path().join("fake-antigravity");
         fs::write(
-            &agy,
+            &antigravity,
             "#!/bin/sh\necho '{\"status\":\"SUCCESS\",\"response\":\"in-process-ok\",\"conversation_id\":\"conv-ipc-1\"}'\nexit 0\n",
         )
         .unwrap();
-        fs::set_permissions(&agy, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&antigravity, fs::Permissions::from_mode(0o755)).unwrap();
 
         let config = Config {
             workspace_root,
             state_root: state_root.clone(),
-            agy_path: agy.clone(),
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            antigravity_path: antigravity.clone(),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
@@ -2144,7 +2189,7 @@ mod tests {
         assert!(pid > 1, "expected a real child PID");
         assert_eq!(meta.pid, Some(pid));
 
-        // Wait for the monitor thread to finish the job (fake agy exits fast).
+        // Wait for the monitor thread to finish the job (fake antigravity exits fast).
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         loop {
             let updated = JobMetadata::load(&state_root, &job_id).unwrap();
@@ -2161,47 +2206,47 @@ mod tests {
             thread::sleep(Duration::from_millis(50));
         }
 
-        // The fake agy's output must be in the job log.
+        // The fake antigravity's output must be in the job log.
         let log_path = JobMetadata::log_path(&state_root, &job_id);
         let log = fs::read_to_string(&log_path).unwrap();
         assert!(
             log.contains("in-process-ok"),
-            "log should contain agy output: {log}"
+            "log should contain antigravity output: {log}"
         );
     }
 
     #[test]
     fn test_runner_recovers_conversation_id_while_child_runs() {
-        // Spawns a real child (fake agy); take the process-child test lock.
+        // Spawns a real child (fake antigravity); take the process-child test lock.
         let _proc_lock = crate::core::reaper::lock_proc_child_tests();
-        // The log never carries a conversation id (agy prints a plain
+        // The log never carries a conversation id (antigravity prints a plain
         // SUCCESS line without one); the monitor's background poller must
-        // recover the ID from agy's conversation files while the child
+        // recover the ID from antigravity's conversation files while the child
         // runs, and persist it to the row.
         let tmp = tempdir().unwrap();
         let state_root = tmp.path().join("state");
         let workspace_root = tmp.path().join("ws");
         fs::create_dir_all(&state_root).unwrap();
         fs::create_dir_all(&workspace_root).unwrap();
-        let home = tmp.path().join("agy-home");
+        let home = tmp.path().join("antigravity-home");
 
-        // Fake agy: SUCCESS but NO conversation_id in the JSON, so the only
+        // Fake antigravity: SUCCESS but NO conversation_id in the JSON, so the only
         // way the row can get one is the poller.
-        let agy = tmp.path().join("fake-agy");
+        let antigravity = tmp.path().join("fake-antigravity");
         fs::write(
-            &agy,
+            &antigravity,
             "#!/bin/sh\necho '{\"status\":\"SUCCESS\",\"response\":\"no-conv-id-line\"}'\nexit 0\n",
         )
         .unwrap();
-        fs::set_permissions(&agy, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&antigravity, fs::Permissions::from_mode(0o755)).unwrap();
 
         let config = Config {
             workspace_root,
             state_root: state_root.clone(),
-            agy_path: agy,
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            antigravity_path: antigravity,
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
-            agy_home: Some(home.clone()),
+            antigravity_home: Some(home.clone()),
             ..Default::default()
         };
 
@@ -2213,9 +2258,9 @@ mod tests {
             .join("antigravity-cli")
             .join("conversations");
         fs::create_dir_all(&conv_dir).unwrap();
-        // The stored (tokenized) prompt is what agy ran with: its bytes,
+        // The stored (tokenized) prompt is what antigravity ran with: its bytes,
         // including the job's reference line, land in the step payload.
-        let stored = agy_conversations::normalize_ref_prompt(prompt, &job_id, 0);
+        let stored = antigravity_conversations::normalize_ref_prompt(prompt, &job_id, 0);
         let db = rusqlite::Connection::open(conv_dir.join(format!("{recovered}.db"))).unwrap();
         db.execute_batch("CREATE TABLE steps (idx INTEGER, step_payload BLOB);")
             .unwrap();
@@ -2240,7 +2285,7 @@ mod tests {
 
         // Wait for the monitor to finalize the job; the poller's first check
         // happens before its first sleep, so the ID should already be on the
-        // row by the time the fast fake agy exits.
+        // row by the time the fast fake antigravity exits.
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         loop {
             let updated = JobMetadata::load(&state_root, &job_id).unwrap();
@@ -2269,10 +2314,10 @@ mod tests {
 
     #[test]
     fn test_runner_recovers_nothing_when_marker_is_ambiguous() {
-        // Spawns a real child (fake agy); take the process-child test lock.
+        // Spawns a real child (fake antigravity); take the process-child test lock.
         let _proc_lock = crate::core::reaper::lock_proc_child_tests();
         // Same setup as `test_runner_recovers_conversation_id_while_child_runs`
-        // (fast fake agy, no conversation id in the log) EXCEPT that the
+        // (fast fake antigravity, no conversation id in the log) EXCEPT that the
         // prompt marker matches TWO conversation databases. Recovery must
         // be conservative: neither the poller nor the post-exit fallback may
         // guess, so the row must end with conversation_id None.
@@ -2281,25 +2326,25 @@ mod tests {
         let workspace_root = tmp.path().join("ws");
         fs::create_dir_all(&state_root).unwrap();
         fs::create_dir_all(&workspace_root).unwrap();
-        let home = tmp.path().join("agy-home");
+        let home = tmp.path().join("antigravity-home");
 
-        // Fake agy: SUCCESS but NO conversation_id in the JSON (same as the
+        // Fake antigravity: SUCCESS but NO conversation_id in the JSON (same as the
         // single-match test).
-        let agy = tmp.path().join("fake-agy");
+        let antigravity = tmp.path().join("fake-antigravity");
         fs::write(
-            &agy,
+            &antigravity,
             "#!/bin/sh\necho '{\"status\":\"SUCCESS\",\"response\":\"no-conv-id-line\"}'\nexit 0\n",
         )
         .unwrap();
-        fs::set_permissions(&agy, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&antigravity, fs::Permissions::from_mode(0o755)).unwrap();
 
         let config = Config {
             workspace_root,
             state_root: state_root.clone(),
-            agy_path: agy,
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            antigravity_path: antigravity,
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
-            agy_home: Some(home.clone()),
+            antigravity_home: Some(home.clone()),
             ..Default::default()
         };
 
@@ -2313,9 +2358,9 @@ mod tests {
         // The job's prompt is stored tokenized, so its recovery marker is the
         // job's own reference line. Two UUID-named conversation databases,
         // both created "now" and both embedding the same token text (as if
-        // two agy runs were handed the identical prompt) -> the token
+        // two antigravity runs were handed the identical prompt) -> the token
         // match is ambiguous and must be refused.
-        let stored = agy_conversations::normalize_ref_prompt(prompt, &job_id, 0);
+        let stored = antigravity_conversations::normalize_ref_prompt(prompt, &job_id, 0);
         for stem in [
             "a0000000-1111-5678-9aaa-def012345678",
             "b0000000-2222-5678-9bbb-def012345678",
@@ -2371,7 +2416,7 @@ mod tests {
     }
 
     #[test]
-    fn test_launch_background_job_bails_when_agy_unspawnable() {
+    fn test_launch_background_job_bails_when_antigravity_unspawnable() {
         // Attempts a real spawn; take the process-child test lock.
         let _proc_lock = crate::core::reaper::lock_proc_child_tests();
         let tmp = tempdir().unwrap();
@@ -2380,21 +2425,21 @@ mod tests {
         fs::create_dir_all(&state_root).unwrap();
         fs::create_dir_all(&workspace_root).unwrap();
 
-        // agy path exists but is not executable -> the launcher refuses it.
+        // antigravity path exists but is not executable -> the launcher refuses it.
         // Every job now goes through the `sandbox-exec` wrapper, which always
-        // spawns successfully, so an unrunnable agy would otherwise surface
+        // spawns successfully, so an unrunnable antigravity would otherwise surface
         // only as the wrapper's exit code (126) with the wrapper's PID already
         // confirmed as a "successful" launch. The launcher therefore rejects
         // the binary up front, before any job row, worktree or process exists.
-        let agy = tmp.path().join("fake-agy");
-        fs::write(&agy, "#!/bin/sh\nexit 0\n").unwrap();
-        fs::set_permissions(&agy, fs::Permissions::from_mode(0o644)).unwrap();
+        let antigravity = tmp.path().join("fake-antigravity");
+        fs::write(&antigravity, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&antigravity, fs::Permissions::from_mode(0o644)).unwrap();
 
         let config = Config {
             workspace_root,
             state_root: state_root.clone(),
-            agy_path: agy.clone(),
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            antigravity_path: antigravity.clone(),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
@@ -2412,21 +2457,21 @@ mod tests {
             Duration::from_millis(1500),
             Duration::from_millis(25),
         )
-        .expect_err("unspawnable agy must make the launch bail");
+        .expect_err("unspawnable antigravity must make the launch bail");
         assert!(
             err.to_string().contains("not executable"),
-            "the unrunnable agy must be refused by the launcher: {err}"
+            "the unrunnable antigravity must be refused by the launcher: {err}"
         );
 
         // The bail is pre-launch: no job row, no confirmed PID and no process
         // may have been left behind.
         assert!(
             JobMetadata::load(&state_root, &job_id).is_err(),
-            "no job record may be written when the agy binary is not executable"
+            "no job record may be written when the antigravity binary is not executable"
         );
         assert!(
             meta.pid.is_none(),
-            "no PID may be confirmed for an unrunnable agy"
+            "no PID may be confirmed for an unrunnable antigravity"
         );
     }
 
@@ -2434,7 +2479,7 @@ mod tests {
     fn test_detached_spawn_becomes_own_process_group_leader() {
         // Spawns and kills a real child; take the process-child test lock.
         let _proc_lock = crate::core::reaper::lock_proc_child_tests();
-        // The agy child is spawned with setsid in the child. Verify the
+        // The antigravity child is spawned with setsid in the child. Verify the
         // mechanism the `agent-run kill` process-group signalling relies on:
         // the child must be the leader of its own new session/process group.
         let mut cmd = Command::new("sleep");
@@ -2635,8 +2680,8 @@ mod tests {
         let config = Config {
             workspace_root,
             state_root: state_root.clone(),
-            agy_path: PathBuf::from("/bin/sh"),
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            antigravity_path: PathBuf::from("/bin/sh"),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
@@ -2705,7 +2750,7 @@ mod tests {
     }
 
     #[test]
-    fn test_cancelled_launch_fails_and_leaves_no_agy() {
+    fn test_cancelled_launch_fails_and_leaves_no_antigravity() {
         // Attempts a real spawn; take the process-child test lock.
         let _proc_lock = crate::core::reaper::lock_proc_child_tests();
         // (b) monitor delayed past the window, then cancelled: it never spawns.
@@ -2715,20 +2760,20 @@ mod tests {
         fs::create_dir_all(&state_root).unwrap();
         fs::create_dir_all(&workspace_root).unwrap();
 
-        let agy = tmp.path().join("fake-agy");
-        let pidfile = tmp.path().join("fake-agy.pid");
+        let antigravity = tmp.path().join("fake-antigravity");
+        let pidfile = tmp.path().join("fake-antigravity.pid");
         fs::write(
-            &agy,
+            &antigravity,
             format!("#!/bin/sh\necho $$ > {}\nsleep 30\n", pidfile.display()),
         )
         .unwrap();
-        fs::set_permissions(&agy, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&antigravity, fs::Permissions::from_mode(0o755)).unwrap();
 
         let config = Config {
             workspace_root,
             state_root: state_root.clone(),
-            agy_path: agy.clone(),
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            antigravity_path: antigravity.clone(),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
@@ -2772,8 +2817,8 @@ mod tests {
         );
         let log = fs::read_to_string(JobMetadata::log_path(&state_root, &job_id)).unwrap();
         assert!(
-            log.contains("agy was not spawned"),
-            "the cancellation note must state that agy was not spawned: {log}"
+            log.contains("antigravity was not spawned"),
+            "the cancellation note must state that antigravity was not spawned: {log}"
         );
 
         // No PID recorded on row
@@ -2785,25 +2830,25 @@ mod tests {
             "the cancelled monitor must not record a PID"
         );
 
-        // The fake agy must never have run
+        // The fake antigravity must never have run
         assert!(
             !pidfile.exists(),
-            "the fake agy must never have been spawned"
+            "the fake antigravity must never have been spawned"
         );
         assert_eq!(
-            count_processes_with_cmdline(&agy.to_string_lossy()),
+            count_processes_with_cmdline(&antigravity.to_string_lossy()),
             0,
-            "no agy process may remain after a cancelled launch"
+            "no antigravity process may remain after a cancelled launch"
         );
 
         clear_test_hooks(&job_id);
     }
 
     #[test]
-    fn test_cancel_after_spawn_kills_agy_and_records_nothing() {
-        // Spawns and kills a real agy; take the process-child test lock.
+    fn test_cancel_after_spawn_kills_antigravity_and_records_nothing() {
+        // Spawns and kills a real antigravity; take the process-child test lock.
         let _proc_lock = crate::core::reaper::lock_proc_child_tests();
-        // (a) launch times out and NO agy process remains (fake agy writes its
+        // (a) launch times out and NO antigravity process remains (fake antigravity writes its
         // pid to a file; assert the pid is gone/killed within a short time).
         let tmp = tempdir().unwrap();
         let state_root = tmp.path().join("state");
@@ -2811,20 +2856,20 @@ mod tests {
         fs::create_dir_all(&state_root).unwrap();
         fs::create_dir_all(&workspace_root).unwrap();
 
-        let agy = tmp.path().join("fake-agy");
-        let pidfile = tmp.path().join("fake-agy-cancelspawn.pid");
+        let antigravity = tmp.path().join("fake-antigravity");
+        let pidfile = tmp.path().join("fake-antigravity-cancelspawn.pid");
         fs::write(
-            &agy,
+            &antigravity,
             format!("#!/bin/sh\necho $$ > {}\nsleep 30\n", pidfile.display()),
         )
         .unwrap();
-        fs::set_permissions(&agy, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&antigravity, fs::Permissions::from_mode(0o755)).unwrap();
 
         let config = Config {
             workspace_root,
             state_root: state_root.clone(),
-            agy_path: agy.clone(),
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            antigravity_path: antigravity.clone(),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
@@ -2836,14 +2881,14 @@ mod tests {
         meta.job_id = job_id.clone();
         meta.worktree_path = wt;
 
-        // Post-spawn hook: agy is spawned and running (writes pidfile), but the
+        // Post-spawn hook: antigravity is spawned and running (writes pidfile), but the
         // monitor PARKS on a barrier before attempting CAS(PENDING, RUNNING).
-        // The test releases it only after the agy has confirmed itself, so the
+        // The test releases it only after the antigravity has confirmed itself, so the
         // whole thing is deterministic instead of racing a fixed sleep: the
         // monitor is parked across the launcher's whole confirmation window,
         // the launcher therefore always times out (PENDING -> CANCELLED) while
         // the monitor writes no PID, and only then is the monitor released to
-        // observe CANCELLED, kill the agy process group and record nothing.
+        // observe CANCELLED, kill the antigravity process group and record nothing.
         let gate = Arc::new(std::sync::Barrier::new(2));
         let gate_hook = Arc::clone(&gate);
         register_test_post_spawn_hook(&job_id, move || {
@@ -2861,14 +2906,14 @@ mod tests {
             (res, meta)
         });
 
-        // The monitor is parked at the barrier while the agy runs: wait until
-        // the agy has started and recorded its PID (the "spawned and confirmed"
+        // The monitor is parked at the barrier while the antigravity runs: wait until
+        // the antigravity has started and recorded its PID (the "spawned and confirmed"
         // precondition), with a generous deadline for a loaded runner.
         assert!(
             wait_until(std::time::Instant::now() + Duration::from_secs(20), || {
                 pidfile.exists()
             }),
-            "fake agy should have started and recorded its PID"
+            "fake antigravity should have started and recorded its PID"
         );
 
         // The launcher's confirmation window has now elapsed while the monitor
@@ -2885,37 +2930,37 @@ mod tests {
         );
 
         // Release the parked monitor: its CAS now fails (state is CANCELLED),
-        // so it kills the agy process group and reaps the child.
+        // so it kills the antigravity process group and reaps the child.
         let _ = gate.wait();
 
-        let agy_pid: u32 = fs::read_to_string(&pidfile)
+        let antigravity_pid: u32 = fs::read_to_string(&pidfile)
             .unwrap_or_default()
             .trim()
             .parse()
-            .expect("fake agy PID file must contain a number");
+            .expect("fake antigravity PID file must contain a number");
         assert!(
-            agy_pid > 1,
-            "fake agy must have recorded a real PID, got {agy_pid}"
+            antigravity_pid > 1,
+            "fake antigravity must have recorded a real PID, got {antigravity_pid}"
         );
 
         // The monitor's post-spawn CAS failed (launcher set CANCELLED), so it
         // must have killed the wrapper's process group with SIGKILL and reaped
         // the child. The kill lands on the group the `sandbox-exec` wrapper led
         // (it is a setsid session/process-group leader), so the whole tree --
-        // wrapper, its init-shim and the agy it forked/exec'd -- goes down
+        // wrapper, its init-shim and the antigravity it forked/exec'd -- goes down
         // together. We therefore assert the invariant directly: NO process
-        // still carrying the agy path in its cmdline remains. The monitor
+        // still carrying the antigravity path in its cmdline remains. The monitor
         // parks in the post-spawn hook above before it reaches the kill, so
         // the teardown is not instantaneous; poll for it instead of assuming
-        // it already happened. (The recorded `agy_pid` is the agy's
+        // it already happened. (The recorded `antigravity_pid` is the antigravity's
         // inner-PID-namespace PID, which has no `/proc/<pid>` entry in the
-        // outer namespace, so a raw `is_pid_alive(agy_pid)` check is a no-op
+        // outer namespace, so a raw `is_pid_alive(antigravity_pid)` check is a no-op
         // under the wrapper and cannot serve as the "already killed" barrier.)
         assert!(
             wait_until(std::time::Instant::now() + Duration::from_secs(10), || {
-                count_processes_with_cmdline(&agy.to_string_lossy()) == 0
+                count_processes_with_cmdline(&antigravity.to_string_lossy()) == 0
             }),
-            "no agy process may remain after the post-spawn cancellation"
+            "no antigravity process may remain after the post-spawn cancellation"
         );
 
         // Nothing recorded on the row: no PID, no exit code, no final status
@@ -2937,7 +2982,7 @@ mod tests {
     }
 
     #[test]
-    fn test_boundary_race_never_leaves_orphaned_agy() {
+    fn test_boundary_race_never_leaves_orphaned_antigravity() {
         // Spawns real children; take the process-child test lock.
         let _proc_lock = crate::core::reaper::lock_proc_child_tests();
         // (c) the boundary race, made deterministic. The original version raced
@@ -2949,17 +2994,17 @@ mod tests {
         // sleeps as the mechanism), and each scenario runs a fixed small number
         // of times. The INVARIANT is checked on every iteration:
         //
-        //   Ok : launcher returns Ok(pid)   => agy alive, row holds the pid.
-        //   Err: launcher returns Err       => no agy ever stays alive (no
+        //   Ok : launcher returns Ok(pid)   => antigravity alive, row holds the pid.
+        //   Err: launcher returns Err       => no antigravity ever stays alive (no
         //                                      orphan), row holds no pid.
         //
         // Err arm: a pre-spawn hook parks the monitor (via a Barrier) before it
         // can spawn anything. The launcher's confirmation window always expires
         // PENDING->CANCELLED -- the monitor is parked and writes no PID, so
         // whatever the thread interleaving, the launcher wins the CAS and the
-        // monitor, once released, observes CANCELLED and never spawns agy.
-        // Ok arm: a post-spawn hook parks the monitor right after agy is spawned,
-        // before the CAS. The test waits until agy has confirmed itself (its
+        // monitor, once released, observes CANCELLED and never spawns antigravity.
+        // Ok arm: a post-spawn hook parks the monitor right after antigravity is spawned,
+        // before the CAS. The test waits until antigravity has confirmed itself (its
         // pidfile appears, i.e. the PID is real), THEN releases the monitor so it
         // wins the CAS and records the row; with a wide launcher window the PID is
         // always confirmed before the cancellation could land.
@@ -2969,21 +3014,25 @@ mod tests {
         fs::create_dir_all(&state_root).unwrap();
         fs::create_dir_all(&workspace_root).unwrap();
 
-        let agy = tmp.path().join("fake-agy");
-        fs::write(&agy, "#!/bin/sh\necho $$ > agy.pid\nsleep 30\n").unwrap();
-        fs::set_permissions(&agy, fs::Permissions::from_mode(0o755)).unwrap();
+        let antigravity = tmp.path().join("fake-antigravity");
+        fs::write(
+            &antigravity,
+            "#!/bin/sh\necho $$ > antigravity.pid\nsleep 30\n",
+        )
+        .unwrap();
+        fs::set_permissions(&antigravity, fs::Permissions::from_mode(0o755)).unwrap();
 
         let config = Config {
             workspace_root,
             state_root: state_root.clone(),
-            agy_path: agy.clone(),
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            antigravity_path: antigravity.clone(),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
 
         // ------------------------------------------------------------------
-        // Err arm: cancellation always wins; agy is never spawned.
+        // Err arm: cancellation always wins; antigravity is never spawned.
         // ------------------------------------------------------------------
         const ERR_ITERATIONS: usize = 20;
         for i in 0..ERR_ITERATIONS {
@@ -2994,7 +3043,7 @@ mod tests {
             meta.job_id = job_id.clone();
             meta.worktree_path = wt.clone();
 
-            // Park the monitor before it can spawn agy; the test releases it
+            // Park the monitor before it can spawn antigravity; the test releases it
             // only after the launcher has already returned Err.
             let gate = Arc::new(std::sync::Barrier::new(2));
             let gate_hook = Arc::clone(&gate);
@@ -3028,18 +3077,18 @@ mod tests {
             assert!(
                 wait_until(std::time::Instant::now() + Duration::from_secs(8), || {
                     fs::read_to_string(JobMetadata::log_path(&state_root, &job_id))
-                        .map(|l| l.contains("agy was not spawned"))
+                        .map(|l| l.contains("antigravity was not spawned"))
                         .unwrap_or(false)
                 }),
-                "the cancelled monitor must report in the job log that agy was not spawned"
+                "the cancelled monitor must report in the job log that antigravity was not spawned"
             );
 
-            // Invariants: no agy process may remain (never spawned) and the row
+            // Invariants: no antigravity process may remain (never spawned) and the row
             // must not carry a PID.
             assert_eq!(
-                count_processes_with_cmdline(&agy.to_string_lossy()),
+                count_processes_with_cmdline(&antigravity.to_string_lossy()),
                 0,
-                "no agy process may remain after a cancelled launch"
+                "no antigravity process may remain after a cancelled launch"
             );
             let row = JobMetadata::load(&state_root, &job_id).unwrap_or_else(|_| meta.clone());
             assert!(
@@ -3062,7 +3111,7 @@ mod tests {
             meta.job_id = job_id.clone();
             meta.worktree_path = wt.clone();
 
-            // Park the monitor right after agy is spawned, before the CAS: the
+            // Park the monitor right after antigravity is spawned, before the CAS: the
             // test confirms the PID first, then releases it to record the row.
             let gate = Arc::new(std::sync::Barrier::new(2));
             let gate_hook = Arc::clone(&gate);
@@ -3081,14 +3130,14 @@ mod tests {
                 (res, meta)
             });
 
-            // Wait until agy has actually started (its pidfile appears), then
+            // Wait until antigravity has actually started (its pidfile appears), then
             // release the monitor to win the CAS and record the PID.
-            let pidfile = wt.join("agy.pid");
+            let pidfile = wt.join("antigravity.pid");
             assert!(
                 wait_until(std::time::Instant::now() + Duration::from_secs(8), || {
                     pidfile.exists()
                 }),
-                "fake agy should have started and recorded its pidfile"
+                "fake antigravity should have started and recorded its pidfile"
             );
             let _ = gate.wait();
 
@@ -3097,10 +3146,10 @@ mod tests {
             assert!(pid > 1);
             assert_eq!(meta.pid, Some(pid), "Ok launch must record the PID on meta");
 
-            // Invariants: agy MUST be alive and the row MUST hold the PID.
+            // Invariants: antigravity MUST be alive and the row MUST hold the PID.
             assert!(
                 crate::core::job::is_pid_alive(pid),
-                "successful launch (Ok) must have a live agy process"
+                "successful launch (Ok) must have a live antigravity process"
             );
             let row = JobMetadata::load(&state_root, &job_id).unwrap();
             assert_eq!(
@@ -3123,7 +3172,7 @@ mod tests {
     fn test_pid_confirmed_right_at_the_timeout_boundary_succeeds() {
         // Spawns a real child; take the process-child test lock.
         let _proc_lock = crate::core::reaper::lock_proc_child_tests();
-        // A slow (but healthy) launch: the monitor reaches agy only late in
+        // A slow (but healthy) launch: the monitor reaches antigravity only late in
         // the confirmation window, so the PID is confirmed right at the
         // boundary. The launch must succeed with the confirmed PID and the
         // job must then run to completion.
@@ -3133,19 +3182,19 @@ mod tests {
         fs::create_dir_all(&state_root).unwrap();
         fs::create_dir_all(&workspace_root).unwrap();
 
-        let agy = tmp.path().join("fake-agy");
+        let antigravity = tmp.path().join("fake-antigravity");
         fs::write(
-            &agy,
+            &antigravity,
             "#!/bin/sh\necho '{\"status\":\"SUCCESS\",\"response\":\"boundary-ok\",\"conversation_id\":\"conv-boundary\"}'\nexit 0\n",
         )
         .unwrap();
-        fs::set_permissions(&agy, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&antigravity, fs::Permissions::from_mode(0o755)).unwrap();
 
         let config = Config {
             workspace_root,
             state_root: state_root.clone(),
-            agy_path: agy,
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            antigravity_path: antigravity,
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
@@ -3204,15 +3253,15 @@ mod tests {
         fs::create_dir_all(&state_root).unwrap();
         fs::create_dir_all(&workspace_root).unwrap();
 
-        let agy = tmp.path().join("fake-agy");
-        fs::write(&agy, "#!/bin/sh\necho hi\nexit 0\n").unwrap();
-        fs::set_permissions(&agy, fs::Permissions::from_mode(0o755)).unwrap();
+        let antigravity = tmp.path().join("fake-antigravity");
+        fs::write(&antigravity, "#!/bin/sh\necho hi\nexit 0\n").unwrap();
+        fs::set_permissions(&antigravity, fs::Permissions::from_mode(0o755)).unwrap();
 
         let config = Config {
             workspace_root,
             state_root: state_root.clone(),
-            agy_path: agy,
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            antigravity_path: antigravity,
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             launch_timeout_secs: 1,
             ..Default::default()
@@ -3237,7 +3286,7 @@ mod tests {
             err.to_string().contains("did not confirm a PID"),
             "unexpected error: {err}"
         );
-        // ~1 s, clearly not the monitor's 3 s starvation (agy was never
+        // ~1 s, clearly not the monitor's 3 s starvation (antigravity was never
         // spawned), the old hardcoded 2 s window, or the 20 s default: the
         // configured value must govern the wait.
         assert!(
@@ -3252,11 +3301,11 @@ mod tests {
     /// Pure-function check of the always-on `sandbox-exec` wrapping (no
     /// process spawn): with passthrough OFF, `build_command`'s argv must be
     /// exactly `[<kubeadp-agent exe>, sandbox-exec, --policy, <file>, --,
-    /// <agy>, <agy args...>]`. This covers the wrapping invariant in every
+    /// <antigravity>, <antigravity args...>]`. This covers the wrapping invariant in every
     /// feature set, including production builds where isolation is always on.
     #[test]
     fn test_launch_argv_passthrough_off_is_sandboxed_wrapping() {
-        let prog = PathBuf::from("/usr/local/bin/agy");
+        let prog = PathBuf::from("/usr/local/bin/antigravity");
         let args = vec![
             "--dangerously-skip-permissions".to_string(),
             "--mode".to_string(),
@@ -3283,10 +3332,10 @@ mod tests {
         assert_eq!(argv.len(), 6 + args.len());
     }
 
-    /// End-to-end: a fake `agy` runs to completion through the REAL launcher.
+    /// End-to-end: a fake `antigravity` runs to completion through the REAL launcher.
     /// `build_command` (the production launch path) is exercised with the
     /// test-hooks seam OFF, so it returns the real
-    /// `kubeadp-agent sandbox-exec --policy <file> -- <agy> ...` command, which
+    /// `kubeadp-agent sandbox-exec --policy <file> -- <antigravity> ...` command, which
     /// is spawned and waited on here -- exercising the actual sandbox backend.
     ///
     /// It probes first with the exact `sandbox-probe` library code
@@ -3294,10 +3343,10 @@ mod tests {
     /// (a plain Docker build container: no user namespaces / Landlock) it
     /// reports a clear skip and returns, so it runs on gVisor/Kata pods and is
     /// skipped in Docker CI. The seam default stays ON, so the other
-    /// fake-agy launcher tests are never affected.
+    /// fake-antigravity launcher tests are never affected.
     #[cfg(feature = "test-hooks")]
     #[test]
-    fn test_fake_agy_runs_through_real_sandbox_wrapper() {
+    fn test_fake_antigravity_runs_through_real_sandbox_wrapper() {
         // Spawns real children; take the process-child test lock.
         let _proc_lock = crate::core::reaper::lock_proc_child_tests();
         // Probe with the same code `sandbox-exec` uses to decide a backend; if
@@ -3321,24 +3370,24 @@ mod tests {
         let wt = tmp.path().join("wt");
         fs::create_dir_all(&wt).unwrap();
 
-        // Fake agy records its argv in the (sandbox-writable) worktree and
+        // Fake antigravity records its argv in the (sandbox-writable) worktree and
         // emits a structured SUCCESS line on stdout.
-        let agy = tmp.path().join("fake-agy");
+        let antigravity = tmp.path().join("fake-antigravity");
         fs::write(
-            &agy,
+            &antigravity,
             format!(
                 "#!/bin/sh\n{{ printf '%s\\n' \"$@\" > {argv}; echo '{{\"status\":\"SUCCESS\",\"response\":\"real-sbx-ok\",\"conversation_id\":\"conv-real-sbx\"}}'\n}}\n",
                 argv = wt.join("argv.txt").display(),
             ),
         )
         .unwrap();
-        fs::set_permissions(&agy, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&antigravity, fs::Permissions::from_mode(0o755)).unwrap();
 
         let config = Config {
             workspace_root,
             state_root,
-            agy_path: agy,
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            antigravity_path: antigravity,
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             // Point the policy's writable shared path (the agent's home) at a
             // temp dir the sandbox backend can actually create; the production
@@ -3368,7 +3417,7 @@ mod tests {
         };
         // Sanity: the production wrapper form is what we are about to run.
         let argv = launch_argv(
-            &config.agy_path,
+            &config.antigravity_path,
             &build_command_and_args(&config, &meta, &mode, false).1,
             &policy_path,
             false,
@@ -3376,8 +3425,8 @@ mod tests {
         assert_eq!(argv[1], "sandbox-exec");
         assert_eq!(argv[3], policy_path.to_string_lossy().to_string());
 
-        // Run the wrapper (the real `kubeadp-agent sandbox-exec ... -- agy`),
-        // with the child's cwd at the worktree, capturing agy's stdout.
+        // Run the wrapper (the real `kubeadp-agent sandbox-exec ... -- antigravity`),
+        // with the child's cwd at the worktree, capturing antigravity's stdout.
         let out_path = tmp.path().join("sbx-out.txt");
         let err_path = tmp.path().join("sbx-err.txt");
         let out_file = fs::File::create(&out_path).unwrap();
@@ -3392,29 +3441,29 @@ mod tests {
             .expect("waiting on the sandbox wrapper must succeed");
         assert!(
             status.success(),
-            "the sandboxed fake agy must exit 0; wrapper exit: {status}; stderr: {}",
+            "the sandboxed fake antigravity must exit 0; wrapper exit: {status}; stderr: {}",
             fs::read_to_string(&err_path).unwrap_or_default()
         );
 
-        // The fake agy really ran inside the sandbox: its structured line is on
+        // The fake antigravity really ran inside the sandbox: its structured line is on
         // stdout and its argv was recorded in the sandbox-writable worktree.
         let out = fs::read_to_string(&out_path).unwrap();
         assert!(
             out.contains("conv-real-sbx") && out.contains("real-sbx-ok"),
-            "the sandboxed agy's final line must reach stdout: {out}"
+            "the sandboxed antigravity's final line must reach stdout: {out}"
         );
         let argv_text = fs::read_to_string(wt.join("argv.txt")).unwrap();
         assert!(
             argv_text.contains("--output-format"),
-            "the sandboxed agy must have executed its body: {argv_text}"
+            "the sandboxed antigravity must have executed its body: {argv_text}"
         );
     }
 
     #[test]
-    fn test_claude_job_policy_allows_oauth_env_agy_does_not() {
+    fn test_claude_job_policy_allows_oauth_env_antigravity_does_not() {
         // : only a claude-engine job's policy lists the OAuth token env
         // NAME in `env_allow` (the pod's value then passes the sandbox-exec
-        // env filter); agy jobs keep the default allowlist. The policy file
+        // env filter); antigravity jobs keep the default allowlist. The policy file
         // carries the NAME only -- never a token VALUE.
         let tmp = tempdir().unwrap();
         let state_root = tmp.path().join("state");
@@ -3426,8 +3475,8 @@ mod tests {
         let config = Config {
             workspace_root,
             state_root,
-            agy_path: std::path::PathBuf::from("/usr/local/bin/agy"),
-            claude_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            antigravity_path: std::path::PathBuf::from("/usr/local/bin/antigravity"),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             sandbox_home: tmp.path().join("sbx-home"),
             ..Default::default()
@@ -3438,7 +3487,7 @@ mod tests {
 
         // claude job: the written policy lists the env NAME.
         let mut meta = test_meta_overrides();
-        meta.engine = Some("claude".to_string());
+        meta.engine = Some("claude-code".to_string());
         meta.job_id = "clj71claude".to_string();
         build_command(&config, &meta, &mode, false).expect("claude job builds");
         let claude_policy_path =
@@ -3453,43 +3502,44 @@ mod tests {
             "the policy file must never carry a token value: {claude_json}"
         );
 
-        // agy job (no engine): the default allowlist is kept.
+        // antigravity job (no engine): the default allowlist is kept.
         let mut meta = test_meta_overrides();
-        meta.job_id = "clj71agy".to_string();
-        build_command(&config, &meta, &mode, false).expect("agy job builds");
-        let agy_policy_path =
+        meta.job_id = "clj71antigravity".to_string();
+        build_command(&config, &meta, &mode, false).expect("antigravity job builds");
+        let antigravity_policy_path =
             JobMetadata::log_dir(&config.state_root).join(format!("{}.policy.json", meta.job_id));
-        let agy_json = fs::read_to_string(&agy_policy_path).unwrap();
+        let antigravity_json = fs::read_to_string(&antigravity_policy_path).unwrap();
         assert!(
-            !agy_json.contains(crate::sandbox::CLAUDE_OAUTH_TOKEN_ENV),
-            "the agy job policy must NOT allow CLAUDE_CODE_OAUTH_TOKEN: {agy_json}"
+            !antigravity_json.contains(crate::sandbox::CLAUDE_OAUTH_TOKEN_ENV),
+            "the antigravity job policy must NOT allow CLAUDE_CODE_OAUTH_TOKEN: {antigravity_json}"
         );
     }
 
     #[test]
-    fn test_exact_launch_plan_agy_start_and_resume() {
+    fn test_exact_launch_plan_antigravity_start_and_resume() {
         let config = Config {
-            agy_path: PathBuf::from("/usr/local/bin/agy"),
-            claude_path: PathBuf::from("/usr/local/bin/claude"),
+            antigravity_path: PathBuf::from("/usr/local/bin/antigravity"),
+            claude_code_path: PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
         let registry = EngineRegistry::with_builtin(&config);
         let mut meta = test_meta_overrides();
-        meta.job_id = "test-job-agy".to_string();
+        meta.job_id = "test-job-antigravity".to_string();
         meta.mode = "accept-edits".to_string();
-        meta.engine = Some("agy".to_string());
+        meta.engine = Some("antigravity".to_string());
 
-        let engine = registry.for_job(&meta).expect("engine for agy");
+        let engine = registry.for_job(&meta).expect("engine for antigravity");
 
-        // Start turn
+        // Start turn: the prompt travels as the framed first stdin line, never
+        // on the command line (antigravity takes an empty --print placeholder +
+        // --input-format stream-json).
         let start_turn = TurnInput::Start {
-            prompt: "Test prompt [agent-run ref test-job-agy#0]",
+            prompt: "Test prompt [agent-run ref test-job-antigravity#0]",
             live: false,
         };
         let plan = engine.job_command(&meta, start_turn).expect("start plan");
-        assert_eq!(plan.program, PathBuf::from("/usr/local/bin/agy"));
-        assert_eq!(plan.stdin, StdinMode::Null);
+        assert_eq!(plan.program, PathBuf::from("/usr/local/bin/antigravity"));
         assert!(!plan.pty);
         assert!(plan
             .args
@@ -3498,33 +3548,55 @@ mod tests {
         assert!(plan.args.contains(&"accept-edits".to_string()));
         assert!(plan.args.contains(&"--output-format".to_string()));
         assert!(plan.args.contains(&"stream-json".to_string()));
-        assert!(plan.args.contains(&"-p".to_string()));
-        assert!(plan
-            .args
-            .contains(&"Test prompt [agent-run ref test-job-agy#0]".to_string()));
+        assert!(plan.args.contains(&"--print".to_string()));
+        assert!(plan.args.contains(&"--input-format".to_string()));
+        // No prompt on argv: no -p and no element carrying the prompt text.
+        assert!(!plan.args.contains(&"-p".to_string()));
+        assert!(!plan.args.iter().any(|a| a.contains("Test prompt")));
+        match &plan.stdin {
+            StdinMode::Pipe { first_line } => {
+                let line = first_line.as_deref().expect("first line present");
+                assert!(line.contains("Test prompt [agent-run ref test-job-antigravity#0]"));
+                assert!(
+                    line.ends_with('\n'),
+                    "antigravity prompt line must end with newline"
+                );
+            }
+            _ => panic!("antigravity must use StdinMode::Pipe for the start turn"),
+        }
 
-        // Resume turn
+        // Resume turn: same stdin delivery, plus the conversation id on argv.
         let resume_turn = TurnInput::Resume {
-            prompt: "Next turn [agent-run ref test-job-agy#1]",
+            prompt: "Next turn [agent-run ref test-job-antigravity#1]",
             conversation: Some("conv-1234"),
             live: false,
         };
         let plan_resume = engine.job_command(&meta, resume_turn).expect("resume plan");
-        assert_eq!(plan_resume.program, PathBuf::from("/usr/local/bin/agy"));
-        assert_eq!(plan_resume.stdin, StdinMode::Null);
+        assert_eq!(
+            plan_resume.program,
+            PathBuf::from("/usr/local/bin/antigravity")
+        );
         assert!(plan_resume.args.contains(&"--conversation".to_string()));
         assert!(plan_resume.args.contains(&"conv-1234".to_string()));
-        assert!(plan_resume.args.contains(&"-p".to_string()));
-        assert!(plan_resume
-            .args
-            .contains(&"Next turn [agent-run ref test-job-agy#1]".to_string()));
+        assert!(plan_resume.args.contains(&"--print".to_string()));
+        assert!(plan_resume.args.contains(&"--input-format".to_string()));
+        assert!(!plan_resume.args.contains(&"-p".to_string()));
+        assert!(!plan_resume.args.iter().any(|a| a.contains("Next turn")));
+        match &plan_resume.stdin {
+            StdinMode::Pipe { first_line } => {
+                let line = first_line.as_deref().expect("first line present");
+                assert!(line.contains("Next turn [agent-run ref test-job-antigravity#1]"));
+                assert!(line.ends_with('\n'));
+            }
+            _ => panic!("antigravity must use StdinMode::Pipe for the resume turn"),
+        }
     }
 
     #[test]
     fn test_exact_launch_plan_claude_start_and_resume() {
         let config = Config {
-            agy_path: PathBuf::from("/usr/local/bin/agy"),
-            claude_path: PathBuf::from("/usr/local/bin/claude"),
+            antigravity_path: PathBuf::from("/usr/local/bin/antigravity"),
+            claude_code_path: PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
@@ -3532,7 +3604,7 @@ mod tests {
         let mut meta = test_meta_overrides();
         meta.job_id = "test-job-claude".to_string();
         meta.mode = "normal".to_string();
-        meta.engine = Some("claude".to_string());
+        meta.engine = Some("claude-code".to_string());
 
         let engine = registry.for_job(&meta).expect("engine for claude");
 
@@ -3587,14 +3659,14 @@ mod tests {
     #[test]
     fn test_claude_job_command_preserves_prompt_with_fake_markers_and_cwd() {
         let config = Config {
-            claude_path: PathBuf::from("/usr/local/bin/claude"),
+            claude_code_path: PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
         };
         let registry = EngineRegistry::with_builtin(&config);
         let mut meta = test_meta_overrides();
         meta.job_id = "test-job-markers".to_string();
-        meta.engine = Some("claude".to_string());
+        meta.engine = Some("claude-code".to_string());
         meta.worktree_path = PathBuf::from("/workspace/test-wt");
 
         let engine = registry.for_job(&meta).expect("engine for claude");

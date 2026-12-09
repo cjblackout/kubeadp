@@ -6,7 +6,7 @@ import api, { CreateJobRequest } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import { useNamespace } from '../contexts/NamespaceContext';
 import Breadcrumbs from '../components/Breadcrumbs';
-import SearchableSelect from '../components/SearchableSelect';
+import Select from '../components/Select';
 import QuotaCreateWarning from '../components/QuotaCreateWarning';
 
 type SourceType = 'agent' | 'template';
@@ -17,15 +17,14 @@ function JobCreatePage() {
   const [searchParams] = useSearchParams();
   const { namespace: globalNamespace, isAllNamespaces, setNamespace: setGlobalNamespace } = useNamespace();
   const [namespace, setNamespace] = useState(() => {
-    const params = new URLSearchParams(window.location.search);
-    const nsParam = params.get('namespace');
+    const nsParam = searchParams.get('namespace');
     if (nsParam) return nsParam;
-    const agentParam = params.get('agent');
+    const agentParam = searchParams.get('agent');
     if (agentParam) {
       const agentNs = agentParam.split('/')[0];
       if (agentNs) return agentNs;
     }
-    return isAllNamespaces ? 'default' : globalNamespace;
+    return isAllNamespaces ? '' : globalNamespace;
   });
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -103,7 +102,7 @@ function JobCreatePage() {
 
   const availableAgents = useMemo(() => {
     if (!agentsData?.agents) return [];
-    return agentsData.agents.filter((agent) => agent.namespace === namespace);
+    return agentsData.agents.filter((agent) => agent.namespace === namespace && agent.role !== 'orchestrator');
   }, [agentsData?.agents, namespace]);
 
   const selectedAgentObj = useMemo(() => {
@@ -228,7 +227,7 @@ function JobCreatePage() {
               >
                 Namespace
               </label>
-              <SearchableSelect
+              <Select
                 id="namespace"
                 value={namespace}
                 onChange={handleNamespaceChange}
@@ -242,7 +241,7 @@ function JobCreatePage() {
                 htmlFor="name"
                 className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5"
               >
-                Name <span className="normal-case tracking-normal text-stone-300">(optional)</span>
+                Name <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400">(optional)</span>
               </label>
               <input
                 type="text"
@@ -250,7 +249,7 @@ function JobCreatePage() {
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Auto-generated if empty"
-                className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 placeholder:text-stone-300"
+                className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 placeholder:text-stone-300 dark:placeholder:text-stone-400"
               />
             </div>
           </div>
@@ -294,7 +293,7 @@ function JobCreatePage() {
                 >
                   Agent
                 </label>
-                <SearchableSelect
+                <Select
                   id="agent"
                   value={selectedAgent}
                   onChange={setSelectedAgent}
@@ -317,7 +316,7 @@ function JobCreatePage() {
                       <path d="M12 16v-4M12 8h.01" strokeLinecap="round" />
                     </svg>
                     <p className="text-xs text-violet-700">
-                      Job will run as a job on the running Agent's kubeadp-agent worker. For an interactive shell, open the Agent's Terminal tab or create a Session.
+                      Job will execute on the running Agent. For an interactive shell, open the Agent's Terminal tab or create a Session.
                     </p>
                   </div>
                 )}
@@ -330,7 +329,7 @@ function JobCreatePage() {
                 >
                   Agent Template
                 </label>
-                <SearchableSelect
+                <Select
                   id="template"
                   value={selectedTemplate}
                   onChange={setSelectedTemplate}
@@ -367,7 +366,7 @@ function JobCreatePage() {
                 htmlFor="attach-job-id"
                 className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5"
               >
-                Attach existing worker job <span className="normal-case tracking-normal text-stone-300">(optional)</span>
+                Attach existing worker job <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400">(optional)</span>
               </label>
               <input
                 id="attach-job-id"
@@ -393,7 +392,7 @@ function JobCreatePage() {
               rows={12}
               required={!attachJobId}
               placeholder="Describe what you want the AI agent to do..."
-              className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 font-mono placeholder:text-stone-300 placeholder:font-body"
+              className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 font-mono placeholder:text-stone-300 dark:placeholder:text-stone-400 placeholder:font-body"
             />
             <p className="mt-1.5 text-xs text-stone-400">
               This will be the main instruction for the AI agent
@@ -405,7 +404,7 @@ function JobCreatePage() {
               htmlFor="timeout"
               className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5"
             >
-              Timeout <span className="normal-case tracking-normal text-stone-300">(optional)</span>
+              Timeout <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400">(optional)</span>
             </label>
             <input
               type="text"
@@ -413,7 +412,7 @@ function JobCreatePage() {
               value={timeout}
               onChange={(e) => setTimeout(e.target.value)}
               placeholder="e.g. 30m, 1h, 2h30m"
-              className="block w-full max-w-xs px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 font-mono placeholder:text-stone-300 placeholder:font-body"
+              className="block w-full max-w-xs px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 font-mono placeholder:text-stone-300 dark:placeholder:text-stone-400 placeholder:font-body"
             />
             <p className="mt-1.5 text-xs text-stone-400">
               Maximum execution time. Timer starts when the job begins running, not when queued. Leave empty for no limit.

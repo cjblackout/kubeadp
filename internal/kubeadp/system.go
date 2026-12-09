@@ -11,14 +11,16 @@ import (
 
 // ServerInfo represents the server snapshot returned by GET /api/v1/info.
 type ServerInfo struct {
-	Server     map[string]any  `json:"server,omitempty"`
-	Config     map[string]any  `json:"config,omitempty"`
-	Capacity   map[string]any  `json:"capacity,omitempty"`
-	Disk       map[string]any  `json:"disk,omitempty"`
-	Auth       map[string]any  `json:"auth,omitempty"`
-	Toolchains map[string]any  `json:"toolchains,omitempty"`
-	Sandbox    map[string]any  `json:"sandbox,omitempty"`
-	Raw        json.RawMessage `json:"-"`
+	BootID       string          `json:"boot_id,omitempty"`
+	Server       map[string]any  `json:"server,omitempty"`
+	Config       map[string]any  `json:"config,omitempty"`
+	Capacity     map[string]any  `json:"capacity,omitempty"`
+	Disk         map[string]any  `json:"disk,omitempty"`
+	Auth         map[string]any  `json:"auth,omitempty"`
+	Toolchains   map[string]any  `json:"toolchains,omitempty"`
+	Sandbox      map[string]any  `json:"sandbox,omitempty"`
+	Instructions map[string]any  `json:"instructions,omitempty"`
+	Raw          json.RawMessage `json:"-"`
 }
 
 func (s *ServerInfo) UnmarshalJSON(b []byte) error {
@@ -26,7 +28,29 @@ func (s *ServerInfo) UnmarshalJSON(b []byte) error {
 	type Alias ServerInfo
 	var aux Alias
 	if err := json.Unmarshal(b, &aux); err != nil {
-		return err
+		var top map[string]json.RawMessage
+		if topErr := json.Unmarshal(b, &top); topErr != nil {
+			return err
+		}
+		decodeMap := func(key string, dst any) {
+			raw, ok := top[key]
+			if !ok || len(raw) == 0 || string(raw) == "null" {
+				return
+			}
+			if uErr := json.Unmarshal(raw, dst); uErr != nil {
+				TolerantDecodeFallbacks.Add(1)
+			}
+		}
+		decodeMap("boot_id", &s.BootID)
+		decodeMap("server", &s.Server)
+		decodeMap("config", &s.Config)
+		decodeMap("capacity", &s.Capacity)
+		decodeMap("disk", &s.Disk)
+		decodeMap("auth", &s.Auth)
+		decodeMap("toolchains", &s.Toolchains)
+		decodeMap("sandbox", &s.Sandbox)
+		decodeMap("instructions", &s.Instructions)
+		return nil
 	}
 	*s = ServerInfo(aux)
 	return nil
@@ -57,9 +81,9 @@ type QuotaEntry struct {
 
 // QuotaResponse represents the response of GET /api/v1/quota.
 type QuotaResponse struct {
-	Buckets   []QuotaEntry   `json:"buckets,omitempty"`
-	FetchedAt string         `json:"fetched_at,omitempty"`
-	Pacing    map[string]any `json:"pacing,omitempty"`
+	Buckets   []QuotaEntry `json:"buckets,omitempty"`
+	FetchedAt string       `json:"fetched_at,omitempty"`
+	Pacing    any          `json:"pacing,omitempty"`
 	// Snapshots holds the normalised provider quota snapshots, one per engine/account.
 	// Only populated when the worker has provider quota configured.
 	Snapshots []QuotaSnapshot `json:"snapshots,omitempty"`
@@ -83,9 +107,11 @@ func (q *QuotaResponse) UnmarshalJSON(b []byte) error {
 // ProjectEntry represents a project repository in the worker workspace.
 type ProjectEntry struct {
 	Name         string `json:"name"`
+	Path         string `json:"path,omitempty"`
+	Source       string `json:"source,omitempty"`
 	Branch       string `json:"branch,omitempty"`
 	Head         string `json:"head,omitempty"`
-	Shallow      bool   `json:"shallow,omitempty"`
+	Shallow      bool   `json:"shallow"`
 	CheckoutTime string `json:"checkout_time,omitempty"`
 	JobsCount    int    `json:"jobs_count,omitempty"`
 }

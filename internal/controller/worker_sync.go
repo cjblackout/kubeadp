@@ -4,6 +4,8 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
@@ -28,36 +30,73 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 		return 5 * time.Second, nil
 	}
 
-	// Read Secret token
+	// Read Secret token with bounded deadline
 	secret := &corev1.Secret{}
 	secretKey := types.NamespacedName{Name: KubeadpSecretNameFor(agent), Namespace: agent.Namespace}
 	token := ""
-	if err := r.Get(ctx, secretKey, secret); err == nil {
+	secCtx, cancelSec := context.WithTimeout(ctx, workerCallTimeout)
+	if err := r.Get(secCtx, secretKey, secret); err == nil {
 		token = strings.TrimSpace(string(secret.Data[KubeadpAPITokenKey]))
 	}
+	cancelSec()
 
-	client, err := kubeadp.New(agent.Status.URL, token)
+	wclient, err := kubeadp.New(agent.Status.URL, token)
 	if err != nil {
 		logger.Error(err, "invalid worker client URL", "url", agent.Status.URL)
 		return 30 * time.Second, nil
 	}
 
-	// 1. Info
-	info, err := client.Info(ctx)
+	// 1. Info with bounded deadline
+	infoCtx, cancelInfo := context.WithTimeout(ctx, workerCallTimeout)
+	info, err := wclient.Info(infoCtx)
+	cancelInfo()
+	nowTime := r.now()
+	var observedBootID string
+	var lastSync *time.Time
+	var unreachableSince *time.Time
+	if agent.Status.Worker != nil {
+		observedBootID = agent.Status.Worker.BootID
+		if agent.Status.Worker.LastSyncTime != nil {
+			t := agent.Status.Worker.LastSyncTime.Time
+			lastSync = &t
+		}
+	}
+	if cond := meta.FindStatusCondition(agent.Status.Conditions, kubeadpv1alpha1.ConditionTypeWorkerReachable); cond != nil && cond.Status == metav1.ConditionFalse {
+		t := cond.LastTransitionTime.Time
+		unreachableSince = &t
+	}
+
 	if err != nil {
 		// Worker is unreachable
 		logger.V(1).Info("worker unreachable during sync", "agent", agent.Name, "error", err)
+		dec := decideAgentState(AgentStateInput{
+			Now:              nowTime,
+			Suspended:        agent.Spec.Suspend,
+			Deleting:         !agent.DeletionTimestamp.IsZero(),
+			DeploymentReady:  agent.Status.Ready,
+			WorkerReachable:  false,
+			LastSyncTime:     lastSync,
+			UnreachableSince: unreachableSince,
+		})
 		meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
 			Type:    kubeadpv1alpha1.ConditionTypeWorkerReachable,
 			Status:  metav1.ConditionFalse,
 			Reason:  "WorkerUnreachable",
 			Message: err.Error(),
 		})
+		if dec.SyncStale {
+			meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
+				Type:    kubeadpv1alpha1.ConditionTypeWorkerSyncStale,
+				Status:  metav1.ConditionTrue,
+				Reason:  kubeadpv1alpha1.ReasonWorkerSyncStale,
+				Message: "Worker sync is stale while worker is unreachable",
+			})
+		}
 		if agent.Status.Worker == nil {
 			agent.Status.Worker = &kubeadpv1alpha1.WorkerStatus{}
 		}
 		agent.Status.Worker.Ready = false
-		return 5 * time.Second, nil
+		return dec.RequeueAfter, nil
 	}
 
 	meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
@@ -66,17 +105,26 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 		Reason:  "WorkerReachable",
 		Message: "Worker responded to /api/v1/info",
 	})
+	meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
+		Type:    kubeadpv1alpha1.ConditionTypeWorkerSyncStale,
+		Status:  metav1.ConditionFalse,
+		Reason:  kubeadpv1alpha1.ReasonWorkerSyncFresh,
+		Message: "Worker sync is fresh",
+	})
 
 	if agent.Status.Worker == nil {
 		agent.Status.Worker = &kubeadpv1alpha1.WorkerStatus{}
 	}
 
-	now := metav1.Now()
+	now := metav1.NewTime(nowTime)
 	agent.Status.Worker.LastSyncTime = &now
 	agent.Status.Worker.Ready = true
 
 	// Parse server info snapshot
 	if info != nil {
+		if info.BootID != "" {
+			agent.Status.Worker.BootID = info.BootID
+		}
 		if srv, ok := info.Server["version"].(string); ok {
 			agent.Status.Worker.Version = srv
 		}
@@ -92,22 +140,22 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 			}
 			agent.Status.Worker.Capacity.Running = int32(runMap)
 		}
-		if diskMap, ok := info.Disk["total_bytes"].(float64); ok {
-			if agent.Status.Worker.Disk == nil {
-				agent.Status.Worker.Disk = &kubeadpv1alpha1.WorkerDiskStatus{}
-			}
-			agent.Status.Worker.Disk.TotalBytes = int64(diskMap)
+		if disk := workspaceDisk(info.Disk); disk != nil {
+			agent.Status.Worker.Disk = disk
 		}
-		if diskFree, ok := info.Disk["free_bytes"].(float64); ok {
-			if agent.Status.Worker.Disk == nil {
-				agent.Status.Worker.Disk = &kubeadpv1alpha1.WorkerDiskStatus{}
-			}
-			agent.Status.Worker.Disk.FreeBytes = int64(diskFree)
-		}
+		agent.Status.Worker.Instructions = instructionsStatusFromInfo(info.Instructions)
+
+		// Report the global-instructions state on the Agent as a condition.
+		syncInstructionsCondition(r, agent, info.Instructions)
 	}
 
+	// Report mounts and environment variables that a job sandbox cannot see.
+	r.syncMountVisibilityCondition(ctx, agent)
+
 	// 2. Capabilities
-	if caps, err := client.Capabilities(ctx); err == nil && caps != nil {
+	syncCtx, cancelSync := context.WithTimeout(ctx, workerCallTimeout)
+	defer cancelSync()
+	if caps, err := wclient.Capabilities(syncCtx); err == nil && caps != nil {
 		var list []kubeadpv1alpha1.WorkerCapability
 		for _, c := range caps.Capabilities {
 			list = append(list, kubeadpv1alpha1.WorkerCapability{
@@ -121,7 +169,7 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 	}
 
 	// 3. Models (capped at 200)
-	if mods, err := client.Models(ctx); err == nil && mods != nil {
+	if mods, err := wclient.Models(syncCtx); err == nil && mods != nil {
 		var modelNames []string
 		for i, m := range mods {
 			if i >= 200 {
@@ -133,7 +181,7 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 	}
 
 	// 4. Quota
-	if q, err := client.Quota(ctx, false); err == nil && q != nil {
+	if q, err := wclient.Quota(syncCtx, false); err == nil && q != nil {
 		var buckets []kubeadpv1alpha1.WorkerQuotaStatus
 		for _, b := range q.Buckets {
 			buckets = append(buckets, kubeadpv1alpha1.WorkerQuotaStatus{
@@ -144,15 +192,23 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 		agent.Status.Worker.Quota = buckets
 
 		// Mirror the provider quota snapshot (buckets plus windows/decision) into
-		// agent.status.quota when the Agent has a provider quota configured. The
-		// dashboard and REST API read this cached copy; nothing ever refreshes it.
+		// agent.status.quota when the Agent (or its template) has a provider quota configured.
+		// The dashboard and REST API read this cached copy; nothing ever refreshes it.
+		var quotaProvider *kubeadpv1alpha1.QuotaProvider
 		if agent.Spec.Quota != nil && agent.Spec.Quota.Provider != nil {
-			agent.Status.Quota = mirrorQuotaStatus(q, agent.Spec.Quota.Provider, time.Now())
+			quotaProvider = agent.Spec.Quota.Provider
+		} else if agent.Spec.TemplateRef != nil {
+			if cfg, cfgErr := ResolveAgentConfigFromTemplate(ctx, r.Client, agent); cfgErr == nil && cfg.quota != nil {
+				quotaProvider = cfg.quota.Provider
+			}
+		}
+		if quotaProvider != nil {
+			agent.Status.Quota = mirrorQuotaStatus(q, quotaProvider, nowTime)
 		}
 	}
 
 	// 5. Projects
-	if projs, err := client.Projects(ctx); err == nil && projs != nil {
+	if projs, err := wclient.Projects(syncCtx); err == nil && projs != nil {
 		var list []kubeadpv1alpha1.WorkerProjectStatus
 		for _, p := range projs {
 			list = append(list, kubeadpv1alpha1.WorkerProjectStatus{
@@ -166,7 +222,7 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 	}
 
 	// 6. Auth status
-	if auth, err := client.AuthStatus(ctx); err == nil && auth != nil {
+	if auth, err := wclient.AuthStatus(syncCtx); err == nil && auth != nil {
 		if agent.Status.Worker.Auth == nil {
 			agent.Status.Worker.Auth = &kubeadpv1alpha1.WorkerAuthStatus{}
 		}
@@ -178,12 +234,162 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 	}
 
 	// 7. Remote control status
-	if rc, err := client.RemoteControlStatus(ctx); err == nil && rc != nil {
+	if rc, err := wclient.RemoteControlStatus(syncCtx); err == nil && rc != nil {
 		agent.Status.Worker.RemoteControl = &kubeadpv1alpha1.WorkerRemoteControlStatus{
 			Enabled: rc.Enabled,
 			State:   rc.Status,
 		}
 	}
 
+	if info != nil && info.BootID != "" && observedBootID != "" && info.BootID != observedBootID {
+		logger.Info("worker boot_id changed", "agent", agent.Name, "oldBootId", observedBootID, "newBootId", info.BootID)
+		if r.Recorder != nil {
+			r.Recorder.Eventf(agent, nil, corev1.EventTypeWarning, "WorkerBootIDChanged", "WorkerSync",
+				"Worker boot_id changed from %s to %s", observedBootID, info.BootID)
+		}
+	}
+
 	return 30 * time.Second, nil
+}
+
+// workspaceDisk reads the workspace volume usage from the worker's info
+// snapshot, which reports one entry per sampled path
+// ({"workspace_root": {"total_bytes", "available_bytes", ...}, ...}).
+func workspaceDisk(disk map[string]any) *kubeadpv1alpha1.WorkerDiskStatus {
+	root, ok := disk["workspace_root"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	total, totalOK := root["total_bytes"].(float64)
+	free, freeOK := root["available_bytes"].(float64)
+	if !totalOK || !freeOK {
+		return nil
+	}
+	return &kubeadpv1alpha1.WorkerDiskStatus{TotalBytes: int64(total), FreeBytes: int64(free)}
+}
+
+// instructionsStatusFromInfo mirrors the worker's global-instructions state
+// (from its /api/v1/info "instructions" section) into the Agent status. File
+// contents are never mirrored, only state, path, reason and size.
+func instructionsStatusFromInfo(info map[string]any) *kubeadpv1alpha1.WorkerInstructionsStatus {
+	if len(info) == 0 {
+		return nil
+	}
+	st := &kubeadpv1alpha1.WorkerInstructionsStatus{
+		State:  stringValue(info["state"]),
+		Path:   stringValue(info["path"]),
+		Reason: stringValue(info["reason"]),
+	}
+	if n, ok := numericValue(info["size_bytes"]); ok {
+		st.SizeBytes = n
+	}
+	if st.State == "" && st.Path == "" && st.Reason == "" && st.SizeBytes == 0 {
+		return nil
+	}
+	return st
+}
+
+// syncInstructionsCondition reflects the worker's global-instructions state as
+// the InstructionsLoaded condition: True when the worker loaded the file; False
+// with reason NotConfigured (informational, no event) when nothing is
+// configured; False with reason Missing plus a Warning event when instructions
+// were configured but are missing or unreadable.
+func syncInstructionsCondition(r *AgentReconciler, agent *kubeadpv1alpha1.Agent, info map[string]any) {
+	state := stringValue(info["state"])
+	path := stringValue(info["path"])
+	reason := stringValue(info["reason"])
+
+	cond := metav1.Condition{Type: kubeadpv1alpha1.ConditionTypeInstructionsLoaded}
+	switch state {
+	case "loaded":
+		size := int64(0)
+		if n, ok := numericValue(info["size_bytes"]); ok {
+			size = n
+		}
+		cond.Status = metav1.ConditionTrue
+		cond.Reason = kubeadpv1alpha1.ReasonInstructionsLoaded
+		cond.Message = fmt.Sprintf("Worker loaded global instructions from %s (%d bytes)", path, size)
+	case "", "not_configured":
+		cond.Status = metav1.ConditionFalse
+		cond.Reason = kubeadpv1alpha1.ReasonInstructionsNotConfigured
+		cond.Message = "No global instructions are configured for this worker; jobs run without a global instructions block"
+		meta.SetStatusCondition(&agent.Status.Conditions, cond)
+		return
+	default: // "missing" or "unreadable"
+		cond.Status = metav1.ConditionFalse
+		cond.Reason = kubeadpv1alpha1.ReasonInstructionsMissing
+		if reason != "" {
+			cond.Message = fmt.Sprintf("Global instructions are configured but %s at %s (%s)", state, path, reason)
+		} else {
+			cond.Message = fmt.Sprintf("Global instructions are configured but %s at %s", state, path)
+		}
+	}
+
+	prev := meta.FindStatusCondition(agent.Status.Conditions, kubeadpv1alpha1.ConditionTypeInstructionsLoaded)
+	newlyMissing := !(prev != nil && prev.Status == metav1.ConditionFalse && prev.Reason == kubeadpv1alpha1.ReasonInstructionsMissing)
+	meta.SetStatusCondition(&agent.Status.Conditions, cond)
+	if cond.Status == metav1.ConditionFalse && cond.Reason == kubeadpv1alpha1.ReasonInstructionsMissing && newlyMissing {
+		if r.Recorder != nil {
+			r.Recorder.Eventf(agent, nil, corev1.EventTypeWarning, "InstructionsMissing", "WorkerSync",
+				"Global instructions %s: %s", state, cond.Message)
+		}
+	}
+}
+
+// syncMountVisibilityCondition inspects the resolved Agent configuration for
+// mounts and environment variables a job sandbox cannot see, and reports the
+// result as the MountsVisible condition.
+func (r *AgentReconciler) syncMountVisibilityCondition(ctx context.Context, agent *kubeadpv1alpha1.Agent) {
+	logger := log.FromContext(ctx)
+	cfg, err := ResolveAgentConfigFromTemplate(ctx, r.Client, agent)
+	if err != nil {
+		logger.Error(err, "unable to resolve agent config for mount visibility check", "agent", agent.Name)
+		return
+	}
+	findings := detectMountVisibility(cfg)
+
+	cond := metav1.Condition{Type: kubeadpv1alpha1.ConditionTypeMountsVisible}
+	if len(findings) == 0 {
+		cond.Status = metav1.ConditionTrue
+		cond.Reason = kubeadpv1alpha1.ReasonMountsVisible
+		cond.Message = "All mounted files and environment variables are visible to jobs"
+		meta.SetStatusCondition(&agent.Status.Conditions, cond)
+		return
+	}
+	cond.Status = metav1.ConditionFalse
+	cond.Reason = kubeadpv1alpha1.ReasonMountsVisibleInvisible
+	cond.Message = "Some mounted files or environment variables are invisible to jobs: " + strings.Join(findings, "; ")
+
+	prev := meta.FindStatusCondition(agent.Status.Conditions, kubeadpv1alpha1.ConditionTypeMountsVisible)
+	newlyInvisible := !(prev != nil && prev.Status == metav1.ConditionFalse && prev.Reason == kubeadpv1alpha1.ReasonMountsVisibleInvisible)
+	meta.SetStatusCondition(&agent.Status.Conditions, cond)
+	if newlyInvisible {
+		if r.Recorder != nil {
+			r.Recorder.Eventf(agent, nil, corev1.EventTypeWarning, "MountsInvisible", "WorkerSync",
+				"%d mount(s) or env var(s) are invisible to job sandboxes", len(findings))
+		}
+	}
+}
+
+// stringValue returns the string value of a JSON map entry without a bool ok.
+func stringValue(v any) string {
+	s, _ := v.(string)
+	return s
+}
+
+// numericValue returns the int64 value of a JSON map entry that may be a
+// float64 (JSON numbers) or an int.
+func numericValue(v any) (int64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return int64(n), true
+	case int:
+		return int64(n), true
+	case int64:
+		return n, true
+	case json.Number:
+		i, err := n.Int64()
+		return i, err == nil
+	}
+	return 0, false
 }

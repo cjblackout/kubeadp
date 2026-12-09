@@ -158,5 +158,3 @@ OpenCode has 60+ community plugins. Some popular ones for kubeadp:
 | Gentleman | `plugin-gentleman` | Animated ASCII mascot during busy states (TUI) |
 | Memory | `@anthropics/agent-memory` | Persistent memory across sessions |
 | Context Pruning | `opencode-dcp` | Optimize token consumption |
-
-See the [OpenCode Ecosystem Research](https://github.com/cjblackout/kubeadp/blob/main/docs/opencode-ecosystem-research.md) for a full catalog.

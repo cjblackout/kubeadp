@@ -551,7 +551,6 @@ export const handlers = [
       name: (body.name as string) || `sess-${Date.now()}`,
       namespace: namespace as string,
       agentName: (body.agentName as string) || 'orchestrator-agent',
-      engine: body.engine as string,
       phase: 'Pending',
       paused: false,
       controlled: false,

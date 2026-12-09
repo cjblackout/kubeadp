@@ -6,7 +6,7 @@
 //!   `SessionControl::pty_input` under the shared writer lock.
 //! - `opencode` (server-backed): spawns a per-attachment `opencode attach` child
 //!   in a fresh PTY and kills its process group on detach.
-//! - `agy` (`pty-interactive`, fallback `stream-json`): attaches to the
+//! - `antigravity` (`pty-interactive`, fallback `stream-json`): attaches to the
 //!   supervised PTY master via `PtyBroadcaster` (non-blocking fan-out) and
 //!   writes `rw` input/resize to `SessionControl::pty_input` under the shared
 //!   writer lock; falls back to `stream-json` when interactive launch is
@@ -15,7 +15,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -110,7 +110,7 @@ impl AttachTransport {
 
 /// Pure spawn plan for an `agy --conversation <id>` interactive TUI.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AgyInteractivePlan {
+pub struct AntigravityInteractivePlan {
     pub program: PathBuf,
     pub args: Vec<String>,
     pub env: HashMap<String, String>,
@@ -118,35 +118,34 @@ pub struct AgyInteractivePlan {
 }
 
 /// Builds the `agy --conversation <id>` spawn plan without spawning any process.
-pub fn build_agy_interactive_plan(
-    agy_binary: &Path,
+pub fn build_antigravity_interactive_plan(
+    antigravity_binary: &Path,
     conversation_id: &str,
     workdir: &Path,
     base_env: &HashMap<String, String>,
-) -> AgyInteractivePlan {
+) -> AntigravityInteractivePlan {
     let mut env = base_env.clone();
     env.insert("TERM".to_string(), "xterm-256color".to_string());
-    AgyInteractivePlan {
-        program: agy_binary.to_path_buf(),
+    AntigravityInteractivePlan {
+        program: antigravity_binary.to_path_buf(),
         args: vec!["--conversation".to_string(), conversation_id.to_string()],
         env,
         workdir: workdir.to_path_buf(),
     }
 }
 
-/// Returns whether the `agy` `pty-interactive` transport is enabled by config/env.
-pub fn agy_interactive_enabled() -> bool {
-    std::env::var("KUBEADP_AGY_PTY_INTERACTIVE")
+/// Returns whether the `antigravity` `pty-interactive` transport is enabled by config/env.
+pub fn antigravity_interactive_enabled() -> bool {
+    std::env::var("KUBEADP_ANTIGRAVITY_PTY_INTERACTIVE")
         .map(|v| v != "0" && !v.eq_ignore_ascii_case("false"))
         .unwrap_or(true)
 }
 
-/// Probes whether `agy_binary` supports `--conversation` for interactive TUI attach.
-pub fn probe_agy_interactive(agy_binary: &Path) -> bool {
-    let Ok(output) = std::process::Command::new(agy_binary)
-        .arg("--help")
-        .output()
-    else {
+/// Probes whether `antigravity_binary` supports `--conversation` for interactive TUI attach.
+pub fn probe_antigravity_interactive(antigravity_binary: &Path) -> bool {
+    let mut cmd = std::process::Command::new(antigravity_binary);
+    cmd.arg("--help");
+    let Ok(output) = crate::core::reaper::output_tracked(&mut cmd) else {
         return false;
     };
     if !output.status.success() {
@@ -158,17 +157,17 @@ pub fn probe_agy_interactive(agy_binary: &Path) -> bool {
 }
 
 /// Selects the attach transport for `engine`, falling back to `stream-json`
-/// for `agy` when interactive launch is disabled or unavailable.
+/// for `antigravity` when interactive launch is disabled or unavailable.
 pub fn select_attach_transport(
     engine: &str,
-    agy_interactive_enabled: bool,
-    agy_interactive_available: bool,
+    antigravity_interactive_enabled: bool,
+    antigravity_interactive_available: bool,
 ) -> Result<AttachTransport, &'static str> {
     match engine {
-        "" | "claude" => Ok(AttachTransport::PtyRemoteControl),
+        "" | "claude-code" => Ok(AttachTransport::PtyRemoteControl),
         "opencode" => Ok(AttachTransport::OpencodeAttach),
-        "agy" => {
-            if agy_interactive_enabled && agy_interactive_available {
+        "antigravity" => {
+            if antigravity_interactive_enabled && antigravity_interactive_available {
                 Ok(AttachTransport::PtyInteractive)
             } else {
                 Ok(AttachTransport::StreamJson)
@@ -367,14 +366,28 @@ pub async fn attach_session(
         );
     };
 
-    let engine = control.config.engine.as_deref().unwrap_or("");
-    let agy_available = if engine == "agy" && agy_interactive_enabled() {
-        probe_agy_interactive(&control.config.agy_binary)
+    // The runtime engine is always the Agent's engine (engine isolation): it
+    // is seeded into the session state at spawn. Read it from there -- there
+    // is no per-session engine on the config to fall back to.
+    let runtime_engine = state
+        .supervisor_state
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .sessions
+        .get(&name)
+        .and_then(|s| s.engine.clone())
+        .unwrap_or_default();
+    let engine = runtime_engine.as_str();
+    let antigravity_available = if engine == "antigravity" && antigravity_interactive_enabled() {
+        probe_antigravity_interactive(&control.config.antigravity_binary)
     } else {
         false
     };
-    let transport = match select_attach_transport(engine, agy_interactive_enabled(), agy_available)
-    {
+    let transport = match select_attach_transport(
+        engine,
+        antigravity_interactive_enabled(),
+        antigravity_available,
+    ) {
         Ok(t) => t,
         Err(_) => {
             return error_response(
@@ -485,17 +498,28 @@ pub async fn attach_session(
 struct OpencodeChildGuard {
     pid: u32,
     start_time: Option<u64>,
+    stop: Arc<AtomicBool>,
+    child: Option<std::process::Child>,
+    reader: Option<std::thread::JoinHandle<()>>,
     _pty: Pty,
 }
 
 impl Drop for OpencodeChildGuard {
     fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
         let _ = kill_process_group_with_grace(
             self.pid,
             self.start_time,
             Duration::from_secs(2),
             Duration::from_secs(2),
         );
+        if let Some(mut c) = self.child.take() {
+            let _ = c.wait();
+        }
+        // Join the reader thread before `_pty` drops and closes `master_fd`.
+        if let Some(h) = self.reader.take() {
+            let _ = h.join();
+        }
     }
 }
 
@@ -534,7 +558,7 @@ async fn handle_ws(
         Arc<Mutex<PtyInput>>,
         Option<OpencodeChildGuard>,
     ) = if let Some(plan) = opencode_plan {
-        let pty = match Pty::open() {
+        let mut pty = match Pty::open() {
             Ok(p) => p,
             Err(e) => {
                 let _ = socket
@@ -565,17 +589,20 @@ async fn handle_ws(
                 return;
             }
         };
+        pty.close_slave();
         let pid = child.id();
         let start_time = crate::core::job::get_process_start_time(pid);
         let child_pty_input = Arc::new(Mutex::new(PtyInput::new(pty.master)));
         let broadcaster = Arc::new(PtyBroadcaster::default());
         let rx = broadcaster.subscribe();
         let master_fd = pty.master;
-        std::thread::Builder::new()
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_reader = Arc::clone(&stop);
+        let reader = std::thread::Builder::new()
             .name(format!("opencode-attach-{name}"))
             .spawn(move || {
                 let mut buf = [0u8; 4096];
-                loop {
+                while !stop_reader.load(Ordering::Relaxed) {
                     match poll_and_read_pty(master_fd, &mut buf, 100) {
                         Ok(Some(0)) | Err(_) => break,
                         Ok(Some(n)) => broadcaster.broadcast(&buf[..n]),
@@ -587,6 +614,9 @@ async fn handle_ws(
         let child_guard = OpencodeChildGuard {
             pid,
             start_time,
+            stop,
+            child: Some(child),
+            reader,
             _pty: pty,
         };
         (rx, child_pty_input, Some(child_guard))
@@ -792,7 +822,7 @@ mod tests {
             Ok(AttachTransport::PtyRemoteControl)
         );
         assert_eq!(
-            select_attach_transport("claude", true, true),
+            select_attach_transport("claude-code", true, true),
             Ok(AttachTransport::PtyRemoteControl)
         );
         assert_eq!(
@@ -800,15 +830,15 @@ mod tests {
             Ok(AttachTransport::OpencodeAttach)
         );
         assert_eq!(
-            select_attach_transport("agy", true, true),
+            select_attach_transport("antigravity", true, true),
             Ok(AttachTransport::PtyInteractive)
         );
         assert_eq!(
-            select_attach_transport("agy", false, true),
+            select_attach_transport("antigravity", false, true),
             Ok(AttachTransport::StreamJson)
         );
         assert_eq!(
-            select_attach_transport("agy", true, false),
+            select_attach_transport("antigravity", true, false),
             Ok(AttachTransport::StreamJson)
         );
         assert_eq!(
@@ -818,16 +848,16 @@ mod tests {
     }
 
     #[test]
-    fn agy_interactive_plan_builds_expected_argv_and_env() {
+    fn antigravity_interactive_plan_builds_expected_argv_and_env() {
         let mut base_env = HashMap::new();
         base_env.insert("FOO".to_string(), "bar".to_string());
-        let plan = build_agy_interactive_plan(
-            Path::new("/usr/local/bin/agy"),
+        let plan = build_antigravity_interactive_plan(
+            Path::new("/usr/local/bin/antigravity"),
             "conv-123",
             Path::new("/workspace/proj"),
             &base_env,
         );
-        assert_eq!(plan.program, PathBuf::from("/usr/local/bin/agy"));
+        assert_eq!(plan.program, PathBuf::from("/usr/local/bin/antigravity"));
         assert_eq!(plan.args, vec!["--conversation", "conv-123"]);
         assert_eq!(
             plan.env.get("TERM").map(String::as_str),
@@ -869,26 +899,29 @@ mod tests {
     }
 
     #[test]
-    fn probe_agy_interactive_with_fake_binary_scripts() {
+    fn probe_antigravity_interactive_with_fake_binary_scripts() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("agy-probe-test-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("antigravity-probe-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
 
-        let ok_bin = dir.join("agy-ok");
+        let ok_bin = dir.join("antigravity-ok");
         std::fs::write(
             &ok_bin,
             "#!/bin/sh\necho 'usage: agy --conversation <id>'\n",
         )
         .unwrap();
         std::fs::set_permissions(&ok_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(probe_agy_interactive(&ok_bin));
+        assert!(probe_antigravity_interactive(&ok_bin));
 
-        let no_flag_bin = dir.join("agy-no-flag");
+        let no_flag_bin = dir.join("antigravity-no-flag");
         std::fs::write(&no_flag_bin, "#!/bin/sh\necho 'usage: agy --print'\n").unwrap();
         std::fs::set_permissions(&no_flag_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(!probe_agy_interactive(&no_flag_bin));
+        assert!(!probe_antigravity_interactive(&no_flag_bin));
 
-        assert!(!probe_agy_interactive(&dir.join("missing-agy")));
+        assert!(!probe_antigravity_interactive(
+            &dir.join("missing-antigravity")
+        ));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
