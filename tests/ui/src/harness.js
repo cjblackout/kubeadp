@@ -66,22 +66,22 @@ function createHarness(section, knownDefects, opts = {}) {
   }
 
   async function loginWithToken(page, baseUrl, token) {
+    // Seed the token the way the app reads it on boot, so every later navigation
+    // of this page starts signed in.
+    await page.addInitScript((t) => {
+      try {
+        localStorage.setItem('kubeadp.token', t);
+      } catch {
+        /* storage unavailable */
+      }
+    }, token);
     await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
-    const tokenBtn = page.getByRole('button', { name: /Use a Kubernetes bearer token instead/i });
     const signedIn = page.locator('a[href="/jobs"]').first();
-    // Wait for the app to decide: the sign-in form or the signed-in shell.
-    await Promise.race([
-      tokenBtn.waitFor({ state: 'visible', timeout: 20000 }).catch(() => {}),
-      signedIn.waitFor({ state: 'visible', timeout: 20000 }).catch(() => {}),
-    ]);
-    if (await tokenBtn.isVisible().catch(() => false)) {
-      await tokenBtn.click();
-      const input = page.locator('input[type="password"], input[name="token"], input[placeholder*="token" i]').first();
-      await input.fill(token);
-      await page.getByRole('button', { name: /Sign in/i }).click();
-      await signedIn.waitFor({ state: 'visible', timeout: 20000 });
+    await signedIn.waitFor({ state: 'visible', timeout: 20000 }).catch(() => {});
+    if (!(await signedIn.isVisible().catch(() => false))) {
+      const text = await page.locator('body').innerText().catch(() => '');
+      throw new Error(`login did not reach the signed-in dashboard; page is at ${page.url()} showing: ${text.replace(/\s+/g, ' ').slice(0, 300)}`);
     }
-    assert(await signedIn.isVisible().catch(() => false), 'login did not reach the signed-in dashboard');
   }
 
   async function waitForClientURL(page, predicate, timeout = 15000) {
