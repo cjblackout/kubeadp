@@ -540,20 +540,16 @@ impl Engine for OpenCodeEngine {
     fn auth_status(&self, config: &crate::core::config::Config) -> Result<bool, EngineError> {
         let program = self.configured_program(config);
         let mut cmd = std::process::Command::new(&program);
-        let output = cmd
-            .arg("auth")
+        cmd.arg("auth")
             .arg("list")
             .arg("--pure")
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .output()
-            .map_err(|e| {
-                EngineError::Internal(format!(
-                    "failed to run `{} auth list --pure`: {e}",
-                    program.display()
-                ))
-            })?;
+            .stdin(std::process::Stdio::null());
+        let output = crate::core::reaper::output_tracked(&mut cmd).map_err(|e| {
+            EngineError::Internal(format!(
+                "failed to run `{} auth list --pure`: {e}",
+                program.display()
+            ))
+        })?;
         if !output.status.success() {
             return Ok(false);
         }
@@ -1285,6 +1281,7 @@ fn run_opencode_models_bounded(
     }
     let mut child = cmd.spawn().map_err(|_| ())?;
     let pid = child.id();
+    let tracked = crate::core::reaper::TrackedChild::new(pid);
     let mut stdout_pipe = child.stdout.take();
     let deadline = std::time::Instant::now() + opencode_models_timeout();
     let status = loop {
@@ -1302,7 +1299,10 @@ fn run_opencode_models_bounded(
                 }
                 std::thread::sleep(std::time::Duration::from_millis(25));
             }
-            Err(_) => break None,
+            Err(e) => match tracked.recover_echild(&e) {
+                Some(st) => break Some(st),
+                None => break None,
+            },
         }
     };
     let Some(st) = status else {

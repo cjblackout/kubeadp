@@ -143,10 +143,9 @@ pub fn antigravity_interactive_enabled() -> bool {
 
 /// Probes whether `antigravity_binary` supports `--conversation` for interactive TUI attach.
 pub fn probe_antigravity_interactive(antigravity_binary: &Path) -> bool {
-    let Ok(output) = std::process::Command::new(antigravity_binary)
-        .arg("--help")
-        .output()
-    else {
+    let mut cmd = std::process::Command::new(antigravity_binary);
+    cmd.arg("--help");
+    let Ok(output) = crate::core::reaper::output_tracked(&mut cmd) else {
         return false;
     };
     if !output.status.success() {

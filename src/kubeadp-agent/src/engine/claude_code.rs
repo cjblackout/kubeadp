@@ -847,9 +847,9 @@ impl Engine for ClaudeCodeEngine {
 
     fn auth_status(&self, config: &crate::core::config::Config) -> Result<bool, EngineError> {
         let program = self.configured_program(config);
-        let out = std::process::Command::new(&program)
-            .args(["auth", "status"])
-            .output()
+        let mut cmd = std::process::Command::new(&program);
+        cmd.args(["auth", "status"]);
+        let out = crate::core::reaper::output_tracked(&mut cmd)
             .map_err(|e| EngineError::Internal(format!("claude auth status failed: {e}")))?;
         Ok(out.status.success())
     }

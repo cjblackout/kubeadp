@@ -848,9 +848,9 @@ pub(crate) fn stop_remote_control_daemon(
     pid_path: &Path,
 ) -> Result<crate::core::output::CommandOutput, EngineError> {
     if let Some(pid) = read_alive_pid(pid_path) {
-        let _ = std::process::Command::new("kill")
-            .args(["-TERM", &pid.to_string()])
-            .status();
+        let mut cmd = std::process::Command::new("kill");
+        cmd.args(["-TERM", &pid.to_string()]);
+        let _ = crate::core::reaper::status_tracked(&mut cmd);
     }
     let _ = std::fs::remove_file(pid_path);
     let mut out = crate::core::output::CommandOutput::new(serde_json::json!({
@@ -876,9 +876,9 @@ pub(crate) fn status_remote_control_daemon(
 fn read_alive_pid(pid_path: &Path) -> Option<u32> {
     let raw = std::fs::read_to_string(pid_path).ok()?;
     let pid: u32 = raw.trim().parse().ok()?;
-    let ok = std::process::Command::new("kill")
-        .args(["-0", &pid.to_string()])
-        .status()
+    let mut cmd = std::process::Command::new("kill");
+    cmd.args(["-0", &pid.to_string()]);
+    let ok = crate::core::reaper::status_tracked(&mut cmd)
         .map(|s| s.success())
         .unwrap_or(false);
     if ok {

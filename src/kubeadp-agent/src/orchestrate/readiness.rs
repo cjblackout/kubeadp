@@ -98,6 +98,7 @@ pub fn claude_readiness(
         Ok(c) => c,
         Err(e) => return (false, format!("binary-broken ({})", e)),
     };
+    let tracked = crate::core::reaper::TrackedChild::new(child.id());
 
     // Helper: kill + reap child before returning.
     // We use a macro so the borrow checker is satisfied for each early return.
@@ -126,6 +127,11 @@ pub fn claude_readiness(
             }
             Ok(None) => thread::sleep(Duration::from_millis(50)),
             Err(e) => {
+                if let Some(status) = tracked.recover_echild(&e) {
+                    exited = true;
+                    exit_status = Some(status);
+                    break;
+                }
                 kill_and_wait!(child);
                 return (false, format!("binary-broken ({})", e));
             }

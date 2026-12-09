@@ -711,4 +711,36 @@ mod tests {
             orphan_reap_count()
         );
     }
+
+    #[test]
+    fn tracked_helpers_survive_hundreds_of_fast_exits_under_reaper() {
+        let _lock = lock_proc_child_tests();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_flag = std::sync::Arc::clone(&stop);
+        let reaper_thread = std::thread::spawn(move || {
+            while !stop_flag.load(std::sync::atomic::Ordering::SeqCst) {
+                let _ = reap_round();
+            }
+        });
+
+        for i in 0..200u32 {
+            let expected = (i % 7) as i32;
+            let mut cmd = std::process::Command::new("sh");
+            cmd.arg("-c").arg(format!("exit {expected}"));
+            if i % 2 == 0 {
+                let out = output_tracked(&mut cmd).unwrap_or_else(|e| {
+                    panic!("output_tracked iteration {i} failed (unexpected ECHILD?): {e}")
+                });
+                assert_eq!(out.status.code(), Some(expected));
+            } else {
+                let status = status_tracked(&mut cmd).unwrap_or_else(|e| {
+                    panic!("status_tracked iteration {i} failed (unexpected ECHILD?): {e}")
+                });
+                assert_eq!(status.code(), Some(expected));
+            }
+        }
+
+        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        reaper_thread.join().expect("reaper test thread panicked");
+    }
 }
