@@ -176,7 +176,7 @@ test.describe('J1 job detail — actions', () => {
         fail(`precondition for retry: expected Completed/Failed, got ${before.phase}`);
       }
       await jobDetail.switchTab('overview');
-      await jobDetail.submitPromptModal('retry', 'j1-ui retry probe: re-run the job');
+      await jobDetail.submitPromptModal('retry', 'j1-ui retry probe: re-run the job scenario:j4_busy');
       const toast = await runner.toastText(/retried/i).catch(() => null);
       if (!toast) fail('no retry success toast after submitting the retry modal');
       await runner.waitFor(async () => {
@@ -207,10 +207,11 @@ test.describe('J1 job detail — actions', () => {
       if (!toast) fail('no kill success toast after confirming Kill');
       await runner.waitFor(async () => {
         const j = await rest.job(ns, name).catch(() => null);
-        return j && (j.phase === 'Failed' || (j.worker || {}).status === 'killed');
-      }, { timeout: 60000, message: 'kill to take effect (phase Failed / worker killed)' });
+        return j && (j.worker || {}).status === 'killed';
+      }, { timeout: 60000, message: 'kill to take effect (worker killed)' });
       const after = await rest.job(ns, name);
-      if (after.phase !== 'Failed') fail(`phase after kill is ${after.phase}, expected Failed`);
+      // A killed job ends Completed with worker status killed and a Stopped condition (J2-09).
+      if (after.phase !== 'Completed') fail(`phase after kill is ${after.phase}, expected Completed`);
       equal((after.worker || {}).status, 'killed', 'worker status after kill');
       const stopped = (after.conditions || []).find((c) => c.type === 'Stopped');
       if (!stopped || !stopped.status) fail('no Stopped condition (status True) after kill');
