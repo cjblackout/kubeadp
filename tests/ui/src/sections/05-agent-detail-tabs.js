@@ -44,7 +44,7 @@ async function runSection(page, h, ctx) {
   // The old global Sessions URL must redirect to the Agents list.
   await h.step('ui_legacy_sessions_url_redirects', async () => {
     await page.goto(`${ctx.baseUrl}/sessions`, { waitUntil: 'domcontentloaded' });
-    await page.waitForURL((url) => url.pathname === '/agents', { timeout: 15000 });
+    await h.waitForClientURL(page, (url) => url.pathname === '/agents');
   });
 }
 

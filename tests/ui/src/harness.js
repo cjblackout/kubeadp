@@ -69,6 +69,10 @@ function createHarness(section, knownDefects, opts = {}) {
     }
   }
 
+  async function waitForClientURL(page, predicate, timeout = 15000) {
+    await page.waitForURL(predicate, { timeout, waitUntil: 'commit' });
+  }
+
   return {
     section,
     cases,
@@ -79,6 +83,7 @@ function createHarness(section, knownDefects, opts = {}) {
     assert,
     guardStressName,
     loginWithToken,
+    waitForClientURL,
     result: () => ({ section, cases, consoleErrors: consoleErrors.length, networkFailures: networkFailures.length }),
   };
 }

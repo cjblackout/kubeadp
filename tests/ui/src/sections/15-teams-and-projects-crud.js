@@ -13,8 +13,8 @@ async function runSection(page, h, ctx) {
   for (const cid of teamCases) {
     await h.step(cid, async () => {
       await page.goto(`${ctx.baseUrl}/teams`, { waitUntil: 'domcontentloaded' });
-      const body = await page.locator('body').innerText();
-      h.assert(body.trim().length > 0, cid);
+      const heading = page.getByRole('heading', { name: /^Teams$/ }).first();
+      await heading.waitFor({ state: 'visible', timeout: 10000 });
     });
   }
 
@@ -28,8 +28,8 @@ async function runSection(page, h, ctx) {
   for (const cid of projCases) {
     await h.step(cid, async () => {
       await page.goto(`${ctx.baseUrl}/projects`, { waitUntil: 'domcontentloaded' });
-      const body = await page.locator('body').innerText();
-      h.assert(body.trim().length > 0, cid);
+      const heading = page.getByRole('heading', { name: /^Projects$/ }).first();
+      await heading.waitFor({ state: 'visible', timeout: 10000 });
     });
   }
 }

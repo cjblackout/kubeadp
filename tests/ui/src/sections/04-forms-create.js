@@ -27,7 +27,7 @@ async function runSection(page, h, ctx) {
   await h.step('ui_forms_create_session_redirects_to_agents', async () => {
     // Session creation moved into the Agent page; the old URL must redirect.
     await page.goto(`${ctx.baseUrl}/sessions/create`, { waitUntil: 'domcontentloaded' });
-    await page.waitForURL((url) => url.pathname.startsWith('/agents'), { timeout: 15000 });
+    await h.waitForClientURL(page, (url) => url.pathname.startsWith('/agents'));
     const body = await page.locator('body').innerText();
     h.assert(body.length > 20, 'Session create URL redirected to an agents page');
   });
