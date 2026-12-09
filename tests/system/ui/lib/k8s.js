@@ -167,6 +167,14 @@ const k8s = {
     return runKubectl(['-n', ns, 'exec', podName, '-c', 'kubeadp-agent', '--', 'sh', '-c', cmd]);
   },
 
+  podWorktreeFileExists(ns, podName, worktreeRoot, jobId, relPath) {
+    if (env.selfProof) return false;
+    const root = worktreeRoot.replace(/\/$/, '');
+    const rel = relPath.replace(/^\//, '');
+    const cmd = `test -f ${root}/.agent-jobs/*/${jobId}/${rel} && echo yes || echo no`;
+    return runKubectl(['-n', ns, 'exec', podName, '-c', 'kubeadp-agent', '--', 'sh', '-c', cmd]).trim() === 'yes';
+  },
+
   writePodWorktreeFile(ns, podName, worktreeRoot, jobId, relPath, content) {
     if (env.selfProof) return;
     const root = worktreeRoot.replace(/\/$/, '');

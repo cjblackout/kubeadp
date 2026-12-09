@@ -163,10 +163,9 @@ test.describe('J1 job detail — actions', () => {
       if (!afterRefusedContent) {
         fail(`tracked file ${trackedPath} disappeared from pod worktree after refused discard`);
       }
-      const pod = await k8s.jobPod(ns, name);
-      const p = `${(fx.worktree || '').replace(/\/$/, '')}/${untracked.path || untracked.name}`;
-      if (await k8s.podFileExists(ns, pod.metadata.name, p)) {
-        fail(`discarded file ${p} still present on the agent pod filesystem`);
+      const discarded = untracked.path || untracked.name;
+      if (k8s.podWorktreeFileExists(ns, serverPod.metadata.name, worktreeRoot, jobApi.jobId, discarded)) {
+        fail(`discarded file ${discarded} still present in the job worktree on the agent pod`);
       }
     }
 
