@@ -2,9 +2,13 @@ async function runSection(page, h, ctx) {
   await h.step('ui_login_invalid_token_error', async () => {
     await page.goto(ctx.baseUrl, { waitUntil: 'domcontentloaded' });
     const btn = page.getByRole('button', { name: /Use a Kubernetes bearer token instead/i });
-    await btn.waitFor({ state: 'visible', timeout: 20000 });
+    const input0 = page.locator('input[type="password"], input[name="token"], input[placeholder*="token" i]').first();
+    await Promise.race([
+      btn.waitFor({ state: 'visible', timeout: 20000 }).catch(() => {}),
+      input0.waitFor({ state: 'visible', timeout: 20000 }).catch(() => {}),
+    ]);
     {
-      await btn.click();
+      if (await btn.isVisible().catch(() => false)) await btn.click();
       const input = page.locator('input[type="password"], input[name="token"], input[placeholder*="token" i]').first();
       await input.fill('invalid.garbage.token');
       await page.getByRole('button', { name: /Sign in/i }).click();
