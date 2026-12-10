@@ -207,6 +207,7 @@ pub fn build_opencode_attach_plan(
     env.insert("TERM".to_string(), "xterm-256color".to_string());
     if let Some(pw) = password {
         if !pw.is_empty() {
+            env.insert("OPENCODE_PASSWORD".to_string(), pw.to_string());
             env.insert("OPENCODE_SERVER_PASSWORD".to_string(), pw.to_string());
         }
     }
@@ -421,7 +422,9 @@ pub async fn attach_session(
         let serve_state = serve::read_state(&state_file);
         match serve_state {
             Some(s) if s.ready && s.session_id.is_some() => {
-                let password = std::env::var("OPENCODE_SERVER_PASSWORD").ok();
+                let password = std::env::var("OPENCODE_PASSWORD")
+                    .or_else(|_| std::env::var("OPENCODE_SERVER_PASSWORD"))
+                    .ok();
                 let workdir = control.config.workdir.clone();
                 Some(build_opencode_attach_plan(
                     s.port,
@@ -774,6 +777,11 @@ mod tests {
         assert_eq!(
             plan.env.get("TERM").map(String::as_str),
             Some("xterm-256color")
+        );
+        assert_eq!(
+            plan.env.get("OPENCODE_PASSWORD").map(String::as_str),
+            Some("secret-pw"),
+            "OPENCODE_PASSWORD must be forwarded when set"
         );
         assert_eq!(
             plan.env.get("OPENCODE_SERVER_PASSWORD").map(String::as_str),

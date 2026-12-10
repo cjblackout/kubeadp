@@ -178,7 +178,7 @@ func TestBuildServerDeployment_ExplicitExecutorUsesKubeadpInit(t *testing.T) {
 		!strings.Contains(icCmd, "/tools/opencode") {
 		t.Errorf("kubeadp-init must copy kubeadp-agent, agent-run and opencode to /tools from the kubeadp image: %+v", podSpec.InitContainers[0])
 	}
-	// The prebaked @opencode-ai/plugin dependency tree must be copied to
+	// The prebaked @opencode/plugin dependency tree must be copied to
 	// /tools too, so an explicit-executor worker can seed ~/.config/opencode
 	// without a multi-minute npm install (the 15 s models probe would kill
 	// it mid-flight).

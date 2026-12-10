@@ -100,9 +100,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if slow_start_remaining() > 0:
             return
-        if self.path == "/session/status":
+        if self.path == "/api/session/active":
             return self._send(200, b"{}")
-        m = re.fullmatch(r"/session/(ses_[A-Za-z0-9_]+)", self.path)
+        m = re.fullmatch(r"/api/session/(ses_[A-Za-z0-9_]+)", self.path)
         if m:
             with lock:
                 known = m.group(1) in sessions
@@ -118,15 +118,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             body = json.loads(raw or b"{}")
         except ValueError:
             return self._send(400, b'{"_tag":"BadRequest"}')
-        if self.path == "/session":
-            if "permission" in body and not isinstance(body["permission"], list):
+        if self.path == "/api/session":
+            if "permissions" in body and not isinstance(body["permissions"], list):
                 return self._send(400, b'{"_tag":"BadRequest"}')
             with lock:
                 sid = "ses_fake%d" % (len(sessions) + 1)
                 sessions.add(sid)
             save_sessions()
             return self._send(200, json.dumps({"id": sid}).encode())
-        m = re.fullmatch(r"/session/(ses_[A-Za-z0-9_]+)/prompt_async", self.path)
+        m = re.fullmatch(r"/api/session/(ses_[A-Za-z0-9_]+)/prompt", self.path)
         if m:
             with lock:
                 if m.group(1) not in sessions:

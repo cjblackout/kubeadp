@@ -399,6 +399,7 @@ func (s *Server) setupRoutes() *chi.Mux {
 				wr.With(s.authzMiddleware).Get("/info", agentWorkerHandler.Info)
 				wr.With(s.authzMiddleware).Get("/capabilities", agentWorkerHandler.Capabilities)
 				wr.With(s.authzMiddleware).Get("/models", agentWorkerHandler.Models)
+				wr.With(s.authzMiddleware).Get("/logs", agentWorkerHandler.Logs)
 				wr.With(s.authzMiddleware).Get("/quota", agentWorkerHandler.Quota)
 				wr.With(s.authzMiddleware).Get("/projects", agentWorkerHandler.Projects)
 				wr.With(s.authzMiddleware).Get("/jobs", agentWorkerHandler.Jobs)

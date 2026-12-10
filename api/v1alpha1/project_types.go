@@ -74,6 +74,18 @@ type ProjectSpec struct {
 	// +listType=map
 	// +listMapKey=name
 	ExternalSecrets []ProjectExternalSecret `json:"externalSecrets,omitempty"`
+
+	// Hindsight configures Hindsight memory defaults for this Project.
+	// +optional
+	Hindsight *ProjectHindsight `json:"hindsight,omitempty"`
+}
+
+// ProjectHindsight configures Hindsight memory defaults for a Project or Session.
+type ProjectHindsight struct {
+	// Bank is the Hindsight memory bank name.
+	// +optional
+	// +kubebuilder:validation:MaxLength=64
+	Bank string `json:"bank,omitempty"`
 }
 
 // ProjectExternalSecret describes a Secret kept in sync from an external store by the External
@@ -157,6 +169,10 @@ type ProjectStatus struct {
 	// Agents are the Agents of the namespace the Project is attached to.
 	// +optional
 	Agents []string `json:"agents,omitempty"`
+
+	// HindsightBank is the effective default Hindsight memory bank for this Project.
+	// +optional
+	HindsightBank string `json:"hindsightBank,omitempty"`
 
 	// Conditions of the Project.
 	// +optional

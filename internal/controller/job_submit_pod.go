@@ -180,10 +180,14 @@ func buildJobSubmitCommand(job *kubeadpv1alpha1.Job, cfg agentConfig, serverURL,
 		}
 		if job.Spec.Hindsight.Bank != "" {
 			cmd = append(cmd, "--hindsight-bank", job.Spec.Hindsight.Bank)
+		} else if job.Status.HindsightBank != "" {
+			cmd = append(cmd, "--hindsight-bank", job.Status.HindsightBank)
 		}
 		if job.Spec.Hindsight.Query != "" {
 			cmd = append(cmd, "--hindsight-query", job.Spec.Hindsight.Query)
 		}
+	} else if job.Status.HindsightBank != "" {
+		cmd = append(cmd, "--hindsight-bank", job.Status.HindsightBank)
 	}
 	if job.Spec.FromWorktree != "" {
 		cmd = append(cmd, "--from-worktree", job.Spec.FromWorktree)

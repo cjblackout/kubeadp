@@ -677,6 +677,14 @@ type AgentStatus struct {
 	// +optional
 	Role AgentRole `json:"role,omitempty"`
 
+	// HindsightBank is the effective default Hindsight memory bank for this Agent.
+	// +optional
+	HindsightBank string `json:"hindsightBank,omitempty"`
+
+	// HindsightBankSource indicates where HindsightBank was resolved from (project, agent, worker).
+	// +optional
+	HindsightBankSource string `json:"hindsightBankSource,omitempty"`
+
 	// Orchestrator reports the operator-managed components of an orchestrator Agent.
 	// +optional
 	Orchestrator *OrchestratorStatus `json:"orchestrator,omitempty"`

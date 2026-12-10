@@ -141,6 +141,7 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/worker/info", Resource: "agents", Verb: "get", Subresource: "worker/info"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/worker/capabilities", Resource: "agents", Verb: "get", Subresource: "worker/capabilities"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/worker/models", Resource: "agents", Verb: "get", Subresource: "worker/models"},
+	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/worker/logs", Resource: "agents", Verb: "get", Subresource: "worker/logs"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/worker/quota", Resource: "agents", Verb: "get", Subresource: "worker/quota"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/worker/projects", Resource: "agents", Verb: "get", Subresource: "worker/projects"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/pods", Resource: "agents", Verb: "get", Subresource: "pods"},

@@ -757,6 +757,14 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              hindsightBank:
+                description: HindsightBank is the effective Hindsight memory bank for
+                  this Job.
+                type: string
+              hindsightBankSource:
+                description: HindsightBankSource indicates where HindsightBank was
+                  resolved from (explicit, project, agent, worker).
+                type: string
               jobId:
                 description: |-
                   JobID is the identifier of the worker job this Job is bound to. It is

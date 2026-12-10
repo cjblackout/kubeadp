@@ -101,6 +101,9 @@ func newJobLogsCmd() *cobra.Command {
 		namespace string
 		container string
 		follow    bool
+		plane     string
+		colorMode string
+		verbose   bool
 	)
 
 	cmd := &cobra.Command{
@@ -167,6 +170,9 @@ Examples:
 	cmd.Flags().StringVarP(&namespace, "namespace", "n", "", "Job namespace (defaults to current kubeconfig context)")
 	cmd.Flags().StringVarP(&container, "container", "c", "", "Container name (optional, defaults to pod default container)")
 	cmd.Flags().BoolVarP(&follow, "follow", "f", false, "Follow log output")
+	cmd.Flags().StringVar(&plane, "plane", "data", "Log plane to display (data, control, all)")
+	cmd.Flags().StringVar(&colorMode, "color", "auto", "Colorize output (auto, always, never)")
+	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "Show full tool call input/output")
 	return cmd
 }
 

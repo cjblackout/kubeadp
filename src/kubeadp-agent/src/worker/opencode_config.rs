@@ -274,10 +274,10 @@ fn merge_a2a_into_config(home: &Path, doc: &mut serde_json::Value) -> Option<Str
 }
 
 // ---------------------------------------------------------------------------
-// Prebaked @opencode-ai/plugin dependency seeding (prewarm, KA-97).
+// Prebaked @opencode/plugin dependency seeding (prewarm, KA-97).
 //
 // On a fresh worker pod the first opencode invocation installs
-// `@opencode-ai/plugin` (at the bundled opencode version) and its dependencies
+// `@opencode/plugin` (at the bundled opencode version) and its dependencies
 // into the opencode config dir (~/.config/opencode) via npm. That takes over a
 // minute; the first `opencode models` probe starts it and is killed after 15 s
 // mid-install, leaving half-installed temp directories, and the first job
@@ -406,7 +406,7 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
 
 /// The npm package opencode auto-installs into every config dir (the one this
 /// prewarm targets).
-const OPENCODE_PLUGIN_PKG: &str = "@opencode-ai/plugin";
+const OPENCODE_PLUGIN_PKG: &str = "@opencode/plugin";
 
 /// Whether the config dir already carries a complete dependency tree, in the
 /// sense opencode's own skip check cares about: the bundled plugin is present
@@ -421,7 +421,7 @@ fn deps_are_complete(config_dir: &Path) -> bool {
 }
 
 /// Seeds the opencode config dir from the shipped prebaked dependency tree so
-/// opencode finds `@opencode-ai/plugin` already installed and skips its
+/// opencode finds `@opencode/plugin` already installed and skips its
 /// multi-minute npm install (see the prewarm note at the top of this section).
 ///
 /// Concurrency-safe and idempotent:
@@ -486,7 +486,7 @@ pub fn seed_opencode_deps(home: &Path) -> Result<bool, String> {
     }
 
     // package-lock.json: refresh from the shipped lock so it records
-    // @opencode-ai/plugin (opencode's checkDirty then finds it locked and does
+    // @opencode/plugin (opencode's checkDirty then finds it locked and does
     // no reify). The lock is an install artifact, not user content, so it is
     // refreshed whenever the tree was just replaced and written when missing;
     // a lock that already matches a healthy tree is left alone.
@@ -502,7 +502,7 @@ pub fn seed_opencode_deps(home: &Path) -> Result<bool, String> {
     }
 
     // package.json: NEVER overwrite a user-provided one; copy the shipped one
-    // (which declares @opencode-ai/plugin) only when the user has none.
+    // (which declares @opencode/plugin) only when the user has none.
     let pkg = config_dir.join("package.json");
     if !pkg.is_file() && src.join("package.json").is_file() {
         let tmp_pkg = tmp("package.json");
@@ -523,7 +523,7 @@ pub fn seed_opencode_deps(_home: &Path) -> Result<bool, String> {
 }
 
 /// Prepares the opencode home for A2A injection: seeds the prebaked
-/// `@opencode-ai/plugin` dependency tree (so opencode never runs its
+/// `@opencode/plugin` dependency tree (so opencode never runs its
 /// multi-minute install), writes the harness plugin and merges the `plugin` +
 /// `mcp.a2a` entries into `~/.config/opencode/opencode.json` (idempotent,
 /// atomic, never clobbers operator config). The dep seed, plugin write and the
@@ -534,7 +534,7 @@ pub fn prepare_opencode_home(home: &Path) -> Result<(), String> {
     // config merge (opencode then simply keeps its own first-start install).
     match seed_opencode_deps(home) {
         Ok(false) => eprintln!(
-            "opencode-config: no prebaked opencode dependency tree found (checked KUBEADP_OPENCODE_DEPS_DIR, /opt/opencode-deps and /tools/opencode-deps); opencode will install @opencode-ai/plugin at first start"
+            "opencode-config: no prebaked opencode dependency tree found (checked KUBEADP_OPENCODE_DEPS_DIR, /opt/opencode-deps and /tools/opencode-deps); opencode will install @opencode/plugin at first start"
         ),
         Err(e) => eprintln!("opencode-config: dependency seeding failed: {e} (continuing)"),
         Ok(true) => {}
@@ -750,7 +750,7 @@ mod tests {
 
     // ---- dependency seeding (prewarm) ---------------------------------------
 
-    /// A synthetic "shipped" prebaked tree: node_modules/@opencode-ai/plugin +
+    /// A synthetic "shipped" prebaked tree: node_modules/@opencode/plugin +
     /// a package-lock.json that records the plugin as locked + a package.json.
     #[cfg(unix)]
     fn make_shipped_tree(base: &Path) -> PathBuf {
@@ -758,11 +758,11 @@ mod tests {
         let plugin = src.join("node_modules").join(OPENCODE_PLUGIN_PKG);
         std::fs::create_dir_all(&plugin).unwrap();
         std::fs::write(plugin.join("index.js"), "// prebaked plugin\n").unwrap();
-        let lock = r#"{"name":"opencode-deps","lockfileVersion":3,"packages":{"":{"dependencies":{"@opencode-ai/plugin":"1.19.6"}},"node_modules/@opencode-ai/plugin":{"version":"1.19.6"}}}"#;
+        let lock = r#"{"name":"opencode-deps","lockfileVersion":3,"packages":{"":{"dependencies":{"@opencode/plugin":"2.5.1"}},"node_modules/@opencode/plugin":{"version":"2.5.1"}}}"#;
         std::fs::write(src.join("package-lock.json"), lock).unwrap();
         std::fs::write(
             src.join("package.json"),
-            r#"{"name":"opencode-deps","dependencies":{"@opencode-ai/plugin":"1.19.6"}}"#,
+            r#"{"name":"opencode-deps","dependencies":{"@opencode/plugin":"2.5.1"}}"#,
         )
         .unwrap();
         src

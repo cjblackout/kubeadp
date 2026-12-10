@@ -65,6 +65,10 @@
   },
   {
     "method": "GET",
+    "path": "/api/v1/logs"
+  },
+  {
+    "method": "GET",
     "path": "/api/v1/models"
   },
   {

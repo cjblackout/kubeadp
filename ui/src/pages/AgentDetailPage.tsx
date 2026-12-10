@@ -10,6 +10,7 @@ import CopyButton from '../components/CopyButton';
 import ConfirmDialog from '../components/ConfirmDialog';
 import Breadcrumbs from '../components/Breadcrumbs';
 import YamlViewer from '../components/YamlViewer';
+import { LogView } from '../components/LogView';
 import TerminalPanel from '../components/TerminalPanel';
 import { AgentWorkerTabs } from '../components/AgentWorkerTabs';
 import { EnforcementBadge } from '../components/QuotaPanel';
@@ -609,7 +610,7 @@ function AgentDetailPage() {
 
   // Determine initial tab from URL hash
   const hashTab = location.hash.replace('#', '') as TabId;
-  const validTabs: TabId[] = ['overview', 'sessions', 'models', 'quota', 'projects', 'jobs', 'auth', 'capabilities', 'maintenance', 'terminal', 'share', 'yaml'];
+  const validTabs: TabId[] = ['overview', 'logs', 'sessions', 'models', 'quota', 'projects', 'jobs', 'auth', 'capabilities', 'maintenance', 'terminal', 'share', 'yaml'];
   const initialTab: TabId = validTabs.includes(hashTab) ? hashTab : 'overview';
   const [activeTab, setActiveTab] = useState<TabId>(initialTab);
 
@@ -1294,6 +1295,10 @@ function AgentDetailPage() {
           </div>
         )}
 
+        {activeTab === 'logs' && (
+          <AgentControlLogsPanel namespace={agent.namespace} name={agent.name} />
+        )}
+
         {activeTab === 'sessions' && agent.role === 'orchestrator' && (
           <SessionDrawer
             namespace={agent.namespace}
@@ -1370,3 +1375,70 @@ function AgentDetailPage() {
 }
 
 export default AgentDetailPage;
+
+const AgentControlLogsPanel: React.FC<{ namespace: string; name: string }> = ({ namespace, name }) => {
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const [jobFilter, setJobFilter] = useState(searchParams.get('job') ?? '');
+  const [levelFilter, setLevelFilter] = useState('');
+  const [follow, setFollow] = useState(true);
+
+  const { data } = useQuery({
+    queryKey: ['agent-control-logs', namespace, name, jobFilter, levelFilter],
+    queryFn: () =>
+      api.getAgentWorkerLogs(namespace, name, {
+        plane: 'control',
+        job: jobFilter || undefined,
+        level: levelFilter || undefined,
+      }),
+    refetchInterval: follow ? 3000 : false,
+  });
+
+  const entries = data?.entries ?? [];
+
+  const handleDownload = () => {
+    const text = entries.map((e) => `${e.ts ?? ''} [${e.level}] [${e.job_id}] ${e.text}`).join('\n');
+    const blob = new Blob([text], { type: 'text/plain' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${name}-control.log`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          type="text"
+          value={jobFilter}
+          onChange={(e) => setJobFilter(e.target.value)}
+          placeholder="Filter by job ID..."
+          className="px-2.5 py-1 text-sm border border-stone-300 rounded"
+        />
+        <select
+          value={levelFilter}
+          onChange={(e) => setLevelFilter(e.target.value)}
+          aria-label="Filter by level"
+          className="px-2.5 py-1 text-sm border border-stone-300 rounded"
+        >
+          <option value="">All levels</option>
+          <option value="debug">debug</option>
+          <option value="info">info</option>
+          <option value="warn">warn</option>
+          <option value="error">error</option>
+        </select>
+      </div>
+      <LogView
+        entries={entries}
+        mode="control"
+        followTail={follow}
+        onToggleFollow={() => setFollow((f) => !f)}
+        onDownload={handleDownload}
+        onJobClick={(jobId) => navigate(`/namespaces/${namespace}/jobs/${jobId}`)}
+        emptyMessage="No control-plane log events."
+      />
+    </div>
+  );
+};

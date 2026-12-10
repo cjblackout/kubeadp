@@ -108,6 +108,7 @@ rules:
     - "agents/worker/info"
     - "agents/worker/capabilities"
     - "agents/worker/models"
+    - "agents/worker/logs"
     - "agents/worker/quota"
     - "agents/worker/projects"
     - "agents/worker/jobs"

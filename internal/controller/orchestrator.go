@@ -3,6 +3,7 @@
 package controller
 
 import (
+	"context"
 	"crypto/sha1" //nolint:gosec // UUIDv5 is defined with SHA-1
 	"crypto/sha256"
 	"encoding/json"
@@ -163,6 +164,11 @@ type supervisorConfig struct {
 // agent is the orchestrator Agent the session belongs to; it is used to resolve the
 // peer-group api-token file when the session grants team access.
 func renderSupervisorSession(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.AgentSession, workspaceDir string) supervisorSession {
+	bank, _ := ResolveSessionHindsightBank(context.Background(), nil, agent, s)
+	return renderSupervisorSessionWithBank(agent, s, workspaceDir, bank)
+}
+
+func renderSupervisorSessionWithBank(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.AgentSession, workspaceDir, hindsightBank string) supervisorSession {
 	args := s.Spec.ClaudeArgs
 	if len(args) == 0 {
 		args = []string{defaultSessionArgs, "--remote-control", SessionRemoteName(s)}
@@ -193,7 +199,28 @@ func renderSupervisorSession(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.Ag
 			}
 		}
 	}
+	if hindsightBank != "" {
+		out.Env = map[string]string{
+			"AGENT_RUN_HINDSIGHT_BANK": hindsightBank,
+		}
+	}
 	return out
+}
+
+// RenderSupervisorSessionWithBank renders the supervisor configuration entry with an explicit Hindsight bank.
+func RenderSupervisorSessionWithBank(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.AgentSession, workspaceDir, hindsightBank string) any {
+	return renderSupervisorSessionWithBank(agent, s, workspaceDir, hindsightBank)
+}
+
+// SessionConfigHashWithBank is the sha256 hex of the canonical JSON of the rendered supervisor entry with an explicit Hindsight bank.
+func SessionConfigHashWithBank(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.AgentSession, workspaceDir, hindsightBank string) string {
+	b, _ := json.Marshal(renderSupervisorSessionWithBank(agent, s, workspaceDir, hindsightBank))
+	var raw any
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return fmt.Sprintf("%x", sha256.Sum256(b))
+	}
+	canonical, _ := json.Marshal(raw)
+	return fmt.Sprintf("%x", sha256.Sum256(canonical))
 }
 
 // RenderSupervisorSession renders the supervisor configuration entry for a single AgentSession.

@@ -113,6 +113,7 @@ pub fn router_with_rc(
         .route("/jobs/{job_id}/export", get(export_job))
         .route("/jobs/{job_id}/review", post(review_job))
         .route("/jobs/{job_id}/log", get(log_job))
+        .route("/logs", get(logs_agent))
         .route("/jobs/{job_id}/diff", get(diff_job))
         .route("/jobs/{job_id}/files", get(files_job))
         .route("/jobs/{job_id}/cat", get(cat_job))
@@ -221,6 +222,7 @@ pub fn router_with_engines_and_runs(
         .route("/jobs/{job_id}/export", get(export_job))
         .route("/jobs/{job_id}/review", post(review_job))
         .route("/jobs/{job_id}/log", get(log_job))
+        .route("/logs", get(logs_agent))
         .route("/jobs/{job_id}/diff", get(diff_job))
         .route("/jobs/{job_id}/files", get(files_job))
         .route("/jobs/{job_id}/cat", get(cat_job))
@@ -458,11 +460,36 @@ fn materialize_patch(config: &Config, content: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-/// `log?offset=` query (offset absent or 0 = full log).
+/// `log?offset=&plane=&format=&follow=` query (offset absent or 0 = full log).
 #[derive(Debug, Deserialize)]
 struct LogQuery {
     #[serde(default)]
     offset: Option<u64>,
+    #[serde(default)]
+    plane: Option<String>,
+    #[serde(default)]
+    format: Option<String>,
+    #[serde(default)]
+    follow: Option<String>,
+}
+
+/// `GET /api/v1/logs?plane=control&job=&level=&since=&q=&follow=1` query.
+#[derive(Debug, Deserialize)]
+struct AgentLogsQuery {
+    #[serde(default)]
+    plane: Option<String>,
+    #[serde(default)]
+    job: Option<String>,
+    #[serde(default)]
+    level: Option<String>,
+    #[serde(default)]
+    since: Option<String>,
+    #[serde(default)]
+    q: Option<String>,
+    #[serde(default)]
+    follow: Option<String>,
+    #[serde(default)]
+    limit: Option<usize>,
 }
 
 /// Parsed `diff?base=true&stat=true&only=<p>&exclude=<g>` query (only/exclude
@@ -1638,25 +1665,108 @@ pub(crate) fn read_log_bytes(config: &Config, job_id: &str, offset: u64) -> Resu
     Ok((bytes, new_offset))
 }
 
-/// `GET /api/v1/jobs/{id}/log?offset=<n>` -- raw log bytes (NOT a
-/// CommandOutput; the client writes them byte-identical to local stdout)
-/// plus the `Agent-Run-Log-Offset` response header.
+/// `GET /api/v1/jobs/{id}/log?offset=<n>&plane=data|control|all&format=raw|json&follow=1`
+/// Defaults to `plane=data` (transcript only). `plane=all` preserves the
+/// combined raw view for legacy tools. `format=json` returns typed `LogEntry`
+/// objects. `follow=1` streams SSE events honouring `plane` and `format`.
 async fn log_job(
     State(config): State<AppState>,
+    Extension(engines): Extension<Arc<EngineRegistry>>,
     ApiPath(job_id): ApiPath<String>,
     ApiQuery(q): ApiQuery<LogQuery>,
 ) -> Response {
+    let plane_str = q.plane.as_deref().unwrap_or("data");
+    let plane_filter: Option<crate::engine::logs::LogPlane> = match plane_str {
+        "data" => Some(crate::engine::logs::LogPlane::Data),
+        "control" => Some(crate::engine::logs::LogPlane::Control),
+        "all" => None,
+        other => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({
+                    "error": format!("invalid plane '{other}': expected data, control, or all"),
+                    "code": "invalid_query"
+                })),
+            )
+                .into_response();
+        }
+    };
+    let is_json = matches!(q.format.as_deref(), Some("json"));
+    let follow = matches!(q.follow.as_deref(), Some("1" | "true"));
     let offset = q.offset.unwrap_or(0);
-    let config = Arc::clone(&config);
-    match run_blocking(move || read_log_bytes(&config, &job_id, offset)).await {
+
+    if follow {
+        use axum::response::sse::{Event, KeepAlive, Sse};
+        use std::convert::Infallible;
+        use tokio_stream::wrappers::ReceiverStream;
+
+        let (tx, rx) = tokio::sync::mpsc::channel::<Result<Event, Infallible>>(64);
+        let cfg = Arc::clone(&config);
+        let eng_reg = Arc::clone(&engines);
+        let jid = job_id.clone();
+        tokio::spawn(async move {
+            let mut cur_offset = offset;
+            let mut idle_ticks = 0u32;
+            loop {
+                let c = Arc::clone(&cfg);
+                let id = jid.clone();
+                let res = run_blocking(move || read_log_bytes(&c, &id, cur_offset)).await;
+                match res {
+                    Ok((bytes, new_offset)) => {
+                        if new_offset > cur_offset {
+                            cur_offset = new_offset;
+                            idle_ticks = 0;
+                            let text = String::from_utf8_lossy(&bytes);
+                            let engine = JobMetadata::resolve(&cfg.state_root, &jid)
+                                .ok()
+                                .and_then(|m| eng_reg.for_job(&m).ok());
+                            for line in text.lines() {
+                                if line.trim().is_empty() {
+                                    continue;
+                                }
+                                let entry = match &engine {
+                                    Some(eng) => eng.parse_log_line(line, &jid),
+                                    None => {
+                                        crate::engine::logs::parse_plain_control_line(line, &jid)
+                                    }
+                                };
+                                if let Some(pf) = plane_filter {
+                                    if entry.plane != pf {
+                                        continue;
+                                    }
+                                }
+                                let data = if is_json {
+                                    serde_json::to_string(&entry).unwrap_or_default()
+                                } else {
+                                    line.to_string()
+                                };
+                                if tx.send(Ok(Event::default().data(data))).await.is_err() {
+                                    return;
+                                }
+                            }
+                        } else {
+                            idle_ticks += 1;
+                            if idle_ticks > 60 {
+                                break;
+                            }
+                        }
+                    }
+                    Err(_) => break,
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            }
+        });
+        return Sse::new(ReceiverStream::new(rx))
+            .keep_alive(KeepAlive::default())
+            .into_response();
+    }
+
+    let cfg = Arc::clone(&config);
+    let eng_reg = Arc::clone(&engines);
+    let jid = job_id.clone();
+    match run_blocking(move || read_log_bytes(&cfg, &jid, offset)).await {
         Ok((bytes, new_offset)) => {
             let mut headers = axum::http::HeaderMap::new();
-            headers.insert(
-                "Content-Type",
-                "text/plain; charset=utf-8"
-                    .parse()
-                    .expect("static header value"),
-            );
             headers.insert(
                 LOG_OFFSET_HEADER,
                 new_offset
@@ -1664,10 +1774,207 @@ async fn log_job(
                     .parse()
                     .expect("numeric header value"),
             );
-            (StatusCode::OK, headers, bytes).into_response()
+
+            if !is_json && plane_filter.is_none() {
+                headers.insert(
+                    "Content-Type",
+                    "text/plain; charset=utf-8"
+                        .parse()
+                        .expect("static header value"),
+                );
+                return (StatusCode::OK, headers, bytes).into_response();
+            }
+
+            let text = String::from_utf8_lossy(&bytes);
+            let engine = JobMetadata::resolve(&config.state_root, &job_id)
+                .ok()
+                .and_then(|m| eng_reg.for_job(&m).ok());
+            let mut entries = Vec::new();
+            let mut filtered_lines = Vec::new();
+            for line in text.lines() {
+                if line.trim().is_empty() {
+                    continue;
+                }
+                let entry = match &engine {
+                    Some(eng) => eng.parse_log_line(line, &job_id),
+                    None => crate::engine::logs::parse_plain_control_line(line, &job_id),
+                };
+                if let Some(pf) = plane_filter {
+                    if entry.plane != pf {
+                        continue;
+                    }
+                }
+                if is_json {
+                    entries.push(entry);
+                } else {
+                    filtered_lines.push(line);
+                }
+            }
+
+            if is_json {
+                (
+                    StatusCode::OK,
+                    headers,
+                    Json(json!({
+                        "entries": entries,
+                        "offset": new_offset,
+                        "unknown_lines": crate::engine::logs::unknown_log_line_count(),
+                    })),
+                )
+                    .into_response()
+            } else {
+                headers.insert(
+                    "Content-Type",
+                    "text/plain; charset=utf-8"
+                        .parse()
+                        .expect("static header value"),
+                );
+                let out = if filtered_lines.is_empty() {
+                    String::new()
+                } else {
+                    format!("{}\n", filtered_lines.join("\n"))
+                };
+                (StatusCode::OK, headers, out.into_bytes()).into_response()
+            }
         }
         Err(err) => error_to_response(err),
     }
+}
+
+/// `GET /api/v1/logs?plane=control&job=&level=&since=&q=&follow=1`
+/// Agent-level log endpoint returning control-plane entries across all jobs
+/// (and daemon logs), each tagged with `job_id` and `level`.
+async fn logs_agent(
+    State(config): State<AppState>,
+    Extension(engines): Extension<Arc<EngineRegistry>>,
+    ApiQuery(q): ApiQuery<AgentLogsQuery>,
+) -> Response {
+    let plane_str = q.plane.as_deref().unwrap_or("control");
+    let plane_filter: Option<crate::engine::logs::LogPlane> = match plane_str {
+        "data" => Some(crate::engine::logs::LogPlane::Data),
+        "control" => Some(crate::engine::logs::LogPlane::Control),
+        "all" => None,
+        other => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({
+                    "error": format!("invalid plane '{other}': expected data, control, or all"),
+                    "code": "invalid_query"
+                })),
+            )
+                .into_response();
+        }
+    };
+    let level_filter = q.level.as_deref().map(str::to_ascii_lowercase);
+    let job_filter = q.job.clone();
+    let since_filter = q.since.clone();
+    let text_filter = q.q.as_deref().map(str::to_ascii_lowercase);
+    let limit = q.limit.unwrap_or(500).min(5000);
+
+    let cfg = Arc::clone(&config);
+    let eng_reg = Arc::clone(&engines);
+    let entries = run_blocking(move || {
+        let logs_dir = cfg.state_root.join("logs");
+        let mut out = Vec::new();
+        let Ok(read_dir) = std::fs::read_dir(&logs_dir) else {
+            return Ok(out);
+        };
+        let mut files: Vec<_> = read_dir
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("log"))
+            .collect();
+        files.sort_by_key(|e| e.file_name());
+        for entry in files {
+            let path = entry.path();
+            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let jid = stem.to_string();
+            if let Some(jf) = &job_filter {
+                if !jf.is_empty() && &jid != jf {
+                    continue;
+                }
+            }
+            let Ok(content) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let engine = JobMetadata::resolve(&cfg.state_root, &jid)
+                .ok()
+                .and_then(|m| eng_reg.for_job(&m).ok());
+            for line in content.lines() {
+                if line.trim().is_empty() {
+                    continue;
+                }
+                let parsed = match &engine {
+                    Some(eng) => eng.parse_log_line(line, &jid),
+                    None => crate::engine::logs::parse_plain_control_line(line, &jid),
+                };
+                if let Some(pf) = plane_filter {
+                    if parsed.plane != pf {
+                        continue;
+                    }
+                }
+                if let Some(lf) = &level_filter {
+                    if !lf.is_empty() && format!("{:?}", parsed.level).to_ascii_lowercase() != *lf {
+                        continue;
+                    }
+                }
+                if let Some(sf) = &since_filter {
+                    if !sf.is_empty() {
+                        if let Some(ts) = &parsed.ts {
+                            if ts.as_str() < sf.as_str() {
+                                continue;
+                            }
+                        }
+                    }
+                }
+                if let Some(tf) = &text_filter {
+                    if !tf.is_empty() && !parsed.text.to_ascii_lowercase().contains(tf) {
+                        continue;
+                    }
+                }
+                out.push(parsed);
+            }
+        }
+        if out.len() > limit {
+            out.drain(0..out.len() - limit);
+        }
+        Ok(out)
+    })
+    .await;
+
+    let entries = match entries {
+        Ok(v) => v,
+        Err(err) => return error_to_response(err),
+    };
+
+    if matches!(q.follow.as_deref(), Some("1" | "true")) {
+        use axum::response::sse::{Event, KeepAlive, Sse};
+        use std::convert::Infallible;
+        use tokio_stream::wrappers::ReceiverStream;
+
+        let (tx, rx) = tokio::sync::mpsc::channel::<Result<Event, Infallible>>(64);
+        tokio::spawn(async move {
+            for entry in entries {
+                let data = serde_json::to_string(&entry).unwrap_or_default();
+                if tx.send(Ok(Event::default().data(data))).await.is_err() {
+                    break;
+                }
+            }
+        });
+        return Sse::new(ReceiverStream::new(rx))
+            .keep_alive(KeepAlive::default())
+            .into_response();
+    }
+
+    (
+        StatusCode::OK,
+        Json(json!({
+            "entries": entries,
+            "unknown_lines": crate::engine::logs::unknown_log_line_count(),
+        })),
+    )
+        .into_response()
 }
 
 /// `GET /api/v1/jobs/{id}/diff?base=true` -- raw diff text (NOT a
@@ -4833,7 +5140,7 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
         set_test_home(&home);
 
         // A fake opencode: `auth list` reports 0 credentials; `auth login -p
-        // openai -m X --pure` prints a URL + device code and then sleeps
+        // openai -m X` prints a URL + device code and then sleeps
         // (parked flow).
         let opencode = dir.path().join("fake-opencode");
         let script = "#!/bin/sh\ncase \"$1\" in\n  auth)\n    if [ \"$2\" = \"list\" ]; then\n      echo '└  0 credentials'\n      exit 0\n    fi\n    if [ \"$2\" = \"login\" ]; then\n      echo 'Go to https://auth.example/device and sign in'\n      echo '●  Enter code: WXYZ-9876'\n      sleep 30\n    fi\n    ;;\nesac\nexit 0\n";

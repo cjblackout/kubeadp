@@ -92,7 +92,8 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 		return nil, ctrl.Result{}, true, err
 	}
 
-	desiredHash := SessionConfigHash(agent, session, workspaceDir)
+	hindsightBank, _ := ResolveSessionHindsightBank(ctx, r.Client, agent, session)
+	desiredHash := SessionConfigHashWithBank(agent, session, workspaceDir, hindsightBank)
 	wSession, getErr := workerClient.SessionGet(ctx, session.Name)
 	if getErr != nil && !kubeadp.IsNotFound(getErr) {
 		meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{
@@ -139,7 +140,7 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 		}
 	}
 
-	res, applyErr := workerClient.ApplySession(ctx, session.Name, RenderSupervisorSession(agent, session, workspaceDir))
+	res, applyErr := workerClient.ApplySession(ctx, session.Name, RenderSupervisorSessionWithBank(agent, session, workspaceDir, hindsightBank))
 	if applyErr != nil {
 		switch {
 		case kubeadp.IsSessionDefinedInFile(applyErr):

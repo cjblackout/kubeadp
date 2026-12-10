@@ -162,6 +162,14 @@ spec:
                 format: int32
                 minimum: 0
                 type: integer
+              hindsight:
+                description: Hindsight configures Hindsight memory for this session.
+                properties:
+                  bank:
+                    description: Bank is the Hindsight memory bank name.
+                    maxLength: 64
+                    type: string
+                type: object
               instructions:
                 description: |-
                   Instructions selects the per-session instruction file, mounted as
@@ -340,6 +348,14 @@ spec:
                 description: EngineReady is reported for server-backed engines requiring
                   warm-up.
                 type: boolean
+              hindsightBank:
+                description: HindsightBank is the effective Hindsight memory bank for
+                  this session.
+                type: string
+              hindsightBankSource:
+                description: HindsightBankSource indicates where HindsightBank was
+                  resolved from (explicit, project, agent, worker).
+                type: string
               lastExitReason:
                 description: LastExitReason describes the exit code or signal from
                   the last termination.

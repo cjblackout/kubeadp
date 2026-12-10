@@ -7297,6 +7297,14 @@ spec:
                   DeploymentName is the name of the Kubernetes Deployment running the Agent.
                   Format: "{agent-name}-server"
                 type: string
+              hindsightBank:
+                description: HindsightBank is the effective default Hindsight memory
+                  bank for this Agent.
+                type: string
+              hindsightBankSource:
+                description: HindsightBankSource indicates where HindsightBank was
+                  resolved from (project, agent, worker).
+                type: string
               idleSince:
                 description: |-
                   IdleSince records when the Agent became idle (no running or queued Jobs).

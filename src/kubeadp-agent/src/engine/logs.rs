@@ -1,0 +1,304 @@
+// Copyright Contributors to the kubeadp project
+
+//! Shared typed log entry model and per-engine log parsers (KA-92).
+//!
+//! Both job-level (`/api/v1/jobs/{id}/log`) and agent-level (`/api/v1/logs`)
+//! endpoints use [`LogEntry`] so clients never have to parse raw engine text.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Global counter for unknown engine log lines that fell back to `kind=raw` on
+/// the control plane.
+static UNKNOWN_LOG_LINES: AtomicU64 = AtomicU64::new(0);
+
+/// Returns the total number of unknown log lines observed across engines.
+pub fn unknown_log_line_count() -> u64 {
+    UNKNOWN_LOG_LINES.load(Ordering::Relaxed)
+}
+
+/// Increments the unknown log line warning counter and returns the new value.
+pub fn record_unknown_log_line() -> u64 {
+    UNKNOWN_LOG_LINES.fetch_add(1, Ordering::Relaxed) + 1
+}
+
+/// Plane of a log entry: `data` (engine session transcript) or `control`
+/// (worker, sandbox, provider, and daemon lifecycle).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogPlane {
+    Data,
+    Control,
+}
+
+impl LogPlane {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Data => "data",
+            Self::Control => "control",
+        }
+    }
+}
+
+/// Typed kind of a log entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogKind {
+    Prompt,
+    Assistant,
+    Reasoning,
+    ToolCall,
+    ToolResult,
+    Final,
+    Banner,
+    Sandbox,
+    ProviderError,
+    Quota,
+    Status,
+    Exit,
+    Raw,
+}
+
+/// Severity level of a log entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogLevel {
+    Debug,
+    Info,
+    Warn,
+    Error,
+}
+
+/// Structured log entry returned by `?format=json` and `/api/v1/logs`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogEntry {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ts: Option<String>,
+    pub plane: LogPlane,
+    pub kind: LogKind,
+    pub level: LogLevel,
+    pub text: String,
+    pub job_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+}
+
+impl LogEntry {
+    pub fn new(
+        plane: LogPlane,
+        kind: LogKind,
+        level: LogLevel,
+        text: impl Into<String>,
+        job_id: impl Into<String>,
+    ) -> Self {
+        Self {
+            ts: None,
+            plane,
+            kind,
+            level,
+            text: text.into(),
+            job_id: job_id.into(),
+            tool: None,
+            status: None,
+        }
+    }
+
+    pub fn with_ts(mut self, ts: Option<String>) -> Self {
+        self.ts = ts;
+        self
+    }
+
+    pub fn with_tool(mut self, tool: Option<String>) -> Self {
+        self.tool = tool;
+        self
+    }
+
+    pub fn with_status(mut self, status: Option<String>) -> Self {
+        self.status = status;
+        self
+    }
+
+    pub fn raw_control(line: &str, job_id: &str) -> Self {
+        record_unknown_log_line();
+        Self::new(
+            LogPlane::Control,
+            LogKind::Raw,
+            LogLevel::Warn,
+            line,
+            job_id,
+        )
+    }
+}
+
+/// Extracts an optional ISO-8601 / string timestamp from a JSON object.
+pub fn extract_ts(val: &Value) -> Option<String> {
+    val.get("ts")
+        .or_else(|| val.get("timestamp"))
+        .or_else(|| val.get("time"))
+        .and_then(|v| v.as_str())
+        .map(ToString::to_string)
+}
+
+/// Checks if a text string contains common quota / rate-limit markers.
+pub fn has_quota_marker(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    [
+        "resource_exhausted",
+        "insufficient_quota",
+        "quota exceeded",
+        "quota-exhausted",
+        "quota limit",
+        "exceeded your quota",
+        "rate limit",
+        "too many requests",
+        "429",
+    ]
+    .iter()
+    .any(|m| lower.contains(m))
+}
+
+/// Parses a plain (non-JSON) control-plane line emitted by the worker,
+/// sandbox, or provider stderr.
+pub fn parse_plain_control_line(line: &str, job_id: &str) -> LogEntry {
+    let trimmed = line.trim();
+    if let Some(rest) = trimmed.strip_prefix("[agent-run:ctl] ") {
+        let lower = rest.to_ascii_lowercase();
+        let (kind, level) = if lower.contains("sandbox") {
+            (LogKind::Sandbox, LogLevel::Warn)
+        } else if has_quota_marker(rest) {
+            (LogKind::Quota, LogLevel::Error)
+        } else if lower.contains("retry") || lower.contains("error") || lower.contains("failed") {
+            (LogKind::ProviderError, LogLevel::Warn)
+        } else if lower.contains("exit") {
+            (LogKind::Exit, LogLevel::Info)
+        } else if lower.contains("status") {
+            (LogKind::Status, LogLevel::Info)
+        } else {
+            (LogKind::Banner, LogLevel::Info)
+        };
+        return LogEntry::new(LogPlane::Control, kind, level, rest, job_id);
+    }
+
+    if has_quota_marker(trimmed) {
+        return LogEntry::new(
+            LogPlane::Control,
+            LogKind::Quota,
+            LogLevel::Error,
+            trimmed,
+            job_id,
+        );
+    }
+
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("error:") || lower.contains("fatal") {
+        return LogEntry::new(
+            LogPlane::Control,
+            LogKind::ProviderError,
+            LogLevel::Error,
+            trimmed,
+            job_id,
+        );
+    }
+    if lower.starts_with("warn:") || lower.contains("sandbox") {
+        return LogEntry::new(
+            LogPlane::Control,
+            LogKind::Sandbox,
+            LogLevel::Warn,
+            trimmed,
+            job_id,
+        );
+    }
+    if trimmed.starts_with("===") || trimmed.starts_with("---") {
+        return LogEntry::new(
+            LogPlane::Control,
+            LogKind::Banner,
+            LogLevel::Info,
+            trimmed,
+            job_id,
+        );
+    }
+
+    LogEntry::raw_control(trimmed, job_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::config::Config;
+    use crate::engine::{
+        antigravity::AntigravityEngine, claude_code::ClaudeCodeEngine, opencode::OpenCodeEngine,
+        Engine,
+    };
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    #[test]
+    fn golden_opencode_log_stream() {
+        let eng = OpenCodeEngine::new(Arc::new(Config::default()));
+        let raw = include_str!("../../tests/fixtures/logs/opencode.ndjson");
+        let lines: Vec<&str> = raw.lines().collect();
+        let before = unknown_log_line_count();
+        let entries = eng.parse_stream(&lines, "job-oc");
+        assert_eq!(entries.len(), 9);
+        assert_eq!(entries[0].plane, LogPlane::Data);
+        assert_eq!(entries[0].kind, LogKind::Status);
+        assert_eq!(entries[1].kind, LogKind::Assistant);
+        assert_eq!(entries[2].kind, LogKind::Reasoning);
+        assert_eq!(entries[3].kind, LogKind::ToolCall);
+        assert_eq!(entries[3].tool.as_deref(), Some("bash"));
+        assert_eq!(entries[4].kind, LogKind::ToolResult);
+        assert_eq!(entries[6].plane, LogPlane::Control);
+        assert_eq!(entries[6].kind, LogKind::Quota);
+        assert_eq!(entries[7].plane, LogPlane::Control);
+        assert_eq!(entries[7].kind, LogKind::Sandbox);
+        assert_eq!(entries[8].plane, LogPlane::Control);
+        assert_eq!(entries[8].kind, LogKind::Raw);
+        assert!(unknown_log_line_count() > before);
+    }
+
+    #[test]
+    fn golden_claude_log_stream() {
+        let eng = ClaudeCodeEngine::new(PathBuf::from("claude"), None);
+        let raw = include_str!("../../tests/fixtures/logs/claude.ndjson");
+        let lines: Vec<&str> = raw.lines().collect();
+        let entries = eng.parse_stream(&lines, "job-cl");
+        assert_eq!(entries.len(), 9);
+        assert_eq!(entries[0].plane, LogPlane::Data);
+        assert_eq!(entries[0].kind, LogKind::Status);
+        assert_eq!(entries[1].kind, LogKind::Reasoning);
+        assert_eq!(entries[2].kind, LogKind::ToolCall);
+        assert_eq!(entries[3].kind, LogKind::ToolResult);
+        assert_eq!(entries[4].kind, LogKind::Assistant);
+        assert_eq!(entries[5].kind, LogKind::Final);
+        assert_eq!(entries[6].plane, LogPlane::Control);
+        assert_eq!(entries[6].kind, LogKind::Quota);
+        assert_eq!(entries[7].plane, LogPlane::Control);
+        assert_eq!(entries[7].kind, LogKind::ProviderError);
+        assert_eq!(entries[8].plane, LogPlane::Control);
+        assert_eq!(entries[8].kind, LogKind::Raw);
+    }
+
+    #[test]
+    fn golden_agy_log_stream() {
+        let eng = AntigravityEngine::new(Arc::new(Config::default()));
+        let raw = include_str!("../../tests/fixtures/logs/agy.ndjson");
+        let lines: Vec<&str> = raw.lines().collect();
+        let entries = eng.parse_stream(&lines, "job-agy");
+        assert_eq!(entries.len(), 8);
+        assert_eq!(entries[0].plane, LogPlane::Data);
+        assert_eq!(entries[0].kind, LogKind::Assistant);
+        assert_eq!(entries[1].kind, LogKind::Reasoning);
+        assert_eq!(entries[2].kind, LogKind::ToolCall);
+        assert_eq!(entries[3].kind, LogKind::ToolResult);
+        assert_eq!(entries[4].kind, LogKind::Final);
+        assert_eq!(entries[5].plane, LogPlane::Control);
+        assert_eq!(entries[5].kind, LogKind::Quota);
+        assert_eq!(entries[6].plane, LogPlane::Control);
+        assert_eq!(entries[6].kind, LogKind::Banner);
+        assert_eq!(entries[7].plane, LogPlane::Control);
+        assert_eq!(entries[7].kind, LogKind::Raw);
+    }
+}

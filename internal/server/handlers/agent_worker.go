@@ -185,6 +185,39 @@ func (h *AgentWorkerHandler) Models(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, models)
 }
 
+// Logs handles GET .../agents/{name}/worker/logs, proxying the worker's
+// agent-level control-plane log endpoint (/api/v1/logs).
+func (h *AgentWorkerHandler) Logs(w http.ResponseWriter, r *http.Request) {
+	ns := chi.URLParam(r, "namespace")
+	name := chi.URLParam(r, "name")
+
+	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
+	if err != nil {
+		writeResolveError(w, err)
+		return
+	}
+
+	q := r.URL.Query()
+	if q.Get("plane") == "" {
+		q.Set("plane", "control")
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), antigravityQueryTimeout)
+	defer cancel()
+	body, status, contentType, err := client.Logs(ctx, q)
+	if err != nil {
+		writeWorkerError(w, err)
+		return
+	}
+	if contentType != "" {
+		w.Header().Set("Content-Type", contentType)
+	} else {
+		w.Header().Set("Content-Type", "application/json")
+	}
+	w.WriteHeader(status)
+	_, _ = w.Write(body)
+}
+
 // Quota handles GET .../agents/{name}/worker/quota
 func (h *AgentWorkerHandler) Quota(w http.ResponseWriter, r *http.Request) {
 	ns := chi.URLParam(r, "namespace")

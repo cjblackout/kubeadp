@@ -845,6 +845,14 @@ type JobExecutionStatus struct {
 	// +optional
 	Worker *WorkerJobStatus `json:"worker,omitempty"`
 
+	// HindsightBank is the effective Hindsight memory bank for this Job.
+	// +optional
+	HindsightBank string `json:"hindsightBank,omitempty"`
+
+	// HindsightBankSource indicates where HindsightBank was resolved from (explicit, project, agent, worker).
+	// +optional
+	HindsightBankSource string `json:"hindsightBankSource,omitempty"`
+
 	// Actions records the history of executed declarative actionRequests.
 	// +optional
 	Actions []JobAction `json:"actions,omitempty"`

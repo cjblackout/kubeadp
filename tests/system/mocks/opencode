@@ -241,10 +241,10 @@ def _serve_loop(hostname, port):
             self.wfile.write(data)
 
         def do_GET(self):
-            if self.path.rstrip("/") == "/session/status":
+            if self.path.rstrip("/") == "/api/session/active":
                 busy = {}
                 self._json(200, busy)
-            elif self.path.startswith("/session/"):
+            elif self.path.startswith("/api/session/"):
                 sid = self.path.split("/")[-1]
                 if sid in sessions:
                     self._json(200, {"id": sid})
@@ -255,12 +255,12 @@ def _serve_loop(hostname, port):
 
         def do_POST(self):
             body = self._read_body()
-            if self.path.rstrip("/") == "/session":
-                # body must be the exact permission array form
+            if self.path.rstrip("/") == "/api/session":
+                # body must use permissions array form
                 sid = common.new_session_id(SESSION_PREFIX)
                 sessions[sid] = {}
                 self._json(200, {"id": sid})
-            elif self.path.endswith("/prompt_async"):
+            elif self.path.endswith("/prompt"):
                 parts = self.path.split("/")
                 sid = parts[2] if len(parts) > 2 else None
                 if sid in sessions:

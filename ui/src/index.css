@@ -317,3 +317,38 @@
   color: var(--text-primary);
   border-color: var(--border-subtle);
 }
+
+/* Semantic LogView color tokens (KA-92) - >= 4.5:1 contrast in light & dark */
+:root {
+  --log-prompt: #1d4ed8;
+  --log-assistant: #1c1917;
+  --log-reasoning: #57534e;
+  --log-tool-call: #0369a1;
+  --log-tool-result-ok: #15803d;
+  --log-tool-result-err: #b91c1c;
+  --log-final: #0f766e;
+  --log-banner: #475569;
+  --log-sandbox: #b45309;
+  --log-provider-error: #dc2626;
+  --log-quota: #c2410c;
+  --log-status: #4338ca;
+  --log-exit: #6d28d9;
+  --log-raw: #52525b;
+}
+
+.dark {
+  --log-prompt: #93c5fd;
+  --log-assistant: #f5f5f4;
+  --log-reasoning: #a8a29e;
+  --log-tool-call: #7dd3fc;
+  --log-tool-result-ok: #86efac;
+  --log-tool-result-err: #fca5a5;
+  --log-final: #5eead4;
+  --log-banner: #cbd5e1;
+  --log-sandbox: #fcd34d;
+  --log-provider-error: #f87171;
+  --log-quota: #fdba74;
+  --log-status: #a5b4fc;
+  --log-exit: #c4b5fd;
+  --log-raw: #d4d4d8;
+}

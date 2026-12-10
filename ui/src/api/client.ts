@@ -109,6 +109,8 @@ export interface JobStallStatus {
 }
 
 export interface Job {
+  hindsightBank?: string;
+  hindsightBankSource?: string;
   name: string;
   namespace: string;
   phase: string;
@@ -662,6 +664,8 @@ export interface OrchestratorStatus {
 }
 
 export interface Agent {
+  hindsightBank?: string;
+  hindsightBankSource?: string;
   webTerminal?: { enabled: boolean; port?: number };
   name: string;
   namespace: string;
@@ -751,6 +755,8 @@ export interface AgentSessionSpec {
 }
 
 export interface AgentSession {
+  hindsightBank?: string;
+  hindsightBankSource?: string;
   name: string;
   namespace: string;
   agentName: string;
@@ -1648,6 +1654,23 @@ export const api = {
   getAgentWorkerProjects: (namespace: string, name: string) =>
     request<ProjectEntry[]>(`/namespaces/${namespace}/agents/${name}/worker/projects`),
 
+  getAgentWorkerLogs: (
+    namespace: string,
+    name: string,
+    params?: { plane?: string; job?: string; level?: string; q?: string; limit?: number }
+  ) => {
+    const sp = new URLSearchParams();
+    if (params?.plane) sp.set('plane', params.plane);
+    if (params?.job) sp.set('job', params.job);
+    if (params?.level) sp.set('level', params.level);
+    if (params?.q) sp.set('q', params.q);
+    if (params?.limit) sp.set('limit', String(params.limit));
+    const qs = sp.toString();
+    return request<{ entries: LogEntry[]; unknown_lines?: number }>(
+      `/namespaces/${namespace}/agents/${name}/worker/logs${qs ? `?${qs}` : ''}`
+    );
+  },
+
   getAgentWorkerJobs: (namespace: string, name: string, filter?: { project?: string; engine?: string; status?: string }) => {
     const p = new URLSearchParams();
     if (filter?.project) p.set('project', filter.project);
@@ -1810,3 +1833,31 @@ export interface WorkerQuotaState {
 }
 
 export default api;
+
+export type LogPlane = 'data' | 'control';
+export type LogKind =
+  | 'prompt'
+  | 'assistant'
+  | 'reasoning'
+  | 'tool_call'
+  | 'tool_result'
+  | 'final'
+  | 'banner'
+  | 'sandbox'
+  | 'provider_error'
+  | 'quota'
+  | 'status'
+  | 'exit'
+  | 'raw';
+export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
+
+export interface LogEntry {
+  ts?: string;
+  plane: LogPlane;
+  kind: LogKind;
+  level: LogLevel;
+  text: string;
+  job_id: string;
+  tool?: string;
+  status?: string;
+}

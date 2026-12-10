@@ -697,6 +697,7 @@ pub fn is_env_denied(var_name: &str) -> bool {
         || var_name.starts_with("KUBEADP_JOBSET_ROOT_KEY")
         || var_name.starts_with("KUBEADP_GIT_")
         || var_name == "AGENT_ORCHESTRATE_TOKEN"
+        || var_name == "OPENCODE_PASSWORD"
         || var_name == "OPENCODE_SERVER_PASSWORD"
         || var_name == "KUBEADP_REPO_SYNC_TOKEN"
         || var_name == "KUBEADP_A2A_INBOX_TOKEN"

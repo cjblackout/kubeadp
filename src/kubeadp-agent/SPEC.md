@@ -132,6 +132,10 @@ recycled reports not-running (exit `0`), never `killed`.
 The in-server zombie reaper (`core/reaper.rs`) runs as a detached background
 thread in the worker daemon only when running as PID 1 (`is_pid1()`), calling
 `reap_round()` every 100 ms to reap orphaned background children (`[sleep] <defunct>`).
+`reap_round()` performs a targeted zombie drain: it maintains a set of tracked
+child PIDs (`track_child` / `untrack_child`) and skips the blind `waitpid(-1, _, WNOHANG)`
+drain whenever a tracked child is a zombie, preventing it from stealing exit
+statuses from active owners.
 In non-PID 1 environments (local test suites, nested wrappers, developer machines)
 the background reaper thread is NOT started, preventing background `waitpid(-1)`
 drain loops from racing test runners and stealing child exit statuses (`ECHILD`).
@@ -382,7 +386,7 @@ and secrets.
   supervisor PTY (§4.1), reading turns as NDJSON lines.
 - Message injection uses the native antigravity plugin hooks of §7.14.
 
-### 3.3 claude engine (`"claude"`)
+### 3.3 claude engine (`"claude-code"`)
 - **Job mode** (transport `stream_json`) invokes `claude
   --dangerously-skip-permissions -p --input-format stream-json
   --output-format stream-json --verbose` with a bounded, drop-oldest event
@@ -421,6 +425,8 @@ and secrets.
   137/143 kill without an error line is `SelfTerminated`.
 - **Session mode** supervises `opencode serve --hostname 127.0.0.1 --port
   <free port>` (the port is recorded in a state file next to the run state).
+  Because it binds to loopback (`127.0.0.1`) only, no password is required
+  (the unsecured-server warning is suppressed when no password is configured).
   Messages are delivered through the server API: the engine creates or reuses
   one opencode session (id persisted, so it survives restarts; a lost session
   is recreated) and posts the text to `POST /session/{id}/prompt_async`
@@ -629,7 +635,10 @@ load: negative, non-finite or values above `MAX_DURATION_SECS` (30 days) rejecte
 
 ### 4.3 Session lifecycle and supervision
 - Each session runs in its own supervision thread; on exit it restarts per the
-  backoff policy unless `failed` or shutdown began.
+  backoff policy unless `failed`, `desired_state == "stopped"`, or shutdown began.
+  A `stop` request persists `desired_state: "stopped"` in the orchestrator state
+  file so a stopped session is not restarted on supervisor restart until
+  explicitly started again.
 - The supervisor must set `PR_SET_PDEATHSIG` on the session process so an orphan
   dies with the supervisor.
 - Escalation: SIGTERM to the process group, then SIGKILL after the grace; an
@@ -964,6 +973,8 @@ GET    /api/v1/jobs/{job_id}/diff?stat=      diff (?base, ?stat, ?only, ?exclude
 GET    /api/v1/jobs/{job_id}/files           files (?path, ?depth)
 GET    /api/v1/jobs/{job_id}/cat             cat (?path, ?lines, ?max_bytes)
 GET    /api/v1/jobs/{job_id}/result          result
+GET    /api/v1/projects                      list projects
+GET    /api/v1/projects/{name}/branches      list branches for project
 GET    /api/v1/jobs/{job_id}/events          SSE (§5.3)
 POST   /api/v1/jobs/{job_id}/interrupt       interrupt job run (§5.4)
 POST   /api/v1/jobs/{job_id}/pause           pause/resume job run {"paused": true|false} (§5.4)
@@ -1104,14 +1115,12 @@ Per engine:
   `{"authenticated":true,...}` when they do (no-op) and parks a URL/code flow
   otherwise. Timeouts: 120 s to first URL/code, 15 min parked
   (`auth_*`/`parked_*`).
-- **opencode** — native device-code login: spawns
-  `opencode auth login -p <provider> -m <method> --pure`, requires both
-  `provider` and `method` in the request body (a missing one → `500 internal`,
-  message naming the field), parks the flow, and reports the URL and any
-  `Enter code: <CODE>` line from the transcript. The flow is
-  self-completing (browser device code): `POST /auth/code` only reports that
-  and must not be used to cancel; `POST /auth/cancel` kills the parked child.
-  `auth_status` parses `opencode auth list --pure` ("N credentials").
+- **opencode** — interactive login is disabled (`supports_auth()` returns
+  `false`); OpenCode uses provider API keys in its configuration. `GET /api/v1/auth/status`
+  still answers `200` with `{"authenticated":false,"engine":"opencode"}` (or `true`
+  if `opencode auth list` reports credentials), while `POST /api/v1/auth`,
+  `POST /api/v1/auth/code`, and `POST /api/v1/auth/cancel` answer `501`
+  `{"code":"unsupported","engine":"opencode",...}` with a fixed message.
 - **claude** — native interactive login driven over a PTY (the same pattern as
   antigravity): `auth_status` runs `claude auth status` and reports its exit code
   (0 = logged in). `auth_start` spawns `claude auth login` on a PTY, waits for
@@ -1138,7 +1147,8 @@ progress answers `404 auth_not_in_progress` on `auth/code` and `auth/cancel`
       "engine": "<id>",
       "transport": "<transport>",
       "inject_channels": ["..."],
-      "endpoints": { "<key>": "native|emulated|unsupported" }
+      "endpoints": { "<key>": "native|emulated|unsupported" },
+      "interactive_login": true|false
     }
   ],
   "features": ["quota.v2", ...]
@@ -1222,6 +1232,8 @@ in SQLite (`quota_snapshots(engine, account_key, json, fetched_at)`, §2.3):
 - `QuotaWindow`: `{name, group, used_percent, remaining_percent, resets_at, provider_status, enforced}` (`enforced` defaults `true`).
 - `WindowName` (serde `snake_case`): `five_hour`, `weekly`, `requests_per_minute`, `tokens_per_minute`, `budget`.
 - `ProviderStatus` (serde `snake_case`): `allowed`, `rejected`, `unknown`.
+- Quota refresh/probe states in `/api/v1/quota` include `not_refreshed`,
+  `unsupported`, and `error` (with an error `message`).
 
 ### 5a.2 Providers
 - **antigravity**: runs `antigravity -p "/usage" --output-format json` (`ANTIGRAVITY_TIMEOUT = 60 s`),
@@ -2193,7 +2205,7 @@ sections; they are the separate trusted config of §4.2.
 | `stall_minutes` | `AGENT_RUN_STALL_MINUTES` | 20 |
 | `max_runtime` | `AGENT_RUN_MAX_RUNTIME` | unset = unbounded |
 | `hindsight_enabled` | `AGENT_RUN_HINDSIGHT_ENABLED` | boolean |
-| `hindsight_bank` | `AGENT_RUN_HINDSIGHT_BANK` | bank id |
+| `hindsight_bank` | `AGENT_RUN_HINDSIGHT_BANK` | bank id (resolution: explicit > project > worker default) |
 | `hindsight_tag` | `AGENT_RUN_HINDSIGHT_TAG` | project tag |
 | `hindsight_path` | `AGENT_RUN_HINDSIGHT_PATH` | `hindsight` |
 | `hindsight_auto_recall` | `AGENT_RUN_HINDSIGHT_AUTO_RECALL` | boolean |

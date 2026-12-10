@@ -19,6 +19,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/kubeadp"
 )
 
 // ConditionTypeProjectValid reports whether a Project's configuration can be given to Agents.
@@ -67,6 +68,11 @@ func (r *ProjectReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	project.Status.ObservedGeneration = project.Generation
 	project.Status.Agents = attached
 	project.Status.Secrets = secrets
+	bank := kubeadp.NormalizeBankName(project.Name)
+	if project.Spec.Hindsight != nil && project.Spec.Hindsight.Bank != "" {
+		bank = project.Spec.Hindsight.Bank
+	}
+	project.Status.HindsightBank = bank
 	meta.SetStatusCondition(&project.Status.Conditions, cond)
 	requeue := ctrl.Result{}
 	for _, st := range secrets {
@@ -87,7 +93,7 @@ func (r *ProjectReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 }
 
 func equalProjectStatus(a, b *kubeadpv1alpha1.ProjectStatus) bool {
-	if a.ObservedGeneration != b.ObservedGeneration || !slices.Equal(a.Agents, b.Agents) || !slices.Equal(a.Secrets, b.Secrets) || len(a.Conditions) != len(b.Conditions) {
+	if a.ObservedGeneration != b.ObservedGeneration || a.HindsightBank != b.HindsightBank || !slices.Equal(a.Agents, b.Agents) || !slices.Equal(a.Secrets, b.Secrets) || len(a.Conditions) != len(b.Conditions) {
 		return false
 	}
 	for i := range a.Conditions {
@@ -167,6 +173,11 @@ func ensureDefaultProject(ctx context.Context, c client.Client, agent *kubeadpv1
 // validateProject reports a configuration that cannot be given to Agents: a repository name used
 // twice (the name is the checkout directory and the worker project name).
 func validateProject(p *kubeadpv1alpha1.Project) error {
+	if p.Spec.Hindsight != nil && p.Spec.Hindsight.Bank != "" {
+		if err := kubeadp.ValidateBankName(p.Spec.Hindsight.Bank); err != nil {
+			return err
+		}
+	}
 	seen := map[string]bool{}
 	for _, repo := range p.Spec.Repos {
 		if seen[repo.Name] {

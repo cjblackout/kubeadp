@@ -111,14 +111,21 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 	if err := ValidateSessionGrants(&session.Spec); err != nil {
 		return pending(SessionConditionConfigValid, metav1.ConditionFalse, "InvalidGrants", err.Error(), 0)
 	}
+	if session.Spec.Hindsight != nil && session.Spec.Hindsight.Bank != "" {
+		if err := kubeadp.ValidateBankName(session.Spec.Hindsight.Bank); err != nil {
+			return pending(SessionConditionConfigValid, metav1.ConditionFalse, "InvalidHindsightBank", err.Error(), 0)
+		}
+	}
 	meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{Type: SessionConditionConfigValid, Status: metav1.ConditionTrue, Reason: "Valid", Message: "Session configuration is valid", ObservedGeneration: session.Generation})
 	agentCfg, err := ResolveAgentConfigFromTemplate(ctx, r.Client, &agent)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
 	workspaceDir := agentCfg.workspaceDir
+	hindsightBank, hindsightSource := ResolveSessionHindsightBank(ctx, r.Client, &agent, &session)
+	session.Status.HindsightBank, session.Status.HindsightBankSource = hindsightBank, hindsightSource
 	session.Status.SessionID, session.Status.RemoteName = SessionID(&session), SessionRemoteName(&session)
-	session.Status.WorkDir, session.Status.ConfigHash = SessionWorkDir(workspaceDir, session.Name), SessionConfigHash(&agent, &session, workspaceDir)
+	session.Status.WorkDir, session.Status.ConfigHash = SessionWorkDir(workspaceDir, session.Name), SessionConfigHashWithBank(&agent, &session, workspaceDir, hindsightBank)
 
 	workerClient, err := buildWorkerClientForAgent(ctx, r.Client, &agent)
 	if err != nil {

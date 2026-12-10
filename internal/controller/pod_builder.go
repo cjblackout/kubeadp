@@ -338,7 +338,7 @@ const (
 	// OpenCodeConfigPath is the path where OpenCode config (server) is written
 	OpenCodeConfigPath = "/tools/opencode.json"
 
-	// OpenCodeDepsSrcPath is the prebaked @opencode-ai/plugin dependency tree
+	// OpenCodeDepsSrcPath is the prebaked @opencode/plugin dependency tree
 	// (package.json + package-lock.json + node_modules, at exactly the bundled
 	// opencode version) inside the kubeadp-agent image. It is baked at build
 	// time so a cold start never has to run the multi-minute npm install into
@@ -354,7 +354,7 @@ const (
 
 	// KubeadpInitCopyCmd is the sh -c command of the kubeadp-init container:
 	// it copies the kubeadp-agent, agent-run and opencode binaries AND the
-	// prebaked @opencode-ai/plugin dependency tree (OpenCodeDepsSrcPath) into
+	// prebaked @opencode/plugin dependency tree (OpenCodeDepsSrcPath) into
 	// the shared /tools volume. The deps copy is best-effort ("|| true"): an
 	// image without the baked dir degrades to the current behaviour (opencode
 	// does its own install at first start), so the init container must not

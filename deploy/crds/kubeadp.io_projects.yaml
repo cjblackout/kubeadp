@@ -448,6 +448,15 @@ spec:
                 x-kubernetes-list-map-keys:
                 - name
                 x-kubernetes-list-type: map
+              hindsight:
+                description: Hindsight configures Hindsight memory defaults for this
+                  Project.
+                properties:
+                  bank:
+                    description: Bank is the Hindsight memory bank name.
+                    maxLength: 64
+                    type: string
+                type: object
               plugins:
                 description: Plugins are added to every attached Agent, before the
                   Agent's own plugins.
@@ -778,6 +787,10 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              hindsightBank:
+                description: HindsightBank is the effective default Hindsight memory
+                  bank for this Project.
+                type: string
               observedGeneration:
                 description: ObservedGeneration is the generation the status describes.
                 format: int64

@@ -161,6 +161,10 @@ type AgentSessionSpec struct {
 	// Suspended stops the session through the supervisor sessions API (no pod restart).
 	// +optional
 	Suspended bool `json:"suspended,omitempty"`
+
+	// Hindsight configures Hindsight memory for this session.
+	// +optional
+	Hindsight *ProjectHindsight `json:"hindsight,omitempty"`
 }
 
 // LocalAgentReference contains enough information to let you locate the referenced Agent in the same namespace.
@@ -213,6 +217,14 @@ type AgentSessionStatus struct {
 	// Engine reported by the worker daemon.
 	// +optional
 	Engine string `json:"engine,omitempty"`
+
+	// HindsightBank is the effective Hindsight memory bank for this session.
+	// +optional
+	HindsightBank string `json:"hindsightBank,omitempty"`
+
+	// HindsightBankSource indicates where HindsightBank was resolved from (explicit, project, agent, worker).
+	// +optional
+	HindsightBankSource string `json:"hindsightBankSource,omitempty"`
 
 	// EngineReady is reported for server-backed engines requiring warm-up.
 	// +optional
