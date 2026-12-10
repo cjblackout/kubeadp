@@ -961,10 +961,14 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		podSpec.RuntimeClassName = agentCfg.podSpec.RuntimeClassName
 	}
 
-	// Apply pod-level security context if specified
-	if agentCfg.podSpec != nil && agentCfg.podSpec.PodSecurityContext != nil {
-		podSpec.SecurityContext = agentCfg.podSpec.PodSecurityContext
+	// Apply pod-level security context if specified, defaulting fsGroup when
+	// the pod mounts an operator-created PVC so the non-root agent can write.
+	var podSC *corev1.PodSecurityContext
+	if agentCfg.podSpec != nil {
+		podSC = agentCfg.podSpec.PodSecurityContext
 	}
+	hasPVC := agent.Spec.Persistence != nil && (agent.Spec.Persistence.Workspace != nil || agent.Spec.Persistence.Sessions != nil)
+	podSpec.SecurityContext = defaultPodSecurityContextForPVC(podSC, hasPVC)
 
 	// Single replica for now (simplicity)
 	replicas := int32(1)
@@ -1100,4 +1104,32 @@ func uniqueStrings(in []string) []string {
 		out = append(out, v)
 	}
 	return out
+}
+
+// defaultAgentFSGroup is the default fsGroup applied when an Agent pod mounts
+// an operator-created PVC without an explicit fsGroup. The kubeadp-agent image
+// runs as uid/gid 1000.
+const defaultAgentFSGroup int64 = 1000
+
+// defaultPodSecurityContextForPVC ensures a PodSecurityContext has FSGroup set
+// when the pod mounts an operator-created PVC, without mutating the input.
+func defaultPodSecurityContextForPVC(sc *corev1.PodSecurityContext, hasPVC bool) *corev1.PodSecurityContext {
+	if !hasPVC {
+		return sc
+	}
+	if sc != nil && sc.FSGroup != nil {
+		return sc
+	}
+	fsGroup := defaultAgentFSGroup
+	if sc != nil && sc.RunAsGroup != nil {
+		fsGroup = *sc.RunAsGroup
+	} else if sc != nil && sc.RunAsUser != nil {
+		fsGroup = *sc.RunAsUser
+	}
+	if sc == nil {
+		return &corev1.PodSecurityContext{FSGroup: &fsGroup}
+	}
+	copied := sc.DeepCopy()
+	copied.FSGroup = &fsGroup
+	return copied
 }

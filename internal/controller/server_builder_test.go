@@ -2464,3 +2464,116 @@ func TestBuildServerDeployment_NoGitSyncOrGitInit(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildServerDeployment_FSGroupDefaulting(t *testing.T) {
+	int64Ptr := func(v int64) *int64 { return &v }
+	boolPtr := func(v bool) *bool { return &v }
+
+	tests := []struct {
+		name           string
+		persistence    *kubeadpv1alpha1.PersistenceConfig
+		inputSC        *corev1.PodSecurityContext
+		wantNilSC      bool
+		wantFSGroup    *int64
+		wantRunAsUser  *int64
+		wantRunAsNonRt *bool
+	}{
+		{
+			name:        "no persistence -> no fsGroup added",
+			persistence: nil,
+			inputSC:     &corev1.PodSecurityContext{RunAsUser: int64Ptr(1000), RunAsNonRoot: boolPtr(true)},
+			wantFSGroup: nil,
+		},
+		{
+			name: "persistence + runAsUser 1000 and no fsGroup -> fsGroup 1000",
+			persistence: &kubeadpv1alpha1.PersistenceConfig{
+				Workspace: &kubeadpv1alpha1.VolumePersistence{Size: "10Gi"},
+			},
+			inputSC:     &corev1.PodSecurityContext{RunAsUser: int64Ptr(1000), RunAsNonRoot: boolPtr(true)},
+			wantFSGroup: int64Ptr(1000),
+		},
+		{
+			name: "persistence + runAsUser 2000 + runAsGroup 3000 -> fsGroup 3000",
+			persistence: &kubeadpv1alpha1.PersistenceConfig{
+				Sessions: &kubeadpv1alpha1.VolumePersistence{Size: "2Gi"},
+			},
+			inputSC:     &corev1.PodSecurityContext{RunAsUser: int64Ptr(2000), RunAsGroup: int64Ptr(3000)},
+			wantFSGroup: int64Ptr(3000),
+		},
+		{
+			name: "explicit fsGroup 4000 kept",
+			persistence: &kubeadpv1alpha1.PersistenceConfig{
+				Workspace: &kubeadpv1alpha1.VolumePersistence{Size: "10Gi"},
+			},
+			inputSC:     &corev1.PodSecurityContext{RunAsUser: int64Ptr(1000), FSGroup: int64Ptr(4000)},
+			wantFSGroup: int64Ptr(4000),
+		},
+		{
+			name: "persistence + nil security context -> only fsGroup 1000",
+			persistence: &kubeadpv1alpha1.PersistenceConfig{
+				Sessions: &kubeadpv1alpha1.VolumePersistence{Size: "2Gi"},
+			},
+			inputSC:        nil,
+			wantFSGroup:    int64Ptr(1000),
+			wantRunAsUser:  nil,
+			wantRunAsNonRt: nil,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			agent := &kubeadpv1alpha1.Agent{
+				ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
+				Spec: kubeadpv1alpha1.AgentSpec{
+					Port:        4096,
+					Persistence: tt.persistence,
+				},
+			}
+			var podSpecCfg *kubeadpv1alpha1.AgentPodSpec
+			if tt.inputSC != nil {
+				podSpecCfg = &kubeadpv1alpha1.AgentPodSpec{PodSecurityContext: tt.inputSC}
+			}
+			cfg := agentConfig{
+				executorImage: "test-executor:v1.0.0",
+				workspaceDir:  "/workspace",
+				podSpec:       podSpecCfg,
+			}
+
+			dep := BuildServerDeployment(agent, cfg, defaultSystemConfig(), nil, nil, nil, nil, nil)
+			if dep == nil {
+				t.Fatal("BuildServerDeployment returned nil")
+			}
+
+			gotSC := dep.Spec.Template.Spec.SecurityContext
+			if tt.wantNilSC {
+				if gotSC != nil {
+					t.Fatalf("SecurityContext = %+v, want nil", gotSC)
+				}
+				return
+			}
+			if gotSC == nil {
+				t.Fatal("SecurityContext = nil, want non-nil")
+			}
+			if tt.wantFSGroup == nil {
+				if gotSC.FSGroup != nil {
+					t.Errorf("FSGroup = %d, want nil", *gotSC.FSGroup)
+				}
+			} else if gotSC.FSGroup == nil || *gotSC.FSGroup != *tt.wantFSGroup {
+				t.Errorf("FSGroup = %v, want %d", gotSC.FSGroup, *tt.wantFSGroup)
+			}
+
+			if tt.inputSC == nil {
+				if gotSC.RunAsUser != nil {
+					t.Errorf("RunAsUser = %d, want nil", *gotSC.RunAsUser)
+				}
+				if gotSC.RunAsNonRoot != nil {
+					t.Errorf("RunAsNonRoot = %v, want nil", *gotSC.RunAsNonRoot)
+				}
+			} else if tt.wantFSGroup != nil && tt.inputSC.FSGroup == nil {
+				if tt.inputSC.FSGroup != nil {
+					t.Errorf("input agentConfig PodSecurityContext.FSGroup was mutated to %d", *tt.inputSC.FSGroup)
+				}
+			}
+		})
+	}
+}

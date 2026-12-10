@@ -1,4 +1,4 @@
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, Result};
 use chrono::{DateTime, Duration, Utc};
 use rusqlite::{Connection, Row};
 use std::fmt;
@@ -203,14 +203,44 @@ pub fn open_state_db(state_root: &Path) -> Result<Connection> {
     db.connection()
 }
 
+/// Returns a remediation hint when `err` wraps a `PermissionDenied` I/O error.
+pub fn permission_denied_hint(err: &anyhow::Error, path: &Path) -> Option<String> {
+    let is_perm_denied = err.chain().any(|cause| {
+        cause
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|io_err| io_err.kind() == std::io::ErrorKind::PermissionDenied)
+    });
+    if is_perm_denied {
+        Some(format!(
+            "{} must be writable by the agent user (uid 1000): set `podSecurityContext.fsGroup` on the Agent or fix the volume ownership",
+            path.display()
+        ))
+    } else {
+        None
+    }
+}
+
 pub fn ensure_state_store(state_root: &Path) -> Result<()> {
-    fs::create_dir_all(state_root)
-        .with_context(|| format!("Failed to create state directory {}", state_root.display()))?;
-    fs::create_dir_all(JobMetadata::log_dir(state_root)).with_context(|| {
-        format!(
+    fs::create_dir_all(state_root).map_err(|e| {
+        let err = anyhow::Error::new(e).context(format!(
+            "Failed to create state directory {}",
+            state_root.display()
+        ));
+        match permission_denied_hint(&err, state_root) {
+            Some(hint) => err.context(hint),
+            None => err,
+        }
+    })?;
+    let log_dir = JobMetadata::log_dir(state_root);
+    fs::create_dir_all(&log_dir).map_err(|e| {
+        let err = anyhow::Error::new(e).context(format!(
             "Failed to create log directory {}",
-            JobMetadata::log_dir(state_root).display()
-        )
+            log_dir.display()
+        ));
+        match permission_denied_hint(&err, &log_dir) {
+            Some(hint) => err.context(hint),
+            None => err,
+        }
     })?;
     let _conn = open_state_db(state_root)?;
     Ok(())
@@ -2336,6 +2366,23 @@ pub fn format_max_runtime(d: &Duration) -> String {
 mod tests {
     use super::*;
     use std::collections::HashSet;
+
+    #[test]
+    fn test_permission_denied_hint_on_permission_error() {
+        let io_err = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        let err = anyhow::Error::new(io_err).context("Failed to create log directory");
+        let hint = permission_denied_hint(&err, Path::new("/data/sessions/logs"))
+            .expect("expected hint for PermissionDenied");
+        assert!(hint.contains("/data/sessions/logs"));
+        assert!(hint.contains("podSecurityContext.fsGroup"));
+    }
+
+    #[test]
+    fn test_permission_denied_hint_none_for_other_error() {
+        let io_err = std::io::Error::from(std::io::ErrorKind::NotFound);
+        let err = anyhow::Error::new(io_err).context("Failed to create log directory");
+        assert!(permission_denied_hint(&err, Path::new("/data/sessions/logs")).is_none());
+    }
 
     #[test]
     fn test_job_id_uniqueness_and_format() {

@@ -348,3 +348,7 @@ A context couldn't be resolved. Check:
 ### "quota exceeded"
 
 The Agent's rate limit has been reached. Wait for the sliding window to pass or adjust quota settings.
+
+### Agent Pod CrashLoopBackOff with `Permission denied` on Persistent Volumes
+
+If an Agent pod with `spec.persistence.workspace` or `spec.persistence.sessions` fails to start with errors such as `mkdir: cannot create directory '/workspace/projects': Permission denied` or `Failed to create log directory /data/sessions/logs: Permission denied (os error 13)`, the underlying PVC is owned by root and not writable by the non-root agent process (uid `1000`). Ensure `spec.podSpec.podSecurityContext.fsGroup` is set (for example, `1000`) on the Agent or AgentTemplate, or fix the volume ownership on the storage backend.

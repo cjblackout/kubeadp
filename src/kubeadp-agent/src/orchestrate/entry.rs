@@ -483,7 +483,13 @@ fn run_supervisor(config_path: Option<PathBuf>) {
     let core_config = match crate::core::config::Config::load() {
         Ok(c) => c,
         Err(e) => {
-            let msg = format!("Failed to open the state store: {e:#}");
+            let mut msg = format!("Failed to open the state store: {e:#}");
+            if let Some(hint) = crate::core::job::permission_denied_hint(
+                &e,
+                std::path::Path::new("the state directory"),
+            ) {
+                msg.push_str(&format!(" ({hint})"));
+            }
             eprintln!("{msg}");
             log_event("supervisor", &msg);
             std::process::exit(1);
