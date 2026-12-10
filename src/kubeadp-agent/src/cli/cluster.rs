@@ -15,6 +15,7 @@ pub enum OutputFormat {
     Wide,
     Json,
     Yaml,
+    Name,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -153,7 +154,29 @@ pub fn render_value(val: &Value, output: OutputFormat) -> String {
         OutputFormat::Yaml => to_yaml(val, 0),
         OutputFormat::Table => render_table(val, false),
         OutputFormat::Wide => render_table(val, true),
+        OutputFormat::Name => render_names(val),
     }
+}
+
+fn render_names(val: &Value) -> String {
+    let items: Vec<&Value> = if let Some(arr) = val.as_array() {
+        arr.iter().collect()
+    } else if let Some(arr) = val.get("items").and_then(Value::as_array) {
+        arr.iter().collect()
+    } else if val.is_object() {
+        vec![val]
+    } else {
+        vec![]
+    };
+    items
+        .into_iter()
+        .filter_map(|item| {
+            str_field(item, &["name"])
+                .or_else(|| str_field(item, &["metadata", "name"]))
+                .or_else(|| str_field(item, &["group"]))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn render_table(val: &Value, wide: bool) -> String {

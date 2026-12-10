@@ -18,13 +18,12 @@ kubectl get job my-job -o jsonpath='{.status.session}'
 
 ```json
 {
-  "id": "abc123-session-id",
-  "url": "http://my-agent.kubeadp-system.svc.cluster.local:4096",
-  "title": "Fix login timeout bug",
+  "id": "ses_ff34a1b2...",
+  "title": "kubeadp/my-namespace/my-job",
   "summary": {
     "messageCount": 15,
-    "tokenUsage": 45000,
-    "cost": 0.23,
+    "tokenUsage": { "input": 41000, "output": 4000, "reasoning": 0, "cache": 0 },
+    "cost": "0.23",
     "filesChanged": 3,
     "additions": 120,
     "deletions": 45
@@ -37,14 +36,13 @@ kubectl get job my-job -o jsonpath='{.status.session}'
 | Field | Type | Description |
 |-------|------|-------------|
 | `id` | string | OpenCode session identifier |
-| `url` | string | Full URL to the session (for `agentRef` Jobs) |
-| `title` | string | Session title set by OpenCode |
-| `summary.messageCount` | int64 | Total messages in the session |
-| `summary.tokenUsage` | int64 | Total tokens consumed |
-| `summary.cost` | float64 | Estimated cost in USD |
-| `summary.filesChanged` | int64 | Number of files modified |
-| `summary.additions` | int64 | Lines added |
-| `summary.deletions` | int64 | Lines removed |
+| `title` | string | Session title used when creating the session (`kubeadp/<namespace>/<job-name>`) |
+| `summary.messageCount` | int | Total messages in the session |
+| `summary.tokenUsage` | object | Token consumption: `input`, `output`, `reasoning`, `cache` |
+| `summary.cost` | string | Total estimated cost in USD (string for precision) |
+| `summary.filesChanged` | int | Number of files modified |
+| `summary.additions` | int | Lines added |
+| `summary.deletions` | int | Lines removed |
 
 :::info
 The `summary` field is populated after the Job completes. It is not available during execution.

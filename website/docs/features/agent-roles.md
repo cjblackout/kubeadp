@@ -80,6 +80,20 @@ A session always runs with the **engine of the Agent it references** — there i
 
 A session on a `worker` Agent is refused (condition `AgentReady=False`, reason `NotOrchestrator`).
 
+### Session names
+
+A session's name is unique **per orchestrator**: the dashboard and the REST API accept a
+session name (the display name) and derive the resource name from it — the first session
+with that name keeps it, and if another orchestrator in the namespace already has a session
+with the same name the new resource is named `<agent>-<name>`. The display name travels in
+the `kubeadp.io/session-name` label; creating a session with a name that already exists on
+the same orchestrator answers `409 Conflict`. All sessions of one orchestrator share its
+workspace, so their names must not collide there — this is what per-agent naming guarantees.
+
+A **stop** persists: stopping a session (dashboard or `kubeoc session stop`, the sessions
+API) records the desired state, and the supervisor does not respawn the session after a
+crash or an orchestrator restart until it is started again.
+
 ### Legacy session prefix
 
 A workspace that stored its transcripts and state under a pre-scheme prefix can keep its old session id and remote prefix after an upgrade: set `orchestrator.supervisor.legacySessionPrefix` on the orchestrator Agent to the prefix the workspace used. New workspaces always use the current derivation, so only set this on Agents whose sessions were created before the current scheme. The field is unset by default and has no effect on new sessions.
@@ -163,8 +177,8 @@ metadata:
   labels:
     kubeadp.io/agent: worker
     kubeadp.io/adopted: "true"
-    origin: session
-    team: team
+    kubeadp.io/origin: session
+    kubeadp.io/team: team
 spec:
   agentRef: {name: worker}
   attach: {jobId: 4f2a1c09}       # the worker's job id

@@ -5,15 +5,17 @@ name: build
 #
 # Runs on push to main and on pull_request (and via workflow_dispatch) so PR CI
 # exercises the same image builds. Versioning differences:
-#   push/dispatch (main) -> images tagged <VERSION>-fork.<N>, e.g. v0.2.0-fork.3
-#                           and the chart version matches (<VERSION> without the
-#                           leading v). Release path: the commit is git-tagged,
-#                           the chart is pushed to ghcr.io/cjblackout/helm-charts
-#                           and the images carry the fork.<N> tag.
+#   push/dispatch (main) -> images tagged YYYY.M.N, e.g. 2026.12.1 or 2027.1.1
+#                           (month and sequence unpadded, valid SemVer), and the
+#                           chart version and appVersion both match (YYYY.M.N).
+#                           Release path: the commit is git-tagged YYYY.M.N
+#                           (no 'v' prefix), the chart is pushed to
+#                           ghcr.io/cjblackout/helm-charts, and the images
+#                           carry the YYYY.M.N tag.
 #   pull_request         -> operator/devbox images are tagged
 #                           pr-<number>-<shortsha> (unique per commit); the chart
-#                           version becomes <base>-pr.<number>.<run_number> and
-#                           the chart is only packaged and uploaded as an
+#                           version becomes YYYY.M.0-pr.<number>.<run_number>
+#                           and the chart is only packaged and uploaded as an
 #                           artifact (never pushed). No git tag, no latest/stable
 #                           tag is ever moved.
 # PRs from forks (head repo != this repo) never get package write access: from a
@@ -68,18 +70,18 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          BASE="$(tr -d '[:space:]' < VERSION)"
-          case "$BASE" in v[0-9]*.[0-9]*.[0-9]*) ;; *) echo "::error::VERSION must look like v0.1.9"; exit 1 ;; esac
+          YM="$(date -u +%Y.%-m)"
           if [ "$EVENT" = "pull_request" ]; then
             # PR build: unique per-commit image tag, no release tags touched.
             V="pr-${PR_NUMBER}-${SHA:0:8}"
-            SEMVER="${BASE#v}-pr.${PR_NUMBER}.${RUN_NUMBER}"
+            SEMVER="${YM}.0-pr.${PR_NUMBER}.${RUN_NUMBER}"
           else
-            ESC="${BASE//./\\.}"
+            ESC="${YM//./\\.}"
             TAGS="$(git ls-remote --tags origin | awk -F'\t' '{t=$2; sub(/^refs\/tags\//,"",t); print t}')"
-            MAX="$(printf '%s\n' "$TAGS" | grep -oE "^${ESC}-fork\.[0-9]+$" | grep -oE '[0-9]+$' | sort -n | tail -1 || true)"
-            V="${BASE}-fork.$(( ${MAX:-0} + 1 ))"
-            SEMVER="${V#v}"
+            MAX="$(printf '%s\n' "$TAGS" | grep -oE "^${ESC}\.[0-9]+$" | grep -oE '[0-9]+$' | sed 's/^0*//' | sort -n | tail -1 || true)"
+            NEXT=$(( ${MAX:-0} + 1 ))
+            V="${YM}.${NEXT}"
+            SEMVER="${V}"
           fi
           echo "version=${V}" >> "$GITHUB_OUTPUT"
           echo "semver=${SEMVER}" >> "$GITHUB_OUTPUT"

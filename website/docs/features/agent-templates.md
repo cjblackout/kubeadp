@@ -129,6 +129,11 @@ The Job controller creates a standalone Pod using the template's configuration. 
 | `extraPorts` | []ExtraPort | Additional Service/Deployment ports |
 | `maxConcurrentJobs` | *int32 | Max concurrent Jobs |
 | `quota` | *QuotaConfig | Rate limiting for Job starts |
+| `engine` | *AgentEngine | Execution engine (`opencode`, `antigravity`, `claude-code`) |
+| `worker` | *WorkerConfig | Worker daemon configuration (sandbox, hindsight, A2A, stall policy, ...) |
+| `role` | AgentRole | `worker` (default) or `orchestrator` |
+| `orchestrator` | *OrchestratorConfig | Orchestrator configuration (only with `role: orchestrator`) |
+| `webTerminal` | *WebTerminalConfig | Authenticated web terminal (ttyd) |
 
 ### Agent-Only Fields (Not Available in Templates)
 

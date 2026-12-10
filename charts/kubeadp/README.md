@@ -33,7 +33,7 @@ cat > my-values.yaml <<EOF
 controller:
   image:
     repository: ghcr.io/cjblackout/kubeadp
-    tag: v0.2.0-fork.8
+    tag: 2026.12.1
 
   resources:
     limits:

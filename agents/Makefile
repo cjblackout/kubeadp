@@ -20,7 +20,7 @@ OPENCODE_VERSION ?= 2.5.1
 IMG_REGISTRY ?= ghcr.io
 IMG_ORG ?= kubeadp
 IMG_NAME ?= kubeadp-$(AGENT)
-VERSION ?= v0.2.0
+VERSION ?= dev
 IMG ?= $(IMG_REGISTRY)/$(IMG_ORG)/$(IMG_NAME):$(VERSION)
 
 # Base image configuration

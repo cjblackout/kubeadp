@@ -2,8 +2,8 @@ apiVersion: v2
 name: kubeadp
 description: A Kubernetes-native system for executing AI agent jobs across multiple repositories
 type: application
-version: 0.2.0
-appVersion: "v0.2.0"
+version: 0.0.0
+appVersion: "dev"
 keywords:
   - automation
   - ai-agent

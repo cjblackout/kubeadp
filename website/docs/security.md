@@ -30,7 +30,7 @@ Every REST API route is protected by a default-deny authorization table (`RouteA
 | Manage registries | `kubeadp.io` `registries` | create, update, delete | Registry catalog management |
 | Cluster config | `kubeadp.io` `kubeadpconfigs` | get, list, watch, update | Cluster config page |
 | Inspect jobs | `kubeadp.io` `jobs/logs`, `jobs/session`, `jobs/export`, `jobs/diff`, `jobs/files`, `jobs/events`, `jobs/todo`, `jobs/permissions` | get | Job detail tabs, export |
-| Job actions | `kubeadp.io` `jobs/stop`, `jobs/retry`, `jobs/kill`, `jobs/commit`, `jobs/discard`, `jobs/clean`, `jobs/review`, `jobs/message`, `jobs/interrupt`, `jobs/pause`, `jobs/compact`, `jobs/fork`, `jobs/revert` | update | Job action bar |
+| Job actions | `kubeadp.io` `jobs/stop`, `jobs/retry`, `jobs/kill`, `jobs/commit`, `jobs/discard`, `jobs/clean`, `jobs/review`, `jobs/message`, `jobs/interrupt`, `jobs/pause`, `jobs/resume`, `jobs/compact`, `jobs/fork`, `jobs/revert`, `jobs/unrevert` | update | Job action bar |
 | Trigger cronjobs | `kubeadp.io` `cronjobs/trigger` | create | Manual CronJob trigger |
 | Agent share & terminal | `kubeadp.io` `agents/share` (`get`, `update`), `agents/terminal` (`create`) | get, update, create | Share links, web terminal |
 | Agent worker proxy | `kubeadp.io` `agents/worker/info`, `capabilities`, `models`, `quota`, `projects`, `jobs`, `auth` (`get`); `auth`, `maintenance`, `jobs` (`update`) | get, update | Agent worker tabs |
@@ -498,6 +498,7 @@ The same pattern covers `jobs/quota-override`: the server patches the `kubeadp.i
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/models` | `agents` | `get` | `worker/models` |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/quota` | `agents` | `get` | `worker/quota` |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/projects` | `agents` | `get` | `worker/projects` |
+| `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/logs` | `agents` | `get` | `worker/logs` |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/pods` | `agents` | `get` | `pods` |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/pods/{pod}/logs` | `agents` | `get` | `pods/log` |
 | `GET /api/v1/namespaces/{namespace}/projects` | `projects` | `list` | — |

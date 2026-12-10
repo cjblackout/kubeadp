@@ -8,80 +8,37 @@ A kubeadp release produces the following artifacts:
 
 | Artifact | Registry | Example |
 |----------|----------|---------|
-| Controller image | `ghcr.io/cjblackout/kubeadp` | `:v0.1.0` |
+| Controller image | `ghcr.io/cjblackout/kubeadp` | `:2026.12.1` |
 | kubeadp-agent server image | `ghcr.io/cjblackout/kubeadp-agent` | `:2026.12.4` |
-| Agent Devbox image | `ghcr.io/cjblackout/kubeadp-devbox` | `:v0.1.0` |
-| Helm chart | `oci://ghcr.io/cjblackout/helm-charts/kubeadp` | `0.1.0` |
-| GitHub Release | github.com/cjblackout/kubeadp/releases | `v0.1.0` |
+| Agent Devbox image | `ghcr.io/cjblackout/kubeadp-devbox` | `:2026.12.1` |
+| Helm chart | `oci://ghcr.io/cjblackout/helm-charts/kubeadp` | `2026.12.1` |
+| GitHub Release | github.com/cjblackout/kubeadp/releases | `2026.12.1` |
 
 All container images are built for `linux/amd64` and `linux/arm64`.
 
 ## Versioning Convention
 
-- **Git tag**: `v{MAJOR}.{MINOR}.{PATCH}` (e.g., `v0.1.0`)
-- **Image tag**: Same as git tag (e.g., `v0.1.0`), following the Kubernetes ecosystem convention
-- **Makefile VERSION**: Same as git tag, with `v` prefix (e.g., `v0.1.0`)
-- **Go binary version**: Same as git tag, with `v` prefix (e.g., `v0.1.0`), following `kubectl version` convention
-- **Helm chart version**: `{MAJOR}.{MINOR}.{PATCH}` without `v` prefix (e.g., `0.1.0`), following Helm convention
-- **Helm chart appVersion**: Same as git tag with `v` prefix (e.g., `v0.1.0`), used to resolve default image tags
+kubeadp uses calendar versioning (`YYYY.M.N`) computed automatically by CI (`.github/workflows/build.yaml`) on every push to `main` (and `workflow_dispatch`):
+
+- **Git tag**: `YYYY.M.N` (e.g., `2026.12.1`, `2027.1.1`, no `v` prefix) — current UTC year and unpadded month plus an unpadded sequence within the month.
+- **Image tag**: Same as git tag (e.g., `2026.12.1`).
+- **Go binary version**: Same as git tag when built by CI (`VERSION=YYYY.M.N`); `dev` for local builds (`VERSION ?= dev` in `Makefile`).
+- **Helm chart version**: Same as git tag (`YYYY.M.N`, e.g., `2026.12.1`, `2027.1.1`), valid strict SemVer 2.0.0 because both month and sequence are unpadded (no leading zeros).
+- **Helm chart appVersion**: Same as git tag (quoted string, e.g., `"2026.12.1"`), used to resolve default image tags.
+- **Pull request builds**: Images are tagged `pr-<number>-<shortsha>` and the chart version is `YYYY.M.0-pr.<number>.<run_number>` (packaged as a build artifact only, never pushed or git-tagged).
+
+### How CI Computes the Sequence
+
+1. Take the current UTC year and unpadded month (`date -u +%Y.%-m`, e.g., `2026.12` or `2027.1`).
+2. List remote git tags matching `^YYYY\.M\.[0-9]+$`.
+3. Take the highest `N` plus `1`, or `1` if none exist yet for the month.
+4. Format `V` (and `semver`) as `YYYY.M.N` (unpadded, e.g., `2026.12.1`, `2027.1.1`).
 
 ## Release Steps
 
-### Step 1: Determine the New Version
+Releases are automated on push to `main` via `.github/workflows/build.yaml`. No `VERSION` file or manual `Chart.yaml` version bump is required — CI computes the version, builds and pushes the images, packages and pushes the Helm chart, and creates the git tag.
 
-Decide the new version number based on [Semantic Versioning](https://semver.org/):
-- **MAJOR**: Incompatible API changes (CRD breaking changes)
-- **MINOR**: New features, backward-compatible
-- **PATCH**: Bug fixes, backward-compatible
-
-For the rest of this document, `NEW_VERSION` refers to the version **with** the `v` prefix (e.g., `v0.1.0`). The Helm chart `version` field uses the bare number without `v` (e.g., `0.1.0`), following Helm convention.
-
-### Step 2: Update Version References
-
-Update the following files on a release branch:
-
-```bash
-git checkout main
-git pull origin main
-git checkout -b release/NEW_VERSION
-```
-
-#### 2.1 `Makefile` (line 8)
-
-```makefile
-VERSION ?= NEW_VERSION
-```
-
-Note: `VERSION` includes the `v` prefix (e.g., `v0.2.0`). This value is used for image tags and Go ldflags.
-
-#### 2.2 `agents/Makefile` (line 21)
-
-```makefile
-VERSION ?= NEW_VERSION
-```
-
-Same as above — includes the `v` prefix.
-
-#### 2.3 `charts/kubeadp/Chart.yaml`
-
-```yaml
-version: NEW_VERSION_BARE    # e.g., 0.2.0 (no v prefix, Helm convention)
-appVersion: "NEW_VERSION"    # e.g., v0.2.0 (with v prefix, matches image tags)
-```
-
-Note: Helm chart `version` uses bare number (Helm convention); `appVersion` includes the `v` prefix and must match the image tags.
-
-#### 2.4 `ui/package.json` (auto-synced)
-
-> **Note**: `ui/package.json` version is automatically synced by `make ui-build` (via `npm pkg set version=...`). No manual update is needed — the Makefile strips the `v` prefix and sets it before each build. However, you should verify it is correct after running `make verify`.
-
-#### 2.5 `AGENTS.md` (Project Status section)
-
-```markdown
-- **Version**: NEW_VERSION
-```
-
-### Step 3: Verify Locally
+### Step 1: Verify Locally
 
 Run the following commands to ensure everything is correct:
 
@@ -98,11 +55,11 @@ make lint
 
 # Verify version command works
 go run -ldflags "-X main.Version=NEW_VERSION" ./cmd/kubeadp version
-# Expected output: kubeadp version NEW_VERSION (e.g., v0.2.0)
+# Expected output: kubeadp version dev (or 2026.12.1 in CI)
 
 # Verify Helm chart renders correct image tags
 helm template kubeadp charts/kubeadp | grep 'image:'
-# Expected: ghcr.io/cjblackout/kubeadp:NEW_VERSION (e.g., v0.2.0)
+# Expected: ghcr.io/cjblackout/kubeadp:dev (or 2026.12.1 in CI)
 ```
 
 > **IMPORTANT**: `make lint` must report **0 issues** before proceeding to Step 4. The lint version is auto-detected from Go version (see `ci/lint/run-lint.sh`), so upgrading Go may surface new lint findings. Fix all issues on the release branch before creating the PR.

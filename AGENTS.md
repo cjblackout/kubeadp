@@ -10,7 +10,7 @@ kubeadp brings Agentic AI capabilities into the Kubernetes ecosystem. By leverag
 
 > **IMPORTANT FOR AI ASSISTANTS**: The OpenCode project source code is located at `../opencode/` (sibling directory to kubeadp). Always prioritize searching the local OpenCode codebase first before using web search.
 
-**Key Technologies:** Go 1.25, Kubernetes CRDs, Controller Runtime (kubebuilder), Helm
+**Key Technologies:** Go 1.26, Kubernetes CRDs, Controller Runtime (kubebuilder), Helm
 
 **Architecture Philosophy:**
 - No external dependencies (no PostgreSQL, Redis) — Kubernetes-native (etcd for state, Pods for execution)
@@ -88,7 +88,7 @@ Key behaviors:
 
 ### Agent Configuration (Summary)
 
-Key Agent spec fields: `templateRef`, `profile`, `engine` (opencode|antigravity|claude-code; single source of truth, must match `worker.defaultEngine` when both set), `role` (worker|orchestrator, immutable), `projects` (project references; default `default`, MinItems 1), `kubeadpImage` (initializes `/tools` with kubeadp-agent + opencode when provisioning is needed), `executorImage` (worker container; default == kubeadp image), `agentImage`/`attachImage` (deprecated, ignored), `command` (optional, has default), `workspaceDir` (required), `port` (default: 4096), `extraPorts` (additional Service/Deployment ports for DinD, VS Code, etc.), `persistence`, `suspend`, `standby` (automatic suspend/resume lifecycle), `contexts`, `skills` (external SKILL.md sources from Git repos, auto-injects `skills.paths` into OpenCode config), `plugins` (OpenCode plugins installed via npm; controller creates a plugin-init container that runs `npm install` into a shared `/plugins` volume, loads via `file:///plugins/node_modules/<package>` path into OpenCode config's `plugin` array — executor container does not need npm), `config` (inline YAML/JSON object → `/tools/opencode.json`), `credentials`, `caBundle`, `proxy`, `imagePullSecrets`, `podSpec`, `serviceAccountName`, `maxConcurrentJobs`, `quota` (start-rate pair and/or provider enforcement), `worker` (daemon config incl. `sandbox.roPaths`/`envAllow` and `stallPolicy`; forbidden on orchestrators), `share` (shareable terminal link).
+Key Agent spec fields: `templateRef`, `profile`, `engine` (opencode|antigravity|claude-code; single source of truth, must match `worker.defaultEngine` when both set), `role` (worker|orchestrator, immutable), `projects` (project references; default `default`, MinItems 1), `kubeadpImage` (initializes `/tools` with kubeadp-agent, agent-run and opencode when provisioning is needed), `executorImage` (worker container; default == kubeadp image), `agentImage`/`attachImage` (deprecated, ignored), `command` (optional, has default), `workspaceDir` (required), `port` (default: 4096), `extraPorts` (additional Service/Deployment ports for DinD, VS Code, etc.), `persistence`, `suspend`, `standby` (automatic suspend/resume lifecycle), `contexts`, `skills` (external SKILL.md sources from Git repos, auto-injects `skills.paths` into OpenCode config), `plugins` (OpenCode plugins installed via npm; controller creates a plugin-init container that runs `npm install` into a shared `/plugins` volume, loads via `file:///plugins/node_modules/<package>` path into OpenCode config's `plugin` array — executor container does not need npm), `config` (inline YAML/JSON object → `/tools/opencode.json`), `credentials`, `caBundle`, `proxy`, `imagePullSecrets`, `podSpec`, `serviceAccountName`, `maxConcurrentJobs`, `quota` (start-rate pair and/or provider enforcement), `worker` (daemon config incl. `sandbox.roPaths`/`envAllow` and `stallPolicy`; forbidden on orchestrators), `share` (shareable terminal link), `webTerminal` (web terminal: pod exec through the server on worker Agents, ttyd on orchestrators; enabled by default, port 8443).
 
 > See `website/docs/features.md` for detailed YAML examples of Agent configuration, proxy, credentials, concurrency, quota, persistence, and Git auto-sync.
 
@@ -246,7 +246,7 @@ kubectl port-forward -n kubeadp-system svc/kubeadp-server 2746:2746
 # Then open http://localhost:2746
 ```
 
-Helm flag `--set server.enabled=true` deploys the UI server. Port is configured in `charts/kubeadp/values.yaml` (`server.port: 2746`).
+Helm flag `--set server.enabled=true` deploys the UI server. Port is configured in `charts/kubeadp/values.yaml` (`server.containerPort: 2746`).
 
 ### Agent Images
 
@@ -260,10 +260,10 @@ docker build -f docker/kubeadp-agent/Dockerfile -t kubeadp-agent .  # Build the 
 ## Key Files and Directories
 
 ```
-api/v1alpha1/             # CRD type definitions (agent_types.go, job_types.go, cronjob_types.go, agentsession_types.go, orchestrator_types.go, worker_types.go, config_types.go, agenttemplate_types.go, context_types.go, skill_types.go)
+api/v1alpha1/             # CRD type definitions (agent_types.go, job_types.go, cronjob_types.go, agentsession_types.go, orchestrator_types.go, worker_types.go, config_types.go, agenttemplate_types.go, context_types.go, skill_types.go, project_types.go, quota_types.go, registry_types.go)
 cmd/kubeadp/         # Unified binary (controller, server, git-init, context-init, url-fetch, plugin-init, job-submit)
 cmd/kubeoc/               # CLI client (kubeoc get agents, kubeoc agent attach, etc.)
-internal/controller/      # Reconcilers (job_controller, job_lifecycle, job_actions, job_sync, agent_controller, agentsession_controller, agenttemplate_controller, cronjob_controller, registry_controller, pod_builder, server_builder, orchestrator, repo_sync, worker_config, worker_sync, context_processor, skill_processor, template_merge, share, heartbeat, metrics)
+internal/controller/      # Reconcilers (job_controller, job_lifecycle, job_actions, job_sync, job_state, job_adoption, job_submit_pod, job_scheduling, agent_controller, agent_server_pod, agent_state, agentsession_controller, agentsession_apply, agenttemplate_controller, cronjob_controller, registry_controller, project_controller, project_external, quota_gate, team_status, pod_builder, server_builder, orchestrator, orchestrator_reconcile, repo_sync, worker_config, worker_sync, mount_visibility, context_processor, skill_processor, template_merge, share, heartbeat, hindsight, stall_policy, resilience, auditor, config_resolver, git_host_auth, metrics)
 internal/kubeadp/         # Typed Go client of the kubeadp-agent worker API (jobs, runs, sessions, A2A) with a fake worker for tests
 internal/server/          # REST API: handlers/, authz.go (default-deny route table, one RBAC resource/verb/subresource per route), middleware/ (TokenReview auth), oidc/ (external OIDC login)
 deploy/crds/              # Generated CRD YAMLs
@@ -360,7 +360,7 @@ docs/                     # Documentation
 ### Adding or Modifying Agents
 
 1. Add/update agent files in `agents/<agent-name>/`
-2. **Update GitHub workflow** `.github/workflows/push.yaml` (path filter + build job)
+2. **Update GitHub workflow** `.github/workflows/build.yaml` (path filter + the `agent-devbox` build job) and, for the `kubeadp-agent` server image, `.github/workflows/build-kubeadp-agent.yml`
 3. Update `agents/README.md` if adding a new agent
 4. Test with `make agent-build AGENT=<name>`
 
@@ -438,10 +438,10 @@ Rules:
 
 ## Project Status
 
-- **Version**: v0.2.0
+- **Version**: Calendar version (`YYYY.M.N`, e.g., `2026.12.1`)
 - **API Stability**: v1alpha1 (subject to change)
 - **License**: MIT License
 
 ---
 
-**Last Updated**: 2026-06-07
+**Last Updated**: 2026-12-10

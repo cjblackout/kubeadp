@@ -73,8 +73,8 @@ The one marked `(default)` is used when `storageClassName` is omitted.
 
 **Session persistence** (`persistence.sessions`):
 - The controller creates a PVC named `{agent-name}-server-sessions` and mounts it at `/data/sessions`
-- `OPENCODE_DB` env var is set to `/data/sessions/opencode.db`
-- Conversation history survives pod restarts
+- The worker keeps all of its state on that volume — its configuration, SQLite state database, job metadata and logs, the A2A inbox and the engine's own data (`HOME` points at `/data/sessions/home`)
+- Conversation history and worker state survive pod restarts
 
 **Workspace persistence** (`persistence.workspace`):
 - The controller replaces the workspace EmptyDir with a PVC named `{agent-name}-server-workspace`

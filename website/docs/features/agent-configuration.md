@@ -178,6 +178,7 @@ spec:
 |-------|------|---------|-------------|
 | `extraPorts` | []ExtraPort | - | Additional Service/Deployment ports (DinD, VS Code, etc.) |
 | `share` | *ShareConfig | - | Shareable terminal link. See [Share Link](share-link.md) |
+| `webTerminal` | *WebTerminalConfig | enabled, port 8443 | Authenticated web terminal for the Agent (ttyd). Set `enabled: false` to turn it off or change `port`. |
 
 ### Pod Customization
 
@@ -308,7 +309,9 @@ without a global block.
 
 The worker pod does **not** mount this file by default. Mount a ConfigMap at the default
 path with `podSpec.extraVolumes` + `podSpec.extraVolumeMounts` (which apply to the worker
-container):
+container). On an orchestrator Agent, use the `orchestrator.instructions` field instead —
+it mounts user-owned ConfigMaps read-only at `/etc/kubeadp-agent/instructions` and rolls
+the pod when their data changes (see [Agent roles](agent-roles.md)):
 
 ```yaml
 apiVersion: v1
@@ -359,7 +362,8 @@ Notes:
 - The instructions file is read by the worker control plane, **not** by the job's sandbox,
   so it does not need to be listed in `worker.sandbox.roPaths`.
 - Per-engine materialization details are in the agent documentation
-  (`src/kubeadp-agent/DOCS.md`) and SPEC; per-session instruction files under
+  (`src/kubeadp-agent/DOCS.md`) and its specification (`src/kubeadp-agent/SPEC.md`); per-session
+  instruction files under
   `/etc/kubeadp-agent/instructions/sessions/` (or `KUBEADP_INSTRUCTIONS_SESSIONS_DIR`) are
   layered on top of the global file.
 
@@ -454,6 +458,6 @@ Rules of thumb:
 
 Agents support `spec.role`:
 - `worker` (default): runs `kubeadp-agent worker` to execute Jobs.
-- `orchestrator`: runs `kubeadp-agent orchestrator` with `AGENT_ORCHESTRATE_CONFIG=/etc/agent-orchestrate/config.json`, managing `AgentSession`s, optional A2A (`spec.orchestrator.a2a`), web terminal (`spec.orchestrator.webTerminal`), persistence (`spec.orchestrator.persistence`), and `repoSync` (`spec.orchestrator.repoSync`).
+- `orchestrator`: runs `kubeadp-agent orchestrator` with `AGENT_ORCHESTRATE_CONFIG=/etc/agent-orchestrate/config.json`, managing `AgentSession`s, optional A2A (`spec.orchestrator.a2a`), web terminal (`spec.orchestrator.webTerminal`), preview ports (`spec.orchestrator.preview`), instruction mounts (`spec.orchestrator.instructions`), supervisor options (`spec.orchestrator.supervisor`) and job adoption (`spec.orchestrator.adoption`). Persistent storage for an orchestrator Agent is configured with the Agent-level `spec.persistence`. See [Agent roles](agent-roles.md).
 
 Git contexts on all Agents are synced by `kubeadp-agent repo-sync` (configured via `/etc/kubeadp-agent/repo-sync.toml` from `<agent>-repo-sync` ConfigMap): an init container (`--once`) prepares the repositories and a `repo-sync` sidecar keeps them updated.

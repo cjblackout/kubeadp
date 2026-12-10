@@ -172,31 +172,17 @@ kubectl get agent test-short-timeout -o jsonpath='{.status.conditions}' | jq '.[
 
 ## Git Auto-Sync
 
-These tests require a real Git repository that you can push to.
+The repo-sync sidecar keeps Git contexts current on a fixed interval (`sync.interval`, default 300 s, minimum 30 s). Sync is continuous: both `sync.policy` values (`HotReload`, `Rollout`) behave the same, and new commits do not roll the Agent pod or wait for running Jobs.
 
-### Test 5: Rollout on Remote Change
+### Test 5: Contexts Stay Current
 
-**Precondition**: Agent with `sync.policy: Rollout` pointing to a repo you can push to.
+**Precondition**: Agent with a Git context pointing to a repo you can push to.
 
-1. Create Agent with Rollout sync (interval ~30-60s)
-2. Wait for initial `status.gitSyncStatuses[].commitHash` to be set
-3. Push a new commit to the remote repo
-4. Wait for one sync interval
-5. **Verify**: commit hash in status and pod template annotation updates to the new hash
-6. **Verify**: old Pod enters `Terminating`, new Pod starts `Running`
-
-### Test 6: Job Protection Delays Rollout
-
-**Precondition**: Agent with `sync.policy: Rollout` and a way to create a long-running Job.
-
-1. Create Agent with Rollout sync
-2. Create a Job against the Agent (Job stays in Running state)
-3. Push a new commit to the remote repo
-4. Wait for one sync interval
-5. **Verify**: `GitSyncPending` condition becomes `True` with message "Waiting for N active job(s)..."
-6. **Verify**: Pod is NOT restarted (annotation keeps old hash)
-7. Stop the Job (`kubectl annotate job <name> kubeadp.io/stop=true`)
-8. **Verify**: within seconds, `GitSyncPending` becomes `False`, hash updates, rollout executes
+1. Create the Agent and wait for the initial clone
+2. Push a new commit to the remote repo
+3. Wait for one sync interval
+4. **Verify**: the context checkout inside the pod contains the new commit (`kubectl exec` + `git log -1` in the workspace)
+5. **Verify**: `kubectl get agent <name> -o jsonpath='{.status.worker.projects}'` shows the updated `head` and `lastSync` for the project
 
 ---
 

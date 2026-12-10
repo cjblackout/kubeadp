@@ -2,7 +2,7 @@ name: kubeadp-agent-tests
 
 # Runs Rust conformance tests, black-box CLI/orchestrate suites, and the
 # opencode smoke v2 test on pull requests touching src/kubeadp-agent.
-# Markdown-only changes under the crate do not trigger it (negated path).
+# Guarded with paths-ignore for docs/markdown so doc-only changes never block.
 
 on:
   pull_request:
@@ -62,7 +62,9 @@ jobs:
       - name: Run CLI black-box suite
         env:
           BIN_DIR: ${{ github.workspace }}/src/kubeadp-agent/target/release
-        run: bash src/kubeadp-agent/tests/cli/run-tests.sh
+        run: |
+          ln -sf fake-claude-code.sh src/kubeadp-agent/tests/cli/fake-claude.sh
+          bash src/kubeadp-agent/tests/cli/run-tests.sh
 
   blackbox-orchestrate:
     runs-on: ubuntu-latest
@@ -86,7 +88,9 @@ jobs:
       - name: Run orchestrate black-box suite
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/src/kubeadp-agent/target
-        run: bash src/kubeadp-agent/tests/orchestrate/run-tests.sh
+        run: |
+          ln -sf fake-claude-code.sh src/kubeadp-agent/tests/orchestrate/fake-claude.sh
+          bash src/kubeadp-agent/tests/orchestrate/run-tests.sh
 
   opencode-smoke:
     runs-on: ubuntu-latest
@@ -114,10 +118,14 @@ jobs:
         run: |
           set -euo pipefail
           OPENCODE_VERSION="$(grep -E '^OPENCODE_VERSION' agents/Makefile | awk -F'?=' '{print $2}' | tr -d '[:space:]')"
-          echo "Installing opencode v${OPENCODE_VERSION}"
-          npm install -g "opencode-ai@${OPENCODE_VERSION}"
-          command -v opencode
-          opencode --version
+          URL="https://github.com/anomalyco/opencode/releases/download/v${OPENCODE_VERSION}/opencode-linux-x64.tar.gz"
+          echo "Downloading OpenCode v${OPENCODE_VERSION} from ${URL}..."
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors "${URL}" -o "${RUNNER_TEMP}/opencode.tar.gz"
+          mkdir -p "${RUNNER_TEMP}/bin"
+          tar -xzf "${RUNNER_TEMP}/opencode.tar.gz" -C "${RUNNER_TEMP}/bin"
+          chmod +x "${RUNNER_TEMP}/bin/opencode"
+          echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
+          "${RUNNER_TEMP}/bin/opencode" --version
       - name: Run opencode smoke v2
         env:
           BIN_DIR: ${{ github.workspace }}/src/kubeadp-agent/target/release

@@ -240,7 +240,7 @@ were used to 95%, `can-use%` would be `min(5, 80) - 10 = -5` and the start would
 - The snapshot refreshes **before every start decision**, at most once per
   `minRefreshInterval`.
 - **The dashboard never refreshes by itself**: the quota panel renders the last recorded
-  snapshot with its age (`staleAfter`/`onStale` decide when data counts as stale; the exact
-  `onStale` options are planned).
+  snapshot with its age (`staleAfter`/`onStale` decide when data counts as stale; `onStale`
+  defaults to `Allow` and can be set to `Deny` to refuse starts on a stale snapshot).
 - Defence in depth: beyond the operator decision, the worker API independently refuses
   starts with HTTP 429 `provider_quota_denied` when provider quota is exhausted.

@@ -220,32 +220,6 @@ Common causes:
 - SSL/TLS certificate issues
 - Network policies blocking egress
 
-## Output Issues
-
-### Outputs Not Captured
-
-Check if output files exist in the workspace:
-
-```bash
-kubectl exec <pod-name> -- ls -la /workspace/.outputs/
-```
-
-Verify output parameter paths match what the agent writes:
-
-```yaml
-outputs:
-  parameters:
-    - name: pr-url
-      path: ".outputs/pr-url"  # Relative to workspaceDir
-```
-
-### Output Truncated
-
-Kubernetes has a 4KB limit for termination messages. For larger outputs:
-- Use external storage (S3, GCS)
-- Write to a ConfigMap or Secret
-- Use a log aggregation system
-
 ## Performance Issues
 
 ### Controller High Memory Usage
@@ -304,10 +278,10 @@ In cluster, update the deployment to add the flag.
 
 ### Reading OpenCode Stream JSON Output
 
-When running Jobs with `--format json`, the output is in stream-json format which can be hard to read. Use the provided utility script to format the output:
+OpenCode emits a stream-JSON protocol, so job logs can contain JSON lines that are hard to read. The repository ships a utility script that converts the stream into human-readable output:
 
 ```bash
-# Read from kubectl logs
+# Read from job pod logs
 kubectl logs <pod-name> -n <namespace> | ./hack/opencode-stream-reader.sh
 
 # Read from a saved log file

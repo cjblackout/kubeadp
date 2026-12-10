@@ -167,6 +167,38 @@ Agents and AgentTemplates without an explicit `spec.kubeadpImage` get the new de
 
 Apply the CRDs per [Step 4](#step-4-apply-crd-updates-required) before creating resources that use the new fields.
 
+## Upgrading to 2026.12.1 from v0.2.0-fork.24
+
+This release resolves the Hindsight memory bank per Job, session and Agent, adds a logs endpoint on the Agent, and ships a newer OpenCode in the agent image. CRD updates are required (see the table below).
+
+### Hindsight bank resolution
+
+The Hindsight memory bank that a Job or session run uses is now resolved in a fixed order instead of always taking the worker configuration:
+
+1. Explicit setting on the run (`spec.hindsight.bank` on a Job or AgentSession).
+2. The Project the run belongs to (`spec.hindsight.bank` on the Project; a Project without an explicit bank uses one derived from its name).
+3. The Agent's first project (`spec.projects[0]`), reported with source `agent`.
+4. The worker configuration (`spec.worker.hindsight.bank`), as before.
+
+The resolved bank and where it came from are reported as `status.hindsightBank` and `status.hindsightBankSource` on the Project, the Agent, and each Job and AgentSession. No action is needed unless you relied on the worker-level bank for runs in Projects that now define their own.
+
+### Logs by plane
+
+The Agent exposes the worker's log stream at `GET /api/v1/namespaces/{ns}/agents/{name}/worker/logs` with a `plane` query parameter (`control`, the default, for typed status and lifecycle entries; `data` for engine output). The dashboard `web-user` role grants read access to it.
+
+### OpenCode version
+
+The `kubeadp-agent` image now bundles OpenCode 2.5.1. Agents pick the new version on the next server pod restart; no configuration change is required.
+
+### CRD changes in this release
+
+| Area | Change |
+|------|--------|
+| `projects.kubeadp.io` | New `spec.hindsight.bank`; new `status.hindsightBank` / `status.hindsightBankSource` |
+| `agents.kubeadp.io` | New `status.hindsightBank` / `status.hindsightBankSource` |
+| `jobs.kubeadp.io` | New `status.hindsightBank` / `status.hindsightBankSource` |
+| `agentsessions.kubeadp.io` | New `status.hindsightBank` / `status.hindsightBankSource` |
+
 ## Upgrade Steps
 
 ### Step 1: Check Current Version
@@ -267,6 +299,7 @@ This section tracks which releases include CRD changes, so operators know when m
 
 | Version | CRD Changes | Description |
 |---------|-------------|-------------|
+| 2026.12.1 | Yes | Hindsight bank resolution per run (Project `spec.hindsight.bank`, `status.hindsightBank`/`hindsightBankSource` on Project/Agent/Job/AgentSession); agent-level worker logs endpoint (`plane` query); OpenCode 2.5.1 in the agent image. See the release section above. |
 | v0.2.0-fork.24 | Yes | Job stall policy (Job/Agent/AgentTemplate/KubeadpConfig), orchestrator `legacySessionPrefix`, `status.worker.instructions`/`bootId` and orchestrator readiness fields, `status.stall` on Jobs; removed `spec.engine` from AgentSession |
 | v0.0.28 | Yes         | Added `status.session` fields (sessionID, url) to Job CRD for OpenCode session integration |
 | v0.0.27 | Yes         | Added `extraVolumes` and `extraVolumeMounts` fields to `AgentPodSpec` in Agent/AgentTemplate CRDs |

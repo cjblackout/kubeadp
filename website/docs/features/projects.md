@@ -28,10 +28,13 @@ spec:
   externalSecrets:    # requires External Secrets Operator in the cluster
     - name: gh-token
       remoteRef: {key: platform/gh-token}
+  hindsight:
+    bank: platform    # default Hindsight memory bank for attached Agents and their jobs
 ```
 
 - `repos[].name` is also the directory name of the checkout under the workspace (DNS-like, at most 63 characters).
 - Each `externalSecrets` entry creates an `ExternalSecret` owned by the Project; the resulting Secret is named `<project>-<name>` (default store kind `ClusterSecretStore`, `refreshInterval` 1h).
+- `hindsight.bank` sets the default Hindsight memory bank for the attached Agents and their Jobs and sessions; a setting on the run itself (`spec.hindsight.bank` on a Job or AgentSession) takes precedence, and the resolved bank and where it came from are reported in `status.hindsightBank`/`status.hindsightBankSource` on the Project, the Agent, and each run.
 
 ## Injection into Agents
 

@@ -192,7 +192,7 @@ spec:
 ```
 
 The `systemContainers` field has keys for each container type:
-- `openCodeInit` — Copies the OpenCode binary to `/tools`
+- `openCodeInit` — Copies the `kubeadp-agent`, `agent-run` and `opencode` binaries to `/tools`
 - `contextInit` — Copies ConfigMap content into the workspace
 - `gitInit` — Clones Git repositories (all `git-init-*` containers)
 - `repoSync` — The repo-sync init container and sidecar (clone and periodic sync of Git contexts)
@@ -227,9 +227,6 @@ spec:
 For local development (Kind clusters):
 
 ```bash
-# Build OpenCode init container
-make agent-build AGENT=opencode
-
 # Build executor containers
 make agent-build AGENT=devbox
 
@@ -241,7 +238,6 @@ For remote/production clusters (OpenShift, EKS, GKE, etc.):
 
 ```bash
 # Multi-arch build and push
-make agent-buildx AGENT=opencode
 make agent-buildx AGENT=devbox
 ```
 
@@ -565,7 +561,7 @@ kubectl get job -n my-team -w
 
 ## Further Reading: Repo-as-Agent Pattern
 
-The kubeadp team's own agent — [kubeadp-agent](https://github.com/example/kubeadp-agent) — follows the **Repo-as-Agent** pattern: a dedicated Git repository that *is* the agent, containing its identity, cross-repo context, team knowledge, skills, and scheduled workflows. The Agent you configure with kubeadp is designed to work this way.
+The kubeadp team's own agent follows the **Repo-as-Agent** pattern: a dedicated Git repository that *is* the agent, containing its identity, cross-repo context, team knowledge, skills, and scheduled workflows. The Agent you configure with kubeadp is designed to work this way.
 
 Read more about this pattern and how we built it: [Whatever You Want to Build, Build an Agent First](/blog/repo-as-agent).
 

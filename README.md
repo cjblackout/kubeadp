@@ -87,6 +87,8 @@ spec:
 
 An **orchestrator** Agent (`spec.role: orchestrator`) supervises interactive sessions (`AgentSession`) instead of running jobs; sessions are managed on the orchestrator's **Agent page** in the dashboard and always run with that Agent's engine (there is no per-session engine override). See [Agent roles](website/docs/features/agent-roles.md).
 
+Agents of a namespace that share a `spec.peerGroup` trust each other and show up as a team in the dashboard; the orchestrator's sessions run jobs on team workers with the group's shared token, and a session can request read access to it (`spec.grants.team: true`). Every Agent also ships a browser **web terminal** (`spec.webTerminal`, on by default): pod exec through the server on worker Agents, ttyd on orchestrators. See [Teams](website/docs/features/teams.md) and [Agent configuration](website/docs/features/agent-configuration.md).
+
 #### Projects
 
 A **Project** (`kubeadp.io/v1alpha1`, kind `Project`) groups shared configuration for the Agents of a namespace: display name, description, Git repositories, contexts, skills, plugins, credentials and ExternalSecrets. Every Agent belongs to at least one project (`spec.projects`, default: the project `default`, created automatically). Project configuration is prepended to each attached Agent's own.
@@ -100,6 +102,10 @@ Each engine signs in through its **own** flow, driven from the Agent page (OAuth
 #### Quota and job sandbox
 
 Beyond `maxConcurrentJobs`, an Agent can enforce a **provider quota** (per-model spending windows with `Off`/`Audit`/`Warn`/`Strict` enforcement and a start-rate sliding window `quota.maxJobStarts`/`windowSeconds`); usage is recorded when a job or session run ends and mirrored into the Agent status. Jobs run in a sandbox with their own private `/tmp` and `HOME`; `worker.sandbox.roPaths` and `worker.sandbox.envAllow` make extra files and environment variables visible, and the Agent reports the result as the `MountsVisible` condition (plus `InstructionsLoaded` for the global-instructions state). See [Agent configuration](website/docs/features/agent-configuration.md) and [Concurrency & quota](website/docs/features/concurrency-quota.md).
+
+#### Hindsight memory and logs
+
+Job and session runs can recall from and retain to a Hindsight memory bank. The bank is resolved once per run — explicit on the run, else the Project's bank, else the Agent's first project, else the worker default — and the resolved value is reported as `status.hindsightBank` on Project, Agent, Job and AgentSession. The Agent also exposes its worker's log stream by plane (`GET /api/v1/namespaces/{ns}/agents/{name}/worker/logs?plane=control|data`): `control` for typed status and lifecycle entries, `data` for engine output.
 
 #### Stalled jobs
 
