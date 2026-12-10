@@ -153,6 +153,7 @@ if [ -z "$worker_bin" ]; then
 else
   ara_work=$(mktemp -d)
   ara_state=$(mktemp -d)
+  ara_log=$(mktemp)
   ara_port=$($TCMD python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()' 2>/dev/null || echo $((20000 + RANDOM % 10000)))
   # The A2A surface requires a jobset root key (jobset-only authorization).
   ara_rootkey="$ara_state/jobset-root-key"
@@ -165,7 +166,7 @@ else
   AGENT_RUN_API_LISTEN="127.0.0.1:$ara_port" \
   AGENT_RUN_WORKSPACE_ROOT="$ara_work" \
   AGENT_RUN_STATE_ROOT="$ara_state" \
-  "$worker_bin" >/dev/null 2>&1 &
+  "$worker_bin" >"$ara_log" 2>&1 &
   ara_pid=$!
 
   boot_ok=0
@@ -193,11 +194,14 @@ else
     kill -KILL "$ara_pid" 2>/dev/null || true
   fi
   wait "$ara_pid" 2>/dev/null || true
-  rm -rf "$ara_work" "$ara_state"
-
   if [ "$boot_ok" -eq 1 ]; then
+    rm -f "$ara_log"
     echo "ok worker-boot: healthz responded on 127.0.0.1:$ara_port"
   else
+    echo "--- worker-boot stdout/stderr ---" >&2
+    cat "$ara_log" >&2 || true
+    echo "--- end worker-boot stdout/stderr ---" >&2
+    rm -f "$ara_log"
     fail "worker-boot" "failed to answer on 127.0.0.1:$ara_port within 5s"
   fi
 fi
