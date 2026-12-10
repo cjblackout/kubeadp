@@ -638,14 +638,16 @@ async fn stop_session(
     };
     let cloned = state.controls.get(&name).expect("control just fetched");
     set_paused(&cloned, true);
-    // Mark status Stopped immediately so callers see a deterministic result
-    // even before the thread exits.
+    cloned.restart.store(false, Ordering::SeqCst);
+    // Mark status Stopped and desired_state = "stopped" immediately so callers
+    // and the restart loop see a deterministic result even before the thread exits.
     {
         let mut st = state
             .supervisor_state
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         if let Some(sess) = st.sessions.get_mut(&name) {
+            sess.desired_state = Some("stopped".to_string());
             if sess.status != SessionStatus::Failed {
                 sess.status = SessionStatus::Stopped;
             }
@@ -664,6 +666,15 @@ async fn start_session(
         Ok(c) => c,
         Err(resp) => return *resp,
     };
+    {
+        let mut st = state
+            .supervisor_state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(sess) = st.sessions.get_mut(&name) {
+            sess.desired_state = None;
+        }
+    }
     if control.running.load(Ordering::SeqCst) {
         // Live thread: unpause it.
         set_paused(&control, false);
@@ -700,6 +711,15 @@ async fn restart_session(
     // Clear paused so the respawned thread runs. restart_count is left
     // unchanged: like `stop`, this is a controlled pause, not a crash, so no
     // crash accounting applies.
+    {
+        let mut st = state
+            .supervisor_state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(sess) = st.sessions.get_mut(&name) {
+            sess.desired_state = None;
+        }
+    }
     set_paused(&control, false);
     control.restart.store(true, Ordering::SeqCst);
     control_response(&state, &name)

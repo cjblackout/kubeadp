@@ -342,9 +342,11 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
             );
           }
         }}
+        title="Export the job worktree as an archive"
+        aria-label="Export the job worktree as an archive"
         className="px-2.5 py-1 text-xs font-medium text-stone-700 bg-white border border-stone-200 rounded-lg hover:bg-stone-50 transition-colors shadow-sm"
       >
-        Export tar.gz
+        Export
       </button>
 
       {/* Prompt / text input modal */}

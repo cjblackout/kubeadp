@@ -758,11 +758,11 @@ mod tests {
         let plugin = src.join("node_modules").join(OPENCODE_PLUGIN_PKG);
         std::fs::create_dir_all(&plugin).unwrap();
         std::fs::write(plugin.join("index.js"), "// prebaked plugin\n").unwrap();
-        let lock = r#"{"name":"opencode-deps","lockfileVersion":3,"packages":{"":{"dependencies":{"@opencode-ai/plugin":"1.19.4"}},"node_modules/@opencode-ai/plugin":{"version":"1.19.4"}}}"#;
+        let lock = r#"{"name":"opencode-deps","lockfileVersion":3,"packages":{"":{"dependencies":{"@opencode-ai/plugin":"1.19.6"}},"node_modules/@opencode-ai/plugin":{"version":"1.19.6"}}}"#;
         std::fs::write(src.join("package-lock.json"), lock).unwrap();
         std::fs::write(
             src.join("package.json"),
-            r#"{"name":"opencode-deps","dependencies":{"@opencode-ai/plugin":"1.19.4"}}"#,
+            r#"{"name":"opencode-deps","dependencies":{"@opencode-ai/plugin":"1.19.6"}}"#,
         )
         .unwrap();
         src

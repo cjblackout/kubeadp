@@ -6,6 +6,7 @@ import api, { CreateJobRequest } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import { useNamespace } from '../contexts/NamespaceContext';
 import Breadcrumbs from '../components/Breadcrumbs';
+import CollapsibleSection from '../components/CollapsibleSection';
 import Select from '../components/Select';
 import QuotaCreateWarning from '../components/QuotaCreateWarning';
 
@@ -29,6 +30,7 @@ function JobCreatePage() {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [attachJobId, setAttachJobId] = useState('');
+  const [showValidation, setShowValidation] = useState(false);
   const [timeout, setTimeout] = useState('');
   const [sourceType, setSourceType] = useState<SourceType>('agent');
   const [selectedAgent, setSelectedAgent] = useState('');
@@ -50,6 +52,34 @@ function JobCreatePage() {
     queryKey: ['agenttemplates'],
     queryFn: () => api.listAllAgentTemplates(),
   });
+
+  const { data: workerJobsData, isLoading: workerJobsLoading } = useQuery({
+    queryKey: ['agent-worker-jobs', namespace, selectedAgent],
+    queryFn: () => api.getAgentWorkerJobs(namespace, selectedAgent),
+    enabled: sourceType === 'agent' && !!selectedAgent,
+  });
+
+  const workerJobOptions = useMemo(() => {
+    const jobs = (workerJobsData || [])
+      .filter((j) => j.status?.toLowerCase() !== 'deleted')
+      .slice()
+      .sort((a, b) => {
+        const ta = a.created_at ? Date.parse(a.created_at) : 0;
+        const tb = b.created_at ? Date.parse(b.created_at) : 0;
+        return tb - ta;
+      });
+    return [
+      { value: '', label: 'None (start a new job)' },
+      ...jobs.map((j) => {
+        const statusLabel = j.status ? j.status.charAt(0).toUpperCase() + j.status.slice(1).toLowerCase() : 'Unknown';
+        const firstLine = j.prompt?.split('\n')[0]?.trim();
+        const label = firstLine
+          ? `${j.job_id} — ${statusLabel} — ${firstLine}`
+          : `${j.job_id} — ${statusLabel}`;
+        return { value: j.job_id, label };
+      }),
+    ];
+  }, [workerJobsData]);
 
   const rerunJobName = searchParams.get('rerun');
   const rerunNamespace = searchParams.get('namespace') || namespace;
@@ -158,6 +188,19 @@ function JobCreatePage() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isValid) {
+      setShowValidation(true);
+      const firstId =
+        sourceType === 'agent' && !selectedAgent
+          ? 'agent'
+          : sourceType === 'template' && !selectedTemplate
+            ? 'template'
+            : 'description';
+      const el = document.getElementById(firstId);
+      el?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+      el?.focus();
+      return;
+    }
 
     const job: CreateJobRequest = {};
 
@@ -360,24 +403,6 @@ function JobCreatePage() {
             )}
           </div>
 
-          {sourceType === 'agent' && (
-            <div>
-              <label
-                htmlFor="attach-job-id"
-                className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5"
-              >
-                Attach existing worker job <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400">(optional)</span>
-              </label>
-              <input
-                id="attach-job-id"
-                value={attachJobId}
-                onChange={(e) => setAttachJobId(e.target.value)}
-                placeholder="worker job id, e.g. a1b2c3d4 (no new job is started)"
-                className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 font-mono"
-              />
-            </div>
-          )}
-
           <div>
             <label
               htmlFor="description"
@@ -392,34 +417,76 @@ function JobCreatePage() {
               rows={12}
               required={!attachJobId}
               placeholder="Describe what you want the AI agent to do..."
-              className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 font-mono placeholder:text-stone-300 dark:placeholder:text-stone-400 placeholder:font-body"
+              className={`block w-full px-3 py-2 rounded-lg border shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 font-mono placeholder:text-stone-300 dark:placeholder:text-stone-400 placeholder:font-body ${
+                showValidation && !description && !(attachJobId.trim() && sourceType === 'agent')
+                  ? 'border-red-500'
+                  : 'border-stone-200'
+              }`}
             />
+            {showValidation && !description && !(attachJobId.trim() && sourceType === 'agent') && (
+              <p className="mt-1 text-xs text-red-600">Description is required unless attaching an existing worker job.</p>
+            )}
             <p className="mt-1.5 text-xs text-stone-400">
               This will be the main instruction for the AI agent
             </p>
           </div>
 
-          <div>
-            <label
-              htmlFor="timeout"
-              className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5"
-            >
-              Timeout <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400">(optional)</span>
-            </label>
-            <input
-              type="text"
-              id="timeout"
-              value={timeout}
-              onChange={(e) => setTimeout(e.target.value)}
-              placeholder="e.g. 30m, 1h, 2h30m"
-              className="block w-full max-w-xs px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 font-mono placeholder:text-stone-300 dark:placeholder:text-stone-400 placeholder:font-body"
-            />
-            <p className="mt-1.5 text-xs text-stone-400">
-              Maximum execution time. Timer starts when the job begins running, not when queued. Leave empty for no limit.
-            </p>
-          </div>
+          <CollapsibleSection
+            title="Scheduling and Attach"
+            description="Optional timeout or attach to an existing worker job"
+          >
+            {sourceType === 'agent' && (
+              <div>
+                <label
+                  htmlFor="attach-job-id"
+                  className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5"
+                >
+                  Attach existing worker job <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400">(optional)</span>
+                </label>
+                <Select
+                  id="attach-job-id"
+                  value={attachJobId}
+                  onChange={setAttachJobId}
+                  disabled={!selectedAgent || workerJobsLoading}
+                  placeholder={
+                    !selectedAgent
+                      ? 'Select an agent first...'
+                      : workerJobsLoading
+                        ? 'Loading worker jobs...'
+                        : 'Select a worker job (optional)...'
+                  }
+                  options={workerJobOptions}
+                />
+                {!selectedAgent && (
+                  <p className="mt-1.5 text-xs text-stone-400">
+                    Choose an Agent above to list its worker jobs.
+                  </p>
+                )}
+              </div>
+            )}
 
-          <JobOptionsForm value={jobOptions} onChange={setJobOptions} />
+            <div>
+              <label
+                htmlFor="timeout"
+                className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5"
+              >
+                Timeout <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400">(optional)</span>
+              </label>
+              <input
+                type="text"
+                id="timeout"
+                value={timeout}
+                onChange={(e) => setTimeout(e.target.value)}
+                placeholder="e.g. 30m, 1h, 2h30m"
+                className="block w-full max-w-xs px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 font-mono placeholder:text-stone-300 dark:placeholder:text-stone-400 placeholder:font-body"
+              />
+              <p className="mt-1.5 text-xs text-stone-400">
+                Maximum execution time. Timer starts when the job begins running, not when queued. Leave empty for no limit.
+              </p>
+            </div>
+          </CollapsibleSection>
+
+          <JobOptionsForm value={jobOptions} onChange={setJobOptions} namespace={namespace} />
 
           {createMutation.isError && (
             <div className="bg-red-50 border border-red-200 rounded-lg p-4">
@@ -436,7 +503,20 @@ function JobCreatePage() {
             />
           )}
 
-          <div className="flex justify-end space-x-3 pt-2">
+          <div className="flex justify-end items-center space-x-3 pt-2">
+            {!isValid && (
+              <span className="text-xs text-red-600">
+                {((sourceType === 'agent' && !selectedAgent) || (sourceType === 'template' && !selectedTemplate) ? 1 : 0) +
+                  (!description && !(attachJobId.trim() && sourceType === 'agent') ? 1 : 0)}{' '}
+                required field
+                {((sourceType === 'agent' && !selectedAgent) || (sourceType === 'template' && !selectedTemplate) ? 1 : 0) +
+                  (!description && !(attachJobId.trim() && sourceType === 'agent') ? 1 : 0) ===
+                1
+                  ? ''
+                  : 's'}{' '}
+                missing
+              </span>
+            )}
             <Link
               to="/jobs"
               className="px-4 py-2.5 text-sm font-medium text-stone-600 bg-white shadow-ring rounded-lg hover:shadow-card transition-all"
@@ -445,7 +525,7 @@ function JobCreatePage() {
             </Link>
             <button
               type="submit"
-              disabled={createMutation.isPending || !isValid}
+              disabled={createMutation.isPending}
               className="px-5 py-2.5 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
             >
               {createMutation.isPending ? 'Creating...' : 'Create Job'}

@@ -12,6 +12,7 @@ import (
 // AgentSessionResponse represents an AgentSession in the API.
 type AgentSessionResponse struct {
 	Name             string                    `json:"name"`
+	DisplayName      string                    `json:"displayName"`
 	Namespace        string                    `json:"namespace"`
 	AgentName        string                    `json:"agentName"`
 	Engine           string                    `json:"engine,omitempty"`
@@ -201,6 +202,12 @@ type HindsightInfo struct {
 }
 
 // CreateAgentRequest represents a request to create an agent
+// WebTerminalConfig represents the authenticated ttyd web terminal configuration.
+type WebTerminalConfig struct {
+	Enabled *bool `json:"enabled,omitempty"`
+	Port    int32 `json:"port,omitempty"`
+}
+
 type CreateAgentRequest struct {
 	Name               string          `json:"name"`
 	Profile            string          `json:"profile,omitempty"`
@@ -231,6 +238,7 @@ type CreateAgentRequest struct {
 	Role         *kubeadpv1alpha1.AgentRole          `json:"role,omitempty"`
 	Worker       *kubeadpv1alpha1.WorkerConfig       `json:"worker,omitempty"`
 	Orchestrator *kubeadpv1alpha1.OrchestratorConfig `json:"orchestrator,omitempty"`
+	WebTerminal  *WebTerminalConfig                  `json:"webTerminal,omitempty"`
 }
 
 // CreatePersistenceConfig represents persistence settings in create request
@@ -397,6 +405,7 @@ type AgentResponse struct {
 	Role               *kubeadpv1alpha1.AgentRole          `json:"role,omitempty"`
 	PeerGroup          string                              `json:"peerGroup,omitempty"`
 	Worker             *kubeadpv1alpha1.WorkerConfig       `json:"worker,omitempty"`
+	WebTerminal        *WebTerminalConfig                  `json:"webTerminal,omitempty"`
 	WorkerStatus       *kubeadpv1alpha1.WorkerStatus       `json:"workerStatus,omitempty"`
 	Orchestrator       *kubeadpv1alpha1.OrchestratorConfig `json:"orchestrator,omitempty"`
 	OrchestratorStatus *kubeadpv1alpha1.OrchestratorStatus `json:"orchestratorStatus,omitempty"`
@@ -596,6 +605,7 @@ type CreateAgentTemplateRequest struct {
 	Role         *kubeadpv1alpha1.AgentRole          `json:"role,omitempty"`
 	Worker       *kubeadpv1alpha1.WorkerConfig       `json:"worker,omitempty"`
 	Orchestrator *kubeadpv1alpha1.OrchestratorConfig `json:"orchestrator,omitempty"`
+	WebTerminal  *WebTerminalConfig                  `json:"webTerminal,omitempty"`
 }
 
 // ShareTokenResponse is returned by GET /agents/{name}/share with the actual token value
@@ -714,6 +724,69 @@ type RegistryListResponse struct {
 // CreateRegistryRequest represents a request to create a Registry
 type CreateRegistryRequest struct {
 	Name string `json:"name"`
+}
+
+// ProjectRepoResponse represents one Git repository in a Project.
+type ProjectRepoResponse struct {
+	Name          string `json:"name"`
+	URL           string `json:"url"`
+	DefaultBranch string `json:"defaultBranch,omitempty"`
+}
+
+// ProjectResponse represents a Project resource.
+type ProjectResponse struct {
+	Name        string                `json:"name"`
+	DisplayName string                `json:"displayName,omitempty"`
+	Description string                `json:"description,omitempty"`
+	Repos       []ProjectRepoResponse `json:"repos"`
+	Agents      []string              `json:"agents"`
+	Valid       bool                  `json:"valid"`
+}
+
+// ProjectListResponse represents a list of Projects.
+type ProjectListResponse struct {
+	Projects []ProjectResponse `json:"projects"`
+}
+
+// ProjectBranchesResponse represents the branches of a Project repository.
+type ProjectBranchesResponse struct {
+	Branches []string `json:"branches"`
+	Default  string   `json:"default"`
+}
+
+// AgentPodResponse represents a Pod belonging to an Agent.
+type AgentPodResponse struct {
+	Name       string   `json:"name"`
+	Phase      string   `json:"phase"`
+	Containers []string `json:"containers"`
+	Ready      bool     `json:"ready"`
+	Restarts   int32    `json:"restarts"`
+}
+
+// AgentPodListResponse represents a list of Pods belonging to an Agent.
+type AgentPodListResponse struct {
+	Pods []AgentPodResponse `json:"pods"`
+}
+
+// ServiceAccountResponse represents a Kubernetes ServiceAccount and its kubeadp references.
+type ServiceAccountResponse struct {
+	Name                  string            `json:"name"`
+	CreationTimestamp     time.Time         `json:"creationTimestamp"`
+	Labels                map[string]string `json:"labels,omitempty"`
+	ImagePullSecretsCount int               `json:"imagePullSecretsCount"`
+	Agents                []string          `json:"agents"`
+	AgentTemplates        []string          `json:"agentTemplates"`
+}
+
+// ServiceAccountListResponse represents a list of ServiceAccounts.
+type ServiceAccountListResponse struct {
+	ServiceAccounts []ServiceAccountResponse `json:"serviceAccounts"`
+}
+
+// CreateServiceAccountRequest represents a request to create a ServiceAccount.
+type CreateServiceAccountRequest struct {
+	Name   string            `json:"name"`
+	Labels map[string]string `json:"labels,omitempty"`
 }
 
 // ErrorResponse represents an error response

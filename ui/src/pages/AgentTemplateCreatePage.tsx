@@ -1,10 +1,12 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
+import YAML from 'yaml';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation } from '@tanstack/react-query';
-import api, { CreateAgentTemplateRequest } from '../api/client';
+import api, { CreateAgentTemplateRequest, engineDisplayName } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import { useNamespace } from '../contexts/NamespaceContext';
 import Breadcrumbs from '../components/Breadcrumbs';
+import CollapsibleSection from '../components/CollapsibleSection';
 import Select from '../components/Select';
 import RegistryAssemblerBanner from '../components/RegistryAssemblerBanner';
 
@@ -23,10 +25,53 @@ function AgentTemplateCreatePage() {
   const [executorImage, setExecutorImage] = useState('');
   const [defaultModel, setDefaultModel] = useState('');
   const [maxParallel, setMaxParallel] = useState('');
+  const [yamlText, setYamlText] = useState('');
+  const [yamlError, setYamlError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const obj: Record<string, any> = {};
+    if (name) obj.name = name;
+    if (selectedNamespace) obj.namespace = selectedNamespace;
+    if (engine) obj.engine = engine;
+    if (workspaceDir) obj.workspaceDir = workspaceDir;
+    if (serviceAccountName) obj.serviceAccountName = serviceAccountName;
+    if (kubeadpImage) obj.kubeadpImage = kubeadpImage;
+    if (executorImage) obj.executorImage = executorImage;
+    if (defaultModel) obj.defaultModel = defaultModel;
+    if (maxParallel) obj.maxParallel = Number(maxParallel);
+    setYamlText(YAML.stringify(obj));
+  }, [name, selectedNamespace, engine, workspaceDir, serviceAccountName, kubeadpImage, executorImage, defaultModel, maxParallel]);
+
+  const handleApplyYaml = () => {
+    try {
+      const parsed = YAML.parse(yamlText) as Record<string, any> | null;
+      if (!parsed || typeof parsed !== 'object') {
+        setYamlError('YAML must be a mapping object.');
+        return;
+      }
+      if (typeof parsed.name === 'string') setName(parsed.name);
+      if (typeof parsed.namespace === 'string') setSelectedNamespace(parsed.namespace);
+      if (typeof parsed.engine === 'string') setEngine(parsed.engine as any);
+      if (typeof parsed.workspaceDir === 'string') setWorkspaceDir(parsed.workspaceDir);
+      if (typeof parsed.serviceAccountName === 'string') setServiceAccountName(parsed.serviceAccountName);
+      if (typeof parsed.kubeadpImage === 'string') setKubeadpImage(parsed.kubeadpImage);
+      if (typeof parsed.executorImage === 'string') setExecutorImage(parsed.executorImage);
+      if (typeof parsed.defaultModel === 'string') setDefaultModel(parsed.defaultModel);
+      if (parsed.maxParallel !== undefined) setMaxParallel(String(parsed.maxParallel));
+      setYamlError(null);
+    } catch (err) {
+      setYamlError((err as Error).message || 'Invalid YAML');
+    }
+  };
 
   const { data: namespacesData } = useQuery({
     queryKey: ['namespaces'],
     queryFn: () => api.getNamespaces(),
+  });
+
+  const { data: serviceAccountsData } = useQuery({
+    queryKey: ['serviceaccounts', selectedNamespace || 'default'],
+    queryFn: () => api.listServiceAccounts(selectedNamespace || 'default'),
   });
 
   const namespaces = useMemo(
@@ -156,19 +201,20 @@ function AgentTemplateCreatePage() {
               </label>
               <Select
                 id="engine"
-                value={engine}
+                value={engine || 'opencode'}
                 onChange={(v) => setEngine(v as any)}
-                placeholder="Default (OpenCode)"
-                options={[
-                  { value: '', label: 'Default (OpenCode)' },
-                  { value: 'opencode', label: 'OpenCode' },
-                  { value: 'antigravity', label: 'Antigravity' },
-                  { value: 'claude-code', label: 'Claude Code' },
-                ]}
+                options={['opencode', 'antigravity', 'claude-code'].map((id) => ({
+                  value: id,
+                  label: engineDisplayName(id),
+                }))}
               />
             </div>
           </div>
 
+          <CollapsibleSection
+            title="Resources and Runtime"
+            description="Workspace directory, service account, and container images"
+          >
           {/* Workspace & ServiceAccount */}
           <div className="grid grid-cols-2 gap-4">
             <div>
@@ -190,14 +236,21 @@ function AgentTemplateCreatePage() {
                 Service Account
                 <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400"> (optional)</span>
               </label>
-              <input
-                type="text"
+              <Select
                 id="serviceAccountName"
                 value={serviceAccountName}
-                onChange={(e) => setServiceAccountName(e.target.value)}
+                onChange={setServiceAccountName}
+                options={[
+                  { value: '', label: 'default' },
+                  ...(serviceAccountsData?.serviceAccounts || [])
+                    .filter((sa) => sa.name !== 'default')
+                    .map((sa) => ({ value: sa.name, label: sa.name })),
+                ]}
                 placeholder="default"
-                className={monoInputClass}
               />
+              <Link to="/service-accounts" className="mt-1 inline-block text-xs text-primary-600 hover:underline">
+                Create a service account
+              </Link>
             </div>
           </div>
 
@@ -267,9 +320,31 @@ function AgentTemplateCreatePage() {
           </div>
           )}
 
-          <p className="text-xs text-stone-400">
-            Additional configuration (contexts, credentials, skills) can be added later via YAML editing.
-          </p>
+          </CollapsibleSection>
+
+          <CollapsibleSection
+            title="Advanced: edit as YAML"
+            description="Edit the full template specification as YAML"
+          >
+            <textarea
+              id="template-yaml-editor"
+              aria-label="Template YAML"
+              value={yamlText}
+              onChange={(e) => setYamlText(e.target.value)}
+              rows={10}
+              className="block w-full px-3 py-2 rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 shadow-sm text-xs text-stone-700 dark:text-stone-200 font-mono"
+            />
+            {yamlError && <p className="text-xs text-red-600">{yamlError}</p>}
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={handleApplyYaml}
+                className="px-3 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-200 bg-stone-100 dark:bg-stone-700 rounded-lg hover:bg-stone-200 dark:hover:bg-stone-600 transition-colors"
+              >
+                Apply YAML
+              </button>
+            </div>
+          </CollapsibleSection>
 
           {/* Error */}
           {createMutation.isError && (
@@ -282,7 +357,10 @@ function AgentTemplateCreatePage() {
 
           {/* Actions */}
           <div className="pt-2">
-            <div className="flex justify-end space-x-3">
+            <div className="flex justify-end items-center space-x-3">
+              {!isValid && (
+                <span className="text-xs text-red-600">Required fields are missing</span>
+              )}
               <Link
                 to="/templates"
                 className="px-4 py-2.5 text-sm font-medium text-stone-600 bg-white shadow-ring rounded-lg hover:shadow-card transition-all"
@@ -291,7 +369,7 @@ function AgentTemplateCreatePage() {
               </Link>
               <button
                 type="submit"
-                disabled={createMutation.isPending || !isValid}
+                disabled={createMutation.isPending}
                 className="px-5 py-2.5 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
               >
                 {createMutation.isPending ? 'Creating...' : 'Create Template'}

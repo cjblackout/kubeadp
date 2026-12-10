@@ -647,6 +647,8 @@ The full list, with the Kubernetes permission each route needs, is the [REST API
 | CronJobs | `cronjobs`, `cronjobs/{name}` (+ `suspend`, `resume`, `trigger`, `history`) |
 | Agents | `agents`, `agents/{name}` (+ `suspend`, `resume`, `share`, `terminal`) |
 | Agent worker | `agents/{name}/worker/{info,capabilities,models,quota,projects,jobs,auth/*,remote-control/*,gc,init,jobs/repair,jobsets/{id}/end}` |
+| Projects | `projects`, `projects/{name}`, `projects/{name}/repos/{repo}/branches` |
+| ServiceAccounts | `serviceaccounts`, `serviceaccounts/{name}` |
 | Sessions | `agentsessions`, `agentsessions/{name}` (+ `start`, `stop`, `restart`, `log`, `message`) |
 | Other | `agenttemplates`, `registries`, `/api/v1/config`, `/api/v1/info`, `/api/v1/namespaces` |
 | Login (public) | `/auth/config`, `/auth/login`, `/auth/callback`, `/auth/refresh`, `/auth/session`, `/auth/logout` (OIDC) |

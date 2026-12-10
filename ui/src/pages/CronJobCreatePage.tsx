@@ -6,6 +6,7 @@ import JobOptionsForm, { JobOptions, emptyJobOptions, jobOptionsToRequest } from
 import { useToast } from '../contexts/ToastContext';
 import { useNamespace } from '../contexts/NamespaceContext';
 import Breadcrumbs from '../components/Breadcrumbs';
+import CollapsibleSection from '../components/CollapsibleSection';
 import Select from '../components/Select';
 import CronScheduleEditor from '../components/CronScheduleEditor';
 import QuotaCreateWarning from '../components/QuotaCreateWarning';
@@ -357,73 +358,55 @@ function CronJobCreatePage() {
             </p>
           </div>
 
-          <JobOptionsForm value={jobOptions} onChange={setJobOptions} />
+          <JobOptionsForm value={jobOptions} onChange={setJobOptions} namespace={namespace} />
 
-          {/* Advanced section */}
-          <div className="border border-stone-200 rounded-lg">
-            <button
-              type="button"
-              onClick={() => setShowAdvanced(!showAdvanced)}
-              className="w-full px-4 py-3 flex items-center justify-between gap-3 text-sm font-medium text-stone-600 hover:bg-stone-50 transition-colors rounded-lg"
-            >
-              <span>Advanced Settings</span>
-              <svg
-                className={`w-4 h-4 transition-transform ${showAdvanced ? 'rotate-180' : ''}`}
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-              >
-                <path d="M6 9l6 6 6-6" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            </button>
-            {showAdvanced && (
-              <div className="px-4 pb-4 pt-1 space-y-4 border-t border-stone-100">
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label
-                      htmlFor="maxRetainedJobs"
-                      className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5"
-                    >
-                      Max Retained Jobs
-                    </label>
-                    <input
-                      type="number"
-                      id="maxRetainedJobs"
-                      value={maxRetainedJobs}
-                      onChange={(e) => setMaxRetainedJobs(Number(e.target.value))}
-                      min={0}
-                      className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700"
-                    />
-                    <p className="mt-1.5 text-xs text-stone-400">
-                      Number of completed Jobs to retain
-                    </p>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="startingDeadlineSeconds"
-                      className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5"
-                    >
-                      Starting Deadline (seconds)
-                    </label>
-                    <input
-                      type="number"
-                      id="startingDeadlineSeconds"
-                      value={startingDeadlineSeconds}
-                      onChange={(e) => setStartingDeadlineSeconds(e.target.value ? Number(e.target.value) : '')}
-                      min={0}
-                      placeholder="No deadline"
-                      className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 placeholder:text-stone-300 dark:placeholder:text-stone-400"
-                    />
-                    <p className="mt-1.5 text-xs text-stone-400">
-                      Deadline for starting a missed scheduled job
-                    </p>
-                  </div>
-                </div>
+          <CollapsibleSection
+            title="Advanced Settings"
+            description="Retention and starting deadline"
+          >
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label
+                  htmlFor="maxRetainedJobs"
+                  className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5"
+                >
+                  Max Retained Jobs
+                </label>
+                <input
+                  type="number"
+                  id="maxRetainedJobs"
+                  value={maxRetainedJobs}
+                  onChange={(e) => setMaxRetainedJobs(Number(e.target.value))}
+                  min={0}
+                  className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700"
+                />
+                <p className="mt-1.5 text-xs text-stone-400">
+                  Number of completed Jobs to retain
+                </p>
               </div>
-            )}
-          </div>
+
+              <div>
+                <label
+                  htmlFor="startingDeadlineSeconds"
+                  className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5"
+                >
+                  Starting Deadline (seconds)
+                </label>
+                <input
+                  type="number"
+                  id="startingDeadlineSeconds"
+                  value={startingDeadlineSeconds}
+                  onChange={(e) => setStartingDeadlineSeconds(e.target.value ? Number(e.target.value) : '')}
+                  min={0}
+                  placeholder="No deadline"
+                  className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 placeholder:text-stone-300 dark:placeholder:text-stone-400"
+                />
+                <p className="mt-1.5 text-xs text-stone-400">
+                  Deadline for starting a missed scheduled job
+                </p>
+              </div>
+            </div>
+          </CollapsibleSection>
 
           {createMutation.isError && (
             <div className="bg-red-50 border border-red-200 rounded-lg p-4">
@@ -440,7 +423,10 @@ function CronJobCreatePage() {
             />
           )}
 
-          <div className="flex justify-end space-x-3 pt-2">
+          <div className="flex justify-end items-center space-x-3 pt-2">
+            {!isValid && (
+              <span className="text-xs text-red-600">Required fields are missing</span>
+            )}
             <Link
               to="/cronjobs"
               className="px-4 py-2.5 text-sm font-medium text-stone-600 bg-white shadow-ring rounded-lg hover:shadow-card transition-all"
@@ -449,7 +435,7 @@ function CronJobCreatePage() {
             </Link>
             <button
               type="submit"
-              disabled={createMutation.isPending || !isValid}
+              disabled={createMutation.isPending}
               className="px-5 py-2.5 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
             >
               {createMutation.isPending ? 'Creating...' : 'Create CronJob'}

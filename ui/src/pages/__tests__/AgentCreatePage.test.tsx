@@ -58,6 +58,7 @@ describe('AgentCreatePage', () => {
     fireEvent.click(screen.getByRole('option', { name: 'default' }));
     fireEvent.change(screen.getByLabelText(/^Name$/i), { target: { value: 'orch-1' } });
     fireEvent.change(screen.getByLabelText(/Workspace Directory/i), { target: { value: '/workspace' } });
+    fireEvent.click(screen.getByRole('button', { name: /Worker and Orchestrator/i }));
     fireEvent.change(screen.getByLabelText(/Service Account/i), { target: { value: 'default' } });
 
     // Fill worker fields while role is worker
@@ -97,6 +98,7 @@ describe('AgentCreatePage', () => {
     fireEvent.click(screen.getByRole('option', { name: 'default' }));
     fireEvent.change(screen.getByLabelText(/^Name$/i), { target: { value: 'worker-1' } });
     fireEvent.change(screen.getByLabelText(/Workspace Directory/i), { target: { value: '/workspace' } });
+    fireEvent.click(screen.getByRole('button', { name: /Worker and Orchestrator/i }));
     fireEvent.change(screen.getByLabelText(/Service Account/i), { target: { value: 'default' } });
     fireEvent.change(screen.getByLabelText(/Max Parallel Jobs/i), { target: { value: '6' } });
     fireEvent.change(screen.getByLabelText(/Default Model/i), { target: { value: 'gpt-4o' } });
@@ -129,12 +131,12 @@ describe('AgentCreatePage', () => {
     fireEvent.click(screen.getByRole('option', { name: 'default' }));
     fireEvent.change(screen.getByLabelText(/^Name$/i), { target: { value: 'orch-2' } });
     fireEvent.change(screen.getByLabelText(/Workspace Directory/i), { target: { value: '/workspace' } });
+    fireEvent.click(screen.getByRole('button', { name: /Worker and Orchestrator/i }));
     fireEvent.change(screen.getByLabelText(/Service Account/i), { target: { value: 'default' } });
     fireEvent.click(screen.getByLabelText(/^Role$/i));
     fireEvent.click(screen.getByRole('option', { name: 'orchestrator' }));
 
-    fireEvent.click(screen.getByLabelText(/Web Terminal/i));
-    fireEvent.change(screen.getByPlaceholderText('8443'), { target: { value: '9000' } });
+    expect(screen.getByLabelText(/Dashboard terminal/i)).toBeChecked();
     fireEvent.change(screen.getByLabelText(/Preview Port Start/i), { target: { value: '18060' } });
     fireEvent.change(screen.getByLabelText(/Preview Port End/i), { target: { value: '18079' } });
     fireEvent.change(screen.getByLabelText(/A2A Service Labels/i), { target: { value: 'a2a.example.com/agent=true' } });
@@ -145,7 +147,6 @@ describe('AgentCreatePage', () => {
     const payload = createSpy.mock.calls[0][1];
     expect(payload.role).toBe('orchestrator');
     expect(payload.orchestrator).toEqual({
-      webTerminal: { enabled: true, port: 9000 },
       preview: { portStart: 18060, portEnd: 18079 },
       a2a: { labels: { 'a2a.example.com/agent': 'true' } },
     });

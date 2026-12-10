@@ -74,6 +74,8 @@ type Team struct {
 	Group      string      `json:"group"`
 	SecretName string      `json:"secretName"`
 	Valid      bool        `json:"valid"`
+	Status     string      `json:"status"`
+	Reason     string      `json:"reason,omitempty"`
 	Members    []Member    `json:"members"`
 	Jobs       JobCounts   `json:"jobs"`
 	Conditions []Condition `json:"conditions"`
@@ -272,16 +274,29 @@ func compute(ctx context.Context, c client.Client, namespace, group string, memb
 		}
 	}
 	valid, reason, message := TeamValidity(group, len(teamMembers), orchestrators, workers)
-	if valid {
-		// Shape is correct; the team is only healthy once every member is ready.
-		if !teamReady {
-			valid = false
-			reason = ReasonSomeMembersNotReady
-			message = "One or more team members are not ready"
-		} else {
-			reason = ReasonAllMembersReady
-			message = "All team members are ready"
+	status := "Healthy"
+	healthReason := "All team members are ready"
+	if !teamReady {
+		status = "Unavailable"
+		healthReason = "One or more team members are not ready"
+		valid = false
+		reason = ReasonSomeMembersNotReady
+		message = healthReason
+	} else if !valid {
+		status = "Incomplete"
+		switch reason {
+		case ReasonNoOrchestrator:
+			healthReason = "No orchestrator in this team: jobs run, sessions need an orchestrator"
+		case ReasonNoWorker:
+			healthReason = "No worker in this team"
+		case ReasonSingleMember:
+			healthReason = "Single member"
+		default:
+			healthReason = message
 		}
+	} else {
+		reason = ReasonAllMembersReady
+		message = healthReason
 	}
 
 	conditions := []Condition{{
@@ -295,6 +310,8 @@ func compute(ctx context.Context, c client.Client, namespace, group string, memb
 		Group:      group,
 		SecretName: GroupSecretName(group),
 		Valid:      valid,
+		Status:     status,
+		Reason:     healthReason,
 		Members:    teamMembers,
 		Jobs: JobCounts{
 			Running: running,

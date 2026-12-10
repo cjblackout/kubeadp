@@ -85,7 +85,7 @@ describe('TeamDetailPage', () => {
       expect(screen.getByRole('heading', { name: 'dev-team' })).toBeInTheDocument();
     });
 
-    expect(screen.getByText('Invalid')).toBeInTheDocument();
+    expect(screen.getByText('Unavailable')).toBeInTheDocument();
     expect(screen.getByText('Topology')).toBeInTheDocument();
   });
 

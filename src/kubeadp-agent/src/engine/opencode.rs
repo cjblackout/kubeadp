@@ -531,10 +531,9 @@ impl Engine for OpenCodeEngine {
     }
 
     fn supports_auth(&self) -> bool {
-        // opencode's NATIVE auth surface is `opencode auth login [--provider
-        // --method]` (device-code + browser flows, verified against opencode
-        // 1.19.4) and `opencode auth list` for status.
-        true
+        // OpenCode uses provider API keys in its configuration; interactive
+        // login (`auth/start` / `auth/code`) is not supported.
+        false
     }
 
     fn auth_status(&self, config: &crate::core::config::Config) -> Result<bool, EngineError> {

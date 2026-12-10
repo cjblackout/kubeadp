@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import Checkbox from '../components/Checkbox';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import api, {
@@ -243,11 +244,10 @@ function RegistryAssemblePage() {
             : 'border-stone-200 bg-white hover:border-stone-300'
         }`}
       >
-        <input
-          type="checkbox"
+        <Checkbox
           checked={selected}
-          onChange={onToggle}
-          className="mt-1 rounded border-stone-300 text-primary-600 focus:ring-primary-500"
+          onChange={() => onToggle()}
+          className="mt-0.5"
         />
         <div className="flex-1 min-w-0">
           <div className="flex items-center justify-between gap-2">

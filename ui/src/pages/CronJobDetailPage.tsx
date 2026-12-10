@@ -3,6 +3,7 @@ import { useParams, Link, useNavigate, useLocation } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../api/client';
 import StatusBadge from '../components/StatusBadge';
+import { jobStateLabel } from '../utils/jobStatus';
 import Labels from '../components/Labels';
 import TimeAgo from '../components/TimeAgo';
 import ConfirmDialog from '../components/ConfirmDialog';
@@ -514,16 +515,7 @@ function CronJobDetailPage() {
                       </td>
                       <td className="px-5 py-3.5 whitespace-nowrap">
                         <div className="flex items-center gap-1.5">
-                          <StatusBadge phase={job.phase || 'Pending'} />
-                          {job.worker?.status && (
-                            <span className={`px-1.5 py-0.5 rounded text-[10px] font-mono uppercase font-semibold ${
-                              job.worker.status === 'running' ? 'bg-blue-100 text-blue-700' :
-                              job.worker.status === 'done' ? 'bg-emerald-100 text-emerald-700' :
-                              'bg-rose-100 text-rose-700'
-                            }`}>
-                              {job.worker.status}
-                            </span>
-                          )}
+                          <StatusBadge phase={jobStateLabel(job)} />
                           {job.worker?.diff && ((job.worker.diff.files ?? 0) > 0 || (job.worker.diff.additions ?? 0) > 0 || (job.worker.diff.deletions ?? 0) > 0) && (
                             <span className="text-[10px] font-mono text-stone-500">
                               <span className="text-emerald-600">+{job.worker.diff.additions}</span>/<span className="text-rose-600">-{job.worker.diff.deletions}</span>

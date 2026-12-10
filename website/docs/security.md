@@ -497,6 +497,15 @@ The same pattern covers `jobs/quota-override`: the server patches the `kubeadp.i
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/models` | `agents` | `get` | `worker/models` |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/quota` | `agents` | `get` | `worker/quota` |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/projects` | `agents` | `get` | `worker/projects` |
+| `GET /api/v1/namespaces/{namespace}/agents/{name}/pods` | `agents` | `get` | `pods` |
+| `GET /api/v1/namespaces/{namespace}/agents/{name}/pods/{pod}/logs` | `agents` | `get` | `pods/log` |
+| `GET /api/v1/namespaces/{namespace}/projects` | `projects` | `list` | — |
+| `GET /api/v1/namespaces/{namespace}/projects/{name}` | `projects` | `get` | — |
+| `GET /api/v1/namespaces/{namespace}/projects/{name}/repos/{repo}/branches` | `projects` | `get` | — |
+| `GET /api/v1/namespaces/{namespace}/serviceaccounts` | `serviceaccounts` | `list` | — |
+| `POST /api/v1/namespaces/{namespace}/serviceaccounts` | `serviceaccounts` | `create` | — |
+| `GET /api/v1/namespaces/{namespace}/serviceaccounts/{name}` | `serviceaccounts` | `get` | — |
+| `DELETE /api/v1/namespaces/{namespace}/serviceaccounts/{name}` | `serviceaccounts` | `delete` | — |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/jobs` | `agents` | `get` | `worker/jobs` |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/status` | `agents` | `get` | `worker/auth` |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/status` | `agents` | `get` | `worker/auth` |
@@ -592,3 +601,5 @@ When `server.auth.enabled` is `false` (or `server.auth.allowAnonymous` is `true`
 ### ServiceAccount Token Automount
 
 Agent server pods and job pods set `automountServiceAccountToken: false` by default when neither the `Agent` nor its `AgentTemplate` explicitly sets `spec.serviceAccountName`.
+
+The embedded OpenCode server is bound to loopback (`127.0.0.1`) inside the pod and is not directly reachable outside the authenticated worker API.

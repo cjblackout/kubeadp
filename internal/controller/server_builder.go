@@ -3,6 +3,7 @@
 package controller
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/intstr"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
@@ -800,6 +802,7 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 	if sessionPersistence {
 		homeInitDirs = append(homeInitDirs, homeDir)
 	}
+	agentCfg.config = withDefaultOpenCodeDisabledProviders(agentCfg.config, agentCfg.engine)
 	var command []string
 	if !configIsEmpty(agentCfg.config) && !hasContextInit {
 		// No context-init container — write config inline in the command
@@ -818,6 +821,8 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		}
 	}
 
+	ports := buildContainerPorts(port, agentCfg.extraPorts)
+
 	// Build the main container
 	container := corev1.Container{
 		Name:            ServerContainerName,
@@ -828,7 +833,7 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		Env:             envVars,
 		EnvFrom:         credEnvFroms,
 		VolumeMounts:    volumeMounts,
-		Ports:           buildContainerPorts(port, agentCfg.extraPorts),
+		Ports:           ports,
 		// StartupProbe gates liveness and readiness probes until the server
 		// is fully initialized.
 		StartupProbe: &corev1.Probe{
@@ -1132,4 +1137,36 @@ func defaultPodSecurityContextForPVC(sc *corev1.PodSecurityContext, hasPVC bool)
 	copied := sc.DeepCopy()
 	copied.FSGroup = &fsGroup
 	return copied
+}
+
+// withDefaultOpenCodeDisabledProviders injects disabled_providers: ["opencode"] for
+// OpenCode-engine agents unless the user's config already sets disabled_providers,
+// enabled_providers, or configures the opencode provider.
+func withDefaultOpenCodeDisabledProviders(raw *runtime.RawExtension, engine *kubeadpv1alpha1.AgentEngine) *runtime.RawExtension {
+	if engine != nil && *engine != kubeadpv1alpha1.AgentEngineOpenCode {
+		return raw
+	}
+	cfg := make(map[string]any)
+	if raw != nil && len(raw.Raw) > 0 {
+		if err := json.Unmarshal(raw.Raw, &cfg); err != nil {
+			return raw
+		}
+	}
+	if _, ok := cfg["disabled_providers"]; ok {
+		return raw
+	}
+	if _, ok := cfg["enabled_providers"]; ok {
+		return raw
+	}
+	if providers, ok := cfg["provider"].(map[string]any); ok {
+		if _, hasOpenCode := providers["opencode"]; hasOpenCode {
+			return raw
+		}
+	}
+	cfg["disabled_providers"] = []string{"opencode"}
+	b, err := json.Marshal(cfg)
+	if err != nil {
+		return raw
+	}
+	return &runtime.RawExtension{Raw: b}
 }

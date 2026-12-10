@@ -975,6 +975,7 @@ GET    /api/v1/jobs/{job_id}/todo            structured todo list (§5.4)
 GET    /api/v1/jobs/{job_id}/permissions     run permissions list (§5.4)
 POST   /api/v1/jobsets/{jobset_id}/end       end a jobset (§7.16)
 GET    /api/v1/projects
+GET    /api/v1/projects/{name}/branches
 GET    /api/v1/info
 GET    /api/v1/models
 GET    /api/v1/quota                         cached quota snapshots + decision (read-only)

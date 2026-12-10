@@ -55,3 +55,11 @@ The project is resolved per job:
 4. otherwise the default project `workspace`.
 
 With several repositories none is picked automatically: a job must not land in a repository nobody selected, so name `spec.project` (or the annotation) explicitly. Jobs that run in the default project are shown as having no project.
+
+## REST API
+
+The server exposes read endpoints for Projects, their repositories, and repository branches (authorized via `projects` `list`/`get`):
+
+- `GET /api/v1/namespaces/{namespace}/projects` — lists Projects in the namespace (`name`, `displayName`, `description`, `repos`, `agents`, `valid`).
+- `GET /api/v1/namespaces/{namespace}/projects/{name}` — returns a single Project (`404` when missing).
+- `GET /api/v1/namespaces/{namespace}/projects/{name}/repos/{repo}/branches` — lists branches (`branches`, `default`) by querying a Ready worker Agent attached to the Project (`409` `no_ready_agent` when none is available).

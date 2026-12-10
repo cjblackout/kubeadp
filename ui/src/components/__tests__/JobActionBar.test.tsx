@@ -93,7 +93,7 @@ describe('JobActionBar retry', () => {
         </ToastProvider>
       </QueryClientProvider>,
     );
-    fireEvent.click(screen.getByText('Export tar.gz'));
+    fireEvent.click(screen.getByText('Export'));
     await waitFor(() => expect(calls.length).toBe(1));
     expect(calls[0]).toContain('/export');
     expect(calls[0]).not.toContain('message=');
@@ -112,7 +112,7 @@ describe('JobActionBar retry', () => {
         </ToastProvider>
       </QueryClientProvider>,
     );
-    fireEvent.click(screen.getByText('Export tar.gz'));
+    fireEvent.click(screen.getByText('Export'));
     expect(screen.getByText(/uncommitted changes/i)).toBeTruthy();
     const textarea = screen.getByPlaceholderText('Commit message') as HTMLTextAreaElement;
     expect(textarea.value).toBe('Export j');

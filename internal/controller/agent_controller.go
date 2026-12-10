@@ -331,8 +331,24 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 	// Reconcile the Deployment (with context support)
 	if err := r.reconcileDeployment(ctx, &agent, agentCfg, sysCfg, contextConfigMap, fileMounts, dirMounts, gitMounts, annotations, mutate); err != nil {
 		logger.Error(err, "Failed to reconcile Deployment")
+		orig := agent.DeepCopy()
+		setStatusConditionSanitized(&agent.Status.Conditions, metav1.Condition{
+			Type:               "DeploymentReady",
+			Status:             metav1.ConditionFalse,
+			ObservedGeneration: agent.Generation,
+			Reason:             "DeploymentCreationFailed",
+			Message:            err.Error(),
+		})
+		_ = updateStatusWithFallback(ctx, r.Client, orig, &agent, r.Recorder, nil)
 		return ctrl.Result{}, err
 	}
+	setStatusConditionSanitized(&agent.Status.Conditions, metav1.Condition{
+		Type:               "DeploymentReady",
+		Status:             metav1.ConditionTrue,
+		ObservedGeneration: agent.Generation,
+		Reason:             "DeploymentReady",
+		Message:            "Deployment reconciled",
+	})
 
 	// Reconcile the Service
 	if err := r.reconcileService(ctx, &agent); err != nil {

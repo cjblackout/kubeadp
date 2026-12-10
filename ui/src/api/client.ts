@@ -296,6 +296,7 @@ export interface WorkerConfigInput {
 }
 
 export interface CreateAgentRequest {
+  webTerminal?: { enabled: boolean; port?: number };
   name: string;
   role?: AgentRole;
   profile?: string;
@@ -661,6 +662,7 @@ export interface OrchestratorStatus {
 }
 
 export interface Agent {
+  webTerminal?: { enabled: boolean; port?: number };
   name: string;
   namespace: string;
   role?: AgentRole;
@@ -807,6 +809,8 @@ export interface Team {
   group: string;
   secretName: string;
   valid: boolean;
+  status?: 'Healthy' | 'Incomplete' | 'Unavailable';
+  reason?: string;
   members: TeamMember[];
   jobs: TeamJobCounts;
   conditions?: Condition[];
@@ -1298,6 +1302,12 @@ export const api = {
       body: JSON.stringify(agent),
     }),
 
+  updateAgent: (namespace: string, name: string, agent: CreateAgentRequest) =>
+    request<Agent>(`/namespaces/${namespace}/agents/${name}`, {
+      method: 'PUT',
+      body: JSON.stringify(agent),
+    }),
+
   suspendAgent: (namespace: string, name: string) =>
     request<Agent>(`/namespaces/${namespace}/agents/${name}/suspend`, { method: 'POST' }),
 
@@ -1692,6 +1702,111 @@ export const api = {
   endAgentWorkerJobset: (namespace: string, name: string, jobsetId: string) =>
     request<any>(`/namespaces/${namespace}/agents/${name}/worker/jobsets/${jobsetId}/end`, { method: 'POST' }),
 
+  listProjects: (namespace: string) =>
+    request<ProjectListResponse>(`/namespaces/${namespace}/projects`),
+
+  getProject: (namespace: string, name: string) =>
+    request<Project>(`/namespaces/${namespace}/projects/${name}`),
+
+  listProjectRepoBranches: (namespace: string, name: string, repo: string) =>
+    request<ProjectRepoBranchesResponse>(
+      `/namespaces/${namespace}/projects/${name}/repos/${encodeURIComponent(repo)}/branches`,
+    ),
+
+  listServiceAccounts: (namespace: string) =>
+    request<ServiceAccountListResponse>(`/namespaces/${namespace}/serviceaccounts`),
+
+  createServiceAccount: (namespace: string, data: CreateServiceAccountRequest) =>
+    request<ServiceAccountItem>(`/namespaces/${namespace}/serviceaccounts`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  deleteServiceAccount: (namespace: string, name: string) =>
+    request<void>(`/namespaces/${namespace}/serviceaccounts/${name}`, {
+      method: 'DELETE',
+    }),
+
+  getAgentPods: (namespace: string, name: string) =>
+    request<AgentPodsResponse>(`/namespaces/${namespace}/agents/${name}/pods`),
+
+  getAgentPodLogsUrl: (
+    namespace: string,
+    name: string,
+    pod: string,
+    params?: { container?: string; tail?: number; follow?: boolean },
+  ) => {
+    const p = new URLSearchParams();
+    if (params?.container) p.set('container', params.container);
+    if (params?.tail !== undefined) p.set('tail', String(params.tail));
+    if (params?.follow !== undefined) p.set('follow', String(params.follow));
+    const q = p.toString();
+    return `${API_BASE}/namespaces/${namespace}/agents/${name}/pods/${encodeURIComponent(pod)}/logs${q ? `?${q}` : ''}`;
+  },
 };
+
+export interface ServiceAccountUsedBy {
+  kind: string;
+  name: string;
+}
+
+export interface ServiceAccountItem {
+  name: string;
+  createdAt: string;
+  labels?: Record<string, string>;
+  usedBy?: ServiceAccountUsedBy[];
+}
+
+export interface ServiceAccountListResponse {
+  serviceAccounts: ServiceAccountItem[];
+}
+
+export interface CreateServiceAccountRequest {
+  name: string;
+  labels?: Record<string, string>;
+}
+
+export interface ProjectRepo {
+  name: string;
+  url: string;
+  defaultBranch?: string;
+}
+
+export interface Project {
+  name: string;
+  displayName?: string;
+  description?: string;
+  repos: ProjectRepo[];
+  agents: string[];
+  valid: boolean;
+}
+
+export interface ProjectListResponse {
+  projects: Project[];
+}
+
+export interface ProjectRepoBranchesResponse {
+  branches: string[];
+  default: string;
+}
+
+
+export interface AgentPodInfo {
+  name: string;
+  phase: string;
+  containers: string[];
+  ready: boolean;
+  restarts: number;
+  reason?: string;
+}
+
+export interface AgentPodsResponse {
+  pods: AgentPodInfo[];
+}
+
+export interface WorkerQuotaState {
+  state: 'not_refreshed' | 'unsupported' | 'error' | string;
+  message?: string;
+}
 
 export default api;

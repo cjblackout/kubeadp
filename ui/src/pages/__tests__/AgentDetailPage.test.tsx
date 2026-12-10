@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../mocks/server';
@@ -170,22 +170,28 @@ describe('AgentDetailPage', () => {
   it('shows conditions for agents with conditions', async () => {
     renderAgentDetailPage('test', 'server-agent');
 
-    await waitFor(() => {
-      expect(screen.getByText('Conditions')).toBeInTheDocument();
-      expect(screen.getByText('ServerReady')).toBeInTheDocument();
-      expect(screen.getByText('ServerHealthy')).toBeInTheDocument();
-    });
+    const condBtn = await screen.findByRole('button', { name: /Conditions/i });
+    if (condBtn.getAttribute('aria-expanded') === 'false') {
+      fireEvent.click(condBtn);
+    }
+    expect(screen.getByText('Server ready')).toBeInTheDocument();
+    expect(screen.getByText('Server healthy')).toBeInTheDocument();
   });
 
   it('describes instructions and mount visibility conditions in plain words', async () => {
     renderAgentDetailPage('test', 'server-agent');
 
-    await waitFor(() => {
-      expect(screen.getByText('Global instructions: loaded')).toBeInTheDocument();
-    });
+    const condBtn = await screen.findByRole('button', { name: /Conditions/i });
+    if (condBtn.getAttribute('aria-expanded') === 'false') {
+      fireEvent.click(condBtn);
+    }
+    const instrRow = screen.getByRole('button', { name: /Instructions loaded/i });
+    fireEvent.click(instrRow);
+    const mountsRow = screen.getByRole('button', { name: /Mounts visible/i });
+    fireEvent.click(mountsRow);
 
     expect(screen.getByText(/Worker loaded global instructions from \/etc\/kubeadp-agent\/instructions\/global\.md/)).toBeInTheDocument();
-    expect(screen.getByText('Mounted files or env vars hidden from jobs')).toBeInTheDocument();
+    expect(screen.getByText(/Invisible/)).toBeInTheDocument();
     expect(screen.getByText(/worker\.sandbox\.roPaths/)).toBeInTheDocument();
   });
 
@@ -385,16 +391,12 @@ describe('AgentDetailPage — session sections (orchestrator)', () => {
     await screen.findByText(/session log line/);
   });
 
-  it('sends a message to an opened session', async () => {
+  it('hides the Message option for an orchestrator session', async () => {
     renderAgentDetailPage('default', 'orchestrator-agent');
     await clickSessionsTab();
 
     await userEvent.click(await screen.findByRole('button', { name: /^Running session sess-1/ }));
-    await userEvent.click(within(drawer()).getByRole('button', { name: 'Message' }));
-
-    const input = screen.getByRole('textbox');
-    await userEvent.type(input, 'hello{enter}');
-    await screen.findByText(/Message delivered to session/);
+    expect(within(drawer()).queryByRole('button', { name: 'Message' })).not.toBeInTheDocument();
   });
 
   it('shows the config view of an opened session', async () => {

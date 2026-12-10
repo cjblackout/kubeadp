@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import api, { TeamMember, TeamSession, engineDisplayName } from '../api/client';
 import Breadcrumbs from '../components/Breadcrumbs';
 import StatusBadge from '../components/StatusBadge';
+import { teamHealth } from '../utils/teamHealth';
 import { DetailSkeleton } from '../components/Skeleton';
 import { runningNumberClass } from '../utils/jobStatus';
 
@@ -159,12 +160,24 @@ function TeamDetailPage() {
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
         <div className="bg-white rounded-xl shadow-card p-4">
           <p className="text-xs text-stone-500">Health</p>
-          <p className={`font-display text-lg font-semibold ${team.valid ? 'text-emerald-600' : 'text-amber-600'}`}>
-            {team.valid ? 'Valid' : 'Invalid'}
-          </p>
-          {!team.valid && team.conditions && team.conditions.length > 0 && (
-            <p className="mt-1 text-xs text-stone-500">{team.conditions.map((c) => c.message || c.reason).filter(Boolean).join('; ')}</p>
-          )}
+          {(() => {
+            const h = teamHealth(team);
+            return (
+              <>
+                <p className={`font-display text-lg font-semibold ${h.textClass}`}>
+                  {h.status}
+                </p>
+                {h.status !== 'Healthy' && (
+                  <p className="mt-1 text-xs text-stone-500">
+                    {h.reason}
+                    {h.notReadyMembers.length > 0 && (
+                      <> (not ready: {h.notReadyMembers.join(', ')})</>
+                    )}
+                  </p>
+                )}
+              </>
+            );
+          })()}
         </div>
         <div className="bg-white rounded-xl shadow-card p-4">
           <p className="text-xs text-stone-500">Running jobs</p>

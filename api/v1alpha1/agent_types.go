@@ -400,6 +400,8 @@ type AgentSpec struct {
 	// When neither names one, the namespace's "default" ServiceAccount is used.
 	//
 	// +optional
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
 	ServiceAccountName string `json:"serviceAccountName,omitempty"`
 
 	// MaxConcurrentJobs limits the number of Jobs that can run concurrently
@@ -547,6 +549,10 @@ type AgentSpec struct {
 	//     expiresAt: "2026-05-01T00:00:00Z"
 	// +optional
 	Share *ShareConfig `json:"share,omitempty"`
+
+	// WebTerminal configures the authenticated ttyd web terminal for this Agent (default: enabled on port 8443).
+	// +optional
+	WebTerminal *WebTerminalConfig `json:"webTerminal,omitempty"`
 
 	// Engine specifies the execution engine for the Agent.
 	// Single source of truth that maps to worker.default_engine.
@@ -736,6 +742,20 @@ type StandbyConfig struct {
 // When enabled, the controller generates a cryptographic token stored in a Secret,
 // and the kubeadp server exposes a standalone terminal page at /s/{token}
 // that requires no Kubernetes credentials.
+// WebTerminalConfig configures the authenticated ttyd web terminal.
+type WebTerminalConfig struct {
+	// Enabled controls whether ttyd is started in the Agent pod (default: true).
+	// +optional
+	Enabled *bool `json:"enabled,omitempty"`
+
+	// Port is the TCP port ttyd listens on (default: 8443).
+	// +optional
+	// +kubebuilder:default=8443
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=65535
+	Port int32 `json:"port,omitempty"`
+}
+
 type ShareConfig struct {
 	// Enabled enables the share link feature.
 	// When set to true, the controller generates a share token and stores it in a Secret.

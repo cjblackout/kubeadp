@@ -2040,102 +2040,115 @@ async fn engine_native_endpoints_run_only_the_target_engine_binary() {
                 .unwrap(),
         )
         .await;
-        assert!(
-            s == StatusCode::OK,
-            "{engine_name} auth start must be 200 (native login, not 501): {s} {v}"
-        );
-        assert!(
-            v["data"]["oauth_url"]
-                .as_str()
-                .is_some_and(|u| u.contains("://")),
-            "{engine_name} auth start must carry an oauth_url: {v}"
-        );
+        if engine_name == "opencode" {
+            assert_eq!(
+                s,
+                StatusCode::NOT_IMPLEMENTED,
+                "opencode auth start must be 501 unsupported: {s} {v}"
+            );
+            assert_eq!(v["code"], "unsupported");
+            assert_eq!(
+                v["error"],
+                "OpenCode uses provider API keys in its configuration; interactive login is not supported by this engine"
+            );
+        } else {
+            assert!(
+                s == StatusCode::OK,
+                "{engine_name} auth start must be 200 (native login, not 501): {s} {v}"
+            );
+            assert!(
+                v["data"]["oauth_url"]
+                    .as_str()
+                    .is_some_and(|u| u.contains("://")),
+                "{engine_name} auth start must carry an oauth_url: {v}"
+            );
+            assert_eq!(
+                v["data"]["engine"].as_str(),
+                Some(engine_name),
+                "{engine_name} auth start engine field: {v}"
+            );
+            // Submit the code: antigravity/claude hand it to the parked PTY and end the
+            // flow (slot cleared).
+            let (s, v) = body_json(
+                app.clone()
+                    .oneshot(post_json(
+                        "/api/v1/auth/code",
+                        r#"{"code":"conformance-code"}"#,
+                    ))
+                    .await
+                    .unwrap(),
+            )
+            .await;
+            assert!(
+                s == StatusCode::OK,
+                "{engine_name} auth/code must be 200: {s} {v}"
+            );
+            assert!(
+                v["data"]["authenticated"].as_bool() == Some(true),
+                "{engine_name} auth/code must report authenticated: {v}"
+            );
+            let (s, _) = body_json(
+                app.clone()
+                    .oneshot(post_json("/api/v1/auth/cancel", ""))
+                    .await
+                    .unwrap(),
+            )
+            .await;
+            assert!(
+                s.is_success() || s == StatusCode::NOT_FOUND,
+                "{engine_name} auth/cancel must be 2xx (flow live) or 404 (flow ended): {s}"
+            );
+            // Prove the cancel path on a LIVE flow: a fresh start parks a flow,
+            // cancel must 200 it, and the tail 404s confirm the slot is empty again.
+            let (s, v) = body_json(
+                app.clone()
+                    .oneshot(post_json("/api/v1/auth", start_body))
+                    .await
+                    .unwrap(),
+            )
+            .await;
+            assert!(
+                s == StatusCode::OK,
+                "{engine_name} second auth start must be 200: {s} {v}"
+            );
+            assert!(
+                v["data"]["oauth_url"]
+                    .as_str()
+                    .is_some_and(|u| u.contains("://")),
+                "{engine_name} second auth start must carry an oauth_url: {v}"
+            );
+            let (s, v) = body_json(
+                app.clone()
+                    .oneshot(post_json("/api/v1/auth/cancel", ""))
+                    .await
+                    .unwrap(),
+            )
+            .await;
+            assert!(
+                s == StatusCode::OK,
+                "{engine_name} auth/cancel of a live flow must be 200: {s} {v}"
+            );
+            assert!(
+                v["data"]["cancelled"].as_bool() == Some(true),
+                "{engine_name} auth/cancel must report cancelled: {v}"
+            );
+        }
+        // No flow left now: both cancel and submit 404 (or 501 unsupported for opencode).
+        let expected_no_flow = if engine_name == "opencode" {
+            StatusCode::NOT_IMPLEMENTED
+        } else {
+            StatusCode::NOT_FOUND
+        };
+        let (s, _) = body_json(
+            app.clone()
+                .oneshot(post_json("/api/v1/auth/cancel", ""))
+                .await
+                .unwrap(),
+        )
+        .await;
         assert_eq!(
-            v["data"]["engine"].as_str(),
-            Some(engine_name),
-            "{engine_name} auth start engine field: {v}"
-        );
-        // Submit the code: antigravity/claude hand it to the parked PTY and end the
-        // flow (slot cleared); opencode's self-completing device flow only
-        // reports that the flow is live (child stays parked). Both 200.
-        let (s, v) = body_json(
-            app.clone()
-                .oneshot(post_json(
-                    "/api/v1/auth/code",
-                    r#"{"code":"conformance-code"}"#,
-                ))
-                .await
-                .unwrap(),
-        )
-        .await;
-        assert!(
-            s == StatusCode::OK,
-            "{engine_name} auth/code must be 200: {s} {v}"
-        );
-        assert!(
-            v["data"]["authenticated"].as_bool() == Some(true),
-            "{engine_name} auth/code must report authenticated: {v}"
-        );
-        // Clear whatever flow is live: antigravity/claude already ended theirs via the
-        // code (this 404s); opencode's device flow is still parked (this 200s
-        // and kills it). Either outcome is the correct per-engine behaviour.
-        let (s, _) = body_json(
-            app.clone()
-                .oneshot(post_json("/api/v1/auth/cancel", ""))
-                .await
-                .unwrap(),
-        )
-        .await;
-        assert!(
-            s.is_success() || s == StatusCode::NOT_FOUND,
-            "{engine_name} auth/cancel must be 2xx (flow live) or 404 (flow ended): {s}"
-        );
-        // Prove the cancel path on a LIVE flow for every engine: a fresh start
-        // parks a flow, cancel must 200 it, and the tail 404s confirm the
-        // slot is empty again.
-        let (s, v) = body_json(
-            app.clone()
-                .oneshot(post_json("/api/v1/auth", start_body))
-                .await
-                .unwrap(),
-        )
-        .await;
-        assert!(
-            s == StatusCode::OK,
-            "{engine_name} second auth start must be 200: {s} {v}"
-        );
-        assert!(
-            v["data"]["oauth_url"]
-                .as_str()
-                .is_some_and(|u| u.contains("://")),
-            "{engine_name} second auth start must carry an oauth_url: {v}"
-        );
-        let (s, v) = body_json(
-            app.clone()
-                .oneshot(post_json("/api/v1/auth/cancel", ""))
-                .await
-                .unwrap(),
-        )
-        .await;
-        assert!(
-            s == StatusCode::OK,
-            "{engine_name} auth/cancel of a live flow must be 200: {s} {v}"
-        );
-        assert!(
-            v["data"]["cancelled"].as_bool() == Some(true),
-            "{engine_name} auth/cancel must report cancelled: {v}"
-        );
-        // No flow left now: both cancel and submit 404.
-        let (s, _) = body_json(
-            app.clone()
-                .oneshot(post_json("/api/v1/auth/cancel", ""))
-                .await
-                .unwrap(),
-        )
-        .await;
-        assert!(
-            s == StatusCode::NOT_FOUND,
-            "{engine_name} auth/cancel with no flow must be 404: {s}"
+            s, expected_no_flow,
+            "{engine_name} auth/cancel with no flow must be {expected_no_flow}: {s}"
         );
         let (s, _) = body_json(
             app.clone()
@@ -2144,9 +2157,9 @@ async fn engine_native_endpoints_run_only_the_target_engine_binary() {
                 .unwrap(),
         )
         .await;
-        assert!(
-            s == StatusCode::NOT_FOUND,
-            "{engine_name} auth/code with no flow must be 404: {s}"
+        assert_eq!(
+            s, expected_no_flow,
+            "{engine_name} auth/code with no flow must be {expected_no_flow}: {s}"
         );
 
         // remote-control/enable: POST -> 2xx (antigravity spawns its binary; claude /
@@ -2340,6 +2353,12 @@ const WORKER_ROUTE_CASES: &[(&str, &str, &str, &str)] = &[
         "/api/v1/sessions/{name}",
         "delete_session",
         "src/server/sessions.rs",
+    ),
+    (
+        "GET",
+        "/api/v1/projects/{name}/branches",
+        "/api/v1/projects/{name}/branches",
+        "src/server/mod.rs",
     ),
     (
         "GET",

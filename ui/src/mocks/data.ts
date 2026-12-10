@@ -1345,3 +1345,48 @@ export const mockRegistryListResponse: RegistryListResponse = {
     hasMore: false,
   },
 };
+
+export const mockProjects = [
+  {
+    name: 'default',
+    displayName: 'Default Workspace',
+    description: 'Default project workspace',
+    repos: [
+      { name: 'workspace', url: 'https://git.example.com/org/workspace.git', defaultBranch: 'main' },
+    ],
+    agents: ['claude-dev'],
+    valid: true,
+  },
+  {
+    name: 'backend',
+    displayName: 'Backend Services',
+    description: 'Core API and worker services',
+    repos: [
+      { name: 'api-server', url: 'https://git.example.com/org/api-server.git', defaultBranch: 'main' },
+      { name: 'worker', url: 'https://git.example.com/org/worker.git', defaultBranch: 'develop' },
+    ],
+    agents: ['claude-dev'],
+    valid: true,
+  },
+];
+
+export const mockProjectBranches: Record<string, { branches: string[]; default: string }> = {
+  'default/workspace': { branches: ['main', 'feature/setup'], default: 'main' },
+  'backend/api-server': { branches: ['main', 'release/v1', 'fix/auth'], default: 'main' },
+  'backend/worker': { branches: ['develop', 'main', 'feat/queue'], default: 'develop' },
+};
+
+export const mockServiceAccounts = [
+  {
+    name: 'default',
+    createdAt: '2026-01-01T00:00:00Z',
+    labels: {},
+    usedBy: [{ kind: 'Agent', name: 'claude-dev' }],
+  },
+  {
+    name: 'agent-runner',
+    createdAt: '2026-02-01T00:00:00Z',
+    labels: { team: 'platform' },
+    usedBy: [],
+  },
+];

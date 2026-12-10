@@ -163,6 +163,7 @@ oversized body, or a malformed query/path parameter -- also answers the same
 | `POST` | `/api/v1/sessions/{name}/message` | Inject a sanitized message into a session (orchestrator only). |
 | `GET` | `/api/v1/sessions/{name}/attach` | WebSocket terminal attach to a session (orchestrator only). |
 | `GET` | `/api/v1/projects` | List available workspace repository projects. |
+| `GET` | `/api/v1/projects/{name}/branches` | List local and origin branches of a workspace project repository. |
 | `POST` | `/api/v1/gc` | Garbage collect terminal jobs. |
 | `POST` | `/api/v1/init` | Verify/initialize state and extract secret files. |
 | `GET` | `/api/v1/auth/status` | Query whether the engine's stored credentials are valid. |

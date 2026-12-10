@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../mocks/server';
@@ -83,10 +83,12 @@ describe('JobDetailPage', () => {
   it('shows conditions when present', async () => {
     renderJobDetailPage('default', 'add-user-profile');
 
-    await waitFor(() => {
-      expect(screen.getByText('Ready')).toBeInTheDocument();
-      expect(screen.getByText('True')).toBeInTheDocument();
-    });
+    const condBtn = await screen.findByRole('button', { name: /Conditions/i });
+    if (condBtn.getAttribute('aria-expanded') === 'false') {
+      fireEvent.click(condBtn);
+    }
+    expect(screen.getByText('Ready')).toBeInTheDocument();
+    expect(screen.getByText('True')).toBeInTheDocument();
   });
 
   it('shows description when present', async () => {

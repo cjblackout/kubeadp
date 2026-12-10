@@ -50,6 +50,9 @@ rules:
 - apiGroups: [""]
   resources: ["pods"]
   verbs: ["get", "list"]
+- apiGroups: [""]
+  resources: ["serviceaccounts"]
+  verbs: ["get", "list", "create", "delete"]
 # Read access to Pod logs
 - apiGroups: [""]
   resources: ["pods/log"]

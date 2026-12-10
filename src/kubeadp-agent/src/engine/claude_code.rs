@@ -818,14 +818,24 @@ impl Engine for ClaudeCodeEngine {
         latest
     }
 
-    /// Claude Code does not expose a `models` subcommand or static model catalog
-    /// file; returns any configured `ANTHROPIC_MODEL` / `CLAUDE_MODEL` env
-    /// override, or an empty list when none is set.
+    /// Returns the stable model aliases accepted by the `claude` CLI (`--model`)
+    /// along with any configured default model or `ANTHROPIC_MODEL` /
+    /// `CLAUDE_MODEL` env override.
     fn list_models(
         &self,
-        _config: &crate::core::config::Config,
+        config: &crate::core::config::Config,
     ) -> Result<Vec<(String, String)>, EngineError> {
-        let mut out = Vec::new();
+        let mut out = vec![
+            ("sonnet".to_string(), "Sonnet".to_string()),
+            ("opus".to_string(), "Opus".to_string()),
+            ("haiku".to_string(), "Haiku".to_string()),
+        ];
+        if let Some(ref m) = config.default_model {
+            let trimmed = m.trim();
+            if !trimmed.is_empty() && !out.iter().any(|(id, _)| id == trimmed) {
+                out.push((trimmed.to_string(), trimmed.to_string()));
+            }
+        }
         for var in ["ANTHROPIC_MODEL", "CLAUDE_MODEL"] {
             if let Ok(val) = std::env::var(var) {
                 let trimmed = val.trim();
@@ -2553,5 +2563,22 @@ exit 0
         assert_eq!(todos[0].status.as_deref(), Some("completed"));
         assert_eq!(todos[1].content, "Step 2");
         assert_eq!(todos[1].status.as_deref(), Some("in_progress"));
+    }
+
+    #[test]
+    fn list_models_returns_stable_aliases_and_configured_default() {
+        let engine = ClaudeCodeEngine::new(std::path::PathBuf::from("claude"), None);
+        let mut cfg = crate::core::config::Config::default();
+        let models = engine.list_models(&cfg).expect("list_models");
+        assert!(models.contains(&("sonnet".to_string(), "Sonnet".to_string())));
+        assert!(models.contains(&("opus".to_string(), "Opus".to_string())));
+        assert!(models.contains(&("haiku".to_string(), "Haiku".to_string())));
+
+        cfg.default_model = Some("claude-custom-model".to_string());
+        let models_with_default = engine.list_models(&cfg).expect("list_models with default");
+        assert!(models_with_default.contains(&(
+            "claude-custom-model".to_string(),
+            "claude-custom-model".to_string()
+        )));
     }
 }

@@ -569,6 +569,20 @@ spec:
                   Agents can override this value in their own spec.
                 format: int32
                 type: integer
+              webTerminal:
+                description: WebTerminal configures the authenticated ttyd web terminal (default enabled on port 8443).
+                properties:
+                  enabled:
+                    description: Enabled controls whether ttyd is started in the Agent pod (default true).
+                    type: boolean
+                  port:
+                    default: 8443
+                    description: Port is the TCP port ttyd listens on (default 8443).
+                    format: int32
+                    maximum: 65535
+                    minimum: 1
+                    type: integer
+                type: object
               orchestrator:
                 description: Orchestrator holds default orchestrator settings; only
                   allowed when role=orchestrator.

@@ -579,8 +579,26 @@ impl Engine for AntigravityEngine {
         true
     }
 
-    fn auth_status(&self, _config: &Config) -> Result<bool, EngineError> {
-        Ok(crate::core::auth::server_credentials_valid())
+    fn auth_status(&self, config: &Config) -> Result<bool, EngineError> {
+        if !crate::core::auth::server_credentials_valid() {
+            return Ok(false);
+        }
+        if config.antigravity_path.exists() {
+            let mut cmd = std::process::Command::new(&config.antigravity_path);
+            cmd.arg("models");
+            if let Ok(out) = crate::core::reaper::output_tracked(&mut cmd) {
+                let combined = format!(
+                    "{}\n{}",
+                    String::from_utf8_lossy(&out.stdout),
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                if !out.status.success() || combined.to_ascii_lowercase().contains("please sign in")
+                {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
     }
 
     fn auth_start(

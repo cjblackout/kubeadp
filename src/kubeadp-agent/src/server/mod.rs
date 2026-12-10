@@ -119,6 +119,7 @@ pub fn router_with_rc(
         .route("/jobs/{job_id}/result", get(result_job))
         .route("/jobs/{job_id}/events", get(events::events_job))
         .route("/projects", get(projects_cmd))
+        .route("/projects/{name}/branches", get(project_branches_cmd))
         .route("/gc", post(gc_job))
         .route("/init", post(init_job))
         // Jobset lifecycle: ending a jobset bumps its epoch and marks it ended
@@ -226,6 +227,7 @@ pub fn router_with_engines_and_runs(
         .route("/jobs/{job_id}/result", get(result_job))
         .route("/jobs/{job_id}/events", get(events::events_job))
         .route("/projects", get(projects_cmd))
+        .route("/projects/{name}/branches", get(project_branches_cmd))
         .route("/gc", post(gc_job))
         .route("/init", post(init_job))
         // Jobset lifecycle (A2A): same operator-token gate as the other
@@ -922,6 +924,36 @@ async fn projects_cmd(State(config): State<AppState>) -> Response {
     }
 }
 
+/// `GET /api/v1/projects/{name}/branches` -- branches of a single project checkout.
+async fn project_branches_cmd(
+    State(config): State<AppState>,
+    ApiPath(name): ApiPath<String>,
+) -> Response {
+    let config = Arc::clone(&config);
+    let lookup_name = name.clone();
+    match run_blocking(move || {
+        Ok(commands::projects::branches_for_project(
+            &config,
+            &lookup_name,
+        ))
+    })
+    .await
+    {
+        Ok(Some(branches)) => Json(branches).into_response(),
+        Ok(None) => (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({
+                "error": {
+                    "code": "project_not_found",
+                    "message": format!("Project '{}' not found in workspace", name),
+                }
+            })),
+        )
+            .into_response(),
+        Err(err) => error_to_response(err),
+    }
+}
+
 /// `GET /api/v1/models` -- list the models the server's active engine can use.
 async fn models_cmd(
     State(config): State<AppState>,
@@ -1165,13 +1197,32 @@ fn quota_cached_response_with_refreshed(
         refreshed,
         chrono::Utc::now(),
     );
-    Ok(serde_json::json!({
+    let (state, message) = if snapshots.is_empty() {
+        match engine {
+            "opencode" => (
+                Some("unsupported"),
+                Some("Quota reporting is not supported for this engine."),
+            ),
+            _ => (
+                Some("not_refreshed"),
+                Some("Quota has not been refreshed yet. Trigger a refresh to fetch live usage."),
+            ),
+        }
+    } else {
+        (None, None)
+    };
+    let mut resp = serde_json::json!({
         "buckets": [],
         "fetched_at": serde_json::Value::Null,
         "pacing": {},
         "snapshots": snapshots,
         "decision": decision,
-    }))
+    });
+    if let (Some(st), Some(msg)) = (state, message) {
+        resp["state"] = serde_json::json!(st);
+        resp["message"] = serde_json::json!(msg);
+    }
+    Ok(resp)
 }
 
 fn quota_refresh_sync(
@@ -1213,10 +1264,15 @@ fn unsupported_remote_control_response(engine_id: &str) -> Response {
 }
 
 fn unsupported_auth_response(engine_id: &str) -> Response {
+    let msg = if engine_id == "opencode" {
+        "OpenCode uses provider API keys in its configuration; interactive login is not supported by this engine".to_string()
+    } else {
+        format!("auth is not supported by engine {engine_id}")
+    };
     (
         StatusCode::NOT_IMPLEMENTED,
         Json(json!({
-            "error": format!("auth is not supported by engine {engine_id}"),
+            "error": msg,
             "code": "unsupported"
         })),
     )
@@ -1838,9 +1894,21 @@ async fn auth_status(
     State(config): State<AppState>,
     Extension(engines): Extension<Arc<EngineRegistry>>,
 ) -> Response {
-    let (engine, engine_id) = match auth_engine(&config, &engines) {
-        Ok(pair) => pair,
-        Err(resp) => return *resp,
+    let engine_id = config
+        .default_engine
+        .as_deref()
+        .unwrap_or_else(|| engines.default_for(crate::engine::RunKind::Job).as_str())
+        .to_string();
+    if engine_id == "opencode" {
+        return Json(CommandOutput::new(json!({
+            "authenticated": false,
+            "engine": engine_id,
+            "reason": "OpenCode uses provider API keys in its configuration; interactive login is not supported by this engine",
+        })))
+        .into_response();
+    }
+    let Some(engine) = engines.engine(&engine_id) else {
+        return unsupported_auth_response(&engine_id);
     };
     match run_blocking(move || engine.auth_status(&config).map_err(anyhow::Error::from)).await {
         Ok(authenticated) => Json(CommandOutput::new(json!({
@@ -4278,33 +4346,37 @@ mod tests {
             Arc::new(reg),
         );
 
-        for path in [
-            "/api/v1/auth/status",
-            "/api/v1/auth",
-            "/api/v1/auth/code",
-            "/api/v1/auth/cancel",
-        ] {
-            let method = match path {
-                "/api/v1/auth/status" => "GET",
-                _ => "POST",
+        let res = app
+            .clone()
+            .oneshot(get_request("/api/v1/auth/status"))
+            .await
+            .unwrap();
+        assert_eq!(
+            res.status(),
+            StatusCode::OK,
+            "opencode auth/status must 200"
+        );
+        let val: Value = serde_json::from_str(&body_string(res.into_body()).await).unwrap();
+        assert_eq!(val["data"]["authenticated"], false);
+        assert_eq!(
+            val["data"]["reason"],
+            "OpenCode uses provider API keys in its configuration; interactive login is not supported by this engine"
+        );
+
+        for path in ["/api/v1/auth", "/api/v1/auth/code", "/api/v1/auth/cancel"] {
+            let body = if path == "/api/v1/auth/code" {
+                "{\"code\":\"abc\"}"
+            } else {
+                "{}"
             };
-            let (method, body): (&str, Option<&str>) = (method, {
-                if path == "/api/v1/auth/code" {
-                    Some("{\"code\":\"abc\"}")
-                } else {
-                    None
-                }
-            });
-            let request = match method {
-                "GET" => get_request(path),
-                _ => post_json_request(path, body.unwrap_or("{}")),
-            };
+            let request = post_json_request(path, body);
             let res = app.clone().oneshot(request).await.unwrap();
             assert_eq!(res.status(), StatusCode::NOT_IMPLEMENTED, "path {path}");
             let val: Value = serde_json::from_str(&body_string(res.into_body()).await).unwrap();
             assert_eq!(val["code"], "unsupported", "path {path}");
             assert_eq!(
-                val["error"], "auth is not supported by engine opencode",
+                val["error"],
+                "OpenCode uses provider API keys in its configuration; interactive login is not supported by this engine",
                 "path {path}"
             );
         }
@@ -4798,59 +4870,28 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
         assert_eq!(v["data"]["authenticated"], false);
         assert_eq!(v["data"]["engine"], "opencode");
 
-        // 2. Start: provider+method in the body start an opencode login.
-        let res = app
-            .clone()
-            .oneshot(post_json_request(
+        // 2-5. Interactive login routes are disabled for opencode (501 unsupported).
+        for (route, body) in [
+            (
                 "/api/v1/auth",
                 r#"{"provider":"openai","method":"ChatGPT Pro/Plus (headless)"}"#,
-            ))
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::OK);
-        let v: Value = serde_json::from_str(&body_string(res.into_body()).await).unwrap();
-        assert_eq!(v["data"]["authenticated"], false);
-        assert_eq!(v["data"]["engine"], "opencode");
-        assert_eq!(v["data"]["oauth_url"], "https://auth.example/device");
-        assert_eq!(v["data"]["code"], "WXYZ-9876");
-
-        // 3. submit_code: the device flow is self-completing.
-        let res = app
-            .clone()
-            .oneshot(post_json_request("/api/v1/auth/code", r#"{"code":"x"}"#))
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::OK, "submit_code must not 404");
-        let v: Value = serde_json::from_str(&body_string(res.into_body()).await).unwrap();
-        assert_eq!(v["data"]["authenticated"], true);
-        assert_eq!(v["data"]["engine"], "opencode");
-
-        // 4. Cancel: kills the parked child and removes the pidfile.
-        let res = app
-            .clone()
-            .oneshot(post_json_request("/api/v1/auth/cancel", "{}"))
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::OK);
-        let v: Value = serde_json::from_str(&body_string(res.into_body()).await).unwrap();
-        assert_eq!(v["data"]["cancelled"], true);
-        assert_eq!(v["data"]["engine"], "opencode");
-
-        // 5. A missing provider is refused with a 500/Internal (request body
-        // validation happens inside the engine; the handler surfaces it).
-        let res = app
-            .oneshot(post_json_request("/api/v1/auth", r#"{"method":"X"}"#))
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::INTERNAL_SERVER_ERROR);
-        let v: Value = serde_json::from_str(&body_string(res.into_body()).await).unwrap();
-        assert!(
-            v["error"]
-                .as_str()
-                .unwrap_or("")
-                .contains("requires a provider"),
-            "expected provider-required error, got {v}"
-        );
+            ),
+            ("/api/v1/auth/code", r#"{"code":"x"}"#),
+            ("/api/v1/auth/cancel", "{}"),
+        ] {
+            let res = app
+                .clone()
+                .oneshot(post_json_request(route, body))
+                .await
+                .unwrap();
+            assert_eq!(
+                res.status(),
+                StatusCode::NOT_IMPLEMENTED,
+                "route {route} must 501 for opencode"
+            );
+            let v: Value = serde_json::from_str(&body_string(res.into_body()).await).unwrap();
+            assert_eq!(v["code"], "unsupported");
+        }
 
         match original_home {
             Some(h) => std::env::set_var("HOME", h),

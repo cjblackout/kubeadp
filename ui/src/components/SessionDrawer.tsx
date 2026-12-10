@@ -4,6 +4,7 @@ import api, { AgentSession, AgentSessionSpec, engineDisplayName } from '../api/c
 import { useToast } from '../contexts/ToastContext';
 import SessionTerminal from './SessionTerminal';
 import ConfirmDialog from './ConfirmDialog';
+import Checkbox from './Checkbox';
 import { sessionPhaseBadgeClasses } from '../utils/jobStatus';
 
 type View = 'terminal' | 'log' | 'message' | 'config';
@@ -11,7 +12,6 @@ type View = 'terminal' | 'log' | 'message' | 'config';
 const VIEWS: Array<{ id: View; label: string }> = [
   { id: 'terminal', label: 'Terminal' },
   { id: 'log', label: 'Log' },
-  { id: 'message', label: 'Message' },
   { id: 'config', label: 'Config' },
 ];
 
@@ -160,16 +160,12 @@ function SessionCreateForm({
           className="w-full px-3 py-2 border border-stone-200 rounded-lg text-sm font-mono bg-white"
         />
       </div>
-      <label htmlFor="new-session-sandbox" className="flex items-center gap-2 text-sm text-stone-700">
-        <input
-          id="new-session-sandbox"
-          type="checkbox"
-          checked={sandbox}
-          onChange={(e) => setSandbox(e.target.checked)}
-          className="rounded text-primary-600"
-        />
-        Run in an isolated environment
-      </label>
+      <Checkbox
+        id="new-session-sandbox"
+        checked={sandbox}
+        onChange={setSandbox}
+        label="Run in an isolated environment"
+      />
       <div className="flex justify-end gap-2 pt-1">
         <button
           type="button"

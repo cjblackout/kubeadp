@@ -115,19 +115,22 @@ def run_session_engine_matches_agent(ctx, engine):
 
 
 # ---------------------------------------------------------------------------
-# J6-03 login start returns a link. Every engine (antigravity, claude, opencode) has a
-# native login (KA-123), so auth/start must hand back a link the user can act
-# on -- never a start with neither a link nor a code, and never a 501.
+# J6-03 login start returns a link for engines with interactive login
+# (antigravity, claude-code), and 501 unsupported for opencode (uses provider
+# API keys in config).
 # ---------------------------------------------------------------------------
 def run_login_start_link_or_code(ctx, engine):
     _agent(ctx, AUTH_AGENT, {"engine": engine})
     start = _agent_worker_path(ctx, AUTH_AGENT, "auth/start")
-    payload = {"provider": "openai", "method": "ChatGPT Pro/Plus (headless)"} if engine == "opencode" else {}
-    code, body = ctx.env.rest.post_json(start, payload)
+    if engine == "opencode":
+        code, body = ctx.env.rest.post_json(start, {})
+        ctx.assert_eq("auth.start.code", code, 501)
+        ctx.assert_eq("auth.start.error_code", (body or {}).get("code"), "unsupported")
+        return
+    code, body = ctx.env.rest.post_json(start, {})
     ctx.assert_eq("auth.start.code", code, 200)
     # The operator writeJSONs the raw worker AuthStartResponse (no data
-    # envelope). Every engine has a native login, so it returns a link the
-    # user can act on.
+    # envelope). Interactive engines return a link the user can act on.
     ctx.assert_eq("auth.start.authenticated", (body or {}).get("authenticated", False), False)
     ctx.assert_in("auth.start.oauth.url", "https://", (body or {}).get("oauth_url", ""))
 

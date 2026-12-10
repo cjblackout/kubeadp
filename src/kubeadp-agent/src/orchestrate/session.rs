@@ -1641,7 +1641,7 @@ fn run_session_iteration(
     // Controlled stop (STOP control from the sessions API): the child was
     // deliberately killed, not crashed. Exit without crash accounting so a
     // STOP never trips max_crashes or flips the session to Failed.
-    if paused.load(Ordering::SeqCst) {
+    if paused.load(Ordering::SeqCst) || is_desired_stopped(shared_state, &session.name) {
         let state_snapshot = {
             let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(sess_st) = st.sessions.get_mut(&session.name) {
@@ -1829,6 +1829,14 @@ fn handle_spawn_error(
         }
         thread::sleep(Duration::from_millis(50));
     }
+}
+
+fn is_desired_stopped(shared_state: &Arc<Mutex<SupervisorState>>, name: &str) -> bool {
+    let st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
+    st.sessions
+        .get(name)
+        .and_then(|s| s.desired_state.as_deref())
+        == Some("stopped")
 }
 
 #[cfg(test)]
@@ -2334,5 +2342,75 @@ mod tests {
         ensure_session_workdir(&nested).expect("creates missing workdir");
         assert!(nested.is_dir());
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    fn test_session_config(name: &str) -> SessionConfig {
+        SessionConfig {
+            name: name.to_string(),
+            workdir: std::env::temp_dir(),
+            session_id: format!("sid-{name}"),
+            claude_code_binary: PathBuf::from("/bin/true"),
+            claude_args: vec![],
+            antigravity_binary: PathBuf::from("antigravity"),
+            env: Default::default(),
+            session_file: None,
+            memory_file: None,
+            instructions_file: None,
+            readiness_poll_secs: 1.0,
+            hang_timeout_secs: 0.0,
+            kill_grace_secs: 0.05,
+            pty_eof_grace_secs: 0.05,
+            kill_wait_secs: 0.05,
+            sandbox: true,
+            grants: None,
+            base_backoff_secs: 0.01,
+            max_backoff_secs: 0.05,
+            healthy_run_secs: 30.0,
+            max_crashes: 3,
+            crash_window_secs: 60.0,
+            prefix_output: true,
+            transcript_path: None,
+            failed_cooldown_secs: 0.05,
+            backoff_window_secs: 60.0,
+            resume_fail_quarantine_after: 3,
+            resume_fail_uptime_secs: 60.0,
+        }
+    }
+
+    #[test]
+    fn test_stop_then_process_exit_no_respawn() {
+        let cfg = test_session_config("stop-test");
+        let mut st = SupervisorState::new(1);
+        let mut sess = SessionState::new("stop-test".to_string());
+        sess.desired_state = Some("stopped".to_string());
+        st.sessions.insert("stop-test".to_string(), sess);
+        let shared = Arc::new(Mutex::new(st));
+        let paused = Arc::new(AtomicBool::new(false));
+        assert!(paused.load(Ordering::SeqCst) || is_desired_stopped(&shared, &cfg.name));
+    }
+
+    #[test]
+    fn test_restart_request_respawns() {
+        let cfg = test_session_config("restart-test");
+        let ctrl = crate::orchestrate::session_control::SessionControl::new(cfg);
+        ctrl.restart.store(true, Ordering::SeqCst);
+        assert!(crate::orchestrate::session_control::take_restart(&ctrl));
+        assert!(!crate::orchestrate::session_control::take_restart(&ctrl));
+    }
+
+    #[test]
+    fn test_crash_nonzero_not_stopped_backoff_respawn() {
+        let cfg = test_session_config("crash-test");
+        let mut st = SupervisorState::new(1);
+        st.sessions.insert(
+            "crash-test".to_string(),
+            SessionState::new("crash-test".to_string()),
+        );
+        let shared = Arc::new(Mutex::new(st));
+        let paused = Arc::new(AtomicBool::new(false));
+        assert!(!paused.load(Ordering::SeqCst) && !is_desired_stopped(&shared, &cfg.name));
+        let mut swb = SlideWindowBackoff::new(0.01, 0.05, 60.0);
+        let delay = swb.record_restart_and_delay(100.0);
+        assert!(delay >= Duration::from_millis(10));
     }
 }

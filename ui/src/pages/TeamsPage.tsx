@@ -5,6 +5,7 @@ import api, { Team } from '../api/client';
 import { useNamespace } from '../contexts/NamespaceContext';
 import EmptyState from '../components/EmptyState';
 import StatusBadge from '../components/StatusBadge';
+import { teamHealth } from '../utils/teamHealth';
 import ResourceFilter from '../components/ResourceFilter';
 import { TableSkeleton } from '../components/Skeleton';
 
@@ -34,7 +35,7 @@ function TeamCard({ team, namespace }: { team: Team; namespace: string }) {
       className="block bg-white rounded-xl shadow-card hover:shadow-md transition-all p-5 focus:outline-none focus:ring-2 focus:ring-primary-500"
     >
       <div className="flex items-center gap-2 mb-3">
-        <HealthDot valid={team.valid} />
+        <span className={`inline-block w-2.5 h-2.5 rounded-full shrink-0 ${teamHealth(team).dotClass}`} />
         <h3 className="font-display text-base font-semibold text-stone-900">{team.group}</h3>
       </div>
       <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
@@ -60,8 +61,8 @@ function TeamCard({ team, namespace }: { team: Team; namespace: string }) {
         </div>
         <div className="flex items-center justify-between">
           <span className="text-stone-500">Health</span>
-          <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${team.valid ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>
-            {team.valid ? 'Valid' : 'Invalid'}
+          <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${teamHealth(team).badgeClass}`}>
+            {teamHealth(team).status}
           </span>
         </div>
       </div>

@@ -73,6 +73,10 @@
   },
   {
     "method": "GET",
+    "path": "/api/v1/projects/{name}/branches"
+  },
+  {
+    "method": "GET",
     "path": "/api/v1/quota"
   },
   {

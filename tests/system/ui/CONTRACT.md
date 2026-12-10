@@ -114,7 +114,7 @@ state where each is legal at the moment the suite runs:
 | Discard | untracked/unstaged changes exist | worktree file(s) removed/reverted on the agent pod |
 | Review | job has a diff | action request recorded with type `review`, state `done` |
 | Retry (message) | job `Completed` | `status.actions`/`actionRequests` gains a `retry` entry; job phase leaves `Completed` toward `Running`/`Queued` |
-| Export tar.gz | worker bound | archive downloads; contains at least `hello.txt` with the manifest content |
+| Export | worker bound | archive downloads; contains at least `hello.txt` with the manifest content |
 | Kill | (only if re-run while Running) | phase `Failed`/condition `Stopped`, worker `killed` |
 | Delete | suite-created jobs only | CR gone from the cluster (404 on GET, absent in `kubectl get`) |
 

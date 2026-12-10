@@ -175,6 +175,10 @@ type AgentTemplateSpec struct {
 	// Orchestrator holds default orchestrator settings; only allowed when role=orchestrator.
 	// +optional
 	Orchestrator *OrchestratorConfig `json:"orchestrator,omitempty"`
+
+	// WebTerminal configures the authenticated ttyd web terminal (default: enabled on port 8443).
+	// +optional
+	WebTerminal *WebTerminalConfig `json:"webTerminal,omitempty"`
 }
 
 // AgentTemplateStatus defines the observed state of AgentTemplate

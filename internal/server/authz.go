@@ -143,6 +143,8 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/worker/models", Resource: "agents", Verb: "get", Subresource: "worker/models"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/worker/quota", Resource: "agents", Verb: "get", Subresource: "worker/quota"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/worker/projects", Resource: "agents", Verb: "get", Subresource: "worker/projects"},
+	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/pods", Resource: "agents", Verb: "get", Subresource: "pods"},
+	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/pods/{pod}/logs", Resource: "agents", Verb: "get", Subresource: "pods/log"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/worker/jobs", Resource: "agents", Verb: "get", Subresource: "worker/jobs"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/status", Resource: "agents", Verb: "get", Subresource: "worker/auth"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/status", Resource: "agents", Verb: "get", Subresource: "worker/auth"},
@@ -157,6 +159,17 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/worker/init", Resource: "agents", Verb: "update", Subresource: "worker/maintenance"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/worker/jobs/repair", Resource: "agents", Verb: "update", Subresource: "worker/jobs"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/worker/jobsets/{id}/end", Resource: "agents", Verb: "update", Subresource: "worker/jobs"},
+
+	// Projects
+	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/projects", Resource: "projects", Verb: "list"},
+	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/projects/{name}", Resource: "projects", Verb: "get"},
+	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/projects/{name}/repos/{repo}/branches", Resource: "projects", Verb: "get"},
+
+	// ServiceAccounts
+	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/serviceaccounts", Resource: "serviceaccounts", Verb: "list"},
+	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/serviceaccounts", Resource: "serviceaccounts", Verb: "create"},
+	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/serviceaccounts/{name}", Resource: "serviceaccounts", Verb: "get"},
+	{Method: http.MethodDelete, Pattern: "/api/v1/namespaces/{namespace}/serviceaccounts/{name}", Resource: "serviceaccounts", Verb: "delete"},
 }
 
 var routeAuthzIndex = func() map[string]AuthzRule {

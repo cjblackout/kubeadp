@@ -5,6 +5,7 @@ import api, { ShareTokenResponse, Agent, Team, engineDisplayName } from '../api/
 import { useToast } from '../contexts/ToastContext';
 import Labels from '../components/Labels';
 import AgentStatusBadge from '../components/AgentStatusBadge';
+import ConditionsSection from '../components/ConditionsSection';
 import CopyButton from '../components/CopyButton';
 import ConfirmDialog from '../components/ConfirmDialog';
 import Breadcrumbs from '../components/Breadcrumbs';
@@ -14,8 +15,9 @@ import { AgentWorkerTabs } from '../components/AgentWorkerTabs';
 import { EnforcementBadge } from '../components/QuotaPanel';
 import { DetailSkeleton } from '../components/Skeleton';
 import SessionDrawer from '../components/SessionDrawer';
+import AgentPodLogsViewer from '../components/AgentPodLogsViewer';
 
-type TabId = 'overview' | 'sessions' | 'models' | 'quota' | 'projects' | 'jobs' | 'auth' | 'capabilities' | 'maintenance' | 'terminal' | 'share' | 'yaml';
+type TabId = 'overview' | 'logs' | 'sessions' | 'models' | 'quota' | 'projects' | 'jobs' | 'auth' | 'capabilities' | 'maintenance' | 'terminal' | 'share' | 'yaml';
 
 function conditionLabel(condition: { type: string; status: string; reason?: string; message?: string }): string | undefined {
   switch (condition.type) {
@@ -408,6 +410,18 @@ const TABS: { id: TabId; label: string; icon: React.ReactNode }[] = [
     ),
   },
   {
+    id: 'logs',
+    label: 'Logs',
+    icon: (
+      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+        <polyline points="14 2 14 8 20 8" />
+        <line x1="16" y1="13" x2="8" y2="13" />
+        <line x1="16" y1="17" x2="8" y2="17" />
+      </svg>
+    ),
+  },
+  {
     id: 'models',
     label: 'Models',
     icon: (
@@ -700,6 +714,12 @@ function AgentDetailPage() {
               )}
             </div>
             <div className="flex items-center gap-2 shrink-0">
+              <Link
+                to={`/agents/${agent.namespace}/${agent.name}/edit`}
+                className="px-3 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-200 bg-white dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg hover:bg-stone-50 dark:hover:bg-stone-700 transition-colors"
+              >
+                Edit
+              </Link>
               {agent.serverStatus && (
                 <SuspendResumeButton
                   namespace={agent.namespace}
@@ -750,8 +770,8 @@ function AgentDetailPage() {
             return true;
           }).map((tab) => {
               const isActive = activeTab === tab.id;
-              // Hide terminal tab if server not ready, or for orchestrators (they expose session terminals, not a pod shell)
-              if (tab.id === 'terminal' && (!terminalReady || agent.role === 'orchestrator')) return null;
+              // Hide terminal tab if server not ready or dashboard terminal is disabled
+              if (tab.id === 'terminal' && (!terminalReady || agent.webTerminal?.enabled === false)) return null;
               // Hide share tab if server not available
               if (tab.id === 'share' && !agent.serverStatus) return null;
               return (
@@ -1094,35 +1114,7 @@ function AgentDetailPage() {
             )}
 
             {/* Conditions */}
-            {agent.conditions && agent.conditions.length > 0 && (
-              <div>
-                <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">Conditions</h3>
-                <div className="space-y-2">
-                  {agent.conditions.map((condition, idx) => (
-                    <div key={idx} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
-                      <div className="flex items-center justify-between gap-3">
-                        <span className="font-medium text-sm text-stone-800">{conditionLabel(condition)}</span>
-                        <span className={`text-[11px] px-2 py-0.5 rounded-md border font-medium ${
-                          condition.status === 'True'
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                            : condition.type === 'MountsVisible' && condition.reason === 'Invisible'
-                            ? 'bg-red-50 text-red-700 border-red-200'
-                            : 'bg-stone-50 text-stone-500 border-stone-200'
-                        }`}>
-                          {condition.status}
-                        </span>
-                      </div>
-                      {condition.reason && (
-                        <p className="text-xs text-stone-500 mt-1">Reason: {condition.reason}</p>
-                      )}
-                      {condition.message && (
-                        <p className="text-xs text-stone-400 mt-1">{condition.message}</p>
-                      )}
-                    </div>
-                   ))}
-                </div>
-              </div>
-            )}
+            <ConditionsSection conditions={agent.conditions} />
 
             {/* Credentials */}
             {hasCredentials && (
@@ -1287,7 +1279,7 @@ function AgentDetailPage() {
                 <div className="font-medium text-stone-800">Settings</div>
                 <div>Role: <span className="text-stone-900 font-medium">{agent.role}</span></div>
                 <div>A2A: {agent.orchestrator?.a2a?.enabled !== false ? 'enabled' : 'disabled'} (port {agent.orchestrator?.a2a?.port ?? 8002})</div>
-                <div>Web Terminal: {agent.orchestrator?.webTerminal?.enabled ? `enabled (port ${agent.orchestrator?.webTerminal?.port ?? 8443})` : 'disabled'}</div>
+                <div>Dashboard terminal: {agent.webTerminal?.enabled !== false ? 'enabled' : 'disabled'}</div>
                 <div>Repo Sync Period: {agent.orchestrator?.repoSync?.periodSeconds ?? 60}s</div>
                 <div>Persistence: {agent.orchestrator?.persistence?.enabled ? `enabled (${agent.orchestrator?.persistence?.size ?? 'default'})` : 'disabled'}</div>
               </div>
@@ -1328,6 +1320,12 @@ function AgentDetailPage() {
               name={agent.name}
               shareStatus={agent.share}
             />
+          </div>
+        )}
+
+        {activeTab === 'logs' && (
+          <div className="p-4">
+            <AgentPodLogsViewer namespace={namespace!} agentName={name!} />
           </div>
         )}
 

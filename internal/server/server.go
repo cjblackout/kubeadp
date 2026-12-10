@@ -248,7 +248,7 @@ func (s *Server) setupRoutes() *chi.Mux {
 
 		// Create handlers with impersonation support
 		jobHandler := handlers.NewJobHandler(s.k8sClient, s.clientset, s.restConfig)
-		agentHandler := handlers.NewAgentHandler(s.k8sClient)
+		agentHandler := handlers.NewAgentHandlerWithClientset(s.k8sClient, s.clientset)
 		infoHandler := handlers.NewInfoHandler(s.k8sClient, AuthMode(s.opts))
 
 		// Register impersonation middleware that creates per-request clients
@@ -386,6 +386,8 @@ func (s *Server) setupRoutes() *chi.Mux {
 			// Agent terminal - WebSocket terminal to agent server pods
 			agentTerminalHandler := handlers.NewAgentTerminalHandler(s.k8sClient, s.clientset, s.restConfig)
 			r.With(s.authzMiddleware).Get("/{name}/terminal", agentTerminalHandler.ServeTerminal)
+			r.With(s.authzMiddleware).Get("/{name}/pods", agentHandler.ListPods)
+			r.With(s.authzMiddleware).Get("/{name}/pods/{pod}/logs", agentHandler.GetPodLogs)
 
 			// Agent provider quota v2 endpoints
 			agentWorkerHandler := handlers.NewAgentWorkerHandler(s.k8sClient, s.clusterDomain)
@@ -413,6 +415,23 @@ func (s *Server) setupRoutes() *chi.Mux {
 				wr.With(s.authzMiddleware).Post("/jobs/repair", agentWorkerHandler.RepairJobs)
 				wr.With(s.authzMiddleware).Post("/jobsets/{id}/end", agentWorkerHandler.JobsetEnd)
 			})
+		})
+
+		// Projects
+		projectHandler := handlers.NewProjectHandler(s.k8sClient, s.clusterDomain)
+		r.Route("/namespaces/{namespace}/projects", func(r chi.Router) {
+			r.With(s.authzMiddleware).Get("/", projectHandler.List)
+			r.With(s.authzMiddleware).Get("/{name}", projectHandler.Get)
+			r.With(s.authzMiddleware).Get("/{name}/repos/{repo}/branches", projectHandler.Branches)
+		})
+
+		// ServiceAccounts
+		saHandler := handlers.NewServiceAccountHandler(s.k8sClient)
+		r.Route("/namespaces/{namespace}/serviceaccounts", func(r chi.Router) {
+			r.With(s.authzMiddleware).Get("/", saHandler.List)
+			r.With(s.authzMiddleware).Post("/", saHandler.Create)
+			r.With(s.authzMiddleware).Get("/{name}", saHandler.Get)
+			r.With(s.authzMiddleware).Delete("/{name}", saHandler.Delete)
 		})
 
 	})

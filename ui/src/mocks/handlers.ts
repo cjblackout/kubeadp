@@ -12,6 +12,9 @@ import {
   mockRegistries,
   mockConfig,
   mockAgentQuota,
+  mockProjects,
+  mockProjectBranches,
+  mockServiceAccounts,
   paginateList,
 } from './data';
 import type { Job, Agent, AgentTemplate, CronJob, Registry, Team, AgentSession } from '../api/client';
@@ -837,5 +840,43 @@ export const handlers = [
     }
     const body = await request.text();
     return new HttpResponse(body, { headers: { 'Content-Type': 'text/plain' } });
+  }),
+
+  http.get(`${API_BASE}/namespaces/:namespace/projects`, () => {
+    return HttpResponse.json({ projects: mockProjects });
+  }),
+
+  http.get(`${API_BASE}/namespaces/:namespace/projects/:name`, ({ params }) => {
+    const project = mockProjects.find((p) => p.name === params.name);
+    if (!project) {
+      return HttpResponse.json({ error: 'project not found' }, { status: 404 });
+    }
+    return HttpResponse.json(project);
+  }),
+
+  http.get(`${API_BASE}/namespaces/:namespace/projects/:name/repos/:repo/branches`, ({ params }) => {
+    const key = `${params.name}/${params.repo}`;
+    const entry = mockProjectBranches[key] || { branches: ['main'], default: 'main' };
+    return HttpResponse.json(entry);
+  }),
+
+  http.get(`${API_BASE}/namespaces/:namespace/serviceaccounts`, () => {
+    return HttpResponse.json({ serviceAccounts: mockServiceAccounts });
+  }),
+
+  http.post(`${API_BASE}/namespaces/:namespace/serviceaccounts`, async ({ request }) => {
+    const body = (await request.json()) as { name: string; labels?: Record<string, string> };
+    return HttpResponse.json(
+      { name: body.name, createdAt: new Date().toISOString(), labels: body.labels || {}, usedBy: [] },
+      { status: 201 },
+    );
+  }),
+
+  http.delete(`${API_BASE}/namespaces/:namespace/serviceaccounts/:name`, ({ params }) => {
+    const sa = mockServiceAccounts.find((s) => s.name === params.name);
+    if (sa && sa.usedBy && sa.usedBy.length > 0) {
+      return HttpResponse.json({ error: 'service account is still in use' }, { status: 409 });
+    }
+    return new HttpResponse(null, { status: 204 });
   }),
 ];

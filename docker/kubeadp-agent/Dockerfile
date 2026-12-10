@@ -187,7 +187,7 @@ RUN apt_update() { for i in 1 2 3 4 5 6; do apt-get -o Acquire::Retries=5 update
 # source of truth in agents/Makefile; this Dockerfile's ARG default must be
 # kept in sync with it (the workflow passes it explicitly on every build).
 FROM debian:bookworm-slim AS opencode-downloader
-ARG OPENCODE_VERSION=1.19.4
+ARG OPENCODE_VERSION=1.19.6
 ARG TARGETARCH
 RUN apt_update() { for i in 1 2 3 4 5 6; do apt-get -o Acquire::Retries=5 update && [ -n "$(ls /var/lib/apt/lists/*_Packages* /var/lib/apt/lists/*_Packages.* 2>/dev/null)" ] && return 0; echo "apt update retry $i" >&2; sleep 10; done; return 1; }; \
     apt_update && apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
@@ -225,7 +225,7 @@ RUN apt_update() { for i in 1 2 3 4 5 6; do apt-get -o Acquire::Retries=5 update
 # default must stay in sync (the workflow passes it explicitly on every build),
 # exactly as the opencode-downloader stage above.
 FROM node:26.11.1-bookworm-slim AS opencode-deps
-ARG OPENCODE_VERSION=1.19.4
+ARG OPENCODE_VERSION=1.19.6
 RUN mkdir -p /opt/opencode-deps \
     && cd /opt/opencode-deps \
     && npm init -y >/dev/null \

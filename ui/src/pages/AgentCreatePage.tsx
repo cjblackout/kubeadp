@@ -1,10 +1,12 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import api, { CreateAgentRequest } from '../api/client';
+import api, { CreateAgentRequest, engineDisplayName } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import { useNamespace } from '../contexts/NamespaceContext';
 import Breadcrumbs from '../components/Breadcrumbs';
+import Checkbox from '../components/Checkbox';
+import CollapsibleSection from '../components/CollapsibleSection';
 import Select from '../components/Select';
 import RegistryAssemblerBanner from '../components/RegistryAssemblerBanner';
 
@@ -42,7 +44,7 @@ function AgentCreatePage() {
   const [sandboxEnvAllow, setSandboxEnvAllow] = useState('');
 
   // Orchestrator Config
-  const [webTerminalEnabled, setWebTerminalEnabled] = useState(false);
+  const [webTerminalEnabled, setWebTerminalEnabled] = useState(true);
   const [webTerminalPort, setWebTerminalPort] = useState('');
   const [previewPortStart, setPreviewPortStart] = useState('');
   const [previewPortEnd, setPreviewPortEnd] = useState('');
@@ -79,6 +81,19 @@ function AgentCreatePage() {
 
   // P2: Advanced
   const [showAdvanced, setShowAdvanced] = useState(false);
+
+  const { data: serviceAccountsData } = useQuery({
+    queryKey: ['serviceaccounts', selectedNamespace || 'default'],
+    queryFn: () => api.listServiceAccounts(selectedNamespace || 'default'),
+  });
+
+  const serviceAccountOptions = useMemo(() => {
+    const items = serviceAccountsData?.serviceAccounts || [];
+    return [
+      { value: '', label: 'default' },
+      ...items.filter((sa) => sa.name !== 'default').map((sa) => ({ value: sa.name, label: sa.name })),
+    ];
+  }, [serviceAccountsData]);
   const [port, setPort] = useState('');
   const [httpProxy, setHttpProxy] = useState('');
   const [httpsProxy, setHttpsProxy] = useState('');
@@ -187,12 +202,6 @@ function AgentCreatePage() {
     } else {
       // Orchestrator config
       const orchestratorConfig: NonNullable<CreateAgentRequest['orchestrator']> = {};
-      if (webTerminalEnabled || webTerminalPort) {
-        orchestratorConfig.webTerminal = {
-          enabled: webTerminalEnabled,
-          ...(webTerminalPort ? { port: parseInt(webTerminalPort, 10) } : {}),
-        };
-      }
       if (previewPortStart && previewPortEnd) {
         orchestratorConfig.preview = {
           portStart: parseInt(previewPortStart, 10),
@@ -377,17 +386,29 @@ function AgentCreatePage() {
               </label>
               <Select
                 id="engine"
-                value={engine}
+                value={engine || 'opencode'}
                 onChange={(v) => setEngine(v as any)}
-                placeholder="Default (OpenCode)"
-                options={[
-                  { value: '', label: 'Default (OpenCode)' },
-                  { value: 'opencode', label: 'OpenCode' },
-                  { value: 'antigravity', label: 'Antigravity' },
-                  { value: 'claude-code', label: 'Claude Code' },
-                ]}
+                options={['opencode', 'antigravity', 'claude-code'].map((id) => ({
+                  value: id,
+                  label: engineDisplayName(id),
+                }))}
               />
             </div>
+          </div>
+
+          {/* Profile */}
+          <div>
+            <label htmlFor="profile" className={labelClass}>
+              Profile <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400">(optional)</span>
+            </label>
+            <textarea
+              id="profile"
+              value={profile}
+              onChange={(e) => setProfile(e.target.value)}
+              rows={3}
+              placeholder="Describe this agent's purpose and capabilities..."
+              className={inputClass}
+            />
           </div>
 
           {/* Workspace & ServiceAccount */}
@@ -410,64 +431,23 @@ function AgentCreatePage() {
               <label htmlFor="serviceAccountName" className={labelClass}>
                 Service Account{inheritedHint}
               </label>
-              <input
-                type="text"
+              <Select
                 id="serviceAccountName"
                 value={serviceAccountName}
-                onChange={(e) => setServiceAccountName(e.target.value)}
-                required={!hasTemplate}
-                placeholder={hasTemplate && templateDetail?.serviceAccountName ? templateDetail.serviceAccountName : 'default'}
-                className={monoInputClass}
+                onChange={setServiceAccountName}
+                options={serviceAccountOptions}
+                placeholder="default"
               />
+              <Link to="/service-accounts" className="mt-1 inline-block text-xs text-primary-600 hover:underline">
+                Create a service account
+              </Link>
             </div>
           </div>
 
-          {/* P0: Images */}
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="kubeadpImage" className={labelClass}>
-                KubeADP Image{inheritedHint}
-              </label>
-              <input
-                type="text"
-                id="kubeadpImage"
-                value={kubeadpImage}
-                onChange={(e) => setKubeadpImage(e.target.value)}
-                placeholder={hasTemplate && (templateDetail?.kubeadpImage || templateDetail?.agentImage) ? (templateDetail.kubeadpImage || templateDetail.agentImage) : 'ghcr.io/cjblackout/kubeadp-agent:2026.12.4'}
-                className={monoInputClass}
-              />
-            </div>
-            <div>
-              <label htmlFor="executorImage" className={labelClass}>
-                Executor Image{inheritedHint}
-                <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400"> (custom tools / runtime)</span>
-              </label>
-              <input
-                type="text"
-                id="executorImage"
-                value={executorImage}
-                onChange={(e) => setExecutorImage(e.target.value)}
-                placeholder={hasTemplate && templateDetail?.executorImage ? templateDetail.executorImage : 'ghcr.io/cjblackout/kubeadp-devbox:latest'}
-                className={monoInputClass}
-              />
-            </div>
-          </div>
-
-          {/* Profile */}
-          <div>
-            <label htmlFor="profile" className={labelClass}>
-              Profile <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400">(optional)</span>
-            </label>
-            <textarea
-              id="profile"
-              value={profile}
-              onChange={(e) => setProfile(e.target.value)}
-              rows={3}
-              placeholder="Describe this agent's purpose and capabilities..."
-              className={inputClass}
-            />
-          </div>
-
+          <CollapsibleSection
+            title="Worker and Orchestrator"
+            description="Concurrency, sandbox, orchestrator, and persistence settings"
+          >
           {/* P1: Common Configuration */}
           <div className="border-t border-stone-100 pt-5">
             <h3 className="text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-4">
@@ -622,19 +602,13 @@ function AgentCreatePage() {
                   Orchestrator Configuration
                 </h4>
                 <div className="flex items-center justify-between gap-3 bg-stone-50 rounded-lg p-3 border border-stone-100">
-                  <div>
-                    <label className="text-sm font-medium text-stone-700 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        id="webTerminalEnabled"
-                        checked={webTerminalEnabled}
-                        onChange={(e) => setWebTerminalEnabled(e.target.checked)}
-                        className="rounded border-stone-300 text-primary-600 focus:ring-primary-500 mr-2"
-                      />
-                      Web Terminal (ttyd)
-                    </label>
-                    <p className="text-xs text-stone-400 mt-0.5 ml-6">Expose a ttyd terminal on the Agent Service</p>
-                  </div>
+                  <Checkbox
+                    id="webTerminalEnabled"
+                    checked={webTerminalEnabled}
+                    onChange={setWebTerminalEnabled}
+                    label="Dashboard terminal"
+                    hint="Show an embedded terminal on the agent page. Access follows your dashboard sign-in."
+                  />
                   {webTerminalEnabled && (
                     <input
                       type="number"
@@ -692,21 +666,15 @@ function AgentCreatePage() {
               </div>
             )}
 
-            {/* Persistence */}
-            <div className="space-y-3">
-              <div className="flex items-center justify-between gap-3 bg-stone-50 rounded-lg p-3 border border-stone-100">
-                <div>
-                  <label className="text-sm font-medium text-stone-700 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={sessionsEnabled}
-                      onChange={(e) => setSessionsEnabled(e.target.checked)}
-                      className="rounded border-stone-300 text-primary-600 focus:ring-primary-500 mr-2"
-                    />
-                    Session Persistence
-                  </label>
-                  <p className="text-xs text-stone-400 mt-0.5 ml-6">Persist conversation history across restarts</p>
-                </div>
+            {/* Storage */}
+            <div className="mt-4 pt-4 border-t border-stone-100 dark:border-stone-700 space-y-3">
+              <div className="flex items-center justify-between gap-3 bg-stone-50 dark:bg-stone-800 rounded-lg p-3 border border-stone-100 dark:border-stone-700">
+                <Checkbox
+                  checked={sessionsEnabled}
+                  onChange={setSessionsEnabled}
+                  label="Sessions"
+                  hint="Persist conversation history across restarts"
+                />
                 {sessionsEnabled && (
                   <input
                     type="text"
@@ -718,19 +686,13 @@ function AgentCreatePage() {
                 )}
               </div>
 
-              <div className="flex items-center justify-between gap-3 bg-stone-50 rounded-lg p-3 border border-stone-100">
-                <div>
-                  <label className="text-sm font-medium text-stone-700 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={workspacePersistEnabled}
-                      onChange={(e) => setWorkspacePersistEnabled(e.target.checked)}
-                      className="rounded border-stone-300 text-primary-600 focus:ring-primary-500 mr-2"
-                    />
-                    Workspace Persistence
-                  </label>
-                  <p className="text-xs text-stone-400 mt-0.5 ml-6">Persist workspace files across restarts</p>
-                </div>
+              <div className="flex items-center justify-between gap-3 bg-stone-50 dark:bg-stone-800 rounded-lg p-3 border border-stone-100 dark:border-stone-700">
+                <Checkbox
+                  checked={workspacePersistEnabled}
+                  onChange={setWorkspacePersistEnabled}
+                  label="Workspace"
+                  hint="Persist workspace files across restarts"
+                />
                 {workspacePersistEnabled && (
                   <input
                     type="text"
@@ -743,6 +705,8 @@ function AgentCreatePage() {
               </div>
             </div>
           </div>
+
+          </CollapsibleSection>
 
           {/* P2: Advanced Configuration (collapsible) */}
           <div className="border-t border-stone-100 pt-5">
@@ -841,14 +805,14 @@ function AgentCreatePage() {
               </Link>
               <button
                 type="submit"
-                disabled={createMutation.isPending || !isValid}
+                disabled={createMutation.isPending}
                 className="px-5 py-2.5 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
               >
                 {createMutation.isPending ? 'Creating...' : 'Create Agent'}
               </button>
             </div>
             {!isValid && !createMutation.isPending && missingReason && (
-              <p className="text-xs text-stone-500 text-right mt-1.5">{missingReason}</p>
+              <p className="text-xs text-red-600 text-right mt-1.5">{missingReason}</p>
             )}
           </div>
         </form>

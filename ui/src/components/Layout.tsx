@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Outlet, NavLink, Link, useLocation } from 'react-router-dom';
+import CreateMenu from './CreateMenu';
 import { useQuery } from '@tanstack/react-query';
 import api from '../api/client';
 import { useNamespace } from '../contexts/NamespaceContext';
@@ -101,17 +102,9 @@ function Layout() {
         </button>
       </div>
 
-      {/* New Job Button */}
+      {/* Create Menu Button */}
       <div className="px-3 pt-3 pb-1 flex-shrink-0">
-        <Link
-          to="/jobs/create"
-          className="flex items-center gap-2 w-full px-3 py-2.5 rounded-lg bg-primary-500 text-white hover:bg-primary-600 transition-all text-sm font-medium group shadow-sm"
-        >
-          <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <path d="M12 5v14M5 12h14" strokeLinecap="round" />
-          </svg>
-          New Job
-        </Link>
+        <CreateMenu />
       </div>
 
       {/* Navigation */}
@@ -236,6 +229,22 @@ function Layout() {
             <path d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
           </svg>
           <span className="flex-1">Registries</span>
+        </NavLink>
+        <NavLink
+          to="/service-accounts"
+          className={({ isActive }) =>
+            `flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-all ${
+              isActive
+                ? 'bg-primary-50 text-primary-700 font-medium'
+                : 'text-sidebar-muted hover:text-sidebar-text hover:bg-sidebar-hover'
+            }`
+          }
+          onClick={() => setMobileSidebarOpen(false)}
+        >
+          <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+          </svg>
+          <span className="flex-1">Service Accounts</span>
         </NavLink>
       </div>
 

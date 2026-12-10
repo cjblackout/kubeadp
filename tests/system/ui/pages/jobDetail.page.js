@@ -333,7 +333,7 @@ class JobDetailPage {
   }
 
   async exportArchive() {
-    const btn = this.actionButton('Export tar.gz');
+    const btn = this.actionButton('Export');
     await btn.waitFor({ state: 'visible', timeout: 10000 });
     const download = this.page.waitForEvent('download', { timeout: 30000 });
     await btn.click();

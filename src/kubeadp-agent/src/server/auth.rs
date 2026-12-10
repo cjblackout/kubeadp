@@ -310,6 +310,7 @@ fn authorize_caller(
     let read = method == Method::GET;
     match parts.as_slice() {
         ["projects" | "info" | "models" | "quota" | "capabilities"] if read => Ok(()),
+        ["projects", _, "branches"] if read => Ok(()),
         ["jobs"] if read || method == Method::POST => Ok(()),
         ["jobs", "wait"] if method == Method::POST => Ok(()),
         ["jobs", id, rest @ ..] if rest.len() <= 1 => {

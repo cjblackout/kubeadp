@@ -1182,7 +1182,7 @@ mod tests {
         assert!(claude.supports_remote_control());
         assert!(antigravity.supports_auth());
         assert!(claude.supports_auth());
-        assert!(opencode.supports_auth());
+        assert!(!opencode.supports_auth());
 
         // 6. PTY framing
         let msg = b"hello agent";

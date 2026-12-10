@@ -6595,6 +6595,20 @@ spec:
                   When templateRef is set, this field is inherited from the template if not specified.
                   When neither names one, the namespace's "default" ServiceAccount is used.
                 type: string
+              webTerminal:
+                description: WebTerminal configures the authenticated ttyd web terminal for this Agent (default enabled on port 8443).
+                properties:
+                  enabled:
+                    description: Enabled controls whether ttyd is started in the Agent pod (default true).
+                    type: boolean
+                  port:
+                    default: 8443
+                    description: Port is the TCP port ttyd listens on (default 8443).
+                    format: int32
+                    maximum: 65535
+                    minimum: 1
+                    type: integer
+                type: object
               share:
                 description: |-
                   Share configures a shareable terminal link for this Agent.

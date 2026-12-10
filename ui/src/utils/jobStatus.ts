@@ -17,7 +17,21 @@ export const jobStatusStyles: Record<string, JobStatusStyle> = {
   running: { bg: 'bg-blue-50', text: 'text-blue-700', dot: 'bg-blue-400', border: 'border-blue-200' },
   completed: { bg: 'bg-emerald-50', text: 'text-emerald-700', dot: 'bg-emerald-400', border: 'border-emerald-200' },
   failed: { bg: 'bg-red-50', text: 'text-red-700', dot: 'bg-red-400', border: 'border-red-200' },
+  killed: { bg: 'bg-red-50', text: 'text-red-700', dot: 'bg-red-400', border: 'border-red-200' },
+  lost: { bg: 'bg-red-50', text: 'text-red-700', dot: 'bg-red-400', border: 'border-red-200' },
+  stopped: { bg: 'bg-slate-50', text: 'text-slate-600', dot: 'bg-slate-400', border: 'border-slate-200' },
 };
+
+/**
+ * Single user-facing state label for a job, folding worker status into the
+ * phase only when the phase alone is ambiguous (killed / lost).
+ */
+export function jobStateLabel(job: { phase?: string; worker?: { status?: string } }): string {
+  const workerStatus = job.worker?.status?.toLowerCase();
+  if (workerStatus === 'killed') return 'Killed';
+  if (workerStatus === 'lost') return 'Lost';
+  return job.phase || 'Pending';
+}
 
 /** Case-insensitive lookup of a job phase's badge style; unknown phases fall back to pending. */
 export function getJobStatusStyle(phase: string): JobStatusStyle {

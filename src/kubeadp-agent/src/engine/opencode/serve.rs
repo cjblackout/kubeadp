@@ -889,3 +889,26 @@ mod tests {
         ));
     }
 }
+
+/// Returns `true` when `line` is the stock `opencode serve` warning about a
+/// missing `OPENCODE_SERVER_PASSWORD` and no password is configured.
+pub fn should_drop_unsecured_server_warning(line: &str, has_password: bool) -> bool {
+    !has_password
+        && line.trim() == "Warning: OPENCODE_SERVER_PASSWORD is not set; server is unsecured."
+}
+
+#[cfg(test)]
+mod password_warning_filter_tests {
+    use super::should_drop_unsecured_server_warning;
+
+    #[test]
+    fn drops_warning_only_when_no_password_configured() {
+        let warn = "Warning: OPENCODE_SERVER_PASSWORD is not set; server is unsecured.";
+        assert!(should_drop_unsecured_server_warning(warn, false));
+        assert!(!should_drop_unsecured_server_warning(warn, true));
+        assert!(!should_drop_unsecured_server_warning(
+            "listening on 127.0.0.1:4096",
+            false
+        ));
+    }
+}

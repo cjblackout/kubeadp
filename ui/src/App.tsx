@@ -8,6 +8,8 @@ import JobDetailPage from './pages/JobDetailPage';
 import JobCreatePage from './pages/JobCreatePage';
 import AgentsPage from './pages/AgentsPage';
 import AgentDetailPage from './pages/AgentDetailPage';
+import AgentEditPage from './pages/AgentEditPage';
+import ServiceAccountsPage from './pages/ServiceAccountsPage';
 import AgentCreatePage from './pages/AgentCreatePage';
 import AgentTemplatesPage from './pages/AgentTemplatesPage';
 import AgentTemplateDetailPage from './pages/AgentTemplateDetailPage';
@@ -52,6 +54,8 @@ function App() {
           <Route path="agents" element={<AgentsPage />} />
           <Route path="agents/create" element={<AgentCreatePage />} />
           <Route path="agents/:namespace/:name" element={<AgentDetailPage />} />
+          <Route path="agents/:namespace/:name/edit" element={<AgentEditPage />} />
+          <Route path="service-accounts" element={<ServiceAccountsPage />} />
           <Route path="teams" element={<TeamsPage />} />
           <Route path="teams/:namespace/:group" element={<TeamDetailPage />} />
           <Route path="templates" element={<AgentTemplatesPage />} />
