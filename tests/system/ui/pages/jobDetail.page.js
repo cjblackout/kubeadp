@@ -140,7 +140,13 @@ class JobDetailPage {
 
   // ---------- conditions ----------
   async conditions() {
-    const blocks = this.page.locator('dt:text-is("Conditions") + dd > div');
+    const section = this.page.locator('[data-testid="conditions-section"]');
+    if ((await section.count()) === 0) return [];
+    const toggle = section.locator('button[aria-expanded]').first();
+    if ((await toggle.getAttribute('aria-expanded')) === 'false') {
+      await toggle.click();
+    }
+    const blocks = section.locator('.divide-y > div');
     const n = await blocks.count();
     const out = [];
     for (let i = 0; i < n; i++) {
@@ -333,7 +339,7 @@ class JobDetailPage {
   }
 
   async exportArchive() {
-    const btn = this.actionButton('Export');
+    const btn = this.actionButton('Export the job worktree as an archive');
     await btn.waitFor({ state: 'visible', timeout: 10000 });
     const download = this.page.waitForEvent('download', { timeout: 30000 });
     await btn.click();

@@ -4,6 +4,7 @@ package teams
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -176,5 +177,25 @@ func TestLoadDefaultsEmptyRoleToWorker(t *testing.T) {
 	}
 	if team.Members[0].Role != "worker" {
 		t.Errorf("role = %q, want worker", team.Members[0].Role)
+	}
+}
+
+func TestLoadWorkerOnlyNotReadyKeepsNoOrchestrator(t *testing.T) {
+	ctx := context.Background()
+	c := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(
+		agent("w1", "ns1", "g", kubeadpv1alpha1.AgentRoleWorker, false),
+	).Build()
+	team, err := Load(ctx, c, "ns1", "g")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if team.Valid {
+		t.Fatalf("expected Valid=false, got true")
+	}
+	if len(team.Conditions) != 1 || team.Conditions[0].Reason != ReasonNoOrchestrator {
+		t.Fatalf("expected reason %q, got %+v", ReasonNoOrchestrator, team.Conditions)
+	}
+	if !strings.Contains(team.Conditions[0].Message, "no orchestrator") {
+		t.Fatalf("expected message to contain 'no orchestrator', got %q", team.Conditions[0].Message)
 	}
 }

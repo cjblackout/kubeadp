@@ -276,17 +276,11 @@ func compute(ctx context.Context, c client.Client, namespace, group string, memb
 	valid, reason, message := TeamValidity(group, len(teamMembers), orchestrators, workers)
 	status := "Healthy"
 	healthReason := "All team members are ready"
-	if !teamReady {
-		status = "Unavailable"
-		healthReason = "One or more team members are not ready"
-		valid = false
-		reason = ReasonSomeMembersNotReady
-		message = healthReason
-	} else if !valid {
+	if !valid {
 		status = "Incomplete"
 		switch reason {
 		case ReasonNoOrchestrator:
-			healthReason = "No orchestrator in this team: jobs run, sessions need an orchestrator"
+			healthReason = "Team has no orchestrator: jobs run, sessions need an orchestrator"
 		case ReasonNoWorker:
 			healthReason = "No worker in this team"
 		case ReasonSingleMember:
@@ -294,6 +288,12 @@ func compute(ctx context.Context, c client.Client, namespace, group string, memb
 		default:
 			healthReason = message
 		}
+	} else if !teamReady {
+		status = "Unavailable"
+		healthReason = "One or more team members are not ready"
+		valid = false
+		reason = ReasonSomeMembersNotReady
+		message = healthReason
 	} else {
 		reason = ReasonAllMembersReady
 		message = healthReason

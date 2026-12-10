@@ -207,7 +207,7 @@ describe('JobCreatePage', () => {
   it('disables attach worker job dropdown until an agent is chosen, then populates it', async () => {
     const user = userEvent.setup();
     const apiMod = await import('../../api/client');
-    vi.spyOn(apiMod.default, 'getAgentWorkerJobs').mockResolvedValue([
+    const workerJobsSpy = vi.spyOn(apiMod.default, 'getAgentWorkerJobs').mockResolvedValue([
       { job_id: 'wj-1', status: 'running', prompt: 'Fix auth\nMore details', created_at: '2026-12-10T08:00:00Z' },
       { job_id: 'wj-2', status: 'completed', prompt: 'Add tests', created_at: '2026-12-10T07:00:00Z' },
     ]);
@@ -228,5 +228,6 @@ describe('JobCreatePage', () => {
 
     expect(screen.getByRole('option', { name: /wj-1 — Running — Fix auth/ })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: /wj-2 — Completed — Add tests/ })).toBeInTheDocument();
+    expect(workerJobsSpy).toHaveBeenCalledWith('default', expect.not.stringContaining('/'));
   });
 });

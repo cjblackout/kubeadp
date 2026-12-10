@@ -40,7 +40,8 @@ function LogViewer({ namespace, jobName, podName, isRunning, job }: LogViewerPro
     : null;
 
   useEffect(() => {
-    if (viewState && !viewState.shouldConnect) {
+    const isTerminal = job?.phase === 'Completed' || job?.phase === 'Failed' || job?.phase === 'Stopped';
+    if (viewState && !viewState.shouldConnect && !(isTerminal && job?.jobId)) {
       setStatus(viewState.statusMessage);
       if (viewState.failureMessage) {
         setError(viewState.failureMessage);

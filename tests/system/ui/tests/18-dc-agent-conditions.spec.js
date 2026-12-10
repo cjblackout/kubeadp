@@ -55,8 +55,8 @@ test.describe('agent health conditions surface on the Agent page (J6-13/J6-14)',
     if (!shown.length) {
       fail('Agent overview shows no Conditions section (missing global instructions / invisible mounts hidden)');
     }
-    const shownMissing = shown.find((c) => c.label.indexOf('Global instructions') >= 0);
-    const shownMount = shown.find((c) => c.label.indexOf('Mounted') >= 0);
+    const shownMissing = shown.find((c) => c.label.indexOf('Instructions loaded') >= 0);
+    const shownMount = shown.find((c) => c.label.indexOf('Mounts visible') >= 0);
     if (!shownMissing) {
       fail('Agent overview does not surface the global-instructions health condition');
     }

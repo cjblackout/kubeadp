@@ -53,10 +53,14 @@ function JobCreatePage() {
     queryFn: () => api.listAllAgentTemplates(),
   });
 
+  const [selectedAgentNs, selectedAgentName] = selectedAgent.includes('/')
+    ? selectedAgent.split('/', 2)
+    : [namespace, selectedAgent];
+
   const { data: workerJobsData, isLoading: workerJobsLoading } = useQuery({
-    queryKey: ['agent-worker-jobs', namespace, selectedAgent],
-    queryFn: () => api.getAgentWorkerJobs(namespace, selectedAgent),
-    enabled: sourceType === 'agent' && !!selectedAgent,
+    queryKey: ['agent-worker-jobs', selectedAgentNs, selectedAgentName],
+    queryFn: () => api.getAgentWorkerJobs(selectedAgentNs, selectedAgentName),
+    enabled: sourceType === 'agent' && !!selectedAgentName,
   });
 
   const workerJobOptions = useMemo(() => {
