@@ -221,6 +221,22 @@ pub struct JobsetCaller {
     pub agent_id: String,
 }
 
+/// Audits a cross-job read (`files`, `cat`, `diff`, `archive`) without logging file content.
+pub fn audit_cross_job_read(
+    caller: Option<&JobsetCaller>,
+    target_job: &str,
+    op: &str,
+    path: &str,
+    bytes: usize,
+) {
+    if let Some(c) = caller {
+        eprintln!(
+            "[agent-run-api] cross-job worktree read: jobset_id={} caller_agent_id={} target_job={} op={} path={} bytes={}",
+            c.jobset_id, c.agent_id, target_job, op, path, bytes
+        );
+    }
+}
+
 fn header_str(headers: &axum::http::HeaderMap, name: &str) -> Option<String> {
     headers
         .get(name)
@@ -266,6 +282,7 @@ const CALLER_JOB_SUBROUTES: &[&str] = &[
     "diff",
     "files",
     "cat",
+    "archive",
     "result",
     "events",
     "interrupt",
@@ -325,6 +342,12 @@ fn authorize_caller(
                 id,
             ) {
                 Ok(())
+            } else if read && matches!(sub, "files" | "cat" | "diff" | "archive") {
+                if crate::core::jobset::is_job_in_jobset(registry, &caller.jobset_id, id) {
+                    Ok(())
+                } else {
+                    Err(forbidden)
+                }
             } else {
                 Err((StatusCode::FORBIDDEN, "job_not_controlled"))
             }
@@ -933,5 +956,61 @@ mod tests {
         let res = app.oneshot(r).await.unwrap();
         let body = body_string(res.into_body()).await;
         assert!(!body.contains(token), "429 body must not contain the token");
+    }
+
+    #[test]
+    fn test_jobset_peer_file_read_allowed_same_jobset_refused_other_jobset() {
+        let root = vec![7u8; 32];
+        let reg = crate::core::jobset::JobsetRegistry::new();
+        reg.set_root_key(Some(std::sync::Arc::from(root.clone().into_boxed_slice())));
+        reg.register_at("job-a", "js-1", "x", 0);
+        reg.register_at("job-b", "js-1", "x", 0);
+        reg.register_at("job-other", "js-2", "x", 0);
+
+        let peer_in_js1 = presented(&root, "js-1", "job-a");
+        for sub in ["files", "cat", "diff"] {
+            let path = format!("/api/v1/jobs/job-b/{sub}");
+            assert_eq!(
+                authorize_caller(&reg, &peer_in_js1, &axum::http::Method::GET, &path),
+                Ok(()),
+                "same-jobset peer GET {path} must be allowed"
+            );
+        }
+        // Writes on peer job remain refused.
+        assert_eq!(
+            authorize_caller(
+                &reg,
+                &peer_in_js1,
+                &axum::http::Method::POST,
+                "/api/v1/jobs/job-b/kill"
+            ),
+            Err((StatusCode::FORBIDDEN, "job_not_controlled"))
+        );
+        // Other jobset is refused with jobset_route_forbidden on files, cat, and diff.
+        for sub in ["files", "cat", "diff"] {
+            let path = format!("/api/v1/jobs/job-other/{sub}");
+            assert_eq!(
+                authorize_caller(&reg, &peer_in_js1, &axum::http::Method::GET, &path),
+                Err((StatusCode::FORBIDDEN, "jobset_route_forbidden")),
+                "other-jobset GET {path} must be refused"
+            );
+        }
+        // Unauthenticated / bad-proof caller is refused with 401 unauthorized.
+        let bad_caller = PresentedCaller {
+            caller: JobsetCaller {
+                jobset_id: "js-1".to_string(),
+                agent_id: "job-a".to_string(),
+            },
+            secret: "wrong-secret".to_string(),
+            proof: "wrong-proof".to_string(),
+        };
+        for sub in ["files", "cat", "diff"] {
+            let path = format!("/api/v1/jobs/job-b/{sub}");
+            assert_eq!(
+                authorize_caller(&reg, &bad_caller, &axum::http::Method::GET, &path),
+                Err((StatusCode::UNAUTHORIZED, "unauthorized")),
+                "unauthenticated GET {path} must be refused"
+            );
+        }
     }
 }

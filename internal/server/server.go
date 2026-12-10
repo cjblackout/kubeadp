@@ -346,11 +346,18 @@ func (s *Server) setupRoutes() *chi.Mux {
 			r.With(s.authzMiddleware).Get("/{name}/terminal", agentSessionHandler.ServeSessionTerminal)
 		})
 
-		// Team endpoints (computed from Agents, AgentSessions and Jobs)
+		// Team endpoints
 		teamHandler := handlers.NewTeamHandler(s.k8sClient)
+		featuresHandler := handlers.NewFeaturesHandler(s.k8sClient)
+		r.With(s.authzMiddleware).Get("/features", featuresHandler.Get)
+		r.With(s.authzMiddleware).Get("/schemas/{kind}", featuresHandler.Schema)
 		r.Route("/namespaces/{namespace}/teams", func(r chi.Router) {
 			r.With(s.authzMiddleware).Get("/", teamHandler.List)
+			r.With(s.authzMiddleware).Post("/", teamHandler.Create)
 			r.With(s.authzMiddleware).Get("/{group}", teamHandler.Get)
+			r.With(s.authzMiddleware).Put("/{group}", teamHandler.Update)
+			r.With(s.authzMiddleware).Delete("/{group}", teamHandler.Delete)
+			r.With(s.authzMiddleware).Post("/{group}/members/{agent}/move", teamHandler.MoveMember)
 		})
 
 		// Config endpoint (cluster-scoped singleton)
@@ -422,7 +429,10 @@ func (s *Server) setupRoutes() *chi.Mux {
 		projectHandler := handlers.NewProjectHandler(s.k8sClient, s.clusterDomain)
 		r.Route("/namespaces/{namespace}/projects", func(r chi.Router) {
 			r.With(s.authzMiddleware).Get("/", projectHandler.List)
+			r.With(s.authzMiddleware).Post("/", projectHandler.Create)
 			r.With(s.authzMiddleware).Get("/{name}", projectHandler.Get)
+			r.With(s.authzMiddleware).Put("/{name}", projectHandler.Update)
+			r.With(s.authzMiddleware).Delete("/{name}", projectHandler.Delete)
 			r.With(s.authzMiddleware).Get("/{name}/repos/{repo}/branches", projectHandler.Branches)
 		})
 

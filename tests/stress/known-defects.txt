@@ -3,11 +3,6 @@
 # Both tests/stress/run.sh and tests/ui/ read this file.
 # An xfail case that unexpectedly passes FAILS the run ("remove the xfail").
 
-KA-87 case_teams_01_create_team_cr # Team CR create
-KA-87 case_teams_02_agent_requires_teamref # Agent requires teamRef
-KA-87 case_teams_03_delete_blocked_with_members # Team delete blocked while members exist
-KA-91 case_features_01_get_features # GET /api/v1/features reflects config
-KA-91 case_features_02_worker_capabilities # GET /api/v1/features for worker
 
 # UI known defects
 KA-85-ui-theme ui_theme_switch_desktop_mobile # Dark/light theme switch exists on desktop and mobile
@@ -17,16 +12,3 @@ KA-92 case_logs_02_control_plane_only # Agent control-plane log captures FAIL500
 KA-92 case_logs_03_plane_all_and_sse # plane=all and SSE follow=1 stream both planes
 KA-92 case_logs_04_engine_parity_typed_entries # Typed log entries across opencode/claude/antigravity
 KA-92 case_logs_05_cli_color_and_no_color # CLI color on PTY and none with NO_COLOR/--color=never
-KA-87 case_projects_05_project_rest_api # Project REST API routes (/namespaces/{ns}/projects)
-KA-87 ui_teams_list_page # Teams and Projects pages are not built yet
-KA-87 ui_teams_create_form # Teams and Projects pages are not built yet
-KA-87 ui_teams_detail_members # Teams and Projects pages are not built yet
-KA-87 ui_teams_detail_a2a_matrix # Teams and Projects pages are not built yet
-KA-87 ui_teams_delete_blocked_with_members # Teams and Projects pages are not built yet
-KA-87 ui_teams_agent_requires_team_select # Teams and Projects pages are not built yet
-KA-87 ui_teams_agent_inline_create_team # Teams and Projects pages are not built yet
-KA-87 ui_projects_list_page # Teams and Projects pages are not built yet
-KA-87 ui_projects_create_form # Teams and Projects pages are not built yet
-KA-87 ui_projects_detail_page # Teams and Projects pages are not built yet
-KA-87 ui_projects_edit_form # Teams and Projects pages are not built yet
-KA-87 ui_projects_delete_confirm # Teams and Projects pages are not built yet

@@ -45,6 +45,10 @@ type AgentTemplate struct {
 //   - Scalar/pointer fields: Agent wins if non-zero/non-nil, else template value is used
 //   - List fields (contexts, credentials, imagePullSecrets): Agent replaces template if non-nil
 type AgentTemplateSpec struct {
+	// TeamRef references a default Team in the same namespace for Agents using this template.
+	// +optional
+	TeamRef *TeamReference `json:"teamRef,omitempty"`
+
 	// AgentImage specifies the OpenCode init container image.
 	//
 	// Deprecated: ignored. The kubeadp-agent image bundles the opencode CLI

@@ -102,6 +102,16 @@ make integration-test
 
 # Run E2E tests (uses Kind cluster)
 make e2e-teardown && make e2e-setup && make e2e-test
+
+# Run kubeadp-agent conformance tests
+cargo test --manifest-path src/kubeadp-agent/Cargo.toml --test conformance
+
+# Run kubeadp-agent black-box CLI and orchestrate suites
+bash src/kubeadp-agent/tests/cli/run-tests.sh
+bash src/kubeadp-agent/tests/orchestrate/run-tests.sh
+
+# Run opencode smoke v2 (requires opencode binary; skips if absent)
+OPENCODE_BIN=/path/to/opencode bash src/kubeadp-agent/tests/smoke/opencode-smoke.sh
 ```
 
 ### API Changes

@@ -53,6 +53,8 @@ func addKnownTypes(scheme *runtime.Scheme) error {
 		&RegistryList{},
 		&Project{},
 		&ProjectList{},
+		&Team{},
+		&TeamList{},
 	)
 	metav1.AddToGroupVersion(scheme, GroupVersion)
 	return nil

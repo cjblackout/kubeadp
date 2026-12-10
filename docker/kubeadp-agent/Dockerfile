@@ -229,7 +229,7 @@ ARG OPENCODE_VERSION=2.5.1
 RUN mkdir -p /opt/opencode-deps \
     && cd /opt/opencode-deps \
     && npm init -y >/dev/null \
-    && npm install --fetch-retries=5 --fetch-retry-mintimeout=5000 \
+    && npm install --no-bin-links --fetch-retries=5 --fetch-retry-mintimeout=5000 \
          "@opencode/plugin@${OPENCODE_VERSION}" \
     && npm cache clean --force \
     && test -d /opt/opencode-deps/node_modules/@opencode/plugin \

@@ -6793,6 +6793,18 @@ spec:
 
                   Similar to Kubernetes CronJob's spec.suspend field.
                 type: boolean
+              teamRef:
+                description: |-
+                  TeamRef references the Team in the same namespace that this Agent belongs to.
+                  Required on create unless the AgentTemplate provides it.
+                properties:
+                  name:
+                    description: Name is the name of the Team resource.
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                type: object
               templateRef:
                 description: |-
                   TemplateRef references an AgentTemplate in the same namespace.

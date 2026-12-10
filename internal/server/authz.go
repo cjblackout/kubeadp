@@ -163,8 +163,17 @@ var RouteAuthzTable = []AuthzRule{
 
 	// Projects
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/projects", Resource: "projects", Verb: "list"},
+	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/projects", Resource: "projects", Verb: "create"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/projects/{name}", Resource: "projects", Verb: "get"},
+	{Method: http.MethodPut, Pattern: "/api/v1/namespaces/{namespace}/projects/{name}", Resource: "projects", Verb: "update"},
+	{Method: http.MethodDelete, Pattern: "/api/v1/namespaces/{namespace}/projects/{name}", Resource: "projects", Verb: "delete"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/projects/{name}/repos/{repo}/branches", Resource: "projects", Verb: "get"},
+	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/teams", Resource: "teams", Verb: "create"},
+	{Method: http.MethodPut, Pattern: "/api/v1/namespaces/{namespace}/teams/{group}", Resource: "teams", Verb: "update"},
+	{Method: http.MethodDelete, Pattern: "/api/v1/namespaces/{namespace}/teams/{group}", Resource: "teams", Verb: "delete"},
+	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/teams/{group}/members/{agent}/move", Resource: "teams", Verb: "update"},
+	{Method: http.MethodGet, Pattern: "/api/v1/features", Resource: "agents", Verb: "list"},
+	{Method: http.MethodGet, Pattern: "/api/v1/schemas/{kind}", Resource: "agents", Verb: "list"},
 
 	// ServiceAccounts
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/serviceaccounts", Resource: "serviceaccounts", Verb: "list"},

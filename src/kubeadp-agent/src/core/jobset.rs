@@ -1701,6 +1701,26 @@ pub fn verify_agent_identity(
     secret_ok && proof_ok
 }
 
+/// Whether `job_id` is a member of `jobset_id` (checked in the SQLite store
+/// first, then in-memory memberships or remembered entries).
+pub fn is_job_in_jobset(registry: &JobsetRegistry, jobset_id: &str, job_id: &str) -> bool {
+    if let Some(dir) = registry.data_dir() {
+        if let Ok(store) = crate::state::jobsets::JobsetStore::open_path(&dir) {
+            if let Ok(is_mem) = store.is_member(jobset_id, job_id) {
+                if is_mem {
+                    return true;
+                }
+            }
+        }
+    }
+    if registry.is_member(job_id, jobset_id) {
+        return true;
+    }
+    registry
+        .get_or_remembered(job_id)
+        .is_some_and(|e| e.jobset_id == jobset_id)
+}
+
 /// Whether `agent_id` (a verified identity of `jobset_id`) may control job
 /// `job_id` through `/api/v1`: the job is a member of the jobset and the agent
 /// is the jobset's creator. A member job can never control its peers.
@@ -1721,22 +1741,7 @@ pub fn agent_controls_job(
     if creator.as_deref() != Some(agent_id) {
         return false;
     }
-    // Check membership: store first, then in-memory memberships or remembered
-    if let Some(dir) = registry.data_dir() {
-        if let Ok(store) = crate::state::jobsets::JobsetStore::open_path(&dir) {
-            if let Ok(is_mem) = store.is_member(jobset_id, job_id) {
-                if is_mem {
-                    return true;
-                }
-            }
-        }
-    }
-    if registry.is_member(job_id, jobset_id) {
-        return true;
-    }
-    registry
-        .get_or_remembered(job_id)
-        .is_some_and(|e| e.jobset_id == jobset_id)
+    is_job_in_jobset(registry, jobset_id, job_id)
 }
 
 /// The sandbox-policy side of handing a *new* agent its jobset: a clone of the

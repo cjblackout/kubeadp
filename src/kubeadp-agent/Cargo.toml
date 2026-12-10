@@ -120,3 +120,8 @@ name = "agent-run"
 path = "src/bin/agent-run.rs"
 required-features = ["cli"]
 
+[[bin]]
+name = "kubeadp-cli"
+path = "src/bin/kubeadp-cli.rs"
+required-features = ["cli"]
+

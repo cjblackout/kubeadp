@@ -6860,6 +6860,17 @@ spec:
                         type: string
                     type: object
                 type: object
+              teamRef:
+                description: |-
+                  TeamRef references a default Team in the same namespace for Agents using this template.
+                properties:
+                  name:
+                    description: Name is the name of the Team resource.
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                type: object
               workspaceDir:
                 description: |-
                   WorkspaceDir specifies the working directory inside the agent container.

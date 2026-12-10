@@ -1115,12 +1115,14 @@ Per engine:
   `{"authenticated":true,...}` when they do (no-op) and parks a URL/code flow
   otherwise. Timeouts: 120 s to first URL/code, 15 min parked
   (`auth_*`/`parked_*`).
-- **opencode** — interactive login is disabled (`supports_auth()` returns
-  `false`); OpenCode uses provider API keys in its configuration. `GET /api/v1/auth/status`
-  still answers `200` with `{"authenticated":false,"engine":"opencode"}` (or `true`
-  if `opencode auth list` reports credentials), while `POST /api/v1/auth`,
-  `POST /api/v1/auth/code`, and `POST /api/v1/auth/cancel` answer `501`
-  `{"code":"unsupported","engine":"opencode",...}` with a fixed message.
+- **opencode** — native device-code login: spawns
+  `opencode auth login -p <provider> -m <method>`, requires both
+  `provider` and `method` in the request body (a missing one → `500 internal`,
+  message naming the field), parks the flow, and reports the URL and any
+  `Enter code: <CODE>` line from the transcript. The flow is
+  self-completing (browser device code): `POST /auth/code` only reports that
+  and must not be used to cancel; `POST /auth/cancel` kills the parked child.
+  `auth_status` parses `opencode auth list` ("N credentials").
 - **claude** — native interactive login driven over a PTY (the same pattern as
   antigravity): `auth_status` runs `claude auth status` and reports its exit code
   (0 = logged in). `auth_start` spawns `claude auth login` on a PTY, waits for
@@ -1197,6 +1199,29 @@ instead of `Authorization`. `agent-run` inside an agent uses its credential file
   creator (`403 job_not_controlled`), with the full job id (no prefix). Every
   other route (`gc`, `init`, `repair`, `auth*`, `remote-control*`, `/metrics`,
   other jobsets) → `403 jobset_route_forbidden`.
+
+### 5.6.2 Jobset peer file reads
+A verified member of a jobset (orchestrator session or worker job, on the same
+worker or on another agent) may read-only inspect the worktree of any peer job
+in the **same** jobset without being its creator:
+- **Routes**: `GET /api/v1/jobs/{job_id}/files`, `/cat`, `/diff`, and `/archive`
+  are allowed when `is_job_in_jobset(jobset_id, job_id)` holds; callers from
+  other jobsets are refused with `403 jobset_route_forbidden`. All other per-job
+  routes (including writes) still require `agent_controls_job` (`403 job_not_controlled`).
+- **Caps, traversal & masking**: `files`/`cat`/`diff`/`archive` enforce
+  path-traversal rejection, symlink rejection, size caps (archive defaults:
+  10 MiB total, 500 files, 2 MiB per file; `peer_cat` defaults to 32 KiB with
+  `truncated, total N bytes, use peer_fetch`; `peer_files` caps at 200 entries),
+  and secret-file masking (masked files omitted and listed in `x-archive-masked`).
+- **Audit**: every cross-job `files`/`cat`/`archive` read logs a structured `tracing::info!`
+  event (`"cross-job worktree read"`) with `jobset_id`, `caller_agent_id`,
+  `target_job`, `op`, `path`, and `bytes` — never file content.
+- **Cross-agent & MCP exposure**: `mcp-a2a` exposes `peer_files(job, path?)`,
+  `peer_cat(job, path, offset?, limit?)`, and `peer_fetch(job, paths[]?, dest?)`.
+  `peer_fetch` downloads `/archive` and extracts safely into `.peer/<job_id>/`
+  inside the caller's worktree, returning only a manifest (paths, sizes, sha256,
+  omitted_masked), never content. `agent-run fetch <job_id> [path...] [--dest dir]`
+  provides CLI parity.
 
 ### 5.7 Metrics
 `GET /metrics` (Prometheus text, auth-gated): `agent_process_uptime_seconds`,
@@ -2630,3 +2655,9 @@ tracked for future work:
   retrieve or stream only Data-plane model output or Control-plane diagnostics.
 - **Config-driven Features Endpoint (KA-91)**: Make `GET /api/v1/capabilities`
   `features` list driven by configuration rather than static compile/mount state.
+
+## Hindsight Per-Turn Sync
+
+- **Durable Retain Queue** (`core::hindsight_queue`): Turn documents are keyed as `<session_id>:turn:<turn_index>` (`--document-id`) so resends replace the existing document. `<recalled-context>` blocks are stripped and common secret patterns are redacted before queuing. Unsent turns are persisted under `<state_root>/hindsight/retain_queue.json` and drained within the 10 requests/minute backend rate limit.
+- **Per-Turn Recall & Session Lifecycle** (`core::hindsight_session`): Tracks injected memory IDs per session under `<state_root>/hindsight/sessions/<session_id>.json` so only new memories are injected per turn. Compaction clears the injected ID list; revert deletes reverted turn documents (`hindsight memory delete`) and removes unsent turns from the queue; fork initializes the child session from the parent's turn cursor and injected memory list.
+- **Config Switches**: Per-turn sync is off by default unless Hindsight is enabled (`resolve_turn_sync_enabled`), with per-session/per-job overrides over per-agent settings.

@@ -18,3 +18,12 @@ An Agent's server Pod runs `kubeadp-agent worker` (supporting OpenCode, Antigrav
 ### Persistent Volume Permissions (`fsGroup`)
 
 When an Agent mounts operator-created persistence volumes (`spec.persistence.workspace` or `spec.persistence.sessions`), the operator automatically defaults `podSpec.podSecurityContext.fsGroup` if it is not already set (using `runAsGroup`, `runAsUser`, or `1000` to match the agent image's uid/gid). To override this behavior, set `spec.podSpec.podSecurityContext.fsGroup` explicitly on the Agent or AgentTemplate.
+
+## Jobset Peer File Sharing
+
+Members of the same jobset (orchestrator sessions and worker jobs, on the same worker or across agents) can inspect each other's uncommitted worktree files read-only without git:
+
+- **MCP tools (`mcp-a2a`)**:
+  - `peer_files(job, path?)` — list files in a peer job's worktree (`<job_id>` on the local worker, or `<agent>/<job_id>` on a peer worker).
+  - `peer_cat(job, path, offset?, limit?)` — read a file from a peer job's worktree (size-capped, secret-masked, path-traversal rejected).
+- **CLI**: `agent-run files <job_id>` and `agent-run cat <job_id> --path <path>` work from any jobset member.

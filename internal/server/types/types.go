@@ -7,6 +7,7 @@ import (
 	"time"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/features"
 )
 
 // AgentSessionResponse represents an AgentSession in the API.
@@ -255,21 +256,22 @@ type CreateVolumePersistence struct {
 
 // JobResponse represents a job in API responses
 type JobResponse struct {
-	Name           string                  `json:"name"`
-	Namespace      string                  `json:"namespace"`
-	Phase          string                  `json:"phase"`
-	Description    string                  `json:"description,omitempty"`
-	AgentRef       *AgentReference         `json:"agentRef,omitempty"`
-	TemplateRef    *AgentTemplateReference `json:"templateRef,omitempty"`
-	Timeout        string                  `json:"timeout,omitempty"`
-	PodName        string                  `json:"podName,omitempty"`
-	Session        *SessionInfoResponse    `json:"session,omitempty"`
-	StartTime      *time.Time              `json:"startTime,omitempty"`
-	CompletionTime *time.Time              `json:"completionTime,omitempty"`
-	Duration       string                  `json:"duration,omitempty"`
-	CreatedAt      time.Time               `json:"createdAt"`
-	Conditions     []Condition             `json:"conditions,omitempty"`
-	Labels         map[string]string       `json:"labels,omitempty"`
+	Name           string                           `json:"name"`
+	Namespace      string                           `json:"namespace"`
+	Phase          string                           `json:"phase"`
+	Description    string                           `json:"description,omitempty"`
+	AgentRef       *AgentReference                  `json:"agentRef,omitempty"`
+	TemplateRef    *AgentTemplateReference          `json:"templateRef,omitempty"`
+	Timeout        string                           `json:"timeout,omitempty"`
+	PodName        string                           `json:"podName,omitempty"`
+	Session        *SessionInfoResponse             `json:"session,omitempty"`
+	StartTime      *time.Time                       `json:"startTime,omitempty"`
+	CompletionTime *time.Time                       `json:"completionTime,omitempty"`
+	Duration       string                           `json:"duration,omitempty"`
+	CreatedAt      time.Time                        `json:"createdAt"`
+	Conditions     []Condition                      `json:"conditions,omitempty"`
+	Labels         map[string]string                `json:"labels,omitempty"`
+	Features       map[string]features.FeatureState `json:"features,omitempty"`
 
 	// JobID is the worker job this Job is bound to (status.jobId).
 	JobID string `json:"jobId,omitempty"`
@@ -397,6 +399,7 @@ type AgentResponse struct {
 	Config             map[string]interface{}              `json:"config,omitempty"`
 	CreatedAt          time.Time                           `json:"createdAt"`
 	Labels             map[string]string                   `json:"labels,omitempty"`
+	Features           map[string]features.FeatureState    `json:"features,omitempty"`
 	Standby            *StandbyInfo                        `json:"standby,omitempty"`
 	Share              *ShareStatusInfo                    `json:"share,omitempty"`
 	Conditions         []Condition                         `json:"conditions,omitempty"`

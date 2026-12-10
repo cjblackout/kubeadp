@@ -168,3 +168,10 @@ status:
   actions:
     - {id: act-1, type: message, by: alice, result: sent}
 ```
+
+## Hindsight Per-Turn Sync
+
+When Hindsight is enabled, per-turn memory sync (off by default unless enabled per agent, session, or job) provides:
+- **Queued, idempotent retain**: Turn documents are keyed per session turn so resends replace, `<recalled-context>` blocks are stripped, secrets are redacted, and unsent turns are persisted and rate-limited (10 requests/minute).
+- **Per-turn recall deduplication**: Tracks injected memory IDs per session so only new memories are injected; cleared on compaction.
+- **Revert & fork**: Reverting deletes reverted turn documents; forking starts the child session from the parent's turn cursor.

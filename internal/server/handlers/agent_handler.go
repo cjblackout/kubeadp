@@ -27,6 +27,7 @@ import (
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/controller"
+	"github.com/cjblackout/kubeadp/internal/features"
 	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
@@ -315,6 +316,7 @@ func agentToResponse(agent *kubeadpv1alpha1.Agent) types.AgentResponse {
 			Port:    agent.Spec.WebTerminal.Port,
 		}
 	}
+	resp.Features = features.Compute(features.ScopeInput{Agent: agent})
 	return resp
 }
 

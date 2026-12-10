@@ -117,6 +117,7 @@ pub fn router_with_rc(
         .route("/jobs/{job_id}/diff", get(diff_job))
         .route("/jobs/{job_id}/files", get(files_job))
         .route("/jobs/{job_id}/cat", get(cat_job))
+        .route("/jobs/{job_id}/archive", get(archive_job))
         .route("/jobs/{job_id}/result", get(result_job))
         .route("/jobs/{job_id}/events", get(events::events_job))
         .route("/projects", get(projects_cmd))
@@ -226,6 +227,7 @@ pub fn router_with_engines_and_runs(
         .route("/jobs/{job_id}/diff", get(diff_job))
         .route("/jobs/{job_id}/files", get(files_job))
         .route("/jobs/{job_id}/cat", get(cat_job))
+        .route("/jobs/{job_id}/archive", get(archive_job))
         .route("/jobs/{job_id}/result", get(result_job))
         .route("/jobs/{job_id}/events", get(events::events_job))
         .route("/projects", get(projects_cmd))
@@ -2047,17 +2049,29 @@ async fn diff_job(
 /// worktree.
 async fn files_job(
     State(config): State<AppState>,
+    caller: Option<axum::Extension<auth::JobsetCaller>>,
     ApiPath(job_id): ApiPath<String>,
     ApiQuery(q): ApiQuery<FilesQuery>,
 ) -> Response {
+    let audit_path = q.path.clone().unwrap_or_default();
     let args = FilesArgs {
-        job_id,
+        job_id: job_id.clone(),
         path: q.path,
         depth: q.depth,
     };
     let config = Arc::clone(&config);
     match run_blocking(move || commands::files::files(&config, &args)).await {
-        Ok(output) => Json(output).into_response(),
+        Ok(output) => {
+            let bytes: usize = output.stdout_lines.iter().map(|l| l.len() + 1).sum();
+            auth::audit_cross_job_read(
+                caller.as_ref().map(|e| &e.0),
+                &job_id,
+                "files",
+                &audit_path,
+                bytes,
+            );
+            Json(output).into_response()
+        }
         Err(err) => error_to_response(err),
     }
 }
@@ -2066,18 +2080,124 @@ async fn files_job(
 /// from the job's worktree (text only, size-capped).
 async fn cat_job(
     State(config): State<AppState>,
+    caller: Option<axum::Extension<auth::JobsetCaller>>,
     ApiPath(job_id): ApiPath<String>,
     ApiQuery(q): ApiQuery<CatQuery>,
 ) -> Response {
+    let audit_path = q.path.clone();
     let args = CatArgs {
-        job_id,
+        job_id: job_id.clone(),
         path: q.path,
         lines: q.lines,
         max_bytes: q.max_bytes,
     };
     let config = Arc::clone(&config);
     match run_blocking(move || commands::files::cat(&config, &args)).await {
-        Ok(output) => Json(output).into_response(),
+        Ok(output) => {
+            let bytes: usize = output.stdout_lines.iter().map(|l| l.len() + 1).sum();
+            auth::audit_cross_job_read(
+                caller.as_ref().map(|e| &e.0),
+                &job_id,
+                "cat",
+                &audit_path,
+                bytes,
+            );
+            Json(output).into_response()
+        }
+        Err(err) => error_to_response(err),
+    }
+}
+
+fn percent_decode_query(s: &str) -> String {
+    let mut out = Vec::with_capacity(s.len());
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(h), Some(l)) = (
+                (bytes[i + 1] as char).to_digit(16),
+                (bytes[i + 2] as char).to_digit(16),
+            ) {
+                out.push(((h << 4) | l) as u8);
+                i += 3;
+                continue;
+            }
+        } else if bytes[i] == b'+' {
+            out.push(b' ');
+            i += 1;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// `GET /api/v1/jobs/{id}/archive?path=...` -- stream a tar archive of the
+/// job's worktree (read-only, capped, traversal/symlink-rejected, secret-masked).
+async fn archive_job(
+    State(config): State<AppState>,
+    caller: Option<axum::Extension<auth::JobsetCaller>>,
+    ApiPath(job_id): ApiPath<String>,
+    axum::extract::RawQuery(raw_query): axum::extract::RawQuery,
+) -> Response {
+    let paths: Vec<String> = raw_query
+        .as_deref()
+        .unwrap_or("")
+        .split('&')
+        .filter_map(|pair| pair.strip_prefix("path="))
+        .filter(|v| !v.is_empty())
+        .map(percent_decode_query)
+        .collect();
+    let audit_path = if paths.is_empty() {
+        "*".to_string()
+    } else {
+        paths.join(",")
+    };
+    let config = Arc::clone(&config);
+    let jid = job_id.clone();
+    match run_blocking(move || {
+        let meta = crate::core::job::JobMetadata::load(&config.state_root, &jid)?;
+        let built = commands::archive::build_worktree_archive(
+            &meta.worktree_path,
+            &paths,
+            commands::archive::ArchiveCaps::default(),
+        )
+        .map_err(|e| {
+            anyhow::Error::new(crate::core::error::AgentRunError::invalid(
+                "archive_error",
+                e,
+            ))
+        })?;
+        Ok::<_, anyhow::Error>(built)
+    })
+    .await
+    {
+        Ok(built) => {
+            auth::audit_cross_job_read(
+                caller.as_ref().map(|e| &e.0),
+                &job_id,
+                "archive",
+                &audit_path,
+                built.total_bytes,
+            );
+            let masked_hdr = built.omitted_masked.join(",");
+            (
+                axum::http::StatusCode::OK,
+                [
+                    (
+                        axum::http::header::CONTENT_TYPE,
+                        "application/x-tar".to_string(),
+                    ),
+                    (
+                        axum::http::HeaderName::from_static("x-archive-masked"),
+                        masked_hdr,
+                    ),
+                ],
+                built.tar_bytes,
+            )
+                .into_response()
+        }
         Err(err) => error_to_response(err),
     }
 }

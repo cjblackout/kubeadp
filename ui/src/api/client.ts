@@ -831,6 +831,10 @@ export interface CreateAgentSessionRequest {
   name: string;
   agentName: string;
   sandbox?: boolean;
+  repoURL?: string;
+  repoRef?: string;
+  instructionsName?: string;
+  instructionsKey?: string;
 }
 
 export interface AgentTemplateListResponse {
@@ -1730,6 +1734,62 @@ export const api = {
 
   getProject: (namespace: string, name: string) =>
     request<Project>(`/namespaces/${namespace}/projects/${name}`),
+
+  createProject: (
+    namespace: string,
+    data: { name: string; displayName?: string; description?: string },
+  ) =>
+    request<Project>(`/namespaces/${namespace}/projects`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  updateProject: (
+    namespace: string,
+    name: string,
+    data: { displayName?: string; description?: string },
+  ) =>
+    request<Project>(`/namespaces/${namespace}/projects/${name}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+
+  deleteProject: (namespace: string, name: string) =>
+    request<void>(`/namespaces/${namespace}/projects/${name}`, { method: 'DELETE' }),
+
+  createTeam: (
+    namespace: string,
+    data: { name: string; displayName?: string; description?: string },
+  ) =>
+    request<unknown>(`/namespaces/${namespace}/teams`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  updateTeam: (namespace: string, group: string, data: Record<string, unknown>) =>
+    request<unknown>(`/namespaces/${namespace}/teams/${group}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+
+  deleteTeam: (namespace: string, group: string) =>
+    request<void>(`/namespaces/${namespace}/teams/${group}`, { method: 'DELETE' }),
+
+  moveTeamMember: (namespace: string, group: string, agent: string, targetTeam: string) =>
+    request<unknown>(`/namespaces/${namespace}/teams/${group}/members/${agent}/move`, {
+      method: 'POST',
+      body: JSON.stringify({ targetTeam }),
+    }),
+
+  getFeatures: (namespace?: string, kind?: string, name?: string) => {
+    const params = new URLSearchParams();
+    if (namespace) params.set('namespace', namespace);
+    if (kind) params.set('kind', kind);
+    if (name) params.set('name', name);
+    return request<{ features: Record<string, { enabled: boolean; reason?: string; configFlow?: string }> }>(
+      `/features?${params.toString()}`,
+    );
+  },
 
   listProjectRepoBranches: (namespace: string, name: string, repo: string) =>
     request<ProjectRepoBranchesResponse>(

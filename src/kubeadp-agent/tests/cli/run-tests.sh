@@ -89,25 +89,54 @@ if [ -n "${BIN_DIR:-}" ]; then
   BIN_DIR="$BIN_DIR"
 else
   BIN_DIR="$HOME/.cache/agent-run-blackbox/bin"
+  CLI_BIN="${CLI_BIN:-agent-run}"
   # Always (incrementally) rebuild: a cached binary from older sources gives false results.
   if true; then
     export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.cache/agent-run-blackbox-target}"
     mkdir -p "$BIN_DIR"
-    echo "Building agent-run (release)..."
-    (cd "$CRATE_DIR" && cargo build --release --bin agent-run) || die "cargo build (agent-run) failed"
+    echo "Building $CLI_BIN (release)..."
+    (cd "$CRATE_DIR" && cargo build --release --bin "$CLI_BIN") || die "cargo build ($CLI_BIN) failed"
     echo "Building kubeadp-agent (release)..."
     (cd "$CRATE_DIR" && cargo build --release --bin kubeadp-agent) || die "cargo build (kubeadp-agent) failed"
-    cp "$CARGO_TARGET_DIR/release/agent-run" "$BIN_DIR/" || die "could not copy agent-run binary"
+    cp "$CARGO_TARGET_DIR/release/$CLI_BIN" "$BIN_DIR/" || die "could not copy $CLI_BIN binary"
     cp "$CARGO_TARGET_DIR/release/kubeadp-agent" "$BIN_DIR/" || die "could not copy kubeadp-agent binary"
   fi
 fi
-AGENT_RUN="$BIN_DIR/agent-run"
+CLI_BIN="${CLI_BIN:-agent-run}"
+AGENT_RUN="$BIN_DIR/$CLI_BIN"
 KUBEADP_AGENT="$BIN_DIR/kubeadp-agent"
-[ -x "$AGENT_RUN" ] || die "agent-run binary not found/executable at $AGENT_RUN"
+[ -x "$AGENT_RUN" ] || die "$CLI_BIN binary not found/executable at $AGENT_RUN"
 [ -x "$KUBEADP_AGENT" ] || die "kubeadp-agent binary not found/executable at $KUBEADP_AGENT"
 
 # --- temp world ---------------------------------------------------------------
 TMPROOT=$(mktemp -d 2>/dev/null) || die "mktemp -d failed"
+if [ "$CLI_BIN" = "kubeadp-cli" ]; then
+  cat > "$TMPROOT/kubeadp-cli-wrapper" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+BIN="$BIN_DIR/kubeadp-cli"
+PRE=()
+while [ \$# -gt 0 ]; do
+  case "\$1" in
+    --remote) PRE+=("\$1" "\$2"); shift 2 ;;
+    --remote=*|--json) PRE+=("\$1"); shift ;;
+    --version|-V|--help|-h) exec "\$BIN" "\${PRE[@]}" "\$@" ;;
+    *) break ;;
+  esac
+done
+[ \$# -gt 0 ] || exec "\$BIN" "\${PRE[@]}"
+VERB="\$1"; shift
+case "\$VERB" in
+  quota) exec "\$BIN" "\${PRE[@]}" quota show "\$@" ;;
+  init|projects|info|models|repair|gc|auth|remote-control|jobset)
+    exec "\$BIN" "\${PRE[@]}" worker "\$VERB" "\$@" ;;
+  *)
+    exec "\$BIN" "\${PRE[@]}" job "\$VERB" "\$@" ;;
+esac
+EOF
+  chmod +x "$TMPROOT/kubeadp-cli-wrapper"
+  AGENT_RUN="$TMPROOT/kubeadp-cli-wrapper"
+fi
 STATE_ROOT="$TMPROOT/state"
 WORKSPACE="$TMPROOT/workspace"
 FAKE_HOME="$TMPROOT/home"
@@ -6386,6 +6415,34 @@ run_test T191 t_t191
 run_test T192 t_t192
 run_test T193 t_t193
 run_test T194 t_t194
+
+t_t195() {
+  if [ "${CLI_BIN:-agent-run}" != "kubeadp-cli" ]; then
+    rec T195 PASS "skipped (CLI_BIN=${CLI_BIN:-agent-run})"
+    return
+  fi
+  local bin="$BIN_DIR/kubeadp-cli"
+  local cfg="$TMPROOT/cli-config.toml"
+  KUBEADP_CLI_CONFIG="$cfg" "$bin" config context add dev --server http://127.0.0.1:1 --namespace team-a --use-now >/dev/null || {
+    rec T195 FAIL "config context add failed"
+    return
+  }
+  local list_out
+  list_out=$(KUBEADP_CLI_CONFIG="$cfg" "$bin" config context list) || {
+    rec T195 FAIL "config context list failed"
+    return
+  }
+  case "$list_out" in
+    *"* dev"*) ;;
+    *) rec T195 FAIL "config context list missing active dev: $list_out"; return ;;
+  esac
+  KUBEADP_CLI_CONFIG="$cfg" "$bin" config context delete dev >/dev/null || {
+    rec T195 FAIL "config context delete failed"
+    return
+  }
+  rec T195 PASS "kubeadp-cli config context add/list/delete"
+}
+run_test T195 t_t195
 
 echo
 echo "=== per-test results ==="

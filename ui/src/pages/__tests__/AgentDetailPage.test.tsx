@@ -431,7 +431,7 @@ describe('AgentDetailPage — session sections (orchestrator)', () => {
 
     await userEvent.click(within(drawer()).getByRole('button', { name: 'New session' }));
     await screen.findByRole('heading', { name: 'New session' });
-    expect(screen.getByLabelText('Session Name')).toBeInTheDocument();
+    expect(screen.getByLabelText(/Session Name/)).toBeInTheDocument();
   });
 
   it('creates a session from the inline form', async () => {
@@ -439,7 +439,7 @@ describe('AgentDetailPage — session sections (orchestrator)', () => {
     await clickSessionsTab();
 
     await userEvent.click(within(drawer()).getByRole('button', { name: 'New session' }));
-    const nameInput = await screen.findByRole('textbox', { name: 'Session Name' });
+    const nameInput = await screen.findByRole('textbox', { name: /Session Name/ });
     await userEvent.type(nameInput, 'sess-3');
     await userEvent.click(screen.getByRole('button', { name: 'Create Session' }));
 

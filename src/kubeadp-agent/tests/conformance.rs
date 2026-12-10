@@ -2416,6 +2416,12 @@ const WORKER_ROUTE_CASES: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "GET",
+        "/api/v1/jobs/{job_id}/archive",
+        "/jobs/{job_id}/archive",
+        "src/server/mod.rs",
+    ),
+    (
+        "GET",
         "/api/v1/jobs/{job_id}/files",
         "ar files",
         "tests/cli/run-tests.sh",

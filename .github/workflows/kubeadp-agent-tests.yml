@@ -1,0 +1,128 @@
+name: kubeadp-agent-tests
+
+# Runs Rust conformance tests, black-box CLI/orchestrate suites, and the
+# opencode smoke v2 test on pull requests touching src/kubeadp-agent.
+# Guarded with paths-ignore for docs/markdown so doc-only changes never block.
+
+on:
+  pull_request:
+    paths:
+      - 'src/kubeadp-agent/**'
+      - '.github/workflows/kubeadp-agent-tests.yml'
+    paths-ignore:
+      - 'docs/**'
+      - 'website/**'
+      - '**/*.md'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kubeadp-agent-tests-${{ github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  conformance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            src/kubeadp-agent/target/
+          key: ${{ runner.os }}-cargo-conformance-${{ hashFiles('src/kubeadp-agent/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-conformance-
+      - name: Run Rust conformance tests
+        run: cargo test --manifest-path src/kubeadp-agent/Cargo.toml --test conformance
+
+  blackbox-cli:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            src/kubeadp-agent/target/
+          key: ${{ runner.os }}-cargo-blackbox-${{ hashFiles('src/kubeadp-agent/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-blackbox-
+      - name: Build release binaries
+        run: cargo build --release --manifest-path src/kubeadp-agent/Cargo.toml
+      - name: Run CLI black-box suite
+        env:
+          BIN_DIR: ${{ github.workspace }}/src/kubeadp-agent/target/release
+        run: bash src/kubeadp-agent/tests/cli/run-tests.sh
+
+  blackbox-orchestrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            src/kubeadp-agent/target/
+          key: ${{ runner.os }}-cargo-blackbox-${{ hashFiles('src/kubeadp-agent/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-blackbox-
+      - name: Build debug binary
+        run: cargo build --manifest-path src/kubeadp-agent/Cargo.toml
+      - name: Run orchestrate black-box suite
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/src/kubeadp-agent/target
+        run: bash src/kubeadp-agent/tests/orchestrate/run-tests.sh
+
+  opencode-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            src/kubeadp-agent/target/
+          key: ${{ runner.os }}-cargo-blackbox-${{ hashFiles('src/kubeadp-agent/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-blackbox-
+      - name: Build kubeadp-agent
+        run: cargo build --release --manifest-path src/kubeadp-agent/Cargo.toml
+      - name: Install pinned opencode release
+        run: |
+          set -euo pipefail
+          OPENCODE_VERSION="$(grep -E '^OPENCODE_VERSION' agents/Makefile | awk -F'?=' '{print $2}' | tr -d '[:space:]')"
+          echo "Installing opencode v${OPENCODE_VERSION}"
+          npm install -g "opencode-ai@${OPENCODE_VERSION}"
+          command -v opencode
+          opencode --version
+      - name: Run opencode smoke v2
+        env:
+          BIN_DIR: ${{ github.workspace }}/src/kubeadp-agent/target/release
+          OPENCODE_BIN: opencode
+        run: bash src/kubeadp-agent/tests/smoke/opencode-smoke.sh

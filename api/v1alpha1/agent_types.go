@@ -27,6 +27,7 @@ import (
 // +kubebuilder:validation:XValidation:rule="!has(self.spec.orchestrator) || self.spec.role == 'orchestrator'",message="spec.orchestrator requires spec.role=orchestrator"
 // +kubebuilder:validation:XValidation:rule="self.spec.role != 'orchestrator' || !has(self.spec.worker)",message="spec.worker is not allowed when spec.role=orchestrator"
 // +kubebuilder:validation:XValidation:rule="has(self.spec.workspaceDir) || has(self.spec.templateRef)",message="spec.workspaceDir is required unless spec.templateRef is set"
+// +kubebuilder:validation:XValidation:rule="(has(self.spec.teamRef) && self.spec.teamRef.name != ”) || has(self.spec.templateRef)",message="spec.teamRef.name is required unless spec.templateRef is set"
 type Agent struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
@@ -219,6 +220,11 @@ type AgentSpec struct {
 	// Agent-level fields override template values (scalar: non-zero wins; lists: replace).
 	// +optional
 	TemplateRef *AgentTemplateReference `json:"templateRef,omitempty"`
+
+	// TeamRef references the Team in the same namespace that this Agent belongs to.
+	// Required on create unless the AgentTemplate provides it.
+	// +optional
+	TeamRef *TeamReference `json:"teamRef,omitempty"`
 
 	// Profile is a brief, human-readable summary of the Agent's purpose and capabilities.
 	// This is for documentation and discovery only — it has no functional effect on execution.

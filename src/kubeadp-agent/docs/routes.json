@@ -29,6 +29,10 @@
   },
   {
     "method": "GET",
+    "path": "/api/v1/jobs/{job_id}/archive"
+  },
+  {
+    "method": "GET",
     "path": "/api/v1/jobs/{job_id}/cat"
   },
   {

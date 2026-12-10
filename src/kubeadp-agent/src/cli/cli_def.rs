@@ -114,6 +114,9 @@ pub enum Commands {
     /// Print a file from a job's worktree (text only, size-capped)
     Cat(CatArgs),
 
+    /// Fetch files from a peer job's worktree into a local staging directory
+    Fetch(FetchArgs),
+
     /// Delete named untracked files from a job's worktree
     Discard(DiscardArgs),
 
@@ -493,4 +496,16 @@ mod tests {
         let args = parsed_pause(&["--paused=true"]);
         assert!(args.paused);
     }
+}
+
+/// Arguments for `agent-run fetch`.
+#[derive(clap::Args, Debug, Clone)]
+pub struct FetchArgs {
+    /// Target peer job ID
+    pub job_id: String,
+    /// Relative paths to fetch (defaults to whole worktree minus .git)
+    pub paths: Vec<String>,
+    /// Destination directory inside the current worktree (defaults to .peer/<job_id>)
+    #[arg(long)]
+    pub dest: Option<String>,
 }

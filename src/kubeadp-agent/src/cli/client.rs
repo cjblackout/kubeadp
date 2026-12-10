@@ -524,6 +524,73 @@ pub fn dispatch(cli: &Cli, base_url: &str) -> ! {
                 false,
             ))
         }
+        Commands::Fetch(args) => {
+            let mut subpath = String::from("/archive");
+            let qs: Vec<String> = args
+                .paths
+                .iter()
+                .map(|p| format!("path={}", urlencode(p)))
+                .collect();
+            if !qs.is_empty() {
+                subpath.push('?');
+                subpath.push_str(&qs.join("&"));
+            }
+            let url = job_url(&base, &args.job_id, &subpath);
+            let agent = build_agent(Some(ordinary_read_timeout()));
+            let resp = match agent.get(&url).call() {
+                Ok(r) => r,
+                Err(e) => {
+                    eprintln!("fetch failed: {e}");
+                    std::process::exit(1);
+                }
+            };
+            let masked: Vec<String> = resp
+                .header("x-archive-masked")
+                .map(|s| {
+                    s.split(',')
+                        .filter(|x| !x.is_empty())
+                        .map(|x| x.to_string())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut bytes = Vec::new();
+            if let Err(e) = std::io::Read::read_to_end(&mut resp.into_reader(), &mut bytes) {
+                eprintln!("fetch read failed: {e}");
+                std::process::exit(1);
+            }
+            let dest_rel = args
+                .dest
+                .clone()
+                .unwrap_or_else(|| format!(".peer/{}", args.job_id));
+            let rel_path = match crate::core::commands::archive::validate_rel_path(&dest_rel) {
+                Ok(p) => p,
+                Err(e) => {
+                    eprintln!("invalid dest: {e}");
+                    std::process::exit(1);
+                }
+            };
+            let dest_dir = std::env::current_dir()
+                .unwrap_or_else(|_| std::path::PathBuf::from("."))
+                .join(rel_path);
+            match crate::core::commands::archive::extract_tar_safely(
+                &bytes,
+                &dest_dir,
+                crate::core::commands::archive::DEFAULT_MAX_ARCHIVE_BYTES,
+                masked,
+            ) {
+                Ok(manifest) => {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&manifest).unwrap_or_default()
+                    );
+                    std::process::exit(0);
+                }
+                Err(e) => {
+                    eprintln!("extract failed: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
         Commands::Clean(args) => {
             let agent = build_agent(Some(LONG_READ_TIMEOUT));
             exit_output(

@@ -23,6 +23,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/features"
 	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
@@ -554,6 +555,7 @@ func jobToResponse(job *kubeadpv1alpha1.Job) types.JobResponse {
 		})
 	}
 
+	resp.Features = features.Compute(features.ScopeInput{Job: job})
 	return resp
 }
 

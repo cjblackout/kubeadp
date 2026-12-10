@@ -28,6 +28,8 @@ pub mod crypto;
 pub mod error;
 pub mod git;
 pub mod hindsight;
+pub mod hindsight_queue;
+pub mod hindsight_session;
 pub mod instructions;
 pub mod job;
 pub mod jobset;

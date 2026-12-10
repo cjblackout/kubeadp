@@ -79,4 +79,5 @@ var NotExposed = map[string]string{
 	"POST /a2a-inbox/peek":               "Internal A2A message queue delivery mechanism",
 	"POST /a2a-inbox/claim":              "Internal A2A message queue delivery mechanism",
 	"POST /a2a-inbox/mark-injected":      "Internal A2A message queue delivery mechanism",
+	"GET /api/v1/jobs/{job_id}/archive":  "Jobset peer worktree archive transfer route (worker/MCP/CLI only)",
 }

@@ -383,6 +383,9 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
         fs::symlink_metadata(src).map_err(|e| format!("failed to stat {}: {e}", src.display()))?;
     let ft = meta.file_type();
     if ft.is_symlink() {
+        if !src.exists() {
+            return Ok(());
+        }
         let target = fs::read_link(src)
             .map_err(|e| format!("failed to read symlink {}: {e}", src.display()))?;
         std::os::unix::fs::symlink(&target, dst)
@@ -944,5 +947,23 @@ mod tests {
         );
         assert!(deps_are_complete(&cfg));
         std::env::remove_var("KUBEADP_OPENCODE_DEPS_DIR");
+    }
+
+    #[test]
+    fn copy_dir_recursive_skips_dangling_symlinks() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src");
+        let dst = dir.path().join("dst");
+        std::fs::create_dir_all(src.join(".bin")).unwrap();
+        std::fs::write(src.join("index.js"), "// ok\n").unwrap();
+        std::os::unix::fs::symlink("../nonexistent/bin.js", src.join(".bin/dangling")).unwrap();
+
+        copy_dir_recursive(&src, &dst).unwrap();
+
+        assert!(dst.join("index.js").is_file());
+        assert!(
+            std::fs::symlink_metadata(dst.join(".bin/dangling")).is_err(),
+            "dangling symlink must not be copied"
+        );
     }
 }
