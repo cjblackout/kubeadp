@@ -2,22 +2,14 @@ name: kubeadp-agent-tests
 
 # Runs Rust conformance tests, black-box CLI/orchestrate suites, and the
 # opencode smoke v2 test on pull requests touching src/kubeadp-agent.
-# Guarded with paths-ignore for docs/markdown so doc-only changes never block.
+# Markdown-only changes under the crate do not trigger it (negated path).
 
 on:
   pull_request:
     paths:
       - 'src/kubeadp-agent/**'
-<<<<<<< ours
-      - '.github/workflows/kubeadp-agent-tests.yml'
-    paths-ignore:
-      - 'docs/**'
-      - 'website/**'
-      - '**/*.md'
-=======
       - '!src/kubeadp-agent/**/*.md'
       - '.github/workflows/kubeadp-agent-tests.yml'
->>>>>>> theirs
   workflow_dispatch: {}
 
 permissions:
