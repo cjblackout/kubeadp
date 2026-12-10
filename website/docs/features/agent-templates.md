@@ -2,7 +2,7 @@
 
 AgentTemplate serves two purposes:
 
-1. **Reusable base configuration for Agents**: Teams define shared settings (images, contexts, credentials) in one template. Individual users create Agents that reference it via `templateRef`.
+1. **Reusable base configuration for Agents**: Platform teams define shared settings (images, contexts, credentials) in one template. Individual users create Agents that reference it via `templateRef`.
 2. **Blueprint for ephemeral jobs**: Jobs can reference a template directly via `templateRef` to run one-off, ephemeral Pods without a persistent Agent.
 
 ## Creating a Template

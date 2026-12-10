@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -51,11 +52,15 @@ ls and get read the CRs from the cluster; start, stop, restart and logs
 talk to the session's worker Agent via its local API (the Agent's status
 URL plus the token from its kubeadp Secret). attach opens a live terminal
 to a session running on an orchestrator agent through the kubeadp server.
+apply and delete create and remove sessions through the kubeadp server
+(the same REST routes the dashboard uses), so they enforce the same RBAC.
 
 Examples:
   kubeoc session ls -n production
   kubeoc session get my-session -n production
   kubeoc session start my-session -n production
+  kubeoc session apply my-session --agent my-orchestrator -n production
+  kubeoc session delete my-session -n production
   kubeoc session logs my-session -n production --tail 100
   kubeoc session attach my-session -n production`,
 	}
@@ -65,6 +70,8 @@ Examples:
 	cmd.AddCommand(newSessionStopCmd())
 	cmd.AddCommand(newSessionRestartCmd())
 	cmd.AddCommand(newSessionLogsCmd())
+	cmd.AddCommand(newSessionApplyCmd())
+	cmd.AddCommand(newSessionDeleteCmd())
 	cmd.AddCommand(newSessionAttachCmd())
 	return cmd
 }
@@ -276,6 +283,207 @@ func newSessionLogsCmd() *cobra.Command {
 	return cmd
 }
 
+func newSessionApplyCmd() *cobra.Command {
+	var (
+		namespace string
+		agent     string
+		sandbox   bool
+		server    string
+	)
+
+	cmd := &cobra.Command{
+		Use:   "apply <name>",
+		Short: "Create a session on an orchestrator agent",
+		Long: `Create a new session on an orchestrator agent through the kubeadp server,
+the same route the dashboard uses, so the same RBAC (create on agentsessions)
+applies. The engine is always the agent's resolved engine and cannot be set
+here.
+
+The argument is the session's display name. If it collides with an existing
+session the server derives a unique resource name; the name actually created
+is printed.
+
+Examples:
+  kubeoc session apply my-session --agent my-orchestrator -n production
+  kubeoc session apply my-session --agent my-orchestrator --sandbox=false -n production`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			token, err := kubeconfigTokenForServer()
+			if err != nil {
+				return err
+			}
+			return runSessionApply(cmd.Context(), resolveNamespace(namespace), args[0], agent, sandbox, server, token, cmd.OutOrStdout())
+		},
+	}
+
+	cmd.Flags().StringVarP(&namespace, "namespace", "n", "", "Session namespace (defaults to current kubeconfig context)")
+	cmd.Flags().StringVar(&agent, "agent", "", "Orchestrator agent the session runs on (required)")
+	cmd.Flags().BoolVar(&sandbox, "sandbox", true, "Run the session under sandbox containment (default true; use --sandbox=false to disable)")
+	cmd.Flags().StringVar(&server, "server", "", "kubeadp server URL (defaults to KUBEADP_SERVER_URL or the in-cluster service)")
+	return cmd
+}
+
+func runSessionApply(ctx context.Context, namespace, name, agentName string, sandbox bool, serverURL, token string, out io.Writer) error {
+	if strings.TrimSpace(agentName) == "" {
+		return fmt.Errorf("--agent is required")
+	}
+	base, err := sessionServerBase(ctx, namespace, serverURL)
+	if err != nil {
+		return err
+	}
+
+	reqBody := struct {
+		Name      string `json:"name"`
+		AgentName string `json:"agentName"`
+		Sandbox   *bool  `json:"sandbox"`
+	}{Name: name, AgentName: agentName, Sandbox: &sandbox}
+
+	body, err := json.Marshal(reqBody)
+	if err != nil {
+		return fmt.Errorf("failed to encode session request: %w", err)
+	}
+
+	resp, err := sessionServerRequest(ctx, http.MethodPost,
+		fmt.Sprintf("%s/api/v1/namespaces/%s/agentsessions", base, namespace),
+		body, token)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return fmt.Errorf("failed to read session create response: %w", err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("failed to create session %q: %s", name, sessionServerErrorText(resp.StatusCode, respBody))
+	}
+
+	var created struct {
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(respBody, &created); err == nil && created.Name != "" {
+		fmt.Fprintf(out, "Session %q created on agent %q.\n", created.Name, agentName)
+	} else {
+		fmt.Fprintf(out, "Session %q created on agent %q.\n", name, agentName)
+	}
+	return nil
+}
+
+func newSessionDeleteCmd() *cobra.Command {
+	var (
+		namespace string
+		server    string
+	)
+
+	cmd := &cobra.Command{
+		Use:   "delete <name>",
+		Short: "Delete a session",
+		Long: `Delete a session through the kubeadp server, the same route the dashboard
+uses, so the same RBAC (delete on agentsessions) applies.
+
+The argument is the session's resource name (see kubeoc session ls).
+
+Examples:
+  kubeoc session delete my-session -n production`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			token, err := kubeconfigTokenForServer()
+			if err != nil {
+				return err
+			}
+			return runSessionDelete(cmd.Context(), resolveNamespace(namespace), args[0], server, token, cmd.OutOrStdout())
+		},
+	}
+
+	cmd.Flags().StringVarP(&namespace, "namespace", "n", "", "Session namespace (defaults to current kubeconfig context)")
+	cmd.Flags().StringVar(&server, "server", "", "kubeadp server URL (defaults to KUBEADP_SERVER_URL or the in-cluster service)")
+	return cmd
+}
+
+func runSessionDelete(ctx context.Context, namespace, name, serverURL, token string, out io.Writer) error {
+	base, err := sessionServerBase(ctx, namespace, serverURL)
+	if err != nil {
+		return err
+	}
+
+	resp, err := sessionServerRequest(ctx, http.MethodDelete,
+		fmt.Sprintf("%s/api/v1/namespaces/%s/agentsessions/%s", base, namespace, name),
+		nil, token)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return fmt.Errorf("failed to read session delete response: %w", err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("failed to delete session %q: %s", name, sessionServerErrorText(resp.StatusCode, respBody))
+	}
+	fmt.Fprintf(out, "Session %q deleted.\n", name)
+	return nil
+}
+
+// sessionServerBase resolves the dashboard server base URL for session apply
+// and delete: the --server flag, then KUBEADP_SERVER_URL, then the in-cluster
+// service URL (reading the cluster domain from KubeadpConfig when available).
+func sessionServerBase(ctx context.Context, namespace, serverURL string) (string, error) {
+	if serverURL == "" {
+		serverURL = os.Getenv("KUBEADP_SERVER_URL")
+	}
+	if serverURL == "" {
+		var err error
+		serverURL, err = defaultServerURL(ctx, namespace)
+		if err != nil {
+			return "", err
+		}
+	}
+	return strings.TrimRight(serverURL, "/"), nil
+}
+
+// sessionServerRequest performs an HTTP request against the dashboard server
+// with the caller's kubeconfig bearer token.
+func sessionServerRequest(ctx context.Context, method, endpoint string, body []byte, token string) (*http.Response, error) {
+	var reader io.Reader
+	if body != nil {
+		reader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, reader)
+	if err != nil {
+		return nil, fmt.Errorf("failed to build session request: %w", err)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("session request failed (is the kubeadp server reachable? set KUBEADP_SERVER_URL to override): %w", err)
+	}
+	return resp, nil
+}
+
+// sessionServerErrorText renders a server error body (the dashboard's
+// {error, message} envelope or raw text) for a non-2xx response.
+func sessionServerErrorText(status int, body []byte) string {
+	var env struct {
+		Error   string `json:"error"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(body, &env); err == nil && env.Error != "" {
+		text := env.Error
+		if env.Message != "" {
+			text += ": " + env.Message
+		}
+		return fmt.Sprintf("HTTP %d: %s", status, text)
+	}
+	return fmt.Sprintf("HTTP %d: %s", status, strings.TrimSpace(string(body)))
+}
+
 // workerClientForSession resolves the worker API client for a session: the
 // session's Agent status URL plus the token from the Agent's kubeadp Secret
 // (the group's shared Secret when the Agent has a peerGroup).
@@ -479,6 +687,16 @@ func sessionTerminalWSURL(serverURL, namespace, sessionName string, rw bool) (st
 	u.Path += fmt.Sprintf("/api/v1/namespaces/%s/agentsessions/%s/terminal", namespace, sessionName)
 	u.RawQuery = "mode=" + mode
 	return u.String(), nil
+}
+
+// kubeconfigTokenForServer loads the kubeconfig and returns its bearer token
+// (or empty when the config has none), for REST calls to the kubeadp server.
+func kubeconfigTokenForServer() (string, error) {
+	cfg, err := getKubeConfig()
+	if err != nil {
+		return "", fmt.Errorf("cannot connect to cluster: %w", err)
+	}
+	return kubeconfigBearerToken(cfg), nil
 }
 
 // kubeconfigBearerToken extracts a bearer token from a rest.Config (inline

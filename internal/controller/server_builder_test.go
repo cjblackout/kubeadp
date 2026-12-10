@@ -5,6 +5,7 @@
 package controller
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -2573,6 +2574,105 @@ func TestBuildServerDeployment_FSGroupDefaulting(t *testing.T) {
 				if tt.inputSC.FSGroup != nil {
 					t.Errorf("input agentConfig PodSecurityContext.FSGroup was mutated to %d", *tt.inputSC.FSGroup)
 				}
+			}
+		})
+	}
+}
+
+// TestBuildServerDeployment_SandboxROPathsDefault verifies the operator-rendered
+// default KUBEADP_SANDBOX_RO_PATHS: the Agent's context mount paths plus the
+// built-in read-only directories, de-duplicated and sorted. An explicit
+// worker.sandbox.roPaths or a KUBEADP_SANDBOX_RO_PATHS in podSpec.extraEnv is
+// merged in without duplicates; invalid (relative or '..') entries are skipped.
+func TestBuildServerDeployment_SandboxROPathsDefault(t *testing.T) {
+	tests := []struct {
+		name       string
+		fileMounts []fileMount
+		dirMounts  []dirMount
+		worker     *kubeadpv1alpha1.WorkerConfig
+		extraEnv   []corev1.EnvVar
+		want       []string
+	}{
+		{
+			name: "defaults only",
+			want: []string{"/plugins", "/skills", "/tools", "/workspace/.kubeadp"},
+		},
+		{
+			name:       "relative file mount joined to workspace",
+			fileMounts: []fileMount{{filePath: "docs/context.md"}},
+			want:       []string{"/plugins", "/skills", "/tools", "/workspace/.kubeadp", "/workspace/docs/context.md"},
+		},
+		{
+			name:       "absolute file mount",
+			fileMounts: []fileMount{{filePath: "/etc/motd"}},
+			want:       []string{"/etc/motd", "/plugins", "/skills", "/tools", "/workspace/.kubeadp"},
+		},
+		{
+			name:      "directory mount",
+			dirMounts: []dirMount{{dirPath: "data", configMapName: "data-cm"}},
+			want:      []string{"/plugins", "/skills", "/tools", "/workspace/.kubeadp", "/workspace/data"},
+		},
+		{
+			name:   "explicit roPaths merged without duplicates",
+			worker: &kubeadpv1alpha1.WorkerConfig{Sandbox: &kubeadpv1alpha1.WorkerSandboxConfig{ROPaths: []string{"/etc/ssl", "/skills"}}},
+			want:   []string{"/etc/ssl", "/plugins", "/skills", "/tools", "/workspace/.kubeadp"},
+		},
+		{
+			name:     "extraEnv ro paths merged",
+			extraEnv: []corev1.EnvVar{{Name: "KUBEADP_SANDBOX_RO_PATHS", Value: "/etc/extra"}},
+			want:     []string{"/etc/extra", "/plugins", "/skills", "/tools", "/workspace/.kubeadp"},
+		},
+		{
+			name:   "invalid roPaths skipped fail closed",
+			worker: &kubeadpv1alpha1.WorkerConfig{Sandbox: &kubeadpv1alpha1.WorkerSandboxConfig{ROPaths: []string{"relative", "/etc/a/../b", "/etc/ssl"}}},
+			want:   []string{"/etc/ssl", "/plugins", "/skills", "/tools", "/workspace/.kubeadp"},
+		},
+		{
+			name:     "invalid extraEnv ro paths skipped",
+			extraEnv: []corev1.EnvVar{{Name: "KUBEADP_SANDBOX_RO_PATHS", Value: "relative:/etc/ssl"}},
+			want:     []string{"/etc/ssl", "/plugins", "/skills", "/tools", "/workspace/.kubeadp"},
+		},
+		{
+			name:     "dedup across sources",
+			worker:   &kubeadpv1alpha1.WorkerConfig{Sandbox: &kubeadpv1alpha1.WorkerSandboxConfig{ROPaths: []string{"/etc/ssl", "/skills"}}},
+			extraEnv: []corev1.EnvVar{{Name: "KUBEADP_SANDBOX_RO_PATHS", Value: "/etc/ssl"}},
+			want:     []string{"/etc/ssl", "/plugins", "/skills", "/tools", "/workspace/.kubeadp"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			agent := &kubeadpv1alpha1.Agent{
+				ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
+				Spec:       kubeadpv1alpha1.AgentSpec{Port: 4096},
+			}
+			cfg := agentConfig{
+				executorImage: "test-executor:v1.0.0",
+				workspaceDir:  "/workspace",
+				worker:        tt.worker,
+				extraEnv:      tt.extraEnv,
+			}
+			deployment := BuildServerDeployment(agent, cfg, defaultSystemConfig(), nil, tt.fileMounts, tt.dirMounts, nil, nil)
+			if deployment == nil {
+				t.Fatal("BuildServerDeployment returned nil")
+			}
+
+			var got string
+			found := false
+			for _, env := range deployment.Spec.Template.Spec.Containers[0].Env {
+				if env.Name == "KUBEADP_SANDBOX_RO_PATHS" {
+					got = env.Value
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Fatal("KUBEADP_SANDBOX_RO_PATHS env var not found")
+			}
+			gotPaths := strings.Split(got, ":")
+			want := append([]string(nil), tt.want...)
+			if !reflect.DeepEqual(gotPaths, want) {
+				t.Errorf("KUBEADP_SANDBOX_RO_PATHS = %v, want %v", gotPaths, want)
 			}
 		})
 	}

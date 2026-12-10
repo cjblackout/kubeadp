@@ -70,19 +70,22 @@ pub async fn run() -> Result<()> {
         Err(e) => eprintln!("agent-run-api: warning: a2a antigravity plugin install: {e}"),
     }
 
-    // The A2A injection channels for opencode (KA-7): write the harness opencode
-    // plugin (the `hook` channel) and merge the `mcp.a2a` local server (the
-    // `tool_result` channel) into the opencode global config. opencode loads
-    // both from its config at startup, so a single per-pod write covers every
-    // run. Best effort, never fatal (the `tool_result` channel still delivers
-    // through `mcp-a2a` even when the plugin write fails).
-    if let Err(e) = opencode_config::prepare_opencode_home(&home) {
-        eprintln!("agent-run-api: warning: opencode A2A setup: {e}");
-    } else {
-        eprintln!(
-            "agent-run-api: opencode A2A plugin+config written ({}), hook/tool_result channels armed",
-            opencode_config::config_dir_for(&home).display()
-        );
+    // The A2A injection channels for opencode (KA-7) and prebaked dependency
+    // seeding run in the background so /healthz binds immediately; opencode
+    // job/session starts and probes call prepare_opencode_home() and wait on
+    // the same flock before launching opencode.
+    {
+        let home = home.clone();
+        std::thread::spawn(move || {
+            if let Err(e) = opencode_config::prepare_opencode_home(&home) {
+                eprintln!("agent-run-api: warning: opencode A2A setup: {e}");
+            } else {
+                eprintln!(
+                    "agent-run-api: opencode A2A plugin+config written ({}), hook/tool_result channels armed",
+                    opencode_config::config_dir_for(&home).display()
+                );
+            }
+        });
     }
 
     // Process-wide orphan-reparenting target for antigravity's own `cmd &` children

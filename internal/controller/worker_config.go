@@ -235,6 +235,9 @@ func RenderWorkerConfig(
 		if merged.Hindsight.AutoRetain != nil {
 			workerKeys["hindsight_auto_retain"] = strconv.FormatBool(*merged.Hindsight.AutoRetain)
 		}
+		if merged.Hindsight.TurnSync != nil {
+			workerKeys["hindsight_turn_sync"] = strconv.FormatBool(*merged.Hindsight.TurnSync)
+		}
 		if merged.Hindsight.APIKeySecretRef != nil {
 			envVars = append(envVars, corev1.EnvVar{
 				Name: "AGENT_RUN_HINDSIGHT_API_KEY",
@@ -552,6 +555,9 @@ func MergeWorkerConfigs(
 			}
 			if c.Hindsight.AutoRetain != nil {
 				merged.Hindsight.AutoRetain = c.Hindsight.AutoRetain
+			}
+			if c.Hindsight.TurnSync != nil {
+				merged.Hindsight.TurnSync = c.Hindsight.TurnSync
 			}
 			if c.Hindsight.APIKeySecretRef != nil {
 				merged.Hindsight.APIKeySecretRef = c.Hindsight.APIKeySecretRef

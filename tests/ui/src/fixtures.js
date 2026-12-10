@@ -296,7 +296,7 @@ async function installMockRoutes(page, state) {
       route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(data) });
 
     if (p === '/api/v1/info') return json(state.info);
-    if (p === '/api/v1/namespaces') return json({ items: state.namespaces });
+    if (p === '/api/v1/namespaces') return json({ namespaces: state.namespaces });
     if (p === '/api/v1/config') return json(state.config);
 
     const listOrEmpty = (arr) => json({ items: state.emptyMode ? [] : arr });
@@ -375,8 +375,30 @@ async function installMockRoutes(page, state) {
     }
 
     if (p.endsWith('/agentsessions')) return listOrEmpty(state.sessions);
-    if (p.endsWith('/projects')) return listOrEmpty(state.projects);
-    if (p.endsWith('/teams')) return listOrEmpty(state.teams);
+    if (p.endsWith('/projects') && req.method() === 'GET') return listOrEmpty(state.projects);
+    if (p.endsWith('/projects') && req.method() === 'POST') {
+      const body = req.postDataJSON() || {};
+      const created = {
+        name: body.name || `project-${Date.now()}`,
+        metadata: { name: body.name || `project-${Date.now()}`, namespace: 'default', creationTimestamp: new Date().toISOString() },
+        spec: { displayName: body.displayName, description: body.description },
+        status: { conditions: [{ type: 'Valid', status: 'Unknown', reason: 'Pending', message: 'Project created' }] },
+      };
+      state.projects.unshift(created);
+      return json(created, 201);
+    }
+    if (p.endsWith('/teams') && req.method() === 'GET') return listOrEmpty(state.teams);
+    if (p.endsWith('/teams') && req.method() === 'POST') {
+      const body = req.postDataJSON() || {};
+      const created = {
+        name: body.name || `team-${Date.now()}`,
+        namespace: 'default',
+        agents: [],
+        members: 0,
+      };
+      state.teams.unshift(created);
+      return json(created, 201);
+    }
     if (/\/teams\/[^/]+$/.test(p)) {
       const name = p.split('/').pop();
       const found = state.teams.find((t) => t.name === name);

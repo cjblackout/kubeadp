@@ -111,6 +111,8 @@ pub struct StartArgs {
     /// Hindsight recall query for this job (replaces the full prompt as the query; at most 2000 characters)
     #[arg(long)]
     pub hindsight_query: Option<String>,
+    #[arg(long)]
+    pub hindsight_turn_sync: Option<bool>,
 
     /// Override proxy settings for this run (<url> or "none" to disable proxy)
     #[arg(long)]
@@ -182,6 +184,7 @@ struct StartArgsDeserialize {
     pub hindsight_bank: Option<String>,
     #[serde(default)]
     pub hindsight_query: Option<String>,
+    pub hindsight_turn_sync: Option<bool>,
     #[serde(default)]
     pub proxy: Option<String>,
     #[serde(default)]
@@ -215,6 +218,7 @@ impl<'de> serde::Deserialize<'de> for StartArgs {
             hindsight: raw.hindsight,
             hindsight_bank: raw.hindsight_bank,
             hindsight_query: raw.hindsight_query,
+            hindsight_turn_sync: raw.hindsight_turn_sync,
             proxy: raw.proxy,
             from_worktree: raw.from_worktree,
             from_patch: raw.from_patch,
@@ -242,6 +246,8 @@ pub struct RetryArgs {
     /// Hindsight recall query for this job (replaces the full prompt as the query; at most 2000 characters)
     #[arg(long)]
     pub hindsight_query: Option<String>,
+    #[arg(long)]
+    pub hindsight_turn_sync: Option<bool>,
 
     /// Follow-up prompt for the new turn: continue the job's existing
     /// conversation with this prompt instead of re-running the stored one.
@@ -260,6 +266,7 @@ struct RetryArgsDeserialize {
     pub hindsight: Option<HindsightFlag>,
     #[serde(default)]
     pub hindsight_query: Option<String>,
+    pub hindsight_turn_sync: Option<bool>,
     #[serde(default)]
     pub prompt: Option<String>,
 }
@@ -274,6 +281,7 @@ impl<'de> serde::Deserialize<'de> for RetryArgs {
             job_id: raw.job_id,
             hindsight: raw.hindsight,
             hindsight_query: raw.hindsight_query,
+            hindsight_turn_sync: raw.hindsight_turn_sync,
             prompt: raw.prompt,
         })
     }

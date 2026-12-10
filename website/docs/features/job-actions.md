@@ -175,3 +175,5 @@ When Hindsight is enabled, per-turn memory sync (off by default unless enabled p
 - **Queued, idempotent retain**: Turn documents are keyed per session turn so resends replace, `<recalled-context>` blocks are stripped, secrets are redacted, and unsent turns are persisted and rate-limited (10 requests/minute).
 - **Per-turn recall deduplication**: Tracks injected memory IDs per session so only new memories are injected; cleared on compaction.
 - **Revert & fork**: Reverting deletes reverted turn documents; forking starts the child session from the parent's turn cursor.
+- **Persistence**: Enable Agent persistence so the Hindsight turn cursor and retain queue survive pod restarts.
+- **Toggle**: `spec.worker.hindsight.turnSync` (`AGENT_RUN_HINDSIGHT_TURN_SYNC`) is off by default, independent of `autoRecall` and `autoRetain`.

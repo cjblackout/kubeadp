@@ -32,6 +32,7 @@ kubeadp brings Agentic AI capabilities into the Kubernetes ecosystem. By leverag
 6. **AgentSession** - A supervised interactive session on an **orchestrator** Agent (not a Job)
 7. **Registry** - Catalog of images, skills and plugins for assembling Agents
 8. **Project** - Namespaced bundle of shared Agent configuration (display name, Git repos, contexts, skills, plugins, credentials, ExternalSecrets); every Agent belongs to at least one project (`spec.projects`, default `default`, auto-created). The controller only maintains Project status (`Valid` condition); the Agent controller injects the config (prepended to the Agent's own).
+9. **Team** - Namespaced record of a group of Agents (display name, declared A2A policy and defaults); Agents reference it via `spec.teamRef` (required unless `spec.templateRef` is set). The controller maintains status only (members, orchestrators, `Ready`/`MembersReady`/`A2AReady`/`QuotaOK`); a finalizer blocks deletion while members exist. The runtime mesh (shared `kubeadp-group-<group>` Secret) remains driven by `spec.peerGroup`.
 
 ### Projects and the workspace layout
 
@@ -260,10 +261,11 @@ docker build -f docker/kubeadp-agent/Dockerfile -t kubeadp-agent .  # Build the 
 ## Key Files and Directories
 
 ```
-api/v1alpha1/             # CRD type definitions (agent_types.go, job_types.go, cronjob_types.go, agentsession_types.go, orchestrator_types.go, worker_types.go, config_types.go, agenttemplate_types.go, context_types.go, skill_types.go, project_types.go, quota_types.go, registry_types.go)
+api/v1alpha1/             # CRD type definitions (agent_types.go, job_types.go, cronjob_types.go, agentsession_types.go, orchestrator_types.go, worker_types.go, config_types.go, agenttemplate_types.go, context_types.go, skill_types.go, project_types.go, quota_types.go, registry_types.go, team_types.go)
 cmd/kubeadp/         # Unified binary (controller, server, git-init, context-init, url-fetch, plugin-init, job-submit)
 cmd/kubeoc/               # CLI client (kubeoc get agents, kubeoc agent attach, etc.)
-internal/controller/      # Reconcilers (job_controller, job_lifecycle, job_actions, job_sync, job_state, job_adoption, job_submit_pod, job_scheduling, agent_controller, agent_server_pod, agent_state, agentsession_controller, agentsession_apply, agenttemplate_controller, cronjob_controller, registry_controller, project_controller, project_external, quota_gate, team_status, pod_builder, server_builder, orchestrator, orchestrator_reconcile, repo_sync, worker_config, worker_sync, mount_visibility, context_processor, skill_processor, template_merge, share, heartbeat, hindsight, stall_policy, resilience, auditor, config_resolver, git_host_auth, metrics)
+src/kubeadp-agent/        # Rust agent workspace: kubeadp-agent (worker/orchestrator server), agent-run (worker CLI), kubeadp-cli (unified CLI: cluster-plane reads, config/auth contexts), mcp-a2a tools; docker/kubeadp-agent/ builds the image
+internal/controller/      # Reconcilers (job_controller, job_lifecycle, job_actions, job_sync, job_state, job_adoption, job_submit_pod, job_scheduling, agent_controller, agent_server_pod, agent_state, agentsession_controller, agentsession_apply, agenttemplate_controller, cronjob_controller, registry_controller, project_controller, project_external, quota_gate, team_controller, team_status, pod_builder, server_builder, orchestrator, orchestrator_reconcile, repo_sync, worker_config, worker_sync, mount_visibility, context_processor, skill_processor, template_merge, share, heartbeat, hindsight, stall_policy, resilience, auditor, config_resolver, git_host_auth, metrics)
 internal/kubeadp/         # Typed Go client of the kubeadp-agent worker API (jobs, runs, sessions, A2A) with a fake worker for tests
 internal/server/          # REST API: handlers/, authz.go (default-deny route table, one RBAC resource/verb/subresource per route), middleware/ (TokenReview auth), oidc/ (external OIDC login)
 deploy/crds/              # Generated CRD YAMLs

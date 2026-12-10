@@ -2224,6 +2224,7 @@ exit 0
             max_runtime: None,
             started_at: None,
             hindsight_query: None,
+            hindsight_turn_sync: None,
             sandbox_info: None,
             engine: Some("claude-code".to_string()),
             finished_at: None,

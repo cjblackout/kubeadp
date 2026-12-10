@@ -14,8 +14,10 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
-use std::fs;
+use std::fs::{self, File, OpenOptions};
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::{Duration as StdDuration, Instant};
 
 use crate::core::config::Config;
 use crate::core::hindsight::execute_retain_with_doc_id;
@@ -23,9 +25,124 @@ use crate::core::hindsight::execute_retain_with_doc_id;
 /// Backend rate limit: maximum retain requests per 60-second window.
 pub const MAX_RETAIN_REQUESTS_PER_MINUTE: usize = 10;
 
+/// Deterministic 64-bit FNV-1a hash for content-based idempotency without extra crates.
+pub fn fnv1a_64(data: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for &b in data {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
 /// Canonical document ID for a session turn so resends replace the same document.
 pub fn turn_document_id(session_id: &str, turn_index: u64) -> String {
     format!("{}:turn:{}", session_id, turn_index)
+}
+
+/// Deterministic document ID derived from session ID, byte offset, and content hash,
+/// so even if the state directory is lost, re-sending produces the same document ID.
+pub fn deterministic_turn_document_id(session_id: &str, offset: usize, content: &str) -> String {
+    format!(
+        "{}:turn:{}:{:016x}",
+        session_id,
+        offset,
+        fnv1a_64(content.as_bytes())
+    )
+}
+
+/// Advisory lockfile guard around read-modify-write operations on Hindsight state.
+pub struct FileLock {
+    lock_path: PathBuf,
+}
+
+impl FileLock {
+    pub fn acquire(target_path: &Path) -> Result<Self> {
+        if let Some(parent) = target_path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let lock_path = PathBuf::from(format!("{}.lock", target_path.display()));
+        let deadline = Instant::now() + StdDuration::from_secs(2);
+        loop {
+            match OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&lock_path)
+            {
+                Ok(mut f) => {
+                    let _ = writeln!(f, "{}", std::process::id());
+                    return Ok(Self { lock_path });
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    if Instant::now() >= deadline {
+                        // Break stale lock after timeout so a crashed process never deadlocks.
+                        let _ = fs::remove_file(&lock_path);
+                    } else {
+                        std::thread::sleep(StdDuration::from_millis(10));
+                    }
+                }
+                Err(e) => {
+                    return Err(e).with_context(|| {
+                        format!("Failed to acquire lock {}", lock_path.display())
+                    });
+                }
+            }
+        }
+    }
+}
+
+impl Drop for FileLock {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.lock_path);
+    }
+}
+
+/// Atomically writes `data` to `path`: write temp file -> fsync file -> rename -> fsync dir.
+pub fn atomic_write_durable(path: &Path, data: &[u8]) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .with_context(|| format!("Failed to create directory {}", parent.display()))?;
+    }
+    let tmp_path = path.with_extension("json.tmp");
+    {
+        let mut f = File::create(&tmp_path)
+            .with_context(|| format!("Failed to create temp file {}", tmp_path.display()))?;
+        f.write_all(data)
+            .with_context(|| format!("Failed to write temp file {}", tmp_path.display()))?;
+        f.sync_all()
+            .with_context(|| format!("Failed to fsync temp file {}", tmp_path.display()))?;
+    }
+    fs::rename(&tmp_path, path).with_context(|| {
+        format!(
+            "Failed to rename {} to {}",
+            tmp_path.display(),
+            path.display()
+        )
+    })?;
+    if let Some(parent) = path.parent() {
+        if let Ok(dir) = File::open(parent) {
+            let _ = dir.sync_all();
+        }
+    }
+    Ok(())
+}
+
+/// Quarantines a corrupt or truncated state/queue file instead of crashing or resetting silently.
+pub fn quarantine_corrupt_file(path: &Path) {
+    let ts = Utc::now().timestamp();
+    let quarantine_path = PathBuf::from(format!("{}.corrupt.{}", path.display(), ts));
+    match fs::rename(path, &quarantine_path) {
+        Ok(()) => eprintln!(
+            "[hindsight warning] Quarantined corrupt file {} -> {}",
+            path.display(),
+            quarantine_path.display()
+        ),
+        Err(e) => eprintln!(
+            "[hindsight warning] Failed to quarantine corrupt file {}: {}",
+            path.display(),
+            e
+        ),
+    }
 }
 
 /// Strips all `<recalled-context>...</recalled-context>` blocks from text before retain.
@@ -259,8 +376,10 @@ impl HindsightRetainQueue {
     }
 
     /// Loads the queue from `<state_root>/hindsight/retain_queue.json`, or creates an empty one.
+    /// Quarantines corrupt/truncated files instead of crashing.
     pub fn load(state_root: &Path) -> Result<Self> {
         let path = Self::queue_path(state_root);
+        let _lock = FileLock::acquire(&path)?;
         if !path.exists() {
             return Ok(Self {
                 path,
@@ -268,31 +387,83 @@ impl HindsightRetainQueue {
                 recent_requests: VecDeque::new(),
             });
         }
-        let raw = fs::read_to_string(&path)
-            .with_context(|| format!("Failed to read retain queue at {}", path.display()))?;
-        let mut queue: Self = serde_json::from_str(&raw)
-            .with_context(|| format!("Failed to parse retain queue at {}", path.display()))?;
-        queue.path = path;
-        Ok(queue)
+        let raw = match fs::read_to_string(&path) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!(
+                    "[hindsight warning] Failed to read retain queue {}: {}",
+                    path.display(),
+                    e
+                );
+                quarantine_corrupt_file(&path);
+                return Ok(Self {
+                    path,
+                    items: Vec::new(),
+                    recent_requests: VecDeque::new(),
+                });
+            }
+        };
+        match serde_json::from_str::<Self>(&raw) {
+            Ok(mut queue) => {
+                queue.path = path;
+                Ok(queue)
+            }
+            Err(e) => {
+                eprintln!(
+                    "[hindsight warning] Corrupt retain queue {}: {}",
+                    path.display(),
+                    e
+                );
+                quarantine_corrupt_file(&path);
+                Ok(Self {
+                    path,
+                    items: Vec::new(),
+                    recent_requests: VecDeque::new(),
+                })
+            }
+        }
     }
 
-    /// Atomically persists the queue to disk.
+    /// Atomically and durably persists the queue to disk under a file lock.
     pub fn save(&self) -> Result<()> {
-        if let Some(parent) = self.path.parent() {
-            fs::create_dir_all(parent).with_context(|| {
-                format!(
-                    "Failed to create hindsight queue directory {}",
-                    parent.display()
-                )
-            })?;
-        }
-        let tmp_path = self.path.with_extension("json.tmp");
+        let _lock = FileLock::acquire(&self.path)?;
         let data = serde_json::to_string_pretty(self)?;
-        fs::write(&tmp_path, data)
-            .with_context(|| format!("Failed to write retain queue temp {}", tmp_path.display()))?;
-        fs::rename(&tmp_path, &self.path)
-            .with_context(|| format!("Failed to rename retain queue to {}", self.path.display()))?;
-        Ok(())
+        atomic_write_durable(&self.path, data.as_bytes())
+    }
+
+    /// Enqueues a turn for retain with an explicit or canonical document ID.
+    #[allow(clippy::too_many_arguments)]
+    pub fn enqueue_turn_with_doc_id(
+        &mut self,
+        session_id: &str,
+        turn_index: u64,
+        doc_id: &str,
+        bank: &str,
+        tag: Option<&str>,
+        finding: &str,
+        context: &str,
+    ) -> Result<()> {
+        let clean_finding = redact_secrets(&strip_all_recalled_blocks(finding));
+        let clean_context = redact_secrets(&strip_all_recalled_blocks(context));
+        let new_item = RetainQueueItem {
+            id: doc_id.to_string(),
+            session_id: session_id.to_string(),
+            turn_index,
+            bank: bank.to_string(),
+            tag: tag.map(|s| s.to_string()),
+            finding: clean_finding,
+            context: clean_context,
+            created_at: Utc::now(),
+            attempts: 0,
+            last_error: None,
+        };
+
+        if let Some(existing) = self.items.iter_mut().find(|item| item.id == doc_id) {
+            *existing = new_item;
+        } else {
+            self.items.push(new_item);
+        }
+        self.save()
     }
 
     /// Enqueues a turn for retain, stripping recalled blocks and redacting secrets.
@@ -307,27 +478,7 @@ impl HindsightRetainQueue {
         context: &str,
     ) -> Result<()> {
         let id = turn_document_id(session_id, turn_index);
-        let clean_finding = redact_secrets(&strip_all_recalled_blocks(finding));
-        let clean_context = redact_secrets(&strip_all_recalled_blocks(context));
-        let new_item = RetainQueueItem {
-            id: id.clone(),
-            session_id: session_id.to_string(),
-            turn_index,
-            bank: bank.to_string(),
-            tag: tag.map(|s| s.to_string()),
-            finding: clean_finding,
-            context: clean_context,
-            created_at: Utc::now(),
-            attempts: 0,
-            last_error: None,
-        };
-
-        if let Some(existing) = self.items.iter_mut().find(|item| item.id == id) {
-            *existing = new_item;
-        } else {
-            self.items.push(new_item);
-        }
-        self.save()
+        self.enqueue_turn_with_doc_id(session_id, turn_index, &id, bank, tag, finding, context)
     }
 
     /// Removes queued items for a session at or after `from_turn` (used on revert).
@@ -391,6 +542,28 @@ impl HindsightRetainQueue {
         self.save()?;
         Ok(report)
     }
+}
+
+/// Flushes pending retain queue items on shutdown/SIGTERM within a bounded timeout.
+pub fn flush_retain_queue_bounded(
+    state_root: &Path,
+    executor: &dyn RetainExecutor,
+    timeout: StdDuration,
+) -> Result<DrainReport> {
+    let deadline = Instant::now() + timeout;
+    let mut queue = HindsightRetainQueue::load(state_root)?;
+    let mut total = DrainReport::default();
+    while !queue.items.is_empty() && Instant::now() < deadline {
+        let report = queue.drain_with_limit(executor, Utc::now())?;
+        total.sent += report.sent;
+        total.failed += report.failed;
+        total.rate_limited = report.rate_limited;
+        total.remaining = report.remaining;
+        if report.sent == 0 {
+            break;
+        }
+    }
+    Ok(total)
 }
 
 #[cfg(test)]

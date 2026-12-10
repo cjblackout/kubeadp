@@ -8,5 +8,6 @@ pub mod cluster;
 pub mod config;
 pub mod events_cli;
 pub mod kubeadp_cli;
+pub mod terminal;
 
 pub use cli_def::*;

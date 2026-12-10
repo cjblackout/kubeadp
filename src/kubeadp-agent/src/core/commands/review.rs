@@ -146,6 +146,7 @@ Be specific: cite file and line. If the diff is fine, say so.\n\n\
         max_runtime: None,
         started_at: None,
         hindsight_query: None,
+        hindsight_turn_sync: None,
         sandbox_info: None,
         // The review job runs on the same engine as the target job it
         // reviews (an antigravity review of a claude job must drive claude).

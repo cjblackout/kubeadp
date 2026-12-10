@@ -113,6 +113,67 @@ impl ClusterClient {
             .with_context(|| format!("invalid JSON from {}", path))?;
         Ok(val)
     }
+
+    pub fn get_text(&self, path: &str) -> Result<String> {
+        let url = format!("{}{}", self.base_url, path);
+        let mut req = ureq::get(&url);
+        if let Some(tok) = &self.token {
+            req = req.set("Authorization", &format!("Bearer {}", tok));
+        }
+        let resp = req.call().map_err(|e| match e {
+            ureq::Error::Status(code, r) => {
+                let body = r.into_string().unwrap_or_default();
+                anyhow!("HTTP {} from {}: {}", code, path, body.trim())
+            }
+            ureq::Error::Transport(t) => anyhow!("request to {} failed: {}", url, t),
+        })?;
+        resp.into_string()
+            .with_context(|| format!("invalid text from {}", path))
+    }
+
+    pub fn post_json(&self, path: &str, body: Option<&Value>) -> Result<Value> {
+        let url = format!("{}{}", self.base_url, path);
+        let mut req = ureq::post(&url);
+        if let Some(tok) = &self.token {
+            req = req.set("Authorization", &format!("Bearer {}", tok));
+        }
+        let resp = match body {
+            Some(b) => req.send_json(b),
+            None => req.send_json(serde_json::json!({})),
+        }
+        .map_err(|e| match e {
+            ureq::Error::Status(code, r) => {
+                let body = r.into_string().unwrap_or_default();
+                anyhow!("HTTP {} from {}: {}", code, path, body.trim())
+            }
+            ureq::Error::Transport(t) => anyhow!("request to {} failed: {}", url, t),
+        })?;
+        let text = resp.into_string().unwrap_or_default();
+        if text.trim().is_empty() {
+            return Ok(serde_json::json!({ "ok": true }));
+        }
+        serde_json::from_str(&text).with_context(|| format!("invalid JSON from {}", path))
+    }
+
+    pub fn delete_json(&self, path: &str) -> Result<Value> {
+        let url = format!("{}{}", self.base_url, path);
+        let mut req = ureq::delete(&url);
+        if let Some(tok) = &self.token {
+            req = req.set("Authorization", &format!("Bearer {}", tok));
+        }
+        let resp = req.call().map_err(|e| match e {
+            ureq::Error::Status(code, r) => {
+                let body = r.into_string().unwrap_or_default();
+                anyhow!("HTTP {} from {}: {}", code, path, body.trim())
+            }
+            ureq::Error::Transport(t) => anyhow!("request to {} failed: {}", url, t),
+        })?;
+        let text = resp.into_string().unwrap_or_default();
+        if text.trim().is_empty() {
+            return Ok(serde_json::json!({ "ok": true }));
+        }
+        serde_json::from_str(&text).with_context(|| format!("invalid JSON from {}", path))
+    }
 }
 
 pub fn run_get(

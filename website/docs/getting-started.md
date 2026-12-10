@@ -76,9 +76,30 @@ Paste the token into the sign-in screen. The UI provides:
 - **CronJobs** — Scheduled Jobs and their execution history
 - **Agents and AgentTemplates** — Configure Agents (worker or orchestrator), see the worker's live state, models, quota, capabilities, terminal and share link; orchestrator Agents also list their interactive sessions on the same page, each with a live terminal; the worker tab also drives the engine's own login flow (OAuth, device code or terminal, depending on the engine)
 - **Registries and Config** — Asset catalogs and cluster-wide settings
-- **Teams and ServiceAccounts** — Namespace team views computed from agent labels, and service account management
+- **Teams and ServiceAccounts** — Namespace team views computed from the agents' peer groups, Team resources, and service account management
 
 The dashboard follows a light/dark theme: pick **system**, **light** or **dark** with the switch in the header; the choice is remembered and **system** follows your operating system preference.
+
+## Command Line
+
+`kubeadp-cli` is the unified command-line client for the operator server. It speaks to the REST API and covers the cluster-plane read verbs, named connection contexts, and token configuration:
+
+```bash
+# Read resources (table output by default; -o json|yaml for structured output)
+kubeadp-cli get agents [-n ns | -A]
+kubeadp-cli get jobs --watch
+kubeadp-cli describe agents my-agent            # YAML by default
+kubeadp-cli list teams -n platform
+
+# Connection contexts and authentication
+kubeadp-cli config context add prod --server https://kubeadp.example.internal --auth-method token
+kubeadp-cli config context use prod
+kubeadp-cli auth status
+```
+
+Global flags `--server` (env `KUBEADP_SERVER`) and `--token` (env `KUBEADP_TOKEN`) override the active context; `-n/--namespace` scopes a call. Contexts live in `~/.config/kubeadp/config.toml` (override with `KUBEADP_CLI_CONFIG`), each with a server URL, namespace, authentication method (`token`, `kubeconfig`, `oidc` or `none`) and an optional CA bundle. Run `kubeadp-cli --help` for the full command tree.
+
+Two more CLIs complement it: `agent-run` talks to a worker directly (start jobs, stream logs and diffs, fetch peer files) and remains the CLI that runs inside agent sandboxes, and `kubeoc` is the kubectl-style client for the cluster (sessions, teams, job pod logs, attach). `kubeadp-cli` also exposes the worker-plane commands (its `job ...` verbs proxy to `agent-run` and need `--remote`/`AGENT_RUN_REMOTE`).
 
 ## Try It Out
 

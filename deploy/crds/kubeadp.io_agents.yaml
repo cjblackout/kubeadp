@@ -6958,6 +6958,11 @@ spec:
                           AutoRetain specifies whether Hindsight memory should automatically retain learnings.
                           Maps to [worker] hindsight_auto_retain / AGENT_RUN_HINDSIGHT_AUTO_RETAIN.
                         type: boolean
+                      turnSync:
+                        description: |-
+                          TurnSync specifies whether per-turn Hindsight recall/retain is enabled (off by default).
+                          Maps to [worker] hindsight_turn_sync / AGENT_RUN_HINDSIGHT_TURN_SYNC.
+                        type: boolean
                       bank:
                         description: |-
                           Bank specifies the Hindsight memory bank id.
@@ -7690,6 +7695,9 @@ spec:
                       - engine
                       type: object
                     type: array
+                  capabilitiesRevision:
+                    description: CapabilitiesRevision is the revision (worker boot id plus the hash of the server Deployment's Pod template) the capabilities matrix and features were last fetched for; a change of either part invalidates the cached capabilities.
+                    type: string
                   capacity:
                     description: Capacity holds running and maximum parallel job counts.
                     properties:

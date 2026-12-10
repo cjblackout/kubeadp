@@ -168,6 +168,7 @@ Every REST route has a rule in a default-deny table: the Kubernetes resource, ve
 | **Agent** | Running AI agent instance (Deployment + Service) | Stable |
 | **AgentTemplate** | Reusable blueprint for Agents and ephemeral Jobs | Stable |
 | **Project** | Shared repositories, contexts, skills, plugins, and credentials attached to Agents | Alpha |
+| **Team** | Named record of a group of Agents (display name, A2A policy, defaults, membership status) | Alpha |
 | **AgentSession** | Supervised interactive session on an orchestrator Agent | Alpha |
 | **KubeadpConfig** | Cluster-scoped system-level configuration (singleton named `cluster`) | Stable |
 | **Registry** | Enterprise agent catalog and marketplace (Alpha) | Alpha |
@@ -251,6 +252,7 @@ Agent (running AI agent instance — always creates Deployment + Service)
     ├── worker: *WorkerConfig        (worker daemon configuration)
     ├── role: string                 (worker (default) or orchestrator; immutable)
     ├── projects: []ProjectReference (shared project configuration; default "default")
+    ├── teamRef: *TeamReference      (Team membership; required unless templateRef is set)
     ├── peerGroup: string            (peer group for team tokens and A2A)
     ├── orchestrator: *OrchestratorConfig (orchestrator-only configuration)
     └── share: *ShareConfig          (shareable terminal link)

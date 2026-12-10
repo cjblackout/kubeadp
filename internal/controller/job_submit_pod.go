@@ -186,6 +186,13 @@ func buildJobSubmitCommand(job *kubeadpv1alpha1.Job, cfg agentConfig, serverURL,
 		if job.Spec.Hindsight.Query != "" {
 			cmd = append(cmd, "--hindsight-query", job.Spec.Hindsight.Query)
 		}
+		if job.Spec.Hindsight.TurnSync != nil {
+			val := "false"
+			if *job.Spec.Hindsight.TurnSync {
+				val = "true"
+			}
+			cmd = append(cmd, "--hindsight-turn-sync="+val)
+		}
 	} else if job.Status.HindsightBank != "" {
 		cmd = append(cmd, "--hindsight-bank", job.Status.HindsightBank)
 	}

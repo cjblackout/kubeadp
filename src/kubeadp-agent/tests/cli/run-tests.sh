@@ -150,7 +150,7 @@ cp "$SCRIPT_DIR/fake-antigravity.sh" "$FAKE_ANTIGRAVITY" || die "could not copy 
 chmod +x "$FAKE_ANTIGRAVITY"
 
 FAKE_CLAUDE="$TMPROOT/fake-claude.sh"
-cp "$SCRIPT_DIR/fake-claude.sh" "$FAKE_CLAUDE" || die "could not copy fake-claude.sh"
+cp "$SCRIPT_DIR/fake-claude-code.sh" "$FAKE_CLAUDE" || die "could not copy fake-claude.sh"
 chmod +x "$FAKE_CLAUDE"
 
 GIT_EXCLUDE_FILE="$TMPROOT/git-excludes"
@@ -4559,9 +4559,9 @@ t_t171() {
 # flags, and the prompt reached the harness as one NDJSON user line over stdin.
 t_t172() {
   local id out res log argv_file prompt_file rc
-  start_job "FAKE_SLEEP=1 claude basic prompt" --engine claude
+  start_job "FAKE_SLEEP=1 claude basic prompt" --engine claude-code
   if [ "$START_RC" -ne 0 ]; then
-    rec T172 FAIL "start --engine claude exited $START_RC: $START_OUT"
+    rec T172 FAIL "start --engine claude-code exited $START_RC: $START_OUT"
     return
   fi
   id="$START_JOB_ID"
@@ -4570,7 +4570,7 @@ t_t172() {
   # claude driver after the fact.
   local engine
   engine=$(db_field "$id" "engine")
-  if [ "$engine" != "claude" ]; then
+  if [ "$engine" != "claude-code" ]; then
     cleanup_job "$id"
     rec T172 FAIL "db engine expected 'claude', got '$engine'"
     return
@@ -4634,9 +4634,9 @@ t_t172() {
 # ends the job `failed` and `result` surfaces the agent error text.
 t_t173() {
   local id out res st engine
-  start_job "FAKE_FAIL claude failure prompt" --engine claude
+  start_job "FAKE_FAIL claude failure prompt" --engine claude-code
   if [ "$START_RC" -ne 0 ]; then
-    rec T173 FAIL "start --engine claude exited $START_RC: $START_OUT"
+    rec T173 FAIL "start --engine claude-code exited $START_RC: $START_OUT"
     return
   fi
   id="$START_JOB_ID"
@@ -4664,7 +4664,7 @@ t_t173() {
 # `agent-run kill`, ends `killed`, and no claude process is left alive.
 t_t174() {
   local id st out pid
-  start_job "FAKE_HANG claude hang prompt" --engine claude
+  start_job "FAKE_HANG claude hang prompt" --engine claude-code
   if [ "$START_RC" -ne 0 ] || [ -z "$START_JOB_ID" ]; then
     rec T174 FAIL "start claude hang: $START_OUT"
     return
@@ -4715,7 +4715,7 @@ t_t174() {
 # endpoints over the claude job's worktree). Also covers a FAKE_COMMIT diff.
 t_t175() {
   local id st out
-  start_job "FAKE_WRITE=result.txt FAKE_COMMIT claude writes" --engine claude
+  start_job "FAKE_WRITE=result.txt FAKE_COMMIT claude writes" --engine claude-code
   if [ "$START_RC" -ne 0 ] || [ -z "$START_JOB_ID" ]; then
     rec T175 FAIL "start --engine claude: $START_OUT"
     return
@@ -4749,7 +4749,7 @@ t_t175() {
 # `quota-exhausted` (the shared QUOTA_MARKERS scan on the claude error text).
 t_t176() {
   local id st
-  start_job "FAKE_QUOTA claude quota prompt" --engine claude
+  start_job "FAKE_QUOTA claude quota prompt" --engine claude-code
   if [ "$START_RC" -ne 0 ] || [ -z "$START_JOB_ID" ]; then
     rec T176 FAIL "start --engine claude: $START_OUT"
     return
@@ -4778,7 +4778,7 @@ t_t177() {
   before=$(grep -c "fake-claude.sh" "$argvf" 2>/dev/null || true)
   before=${before:-0}
 
-  start_job "FAKE_SLEEP=1 claude resume first turn" --engine claude
+  start_job "FAKE_SLEEP=1 claude resume first turn" --engine claude-code
   if [ "$START_RC" -ne 0 ] || [ -z "$START_JOB_ID" ]; then
     rec T177 FAIL "start claude resume: $START_OUT"
     return
@@ -4848,7 +4848,7 @@ t_t177() {
 # the antigravity/legacy rows; an unknown engine is a typed error listing the names.
 t_t178() {
   local cid aid out hdr crow arow rc j
-  start_job "FAKE_SLEEP=1 claude list job" --engine claude
+  start_job "FAKE_SLEEP=1 claude list job" --engine claude-code
   if [ "$START_RC" -ne 0 ] || [ -z "$START_JOB_ID" ]; then
     rec T178 FAIL "start claude list: $START_OUT"
     return
@@ -4894,21 +4894,21 @@ t_t178() {
     return
   fi
 
-  # --engine claude keeps only the claude job.
-  out=$(ar list --engine claude 2>&1); rc=$?
+  # --engine claude-code keeps only the claude job.
+  out=$(ar list --engine claude-code 2>&1); rc=$?
   if [ $rc -ne 0 ]; then
     cleanup_job "$aid"; cleanup_job "$cid"
-    rec T178 FAIL "list --engine claude exited $rc: $out"
+    rec T178 FAIL "list --engine claude-code exited $rc: $out"
     return
   fi
   if printf '%s\n' "$out" | grep -Eq "^${aid} "; then
     cleanup_job "$aid"; cleanup_job "$cid"
-    rec T178 FAIL "list --engine claude leaked an antigravity row: $out"
+    rec T178 FAIL "list --engine claude-code leaked an antigravity row: $out"
     return
   fi
   if ! printf '%s\n' "$out" | grep -Eq "^${cid} "; then
     cleanup_job "$aid"; cleanup_job "$cid"
-    rec T178 FAIL "list --engine claude hid the claude row: $out"
+    rec T178 FAIL "list --engine claude-code hid the claude row: $out"
     return
   fi
 
@@ -4954,7 +4954,7 @@ t_t178() {
 # the done transition (exit 0) exactly like antigravity (T112 pattern).
 t_t179() {
   local id out rc
-  start_job "FAKE_SLEEP=1 claude watch done" --engine claude
+  start_job "FAKE_SLEEP=1 claude watch done" --engine claude-code
   if [ "$START_RC" -ne 0 ] || [ -z "$START_JOB_ID" ]; then
     rec T179 FAIL "start claude watch: $START_OUT"
     return
@@ -5086,8 +5086,8 @@ t_t180() {
   local esig psig
   esig=$(parity_sig_done ""); esig="$esig|$(parity_sig_kill "")"
   esig="$esig|$(parity_sig_retry "")"; esig="$esig|$(parity_sig_events "")"
-  psig=$(parity_sig_done "--engine claude"); psig="$psig|$(parity_sig_kill "--engine claude")"
-  psig="$psig|$(parity_sig_retry "--engine claude")"; psig="$psig|$(parity_sig_events "--engine claude")"
+  psig=$(parity_sig_done "--engine claude-code"); psig="$psig|$(parity_sig_kill "--engine claude-code")"
+  psig="$psig|$(parity_sig_retry "--engine claude-code")"; psig="$psig|$(parity_sig_events "--engine claude-code")"
   if [ "$esig" = "$psig" ]; then
     rec T180 PASS "antigravity and claude produce identical job signatures for done/kill/retry/events: antigravity[$esig] claude[$psig]"
   else
@@ -5200,7 +5200,7 @@ EOF
 t_t183() {
   local st out rc
   # (a) claude engine
-  start_job "FAKE_HANG claude interrupt target" --engine claude
+  start_job "FAKE_HANG claude interrupt target" --engine claude-code
   if [ "$START_RC" -ne 0 ] || [ -z "$START_JOB_ID" ]; then
     rec T183 FAIL "start claude interrupt target: $START_OUT"
     return
@@ -5432,7 +5432,7 @@ t_t184() {
 t_t185() {
   local out rc
   # (a) claude engine
-  start_job "FAKE_SLEEP=1 claude fork compact revert target" --engine claude
+  start_job "FAKE_SLEEP=1 claude fork compact revert target" --engine claude-code
   if [ "$START_RC" -ne 0 ] || [ -z "$START_JOB_ID" ]; then
     rec T185 FAIL "start claude fork target: $START_OUT"
     return
@@ -5476,7 +5476,7 @@ t_t185() {
   rm -rf "$fw" 2>/dev/null || true
 
   # (b) compact + revert on the same claude surface (a fresh done job)
-  start_job "FAKE_SLEEP=1 claude compact revert target" --engine claude
+  start_job "FAKE_SLEEP=1 claude compact revert target" --engine claude-code
   if [ "$START_RC" -ne 0 ] || [ -z "$START_JOB_ID" ]; then
     rec T185 FAIL "start claude compact target: $START_OUT"
     return
@@ -5547,7 +5547,7 @@ t_t185() {
 # both engines -- never 501 by engine gap.
 t_t186() {
   local out rc
-  start_job "FAKE_SLEEP=1 claude todo target" --engine claude
+  start_job "FAKE_SLEEP=1 claude todo target" --engine claude-code
   if [ "$START_RC" -ne 0 ] || [ -z "$START_JOB_ID" ]; then
     rec T186 FAIL "start claude todo target: $START_OUT"
     return
@@ -5600,9 +5600,9 @@ t_t186() {
 t_t182() {
   local id res st wt argvf
 
-  start_job "FAKE_SLEEP=1 claude plan mode prompt" --engine claude --plan
+  start_job "FAKE_SLEEP=1 claude plan mode prompt" --engine claude-code --plan
   if [ "$START_RC" -ne 0 ] || [ -z "$START_JOB_ID" ]; then
-    rec T182 FAIL "start --engine claude --plan: $START_OUT"
+    rec T182 FAIL "start --engine claude-code --plan: $START_OUT"
     return
   fi
   id="$START_JOB_ID"
@@ -5665,10 +5665,10 @@ t_t182() {
   # Normal mode: the plan flag must be ABSENT (auto-approved by
   # --dangerously-skip-permissions), --verbose still present.
   local id2 wt2 argvf2
-  start_job "FAKE_SLEEP=1 claude normal mode prompt" --engine claude
+  start_job "FAKE_SLEEP=1 claude normal mode prompt" --engine claude-code
   if [ "$START_RC" -ne 0 ] || [ -z "$START_JOB_ID" ]; then
     cleanup_job "$id"
-    rec T182 FAIL "start --engine claude (normal): $START_OUT"
+    rec T182 FAIL "start --engine claude-code (normal): $START_OUT"
     return
   fi
   id2="$START_JOB_ID"
@@ -5722,7 +5722,7 @@ t_t182() {
 # running).
 t_t187() {
   local id st out pid log
-  start_job "FAKE_HANG claude engine-aware kill prompt" --engine claude
+  start_job "FAKE_HANG claude engine-aware kill prompt" --engine claude-code
   if [ "$START_RC" -ne 0 ] || [ -z "$START_JOB_ID" ]; then
     rec T187 FAIL "start claude hang: $START_OUT"
     return
@@ -5813,7 +5813,7 @@ t_t187() {
 # status failed WITH the reason instead of an empty error.
 t_t188() {
   local id out st res errf jsonout
-  start_job "FAKE_AUTHFAIL claude auth failure prompt" --engine claude
+  start_job "FAKE_AUTHFAIL claude auth failure prompt" --engine claude-code
   if [ "$START_RC" -ne 0 ] || [ -z "$START_JOB_ID" ]; then
     rec T188 FAIL "start claude authfail: $START_OUT"
     return
@@ -6150,7 +6150,7 @@ EOF
 
   # A claude-engine job writes the claude witnesses: global -> ~/.claude/CLAUDE.md,
   # per-project -> <worktree>/CLAUDE.md, git-excluded.
-  start_job "FAKE_SLEEP=1 t193 claude instructions" --engine claude
+  start_job "FAKE_SLEEP=1 t193 claude instructions" --engine claude-code
   if [ "$START_RC" -ne 0 ] || [ -z "$START_JOB_ID" ]; then
     stop_server; start_server; wait_for_server
     rec T193 FAIL "claude start failed (rc $START_RC): $START_OUT"

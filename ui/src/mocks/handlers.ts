@@ -526,6 +526,24 @@ export const handlers = [
     return HttpResponse.json(team);
   }),
 
+  http.post(`${API_BASE}/namespaces/:namespace/teams`, async ({ params, request }) => {
+    const body = (await request.json()) as { name: string; displayName?: string; description?: string };
+    if (!body.name) {
+      return HttpResponse.json({ error: 'name is required' }, { status: 400 });
+    }
+    const created = {
+      metadata: {
+        name: body.name,
+        namespace: params.namespace,
+      },
+      spec: {
+        displayName: body.displayName,
+        description: body.description,
+      },
+    };
+    return HttpResponse.json(created, { status: 201 });
+  }),
+
   // === Agent Sessions ===
   http.get(`${API_BASE}/agentsessions`, ({ request }) => {
     const url = new URL(request.url);
@@ -844,6 +862,22 @@ export const handlers = [
 
   http.get(`${API_BASE}/namespaces/:namespace/projects`, () => {
     return HttpResponse.json({ projects: mockProjects });
+  }),
+
+  http.post(`${API_BASE}/namespaces/:namespace/projects`, async ({ params, request }) => {
+    const body = (await request.json()) as { name: string; displayName?: string; description?: string };
+    if (!body.name) {
+      return HttpResponse.json({ error: 'name is required' }, { status: 400 });
+    }
+    const created = {
+      name: body.name,
+      displayName: body.displayName,
+      description: body.description,
+      repos: [],
+      agents: [],
+      valid: false,
+    };
+    return HttpResponse.json(created, { status: 201 });
   }),
 
   http.get(`${API_BASE}/namespaces/:namespace/projects/:name`, ({ params }) => {

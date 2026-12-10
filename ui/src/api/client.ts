@@ -175,7 +175,7 @@ export interface CreateJobRequest {
   printTimeout?: string;
   proxy?: string;
   jobset?: string;
-  hindsight?: { enabled?: boolean; bank?: string; query?: string };
+  hindsight?: { enabled?: boolean; bank?: string; query?: string; turnSync?: boolean };
   fromPatch?: string;
 }
 
@@ -935,7 +935,7 @@ export interface CreateCronJobRequest {
   printTimeout?: string;
   proxy?: string;
   jobset?: string;
-  hindsight?: { enabled?: boolean; bank?: string; query?: string };
+  hindsight?: { enabled?: boolean; bank?: string; query?: string; turnSync?: boolean };
   fromPatch?: string;
   contexts?: ContextItem[];
 }

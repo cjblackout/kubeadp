@@ -1,0 +1,66 @@
+import { describe, it, expect, beforeEach } from 'vitest';
+import { screen, fireEvent, waitFor } from '@testing-library/react';
+import { renderWithProviders } from '../../test/utils';
+import TeamCreatePage from '../TeamCreatePage';
+
+function setNs(ns: string) {
+  document.cookie = `kubeadp_namespace=${encodeURIComponent(ns)};path=/`;
+}
+
+describe('TeamCreatePage', () => {
+  beforeEach(() => {
+    // Clear cookies
+    document.cookie.split(';').forEach((c) => {
+      document.cookie = c.trim().split('=')[0] + '=;expires=Thu, 01 Jan 1970 00:00:00 GMT;path=/';
+    });
+  });
+
+  it('renders page title', () => {
+    renderWithProviders(<TeamCreatePage />, { initialEntries: ['/teams/create'] });
+
+    expect(screen.getByRole('heading', { name: 'Create Team' })).toBeInTheDocument();
+  });
+
+  it('renders form fields', () => {
+    renderWithProviders(<TeamCreatePage />, { initialEntries: ['/teams/create'] });
+
+    expect(screen.getByText('Name')).toBeInTheDocument();
+    expect(screen.getByText('Display Name')).toBeInTheDocument();
+    expect(screen.getByText('Description')).toBeInTheDocument();
+  });
+
+  it('shows the namespace placeholder when All Namespaces is active', async () => {
+    renderWithProviders(<TeamCreatePage />, { initialEntries: ['/teams/create'] });
+
+    const nsButton = await screen.findByRole('button', { name: /Namespace/i });
+    expect(nsButton).toHaveTextContent('Select namespace...');
+  });
+
+  it('hides the namespace dropdown when a single namespace is chosen', async () => {
+    setNs('default');
+    renderWithProviders(<TeamCreatePage />, { initialEntries: ['/teams/create'] });
+
+    await screen.findByText('Display Name');
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: /Namespace/i })).not.toBeInTheDocument();
+    });
+  });
+
+  it('sanitizes the name input to a kubernetes-style name', () => {
+    renderWithProviders(<TeamCreatePage />, { initialEntries: ['/teams/create'] });
+
+    const nameInput = screen.getByLabelText('Name');
+    fireEvent.change(nameInput, { target: { value: 'My New Team!' } });
+    expect(nameInput).toHaveValue('my-new-team');
+  });
+
+  it('renders cancel and submit buttons', () => {
+    renderWithProviders(<TeamCreatePage />, { initialEntries: ['/teams/create'] });
+
+    const cancelLink = screen.getByText('Cancel');
+    expect(cancelLink.closest('a')).toHaveAttribute('href', '/teams');
+
+    const submitButton = screen.getByRole('button', { name: 'Create Team' });
+    expect(submitButton).toBeInTheDocument();
+  });
+});

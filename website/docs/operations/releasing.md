@@ -18,7 +18,7 @@ A kubeadp release produces the following artifacts:
 | kubeadp-agent server image | `ghcr.io/cjblackout/kubeadp-agent` | `:2026.12.4` |
 | Agent Devbox image | `ghcr.io/cjblackout/kubeadp-devbox` | `:2026.12.1` |
 | Helm chart | `oci://ghcr.io/cjblackout/helm-charts/kubeadp` | `2026.12.1` |
-| GitHub Release | github.com/cjblackout/kubeadp/releases | `2026.12.1` |
+| Git tag | github.com/cjblackout/kubeadp | `2026.12.1` |
 
 All container images are built for `linux/amd64` and `linux/arm64`.
 
@@ -26,7 +26,7 @@ All container images are built for `linux/amd64` and `linux/arm64`.
 
 kubeadp uses calendar versioning (`YYYY.M.N`) computed automatically by CI (`.github/workflows/build.yaml`) on every push to `main` (and `workflow_dispatch`):
 
-- **Git tag**: `YYYY.M.N` (e.g., `2026.12.1`, `2027.1.1`, no `v` prefix) — current UTC year and unpadded month plus an unpadded sequence within the month.
+- **Git tag**: `YYYY.M.N` (e.g., `2026.12.1`, `2027.1.1`, no `v` prefix) — current UTC year and unpadded month plus an unpadded sequence within the month. CI creates the tag itself; no manual tagging.
 - **Image tag**: Same as git tag (e.g., `2026.12.1`).
 - **Go binary version**: Same as git tag when built by CI (`VERSION=YYYY.M.N`); `dev` for local builds (`VERSION ?= dev` in `Makefile`).
 - **Helm chart version**: Same as git tag (`YYYY.M.N`, e.g., `2026.12.1`, `2027.1.1`), valid strict SemVer 2.0.0 because both month and sequence are unpadded (no leading zeros).
@@ -40,9 +40,17 @@ kubeadp uses calendar versioning (`YYYY.M.N`) computed automatically by CI (`.gi
 3. Take the highest `N` plus `1`, or `1` if none exist yet for the month.
 4. Format `V` (and `semver`) as `YYYY.M.N` (unpadded, e.g., `2026.12.1`, `2027.1.1`).
 
+### kubeadp-agent Image Versioning
+
+The kubeadp-agent server image (controller's `DefaultKubeadpImage`) is versioned **separately** by `.github/workflows/build-kubeadp-agent.yml` as `YYYY.MM.<X>`:
+
+- `src/kubeadp-agent/VERSION` holds a plain integer, the major counter used in prerelease (`rc`) tags only (`YYYY.MM.<Major>-rc<N>` on pull requests).
+- A push to `main` (of `src/kubeadp-agent/` or `docker/kubeadp-agent/`) computes the next stable `YYYY.MM.<X>` for the month, pushes the image, and git-tags it `kubeadp-agent-<version>`.
+- Released versions are pinned by consumers: to ship a new agent image as the bundled default, update `DefaultKubeadpImage` in `internal/controller/pod_builder.go` to the released tag.
+
 ## Release Steps
 
-Releases are automated on push to `main` via `.github/workflows/build.yaml`. No `VERSION` file or manual `Chart.yaml` version bump is required — CI computes the version, builds and pushes the images, packages and pushes the Helm chart, and creates the git tag.
+Releases are automated on push to `main` via `.github/workflows/build.yaml`. No `VERSION` file or manual `Chart.yaml` version bump is required — CI computes the version, builds and pushes the images, packages and pushes the Helm chart (rewriting `Chart.yaml` version/appVersion in the build workspace only), and creates the git tag.
 
 ### Step 1: Verify Locally
 
@@ -68,26 +76,18 @@ helm template kubeadp charts/kubeadp | grep 'image:'
 # Expected: ghcr.io/cjblackout/kubeadp:dev (or 2026.12.1 in CI)
 ```
 
-> **IMPORTANT**: `make lint` must report **0 issues** before proceeding to Step 4. The lint version is auto-detected from Go version (see `ci/lint/run-lint.sh`), so upgrading Go may surface new lint findings. Fix all issues on the release branch before creating the PR.
+> **IMPORTANT**: `make lint` must report **0 issues** before merging the release PR. The lint version is auto-detected from Go version (see `ci/lint/run-lint.sh`), so upgrading Go may surface new lint findings. Fix all issues on the release branch before creating the PR.
 
-### Step 4: Commit, Create PR, and Merge
+### Step 2: Create PR, and Merge to `main`
 
 ```bash
-git add Makefile agents/Makefile charts/kubeadp/Chart.yaml ui/package.json AGENTS.md
-git commit -s -m "chore: prepare NEW_VERSION release
-
-- Update VERSION to NEW_VERSION in Makefile and agents/Makefile
-- Update Chart.yaml version and appVersion to match NEW_VERSION
-- Update AGENTS.md project status version"
-
 git push origin release/NEW_VERSION
+gh pr create --title "chore: release NEW_VERSION" --body "..."
 ```
 
-Create a PR targeting `main`, get it reviewed and merged:
+Wait for all CI checks to pass, then merge:
 
 ```bash
-gh pr create --title "chore: release NEW_VERSION" --body "..."
-
 # Poll until checks pass (or fail)
 gh pr checks <PR_NUMBER> --watch
 
@@ -95,50 +95,34 @@ gh pr checks <PR_NUMBER> --watch
 gh pr merge <PR_NUMBER> --merge --delete-branch
 ```
 
-> **IMPORTANT (for AI assistants)**: This step is fully automated. Do NOT stop to ask the user for merge approval. If CI checks pass, merge the PR and proceed to Step 5. Only escalate to the user if CI checks fail.
+> **IMPORTANT (for AI assistants)**: This step is fully automated. Do NOT stop to ask the user for merge approval. If CI checks pass, merge the PR and proceed to Step 3. Only escalate to the user if CI checks fail.
 
-### Step 5: Tag and Push
+### Step 3: What the Build Workflow Does
 
-After the PR is merged:
+Merging to `main` triggers `.github/workflows/build.yaml`, which runs these jobs in order:
 
-```bash
-git checkout main
-git pull origin main
-git tag -a NEW_VERSION -m "Release NEW_VERSION"
-git push origin NEW_VERSION
-```
+1. `version` — computes the calendar version from remote tags (see above).
+2. `operator` — builds the UI and the multi-arch controller image, pushed as `ghcr.io/cjblackout/kubeadp:YYYY.M.N`.
+3. `agent-devbox` — builds and pushes the multi-arch executor image `ghcr.io/cjblackout/kubeadp-devbox:YYYY.M.N`.
+4. `chart` — rewrites `charts/kubeadp/Chart.yaml` version/appVersion to the computed version in the build workspace, packages and pushes the chart to `oci://ghcr.io/cjblackout/helm-charts`.
+5. `tag` — creates the git tag `YYYY.M.N` on the released commit via the GitHub API (idempotent: an existing tag answers HTTP 422 and is not an error).
 
-This triggers the `.github/workflows/release.yaml` workflow, which:
-1. Verifies `Chart.yaml` appVersion matches the tag
-2. Runs all tests (unit, integration, e2e)
-3. Builds and pushes all container images (multi-arch)
-4. Packages and pushes the Helm chart to OCI registry
-5. Creates a GitHub Release with auto-generated release notes
+Pull request runs of the same workflow build the images under `pr-<number>-<shortsha>` tags and package the chart as an artifact only — they never push a release tag, never push the chart, and never move a mutable image tag such as `:latest`.
 
-### Step 6: Monitor the Release Workflow
+### Step 4: Monitor the Build Workflow
 
-Wait for the Release workflow to complete:
+Wait for the build workflow to complete:
 
 ```bash
-# Get the workflow run triggered by the tag
-gh run list --workflow=release.yaml --limit=1
+gh run list --workflow=build --limit=1
 gh run watch <RUN_ID>
 ```
 
-> **IMPORTANT (for AI assistants)**: Monitor the workflow automatically. If all jobs pass, proceed to Step 7. Only escalate to the user if any job fails.
+> **IMPORTANT (for AI assistants)**: Monitor the workflow automatically. If all jobs pass, proceed to Step 5. Only escalate to the user if any job fails.
 >
-> **IMPORTANT (for AI assistants)**: Use a **minimum 30-minute polling interval** when monitoring long-running workflows. Frequent polling (e.g., every 1-5 minutes) wastes conversation context without meaningful progress. A single workflow run typically takes 20-40 minutes; polling every 30 minutes is sufficient.
+> **IMPORTANT (for AI assistants)**: Use a **minimum 30-minute polling interval** when monitoring long-running workflows. Frequent polling (e.g., every 1-5 minutes) wastes conversation context without meaningful progress. A single workflow run typically takes 20-40 minutes; polling every 30 minutes is sufficient. If the workflow is still running after the first check, wait another 30 minutes before checking again.
 
-Expected jobs:
-
-- `verify-versions`
-- `unit-test`, `integration-test`, `e2e-test`
-- `build-kubeadp`
-- `build-agent-devbox`
-- `push-helm-chart`
-- `github-release`
-
-### Step 7: Verify Published Artifacts
+### Step 5: Verify Published Artifacts
 
 ```bash
 # Verify container images
@@ -146,88 +130,25 @@ docker pull ghcr.io/cjblackout/kubeadp:NEW_VERSION
 docker run --rm ghcr.io/cjblackout/kubeadp:NEW_VERSION version
 # Expected output: kubeadp version NEW_VERSION
 
-# Verify Helm chart (Helm chart version uses bare number without v prefix)
-helm pull oci://ghcr.io/cjblackout/helm-charts/kubeadp --version NEW_VERSION_BARE
+# Verify Helm chart (download to .output to avoid polluting the project directory)
+helm pull oci://ghcr.io/cjblackout/helm-charts/kubeadp --version NEW_VERSION --destination .output
 
 # Test Helm install (dry-run)
 helm install kubeadp oci://ghcr.io/cjblackout/helm-charts/kubeadp \
-  --version NEW_VERSION_BARE \
+  --version NEW_VERSION \
   --namespace kubeadp-system \
   --create-namespace \
   --dry-run
 ```
 
-### Step 8: Update GitHub Release Notes
+### Step 6: Releasing a New kubeadp-agent Image
 
-Update the GitHub Release notes using the `gh` CLI. The release notes **must** follow this standard format:
+The bundled agent image is released by its own pipeline, independent of the operator release:
 
-```bash
-gh release edit NEW_VERSION --notes "$(cat <<'EOF'
-## Highlights
-
-<1-2 sentence summary of the most important changes in this release.>
-
-## Breaking Changes
-
-- **<Change title>** (#PR): <Description of what changed and migration guidance.>
-
-## New Features
-
-- **<Feature title>** (#PR): <Brief description.>
-
-## Bug Fixes
-
-- **<Fix title>** (#PR): <Brief description.>
-
-## Refactoring
-
-- <Description> (#PR)
-
-## Dependencies
-
-- <Description> (#PR)
-
-## Installation
-
-\```bash
-# Helm install
-helm install kubeadp oci://ghcr.io/cjblackout/helm-charts/kubeadp \
-  --version NEW_VERSION_BARE \
-  --namespace kubeadp-system \
-  --create-namespace
-
-# Or upgrade
-helm upgrade kubeadp oci://ghcr.io/cjblackout/helm-charts/kubeadp \
-  --version NEW_VERSION_BARE \
-  --namespace kubeadp-system
-\```
-
-## All Changes
-
-<Keep the auto-generated changelog from GitHub Actions as-is.>
-
-**Full Changelog**: https://github.com/cjblackout/kubeadp/compare/PREV_VERSION...NEW_VERSION
-EOF
-)"
-```
-
-**Format guidelines:**
-- Omit any section that has no entries (e.g., skip "Bug Fixes" if there are none)
-- "Breaking Changes" section is required whenever there are incompatible API changes
-- "All Changes" section preserves the auto-generated PR list from GitHub Actions
-- "Installation" section always includes both fresh install and upgrade commands
+1. Merge the kubeadp-agent changes (`src/kubeadp-agent/`, `docker/kubeadp-agent/`) to `main`. `.github/workflows/build-kubeadp-agent.yml` builds, smoke-tests and pushes `ghcr.io/cjblackout/kubeadp-agent:YYYY.MM.<X>` and git-tags `kubeadp-agent-YYYY.MM.<X>`.
+2. To make the new image the default for Agent Deployments, update `DefaultKubeadpImage` in `internal/controller/pod_builder.go` to the released tag and ship it with the next operator release.
 
 ## Troubleshooting
-
-### Release workflow fails at `verify-versions`
-
-The `Chart.yaml` `appVersion` does not match the git tag. Ensure `appVersion` is set to the tag value (e.g., `v0.1.0`). You need to fix it, merge, delete the tag, and re-tag.
-
-```bash
-git tag -d NEW_VERSION
-git push origin :refs/tags/NEW_VERSION
-# Fix Chart.yaml, commit, merge, then re-tag
-```
 
 ### Image build fails
 
@@ -242,18 +163,22 @@ Ensure the Helm OCI registry login is working:
 echo "$GITHUB_TOKEN" | helm registry login ghcr.io -u $GITHUB_ACTOR --password-stdin
 ```
 
+### Tag creation fails
+
+The `tag` job treats HTTP 201 (created) and 422 (already exists) as success. Any other failure (permissions, API errors) is logged in the job output; fix the cause and re-run the workflow.
+
 ## Key Files
 
 | File | Purpose |
 |------|---------|
 | `Makefile` | `VERSION ?=` default, build targets with ldflags |
-| `agents/Makefile` | Agent image `VERSION ?=` default |
-| `charts/kubeadp/Chart.yaml` | Helm chart `version` and `appVersion` |
+| `charts/kubeadp/Chart.yaml` | Helm chart `version` and `appVersion` (rewritten by CI in the build workspace) |
 | `cmd/kubeadp/main.go` | `Version`, `GitCommit`, `BuildDate` variables (set via ldflags) |
 | `Dockerfile` | `ARG VERSION` passed to Go ldflags at build time |
-| `ui/package.json` | UI version (auto-synced by `make ui-build`) |
-| `.github/workflows/release.yaml` | Release workflow triggered by `v*` tags |
-| `AGENTS.md` | Project status version |
+| `.github/workflows/build.yaml` | Automated release on push to `main`: images, chart, git tag |
+| `.github/workflows/build-kubeadp-agent.yml` | kubeadp-agent image pipeline (`YYYY.MM.<X>`, tags `kubeadp-agent-<version>`) |
+| `src/kubeadp-agent/VERSION` | kubeadp-agent major counter (integer, used in `rc` tags) |
+| `internal/controller/pod_builder.go` | `DefaultKubeadpImage` (bundled agent image default) |
 
 ## CRD Change Reminder
 
@@ -261,11 +186,11 @@ echo "$GITHUB_TOKEN" | helm registry login ghcr.io -u $GITHUB_ACTOR --password-s
 > 1. Mention this prominently in the release notes under "Breaking Changes" or "New Features"
 > 2. Remind the user that `helm upgrade` does **not** update CRDs automatically
 > 3. Point the user to the [Upgrade SOP](upgrading.md) for manual CRD update instructions
-> 4. Update the "Version History with CRD Changes" table in `docs/upgrading.md`
+> 4. Update the "Version History with CRD Changes" table in [operations/upgrading.md](upgrading.md)
 
 ## Notes
 
-- The `DefaultOperatorImage` in `internal/controller/pod_builder.go` stays as `:latest` intentionally. Users who want pinned versions configure it via `KubeadpConfig.spec.systemImage`. For local-dev (Kind), the Makefile sets `systemImage` to `:dev` via Helm to avoid `PullAlways`.
-- Agent image defaults (`DefaultKubeadpImage`, `DefaultExecutorImage`) also stay pinned/current (`DefaultKubeadpImage` at the bundled agent release, `DefaultExecutorImage` at `:latest`). Production users set explicit images in Agent CRDs.
+- `DefaultKubeadpImage` (`internal/controller/pod_builder.go`) is pinned to a released kubeadp-agent image (e.g., `2026.12.4`) and is bumped deliberately when a new agent image is adopted (see Step 6).
+- `DefaultOperatorImage` and `DefaultExecutorImage` stay as `:latest`. Users who want pinned versions configure them via `KubeadpConfig.spec.systemImage` (operator) or explicit Agent images. For local-dev (Kind), the Makefile sets `systemImage` to `:dev` via Helm to avoid `PullAlways`.
 - No "development version" reset is needed after a release. The Go code defaults to `Version = "dev"` for untagged builds.
-- The `:latest` tag is also updated on every release, keeping it in sync with the most recent version.
+- No mutable tag is ever moved: the workflows never push `:latest` or `:stable`; every image carries its calendar version tag.

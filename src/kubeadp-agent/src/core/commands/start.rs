@@ -588,6 +588,7 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
         hindsight: Some(hindsight_enabled),
         auto_recall: Some(auto_recall),
         auto_retain: Some(auto_retain),
+        hindsight_turn_sync: args.hindsight_turn_sync,
         retry_prompt: None,
         read_only: args.plan,
         external_worktree: is_external_worktree,
@@ -912,6 +913,7 @@ mod tests {
                 max_runtime: None,
                 started_at: None,
                 hindsight_query: None,
+                hindsight_turn_sync: None,
                 sandbox_info: None,
                 finished_at: None,
                 engine: None,
@@ -992,6 +994,7 @@ mod tests {
                         max_runtime: None,
                         started_at: Some(Utc::now()),
                         hindsight_query: None,
+                        hindsight_turn_sync: None,
                         finished_at: None,
                         sandbox_info: None,
                         engine: None,
@@ -1569,6 +1572,7 @@ mod tests {
             finished_at: None,
             started_at: None,
             hindsight_query: None,
+            hindsight_turn_sync: None,
             sandbox_info: None,
             engine: None,
 
@@ -1887,6 +1891,7 @@ mod tests {
             hindsight: Some(HindsightFlag::On),
             hindsight_bank: Some("bank-q".to_string()),
             hindsight_query: Some("  short query  ".to_string()),
+            hindsight_turn_sync: None,
             ..Default::default()
         };
 
@@ -1962,6 +1967,7 @@ mod tests {
             project: "test-repo".to_string(),
             prompt: "do something".to_string(),
             hindsight_query: Some("   ".to_string()),
+            hindsight_turn_sync: None,
             ..Default::default()
         };
         let err1 = run(&config, &args_empty).unwrap_err();
@@ -1975,6 +1981,7 @@ mod tests {
             project: "test-repo".to_string(),
             prompt: "do something".to_string(),
             hindsight_query: Some("x".repeat(2001)),
+            hindsight_turn_sync: None,
             ..Default::default()
         };
         let err2 = run(&config, &args_long).unwrap_err();
@@ -1989,6 +1996,7 @@ mod tests {
             prompt: "do something".to_string(),
             hindsight: Some(HindsightFlag::Off),
             hindsight_query: Some("q".to_string()),
+            hindsight_turn_sync: None,
             ..Default::default()
         };
         let err3 = run(&config, &args_off).unwrap_err();
@@ -2040,6 +2048,7 @@ mod tests {
             project: "test-repo".to_string(),
             prompt: "do something".to_string(),
             hindsight_query: Some("q".to_string()),
+            hindsight_turn_sync: None,
             ..Default::default()
         };
 

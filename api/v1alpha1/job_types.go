@@ -261,6 +261,10 @@ type JobHindsight struct {
 	// Query specifies a custom query to prime Hindsight context.
 	// +optional
 	Query string `json:"query,omitempty"`
+
+	// TurnSync specifies whether per-turn Hindsight recall/retain is enabled (off by default).
+	// +optional
+	TurnSync *bool `json:"turnSync,omitempty"`
 }
 
 // FromPatchSource specifies a patch source to apply before job execution.

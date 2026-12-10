@@ -86,6 +86,10 @@ type ProjectHindsight struct {
 	// +optional
 	// +kubebuilder:validation:MaxLength=64
 	Bank string `json:"bank,omitempty"`
+
+	// TurnSync specifies whether per-turn Hindsight recall/retain is enabled (off by default).
+	// +optional
+	TurnSync *bool `json:"turnSync,omitempty"`
 }
 
 // ProjectExternalSecret describes a Secret kept in sync from an external store by the External

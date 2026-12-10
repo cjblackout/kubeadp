@@ -7,7 +7,7 @@ kubeadp brings Agentic AI capabilities into the Kubernetes ecosystem. Here's an 
 - **[Live Agents](live-agents.md)** - Persistent, always-running AI agents as Kubernetes services
 - **[Agent Roles and Sessions](agent-roles.md)** - Worker and orchestrator Agents, interactive `AgentSession`s
 - **[Session Terminal](session-terminal.md)** - Attach to a live supervised session in the browser or CLI
-- **[Teams](teams.md)** - Peer groups as teams: shared credentials, a Teams page, and adopted jobs
+- **[Teams](teams.md)** - Team resources for groups of Agents: membership status, A2A policy, and the Teams page
 - **[Job Actions](job-actions.md)** - A Job is one worker job: binding, attach, declarative actions, status
 - **[Flexible Context System](context-system.md)** - Provide knowledge to agents via Text, ConfigMap, Git, URL, and Runtime contexts
 - **[Agent Configuration](agent-configuration.md)** - Complete reference for all Agent spec fields
@@ -29,12 +29,13 @@ kubeadp brings Agentic AI capabilities into the Kubernetes ecosystem. Here's an 
 
 ## Collaboration
 
-- **[Teams](teams.md)** - Peer groups as teams: shared credentials, a Teams page, and adopted jobs
+- **[Teams](teams.md)** - Team resources for groups of Agents: membership status, A2A policy, and the Teams page
 - **[Agent Share Link](share-link.md)** - Share terminal access via URL — no Kubernetes credentials required
 
 ## Observability
 
 - **[OpenTelemetry Observability](observability.md)** - LLM call traces, token usage, latency, and application-level spans via OpenTelemetry
+- **[Logs](logs.md)** - Log planes (engine transcript vs operational lines), control-plane logs, and pod log streaming
 
 ## Infrastructure
 

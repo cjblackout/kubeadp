@@ -197,9 +197,10 @@ type JobStartOptions struct {
 
 // HindsightInfo configures Hindsight memory for a job run.
 type HindsightInfo struct {
-	Enabled *bool  `json:"enabled,omitempty"`
-	Bank    string `json:"bank,omitempty"`
-	Query   string `json:"query,omitempty"`
+	Enabled  *bool  `json:"enabled,omitempty"`
+	Bank     string `json:"bank,omitempty"`
+	Query    string `json:"query,omitempty"`
+	TurnSync *bool  `json:"turnSync,omitempty"`
 }
 
 // CreateAgentRequest represents a request to create an agent

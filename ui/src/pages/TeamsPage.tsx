@@ -120,11 +120,22 @@ function TeamsPage() {
 
   return (
     <div className="space-y-6 animate-fade-in">
-      <div>
-        <h2 className="font-display text-2xl font-bold text-stone-900 tracking-tight">Teams</h2>
-        <p className="mt-1 text-sm text-stone-500">
-          Teams of Agents that collaborate on shared work.
-        </p>
+      <div className="sm:flex sm:items-center sm:justify-between gap-4 [&>a:last-child]:mt-4 sm:[&>a:last-child]:mt-0">
+        <div>
+          <h2 className="font-display text-2xl font-bold text-stone-900 tracking-tight">Teams</h2>
+          <p className="mt-1 text-sm text-stone-500">
+            Teams of Agents that collaborate on shared work.
+          </p>
+        </div>
+        <Link
+          to="/teams/create"
+          className="inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 transition-colors shadow-sm"
+        >
+          <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <path d="M12 5v14M5 12h14" strokeLinecap="round" />
+          </svg>
+          Create Team
+        </Link>
       </div>
 
       <ResourceFilter

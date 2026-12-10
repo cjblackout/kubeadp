@@ -966,4 +966,22 @@ mod tests {
             "dangling symlink must not be copied"
         );
     }
+
+    #[test]
+    fn background_prepare_opencode_home_does_not_block_caller() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let cfg = config_dir_for(&home);
+        std::fs::create_dir_all(&cfg).unwrap();
+        let lock_path = cfg.join(".opencode-seed.lock");
+        let _guard = SeedLock::acquire(&lock_path).unwrap();
+
+        let home_bg = home.clone();
+        let handle = std::thread::spawn(move || prepare_opencode_home(&home_bg));
+        // Caller returns immediately without waiting for the background thread.
+        drop(_guard);
+        handle.join().unwrap().unwrap();
+        assert!(cfg.join("opencode.json").is_file());
+    }
 }

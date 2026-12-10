@@ -344,6 +344,53 @@ pub fn run_a2a_hook(args: &[String]) -> i32 {
         eprintln!("kubeadp-agent (a2a-hook): {reason}");
         return 1;
     }
+    if event == "UserPromptSubmit" {
+        if let Ok(val) = std::env::var("AGENT_RUN_HINDSIGHT_TURN_SYNC") {
+            if matches!(
+                val.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes"
+            ) {
+                if let (Ok(bank), Ok(state_root)) = (
+                    std::env::var("AGENT_RUN_HINDSIGHT_BANK"),
+                    std::env::var("AGENT_RUN_STATE_ROOT"),
+                ) {
+                    let session_id = std::env::var("AGENT_RUN_JOB_ID")
+                        .or_else(|_| std::env::var("KUBEADP_SESSION_NAME"))
+                        .unwrap_or_else(|_| "session".to_string());
+                    let hindsight_path = std::env::var("AGENT_RUN_HINDSIGHT_PATH")
+                        .unwrap_or_else(|_| "hindsight".to_string());
+                    let url = std::env::var("AGENT_RUN_HINDSIGHT_URL").ok();
+                    let api_key = std::env::var("AGENT_RUN_HINDSIGHT_API_KEY").ok();
+                    let profile = std::env::var("AGENT_RUN_HINDSIGHT_PROFILE").ok();
+                    if let Ok(Some(recalled)) = crate::orchestrate::hindsight::on_session_turn(
+                        std::path::Path::new(&state_root),
+                        &session_id,
+                        &bank,
+                        true,
+                        Some(true),
+                        Some(true),
+                        "session turn",
+                        "user prompt turn",
+                        "UserPromptSubmit",
+                        None,
+                        std::path::Path::new(&hindsight_path),
+                        url.as_deref(),
+                        api_key.as_deref(),
+                        profile.as_deref(),
+                    ) {
+                        let payload = serde_json::json!({
+                            "hookSpecificOutput": {
+                                "hookEventName": "UserPromptSubmit",
+                                "additionalContext": recalled,
+                            }
+                        });
+                        println!("{payload}");
+                        return 0;
+                    }
+                }
+            }
+        }
+    }
     let Some(receive) = crate::core::a2a::receive::ReceiveInbox::from_env() else {
         // No inbox for this run (KUBEADP_A2A_INBOX_DIR unset): nothing to
         // inject. The antigravity/opencode events still print `{}` (antigravity parses the
@@ -858,5 +905,50 @@ mod tests {
                 "{event}: an unreachable inbox fails the hook closed, non-blocking"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod hindsight_hook_tests {
+    use std::os::unix::fs::PermissionsExt;
+    use tempfile::TempDir;
+
+    #[test]
+    fn test_user_prompt_submit_hook_wires_hindsight_turn_sync() {
+        let dir = TempDir::new().unwrap();
+        let state_root = dir.path().join("state");
+        let fake_cli = dir.path().join("hindsight");
+        std::fs::write(
+            &fake_cli,
+            "#!/bin/sh\nif echo \"$@\" | grep -q \"memory recall\"; then\n  echo '{\"results\":[{\"id\":\"m-hook\",\"text\":\"Hooked memory\"}]}'\nfi\nexit 0\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake_cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let recalled = crate::orchestrate::hindsight::on_session_turn(
+            &state_root,
+            "hook-sess",
+            "bank-a",
+            true,
+            Some(true),
+            Some(true),
+            "session turn",
+            "user prompt turn",
+            "UserPromptSubmit",
+            None,
+            &fake_cli,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(recalled.unwrap().contains("Hooked memory"));
+        assert!(
+            crate::orchestrate::hindsight::check_engine_turn_sync_support("claude-code").is_ok()
+        );
+        assert!(crate::orchestrate::hindsight::check_engine_turn_sync_support("opencode").is_err());
+        assert!(
+            crate::orchestrate::hindsight::check_engine_turn_sync_support("antigravity").is_err()
+        );
     }
 }

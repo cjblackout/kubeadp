@@ -2063,6 +2063,9 @@ pub(crate) fn start_body(args: &StartArgs, caller_cwd: &Path) -> Result<Value> {
     if let Some(v) = &args.hindsight_query {
         obj.insert("hindsight_query".to_string(), json!(v));
     }
+    if let Some(v) = &args.hindsight_turn_sync {
+        obj.insert("hindsight_turn_sync".to_string(), json!(v));
+    }
     if let Some(v) = &args.proxy {
         obj.insert("proxy".to_string(), json!(v));
     }
@@ -2149,6 +2152,9 @@ pub(crate) fn retry_body(args: &RetryArgs, caller_cwd: &Path) -> Result<Value> {
     }
     if let Some(v) = &args.hindsight_query {
         obj.insert("hindsight_query".to_string(), json!(v));
+    }
+    if let Some(v) = &args.hindsight_turn_sync {
+        obj.insert("hindsight_turn_sync".to_string(), json!(v));
     }
     if let Some(prompt) = &args.prompt {
         obj.insert(

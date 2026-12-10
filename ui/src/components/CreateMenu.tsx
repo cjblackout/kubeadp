@@ -11,6 +11,8 @@ export const CREATE_MENU_ITEMS: CreateMenuItem[] = [
   { label: 'CronJob', to: '/cronjobs/create' },
   { label: 'Agent', to: '/agents/create' },
   { label: 'Agent template', to: '/templates/create' },
+  { label: 'Project', to: '/projects/create' },
+  { label: 'Team', to: '/teams/create' },
   { label: 'Session', to: '/sessions/create' },
 ];
 

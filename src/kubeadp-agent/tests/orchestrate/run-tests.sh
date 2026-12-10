@@ -55,7 +55,7 @@ rec() {
 }
 
 TEST_TMP=$(mktemp -d -t agent-orchestrate-tests-XXXXXX)
-FAKE_CLAUDE="${SCRIPT_DIR}/fake-claude.sh"
+FAKE_CLAUDE="${SCRIPT_DIR}/fake-claude-code.sh"
 chmod +x "$FAKE_CLAUDE"
 FAKE_OPENCODE="${SCRIPT_DIR}/fake-opencode.sh"
 chmod +x "$FAKE_OPENCODE"

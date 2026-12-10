@@ -8,10 +8,6 @@ export const ProjectsPage: React.FC = () => {
   const [projects, setProjects] = useState<Project[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [showCreate, setShowCreate] = useState(false)
-  const [name, setName] = useState('')
-  const [displayName, setDisplayName] = useState('')
-  const [description, setDescription] = useState('')
 
   const load = async () => {
     setLoading(true)
@@ -30,25 +26,6 @@ export const ProjectsPage: React.FC = () => {
     void load()
   }, [namespace])
 
-  const handleCreate = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!name.trim()) return
-    try {
-      await api.createProject(namespace, {
-        name: name.trim(),
-        displayName: displayName.trim() || undefined,
-        description: description.trim() || undefined,
-      })
-      setShowCreate(false)
-      setName('')
-      setDisplayName('')
-      setDescription('')
-      await load()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create project')
-    }
-  }
-
   const handleDelete = async (projectName: string) => {
     try {
       await api.deleteProject(namespace, projectName)
@@ -59,76 +36,30 @@ export const ProjectsPage: React.FC = () => {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <h1 className="text-2xl font-semibold">Projects</h1>
-        </div>
-        <button
-          type="button"
-          onClick={() => setShowCreate((v) => !v)}
-          className="inline-flex items-center gap-2 rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground"
+    <div className="space-y-6 animate-fade-in">
+      <div>
+        <h1 className="font-display text-2xl font-bold text-stone-900 tracking-tight">Projects</h1>
+        <p className="mt-1 text-sm text-stone-500">
+          Named collections of repositories, contexts and credentials
+        </p>
+      </div>
+
+      <div className="flex justify-end">
+        <Link
+          to="/projects/create"
+          className="inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 transition-colors shadow-sm"
         >
-          New Project
-        </button>
+          <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <path d="M12 5v14M5 12h14" strokeLinecap="round" />
+          </svg>
+          Create Project
+        </Link>
       </div>
 
       {error && (
         <div className="rounded-md border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive">
           {error}
         </div>
-      )}
-
-      {showCreate && (
-        <form onSubmit={handleCreate} className="space-y-4 rounded-lg border bg-card p-4">
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label className="block text-sm font-medium">Name</label>
-              <input
-                type="text"
-                required
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="my-project"
-                className="mt-1 w-full rounded-md border bg-background px-3 py-2 text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium">Display Name</label>
-              <input
-                type="text"
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
-                placeholder="My Project"
-                className="mt-1 w-full rounded-md border bg-background px-3 py-2 text-sm"
-              />
-            </div>
-          </div>
-          <div>
-            <label className="block text-sm font-medium">Description</label>
-            <input
-              type="text"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              className="mt-1 w-full rounded-md border bg-background px-3 py-2 text-sm"
-            />
-          </div>
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setShowCreate(false)}
-              className="rounded-md border px-3 py-1.5 text-sm"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground"
-            >
-              Create
-            </button>
-          </div>
-        </form>
       )}
 
       {loading ? (

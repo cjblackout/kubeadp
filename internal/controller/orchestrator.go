@@ -204,6 +204,16 @@ func renderSupervisorSessionWithBank(agent *kubeadpv1alpha1.Agent, s *kubeadpv1a
 			"AGENT_RUN_HINDSIGHT_BANK": hindsightBank,
 		}
 	}
+	if s.Spec.Hindsight != nil && s.Spec.Hindsight.TurnSync != nil {
+		if out.Env == nil {
+			out.Env = map[string]string{}
+		}
+		if *s.Spec.Hindsight.TurnSync {
+			out.Env["AGENT_RUN_HINDSIGHT_TURN_SYNC"] = "true"
+		} else {
+			out.Env["AGENT_RUN_HINDSIGHT_TURN_SYNC"] = "false"
+		}
+	}
 	return out
 }
 

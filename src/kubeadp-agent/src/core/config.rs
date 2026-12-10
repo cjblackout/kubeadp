@@ -133,6 +133,8 @@ pub struct ConfigFile {
     pub hindsight_auto_recall: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hindsight_auto_retain: Option<bool>,
+    #[serde(default)]
+    pub hindsight_turn_sync: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hindsight_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -300,6 +302,7 @@ pub struct Config {
     pub hindsight_path: PathBuf,
     pub hindsight_auto_recall: bool,
     pub hindsight_auto_retain: bool,
+    pub hindsight_turn_sync: bool,
     pub hindsight_url: Option<String>,
     pub hindsight_api_key: Option<String>,
     pub hindsight_profile: Option<String>,
@@ -395,6 +398,7 @@ impl Default for Config {
             hindsight_path: PathBuf::from(DEFAULT_HINDSIGHT_PATH),
             hindsight_auto_recall: false,
             hindsight_auto_retain: false,
+            hindsight_turn_sync: false,
             hindsight_url: None,
             hindsight_api_key: None,
             hindsight_profile: None,
@@ -916,6 +920,13 @@ impl Config {
 
         // If auto_recall or auto_retain is enabled while hindsight is disabled,
         // hindsight is implied enabled.
+        let hindsight_turn_sync =
+            if let Some(env_val) = env_vars.get("AGENT_RUN_HINDSIGHT_TURN_SYNC") {
+                parse_bool_env("AGENT_RUN_HINDSIGHT_TURN_SYNC", env_val)?
+            } else {
+                file_cfg.hindsight_turn_sync.unwrap_or(false)
+            };
+
         if hindsight_auto_recall || hindsight_auto_retain {
             hindsight_enabled = true;
         }
@@ -1118,6 +1129,7 @@ impl Config {
             hindsight_path,
             hindsight_auto_recall,
             hindsight_auto_retain,
+            hindsight_turn_sync,
             hindsight_url,
             hindsight_api_key,
             hindsight_profile,

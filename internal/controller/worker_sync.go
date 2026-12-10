@@ -4,11 +4,13 @@ package controller
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -152,20 +154,28 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 	// Report mounts and environment variables that a job sandbox cannot see.
 	r.syncMountVisibilityCondition(ctx, agent)
 
-	// 2. Capabilities
+	// 2. Capabilities, cached per Agent revision. The revision is the worker
+	// boot id plus the hash of the server Deployment's Pod template; while
+	// neither part changes the cached matrix and features are reused and the
+	// capabilities endpoint is not refetched. A failed fetch leaves the
+	// revision unset, so the next sync retries.
 	syncCtx, cancelSync := context.WithTimeout(ctx, workerCallTimeout)
 	defer cancelSync()
-	if caps, err := wclient.Capabilities(syncCtx); err == nil && caps != nil {
-		var list []kubeadpv1alpha1.WorkerCapability
-		for _, c := range caps.Capabilities {
-			list = append(list, kubeadpv1alpha1.WorkerCapability{
-				Engine:    c.Engine,
-				Transport: c.Transport,
-				Endpoints: c.Endpoints,
-			})
+	revision := workerCapabilitiesRevision(agent.Status.Worker.BootID, r.agentPodTemplate(ctx, agent))
+	if shouldFetchCapabilities(agent.Status.Worker.CapabilitiesRevision, revision) {
+		if caps, err := wclient.Capabilities(syncCtx); err == nil && caps != nil {
+			var list []kubeadpv1alpha1.WorkerCapability
+			for _, c := range caps.Capabilities {
+				list = append(list, kubeadpv1alpha1.WorkerCapability{
+					Engine:    c.Engine,
+					Transport: c.Transport,
+					Endpoints: c.Endpoints,
+				})
+			}
+			agent.Status.Worker.Capabilities = list
+			agent.Status.Worker.Features = caps.Features
+			agent.Status.Worker.CapabilitiesRevision = revision
 		}
-		agent.Status.Worker.Capabilities = list
-		agent.Status.Worker.Features = caps.Features
 	}
 
 	// 3. Models (capped at 200)
@@ -250,6 +260,36 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 	}
 
 	return 30 * time.Second, nil
+}
+
+// agentPodTemplate returns the server Deployment's Pod template spec for the
+// Agent. It is read from the cache (the Deployment is reconciled before the
+// worker sync) and an empty template when it cannot be read yet.
+func (r *AgentReconciler) agentPodTemplate(ctx context.Context, agent *kubeadpv1alpha1.Agent) corev1.PodTemplateSpec {
+	deployment := &appsv1.Deployment{}
+	if err := r.Get(ctx, types.NamespacedName{Name: ServerDeploymentName(agent.Name), Namespace: agent.Namespace}, deployment); err != nil {
+		return corev1.PodTemplateSpec{}
+	}
+	return deployment.Spec.Template
+}
+
+// workerCapabilitiesRevision combines the worker boot id and the hash of the
+// server Deployment's Pod template into the revision the capabilities matrix
+// and features were fetched for.
+func workerCapabilitiesRevision(bootID string, template corev1.PodTemplateSpec) string {
+	raw, err := json.Marshal(template)
+	if err != nil {
+		raw = []byte{}
+	}
+	sum := sha256.Sum256(raw)
+	return fmt.Sprintf("%s|%x", bootID, sum)
+}
+
+// shouldFetchCapabilities reports whether the capabilities endpoint must be
+// fetched: there is no cached revision yet or the cached revision differs
+// from the current one.
+func shouldFetchCapabilities(cachedRevision, currentRevision string) bool {
+	return cachedRevision == "" || cachedRevision != currentRevision
 }
 
 // workspaceDisk reads the workspace volume usage from the worker's info

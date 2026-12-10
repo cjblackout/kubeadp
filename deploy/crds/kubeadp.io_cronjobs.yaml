@@ -562,6 +562,9 @@ spec:
                           Hindsight specifies Hindsight memory parameters for this job.
                           Maps to POST /api/v1/jobs hindsight, hindsight_bank, hindsight_query.
                         properties:
+                          turnSync:
+                            description: TurnSync specifies whether per-turn Hindsight recall/retain is enabled (off by default).
+                            type: boolean
                           bank:
                             description: Bank specifies the memory bank id to use.
                             type: string

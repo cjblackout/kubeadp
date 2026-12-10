@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -364,4 +365,200 @@ func contextTimeout(t *testing.T, d time.Duration) context.Context {
 	ctx, cancel := context.WithTimeout(context.Background(), d)
 	t.Cleanup(cancel)
 	return ctx
+}
+
+func TestSessionServerBase(t *testing.T) {
+	t.Run("explicit server wins", func(t *testing.T) {
+		got, err := sessionServerBase(context.Background(), "default", "http://example.com/")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got != "http://example.com" {
+			t.Fatalf("got %q, want trailing slash trimmed", got)
+		}
+	})
+
+	t.Run("env var when no flag", func(t *testing.T) {
+		t.Setenv("KUBEADP_SERVER_URL", "http://env-host:2746")
+		got, err := sessionServerBase(context.Background(), "default", "")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got != "http://env-host:2746" {
+			t.Fatalf("got %q, want env var", got)
+		}
+	})
+}
+
+func TestSessionServerErrorText(t *testing.T) {
+	t.Run("error envelope with message", func(t *testing.T) {
+		got := sessionServerErrorText(422, []byte(`{"error":"agent a is a worker","message":"sessions run on orchestrator agents","code":422}`))
+		if want := "HTTP 422: agent a is a worker: sessions run on orchestrator agents"; got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	})
+
+	t.Run("error envelope without message", func(t *testing.T) {
+		got := sessionServerErrorText(404, []byte(`{"error":"Session not found","code":404}`))
+		if want := "HTTP 404: Session not found"; got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	})
+
+	t.Run("raw text body", func(t *testing.T) {
+		got := sessionServerErrorText(500, []byte("boom\n"))
+		if want := "HTTP 500: boom"; got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	})
+}
+
+// TestRunSessionApply exercises the create path against a fake dashboard
+// server, asserting the route, method, body and bearer token, and that the
+// resource name returned by the server is what is printed (including when the
+// server renames on collision).
+func TestRunSessionApply(t *testing.T) {
+	var (
+		gotMethod string
+		gotPath   string
+		gotAuth   string
+		gotBody   []byte
+	)
+	respName := "orchestrator-1-my-session"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod = r.Method
+		gotPath = r.URL.Path
+		gotAuth = r.Header.Get("Authorization")
+		gotBody, _ = io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"name":"` + respName + `"}`))
+	}))
+	defer srv.Close()
+
+	var out bytes.Buffer
+	err := runSessionApply(context.Background(), "prod", "my-session", "orchestrator-1", true, srv.URL, "tok-123", &out)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if gotMethod != http.MethodPost {
+		t.Fatalf("expected POST, got %s", gotMethod)
+	}
+	if gotPath != "/api/v1/namespaces/prod/agentsessions" {
+		t.Fatalf("unexpected path: %s", gotPath)
+	}
+	if gotAuth != "Bearer tok-123" {
+		t.Fatalf("expected bearer token, got %q", gotAuth)
+	}
+	var sent struct {
+		Name      string `json:"name"`
+		AgentName string `json:"agentName"`
+		Sandbox   *bool  `json:"sandbox"`
+	}
+	if err := json.Unmarshal(gotBody, &sent); err != nil {
+		t.Fatalf("bad body: %v", err)
+	}
+	if sent.Name != "my-session" || sent.AgentName != "orchestrator-1" || sent.Sandbox == nil || *sent.Sandbox != true {
+		t.Fatalf("unexpected body: %+v", sent)
+	}
+	if want := "Session \"orchestrator-1-my-session\" created on agent \"orchestrator-1\".\n"; out.String() != want {
+		t.Fatalf("got %q, want %q", out.String(), want)
+	}
+}
+
+func TestRunSessionApplyRequiresAgent(t *testing.T) {
+	var out bytes.Buffer
+	err := runSessionApply(context.Background(), "default", "s", "", true, "http://example.com", "", &out)
+	if err == nil || !strings.Contains(err.Error(), "--agent is required") {
+		t.Fatalf("expected --agent required error, got %v", err)
+	}
+}
+
+func TestRunSessionApplySurfacesServerErrors(t *testing.T) {
+	t.Run("worker agent rejected", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_, _ = w.Write([]byte(`{"error":"agent a is a worker","message":"sessions run on orchestrator agents","code":422}`))
+		}))
+		defer srv.Close()
+		var out bytes.Buffer
+		err := runSessionApply(context.Background(), "default", "s", "a", true, srv.URL, "", &out)
+		if err == nil {
+			t.Fatal("expected error")
+		}
+		if !strings.Contains(err.Error(), "agent a is a worker") || !strings.Contains(err.Error(), "422") {
+			t.Fatalf("expected server error in message, got %v", err)
+		}
+	})
+
+	t.Run("conflict", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"error":"Session already exists","code":409}`))
+		}))
+		defer srv.Close()
+		var out bytes.Buffer
+		err := runSessionApply(context.Background(), "default", "s", "a", true, srv.URL, "", &out)
+		if err == nil || !strings.Contains(err.Error(), "Session already exists") {
+			t.Fatalf("expected conflict error, got %v", err)
+		}
+	})
+
+	t.Run("unreachable server", func(t *testing.T) {
+		var out bytes.Buffer
+		err := runSessionApply(context.Background(), "default", "s", "a", true, "http://127.0.0.1:0", "", &out)
+		if err == nil {
+			t.Fatal("expected error for unreachable server")
+		}
+	})
+}
+
+// TestRunSessionDelete exercises the delete path against a fake dashboard
+// server, asserting the route, method and bearer token, and the success and
+// error (404) paths.
+func TestRunSessionDelete(t *testing.T) {
+	var (
+		gotMethod string
+		gotPath   string
+		gotAuth   string
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod = r.Method
+		gotPath = r.URL.Path
+		gotAuth = r.Header.Get("Authorization")
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	var out bytes.Buffer
+	err := runSessionDelete(context.Background(), "prod", "my-session", srv.URL, "tok-123", &out)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if gotMethod != http.MethodDelete {
+		t.Fatalf("expected DELETE, got %s", gotMethod)
+	}
+	if gotPath != "/api/v1/namespaces/prod/agentsessions/my-session" {
+		t.Fatalf("unexpected path: %s", gotPath)
+	}
+	if gotAuth != "Bearer tok-123" {
+		t.Fatalf("expected bearer token, got %q", gotAuth)
+	}
+	if want := "Session \"my-session\" deleted.\n"; out.String() != want {
+		t.Fatalf("got %q, want %q", out.String(), want)
+	}
+}
+
+func TestRunSessionDeleteNotFound(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"error":"Session not found","code":404}`))
+	}))
+	defer srv.Close()
+
+	var out bytes.Buffer
+	err := runSessionDelete(context.Background(), "default", "missing", srv.URL, "", &out)
+	if err == nil || !strings.Contains(err.Error(), "Session not found") {
+		t.Fatalf("expected not-found error, got %v", err)
+	}
 }

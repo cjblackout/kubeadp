@@ -13,8 +13,14 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::core::antigravity_conversations;
 use crate::core::config::Config;
 use crate::core::hindsight::{
-    append_to_log_file, build_retain_context, build_retain_finding, execute_retain, should_retain,
+    append_to_log_file, build_retain_context, build_retain_finding, resolve_turn_sync_enabled,
+    should_retain,
 };
+use crate::core::hindsight_queue::{
+    deterministic_turn_document_id, fnv1a_64, redact_secrets, strip_all_recalled_blocks,
+    CliRetainExecutor, HindsightRetainQueue,
+};
+use crate::core::hindsight_session::HindsightSessionState;
 use crate::core::job::{
     compute_status, extract_conversation_id_from_log, get_process_start_time,
     restore_conversation_id, save_final_status_unless_killed, JobMetadata,
@@ -1464,36 +1470,20 @@ pub fn run_internal_runner(
                 Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
                 Err(_) => String::new(),
             };
-            let finding = build_retain_finding(&meta.job_id, &meta.project, &log_content);
-            let context = build_retain_context(&meta.job_id, &meta.project, &log_content);
-            match execute_retain(
-                &config.hindsight_path,
+            retain_new_job_transcript(
+                config,
+                &meta.job_id,
+                &meta.project,
                 bank,
-                &finding,
-                config.hindsight_tag.as_deref(),
-                &context,
-                config.hindsight_url.as_deref(),
-                config.hindsight_api_key.as_deref(),
-                config.hindsight_profile.as_deref(),
-                Some(config),
+                &log_content,
+                &log_path,
                 meta.proxy.as_deref(),
-            ) {
-                Ok(()) => {
-                    append_to_log_file(
-                        &log_path,
-                        &format!(
-                            "[hindsight] Retained finding into memory bank '{}' successfully.",
-                            bank
-                        ),
-                    );
-                }
-                Err(e) => {
-                    append_to_log_file(
-                        &log_path,
-                        &format!("[hindsight warning] Retain failed: {}", e),
-                    );
-                }
-            }
+                resolve_turn_sync_enabled(
+                    hindsight_enabled,
+                    Some(config.hindsight_turn_sync),
+                    meta.hindsight_turn_sync,
+                ),
+            );
         } else {
             append_to_log_file(
                 &log_path,
@@ -1503,6 +1493,101 @@ pub fn run_internal_runner(
     }
 
     Ok(())
+}
+
+/// Retains only the new portion of a job's transcript since `retained_log_offset`,
+/// using the persisted `HindsightSessionState` turn cursor and canonical document IDs
+/// (`<job_id>:turn:<turn>`). Both queued per-turn sync and direct auto-retain use this
+/// path so a retry or follow-up turn never duplicates previously retained turns.
+#[allow(clippy::too_many_arguments)]
+pub fn retain_new_job_transcript(
+    config: &Config,
+    job_id: &str,
+    project: &str,
+    bank: &str,
+    log_content: &str,
+    log_path: &Path,
+    job_proxy: Option<&str>,
+    per_turn_sync: bool,
+) {
+    let mut sess = match HindsightSessionState::load(&config.state_root, job_id, bank) {
+        Ok(s) => s,
+        Err(e) => {
+            append_to_log_file(
+                log_path,
+                &format!("[hindsight warning] Retain state load failed: {}", e),
+            );
+            return;
+        }
+    };
+
+    let offset = sess.retained_log_offset.min(log_content.len());
+    let Some(new_slice) = sess.new_transcript_slice(&config.state_root, log_content) else {
+        return;
+    };
+
+    let clean_slice = redact_secrets(&strip_all_recalled_blocks(new_slice));
+    let finding = build_retain_finding(job_id, project, &clean_slice);
+    let context = build_retain_context(job_id, project, &clean_slice);
+    let doc_id = deterministic_turn_document_id(job_id, offset, &clean_slice);
+    let next_turn = sess.current_turn + 1;
+    let _ = per_turn_sync;
+
+    match HindsightRetainQueue::load(&config.state_root) {
+        Ok(mut queue) => {
+            // Enqueue durably BEFORE advancing the cursor so a crash in between
+            // re-enqueues the same turn with the same deterministic document ID.
+            if let Err(e) = queue.enqueue_turn_with_doc_id(
+                job_id,
+                next_turn,
+                &doc_id,
+                bank,
+                config.hindsight_tag.as_deref(),
+                &finding,
+                &context,
+            ) {
+                append_to_log_file(
+                    log_path,
+                    &format!("[hindsight warning] Retain enqueue failed: {}", e),
+                );
+                return;
+            }
+            sess.current_turn = next_turn;
+            sess.retained_log_offset = log_content.len();
+            sess.retained_prefix_hash = Some(format!("{:016x}", fnv1a_64(log_content.as_bytes())));
+            if let Err(e) = sess.save(&config.state_root) {
+                append_to_log_file(
+                    log_path,
+                    &format!("[hindsight warning] Retain state save failed: {}", e),
+                );
+            }
+            let exec = CliRetainExecutor {
+                hindsight_path: &config.hindsight_path,
+                url: config.hindsight_url.as_deref(),
+                api_key: config.hindsight_api_key.as_deref(),
+                profile: config.hindsight_profile.as_deref(),
+                config: Some(config),
+                job_proxy,
+            };
+            match queue.drain_with_limit(&exec, chrono::Utc::now()) {
+                Ok(report) => append_to_log_file(
+                    log_path,
+                    &format!(
+                        "[hindsight] Queued retain for bank '{}' (sent={}, remaining={}).",
+                        bank, report.sent, report.remaining
+                    ),
+                ),
+                Err(e) => append_to_log_file(
+                    log_path,
+                    &format!("[hindsight warning] Retain queue drain failed: {}", e),
+                ),
+            }
+        }
+        Err(e) => append_to_log_file(
+            log_path,
+            &format!("[hindsight warning] Retain queue init failed: {}", e),
+        ),
+    }
 }
 
 /// Performs ONE conversation-ID recovery attempt, exactly the lookup +
@@ -1697,6 +1782,7 @@ mod tests {
             max_runtime: None,
             started_at: None,
             hindsight_query: None,
+            hindsight_turn_sync: None,
             sandbox_info: None,
             engine: None,
             finished_at: None,
@@ -3691,5 +3777,171 @@ mod tests {
         let (cmd, policy_path, _) = sandboxed(plan, &config, &meta).expect("sandboxed command");
         assert_eq!(cmd.get_current_dir(), None); // Command current_dir is applied on spawn_cmd in run_internal_runner
         assert!(policy_path.to_string_lossy().contains("test-job-markers"));
+    }
+}
+
+#[cfg(test)]
+mod hindsight_dedup_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+    use tempfile::TempDir;
+
+    fn make_fake_hindsight(dir: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
+        let log_file = dir.join("hindsight_calls.log");
+        let fake_cli = dir.join("hindsight");
+        let script = format!(
+            "#!/bin/sh\nprintf '%s ' \"$@\" | tr '\\n' ' ' >> \"{0}\"\nprintf '\\n' >> \"{0}\"\nexit 0\n",
+            log_file.display()
+        );
+        std::fs::write(&fake_cli, script).unwrap();
+        std::fs::set_permissions(&fake_cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (fake_cli, log_file)
+    }
+
+    #[test]
+    fn test_run_then_retry_retains_only_new_turns_for_both_settings() {
+        for (idx, per_turn_sync) in [true, false].iter().enumerate() {
+            let dir = TempDir::new().unwrap();
+            let state_root = dir.path().join("state");
+            let (fake_cli, calls_log) = make_fake_hindsight(dir.path());
+            let config = Config {
+                state_root: state_root.clone(),
+                hindsight_path: fake_cli,
+                ..Default::default()
+            };
+
+            let job_id = format!("job-dedup-{}", idx);
+            let job_log = dir.path().join("job.log");
+
+            let turn1 = "TURN_1_OUTPUT\n";
+            retain_new_job_transcript(
+                &config,
+                &job_id,
+                "proj",
+                "bank-a",
+                turn1,
+                &job_log,
+                None,
+                *per_turn_sync,
+            );
+
+            let turn1_and_2 = "TURN_1_OUTPUT\nTURN_2_OUTPUT\n";
+            retain_new_job_transcript(
+                &config,
+                &job_id,
+                "proj",
+                "bank-a",
+                turn1_and_2,
+                &job_log,
+                None,
+                *per_turn_sync,
+            );
+
+            let recorded = std::fs::read_to_string(&calls_log).unwrap();
+            let lines: Vec<&str> = recorded.lines().collect();
+            assert_eq!(lines.len(), 2);
+            assert!(lines[0].contains(&format!("--document-id {}:turn:0:", job_id)));
+            assert!(lines[0].contains("TURN_1_OUTPUT"));
+            assert!(lines[1].contains(&format!("--document-id {}:turn:{}:", job_id, turn1.len())));
+            assert!(lines[1].contains("TURN_2_OUTPUT"));
+            assert!(!lines[1].contains("TURN_1_OUTPUT"));
+        }
+    }
+}
+
+#[cfg(test)]
+mod wiped_state_and_shutdown_tests {
+    use super::*;
+    use crate::core::hindsight_queue::{flush_retain_queue_bounded, CliRetainExecutor};
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::Duration as StdDuration;
+    use tempfile::TempDir;
+
+    #[test]
+    fn test_wiped_state_then_retry_produces_same_document_ids() {
+        let dir = TempDir::new().unwrap();
+        let state_root = dir.path().join("state");
+        let log_file = dir.path().join("calls.log");
+        let fake_cli = dir.path().join("hindsight");
+        std::fs::write(
+            &fake_cli,
+            format!(
+                "#!/bin/sh\nprintf '%s ' \"$@\" | tr '\\n' ' ' >> \"{0}\"\nprintf '\\n' >> \"{0}\"\nexit 0\n",
+                log_file.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake_cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let config = Config {
+            state_root: state_root.clone(),
+            hindsight_path: fake_cli,
+            ..Default::default()
+        };
+        let job_log = dir.path().join("job.log");
+
+        retain_new_job_transcript(
+            &config,
+            "job-wipe",
+            "proj",
+            "bank-a",
+            "SAME_TURN_CONTENT\n",
+            &job_log,
+            None,
+            true,
+        );
+
+        // Wipe state directory (simulating non-persistent Agent pod restart)
+        std::fs::remove_dir_all(&state_root).unwrap();
+
+        retain_new_job_transcript(
+            &config,
+            "job-wipe",
+            "proj",
+            "bank-a",
+            "SAME_TURN_CONTENT\n",
+            &job_log,
+            None,
+            true,
+        );
+
+        let recorded = std::fs::read_to_string(&log_file).unwrap();
+        let lines: Vec<&str> = recorded.lines().collect();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0], lines[1]);
+    }
+
+    #[test]
+    fn test_shutdown_flush_drains_queue_within_bound() {
+        let dir = TempDir::new().unwrap();
+        let state_root = dir.path().join("state");
+        let log_file = dir.path().join("flush.log");
+        let fake_cli = dir.path().join("hindsight");
+        std::fs::write(
+            &fake_cli,
+            format!(
+                "#!/bin/sh\nprintf '%s ' \"$@\" | tr '\\n' ' ' >> \"{0}\"\nprintf '\\n' >> \"{0}\"\nexit 0\n",
+                log_file.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake_cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let mut q = HindsightRetainQueue::load(&state_root).unwrap();
+        q.enqueue_turn("s-shut", 1, "bank-a", None, "f1", "c1")
+            .unwrap();
+
+        let exec = CliRetainExecutor {
+            hindsight_path: &fake_cli,
+            url: None,
+            api_key: None,
+            profile: None,
+            config: None,
+            job_proxy: None,
+        };
+        let report =
+            flush_retain_queue_bounded(&state_root, &exec, StdDuration::from_secs(2)).unwrap();
+        assert_eq!(report.sent, 1);
+        assert_eq!(report.remaining, 0);
     }
 }

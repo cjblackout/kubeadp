@@ -203,7 +203,7 @@ Only adopt the jobs you meant to: adoption surfaces every external worker job, i
 
 ## Teams
 
-A **team** is the set of Agents in one namespace that share a `spec.peerGroup` — one shared Secret, one trust domain — typically a single orchestrator (sessions, A2A) and the workers it dispatches to. A team is not a resource: it is computed on demand from the Agents, AgentSessions and Jobs of the namespace, so there is no `Team` object to create or update.
+A **team** is the set of Agents in one namespace that share a `spec.peerGroup` — one shared Secret, one trust domain — typically a single orchestrator (sessions, A2A) and the workers it dispatches to. The dashboard and REST views over these Agents, AgentSessions and Jobs are computed on demand. In addition, a [`Team` resource](teams.md) can record the team: its display name, declared A2A policy and defaults, and a controller-maintained membership status keyed by each Agent's `spec.teamRef`.
 
 The operator adopts jobs that an orchestrator session starts as ordinary `Job` resources, labelled so their origin survives after the session is gone:
 
@@ -213,7 +213,7 @@ The operator adopts jobs that an orchestrator session starts as ordinary `Job` r
 
 The **Teams** page lists the teams of the namespace (or all namespaces) and each team's detail page renders the topology: orchestrators with their sessions (phase, restarts) and the jobs those sessions adopted, then the workers with their readiness and active jobs. Every node links to its own page, and every job that carries an origin label shows an origin chip (session / external / direct) that links to the originating session. The **Agents** page shows a team panel on the detail of every member, and the dashboard home carries a small teams summary.
 
-From the REST API, teams are read-only and live under the `agents` subresource `teams`:
+From the REST API, the computed team views are read-only and live under the `agents` subresource `teams`; the `Team` resource itself is created, updated and deleted under the `teams` resource (see [Teams](teams.md#rest-api)):
 
 ```
 GET /api/v1/namespaces/{ns}/teams          # list the teams of a namespace
@@ -226,6 +226,8 @@ From the CLI:
 kubeoc team ls [-n ns]                 # list teams
 kubeoc team describe <group> [-n ns]   # members, sessions, jobs and health of one team
 kubeoc session ls|get|start|stop|restart|logs <name> [-n ns]   # manage an AgentSession
+kubeoc session apply <name> --agent <orchestrator> [-n ns]     # create a session (server route, same as the dashboard)
+kubeoc session delete <name> [-n ns]   # delete a session (server route, same as the dashboard)
 ```
 
 ### Which jobset a job presents

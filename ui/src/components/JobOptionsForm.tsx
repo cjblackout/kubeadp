@@ -19,6 +19,7 @@ export interface JobOptions {
   jobset: string;
   hindsight: '' | 'true' | 'false';
   hindsightBank: string;
+  hindsightTurnSync: '' | 'true' | 'false';
   fromPatch: string;
 }
 
@@ -35,6 +36,7 @@ export const emptyJobOptions: JobOptions = {
   jobset: '',
   hindsight: '',
   hindsightBank: '',
+  hindsightTurnSync: '',
   fromPatch: '',
 };
 
@@ -51,7 +53,7 @@ export function jobOptionsToRequest(o: JobOptions) {
     printTimeout?: string;
     proxy?: string;
     jobset?: string;
-    hindsight?: { enabled?: boolean; bank?: string };
+    hindsight?: { enabled?: boolean; bank?: string; turnSync?: boolean };
     fromPatch?: string;
   } = {};
   if (o.project) req.project = o.project;
@@ -65,8 +67,12 @@ export function jobOptionsToRequest(o: JobOptions) {
   if (o.printTimeout) req.printTimeout = o.printTimeout;
   if (o.proxy) req.proxy = o.proxy;
   if (o.jobset) req.jobset = o.jobset;
-  if (o.hindsight || o.hindsightBank) {
-    req.hindsight = { enabled: o.hindsight ? o.hindsight === 'true' : undefined, bank: o.hindsightBank || undefined };
+  if (o.hindsight || o.hindsightBank || o.hindsightTurnSync) {
+    req.hindsight = {
+      enabled: o.hindsight ? o.hindsight === 'true' : undefined,
+      bank: o.hindsightBank || undefined,
+      turnSync: o.hindsightTurnSync ? o.hindsightTurnSync === 'true' : undefined,
+    };
   }
   if (o.fromPatch.trim()) req.fromPatch = o.fromPatch;
   return req;
@@ -149,7 +155,7 @@ export default function JobOptionsForm({ value, onChange, namespace = 'default' 
     </div>
   );
 
-  const tri = (key: 'sandbox' | 'hindsight', label: string) => (
+  const tri = (key: 'sandbox' | 'hindsight' | 'hindsightTurnSync', label: string) => (
     <div>
       <label className={labelClass} htmlFor={`job-${key}`}>{label}</label>
       <Select
@@ -267,6 +273,7 @@ export default function JobOptionsForm({ value, onChange, namespace = 'default' 
           {text('proxy', 'Proxy', 'http://proxy:3128')}
           {text('jobset', 'Jobset', 'jobset id to join')}
           {tri('hindsight', 'Hindsight Memory')}
+          {tri('hindsightTurnSync', 'Per-Turn Hindsight Sync')}
           {text('hindsightBank', 'Hindsight Bank', 'bank id (default: project)')}
         </div>
       </CollapsibleSection>

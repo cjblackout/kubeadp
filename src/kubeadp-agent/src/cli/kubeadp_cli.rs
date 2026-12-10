@@ -41,6 +41,10 @@ pub struct KubeadpCli {
     #[arg(global = true, short = 'n', long)]
     pub namespace: Option<String>,
 
+    /// Target Agent name when proxying worker-plane verbs through the operator
+    #[arg(global = true, long)]
+    pub agent: Option<String>,
+
     #[command(subcommand)]
     pub command: TopCommand,
 }
@@ -62,6 +66,26 @@ pub enum TopCommand {
     Auth {
         #[command(subcommand)]
         command: AuthSubcommand,
+    },
+    /// Agent cluster-plane operations
+    Agent {
+        #[command(subcommand)]
+        command: AgentCommand,
+    },
+    /// CronJob cluster-plane operations
+    Cronjob {
+        #[command(subcommand)]
+        command: CronjobCommand,
+    },
+    /// AgentSession cluster-plane operations
+    Session {
+        #[command(subcommand)]
+        command: SessionCommand,
+    },
+    /// Team inspection operations
+    Team {
+        #[command(subcommand)]
+        command: TeamCommand,
     },
     /// Job lifecycle and inspection commands
     Job {
@@ -156,6 +180,54 @@ pub enum ContextCommand {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum AgentCommand {
+    /// Suspend an agent
+    Suspend { name: String },
+    /// Resume a suspended agent
+    Resume { name: String },
+    /// Enable share link for an agent
+    Share { name: String },
+    /// Disable share link for an agent
+    Unshare { name: String },
+    /// Refresh an agent's quota
+    QuotaRefresh { name: String },
+    /// Attach to an agent's terminal
+    Attach { name: String },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum CronjobCommand {
+    /// Trigger a cronjob immediately
+    Trigger { name: String },
+    /// Suspend a cronjob
+    Suspend { name: String },
+    /// Resume a cronjob
+    Resume { name: String },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SessionCommand {
+    /// Start a session
+    Start { name: String },
+    /// Stop a session
+    Stop { name: String },
+    /// Restart a session
+    Restart { name: String },
+    /// Print session logs
+    Logs { name: String },
+    /// Attach to a session's terminal
+    Attach { name: String },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum TeamCommand {
+    /// List teams in the namespace
+    Ls,
+    /// Describe a team
+    Describe { group: String },
+}
+
+#[derive(Debug, Subcommand)]
 pub enum AuthSubcommand {
     /// OIDC device-code login (stub)
     Login,
@@ -226,6 +298,10 @@ pub enum JobCommand {
 pub enum QuotaCommand {
     /// Show the antigravity quota
     Show(QuotaArgs),
+    /// Refresh an agent's quota via the operator
+    Refresh { agent: String },
+    /// Override quota for a job via the operator
+    Override { job: String },
 }
 
 #[derive(Debug, Subcommand)]
@@ -284,6 +360,9 @@ impl KubeadpCli {
             },
             TopCommand::Quota { command } => match command {
                 QuotaCommand::Show(a) => Commands::Quota(a),
+                QuotaCommand::Refresh { .. } | QuotaCommand::Override { .. } => {
+                    unreachable!("cluster quota commands handled before into_legacy_cli")
+                }
             },
             TopCommand::Worker { command } => match command {
                 WorkerCommand::Init(a) => Commands::Init(a),
@@ -300,7 +379,11 @@ impl KubeadpCli {
             | TopCommand::Describe(_)
             | TopCommand::List(_)
             | TopCommand::Config { .. }
-            | TopCommand::Auth { .. } => {
+            | TopCommand::Auth { .. }
+            | TopCommand::Agent { .. }
+            | TopCommand::Cronjob { .. }
+            | TopCommand::Session { .. }
+            | TopCommand::Team { .. } => {
                 unreachable!("cluster/config/auth commands are handled before into_legacy_cli")
             }
         };
@@ -363,14 +446,187 @@ impl KubeadpCli {
                     false,
                 )
             }
-            TopCommand::Job { .. } | TopCommand::Quota { .. } | TopCommand::Worker { .. } => {
-                let Some(remote_url) = self.global_opts.remote.clone() else {
-                    return Err(anyhow::anyhow!(
-                        "--remote <URL> (or AGENT_RUN_REMOTE) is required for worker-plane commands"
-                    ));
+            TopCommand::Agent { command } => {
+                let (server, ns) =
+                    resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
+                let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
+                let client = ClusterClient::new(&server, tok.clone());
+                match command {
+                    AgentCommand::Suspend { name } => {
+                        let v = client.post_json(
+                            &format!("/api/v1/namespaces/{}/agents/{}/suspend", ns, name),
+                            None,
+                        )?;
+                        println!("{}", serde_json::to_string_pretty(&v)?);
+                    }
+                    AgentCommand::Resume { name } => {
+                        let v = client.post_json(
+                            &format!("/api/v1/namespaces/{}/agents/{}/resume", ns, name),
+                            None,
+                        )?;
+                        println!("{}", serde_json::to_string_pretty(&v)?);
+                    }
+                    AgentCommand::Share { name } => {
+                        let v = client.post_json(
+                            &format!("/api/v1/namespaces/{}/agents/{}/share", ns, name),
+                            None,
+                        )?;
+                        println!("{}", serde_json::to_string_pretty(&v)?);
+                    }
+                    AgentCommand::Unshare { name } => {
+                        let v = client.delete_json(&format!(
+                            "/api/v1/namespaces/{}/agents/{}/share",
+                            ns, name
+                        ))?;
+                        println!("{}", serde_json::to_string_pretty(&v)?);
+                    }
+                    AgentCommand::QuotaRefresh { name } => {
+                        let v = client.post_json(
+                            &format!("/api/v1/namespaces/{}/agents/{}/quota/refresh", ns, name),
+                            None,
+                        )?;
+                        println!("{}", serde_json::to_string_pretty(&v)?);
+                    }
+                    AgentCommand::Attach { name } => {
+                        crate::cli::terminal::attach_terminal(
+                            &server,
+                            &format!("/api/v1/namespaces/{}/agents/{}/terminal", ns, name),
+                            tok.as_deref(),
+                        )?;
+                    }
+                }
+                Ok(())
+            }
+            TopCommand::Cronjob { command } => {
+                let (server, ns) =
+                    resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
+                let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
+                let client = ClusterClient::new(server, tok);
+                let (name, action) = match command {
+                    CronjobCommand::Trigger { name } => (name, "trigger"),
+                    CronjobCommand::Suspend { name } => (name, "suspend"),
+                    CronjobCommand::Resume { name } => (name, "resume"),
                 };
-                let legacy_cli = self.into_legacy_cli();
-                client::dispatch(&legacy_cli, &remote_url);
+                let v = client.post_json(
+                    &format!("/api/v1/namespaces/{}/cronjobs/{}/{}", ns, name, action),
+                    None,
+                )?;
+                println!("{}", serde_json::to_string_pretty(&v)?);
+                Ok(())
+            }
+            TopCommand::Session { command } => {
+                let (server, ns) =
+                    resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
+                let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
+                let client = ClusterClient::new(&server, tok.clone());
+                match command {
+                    SessionCommand::Start { name } => {
+                        let v = client.post_json(
+                            &format!("/api/v1/namespaces/{}/agentsessions/{}/start", ns, name),
+                            None,
+                        )?;
+                        println!("{}", serde_json::to_string_pretty(&v)?);
+                    }
+                    SessionCommand::Stop { name } => {
+                        let v = client.post_json(
+                            &format!("/api/v1/namespaces/{}/agentsessions/{}/stop", ns, name),
+                            None,
+                        )?;
+                        println!("{}", serde_json::to_string_pretty(&v)?);
+                    }
+                    SessionCommand::Restart { name } => {
+                        let v = client.post_json(
+                            &format!("/api/v1/namespaces/{}/agentsessions/{}/restart", ns, name),
+                            None,
+                        )?;
+                        println!("{}", serde_json::to_string_pretty(&v)?);
+                    }
+                    SessionCommand::Logs { name } => {
+                        let text = client.get_text(&format!(
+                            "/api/v1/namespaces/{}/agentsessions/{}/log",
+                            ns, name
+                        ))?;
+                        print!("{}", text);
+                    }
+                    SessionCommand::Attach { name } => {
+                        crate::cli::terminal::attach_terminal(
+                            &server,
+                            &format!("/api/v1/namespaces/{}/agentsessions/{}/terminal", ns, name),
+                            tok.as_deref(),
+                        )?;
+                    }
+                }
+                Ok(())
+            }
+            TopCommand::Team { command } => {
+                let (server, ns) =
+                    resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
+                let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
+                let client = ClusterClient::new(server, tok);
+                match command {
+                    TeamCommand::Ls => crate::cli::cluster::run_get(
+                        &client,
+                        ResourceKind::Teams,
+                        None,
+                        &ns,
+                        false,
+                        OutputFormat::Table,
+                        false,
+                    ),
+                    TeamCommand::Describe { group } => crate::cli::cluster::run_get(
+                        &client,
+                        ResourceKind::Teams,
+                        Some(&group),
+                        &ns,
+                        false,
+                        OutputFormat::Yaml,
+                        false,
+                    ),
+                }
+            }
+            TopCommand::Quota {
+                command: QuotaCommand::Refresh { agent },
+            } => {
+                let (server, ns) =
+                    resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
+                let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
+                let client = ClusterClient::new(server, tok);
+                let v = client.post_json(
+                    &format!("/api/v1/namespaces/{}/agents/{}/quota/refresh", ns, agent),
+                    None,
+                )?;
+                println!("{}", serde_json::to_string_pretty(&v)?);
+                Ok(())
+            }
+            TopCommand::Quota {
+                command: QuotaCommand::Override { job },
+            } => {
+                let (server, ns) =
+                    resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
+                let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
+                let client = ClusterClient::new(server, tok);
+                let v = client.post_json(
+                    &format!("/api/v1/namespaces/{}/jobs/{}/quota-override", ns, job),
+                    None,
+                )?;
+                println!("{}", serde_json::to_string_pretty(&v)?);
+                Ok(())
+            }
+            TopCommand::Job { .. } | TopCommand::Quota { .. } | TopCommand::Worker { .. } => {
+                if let Some(remote_url) = self.global_opts.remote.clone() {
+                    let legacy_cli = self.into_legacy_cli();
+                    client::dispatch(&legacy_cli, &remote_url);
+                }
+                let (server, ns) =
+                    resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
+                let agent_name = self.agent.as_deref().ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "--agent <NAME> is required when proxying worker-plane commands through the operator (or pass --remote <URL> for break-glass direct access)"
+                    )
+                })?;
+                let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
+                let client = ClusterClient::new(server, tok);
+                dispatch_worker_via_operator(&client, &ns, agent_name, self.command)
             }
         }
     }
@@ -490,6 +746,73 @@ fn run_auth_command(cmd: AuthSubcommand, flag_token: Option<&str>) -> anyhow::Re
             Ok(())
         }
     }
+}
+
+fn dispatch_worker_via_operator(
+    client: &ClusterClient,
+    ns: &str,
+    agent: &str,
+    command: TopCommand,
+) -> anyhow::Result<()> {
+    let base = format!("/api/v1/namespaces/{}/agents/{}/worker", ns, agent);
+    match command {
+        TopCommand::Quota {
+            command: QuotaCommand::Show(_),
+        } => {
+            let v = client.get_json(&format!("{}/quota", base))?;
+            println!("{}", serde_json::to_string_pretty(&v)?);
+        }
+        TopCommand::Worker { command } => match command {
+            WorkerCommand::Info(_) => {
+                let v = client.get_json(&format!("{}/info", base))?;
+                println!("{}", serde_json::to_string_pretty(&v)?);
+            }
+            WorkerCommand::Models(_) => {
+                let v = client.get_json(&format!("{}/models", base))?;
+                println!("{}", serde_json::to_string_pretty(&v)?);
+            }
+            WorkerCommand::Projects(_) => {
+                let v = client.get_json(&format!("{}/projects", base))?;
+                println!("{}", serde_json::to_string_pretty(&v)?);
+            }
+            WorkerCommand::Gc(_) => {
+                let v = client.post_json(&format!("{}/gc", base), None)?;
+                println!("{}", serde_json::to_string_pretty(&v)?);
+            }
+            WorkerCommand::Init(_) => {
+                let v = client.post_json(&format!("{}/init", base), None)?;
+                println!("{}", serde_json::to_string_pretty(&v)?);
+            }
+            WorkerCommand::Repair(_) => {
+                let v = client.post_json(&format!("{}/jobs/repair", base), None)?;
+                println!("{}", serde_json::to_string_pretty(&v)?);
+            }
+            WorkerCommand::Auth(_) | WorkerCommand::RemoteControl(_) | WorkerCommand::Jobset(_) => {
+                return Err(anyhow::anyhow!(
+                    "use --remote <URL> for interactive worker auth/remote-control/jobset commands"
+                ));
+            }
+        },
+        TopCommand::Job { command } => match *command {
+            JobCommand::List(_) => {
+                let v = client.get_json(&format!("{}/jobs", base))?;
+                println!("{}", serde_json::to_string_pretty(&v)?);
+            }
+            JobCommand::Start(args) => {
+                let cwd = std::env::current_dir()?;
+                let body = crate::cli::client::start_body(&args, &cwd)?;
+                let v = client.post_json(&format!("{}/jobs", base), Some(&body))?;
+                println!("{}", serde_json::to_string_pretty(&v)?);
+            }
+            _ => {
+                return Err(anyhow::anyhow!(
+                    "use --remote <URL> for this worker job command"
+                ));
+            }
+        },
+        _ => unreachable!(),
+    }
+    Ok(())
 }
 
 #[cfg(test)]

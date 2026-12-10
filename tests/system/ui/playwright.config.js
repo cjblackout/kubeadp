@@ -69,5 +69,20 @@ module.exports = defineConfig({
         isMobile: true,
       },
     },
+    ...(process.env.KUBEADP_OIDC_DASHBOARD_URL
+      ? [
+          {
+            name: 'oidc',
+            testMatch: /21-auth\.spec\.js$/,
+            use: {
+              baseURL: process.env.KUBEADP_OIDC_DASHBOARD_URL.replace(/\/+$/, ''),
+              viewport: { width: 1440, height: 900 },
+              colorScheme: 'light',
+              deviceScaleFactor: 1,
+              hasTouch: false,
+            },
+          },
+        ]
+      : []),
   ],
 });

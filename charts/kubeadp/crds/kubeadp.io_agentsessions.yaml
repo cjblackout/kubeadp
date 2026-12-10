@@ -165,6 +165,9 @@ spec:
               hindsight:
                 description: Hindsight configures Hindsight memory for this session.
                 properties:
+                  turnSync:
+                    description: TurnSync specifies whether per-turn Hindsight recall/retain is enabled (off by default).
+                    type: boolean
                   bank:
                     description: Bank is the Hindsight memory bank name.
                     maxLength: 64
