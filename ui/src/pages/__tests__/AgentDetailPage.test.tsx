@@ -308,15 +308,17 @@ describe('AgentDetailPage', () => {
     expect(screen.queryByText(/Ephemeral storage:/)).not.toBeInTheDocument();
   });
 
-  it('states clearly that storage is ephemeral when persistence is not configured', async () => {
+  it('shows default persistent PVCs when persistence overrides are not configured', async () => {
     renderAgentDetailPage('default', 'opencode-agent');
 
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: 'Storage' })).toBeInTheDocument();
     });
 
-    expect(screen.getByText(/Ephemeral storage:/)).toBeInTheDocument();
-    expect(screen.getByText(/lost when the server Pod restarts/)).toBeInTheDocument();
+    expect(screen.getByText(/opencode-agent-server-sessions/)).toBeInTheDocument();
+    expect(screen.getByText('1Gi')).toBeInTheDocument();
+    expect(screen.getByText(/opencode-agent-server-workspace/)).toBeInTheDocument();
+    expect(screen.getByText('10Gi')).toBeInTheDocument();
   });
 });
 

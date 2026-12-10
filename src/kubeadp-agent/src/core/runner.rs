@@ -17,8 +17,8 @@ use crate::core::hindsight::{
     should_retain,
 };
 use crate::core::hindsight_queue::{
-    deterministic_turn_document_id, fnv1a_64, redact_secrets, strip_all_recalled_blocks,
-    CliRetainExecutor, HindsightRetainQueue,
+    deterministic_turn_document_id, redact_secrets, strip_all_recalled_blocks, CliRetainExecutor,
+    HindsightRetainQueue,
 };
 use crate::core::hindsight_session::HindsightSessionState;
 use crate::core::job::{
@@ -1554,7 +1554,6 @@ pub fn retain_new_job_transcript(
             }
             sess.current_turn = next_turn;
             sess.retained_log_offset = log_content.len();
-            sess.retained_prefix_hash = Some(format!("{:016x}", fnv1a_64(log_content.as_bytes())));
             if let Err(e) = sess.save(&config.state_root) {
                 append_to_log_file(
                     log_path,

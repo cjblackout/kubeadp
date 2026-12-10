@@ -319,8 +319,8 @@ func TestBuildServerDeployment_NoPersistenceKeepsTempHome(t *testing.T) {
 		t.Fatal("server container not found")
 	}
 	for _, env := range c.Env {
-		if env.Name == "HOME" && env.Value != DefaultHomeDir {
-			t.Errorf("HOME must be the default %q without persistence, got %q", DefaultHomeDir, env.Value)
+		if env.Name == "HOME" && env.Value != ServerSessionHomePath {
+			t.Errorf("HOME must be %q with always-on persistence, got %q", ServerSessionHomePath, env.Value)
 		}
 	}
 }

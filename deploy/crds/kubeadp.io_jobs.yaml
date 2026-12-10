@@ -171,6 +171,9 @@ spec:
                 description: |-
                   AgentRef references a running Agent in the same namespace.
                   Exactly one of agentRef or templateRef must be set.
+                  It is immutable once set: a Job stays bound to the Agent that
+                  ran it (it matters most for attached jobs, whose lifecycle
+                  follows that Agent).
                 properties:
                   name:
                     description: Name of the Agent.
@@ -178,6 +181,9 @@ spec:
                 required:
                 - name
                 type: object
+                x-kubernetes-validations:
+                - message: agentRef is immutable
+                  rule: self == oldSelf
               attach:
                 description: |-
                   Attach binds this Job to a job that already exists on the Agent's worker

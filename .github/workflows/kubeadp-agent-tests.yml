@@ -117,8 +117,9 @@ jobs:
       - name: Install pinned opencode release
         run: |
           set -euo pipefail
-          OPENCODE_VERSION="$(grep -E '^OPENCODE_VERSION' agents/Makefile | awk -F'?=' '{print $2}' | tr -d '[:space:]')"
+          OPENCODE_VERSION="$(sed -n 's/^OPENCODE_VERSION[[:space:]]*?=[[:space:]]*//p' agents/Makefile | tr -d '[:space:]')"
           URL="https://github.com/anomalyco/opencode/releases/download/v${OPENCODE_VERSION}/opencode-linux-x64.tar.gz"
+          echo "OPENCODE_VERSION=${OPENCODE_VERSION}"
           echo "Downloading OpenCode v${OPENCODE_VERSION} from ${URL}..."
           curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors "${URL}" -o "${RUNNER_TEMP}/opencode.tar.gz"
           mkdir -p "${RUNNER_TEMP}/bin"

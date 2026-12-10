@@ -175,24 +175,27 @@ func ServerWorkspacePVCName(agentName string) string {
 }
 
 // BuildServerWorkspacePVC creates a PersistentVolumeClaim for workspace persistence.
-// Returns (nil, nil) if workspace persistence is not configured.
+// BuildServerWorkspacePVC creates a PersistentVolumeClaim for workspace persistence.
 func BuildServerWorkspacePVC(agent *kubeadpv1alpha1.Agent) (*corev1.PersistentVolumeClaim, error) {
-	if agent.Spec.Persistence == nil ||
-		agent.Spec.Persistence.Workspace == nil {
-		return nil, nil
+	var vol *kubeadpv1alpha1.VolumePersistence
+	if agent.Spec.Persistence != nil && agent.Spec.Persistence.Workspace != nil {
+		vol = agent.Spec.Persistence.Workspace
+	} else {
+		vol = &kubeadpv1alpha1.VolumePersistence{}
 	}
-	return buildServerPVC(agent, agent.Spec.Persistence.Workspace,
+	return buildServerPVC(agent, vol,
 		ServerWorkspacePVCName(agent.Name), DefaultWorkspacePVCSize, "workspace")
 }
 
 // BuildServerSessionPVC creates a PersistentVolumeClaim for session data persistence.
-// Returns (nil, nil) if session persistence is not configured.
 func BuildServerSessionPVC(agent *kubeadpv1alpha1.Agent) (*corev1.PersistentVolumeClaim, error) {
-	if agent.Spec.Persistence == nil ||
-		agent.Spec.Persistence.Sessions == nil {
-		return nil, nil
+	var vol *kubeadpv1alpha1.VolumePersistence
+	if agent.Spec.Persistence != nil && agent.Spec.Persistence.Sessions != nil {
+		vol = agent.Spec.Persistence.Sessions
+	} else {
+		vol = &kubeadpv1alpha1.VolumePersistence{}
 	}
-	return buildServerPVC(agent, agent.Spec.Persistence.Sessions,
+	return buildServerPVC(agent, vol,
 		ServerSessionPVCName(agent.Name), DefaultSessionPVCSize, "session")
 }
 
@@ -302,14 +305,9 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		containerImage = agentCfg.executorImage
 		initPrefix = OpenCodeSymlinkCmd
 	}
-	// When session persistence is enabled the opencode engine writes its state
-	// (~/.config/opencode, node_modules, DB) under HOME; point HOME into the
-	// session PVC so that state survives pod restarts instead of being wiped
-	// from the ephemeral /tmp.
-	sessionPersistence := agent.Spec.Persistence != nil && agent.Spec.Persistence.Sessions != nil
-	if sessionPersistence {
-		homeDir = ServerSessionHomePath
-	}
+	// Point HOME into the session PVC so that opencode engine state
+	// (~/.config/opencode, node_modules, DB) survives pod restarts.
+	homeDir = ServerSessionHomePath
 	envVars := []corev1.EnvVar{
 		{Name: "HOME", Value: homeDir},
 		{Name: "SHELL", Value: DefaultShell},
@@ -463,14 +461,9 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 
 	// Build volumes
 	workspaceVolumeSource := corev1.VolumeSource{
-		EmptyDir: &corev1.EmptyDirVolumeSource{},
-	}
-	if agent.Spec.Persistence != nil && agent.Spec.Persistence.Workspace != nil {
-		workspaceVolumeSource = corev1.VolumeSource{
-			PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
-				ClaimName: ServerWorkspacePVCName(agent.Name),
-			},
-		}
+		PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
+			ClaimName: ServerWorkspacePVCName(agent.Name),
+		},
 	}
 
 	volumes := []corev1.Volume{
@@ -496,40 +489,24 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		},
 	}
 
-	// Add session persistence volume if configured. The kubeadp-agent worker
-	// persists ALL of its state (config.toml, state.sqlite, job
-	// metadata/logs, a2a-inbox, opencode serve state) under AGENT_RUN_STATE_ROOT,
-	// which is set to ServerSessionMountPath, so the PVC already carries every
-	// worker artifact; no separate OPENCODE_DB is needed any longer. HOME is
-	// pointed at ServerSessionHomePath on the same PVC so the opencode engine's
-	// own data (~/.config/opencode, node_modules, DB) survives restarts too.
-	if sessionPersistence {
-		volumes = append(volumes, corev1.Volume{
-			Name: ServerSessionVolumeName,
-			VolumeSource: corev1.VolumeSource{
-				PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
-					ClaimName: ServerSessionPVCName(agent.Name),
-				},
+	// Add session persistence volume. The kubeadp-agent worker persists ALL of
+	// its state (config.toml, state.sqlite, job metadata/logs, a2a-inbox,
+	// opencode serve state) under AGENT_RUN_STATE_ROOT, which is set to
+	// ServerSessionMountPath, so the PVC carries every worker artifact.
+	// HOME is pointed at ServerSessionHomePath on the same PVC so the opencode
+	// engine's own data (~/.config/opencode, node_modules, DB) survives restarts.
+	volumes = append(volumes, corev1.Volume{
+		Name: ServerSessionVolumeName,
+		VolumeSource: corev1.VolumeSource{
+			PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
+				ClaimName: ServerSessionPVCName(agent.Name),
 			},
-		})
-		volumeMounts = append(volumeMounts, corev1.VolumeMount{
-			Name:      ServerSessionVolumeName,
-			MountPath: ServerSessionMountPath,
-		})
-	} else {
-		// Without session persistence the worker still needs a writable state
-		// directory (AGENT_RUN_STATE_ROOT), so use an emptyDir.
-		volumes = append(volumes, corev1.Volume{
-			Name: ServerSessionVolumeName,
-			VolumeSource: corev1.VolumeSource{
-				EmptyDir: &corev1.EmptyDirVolumeSource{},
-			},
-		})
-		volumeMounts = append(volumeMounts, corev1.VolumeMount{
-			Name:      ServerSessionVolumeName,
-			MountPath: ServerSessionMountPath,
-		})
-	}
+		},
+	})
+	volumeMounts = append(volumeMounts, corev1.VolumeMount{
+		Name:      ServerSessionVolumeName,
+		MountPath: ServerSessionMountPath,
+	})
 
 	// Add kubeadp auth secret volume and mount
 	kubeadpSecretVolume := corev1.Volume{
@@ -798,10 +775,7 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 	// explicit executorImage is used, kubeadp-init provisions /tools with the
 	// binaries and the symlink makes /tools/opencode discoverable.
 	hasContextInit := len(ctxFileMounts) > 0 || len(ctxDirMounts) > 0
-	var homeInitDirs []string
-	if sessionPersistence {
-		homeInitDirs = append(homeInitDirs, homeDir)
-	}
+	homeInitDirs := []string{homeDir}
 	agentCfg.config = withDefaultOpenCodeDisabledProviders(agentCfg.config, agentCfg.engine)
 	var command []string
 	if !configIsEmpty(agentCfg.config) && !hasContextInit {
@@ -972,16 +946,14 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 	if agentCfg.podSpec != nil {
 		podSC = agentCfg.podSpec.PodSecurityContext
 	}
-	hasPVC := agent.Spec.Persistence != nil && (agent.Spec.Persistence.Workspace != nil || agent.Spec.Persistence.Sessions != nil)
-	podSpec.SecurityContext = defaultPodSecurityContextForPVC(podSC, hasPVC)
+	podSpec.SecurityContext = defaultPodSecurityContextForPVC(podSC, true)
 
 	// Single replica for now (simplicity)
 	replicas := int32(1)
 
 	// ReadWriteOnce volumes cannot be mounted by an old and a new pod at once.
-	strategy := appsv1.DeploymentStrategy{}
-	if agent.Spec.Persistence != nil {
-		strategy.Type = appsv1.RecreateDeploymentStrategyType
+	strategy := appsv1.DeploymentStrategy{
+		Type: appsv1.RecreateDeploymentStrategyType,
 	}
 
 	return &appsv1.Deployment{

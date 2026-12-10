@@ -392,6 +392,8 @@ struct StartRequest {
     project: String,
     prompt: String,
     #[serde(default)]
+    idempotency_key: Option<String>,
+    #[serde(default)]
     git_ref: Option<String>,
     #[serde(default)]
     model: Option<String>,
@@ -846,6 +848,7 @@ async fn start_job(
     let args = StartArgs {
         project: req.project,
         prompt: req.prompt,
+        idempotency_key: req.idempotency_key,
         git_ref: req.git_ref,
         model: req.model,
         effort: req.effort,

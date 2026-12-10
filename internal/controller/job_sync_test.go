@@ -465,12 +465,63 @@ func TestParseDiffStatVariants(t *testing.T) {
 	}
 }
 
+func TestAgentWorkerReachableConditionGatesJobProbe(t *testing.T) {
+	fw, scheme, objs := lifecycleFixture(t)
+	// The worker is up and the job exists, but the Agent's WorkerReachable
+	// condition (owned by worker_sync) says unreachable. The Job controller must
+	// NOT probe the worker directly; it must defer to the condition and surface
+	// its own WorkerReachable=False.
+	fw.AddJob(&kubeadp.Job{JobID: "w-1", Status: "running", Engine: "antigravity"})
+
+	agent := objs[0].(*kubeadpv1alpha1.Agent)
+	agent.Status.Conditions = []metav1.Condition{
+		{
+			Type:               kubeadpv1alpha1.ConditionTypeWorkerReachable,
+			Status:             metav1.ConditionFalse,
+			Reason:             kubeadpv1alpha1.ReasonWorkerUnreachable,
+			LastTransitionTime: metav1.NewTime(time.Now().Add(-time.Minute)),
+		},
+	}
+
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "j-gated", Namespace: "default"},
+		Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase: kubeadpv1alpha1.JobPhaseRunning,
+			JobID: "w-1",
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{
+				Status: "running",
+				BootID: "boot-1",
+			},
+		},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).WithObjects(append(objs, job)...).Build()
+	r := &JobReconciler{Client: cl, Scheme: scheme}
+
+	if _, err := r.syncWorkerJob(context.Background(), job); err != nil {
+		t.Fatalf("syncWorkerJob error: %v", err)
+	}
+	got := getTestJob(t, cl, "j-gated")
+	// The job's own WorkerReachable condition must be False, derived from the
+	// Agent condition, with the deferral message.
+	c := meta.FindStatusCondition(got.Status.Conditions, kubeadpv1alpha1.ConditionTypeWorkerReachable)
+	if c == nil || c.Status != metav1.ConditionFalse {
+		t.Fatalf("expected WorkerReachable=False on job, got %+v", c)
+	}
+	if !strings.Contains(c.Message, "agent reports worker unreachable") {
+		t.Fatalf("expected deferral message in condition, got %q", c.Message)
+	}
+	// Crucially the worker status must NOT be mirrored from the worker (no probe).
+	if got.Status.Worker != nil && got.Status.Worker.Engine != "" {
+		t.Fatalf("worker state should not be mirrored while agent reports unreachable: %+v", got.Status.Worker)
+	}
+}
+
 func TestUnreachableWorkerBeyondGraceMarksJobLostWhenPersistenceOff(t *testing.T) {
 	fw, scheme, objs := lifecycleFixture(t)
 	agent := objs[0].(*kubeadpv1alpha1.Agent)
 	agent.Status.Ready = false   // Agent not ready
 	agent.Spec.Persistence = nil // No persistence
-
 	job := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: "j-unreach", Namespace: "default"},
 		Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},

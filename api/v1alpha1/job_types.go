@@ -328,7 +328,10 @@ type JobSpec struct {
 
 	// AgentRef references a running Agent in the same namespace.
 	// Exactly one of agentRef or templateRef must be set.
+	// It is immutable once set: a Job stays bound to the Agent that ran it
+	// (it matters most for attached jobs, whose lifecycle follows that Agent).
 	// +optional
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="agentRef is immutable"
 	AgentRef *AgentReference `json:"agentRef,omitempty"`
 
 	// TemplateRef references an AgentTemplate in the same namespace.

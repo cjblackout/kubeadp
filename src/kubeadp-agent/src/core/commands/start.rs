@@ -180,6 +180,37 @@ fn insert_new_or_cleanup(
 }
 
 pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
+    if let Some(key) = args.idempotency_key.as_deref().filter(|k| !k.is_empty()) {
+        if let Ok(conn) = crate::core::job::open_state_db(&config.state_root) {
+            if let Ok((existing_job_id, existing_pid, existing_worktree)) = conn.query_row(
+                "SELECT job_id, pid, worktree_path FROM jobs WHERE idempotency_key = ?1",
+                rusqlite::params![key],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, Option<i64>>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                },
+            ) {
+                let mut output = CommandOutput::new(Value::Null);
+                output.push_out(format!(
+                    "Job '{}' already started (idempotent).",
+                    existing_job_id
+                ));
+                output.data = json!({
+                    "job_id": existing_job_id,
+                    "pid": existing_pid,
+                    "worktree_path": existing_worktree,
+                    "log_path": JobMetadata::log_path(&config.state_root, &existing_job_id)
+                        .to_string_lossy()
+                        .to_string(),
+                });
+                return Ok(output);
+            }
+        }
+    }
+
     // 1. Resolve bank upfront:
     // Precedence: explicit per-job override (--hindsight-bank) > project name > config/env hindsight_bank global fallback only when job has no project.
     // An explicit bank is validated and rejected when invalid (never silently
@@ -631,6 +662,13 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
             &worktree_path,
             is_external_worktree,
         )?;
+        if let Some(key) = args.idempotency_key.as_deref().filter(|k| !k.is_empty()) {
+            let conn = crate::core::job::open_state_db(&config.state_root)?;
+            conn.execute(
+                "UPDATE jobs SET idempotency_key = ?1 WHERE job_id = ?2",
+                rusqlite::params![key, meta.job_id],
+            )?;
+        }
     }
 
     // 10. Launch detached in background
@@ -826,6 +864,7 @@ mod tests {
 
         // 1. Literal empty string prompt
         let args_empty = StartArgs {
+            idempotency_key: None,
             project: "test-repo".to_string(),
             prompt: "".to_string(),
             ..Default::default()
@@ -835,6 +874,7 @@ mod tests {
 
         // 2. Whitespace-only string prompt
         let args_whitespace = StartArgs {
+            idempotency_key: None,
             project: "test-repo".to_string(),
             prompt: "   \t\n  ".to_string(),
             ..Default::default()
@@ -846,6 +886,7 @@ mod tests {
         let empty_prompt_file = temp_dir.path().join("empty_prompt.txt");
         fs::write(&empty_prompt_file, "   \n\n\t  ").unwrap();
         let args_file = StartArgs {
+            idempotency_key: None,
             project: "test-repo".to_string(),
             prompt: format!("@{}", empty_prompt_file.display()),
             ..Default::default()
@@ -1087,6 +1128,7 @@ mod tests {
         };
 
         let args = StartArgs {
+            idempotency_key: None,
             project: "test-repo".to_string(),
             prompt: "do something".to_string(),
             from_patch: Some(std::path::PathBuf::from("/nonexistent/missing.patch")),
@@ -1142,6 +1184,7 @@ mod tests {
         };
 
         let args = StartArgs {
+            idempotency_key: None,
             project: "test-repo".to_string(),
             prompt: "do something".to_string(),
             from_patch: Some(patch_path),
@@ -1200,6 +1243,7 @@ mod tests {
             };
 
             let args = StartArgs {
+                idempotency_key: None,
                 project: "test-repo".to_string(),
                 prompt: "do something".to_string(),
                 ..Default::default()
@@ -1250,6 +1294,7 @@ mod tests {
         };
 
         let args = StartArgs {
+            idempotency_key: None,
             project: "test-repo".to_string(),
             prompt: "do something".to_string(),
             ..Default::default()
@@ -1313,6 +1358,7 @@ mod tests {
         };
 
         let args = StartArgs {
+            idempotency_key: None,
             project: "test-repo".to_string(),
             prompt: "do something".to_string(),
             hindsight: Some(HindsightFlag::Off),
@@ -1381,6 +1427,7 @@ mod tests {
         };
 
         let args = StartArgs {
+            idempotency_key: None,
             project: "test-repo".to_string(),
             prompt: "do something".to_string(),
             hindsight: Some(HindsightFlag::On),
@@ -1626,6 +1673,7 @@ mod tests {
         locker.execute_batch("BEGIN IMMEDIATE;").unwrap();
 
         let args = StartArgs {
+            idempotency_key: None,
             project: "test-repo".to_string(),
             prompt: "do something".to_string(),
             ..Default::default()
@@ -1683,6 +1731,7 @@ mod tests {
         };
 
         let args = StartArgs {
+            idempotency_key: None,
             project: "test-repo".to_string(),
             prompt: "do something".to_string(),
             ..Default::default()
@@ -1731,6 +1780,7 @@ mod tests {
         };
 
         let args = StartArgs {
+            idempotency_key: None,
             project: "test-repo".to_string(),
             prompt: "x".repeat(crate::core::runner::PROMPT_ARGV_MAX_BYTES + 1),
             ..Default::default()
@@ -1815,6 +1865,7 @@ mod tests {
         };
 
         let args = StartArgs {
+            idempotency_key: None,
             project: "test-repo".to_string(),
             prompt: "small prompt".to_string(),
             hindsight: Some(HindsightFlag::On),
@@ -1886,6 +1937,7 @@ mod tests {
 
         let prompt = "a long prompt that must not be the recall query";
         let args = StartArgs {
+            idempotency_key: None,
             project: "test-repo".to_string(),
             prompt: prompt.to_string(),
             hindsight: Some(HindsightFlag::On),
@@ -1964,6 +2016,7 @@ mod tests {
 
         // 1. Whitespace-only query: typed empty error.
         let args_empty = StartArgs {
+            idempotency_key: None,
             project: "test-repo".to_string(),
             prompt: "do something".to_string(),
             hindsight_query: Some("   ".to_string()),
@@ -1978,6 +2031,7 @@ mod tests {
 
         // 2. Over-long query: typed too-long error stating the limit.
         let args_long = StartArgs {
+            idempotency_key: None,
             project: "test-repo".to_string(),
             prompt: "do something".to_string(),
             hindsight_query: Some("x".repeat(2001)),
@@ -1992,6 +2046,7 @@ mod tests {
 
         // 3. `--hindsight off` + query: typed conflict error.
         let args_off = StartArgs {
+            idempotency_key: None,
             project: "test-repo".to_string(),
             prompt: "do something".to_string(),
             hindsight: Some(HindsightFlag::Off),
@@ -2045,6 +2100,7 @@ mod tests {
         };
 
         let args = StartArgs {
+            idempotency_key: None,
             project: "test-repo".to_string(),
             prompt: "do something".to_string(),
             hindsight_query: Some("q".to_string()),
@@ -2129,6 +2185,7 @@ mod tests {
         };
 
         let args = StartArgs {
+            idempotency_key: None,
             project: "test-repo".to_string(),
             prompt: "do something".to_string(),
             hindsight: Some(HindsightFlag::On),

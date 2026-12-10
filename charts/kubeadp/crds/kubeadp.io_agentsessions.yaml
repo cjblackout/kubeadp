@@ -352,12 +352,24 @@ spec:
                   warm-up.
                 type: boolean
               hindsightBank:
-                description: HindsightBank is the effective Hindsight memory bank for
-                  this session.
+                description: HindsightBank is the effective Hindsight memory bank
+                  for this session.
                 type: string
               hindsightBankSource:
                 description: HindsightBankSource indicates where HindsightBank was
                   resolved from (explicit, project, agent, worker).
+                type: string
+              lastAppliedInstructions:
+                description: |-
+                  LastAppliedInstructions records the instructions selector the orchestrator
+                  pod last rolled with for this session (encoded as name|key|optional). A
+                  spec.instructions change that differs from it requires an orchestrator pod roll.
+                type: string
+              lastAppliedRepo:
+                description: |-
+                  LastAppliedRepo records the repository the orchestrator pod last rolled
+                  with for this session (encoded as url|ref|secret). A spec.repo change
+                  that differs from it requires an orchestrator pod roll.
                 type: string
               lastExitReason:
                 description: LastExitReason describes the exit code or signal from

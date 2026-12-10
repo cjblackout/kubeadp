@@ -254,6 +254,18 @@ type AgentSessionStatus struct {
 	// +optional
 	ConfigHash string `json:"configHash,omitempty"`
 
+	// LastAppliedRepo records the repository the orchestrator pod last rolled
+	// with for this session (encoded as url|ref|secret). A spec.repo change
+	// that differs from it requires an orchestrator pod roll.
+	// +optional
+	LastAppliedRepo string `json:"lastAppliedRepo,omitempty"`
+
+	// LastAppliedInstructions records the instructions selector the orchestrator
+	// pod last rolled with for this session (encoded as name|key|optional). A
+	// spec.instructions change that differs from it requires an orchestrator pod roll.
+	// +optional
+	LastAppliedInstructions string `json:"lastAppliedInstructions,omitempty"`
+
 	// Conditions represent the latest available observations of the session's state.
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`

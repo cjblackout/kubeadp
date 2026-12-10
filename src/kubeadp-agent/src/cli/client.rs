@@ -2299,6 +2299,7 @@ mod tests {
 
     fn start_args() -> StartArgs {
         StartArgs {
+            idempotency_key: None,
             project: "proj".to_string(),
             prompt: "add a test".to_string(),
             ..Default::default()

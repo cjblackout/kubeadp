@@ -55,8 +55,17 @@ func (r *AgentReconciler) reconcileRepoSync(ctx context.Context, agent *kubeadpv
 
 // sessionsOf lists the AgentSessions of an Agent.
 func (r *AgentReconciler) sessionsOf(ctx context.Context, agent *kubeadpv1alpha1.Agent) ([]kubeadpv1alpha1.AgentSession, error) {
+	return listSessionsForAgent(ctx, r.Client, agent)
+}
+
+// listSessionsForAgent lists the usable AgentSessions of an Agent: sessions in
+// its namespace that reference it, are not being deleted and pass grant
+// validation. It is shared between the Agent reconciler (which renders the
+// orchestrator config) and the AgentSession reconciler (which needs the same
+// session set to decide whether an instructions change has rolled the pod).
+func listSessionsForAgent(ctx context.Context, c client.Client, agent *kubeadpv1alpha1.Agent) ([]kubeadpv1alpha1.AgentSession, error) {
 	var list kubeadpv1alpha1.AgentSessionList
-	if err := r.List(ctx, &list, client.InNamespace(agent.Namespace)); err != nil {
+	if err := c.List(ctx, &list, client.InNamespace(agent.Namespace)); err != nil {
 		return nil, fmt.Errorf("failed to list AgentSessions: %w", err)
 	}
 	var out []kubeadpv1alpha1.AgentSession
@@ -103,6 +112,16 @@ func (r *AgentReconciler) reconcileOrchestrator(ctx context.Context, agent *kube
 // instructionsHash hashes the instruction files so that a change of the
 // user-owned ConfigMaps rolls the Deployment.
 func (r *AgentReconciler) instructionsHash(ctx context.Context, agent *kubeadpv1alpha1.Agent, sessions []kubeadpv1alpha1.AgentSession) (string, error) {
+	return computeInstructionsHash(ctx, r.Client, agent, sessions)
+}
+
+// computeInstructionsHash hashes the instruction files a session can influence:
+// a change of the user-owned ConfigMaps or of the per-session instructions
+// selector rolls the orchestrator Deployment. It is shared between the Agent
+// reconciler (which stamps the hash on the pod template) and the AgentSession
+// reconciler (which waits for that stamp before live-applying a session whose
+// instructions selector changed).
+func computeInstructionsHash(ctx context.Context, c client.Reader, agent *kubeadpv1alpha1.Agent, sessions []kubeadpv1alpha1.AgentSession) (string, error) {
 	sources := instructionSources(agent, sessions)
 	if len(sources) == 0 {
 		return "", nil
@@ -111,7 +130,7 @@ func (r *AgentReconciler) instructionsHash(ctx context.Context, agent *kubeadpv1
 	for _, s := range sources {
 		var cm corev1.ConfigMap
 		name := s.ConfigMap.Name
-		if err := r.Get(ctx, client.ObjectKey{Namespace: agent.Namespace, Name: name}, &cm); err != nil {
+		if err := c.Get(ctx, client.ObjectKey{Namespace: agent.Namespace, Name: name}, &cm); err != nil {
 			if !apierrors.IsNotFound(err) {
 				return "", fmt.Errorf("failed to get instructions ConfigMap %q: %w", name, err)
 			}
@@ -201,16 +220,10 @@ func (r *AgentReconciler) reconcileOrchestratorComponentStatus(ctx context.Conte
 	}
 	st.Services = services
 
-	var pvcs []string
-	if agent.Spec.Persistence != nil {
-		if agent.Spec.Persistence.Sessions != nil {
-			pvcs = append(pvcs, ServerSessionPVCName(agent.Name))
-		}
-		if agent.Spec.Persistence.Workspace != nil {
-			pvcs = append(pvcs, ServerWorkspacePVCName(agent.Name))
-		}
+	st.PVCs = []string{
+		ServerSessionPVCName(agent.Name),
+		ServerWorkspacePVCName(agent.Name),
 	}
-	st.PVCs = pvcs
 
 	now := metav1.Now()
 	st.ObservedAt = now

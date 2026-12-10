@@ -108,6 +108,16 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 	}
 	meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{Type: SessionConditionAgentReady, Status: metav1.ConditionTrue, Reason: "Orchestrator", Message: "Agent is an orchestrator", ObservedGeneration: session.Generation})
 
+	// The Agent's WorkerReachable condition (owned by worker_sync) is the single
+	// reachability source for the session controller. Until the Agent reports its
+	// worker reachable, surface a clear status and requeue instead of hammering
+	// the worker with live apply / start / stop calls. An absent condition is
+	// treated as unknown so agent startup never regresses.
+	if cond := meta.FindStatusCondition(agent.Status.Conditions, kubeadpv1alpha1.ConditionTypeWorkerReachable); cond != nil && cond.Status == metav1.ConditionFalse {
+		return pending(SessionConditionSupervised, metav1.ConditionFalse, kubeadpv1alpha1.ReasonWorkerUnreachable,
+			"Agent worker is unreachable (WorkerReachable condition is False); retrying once the worker responds", 10*time.Second)
+	}
+
 	if err := ValidateSessionGrants(&session.Spec); err != nil {
 		return pending(SessionConditionConfigValid, metav1.ConditionFalse, "InvalidGrants", err.Error(), 0)
 	}

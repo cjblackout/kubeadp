@@ -411,18 +411,6 @@ export const AgentQuotaPanel: React.FC<AgentQuotaPanelProps> = ({ agent, legacyQ
     },
   });
 
-  const autoRefreshedKeyRef = React.useRef<string | null>(null);
-  const agentKey = `${agent.namespace}/${agent.name}`;
-  const supportsQuotaRefresh =
-    (agent.workerStatus?.capabilities as Record<string, unknown> | undefined)?.quota !== false;
-
-  React.useEffect(() => {
-    if (!supportsQuotaRefresh) return;
-    if (autoRefreshedKeyRef.current === agentKey) return;
-    autoRefreshedKeyRef.current = agentKey;
-    refreshMutation.mutate();
-  }, [agentKey, supportsQuotaRefresh]);
-
   return (
     <div>
       {refreshError && (

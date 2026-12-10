@@ -44,6 +44,7 @@ type JobLiveness struct {
 type StartRequest struct {
 	Project          string   `json:"project"`
 	Prompt           string   `json:"prompt"`
+	IdempotencyKey   string   `json:"idempotency_key,omitempty"`
 	GitRef           string   `json:"git_ref,omitempty"`
 	Model            string   `json:"model,omitempty"`
 	Effort           string   `json:"effort,omitempty"`

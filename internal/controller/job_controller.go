@@ -269,7 +269,7 @@ func (r *JobReconciler) reconcileJob(ctx context.Context, job *kubeadpv1alpha1.J
 	// This can happen if context processing failed after Phase was set to Running
 	// and the status update to Failed encountered a conflict
 	if job.Status.Phase == "" ||
-		(job.Status.Phase == kubeadpv1alpha1.JobPhaseRunning && job.Status.PodName == "") {
+		(job.Status.Phase == kubeadpv1alpha1.JobPhaseRunning && job.Status.PodName == "" && (job.Spec.AgentRef == nil || job.Status.JobID == "")) {
 		return r.initializeJob(ctx, job)
 	}
 
@@ -617,8 +617,8 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 		log.Info("pre-occupied capacity slot", "job", job.Name, "ref", refName)
 	}
 
-	if serverURL != "" {
-		log.Info("Creating Pod for agentRef Job", "serverURL", serverURL)
+	if job.Spec.AgentRef != nil {
+		return r.submitJobToWorker(ctx, job, cfg)
 	}
 
 	// Generate Pod name
@@ -1946,6 +1946,8 @@ func (r *JobReconciler) handleStop(ctx context.Context, job *kubeadpv1alpha1.Job
 			return ctrl.Result{}, err
 		}
 		log.Info("deleted pod for stopped job", "pod", job.Status.PodName)
+	} else if job.Spec.AgentRef != nil && job.Status.JobID != "" {
+		r.killWorkerJob(ctx, job)
 	}
 
 	// Update Job status to Completed with Stopped condition
@@ -2012,6 +2014,8 @@ func (r *JobReconciler) handleTimeout(ctx context.Context, job *kubeadpv1alpha1.
 			return ctrl.Result{}, err
 		}
 		log.Info("deleted pod for timed out job", "pod", job.Status.PodName)
+	} else if job.Spec.AgentRef != nil && job.Status.JobID != "" {
+		r.killWorkerJob(ctx, job)
 	}
 
 	// Update Job status to Completed with Stopped condition (reason: Timeout)

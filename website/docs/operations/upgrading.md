@@ -18,6 +18,11 @@ This document describes how to upgrade kubeadp on an existing cluster.
 
 The API group is `kubeadp.io` (`kubeadp.io/v1alpha1`). Resources that were created under a previous API group are different objects: the controller does not read them. Re-apply your manifests with `apiVersion: kubeadp.io/v1alpha1` and the `kubeadp.io/...` annotations and labels, check the new resources, and delete the CRDs of the previous group afterwards (deleting a CRD deletes every object of that kind). RBAC rules and GitOps manifests that name the group change with it.
 
+## Upgrading to 2026.12.1
+
+- **Agents are always persistent**: Every Agent (worker and orchestrator) now unconditionally receives both `sessions` (default `1Gi`) and `workspace` (default `10Gi`) PVCs using the cluster default `StorageClass` (unless overridden in `spec.persistence`). Existing Agents that previously ran without `spec.persistence` will have these PVCs created on upgrade and their Deployment rolled with `Recreate` strategy. Any data previously stored in ephemeral `emptyDir` volumes is not migrated to the new PVCs; git contexts are re-cloned into the new workspace PVC by `git-init`.
+- **Direct worker submission for `agentRef` Jobs**: The controller now submits `agentRef` Jobs directly to the Agent's worker API using the Job UID as an idempotency key, without creating a submit Pod (`status.podName` remains empty). `templateRef` Jobs are unchanged and still run in their own ephemeral Pod.
+
 ## Migrating from the kubeopencode.io releases (fork.14 to fork.21) to kubeadp.io (breaking)
 
 This release renames every public name from `kubeopencode` to `kubeadp`. The old and the new API group do not share objects: a cluster cannot be upgraded in place with `helm upgrade`. Run the two releases side by side and move the objects over.

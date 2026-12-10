@@ -109,15 +109,6 @@ function AgentCreatePage() {
     [allTemplatesData]
   );
 
-  // Derive namespace from template selection, or fall back to global
-  const namespace = useMemo(() => {
-    if (selectedTemplate) {
-      const ns = selectedTemplate.split('/')[0];
-      if (ns) return ns;
-    }
-    return isAllNamespaces ? 'default' : globalNamespace;
-  }, [selectedTemplate, globalNamespace, isAllNamespaces]);
-
   // Fetch template details when selected to show inherited values
   const templateParts = selectedTemplate.split('/');
   const { data: templateDetail } = useQuery({
@@ -135,10 +126,10 @@ function AgentCreatePage() {
     }
   }, [searchParams]);
 
-  // When template changes, clear overrides so inherited values show through
+  // With a template, clear overrides so inherited values show through; without one, keep the defaults
   useEffect(() => {
-    setWorkspaceDir('');
-    setServiceAccountName('');
+    setWorkspaceDir(selectedTemplate ? '' : '/workspace');
+    setServiceAccountName(selectedTemplate ? '' : 'default');
     setKubeadpImage('');
     setExecutorImage('');
   }, [selectedTemplate]);
@@ -805,7 +796,8 @@ function AgentCreatePage() {
               </Link>
               <button
                 type="submit"
-                disabled={createMutation.isPending}
+                disabled={!isValid || createMutation.isPending}
+                title={!isValid ? missingReason : undefined}
                 className="px-5 py-2.5 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
               >
                 {createMutation.isPending ? 'Creating...' : 'Create Agent'}

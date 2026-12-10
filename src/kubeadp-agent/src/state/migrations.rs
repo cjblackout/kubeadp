@@ -690,7 +690,36 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "usage_ledger retry_count column",
         apply: usage_ledger_retry_count_v10,
     },
+    Migration {
+        version: 11,
+        name: "jobs idempotency_key column",
+        apply: jobs_idempotency_key_v11,
+    },
 ];
+
+fn jobs_idempotency_key_v11(conn: &Connection) -> Result<()> {
+    let columns: Vec<String> = {
+        let mut stmt = conn
+            .prepare("PRAGMA table_info(jobs)")
+            .context("Failed to inspect the jobs table")?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(1))
+            .context("Failed to read the jobs table columns")?;
+        rows.filter_map(|r| r.ok()).collect()
+    };
+    if !columns.iter().any(|c| c == "idempotency_key") {
+        if let Err(e) = conn.execute_batch("ALTER TABLE jobs ADD COLUMN idempotency_key TEXT;") {
+            if !e.to_string().contains("duplicate column") {
+                return Err(e).context("Failed to add jobs.idempotency_key column");
+            }
+        }
+    }
+    conn.execute_batch(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_idempotency_key ON jobs(idempotency_key) WHERE idempotency_key IS NOT NULL;",
+    )
+    .context("Failed to create idx_jobs_idempotency_key")?;
+    Ok(())
+}
 
 /// The highest declared migration version (the schema version a fully
 /// migrated database carries).
@@ -755,8 +784,8 @@ mod tests {
         }
         assert_eq!(
             MIGRATIONS.last().map(|m| m.version),
-            Some(10),
-            "the highest migration must be 10 (usage_ledger retry_count)"
+            Some(11),
+            "the highest migration must be 11 (jobs idempotency_key)"
         );
     }
 

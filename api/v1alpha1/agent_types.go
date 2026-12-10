@@ -85,19 +85,15 @@ type JobStartRecord struct {
 	StartTime metav1.Time `json:"startTime"`
 }
 
-// PersistenceConfig controls persistent storage for Agents.
-// Session and workspace persistence are configured independently.
+// PersistenceConfig configures persistent storage sizes and storage classes for Agents.
+// Both sessions and workspace PVCs are always created for every Agent; this struct
+// is optional and only overrides the default sizes or StorageClassName.
 type PersistenceConfig struct {
-	// Sessions enables persistent storage for OpenCode session data (SQLite DB).
-	// A PVC is created to store the session database, so conversation
-	// history survives server pod restarts.
+	// Sessions configures the PVC for OpenCode/worker session data (state, SQLite DB).
 	// +optional
 	Sessions *VolumePersistence `json:"sessions,omitempty"`
 
-	// Workspace enables persistent storage for the workspace directory.
-	// When enabled, git-cloned repos, AI-modified files, and in-progress work
-	// survive server pod restarts. Without this, workspace uses EmptyDir and
-	// is re-initialized on every restart (git repos re-cloned by init containers).
+	// Workspace configures the PVC for the workspace directory.
 	// +optional
 	Workspace *VolumePersistence `json:"workspace,omitempty"`
 }
@@ -511,8 +507,9 @@ type AgentSpec struct {
 	// +optional
 	ExtraPorts []ExtraPort `json:"extraPorts,omitempty"`
 
-	// Persistence configures persistent storage for the Agent.
-	// When set, session data (and optionally workspace files) survive pod restarts.
+	// Persistence configures persistent storage sizes and storage classes for the Agent.
+	// Sessions and workspace PVCs are always created; when omitted, default sizes
+	// (1Gi sessions, 10Gi workspace) and the cluster default StorageClass are used.
 	// +optional
 	Persistence *PersistenceConfig `json:"persistence,omitempty"`
 

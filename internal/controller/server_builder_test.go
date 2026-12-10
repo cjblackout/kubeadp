@@ -231,8 +231,8 @@ func TestBuildServerDeployment_WithHOMEAndSHELLEnvVars(t *testing.T) {
 	for _, env := range container.Env {
 		if env.Name == "HOME" {
 			foundHOME = true
-			if env.Value != DefaultHomeDir {
-				t.Errorf("HOME = %q, want %q", env.Value, DefaultHomeDir)
+			if env.Value != ServerSessionHomePath {
+				t.Errorf("HOME = %q, want %q", env.Value, ServerSessionHomePath)
 			}
 		}
 	}
@@ -997,12 +997,14 @@ func TestBuildServerSessionPVC(t *testing.T) {
 		{
 			name:        "no persistence",
 			persistence: nil,
-			wantNil:     true,
+			wantNil:     false,
+			wantSize:    DefaultSessionPVCSize,
 		},
 		{
 			name:        "persistence with nil sessions",
 			persistence: &kubeadpv1alpha1.PersistenceConfig{},
-			wantNil:     true,
+			wantNil:     false,
+			wantSize:    DefaultSessionPVCSize,
 		},
 		{
 			name: "sessions with defaults",
@@ -1067,13 +1069,6 @@ func TestBuildServerSessionPVC(t *testing.T) {
 			pvc, err := BuildServerSessionPVC(agent)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
-			}
-
-			if tt.wantNil {
-				if pvc != nil {
-					t.Fatalf("expected nil PVC, got %v", pvc)
-				}
-				return
 			}
 
 			if pvc == nil {
@@ -1214,13 +1209,13 @@ func TestBuildServerDeployment_WithoutSessionPersistence(t *testing.T) {
 		t.Fatal("BuildServerDeployment returned nil")
 	}
 
-	// Verify no session PVC volume
+	// Verify session PVC volume is always created
 	for _, vol := range deployment.Spec.Template.Spec.Volumes {
-		if vol.Name == ServerSessionVolumeName && vol.PersistentVolumeClaim != nil {
-			t.Error("session PVC volume should not be present without persistence config")
+		if vol.Name == ServerSessionVolumeName && vol.PersistentVolumeClaim == nil {
+			t.Error("session PVC volume should always be present")
 		}
-		if vol.Name == ServerSessionVolumeName && vol.EmptyDir == nil {
-			t.Error("expected an emptyDir state volume without persistence config")
+		if vol.Name == ServerSessionVolumeName && vol.EmptyDir != nil {
+			t.Error("session volume should not be emptyDir")
 		}
 	}
 
@@ -1247,12 +1242,14 @@ func TestBuildServerWorkspacePVC(t *testing.T) {
 		{
 			name:        "no persistence",
 			persistence: nil,
-			wantNil:     true,
+			wantNil:     false,
+			wantSize:    DefaultWorkspacePVCSize,
 		},
 		{
 			name:        "persistence with nil workspace",
 			persistence: &kubeadpv1alpha1.PersistenceConfig{},
-			wantNil:     true,
+			wantNil:     false,
+			wantSize:    DefaultWorkspacePVCSize,
 		},
 		{
 			name: "workspace with defaults",
@@ -1308,12 +1305,6 @@ func TestBuildServerWorkspacePVC(t *testing.T) {
 			pvc, err := BuildServerWorkspacePVC(agent)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
-			}
-			if tt.wantNil {
-				if pvc != nil {
-					t.Fatalf("expected nil PVC, got %v", pvc)
-				}
-				return
 			}
 			if pvc == nil {
 				t.Fatal("expected non-nil PVC")
@@ -1416,14 +1407,14 @@ func TestBuildServerDeployment_WithoutWorkspacePersistence(t *testing.T) {
 		t.Fatal("BuildServerDeployment returned nil")
 	}
 
-	// Verify workspace volume is EmptyDir (not PVC)
+	// Verify workspace volume is PVC (always persistent)
 	for _, vol := range deployment.Spec.Template.Spec.Volumes {
 		if vol.Name == WorkspaceVolumeName {
-			if vol.EmptyDir == nil {
-				t.Error("workspace volume should be EmptyDir without persistence")
+			if vol.EmptyDir != nil {
+				t.Error("workspace volume should not be EmptyDir")
 			}
-			if vol.PersistentVolumeClaim != nil {
-				t.Error("workspace volume should not be PVC without persistence")
+			if vol.PersistentVolumeClaim == nil {
+				t.Error("workspace volume should be PVC")
 			}
 			return
 		}
@@ -2480,10 +2471,10 @@ func TestBuildServerDeployment_FSGroupDefaulting(t *testing.T) {
 		wantRunAsNonRt *bool
 	}{
 		{
-			name:        "no persistence -> no fsGroup added",
+			name:        "no persistence -> fsGroup 1000 still added (always persistent)",
 			persistence: nil,
 			inputSC:     &corev1.PodSecurityContext{RunAsUser: int64Ptr(1000), RunAsNonRoot: boolPtr(true)},
-			wantFSGroup: nil,
+			wantFSGroup: int64Ptr(1000),
 		},
 		{
 			name: "persistence + runAsUser 1000 and no fsGroup -> fsGroup 1000",

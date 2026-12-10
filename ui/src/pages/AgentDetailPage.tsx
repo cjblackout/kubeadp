@@ -865,23 +865,19 @@ function AgentDetailPage() {
             {(() => {
               const persistence = agent.persistence;
               const volumes = [
-                persistence?.sessions
-                  ? {
-                      label: 'Sessions',
-                      pvc: `${agent.name}-server-sessions`,
-                      size: persistence.sessions.size || '1Gi',
-                      storageClassName: persistence.sessions.storageClassName,
-                    }
-                  : null,
-                persistence?.workspace
-                  ? {
-                      label: 'Workspace',
-                      pvc: `${agent.name}-server-workspace`,
-                      size: persistence.workspace.size || '10Gi',
-                      storageClassName: persistence.workspace.storageClassName,
-                    }
-                  : null,
-              ].filter(Boolean) as { label: string; pvc: string; size: string; storageClassName?: string }[];
+                {
+                  label: 'Sessions',
+                  pvc: `${agent.name}-server-sessions`,
+                  size: persistence?.sessions?.size || '1Gi',
+                  storageClassName: persistence?.sessions?.storageClassName,
+                },
+                {
+                  label: 'Workspace',
+                  pvc: `${agent.name}-server-workspace`,
+                  size: persistence?.workspace?.size || '10Gi',
+                  storageClassName: persistence?.workspace?.storageClassName,
+                },
+              ];
               return (
                 <div>
                   <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-4">Storage</h3>

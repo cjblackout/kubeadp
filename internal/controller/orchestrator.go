@@ -281,6 +281,50 @@ func ClassifySessionChange(oldSess, newSess *kubeadpv1alpha1.AgentSession) Sessi
 	return SessionChangeClass{Live: true}
 }
 
+// encodeSessionRollSpec serializes the roll-affecting parts of a session spec
+// into a compact status string. repo is "" for a bare session; instructions is ""
+// when the session does not select a per-session instruction file.
+func encodeSessionRollSpec(repo *kubeadpv1alpha1.SessionRepo, instructions *corev1.ConfigMapKeySelector) (repoStr, instructionsStr string) {
+	sep := func(parts ...string) string { return strings.Join(parts, "|") }
+	if repo != nil {
+		secret := ""
+		if repo.SecretRef != nil {
+			secret = repo.SecretRef.Name
+		}
+		repoStr = sep(repo.URL, repo.Ref, secret)
+	}
+	if instructions != nil {
+		optional := ""
+		if instructions.Optional != nil && *instructions.Optional {
+			optional = "1"
+		}
+		instructionsStr = sep(instructions.Name, instructions.Key, optional)
+	}
+	return repoStr, instructionsStr
+}
+
+// decodeSessionRollSpec reconstructs the roll-affecting spec of a session from
+// the compact status strings recorded on a previous live apply.
+func decodeSessionRollSpec(repoStr, instructionsStr string) (*kubeadpv1alpha1.SessionRepo, *corev1.ConfigMapKeySelector) {
+	split := func(s string) []string { return strings.SplitN(s, "|", -1) }
+	var repo *kubeadpv1alpha1.SessionRepo
+	if parts := split(repoStr); len(parts) == 3 {
+		repo = &kubeadpv1alpha1.SessionRepo{URL: parts[0], Ref: parts[1]}
+		if parts[2] != "" {
+			repo.SecretRef = &kubeadpv1alpha1.GitSecretReference{Name: parts[2]}
+		}
+	}
+	var instructions *corev1.ConfigMapKeySelector
+	if parts := split(instructionsStr); len(parts) == 3 {
+		optional := parts[2] == "1"
+		instructions = &corev1.ConfigMapKeySelector{
+			LocalObjectReference: corev1.LocalObjectReference{Name: parts[0]},
+			Key:                  parts[1], Optional: &optional,
+		}
+	}
+	return repo, instructions
+}
+
 // sortedSessions returns the sessions ordered by name.
 func sortedSessions(sessions []kubeadpv1alpha1.AgentSession) []kubeadpv1alpha1.AgentSession {
 	out := append([]kubeadpv1alpha1.AgentSession(nil), sessions...)

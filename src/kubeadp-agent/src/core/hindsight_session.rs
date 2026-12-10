@@ -11,8 +11,7 @@ use std::path::{Path, PathBuf};
 use crate::core::config::Config;
 use crate::core::hindsight::{execute_delete_document, RecallItem};
 use crate::core::hindsight_queue::{
-    atomic_write_durable, fnv1a_64, quarantine_corrupt_file, turn_document_id, FileLock,
-    HindsightRetainQueue,
+    atomic_write_durable, quarantine_corrupt_file, turn_document_id, FileLock, HindsightRetainQueue,
 };
 
 /// Abstraction over `hindsight memory delete` for testing.
@@ -61,8 +60,6 @@ pub struct HindsightSessionState {
     pub current_turn: u64,
     #[serde(default)]
     pub retained_log_offset: usize,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub retained_prefix_hash: Option<String>,
     #[serde(default)]
     pub quarantined: bool,
     #[serde(default)]
@@ -94,7 +91,6 @@ impl HindsightSessionState {
                 bank: bank.to_string(),
                 current_turn: 0,
                 retained_log_offset: 0,
-                retained_prefix_hash: None,
                 quarantined: false,
                 injected_memory_ids: Vec::new(),
                 parent_session_id: None,
@@ -115,7 +111,6 @@ impl HindsightSessionState {
                     bank: bank.to_string(),
                     current_turn: 0,
                     retained_log_offset: 0,
-                    retained_prefix_hash: None,
                     quarantined: true,
                     injected_memory_ids: Vec::new(),
                     parent_session_id: None,
@@ -137,7 +132,6 @@ impl HindsightSessionState {
                     bank: bank.to_string(),
                     current_turn: 0,
                     retained_log_offset: 0,
-                    retained_prefix_hash: None,
                     quarantined: true,
                     injected_memory_ids: Vec::new(),
                     parent_session_id: None,
@@ -156,7 +150,7 @@ impl HindsightSessionState {
     }
 
     /// Extracts the new transcript slice since `retained_log_offset`, verifying that
-    /// the log was not truncated or rotated (via `retained_prefix_hash`).
+    /// the log was not truncated or rotated.
     /// Returns `None` if quarantined, truncated/rotated, or no new non-empty content exists.
     pub fn new_transcript_slice<'a>(
         &mut self,
@@ -174,26 +168,8 @@ impl HindsightSessionState {
                 self.retained_log_offset
             );
             self.retained_log_offset = log_content.len();
-            self.retained_prefix_hash = Some(format!("{:016x}", fnv1a_64(log_content.as_bytes())));
             let _ = self.save(state_root);
             return None;
-        }
-        if let Some(ref expected_hash) = self.retained_prefix_hash {
-            let actual_hash = format!(
-                "{:016x}",
-                fnv1a_64(&log_content.as_bytes()[..self.retained_log_offset])
-            );
-            if &actual_hash != expected_hash {
-                eprintln!(
-                    "[hindsight warning] Log content changed before offset for session '{}'; skipping resend.",
-                    self.session_id
-                );
-                self.retained_log_offset = log_content.len();
-                self.retained_prefix_hash =
-                    Some(format!("{:016x}", fnv1a_64(log_content.as_bytes())));
-                let _ = self.save(state_root);
-                return None;
-            }
         }
         let slice = &log_content[self.retained_log_offset..];
         if slice.trim().is_empty() {
@@ -292,7 +268,6 @@ impl HindsightSessionState {
             bank: self.bank.clone(),
             current_turn: self.current_turn,
             retained_log_offset: self.retained_log_offset,
-            retained_prefix_hash: self.retained_prefix_hash.clone(),
             quarantined: self.quarantined,
             injected_memory_ids: self.injected_memory_ids.clone(),
             parent_session_id: Some(self.session_id.clone()),
@@ -418,7 +393,6 @@ mod hardening_tests {
         let mut sess = HindsightSessionState::load(&state_root, "s-trunc", "bank-a").unwrap();
         let log1 = "line1\nline2\n";
         sess.retained_log_offset = log1.len();
-        sess.retained_prefix_hash = Some(format!("{:016x}", fnv1a_64(log1.as_bytes())));
         sess.save(&state_root).unwrap();
 
         // Log was truncated/rotated to shorter content

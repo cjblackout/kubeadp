@@ -77,11 +77,6 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 		return ctrl.Result{RequeueAfter: workerSyncRetryDelay}, nil
 	}
 
-	// Fetch job with a bounded context deadline.
-	callCtx, cancelCall := context.WithTimeout(ctx, workerCallTimeout)
-	wjob, err := wclient.Get(callCtx, jobID)
-	cancelCall()
-
 	now := r.now()
 	nowMeta := metav1.NewTime(now)
 	orig := job.DeepCopy()
@@ -114,6 +109,33 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 	if cond := meta.FindStatusCondition(job.Status.Conditions, kubeadpv1alpha1.ConditionTypeWorkerSyncStale); cond != nil && cond.Status == metav1.ConditionTrue {
 		t := cond.LastTransitionTime.Time
 		unverifiedSince = &t
+	}
+
+	// The Agent's WorkerReachable condition (owned by worker_sync) is the single
+	// reachability source for the Job controller. When the Agent reports the
+	// worker unreachable, skip the per-job probe entirely and let
+	// decideUnreachableJobState drive the state with the Agent's transition time
+	// as the unreachable anchor; an absent condition is treated as unknown and we
+	// probe as before so agent startup never regresses.
+	var wjob *kubeadp.Job
+	agentWorkerReachable := true
+	if cond := meta.FindStatusCondition(agent.Status.Conditions, kubeadpv1alpha1.ConditionTypeWorkerReachable); cond != nil {
+		agentWorkerReachable = cond.Status == metav1.ConditionTrue
+		if !agentWorkerReachable {
+			t := cond.LastTransitionTime.Time
+			unreachableSince = &t
+			// The worker_sync loop owns the reachability signal and re-probes on a
+			// fast interval, so back off reading the job until it flips again.
+			logger.V(1).Info("agent reports worker unreachable; deferring to worker_sync")
+		}
+	}
+
+	if agentWorkerReachable {
+		// Fetch job with a bounded context deadline. The probe only runs while the
+		// Agent's WorkerReachable condition reports the worker reachable.
+		callCtx, cancelCall := context.WithTimeout(ctx, workerCallTimeout)
+		wjob, err = wclient.Get(callCtx, jobID)
+		cancelCall()
 	}
 
 	supportsLiveness := (wjob != nil && wjob.Live != nil) || agentBootID != "" || AgentHasFeature(agent, "job.liveness")
@@ -174,6 +196,8 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 			errMsg := "worker unreachable"
 			if err != nil {
 				errMsg = err.Error()
+			} else if !agentWorkerReachable {
+				errMsg = "agent reports worker unreachable (WorkerReachable condition)"
 			}
 			setStatusConditionSanitized(&job.Status.Conditions, metav1.Condition{
 				Type:               kubeadpv1alpha1.ConditionTypeWorkerReachable,

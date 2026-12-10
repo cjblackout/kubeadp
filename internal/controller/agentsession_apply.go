@@ -5,9 +5,13 @@ package controller
 import (
 	"context"
 	"fmt"
+	"reflect"
+	"strings"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -94,6 +98,23 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 
 	hindsightBank, _ := ResolveSessionHindsightBank(ctx, r.Client, agent, session)
 	desiredHash := SessionConfigHashWithBank(agent, session, workspaceDir, hindsightBank)
+
+	// A change to spec.repo or spec.instructions requires the orchestrator pod to
+	// roll (the clone init container / the instructions volume), so it can never be
+	// applied live. Detect it against the spec the pod last rolled with and surface
+	// a clear status until the roll has happened, instead of the "up to date" fast
+	// path below (which would hide the pending roll because ConfigHash ignores both).
+	if change, changed := classifyPendingSessionRoll(session); change.RequiresPodRoll {
+		rolled, res, err := r.waitForSessionPodRoll(ctx, session, agent, changed)
+		if err != nil {
+			return nil, res, true, err
+		}
+		if !rolled {
+			return nil, res, true, nil
+		}
+		// Rolled: fall through to the live apply below.
+	}
+
 	wSession, getErr := workerClient.SessionGet(ctx, session.Name)
 	if getErr != nil && !kubeadp.IsNotFound(getErr) {
 		meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{
@@ -112,6 +133,10 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 		if wSession.Source != "" {
 			session.Status.Source = wSession.Source
 		}
+		// The ConfigHash ignores spec.repo and spec.instructions, so a roll for
+		// them just completed with no hash change: record the rolled spec now,
+		// otherwise the pending-roll detection would re-trigger on every reconcile.
+		session.Status.LastAppliedRepo, session.Status.LastAppliedInstructions = encodeSessionRollSpec(session.Spec.Repo, session.Spec.Instructions)
 		meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{
 			Type:               SessionConditionApplied,
 			Status:             metav1.ConditionTrue,
@@ -123,7 +148,7 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 	}
 
 	if session.Spec.Repo != nil {
-		hasClone, err := r.orchestratorPodHasCloneInit(ctx, agent, "session-clone-"+session.Name)
+		hasClone, err := r.orchestratorPodRepoRolled(ctx, agent, session)
 		if err != nil {
 			return nil, ctrl.Result{RequeueAfter: sessionMinBackoff}, true, err
 		}
@@ -187,6 +212,7 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 	session.Status.ConfigHash = res.ConfigHash
 	session.Status.AppliedAt = &now
 	session.Status.Source = "api"
+	session.Status.LastAppliedRepo, session.Status.LastAppliedInstructions = encodeSessionRollSpec(session.Spec.Repo, session.Spec.Instructions)
 	meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{
 		Type:               SessionConditionApplied,
 		Status:             metav1.ConditionTrue,
@@ -237,4 +263,163 @@ func (r *AgentSessionReconciler) orchestratorPodHasCloneInit(ctx context.Context
 		}
 	}
 	return false, nil
+}
+
+// classifyPendingSessionRoll reports whether spec.repo or spec.instructions
+// changed relative to what the orchestrator pod last rolled with (recorded in
+// status), and names the changed dimension. A session that has never been
+// applied live (no recorded spec) never counts as a pending roll: the current
+// spec is what the pod rolled with in the first place.
+func classifyPendingSessionRoll(session *kubeadpv1alpha1.AgentSession) (SessionChangeClass, []string) {
+	prev := session.DeepCopy()
+	prevRepo, prevInstructions := decodeSessionRollSpec(session.Status.LastAppliedRepo, session.Status.LastAppliedInstructions)
+	if prevRepo == nil && prevInstructions == nil {
+		return SessionChangeClass{Live: true}, nil
+	}
+	prev.Spec.Repo = prevRepo
+	prev.Spec.Instructions = prevInstructions
+	change := ClassifySessionChange(prev, session)
+	var changed []string
+	if change.RequiresPodRoll {
+		if !reflect.DeepEqual(prev.Spec.Repo, session.Spec.Repo) {
+			changed = append(changed, "repo")
+		}
+		if !reflect.DeepEqual(prev.Spec.Instructions, session.Spec.Instructions) {
+			changed = append(changed, "instructions")
+		}
+	}
+	return change, changed
+}
+
+// waitForSessionPodRoll surfaces the RequiresPodRoll state until the orchestrator
+// pod has actually rolled with the session's updated build inputs (its clone init
+// container for a repo change, the instructions volume hash for an instructions
+// change). It returns rolled=true (with an empty result) once the roll is observed,
+// letting the caller proceed to the live apply; rolled=false means the pending-roll
+// condition was surfaced and the session should be requeued.
+func (r *AgentSessionReconciler) waitForSessionPodRoll(
+	ctx context.Context,
+	session *kubeadpv1alpha1.AgentSession,
+	agent *kubeadpv1alpha1.Agent,
+	changed []string,
+) (bool, ctrl.Result, error) {
+	rolled := true
+	for _, what := range changed {
+		switch what {
+		case "repo":
+			ok, err := r.orchestratorPodRepoRolled(ctx, agent, session)
+			if err != nil {
+				return false, ctrl.Result{RequeueAfter: sessionMinBackoff}, err
+			}
+			if !ok {
+				rolled = false
+			}
+		case "instructions":
+			ok, err := r.orchestratorRolledForInstructions(ctx, session, agent)
+			if err != nil {
+				return false, ctrl.Result{RequeueAfter: sessionMinBackoff}, err
+			}
+			if !ok {
+				rolled = false
+			}
+		}
+	}
+	if !rolled {
+		message := "Waiting for orchestrator pod to roll before live apply: session " +
+			strings.Join(changed, " and ") + " changed"
+		meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{
+			Type:               SessionConditionApplied,
+			Status:             metav1.ConditionFalse,
+			Reason:             SessionReasonRequiresPodRoll,
+			Message:            message,
+			ObservedGeneration: session.Generation,
+		})
+		_ = r.Status().Update(ctx, session)
+		return false, ctrl.Result{RequeueAfter: sessionMinBackoff}, nil
+	}
+	return true, ctrl.Result{}, nil
+}
+
+// orchestratorPodRepoRolled reports whether the orchestrator Deployment pod
+// template has rolled so that the session repo is built now as the spec requires:
+// a session that selects a repo must have a session-clone init container whose
+// inputs (REPO_URL/REPO_REF and the credentials secret) match spec.repo, while a
+// session that dropped its repo must have no such clone init container at all.
+// The Deployment pod template (not the running pods) is checked so the signal is
+// deterministic mid-rollout and consistent with how the instructions change is
+// detected (the template's instructions-hash annotation).
+func (r *AgentSessionReconciler) orchestratorPodRepoRolled(ctx context.Context, agent *kubeadpv1alpha1.Agent, session *kubeadpv1alpha1.AgentSession) (bool, error) {
+	var dep appsv1.Deployment
+	if err := r.Get(ctx, client.ObjectKey{Namespace: agent.Namespace, Name: ServerDeploymentName(agent.Name)}, &dep); err != nil {
+		if apierrors.IsNotFound(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	repo := session.Spec.Repo
+	initName := "session-clone-" + session.Name
+	envMatches := func(env []corev1.EnvVar, name, want string) bool {
+		for _, e := range env {
+			if e.Name == name {
+				return e.Value == want
+			}
+		}
+		return want == ""
+	}
+	cloneMatches := func(ic corev1.Container) bool {
+		if repo == nil {
+			return false
+		}
+		wantSecret := ""
+		if repo.SecretRef != nil {
+			wantSecret = repo.SecretRef.Name
+		}
+		got := ""
+		for _, e := range ic.Env {
+			if e.Name == "GIT_USERNAME" && e.ValueFrom != nil && e.ValueFrom.SecretKeyRef != nil {
+				got = e.ValueFrom.SecretKeyRef.Name
+			}
+		}
+		return envMatches(ic.Env, "REPO_URL", repo.URL) &&
+			envMatches(ic.Env, "REPO_REF", repo.Ref) &&
+			got == wantSecret
+	}
+	for _, ic := range dep.Spec.Template.Spec.InitContainers {
+		if ic.Name != initName {
+			continue
+		}
+		if repo == nil {
+			return false, nil // repo was dropped but a clone init is still on the template
+		}
+		return cloneMatches(ic), nil
+	}
+	return repo == nil, nil // no clone init on the template: rolled only when the spec has no repo
+}
+
+// orchestratorRolledForInstructions reports whether the orchestrator Deployment
+// pod template is stamped with the instructions hash the Agent reconciler computes
+// for the current session set, i.e. the roll carrying this session's instructions
+// change has happened. When there is nothing to roll (no instructions volume) it
+// reports true.
+func (r *AgentSessionReconciler) orchestratorRolledForInstructions(ctx context.Context, session *kubeadpv1alpha1.AgentSession, agent *kubeadpv1alpha1.Agent) (bool, error) {
+	sessions, err := listSessionsForAgent(ctx, r.Client, agent)
+	if err != nil {
+		return false, err
+	}
+	desired, err := computeInstructionsHash(ctx, r.Client, agent, sessions)
+	if err != nil {
+		return false, err
+	}
+	if desired == "" {
+		// No instructions volume at all: nothing to roll for.
+		return true, nil
+	}
+	var dep appsv1.Deployment
+	if err := r.Get(ctx, client.ObjectKey{Namespace: agent.Namespace, Name: ServerDeploymentName(agent.Name)}, &dep); err != nil {
+		if apierrors.IsNotFound(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	return dep.Spec.Template.Annotations[InstructionsHashAnnotationKey] == desired, nil
 }

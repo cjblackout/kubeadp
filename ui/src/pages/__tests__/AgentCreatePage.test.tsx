@@ -39,6 +39,29 @@ describe('AgentCreatePage', () => {
     expect(submitButton).toBeInTheDocument();
   });
 
+  it('keeps the submit button disabled with an explanation until the required fields are filled', async () => {
+    renderWithProviders(<AgentCreatePage />, { initialEntries: ['/agents/create'] });
+
+    const submitButton = screen.getByRole('button', { name: 'Create Agent' });
+
+    // Nothing filled in: disabled, and the missing-field reason is visible.
+    expect(submitButton).toBeDisabled();
+    expect(screen.getByText('Select a namespace')).toBeInTheDocument();
+
+    // Pick a namespace: the reason advances to the next missing field.
+    fireEvent.click(screen.getByLabelText(/Namespace/i));
+    await waitFor(() => expect(screen.getByRole('option', { name: 'default' })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('option', { name: 'default' }));
+    expect(submitButton).toBeDisabled();
+    expect(screen.getByText('Enter an agent name')).toBeInTheDocument();
+
+    // Name + workspace + service account complete: the button becomes enabled.
+    fireEvent.change(screen.getByLabelText(/^Name$/i), { target: { value: 'my-agent' } });
+    fireEvent.change(screen.getByLabelText(/Workspace Directory/i), { target: { value: '/workspace' } });
+    fireEvent.change(screen.getByLabelText(/Service Account/i), { target: { value: 'default' } });
+    await waitFor(() => expect(submitButton).not.toBeDisabled());
+  });
+
   it('never sends worker when role switches to orchestrator after filling worker fields', async () => {
     const createSpy = vi.spyOn(api, 'createAgent').mockResolvedValue({
       name: 'orch-1',

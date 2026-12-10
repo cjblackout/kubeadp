@@ -69,6 +69,10 @@ pub struct StartArgs {
     /// the file contents as literal text).
     pub prompt: String,
 
+    /// Optional idempotency key for deduplicating repeated start requests.
+    #[arg(long)]
+    pub idempotency_key: Option<String>,
+
     /// Branch or ref to create worktree from (default: HEAD)
     #[arg(long = "ref")]
     pub git_ref: Option<String>,
@@ -209,6 +213,7 @@ impl<'de> serde::Deserialize<'de> for StartArgs {
         Ok(StartArgs {
             project: raw.project,
             prompt: raw.prompt,
+            idempotency_key: None,
             git_ref: raw.git_ref,
             model: raw.model,
             effort: raw.effort,

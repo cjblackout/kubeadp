@@ -74,25 +74,11 @@ spec:
   instructions: {name: orchestrator-instructions, key: session-homepage.md}
 ```
 
-The controller mirrors the session's live state from the supervisor's sessions API (`phase`, `pid`, `uptimeSecs`, `restartCount`, `lastExitReason`, health) into the status. When the orchestrator daemon advertises the `sessions.apply` feature (`Agent.status.worker.features`), the controller applies session configuration live via `PUT /api/v1/sessions/{name}` and deletes it via `DELETE /api/v1/sessions/{name}` without rolling the orchestrator pod (except for changes to `spec.repo` or `spec.instructions`, which require pod resources/mounts). The `Applied` condition reports `Applied`, `AppliedPendingRestart` (during migration from file-defined sessions), `RequiresPodRoll`, or `ApplyFailed`. On older daemons without `sessions.apply`, the controller renders every AgentSession into the orchestrator's supervisor ConfigMap (the pod rolls when it changes). `spec.suspended: true` stops the session without restarting the pod; the supervisor's crash handling (`maxCrashes`, `crashWindowSecs`, `failedCooldownSecs`, `hangTimeoutSecs`) is tunable per session.
+The controller mirrors the session's live state from the supervisor's sessions API (`phase`, `pid`, `uptimeSecs`, `restartCount`, `lastExitReason`, health) into the status. When the orchestrator daemon advertises the `sessions.apply` feature (`Agent.status.worker.features`), the controller applies session configuration live via `PUT /api/v1/sessions/{name}` and deletes it via `DELETE /api/v1/sessions/{name}` without rolling the orchestrator pod (except for changes to `spec.repo` or `spec.instructions`, which require pod resources/mounts). The `Applied` condition reports `Applied`, `AppliedPendingRestart` (during migration from file-defined sessions), `RequiresPodRoll`, or `ApplyFailed`. A change to `spec.repo` or `spec.instructions` is never hidden by the live path: the status records the spec the orchestrator pod last rolled with (`status.lastAppliedRepo`, `status.lastAppliedInstructions`) and, when the current spec differs, the controller reports `Applied=False` / `RequiresPodRoll` and waits — re-applying live only once the orchestrator pod has rolled with the new clone init container or instructions volume. The session never blocks on the roll; it converges on its own as soon as the Agent controller rolls the pod. On older daemons without `sessions.apply`, the controller renders every AgentSession into the orchestrator's supervisor ConfigMap (the pod rolls when it changes). `spec.suspended: true` stops the session without restarting the pod; the supervisor's crash handling (`maxCrashes`, `crashWindowSecs`, `failedCooldownSecs`, `hangTimeoutSecs`) is tunable per session.
 
 A session always runs with the **engine of the Agent it references** — there is no per-session engine override. The Agent's `spec.engine` is the single source of truth (it must match `spec.worker.defaultEngine` when both are set); the session status reports the engine the supervisor actually uses in `status.engine` and whether it is ready in `status.engineReady`.
 
 A session on a `worker` Agent is refused (condition `AgentReady=False`, reason `NotOrchestrator`).
-
-### Session names
-
-A session's name is unique **per orchestrator**: the dashboard and the REST API accept a
-session name (the display name) and derive the resource name from it — the first session
-with that name keeps it, and if another orchestrator in the namespace already has a session
-with the same name the new resource is named `<agent>-<name>`. The display name travels in
-the `kubeadp.io/session-name` label; creating a session with a name that already exists on
-the same orchestrator answers `409 Conflict`. All sessions of one orchestrator share its
-workspace, so their names must not collide there — this is what per-agent naming guarantees.
-
-A **stop** persists: stopping a session (dashboard or `kubeoc session stop`, the sessions
-API) records the desired state, and the supervisor does not respawn the session after a
-crash or an orchestrator restart until it is started again.
 
 ### Legacy session prefix
 
@@ -177,8 +163,8 @@ metadata:
   labels:
     kubeadp.io/agent: worker
     kubeadp.io/adopted: "true"
-    kubeadp.io/origin: session
-    kubeadp.io/team: team
+    origin: session
+    team: team
 spec:
   agentRef: {name: worker}
   attach: {jobId: 4f2a1c09}       # the worker's job id
