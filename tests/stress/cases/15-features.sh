@@ -15,3 +15,55 @@ case_features_02_worker_capabilities() {
   rest_call admin GET "/api/v1/features?namespace=${STRESS_NS}&agent=stress-worker"
   assert_http_status "200" "GET /api/v1/features for worker" || return 1
 }
+
+# Effective features: Team scope reflects the Team CR (a2a toggled off, quota enabled)
+case_features_03_team_scope() {
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Team
+metadata:
+  name: stress-team-feats
+  namespace: ${STRESS_NS}
+spec:
+  displayName: Stress Features Team
+  a2a:
+    enabled: false
+  defaults:
+    quota:
+      fiveHour:
+        minRemainingPercent: 20
+EOF
+  rest_call admin GET "/api/v1/features?namespace=${STRESS_NS}&kind=Team&name=stress-team-feats"
+  assert_http_status "200" "GET /api/v1/features team scope" || return 1
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    assert_jq "$REST_BODY" '.features["team.a2a"].enabled == false' "team.a2a disabled by CR" || return 1
+    assert_jq "$REST_BODY" '.features["team.quota"].enabled == true' "team.quota enabled by CR defaults" || return 1
+  fi
+  kctl -n "$STRESS_NS" delete teams.kubeadp.io stress-team-feats --ignore-not-found >/dev/null 2>&1 || true
+}
+
+# Effective features: Agent scope for a ready worker in a Team exposes job/auth, not sessions
+case_features_04_agent_scope() {
+  require_agent_ready "stress-worker" || return $?
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Team
+metadata:
+  name: stress-team-feats2
+  namespace: ${STRESS_NS}
+spec:
+  displayName: Stress Features Team 2
+EOF
+  kctl -n "$STRESS_NS" patch agents.kubeadp.io stress-worker --type=merge -p '{"spec":{"teamRef":{"name":"stress-team-feats2"}}}' >/dev/null
+  rest_call admin GET "/api/v1/features?namespace=${STRESS_NS}&kind=Agent&name=stress-worker"
+  assert_http_status "200" "GET /api/v1/features agent scope" || return 1
+  local rc=0
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    assert_jq "$REST_BODY" '.features["agent.createJob"].enabled == true' "agent.createJob for ready worker in a Team" || rc=1
+    assert_jq "$REST_BODY" '.features["agent.auth"].enabled == true' "agent.auth for worker" || rc=1
+    assert_jq "$REST_BODY" '.features["agent.createSession"].enabled == false' "agent.createSession off for worker" || rc=1
+  fi
+  kctl -n "$STRESS_NS" patch agents.kubeadp.io stress-worker --type=json -p '[{"op":"remove","path":"/spec/teamRef"}]' >/dev/null 2>&1 || true
+  kctl -n "$STRESS_NS" delete teams.kubeadp.io stress-team-feats2 --ignore-not-found >/dev/null 2>&1 || true
+  return $rc
+}

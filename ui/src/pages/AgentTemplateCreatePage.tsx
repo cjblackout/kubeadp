@@ -17,6 +17,7 @@ function AgentTemplateCreatePage() {
 
   const [name, setName] = useState('');
   const [selectedNamespace, setSelectedNamespace] = useState(isAllNamespaces ? '' : globalNamespace);
+  const [selectedTeam, setSelectedTeam] = useState('default');
   const [role, setRole] = useState<'worker' | 'orchestrator'>('worker');
   const [engine, setEngine] = useState<'opencode' | 'antigravity' | 'claude-code' | ''>('');
   const [workspaceDir, setWorkspaceDir] = useState('/workspace');
@@ -100,6 +101,7 @@ function AgentTemplateCreatePage() {
     if (engine) data.engine = engine;
     if (workspaceDir) data.workspaceDir = workspaceDir;
     if (serviceAccountName) data.serviceAccountName = serviceAccountName;
+    if (selectedTeam) data.teamRef = { name: selectedTeam };
     if (kubeadpImage) data.kubeadpImage = kubeadpImage;
     if (executorImage) data.executorImage = executorImage;
     if (role === 'worker' && (defaultModel || maxParallel)) {
@@ -153,6 +155,18 @@ function AgentTemplateCreatePage() {
               />
             </div>
           )}
+
+          {/* Team */}
+          <div>
+            <label htmlFor="template-team" className={labelClass}>Team</label>
+            <Select
+              id="template-team"
+              value={selectedTeam}
+              onChange={setSelectedTeam}
+              options={[{ value: 'default', label: 'default' }]}
+              placeholder="Select team..."
+            />
+          </div>
 
           {/* Name & Engine */}
           <div className="grid grid-cols-2 gap-4">

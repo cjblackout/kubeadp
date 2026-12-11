@@ -6,15 +6,19 @@ class AuthPage {
   }
 
   tokenInput() {
-    return this.page.locator('input[type="password"], input[placeholder*="token" i], input[name="token"]').first();
+    return this.page.locator('#bearer-token');
+  }
+
+  useTokenInsteadButton() {
+    return this.page.getByRole('button', { name: /use a kubernetes bearer token instead/i });
   }
 
   tokenSubmitButton() {
-    return this.page.getByRole('button', { name: /sign in|connect|submit/i }).first();
+    return this.page.getByRole('button', { name: 'Sign in', exact: true });
   }
 
   oidcButton() {
-    return this.page.getByRole('button', { name: /oidc|sso|sign in with/i }).first();
+    return this.page.getByRole('button', { name: 'Sign in with SSO', exact: true });
   }
 
   signOutButton() {
@@ -22,6 +26,10 @@ class AuthPage {
   }
 
   async signInWithToken(token) {
+    const toggle = this.useTokenInsteadButton();
+    if (await toggle.isVisible().catch(() => false)) {
+      await toggle.click();
+    }
     await this.tokenInput().waitFor({ state: 'visible', timeout: 15000 });
     await this.tokenInput().fill(token);
     await this.tokenSubmitButton().click();

@@ -134,3 +134,21 @@ case_agents_06_deletion_cleanup() {
     fi
   fi
 }
+
+# Verify worker capabilities are cached per revision (status.worker.capabilitiesRevision is stable)
+case_agents_07_worker_capabilities_revision() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then
+    return 0
+  fi
+  require_agent_ready "stress-worker" || return $?
+  local first second
+  first="$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-worker -o jsonpath='{.status.worker.capabilitiesRevision}' 2>/dev/null || true)"
+  # The field is optional at the API level; when absent (older worker build) the
+  # cache is not observable, so only check stability when it is present.
+  if [[ -z "$first" ]]; then
+    return 0
+  fi
+  sleep 5
+  second="$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-worker -o jsonpath='{.status.worker.capabilitiesRevision}' 2>/dev/null || true)"
+  assert_eq "$first" "$second" "capabilitiesRevision stable across re-reconciles" || return 1
+}

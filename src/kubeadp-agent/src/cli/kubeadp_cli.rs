@@ -16,12 +16,22 @@ use crate::cli::{
     TailOpts, WaitArgs, WatchOpts,
 };
 
+/// The calendar version reported by `kubeadp-cli --version`: baked in from the
+/// `KUBEADP_CLI_VERSION` environment variable at build time (release builds and
+/// the kubeadp-agent image pass the computed release version), `dev` otherwise.
+const fn cli_version() -> &'static str {
+    match option_env!("KUBEADP_CLI_VERSION") {
+        Some(v) if !v.is_empty() => v,
+        _ => "dev",
+    }
+}
+
 /// kubeadp-cli: unified CLI for kubeadp
 #[derive(Debug, Parser)]
 #[command(
     name = "kubeadp-cli",
     author,
-    version,
+    version = cli_version(),
     about = "Unified CLI for kubeadp (worker and cluster planes)",
     long_about = None
 )]

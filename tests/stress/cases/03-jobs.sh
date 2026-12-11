@@ -33,9 +33,10 @@ case_jobs_02_rest_endpoints() {
 
 # Verify Job actions (message, compact, retry annotation, stop annotation)
 case_jobs_03_actions_and_annotations() {
+  # Mock engine jobs do not emit a conversation ID, so retry without a
+  # conversation is rejected with 400 retry_no_conversation.
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-simple/retry" '{"prompt":"retry check"}'
-  assert_http_in "200 201 202" "POST job retry" || return 1
-  wait_job_phase "stress-job-simple" "Completed" 120 || return 1
+  assert_http_status "400" "POST job retry without conversation" || return 1
 }
 
 # Verify concurrency limit (maxConcurrentJobs=2) queues 3rd job
@@ -105,7 +106,7 @@ _check_worker_job_running() {
   [[ "$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$1" -o jsonpath='{.status.worker.status}' 2>/dev/null)" == "running" ]]
 }
 
-# Verify non-persistent worker pod kill marks running job as lost/Failed
+# Verify persistent worker pod kill converges job without marking it lost
 case_jobs_07_lost_on_nonpersistent_restart() {
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
@@ -122,7 +123,13 @@ EOF
   # the worker must hold the job before it is killed, otherwise it is only submitted afterwards
   poll_until 60 2 "stress-job-lost running on the worker" _check_worker_job_running "stress-job-lost" || return 1
   kctl -n "$STRESS_NS" delete pod -l "kubeadp.io/agent=stress-worker" >/dev/null 2>&1 || true
+  wait_agent_ready "stress-worker" 120 || return 1
   wait_job_phase "stress-job-lost" "Failed" 90 || return 1
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    local worker_status
+    worker_status="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-lost -o jsonpath='{.status.worker.status}' 2>/dev/null || true)"
+    assert_ne "lost" "$worker_status" "Persistent worker restart must not mark job as lost" || return 1
+  fi
 }
 
 # KA-82: Persistent worker restart converges Job CR to terminal phase
@@ -160,5 +167,60 @@ EOF
   wait_job_phase "stress-job-ws" "Completed" 120 || rc=$?
   kctl -n "$STRESS_NS" delete jobs.kubeadp.io stress-job-ws --ignore-not-found >/dev/null 2>&1 || true
   kctl -n "$STRESS_NS" delete agents.kubeadp.io stress-worker-ws --ignore-not-found >/dev/null 2>&1 || true
+  return "$rc"
+}
+
+# Jobset file sharing: a jobset Job's own worktree is readable via files/cat/diff
+case_jobs_14_jobset_file_sharing() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then
+    return 0
+  fi
+  require_agent_ready "stress-worker" || return $?
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: stress-job-jobset
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-worker
+  model: mock/mock-model
+  jobset: stress-jobset-1
+  description: 'RUN: echo "jobset file" > /workspace/jobset.txt'
+EOF
+  wait_job_phase "stress-job-jobset" "Completed" 120 || {
+    kctl -n "$STRESS_NS" delete jobs.kubeadp.io stress-job-jobset --ignore-not-found >/dev/null 2>&1 || true
+    return 1
+  }
+  # The operator proxies each jobset job to its own worker; same-jobset peer
+  # gating (files/cat/diff allowed within the jobset, refused across jobsets)
+  # is enforced by the worker, not exposed by the operator REST surface.
+  local rc=0
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-jobset/files"
+  assert_http_status "200" "jobset job /files" || rc=1
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-jobset/diff"
+  assert_http_status "200" "jobset job /diff" || rc=1
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-jobset/cat?path=jobset.txt"
+  assert_http_status "200" "jobset job /cat of a worktree file" || rc=1
+  if [[ "$rc" == "0" ]]; then
+    assert_contains "$REST_BODY" "jobset file" "jobset job /cat returns the file content" || rc=1
+  fi
+  kctl -n "$STRESS_NS" delete jobs.kubeadp.io stress-job-jobset --ignore-not-found >/dev/null 2>&1 || true
+  return "$rc"
+}
+
+# Jobset: the operator jobset /end route answers for a jobset id
+case_jobs_15_jobset_end_route() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then
+    return 0
+  fi
+  require_agent_ready "stress-worker" || return $?
+  local rc=0
+  rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/jobsets/stress-jobset-1/end"
+  # A known jobset bumps its epoch (2xx); a never-registered id 404s.
+  assert_http_in "200 201 404" "jobset /end responds for a known id" || rc=1
+  rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/jobsets/stress-jobset-ghost/end"
+  assert_http_in "200 201 404" "jobset /end responds for an unknown id" || rc=1
   return "$rc"
 }

@@ -162,7 +162,7 @@ preflight() {
       exit 1
     fi
     local crd
-    for crd in agents.kubeadp.io jobs.kubeadp.io cronjobs.kubeadp.io agenttemplates.kubeadp.io agentsessions.kubeadp.io registries.kubeadp.io projects.kubeadp.io kubeadpconfigs.kubeadp.io; do
+    for crd in agents.kubeadp.io jobs.kubeadp.io cronjobs.kubeadp.io agenttemplates.kubeadp.io agentsessions.kubeadp.io registries.kubeadp.io projects.kubeadp.io teams.kubeadp.io kubeadpconfigs.kubeadp.io; do
       kubectl get crd "$crd" >/dev/null 2>&1 || { log_err "Missing CRD: $crd"; exit 1; }
     done
     local images

@@ -16,6 +16,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/manager"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
@@ -212,9 +213,69 @@ func (r *TeamReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *TeamReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	if err := mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
+		var agents kubeadpv1alpha1.AgentList
+		if err := r.List(ctx, &agents); err != nil {
+			log.FromContext(ctx).Error(err, "peerGroup migration: failed to list agents")
+			return nil
+		}
+		seenNS := make(map[string]struct{})
+		for i := range agents.Items {
+			ns := agents.Items[i].Namespace
+			if _, ok := seenNS[ns]; ok {
+				continue
+			}
+			seenNS[ns] = struct{}{}
+			if err := MigratePeerGroups(ctx, r.Client, ns); err != nil {
+				log.FromContext(ctx).Error(err, "peerGroup migration failed", "namespace", ns)
+			}
+		}
+		return nil
+	})); err != nil {
+		return err
+	}
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&kubeadpv1alpha1.Team{}).
 		Complete(r)
+}
+
+// EnsureAgentTeamRef ensures that an Agent without spec.teamRef (and none from
+// its template) is assigned to its peerGroup Team or the namespace's "default"
+// Team, creating the Team if missing. Returns true if the Agent was updated.
+func EnsureAgentTeamRef(ctx context.Context, c client.Client, agent *kubeadpv1alpha1.Agent, tmpl *kubeadpv1alpha1.AgentTemplate) (bool, error) {
+	if agent.Spec.TeamRef != nil && agent.Spec.TeamRef.Name != "" {
+		return false, nil
+	}
+	if tmpl != nil && tmpl.Spec.TeamRef != nil && tmpl.Spec.TeamRef.Name != "" {
+		return false, nil
+	}
+	teamName := agent.Spec.PeerGroup
+	if teamName == "" {
+		teamName = "default"
+	}
+	var existing kubeadpv1alpha1.Team
+	err := c.Get(ctx, client.ObjectKey{Namespace: agent.Namespace, Name: teamName}, &existing)
+	if apierrors.IsNotFound(err) {
+		team := kubeadpv1alpha1.Team{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      teamName,
+				Namespace: agent.Namespace,
+			},
+			Spec: kubeadpv1alpha1.TeamSpec{
+				DisplayName: teamName,
+			},
+		}
+		if createErr := c.Create(ctx, &team); createErr != nil && !apierrors.IsAlreadyExists(createErr) {
+			return false, createErr
+		}
+	} else if err != nil {
+		return false, err
+	}
+	agent.Spec.TeamRef = &kubeadpv1alpha1.TeamReference{Name: teamName}
+	if err := c.Update(ctx, agent); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // MigratePeerGroups performs a one-shot migration of Agents without spec.teamRef:

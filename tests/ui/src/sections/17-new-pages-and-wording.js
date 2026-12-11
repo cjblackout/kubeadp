@@ -1,9 +1,11 @@
 // Covers new release pages (Service Accounts, Agent Edit/Logs/Conditions/Terminal,
-// Job Transcript/Logs/Export, Quota panel auto-refresh), empty/error states,
-// and user-facing wording lint.
+// Job Transcript/Logs/Export, the session create form, the hindsight bank field,
+// feature gating of the job create action, and the Teams/Projects pages),
+// empty/error states, and user-facing wording lint.
 
 async function runSection(page, h, ctx) {
   await h.loginWithToken(page, ctx.baseUrl, ctx.token);
+  const ns = ctx.ns;
 
   await h.step('ui_service_accounts_page', async () => {
     await page.goto(`${ctx.baseUrl}/service-accounts`, { waitUntil: 'domcontentloaded' });
@@ -14,7 +16,7 @@ async function runSection(page, h, ctx) {
   });
 
   await h.step('ui_agent_detail_tabs_and_edit', async () => {
-    await page.goto(`${ctx.baseUrl}/agents/default/worker-opencode`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${ctx.baseUrl}/agents/${ns}/worker-opencode`, { waitUntil: 'domcontentloaded' });
     await page.waitForTimeout(300);
     const body = await page.locator('body').innerText();
     h.assert(/worker-opencode/i.test(body), 'Expected agent name');
@@ -27,14 +29,14 @@ async function runSection(page, h, ctx) {
       }
     }
 
-    await page.goto(`${ctx.baseUrl}/agents/default/worker-opencode/edit`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${ctx.baseUrl}/agents/${ns}/worker-opencode/edit`, { waitUntil: 'domcontentloaded' });
     await page.waitForTimeout(300);
     const editBody = await page.locator('body').innerText();
     h.assert(/worker-opencode/i.test(editBody), 'Expected agent edit page to load');
   });
 
   await h.step('ui_job_detail_tabs_and_export', async () => {
-    await page.goto(`${ctx.baseUrl}/jobs/default/job-completed-02`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${ctx.baseUrl}/jobs/${ns}/job-completed-02`, { waitUntil: 'domcontentloaded' });
     await page.waitForTimeout(300);
     const body = await page.locator('body').innerText();
     h.assert(/job-completed-02/i.test(body), 'Expected job name');
@@ -54,9 +56,68 @@ async function runSection(page, h, ctx) {
     }
   });
 
+  await h.step('ui_session_create_form_orchestrator', async () => {
+    await page.goto(`${ctx.baseUrl}/agents/${ns}/orch-antigravity`, { waitUntil: 'domcontentloaded' });
+    await page.getByRole('heading', { name: /^orch-antigravity$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
+    const drawer = page.locator('[data-testid="session-drawer"]');
+    // Open the Sessions tab: the drawer lists existing sessions before the
+    // create form is opened (the form and the list are mutually exclusive).
+    await page.getByRole('button', { name: 'Orchestrator Sessions' }).first().click();
+    await drawer.first().waitFor({ state: 'visible', timeout: 10000 });
+    await page.getByRole('button', { name: 'Stop session session-orch-01' }).first().waitFor({ state: 'visible', timeout: 10000 });
+    // Open the create form from the header action.
+    await page.getByRole('button', { name: 'New session' }).first().click();
+    h.assert((await drawer.getByRole('heading', { name: /^New session$/ }).count()) > 0, 'Expected the new-session form heading');
+    const body = await page.locator('body').innerText();
+    h.assert(/Engine: Antigravity/.test(body), 'Expected the engine label for the orchestrator');
+    const nameInput = page.locator('#new-session-name');
+    h.assert((await nameInput.count()) > 0, 'Expected a session name field');
+    h.assert((await page.locator('input#new-session-sandbox').count()) > 0, 'Expected the sandbox toggle');
+    h.assert(/Run in an isolated environment/.test(body), 'Expected the sandbox checkbox label');
+    h.assert((await page.getByRole('button', { name: 'Create Session' }).count()) > 0, 'Expected a Create Session button');
+    h.assert((await page.getByRole('button', { name: 'Cancel' }).count()) > 0, 'Expected a Cancel button');
+
+    await nameInput.fill('ui-demo-session');
+    await page.getByRole('button', { name: 'Create Session' }).click();
+    await page.getByText(/ui-demo-session/).first().waitFor({ state: 'visible', timeout: 10000 });
+    const after = await page.locator('body').innerText();
+    h.assert(/ui-demo-session/.test(after) && /created/.test(after), 'Expected a success confirmation for the new session');
+  });
+
+  await h.step('ui_session_create_form_non_orchestrator', async () => {
+    await page.goto(`${ctx.baseUrl}/agents/${ns}/worker-opencode`, { waitUntil: 'domcontentloaded' });
+    await page.getByRole('heading', { name: /^worker-opencode$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
+    h.assert((await page.getByRole('button', { name: 'New session' }).count()) === 0, 'Expected no session action on a worker agent');
+    h.assert((await page.getByRole('link', { name: 'Create Job' }).count()) > 0, 'Expected a Create Job action on a worker agent');
+    h.assert((await page.locator('[data-testid="session-drawer"]').count()) === 0, 'Expected no session drawer on a worker agent');
+  });
+
+  await h.step('ui_hindsight_bank_field', async () => {
+    await page.goto(`${ctx.baseUrl}/jobs/create`, { waitUntil: 'domcontentloaded' });
+    await page.getByRole('heading', { name: /^Create Job$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
+    await page.getByRole('button', { name: /Advanced/ }).first().click();
+    const body = await page.locator('body').innerText();
+    h.assert(/Hindsight Memory/.test(body), 'Expected the hindsight memory control');
+    const bankInput = page.locator('#job-hindsightBank');
+    h.assert((await bankInput.count()) > 0, 'Expected a hindsight bank field');
+    h.assert((await bankInput.first().getAttribute('placeholder')) === 'bank id (default: project)', 'Expected the hindsight bank placeholder');
+  });
+
+  await h.step('ui_feature_gating', async () => {
+    // The feature model gates the job create action server-side; the dashboard
+    // exposes the create action as enabled (not disabled-with-reason) for a
+    // ready worker Agent.
+    await page.goto(`${ctx.baseUrl}/jobs/create`, { waitUntil: 'domcontentloaded' });
+    await page.getByRole('heading', { name: /^Create Job$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
+    // The form's submit button is only disabled while a create is in flight.
+    const submit = page.locator('form').getByRole('button', { name: 'Create Job' });
+    await submit.first().waitFor({ state: 'visible', timeout: 10000 });
+    h.assert(await submit.first().isEnabled(), 'Expected the create action to be available');
+  });
+
   await h.step('ui_wording_lint_no_internal_terms', async () => {
     const forbidden = [/\bspec\./, /\bdaemon\b/i, /\bpeerGroup\b/, /\bkubeopencode\b/i];
-    const routes = ['/', '/jobs', '/agents', '/service-accounts', '/teams', '/templates', '/cronjobs', '/registries', '/config'];
+    const routes = ['/', '/jobs', '/agents', '/service-accounts', '/teams', '/projects', '/templates', '/cronjobs', '/registries', '/config'];
     for (const route of routes) {
       await page.goto(`${ctx.baseUrl}${route}`, { waitUntil: 'domcontentloaded' });
       await page.waitForTimeout(200);

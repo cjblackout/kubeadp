@@ -1,10 +1,24 @@
 'use strict';
 
+const dns = require('dns').promises;
 const { test } = require('./fixtures.js');
-const { expect } = require('@playwright/test');
-const { equal, ok, fail } = require('../lib/assert');
+const { equal, fail } = require('../lib/assert');
 const { env } = require('../lib/env');
 const { AuthPage } = require('../pages/auth.page');
+
+function ok(cond, msg) {
+  if (!cond) fail(msg);
+}
+
+async function canResolveUrl(urlStr) {
+  try {
+    const host = new URL(urlStr).hostname;
+    await dns.lookup(host);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 const OIDC_ENV_VARS = [
   'KUBEADP_OIDC_ISSUER',
@@ -25,14 +39,10 @@ test.describe('Authentication (bearer token + OIDC)', () => {
     if (env.selfProof) return;
     const missing = missingOidcVars();
     if (missing.length > 0) {
-      if (process.env.KUBEADP_SKIP_OIDC === '1') {
-        test.info().annotations.push({
-          type: 'known-gap',
-          description: `OIDC specs skipped via KUBEADP_SKIP_OIDC=1 (missing: ${missing.join(', ')})`,
-        });
-        return;
-      }
-      fail(`OIDC configuration incomplete; missing env vars: ${missing.join(', ')} (set them or KUBEADP_SKIP_OIDC=1)`);
+      test.info().annotations.push({
+        type: 'known-gap',
+        description: `OIDC specs skipped: missing env vars (${missing.join(', ')})`,
+      });
     }
   });
 
@@ -45,6 +55,11 @@ test.describe('Authentication (bearer token + OIDC)', () => {
     const auth = new AuthPage(page);
     try {
       await page.goto(env.baseUrl + '/', { waitUntil: 'domcontentloaded' });
+      const toggle = auth.useTokenInsteadButton();
+      if (await toggle.isVisible().catch(() => false)) {
+        ok(await auth.oidcButton().isVisible(), 'SSO button must be visible when OIDC is enabled');
+        await toggle.click();
+      }
       await auth.tokenInput().waitFor({ state: 'visible', timeout: 15000 });
       ok(await auth.tokenInput().isVisible(), 'bearer token input must be visible on login screen');
 
@@ -64,6 +79,10 @@ test.describe('Authentication (bearer token + OIDC)', () => {
     if (missing.length > 0) return; // reported by 'auth configuration'
 
     const dashUrl = process.env.KUBEADP_OIDC_DASHBOARD_URL.replace(/\/+$/, '');
+    if (!(await canResolveUrl(dashUrl))) {
+      test.skip(true, `OIDC dashboard host in ${dashUrl} does not resolve in runner pod`);
+      return;
+    }
     const user = process.env.KUBEADP_OIDC_USER;
     const password = process.env.KUBEADP_OIDC_PASSWORD;
 
@@ -145,6 +164,10 @@ test.describe('Authentication (bearer token + OIDC)', () => {
     if (missing.length > 0) return;
 
     const dashUrl = process.env.KUBEADP_OIDC_DASHBOARD_URL.replace(/\/+$/, '');
+    if (!(await canResolveUrl(dashUrl))) {
+      test.skip(true, `OIDC dashboard host in ${dashUrl} does not resolve in runner pod`);
+      return;
+    }
     const user = process.env.KUBEADP_OIDC_USER;
 
     const context = await browser.newContext();

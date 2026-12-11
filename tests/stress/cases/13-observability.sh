@@ -15,3 +15,17 @@ case_observability_01_helm_lint_template() {
     return 1
   }
 }
+
+# Operator reports a calendar release version (YYYY.M.N) or "dev" on local builds
+case_observability_02_operator_version() {
+  rest_call admin GET "/api/v1/info"
+  assert_http_status "200" "GET /api/v1/info" || return 1
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    local rc=0
+    assert_jq "$REST_BODY" '.version != null and .version != ""' "operator reports a version" || rc=1
+    if [[ "$rc" == "0" ]]; then
+      assert_jq "$REST_BODY" '.version == "dev" or (.version | test("^[0-9]{4}\\.[1-9][0-9]?\\.[1-9][0-9]*$"))' "version is calendar (YYYY.M.N) or dev" || rc=1
+    fi
+    return "$rc"
+  fi
+}

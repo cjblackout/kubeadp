@@ -1,243 +1,289 @@
 // Deterministic API fixtures and Playwright route interceptor for tests/ui.
 // Allows the dashboard Playwright suite to run against the built UI alone
 // without a live Kubernetes cluster.
+//
+// The dashboard reads flat API objects with named array keys (see
+// ui/src/api/client.ts): list responses are `{ jobs: [...] }`,
+// `{ agents: [...] }`, `{ teams: [...] }`, `{ projects: [...] }`, etc. and the
+// individual objects are the flat server responses (top-level name/namespace,
+// not nested metadata/spec/status). The fixtures below mirror those shapes.
 
 function createFixtures() {
   const now = '2026-12-10T15:00:00Z';
 
   const agents = [
     {
-      metadata: { name: 'worker-opencode', namespace: 'default', creationTimestamp: now },
-      spec: {
-        engine: 'opencode',
-        role: 'worker',
-        projects: ['default', 'web-app'],
-        workspaceDir: '/workspace',
-        port: 4096,
-        maxConcurrentJobs: 2,
-        serviceAccountName: 'agent-runner',
-      },
-      status: {
-        phase: 'Running',
-        readyReplicas: 1,
-        replicas: 1,
-        conditions: [
-          { type: 'Ready', status: 'True', reason: 'Available', message: 'Agent deployment is ready', lastTransitionTime: now },
-          { type: 'WorkerReachable', status: 'True', reason: 'Reachable', message: 'Worker API responded in 12ms', lastTransitionTime: now },
-          { type: 'InstructionsLoaded', status: 'True', reason: 'Loaded', message: 'Loaded /etc/kubeadp-agent/instructions/global.md', lastTransitionTime: now },
-          { type: 'MountsVisible', status: 'True', reason: 'Visible', message: 'All configured mounts are visible in sandbox', lastTransitionTime: now },
+      name: 'worker-opencode',
+      namespace: 'default',
+      role: 'worker',
+      engine: 'opencode',
+      profile: 'general',
+      workspaceDir: '/workspace',
+      serviceAccountName: 'agent-runner',
+      maxConcurrentJobs: 2,
+      contextsCount: 1,
+      credentialsCount: 0,
+      skillsCount: 0,
+      pluginsCount: 0,
+      createdAt: now,
+      conditions: [
+        { type: 'Ready', status: 'True', reason: 'Available', message: 'Agent deployment is ready', lastTransitionTime: now },
+        { type: 'WorkerReachable', status: 'True', reason: 'Reachable', message: 'Worker API responded in 12ms', lastTransitionTime: now },
+        { type: 'InstructionsLoaded', status: 'True', reason: 'Loaded', message: 'Loaded global instructions', lastTransitionTime: now },
+        { type: 'MountsVisible', status: 'True', reason: 'Visible', message: 'All configured mounts are visible in the sandbox', lastTransitionTime: now },
+      ],
+      serverStatus: { ready: true, suspended: false, url: 'http://worker-opencode.default:4096', port: 4096 },
+      workerStatus: {
+        ready: true,
+        lastSyncTime: now,
+        capacity: { maxParallel: 2, running: 1 },
+        disk: { totalBytes: 107374182400, freeBytes: 53687091200 },
+        models: ['claude-sonnet-4-20250514', 'gpt-4o'],
+        projects: [
+          { name: 'default', branch: 'main', head: 'abc1234', jobs: 0 },
+          { name: 'web-app', branch: 'feat/ui', head: 'def5678', jobs: 1 },
         ],
-        worker: {
-          live: true,
-          bootId: 'boot-oc-01',
-          observedAt: now,
-          features: ['sessions.apply', 'quota.refresh'],
-          capacity: { maxJobs: 2, runningJobs: 1 },
-          models: ['claude-sonnet-4-20250514', 'gpt-4o'],
-          projects: [
-            { name: 'default', repo: 'https://github.com/example/workspace.git', branches: ['main', 'develop'] },
-            { name: 'web-app', repo: 'https://github.com/example/web-app.git', branches: ['main', 'feat/ui'] },
-          ],
-          quota: {
-            provider: 'anthropic',
-            remaining: 85,
-            limit: 100,
-            resetAt: '2026-12-10T16:00:00Z',
-          },
-          instructions: {
-            state: 'Loaded',
-            path: '/etc/kubeadp-agent/instructions/global.md',
-            sizeBytes: 1024,
-          },
-        },
+      },
+      quotaStatus: { provider: 'anthropic', remainingPercent: 85, resetsAt: '2026-12-10T16:00:00Z' },
+    },
+    {
+      name: 'worker-claude',
+      namespace: 'default',
+      role: 'worker',
+      engine: 'claude-code',
+      profile: 'general',
+      workspaceDir: '/workspace',
+      serviceAccountName: 'agent-runner',
+      maxConcurrentJobs: 1,
+      contextsCount: 1,
+      credentialsCount: 0,
+      skillsCount: 0,
+      pluginsCount: 0,
+      createdAt: now,
+      conditions: [
+        { type: 'Ready', status: 'True', reason: 'Available', message: 'Ready', lastTransitionTime: now },
+        { type: 'WorkerReachable', status: 'True', reason: 'Reachable', message: 'Worker API responded in 9ms', lastTransitionTime: now },
+      ],
+      serverStatus: { ready: true, suspended: false, url: 'http://worker-claude.default:4096', port: 4096 },
+      workerStatus: {
+        ready: true,
+        lastSyncTime: now,
+        capacity: { maxParallel: 1, running: 0 },
+        disk: { totalBytes: 107374182400, freeBytes: 80530636800 },
+        models: ['claude-sonnet-4-20250514'],
+        projects: [{ name: 'default', branch: 'main', head: 'abc1234', jobs: 0 }],
       },
     },
     {
-      metadata: { name: 'worker-claude', namespace: 'default', creationTimestamp: now },
-      spec: {
-        engine: 'claude-code',
-        role: 'worker',
-        projects: ['default'],
-        workspaceDir: '/workspace',
-        port: 4096,
-        suspend: false,
-      },
-      status: {
-        phase: 'Running',
-        readyReplicas: 1,
-        replicas: 1,
-        conditions: [
-          { type: 'Ready', status: 'True', reason: 'Available', message: 'Ready', lastTransitionTime: now },
-        ],
-        worker: {
-          live: true,
-          bootId: 'boot-cc-01',
-          observedAt: now,
-          capacity: { maxJobs: 1, runningJobs: 0 },
-          models: ['claude-sonnet-4-20250514'],
-          projects: [{ name: 'default', repo: 'https://github.com/example/workspace.git', branches: ['main'] }],
-        },
-      },
-    },
-    {
-      metadata: { name: 'orch-antigravity', namespace: 'default', creationTimestamp: now },
-      spec: {
-        engine: 'antigravity',
-        role: 'orchestrator',
-        projects: ['default'],
-        workspaceDir: '/workspace',
-        port: 4096,
-        peerGroup: 'core-team',
-      },
-      status: {
-        phase: 'Running',
-        readyReplicas: 1,
-        replicas: 1,
-        conditions: [
-          { type: 'Ready', status: 'True', reason: 'Available', message: 'Orchestrator ready', lastTransitionTime: now },
-        ],
-        worker: {
-          live: true,
-          bootId: 'boot-ag-01',
-          observedAt: now,
-          features: ['sessions.apply'],
-          models: ['gemini-2.5-pro'],
-        },
+      name: 'orch-antigravity',
+      namespace: 'default',
+      role: 'orchestrator',
+      engine: 'antigravity',
+      peerGroup: 'core-team',
+      profile: 'orchestrator',
+      workspaceDir: '/workspace',
+      serviceAccountName: 'agent-runner',
+      maxConcurrentJobs: 2,
+      contextsCount: 1,
+      credentialsCount: 1,
+      skillsCount: 0,
+      pluginsCount: 0,
+      createdAt: now,
+      conditions: [
+        { type: 'Ready', status: 'True', reason: 'Available', message: 'Orchestrator ready', lastTransitionTime: now },
+        { type: 'WorkerReachable', status: 'True', reason: 'Reachable', message: 'Worker API responded in 11ms', lastTransitionTime: now },
+      ],
+      serverStatus: { ready: true, suspended: false, url: 'http://orch-antigravity.default:4096', port: 4096 },
+      orchestratorStatus: { deploymentReady: true, repoSyncReady: true, services: ['a2a', 'preview'], pvcs: [] },
+      workerStatus: {
+        ready: true,
+        lastSyncTime: now,
+        capacity: { maxParallel: 2, running: 0 },
+        disk: { totalBytes: 107374182400, freeBytes: 73400320000 },
+        models: ['gemini-2.5-pro'],
+        projects: [{ name: 'default', branch: 'main', head: 'abc1234', jobs: 0 }],
       },
     },
   ];
 
   const jobs = [
     {
-      metadata: { name: 'job-running-01', namespace: 'default', creationTimestamp: now },
-      spec: {
-        agentRef: { name: 'worker-opencode' },
-        project: 'web-app',
-        gitRef: 'main',
-        prompt: 'Add unit tests for the dashboard header component.',
-      },
-      status: {
-        phase: 'Running',
-        jobId: 'wrk-job-101',
-        startTime: now,
-        worker: { live: true, status: 'running', observedAt: now },
-        conditions: [{ type: 'Running', status: 'True', reason: 'JobRunning', message: 'Job is executing', lastTransitionTime: now }],
-      },
+      name: 'job-running-01',
+      namespace: 'default',
+      phase: 'Running',
+      agentRef: { name: 'worker-opencode' },
+      project: 'web-app',
+      description: 'Add unit tests for the dashboard header component.',
+      jobId: 'wrk-job-101',
+      podName: 'job-running-01-abc12',
+      startTime: now,
+      createdAt: now,
+      worker: { status: 'running', engine: 'opencode', model: 'claude-sonnet-4-20250514', branch: 'main', worktree: '/workspace/project-a' },
+      conditions: [{ type: 'Running', status: 'True', reason: 'JobRunning', message: 'Job is executing', lastTransitionTime: now }],
     },
     {
-      metadata: { name: 'job-completed-02', namespace: 'default', creationTimestamp: now },
-      spec: {
-        agentRef: { name: 'worker-claude' },
-        project: 'default',
-        gitRef: 'main',
-        prompt: 'Audit API route authorization rules.',
-      },
-      status: {
-        phase: 'Completed',
-        jobId: 'wrk-job-102',
-        startTime: now,
-        completionTime: now,
-        worker: { live: true, status: 'completed', observedAt: now },
-        conditions: [{ type: 'Completed', status: 'True', reason: 'JobSucceeded', message: 'Completed successfully', lastTransitionTime: now }],
-      },
+      name: 'job-completed-02',
+      namespace: 'default',
+      phase: 'Completed',
+      agentRef: { name: 'worker-claude' },
+      project: 'default',
+      description: 'Audit API route authorization rules.',
+      jobId: 'wrk-job-102',
+      podName: 'job-completed-02-def34',
+      startTime: now,
+      completionTime: now,
+      createdAt: now,
+      worker: { status: 'completed', engine: 'claude-code', model: 'claude-sonnet-4-20250514', branch: 'main', commit: 'abc1234' },
+      conditions: [{ type: 'Completed', status: 'True', reason: 'JobSucceeded', message: 'Completed successfully', lastTransitionTime: now }],
     },
     {
-      metadata: { name: 'job-lost-03', namespace: 'default', creationTimestamp: now },
-      spec: {
-        agentRef: { name: 'worker-opencode' },
-        project: 'default',
-        prompt: 'Verify lost job handling.',
-      },
-      status: {
-        phase: 'Failed',
-        jobId: 'wrk-job-103',
-        worker: { live: false, status: 'lost', observedAt: now },
-        conditions: [{ type: 'Failed', status: 'True', reason: 'WorkerJobLost', message: 'Worker no longer knows this job', lastTransitionTime: now }],
-      },
+      name: 'job-lost-03',
+      namespace: 'default',
+      phase: 'Failed',
+      agentRef: { name: 'worker-opencode' },
+      project: 'default',
+      description: 'Verify lost job handling.',
+      jobId: 'wrk-job-103',
+      startTime: now,
+      createdAt: now,
+      worker: { status: 'lost', engine: 'opencode' },
+      conditions: [{ type: 'Failed', status: 'True', reason: 'WorkerJobLost', message: 'Worker no longer knows this job', lastTransitionTime: now }],
     },
   ];
 
   const templates = [
     {
-      metadata: { name: 'tpl-devbox', namespace: 'default', creationTimestamp: now },
-      spec: { engine: 'opencode', workspaceDir: '/workspace', maxConcurrentJobs: 2 },
+      name: 'tpl-devbox',
+      namespace: 'default',
+      role: 'worker',
+      engine: 'opencode',
+      workspaceDir: '/workspace',
+      maxConcurrentJobs: 2,
+      contextsCount: 0,
+      credentialsCount: 0,
+      skillsCount: 0,
+      pluginsCount: 0,
+      agentCount: 0,
+      createdAt: now,
     },
   ];
 
   const cronjobs = [
     {
-      metadata: { name: 'nightly-audit', namespace: 'default', creationTimestamp: now },
-      spec: {
-        schedule: '0 2 * * *',
-        concurrencyPolicy: 'Forbid',
-        suspend: false,
-        jobTemplate: { spec: { agentRef: { name: 'worker-opencode' }, prompt: 'Run nightly audit' } },
-      },
-      status: { lastScheduleTime: now, active: [] },
+      name: 'nightly-audit',
+      namespace: 'default',
+      schedule: '0 2 * * *',
+      concurrencyPolicy: 'Forbid',
+      suspend: false,
+      active: 0,
+      lastScheduleTime: now,
+      totalExecutions: 12,
+      jobTemplate: { description: 'Run nightly audit', agentRef: { name: 'worker-opencode' } },
+      createdAt: now,
     },
   ];
 
   const sessions = [
     {
-      metadata: { name: 'session-orch-01', namespace: 'default', creationTimestamp: now },
-      spec: { agentRef: { name: 'orch-antigravity' }, repo: 'https://github.com/example/workspace.git' },
-      status: { phase: 'Running', engine: 'antigravity', engineReady: true },
+      name: 'session-orch-01',
+      namespace: 'default',
+      agentName: 'orch-antigravity',
+      engine: 'antigravity',
+      phase: 'Running',
+      uptimeSecs: 3600,
+      restartCount: 0,
+      paused: false,
+      controlled: true,
+      engineReady: true,
+      createdAt: now,
+      spec: { agentRef: 'orch-antigravity', repoURL: 'https://github.com/example/workspace.git' },
     },
   ];
 
   const projects = [
     {
-      metadata: { name: 'default', namespace: 'default', creationTimestamp: now },
-      spec: { displayName: 'Default Workspace', repos: [{ name: 'workspace', url: 'https://github.com/example/workspace.git' }] },
-      status: { conditions: [{ type: 'Valid', status: 'True', reason: 'Valid', message: 'Project valid' }] },
+      name: 'default',
+      displayName: 'Default Workspace',
+      description: 'Shared workspace project',
+      repos: [{ name: 'workspace', url: 'https://github.com/example/workspace.git', defaultBranch: 'main' }],
+      agents: ['worker-opencode'],
+      valid: true,
     },
     {
-      metadata: { name: 'web-app', namespace: 'default', creationTimestamp: now },
-      spec: { displayName: 'Web App', repos: [{ name: 'web-app', url: 'https://github.com/example/web-app.git' }] },
-      status: { conditions: [{ type: 'Valid', status: 'True', reason: 'Valid', message: 'Project valid' }] },
+      name: 'web-app',
+      displayName: 'Web App',
+      description: 'Web application project',
+      repos: [{ name: 'web-app', url: 'https://github.com/example/web-app.git', defaultBranch: 'main' }],
+      agents: [],
+      valid: true,
     },
   ];
 
   const teams = [
     {
-      name: 'core-team',
-      namespace: 'default',
-      agents: ['orch-antigravity'],
-      members: 1,
+      group: 'core-team',
+      secretName: 'kubeadp-group-core-team',
+      valid: true,
+      members: [
+        {
+          name: 'orch-antigravity',
+          role: 'orchestrator',
+          ready: true,
+          suspended: false,
+          activeJobs: 1,
+          sessions: [
+            { name: 'session-orch-01', phase: 'Running', engine: 'antigravity', restarts: 0, jobs: [{ name: 'job-running-01', state: 'running' }] },
+          ],
+        },
+        { name: 'worker-opencode', role: 'worker', ready: true, suspended: false, activeJobs: 1 },
+        { name: 'worker-claude', role: 'worker', ready: true, suspended: false, activeJobs: 0 },
+      ],
+      jobs: { running: 1, queued: 0, adopted: 0 },
     },
   ];
 
   const serviceAccounts = [
-    { metadata: { name: 'agent-runner', namespace: 'default', creationTimestamp: now }, secrets: [] },
-    { metadata: { name: 'readonly-viewer', namespace: 'default', creationTimestamp: now }, secrets: [] },
+    { name: 'agent-runner', createdAt: now, usedBy: [{ kind: 'Agent', name: 'worker-opencode' }] },
+    { name: 'readonly-viewer', createdAt: now, usedBy: [] },
   ];
 
   const registries = [
     {
-      metadata: { name: 'official-catalog', namespace: 'default', creationTimestamp: now },
-      spec: { url: 'https://github.com/example/kubeadp-registry.git' },
-      status: {
-        phase: 'Ready',
-        images: [{ name: 'devbox', image: 'ghcr.io/example/devbox:latest' }],
-        skills: [{ name: 'code-review', description: 'Automated code review skill' }],
-        plugins: [{ name: 'a2a-bridge', package: '@example/a2a-bridge' }],
-      },
+      name: 'official-catalog',
+      namespace: 'default',
+      images: [{ name: 'devbox', image: 'ghcr.io/example/devbox:latest', phase: 'Ready' }],
+      skills: [{ name: 'code-review', phase: 'Ready', description: 'Automated code review skill' }],
+      plugins: [{ name: 'a2a-bridge', package: '@example/a2a-bridge', phase: 'Ready' }],
+      summary: { images: 1, skills: 1, plugins: 1, readyCount: 3, totalCount: 3 },
+      createdAt: now,
     },
   ];
 
   const config = {
-    metadata: { name: 'cluster' },
-    spec: {
-      ttlSecondsAfterFinished: 86400,
-      maxRetainedJobs: 50,
-    },
+    name: 'cluster',
+    createdAt: now,
+    systemImage: { image: 'ghcr.io/example/kubeadp:dev', imagePullPolicy: 'Always' },
+    cleanup: { ttlSecondsAfterFinished: 86400, maxRetainedJobs: 50 },
+    proxy: null,
+    workerDefaults: null,
+    jobDefaults: null,
   };
+
+  const controlLogEntries = [
+    { ts: '2026-12-10T15:00:01Z', plane: 'control', kind: 'status', level: 'info', text: 'Worker session started', job_id: '' },
+    { ts: '2026-12-10T15:00:03Z', plane: 'control', kind: 'assistant', level: 'info', text: 'Analyzing the dashboard header component.', job_id: 'job-running-01' },
+    { ts: '2026-12-10T15:00:05Z', plane: 'control', kind: 'tool_call', level: 'info', text: 'Read package.json to inspect dependencies.', job_id: 'job-running-01', tool: 'read_file' },
+    { ts: '2026-12-10T15:00:06Z', plane: 'control', kind: 'tool_result', level: 'info', text: 'package.json returned 42 lines.', job_id: 'job-running-01', tool: 'read_file' },
+    { ts: '2026-12-10T15:00:08Z', plane: 'control', kind: 'reasoning', level: 'info', text: 'Weighing test framework options before writing the suite.', job_id: 'job-running-01' },
+    { ts: '2026-12-10T15:00:12Z', plane: 'control', kind: 'provider_error', level: 'error', text: 'Upstream provider returned a transient 503; request retried.', job_id: 'job-completed-02' },
+    { ts: '2026-12-10T15:00:15Z', plane: 'control', kind: 'quota', level: 'warn', text: 'Provider quota remaining below 15% for this window.', job_id: 'job-completed-02' },
+  ];
 
   return {
     emptyMode: false,
     errorMode: false,
     delayMs: 0,
-    info: { version: 'v0.1.0-test', namespaces: ['default', 'kubeadp-system'], authMode: 'token' },
+    info: { version: 'v0.1.0-test', auth: { mode: 'token' }, namespaces: ['default', 'kubeadp-system'] },
     namespaces: ['default', 'kubeadp-system'],
     config,
     agents,
@@ -249,6 +295,7 @@ function createFixtures() {
     teams,
     serviceAccounts,
     registries,
+    controlLogEntries,
   };
 }
 
@@ -294,122 +341,202 @@ async function installMockRoutes(page, state) {
 
     const json = (data, status = 200) =>
       route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(data) });
+    const text = (data, status = 200, contentType = 'text/plain') =>
+      route.fulfill({ status, contentType, body: data });
+    const noContent = () => route.fulfill({ status: 204 });
+    const empty = (arr) => (state.emptyMode ? [] : arr);
 
     if (p === '/api/v1/info') return json(state.info);
     if (p === '/api/v1/namespaces') return json({ namespaces: state.namespaces });
     if (p === '/api/v1/config') return json(state.config);
+    if (/^\/api\/v1\/features/.test(p)) return json({ features: {} });
 
-    const listOrEmpty = (arr) => json({ items: state.emptyMode ? [] : arr });
+    const last = p.split('/').filter(Boolean).pop();
 
-    if (p.endsWith('/jobs') && req.method() === 'GET') return listOrEmpty(state.jobs);
+    // Jobs
+    if (p.endsWith('/jobs') && req.method() === 'GET') {
+      return json({ jobs: empty(state.jobs), total: empty(state.jobs).length });
+    }
     if (p.endsWith('/jobs') && req.method() === 'POST') {
       const body = req.postDataJSON() || {};
       const created = {
-        metadata: { name: body.name || `job-${Date.now()}`, namespace: 'default', creationTimestamp: new Date().toISOString() },
-        spec: body.spec || body,
-        status: { phase: 'Pending', jobId: `wrk-${Date.now()}` },
+        name: body.name || `job-${Date.now()}`,
+        namespace: 'default',
+        phase: 'Pending',
+        description: body.prompt || body.description || '',
+        agentRef: body.agentRef,
+        project: body.project,
+        createdAt: new Date().toISOString(),
       };
       state.jobs.unshift(created);
       return json(created, 201);
     }
+    if (req.method() === 'DELETE' && /\/jobs\/[^/]+$/.test(p)) return noContent();
+    if (/\/jobs\/[^/]+\?/.test(p) && url.searchParams.get('output') === 'yaml') {
+      return text(`name: ${last}\nnamespace: default\nphase: Completed\n`);
+    }
+    if (/\/jobs\/[^/]+\/job-log$/.test(p)) return json({ log: '2026-12-10T15:00:02Z [info] Step 1 completed\n', next_offset: 0 });
+    if (/\/jobs\/[^/]+\/logs$/.test(p)) return text('', 200, 'text/event-stream');
+    if (/\/jobs\/[^/]+\/diff$/.test(p)) return text('');
+    if (/\/jobs\/[^/]+\/files$/.test(p)) return json([]);
+    if (/\/jobs\/[^/]+\/cat$/.test(p)) return text('');
+    if (/\/jobs\/[^/]+\/todo$/.test(p)) return json([]);
+    if (/\/jobs\/[^/]+\/permissions$/.test(p)) return json([]);
+    if (/\/jobs\/[^/]+\/events$/.test(p)) return json([]);
+    if (/\/jobs\/[^/]+\/export$/.test(p)) return text('# job export\n');
     if (/\/jobs\/[^/]+$/.test(p) && req.method() === 'GET') {
-      const name = p.split('/').pop();
-      const found = state.jobs.find((j) => j.metadata.name === name);
+      const found = state.jobs.find((j) => j.name === last);
       return found ? json(found) : json({ error: 'Not found' }, 404);
     }
-    if (/\/jobs\/[^/]+\/logs$/.test(p)) {
-      return json({
-        logs: '2026-12-10T15:00:01Z [info] Starting job execution...\n2026-12-10T15:00:02Z [info] Completed step 1\n',
-        events: [
-          { type: 'step_start', timestamp: '2026-12-10T15:00:01Z', message: 'Step 1 started' },
-          { type: 'tool_use', timestamp: '2026-12-10T15:00:02Z', tool: 'read_file', message: 'Read package.json' },
-        ],
-      });
-    }
 
-    if (p.endsWith('/agents') && req.method() === 'GET') return listOrEmpty(state.agents);
+    // Agents
+    if (p.endsWith('/agents') && req.method() === 'GET') {
+      return json({ agents: empty(state.agents), total: empty(state.agents).length });
+    }
     if (p.endsWith('/agents') && req.method() === 'POST') {
       const body = req.postDataJSON() || {};
       const created = {
-        metadata: { name: body.name || `agent-${Date.now()}`, namespace: 'default', creationTimestamp: new Date().toISOString() },
-        spec: body.spec || body,
-        status: { phase: 'Running', readyReplicas: 1, replicas: 1, conditions: [] },
+        name: body.name || `agent-${Date.now()}`,
+        namespace: 'default',
+        role: body.role || 'worker',
+        engine: body.engine || 'opencode',
+        contextsCount: 0,
+        credentialsCount: 0,
+        skillsCount: 0,
+        pluginsCount: 0,
+        createdAt: new Date().toISOString(),
+        serverStatus: { ready: true, suspended: false },
       };
       state.agents.unshift(created);
       return json(created, 201);
     }
-    if (/\/agents\/[^/]+$/.test(p) && req.method() === 'GET') {
-      const name = p.split('/').pop();
-      const found = state.agents.find((a) => a.metadata.name === name);
-      return found ? json(found) : json({ error: 'Not found' }, 404);
+    if (req.method() === 'DELETE' && /\/agents\/[^/]+$/.test(p) && !/\/agents\/[^/]+\/(worker|pods|pod)/.test(p)) return noContent();
+    if (/\/agents\/[^/]+\/worker\/logs$/.test(p)) {
+      return json({ entries: empty(state.controlLogEntries), unknown_lines: 0 });
     }
-    if (/\/agents\/[^/]+$/.test(p) && req.method() === 'PUT') {
-      const name = p.split('/').pop();
-      const body = req.postDataJSON() || {};
-      const idx = state.agents.findIndex((a) => a.metadata.name === name);
+    if (/\/agents\/[^/]+\/worker\/quota(\/refresh)?$/.test(p)) {
+      return json({ provider: 'anthropic', remaining: 84, limit: 100, resetAt: '2026-12-10T16:00:00Z' });
+    }
+    if (/\/agents\/[^/]+\/worker\/projects$/.test(p)) {
+      return json([{ name: 'default', branch: 'main', head: 'abc1234', jobs: 0 }]);
+    }
+    if (/\/agents\/[^/]+\/worker\/jobs$/.test(p)) return json([]);
+    if (/\/agents\/[^/]+\/worker\/auth\/status$/.test(p)) return json({ authenticated: false });
+    if (/\/agents\/[^/]+\/worker\/info$/.test(p)) return json({ version: 'v0.1.0-test', ready: true });
+    if (/\/agents\/[^/]+\/pods$/.test(p)) return json({ pods: [] });
+    if (req.method() === 'PUT' && /\/agents\/[^/]+$/.test(p)) {
+      const idx = state.agents.findIndex((a) => a.name === last);
       if (idx >= 0) {
-        state.agents[idx] = { ...state.agents[idx], ...body };
+        state.agents[idx] = { ...state.agents[idx], ...(req.postDataJSON() || {}) };
         return json(state.agents[idx]);
       }
       return json({ error: 'Not found' }, 404);
     }
-    if (/\/agents\/[^/]+\/quota(\/refresh)?$/.test(p)) {
-      return json({ provider: 'anthropic', remaining: 84, limit: 100, resetAt: '2026-12-10T16:00:00Z' });
-    }
-    if (/\/agents\/[^/]+\/logs$/.test(p)) {
-      return json({ logs: '2026-12-10T15:00:00Z [worker] Listening on :4096\n' });
-    }
-
-    if (p.endsWith('/agenttemplates') || p.endsWith('/templates')) return listOrEmpty(state.templates);
-    if (/\/(agenttemplates|templates)\/[^/]+$/.test(p)) {
-      const name = p.split('/').pop();
-      const found = state.templates.find((t) => t.metadata.name === name);
+    if (/\/agents\/[^/]+$/.test(p) && req.method() === 'GET') {
+      const found = state.agents.find((a) => a.name === last);
       return found ? json(found) : json({ error: 'Not found' }, 404);
     }
 
-    if (p.endsWith('/cronjobs')) return listOrEmpty(state.cronjobs);
-    if (/\/cronjobs\/[^/]+$/.test(p)) {
-      const name = p.split('/').pop();
-      const found = state.cronjobs.find((c) => c.metadata.name === name);
+    // Templates
+    if ((p.endsWith('/agenttemplates') || p.endsWith('/templates')) && req.method() === 'GET') {
+      return json({ templates: empty(state.templates), total: empty(state.templates).length });
+    }
+    if (/\/(agenttemplates|templates)\/[^/]+$/.test(p) && req.method() === 'GET') {
+      const found = state.templates.find((t) => t.name === last);
       return found ? json(found) : json({ error: 'Not found' }, 404);
     }
 
-    if (p.endsWith('/agentsessions')) return listOrEmpty(state.sessions);
-    if (p.endsWith('/projects') && req.method() === 'GET') return listOrEmpty(state.projects);
+    // CronJobs
+    if (p.endsWith('/cronjobs') && req.method() === 'GET') {
+      return json({ cronJobs: empty(state.cronjobs), total: empty(state.cronjobs).length });
+    }
+    if (/\/cronjobs\/[^/]+$/.test(p) && req.method() === 'GET') {
+      const found = state.cronjobs.find((c) => c.name === last);
+      return found ? json(found) : json({ error: 'Not found' }, 404);
+    }
+
+    // Agent sessions
+    if (p.endsWith('/agentsessions') && req.method() === 'GET') {
+      return json({ sessions: empty(state.sessions), total: empty(state.sessions).length });
+    }
+    if (p.endsWith('/agentsessions') && req.method() === 'POST') {
+      const body = req.postDataJSON() || {};
+      const created = {
+        name: body.name || `session-${Date.now()}`,
+        namespace: 'default',
+        agentName: body.agentName || 'orch-antigravity',
+        engine: 'antigravity',
+        phase: 'Pending',
+        paused: false,
+        controlled: true,
+        createdAt: new Date().toISOString(),
+      };
+      state.sessions.unshift(created);
+      return json(created, 201);
+    }
+    if (req.method() === 'DELETE' && /\/agentsessions\/[^/]+$/.test(p)) return noContent();
+    if (/\/agentsessions\/[^/]+$/.test(p) && req.method() === 'GET') {
+      const found = state.sessions.find((s) => s.name === last);
+      return found ? json(found) : json({ error: 'Not found' }, 404);
+    }
+
+    // Projects
+    if (p.endsWith('/projects') && req.method() === 'GET') {
+      return json({ projects: empty(state.projects) });
+    }
     if (p.endsWith('/projects') && req.method() === 'POST') {
       const body = req.postDataJSON() || {};
       const created = {
         name: body.name || `project-${Date.now()}`,
-        metadata: { name: body.name || `project-${Date.now()}`, namespace: 'default', creationTimestamp: new Date().toISOString() },
-        spec: { displayName: body.displayName, description: body.description },
-        status: { conditions: [{ type: 'Valid', status: 'Unknown', reason: 'Pending', message: 'Project created' }] },
+        displayName: body.displayName || '',
+        description: body.description || '',
+        repos: [],
+        agents: [],
+        valid: true,
       };
       state.projects.unshift(created);
       return json(created, 201);
     }
-    if (p.endsWith('/teams') && req.method() === 'GET') return listOrEmpty(state.teams);
-    if (p.endsWith('/teams') && req.method() === 'POST') {
-      const body = req.postDataJSON() || {};
-      const created = {
-        name: body.name || `team-${Date.now()}`,
-        namespace: 'default',
-        agents: [],
-        members: 0,
-      };
-      state.teams.unshift(created);
-      return json(created, 201);
+    if (req.method() === 'DELETE' && /\/projects\/[^/]+$/.test(p) && !/\/projects\/[^/]+\/repos/.test(p)) {
+      state.projects = state.projects.filter((pr) => pr.name !== last);
+      return noContent();
     }
-    if (/\/teams\/[^/]+$/.test(p)) {
-      const name = p.split('/').pop();
-      const found = state.teams.find((t) => t.name === name);
+    if (req.method() === 'PUT' && /\/projects\/[^/]+$/.test(p)) {
+      const idx = state.projects.findIndex((pr) => pr.name === last);
+      if (idx >= 0) {
+        state.projects[idx] = { ...state.projects[idx], ...(req.postDataJSON() || {}) };
+        return json(state.projects[idx]);
+      }
+      return json({ error: 'Not found' }, 404);
+    }
+    if (/\/projects\/[^/]+$/.test(p) && req.method() === 'GET') {
+      const found = state.projects.find((pr) => pr.name === last);
       return found ? json(found) : json({ error: 'Not found' }, 404);
     }
 
-    if (p.endsWith('/serviceaccounts')) return listOrEmpty(state.serviceAccounts);
-    if (p.endsWith('/registries')) return listOrEmpty(state.registries);
-    if (/\/registries\/[^/]+$/.test(p)) {
-      const name = p.split('/').pop();
-      const found = state.registries.find((r) => r.metadata.name === name);
+    // Teams (computed from agents; no dedicated create in the dashboard)
+    if (p.endsWith('/teams') && req.method() === 'GET') {
+      return json({ teams: empty(state.teams), total: empty(state.teams).length });
+    }
+    if (p.endsWith('/teams') && req.method() === 'POST') {
+      return json({ group: (req.postDataJSON() || {}).name || '', valid: true, members: [], jobs: { running: 0, queued: 0, adopted: 0 } }, 201);
+    }
+    if (/\/teams\/[^/]+$/.test(p) && req.method() === 'GET') {
+      const found = state.teams.find((t) => t.group === last);
+      return found ? json(found) : json({ error: 'Not found' }, 404);
+    }
+
+    // Service accounts
+    if (p.endsWith('/serviceaccounts') && req.method() === 'GET') {
+      return json({ serviceAccounts: empty(state.serviceAccounts) });
+    }
+
+    // Registries
+    if (p.endsWith('/registries') && req.method() === 'GET') {
+      return json({ registries: empty(state.registries), total: empty(state.registries).length });
+    }
+    if (/\/registries\/[^/]+$/.test(p) && req.method() === 'GET') {
+      const found = state.registries.find((r) => r.name === last);
       return found ? json(found) : json({ error: 'Not found' }, 404);
     }
 

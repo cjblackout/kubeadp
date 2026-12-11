@@ -7,7 +7,9 @@
 #
 # What it contains (superset of both old images, one role per pod via env):
 #   - the `kubeadp-agent` binary (role chosen by KUBEADP_ROLE=orchestrator|worker
-#     or subcommand; unset/other exits 2) and the CLI agent-run
+#     or subcommand; unset/other exits 2) and the CLIs agent-run and
+#     kubeadp-cli (unified worker/cluster-plane CLI, version baked in from the
+#     KUBEADP_CLI_VERSION build arg, `dev` when unset)
 #   - BOTH harness engines: claude-code (+ its node runtime) as the previous
 #     orchestrator image builds it, and agy at the core's default antigravity_path
 #     /usr/local/libexec/agy as docker/agent-run-api/ installs it
@@ -131,6 +133,11 @@ ENV CARGO_NET_RETRY=10
 ENV CARGO_HTTP_TIMEOUT=60
 ARG BUILD_SHA=unknown
 ENV AGENT_RUN_BUILD_SHA=$BUILD_SHA
+# KUBEADP_CLI_VERSION is baked into the kubeadp-cli binary (clap's version
+# string): `kubeadp-cli --version` prints the release version the image was
+# built for, or `dev` when the build arg is not passed (local builds).
+ARG KUBEADP_CLI_VERSION=dev
+ENV KUBEADP_CLI_VERSION=$KUBEADP_CLI_VERSION
 # Dependencies are fetched in the SAME RUN as the build with up to 6 attempts
 # (10s apart): one failed fetch must not kill the RUN, but all 6 failing MUST
 # fail the build. The fetch is deliberately the LAST command of the loop body,
@@ -141,13 +148,15 @@ RUN for i in 1 2 3 4 5 6; do \
       [ "$i" -gt 1 ] && { sleep 10; echo "cargo fetch retry $i" >&2; }; \
       cargo fetch --locked && break; \
     done \
-    && cargo build --release --locked --features a2a --bin kubeadp-agent --bin agent-run \
-    && strip target/release/kubeadp-agent target/release/agent-run \
+    && cargo build --release --locked --features a2a --bin kubeadp-agent --bin agent-run --bin kubeadp-cli \
+    && strip target/release/kubeadp-agent target/release/agent-run target/release/kubeadp-cli \
     && mkdir -p /payload/usr/local/bin \
     && cp -a target/release/kubeadp-agent /payload/usr/local/bin/kubeadp-agent \
     && cp -a target/release/agent-run /payload/usr/local/bin/agent-run \
+    && cp -a target/release/kubeadp-cli /payload/usr/local/bin/kubeadp-cli \
     && test -x /payload/usr/local/bin/kubeadp-agent \
     && test -x /payload/usr/local/bin/agent-run \
+    && test -x /payload/usr/local/bin/kubeadp-cli \
     && rm -rf /build/kubeadp-agent/target
 
 # Stage 3: Build & install Node.js v26 and the npm-based claude-code CLI,

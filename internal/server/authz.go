@@ -173,7 +173,7 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodPut, Pattern: "/api/v1/namespaces/{namespace}/teams/{group}", Resource: "teams", Verb: "update"},
 	{Method: http.MethodDelete, Pattern: "/api/v1/namespaces/{namespace}/teams/{group}", Resource: "teams", Verb: "delete"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/teams/{group}/members/{agent}/move", Resource: "teams", Verb: "update"},
-	{Method: http.MethodGet, Pattern: "/api/v1/features", Resource: "agents", Verb: "list"},
+	{Method: http.MethodGet, Pattern: "/api/v1/features", Resource: "kubeadpconfigs", Verb: "get"},
 	{Method: http.MethodGet, Pattern: "/api/v1/schemas/{kind}", Resource: "agents", Verb: "list"},
 
 	// ServiceAccounts

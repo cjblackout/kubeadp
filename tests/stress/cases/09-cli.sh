@@ -25,3 +25,19 @@ case_cli_01_kubeoc_table() {
     }
   done
 }
+
+# Verify kubeoc session apply/delete create and remove an AgentSession via the server
+case_cli_02_session_apply_delete() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]] || ! command -v "$KUBEOC_BIN" >/dev/null 2>&1; then
+    return 0
+  fi
+  local name="stress-sess-cli"
+  "$KUBEOC_BIN" session apply "$name" --agent stress-orch -n "$STRESS_NS" >/dev/null 2>&1 || {
+    fail_case "exit 0" "non-zero" "$KUBEOC_BIN session apply $name --agent stress-orch -n $STRESS_NS"
+    return 1
+  }
+  "$KUBEOC_BIN" session delete "$name" -n "$STRESS_NS" >/dev/null 2>&1 || {
+    fail_case "exit 0" "non-zero" "$KUBEOC_BIN session delete $name -n $STRESS_NS"
+    return 1
+  }
+}

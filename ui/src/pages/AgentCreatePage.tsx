@@ -27,6 +27,7 @@ function AgentCreatePage() {
   const [serviceAccountName, setServiceAccountName] = useState('default');
   // selectedTemplate stores "namespace/name" or "" for no template
   const [selectedTemplate, setSelectedTemplate] = useState('');
+  const [selectedTeam, setSelectedTeam] = useState('default');
 
   // P0: Images
   const [kubeadpImage, setKubeadpImage] = useState('');
@@ -94,6 +95,20 @@ function AgentCreatePage() {
       ...items.filter((sa) => sa.name !== 'default').map((sa) => ({ value: sa.name, label: sa.name })),
     ];
   }, [serviceAccountsData]);
+
+  const { data: teamsData } = useQuery({
+    queryKey: ['teams', selectedNamespace || 'default'],
+    queryFn: () => api.listTeams(selectedNamespace || 'default', { limit: 100 }),
+  });
+
+  const teamOptions = useMemo(() => {
+    const items = teamsData?.teams || [];
+    const names = items.map((t) => t.group);
+    if (!names.includes('default')) {
+      return [{ value: 'default', label: 'default' }, ...names.map((n) => ({ value: n, label: n }))];
+    }
+    return names.map((n) => ({ value: n, label: n }));
+  }, [teamsData]);
   const [port, setPort] = useState('');
   const [httpProxy, setHttpProxy] = useState('');
   const [httpsProxy, setHttpsProxy] = useState('');
@@ -153,6 +168,7 @@ function AgentCreatePage() {
     e.preventDefault();
 
     const agent: CreateAgentRequest = { name };
+    if (selectedTeam) agent.teamRef = { name: selectedTeam };
 
     agent.role = role;
     if (engine) agent.engine = engine;
@@ -334,6 +350,20 @@ function AgentCreatePage() {
               onChange={setSelectedNamespace}
               placeholder="Select a namespace..."
               options={(namespacesData?.namespaces || []).map((ns) => ({ value: ns, label: ns }))}
+            />
+          </div>
+
+          {/* Team */}
+          <div>
+            <label htmlFor="agent-team" className={labelClass}>
+              Team {!hasTemplate && <span className="text-red-500">*</span>}
+            </label>
+            <Select
+              id="agent-team"
+              value={selectedTeam}
+              onChange={setSelectedTeam}
+              placeholder="Select a team..."
+              options={teamOptions}
             />
           </div>
 

@@ -150,7 +150,12 @@ class JobDetailPage {
     const n = await blocks.count();
     const out = [];
     for (let i = 0; i < n; i++) {
-      out.push(((await blocks.nth(i).innerText()) || '').replace(/\s+/g, ' ').trim());
+      const row = blocks.nth(i);
+      const rowToggle = row.locator('button[aria-expanded]').first();
+      if ((await rowToggle.count()) > 0 && (await rowToggle.getAttribute('aria-expanded')) === 'false') {
+        await rowToggle.click();
+      }
+      out.push(((await row.innerText()) || '').replace(/\s+/g, ' ').trim());
     }
     return out;
   }

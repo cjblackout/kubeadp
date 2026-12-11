@@ -8,7 +8,7 @@ Previously, agent collaboration used `Agent.spec.peerGroup` (an optional string)
 
 ## Decision
 1. **Team CR (`teams.kubeadp.io/v1alpha1`, short name `tm`)**:
-   - Every `Agent` belongs to exactly one `Team` in its namespace via `spec.teamRef.name` (required on create unless provided by `AgentTemplate`, immutable except via explicit move).
+   - Every `Agent` belongs to a `Team` in its namespace via `spec.teamRef.name`. There is no admission/CEL rejection for omitting `teamRef`: the controller guarantees the invariant by idempotently assigning any `Agent` without `spec.teamRef` (and none from its `AgentTemplate`) to its `spec.peerGroup` Team or the namespace's `default` Team (creating the `Team` if missing).
    - `Team.spec` holds `displayName`, `description`, `a2a` (`enabled` default true, `maxMessageBytes`, `rateLimit`), `defaults` (`templateRef`, `projects[]`, `engine`, `sandbox`, `maxConcurrentJobs`, `quota`), and `suspend`.
    - `Team.status` holds `members[]` (`agent`, `role`, `ready`, `suspended`, `activeJobs`, `sessions`), `orchestrators` count, `conditions` (`Ready`, `MembersReady`, `A2AReady`, `QuotaOK`), and `observedGeneration`.
    - A Team without an orchestrator is valid (workers only).

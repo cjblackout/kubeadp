@@ -18,7 +18,7 @@ EOF
 # KA-87: Project REST API CRUD (/namespaces/{ns}/projects)
 case_projects_05_project_rest_api() {
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/projects" \
-    '{"metadata":{"name":"stress-proj-api"},"spec":{"displayName":"Stress API Project","default":false}}'
+    '{"name":"stress-proj-api","spec":{"displayName":"Stress API Project","default":false}}'
   assert_http_in "200 201" "POST project" || return 1
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/projects/stress-proj-api"
   assert_http_status "200" "GET project" || return 1

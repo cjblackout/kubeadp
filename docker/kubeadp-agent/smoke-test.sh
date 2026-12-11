@@ -135,9 +135,21 @@ check pkg-config 'pkg-config --version'
 check_version agy /usr/local/libexec/agy
 
 # agent-run comes with the image (workers reach jobs).
-# kubeadp-agent orchestrator --help must print its usage and exit 0.
+# kubeadp-cli comes with the image (unified worker/cluster-plane CLI); its
+# --version must print the calendar version baked in from the
+# KUBEADP_CLI_VERSION build arg (or `dev` for local builds without it).
 check_version agent-run
+check_version kubeadp-cli
+if out=$($TCMD kubeadp-cli --version 2>&1); then
+  case "$out" in
+    '') fail "kubeadp-cli-version" "--version printed nothing" ;;
+    *) echo "ok kubeadp-cli-version: $(printf '%s\n' "$out" | sed -n '1p')" ;;
+  esac
+else
+  fail "kubeadp-cli-version" "--version rc=$?: $(printf '%s\n' "$out" | sed -n '1p')"
+fi
 check_version opencode
+# kubeadp-agent orchestrator --help must print its usage and exit 0.
 check kubeadp-agent-orchestrator-help 'kubeadp-agent orchestrator --help'
 
 # --- worker role boot check ----------------------------------

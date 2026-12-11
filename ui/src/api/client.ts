@@ -207,6 +207,7 @@ export interface AssemblyPluginInput {
 export interface CreateAgentTemplateRequest {
   role?: AgentRole;
   name: string;
+  teamRef?: { name: string };
   engine?: 'opencode' | 'antigravity' | 'claude-code';
   worker?: WorkerConfigInput;
   workspaceDir?: string;
@@ -306,6 +307,7 @@ export interface CreateAgentRequest {
   worker?: WorkerConfigInput;
   orchestrator?: OrchestratorConfig;
   templateRef?: AgentReference;
+  teamRef?: { name: string };
   workspaceDir?: string;
   serviceAccountName?: string;
   // P0: Images

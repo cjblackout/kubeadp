@@ -210,6 +210,11 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 		}
 	}
 
+	if _, err := EnsureAgentTeamRef(ctx, r.Client, &agent, tmpl); err != nil {
+		logger.Error(err, "Failed to ensure Agent teamRef")
+		return ctrl.Result{}, err
+	}
+
 	// Render worker config and validate
 	renderedWorker := RenderWorkerConfig(&agent, tmpl, sysCfg.clusterConfig)
 	if len(renderedWorker.Errors) > 0 {
