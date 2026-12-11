@@ -16,7 +16,7 @@ def _ns(ctx) -> str:
     return ctx.env.namespace
 
 
-def run_always_persistent_agent(ctx) -> None:
+def run_always_persistent_agent(ctx, engine) -> None:
     ns = _ns(ctx)
     agent = ctx.env.cluster.create_agent(
         "j14-persist-agent",
@@ -33,7 +33,7 @@ def run_always_persistent_agent(ctx) -> None:
     ctx.assert_true("direct.job.submit.ok", status in (200, 201, 202), f"POST worker/jobs -> {status}")
 
 
-def run_podless_agentref_logs(ctx) -> None:
+def run_podless_agentref_logs(ctx, engine) -> None:
     ns = _ns(ctx)
     # Check agent pods, pod logs, and worker logs endpoints
     status, pods = ctx.env.rest.get(f"/api/v1/namespaces/{ns}/agents/j14-persist-agent/pods")
@@ -51,7 +51,7 @@ def run_podless_agentref_logs(ctx) -> None:
             ctx.assert_true("agent.pod.logs.ok", status == 200, f"GET pods/{pod_name}/logs -> {status}")
 
 
-def run_kubeadp_cli_only(ctx) -> None:
+def run_kubeadp_cli_only(ctx, engine) -> None:
     # Verify kubeadp-cli is present and legacy CLIs (agent-run, kubeoc) are not
     rc, out, _ = ctx.env.cluster.exec_local(["which", "kubeadp-cli"])
     ctx.assert_true("cli.kubeadp_cli.present", rc == 0 and bool(out.strip()), "kubeadp-cli is on PATH")

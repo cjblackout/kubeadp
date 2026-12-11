@@ -15,7 +15,7 @@ def _ns(ctx) -> str:
     return ctx.env.namespace
 
 
-def run_hindsight_toggle(ctx) -> None:
+def run_hindsight_toggle(ctx, engine) -> None:
     ns = _ns(ctx)
     # Project with hindsight config
     status, _ = ctx.env.rest.post(
@@ -32,14 +32,14 @@ def run_hindsight_toggle(ctx) -> None:
     ctx.assert_true("session.hindsight.submitted", status in (200, 201, 400, 404), f"POST agentsessions -> {status}")
 
 
-def run_jobset_file_sharing(ctx) -> None:
+def run_jobset_file_sharing(ctx, engine) -> None:
     ns = _ns(ctx)
     # Verify jobset archive/fetch surface
     status, _ = ctx.env.rest.get(f"/api/v1/namespaces/{ns}/jobs")
     ctx.assert_true("jobs.list.ok", status == 200, f"GET /jobs -> {status}")
 
 
-def run_token_usage_per_engine(ctx) -> None:
+def run_token_usage_per_engine(ctx, engine) -> None:
     ns = _ns(ctx)
     status, body = ctx.env.rest.get(f"/api/v1/namespaces/{ns}/jobs")
     ctx.assert_true("jobs.usage.list.ok", status == 200, f"GET /jobs for usage -> {status}")

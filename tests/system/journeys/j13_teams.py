@@ -18,7 +18,7 @@ def _ns(ctx) -> str:
     return ctx.env.namespace
 
 
-def run_team_crud_and_members(ctx) -> None:
+def run_team_crud_and_members(ctx, engine) -> None:
     ns = _ns(ctx)
     # Create Team via controller REST API
     status, body = ctx.env.rest.post(
@@ -71,7 +71,7 @@ def run_team_crud_and_members(ctx) -> None:
     ctx.assert_true("team.delete.ok", status in (200, 204), f"DELETE /teams/j13-team-alpha -> {status}")
 
 
-def run_team_token_rotation(ctx) -> None:
+def run_team_token_rotation(ctx, engine) -> None:
     ns = _ns(ctx)
     ctx.env.rest.post(f"/api/v1/namespaces/{ns}/teams", {"name": "j13-team-rot"})
     ctx.env.cluster.create_agent(
@@ -91,7 +91,7 @@ def run_team_token_rotation(ctx) -> None:
     ctx.assert_true("a2a.jwks.ok", status == 200 and "keys" in (jwks or {}), f"GET jwks.json -> {status}")
 
 
-def run_a2a_operator_directory(ctx) -> None:
+def run_a2a_operator_directory(ctx, engine) -> None:
     ns = _ns(ctx)
     # Query A2A operator directory with agent-token auth and namespace/team scoping
     status, body = ctx.env.rest.get(f"/api/v1/a2a/v1/directory?namespace={ns}")
