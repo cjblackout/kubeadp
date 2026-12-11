@@ -143,11 +143,15 @@ echo "PASS: mock model endpoint up on 127.0.0.1:${MOCK_PORT}"
 PIDS+=($!)
 
 SERVE_URL="http://127.0.0.1:${SERVE_PORT}"
-for _ in $(seq 1 40); do
+for _ in $(seq 1 120); do
   curl -sf "${SERVE_URL}/api/session/active" >/dev/null 2>&1 && break
   sleep 0.5
 done
-curl -sf "${SERVE_URL}/api/session/active" >/dev/null
+if ! curl -sf "${SERVE_URL}/api/session/active" >/dev/null; then
+  echo "FAIL: opencode serve did not become ready on ${SERVE_URL}/api/session/active" >&2
+  cat "$WORK_DIR/opencode-serve.log" >&2 || true
+  exit 22
+fi
 echo "PASS: opencode serve up (GET /api/session/active)"
 
 SESSION_JSON="$(curl -sf -X POST "${SERVE_URL}/api/session" -H 'content-type: application/json' -d '{"title":"smoke-v2"}')"

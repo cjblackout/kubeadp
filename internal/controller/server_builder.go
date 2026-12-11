@@ -376,7 +376,7 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 	}
 
 	// Check extraEnv for existing KUBEADP_SANDBOX_RO_PATHS
-	for _, ev := range agentCfg.extraEnv {
+	for _, ev := range extraEnvVars(agentCfg) {
 		if ev.Name == "KUBEADP_SANDBOX_RO_PATHS" && ev.Value != "" {
 			for _, p := range strings.Split(ev.Value, ":") {
 				p = strings.TrimSpace(p)
@@ -418,6 +418,15 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 	if agentCfg.proxy != nil {
 		sandboxAllowList = append(sandboxAllowList,
 			"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy")
+	}
+	// Names the operator sets via podSpec.extraEnv are added to the allow-list
+	// automatically, so they do not have to be repeated in worker.sandbox.envAllow.
+	// Secret-derived names the worker hard-denies are never advertised.
+	for _, ev := range extraEnvVars(agentCfg) {
+		if envNameDenied(ev.Name, ev.Value) {
+			continue
+		}
+		sandboxAllowList = append(sandboxAllowList, ev.Name)
 	}
 	envVars = append(envVars, corev1.EnvVar{
 		Name:  "KUBEADP_SANDBOX_ENV_ALLOW",
@@ -1084,6 +1093,34 @@ func uniqueStrings(in []string) []string {
 		out = append(out, v)
 	}
 	return out
+}
+
+// envNameDenied reports whether an environment variable must never reach a job
+// sandbox, mirroring the worker's sandbox policy (is_env_denied). The names
+// match secrets, credential files and operator tokens; the worker hard-denies
+// them regardless of the allow-list, so the controller must not advertise them
+// either. A value that literally names the operator token or jobset root key
+// file is denied the same way.
+func envNameDenied(name, value string) bool {
+	if strings.HasPrefix(name, "KUBEADP_API_TOKEN") ||
+		strings.HasPrefix(name, "KUBEADP_JOBSET_ROOT_KEY") ||
+		strings.HasPrefix(name, "KUBEADP_GIT_") ||
+		name == "AGENT_ORCHESTRATE_TOKEN" ||
+		name == "OPENCODE_PASSWORD" ||
+		name == "OPENCODE_SERVER_PASSWORD" ||
+		name == "KUBEADP_REPO_SYNC_TOKEN" ||
+		name == "KUBEADP_A2A_INBOX_TOKEN" ||
+		strings.HasSuffix(name, "_TOKEN_FILE") ||
+		strings.HasSuffix(name, "_ROOT_KEY_FILE") {
+		return true
+	}
+	if v := strings.TrimSpace(value); v != "" {
+		if v == KubeadpSecretMountPath+"/"+KubeadpAPITokenKey ||
+			v == KubeadpSecretMountPath+"/"+KubeadpJobsetRootKeyKey {
+			return true
+		}
+	}
+	return false
 }
 
 // defaultAgentFSGroup is the default fsGroup applied when an Agent pod mounts

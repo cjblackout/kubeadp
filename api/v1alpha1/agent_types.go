@@ -608,6 +608,13 @@ type AgentSpec struct {
 	// Orchestrator configures an orchestrator Agent; only allowed when role=orchestrator.
 	// +optional
 	Orchestrator *OrchestratorConfig `json:"orchestrator,omitempty"`
+
+	// Instructions mounts the global instruction file for worker jobs read-only
+	// at /etc/kubeadp-agent/instructions/global.md. Only the Global key is used;
+	// SessionsFrom is ignored for a worker Agent. Orchestrators keep using
+	// orchestrator.instructions.
+	// +optional
+	Instructions *OrchestratorInstructions `json:"instructions,omitempty"`
 }
 
 // AgentStatus defines the observed state of Agent

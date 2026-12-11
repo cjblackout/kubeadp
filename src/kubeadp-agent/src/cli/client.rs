@@ -344,7 +344,10 @@ pub fn dispatch(cli: &Cli, base_url: &str) -> ! {
         }
         Commands::Log(args) => {
             let agent = build_agent(Some(ordinary_read_timeout()));
-            raw_to_stdout(&agent, &job_url(&base, &args.job_id, "/log?offset=0"))
+            raw_to_stdout(
+                &agent,
+                &job_url(&base, &args.job_id, "/log?offset=0&plane=all"),
+            )
         }
         Commands::Tail(args) => {
             // A pure client-side poll; the local deadline (when --timeout is

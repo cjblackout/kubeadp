@@ -354,12 +354,21 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 	}
 
 	// Orchestrator components (supervisor config, instructions, preview Service)
+	// or, for a worker Agent, the user-owned global instructions mount.
 	var mutate func(*appsv1.Deployment)
 	if IsOrchestrator(&agent) {
 		if mutate, err = r.reconcileOrchestrator(ctx, &agent, agentCfg); err != nil {
 			logger.Error(err, "Failed to reconcile orchestrator")
 			return ctrl.Result{}, err
 		}
+	} else if agent.Spec.Instructions != nil && agent.Spec.Instructions.Global != nil {
+		insHash, err := r.workerInstructionsHash(ctx, &agent)
+		if err != nil {
+			logger.Error(err, "Failed to hash worker instructions")
+			return ctrl.Result{}, err
+		}
+		annotations[InstructionsHashAnnotationKey] = insHash
+		mutate = func(d *appsv1.Deployment) { applyWorkerInstructions(d, &agent) }
 	}
 
 	// Add context ConfigMap content hash to pod template annotations.

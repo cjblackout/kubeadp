@@ -308,11 +308,12 @@ global block; when it is absent the worker logs
 `instructions: global file ... not present; continuing without it` and jobs simply run
 without a global block.
 
-The worker pod does **not** mount this file by default. Mount a ConfigMap at the default
-path with `podSpec.extraVolumes` + `podSpec.extraVolumeMounts` (which apply to the worker
-container). On an orchestrator Agent, use the `orchestrator.instructions` field instead —
-it mounts user-owned ConfigMaps read-only at `/etc/kubeadp-agent/instructions` and rolls
-the pod when their data changes (see [Agent roles](agent-roles.md)):
+On a Worker Agent, use the managed `spec.instructions.global` field — it mounts a
+user-owned ConfigMap key read-only at `/etc/kubeadp-agent/instructions/global.md` (the
+worker's default path), and rolls the pod when the referenced ConfigMap changes (the
+controller tracks it with the `kubeadp.io/instructions-hash` annotation). On an
+orchestrator Agent, use the `orchestrator.instructions` field instead, which also
+supports per-session files (see [Agent roles](agent-roles.md)):
 
 ```yaml
 apiVersion: v1
@@ -337,29 +338,30 @@ spec:
   executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
   workspaceDir: /workspace
   serviceAccountName: kubeadp-agent
-  podSpec:
-    extraVolumes:
-      - name: global-instructions
-        configMap:
-          name: agent-global-instructions
-          items:
-            - key: global.md
-              path: global.md
-    extraVolumeMounts:
-      - name: global-instructions
-        mountPath: /etc/kubeadp-agent/instructions/global.md
-        subPath: global.md
-        readOnly: true
+  instructions:
+    global:
+      name: agent-global-instructions
+      key: global.md
 ```
+
+The `global` selector is a `ConfigMapKeySelector`: `name` and `key` are required,
+`optional` is accepted. Only the `global` key is honoured on a Worker Agent; the
+`sessionsFrom` field of the `instructions` object is ignored there (per-session files
+exist on orchestrator Agents only).
+
+With `podSpec.extraVolumes` + `podSpec.extraVolumeMounts` you can still hand-mount a
+ConfigMap at the default path yourself (for example to combine several keys, or when you
+need the file somewhere other than the default global path):
 
 Notes:
 
-- `subPath: global.md` mounts the single ConfigMap key as a regular file at the exact
-  default path. Without `subPath` the ConfigMap would be mounted as a directory and the
-  worker would report the file as unreadable.
+- With the manual `subPath: global.md` line the single ConfigMap key is mounted as a
+  regular file at the exact default path. Without `subPath` the ConfigMap would be mounted
+  as a directory and the worker would report the file as unreadable. The managed
+  `spec.instructions.global` field handles this for you.
 - Point `KUBEADP_INSTRUCTIONS_FILE` at a different path via `podSpec.extraEnv` if you
   prefer to keep the file outside `/etc/kubeadp-agent` (for example to avoid clashing with
-  a future managed mount), then mount the ConfigMap there instead.
+  a managed mount), then mount the ConfigMap there instead.
 - The instructions file is read by the worker control plane, **not** by the job's sandbox,
   so it does not need to be listed in `worker.sandbox.roPaths`.
 - Per-engine materialization details are in the agent documentation

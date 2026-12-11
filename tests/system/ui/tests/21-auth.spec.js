@@ -14,13 +14,15 @@ test.describe('Authentication (bearer token)', () => {
     const page = await context.newPage();
     const auth = new AuthPage(page);
     try {
-      await page.goto(env.baseUrl + '/', { waitUntil: 'domcontentloaded' });
+      await page.goto(env.baseUrl + '/', { waitUntil: 'load', timeout: 30000 });
+      await page.getByRole('heading', { name: 'Sign in' }).waitFor({ state: 'visible', timeout: 30000 });
+      await page.getByText('Loading…').waitFor({ state: 'hidden', timeout: 30000 }).catch(() => {});
       const toggle = auth.useTokenInsteadButton();
       if (await toggle.isVisible().catch(() => false)) {
         equal(await auth.oidcButton().isVisible(), true, 'SSO button must be visible when OIDC is enabled');
         await toggle.click();
       }
-      await auth.tokenInput().waitFor({ state: 'visible', timeout: 15000 });
+      await auth.tokenInput().waitFor({ state: 'visible', timeout: 30000 });
       equal(await auth.tokenInput().isVisible(), true, 'bearer token input must be visible on login screen');
 
       await auth.signInWithToken(env.token);

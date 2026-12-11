@@ -171,6 +171,14 @@ func effectiveEnvAllow(cfg agentConfig) []string {
 	if cfg.proxy != nil {
 		list = append(list, "HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy")
 	}
+	// Names the operator sets via extraEnv are auto-allowed (mirroring
+	// BuildServerDeployment); hard-denied secret names are never advertised.
+	for _, ev := range extraEnvVars(cfg) {
+		if envNameDenied(ev.Name, ev.Value) {
+			continue
+		}
+		list = append(list, ev.Name)
+	}
 	return uniqueStrings(list)
 }
 

@@ -71,7 +71,10 @@ Migrate such files:
    `podSpec.extraVolumeMounts`.
 2. List its directory in `worker.sandbox.roPaths` so the job sandbox mounts it read-only.
 3. If a tool needs it through an environment variable, set the variable with
-   `podSpec.extraEnv` and add the variable *name* to `worker.sandbox.envAllow`.
+   `podSpec.extraEnv` — since this release the variable *name* is added to the sandbox
+   allow-list automatically, so there is no need to repeat it in
+   `worker.sandbox.envAllow` (that list is only for names that are not pod environment
+   variables).
 
 See [Agent Configuration → Job Sandbox Visibility](../features/agent-configuration.md).
 The upgrade itself is otherwise unchanged.

@@ -916,6 +916,50 @@ spec:
                         type: string
                     type: object
                 type: object
+              instructions:
+                description: |-
+                  Instructions mounts the global instruction file for worker jobs read-only
+                  at /etc/kubeadp-agent/instructions/global.md. Only the Global key is used;
+                  SessionsFrom is ignored for a worker Agent. Orchestrators keep using
+                  orchestrator.instructions.
+                properties:
+                  global:
+                    description: Global selects the key mounted as global.md.
+                    properties:
+                      key:
+                        description: The key to select.
+                        type: string
+                      name:
+                        default: ""
+                        description: |-
+                          Name of the referent.
+                          This field is effectively required, but due to backwards compatibility is
+                          allowed to be empty. Instances of this type with an empty value here are
+                          almost certainly wrong.
+                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                        type: string
+                      optional:
+                        description: Specify whether the ConfigMap or its key
+                          must be defined
+                        type: boolean
+                    required:
+                    - key
+                    type: object
+                    x-kubernetes-map-type: atomic
+                  sessionsFrom:
+                    description: |-
+                      SessionsFrom references a ConfigMap whose keys session-<name>.md are
+                      projected to sessions/<name>.md (a ConfigMap key may not contain '/').
+                    properties:
+                      name:
+                        description: Name of the ConfigMap.
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                    required:
+                    - name
+                    type: object
+                type: object
               plugins:
                 description: |-
                   Plugins declares OpenCode plugins to load for this Agent.

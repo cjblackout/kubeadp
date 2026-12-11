@@ -541,3 +541,71 @@ func TestSubmitPodUsesTheGroupSecret(t *testing.T) {
 		t.Fatalf("fallback = %q", got)
 	}
 }
+
+// envNameDenied mirrors the worker's sandbox policy: secret token and credential
+// file names are hard-denied and never reach the allow-list.
+func TestEnvNameDenied(t *testing.T) {
+	denied := []corev1.EnvVar{
+		{Name: "KUBEADP_API_TOKEN", Value: "x"},
+		{Name: "KUBEADP_JOBSET_ROOT_KEY", Value: "x"},
+		{Name: "KUBEADP_GIT_TOKEN_0", Value: "x"},
+		{Name: "AGENT_ORCHESTRATE_TOKEN", Value: "x"},
+		{Name: "OPENCODE_PASSWORD", Value: "x"},
+		{Name: "OPENCODE_SERVER_PASSWORD", Value: "x"},
+		{Name: "KUBEADP_REPO_SYNC_TOKEN", Value: "x"},
+		{Name: "KUBEADP_A2A_INBOX_TOKEN", Value: "x"},
+		{Name: "MY_TOKEN_FILE", Value: "x"},
+		{Name: "MY_ROOT_KEY_FILE", Value: "x"},
+		{Name: "KUBEADP_API_TOKEN_FILE", Value: KubeadpSecretMountPath + "/" + KubeadpAPITokenKey},
+		{Name: "SOME_KEY", Value: KubeadpSecretMountPath + "/" + KubeadpJobsetRootKeyKey},
+	}
+	for _, ev := range denied {
+		if !envNameDenied(ev.Name, ev.Value) {
+			t.Errorf("env %q (value %q) should be denied", ev.Name, ev.Value)
+		}
+	}
+	allowed := []corev1.EnvVar{
+		{Name: "GIT_AUTHOR_NAME", Value: "dev"},
+		{Name: "MY_API_KEY", Value: "s3cret"},
+		{Name: "KUBEADP_GIT", Value: "x"}, // prefix rule is KUBEADP_GIT_
+		{Name: "KUBEADP_SANDBOX_HOME", Value: "/tmp"},
+	}
+	for _, ev := range allowed {
+		if envNameDenied(ev.Name, ev.Value) {
+			t.Errorf("env %q (value %q) should not be denied", ev.Name, ev.Value)
+		}
+	}
+}
+
+// podSpec.extraEnv names reach the job sandbox allow-list automatically; denied
+// secret names never do.
+func TestBuildServerDeployment_ExtraEnvAutoAllowed(t *testing.T) {
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "ag", Namespace: "ns"},
+		Spec:       kubeadpv1alpha1.AgentSpec{Port: 4096},
+	}
+	cfg := agentConfig{
+		kubeadpImage: "kubeadp:v1",
+		workspaceDir: "/workspace",
+		podSpec: &kubeadpv1alpha1.AgentPodSpec{
+			ExtraEnv: []corev1.EnvVar{
+				{Name: "GIT_AUTHOR_NAME", Value: "dev"},
+				{Name: "CA_FILE", Value: "/etc/ssl/certs/custom-ca/ca.pem"},
+				{Name: "KUBEADP_GIT_TOKEN_9", Value: "s3cret"},
+			},
+		},
+	}
+	d := BuildServerDeployment(agent, cfg, defaultSystemConfig(), nil, nil, nil, nil, nil)
+	allow, ok := envValue(d.Spec.Template.Spec.Containers[0].Env, "KUBEADP_SANDBOX_ENV_ALLOW")
+	if !ok {
+		t.Fatal("KUBEADP_SANDBOX_ENV_ALLOW missing")
+	}
+	for _, want := range []string{"GIT_AUTHOR_NAME", "CA_FILE", "OPENCODE_*"} {
+		if !strings.Contains(","+allow+",", ","+want+",") {
+			t.Errorf("allow-list %q lacks %s", allow, want)
+		}
+	}
+	if strings.Contains(allow, "KUBEADP_GIT_TOKEN_9") {
+		t.Errorf("allow-list %q must not contain the denied secret name", allow)
+	}
+}

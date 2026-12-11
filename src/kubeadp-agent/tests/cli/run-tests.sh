@@ -4776,7 +4776,7 @@ t_t177() {
   # assertions below only look at THIS test's invocations (the log is shared
   # with antigravity jobs and earlier claude tests).
   local before
-  before=$(grep -c "fake-claude.sh" "$argvf" 2>/dev/null || true)
+  before=$(grep -c "fake-claude-code.sh" "$argvf" 2>/dev/null || true)
   before=${before:-0}
 
   start_job "FAKE_SLEEP=1 claude resume first turn" --engine claude-code
@@ -4819,7 +4819,7 @@ t_t177() {
   # invocations must have appeared: the first (start) without --resume and
   # the resumed one carrying `--resume <captured session id>`.
   local added_after
-  added_after=$(grep -c "fake-claude.sh" "$argvf" 2>/dev/null || true)
+  added_after=$(grep -c "fake-claude-code.sh" "$argvf" 2>/dev/null || true)
   added_after=${added_after:-0}
   local added2=$(( added_after - before ))
   if [ "$added2" -lt 2 ]; then
@@ -4828,13 +4828,13 @@ t_t177() {
     return
   fi
   local resume_lines
-  resume_lines=$(grep "fake-claude.sh" "$argvf" | tail -n "$added2" | grep -c -- "--resume" || true)
+  resume_lines=$(grep "fake-claude-code.sh" "$argvf" | tail -n "$added2" | grep -c -- "--resume" || true)
   if [ "$resume_lines" -lt 1 ]; then
     cleanup_job "$id"
     rec T177 FAIL "claude retry argv never carried --resume: $(tr '\n' '|' < "$argvf")"
     return
   fi
-  if ! grep "fake-claude.sh" "$argvf" | tail -n "$added2" | grep -q -- "--resume	$conv"; then
+  if ! grep "fake-claude-code.sh" "$argvf" | tail -n "$added2" | grep -q -- "--resume	$conv"; then
     cleanup_job "$id"
     rec T177 FAIL "claude retry argv carried --resume but not the captured session id: $(tr '\n' '|' < "$argvf")"
     return
@@ -4889,7 +4889,7 @@ t_t178() {
   local cengine aengine
   cengine=$(printf '%s\n' "$crow" | awk '{print $8}')
   aengine=$(printf '%s\n' "$arow" | awk '{print $8}')
-  if [ "$cengine" != "claude" ] || [ "$aengine" != "antigravity" ]; then
+  if [ "$cengine" != "claude-code" ] || [ "$aengine" != "antigravity" ]; then
     cleanup_job "$aid"; cleanup_job "$cid"
     rec T178 FAIL "ENGINE cells wrong (claude [$cengine] antigravity [$aengine]): $crow | $arow"
     return
@@ -5138,7 +5138,7 @@ def cap(eng, key):
 def row(eng, keys):
     return " ".join(cap(eng, k) for k in keys)
 antigravity = row("antigravity", ["job.list","job.kill","job.result","workspace.*","pause","fork","compact","revert","todo"])
-claude = row("claude", ["job.list","job.kill","job.result","workspace.*","interrupt","fork","pause","a2a.send_message","compact","revert","todo"])
+claude = row("claude-code", ["job.list","job.kill","job.result","workspace.*","interrupt","fork","pause","a2a.send_message","compact","revert","todo"])
 opencode = row("opencode", ["job.list","job.kill","job.result","workspace.*","interrupt","fork","pause","a2a.send_message","compact","revert","todo"])
 print(antigravity, claude, opencode)
 ')
@@ -5897,7 +5897,7 @@ def cap(eng, key):
     if not t: return "NONE"
     return t.get("endpoints", {}).get(key, "NONE")
 keys = ["workspace.*","todo","permissions","a2a.send_message","a2a.inject","session.start","session.stop","session.restart","session.log","session.message"]
-print(" ".join(row for eng in ("antigravity","claude","opencode") for key in keys for row in [cap(eng, key)]))
+print(" ".join(row for eng in ("antigravity","claude-code","opencode") for key in keys for row in [cap(eng, key)]))
 ')
 EOF
   # Complete endpoint presence: every one of the 22 static keys must be in

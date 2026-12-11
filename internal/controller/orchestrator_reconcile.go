@@ -144,6 +144,23 @@ func computeInstructionsHash(ctx context.Context, c client.Reader, agent *kubead
 	return fmt.Sprintf("%x", h.Sum(nil)), nil
 }
 
+// workerInstructionsHash hashes the global instruction file a worker Agent
+// mounts from its own ConfigMap so a data change rolls the Deployment.
+func (r *AgentReconciler) workerInstructionsHash(ctx context.Context, agent *kubeadpv1alpha1.Agent) (string, error) {
+	ins := agent.Spec.Instructions
+	if ins == nil || ins.Global == nil {
+		return "", nil
+	}
+	var cm corev1.ConfigMap
+	if err := r.Get(ctx, client.ObjectKey{Namespace: agent.Namespace, Name: ins.Global.Name}, &cm); err != nil {
+		if !apierrors.IsNotFound(err) {
+			return "", fmt.Errorf("failed to get instructions ConfigMap %q: %w", ins.Global.Name, err)
+		}
+		return "missing", nil
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(cm.Data[ins.Global.Key]))), nil
+}
+
 // reconcilePreviewService keeps the Service <agent>-preview in step with spec.orchestrator.preview.
 func (r *AgentReconciler) reconcilePreviewService(ctx context.Context, agent *kubeadpv1alpha1.Agent) error {
 	desired := BuildPreviewService(agent)
@@ -243,20 +260,24 @@ func (r *AgentReconciler) findOrchestratorsForConfigMap(ctx context.Context, obj
 	var reqs []reconcile.Request
 	for i := range agents.Items {
 		a := &agents.Items[i]
-		if !IsOrchestrator(a) {
+		if IsOrchestrator(a) {
+			var own []kubeadpv1alpha1.AgentSession
+			for _, s := range sessions.Items {
+				if s.Spec.AgentRef.Name == a.Name {
+					own = append(own, s)
+				}
+			}
+			for _, src := range instructionSources(a, own) {
+				if src.ConfigMap.Name == obj.GetName() {
+					reqs = append(reqs, reconcile.Request{NamespacedName: types.NamespacedName{Namespace: a.Namespace, Name: a.Name}})
+					break
+				}
+			}
 			continue
 		}
-		var own []kubeadpv1alpha1.AgentSession
-		for _, s := range sessions.Items {
-			if s.Spec.AgentRef.Name == a.Name {
-				own = append(own, s)
-			}
-		}
-		for _, src := range instructionSources(a, own) {
-			if src.ConfigMap.Name == obj.GetName() {
-				reqs = append(reqs, reconcile.Request{NamespacedName: types.NamespacedName{Namespace: a.Namespace, Name: a.Name}})
-				break
-			}
+		// A worker Agent mounts its own global instructions ConfigMap.
+		if a.Spec.Instructions != nil && a.Spec.Instructions.Global != nil && a.Spec.Instructions.Global.Name == obj.GetName() {
+			reqs = append(reqs, reconcile.Request{NamespacedName: types.NamespacedName{Namespace: a.Namespace, Name: a.Name}})
 		}
 	}
 	return reqs

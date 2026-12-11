@@ -560,6 +560,25 @@ func applyOrchestrator(dep *appsv1.Deployment, agent *kubeadpv1alpha1.Agent, age
 	}
 }
 
+// applyWorkerInstructions mounts the user-owned global instruction ConfigMap
+// read-only at /etc/kubeadp-agent/instructions for a worker Agent, mirroring the
+// orchestrator's instruction mount so the worker daemon reads global.md there.
+func applyWorkerInstructions(dep *appsv1.Deployment, agent *kubeadpv1alpha1.Agent) {
+	ins := agent.Spec.Instructions
+	if ins == nil || ins.Global == nil {
+		return
+	}
+	pod := &dep.Spec.Template.Spec
+	main := &pod.Containers[0]
+	proj := corev1.VolumeProjection{ConfigMap: &corev1.ConfigMapProjection{
+		LocalObjectReference: corev1.LocalObjectReference{Name: ins.Global.Name},
+		Items:                []corev1.KeyToPath{{Key: ins.Global.Key, Path: "global.md"}},
+		Optional:             ins.Global.Optional,
+	}}
+	pod.Volumes = append(pod.Volumes, corev1.Volume{Name: instructionsVolume, VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{Sources: []corev1.VolumeProjection{proj}}}})
+	main.VolumeMounts = append(main.VolumeMounts, corev1.VolumeMount{Name: instructionsVolume, MountPath: InstructionsMountPath, ReadOnly: true})
+}
+
 // orchestratorServiceExtras adds the orchestrator labels and ports to the Agent Service.
 func orchestratorServiceExtras(svc *corev1.Service, agent *kubeadpv1alpha1.Agent) {
 	o := orchestratorSpec(agent)

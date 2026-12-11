@@ -188,6 +188,107 @@ func TestReconcileDeploymentPreservesRestartAnnotationOrchestratorAndDropsRemove
 	}
 }
 
+func TestReconcileWorkerInstructionsAnnotationAndMount(t *testing.T) {
+	scheme := newTestAgentReconcilerScheme(t)
+	insCM := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "global-ins",
+			Namespace: "default",
+		},
+		Data: map[string]string{
+			"instructions.md": "always be polite",
+		},
+	}
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "worker-ins-agent",
+			Namespace: "default",
+		},
+		Spec: kubeadpv1alpha1.AgentSpec{
+			WorkspaceDir: "/workspace",
+			Instructions: &kubeadpv1alpha1.OrchestratorInstructions{
+				Global: &corev1.ConfigMapKeySelector{
+					LocalObjectReference: corev1.LocalObjectReference{Name: "global-ins"},
+					Key:                  "instructions.md",
+				},
+			},
+		},
+	}
+
+	c := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(agent, insCM).
+		WithStatusSubresource(agent).
+		Build()
+
+	r := &AgentReconciler{
+		Client:   c,
+		Scheme:   scheme,
+		Recorder: events.NewFakeRecorder(10),
+	}
+
+	ctx := context.Background()
+	req := ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "default", Name: "worker-ins-agent"}}
+	if _, err := r.Reconcile(ctx, req); err != nil {
+		t.Fatalf("first reconcile: %v", err)
+	}
+
+	var dep appsv1.Deployment
+	depKey := types.NamespacedName{Namespace: "default", Name: ServerDeploymentName("worker-ins-agent")}
+	if err := c.Get(ctx, depKey, &dep); err != nil {
+		t.Fatalf("get deployment: %v", err)
+	}
+	if dep.Spec.Template.Annotations[InstructionsHashAnnotationKey] == "" {
+		t.Fatalf("expected %s to be set", InstructionsHashAnnotationKey)
+	}
+
+	// The global instruction ConfigMap is projected read-only at the worker's
+	// instruction path.
+	var mount *corev1.VolumeMount
+	for i := range dep.Spec.Template.Spec.Containers[0].VolumeMounts {
+		vm := &dep.Spec.Template.Spec.Containers[0].VolumeMounts[i]
+		if vm.Name == instructionsVolume && vm.MountPath == InstructionsMountPath && vm.ReadOnly {
+			mount = vm
+		}
+	}
+	if mount == nil {
+		t.Fatalf("expected read-only instructions mount at %s: %+v", InstructionsMountPath, dep.Spec.Template.Spec.Containers[0].VolumeMounts)
+	}
+	var vol *corev1.Volume
+	for i := range dep.Spec.Template.Spec.Volumes {
+		v := &dep.Spec.Template.Spec.Volumes[i]
+		if v.Name == instructionsVolume && v.Projected != nil {
+			vol = v
+		}
+	}
+	if vol == nil || vol.Projected.Sources[0].ConfigMap == nil || vol.Projected.Sources[0].ConfigMap.Name != "global-ins" {
+		t.Fatalf("expected projected instructions volume from global-ins: %+v", vol)
+	}
+
+	// Clearing spec.instructions drops the managed annotation and the mount.
+	if err := c.Get(ctx, req.NamespacedName, agent); err != nil {
+		t.Fatalf("get agent: %v", err)
+	}
+	agent.Spec.Instructions = nil
+	if err := c.Update(ctx, agent); err != nil {
+		t.Fatalf("update agent: %v", err)
+	}
+	if _, err := r.Reconcile(ctx, req); err != nil {
+		t.Fatalf("second reconcile: %v", err)
+	}
+	if err := c.Get(ctx, depKey, &dep); err != nil {
+		t.Fatalf("get deployment after second reconcile: %v", err)
+	}
+	if _, exists := dep.Spec.Template.Annotations[InstructionsHashAnnotationKey]; exists {
+		t.Fatalf("expected %s to be removed when instructions are cleared", InstructionsHashAnnotationKey)
+	}
+	for i := range dep.Spec.Template.Spec.Containers[0].VolumeMounts {
+		if dep.Spec.Template.Spec.Containers[0].VolumeMounts[i].Name == instructionsVolume {
+			t.Fatalf("expected instructions mount to be removed")
+		}
+	}
+}
+
 func TestReconcileDeploymentDropsRemovedPodSpecAnnotation(t *testing.T) {
 	scheme := newTestAgentReconcilerScheme(t)
 	agent := &kubeadpv1alpha1.Agent{
