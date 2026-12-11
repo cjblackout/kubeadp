@@ -891,10 +891,6 @@ fn run_session_iteration(
     cmd.args(&launch_plan.args);
 
     // A trusted session (`sandbox: false`) runs `claude` directly, unwrapped.
-    // A jobset member session is only ever handed its derived secret through
-    // the sandbox `secret` channel inside the sandboxed branch below, so a
-    // trusted session never receives a jobset secret fd.
-    let session_secret_fd = None;
     // (sqlite inbox): the session's durable A2A inbox. Named to the
     // agent by the `KUBEADP_A2A_INBOX_DIR` env var (below, after the command
     // is finalized); the inbox itself lives in the shared per-pod
@@ -1104,7 +1100,7 @@ fn run_session_iteration(
     let start_time_instant = Instant::now();
     let start_rfc3339 = crate::orchestrate::logging::rfc3339_now();
 
-    let mut child = match spawn_in_pty(cmd, &pty, session_secret_fd) {
+    let mut child = match spawn_in_pty(cmd, &pty) {
         Ok(c) => c,
         Err(e) => {
             log_event(

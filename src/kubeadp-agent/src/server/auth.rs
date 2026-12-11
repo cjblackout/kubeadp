@@ -285,6 +285,10 @@ fn authorize_mesh_peer_read(
         return Err((StatusCode::FORBIDDEN, "policy_denied"));
     }
 
+    if enforcer.is_revoked(&claims.sub) {
+        return Err((StatusCode::FORBIDDEN, "policy_denied"));
+    }
+
     let Some(sender) = enforcer
         .principal_by_subject(&claims.sub)
         .or_else(|| enforcer.principal_by_name(&claims.sub, None))

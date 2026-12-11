@@ -41,7 +41,6 @@ var DenialReasons = map[string]bool{
 	"unauthenticated":   true,
 	"unknown_principal": true,
 	"policy_denied":     true,
-	"no_shared_jobset":  true,
 	"rate_limited":      true,
 	"budget_exhausted":  true,
 	"hop_limit":         true,

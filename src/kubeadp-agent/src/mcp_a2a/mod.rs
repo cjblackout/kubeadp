@@ -567,7 +567,7 @@ impl TryFrom<RawArgs> for ReplyArgs {
 #[derive(Debug, Clone, serde::Deserialize, JsonSchema)]
 pub struct PeerFilesArgs {
     /// Target job: `<job_id>` on the local worker or `<agent>/<job_id>` (or
-    /// `<namespace>/<agent>/<job_id>`) on a peer worker in the same jobset.
+    /// `<namespace>/<agent>/<job_id>`) on a peer worker the A2A policy lets you reach.
     pub job: String,
     /// Optional relative path within the peer job's worktree.
     pub path: Option<String>,
@@ -588,7 +588,7 @@ pub struct PeerFetchArgs {
 #[derive(Debug, Clone, serde::Deserialize, JsonSchema)]
 pub struct PeerCatArgs {
     /// Target job: `<job_id>` on the local worker or `<agent>/<job_id>` (or
-    /// `<namespace>/<agent>/<job_id>`) on a peer worker in the same jobset.
+    /// `<namespace>/<agent>/<job_id>`) on a peer worker the A2A policy lets you reach.
     pub job: String,
     /// Relative path of the file to read in the peer job's worktree.
     pub path: String,
@@ -976,17 +976,13 @@ fn fit_to_budget(value: serde_json::Value, budget: usize) -> serde_json::Value {
 /// was not delivered and will never be): the sender's `delivery` is
 /// `terminal`. The peer's error text carries the reason (the `taskNotFound`
 /// code or the "task not found" / "no longer exists" / "was killed by the
-/// operator" messages, or -- since jobset authorization -- the 403 for a
-/// recipient that is no longer a member of the presented jobset, which is what
-/// a removed or ended target looks like); matched best effort.
+/// operator" messages); matched best effort.
 fn terminal_refusal(message: &str) -> bool {
     let m = message.to_ascii_lowercase();
     m.contains("task not found")
         || m.contains("tasknotfound")
         || m.contains("no longer exists")
         || m.contains("was killed")
-        || m.contains("not a member of the presented jobset")
-        || m.contains("no_shared_jobset")
 }
 
 /// The structured error of a failed send/reply: the code, the peer's message,
@@ -1147,7 +1143,7 @@ impl A2aMcpServer {
 
     #[tool(
         name = "peer_files",
-        description = "List files in a peer job's worktree (read-only) within the same jobset. Parameters: `job` (string, required) -- `<job_id>` on the local worker or `<agent>/<job_id>` on a peer worker; `path` (string, optional) -- relative subdirectory path.",
+        description = "List files in a peer job's worktree (read-only) on a peer the A2A policy allows. Parameters: `job` (string, required) -- `<job_id>` on the local worker or `<agent>/<job_id>` on a peer worker; `path` (string, optional) -- relative subdirectory path.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -1180,7 +1176,7 @@ impl A2aMcpServer {
 
     #[tool(
         name = "peer_cat",
-        description = "Read a file from a peer job's worktree (read-only, size-capped, secret-masked) within the same jobset. Parameters: `job` (string, required) -- `<job_id>` on the local worker or `<agent>/<job_id>` on a peer worker; `path` (string, required) -- relative file path; `offset` (integer, optional) -- 1-based starting line; `limit` (integer, optional) -- max lines.",
+        description = "Read a file from a peer job's worktree (read-only, size-capped, secret-masked) on a peer the A2A policy allows. Parameters: `job` (string, required) -- `<job_id>` on the local worker or `<agent>/<job_id>` on a peer worker; `path` (string, required) -- relative file path; `offset` (integer, optional) -- 1-based starting line; `limit` (integer, optional) -- max lines.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,

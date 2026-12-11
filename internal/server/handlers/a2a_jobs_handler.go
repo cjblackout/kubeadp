@@ -67,6 +67,7 @@ func (h *A2AJobsHandler) RegisterJob(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req registerJobRequest
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body", err.Error())
 		return
@@ -87,23 +88,66 @@ func (h *A2AJobsHandler) RegisterJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Both identities must be ServiceAccounts of the namespace the job lives
+	// in: a token of another namespace never registers or seeds lineage here.
+	saPrefix := "system:serviceaccount:" + req.Namespace + ":"
+	workerUser := workerReview.Status.User.Username
 	starterUser := starterReview.Status.User.Username
+	if !strings.HasPrefix(workerUser, saPrefix) || !strings.HasPrefix(starterUser, saPrefix) {
+		writeError(w, http.StatusForbidden, "forbidden", "")
+		return
+	}
+	workerSA := strings.TrimPrefix(workerUser, saPrefix)
+
+	// The registering daemon must be the Agent that runs the job.
+	var agentList kubeadpv1alpha1.AgentList
+	if err := h.k8sClient.List(r.Context(), &agentList, client.InNamespace(req.Namespace)); err != nil {
+		writeError(w, http.StatusInternalServerError, "internal server error", "")
+		return
+	}
+	callerAgent := ""
+	for i := range agentList.Items {
+		ag := &agentList.Items[i]
+		effectiveSA := ag.Spec.ServiceAccountName
+		if effectiveSA == "" {
+			effectiveSA = a2a.AgentSAName(ag.Name)
+		}
+		if effectiveSA == workerSA {
+			callerAgent = ag.Name
+			break
+		}
+	}
+	if callerAgent == "" {
+		writeError(w, http.StatusForbidden, "forbidden", "")
+		return
+	}
+
 	rootUID := h.resolveStarterLineage(r, req.Namespace, starterUser, string(starterReview.Status.User.UID))
 
 	// Stamp the derived lineage root on the child Job CR.
 	var jobList kubeadpv1alpha1.JobList
-	if err := h.k8sClient.List(r.Context(), &jobList, client.InNamespace(req.Namespace)); err == nil {
-		for i := range jobList.Items {
-			j := &jobList.Items[i]
-			if j.Name == req.JobID || j.Status.JobID == req.JobID {
-				if j.Labels == nil {
-					j.Labels = make(map[string]string)
-				}
-				j.Labels[a2a.LabelLineage] = rootUID
-				_ = h.k8sClient.Update(r.Context(), j)
-				break
-			}
+	if err := h.k8sClient.List(r.Context(), &jobList, client.InNamespace(req.Namespace)); err != nil {
+		writeError(w, http.StatusInternalServerError, "internal server error", "")
+		return
+	}
+	for i := range jobList.Items {
+		j := &jobList.Items[i]
+		if j.Name != req.JobID && j.Status.JobID != req.JobID {
+			continue
 		}
+		if j.Spec.AgentRef == nil || j.Spec.AgentRef.Name != callerAgent {
+			writeError(w, http.StatusForbidden, "forbidden", "")
+			return
+		}
+		if j.Labels == nil {
+			j.Labels = make(map[string]string)
+		}
+		j.Labels[a2a.LabelLineage] = rootUID
+		if err := h.k8sClient.Update(r.Context(), j); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to stamp lineage", "")
+			return
+		}
+		break
 	}
 
 	writeJSON(w, http.StatusOK, registerJobResponse{

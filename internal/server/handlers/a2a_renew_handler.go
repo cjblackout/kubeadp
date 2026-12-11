@@ -16,6 +16,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -79,6 +80,11 @@ func (h *A2ARenewHandler) RenewToken(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Name == "" || (req.Kind != "session" && req.Kind != "job") {
 		writeJSONError(w, http.StatusBadRequest, "kind (session|job) and name are required")
+		return
+	}
+
+	if len(validation.IsDNS1123Subdomain(req.Name)) > 0 {
+		writeJSONError(w, http.StatusBadRequest, "name is not a valid resource name")
 		return
 	}
 
@@ -162,6 +168,18 @@ func (h *A2ARenewHandler) RenewToken(w http.ResponseWriter, r *http.Request) {
 				"app.kubernetes.io/managed-by": "kubeadp-operator",
 				"kubeadp.io/agent":             callerAgent.Name,
 				"kubeadp.io/a2a-unadopted-job": req.Name,
+			}
+			// An existing identity for this job name must belong to the caller's
+			// own Agent: another Agent's unadopted job must not be renewable here.
+			if existing, getErr := h.clientset.CoreV1().ServiceAccounts(namespace).Get(r.Context(), targetSA, metav1.GetOptions{}); getErr == nil {
+				if existing.Labels["kubeadp.io/agent"] != callerAgent.Name {
+					writeJSONError(w, http.StatusForbidden, "forbidden")
+					return
+				}
+			} else if !apierrors.IsNotFound(getErr) {
+				slog.Error("failed to get unadopted job ServiceAccount", "error", getErr)
+				writeJSONError(w, http.StatusInternalServerError, "internal server error")
+				return
 			}
 			if _, err := h.clientset.CoreV1().ServiceAccounts(namespace).Create(r.Context(), &corev1.ServiceAccount{
 				ObjectMeta: metav1.ObjectMeta{

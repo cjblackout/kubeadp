@@ -50,33 +50,52 @@ CRDs and custom resources themselves are never deleted.`,
 }
 
 func runPreDelete(ctx context.Context, c client.Client, out io.Writer) error {
-	var jobs kubeadpv1alpha1.JobList
-	if err := c.List(ctx, &jobs); err != nil {
-		if meta.IsNoMatchError(err) || apierrors.IsNotFound(err) {
-			fmt.Fprintln(out, "pre-delete: Job CRD not found — nothing to do")
-			return nil
-		}
-		return fmt.Errorf("list Jobs: %w", err)
+	// Every kind whose controller holds a finalizer: Jobs (worker job),
+	// AgentSessions and Teams. Without the controller nothing would ever
+	// remove them and the resources would hang in Terminating.
+	lists := []struct {
+		kind string
+		list client.ObjectList
+	}{
+		{"Job", &kubeadpv1alpha1.JobList{}},
+		{"AgentSession", &kubeadpv1alpha1.AgentSessionList{}},
+		{"Team", &kubeadpv1alpha1.TeamList{}},
 	}
 
 	cleaned := 0
-	for i := range jobs.Items {
-		job := &jobs.Items[i]
-		orig := job.GetFinalizers()
-		kept := filterOutKubeadpFinalizers(orig)
-		if len(kept) == len(orig) {
-			continue
-		}
-		patch := client.MergeFrom(job.DeepCopy())
-		job.SetFinalizers(kept)
-		if err := c.Patch(ctx, job, patch); err != nil {
-			if apierrors.IsNotFound(err) {
+	for _, l := range lists {
+		if err := c.List(ctx, l.list); err != nil {
+			if meta.IsNoMatchError(err) || apierrors.IsNotFound(err) {
+				fmt.Fprintf(out, "pre-delete: %s CRD not found — skipping\n", l.kind)
 				continue
 			}
-			return fmt.Errorf("remove finalizers from Job %s/%s: %w", job.Namespace, job.Name, err)
+			return fmt.Errorf("list %ss: %w", l.kind, err)
 		}
-		cleaned++
-		fmt.Fprintf(out, "pre-delete: removed operator finalizers from Job %s/%s\n", job.Namespace, job.Name)
+		err := meta.EachListItem(l.list, func(o runtime.Object) error {
+			obj, ok := o.(client.Object)
+			if !ok {
+				return nil
+			}
+			orig := obj.GetFinalizers()
+			kept := filterOutKubeadpFinalizers(orig)
+			if len(kept) == len(orig) {
+				return nil
+			}
+			patch := client.MergeFrom(obj.DeepCopyObject().(client.Object))
+			obj.SetFinalizers(kept)
+			if err := c.Patch(ctx, obj, patch); err != nil {
+				if apierrors.IsNotFound(err) {
+					return nil
+				}
+				return fmt.Errorf("remove finalizers from %s %s/%s: %w", l.kind, obj.GetNamespace(), obj.GetName(), err)
+			}
+			cleaned++
+			fmt.Fprintf(out, "pre-delete: removed operator finalizers from %s %s/%s\n", l.kind, obj.GetNamespace(), obj.GetName())
+			return nil
+		})
+		if err != nil {
+			return err
+		}
 	}
 
 	if cleaned == 0 {

@@ -1241,39 +1241,19 @@ func (r *AgentReconciler) findAgentsForGroupSecret(ctx context.Context, obj clie
 	return reqs
 }
 
-// reconcileKubeadpSecret ensures the Secret with the Agent's api-token and jobset-root-key exists: its
-// own "<agent>-kubeadp" Secret, or, for an Agent with a teamRef, the Secret "kubeadp-group-<team>" that all
-// members of the group share (created by the first member, owned by every member so that it is deleted
-// with the last one).
+// reconcileKubeadpSecret ensures the Agent's own "<agent>-kubeadp" Secret with its api-token exists
+// (KubeadpSecretNameFor). It is created once, owned by the Agent, and only re-issued on an explicit
+// rotation request.
 func (r *AgentReconciler) reconcileKubeadpSecret(ctx context.Context, agent *kubeadpv1alpha1.Agent) error {
 	logger := log.FromContext(ctx)
 	secretName := KubeadpSecretNameFor(agent)
-	grouped := agent.Spec.TeamRef != nil && agent.Spec.TeamRef.Name != ""
 
 	var existing corev1.Secret
 	err := r.Get(ctx, client.ObjectKey{Namespace: agent.Namespace, Name: secretName}, &existing)
 	if err == nil {
-		if !grouped {
-			// Secret already exists, do not overwrite keys
-			return nil
-		}
-		// A rotation request: re-issue the shared api-token (and optionally the jobset root
-		// key) when an Agent of the group carries a new nonce. Each nonce is acted on exactly
-		// once — the handled value is recorded on the Secret, not in controller memory.
-		if err := r.rotateGroupSecret(ctx, agent, &existing); err != nil {
-			return err
-		}
-		// A member joins an existing group Secret: make it an owner so the Secret outlives the others.
-		before := len(existing.OwnerReferences)
-		if err := controllerutil.SetOwnerReference(agent, &existing, r.Scheme); err != nil {
-			return fmt.Errorf("failed to add owner reference on group Secret: %w", err)
-		}
-		if len(existing.OwnerReferences) != before {
-			if err := r.Update(ctx, &existing); err != nil {
-				return fmt.Errorf("failed to update group Secret owners: %w", err)
-			}
-		}
-		return r.deleteIfExists(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName(agent.Name), Namespace: agent.Namespace}})
+		// A rotation request: re-issue the api-token when the Agent carries a new nonce. Each
+		// nonce is acted on exactly once: the handled value is recorded on the Secret.
+		return r.rotateGroupSecret(ctx, agent, &existing)
 	}
 	if !apierrors.IsNotFound(err) {
 		return fmt.Errorf("failed to get kubeadp Secret: %w", err)
@@ -1294,51 +1274,18 @@ func (r *AgentReconciler) reconcileKubeadpSecret(ctx context.Context, agent *kub
 			KubeadpAPITokenKey: []byte(apiToken),
 		},
 	}
-	teamName := ""
-	if agent.Spec.TeamRef != nil {
-		teamName = agent.Spec.TeamRef.Name
-	}
-	if grouped {
-		secret.Labels = map[string]string{"kubeadp.io/team": teamName}
-		if err := controllerutil.SetOwnerReference(agent, secret, r.Scheme); err != nil {
-			return fmt.Errorf("failed to set owner reference on group Secret: %w", err)
-		}
-	} else if err := controllerutil.SetControllerReference(agent, secret, r.Scheme); err != nil {
+	if err := controllerutil.SetControllerReference(agent, secret, r.Scheme); err != nil {
 		return fmt.Errorf("failed to set owner reference on kubeadp Secret: %w", err)
 	}
 
-	logger.Info("Creating kubeadp Secret", "secret", secretName, "team", teamName)
-	if err := r.Create(ctx, secret); err != nil {
-		if apierrors.IsAlreadyExists(err) {
-			if !grouped {
-				return nil
-			}
-			// Another member created the group Secret concurrently; re-fetch and attach our OwnerReference.
-			var existing corev1.Secret
-			if getErr := r.Get(ctx, client.ObjectKey{Namespace: agent.Namespace, Name: secretName}, &existing); getErr != nil {
-				return fmt.Errorf("failed to re-fetch group Secret after conflict: %w", getErr)
-			}
-			before := len(existing.OwnerReferences)
-			if ownerErr := controllerutil.SetOwnerReference(agent, &existing, r.Scheme); ownerErr != nil {
-				return fmt.Errorf("failed to add owner reference on group Secret: %w", ownerErr)
-			}
-			if len(existing.OwnerReferences) != before {
-				if updErr := r.Update(ctx, &existing); updErr != nil {
-					return fmt.Errorf("failed to update group Secret owners: %w", updErr)
-				}
-			}
-			return r.deleteIfExists(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName(agent.Name), Namespace: agent.Namespace}})
-		}
+	logger.Info("Creating kubeadp Secret", "secret", secretName)
+	if err := r.Create(ctx, secret); err != nil && !apierrors.IsAlreadyExists(err) {
 		return fmt.Errorf("failed to create kubeadp Secret: %w", err)
-	}
-	if grouped {
-		return r.deleteIfExists(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName(agent.Name), Namespace: agent.Namespace}})
 	}
 	return nil
 }
 
-// rotateGroupSecret re-issues the shared api-token (and, when requested, the jobset root key)
-// of an existing group Secret when its Agent carries a rotation annotation with a nonce that
+// rotateGroupSecret re-issues the api-token of an existing kubeadp Secret when its Agent carries a rotation annotation with a nonce that
 // has not been acted on yet. The handled nonce is recorded on the Secret, so each nonce is
 // acted on exactly once regardless of which member reconciles or how often the controller runs.
 func (r *AgentReconciler) rotateGroupSecret(ctx context.Context, agent *kubeadpv1alpha1.Agent, secret *corev1.Secret) error {
@@ -1369,15 +1316,13 @@ func (r *AgentReconciler) rotateGroupSecret(ctx context.Context, agent *kubeadpv
 	if err := r.Update(ctx, secret); err != nil {
 		return fmt.Errorf("failed to update group Secret after rotation: %w", err)
 	}
-	log.FromContext(ctx).Info("Rotated group Secret",
-		"secret", secret.Name, "team", agent.Spec.TeamRef.Name,
-		"token", rotateToken)
+	log.FromContext(ctx).Info("Rotated kubeadp Secret",
+		"secret", secret.Name, "token", rotateToken)
 	return nil
 }
 
 // rotationRequested reports whether the Agent asks to rotate the group Secret's api-token
-// (a nonce annotation not yet recorded on the Secret) and/or the jobset root key (only the
-// literal JobsetKeyRotationValue is honoured, once per Secret).
+// (a nonce annotation not yet recorded on the Secret).
 func rotationRequested(agent *kubeadpv1alpha1.Agent, secret *corev1.Secret) bool {
 	if nonce := agent.Annotations[AnnotationRotateGroupToken]; nonce != "" && secret.Annotations[SecretAnnotationRotatedTokenNonce] != nonce {
 		return true
@@ -1386,7 +1331,7 @@ func rotationRequested(agent *kubeadpv1alpha1.Agent, secret *corev1.Secret) bool
 }
 
 // kubeadpSecretHash returns a fingerprint of the Agent's kubeadp Secret content (the
-// api-token and the jobset root key when present). It is stored on the pod template so the
+// api-token). It is stored on the pod template so the
 // member pods roll whenever the Secret is rotated. An empty string is returned when the
 // Secret does not exist yet (the caller omits the annotation in that case).
 func (r *AgentReconciler) kubeadpSecretHash(ctx context.Context, agent *kubeadpv1alpha1.Agent) (string, error) {

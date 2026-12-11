@@ -12,18 +12,14 @@
 //!      principal in the bundle, else 401 `unknown_principal`;
 //!   3. policy -- rules are evaluated for (sender -> target, action); deny
 //!      wins and no matching Allow is a denial -- 403 `policy_denied`;
-//!   4. recipient membership (messages only) -- 403 `no_shared_jobset`.
 //!
-//! # Bundle integrity without an Ed25519 crate
+//! # Bundle integrity
 //!
-//! The bundle is signed with the operator's Ed25519 key (verified by the Go
-//! implementation and its unit tests). The Rust daemon does not link an EdDSA
-//! verification crate, so it pins integrity with trust-on-first-use over the
-//! authenticated operator HTTPS channel plus the monotone guarantees below;
-//! the signed body hash is verified Go-side. A daemon can therefore never be
-//! rolled back to an older policy (`revision`/`revocationEpoch` never go
-//! backwards) and refuses to authorize when its cached bundle is staler than
-//! [`MAX_STALE_SECS`] (SPEC §7.16: fail-closed maxStale, default 15 min).
+//! The bundle is trusted because it is pulled over the authenticated
+//! operator HTTPS channel (there is no operator signing key). A daemon can
+//! never be rolled back to an older policy (`revision`/`revocationEpoch` never
+//! go backwards) and refuses to authorize when its cached bundle is staler
+//! than [`MAX_STALE_SECS`] (SPEC §7.16: fail-closed maxStale, default 15 min).
 //!
 //! # Mixed mode until the mesh flag day (M8)
 //!
@@ -108,8 +104,6 @@ pub struct Principal {
     pub team: String,
     #[serde(default)]
     pub role: String,
-    #[serde(default)]
-    pub peer_group: String,
     #[serde(default)]
     pub service_account: String,
     #[serde(default)]
@@ -245,8 +239,7 @@ pub struct PolicyBundle {
     /// Revoked ServiceAccount subjects.
     #[serde(default)]
     pub revoked: HashMap<String, serde_json::Value>,
-    /// Hex sha256 of the canonical signed body (informational on this side;
-    /// verified Go-side).
+    /// Hex sha256 of the body the operator served (content-integrity hint).
     #[serde(default)]
     pub sha256: String,
     #[serde(default)]
@@ -930,7 +923,17 @@ impl PolicyEnforcer {
         self.state.read().map(|s| s.is_none()).unwrap_or(true)
     }
 
-    /// The installed bundle, if any.
+    /// Whether `subject` (a ServiceAccount subject) is on the bundle's
+    /// revocation list: a revoked subject is never authorized.
+    pub fn is_revoked(&self, subject: &str) -> bool {
+        self.state
+            .read()
+            .ok()
+            .and_then(|s| s.as_ref().map(|b| b.bundle.revoked.contains_key(subject)))
+            .unwrap_or(false)
+    }
+
+    /// The installed bundle (a clone), when one is installed.
     pub fn bundle(&self) -> Option<PolicyBundle> {
         self.state
             .read()
@@ -1034,12 +1037,23 @@ impl PolicyEnforcer {
             // Fail closed: a missing or stale bundle must not authorize.
             return false;
         }
+        if self.is_revoked(sender_name) {
+            return false;
+        }
         let Some(sender) = self
             .principal_by_subject(sender_name)
             .or_else(|| self.principal_by_name(sender_name, None))
         else {
             return false;
         };
+        if !sender.service_account.is_empty()
+            && self.is_revoked(&format!(
+                "system:serviceaccount:{}:{}",
+                sender.namespace, sender.service_account
+            ))
+        {
+            return false;
+        }
         let ns = (!sender.namespace.is_empty()).then_some(sender.namespace.as_str());
         let Some(target) = self
             .principal_by_subject(target_name)
@@ -1304,7 +1318,6 @@ mod tests {
             agent: name.to_string(),
             team: team.to_string(),
             role: "worker".to_string(),
-            peer_group: "pg1".to_string(),
             service_account: format!("sa-{name}"),
             spiffe: String::new(),
             labels: HashMap::new(),
@@ -1590,5 +1603,48 @@ mod tests {
         let req = RequestContext::default();
         assert!(e.action_permitted("a", "b", ACTION_SEND, &req, 1059, 300));
         assert!(!e.action_permitted("a", "b", ACTION_SEND, &req, 1060, 300));
+    }
+
+    #[test]
+    fn enforcer_refuses_revoked_subject() {
+        let e = PolicyEnforcer::new();
+        let mut principals = HashMap::new();
+        principals.insert(
+            "system:serviceaccount:ns1:sa-a".to_string(),
+            principal("a", "team-a", KIND_AGENT),
+        );
+        principals.insert(
+            "system:serviceaccount:ns1:sa-b".to_string(),
+            principal("b", "team-b", KIND_AGENT),
+        );
+        let mut revoked = HashMap::new();
+        revoked.insert(
+            "system:serviceaccount:ns1:sa-a".to_string(),
+            serde_json::json!({}),
+        );
+        let bundle = PolicyBundle {
+            revision: 1,
+            issued_at: "1970-01-01T00:16:40Z".to_string(),
+            operator: "op".to_string(),
+            principals,
+            rules: vec![alias_rule(
+                "allow-send",
+                "Allow",
+                None,
+                None,
+                vec![ACTION_SEND],
+                "",
+            )],
+            revocation_epoch: 1,
+            revoked,
+            sha256: String::new(),
+            ..Default::default()
+        };
+        e.install(bundle, 1000);
+        let req = RequestContext::default();
+        assert!(e.is_revoked("system:serviceaccount:ns1:sa-a"));
+        assert!(!e.is_revoked("system:serviceaccount:ns1:sa-b"));
+        assert!(!e.action_permitted("a", "b", ACTION_SEND, &req, 1010, 300));
+        assert!(e.action_permitted("b", "a", ACTION_SEND, &req, 1010, 300));
     }
 }

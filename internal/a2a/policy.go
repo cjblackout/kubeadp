@@ -97,8 +97,6 @@ type Principal struct {
 	Team string `json:"team,omitempty"`
 	// Role is the hosting Agent's role: worker or orchestrator.
 	Role string `json:"role,omitempty"`
-	// PeerGroup is the hosting Agent's peerGroup, used for jobset membership.
-	PeerGroup string `json:"peerGroup,omitempty"`
 	// ServiceAccount is the principal's ServiceAccount name (the SA subject
 	// suffix). The bundle is keyed by the full subject
 	// system:serviceaccount:<namespace>:<serviceAccount>.

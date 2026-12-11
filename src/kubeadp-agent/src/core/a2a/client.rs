@@ -337,7 +337,14 @@ impl A2aClientCtx {
         let is_static = self
             .static_peer_keys
             .contains(&(entry.namespace.clone(), entry.name.clone()));
-        if secret_header_allowed(base, override_configured, is_static) {
+        // A peer discovered as an in-cluster Service keeps the exact URL built
+        // from its own name and namespace (`http://<name>.<ns>.svc:<port>`);
+        // the mesh bearer is audience-scoped and short-lived, so it is
+        // attached there too. Without it every discovered peer would refuse
+        // the call (default deny) and the mesh would be inert.
+        let in_cluster_service =
+            base == entry.url && is_exact_service_url(base, &entry.name, &entry.namespace);
+        if secret_header_allowed(base, override_configured, is_static || in_cluster_service) {
             self.interceptors.clone()
         } else {
             Vec::new()
@@ -896,7 +903,7 @@ async fn agents_from_entries(
 }
 
 /// Finish a client context around an already-built agent registry: resolve the
-/// self-name and attach the interceptors, the jobset credential and the static
+/// self-name and attach the interceptors and the static
 /// peer keys. Shared by every discovery source.
 fn finish_ctx(
     agents: HashMap<(String, String), AgentEntry>,
@@ -1008,12 +1015,6 @@ pub fn is_valid_self_name(s: &str) -> bool {
     }
 }
 
-/// The always-on interceptors to attach to outgoing requests, built once from
-/// the environment. The per-jobset credential interceptor is held separately
-/// on [`A2aClientCtx::jobset_interceptor`] and attached conditionally by
-/// [`A2aClientCtx::interceptors_for`] (only when [`secret_header_allowed`]
-/// permits it), so plain-HTTP Service-discovered peers never receive the
-/// jobset secret and allowed peers receive it exactly once.
 /// A [`CallInterceptor`] that attaches the agent's projected mesh ServiceAccount
 /// token (`KUBEADP_A2A_SA_TOKEN_FILE`, falling back to the pod SA token) as an
 /// `Authorization: Bearer <token>` header on every outgoing A2A request.
@@ -1033,6 +1034,9 @@ impl CallInterceptor for MeshBearerInterceptor {
     }
 }
 
+/// The interceptors to attach to outgoing requests, built once. They are
+/// attached by [`A2aClientCtx::interceptors_for`] only when
+/// [`secret_header_allowed`] permits it.
 fn interceptors_from_env() -> Vec<Arc<dyn CallInterceptor>> {
     vec![Arc::new(MeshBearerInterceptor)]
 }
@@ -1045,6 +1049,25 @@ fn read_incluster_creds() -> (Option<String>, Option<String>, Option<String>) {
     )
 }
 
+/// Whether authentication headers may be attached to a request toward
+/// `base` (N9): only to an HTTPS endpoint or to an explicitly configured peer
+/// (a static `A2A_PEERS` entry or an `A2A_URL_OVERRIDES` mapping). Never to a
+/// peer merely discovered over plain HTTP.
+/// Whether `url` is exactly `http://<name>.<namespace>.svc:<port>` (optional
+/// trailing `/`) with a numeric port: no userinfo, path, query or other host.
+fn is_exact_service_url(url: &str, name: &str, namespace: &str) -> bool {
+    let prefix = format!("http://{name}.{namespace}.svc:");
+    let Some(rest) = url.strip_prefix(&prefix) else {
+        return false;
+    };
+    let port = rest.strip_suffix('/').unwrap_or(rest);
+    !port.is_empty() && port.len() <= 5 && port.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn secret_header_allowed(base: &str, override_configured: bool, static_peer: bool) -> bool {
+    base.trim_end_matches('/').starts_with("https://") || override_configured || static_peer
+}
+
 /// Resolve a service-name -> base-URL override for tests.
 ///
 /// Under production builds, URL overrides are disabled. In `test-hooks` builds,
@@ -1054,14 +1077,6 @@ fn read_incluster_creds() -> (Option<String>, Option<String>, Option<String>) {
 /// wins over a bare-name override; a bare `name` applies to every agent with
 /// that name (used by the single-peer tests). Returns `None` when unset or the
 /// key does not match.
-/// Whether authentication headers may be attached to a request toward
-/// `base` (N9): only to an HTTPS endpoint or to an explicitly configured peer
-/// (a static `A2A_PEERS` entry or an `A2A_URL_OVERRIDES` mapping). Never to a
-/// peer merely discovered over plain HTTP.
-fn secret_header_allowed(base: &str, override_configured: bool, static_peer: bool) -> bool {
-    base.trim_end_matches('/').starts_with("https://") || override_configured || static_peer
-}
-
 fn url_override(name: &str, namespace: &str) -> Option<String> {
     #[cfg(feature = "test-hooks")]
     {
@@ -1201,7 +1216,56 @@ mod tests {
     }
 
     #[test]
-    fn jobset_secret_header_only_to_explicit_or_https_peers() {
+    fn exact_service_url_rule() {
+        assert!(is_exact_service_url("http://a.ops.svc:8080", "a", "ops"));
+        assert!(is_exact_service_url("http://a.ops.svc:8080/", "a", "ops"));
+        assert!(!is_exact_service_url("http://a.ops.svc:8080", "b", "ops"));
+        assert!(!is_exact_service_url("http://a.ops.svc:8080", "a", "other"));
+        assert!(!is_exact_service_url(
+            "http://a.ops.svc:80@evil.example.org",
+            "a",
+            "ops"
+        ));
+        assert!(!is_exact_service_url(
+            "http://a.ops.svc:80@evil.example.org:80",
+            "a",
+            "ops"
+        ));
+        assert!(!is_exact_service_url("http://a.ops.svc:8080/x", "a", "ops"));
+        assert!(!is_exact_service_url(
+            "http://a.ops.svc:80.evil.example.org",
+            "a",
+            "ops"
+        ));
+        assert!(!is_exact_service_url("http://a.ops.svc:", "a", "ops"));
+        assert!(!is_exact_service_url("https://a.ops.svc:8080", "a", "ops"));
+        assert!(!is_exact_service_url(
+            "http://a.ops.svc.evil.example.org:80",
+            "a",
+            "ops"
+        ));
+    }
+
+    #[test]
+    fn mesh_bearer_attached_to_discovered_service_peer() {
+        let ctx = ctx_with(vec![("alpha", "ops", "http://alpha.ops.svc:8080")]);
+        let entry = ctx
+            .agents
+            .get(&("ops".to_string(), "alpha".to_string()))
+            .unwrap()
+            .clone();
+        let mut ctx2 = ctx.clone();
+        ctx2.interceptors = vec![Arc::new(MeshBearerInterceptor)];
+        assert_eq!(ctx2.interceptors_for(&entry, &entry.url, false).len(), 1);
+        assert_eq!(
+            ctx2.interceptors_for(&entry, "http://alpha.ops.svc:8080@evil.example.org", false)
+                .len(),
+            0
+        );
+    }
+
+    #[test]
+    fn secret_header_only_to_explicit_or_https_peers() {
         // N9: the secret header goes only to an explicitly configured peer
         // (A2A_PEERS / URL overrides) or an HTTPS endpoint, never to a peer
         // merely discovered by Service label over plain HTTP.

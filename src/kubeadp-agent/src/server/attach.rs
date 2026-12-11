@@ -575,7 +575,7 @@ async fn handle_ws(
         cmd.args(&plan.args)
             .current_dir(&plan.workdir)
             .envs(&plan.env);
-        let child = match spawn_in_pty(cmd, &pty, None) {
+        let child = match spawn_in_pty(cmd, &pty) {
             Ok(c) => c,
             Err(e) => {
                 let _ = socket

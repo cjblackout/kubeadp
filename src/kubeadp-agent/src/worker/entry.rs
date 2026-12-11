@@ -180,14 +180,6 @@ pub async fn run() -> Result<()> {
     // refuses to start unless api_allow_unauthenticated is set.
     let auth_state = server::auth::resolve_startup_auth()
         .with_context(|| "agent-run-api: refusing to start".to_string())?;
-    // Register this worker's own jobset membership (if it is a member) so the
-    // A2A surface can accept a presented jobset credential against itself.
-    // No-op when the worker is not a jobset member (an operator request).
-    // Jobset robustness startup: resolve + cache the jobset root key, point
-    // the persisted membership store at the worker's state dir, and reload
-    // memberships (a restart then still verifies a retried job's re-derived
-    // secret). A configured-but-broken root key file is a startup error naming
-    // only the path (never its content).
     let ready = {
         let state = Arc::clone(&state);
         Arc::new(move || {

@@ -5,25 +5,25 @@
 //! sandboxed run (`a2a-hook`, `mcp-a2a`, both separate processes with no
 //! database grant) reaches its inbox only through THIS API on `127.0.0.1` /
 //! the pod's local listener, never the database file. Authentication is a
-//! per-run HMAC token derived from the jobset root key and bound to the run's
+//! per-run HMAC token derived from a random per-process key and bound to the run's
 //! start time (N3):
 //!
 //! ```text
-//! token = hex(hmac_sha256(root_key,
+//! token = hex(hmac_sha256(process_key,
 //!             b"kubeadp-a2a-inbox-v2" || 0x00 || run_id || 0x00 || started_at))
 //! ```
 //!
 //! The run id is the sanitized last segment of the run's inbox
 //! ([`crate::core::a2a::inbox::run_id_from_dir`], exposed as
-//! [`run_id_of`]); both sides derive it from the SAME root key file
-//! (`resolve_root_key`) and the run's stored start time. A request is
+//! [`run_id_of`]); both sides derive it from the SAME per-process key
+//! and the run's stored start time. A request is
 //! authenticated only when its token equals the token of the LIVE run it
 //! addresses (the run's metadata exists and its status is `Running`),
 //! compared in constant time: the token expires the moment the run finished,
 //! and a retried job's new attempt mints a fresh token the previous attempt
 //! never had. Failed authentication answers 401 and is counted; the first
 //! failure and then every 10th are logged (count only, no secrets). Without
-//! a configured root key the endpoints stay closed (the sandbox gets no
+//! a key the endpoints stay closed (the sandbox gets no
 //! token and cannot read its own inbox).
 //!
 //! The request's `inbox` value is used ONLY to name the run (its last path
@@ -101,16 +101,29 @@ pub struct InboxHttpState {
     state_root: PathBuf,
 }
 
+/// The per-process random key the inbox tokens are derived from.
+fn process_key() -> Arc<[u8]> {
+    use rand::RngCore;
+    static KEY: std::sync::OnceLock<Arc<[u8]>> = std::sync::OnceLock::new();
+    KEY.get_or_init(|| {
+        let mut b = [0u8; 32];
+        rand::thread_rng().fill_bytes(&mut b);
+        Arc::from(&b[..])
+    })
+    .clone()
+}
+
 impl InboxHttpState {
-    /// Resolves the jobset root key once for the whole server. A configured
-    /// but unusable key is a startup error naming only the path.
+    /// Builds the server state around this process's inbox-token key (a
+    /// random per-process secret, never persisted: tokens only have to be
+    /// valid for runs of this process).
     ///
     /// `state_root` is the state root the host's delivery sink writes (the
     /// worker's `Config::state_root`, the orchestrator's
     /// [`crate::core::a2a::inbox::inbox_state_root`]).
     pub fn resolve(state_root: PathBuf) -> Result<Self, String> {
         Ok(Self {
-            root_key: None,
+            root_key: Some(process_key()),
             state_root,
         })
     }
@@ -199,7 +212,7 @@ pub fn run_id_of(inbox_dir: &Path) -> String {
 }
 
 /// The bearer token a sandboxed run must present for `inbox_dir`. `None`
-/// when the root key is not configured (the run has no inbox access) or the
+/// when no key is available (the run has no inbox access) or the
 /// run has no start time: the token is bound to the run's start time (N3), so
 /// a run that has not started has no token.
 pub fn token_for_run(inbox_dir: &Path, started_at: u64) -> Option<String> {

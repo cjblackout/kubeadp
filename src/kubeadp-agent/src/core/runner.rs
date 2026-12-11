@@ -326,8 +326,6 @@ pub fn sandboxed(
     }
 
     crate::core::proxy::apply_proxy(&mut cmd, Some(config), meta.proxy.as_deref());
-    // The secret channel carries the credential file (SPEC §6.5): the agent id,
-    // the jobset id, epoch, secret and member proof as JSON.
     Ok((cmd, policy_path, None))
 }
 
@@ -539,103 +537,13 @@ pub(crate) fn detached_session(cmd: &mut Command) {
     }
 }
 
-/// Sets the job spawn's `pre_exec` to (a) start a new session / process group
-/// (`setsid`, exactly [`detached_session`]) and (b), when `secret` is `Some`,
-/// hand the jobset secret to the child on file descriptor 3 (the conventional
-/// `secret` channel the sandbox backends read via `read_secret_fd`).
-///
-/// One combined `pre_exec` is required because `Command::pre_exec` can hold
-/// only a single closure. The secret is never in argv or the environment: it is
-/// written into an anonymous `memfd` (inaccessible by name) whose `OwnedFd` is
-/// captured by the closure, so it stays open in the parent until `spawn()` and
-/// is dup'd onto fd 3 in the forked child before exec. The sandbox reads fd 3
-/// and writes it to a 0400 file in the agent's private tmp; the agent reads
-/// only the PATH of that file (`KUBEADP_JOBSET_CREDENTIALS_FILE`), never the secret.
-/// A jobset member whose `memfd` cannot be created fails loudly (the launch is
-/// aborted): it must not run without its secret channel.
-fn attach_session_and_secret(cmd: &mut Command, mut secret: Option<String>) -> Result<()> {
-    let secret_fd: Option<std::os::fd::OwnedFd> = match secret.as_mut() {
-        Some(s) => {
-            use std::ffi::CString;
-            use std::os::fd::FromRawFd;
-            let name = CString::new("kubeadp-agent-jobset-secret").expect("static, no NUL");
-            let fd = unsafe { libc::memfd_create(name.as_ptr(), libc::MFD_CLOEXEC) };
-            if fd < 0 {
-                let err = std::io::Error::last_os_error();
-                // Zeroize the launcher's copy even on failure.
-                for b in unsafe { s.as_bytes_mut() } {
-                    unsafe { std::ptr::write_volatile(b, 0) };
-                }
-                std::sync::atomic::compiler_fence(Ordering::SeqCst);
-                bail!("jobset secret memfd_create failed: {err}");
-            }
-            let bytes = s.as_bytes();
-            let mut off = 0usize;
-            while off < bytes.len() {
-                let n = unsafe {
-                    libc::write(
-                        fd,
-                        bytes[off..].as_ptr() as *const libc::c_void,
-                        bytes.len() - off,
-                    )
-                };
-                if n < 0 {
-                    let err = std::io::Error::last_os_error();
-                    let _ = unsafe { libc::close(fd) };
-                    for b in unsafe { s.as_bytes_mut() } {
-                        unsafe { std::ptr::write_volatile(b, 0) };
-                    }
-                    std::sync::atomic::compiler_fence(Ordering::SeqCst);
-                    bail!("jobset secret memfd write failed: {err}");
-                }
-                off += n as usize;
-            }
-            // Zeroize the launcher's in-memory copy of the secret now that it
-            // has been written to the anonymous memfd (SPEC §6.5 / §10.4).
-            for b in unsafe { s.as_bytes_mut() } {
-                unsafe { std::ptr::write_volatile(b, 0) };
-            }
-            std::sync::atomic::compiler_fence(Ordering::SeqCst);
-            // Rewind the shared file offset: the child reads the secret from fd 3
-            // (a dup of this memfd) via `read_secret_fd`, which reads from the
-            // current offset to EOF. Without the rewind the child sees an empty
-            // secret and cannot authenticate as a jobset member.
-            if unsafe { libc::lseek(fd, 0, libc::SEEK_SET) } != 0 {
-                let err = std::io::Error::last_os_error();
-                let _ = unsafe { libc::close(fd) };
-                bail!("jobset secret memfd lseek failed: {err}");
-            }
-            Some(unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) })
-        }
-        None => None,
-    };
-    drop(secret);
+/// Sets the job spawn's `pre_exec` to start a new session / process group
+/// (`setsid`, exactly [`detached_session`]).
+fn attach_session(cmd: &mut Command) {
     // SAFETY: the closure runs in the forked child between fork and exec and
-    // only makes async-signal-safe calls (`dup2`/`close`/`fcntl`/`setsid` plus
-    // errno inspection); no allocation, locking, or non-reentrant calls. The
-    // memfd's `OwnedFd` is captured by value, so its fd is open in the child
-    // (inherited by fork) when `dup2` runs; the child's extra copy is closed
-    // right after the dup and, in the parent, is closed when `cmd` (holding the
-    // closure) is dropped after `spawn()`. Only fd 3 (CLOEXEC cleared) survives
-    // the exec into the sandbox.
+    // only makes the async-signal-safe `setsid` call plus errno inspection.
     unsafe {
         cmd.pre_exec(move || {
-            if let Some(secret_fd) = secret_fd.as_ref() {
-                use std::os::fd::AsRawFd;
-                let src = secret_fd.as_raw_fd();
-                let r = libc::dup2(src, 3);
-                if src != 3 {
-                    let _ = libc::close(src);
-                }
-                if r < 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                // `dup2(src, src)` is a no-op that would leave fd 3's CLOEXEC
-                // set; clear the FD flags so fd 3 survives the exec.
-                if libc::fcntl(3, libc::F_SETFD, 0) < 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-            }
             if libc::setsid() == -1 {
                 let err = std::io::Error::last_os_error();
                 if err.raw_os_error() == Some(libc::EPERM) {
@@ -646,7 +554,6 @@ fn attach_session_and_secret(cmd: &mut Command, mut secret: Option<String>) -> R
             Ok(())
         });
     }
-    Ok(())
 }
 
 /// Marks this process as a child subreaper (`prctl(PR_SET_CHILD_SUBREAPER, 1)`).
@@ -1045,7 +952,7 @@ pub fn run_internal_runner(
         .map_err(|e| anyhow::anyhow!("engine failed to build job command: {e}"))?;
 
     let stdin_mode = plan.stdin.clone();
-    let (cmd, policy_path, jobset_secret) = sandboxed(plan, config, &meta).with_context(|| {
+    let (cmd, policy_path, _) = sandboxed(plan, config, &meta).with_context(|| {
         format!(
             "Failed to build sandboxed command for job '{}'",
             meta.job_id
@@ -1081,7 +988,7 @@ pub fn run_internal_runner(
 
     let mut spawn_cmd = cmd;
     spawn_cmd.current_dir(&meta.worktree_path);
-    attach_session_and_secret(&mut spawn_cmd, jobset_secret)?;
+    attach_session(&mut spawn_cmd);
 
     let needs_piped_stdin = live || matches!(stdin_mode, StdinMode::Pipe { .. });
     if needs_piped_stdin {
@@ -1159,7 +1066,7 @@ pub fn run_internal_runner(
     // write A2A messages into the RUNNING process, then deliver the initial
     // prompt as the first NDJSON line -- the exact same normalized text antigravity
     // would have received on `-p`, so conversation-id recovery still matches.
-    // The `JobsetDropGuard`-style RAII guard below closes the channel (EOF to
+    // The RAII guard below closes the channel (EOF to
     // antigravity) on EVERY exit path of this monitor.
     let _live_drop = crate::core::a2a_live::LiveChannelGuard::new(job_id);
     if live {

@@ -4,6 +4,7 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -119,6 +120,35 @@ func TestRenewToken_UnadoptedJobCreatesSAAndSecret(t *testing.T) {
 	}
 	if _, err := cs.CoreV1().Secrets("agents").Get(req.Context(), a2a.JobSAName("direct-job-1"), metav1.GetOptions{}); err != nil {
 		t.Fatalf("expected unadopted job bound Secret to be created: %v", err)
+	}
+}
+
+func TestRenewToken_UnadoptedJobOfAnotherAgentRefused(t *testing.T) {
+	r, cs := newTestRenewRouter(t, "system:serviceaccount:agents:orch-sa", []string{a2a.DefaultMeshAudience}, true)
+	_, err := cs.CoreV1().ServiceAccounts("agents").Create(context.Background(), &corev1.ServiceAccount{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      a2a.JobSAName("their-job"),
+			Namespace: "agents",
+			Labels:    map[string]string{"kubeadp.io/agent": "other-agent", "kubeadp.io/a2a-unadopted-job": "their-job"},
+		},
+	}, metav1.CreateOptions{})
+	if err != nil {
+		t.Fatalf("seed SA: %v", err)
+	}
+	for _, tc := range []struct {
+		body string
+		want int
+	}{
+		{`{"kind":"job","name":"their-job"}`, http.StatusForbidden},
+		{`{"kind":"job","name":"Bad_Name"}`, http.StatusBadRequest},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/namespaces/agents/a2a/tokens/renew", bytes.NewBufferString(tc.body))
+		req.Header.Set("Authorization", "Bearer agent-token")
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Fatalf("%s: status = %d, want %d; body = %s", tc.body, rec.Code, tc.want, rec.Body.String())
+		}
 	}
 }
 

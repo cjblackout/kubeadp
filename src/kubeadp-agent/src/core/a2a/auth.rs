@@ -218,6 +218,9 @@ where
                 Ok(c) => c,
                 Err(_) => return Ok(unauthenticated_response("invalid or expired mesh token")),
             };
+            if enforcer.is_revoked(&claims.sub) {
+                return Ok(unauthenticated_response("mesh token revoked"));
+            }
 
             let is_send = parts.uri.path().ends_with("/message:send");
             let body_bytes = if is_send {
