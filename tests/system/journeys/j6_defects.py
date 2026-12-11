@@ -106,7 +106,7 @@ def run_models_nonempty(ctx, engine):
     # No cross-engine fallback: no other engine's catalogue id leaks in
     # (claude-code may ADD its stable CLI aliases on top of its own set).
     foreign = sorted({mid for e, models_ in ENGINE_MODELS.items() if e != engine
-                      for mid, _label in models_})
+                      for mid, _label in models_} - set(own))
     ctx.assert_true("models.no.cross.engine",
                     not [mid for mid in ids if mid in foreign],
                     "ids=%r must not contain %r" % (ids, foreign))

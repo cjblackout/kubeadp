@@ -615,3 +615,49 @@ func TestGetDirectory_MissingTokenDenied(t *testing.T) {
 		t.Fatalf("expected 401 without token when anonymous is off, got %d: %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestGetDirectory_NamespacedUserAuthz(t *testing.T) {
+	agentA := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "worker-a", Namespace: "team-a"},
+		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker},
+	}
+	agentB := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "worker-b", Namespace: "team-b"},
+		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker},
+	}
+	h, r := newTestDirectoryHandler(t, testDirectoryReactors{
+		AllowAnonymous: false,
+		userAuthed:     true,
+		userUsername:   "viewer@example.com",
+	}, agentA, agentB)
+	h.clientset.(*fake.Clientset).PrependReactor("create", "subjectaccessreviews", func(action kubetesting.Action) (bool, runtime.Object, error) {
+		sar := action.(kubetesting.CreateAction).GetObject().(*authzv1.SubjectAccessReview)
+		allowed := sar.Spec.ResourceAttributes != nil && sar.Spec.ResourceAttributes.Namespace == "team-a"
+		return true, &authzv1.SubjectAccessReview{Status: authzv1.SubjectAccessReviewStatus{Allowed: allowed}}, nil
+	})
+
+	// Cluster-wide request without ?namespace= is forbidden for a namespaced viewer.
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/a2a/v1/directory", nil)
+	req.Header.Set("Authorization", "Bearer user-token")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 without ?namespace=, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Namespaced request with ?namespace=team-a succeeds and returns only team-a.
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/a2a/v1/directory?namespace=team-a", nil)
+	req.Header.Set("Authorization", "Bearer user-token")
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 with ?namespace=team-a, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp types.A2ADirectoryResponse
+	if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if resp.Total != 1 || resp.Entries[0].Name != "worker-a" {
+		t.Fatalf("expected only worker-a, got %+v", resp.Entries)
+	}
+}

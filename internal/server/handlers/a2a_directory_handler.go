@@ -178,8 +178,12 @@ func (h *A2ADirectoryHandler) authenticate(w http.ResponseWriter, r *http.Reques
 		return nil, fmt.Errorf("invalid user token")
 	}
 
-	if !h.userCanListAgents(w, r, userInfo) {
+	ns := r.URL.Query().Get("namespace")
+	if !h.userCanListAgents(w, r, userInfo, ns) {
 		return nil, fmt.Errorf("forbidden")
+	}
+	if ns != "" {
+		return &directoryScope{Namespace: ns}, nil
 	}
 	return &directoryScope{ClusterWide: true}, nil
 }
@@ -335,19 +339,21 @@ func (h *A2ADirectoryHandler) tokenReviewUser(r *http.Request, token string) (*a
 	}, nil
 }
 
-// userCanListAgents authorizes a user caller with a cluster-scoped
-// SubjectAccessReview on kubeadp.io agents list. It writes the error response
-// and returns false when the user may not list agents cluster-wide.
-func (h *A2ADirectoryHandler) userCanListAgents(w http.ResponseWriter, r *http.Request, userInfo *authmiddleware.UserInfo) bool {
+// userCanListAgents authorizes a user caller with a SubjectAccessReview on
+// kubeadp.io agents list (namespaced when namespace is non-empty, otherwise
+// cluster-wide). It writes the error response and returns false when the user
+// may not list agents in that scope.
+func (h *A2ADirectoryHandler) userCanListAgents(w http.ResponseWriter, r *http.Request, userInfo *authmiddleware.UserInfo, namespace string) bool {
 	sar := &authzv1.SubjectAccessReview{
 		Spec: authzv1.SubjectAccessReviewSpec{
 			User:   userInfo.Username,
 			UID:    userInfo.UID,
 			Groups: userInfo.Groups,
 			ResourceAttributes: &authzv1.ResourceAttributes{
-				Verb:     "list",
-				Group:    "kubeadp.io",
-				Resource: "agents",
+				Namespace: namespace,
+				Verb:      "list",
+				Group:     "kubeadp.io",
+				Resource:  "agents",
 			},
 		},
 	}

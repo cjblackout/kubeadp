@@ -145,6 +145,17 @@ def run_read_back_ids(ctx, engine):
     ctx.assert_eq("crd.status.remoteName", st.get("remoteName"), AGENT + "-" + NAME)
 
 
+def _retry_transient(fn, *args, attempts=6, delay=2.0, **kwargs):
+    """Retry transient 409/502 responses while an orchestrator session warms up."""
+    code, body = fn(*args, **kwargs)
+    for _ in range(attempts - 1):
+        if code not in (409, 502):
+            return code, body
+        time.sleep(delay)
+        code, body = fn(*args, **kwargs)
+    return code, body
+
+
 # ---------------------------------------------------------------------------
 # J7-04 message: a non-empty message is accepted (202) and the session log
 # stays readable; an empty message is rejected with 400.
@@ -155,8 +166,9 @@ def run_message(ctx, engine):
     ctx.env.rest.post_json(_base(ctx), {"name": NAME, "agentName": AGENT})
     if getattr(ctx.env, "mode", "") == "real":
         _wait_phase(ctx, NAME, "Running")
-    code, _resp = ctx.env.rest.post_json("%s/%s/message" % (_base(ctx), NAME),
-                                         {"text": "hello j7"})
+    code, _resp = _retry_transient(ctx.env.rest.post_json,
+                                   "%s/%s/message" % (_base(ctx), NAME),
+                                   {"text": "hello j7"})
     ctx.assert_true("message.code", code == 202,
                     "actual=%r expected=202 resp=%r" % (code, _resp))
     lcode, log = ctx.env.rest.get_text("%s/%s/log" % (_base(ctx), NAME))
@@ -183,7 +195,7 @@ def run_lifecycle(ctx, engine):
     if getattr(ctx.env, "mode", "") == "real":
         _wait_phase(ctx, NAME, "Running")
     before = (_crd(ctx, NAME) or {}).get("status") or {}
-    code, _r = ctx.env.rest.post_json("%s/%s/stop" % (_base(ctx), NAME))
+    code, _r = _retry_transient(ctx.env.rest.post_json, "%s/%s/stop" % (_base(ctx), NAME))
     ctx.assert_true("stop.code", code == 200,
                     "actual=%r expected=200 resp=%r" % (code, _r))
     ctx.assert_eq("stopped.phase", _wait_phase(ctx, NAME, "Stopped"), "Stopped")
@@ -232,7 +244,7 @@ def run_log_tail(ctx, engine):
     if getattr(ctx.env, "mode", "") == "real":
         _wait_phase(ctx, NAME, "Running")
     log_path = "%s/%s/log" % (_base(ctx), NAME)
-    fcode, full = ctx.env.rest.get_text(log_path)
+    fcode, full = _retry_transient(ctx.env.rest.get_text, log_path)
     ctx.assert_true("log.full.code", fcode == 200,
                     "actual=%r expected=200 resp=%r" % (fcode, full))
     ctx.assert_true("log.full.nonempty", len((full or "").strip()) > 0,
