@@ -8,8 +8,12 @@ metadata:
 rules:
 # Read access to kubeadp resources
 - apiGroups: ["kubeadp.io"]
-  resources: ["jobs", "cronjobs", "agents", "agenttemplates", "projects", "agentsessions", "kubeadpconfigs", "registries"]
+  resources: ["jobs", "cronjobs", "agents", "agenttemplates", "projects", "agentsessions", "kubeadpconfigs", "registries", "teams"]
   verbs: ["get", "list", "watch"]
+# Write access to Teams (create, update, delete via UI)
+- apiGroups: ["kubeadp.io"]
+  resources: ["teams"]
+  verbs: ["create", "update", "delete", "patch"]
 # Read access to agent quota (v2 provider quota subresource)
 - apiGroups: ["kubeadp.io"]
   resources: ["agents/quota"]

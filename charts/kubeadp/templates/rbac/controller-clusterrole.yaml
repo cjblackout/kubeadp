@@ -17,6 +17,7 @@ rules:
   - kubeadpconfigs
   - registries
   - projects
+  - teams
   - jobs
   verbs:
   - get
@@ -50,6 +51,7 @@ rules:
   - kubeadpconfigs/status
   - registries/status
   - projects/status
+  - teams/status
   - jobs/status
   verbs:
   - get
@@ -65,6 +67,7 @@ rules:
   - agenttemplates/finalizers
   - agentsessions/finalizers
   - registries/finalizers
+  - teams/finalizers
   verbs:
   - update
 # ConfigMaps and Secrets (full access for job context)

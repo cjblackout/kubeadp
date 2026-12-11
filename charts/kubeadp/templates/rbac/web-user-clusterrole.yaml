@@ -27,8 +27,12 @@ metadata:
 rules:
 # View jobs, cronjobs, agents, templates, and registries
 - apiGroups: ["kubeadp.io"]
-  resources: ["jobs", "cronjobs", "agents", "agenttemplates", "projects", "agentsessions", "registries"]
+  resources: ["jobs", "cronjobs", "agents", "agenttemplates", "projects", "agentsessions", "registries", "teams"]
   verbs: ["get", "list", "watch"]
+# Manage teams (create, update, delete, move members)
+- apiGroups: ["kubeadp.io"]
+  resources: ["teams"]
+  verbs: ["create", "update", "delete"]
 # Manage registries (create, update, delete)
 - apiGroups: ["kubeadp.io"]
   resources: ["registries"]
