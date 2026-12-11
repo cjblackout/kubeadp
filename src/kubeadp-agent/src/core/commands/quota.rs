@@ -80,17 +80,18 @@ pub fn weekly_pacing(bucket: &QuotaBucket, now: DateTime<Utc>) -> Option<Pacing>
 /// non-numeric percent) are skipped, not errors.
 pub fn parse_usage(response: &str) -> Vec<QuotaBucket> {
     let mut buckets = Vec::new();
-    for line in response.lines() {
-        let line = line.trim();
-        if line.is_empty() {
+    for raw_line in response.lines() {
+        let line = raw_line.trim_end_matches('\r');
+        if line.trim().is_empty() {
             continue;
         }
         let mut fields = line.split('\t');
-        let (Some(group), Some(limit), Some(remaining), Some(resets)) =
-            (fields.next(), fields.next(), fields.next(), fields.next())
+        let (Some(group), Some(limit), Some(remaining)) =
+            (fields.next(), fields.next(), fields.next())
         else {
             continue;
         };
+        let resets = fields.next().unwrap_or("");
         let remaining = remaining.trim().trim_end_matches('%').trim();
         let Ok(remaining_percent) = remaining.parse::<u8>() else {
             continue;
@@ -108,6 +109,62 @@ pub fn parse_usage(response: &str) -> Vec<QuotaBucket> {
         });
     }
     buckets
+}
+
+/// Parses `command.data.groups[].buckets[]` from `agy -p "/usage" --output-format json`,
+/// falling back to `parse_usage(response)` when `command.data.groups` is absent or empty.
+pub fn parse_usage_json(obj: &Value) -> Vec<QuotaBucket> {
+    if let Some(groups) = obj
+        .pointer("/command/data/groups")
+        .and_then(Value::as_array)
+    {
+        let mut buckets = Vec::new();
+        for g in groups {
+            let group_name = g
+                .get("name")
+                .or_else(|| g.get("label"))
+                .or_else(|| g.get("id"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("");
+            let Some(raw_buckets) = g.get("buckets").and_then(Value::as_array) else {
+                continue;
+            };
+            for b in raw_buckets {
+                let limit = b
+                    .get("name")
+                    .or_else(|| b.get("window"))
+                    .or_else(|| b.get("id"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .unwrap_or("");
+                let Some(frac) = b.get("remaining_fraction").and_then(Value::as_f64) else {
+                    continue;
+                };
+                if group_name.is_empty() || limit.is_empty() {
+                    continue;
+                }
+                let remaining_percent = (frac * 100.0).round().clamp(0.0, 100.0) as u8;
+                let resets_at = b
+                    .get("reset_time")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .unwrap_or("")
+                    .to_string();
+                buckets.push(QuotaBucket {
+                    group: group_name.to_string(),
+                    limit: limit.to_string(),
+                    remaining_percent,
+                    resets_at,
+                });
+            }
+        }
+        if !buckets.is_empty() {
+            return buckets;
+        }
+    }
+    let response = obj.get("response").and_then(Value::as_str).unwrap_or("");
+    parse_usage(response)
 }
 
 /// Pure cache decision for `run`: true iff a previous successful result
@@ -243,8 +300,7 @@ pub fn fetch_quota(
         bail!("antigravity /usage reported status {status_str:?}: {detail}");
     }
 
-    let response = obj.get("response").and_then(Value::as_str).unwrap_or("");
-    Ok((Utc::now(), parse_usage(response)))
+    Ok((Utc::now(), parse_usage_json(&obj)))
 }
 
 /// Parses the first JSON object in `text`, tolerating non-JSON prefix or
@@ -832,5 +888,55 @@ mod tests {
             invocation_count(&count) >= 1,
             "--fresh must re-invoke antigravity"
         );
+    }
+
+    #[test]
+    fn parse_usage_keeps_empty_reset_time_lines_verbatim() {
+        let raw = "Gemini Models\tWeekly Limit Remaining\t39%\t2026-12-12T22:10:11Z\nGemini Models\tFive Hour Limit Remaining\t54%\t2026-12-11T17:36:28Z\nClaude and GPT models\tWeekly Limit Remaining\t100%\t\nClaude and GPT models\tFive Hour Limit Remaining\t100%\t\n";
+        let buckets = parse_usage(raw);
+        assert_eq!(buckets.len(), 4);
+        assert_eq!(buckets[2].group, "Claude and GPT models");
+        assert_eq!(buckets[2].limit, "Weekly Limit Remaining");
+        assert_eq!(buckets[2].remaining_percent, 100);
+        assert_eq!(buckets[2].resets_at, "");
+        assert_eq!(buckets[3].group, "Claude and GPT models");
+        assert_eq!(buckets[3].limit, "Five Hour Limit Remaining");
+        assert_eq!(buckets[3].remaining_percent, 100);
+        assert_eq!(buckets[3].resets_at, "");
+    }
+
+    #[test]
+    fn parse_usage_json_reads_command_data_groups() {
+        let v = json!({
+            "status": "SUCCESS",
+            "command": {
+                "data": {
+                    "groups": [
+                        {
+                            "id": "gemini",
+                            "name": "Gemini Models",
+                            "buckets": [
+                                {"id": "w", "name": "Weekly Limit Remaining", "window": "weekly", "remaining_fraction": 0.39, "reset_time": "2026-12-12T22:10:11Z"},
+                                {"id": "5h", "name": "Five Hour Limit Remaining", "window": "5h", "remaining_fraction": 0.54, "reset_time": "2026-12-11T17:36:28Z"}
+                            ]
+                        },
+                        {
+                            "id": "claude_gpt",
+                            "name": "Claude and GPT models",
+                            "buckets": [
+                                {"id": "w", "name": "Weekly Limit Remaining", "window": "weekly", "remaining_fraction": 1.0},
+                                {"id": "5h", "name": "Five Hour Limit Remaining", "window": "5h", "remaining_fraction": 1.0}
+                            ]
+                        }
+                    ]
+                }
+            }
+        });
+        let buckets = parse_usage_json(&v);
+        assert_eq!(buckets.len(), 4);
+        assert_eq!(buckets[0].remaining_percent, 39);
+        assert_eq!(buckets[2].group, "Claude and GPT models");
+        assert_eq!(buckets[2].remaining_percent, 100);
+        assert_eq!(buckets[2].resets_at, "");
     }
 }

@@ -267,6 +267,13 @@ func (h *AgentWorkerHandler) QuotaV2(w http.ResponseWriter, r *http.Request) {
 		resp.Status = agent.Status.Quota
 		resp.Snapshots = quotaSnapshotsFromStatus(agent.Status.Quota)
 		resp.Decision = quotaDecisionFromStatus(agent.Status.Quota, resp.Enforcement)
+		if resp.Decision != nil {
+			var provider *kubeadpv1alpha1.QuotaProvider
+			if agent.Spec.Quota != nil {
+				provider = agent.Spec.Quota.Provider
+			}
+			resp.Decision.Stale = snapshotsAreStale(resp.Snapshots, provider, time.Now())
+		}
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -377,6 +384,39 @@ func quotaDecisionFromStatus(s *kubeadpv1alpha1.QuotaStatus, enforcement kubeadp
 		}
 	}
 	return dec
+}
+
+func snapshotsAreStale(snaps []kubeadp.QuotaSnapshot, provider *kubeadpv1alpha1.QuotaProvider, now time.Time) bool {
+	if len(snaps) == 0 {
+		return false
+	}
+	staleAfter := 6 * time.Hour
+	if provider != nil && provider.StaleAfter.Duration > 0 {
+		staleAfter = provider.StaleAfter.Duration
+	} else if provider != nil && provider.MinRefreshInterval.Duration > 0 {
+		if three := 3 * provider.MinRefreshInterval.Duration; three < staleAfter {
+			staleAfter = three
+		}
+	}
+	for i := range snaps {
+		s := &snaps[i]
+		if s.FetchedAt == "" {
+			return true
+		}
+		ft, err := time.Parse(time.RFC3339, s.FetchedAt)
+		if err != nil || now.Sub(ft) > staleAfter {
+			return true
+		}
+		for j := range s.Windows {
+			if s.Windows[j].ResetsAt == "" {
+				continue
+			}
+			if rt, err := time.Parse(time.RFC3339, s.Windows[j].ResetsAt); err == nil && now.After(rt) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func writeResolveError(w http.ResponseWriter, err error) {
