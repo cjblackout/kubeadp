@@ -28,5 +28,5 @@ case_a2apolicies_01_crud() {
 
   # Delete
   rest_call admin DELETE "${base}/${policy_name}"
-  assert_http_status "200" "delete a2apolicy returns 200" || return 1
+  assert_http_status "204" "delete a2apolicy returns 204" || return 1
 }

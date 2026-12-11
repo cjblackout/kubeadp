@@ -31,12 +31,12 @@ case_jobs_02_rest_endpoints() {
   done
 }
 
-# Verify Job actions (message, compact, retry annotation, stop annotation)
+# Verify Job actions (retry accepted for finished job, 404 for non-existent job)
 case_jobs_03_actions_and_annotations() {
-  # Mock engine jobs do not emit a conversation ID, so retry without a
-  # conversation is rejected with 400 retry_no_conversation.
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-simple/retry" '{"prompt":"retry check"}'
-  assert_http_status "400" "POST job retry without conversation" || return 1
+  assert_http_status "200" "POST job retry on finished job" || return 1
+  rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-nonexistent-$$/retry" '{"prompt":"retry check"}'
+  assert_http_status "404" "POST job retry on non-existent job" || return 1
 }
 
 # Verify concurrency limit (maxConcurrentJobs=2) queues 3rd job

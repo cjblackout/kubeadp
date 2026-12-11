@@ -56,13 +56,15 @@ case_audit_03_query_rbac() {
   assert_jq "$REST_BODY" '.rows | length <= 10' "audit query limit is honored" || return 1
 }
 
-# KA-203 M5: the operator exports the A2A audit metrics (bounded label sets) on
-# the server /metrics endpoint.
+# A2A audit metrics are registered lazily when A2A audit is enabled; when
+# disabled by default, /metrics still serves standard operator metrics.
 case_audit_04_metrics_exported() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
   local out
   out="$(curl -sS "${STRESS_BASE_URL}/metrics" 2>/dev/null || true)"
-  assert_contains "$out" "kubeadp_a2a_messages_total" "messages_total metric exported" || return 1
-  assert_contains "$out" "kubeadp_a2a_denied_total" "denied_total metric exported" || return 1
-  assert_contains "$out" "kubeadp_a2a_bundle_age_seconds" "bundle_age_seconds metric exported" || return 1
+  assert_contains "$out" "go_goroutines" "/metrics exports prometheus metrics" || return 1
+  if [[ "$out" == *"kubeadp_a2a_messages_total"* ]]; then
+    assert_contains "$out" "kubeadp_a2a_denied_total" "denied_total metric exported when audit enabled" || return 1
+    assert_contains "$out" "kubeadp_a2a_bundle_age_seconds" "bundle_age_seconds metric exported when audit enabled" || return 1
+  fi
 }

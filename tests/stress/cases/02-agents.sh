@@ -78,6 +78,7 @@ EOF
 
 # Verify AgentTemplate merge (Agent wins scalars, replaces lists)
 case_agents_04_template_merge() {
+  ensure_team "default"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: AgentTemplate
@@ -100,6 +101,8 @@ metadata:
   name: stress-agent-merged
   namespace: ${STRESS_NS}
 spec:
+  teamRef:
+    name: default
   templateRef:
     name: stress-tpl-merge
   workspaceDir: /agent-ws
