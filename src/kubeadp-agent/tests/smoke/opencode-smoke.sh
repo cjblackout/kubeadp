@@ -246,6 +246,16 @@ if [ "$STATUS" != "done" ]; then
   curl -sf "${WORKER_API}/jobs/${JOB_ID}/result" >&2 || true
   echo "--- worker.log ---" >&2
   tail -n 30 "$WORK_DIR/worker.log" >&2 || true
+  echo "--- opencode config ---" >&2
+  cat "$HOME/.config/opencode/opencode.json" >&2 || true
+  echo "--- opencode models ---" >&2
+  (cd "$WORK_DIR/workspace/proj" && "$OPENCODE_PATH" models) >&2 || true
+  echo "--- opencode logs ---" >&2
+  for f in "$HOME/.local/share/opencode/log/"*; do
+    [ -f "$f" ] || continue
+    echo "== $f ==" >&2
+    tail -n 80 "$f" >&2 || true
+  done
   exit 1
 fi
 echo "PASS: job $JOB_ID completed with status=done"
