@@ -246,7 +246,7 @@ The controller ClusterRole includes permissions for:
 When adding custom RBAC, ensure the controller has `agents/finalizers` permission to set owner references with `blockOwnerDeletion` (required on OpenShift).
 
 {/* A2A: rewrite pending */}
-<!-- A2A: this section is owned by another task, rewrite pending -->
+{/* A2A: this section is owned by another task, rewrite pending */}
 
 ## A2A mesh dashboard and CLI
 

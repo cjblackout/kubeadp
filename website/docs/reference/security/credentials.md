@@ -111,7 +111,7 @@ The controller creates one Secret per Agent, `<agent>-kubeadp`, owned by the Age
 - Agents get no Kubernetes API rights.
 
 {/* A2A: rewrite pending */}
-<!-- A2A: this section is owned by another task, rewrite pending -->
+{/* A2A: this section is owned by another task, rewrite pending */}
 
 ### Peer file reads
 
