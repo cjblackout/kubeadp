@@ -538,6 +538,15 @@ impl EmulatingEngine {
         let mut new_run = from.clone();
         new_run.id = new_id.clone();
         new_run.status = RunStatus::Pending;
+
+        if let Some(sr) = state_root.as_deref() {
+            if let Err(e) = crate::core::job_data::seed_fork_job_data(sr, &from.id, &new_id) {
+                return Err(EngineError::Internal(format!(
+                    "failed to seed fork job data for '{}': {e:#}",
+                    new_id
+                )));
+            }
+        }
         new_run.workdir = new_workdir.clone();
         new_run.started_at = None;
         new_run.ended_at = None;

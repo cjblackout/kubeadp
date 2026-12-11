@@ -140,6 +140,7 @@ func (h *TeamHandler) Create(w http.ResponseWriter, r *http.Request) {
 		Defaults    *kubeadpv1alpha1.TeamDefaultsSpec `json:"defaults,omitempty"`
 		Suspend     bool                              `json:"suspend,omitempty"`
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
@@ -174,6 +175,7 @@ func (h *TeamHandler) Update(w http.ResponseWriter, r *http.Request) {
 	namespace := chi.URLParam(r, "namespace")
 	name := chi.URLParam(r, "group")
 	var req kubeadpv1alpha1.TeamSpec
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
@@ -235,6 +237,7 @@ func (h *TeamHandler) MoveMember(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		TargetTeam string `json:"targetTeam"`
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.TargetTeam == "" {
 		writeError(w, http.StatusBadRequest, "invalid_request", "targetTeam is required")
 		return

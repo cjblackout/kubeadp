@@ -74,13 +74,24 @@ func BundleInputsRevision(
 	h := sha256.New()
 	for _, b := range [][]byte{
 		marshaledItems(agents, func(a *kubeadpv1alpha1.Agent) policyItem {
-			return itemFor(a.Name, a.Namespace, &a.Spec)
+			return itemFor(a.Name, a.Namespace, struct {
+				Spec     *kubeadpv1alpha1.AgentSpec `json:"spec"`
+				Deleting bool                       `json:"deleting,omitempty"`
+			}{Spec: &a.Spec, Deleting: !a.DeletionTimestamp.IsZero()})
 		}),
 		marshaledItems(sessions, func(s *kubeadpv1alpha1.AgentSession) policyItem {
-			return itemFor(s.Name, s.Namespace, &s.Spec)
+			return itemFor(s.Name, s.Namespace, struct {
+				Spec     *kubeadpv1alpha1.AgentSessionSpec `json:"spec"`
+				Deleting bool                              `json:"deleting,omitempty"`
+			}{Spec: &s.Spec, Deleting: !s.DeletionTimestamp.IsZero()})
 		}),
 		marshaledItems(jobs, func(j *kubeadpv1alpha1.Job) policyItem {
-			return itemFor(j.Name, j.Namespace, &j.Spec)
+			return itemFor(j.Name, j.Namespace, struct {
+				Spec     *kubeadpv1alpha1.JobSpec `json:"spec"`
+				Phase    kubeadpv1alpha1.JobPhase `json:"phase,omitempty"`
+				JobID    string                   `json:"jobId,omitempty"`
+				Deleting bool                     `json:"deleting,omitempty"`
+			}{Spec: &j.Spec, Phase: j.Status.Phase, JobID: j.Status.JobID, Deleting: !j.DeletionTimestamp.IsZero()})
 		}),
 		marshaledItems(teams, func(t *kubeadpv1alpha1.Team) policyItem {
 			return itemFor(t.Name, t.Namespace, &t.Spec)

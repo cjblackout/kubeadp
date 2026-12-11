@@ -22,6 +22,8 @@ pub async fn run() -> Result<()> {
     // logs/) exists, so no command needs an explicit `init`.
     let config = Config::load().context("failed to load agent-run configuration")?;
 
+    crate::core::job_data::check_shared_opencode_db(&config.sandbox_home);
+
     // The core's `start::run` resolves relative `@prompt` files (and
     // relative patch paths) against the caller's cwd. For remote requests
     // the "caller" is this server, so the workspace root is the right cwd.

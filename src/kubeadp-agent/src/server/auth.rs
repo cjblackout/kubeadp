@@ -307,14 +307,14 @@ fn authorize_mesh_peer_read(
             })
         })
         .or_else(|| {
-            let suffix = format!("-{target_job}");
             let mut matches: Vec<_> = bundle
                 .principals
                 .values()
                 .filter(|p| {
                     p.kind == "job"
                         && ns.is_none_or(|n| p.namespace == n)
-                        && p.name.ends_with(&suffix)
+                        && !p.job_id.is_empty()
+                        && p.job_id == target_job
                 })
                 .cloned()
                 .collect();
@@ -664,6 +664,7 @@ mod tests {
                 kind: "job".to_string(),
                 team: "dev".to_string(),
                 service_account: "kubeadp-job-adopted-worker-job-1".to_string(),
+                job_id: "job-1".to_string(),
                 ..Default::default()
             },
         );

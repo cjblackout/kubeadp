@@ -109,6 +109,8 @@ pub struct Principal {
     #[serde(default)]
     pub spiffe: String,
     #[serde(default)]
+    pub job_id: String,
+    #[serde(default)]
     pub labels: HashMap<String, String>,
 }
 
@@ -1320,6 +1322,7 @@ mod tests {
             role: "worker".to_string(),
             service_account: format!("sa-{name}"),
             spiffe: String::new(),
+            job_id: String::new(),
             labels: HashMap::new(),
         }
     }

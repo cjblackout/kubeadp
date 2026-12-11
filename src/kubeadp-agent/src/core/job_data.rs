@@ -1,0 +1,283 @@
+// Copyright Contributors to the kubeadp project
+
+use anyhow::{Context, Result};
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+
+/// Returns the root directory holding per-job XDG data directories (`<state_root>/job-data`).
+pub fn job_data_root(state_root: &Path) -> PathBuf {
+    state_root.join("job-data")
+}
+
+/// Returns the per-job data root (`<state_root>/job-data/<job_id>`).
+pub fn job_data_dir(state_root: &Path, job_id: &str) -> PathBuf {
+    job_data_root(state_root).join(job_id)
+}
+
+/// Per-job XDG base directories under `<state_root>/job-data/<job_id>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PerJobXdgDirs {
+    pub root: PathBuf,
+    pub data: PathBuf,
+    pub state: PathBuf,
+    pub cache: PathBuf,
+}
+
+impl PerJobXdgDirs {
+    pub fn for_job(state_root: &Path, job_id: &str) -> Self {
+        let root = job_data_dir(state_root, job_id);
+        Self {
+            data: root.join("data"),
+            state: root.join("state"),
+            cache: root.join("cache"),
+            root,
+        }
+    }
+}
+
+fn create_dir_0700(path: &Path) -> Result<()> {
+    fs::create_dir_all(path)
+        .with_context(|| format!("failed to create directory '{}'", path.display()))?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700))
+        .with_context(|| format!("failed to set 0700 permissions on '{}'", path.display()))?;
+    Ok(())
+}
+
+/// Creates `<state_root>/job-data/<job_id>/{data,state,cache}` with mode `0700`
+/// and seeds opencode auth files (`auth.json`, `mcp-auth.json`) from
+/// `sandbox_home` when present.
+pub fn prepare_job_data_dirs(
+    state_root: &Path,
+    job_id: &str,
+    sandbox_home: &Path,
+    engine: Option<&str>,
+) -> Result<PerJobXdgDirs> {
+    let dirs = PerJobXdgDirs::for_job(state_root, job_id);
+    create_dir_0700(&dirs.root)?;
+    create_dir_0700(&dirs.data)?;
+    create_dir_0700(&dirs.state)?;
+    create_dir_0700(&dirs.cache)?;
+
+    if engine == Some("opencode") {
+        seed_opencode_auth(sandbox_home, &dirs.data)?;
+    }
+
+    Ok(dirs)
+}
+
+fn seed_opencode_auth(sandbox_home: &Path, data_dir: &Path) -> Result<()> {
+    let src_dir = sandbox_home.join(".local").join("share").join("opencode");
+    let dst_dir = data_dir.join("opencode");
+
+    for file_name in ["auth.json", "mcp-auth.json"] {
+        let src = src_dir.join(file_name);
+        if !src.is_file() {
+            continue;
+        }
+        create_dir_0700(&dst_dir)?;
+        let dst = dst_dir.join(file_name);
+        fs::copy(&src, &dst).with_context(|| {
+            format!(
+                "failed to copy opencode auth file '{}' to '{}'",
+                src.display(),
+                dst.display()
+            )
+        })?;
+        fs::set_permissions(&dst, fs::Permissions::from_mode(0o600))
+            .with_context(|| format!("failed to set 0600 permissions on '{}'", dst.display()))?;
+    }
+
+    Ok(())
+}
+
+/// Returns whether `meta` should use a per-job XDG data directory.
+///
+/// New jobs always get a per-job directory, and retries of jobs that already
+/// have `job-data/<job_id>` reuse it. A retry/resume of a legacy job (no
+/// `job-data/<job_id>` directory and `retry_count > 0` or `conversation_id`
+/// already recorded) falls back to the shared `HOME` data directory so its
+/// existing conversation is not lost.
+pub fn should_use_per_job_data_dir_for(
+    dir_exists: bool,
+    retry_count: u32,
+    has_conversation_id: bool,
+) -> bool {
+    if dir_exists {
+        return true;
+    }
+    !(retry_count > 0 || has_conversation_id)
+}
+
+pub fn should_use_per_job_data_dir(
+    state_root: &Path,
+    meta: &crate::core::job::JobMetadata,
+) -> bool {
+    should_use_per_job_data_dir_for(
+        job_data_dir(state_root, &meta.job_id).exists(),
+        meta.retry_count,
+        meta.conversation_id.is_some(),
+    )
+}
+
+/// Seeds a forked child job's per-job data directory from its parent job's
+/// per-job data directory (copying `opencode.db` and its `-wal`/`-shm` sidecars,
+/// plus `auth.json` and `mcp-auth.json` if present). If the parent has no
+/// per-job data directory (legacy job), this is a no-op.
+pub fn seed_fork_job_data(
+    state_root: &Path,
+    parent_job_id: &str,
+    child_job_id: &str,
+) -> Result<()> {
+    let parent_root = job_data_dir(state_root, parent_job_id);
+    if !parent_root.is_dir() {
+        return Ok(());
+    }
+    let child_dirs = PerJobXdgDirs::for_job(state_root, child_job_id);
+    create_dir_0700(&child_dirs.root)?;
+    create_dir_0700(&child_dirs.data)?;
+    create_dir_0700(&child_dirs.state)?;
+    create_dir_0700(&child_dirs.cache)?;
+
+    let src_opencode = parent_root.join("data").join("opencode");
+    if src_opencode.is_dir() {
+        let dst_opencode = child_dirs.data.join("opencode");
+        create_dir_0700(&dst_opencode)?;
+        for file_name in [
+            "opencode.db",
+            "opencode.db-wal",
+            "opencode.db-shm",
+            "auth.json",
+            "mcp-auth.json",
+        ] {
+            let src = src_opencode.join(file_name);
+            if !src.is_file() {
+                continue;
+            }
+            let dst = dst_opencode.join(file_name);
+            fs::copy(&src, &dst).with_context(|| {
+                format!(
+                    "failed to copy fork opencode file '{}' to '{}'",
+                    src.display(),
+                    dst.display()
+                )
+            })?;
+            fs::set_permissions(&dst, fs::Permissions::from_mode(0o600)).with_context(|| {
+                format!("failed to set 0600 permissions on '{}'", dst.display())
+            })?;
+        }
+    }
+
+    Ok(())
+}
+
+/// Removes `<state_root>/job-data/<job_id>` if it exists.
+pub fn remove_job_data_dir(state_root: &Path, job_id: &str) -> std::io::Result<()> {
+    let dir = job_data_dir(state_root, job_id);
+    if dir.exists() {
+        fs::remove_dir_all(&dir)?;
+    }
+    Ok(())
+}
+
+/// Logs a startup notice when the legacy shared opencode SQLite database
+/// under `sandbox_home` exceeds 1 GiB.
+pub fn check_shared_opencode_db(sandbox_home: &Path) {
+    let db_path = sandbox_home
+        .join(".local")
+        .join("share")
+        .join("opencode")
+        .join("opencode.db");
+    if let Ok(meta) = fs::metadata(&db_path) {
+        const ONE_GIB: u64 = 1024 * 1024 * 1024;
+        if meta.len() > ONE_GIB {
+            eprintln!(
+                "shared opencode database is large ({} bytes at {}); per-job data dirs are used from now on",
+                meta.len(),
+                db_path.display()
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn test_seed_opencode_auth_copies_with_0600_and_skips_when_absent() {
+        let tmp = tempdir().unwrap();
+        let state_root = tmp.path().join("state");
+        let home = tmp.path().join("home");
+        let src_dir = home.join(".local/share/opencode");
+        fs::create_dir_all(&src_dir).unwrap();
+        fs::write(src_dir.join("auth.json"), r#"{"token":"secret"}"#).unwrap();
+        // mcp-auth.json intentionally absent
+
+        let dirs = prepare_job_data_dirs(&state_root, "job-1", &home, Some("opencode")).unwrap();
+        let dst_auth = dirs.data.join("opencode/auth.json");
+        assert!(dst_auth.exists());
+        assert_eq!(
+            fs::read_to_string(&dst_auth).unwrap(),
+            r#"{"token":"secret"}"#
+        );
+        let mode = fs::metadata(&dst_auth).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+
+        assert!(!dirs.data.join("opencode/mcp-auth.json").exists());
+
+        let root_mode = fs::metadata(&dirs.root).unwrap().permissions().mode() & 0o777;
+        assert_eq!(root_mode, 0o700);
+    }
+
+    #[test]
+    fn test_remove_job_data_dir_removes_directory() {
+        let tmp = tempdir().unwrap();
+        let state_root = tmp.path().join("state");
+        let home = tmp.path().join("home");
+        let dirs =
+            prepare_job_data_dirs(&state_root, "job-clean", &home, Some("opencode")).unwrap();
+        assert!(dirs.root.exists());
+
+        remove_job_data_dir(&state_root, "job-clean").unwrap();
+        assert!(!dirs.root.exists());
+    }
+
+    #[test]
+    fn test_should_use_per_job_data_dir_decision() {
+        assert!(should_use_per_job_data_dir_for(false, 0, false));
+        assert!(!should_use_per_job_data_dir_for(false, 1, true));
+        assert!(!should_use_per_job_data_dir_for(false, 0, true));
+        assert!(should_use_per_job_data_dir_for(true, 1, true));
+    }
+
+    #[test]
+    fn test_seed_fork_job_data_copies_db_and_skips_legacy_parent() {
+        let tmp = tempdir().unwrap();
+        let state_root = tmp.path().join("state");
+        let home = tmp.path().join("home");
+
+        // Legacy parent (no job-data dir): no-op.
+        seed_fork_job_data(&state_root, "legacy-parent", "child-1").unwrap();
+        assert!(!job_data_dir(&state_root, "child-1").exists());
+
+        // Parent with per-job opencode.db + sidecars: copied to child with 0600.
+        let parent_dirs =
+            prepare_job_data_dirs(&state_root, "parent-1", &home, Some("opencode")).unwrap();
+        let parent_oc = parent_dirs.data.join("opencode");
+        fs::create_dir_all(&parent_oc).unwrap();
+        fs::write(parent_oc.join("opencode.db"), b"sqlite-bytes").unwrap();
+        fs::write(parent_oc.join("opencode.db-wal"), b"wal-bytes").unwrap();
+
+        seed_fork_job_data(&state_root, "parent-1", "child-2").unwrap();
+        let child_db = job_data_dir(&state_root, "child-2").join("data/opencode/opencode.db");
+        let child_wal = job_data_dir(&state_root, "child-2").join("data/opencode/opencode.db-wal");
+        assert_eq!(fs::read(&child_db).unwrap(), b"sqlite-bytes");
+        assert_eq!(fs::read(&child_wal).unwrap(), b"wal-bytes");
+        assert_eq!(
+            fs::metadata(&child_db).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+}

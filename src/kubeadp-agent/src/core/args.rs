@@ -163,6 +163,8 @@ struct StartArgsDeserialize {
     #[serde(default)]
     pub prompt: String,
     #[serde(default)]
+    pub idempotency_key: Option<String>,
+    #[serde(default)]
     pub git_ref: Option<String>,
     #[serde(default)]
     pub model: Option<String>,
@@ -180,6 +182,7 @@ struct StartArgsDeserialize {
     pub hindsight_bank: Option<String>,
     #[serde(default)]
     pub hindsight_query: Option<String>,
+    #[serde(default)]
     pub hindsight_turn_sync: Option<bool>,
     #[serde(default)]
     pub proxy: Option<String>,
@@ -203,7 +206,7 @@ impl<'de> serde::Deserialize<'de> for StartArgs {
         Ok(StartArgs {
             project: raw.project,
             prompt: raw.prompt,
-            idempotency_key: None,
+            idempotency_key: raw.idempotency_key,
             git_ref: raw.git_ref,
             model: raw.model,
             effort: raw.effort,
@@ -260,6 +263,7 @@ struct RetryArgsDeserialize {
     pub hindsight: Option<HindsightFlag>,
     #[serde(default)]
     pub hindsight_query: Option<String>,
+    #[serde(default)]
     pub hindsight_turn_sync: Option<bool>,
     #[serde(default)]
     pub prompt: Option<String>,

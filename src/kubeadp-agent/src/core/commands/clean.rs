@@ -264,6 +264,14 @@ pub fn run(config: &Config, args: &CleanArgs) -> Result<CommandOutput> {
         }
     }
 
+    // Remove per-job XDG data directory (best-effort; warns and continues).
+    if let Err(e) = crate::core::job_data::remove_job_data_dir(&config.state_root, &meta.job_id) {
+        output.push_err(format!(
+            "Warning: failed to remove per-job data directory for '{}': {}",
+            meta.job_id, e
+        ));
+    }
+
     // Remove the job record from the state database. A failure here is a
     // returned error, not a warning: the worktree/branch are already gone,
     // but the stale row would keep the job listed (and `retry`-able into a

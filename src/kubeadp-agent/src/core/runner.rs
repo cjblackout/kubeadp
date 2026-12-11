@@ -259,9 +259,34 @@ pub fn sandboxed(
         base_policy.rw.push(repo);
     }
 
-    let policy = base_policy
+    let use_per_job_data =
+        crate::core::job_data::should_use_per_job_data_dir(&config.state_root, meta);
+    let xdg_dirs = if use_per_job_data {
+        let dirs = crate::core::job_data::prepare_job_data_dirs(
+            &config.state_root,
+            &meta.job_id,
+            &config.sandbox_home,
+            meta.engine.as_deref(),
+        )?;
+        base_policy.rw.push(dirs.root.clone());
+        Some(dirs)
+    } else {
+        eprintln!(
+            "job '{}' has no per-job data dir (legacy retry); using shared HOME data dir",
+            meta.job_id
+        );
+        None
+    };
+
+    let mut policy = base_policy
         .hide_operator_token_file()
+        .with_hidden_path(Some(
+            crate::core::job_data::job_data_root(&config.state_root).as_path(),
+        ))
         .with_extra_env_allow(&config.sandbox_env_allow);
+    if xdg_dirs.is_some() {
+        policy = policy.allow_xdg_env();
+    }
     let policy = if plan.program.file_name().is_some_and(|f| f == "claude") {
         policy.allow_claude_oauth_env()
     } else {
@@ -292,6 +317,11 @@ pub fn sandboxed(
     let mut cmd = Command::new(argv[0].clone());
     cmd.args(&argv[1..]);
     cmd.env("HOME", &config.sandbox_home);
+    if let Some(ref dirs) = xdg_dirs {
+        cmd.env("XDG_DATA_HOME", &dirs.data);
+        cmd.env("XDG_STATE_HOME", &dirs.state);
+        cmd.env("XDG_CACHE_HOME", &dirs.cache);
+    }
 
     for (k, v) in plan.env {
         cmd.env(k, v);
@@ -1613,7 +1643,7 @@ mod tests {
     use std::process::Stdio;
     use tempfile::tempdir;
 
-    fn test_meta_overrides() -> JobMetadata {
+    pub(super) fn test_meta_overrides() -> JobMetadata {
         JobMetadata {
             job_id: "test1234".to_string(),
             project: "project-a".to_string(),
@@ -3836,5 +3866,83 @@ mod wiped_state_and_shutdown_tests {
             flush_retain_queue_bounded(&state_root, &exec, StdDuration::from_secs(2)).unwrap();
         assert_eq!(report.sent, 1);
         assert_eq!(report.remaining, 0);
+    }
+
+    #[test]
+    fn test_sandboxed_isolates_per_job_xdg_data_dir_and_sets_env() {
+        let dir = TempDir::new().unwrap();
+        let state_root = dir.path().join("state");
+        let sandbox_home = dir.path().join("sandbox-home");
+        std::fs::create_dir_all(&sandbox_home).unwrap();
+        let wt_a = dir.path().join("wt-a");
+        let wt_b = dir.path().join("wt-b");
+        std::fs::create_dir_all(&wt_a).unwrap();
+        std::fs::create_dir_all(&wt_b).unwrap();
+
+        let config = Config {
+            state_root: state_root.clone(),
+            sandbox_home: sandbox_home.clone(),
+            ..Default::default()
+        };
+
+        let make_meta = |job_id: &str, wt: &std::path::Path| {
+            let mut m = super::tests::test_meta_overrides();
+            m.job_id = job_id.to_string();
+            m.worktree_path = wt.to_path_buf();
+            m.engine = Some("opencode".to_string());
+            m
+        };
+        let make_plan = || crate::engine::LaunchPlan {
+            program: std::path::PathBuf::from("opencode"),
+            args: vec!["run".to_string()],
+            env: vec![],
+            stdin: crate::engine::StdinMode::Null,
+            pty: false,
+        };
+
+        let meta_a = make_meta("job-a", &wt_a);
+        let meta_b = make_meta("job-b", &wt_b);
+        let (cmd_a, policy_path_a, _) = sandboxed(make_plan(), &config, &meta_a).unwrap();
+        let (_cmd_b, policy_path_b, _) = sandboxed(make_plan(), &config, &meta_b).unwrap();
+
+        let policy_a: crate::sandbox::SandboxPolicy =
+            serde_json::from_str(&std::fs::read_to_string(&policy_path_a).unwrap()).unwrap();
+        let policy_b: crate::sandbox::SandboxPolicy =
+            serde_json::from_str(&std::fs::read_to_string(&policy_path_b).unwrap()).unwrap();
+
+        let data_root = crate::core::job_data::job_data_root(&state_root);
+        let xdg_a = crate::core::job_data::PerJobXdgDirs::for_job(&state_root, "job-a");
+        let xdg_b = crate::core::job_data::PerJobXdgDirs::for_job(&state_root, "job-b");
+
+        assert!(policy_a.hide.contains(&data_root));
+        assert!(policy_a.rw.contains(&xdg_a.root));
+        assert!(!policy_a.rw.contains(&xdg_b.root));
+        assert!(!policy_a.ro.contains(&xdg_b.root));
+        assert!(!policy_a.ro.contains(&data_root));
+        assert!(!policy_a.shared_rw.contains(&xdg_b.root));
+        assert!(!policy_a.shared_rw.contains(&data_root));
+        assert!(policy_b.rw.contains(&xdg_b.root));
+        assert!(!policy_b.rw.contains(&xdg_a.root));
+
+        let envs: std::collections::HashMap<_, _> = cmd_a
+            .get_envs()
+            .filter_map(|(k, v)| Some((k.to_str()?.to_string(), v?.to_str()?.to_string())))
+            .collect();
+        assert_eq!(
+            envs.get("HOME").map(String::as_str),
+            Some(sandbox_home.to_str().unwrap())
+        );
+        assert_eq!(
+            envs.get("XDG_DATA_HOME").map(String::as_str),
+            Some(xdg_a.data.to_str().unwrap())
+        );
+        assert_eq!(
+            envs.get("XDG_STATE_HOME").map(String::as_str),
+            Some(xdg_a.state.to_str().unwrap())
+        );
+        assert_eq!(
+            envs.get("XDG_CACHE_HOME").map(String::as_str),
+            Some(xdg_a.cache.to_str().unwrap())
+        );
     }
 }

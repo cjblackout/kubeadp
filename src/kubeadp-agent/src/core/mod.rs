@@ -32,6 +32,7 @@ pub mod hindsight_queue;
 pub mod hindsight_session;
 pub mod instructions;
 pub mod job;
+pub mod job_data;
 pub mod max_runtime;
 pub mod mesh_token;
 pub mod migrations;

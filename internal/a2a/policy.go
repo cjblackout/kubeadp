@@ -104,6 +104,9 @@ type Principal struct {
 	// Spiffe is the principal's SPIFFE ID glob when the cluster maps
 	// ServiceAccounts to SPIFFE identities.
 	Spiffe string `json:"spiffe,omitempty"`
+	// JobID is the worker job ID (Job.status.jobId) for job principals, used
+	// by workers to map an incoming worker job ID to its exact principal.
+	JobID string `json:"jobId,omitempty"`
 	// Labels are the hosting Agent's labels.
 	Labels map[string]string `json:"labels,omitempty"`
 }

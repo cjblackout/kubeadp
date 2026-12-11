@@ -137,15 +137,19 @@ export default function A2APage() {
     setSaving(true);
     setFormError(null);
     try {
+      const hasSelector = (s?: A2APolicyRule['from']) =>
+        Boolean(
+          s &&
+            (s.team ||
+              s.agent ||
+              s.role ||
+              s.principalKind ||
+              s.spiffe ||
+              (s.labels && Object.keys(s.labels).length > 0))
+        );
       const cleanedRules = rules.map((r) => {
-        const cleanFrom =
-          r.from && (r.from.team || r.from.agent || r.from.role || r.from.principalKind)
-            ? r.from
-            : undefined;
-        const cleanTo =
-          r.to && (r.to.team || r.to.agent || r.to.role || r.to.principalKind)
-            ? r.to
-            : undefined;
+        const cleanFrom = hasSelector(r.from) ? r.from : undefined;
+        const cleanTo = hasSelector(r.to) ? r.to : undefined;
         return {
           ...r,
           from: cleanFrom,
@@ -155,7 +159,7 @@ export default function A2APage() {
       });
 
       if (editingPolicy) {
-        await a2aApi.updatePolicy(ns, editingPolicy.name, {
+        await a2aApi.updatePolicy(editingPolicy.namespace || ns, editingPolicy.name, {
           spec: { rules: cleanedRules },
         });
       } else {
@@ -173,8 +177,8 @@ export default function A2APage() {
     }
   };
 
-  const handleDeletePolicy = async (name: string) => {
-    const ns = namespace || 'default';
+  const handleDeletePolicy = async (name: string, policyNs?: string) => {
+    const ns = policyNs || namespace || 'default';
     try {
       await a2aApi.deletePolicy(ns, name);
       await loadPolicies();
@@ -401,7 +405,7 @@ export default function A2APage() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleDeletePolicy(pol.name)}
+                          onClick={() => handleDeletePolicy(pol.name, pol.namespace)}
                           className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded border border-red-300 dark:border-red-700 text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-900/20"
                         >
                           Delete

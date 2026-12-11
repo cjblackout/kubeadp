@@ -248,9 +248,6 @@ fn secret_inline_for_section_key(section: &str, key: &str) -> Option<&'static st
         // `[orchestrator] token_file`. An inline `token` under either role
         // is rejected.
         ("common", "token") => Some("KUBEADP_API_TOKEN_FILE"),
-        // The jobset root key likewise has no inline spelling: only the
-        // shared `[common] jobset_root_key_file` (KUBEADP_JOBSET_ROOT_KEY_FILE).
-        ("common", "jobset_root_key") => Some("KUBEADP_JOBSET_ROOT_KEY_FILE"),
         ("worker", "hindsight_api_key") => Some("AGENT_RUN_HINDSIGHT_API_KEY"),
         _ => None,
     }
@@ -273,10 +270,6 @@ fn var_for_section_key(section: &str, key: &str) -> Option<String> {
         ("common", "api_allow_unauthenticated") => {
             Some("KUBEADP_API_ALLOW_UNAUTHENTICATED".to_string())
         }
-        // The jobset root key: the file whose content is trimmed to become the
-        // HMAC key deriving per-jobset secrets. Shared by both roles, a secret
-        // supplied through a file only (see secret_inline_for_section_key).
-        ("common", "jobset_root_key_file") => Some("KUBEADP_JOBSET_ROOT_KEY_FILE".to_string()),
         // The global instructions file (design 6.2): read by both the
         // orchestrator (sessions) and the worker (jobs) at run start.
         ("common", "instructions_file") => Some("KUBEADP_INSTRUCTIONS_FILE".to_string()),
@@ -455,7 +448,6 @@ fn section_keys(section: &str) -> Vec<&'static str> {
             "https_proxy",
             "api_token_file",
             "api_allow_unauthenticated",
-            "jobset_root_key_file",
             "instructions_file",
             "sandbox_ro_paths",
             "sandbox_env_allow",
@@ -888,8 +880,7 @@ a2a_echo = false
         // to their KUBEADP_* variables (applied for both roles).
         let vars = parse(
             "[common]\napi_token_file = \"/run/secrets/api-token\"\n\
-             api_allow_unauthenticated = \"true\"\n\
-             jobset_root_key_file = \"/run/secrets/jobset-root-key\"\n",
+             api_allow_unauthenticated = \"true\"\n",
         );
         assert_eq!(
             vars.get("KUBEADP_API_TOKEN_FILE").map(|s| s.as_str()),
@@ -900,26 +891,13 @@ a2a_echo = false
                 .map(|s| s.as_str()),
             Some("true")
         );
-        assert_eq!(
-            vars.get("KUBEADP_JOBSET_ROOT_KEY_FILE").map(|s| s.as_str()),
-            Some("/run/secrets/jobset-root-key")
-        );
         // An inline token value is rejected like every other secret.
         let err = parse_config_toml("test.toml", "[common]\ntoken = \"abc\"\n").unwrap_err();
         assert!(err.contains("must not be set inline"), "{err}");
         assert!(err.contains("KUBEADP_API_TOKEN_FILE"), "{err}");
-        // An inline jobset root key value is likewise rejected.
-        let err =
-            parse_config_toml("test.toml", "[common]\njobset_root_key = \"abc\"\n").unwrap_err();
-        assert!(err.contains("must not be set inline"), "{err}");
-        assert!(err.contains("KUBEADP_JOBSET_ROOT_KEY_FILE"), "{err}");
         // api_token_file is a scalar (a path); a non-scalar is rejected.
         let err =
             parse_config_toml("test.toml", "[common]\napi_token_file = [\"/a\"]\n").unwrap_err();
-        assert!(err.contains("must be a scalar"), "{err}");
-        // jobset_root_key_file is likewise a scalar path.
-        let err = parse_config_toml("test.toml", "[common]\njobset_root_key_file = [\"/a\"]\n")
-            .unwrap_err();
         assert!(err.contains("must be a scalar"), "{err}");
     }
 

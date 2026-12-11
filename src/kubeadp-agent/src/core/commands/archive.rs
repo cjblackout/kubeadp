@@ -105,12 +105,22 @@ pub fn build_worktree_archive(
     } else {
         for raw in paths {
             let rel = validate_rel_path(raw)?;
+            if rel.components().any(|c| c.as_os_str() == ".git") {
+                return Err(format!("'.git' path rejected: '{}'", rel.display()));
+            }
+            // Reject symlinks on any intermediate component, not just the leaf.
+            let mut prefix = worktree_root.to_path_buf();
+            for comp in rel.components() {
+                prefix.push(comp);
+                let comp_meta = std::fs::symlink_metadata(&prefix)
+                    .map_err(|e| format!("cannot stat '{}': {e}", rel.display()))?;
+                if comp_meta.file_type().is_symlink() {
+                    return Err(format!("symlink rejected: '{}'", rel.display()));
+                }
+            }
             let full = worktree_root.join(&rel);
             let meta = std::fs::symlink_metadata(&full)
                 .map_err(|e| format!("cannot stat '{}': {e}", rel.display()))?;
-            if meta.file_type().is_symlink() {
-                return Err(format!("symlink rejected: '{}'", rel.display()));
-            }
             if meta.is_dir() {
                 collect_dir(worktree_root, &rel, &mut targets)?;
             } else if meta.is_file() {
@@ -145,6 +155,13 @@ pub fn build_worktree_archive(
             .map_err(|e| format!("cannot stat '{rel_str}': {e}"))?;
         if meta.file_type().is_symlink() {
             return Err(format!("symlink rejected: '{rel_str}'"));
+        }
+        if meta.len() > caps.max_file_bytes as u64 {
+            return Err(format!(
+                "archive cap exceeded: '{rel_str}' ({} bytes) exceeds max_file_bytes ({})",
+                meta.len(),
+                caps.max_file_bytes
+            ));
         }
         let data = std::fs::read(&full).map_err(|e| format!("cannot read '{rel_str}': {e}"))?;
         if data.len() > caps.max_file_bytes {

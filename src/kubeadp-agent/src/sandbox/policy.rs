@@ -572,6 +572,18 @@ impl SandboxPolicy {
         self
     }
 
+    /// Allows the per-job XDG base directory variables (`XDG_DATA_HOME`,
+    /// `XDG_STATE_HOME`, `XDG_CACHE_HOME`) through the sandbox env filter
+    /// without going through the user-controlled `KUBEADP_SANDBOX_ENV_ALLOW`.
+    pub fn allow_xdg_env(mut self) -> Self {
+        for var in ["XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"] {
+            if !self.env_allow.iter().any(|p| p == var) {
+                self.env_allow.push(var.to_string());
+            }
+        }
+        self
+    }
+
     /// Adds `path` to the policy's `hide` list so a sandboxed agent can never
     /// read it. No-op when `path` is `None`. Idempotent: an already-hidden
     /// path is not duplicated.

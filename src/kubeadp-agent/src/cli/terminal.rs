@@ -114,6 +114,9 @@ pub fn encode_client_frame(opcode: u8, payload: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Maximum WebSocket frame payload accepted from the server (16 MiB).
+const MAX_WS_FRAME_BYTES: usize = 16 * 1024 * 1024;
+
 /// Read an unmasked RFC 6455 server frame.
 pub fn read_server_frame<R: Read>(r: &mut R) -> Result<Option<(u8, Vec<u8>)>> {
     let mut hdr = [0u8; 2];
@@ -133,7 +136,14 @@ pub fn read_server_frame<R: Read>(r: &mut R) -> Result<Option<(u8, Vec<u8>)>> {
     } else if len == 127 {
         let mut ext = [0u8; 8];
         r.read_exact(&mut ext)?;
-        len = u64::from_be_bytes(ext) as usize;
+        let raw_len = u64::from_be_bytes(ext);
+        if raw_len > MAX_WS_FRAME_BYTES as u64 {
+            return Err(anyhow!("WebSocket frame too large: {} bytes", raw_len));
+        }
+        len = raw_len as usize;
+    }
+    if len > MAX_WS_FRAME_BYTES {
+        return Err(anyhow!("WebSocket frame too large: {} bytes", len));
     }
     let mut mask = [0u8; 4];
     if masked {

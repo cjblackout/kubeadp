@@ -97,6 +97,10 @@ func CompileBundle(
 	// Build principals per subject. A session/job needs an Agent; if it is
 	// missing we skip the principal and report it.
 	principalBySubject := map[string]Principal{}
+	revoked := map[string]struct{}{}
+	for subj := range opts.Revoked {
+		revoked[subj] = struct{}{}
+	}
 
 	agentsByKey := map[string]kubeadpv1alpha1.Agent{}
 	for i := range agents {
@@ -125,6 +129,9 @@ func CompileBundle(
 			}
 		}
 		addPrincipal(principalBySubject, p)
+		if a.Spec.Suspend || !a.DeletionTimestamp.IsZero() {
+			revoked[p.Subject()] = struct{}{}
+		}
 	}
 
 	for i := range sessions {
@@ -136,6 +143,9 @@ func CompileBundle(
 		}
 		p := principalFor(PrincipalKindSession, s.Name, s.Namespace, agent, s.Labels)
 		addPrincipal(principalBySubject, p)
+		if !s.DeletionTimestamp.IsZero() || agent.Spec.Suspend || !agent.DeletionTimestamp.IsZero() {
+			revoked[p.Subject()] = struct{}{}
+		}
 	}
 
 	for i := range jobs {
@@ -149,7 +159,14 @@ func CompileBundle(
 			continue
 		}
 		p := principalFor(PrincipalKindJob, j.Name, j.Namespace, agent, j.Labels)
+		p.JobID = j.Status.JobID
 		addPrincipal(principalBySubject, p)
+		if !j.DeletionTimestamp.IsZero() ||
+			j.Status.Phase == kubeadpv1alpha1.JobPhaseCompleted ||
+			j.Status.Phase == kubeadpv1alpha1.JobPhaseFailed ||
+			agent.Spec.Suspend || !agent.DeletionTimestamp.IsZero() {
+			revoked[p.Subject()] = struct{}{}
+		}
 	}
 
 	// Sort rules deterministically: built-in defaults first, then A2APolicy
@@ -199,6 +216,9 @@ func CompileBundle(
 		addRule(*cr)
 	}
 
+	if len(revoked) == 0 {
+		revoked = nil
+	}
 	bundle := &PolicyBundle{
 		Revision:        opts.Revision,
 		IssuedAt:        opts.IssuedAt,
@@ -206,7 +226,7 @@ func CompileBundle(
 		Principals:      principalBySubject,
 		Rules:           rules,
 		RevocationEpoch: opts.RevocationEpoch,
-		Revoked:         opts.Revoked,
+		Revoked:         revoked,
 	}
 	if bundle.Operator == "" {
 		bundle.Operator = DefaultIssuer
@@ -259,9 +279,9 @@ func principalFor(kind PrincipalKind, name, namespace string, agent kubeadpv1alp
 func principalSAName(kind PrincipalKind, name string) string {
 	switch kind {
 	case PrincipalKindSession:
-		return "kubeadp-session-" + name
+		return SessionSAName(name)
 	case PrincipalKindJob:
-		return "kubeadp-job-" + name
+		return JobSAName(name)
 	default:
 		return name
 	}
