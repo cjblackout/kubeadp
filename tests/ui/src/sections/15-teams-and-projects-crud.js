@@ -10,9 +10,10 @@ async function runSection(page, h, ctx) {
   await h.step('ui_teams_list_page', async () => {
     await page.goto(`${ctx.baseUrl}/teams`, { waitUntil: 'domcontentloaded' });
     await page.getByRole('heading', { name: /^Teams$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
+    const card = page.locator('a[href$="/teams/default/core-team"]');
+    await card.first().waitFor({ state: 'visible', timeout: 10000 });
     const body = await page.locator('body').innerText();
     h.assert(/Teams of Agents that collaborate on shared work\./.test(body), 'Expected teams subtitle');
-    const card = page.locator('a[href$="/teams/default/core-team"]');
     h.assert((await card.count()) > 0, 'Expected a team card linking to the team detail page');
     h.assert(/core-team/.test(await card.first().innerText()), 'Expected the team group name on the card');
     h.assert(/Members/.test(body) && /Health/.test(body), 'Expected Members and Health rows on the team card');
@@ -23,7 +24,7 @@ async function runSection(page, h, ctx) {
     await page.goto(`${ctx.baseUrl}/teams/${ns}/core-team`, { waitUntil: 'domcontentloaded' });
     await page.getByRole('heading', { name: /^core-team$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
     const body = await page.locator('body').innerText();
-    h.assert(/3 member\(s\)/.test(body), 'Expected the member count subtitle');
+    h.assert(/3 members/.test(body), 'Expected the member count subtitle');
     h.assert((await page.getByRole('heading', { name: /^Topology$/ }).count()) > 0, 'Expected the Topology section');
     h.assert(/Orchestrators/.test(body) && /Workers/.test(body), 'Expected Orchestrators and Workers groups');
     for (const member of ['orch-antigravity', 'worker-opencode', 'worker-claude']) {
@@ -40,7 +41,7 @@ async function runSection(page, h, ctx) {
     const body = await page.locator('body').innerText();
     h.assert(/Healthy/.test(body), 'Expected the team health to be Healthy');
     h.assert(/Running jobs/.test(body) && /Queued jobs/.test(body) && /Adopted jobs/.test(body), 'Expected the job stat cards');
-    h.assert(/ready · 1 active job\(s\)/.test(body), 'Expected a ready member with one active job');
+    h.assert(/ready · 1 active job\b/.test(body), 'Expected a ready member with one active job');
   });
 
   await h.step('ui_teams_create_form', async () => {

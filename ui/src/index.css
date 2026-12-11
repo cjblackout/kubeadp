@@ -169,6 +169,8 @@
 .dark .bg-sidebar-light { background-color: rgb(12 10 9); }
 .dark .bg-surface-100 { background-color: rgb(28 25 23); }
 .dark .bg-sidebar-hover { background-color: rgb(69 15 14 / 0.45); }
+.dark .bg-sidebar-active { background-color: rgb(69 15 14 / 0.65); }
+.dark .text-primary-700 { color: #ff9a94; }
 .dark .text-sidebar-text { color: rgb(231 229 228); }
 .dark .text-sidebar-muted { color: rgb(168 162 158); }
 .dark .border-sidebar-border, .dark .border-surface-200 { border-color: rgb(41 37 36); }

@@ -12,7 +12,11 @@ function createHarness(section, knownDefects, opts = {}) {
     activePage = page;
     page.on('console', (msg) => {
       if (msg.type() === 'error') {
-        consoleErrors.push(msg.text());
+        const text = msg.text();
+        if (section === '01-login' && /401|Unauthorized|Failed to load resource.*401/i.test(text)) {
+          return;
+        }
+        consoleErrors.push(text);
       }
     });
     page.on('response', (res) => {

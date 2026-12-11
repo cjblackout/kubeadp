@@ -9,6 +9,7 @@ async function runSection(page, h, ctx) {
     for (const tab of tabs) {
       await h.step(`ui_parity_${eng}_tab_${tab}`, async () => {
         await page.goto(`${ctx.baseUrl}/agents/${ns}/stress-worker-${eng}?tab=${tab}`, { waitUntil: 'domcontentloaded' });
+        await page.getByRole('heading', { name: new RegExp(`^stress-worker-${eng}$`) }).first().waitFor({ state: 'visible', timeout: 10000 });
         const body = await page.locator('body').innerText();
         if (tab !== 'yaml') {
           h.assert(!/\bagy\b/i.test(body), `Engine ${eng} tab ${tab} must not display raw "agy"`);

@@ -96,6 +96,7 @@ async function runSection(page, h, ctx) {
     await page.goto(`${ctx.baseUrl}/jobs/create`, { waitUntil: 'domcontentloaded' });
     await page.getByRole('heading', { name: /^Create Job$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
     await page.getByRole('button', { name: /Advanced/ }).first().click();
+    await page.getByText('Hindsight Memory').first().waitFor({ state: 'visible', timeout: 10000 });
     const body = await page.locator('body').innerText();
     h.assert(/Hindsight Memory/.test(body), 'Expected the hindsight memory control');
     const bankInput = page.locator('#job-hindsightBank');
@@ -141,7 +142,7 @@ async function runSection(page, h, ctx) {
     await h.step('ui_error_state_rendering', async () => {
       ctx.fixtures.errorMode = true;
       await page.goto(`${ctx.baseUrl}/agents`, { waitUntil: 'domcontentloaded' });
-      await page.waitForTimeout(300);
+      await page.getByText(/Error loading agents|error|failed|500/i).first().waitFor({ state: 'visible', timeout: 15000 });
       const body = await page.locator('body').innerText();
       h.assert(/error|failed|500/i.test(body), 'Expected error banner on 500 response');
       ctx.fixtures.errorMode = false;
