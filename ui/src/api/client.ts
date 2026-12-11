@@ -174,7 +174,6 @@ export interface CreateJobRequest {
   plan?: boolean;
   printTimeout?: string;
   proxy?: string;
-  jobset?: string;
   hindsight?: { enabled?: boolean; bank?: string; query?: string; turnSync?: boolean };
   fromPatch?: string;
 }
@@ -936,7 +935,6 @@ export interface CreateCronJobRequest {
   addDirs?: string[];
   printTimeout?: string;
   proxy?: string;
-  jobset?: string;
   hindsight?: { enabled?: boolean; bank?: string; query?: string; turnSync?: boolean };
   fromPatch?: string;
   contexts?: ContextItem[];
@@ -1728,8 +1726,6 @@ export const api = {
   repairAgentWorkerJobs: (namespace: string, name: string) =>
     request<{ status: string }>(`/namespaces/${namespace}/agents/${name}/worker/jobs/repair`, { method: 'POST' }),
 
-  endAgentWorkerJobset: (namespace: string, name: string, jobsetId: string) =>
-    request<any>(`/namespaces/${namespace}/agents/${name}/worker/jobsets/${jobsetId}/end`, { method: 'POST' }),
 
   listProjects: (namespace: string) =>
     request<ProjectListResponse>(`/namespaces/${namespace}/projects`),

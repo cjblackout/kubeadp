@@ -199,6 +199,21 @@ where
                     return Ok(unauthenticated_response());
                 }
 
+                let sender = header_value(&parts.headers, AGENT_ID_HEADER)
+                    .or_else(|| presented.as_ref().map(|(id, _)| id.clone()))
+                    .unwrap_or_default();
+                let recipient = target_for(&parts.uri, Some(text.as_str()));
+                let action = if send_target_id(&text).is_some() {
+                    crate::core::a2a::policy::ACTION_REPLY
+                } else {
+                    crate::core::a2a::policy::ACTION_SEND
+                };
+                if let Some(response) =
+                    enforce_policy_for(&sender, recipient.as_deref(), action, &parts.uri).await
+                {
+                    return Ok(response);
+                }
+
                 // N1: a jobset-authenticated send goes through the
                 // receiver-authoritative hop guard (the signed hop token,
                 // replay protection, jobset budget): the sender's own
@@ -231,6 +246,18 @@ where
                     None,
                 ) {
                     return Ok(unauthenticated_response());
+                }
+                if !operator_ok {
+                    let sender = header_value(&parts.headers, AGENT_ID_HEADER)
+                        .or_else(|| presented.as_ref().map(|(id, _)| id.clone()))
+                        .unwrap_or_default();
+                    if path == "/a2a/agents" {
+                        if let Some(response) = enforce_policy_list(&sender, &parts.uri).await {
+                            return Ok(response);
+                        }
+                    } else if let Some(response) = enforce_policy_rest(&sender, &parts.uri).await {
+                        return Ok(response);
+                    }
                 }
                 body
             };
@@ -406,9 +433,54 @@ where
                 if let Some(retry_after) = sender_recipient_allow(&rate, &sender, &recipient) {
                     return Ok(rate_limited_response(retry_after));
                 }
-                // N6: the explicit `interrupt` escalation is honoured only for
-                // the operator credential; strip it from every jobset-only send.
-                if strip_interrupt_from_send_body(&mut text) {
+                // M3: `send`/`reply` are policy actions (SPEC §7.9). A message
+                // addressed to an existing task (`taskId`/`contextId` present)
+                // is a `reply`; a new send names no task. The verified sender
+                // must be allowed the action against the recipient; deny (or a
+                // stale/unresolvable bundle -- fail closed) is a 403
+                // `policy_denied`. Mixed mode (no A2APolicy objects) keeps
+                // today's behaviour (only the interrupt strip below applies).
+                let action = if send_target_id(&text).is_some() {
+                    crate::core::a2a::policy::ACTION_REPLY
+                } else {
+                    crate::core::a2a::policy::ACTION_SEND
+                };
+                if let Some(response) =
+                    enforce_policy_for(&sender, Some(&recipient), action, &parts.uri).await
+                {
+                    return Ok(response);
+                }
+                // N6/M3: the explicit `interrupt` escalation is a POLICY
+                // action (SPEC §7.6), not a hard-coded operator exception. In
+                // policy mode (the operator has published A2APolicy objects)
+                // the VERIFIED sender is asked for the `interrupt` action
+                // against the recipient: an allow keeps the flag, a deny (or a
+                // stale/unresolvable bundle -- fail closed) strips it and the
+                // message is still delivered, just without the escalation. In
+                // mixed mode (no A2APolicy objects) today's behaviour is
+                // unchanged: every jobset-only send has the flag stripped.
+                let enforcer = crate::core::a2a::policy::global_enforcer();
+                if enforcer.policy_mode() {
+                    let policy = crate::core::a2a::policy::RequestContext {
+                        hop: 0,
+                        size: text.len() as i64,
+                        time: crate::core::a2a::inbox::now_unix() as i64,
+                        state: String::new(),
+                    };
+                    let allowed = enforcer.action_permitted(
+                        &sender,
+                        &recipient,
+                        crate::core::a2a::policy::ACTION_INTERRUPT,
+                        &policy,
+                        crate::core::a2a::inbox::now_unix() as i64,
+                        crate::core::a2a::policy::max_stale_secs_from_env(),
+                    );
+                    if !allowed && strip_interrupt_from_send_body(&mut text) {
+                        eprintln!(
+                            "a2a auth: policy denies a2a.interrupt to {recipient}; stripped (message delivered, no interrupt)"
+                        );
+                    }
+                } else if strip_interrupt_from_send_body(&mut text) {
                     eprintln!(
                         "a2a auth: stripped a2a.interrupt from a jobset-only send (message delivered, no interrupt)"
                     );
@@ -430,23 +502,36 @@ where
                 Body::from(text)
             } else if is_agents {
                 // `GET /a2a/agents` names no recipient: steps 1 and 2 only
-                // (SPEC §7.4). The handler below lists the members.
-                match verify_jobset(&registry, &parts.headers, None) {
+                // (SPEC §7.4). The handler below lists the members. Step 3
+                // still applies: the `list` action is a POLICY action (SPEC
+                // §7.9), so the verified sender must be allowed to `list`
+                // against the recipient-less target it may see (deny wins, and
+                // in policy mode an unresolvable sender or a stale bundle
+                // fails closed -- 403 `policy_denied`).
+                let sender = match verify_jobset(&registry, &parts.headers, None) {
                     None => return Ok(unauthenticated_response()),
                     Some(AuthOutcome::Invalid) => return Ok(unauthenticated_response()),
                     Some(AuthOutcome::Forbidden) => return Ok(no_shared_jobset_response()),
-                    Some(AuthOutcome::Authorized(_)) => {}
+                    Some(AuthOutcome::Authorized(sender)) => sender,
+                };
+                if let Some(response) = enforce_policy_list(&sender, &parts.uri).await {
+                    return Ok(response);
                 }
                 body
             } else {
                 // SDK REST routes: a targeted request additionally requires
-                // the target's membership (step 3).
+                // the target's membership (step 3), and the requested action is
+                // a POLICY action evaluated for the verified sender against
+                // that target (SPEC §7.4 item 3, §7.9).
                 let target = target_for(&parts.uri, None);
-                match verify_jobset(&registry, &parts.headers, target.as_deref()) {
+                let sender = match verify_jobset(&registry, &parts.headers, target.as_deref()) {
                     None => return Ok(unauthenticated_response()),
                     Some(AuthOutcome::Invalid) => return Ok(unauthenticated_response()),
                     Some(AuthOutcome::Forbidden) => return Ok(no_shared_jobset_response()),
-                    Some(AuthOutcome::Authorized(_)) => {}
+                    Some(AuthOutcome::Authorized(sender)) => sender,
+                };
+                if let Some(response) = enforce_policy_rest(&sender, &parts.uri).await {
+                    return Ok(response);
                 }
                 body
             };
@@ -884,7 +969,7 @@ fn rate_limited_response(retry_after: u64) -> Response {
         "error": {
             "code": 429,
             "status": "RATE_LIMITED",
-            "message": "a2a message rate limit exceeded for this sender and recipient",
+            "message":         "a2a message rate limit exceeded for this sender and recipient",
             "details": [detail],
         }
     });
@@ -898,6 +983,107 @@ fn rate_limited_response(retry_after: u64) -> Response {
         Json(body),
     )
         .into_response()
+}
+
+/// The HTTP 403 response for a policy denial (SPEC §7.4 item 3, error code
+/// table: `policy_denied`). Same envelope/code shape as `no_shared_jobset_response`.
+fn policy_denied_response() -> Response {
+    let detail = a2a::errordetails::TypedDetail::error_info(
+        "policy_denied",
+        a2a::errordetails::PROTOCOL_DOMAIN,
+        None,
+    );
+    let body = json!({
+        "error": {
+            "code": 403,
+            "status": "PERMISSION_DENIED",
+            "message": "a2a policy denies this action",
+            "details": [detail],
+        }
+    });
+    (
+        StatusCode::FORBIDDEN,
+        [(header::CONTENT_TYPE, "application/problem+json")],
+        Json(body),
+    )
+        .into_response()
+}
+
+/// Enforces the `list` action for the VERIFIED `sender` on the recipient-less
+/// `GET /a2a/agents` route (SPEC §7.4, §7.9). Returns `Some(403 policy_denied)`
+/// when the bundle is stale, the sender principal is unresolvable, or no
+/// matching Allow grants `list` (deny wins / default deny). `None` in mixed
+/// mode (no A2APolicy objects) or when permitted.
+async fn enforce_policy_list(sender: &str, uri: &Uri) -> Option<Response> {
+    enforce_policy_for(sender, None, crate::core::a2a::policy::ACTION_LIST, uri).await
+}
+
+/// Enforces the policy action for a targeted SDK REST request: `GET
+/// /tasks/{id}` and `GET /tasks?contextId=` map to `read-task`, an
+/// unfiltered `GET /tasks` maps to `list`. Returns `Some(403 policy_denied)`
+/// on a stale/unresolvable/denied evaluation, `None` when permitted (or in
+/// mixed mode). A route with no mapped action is forwarded (the SDK handler
+/// rejects unknown routes as before; jobset steps 1-3 already ran).
+async fn enforce_policy_rest(sender: &str, uri: &Uri) -> Option<Response> {
+    let path = uri.path();
+    let action = if path == "/tasks" {
+        // `GET /tasks` with a `contextId=` addresses one task (read); without
+        // one it lists the sender's tasks.
+        if target_for(uri, None).is_some() {
+            crate::core::a2a::policy::ACTION_READ_TASK
+        } else {
+            crate::core::a2a::policy::ACTION_LIST
+        }
+    } else if path.starts_with("/tasks/") {
+        crate::core::a2a::policy::ACTION_READ_TASK
+    } else {
+        return None;
+    };
+    enforce_policy_for(sender, None, action, uri).await
+}
+
+/// The shared core of the two checks above: evaluates `action` for the
+/// verified `sender` against the request's target (falling back to the sender
+/// itself when the route names no recipient) and answers a 403 `policy_denied`
+/// when the process-wide enforcer fails closed (stale bundle or unresolvable
+/// sender) or denies. `None` when the bundle is in mixed mode or the action is
+/// permitted.
+async fn enforce_policy_for(
+    sender: &str,
+    target: Option<&str>,
+    action: &str,
+    uri: &Uri,
+) -> Option<Response> {
+    let enforcer = crate::core::a2a::policy::global_enforcer();
+    if !enforcer.policy_mode() {
+        // Mixed mode: no A2APolicy objects -> today's behaviour unchanged.
+        return None;
+    }
+    crate::core::a2a::policy::ensure_principal(sender).await;
+    let now = crate::core::a2a::inbox::now_unix() as i64;
+    let policy = crate::core::a2a::policy::RequestContext {
+        hop: 0,
+        size: 0,
+        time: now,
+        state: String::new(),
+    };
+    let target_name = match target {
+        Some(t) => t.to_string(),
+        None => target_for(uri, None).unwrap_or_else(|| sender.to_string()),
+    };
+    let allowed = enforcer.action_permitted(
+        sender,
+        &target_name,
+        action,
+        &policy,
+        now,
+        crate::core::a2a::policy::max_stale_secs_from_env(),
+    );
+    if allowed {
+        None
+    } else {
+        Some(policy_denied_response())
+    }
 }
 
 /// The presented jobset credential header pair (id + secret), when BOTH are

@@ -2139,3 +2139,8 @@ rows:
     capability: unproven.dashboard.config
     status: deferred
     note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
+  - kind: crd
+    surface: A2APolicy.spec.rules
+    capability: a2a.policy.rules
+    status: deferred
+    note: KA-75 M3/M4 A2APolicy rules verified by controller and daemon unit tests

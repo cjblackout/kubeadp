@@ -1,0 +1,264 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.17.2
+  name: a2apolicies.kubeadp.io
+spec:
+  group: kubeadp.io
+  names:
+    kind: A2APolicy
+    listKind: A2APolicyList
+    plural: a2apolicies
+    shortNames:
+    - pol
+    singular: a2apolicy
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.rules.length
+      name: Rules
+      type: integer
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: A2APolicy is the Schema for the a2apolicies API.
+        properties:
+          apiVersion:
+            type: string
+          kind:
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: A2APolicySpec defines the desired state of an A2APolicy.
+            properties:
+              rules:
+                description: Rules is the ordered list of policy rules. They are
+                  evaluated in order against every request; Deny always wins over
+                  Allow.
+                items:
+                  description: "A2APolicyRule is a single authorization rule: a decision
+                    (Allow/Deny) for an action from a sender selector to a target
+                    selector, optionally gated by a CEL condition and carrying a
+                    rate-limit override for the (sender, target) pair."
+                  properties:
+                    actions:
+                      description: Actions is the set of actions this rule governs.
+                        When empty the rule governs every action.
+                      items:
+                        description: >-
+                          A2APolicyAction is an action a principal may
+                          perform in the mesh. The set is the data-plane PEP action
+                          list of SPEC §7.9: message plane actions (send, reply,
+                          read-task, list), the interrupt escalation (SPEC §7.6:
+                          "interrupt is a policy action") and the job actions the
+                          operator authorizes for cluster-plane job control (jobs:start,
+                          jobs:control).
+                        enum:
+                        - send
+                        - reply
+                        - read-task
+                        - list
+                        - interrupt
+                        - jobs:start
+                        - jobs:control
+                        type: string
+                      type: array
+                    effect:
+                      description: "Effect is the decision the rule renders when it
+                        matches: Allow or Deny."
+                      enum:
+                      - Allow
+                      - Deny
+                      type: string
+                    from:
+                      description: From selects the sender principals the rule applies
+                        to. When unset the rule matches any sender.
+                      properties:
+                        agent:
+                          description: Agent matches the principal's hosting Agent
+                            by name.
+                          type: string
+                        labels:
+                          additionalProperties:
+                            type: string
+                          description: Labels matches the hosting Agent's labels.
+                          type: object
+                        principalKind:
+                          description: 'PrincipalKind matches the principal kind:
+                            agent, session or job.'
+                          enum:
+                          - agent
+                          - session
+                          - job
+                          type: string
+                        role:
+                          description: Role matches the hosting Agent's role (worker
+                            or orchestrator).
+                          type: string
+                        spiffe:
+                          description: Spiffe matches the principal's SPIFFE ID (glob)
+                            when the cluster maps ServiceAccounts to SPIFFE identities.
+                          type: string
+                        team:
+                          description: Team matches principals whose hosting Agent
+                            belongs to this Team (the Agent's spec.teamRef).
+                          type: string
+                      type: object
+                      x-kubernetes-validations:
+                      - message: an A2A principal selector must match on at least
+                          one field
+                        rule: has(self.team) || has(self.agent) || has(self.role)
+                          || has(self.principalKind) || has(self.labels) || has(self.spiffe)
+                    name:
+                      description: Name identifies the rule (used in audit and deny
+                        messages).
+                      minLength: 1
+                      type: string
+                    rateLimit:
+                      description: RateLimit overrides the default per-(sender, recipient)
+                        message rate budget for the (sender, target) pair this rule
+                        matches (SPEC §7.6).
+                      properties:
+                        burst:
+                          description: Burst is the token bucket capacity. When unset,
+                            the default capacity (5) applies.
+                          format: int32
+                          type: integer
+                        perSenderPerRecipient:
+                          description: PerSenderPerRecipient is the token bucket refill
+                            rate in requests per minute. When unset, the default refill
+                            (1 per 6 s) applies.
+                          format: int32
+                          type: integer
+                      type: object
+                    skills:
+                      description: Skills restricts an Allow rule to the listed skills.
+                        A request that asks for a skill outside this list is denied;
+                        Deny rules ignore this field.
+                      items:
+                        type: string
+                      type: array
+                    to:
+                      description: To selects the target principals the rule applies
+                        to. When unset the rule matches any target.
+                      properties:
+                        agent:
+                          description: Agent matches the principal's hosting Agent
+                            by name.
+                          type: string
+                        labels:
+                          additionalProperties:
+                            type: string
+                          description: Labels matches the hosting Agent's labels.
+                          type: object
+                        principalKind:
+                          description: 'PrincipalKind matches the principal kind:
+                            agent, session or job.'
+                          enum:
+                          - agent
+                          - session
+                          - job
+                          type: string
+                        role:
+                          description: Role matches the hosting Agent's role (worker
+                            or orchestrator).
+                          type: string
+                        spiffe:
+                          description: Spiffe matches the principal's SPIFFE ID (glob)
+                            when the cluster maps ServiceAccounts to SPIFFE identities.
+                          type: string
+                        team:
+                          description: Team matches principals whose hosting Agent
+                            belongs to this Team (the Agent's spec.teamRef).
+                          type: string
+                      type: object
+                      x-kubernetes-validations:
+                      - message: an A2A principal selector must match on at least
+                          one field
+                        rule: has(self.team) || has(self.agent) || has(self.role)
+                          || has(self.principalKind) || has(self.labels) || has(self.spiffe)
+                    ttl:
+                      description: TTL bounds how long the rule is active. After the
+                        TTL has elapsed the rule is ignored by the compiler.
+                      pattern: ^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
+                      type: string
+                    when:
+                      description: When is a CEL expression evaluated against the verified
+                        claims and the request (request.hop, request.size, request.time,
+                        request.state) and the sender/target principals (sender.team,
+                        sender.role, sender.principalKind, sender.namespace, sender.name,
+                        target.team, target.name, target.role). The rule matches only
+                        when the expression evaluates to true. It is evaluated sequentially
+                        with the sender filter and the target filter; all three must
+                        match. An absent When matches always.
+                      type: string
+                  required:
+                  - effect
+                  - name
+                  type: object
+                type: array
+            required:
+            - rules
+            type: object
+          status:
+            description: A2APolicyCRStatus defines the observed state of an A2APolicy.
+            properties:
+              conditions:
+                description: 'Conditions represent the latest available observations
+                  of the policy''s state. Standard conditions: Compiled.'
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      format: date-time
+                      type: string
+                    message:
+                      type: string
+                    observedGeneration:
+                      format: int64
+                      type: integer
+                    reason:
+                      type: string
+                    status:
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+              bundleRevision:
+                description: BundleRevision is the revision of the operator's policy
+                  bundle that this policy's rules were compiled into (the last compile
+                  that included this object). It lets an operator/daemon correlate
+                  a policy object with the distributed bundle.
+                format: int64
+                type: integer
+              error:
+                description: Error is a human-readable summary of the first problem
+                  that made the policy not Ready. Empty when the policy is Ready.
+                type: string
+              observedGeneration:
+                format: int64
+                type: integer
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

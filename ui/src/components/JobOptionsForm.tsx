@@ -16,7 +16,6 @@ export interface JobOptions {
   addDirs: string;
   printTimeout: string;
   proxy: string;
-  jobset: string;
   hindsight: '' | 'true' | 'false';
   hindsightBank: string;
   hindsightTurnSync: '' | 'true' | 'false';
@@ -33,7 +32,6 @@ export const emptyJobOptions: JobOptions = {
   addDirs: '',
   printTimeout: '',
   proxy: '',
-  jobset: '',
   hindsight: '',
   hindsightBank: '',
   hindsightTurnSync: '',
@@ -52,7 +50,6 @@ export function jobOptionsToRequest(o: JobOptions) {
     addDirs?: string[];
     printTimeout?: string;
     proxy?: string;
-    jobset?: string;
     hindsight?: { enabled?: boolean; bank?: string; turnSync?: boolean };
     fromPatch?: string;
   } = {};
@@ -66,7 +63,6 @@ export function jobOptionsToRequest(o: JobOptions) {
   if (dirs.length) req.addDirs = dirs;
   if (o.printTimeout) req.printTimeout = o.printTimeout;
   if (o.proxy) req.proxy = o.proxy;
-  if (o.jobset) req.jobset = o.jobset;
   if (o.hindsight || o.hindsightBank || o.hindsightTurnSync) {
     req.hindsight = {
       enabled: o.hindsight ? o.hindsight === 'true' : undefined,
@@ -266,12 +262,11 @@ export default function JobOptionsForm({ value, onChange, namespace = 'default' 
 
       <CollapsibleSection
         title="Advanced"
-        description="Additional directories, proxy, jobset, and Hindsight memory"
+        description="Additional directories, proxy, and Hindsight memory"
       >
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {text('addDirs', 'Additional Directories', 'comma-separated absolute paths')}
           {text('proxy', 'Proxy', 'http://proxy:3128')}
-          {text('jobset', 'Jobset', 'jobset id to join')}
           {tri('hindsight', 'Hindsight Memory')}
           {tri('hindsightTurnSync', 'Per-Turn Hindsight Sync')}
           {text('hindsightBank', 'Hindsight Bank', 'bank id (default: project)')}

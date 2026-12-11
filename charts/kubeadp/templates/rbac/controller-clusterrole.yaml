@@ -10,6 +10,7 @@ rules:
 - apiGroups:
   - kubeadp.io
   resources:
+  - a2apolicies
   - agents
   - agenttemplates
   - agentsessions
@@ -57,6 +58,7 @@ rules:
 - apiGroups:
   - kubeadp.io
   resources:
+  - a2apolicies/status
   - agents/status
   - agenttemplates/status
   - agentsessions/status
@@ -74,6 +76,7 @@ rules:
 - apiGroups:
   - kubeadp.io
   resources:
+  - a2apolicies/finalizers
   - jobs/finalizers
   - cronjobs/finalizers
   - agents/finalizers

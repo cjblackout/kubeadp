@@ -1065,6 +1065,28 @@ pub async fn build_ctx_from_directory(
         .ok();
 
     let agents = agents_from_entries(entries, own_ns.as_deref(), &http_client).await;
+
+    // M3 (SPEC §7.9 `GET /a2a/v1/policy`): the data plane's policy bundle is
+    // fetched alongside the directory and installed into the process-wide
+    // enforcer (the PEP the auth layers consult; a failed or stale bundle is
+    // only a hard failure once the operator has published A2APolicy objects).
+    // A fetch failure is NOT a directory error: mixed behaviour (no A2APolicy
+    // objects) must keep today's data plane running even if the operator is
+    // temporarily unreachable here.
+    crate::core::a2a::policy::set_bootstrap(operator_url.to_string(), token.map(str::to_string));
+    crate::core::a2a::policy::spawn_refresh_loop();
+    if let Ok(Some(bundle)) = crate::core::a2a::policy::fetch_policy_bundle(
+        operator_url,
+        token,
+        crate::core::a2a::policy::global_enforcer()
+            .bundle()
+            .map(|b| b.revision),
+    )
+    .await
+    {
+        crate::core::a2a::policy::install_global(bundle);
+    }
+
     Ok(finish_ctx(agents, own_ns))
 }
 

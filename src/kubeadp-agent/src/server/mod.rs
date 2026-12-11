@@ -429,9 +429,6 @@ struct StartRequest {
     /// server-wide `AGENT_RUN_MAX_RUNTIME` default.
     #[serde(default)]
     pub max_runtime: Option<String>,
-    /// Join the job to an existing jobset (see `StartArgs::jobset_id`).
-    #[serde(default)]
-    pub jobset_id: Option<String>,
     /// Engine to run this job with (E3, selection precedence level 1).
     /// `antigravity` (the default) uses this pod's antigravity job driver; `claude` names the
     /// claude engine this pod does not host yet (501); any other value is an
@@ -792,36 +789,16 @@ struct AuthStartRequest {
 async fn start_job(
     State(config): State<AppState>,
     Extension(engines): Extension<Arc<EngineRegistry>>,
-    caller: Option<Extension<auth::JobsetCaller>>,
-    ApiJson(mut req): ApiJson<StartRequest>,
+    #[cfg_attr(not(feature = "a2a"), allow(unused_variables))] headers: axum::http::HeaderMap,
+    ApiJson(req): ApiJson<StartRequest>,
 ) -> Response {
-    // A jobset-authenticated caller (SPEC §5.6) starts jobs only into its own
-    // jobset, of which it must be (or become, on its first start) the creator.
-    if let Some(Extension(caller)) = &caller {
-        if req
-            .jobset_id
-            .as_deref()
-            .is_some_and(|id| id != caller.jobset_id)
-        {
-            return jobset_creator_required();
-        }
-        let registry = crate::core::jobset::global_registry();
-        // A job hosted here is a member, never a creator: it cannot claim a
-        // jobset by starting jobs into it.
-        if registry.get_or_remembered(&caller.agent_id).is_some()
-            || !registry.claim_creator(&caller.jobset_id, &caller.agent_id)
-        {
-            return jobset_creator_required();
-        }
-        if let Err(e) = crate::core::jobset::save_memberships() {
-            eprintln!("kubeadp-agent: warning: failed to persist jobset creator: {e}");
-        }
-        req.jobset_id = Some(caller.jobset_id.clone());
-    } else if req.jobset_id.is_some() {
-        // With the API bearer alone, specifying a jobset_id is refused: joining
-        // an existing jobset requires the creator proof (SPEC §5.2, §7.2.4).
-        return jobset_creator_required();
-    }
+    #[cfg(feature = "a2a")]
+    let starter_token = headers
+        .get("x-kubeadp-starter-token")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
     // E3/E5: engine selection for this job with the documented
     // precedence -- request (`engine` in the body) > configured default
     // (`default_engine` / `AGENT_RUN_DEFAULT_ENGINE`) > per-role default.
@@ -864,7 +841,7 @@ async fn start_job(
         from_patch: temp_patch.clone(),
         plan: req.plan,
         max_runtime: req.max_runtime,
-        jobset_id: req.jobset_id,
+        jobset_id: None,
         engine: Some(resolved_engine.id()),
     };
     let config = Arc::clone(&config);
@@ -873,7 +850,26 @@ async fn start_job(
         let _ = std::fs::remove_file(path);
     }
     match output {
-        Ok(output) => Json(output).into_response(),
+        Ok(output) => {
+            #[cfg(feature = "a2a")]
+            if let Some(tok) = starter_token {
+                let job_id = output
+                    .data
+                    .get("job_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                if !job_id.is_empty() {
+                    let ns = std::env::var("KUBEADP_NAMESPACE")
+                        .unwrap_or_else(|_| "default".to_string());
+                    if let Err(e) =
+                        crate::core::a2a::policy::register_attested_job(job_id, &ns, &tok).await
+                    {
+                        eprintln!("kubeadp-agent: warning: attested job registration failed: {e}");
+                    }
+                }
+            }
+            Json(output).into_response()
+        }
         Err(err) => error_to_response(err),
     }
 }
@@ -933,19 +929,6 @@ async fn list_jobs(
         Ok(output) => Json(output).into_response(),
         Err(err) => error_to_response(err),
     }
-}
-
-/// `403 jobset_creator_required`: a jobset-authenticated start that does not
-/// prove the creator of the jobset it names (SPEC §5.2).
-fn jobset_creator_required() -> Response {
-    (
-        StatusCode::FORBIDDEN,
-        Json(json!({
-            "error": "only the creator of a jobset can start jobs into it",
-            "code": "jobset_creator_required",
-        })),
-    )
-        .into_response()
 }
 
 /// `GET /api/v1/projects` -- projects.
@@ -5193,59 +5176,6 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
         // Ended in the registry -> verification now rejects.
         assert!(crate::core::jobset::global_registry().is_ended(&cred.jobset_id));
         crate::core::jobset::drop_agent(&format!("job-end-{}", std::process::id()));
-    }
-
-    /// The `start` body deserializes `jobset_id` (a `--jobset` start from the
-    /// CLI) into `StartRequest`.
-    #[test]
-    fn start_request_deserializes_jobset_id() {
-        let body = json!({
-            "project": "proj",
-            "prompt": "hi",
-            "sandbox": true,
-            "jobset_id": "js-caller",
-        });
-        let req: StartRequest = serde_json::from_value(body).expect("parse StartRequest");
-        assert_eq!(req.jobset_id.as_deref(), Some("js-caller"));
-
-        // Absent field defaults to None.
-        let req: StartRequest = serde_json::from_value(json!({
-            "project": "proj",
-            "prompt": "hi",
-        }))
-        .expect("parse StartRequest");
-        assert_eq!(req.jobset_id, None);
-    }
-
-    #[tokio::test]
-    async fn start_job_with_bearer_and_jobset_id_returns_403_creator_required() {
-        let tmp = tempfile::tempdir().unwrap();
-        let app = router(
-            Arc::new(Config {
-                workspace_root: tmp.path().join("ws"),
-                state_root: tmp.path().join("state"),
-                antigravity_path: tmp.path().join("no-such-antigravity"),
-                claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
-                opencode_path: std::path::PathBuf::from("opencode"),
-                ..Default::default()
-            }),
-            Arc::new(AuthManager::new()),
-        );
-
-        let res = app
-            .oneshot(post_json_request(
-                "/api/v1/jobs",
-                r#"{"project":"p","prompt":"hi","jobset_id":"js-123"}"#,
-            ))
-            .await
-            .unwrap();
-
-        assert_eq!(res.status(), StatusCode::FORBIDDEN);
-        let text = body_string(res.into_body()).await;
-        assert!(
-            text.contains("jobset_creator_required"),
-            "expected jobset_creator_required, got: {text}"
-        );
     }
 
     #[tokio::test]

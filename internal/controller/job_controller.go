@@ -257,6 +257,18 @@ func (r *JobReconciler) reconcileJob(ctx context.Context, job *kubeadpv1alpha1.J
 	if !job.DeletionTimestamp.IsZero() {
 		return r.handleJobDeletion(ctx, job)
 	}
+	if rootUID := string(job.UID); rootUID != "" && job.Labels[a2a.LabelLineage] == "" {
+		if job.Labels == nil {
+			job.Labels = make(map[string]string)
+		}
+		job.Labels[a2a.LabelLineage] = rootUID
+		if err := r.Update(ctx, job); err != nil {
+			return ctrl.Result{}, err
+		}
+		if err := a2a.ReconcileLineagePolicy(ctx, r.Client, r.Scheme, job, rootUID); err != nil {
+			log.Error(err, "failed to reconcile lineage A2APolicy for Job")
+		}
+	}
 	if job.Spec.Attach != nil {
 		return r.reconcileAttachedJob(ctx, job)
 	}

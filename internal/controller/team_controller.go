@@ -202,6 +202,10 @@ func (r *TeamReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 		ObservedGeneration: team.Generation,
 	})
 
+	if err := r.reconcileTeamA2APolicy(ctx, &team); err != nil {
+		return ctrl.Result{}, err
+	}
+
 	if err := r.Status().Update(ctx, &team); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -209,9 +213,62 @@ func (r *TeamReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 	return ctrl.Result{}, nil
 }
 
+// reconcileTeamA2APolicy ensures the operator-managed A2APolicy for this Team
+// exists, matches the Team's spec, and is owned by the Team.
+func (r *TeamReconciler) reconcileTeamA2APolicy(ctx context.Context, team *kubeadpv1alpha1.Team) error {
+	rules := []kubeadpv1alpha1.A2APolicyRule{
+		{
+			Effect: kubeadpv1alpha1.A2APolicyEffectAllow,
+			From: &kubeadpv1alpha1.A2APrincipalSelector{
+				Team: team.Name,
+				Role: string(kubeadpv1alpha1.AgentRoleOrchestrator),
+			},
+			To: &kubeadpv1alpha1.A2APrincipalSelector{
+				Team: team.Name,
+				Role: string(kubeadpv1alpha1.AgentRoleWorker),
+			},
+			Actions: []kubeadpv1alpha1.A2APolicyAction{
+				"jobs:start",
+			},
+		},
+	}
+	a2aEnabled := team.Spec.A2A == nil || team.Spec.A2A.Enabled == nil || *team.Spec.A2A.Enabled
+	if a2aEnabled {
+		rules = append(rules, kubeadpv1alpha1.A2APolicyRule{
+			Effect: kubeadpv1alpha1.A2APolicyEffectAllow,
+			From:   &kubeadpv1alpha1.A2APrincipalSelector{Team: team.Name},
+			To:     &kubeadpv1alpha1.A2APrincipalSelector{Team: team.Name},
+			Actions: []kubeadpv1alpha1.A2APolicyAction{
+				"send",
+				"reply",
+				"read-task",
+				"list",
+			},
+		})
+	}
+
+	desired := &kubeadpv1alpha1.A2APolicy{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "team-" + team.Name,
+			Namespace: team.Namespace,
+		},
+	}
+	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, desired, func() error {
+		if desired.Labels == nil {
+			desired.Labels = make(map[string]string)
+		}
+		desired.Labels["kubeadp.io/managed"] = "true"
+		desired.Labels["kubeadp.io/team"] = team.Name
+		desired.Spec.Rules = rules
+		return controllerutil.SetControllerReference(team, desired, r.Scheme)
+	})
+	return err
+}
+
 // SetupWithManager sets up the controller with the Manager.
 func (r *TeamReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&kubeadpv1alpha1.Team{}).
+		Owns(&kubeadpv1alpha1.A2APolicy{}).
 		Complete(r)
 }

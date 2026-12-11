@@ -225,6 +225,14 @@ func runController(cmd *cobra.Command, args []string) error {
 		os.Exit(1)
 	}
 
+	if err = (&controller.A2APolicyReconciler{
+		Client: mgr.GetClient(),
+		Scheme: mgr.GetScheme(),
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "A2APolicy")
+		os.Exit(1)
+	}
+
 	if err = mgr.Add(&controller.PeriodicReenqueuer{
 		Client:        mgr.GetClient(),
 		Cache:         mgr.GetCache(),

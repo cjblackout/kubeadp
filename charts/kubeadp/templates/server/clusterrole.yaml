@@ -8,7 +8,7 @@ metadata:
 rules:
 # Read access to kubeadp resources
 - apiGroups: ["kubeadp.io"]
-  resources: ["jobs", "cronjobs", "agents", "agenttemplates", "projects", "agentsessions", "kubeadpconfigs", "registries", "teams"]
+  resources: ["jobs", "cronjobs", "agents", "agenttemplates", "projects", "agentsessions", "kubeadpconfigs", "registries", "teams", "a2apolicies"]
   verbs: ["get", "list", "watch"]
 # Write access to Teams (create, update, delete via UI)
 - apiGroups: ["kubeadp.io"]

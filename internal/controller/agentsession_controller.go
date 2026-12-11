@@ -79,6 +79,21 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 		return r.reconcileSessionDeletion(ctx, &session)
 	}
 
+	if rootUID := string(session.UID); rootUID != "" {
+		if session.Labels[a2a.LabelLineage] != rootUID {
+			if session.Labels == nil {
+				session.Labels = make(map[string]string)
+			}
+			session.Labels[a2a.LabelLineage] = rootUID
+			if err := r.Update(ctx, &session); err != nil {
+				return ctrl.Result{}, err
+			}
+		}
+		if err := a2a.ReconcileLineagePolicy(ctx, r.Client, r.Scheme, &session, rootUID); err != nil {
+			logger.Error(err, "failed to reconcile lineage A2APolicy for AgentSession")
+		}
+	}
+
 	// The session id and remote name are derived purely from the spec
 	// (spec.sessionId or the UUIDv5 of the name; spec.remoteName or
 	// <agent>-<name>): set them on EVERY status write, including the early

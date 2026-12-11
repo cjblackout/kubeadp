@@ -265,6 +265,14 @@ func (s *Server) setupRoutes() *chi.Mux {
 	// (internal/a2a/metrics.go).
 	r.Handle("/metrics", promhttp.Handler())
 
+	// A2A mesh control plane (M3): policy bundle. Same self-authenticating
+	// mounting as the directory: daemons present a kubeadp-mesh token and have
+	// no agents-list RBAC, so the handler authenticates mesh tokens itself.
+	a2aPolicyHandler := handlers.NewA2APolicyHandler(s.k8sClient, s.clientset, authConfig)
+	r.Get("/api/v1/a2a/v1/policy", a2aPolicyHandler.GetPolicy)
+	a2aJobsHandler := handlers.NewA2AJobsHandler(s.k8sClient, s.clientset)
+	r.Post("/api/v1/a2a/v1/jobs", a2aJobsHandler.RegisterJob)
+
 	// API routes
 	r.Route("/api/v1", func(r chi.Router) {
 		// Add rate limiting if configured
@@ -463,7 +471,6 @@ func (s *Server) setupRoutes() *chi.Mux {
 				wr.With(s.authzMiddleware).Post("/gc", agentWorkerHandler.GC)
 				wr.With(s.authzMiddleware).Post("/init", agentWorkerHandler.Init)
 				wr.With(s.authzMiddleware).Post("/jobs/repair", agentWorkerHandler.RepairJobs)
-				wr.With(s.authzMiddleware).Post("/jobsets/{id}/end", agentWorkerHandler.JobsetEnd)
 			})
 		})
 

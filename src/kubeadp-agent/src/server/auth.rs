@@ -325,16 +325,35 @@ fn authorize_caller(
     };
     let parts: Vec<&str> = rest.split('/').collect();
     let read = method == Method::GET;
-    match parts.as_slice() {
+    let verdict = match parts.as_slice() {
         ["projects" | "info" | "models" | "quota" | "capabilities"] if read => Ok(()),
         ["projects", _, "branches"] if read => Ok(()),
-        ["jobs"] if read || method == Method::POST => Ok(()),
+        ["jobs"] if read => Ok(()),
+        ["jobs"] if method == Method::POST => {
+            #[cfg(feature = "a2a")]
+            {
+                enforce_job_policy(
+                    &caller.agent_id,
+                    crate::core::a2a::policy::ACTION_JOBS_START,
+                )
+            }
+            #[cfg(not(feature = "a2a"))]
+            {
+                Ok(())
+            }
+        }
         ["jobs", "wait"] if method == Method::POST => Ok(()),
         ["jobs", id, rest @ ..] if rest.len() <= 1 => {
             let sub = rest.first().copied().unwrap_or("");
             if !CALLER_JOB_SUBROUTES.contains(&sub) {
                 return Err(forbidden);
             }
+            // M3: enforce jobs:control when policy mode is active.
+            #[cfg(feature = "a2a")]
+            enforce_job_policy(
+                &caller.agent_id,
+                crate::core::a2a::policy::ACTION_JOBS_CONTROL,
+            )?;
             if crate::core::jobset::agent_controls_job(
                 registry,
                 &caller.jobset_id,
@@ -374,6 +393,34 @@ fn authorize_caller(
             }
         }
         _ => Err(forbidden),
+    };
+    verdict
+}
+
+#[cfg(feature = "a2a")]
+fn enforce_job_policy(sender: &str, action: &str) -> Result<(), (StatusCode, &'static str)> {
+    let enforcer = crate::core::a2a::policy::global_enforcer();
+    if !enforcer.policy_mode() {
+        return Ok(());
+    }
+    let now = crate::core::a2a::inbox::now_unix() as i64;
+    let ctx = crate::core::a2a::policy::RequestContext {
+        hop: 0,
+        size: 0,
+        time: now,
+        state: String::new(),
+    };
+    if enforcer.action_permitted(
+        sender,
+        sender,
+        action,
+        &ctx,
+        now,
+        crate::core::a2a::policy::max_stale_secs_from_env(),
+    ) {
+        Ok(())
+    } else {
+        Err((StatusCode::FORBIDDEN, "policy_denied"))
     }
 }
 

@@ -162,7 +162,6 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/worker/gc", Resource: "agents", Verb: "update", Subresource: "worker/maintenance"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/worker/init", Resource: "agents", Verb: "update", Subresource: "worker/maintenance"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/worker/jobs/repair", Resource: "agents", Verb: "update", Subresource: "worker/jobs"},
-	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/worker/jobsets/{id}/end", Resource: "agents", Verb: "update", Subresource: "worker/jobs"},
 
 	// Projects
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/projects", Resource: "projects", Verb: "list"},

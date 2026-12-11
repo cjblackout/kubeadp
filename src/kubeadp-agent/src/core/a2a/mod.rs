@@ -73,6 +73,9 @@ pub mod local_api;
 pub mod client;
 
 #[cfg(feature = "a2a")]
+pub mod policy;
+
+#[cfg(feature = "a2a")]
 pub mod receive;
 
 #[cfg(feature = "a2a")]
@@ -96,6 +99,10 @@ pub use card::{
 };
 pub use handler::{a2a_rate_limited, DeliveryMeta, MessageSink, ServerRequestHandler};
 pub use jobset_routes::{HttpPeerEndNotifier, PeerEndNotifier};
+#[cfg(feature = "a2a")]
+pub use policy::{
+    fetch_policy_bundle, global_enforcer, install_global, max_stale_secs_from_env, PolicyEnforcer,
+};
 
 use std::sync::Arc;
 
@@ -937,6 +944,22 @@ mod jobset_router_tests {
         }
     }
 
+    /// Message metadata carrying the signed hop token a jobset send needs.
+    fn hop_metadata(secret: &[u8], id: &str) -> HashMap<String, serde_json::Value> {
+        let token = crate::core::a2a::ingress::HopGuard::new().issue(
+            0,
+            id,
+            secret,
+            crate::core::a2a::inbox::now_unix(),
+        );
+        let mut metadata = HashMap::new();
+        metadata.insert(
+            crate::core::a2a::ingress::META_HOP_TOKEN.to_string(),
+            serde_json::json!(token),
+        );
+        metadata
+    }
+
     /// Builds a `POST /message:send` body for task `t1` with the given
     /// message metadata, serialized with the SDK's own types (the same shape
     /// the SDK's REST router parses).
@@ -1225,5 +1248,139 @@ mod jobset_router_tests {
         );
         // The first per_minute messages were delivered.
         assert_eq!(sink.calls.lock().unwrap().len(), per_minute as usize);
+    }
+
+    #[tokio::test]
+    async fn http_policy_deny_blocks_even_when_allow_matches() {
+        use crate::core::a2a::policy::{
+            test_reset_and_install, test_reset_enforcer, PolicyBundle, PolicyRule, Principal,
+            PrincipalSelector, ACTION_SEND,
+        };
+        let bundle = PolicyBundle {
+            revision: 1,
+            principals: HashMap::from([(
+                "a".to_string(),
+                Principal {
+                    name: "a".to_string(),
+                    namespace: "default".to_string(),
+                    kind: "agent".to_string(),
+                    team: "t".to_string(),
+                    role: "worker".to_string(),
+                    ..Default::default()
+                },
+            )]),
+            rules: vec![
+                PolicyRule {
+                    name: "allow-all".to_string(),
+                    effect: "Allow".to_string(),
+                    from: Some(PrincipalSelector::default()),
+                    to: Some(PrincipalSelector::default()),
+                    actions: vec![ACTION_SEND.to_string()],
+                    ..Default::default()
+                },
+                PolicyRule {
+                    name: "deny-send".to_string(),
+                    effect: "Deny".to_string(),
+                    from: Some(PrincipalSelector::default()),
+                    to: Some(PrincipalSelector::default()),
+                    actions: vec![ACTION_SEND.to_string()],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let _guard = test_reset_and_install(bundle);
+        let root_key: &[u8] = b"0123456789abcdef0123456789abcdef";
+        let secret = crate::core::jobset::derive_jobset_secret(root_key, "js-1", 0);
+        let proof = crate::core::jobset::derive_member_proof(root_key, "js-1", 0, "a");
+        let cred = cred_with_members(&[("t1", "js-1", &secret), ("a", "js-1", &secret)]);
+        cred.registry.set_root_key(Some(Arc::from(root_key)));
+        let sink = RecordingSink::new();
+        let app = a2a_router_with_jobset(
+            model(),
+            FakeBackend::with(vec![task("t1")]),
+            Some(sink),
+            None,
+            Some(cred),
+        );
+
+        let headers = [
+            (crate::core::jobset::JOBSET_ID_HEADER, "js-1"),
+            (crate::core::jobset::JOBSET_SECRET_HEADER, secret.as_str()),
+            (crate::core::jobset::AGENT_ID_HEADER, "a"),
+            (crate::core::jobset::AGENT_PROOF_HEADER, proof.as_str()),
+        ];
+        let res = app
+            .oneshot(send_req(
+                "/message:send",
+                send_body_for(hop_metadata(secret.as_bytes(), "m-policy-llow_matches")),
+                &headers,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        test_reset_enforcer();
+    }
+
+    #[tokio::test]
+    async fn http_policy_no_allow_blocks_default_deny() {
+        use crate::core::a2a::policy::{
+            test_reset_and_install, test_reset_enforcer, PolicyBundle, PolicyRule, Principal,
+            PrincipalSelector, ACTION_LIST,
+        };
+        let bundle = PolicyBundle {
+            revision: 1,
+            principals: HashMap::from([(
+                "a".to_string(),
+                Principal {
+                    name: "a".to_string(),
+                    namespace: "default".to_string(),
+                    kind: "agent".to_string(),
+                    team: "t".to_string(),
+                    role: "worker".to_string(),
+                    ..Default::default()
+                },
+            )]),
+            rules: vec![PolicyRule {
+                name: "allow-list-only".to_string(),
+                effect: "Allow".to_string(),
+                from: Some(PrincipalSelector::default()),
+                to: Some(PrincipalSelector::default()),
+                actions: vec![ACTION_LIST.to_string()],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let _guard = test_reset_and_install(bundle);
+        let root_key: &[u8] = b"0123456789abcdef0123456789abcdef";
+        let secret = crate::core::jobset::derive_jobset_secret(root_key, "js-1", 0);
+        let proof = crate::core::jobset::derive_member_proof(root_key, "js-1", 0, "a");
+        let cred = cred_with_members(&[("t1", "js-1", &secret), ("a", "js-1", &secret)]);
+        cred.registry.set_root_key(Some(Arc::from(root_key)));
+        let sink = RecordingSink::new();
+        let app = a2a_router_with_jobset(
+            model(),
+            FakeBackend::with(vec![task("t1")]),
+            Some(sink),
+            None,
+            Some(cred),
+        );
+
+        let headers = [
+            (crate::core::jobset::JOBSET_ID_HEADER, "js-1"),
+            (crate::core::jobset::JOBSET_SECRET_HEADER, secret.as_str()),
+            (crate::core::jobset::AGENT_ID_HEADER, "a"),
+            (crate::core::jobset::AGENT_PROOF_HEADER, proof.as_str()),
+        ];
+        let res = app
+            .oneshot(send_req(
+                "/message:send",
+                send_body_for(hop_metadata(secret.as_bytes(), "m-policy-default_deny")),
+                &headers,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        test_reset_enforcer();
     }
 }
