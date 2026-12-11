@@ -409,6 +409,15 @@ func (s *Server) setupRoutes() *chi.Mux {
 			r.With(s.authzMiddleware).Post("/{group}/members/{agent}/move", teamHandler.MoveMember)
 		})
 
+		a2aPoliciesHandler := handlers.NewA2APoliciesHandler(s.k8sClient)
+		r.Route("/namespaces/{namespace}/a2apolicies", func(r chi.Router) {
+			r.With(s.authzMiddleware).Get("/", a2aPoliciesHandler.List)
+			r.With(s.authzMiddleware).Post("/", a2aPoliciesHandler.Create)
+			r.With(s.authzMiddleware).Get("/{name}", a2aPoliciesHandler.Get)
+			r.With(s.authzMiddleware).Put("/{name}", a2aPoliciesHandler.Update)
+			r.With(s.authzMiddleware).Delete("/{name}", a2aPoliciesHandler.Delete)
+		})
+
 		// Config endpoint (cluster-scoped singleton)
 		configHandler := handlers.NewConfigHandler(s.k8sClient)
 		r.With(s.authzMiddleware).Get("/config", configHandler.Get)

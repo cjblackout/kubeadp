@@ -2144,3 +2144,33 @@ rows:
     capability: a2a.policy.rules
     status: deferred
     note: KA-75 M3/M4 A2APolicy rules verified by controller and daemon unit tests
+  - kind: controller
+    surface: "Get /api/v1/namespaces/{namespace}/a2apolicies/"
+    capability: a2a.policies.list
+    status: deferred
+    note: KA-205 (covered by tests/stress/cases/23-a2a-policies.sh)
+  - kind: controller
+    surface: "Get /api/v1/namespaces/{namespace}/a2apolicies/{name}"
+    capability: a2a.policies.get
+    status: deferred
+    note: KA-205 (covered by tests/stress/cases/23-a2a-policies.sh)
+  - kind: controller
+    surface: "Post /api/v1/namespaces/{namespace}/a2apolicies"
+    capability: a2a.policies.create
+    status: deferred
+    note: KA-205 (covered by tests/stress/cases/23-a2a-policies.sh)
+  - kind: controller
+    surface: "Put /api/v1/namespaces/{namespace}/a2apolicies/{name}"
+    capability: a2a.policies.update
+    status: deferred
+    note: KA-205 (covered by tests/stress/cases/23-a2a-policies.sh)
+  - kind: controller
+    surface: "Delete /api/v1/namespaces/{namespace}/a2apolicies/{name}"
+    capability: a2a.policies.delete
+    status: deferred
+    note: KA-205 (covered by tests/stress/cases/23-a2a-policies.sh)
+  - kind: dashboard
+    surface: a2a
+    capability: a2a.dashboard
+    status: deferred
+    note: KA-205 (covered by tests/ui/src/specs/23-a2a.spec.js)

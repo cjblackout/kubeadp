@@ -108,6 +108,11 @@ pub enum TopCommand {
         #[command(subcommand)]
         command: RegistryCommand,
     },
+    /// A2A mesh operations (directory, policies, audit)
+    A2a {
+        #[command(subcommand)]
+        command: A2aCommand,
+    },
     /// Job lifecycle and inspection commands
     Job {
         #[command(subcommand)]
@@ -463,6 +468,7 @@ impl KubeadpCli {
             | TopCommand::Team { .. }
             | TopCommand::Template { .. }
             | TopCommand::Registry { .. }
+            | TopCommand::A2a { .. }
             | TopCommand::Completion
             | TopCommand::Version => {
                 unreachable!("cluster/config/auth commands are handled before into_legacy_cli")
@@ -772,6 +778,13 @@ impl KubeadpCli {
                         false,
                     ),
                 }
+            }
+            TopCommand::A2a { command } => {
+                let (server, ns) =
+                    resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
+                let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
+                let client = ClusterClient::new(server, tok);
+                run_a2a_command(&client, &ns, command)
             }
             TopCommand::Completion => {
                 print_completion();
@@ -1364,5 +1377,125 @@ mod tests {
         assert!(out.contains("boom"));
         assert!(out.contains("job status: Running"));
         assert!(!out.contains("\u{1b}"));
+    }
+}
+
+#[derive(Debug, Subcommand)]
+pub enum A2aCommand {
+    /// List A2A mesh directory principals
+    Directory {
+        #[arg(short, long, value_enum, default_value_t = OutputFormat::Table)]
+        output: OutputFormat,
+    },
+    /// Manage A2APolicy resources
+    Policies {
+        #[command(subcommand)]
+        command: A2aPoliciesCommand,
+    },
+    /// View A2A audit log
+    Audit {
+        /// Maximum number of audit rows to return
+        #[arg(long, default_value_t = 100)]
+        limit: usize,
+        #[arg(short, long, value_enum, default_value_t = OutputFormat::Table)]
+        output: OutputFormat,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum A2aPoliciesCommand {
+    /// List A2APolicies in the namespace
+    List {
+        #[arg(short, long, value_enum, default_value_t = OutputFormat::Table)]
+        output: OutputFormat,
+    },
+    /// Get a single A2APolicy by name
+    Get {
+        name: String,
+        #[arg(short, long, value_enum, default_value_t = OutputFormat::Json)]
+        output: OutputFormat,
+    },
+    /// Delete an A2APolicy by name
+    Delete { name: String },
+}
+
+fn run_a2a_command(
+    client: &ClusterClient,
+    namespace: &str,
+    command: A2aCommand,
+) -> anyhow::Result<()> {
+    match command {
+        A2aCommand::Directory { output } => {
+            let path = format!("/api/v1/a2a/v1/directory?namespace={namespace}");
+            let val = client.get_json(&path)?;
+            println!("{}", crate::cli::cluster::render_value(&val, output));
+            Ok(())
+        }
+        A2aCommand::Policies { command } => match command {
+            A2aPoliciesCommand::List { output } => {
+                let path = format!("/api/v1/namespaces/{namespace}/a2apolicies");
+                let val = client.get_json(&path)?;
+                println!("{}", crate::cli::cluster::render_value(&val, output));
+                Ok(())
+            }
+            A2aPoliciesCommand::Get { name, output } => {
+                let path = format!("/api/v1/namespaces/{namespace}/a2apolicies/{name}");
+                let val = client.get_json(&path)?;
+                println!("{}", crate::cli::cluster::render_value(&val, output));
+                Ok(())
+            }
+            A2aPoliciesCommand::Delete { name } => {
+                let path = format!("/api/v1/namespaces/{namespace}/a2apolicies/{name}");
+                let _ = client.delete_json(&path)?;
+                println!("a2apolicy/{name} deleted");
+                Ok(())
+            }
+        },
+        A2aCommand::Audit { limit, output } => {
+            let path = format!("/api/v1/a2a/v1/audit?namespace={namespace}&limit={limit}");
+            let val = client.get_json(&path)?;
+            let total = val.get("total").and_then(|v| v.as_u64()).unwrap_or(0);
+            if total == 0 && matches!(output, OutputFormat::Table) {
+                println!("Audit is off (no A2A audit events recorded).");
+                return Ok(());
+            }
+            println!("{}", crate::cli::cluster::render_value(&val, output));
+            Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+mod a2a_cli_tests {
+    use super::*;
+
+    #[test]
+    fn parses_a2a_directory_policies_and_audit() {
+        let dir = KubeadpCli::try_parse_from(["kubeadp-cli", "a2a", "directory"]).unwrap();
+        assert!(matches!(
+            dir.command,
+            TopCommand::A2a {
+                command: A2aCommand::Directory { .. }
+            }
+        ));
+
+        let pol = KubeadpCli::try_parse_from(["kubeadp-cli", "a2a", "policies", "list"]).unwrap();
+        assert!(matches!(
+            pol.command,
+            TopCommand::A2a {
+                command: A2aCommand::Policies {
+                    command: A2aPoliciesCommand::List { .. }
+                }
+            }
+        ));
+
+        let aud =
+            KubeadpCli::try_parse_from(["kubeadp-cli", "a2a", "audit", "--limit", "50"]).unwrap();
+        assert!(matches!(
+            aud.command,
+            TopCommand::A2a {
+                command: A2aCommand::Audit { limit: 50, .. }
+            }
+        ));
     }
 }

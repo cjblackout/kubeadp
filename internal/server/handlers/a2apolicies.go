@@ -1,0 +1,210 @@
+// Copyright Contributors to the kubeadp project
+
+package handlers
+
+import (
+	"encoding/json"
+	"net/http"
+	"sort"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+)
+
+// A2APoliciesHandler handles CRUD HTTP requests for A2APolicy resources.
+type A2APoliciesHandler struct {
+	defaultClient client.Client
+}
+
+// NewA2APoliciesHandler creates a new A2APoliciesHandler.
+func NewA2APoliciesHandler(c client.Client) *A2APoliciesHandler {
+	return &A2APoliciesHandler{defaultClient: c}
+}
+
+func (h *A2APoliciesHandler) getClient(r *http.Request) client.Client {
+	return clientFromContext(r.Context(), h.defaultClient)
+}
+
+// A2APolicyItem is the JSON representation of an A2APolicy resource.
+type A2APolicyItem struct {
+	Name               string                        `json:"name"`
+	Namespace          string                        `json:"namespace"`
+	Labels             map[string]string             `json:"labels,omitempty"`
+	Spec               kubeadpv1alpha1.A2APolicySpec `json:"spec"`
+	Ready              bool                          `json:"ready"`
+	ObservedGeneration int64                         `json:"observedGeneration,omitempty"`
+	BundleRevision     int64                         `json:"bundleRevision,omitempty"`
+	Error              string                        `json:"error,omitempty"`
+	CreatedAt          string                        `json:"createdAt,omitempty"`
+}
+
+// A2APolicyListResponse is returned by List.
+type A2APolicyListResponse struct {
+	Items []A2APolicyItem `json:"items"`
+	Total int             `json:"total"`
+}
+
+// A2APolicyCreateRequest is the body for Create.
+type A2APolicyCreateRequest struct {
+	Name   string                        `json:"name"`
+	Labels map[string]string             `json:"labels,omitempty"`
+	Spec   kubeadpv1alpha1.A2APolicySpec `json:"spec"`
+}
+
+// A2APolicyUpdateRequest is the body for Update.
+type A2APolicyUpdateRequest struct {
+	Labels map[string]string             `json:"labels,omitempty"`
+	Spec   kubeadpv1alpha1.A2APolicySpec `json:"spec"`
+}
+
+func toA2APolicyItem(p kubeadpv1alpha1.A2APolicy) A2APolicyItem {
+	ready := false
+	for _, cond := range p.Status.Conditions {
+		if cond.Type == "Ready" {
+			ready = cond.Status == metav1.ConditionTrue
+			break
+		}
+	}
+	var createdAt string
+	if !p.CreationTimestamp.IsZero() {
+		createdAt = p.CreationTimestamp.Time.UTC().Format(time.RFC3339)
+	}
+	return A2APolicyItem{
+		Name:               p.Name,
+		Namespace:          p.Namespace,
+		Labels:             p.Labels,
+		Spec:               p.Spec,
+		Ready:              ready,
+		ObservedGeneration: p.Status.ObservedGeneration,
+		BundleRevision:     p.Status.BundleRevision,
+		Error:              p.Status.Error,
+		CreatedAt:          createdAt,
+	}
+}
+
+// List returns all A2APolicy resources in the namespace.
+func (h *A2APoliciesHandler) List(w http.ResponseWriter, r *http.Request) {
+	namespace := chi.URLParam(r, "namespace")
+	k8sClient := h.getClient(r)
+
+	var list kubeadpv1alpha1.A2APolicyList
+	if err := k8sClient.List(r.Context(), &list, client.InNamespace(namespace)); err != nil {
+		writeK8sError(w, "Failed to list A2APolicies", err)
+		return
+	}
+
+	sort.Slice(list.Items, func(i, j int) bool {
+		return list.Items[i].Name < list.Items[j].Name
+	})
+
+	items := make([]A2APolicyItem, 0, len(list.Items))
+	for _, p := range list.Items {
+		items = append(items, toA2APolicyItem(p))
+	}
+
+	writeJSON(w, http.StatusOK, A2APolicyListResponse{
+		Items: items,
+		Total: len(items),
+	})
+}
+
+// Get returns a single A2APolicy by name.
+func (h *A2APoliciesHandler) Get(w http.ResponseWriter, r *http.Request) {
+	namespace := chi.URLParam(r, "namespace")
+	name := chi.URLParam(r, "name")
+	k8sClient := h.getClient(r)
+
+	var policy kubeadpv1alpha1.A2APolicy
+	if err := k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: name}, &policy); err != nil {
+		writeK8sError(w, "Failed to get A2APolicy", err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, toA2APolicyItem(policy))
+}
+
+// Create creates a new A2APolicy in the namespace.
+func (h *A2APoliciesHandler) Create(w http.ResponseWriter, r *http.Request) {
+	namespace := chi.URLParam(r, "namespace")
+	k8sClient := h.getClient(r)
+
+	var req A2APolicyCreateRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid request body", err.Error())
+		return
+	}
+	if req.Name == "" {
+		writeError(w, http.StatusBadRequest, "Invalid request", "name is required")
+		return
+	}
+
+	policy := &kubeadpv1alpha1.A2APolicy{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      req.Name,
+			Namespace: namespace,
+			Labels:    req.Labels,
+		},
+		Spec: req.Spec,
+	}
+	if err := k8sClient.Create(r.Context(), policy); err != nil {
+		writeK8sError(w, "Failed to create A2APolicy", err)
+		return
+	}
+
+	writeJSON(w, http.StatusCreated, toA2APolicyItem(*policy))
+}
+
+// Update updates an existing A2APolicy.
+func (h *A2APoliciesHandler) Update(w http.ResponseWriter, r *http.Request) {
+	namespace := chi.URLParam(r, "namespace")
+	name := chi.URLParam(r, "name")
+	k8sClient := h.getClient(r)
+
+	var req A2APolicyUpdateRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid request body", err.Error())
+		return
+	}
+
+	var policy kubeadpv1alpha1.A2APolicy
+	if err := k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: name}, &policy); err != nil {
+		writeK8sError(w, "Failed to get A2APolicy", err)
+		return
+	}
+
+	if req.Labels != nil {
+		policy.Labels = req.Labels
+	}
+	policy.Spec = req.Spec
+
+	if err := k8sClient.Update(r.Context(), &policy); err != nil {
+		writeK8sError(w, "Failed to update A2APolicy", err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, toA2APolicyItem(policy))
+}
+
+// Delete deletes an A2APolicy by name.
+func (h *A2APoliciesHandler) Delete(w http.ResponseWriter, r *http.Request) {
+	namespace := chi.URLParam(r, "namespace")
+	name := chi.URLParam(r, "name")
+	k8sClient := h.getClient(r)
+
+	var policy kubeadpv1alpha1.A2APolicy
+	if err := k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: name}, &policy); err != nil {
+		writeK8sError(w, "Failed to get A2APolicy", err)
+		return
+	}
+
+	if err := k8sClient.Delete(r.Context(), &policy); err != nil {
+		writeK8sError(w, "Failed to delete A2APolicy", err)
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
+}

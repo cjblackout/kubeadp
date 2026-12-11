@@ -16,6 +16,7 @@ import AgentTemplateDetailPage from './pages/AgentTemplateDetailPage';
 import AgentTemplateCreatePage from './pages/AgentTemplateCreatePage';
 import SessionsRedirectPage from './pages/SessionsRedirectPage';
 import TeamsPage from './pages/TeamsPage';
+import A2APage from './pages/A2APage';
 import TeamDetailPage from './pages/TeamDetailPage';
 import { ProjectsPage } from './pages/ProjectsPage';
 import ProjectCreatePage from './pages/ProjectCreatePage';
@@ -61,6 +62,7 @@ function App() {
           <Route path="agents/:namespace/:name/edit" element={<AgentEditPage />} />
           <Route path="service-accounts" element={<ServiceAccountsPage />} />
           <Route path="teams" element={<TeamsPage />} />
+          <Route path="a2a" element={<A2APage />} />
           <Route path="teams/create" element={<TeamCreatePage />} />
           <Route path="teams/new" element={<TeamCreatePage />} />
           <Route path="teams/:namespace/:group" element={<TeamDetailPage />} />

@@ -1919,3 +1919,157 @@ export interface LogEntry {
   tool?: string;
   status?: string;
 }
+
+// A2A Mesh (M7)
+export interface A2ADirectoryEntry {
+  id?: string;
+  agent_id: string;
+  namespace: string;
+  role?: string;
+  principal_kind?: string;
+  team?: string;
+  endpoint?: string;
+  status?: string;
+  labels?: Record<string, string>;
+}
+
+export interface A2ADirectoryResponse {
+  entries: A2ADirectoryEntry[];
+  revision?: number;
+}
+
+export type A2APolicyEffect = 'Allow' | 'Deny';
+export type A2APolicyAction =
+  | 'send'
+  | 'reply'
+  | 'read-task'
+  | 'list'
+  | 'interrupt'
+  | 'jobs:start'
+  | 'jobs:control';
+
+export interface A2APrincipalSelector {
+  team?: string;
+  agent?: string;
+  role?: string;
+  principalKind?: 'agent' | 'session' | 'job';
+  labels?: Record<string, string>;
+  spiffe?: string;
+}
+
+export interface A2APolicyRateLimit {
+  perSenderPerRecipient?: number;
+  burst?: number;
+}
+
+export interface A2APolicyRule {
+  name: string;
+  effect: A2APolicyEffect;
+  from?: A2APrincipalSelector;
+  to?: A2APrincipalSelector;
+  actions?: A2APolicyAction[];
+  when?: string;
+  rateLimit?: A2APolicyRateLimit;
+}
+
+export interface A2APolicySpec {
+  rules: A2APolicyRule[];
+}
+
+export interface A2APolicyItem {
+  name: string;
+  namespace: string;
+  labels?: Record<string, string>;
+  spec: A2APolicySpec;
+  ready: boolean;
+  observedGeneration?: number;
+  bundleRevision?: number;
+  error?: string;
+  createdAt?: string;
+}
+
+export interface A2APolicyListResponse {
+  items: A2APolicyItem[];
+  total: number;
+}
+
+export interface A2APolicyCreateRequest {
+  name: string;
+  labels?: Record<string, string>;
+  spec: A2APolicySpec;
+}
+
+export interface A2APolicyUpdateRequest {
+  labels?: Record<string, string>;
+  spec: A2APolicySpec;
+}
+
+export interface A2AAuditEntry {
+  timestamp: number;
+  namespace: string;
+  from_agent_id?: string;
+  to_agent_id?: string;
+  action?: string;
+  outcome: string;
+  reason?: string;
+  rule?: string;
+}
+
+export interface A2AAuditQueryResponse {
+  rows: A2AAuditEntry[];
+  total: number;
+  truncated: boolean;
+}
+
+export const a2aApi = {
+  getDirectory: async (namespace?: string): Promise<A2ADirectoryResponse> => {
+    const query = namespace ? `?namespace=${encodeURIComponent(namespace)}` : '';
+    return request<A2ADirectoryResponse>(`/a2a/v1/directory${query}`);
+  },
+  listPolicies: async (namespace: string): Promise<A2APolicyListResponse> => {
+    return request<A2APolicyListResponse>(
+      `/namespaces/${encodeURIComponent(namespace)}/a2apolicies`
+    );
+  },
+  getPolicy: async (namespace: string, name: string): Promise<A2APolicyItem> => {
+    return request<A2APolicyItem>(
+      `/namespaces/${encodeURIComponent(namespace)}/a2apolicies/${encodeURIComponent(name)}`
+    );
+  },
+  createPolicy: async (
+    namespace: string,
+    req: A2APolicyCreateRequest
+  ): Promise<A2APolicyItem> => {
+    return request<A2APolicyItem>(
+      `/namespaces/${encodeURIComponent(namespace)}/a2apolicies`,
+      {
+        method: 'POST',
+        body: JSON.stringify(req),
+      }
+    );
+  },
+  updatePolicy: async (
+    namespace: string,
+    name: string,
+    req: A2APolicyUpdateRequest
+  ): Promise<A2APolicyItem> => {
+    return request<A2APolicyItem>(
+      `/namespaces/${encodeURIComponent(namespace)}/a2apolicies/${encodeURIComponent(name)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(req),
+      }
+    );
+  },
+  deletePolicy: async (namespace: string, name: string): Promise<void> => {
+    await request<void>(
+      `/namespaces/${encodeURIComponent(namespace)}/a2apolicies/${encodeURIComponent(name)}`,
+      { method: 'DELETE' }
+    );
+  },
+  getAudit: async (namespace?: string, limit = 100): Promise<A2AAuditQueryResponse> => {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (namespace) params.set('namespace', namespace);
+    return request<A2AAuditQueryResponse>(`/a2a/v1/audit?${params.toString()}`);
+  },
+};

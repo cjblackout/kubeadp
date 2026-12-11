@@ -575,3 +575,19 @@ When `server.auth.enabled` is `false` (or `server.auth.allowAnonymous` is `true`
 Agent server pods and job pods set `automountServiceAccountToken: false` by default when neither the `Agent` nor its `AgentTemplate` explicitly sets `spec.serviceAccountName`.
 
 The embedded OpenCode server is bound to loopback (`127.0.0.1`) inside the pod and is not directly reachable outside the authenticated worker API.
+
+## A2A Mesh Dashboard and CLI
+
+The dashboard **A2A Mesh** page (`/a2a`) provides three views:
+- **Directory**: lists active A2A principals visible to the caller.
+- **Policies**: lists `A2APolicy` resources with `Ready` / `Not Ready` status, `bundleRevision`, and create/edit/delete actions (`a2apolicies` RBAC).
+- **Audit**: displays A2A audit events when enabled, or an **Audit is off** state when audit is disabled (the default).
+
+The `kubeadp-cli a2a` subcommands expose the same views from the terminal:
+```bash
+kubeadp-cli a2a directory -n default
+kubeadp-cli a2a policies list -n default
+kubeadp-cli a2a policies get <name> -n default
+kubeadp-cli a2a policies delete <name> -n default
+kubeadp-cli a2a audit -n default --limit 100
+```
