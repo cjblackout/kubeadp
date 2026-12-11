@@ -599,13 +599,78 @@ J11_NOTE = {
 }
 
 
+J13 = {
+    ("controller", "Post /api/v1/namespaces/{namespace}/teams"): ["J13-01"],
+    ("controller", "Put /api/v1/namespaces/{namespace}/teams/{group}"): ["J13-01"],
+    ("controller", "Delete /api/v1/namespaces/{namespace}/teams/{group}"): ["J13-01"],
+    ("controller", "Post /api/v1/namespaces/{namespace}/teams/{group}/members/{agent}/move"): ["J13-01"],
+    ("crd", "Agent.spec.teamRef"): ["J13-01"],
+    ("crd", "Team.spec.displayName"): ["J13-01"],
+    ("crd", "Team.spec.description"): ["J13-01"],
+    ("crd", "Team.spec.a2a"): ["J13-01"],
+    ("crd", "Team.spec.defaults"): ["J13-01"],
+    ("crd", "Team.spec.suspend"): ["J13-01"],
+    ("controller", "Post /api/v1/namespaces/{namespace}/a2a/credentials"): ["J13-02"],
+    ("controller", "Get /api/v1/a2a/jwks.json"): ["J13-02"],
+}
+
+J14 = {
+    ("controller", "Post /api/v1/namespaces/{namespace}/agents/{name}/worker/jobs"): ["J14-01"],
+    ("controller", "Get /api/v1/namespaces/{namespace}/agents/{name}/pods"): ["J14-02"],
+    ("controller", "Get /api/v1/namespaces/{namespace}/agents/{name}/pods/{pod}/logs"): ["J14-02"],
+    ("controller", "Get /api/v1/namespaces/{namespace}/agents/{name}/worker/logs"): ["J14-02"],
+}
+
+J15 = {
+    ("controller", "Post /api/v1/namespaces/{namespace}/projects"): ["J15-01"],
+    ("crd", "Project.spec.hindsight"): ["J15-01"],
+    ("crd", "AgentSession.spec.hindsight"): ["J15-01"],
+}
+
+J13_NOTE = {
+    "Team.lifecycle": "Team CRUD, Agent.spec.teamRef assignment, status.members, and member move",
+    "Team.a2a": "A2A credentials issuance and JWKS verification for team members",
+}
+
+J14_NOTE = {
+    "Agent.worker-jobs": "Direct job submit via /agents/{name}/worker/jobs and persistent agent state",
+    "Agent.podless-logs": "Agent pods, pod logs, and worker/logs endpoints for podless agentRef jobs",
+}
+
+J15_NOTE = {
+    "Hindsight.toggle": "Per-turn hindsight toggle (off by default, Claude Code only)",
+}
+
+CAPABILITY.update({
+    ("controller", "Post /api/v1/namespaces/{namespace}/teams"): "Team.lifecycle",
+    ("controller", "Put /api/v1/namespaces/{namespace}/teams/{group}"): "Team.lifecycle",
+    ("controller", "Delete /api/v1/namespaces/{namespace}/teams/{group}"): "Team.lifecycle",
+    ("controller", "Post /api/v1/namespaces/{namespace}/teams/{group}/members/{agent}/move"): "Team.lifecycle",
+    ("crd", "Agent.spec.teamRef"): "Team.lifecycle",
+    ("crd", "Team.spec.displayName"): "Team.lifecycle",
+    ("crd", "Team.spec.description"): "Team.lifecycle",
+    ("crd", "Team.spec.a2a"): "Team.lifecycle",
+    ("crd", "Team.spec.defaults"): "Team.lifecycle",
+    ("crd", "Team.spec.suspend"): "Team.lifecycle",
+    ("controller", "Post /api/v1/namespaces/{namespace}/a2a/credentials"): "Team.a2a",
+    ("controller", "Get /api/v1/a2a/jwks.json"): "Team.a2a",
+    ("controller", "Post /api/v1/namespaces/{namespace}/agents/{name}/worker/jobs"): "Agent.worker-jobs",
+    ("controller", "Get /api/v1/namespaces/{namespace}/agents/{name}/pods"): "Agent.podless-logs",
+    ("controller", "Get /api/v1/namespaces/{namespace}/agents/{name}/pods/{pod}/logs"): "Agent.podless-logs",
+    ("controller", "Get /api/v1/namespaces/{namespace}/agents/{name}/worker/logs"): "Agent.podless-logs",
+    ("controller", "Post /api/v1/namespaces/{namespace}/projects"): "Hindsight.toggle",
+    ("crd", "Project.spec.hindsight"): "Hindsight.toggle",
+    ("crd", "AgentSession.spec.hindsight"): "Hindsight.toggle",
+})
+
+
 def build_rows(repo: str) -> list:
     rows = []
 
     # Merge all journeys' case mappings: a surface may be proven by more than
     # one journey (e.g. /result by J1 + J5, job status by J1 + J5).
     CASES: Dict[tuple, List[str]] = {}
-    for _tbl in (J1, J2J4, J5J6, J7, J8, J9, J10, J11):
+    for _tbl in (J1, J2J4, J5J6, J7, J8, J9, J10, J11, J13, J14, J15):
         for _k, _v in _tbl.items():
             CASES.setdefault(_k, []).extend(_v)
     NOTE = {}
@@ -617,6 +682,9 @@ def build_rows(repo: str) -> list:
     NOTE.update(J9_NOTE)
     NOTE.update(J10_NOTE)
     NOTE.update(J11_NOTE)
+    NOTE.update(J13_NOTE)
+    NOTE.update(J14_NOTE)
+    NOTE.update(J15_NOTE)
 
     for method, pattern in mc.controller_routes(repo):
         surface = "%s %s" % (method, pattern)

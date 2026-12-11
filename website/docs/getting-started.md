@@ -99,7 +99,7 @@ kubeadp-cli auth status
 
 Global flags `--server` (env `KUBEADP_SERVER`) and `--token` (env `KUBEADP_TOKEN`) override the active context; `-n/--namespace` scopes a call. Contexts live in `~/.config/kubeadp/config.toml` (override with `KUBEADP_CLI_CONFIG`), each with a server URL, namespace, authentication method (`token`, `kubeconfig`, `oidc` or `none`) and an optional CA bundle. Run `kubeadp-cli --help` for the full command tree.
 
-Two more CLIs complement it: `agent-run` talks to a worker directly (start jobs, stream logs and diffs, fetch peer files) and remains the CLI that runs inside agent sandboxes, and `kubeoc` is the kubectl-style client for the cluster (sessions, teams, job pod logs, attach). `kubeadp-cli` also exposes the worker-plane commands (its `job ...` verbs proxy to `agent-run` and need `--remote`/`AGENT_RUN_REMOTE`).
+`kubeadp-cli` is the only kubeadp CLI: it covers the cluster plane (the commands above) and the worker plane, where its `job`, `worker` and `quota` verbs talk to a worker directly (start jobs, stream logs and diffs, inspect the worktree) and run inside agent sandboxes. Worker-plane calls need `--remote` (or `AGENT_RUN_REMOTE`) to name the worker.
 
 ## Try It Out
 

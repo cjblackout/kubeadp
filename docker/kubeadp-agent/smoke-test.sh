@@ -6,7 +6,7 @@
 #                   code-server is gone from the image), orchestrator role
 #   agent-run-api:        worker role boot on /healthz, antigravity, git, curl, gcc, make,
 #                   pkg-config
-#   new:            the role dispatcher (bogus role -> exit 2), agent-run,
+#   new:            the role dispatcher (bogus role -> exit 2), kubeadp-cli,
 #                   opencode (KA-16: bundled engine CLI), ttyd (version +
 #                   listen-and-serve)
 # Mounted read-only into the container -- deliberately NOT COPY'd into the

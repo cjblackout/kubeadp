@@ -239,7 +239,7 @@ pub fn run(config: &Config, args: &DiscardArgs) -> Result<CommandOutput> {
         return Err(crate::core::error::AgentRunError::invalid(
             "job_running",
             format!(
-                "Cannot discard from job '{}': job is currently running{}. Terminate it first using 'agent-run kill '{}'.",
+                "Cannot discard from job '{}': job is currently running{}. Terminate it first using 'kubeadp-cli job kill '{}'.",
                 args.job_id,
                 pid_str,
                 args.job_id

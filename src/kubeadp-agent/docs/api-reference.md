@@ -318,7 +318,7 @@ Wire event types:
 - `event: log`: Emitted every 500ms when new log bytes arrive (capped at 64 KiB per frame).
   ```text
   event: log
-  data: {"offset":1048,"text":"Compiling agent-run v0.1.0\n"}
+  data: {"offset":1048,"text":"Compiling kubeadp-cli v0.1.0\n"}
   ```
 - `event: end`: Emitted once upon reaching a terminal state; connection closes immediately after.
   ```text

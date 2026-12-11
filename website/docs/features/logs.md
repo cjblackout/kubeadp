@@ -52,4 +52,4 @@ The **Logs** tab on an Agent page shows both sources side by side:
   follow toggle, and in-stream search. Streaming uses server-sent events, so the view
   updates live and reconnects on drops.
 
-From the CLI, `kubeoc job logs <job> [-f]` streams a job's pod logs.
+From the CLI, `kubeadp-cli job logs <job>` prints a job's pod logs.

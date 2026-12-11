@@ -1,4 +1,4 @@
-//! Remote client: every command is performed by the agent-run API server over
+//! Remote client: every command is performed by the worker API server over
 //! HTTP. This client renders the server's [`CommandOutput`] with the engine's
 //! own [`CommandOutput::print`] path, so remote UX is byte-identical to the
 //! old local CLI by construction.
@@ -50,7 +50,7 @@ fn read_timeout_env(var: &str) -> Option<u64> {
         Ok(n) if n > 0 => Some(n),
         _ => {
             eprintln!(
-                "agent-run: warning: ignoring invalid value for {var}={val:?} (must be a positive integer)"
+                "kubeadp-cli: warning: ignoring invalid value for {var}={val:?} (must be a positive integer)"
             );
             None
         }
@@ -259,7 +259,7 @@ fn build_agent(read_timeout: Option<Duration>) -> ureq::Agent {
     builder.build()
 }
 
-/// Performs `cli.command` against the agent-run API server at `base_url`
+/// Performs `cli.command` against the worker API server at `base_url`
 /// and never returns: it exits with the exit code the old local CLI would
 /// use for the same result.
 pub fn dispatch(cli: &Cli, base_url: &str) -> ! {
@@ -938,7 +938,7 @@ pub fn dispatch(cli: &Cli, base_url: &str) -> ! {
 // auth: the server drives the flow; antigravity owns the credentials
 // ---------------------------------------------------------------------------
 
-/// `agent-run auth` (and the first step of `init`): check the server's
+/// `kubeadp-cli worker auth` (and the first step of `init`): check the server's
 /// auth status (`GET /auth/status`); when unauthenticated, start the flow
 /// (`POST /auth`), print the OAuth URL + antigravity's prompt exactly once, get
 /// the code (`--code` or one line of interactive stdin), and relay it
@@ -1069,7 +1069,7 @@ fn auth_start(agent: &ureq::Agent, base: &str) -> Result<AuthStartResponse, Auth
                 })
             }
             Err(err) => Err(AuthStartError::Fatal(format!(
-                "invalid CommandOutput in response from agent-run API at {url}: {err}"
+                "invalid CommandOutput in response from worker API at {url}: {err}"
             ))),
         },
         Err(ureq::Error::Status(409, response)) => {
@@ -1202,7 +1202,7 @@ fn call(
         Ok(response) => match response.into_json::<CommandOutput>() {
             Ok(output) => output,
             Err(err) => fatal(
-                &format!("invalid CommandOutput in response from agent-run API at {url}: {err}"),
+                &format!("invalid CommandOutput in response from worker API at {url}: {err}"),
                 json_mode,
             ),
         },
@@ -1219,12 +1219,12 @@ fn call_quota(agent: &ureq::Agent, url: &str, json_mode: bool) -> CommandOutput 
             Ok(val) => match parse_quota_response(val) {
                 Ok(output) => output,
                 Err(err) => fatal(
-                    &format!("invalid quota response from agent-run API at {url}: {err}"),
+                    &format!("invalid quota response from worker API at {url}: {err}"),
                     json_mode,
                 ),
             },
             Err(err) => fatal(
-                &format!("invalid JSON in response from agent-run API at {url}: {err}"),
+                &format!("invalid JSON in response from worker API at {url}: {err}"),
                 json_mode,
             ),
         },
@@ -1489,7 +1489,7 @@ fn stream_response<W: Write>(response: ureq::Response, mut writer: W) -> io::Res
 ///
 /// Uses `stream_response` to avoid buffering the full body in memory (logs
 /// and diffs can be many MiB on a live agent session). A broken pipe on
-/// stdout (e.g. `agent-run log <id> | head`) is treated as a quiet exit 0.
+/// stdout (e.g. `kubeadp-cli job log <id> | head`) is treated as a quiet exit 0.
 ///
 /// If the response carries the diff fallback note header it is printed to
 /// stderr after the body (the log endpoint never sets it).
@@ -1531,13 +1531,13 @@ fn is_broken_pipe(err: &io::Error) -> bool {
 
 /// Maps a failed request to the contract's error UX:
 /// - non-2xx: `Error: <error field from the {"error": ...} body>` + exit 1
-/// - transport failure: `Error: cannot reach agent-run API at <url>: <reason>` + exit 1
+/// - transport failure: `Error: cannot reach worker API at <url>: <reason>` + exit 1
 ///
 /// When `--json` is set an additional single-line JSON object
 /// `{"error": ..., "code": ...}` is written to stderr (the "code" is the
 /// API's machine-readable error code, or "internal" when absent). When
 /// `AGENT_RUN_DEBUG` is set (any non-empty value except "0"), a diagnostic
-/// line `agent-run: HTTP <status> (code <code>): <message>` is written to
+/// line `kubeadp-cli: HTTP <status> (code <code>): <message>` is written to
 /// stderr instead, exposing the status and code behind the failure.
 pub(crate) fn http_error(url: &str, err: ureq::Error, json_mode: bool) -> ! {
     let (message, status, code) = failure_message(url, err);
@@ -1550,7 +1550,7 @@ pub(crate) fn http_error(url: &str, err: ureq::Error, json_mode: bool) -> ! {
     } else if debug_env_on() {
         if let Some(status) = status {
             eprintln!(
-                "agent-run: HTTP {status} (code {}): {message}",
+                "kubeadp-cli: HTTP {status} (code {}): {message}",
                 code.unwrap_or_else(|| "internal".to_string())
             );
         }
@@ -1576,7 +1576,7 @@ fn failure_message(url: &str, err: ureq::Error) -> (String, Option<u16>, Option<
             (error_message_from_body(&text, url), Some(code), body_code)
         }
         ureq::Error::Transport(transport) => (
-            format!("cannot reach agent-run API at {url}: {transport}"),
+            format!("cannot reach worker API at {url}: {transport}"),
             None,
             None,
         ),
@@ -1598,7 +1598,7 @@ fn error_message_from_body(body: &str, url: &str) -> String {
         .unwrap_or_else(|| {
             let trimmed = body.trim();
             if trimmed.is_empty() {
-                format!("agent-run API request to {url} failed")
+                format!("worker API request to {url} failed")
             } else {
                 trimmed.to_string()
             }
@@ -2664,7 +2664,7 @@ mod tests {
         // Empty body falls back to a generic message naming the URL.
         assert_eq!(
             error_message_from_body("   ", "http://127.0.0.1:8080/api/v1/jobs"),
-            "agent-run API request to http://127.0.0.1:8080/api/v1/jobs failed"
+            "worker API request to http://127.0.0.1:8080/api/v1/jobs failed"
         );
     }
 
@@ -3243,7 +3243,7 @@ mod tests {
         );
         let (msg, _, _) = failure_message(&url, err);
         assert!(
-            msg.starts_with(&format!("cannot reach agent-run API at {url}:")),
+            msg.starts_with(&format!("cannot reach worker API at {url}:")),
             "expected existing error format, got: {msg}"
         );
     }

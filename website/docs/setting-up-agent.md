@@ -121,8 +121,8 @@ kubeadp uses a **single-server pattern**:
 
 | Container | Field | Role |
 |-----------|-------|------|
-| **Server Container** | `executorImage` (default: `kubeadpImage`) | Runs `kubeadp-agent worker`. Defaults to the `kubeadp-agent` image, which bundles the `kubeadp-agent` binary, `agent-run` and the `opencode` CLI under `/usr/local/bin`. |
-| **Kubeadp Init Container** | `kubeadpImage` (only when explicit `executorImage`) | Copies `kubeadp-agent`, `agent-run` and `opencode` to the shared `/tools` volume so a custom executor image can run the worker. |
+| **Server Container** | `executorImage` (default: `kubeadpImage`) | Runs `kubeadp-agent worker`. Defaults to the `kubeadp-agent` image, which bundles the `kubeadp-agent` binary, `kubeadp-cli` and the `opencode` CLI under `/usr/local/bin`. |
+| **Kubeadp Init Container** | `kubeadpImage` (only when explicit `executorImage`) | Copies `kubeadp-agent`, `kubeadp-cli` and `opencode` to the shared `/tools` volume so a custom executor image can run the worker. |
 
 :::info How the single-server pattern works
 By default the Agent Deployment runs the `kubeadp-agent` image directly: no init container is needed because that image already contains the `kubeadp-agent` binary and the `opencode` CLI. When you set an explicit `executorImage` (your own development environment), a `kubeadp-init` container copies the three binaries to `/tools` and the worker runs from `/tools/kubeadp-agent`.
@@ -132,7 +132,7 @@ By default the Agent Deployment runs the `kubeadp-agent` image directly: no init
 
 | Image | Type | Description |
 |-------|------|-------------|
-| `kubeadp-agent` | Server | Runs `kubeadp-agent worker`; bundles `kubeadp-agent`, `agent-run`, `opencode` (see `docker/kubeadp-agent/`) |
+| `kubeadp-agent` | Server | Runs `kubeadp-agent worker`; bundles `kubeadp-agent`, `kubeadp-cli`, `opencode` (see `docker/kubeadp-agent/`) |
 | `devbox` | Worker (Executor) | Universal development environment with Go, Node.js, Python, kubectl, helm |
 | `echo` | Testing | Minimal Alpine image for E2E testing |
 
@@ -192,7 +192,7 @@ spec:
 ```
 
 The `systemContainers` field has keys for each container type:
-- `openCodeInit` — Copies the `kubeadp-agent`, `agent-run` and `opencode` binaries to `/tools`
+- `openCodeInit` — Copies the `kubeadp-agent`, `kubeadp-cli` and `opencode` binaries to `/tools`
 - `contextInit` — Copies ConfigMap content into the workspace
 - `gitInit` — Clones Git repositories (all `git-init-*` containers)
 - `repoSync` — The repo-sync init container and sidecar (clone and periodic sync of Git contexts)

@@ -59,7 +59,7 @@ graph TB
         end
     end
 
-    Users["Users<br/><i>kubectl · kubeoc CLI · Web UI</i>"]
+    Users["Users<br/><i>kubectl · kubeadp-cli · Web UI</i>"]
 
     Users --> API
     Server --> API
@@ -88,10 +88,10 @@ graph TB
 
 ### Server Container Pattern
 
-Agent Deployments run the `kubeadp-agent` image by default (which bundles `kubeadp-agent`, `agent-run` and the `opencode` CLI), with an optional init container only when a custom `executorImage` is set:
+Agent Deployments run the `kubeadp-agent` image by default (which bundles `kubeadp-agent`, `kubeadp-cli` and the `opencode` CLI), with an optional init container only when a custom `executorImage` is set:
 
 1. **Server Container** (`executorImage` defaults to `kubeadpImage`): Runs `kubeadp-agent worker`; the bundled opencode CLI lives at `/usr/local/bin/opencode`
-2. **Kubeadp Init Container** (`kubeadpImage`, only when `executorImage` is explicitly set): Copies `kubeadp-agent`, `agent-run` and `opencode` to `/tools` shared volume
+2. **Kubeadp Init Container** (`kubeadpImage`, only when `executorImage` is explicitly set): Copies `kubeadp-agent`, `kubeadp-cli` and `opencode` to `/tools` shared volume
 3. **Worker Container** (`executorImage`): Runs `/tools/kubeadp-agent worker` when the init container above is present
 
 ### Image Resolution
@@ -648,7 +648,7 @@ kubeadp includes a web-based UI for managing Jobs, Agents, and CronJobs.
 ```mermaid
 graph LR
     Users["Users"] --> UI["Embedded React UI<br/><i>TypeScript + React</i>"]
-    Users --> CLI["kubeoc CLI"]
+    Users --> CLI["kubeadp-cli"]
     UI --> API["REST API<br/><i>kubeadp server</i>"]
     CLI --> K8sAPI["Kubernetes API"]
     API --> K8sAPI

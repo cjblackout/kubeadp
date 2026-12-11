@@ -126,7 +126,7 @@ workspace sets `orchestrator.supervisor.legacySessionPrefix` (unset by default).
 
 ```bash
 # Open a shell in the agent's server pod from your terminal
-kubeoc agent attach default -n kubeadp-system
+kubeadp-cli agent attach default -n kubeadp-system
 ```
 
 ### Documentation
@@ -136,16 +136,20 @@ For full documentation, including getting started, architecture, features, secur
 ### CLI
 
 ```bash
-git clone https://github.com/cjblackout/kubeadp.git && cd kubeadp && go install ./cmd/kubeoc
+# Download a release asset (see the GitHub releases page) and install it on PATH
+curl -fsSLO "https://github.com/cjblackout/kubeadp/releases/download/NEW_VERSION/kubeadp-cli-linux-amd64"
+curl -fsSLO "https://github.com/cjblackout/kubeadp/releases/download/NEW_VERSION/SHA256SUMS"
+grep "kubeadp-cli-linux-amd64" SHA256SUMS | sha256sum -c -
+chmod +x kubeadp-cli-linux-amd64 && sudo mv kubeadp-cli-linux-amd64 /usr/local/bin/kubeadp-cli
 
-kubeoc get agents                                    # List agents
-kubeoc get jobs                                      # List jobs
-kubeoc job logs my-job                               # Follow a job's log
-kubeoc cronjob trigger nightly                       # Run a CronJob now
-kubeoc agent attach my-agent -n kubeadp-system  # Open a shell in the agent's server pod
+kubeadp-cli get agents                               # List agents
+kubeadp-cli get jobs                                 # List jobs
+kubeadp-cli job logs my-job                          # Follow a job's log
+kubeadp-cli cronjob trigger nightly                  # Run a CronJob now
+kubeadp-cli agent attach my-agent -n kubeadp-system  # Open a shell in the agent's server pod
 ```
 
-`-n` defaults to the namespace of your active kubeconfig context (then `default`). `kubeoc get` also lists `agenttemplates`, `agentsessions` and `registries`; `kubeoc job logs -c <container>` picks a container; `kubeoc agent suspend` refuses while the Agent has active Jobs unless `--force` is given.
+`-n` defaults to the namespace of your active kubeconfig context (then `default`). `kubeadp-cli get` also lists `templates`, `sessions` and `registries`; `kubeadp-cli agent suspend` refuses while the Agent has active Jobs.
 
 ### Community
 

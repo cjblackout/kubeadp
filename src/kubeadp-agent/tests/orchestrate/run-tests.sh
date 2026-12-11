@@ -144,7 +144,7 @@ test_t01() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "test-session-001",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "readiness_poll_secs": 0.2,
             "base_backoff_secs": 0.2,
             "env": {
@@ -196,7 +196,7 @@ test_t02() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "test-session-002",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "session_file": "$sess_file",
             "readiness_poll_secs": 0.2,
             "env": {
@@ -246,7 +246,7 @@ test_t03() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "test-session-003",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "readiness_poll_secs": 0.2,
             "env": { "FAKE_CLAUDE_CONTROL_DIR": "$tdir/control" }
         }
@@ -313,7 +313,7 @@ test_t04() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "test-session-004",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "readiness_poll_secs": 0.2,
             "env": {
                 "FAKE_CLAUDE_LOG": "$log_file",
@@ -373,7 +373,7 @@ test_t05() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "test-session-005",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "base_backoff_secs": 0.3,
             "max_backoff_secs": 2.0,
             "healthy_run_secs": 30.0,
@@ -429,7 +429,7 @@ test_t06() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "test-session-006",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "base_backoff_secs": 0.2,
             "max_backoff_secs": 2.0,
             "healthy_run_secs": 0.5,
@@ -528,7 +528,7 @@ test_t07() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "fail-001",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "base_backoff_secs": 0.05,
             "max_backoff_secs": 0.1,
             "max_crashes": 2,
@@ -545,7 +545,7 @@ test_t07() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "ok-001",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "readiness_poll_secs": 0.2,
             "env": {
                 "FAKE_CLAUDE_LOG": "$log_ok",
@@ -616,7 +616,7 @@ test_t08() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "hang-001",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "hang_timeout_secs": 0.8,
             "kill_grace_secs": 0.2,
             "base_backoff_secs": 0.05,
@@ -683,7 +683,7 @@ test_t09() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "ignore-001",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "hang_timeout_secs": 0.8,
             "kill_grace_secs": 0.3,
             "base_backoff_secs": 0.05,
@@ -757,7 +757,7 @@ test_t10() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "drain-001",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "readiness_poll_secs": 0.2,
             "env": {
                 "FAKE_CLAUDE_LOG": "$log_file",
@@ -810,7 +810,7 @@ test_t11() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "crash-011",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "base_backoff_secs": 0.05,
             "max_backoff_secs": 0.1,
             "max_crashes": 0,
@@ -868,7 +868,7 @@ test_t12() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "hb-001",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "readiness_poll_secs": 0.2,
             "env": { "FAKE_CLAUDE_CONTROL_DIR": "$tdir/control" }
         }
@@ -920,7 +920,7 @@ test_t13() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "status-013",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "base_backoff_secs": 0.05,
             "max_backoff_secs": 0.1,
             "max_crashes": 1,
@@ -980,7 +980,7 @@ EOF
             "workdir": "$tdir2/work",
             "sandbox": false,
             "session_id": "status-013b",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "base_backoff_secs": 0.05,
             "max_backoff_secs": 0.1,
             "max_crashes": 1,
@@ -1038,7 +1038,7 @@ test_t14() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "test-session-014",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "session_file": "$sess_file",
             "readiness_poll_secs": 0.2,
             "env": {
@@ -1096,7 +1096,7 @@ test_t15() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "crash-015",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "base_backoff_secs": 0.05,
             "max_backoff_secs": 0.1,
             "readiness_poll_secs": 0.2,
@@ -1110,7 +1110,7 @@ test_t15() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "steady-015",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "readiness_poll_secs": 0.2,
             "env": {
                 "FAKE_CLAUDE_LOG": "$log_steady",
@@ -1168,7 +1168,7 @@ test_t16() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "silent-016",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "readiness_poll_secs": 0.2,
             "env": {
                 "FAKE_CLAUDE_LOG": "$log_file",
@@ -1225,7 +1225,7 @@ test_t17() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "stubborn-017",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "kill_grace_secs": 0.4,
             "readiness_poll_secs": 0.2,
             "env": {
@@ -1290,7 +1290,7 @@ test_t18() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "raw-018",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "readiness_poll_secs": 0.2,
             "env": { "FAKE_CLAUDE_CONTROL_DIR": "$tdir/control" }
         }
@@ -1340,7 +1340,7 @@ test_t19() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "alpha-019",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "prefix_output": true,
             "readiness_poll_secs": 0.2,
             "env": { "FAKE_CLAUDE_CONTROL_DIR": "$tdir/control" }
@@ -1350,7 +1350,7 @@ test_t19() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "beta-019",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "prefix_output": true,
             "readiness_poll_secs": 0.2,
             "env": { "FAKE_CLAUDE_CONTROL_DIR": "$tdir/control" }
@@ -1410,7 +1410,7 @@ test_t20() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "tui-020",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "base_backoff_secs": 0.05,
             "readiness_poll_secs": 0.2,
             "env": {
@@ -1514,7 +1514,7 @@ test_t21() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "panic-021",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "base_backoff_secs": 0.05,
             "readiness_poll_secs": 0.2,
             "env": {
@@ -1590,7 +1590,7 @@ test_t22() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "die-022",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "readiness_poll_secs": 0.2,
             "env": { "FAKE_CLAUDE_CONTROL_DIR": "$tdir/control" }
         }
@@ -1857,7 +1857,7 @@ test_t27() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "unlimited-027",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "base_backoff_secs": 0.05,
             "max_backoff_secs": 0.1,
             "max_crashes": 0,
@@ -2032,7 +2032,7 @@ test_t31() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "test-session-031",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "pty_eof_grace_secs": 0.5,
             "kill_grace_secs": 0.5,
             "base_backoff_secs": 0.1,
@@ -2109,7 +2109,7 @@ test_t32() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "test-session-032",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "pty_eof_grace_secs": 0.4,
             "kill_grace_secs": 0.3,
             "base_backoff_secs": 0.1,
@@ -2181,7 +2181,7 @@ test_t33() {
             "workdir": "$tdir/work1",
             "sandbox": false,
             "session_id": "test-session-033a",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "readiness_poll_secs": 0.2,
             "env": {
                 "FAKE_CLAUDE_LOG": "$log1",
@@ -2194,7 +2194,7 @@ test_t33() {
             "workdir": "$tdir/work2",
             "sandbox": false,
             "session_id": "test-session-033b",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "readiness_poll_secs": 0.2,
             "env": {
                 "FAKE_CLAUDE_LOG": "$log2",
@@ -2267,7 +2267,7 @@ test_t34() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "test-session-034",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "base_backoff_secs": 0.1,
             "readiness_poll_secs": 0.2,
             "env": {
@@ -2366,7 +2366,7 @@ test_t35() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "stopped-035",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "readiness_poll_secs": 0.2,
             "env": {
                 "FAKE_CLAUDE_LOG": "$log_file",
@@ -2407,7 +2407,7 @@ EOF
             "workdir": "$tdir2/work",
             "sandbox": false,
             "session_id": "stopped-035b",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "readiness_poll_secs": 0.2,
             "env": {
                 "FAKE_CLAUDE_LOG": "$log_file2",
@@ -2530,7 +2530,7 @@ test_t38() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "test-session-038",
-            "claude_binary": "my-claude-bin",
+            "claude_code_binary": "my-claude-bin",
             "readiness_poll_secs": 0.2,
             "env": {
                 "PATH": "$tdir/custom_bin:$PATH",
@@ -2610,7 +2610,7 @@ test_t40() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "test-session-040",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "base_backoff_secs": 0.1,
             "readiness_poll_secs": 0.2,
             "env": {
@@ -2667,7 +2667,7 @@ test_t41() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "test-session-041",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "readiness_poll_secs": 0.2,
             "env": {
                 "FAKE_CLAUDE_LOG": "$log_file",
@@ -2722,7 +2722,7 @@ test_t42() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "test-session-042",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "session_file": "$sess_file",
             "readiness_poll_secs": 0.2,
             "env": {
@@ -2780,7 +2780,7 @@ test_t43() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "test-session-043",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "session_file": "$sess_file",
             "readiness_poll_secs": 0.2,
             "env": {
@@ -2838,7 +2838,7 @@ test_t44() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "test-session-044",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "session_file": "$sess_file",
             "readiness_poll_secs": 0.2,
             "env": {
@@ -2951,7 +2951,7 @@ test_t46() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "wait-001",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "readiness_poll_secs": 0.2,
             "env": { "FAKE_CLAUDE_CONTROL_DIR": "$tdir/ctrl_wait" }
         },
@@ -2960,7 +2960,7 @@ test_t46() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "run-001",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "readiness_poll_secs": 0.2,
             "env": {
                 "FAKE_CLAUDE_LOG": "$log_run",
@@ -3018,7 +3018,7 @@ test_t47() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "pdeathsig-001",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "readiness_poll_secs": 0.2,
             "env": {
                 "FAKE_CLAUDE_LOG": "$log_file",
@@ -3088,7 +3088,7 @@ test_t48() {
             "workdir": "$tdir",
             "sandbox": false,
             "session_id": "file-wins-12345",
-            "claude_binary": "claude"
+            "claude_code_binary": "claude"
         }
     ]
 }
@@ -3142,7 +3142,7 @@ test_t49() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "swb-049",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "base_backoff_secs": 0.35,
             "max_backoff_secs": 4.0,
             "healthy_run_secs": 0.1,
@@ -3220,7 +3220,7 @@ test_t50() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "test-session-050",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "session_file": "$sess_file",
             "base_backoff_secs": 0.05,
             "max_backoff_secs": 0.2,
@@ -3287,7 +3287,7 @@ test_t51() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "test-session-051",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "max_crashes": 2,
             "crash_window_secs": 30.0,
             "pty_eof_grace_secs": 0.1,
@@ -3363,7 +3363,7 @@ test_t52() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "test-session-052",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "session_file": "$sess_file",
             "base_backoff_secs": 0.05,
             "max_backoff_secs": 0.1,
@@ -3424,7 +3424,7 @@ EOF
 # ==============================================================================
 # T53: REST API /healthz is reachable and reports ok while supervising
 # ==============================================================================
-# The supervisor serves the copied agent-run REST API and its own
+# The supervisor serves the copied worker REST API and its own
 # /api/v1/sessions group on AGENT_ORCHESTRATE_LISTEN (default 127.0.0.1:8002).
 # /healthz is exempt from the optional bearer token.
 # ==============================================================================
@@ -3446,7 +3446,7 @@ test_t53() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "test-session-053",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "base_backoff_secs": 0.05,
             "max_backoff_secs": 0.1,
             "readiness_poll_secs": 0.2,
@@ -3504,7 +3504,7 @@ test_t54() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "test-session-054",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "base_backoff_secs": 0.05,
             "max_backoff_secs": 0.1,
             "readiness_poll_secs": 0.2,
@@ -3562,7 +3562,7 @@ test_t55() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "test-session-055",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "base_backoff_secs": 0.05,
             "max_backoff_secs": 0.1,
             "readiness_poll_secs": 0.2,
@@ -3633,7 +3633,7 @@ test_t56() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "test-session-056",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "base_backoff_secs": 0.05,
             "max_backoff_secs": 0.1,
             "readiness_poll_secs": 0.2,
@@ -3692,7 +3692,7 @@ test_t57() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "test-session-057",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "kill_grace_secs": 0.5,
             "kill_wait_secs": 0.5,
             "pty_eof_grace_secs": 0.2,
@@ -3780,7 +3780,7 @@ test_t58() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "test-session-058",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "kill_grace_secs": 0.2,
             "kill_wait_secs": 0.4,
             "pty_eof_grace_secs": 0.2,
@@ -3874,7 +3874,7 @@ test_t59() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "test-session-059",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "base_backoff_secs": 0.05,
             "max_backoff_secs": 0.1,
             "readiness_poll_secs": 0.2,
@@ -3968,7 +3968,7 @@ test_t60() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "test-session-060",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "readiness_poll_secs": 0.2,
             "env": {
                 "FAKE_CLAUDE_LOG": "$log_file",
@@ -4055,7 +4055,7 @@ test_t61() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "test-session-061",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "readiness_poll_secs": 0.2,
             "env": {
                 "FAKE_CLAUDE_LOG": "$log_file",
@@ -4141,7 +4141,7 @@ test_t62() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "test-session-062",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "readiness_poll_secs": 0.2,
             "env": {
                 "FAKE_CLAUDE_LOG": "$log_file",
@@ -4206,7 +4206,7 @@ test_t63() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "test-session-063",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "readiness_poll_secs": 0.2,
             "env": {
                 "FAKE_CLAUDE_LOG": "$log_file",
@@ -4277,7 +4277,7 @@ test_t64() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "test-session-064",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "readiness_poll_secs": 0.2,
             "env": {
                 "FAKE_CLAUDE_LOG": "$log_file",
@@ -4332,7 +4332,7 @@ test_t65() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "test-session-065",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "base_backoff_secs": 0.05,
             "max_backoff_secs": 0.1,
             "readiness_poll_secs": 0.2,
@@ -4410,7 +4410,7 @@ test_t66() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "test-session-066",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "readiness_poll_secs": 0.2,
             "env": {
                 "FAKE_CLAUDE_LOG": "$log_file",
@@ -4486,7 +4486,7 @@ test_t67() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "test-session-067",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "readiness_poll_secs": 0.2,
             "env": {
                 "FAKE_CLAUDE_LOG": "$log_file",
@@ -4557,7 +4557,7 @@ test_t68() {
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "test-session-068",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "readiness_poll_secs": 0.2,
             "env": {
                 "FAKE_CLAUDE_LOG": "$log_file",
@@ -4651,7 +4651,7 @@ EOF
             "name": "sess69",
             "workdir": "$tdir/work",
             "session_id": "test-session-069",
-            "claude_binary": "$probe_script",
+            "claude_code_binary": "$probe_script",
             "readiness_poll_secs": 0.2,
             "sandbox": false,
             "grants": {
@@ -4721,7 +4721,7 @@ EOF
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "test-session-070",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "readiness_poll_secs": 0.2,
             "base_backoff_secs": 0.2,
             "env": {
@@ -4788,7 +4788,7 @@ EOF
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "test-session-071",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "memory_file": "$tdir/project-CLAUDE.md",
             "readiness_poll_secs": 0.2,
             "base_backoff_secs": 0.2,
@@ -4856,7 +4856,7 @@ EOF
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "test-session-072",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "memory_file": "$tdir/memory-rule.md",
             "instructions_file": "$tdir/instructions-rule.md",
             "readiness_poll_secs": 0.2,
@@ -4924,7 +4924,7 @@ EOF
             "workdir": "$tdir/work",
             "sandbox": false,
             "session_id": "test-session-073",
-            "claude_binary": "$FAKE_CLAUDE",
+            "claude_code_binary": "$FAKE_CLAUDE",
             "readiness_poll_secs": 0.2,
             "base_backoff_secs": 0.2,
             "env": {

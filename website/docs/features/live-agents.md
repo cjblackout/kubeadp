@@ -61,7 +61,7 @@ The controller automatically creates:
 **CLI attach** (opens an interactive shell in the agent's server pod via a kube-apiserver exec — no Ingress or port-forward needed):
 
 ```bash
-kubeoc agent attach team-agent -n kubeadp-system
+kubeadp-cli agent attach team-agent -n kubeadp-system
 ```
 
 **Web Terminal**: Access the agent's OpenCode TUI directly from the kubeadp dashboard at `http://localhost:2746`.

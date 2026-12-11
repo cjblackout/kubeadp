@@ -134,8 +134,8 @@ pub struct StartArgs {
     pub from_patch: Option<PathBuf>,
 
     /// Run a read-only investigation: the agent must not modify files (plan
-    /// mode). The job and its log are kept after `agent-run result`; remove
-    /// it explicitly with `agent-run clean <id>` or let `agent-run gc`
+    /// mode). The job and its log are kept after `kubeadp-cli job result`; remove
+    /// it explicitly with `kubeadp-cli job clean <id>` or let `kubeadp-cli worker gc`
     /// reclaim it later.
     #[arg(long)]
     pub plan: bool,
@@ -619,7 +619,7 @@ pub struct QuotaArgs {
 #[derive(Debug, Args, Clone, serde::Deserialize)]
 pub struct ModelsArgs {}
 
-/// Server health + capability snapshot (`agent-run info`).
+/// Server health + capability snapshot (`kubeadp-cli worker info`).
 ///
 /// No flags: the snapshot is computed entirely from server state.
 #[derive(Debug, Args, Clone, Default, serde::Deserialize)]

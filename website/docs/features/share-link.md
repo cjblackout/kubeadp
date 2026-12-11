@@ -33,7 +33,7 @@ spec:
 Or use the CLI:
 
 ```bash
-kubeoc agent share team-agent -n default
+kubeadp-cli agent share team-agent -n default
 ```
 
 Output:
@@ -79,18 +79,13 @@ spec:
 
 ```bash
 # Enable share link
-kubeoc agent share <agent-name> -n <namespace>
-
-# Enable with options
-kubeoc agent share <agent-name> --expires-in 24h
-kubeoc agent share <agent-name> --allowed-ips 10.0.0.0/8,192.168.1.0/24
-
-# Show existing share link info
-kubeoc agent share <agent-name> --show
+kubeadp-cli agent share <agent-name> -n <namespace>
 
 # Disable share link
-kubeoc agent unshare <agent-name> -n <namespace>
+kubeadp-cli agent unshare <agent-name> -n <namespace>
 ```
+
+Options (`expiresAt`, `allowedIPs`) are set on the Agent spec (`spec.share.expiresAt`, `spec.share.allowedIPs`) instead of CLI flags.
 
 ## How It Works
 
@@ -108,8 +103,8 @@ kubeoc agent unshare <agent-name> -n <namespace>
 To rotate a share token, disable and re-enable sharing:
 
 ```bash
-kubeoc agent unshare team-agent
-kubeoc agent share team-agent
+kubeadp-cli agent unshare team-agent
+kubeadp-cli agent share team-agent
 ```
 
 A new token is generated each time sharing is enabled.

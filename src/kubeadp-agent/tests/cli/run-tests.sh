@@ -9,7 +9,7 @@
 # real antigravity login.
 #
 # Environment knobs:
-#   BIN_DIR  dir holding prebuilt `agent-run` and `kubeadp-agent` binaries.
+#   BIN_DIR  dir holding prebuilt `kubeadp-cli` and `kubeadp-agent` binaries.
 #            Unset: both binaries are built with `cargo build --release` into
 #            CARGO_TARGET_DIR (default $HOME/.cache/agent-run-blackbox-target)
 #            and the results copied to $HOME/.cache/agent-run-blackbox/bin.
@@ -253,7 +253,7 @@ wait_for_server() {
     echo "--- last server log lines ---"
     tail -n 40 "$logname" 2>/dev/null || true
   } >&2
-  die "agent-run-api server failed to become healthy on 127.0.0.1:$PORT"
+  die "worker daemon server failed to become healthy on 127.0.0.1:$PORT"
 }
 
 # --- helpers -------------------------------------------------------------------
@@ -354,7 +354,7 @@ t_t01() {
   out=$(ar --version 2>&1)
   rc=$?
   if [ $rc -ne 0 ]; then
-    rec T01 FAIL "agent-run --version exited $rc: $out"
+    rec T01 FAIL "$CLI_BIN --version exited $rc: $out"
     return
   fi
   if [ "$CLI_BIN" = "kubeadp-cli" ]; then
@@ -1276,7 +1276,7 @@ t_t18() {
 
   # The keep-hint must have been printed.
   case "$out1" in
-    *"is kept"* | *"agent-run clean"*)
+    *"is kept"* | *"kubeadp-cli job clean"*)
       : # good
       ;;
     *)
@@ -2811,7 +2811,7 @@ t_t45() {
 }
 
 t_t46() {
-  # (a) agent-run info prints proxy section without error
+  # (a) kubeadp-cli worker info prints proxy section without error
   local out rc
   out=$(ar info 2>&1)
   rc=$?
@@ -2983,7 +2983,7 @@ t_t48() {
     return
   fi
   # (c) AGENT_RUN_DEBUG=1 adds the HTTP status + code line
-  dmsg=$(AGENT_RUN_DEBUG=1 ar status badbad01 2>&1 | grep 'agent-run: HTTP')
+  dmsg=$(AGENT_RUN_DEBUG=1 ar status badbad01 2>&1 | grep 'kubeadp-cli: HTTP')
   if [ -z "$dmsg" ] || ! printf '%s' "$dmsg" | grep -q "HTTP 404" || ! printf '%s' "$dmsg" | grep -q "job_not_found"; then
     rec T48 FAIL "AGENT_RUN_DEBUG line missing the HTTP status and code: [$dmsg]"
     return
@@ -4388,7 +4388,7 @@ t_t169() {
   rec T169 PASS "supervisor honors suppression by disable, and enable re-arms it"
 }
 
-# T170: repair re-attaches an orphaned worktree (its admin dir in agent-run's
+# T170: repair re-attaches an orphaned worktree (its admin dir in the daemon's
 # private bare repo deleted out from under it, as a git-sync repo re-init does),
 # a second repair reports healthy, and diff works again; --all covers the job.
 t_t170() {
@@ -4412,7 +4412,7 @@ t_t170() {
     rec T170 FAIL "job worktree missing or unknown (db says: '$worktree')"
     return
   fi
-  # Locate the worktree's admin dir in agent-run's private bare repository.
+  # Locate the worktree's admin dir in the daemon's private bare repository.
   admin_dir=$(find "$WORKSPACE/.agent-repos" -maxdepth 5 -type d -path "*/worktrees/$id" 2>/dev/null | head -n 1)
   if [ -z "$admin_dir" ]; then
     cleanup_job "$id"
@@ -4681,7 +4681,7 @@ t_t173() {
 }
 
 # T174: claude kill -- a FAKE_HANG claude job is running, is killed by
-# `agent-run kill`, ends `killed`, and no claude process is left alive.
+# `kubeadp-cli job kill`, ends `killed`, and no claude process is left alive.
 t_t174() {
   local id st out pid
   start_job "FAKE_HANG claude hang prompt" --engine claude-code
@@ -5207,7 +5207,7 @@ EOF
 # Every /api/v1/jobs/{id} control endpoint (interrupt/pause/message/fork/
 # compact/revert/todo) is fronted by the E4 emulation layer for BOTH engines,
 # so no job-control route answers 501 because of the engine. T183-T186 drive
-# them end to end through the `agent-run` client against the private server
+# them end to end through the `kubeadp-cli` client against the private server
 # (fake claude / fake antigravity). The design decisions under test: interrupt is an
 # emulated process-group SIGTERM->SIGKILL WITHOUT kill bookkeeping (the job
 # stays resumable with `retry`); messages queue to `.engine-message-queue`
@@ -5734,7 +5734,7 @@ t_t182() {
 
 # T187: claude kill accepts the ENGINE launch target (Defect 1, S1).
 # The recorded job PID is the `sandbox-exec` wrapper around the claude
-# harness (`sandbox-exec --policy <file> -- <claude> ...`). `agent-run kill`
+# harness (`sandbox-exec --policy <file> -- <claude> ...`). `kubeadp-cli job kill`
 # must pass its PID-identity sanity check (accepting the wrapper's claude
 # launch target), terminate the whole tree, mark the job `killed`, and be
 # idempotent -- no process leftover. This drives the exact live failure
@@ -5829,7 +5829,7 @@ t_t187() {
 # the reason (Defect 2, S1). FAKE_AUTHFAIL emits a synthetic assistant
 # message + an error `result` whose `result` field holds the message (NO
 # `error` field), exactly the live "Failed to authenticate: OAuth session
-# expired" / unrecognized-model shape. `agent-run result --json` must report
+# expired" / unrecognized-model shape. `kubeadp-cli job result --json` must report
 # status failed WITH the reason instead of an empty error.
 t_t188() {
   local id out st res errf jsonout
@@ -6329,7 +6329,7 @@ teardown() {
 }
 trap teardown EXIT
 
-echo "== agent-run black-box suite =="
+echo "== kubeadp-cli black-box suite =="
 echo "crate:     $CRATE_DIR"
 echo "binaries:  $BIN_DIR"
 echo "port:      $PORT"
@@ -6437,8 +6437,8 @@ run_test T193 t_t193
 run_test T194 t_t194
 
 t_t195() {
-  if [ "${CLI_BIN:-agent-run}" != "kubeadp-cli" ]; then
-    rec T195 PASS "skipped (CLI_BIN=${CLI_BIN:-agent-run})"
+  if [ "${CLI_BIN}" != "kubeadp-cli" ]; then
+    rec T195 PASS "skipped (CLI_BIN=${CLI_BIN})"
     return
   fi
   local bin="$BIN_DIR/kubeadp-cli"

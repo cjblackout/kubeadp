@@ -50,7 +50,8 @@ cleanup() {
 trap cleanup EXIT
 
 export HOME="$WORK_DIR/home"
-mkdir -p "$HOME/.config/opencode" "$WORK_DIR/workspace/proj" "$WORK_DIR/state"
+mkdir -p "$HOME/.config/opencode" "$WORK_DIR/workspace/proj" "$WORK_DIR/workspace/projects" "$WORK_DIR/state"
+ln -sf "$WORK_DIR/workspace/proj" "$WORK_DIR/workspace/projects/proj"
 
 git config --global user.email smoke@example.invalid
 git config --global user.name smoke

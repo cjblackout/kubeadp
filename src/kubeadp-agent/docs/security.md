@@ -1,6 +1,6 @@
 # Security
 
-This document specifies the security boundaries, network access controls, credential handling, process isolation, and hardening measures for agent-run.
+This document specifies the security boundaries, network access controls, credential handling, process isolation, and hardening measures for kubeadp-cli.
 
 ## Trust Model
 
@@ -19,13 +19,13 @@ The HTTP API server is independently authenticated at the application layer: the
 
 The `remote-control` subcommand group controls the background daemon of the server's `antigravity` installation (`agy remote-control serve`). When active, this daemon exposes the host machine's `antigravity` instance—which runs with permissions auto-approved—to anyone logged in to the associated Google account on Antigravity (`https://antigravity.google.com`).
 
-Enabling remote control is gated by the `AGENT_RUN_REMOTE_CONTROL` environment variable on the server. `POST /api/v1/remote-control/enable` (`agent-run remote-control enable`) is refused with HTTP 403 (`remote_control_disabled`) unless `AGENT_RUN_REMOTE_CONTROL` is explicitly set to `1` or `true` (case-insensitive). The `disable` and `status` operations remain available without the gate.
+Enabling remote control is gated by the `AGENT_RUN_REMOTE_CONTROL` environment variable on the server. `POST /api/v1/remote-control/enable` (`kubeadp-cli worker --remote <REMOTE> remote-control enable`) is refused with HTTP 403 (`remote_control_disabled`) unless `AGENT_RUN_REMOTE_CONTROL` is explicitly set to `1` or `true` (case-insensitive). The `disable` and `status` operations remain available without the gate.
 
 ## Credential Handling
 
-- **antigravity OAuth state**: Stored under `/home/agent/.gemini/antigravity-cli` on the persistent home volume. The client never transmits credential tokens over the HTTP API during `agent-run auth`; `antigravity` directly writes tokens to the server's filesystem upon receiving the authorization code.
+- **antigravity OAuth state**: Stored under `/home/agent/.gemini/antigravity-cli` on the persistent home volume. The client never transmits credential tokens over the HTTP API during `kubeadp-cli worker auth`; `antigravity` directly writes tokens to the server's filesystem upon receiving the authorization code.
 - **Git credentials**: Read-only GitHub PAT supplied via the `GH_TOKEN` environment variable from Kubernetes secret `gh-kubeadp-token`. Git operations can clone and fetch from repositories but cannot push commits or create remote branches.
-- **Environment extraction**: `agent-run init --from-env <VAR> --to <PATH>` extracts designated environment variables to disk with strict `0600` permissions.
+- **Environment extraction**: `kubeadp-cli worker --remote <REMOTE> init --from-env <VAR> --to <PATH>` extracts designated environment variables to disk with strict `0600` permissions.
 
 ## Isolation Mechanisms
 
@@ -47,4 +47,4 @@ The following practices are recommended to mitigate risk:
 1. Retain strict Kubernetes network policies blocking lateral access from other namespace workloads.
 2. Maintain read-only GitHub token scopes on the server deployment.
 3. Keep Kata VM isolation active to mitigate container escape risks from arbitrary code execution.
-4. Periodically purge old log files containing sensitive code excerpts using `agent-run gc --purge-logs`.
+4. Periodically purge old log files containing sensitive code excerpts using `kubeadp-cli worker --remote <REMOTE> gc --purge-logs`.

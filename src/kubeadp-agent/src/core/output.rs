@@ -5,7 +5,7 @@ use std::io::Write;
 /// Response header carrying the diff fallback note, set by the `diff`
 /// endpoint when there are no uncommitted changes and the returned text is
 /// the committed diff against the base ref. The CLI prints the note to
-/// stderr AFTER the patch on stdout, so `agent-run diff <id> > out.patch`
+/// stderr AFTER the patch on stdout, so `kubeadp-cli job diff <id> > out.patch`
 /// still yields a clean patch.
 pub const DIFF_NOTE_HEADER: &str = "Agent-Run-Diff-Note";
 

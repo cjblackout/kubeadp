@@ -227,7 +227,7 @@ Available container targets:
 
 | Field | Container | Role |
 |-------|-----------|------|
-| `openCodeInit` | `kubeadp-init` | Copies `kubeadp-agent`, `agent-run` and `opencode` from `kubeadpImage` to `/tools` |
+| `openCodeInit` | `kubeadp-init` | Copies `kubeadp-agent`, `kubeadp-cli` and `opencode` from `kubeadpImage` to `/tools` |
 | `contextInit` | `context-init` | Copies ConfigMap content into workspace |
 | `gitInit` | `git-init-*` | Clones Git repositories (all git-init containers) |
 | `repoSync` | `repo-sync` | Init container and sidecar that clone and periodically sync Git contexts |

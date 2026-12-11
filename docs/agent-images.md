@@ -6,8 +6,8 @@ kubeadp provides a **server image** (`kubeadp-agent`) that runs the Agent's work
 
 An Agent Deployment uses:
 
-1. **Server Container** (`kubeadpImage` by default, or `executorImage` when explicitly set): Runs `kubeadp-agent worker` (persistent multi-session worker). By default this is the `kubeadp-agent` image itself, which already contains `kubeadp-agent`, `agent-run` **and** the bundled `opencode` CLI under `/usr/local/bin` — no init container is needed.
-2. **Kubeadp Init Container** (`kubeadpImage`, only when an explicit `executorImage` is set): Copies `kubeadp-agent`, `agent-run` and `opencode` to the shared `/tools` volume so a custom executor image without those binaries can still run the worker.
+1. **Server Container** (`kubeadpImage` by default, or `executorImage` when explicitly set): Runs `kubeadp-agent worker` (persistent multi-session worker). By default this is the `kubeadp-agent` image itself, which already contains `kubeadp-agent`, `kubeadp-cli` **and** the bundled `opencode` CLI under `/usr/local/bin` — no init container is needed.
+2. **Kubeadp Init Container** (`kubeadpImage`, only when an explicit `executorImage` is set): Copies `kubeadp-agent`, `kubeadp-cli` and `opencode` to the shared `/tools` volume so a custom executor image without those binaries can still run the worker.
 3. **OpenCode Init Container** (`agentImage`): **Deprecated and ignored.** Kept only for CRD compatibility; the opencode CLI is bundled into the `kubeadp-agent` image instead.
 4. **Attach Container** (`attachImage`): **Deprecated and ignored.** Job Pods that reference an Agent run `kubeadp job-submit` from the system image.
 
@@ -15,7 +15,7 @@ An Agent Deployment uses:
 
 | Image | Type | Description |
 |-------|------|-------------|
-| `kubeadp-agent` | Server/Worker | Runs `kubeadp-agent worker`; bundles `kubeadp-agent`, `agent-run`, `opencode` (see `docker/kubeadp-agent/`) |
+| `kubeadp-agent` | Server/Worker | Runs `kubeadp-agent worker`; bundles `kubeadp-agent`, `kubeadp-cli`, `opencode` (see `docker/kubeadp-agent/`) |
 | `devbox` | Executor | Universal development environment with Go, Node, Python, kubectl, helm |
 | `echo` | Testing | Minimal Alpine image for E2E testing |
 

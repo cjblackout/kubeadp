@@ -1,7 +1,7 @@
 //! Best-effort cleanup of antigravity (Antigravity CLI) conversation artifacts.
 //!
 //! When a job recorded an antigravity conversation ID (extracted from the agent's
-//! `--json` output), `agent-run clean`/`gc` should also purge that
+//! `--json` output), `kubeadp-cli job clean`/`gc` should also purge that
 //! conversation's artifacts under `~/.gemini/antigravity-cli`:
 //!
 //! - the `conversation_summaries` row in `database/conversation_summary.db`

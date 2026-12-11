@@ -124,8 +124,8 @@ Team reads are computed views over Agents, sessions and jobs (the `agents` subre
 From the CLI:
 
 ```
-kubeoc team ls [-n ns]                 # list teams
-kubeoc team describe <group> [-n ns]   # members, sessions, jobs and health of one team
+kubeadp-cli team ls [-n ns]                 # list teams
+kubeadp-cli team describe <group> [-n ns]   # members, sessions, jobs and health of one team
 ```
 
 ## Migrating peer-group-only setups

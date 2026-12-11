@@ -1,13 +1,13 @@
 # Job Actions & Worker Parity
 
-A `Job` offers, declaratively, everything the `kubeadp-agent` worker job API (and its `agent-run` client) offers: every start option as a spec field, and every control as an action request.
+A `Job` offers, declaratively, everything the `kubeadp-agent` worker job API (and its `kubeadp-cli` client) offers: every start option as a spec field, and every control as an action request.
 
-## `agent-run` / Worker API Parity Table
+## `kubeadp-cli` / Worker API Parity Table
 
-| `agent-run` / Worker Option | `Job.spec` Field | Worker `POST /api/v1/jobs` Field |
+| `kubeadp-cli` / Worker Option | `Job.spec` Field | Worker `POST /api/v1/jobs` Field |
 | --- | --- | --- |
 | `--project` | `spec.project` | `project` |
-| `--git-ref` | `spec.gitRef` | `git_ref` |
+| `--ref` | `spec.gitRef` | `git_ref` |
 | `--model` | `spec.model` | `model` |
 | `--effort` | `spec.effort` (`low\|medium\|high\|max`) | `effort` |
 | `--sandbox` | `spec.sandbox` | `sandbox` |

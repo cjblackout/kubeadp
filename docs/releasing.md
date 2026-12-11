@@ -53,7 +53,7 @@ The `kubeadp-cli` binary (the unified worker/cluster-plane CLI, cargo bin `kubea
 - **Release assets**: On push to `main`, the `cli` job in `.github/workflows/build.yaml` builds the binary natively for `linux/amd64` and `linux/arm64` with the calendar version baked in, and the `release` job attaches `kubeadp-cli-linux-amd64`, `kubeadp-cli-linux-arm64` and a `SHA256SUMS` file as assets to the GitHub Release named after the computed version (the `tag` job creates the tag the release points at). The `release` job is idempotent: a re-run reuses the existing release and replaces its previous assets.
 - **PR builds**: the same job runs, but the binaries are kept only as build artifacts (`kubeadp-cli-amd64`/`kubeadp-cli-arm64`); no GitHub Release is created.
 - **`--version`**: `kubeadp-cli --version` prints the calendar version baked in from the `KUBEADP_CLI_VERSION` environment variable at compile time (`dev` when unset). Release builds and the kubeadp-agent image pass the computed version.
-- **kubeadp-agent image**: the binary is installed on `PATH` next to `agent-run` in the kubeadp-agent image (`docker/kubeadp-agent/Dockerfile`), and `docker/kubeadp-agent/smoke-test.sh` checks it; the image build passes the calendar version as the `KUBEADP_CLI_VERSION` build arg.
+- **kubeadp-agent image**: the binary is installed on `PATH` next to `kubeadp-agent` in the kubeadp-agent image (`docker/kubeadp-agent/Dockerfile`), and `docker/kubeadp-agent/smoke-test.sh` checks it; the image build passes the calendar version as the `KUBEADP_CLI_VERSION` build arg.
 - **Install**: download the two platform binaries (or a single one) from the release assets, verify with `sha256sum -c SHA256SUMS`, and install on `PATH`.
 
 ## Release Steps

@@ -52,7 +52,7 @@ pub fn check_parallel_limit(config: &Config) -> Result<()> {
         return Err(crate::core::error::AgentRunError::invalid(
             "parallel_limit",
             format!(
-                "Cannot start new job: {} job(s) are already running, which reaches the max-parallel limit of {}. Running jobs: {}. Wait for jobs to finish ('agent-run wait <id>'), or raise the limit (--max-parallel / AGENT_RUN_MAX_PARALLEL / max_parallel in config.toml).",
+                "Cannot start new job: {} job(s) are already running, which reaches the max-parallel limit of {}. Running jobs: {}. Wait for jobs to finish ('kubeadp-cli job wait <id>'), or raise the limit (--max-parallel / AGENT_RUN_MAX_PARALLEL / max_parallel in config.toml).",
                 running.len(),
                 config.max_parallel,
                 running.join(", ")
@@ -784,7 +784,7 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
         JobMetadata::log_path(&config.state_root, &job_id).display()
     ));
     output.push_out(format!(
-        "Run 'agent-run status {}' or 'agent-run tail {}' to monitor.",
+        "Run 'kubeadp-cli job status {}' or 'kubeadp-cli job tail {}' to monitor.",
         job_id, job_id
     ));
 

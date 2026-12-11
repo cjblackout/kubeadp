@@ -289,7 +289,7 @@ kubectl get jobs -n kubeadp-system -w
 kubectl describe job update-deps -n kubeadp-system
 
 # View job logs via CLI
-kubeoc job logs update-deps -n kubeadp-system -f
+kubeadp-cli job logs update-deps -n kubeadp-system
 
 # View job logs via kubectl
 kubectl logs $(kubectl get job update-deps -n kubeadp-system -o jsonpath='{.status.podName}') -c agent -n kubeadp-system
@@ -349,7 +349,7 @@ kubectl get jobs -n kubeadp-system --field-selector status.phase=Failed
 kubectl get job <job-name> -n kubeadp-system -o jsonpath='{.status.conditions}' | jq .
 
 # View Job pod logs
-kubeoc job logs <job-name> -n kubeadp-system
+kubeadp-cli job logs <job-name> -n kubeadp-system
 
 # Describe Job for events
 kubectl describe job <job-name> -n kubeadp-system
@@ -364,7 +364,7 @@ to only flag stalls. Check `status.stall` for the attempt history.
 
 ```bash
 # Check Agent status
-kubeoc get agents -n kubeadp-system
+kubeadp-cli get agents -n kubeadp-system
 
 # Check Deployment
 kubectl get deployment -n kubeadp-system -l kubeadp.io/agent

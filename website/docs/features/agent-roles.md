@@ -90,7 +90,7 @@ the `kubeadp.io/session-name` label; creating a session with a name that already
 the same orchestrator answers `409 Conflict`. All sessions of one orchestrator share its
 workspace, so their names must not collide there — this is what per-agent naming guarantees.
 
-A **stop** persists: stopping a session (dashboard or `kubeoc session stop`, the sessions
+A **stop** persists: stopping a session (dashboard or `kubeadp-cli session stop`, the sessions
 API) records the desired state, and the supervisor does not respawn the session after a
 crash or an orchestrator restart until it is started again.
 
@@ -115,7 +115,7 @@ spec:
 
 The members of a namespace's `team` group share the Secret `kubeadp-group-team` (API token and jobset root key). It is created by the first member, owned by all members and deleted with the last one. An Agent that joins a group drops its own `<agent>-kubeadp` Secret. Every member can authenticate to every other member, so group only Agents that trust each other.
 
-A session of the orchestrator then starts jobs on a worker with `agent-run --remote http://<worker>.<namespace>.svc:4096 start ...`. The sandbox hides the API token from the session by default; grant it team access with `grants.team: true` (see below), which adds the read-only API token file (`/etc/kubeadp/api-token`, the mount path of the Agent's Secret — never the jobset root key file) to `roPaths` and passes `KUBEADP_API_TOKEN_FILE` in `env`. Jobs on the workers send A2A messages to the orchestrator because both verify the same jobset keys.
+A session of the orchestrator then starts jobs on a worker with `kubeadp-cli job --remote http://<worker>.<namespace>.svc:4096 start ...`. The sandbox hides the API token from the session by default; grant it team access with `grants.team: true` (see below), which adds the read-only API token file (`/etc/kubeadp/api-token`, the mount path of the Agent's Secret — never the jobset root key file) to `roPaths` and passes `KUBEADP_API_TOKEN_FILE` in `env`. Jobs on the workers send A2A messages to the orchestrator because both verify the same jobset keys.
 
 ### Team status
 
@@ -167,7 +167,7 @@ The controller recreates it with fresh credentials the next reconcile, kicks the
 
 ### Adopted jobs
 
-Jobs that an orchestrator session starts on a worker (via `agent-run --remote ... start`) live only in the worker's state, invisible to the dashboard, quota, retention, `kubectl` and RBAC. For every worker Agent whose peer group contains an orchestrator, the controller lists the worker's jobs every 30 seconds and creates a `Job` for each one that has no `Job` yet:
+Jobs that an orchestrator session starts on a worker (via `kubeadp-cli job --remote ... start`) live only in the worker's state, invisible to the dashboard, quota, retention, `kubectl` and RBAC. For every worker Agent whose peer group contains an orchestrator, the controller lists the worker's jobs every 30 seconds and creates a `Job` for each one that has no `Job` yet:
 
 ```yaml
 apiVersion: kubeadp.io/v1alpha1
@@ -223,14 +223,14 @@ GET /api/v1/namespaces/{ns}/teams/{group}  # one team (its members, sessions, jo
 From the CLI:
 
 ```
-kubeoc team ls [-n ns]                 # list teams
-kubeoc team describe <group> [-n ns]   # members, sessions, jobs and health of one team
-kubeoc session ls|get|start|stop|restart|logs <name> [-n ns]   # manage an AgentSession
+kubeadp-cli team ls [-n ns]                 # list teams
+kubeadp-cli team describe <group> [-n ns]   # members, sessions, jobs and health of one team
+kubeadp-cli session ls|get|start|stop|restart|logs <name> [-n ns]   # manage an AgentSession
 ```
 
 ### Which jobset a job presents
 
-A job holds the jobsets of its credential file: its own default jobset and, when an agent started it, the starter's default jobset. A start that names a jobset (`--jobset`, `jobset_id`) needs the starter's creator proof, which `agent-run` inside a session sends from its own credential file; the API token alone is refused with `403 jobset_creator_required` and only makes the job a member of its own default jobset. So start jobs from a session without `--jobset`: the job joins the session's jobset automatically.
+A job holds the jobsets of its credential file: its own default jobset and, when an agent started it, the starter's default jobset. A start that names a jobset (`--jobset`, `jobset_id`) needs the starter's creator proof, which `kubeadp-cli` inside a session sends from its own credential file; the API token alone is refused with `403 jobset_creator_required` and only makes the job a member of its own default jobset. So start jobs from a session without `--jobset`: the job joins the session's jobset automatically.
 
 When the job messages another agent, `mcp-a2a` presents one of its jobsets. A recipient on another pod cannot be recognised from the sender's own registry, so the credentials are tried in order until the peer accepts one: a jobset the sender knows the recipient in, then the starter's, then the job's own default. A refused credential is not counted against the recipient's message budget. A peer that answers `authentication required` for every jobset has a different root key (see peer groups above) or no row for the starter's jobset.
 
@@ -254,7 +254,7 @@ Opening a session's section on the Agent page shows a **terminal cockpit** that 
 - **Tabs.** The cockpit also hosts the ring **Log** (manual refresh), the **Message** form, and a **Config** view rendering the session spec, `status.configHash`, and conditions.
 - **One section open at a time.** Expanding one session collapses the others, which disconnects their terminals; only the open section has a live terminal attached. Orchestrator Agents hide the worker pod-shell terminal tab (workers keep it).
 
-From the command line, `kubeoc session attach <session-name> [-n ns] [--rw] [--server URL]` attaches the same terminal over WebSocket using the kubeconfig bearer token (Ctrl-] detaches).
+From the command line, `kubeadp-cli session attach <session-name> [-n ns] [--server URL]` attaches the same terminal over WebSocket using the kubeconfig bearer token (Ctrl-] detaches).
 
 ## Access control
 

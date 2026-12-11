@@ -12,11 +12,11 @@ implemented.
 ### 1.1 Purpose
 `kubeadp-agent` is one Cargo package unifying the job model (Git-worktree-isolated
 agent runs, process supervision, Hindsight memory), the engine layer (one trait in
-front of every agent harness), the session supervisor (PTY sessions with an
-agent-run-compatible REST API), the per-pod state store (one SQLite database),
+front of every agent harness), the session supervisor (PTY sessions with a
+worker-compatible REST API), the per-pod state store (one SQLite database),
 jobset messaging (authenticated agent-to-agent messaging over the A2A protocol,
-`mcp-a2a`), the process sandbox, and the remote CLI (`agent-run`). It ships two
-binaries — `kubeadp-agent` and `agent-run` —
+`mcp-a2a`), the process sandbox, and the remote CLI (`kubeadp-cli`). It ships two
+binaries — `kubeadp-agent` and `kubeadp-cli` —
 from one image; the long-lived roles are selected by `KUBEADP_ROLE` or subcommands.
 
 ### 1.2 Roles
@@ -37,7 +37,7 @@ from one image; the long-lived roles are selected by `KUBEADP_ROLE` or subcomman
 | Feature | Effect |
 |---|---|
 | `default` | `["cli","server","engine"]` |
-| `cli` | `cli` client module (ureq) and `agent-run` dispatch |
+| `cli` | `cli` client module (ureq) and `kubeadp-cli` dispatch |
 | `server` | shared axum `/api/v1` server, `orchestrate`, `worker` |
 | `engine` | engine layer (implies `server`) |
 | `a2a` | jobset messaging: A2A modules of `core`, per-role sinks, `mcp-a2a`, `a2a-hook` (implies `server`, `engine`) |
@@ -52,7 +52,7 @@ The library crate name is `kubeadp_agent`.
 | `engine` | `Engine` trait, registry and selection, capability tables, emulation (interrupt/pause/fork/compact/revert/todo), run model, error mapping, the `antigravity` and `claude` engines |
 | `orchestrate` | session supervisor (PTY, backoff, readiness, sessions API, session message sink) |
 | `worker` | job daemon: entry, supervision, antigravity home and plugin, job message sink |
-| `cli` | remote CLI client modules for `agent-run` |
+| `cli` | remote CLI client modules for `kubeadp-cli` |
 | `sandbox` | process sandboxing (gvisor/kata/runc backends, policy, relay, path hiding, secret channel, exit codes) |
 | `config_file` | TOML ↔ environment mapping |
 | `mcp_a2a` | `mcp-a2a` stdio MCP server (the agent's sending and receiving tools) |
@@ -123,7 +123,7 @@ The kill/control path signals only after a PID sanity check: the process must
 be alive, its documented start time must match, and its `/proc` command line or
 executable must look like a launch target of the job's engine (`antigravity`, the
 `claude` harness), the always-on `sandbox-exec` wrapper, or the
-`agent-run`/`kubeadp-agent` launcher. This identity check is re-performed
+`kubeadp-agent` launcher. This identity check is re-performed
 immediately before every signal, including before escalating to SIGKILL. A
 recycled or unrelated PID is never signalled, and a finished job whose PID was
 recycled reports not-running (exit `0`), never `killed`.
@@ -370,7 +370,7 @@ and secrets.
 
 ### 3.2 antigravity engine (`"antigravity"`)
 - **Job mode** delegates to the core commands and runner: byte-identical job
-  bodies to the plain `agent-run` path, the same status taxonomy (137/143
+  bodies to the plain `kubeadp-cli` path, the same status taxonomy (137/143
   exit-code mapping), the same sandbox wrapping and launch handshake. Flags:
   `--dangerously-skip-permissions`, `--mode <mode>`, `--output-format
   stream-json`, `--model <model>`, `--effort <effort>`, `--sandbox` (when
@@ -1115,8 +1115,9 @@ on the jobset identity (§5.6.1 → `403 jobset_route_forbidden`).
 
 Per engine:
 - **antigravity** — the OAuth device flow manager (`core/auth.rs`): spawns
-  `<antigravity> --print agent-run auth`, waits for its HTTPS URL, accepts the pasted
-  code on the child PTY, and records the provider credentials
+  `<antigravity> --print "agent-run auth"` (the antigravity print-mode argument,
+  which makes it print its HTTPS URL to stdout), waits for that URL, accepts the
+  pasted code on the child PTY, and records the provider credentials
   (`~/.gemini/oauth_creds.json` etc.). `auth_status` reports whether valid
   credentials already exist in the home; `auth_start` answers
   `{"authenticated":true,...}` when they do (no-op) and parks a URL/code flow
@@ -1192,7 +1193,7 @@ accepted on an A2A route (§7.5).
 In the mesh design (§7), an agent (a session, or a job running under the mesh)
 controls the jobs it started without the API bearer: it presents its own
 ServiceAccount token (audience `kubeadp-mesh`, §7.3) in `Authorization: Bearer`
-instead of the operator bearer or the legacy jobset headers. `agent-run` inside
+instead of the operator bearer or the legacy jobset headers. `kubeadp-cli` inside
 an agent uses its projected SA token file (§7.3, §11.2) whenever no readable
 API token file exists.
 - The token is verified by the hosting pod (offline, against the mirrored
@@ -1237,8 +1238,8 @@ headers:
 `agent_state{status="<label>"}` (jobs by status / sessions by state, grouped
 deterministically), `agent_requests_total{class="<2xx|3xx|4xx|5xx>"}`.
 
-### 5.8 Remote CLI (`agent-run`)
-`agent-run` dispatches to the same core commands as the server:
+### 5.8 Remote CLI (`kubeadp-cli`)
+`kubeadp-cli` dispatches to the same core commands as the server:
 `init`, `start`, `status`, `log`, `tail`, `diff`, `list`, `projects`, `info`,
 `models`, `quota`, `clean`, `kill`, `retry`, `repair`, `gc`, `wait`, `result`,
 `review`, `commit`, `files`, `cat`, `discard`, `export`, `auth`, `cancel`,
@@ -1250,7 +1251,7 @@ formats include `json` (keys incl. `elapsed_seconds`,
 `stream-json`. `GET /api/v1/quota` (`?fresh=false` default: cached snapshots only; `?fresh=true`:
 runs the same rate-limited 1/5s provider refresh as `POST /api/v1/quota/refresh`
 and returns the refreshed snapshots with `decision.refreshed: true`).
-`agent-run quota` parses the unified `GET /api/v1/quota`
+`kubeadp-cli quota show` parses the unified `GET /api/v1/quota`
 snapshot/decision JSON (rendering the `GROUP / LIMIT / REMAINING / RESETS (UTC) / IN`
 table, `pacing:`/`warning:` lines, and `decision:` summary, or passing the raw JSON
 through with `--json`), falling back to legacy `CommandOutput` for older workers.
@@ -1351,7 +1352,7 @@ Admission is evaluated by `core/quota/policy.rs::admit` before `start` and `retr
   `stale_after_secs` (`21600`), `on_stale` (`allow`), `opencode_tap` (`true`),
   `probe_opencode` (`true`), and `budgets.{five_hour_tokens, five_hour_cost_usd,
   weekly_tokens, weekly_cost_usd}`.
-- **CLI (`agent-run quota`)**: renders the `GROUP / LIMIT / REMAINING / RESETS (UTC) / IN`
+- **CLI (`kubeadp-cli quota show`)**: renders the `GROUP / LIMIT / REMAINING / RESETS (UTC) / IN`
   table, `pacing:` / `warning:` lines, `source:` notes, and
   `decision: mode=<mode>, can_use=<x.x>%, allowed=<bool> [(<reasons>)]`, or
   raw JSON with `--json` (falling back to legacy `CommandOutput` for older
@@ -1633,7 +1634,7 @@ command verbatim; empty element = `.`; fallback
    `jobs:start` on the target worker, then adds the member and **pushes the
    bundle delta synchronously before the new principal's first message** (fail
    closed on timeout). There is **no creator proof** and no local creator row:
-   a member cannot add members by itself. `agent-run start` run inside an
+   a member cannot add members by itself. `kubeadp-cli job start` run inside an
    agent presents the agent's own mesh token (§7.3); `--jobset`/
    `KUBEADP_JOBSET` may only name that jobset.
 4. **REST start**: `POST /api/v1/jobs` with `jobset_id` requires the caller's
@@ -2069,7 +2070,7 @@ having to read a mailbox.
   sent INLINE in an A2A message — at most `MAX_INGRESS_TEXT_BYTES` (7536
   bytes) of text; a larger inline payload is refused by `send_message` with
   an error naming the limit, never silently truncated; (b) anything larger:
-  the orchestrator collects each job's result (`agent-run diff`) and combines
+  the orchestrator collects each job's result (`kubeadp-cli job diff`) and combines
   it — an agent tells the orchestrator by A2A that a part is ready ONLY when
   it needs it combined (that is a hand-over request, not a status update).
 - **Idle and terminal peers**: a message to a job whose turn has ended stays
@@ -2387,7 +2388,7 @@ values are SHA-256-hashed on read and never logged.
 | `KUBEADP_A2A_INBOX_TOKEN` | `a2a-hook`, `mcp-a2a` | per-run bearer token for the pod-local inbox API (§7.14); derived host-side, set by the launcher only |
 | `KUBEADP_A2A_INBOX_URL` | `a2a-hook`, `mcp-a2a` | pod-local inbox API base URL, default `http://127.0.0.1:8002` (§7.14); set by the launcher only |
 | `KUBEADP_A2A_ECHO` | `a2a-hook`, `mcp-a2a` | user-visible A2A echo (`1`/`0`, the resolved `a2a_echo`, §7.14.1); set by the launcher only |
-| `KUBEADP_JOBSET` | `agent-run start` | jobset to join; may only name the caller's own default jobset (§7.2) |
+| `KUBEADP_JOBSET` | `kubeadp-cli job start` | jobset to join; may only name the caller's own default jobset (§7.2) |
 | `AGENT_ORCHESTRATE_ANTIGRAVITY_PATH` | orchestrator | antigravity binary for antigravity sessions |
 | `KUBEADP_INSTRUCTIONS_SESSIONS_DIR` | both roles | sessions base for the per-session / per-project instruction files (`<name>.md` / `<project>.md`), default `/etc/kubeadp-agent/instructions/sessions`; env-only, no config-file key (§4.10) |
 | `KUBEADP_ANTIGRAVITY_HOME` | worker/sandbox | override for antigravity home directory |
@@ -2522,7 +2523,7 @@ A2A routes).
 
 ### 11.1 One image, two roles
 A single image `ghcr.io/cjblackout/kubeadp-agent` serves both roles,
-built with features `a2a` (plus `cli,server`), containing `kubeadp-agent` and `agent-run` and
+built with features `a2a` (plus `cli,server`), containing `kubeadp-agent` and `kubeadp-cli` and
 the engine harnesses (`claude`, `antigravity` at `/usr/local/libexec/agy`, `ttyd`,
 `tini`). `KUBEADP_ROLE` invalid exits 2. Every on-main image build bumps the
 single `kubeadp-agent` version key and rewrites the worker's image line; the
@@ -2690,7 +2691,7 @@ automated coverage of §12.2.
 The image smoke test (as image user, no root, no network, per-command timeout)
 must verify: role dispatcher exit 2 on an invalid role; `--version`/exec of
 claude, node, npm, npx, tini, ttyd, git, curl, gcc, make, pkg-config, antigravity,
-`agent-run`; `kubeadp-agent orchestrator --help`; a bounded worker-API boot answering
+`kubeadp-cli`; `kubeadp-agent orchestrator --help`; a bounded worker-API boot answering
 `/healthz`; ttyd serving HTTP; a dangling-symlink scan of the image paths.
 
 ### 12.6 Engine conformance suite

@@ -3654,25 +3654,25 @@ mod tests {
         assert_typed(
             "parallel_limit",
             ErrorKind::Invalid,
-            "Cannot start new job: 3 job(s) are already running, which reaches the max-parallel limit of 3. Running jobs: a, b, c. Wait for jobs to finish ('agent-run wait <id>'), or raise the limit (--max-parallel / AGENT_RUN_MAX_PARALLEL / max_parallel in config.toml).",
+            "Cannot start new job: 3 job(s) are already running, which reaches the max-parallel limit of 3. Running jobs: a, b, c. Wait for jobs to finish ('kubeadp-cli job wait <id>'), or raise the limit (--max-parallel / AGENT_RUN_MAX_PARALLEL / max_parallel in config.toml).",
             400,
         );
         assert_typed(
             "job_running",
             ErrorKind::Invalid,
-            "Cannot retry job 'x': job is currently running (PID 123). Terminate it first using 'agent-run kill x'.",
+            "Cannot retry job 'x': job is currently running (PID 123). Terminate it first using 'kubeadp-cli job kill x'.",
             400,
         );
         assert_typed(
             "job_running",
             ErrorKind::Invalid,
-            "Job 'x' is still running (PID 123). Use 'agent-run wait x' or 'agent-run tail x' first.",
+            "Job 'x' is still running (PID 123). Use 'kubeadp-cli job wait x' or 'kubeadp-cli job tail x' first.",
             400,
         );
         assert_typed(
             "selection_matched_nothing",
             ErrorKind::Invalid,
-            "Nothing to commit: the selection matched no changes in wt (check the --only/--exclude paths against `agent-run diff x --stat`)",
+            "Nothing to commit: the selection matched no changes in wt (check the --only/--exclude paths against `kubeadp-cli job diff x --stat`)",
             400,
         );
         assert_typed(

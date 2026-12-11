@@ -6,7 +6,7 @@ The default devbox executor image already includes the **Docker CLI** (`docker-c
 
 ## How It Works
 
-With the default setup the server container runs `kubeadp-agent worker` from the `kubeadp-agent` image. When you set an explicit `executorImage` (for example a devbox image), a `kubeadp-init` init container copies `kubeadp-agent`, `agent-run` and `opencode` to `/tools`, and the executor container runs `/tools/kubeadp-agent worker`. In both cases the controller sets the container's `Command` explicitly, which **overrides any Dockerfile `ENTRYPOINT`**.
+With the default setup the server container runs `kubeadp-agent worker` from the `kubeadp-agent` image. When you set an explicit `executorImage` (for example a devbox image), a `kubeadp-init` init container copies `kubeadp-agent`, `kubeadp-cli` and `opencode` to `/tools`, and the executor container runs `/tools/kubeadp-agent worker`. In both cases the controller sets the container's `Command` explicitly, which **overrides any Dockerfile `ENTRYPOINT`**.
 
 This means you cannot simply set `ENTRYPOINT` to a dockerd startup script. Instead, the recommended approach is a **lazy-init wrapper** — a script that replaces the `docker` binary and transparently starts `dockerd` on first use. This works with both Agent Deployments and Job Pods without any controller code changes.
 

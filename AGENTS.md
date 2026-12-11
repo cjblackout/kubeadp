@@ -56,7 +56,7 @@ A `Job` is bound one to one to a job on its Agent's `kubeadp-agent` worker, and 
 
 `Agent.spec.role` is `worker` (default; runs `kubeadp-agent worker`, the job API) or `orchestrator` (runs `kubeadp-agent orchestrate`; supervises interactive sessions, A2A, optional ttyd and preview ports; configured by `spec.orchestrator`). `role` is immutable. `AgentSession` resources exist on orchestrator Agents only; when the daemon advertises `sessions.apply` in `Agent.status.worker.features`, `AgentSessionReconciler` applies and deletes sessions live via the daemon API (rolling the pod only for `spec.repo` or `spec.instructions` changes), whereas older daemons fall back to the orchestrator ConfigMap (`orchestrator.go`, `orchestrator_reconcile.go`).
 
-The session terminal cockpit (dashboard session page + `kubeoc session attach`) attaches over WebSocket to `GET /api/v1/namespaces/{ns}/agentsessions/{name}/terminal` (`agentsessions/terminal` subresource; `get` for read-only, `update` additionally for read-write). The server handler (`agentsession_terminal_handler.go`) bridges to the orchestrator's `/api/v1/sessions/{name}/attach` endpoint with the Agent's bearer token, forwarding binary (terminal) and text (state/resize/error) frames both ways.
+The session terminal cockpit (dashboard session page + `kubeadp-cli session attach`) attaches over WebSocket to `GET /api/v1/namespaces/{ns}/agentsessions/{name}/terminal` (`agentsessions/terminal` subresource; `get` for read-only, `update` additionally for read-write). The server handler (`agentsession_terminal_handler.go`) bridges to the orchestrator's `/api/v1/sessions/{name}/attach` endpoint with the Agent's bearer token, forwarding binary (terminal) and text (state/resize/error) frames both ways.
 
 ### Worker status, conditions, instructions and mount visibility
 
@@ -75,7 +75,7 @@ The session terminal cockpit (dashboard session page + `kubeoc session attach`) 
 - **agentRef or templateRef** - Job must reference exactly one: an Agent (persistent) or AgentTemplate (ephemeral)
 - **No Batch/BatchRun** - Use Helm/Kustomize (Kubernetes-native approach)
 - **CronJob** - Scheduled job execution (CronJob:Job = CronJob:Job). Creates Jobs on cron schedule with concurrency policy, maxRetainedJobs (blocks creation, does NOT delete), and manual trigger support
-- **Single-container server**: The Agent Deployment's server container runs the `kubeadp-agent` image (which bundles the `kubeadp-agent` binary, `agent-run` and the `opencode` CLI) with `kubeadp-agent worker` (for `spec.role: worker`, default) or `kubeadp-agent orchestrator` (for `spec.role: orchestrator`, with `AGENT_ORCHESTRATE_CONFIG=/etc/agent-orchestrate/config.json`). Git contexts are synced by `kubeadp-agent repo-sync` (`/etc/kubeadp-agent/repo-sync.toml`). When an explicit `executorImage` is set, a `kubeadp-init` container copies those three binaries from `kubeadpImage` to `/tools` and the worker reads them from there.
+- **Single-container server**: The Agent Deployment's server container runs the `kubeadp-agent` image (which bundles the `kubeadp-agent` binary, `kubeadp-cli` and the `opencode` CLI) with `kubeadp-agent worker` (for `spec.role: worker`, default) or `kubeadp-agent orchestrator` (for `spec.role: orchestrator`, with `AGENT_ORCHESTRATE_CONFIG=/etc/agent-orchestrate/config.json`). Git contexts are synced by `kubeadp-agent repo-sync` (`/etc/kubeadp-agent/repo-sync.toml`). When an explicit `executorImage` is set, a `kubeadp-init` container copies those three binaries from `kubeadpImage` to `/tools` and the worker reads them from there.
 
 ### Context System
 
@@ -111,7 +111,7 @@ Agent always creates a Deployment + Service running `kubeadp-agent worker`. Supp
 
 ### Agent Share Link
 
-Agents support shareable terminal links for users without Kubernetes credentials. When `spec.share.enabled: true`, the controller generates a cryptographic token (32-byte, base64url) stored in a Secret `{agent-name}-share`. The server exposes a standalone terminal page at `/s/{token}` outside the auth middleware. Options: `expiresAt` (expiry time), `allowedIPs` (CIDR allowlist). CLI: `kubeoc agent share/unshare`.
+Agents support shareable terminal links for users without Kubernetes credentials. When `spec.share.enabled: true`, the controller generates a cryptographic token (32-byte, base64url) stored in a Secret `{agent-name}-share`. The server exposes a standalone terminal page at `/s/{token}` outside the auth middleware. Options: `expiresAt` (expiry time), `allowedIPs` (CIDR allowlist). CLI: `kubeadp-cli agent share/unshare`.
 
 ### REST API authorization and login
 
@@ -251,7 +251,7 @@ Helm flag `--set server.enabled=true` deploys the UI server. Port is configured 
 
 ### Agent Images
 
-The server/worker runs the `kubeadp-agent` image (see `docker/kubeadp-agent/`), which bundles the `kubeadp-agent` binary, `agent-run` and the `opencode` CLI. `agents/` holds the executor images (`devbox/`, `echo/`).
+The server/worker runs the `kubeadp-agent` image (see `docker/kubeadp-agent/`), which bundles the `kubeadp-agent` binary, `kubeadp-cli` and the `opencode` CLI. `agents/` holds the executor images (`devbox/`, `echo/`).
 
 ```bash
 make agent-build AGENT=devbox     # Build an executor agent locally (Kind)
@@ -263,12 +263,8 @@ docker build -f docker/kubeadp-agent/Dockerfile -t kubeadp-agent .  # Build the 
 ```
 api/v1alpha1/             # CRD type definitions (agent_types.go, job_types.go, cronjob_types.go, agentsession_types.go, orchestrator_types.go, worker_types.go, config_types.go, agenttemplate_types.go, context_types.go, skill_types.go, project_types.go, quota_types.go, registry_types.go, team_types.go)
 cmd/kubeadp/         # Unified binary (controller, server, git-init, context-init, url-fetch, plugin-init, job-submit)
-cmd/kubeoc/               # CLI client (kubeoc get agents, kubeoc agent attach, etc.)
-src/kubeadp-agent/        # Rust agent workspace: kubeadp-agent (worker/orchestrator server), agent-run (worker CLI), kubeadp-cli (unified CLI: cluster-plane reads, config/auth contexts), mcp-a2a tools; docker/kubeadp-agent/ builds the image
+src/kubeadp-agent/        # Rust agent workspace: kubeadp-agent (worker/orchestrator server), kubeadp-cli (unified CLI: worker-plane job commands, cluster-plane reads, config/auth contexts), mcp-a2a tools; docker/kubeadp-agent/ builds the image
 internal/controller/      # Reconcilers (job_controller, job_lifecycle, job_actions, job_sync, job_state, job_adoption, job_submit_pod, job_scheduling, agent_controller, agent_server_pod, agent_state, agentsession_controller, agentsession_apply, agenttemplate_controller, cronjob_controller, registry_controller, project_controller, project_external, quota_gate, team_controller, team_status, pod_builder, server_builder, orchestrator, orchestrator_reconcile, repo_sync, worker_config, worker_sync, mount_visibility, context_processor, skill_processor, template_merge, share, heartbeat, hindsight, stall_policy, resilience, auditor, config_resolver, git_host_auth, metrics)
-api/v1alpha1/             # CRD type definitions (agent_types.go, job_types.go, cronjob_types.go, agentsession_types.go, orchestrator_types.go, worker_types.go, config_types.go, agenttemplate_types.go, context_types.go, skill_types.go)
-cmd/kubeadp/         # Unified binary (controller, server, git-init, context-init, url-fetch, plugin-init, job-submit)
-cmd/kubeoc/               # CLI client (kubeoc get agents, kubeoc agent attach, etc.)
 internal/controller/      # Reconcilers (job_controller, job_lifecycle, job_actions, job_sync, agent_controller, agentsession_controller, agenttemplate_controller, cronjob_controller, registry_controller, pod_builder, server_builder, orchestrator, repo_sync, worker_config, worker_sync, context_processor, skill_processor, template_merge, share, heartbeat, metrics)
 internal/kubeadp/         # Typed Go client of the kubeadp-agent worker API (jobs, runs, sessions, A2A) with a fake worker for tests
 internal/server/          # REST API: handlers/, authz.go (default-deny route table, one RBAC resource/verb/subresource per route), middleware/ (TokenReview auth), oidc/ (external OIDC login)
@@ -303,9 +299,9 @@ docs/                     # Documentation
 - [ ] `internal/server/handlers/` — New handler file
 - [ ] `internal/server/types/types.go` — New request/response types
 
-**4. CLI Layer (`kubeoc`)**
-- [ ] `cmd/kubeoc/` — New/modified subcommands (e.g., `kubeoc get <resource>`, `kubeoc <resource> <action>`)
-- [ ] `cmd/kubeoc/main.go` — Register new subcommand if adding a top-level command
+**4. CLI Layer (`kubeadp-cli`)**
+- [ ] `src/kubeadp-agent/src/cli/` — New/modified subcommands (e.g., `kubeadp-cli get <resource>`, `kubeadp-cli job <action>` in `kubeadp_cli.rs` / `cli_def.rs`)
+- [ ] `src/kubeadp-agent/src/cli/client.rs` — Worker-plane execution for new verbs
 
 **5. UI Layer**
 - [ ] `ui/src/pages/` — New page components (List / Detail / Create)
@@ -390,7 +386,7 @@ Three-tier strategy: unit (`make test`), integration (`make integration-test`, u
 
 Two suites cover everything kubeadp does end to end and run against the deployed system (production) after every deploy and before a release is called done:
 
-- `tests/stress/` (`tests/stress/run.sh`): the stress test. It talks to the cluster with `kubectl`, to the operator REST API with a bearer token and to the workers through the operator. It covers every CRD (valid and invalid objects, defaults, immutability), every Agent role and lifecycle (worker, orchestrator, suspend, standby, persistence, restarts), every Job option and every Job action, CronJobs, AgentTemplates, Registries, Projects, Teams, Sessions (apply, update, delete, terminal handshake), quota (start-rate and provider, audit/warn/strict, refresh only on demand), A2A, the full REST route table with every role level (default-deny, per-namespace, per-subresource), `kubeoc`/`kubeadp-cli`, sandbox hardening, security headers and trusted proxies, resilience (controller and agent pod kills, lost and self-terminated jobs converge) and an engine parity matrix (every worker endpoint against every engine; an endpoint that works for one engine and shells out to another engine's binary fails the test).
+- `tests/stress/` (`tests/stress/run.sh`): the stress test. It talks to the cluster with `kubectl`, to the operator REST API with a bearer token and to the workers through the operator. It covers every CRD (valid and invalid objects, defaults, immutability), every Agent role and lifecycle (worker, orchestrator, suspend, standby, persistence, restarts), every Job option and every Job action, CronJobs, AgentTemplates, Registries, Projects, Teams, Sessions (apply, update, delete, terminal handshake), quota (start-rate and provider, audit/warn/strict, refresh only on demand), A2A, the full REST route table with every role level (default-deny, per-namespace, per-subresource), `kubeadp-cli`, sandbox hardening, security headers and trusted proxies, resilience (controller and agent pod kills, lost and self-terminated jobs converge) and an engine parity matrix (every worker endpoint against every engine; an endpoint that works for one engine and shells out to another engine's binary fails the test).
 - `tests/ui/` (Playwright, `cd tests/ui && npx playwright test`): the same coverage through the dashboard, desktop and mobile, light and dark: every page, tab, button, dropdown and form (valid and invalid input), every empty, loading and error state (simulated with route interception), terminals, theme switch, console and network error budgets, accessibility and colour contrast (axe), link crawl, wording lint (no internal terms such as `spec.`, `daemon`, `peerGroup`, `kubeopencode` in user-facing text) and per-page screenshots compared with the committed baselines.
 
 Rules:

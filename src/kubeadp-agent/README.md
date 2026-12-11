@@ -1,6 +1,6 @@
 # kubeadp-agent
 
-Unified agent execution stack. It provides a process supervisor and REST API (`orchestrator`), a background job execution daemon (`worker`), a remote command-line interface (`agent-run`), an execution engine abstraction layer, and container-level process sandboxing.
+Unified agent execution stack. It provides a process supervisor and REST API (`orchestrator`), a background job execution daemon (`worker`), a remote command-line interface (`kubeadp-cli`), an execution engine abstraction layer, and container-level process sandboxing.
 
 ## Module Layout
 
@@ -9,7 +9,7 @@ Unified agent execution stack. It provides a process supervisor and REST API (`o
 | `core` | Execution engine, Git worktree isolation, SQLite persistence, shared axum HTTP server, and A2A protocol support | `server` for `core::server`, `a2a` for `core::a2a` |
 | `orchestrate` | Interactive session supervisor and REST management API | `server` |
 | `worker` | Background job execution API daemon | `server` |
-| `cli` | Remote HTTP command-line client (`agent-run`) | `cli` |
+| `cli` | Remote HTTP command-line client (`kubeadp-cli`) | `cli` |
 | `engine` | Pluggable engine layer (`Engine` trait, capability registry, emulation layer, and run-control routes) | `engine` (implies `server`) |
 | `sandbox` | Container-level process isolation (`sandbox-exec`, `sandbox-probe`, `relay-inner`, `relay-connect`) | Built unconditionally |
 
@@ -21,7 +21,7 @@ The package provides the following binaries:
   - `KUBEADP_ROLE=orchestrator` or subcommand `orchestrator`: Runs the session supervisor and management API.
   - `KUBEADP_ROLE=worker` or subcommand `worker`: Runs the background job API daemon.
   - An unset or invalid `KUBEADP_ROLE` exits with code 2.
-- `agent-run`: Remote CLI client communicating with the API daemon over HTTP.
+- `kubeadp-cli`: Remote CLI client communicating with the API daemon over HTTP.
 
 ### Subcommands
 
@@ -193,22 +193,22 @@ kubeadp-agent
 
 Start a background job via the remote CLI:
 ```bash
-agent-run --remote http://<worker-api>:8002 start project-a "Update documentation"
+kubeadp-cli job --remote http://<worker-api>:8002 start project-a "Update documentation"
 ```
 
 Select an explicit execution engine:
 ```bash
-agent-run --remote http://<worker-api>:8002 start --engine antigravity project-a "Run test suite"
+kubeadp-cli job --remote http://<worker-api>:8002 start --engine antigravity project-a "Run test suite"
 ```
 
 Monitor job status:
 ```bash
-agent-run --remote http://<worker-api>:8002 status <job-id>
+kubeadp-cli job --remote http://<worker-api>:8002 status <job-id>
 ```
 
 Tail job execution logs:
 ```bash
-agent-run --remote http://<worker-api>:8002 tail <job-id>
+kubeadp-cli job --remote http://<worker-api>:8002 tail <job-id>
 ```
 
 Inspect sandbox status on a host:

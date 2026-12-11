@@ -23,7 +23,7 @@ pub fn run(config: &Config, args: &CleanArgs) -> Result<CommandOutput> {
             return Err(crate::core::error::AgentRunError::invalid(
                 "job_running",
                 format!(
-                    "Job '{}' is currently running{}. Terminate it first using 'agent-run kill {}', or pass --force.",
+                    "Job '{}' is currently running{}. Terminate it first using 'kubeadp-cli job kill {}', or pass --force.",
                     args.job_id,
                     pid_str,
                     args.job_id
@@ -91,7 +91,7 @@ pub fn run(config: &Config, args: &CleanArgs) -> Result<CommandOutput> {
     }
     if fresh_status == JobStatus::Running && status != JobStatus::Running {
         bail!(
-            "Job '{}' started running after this clean began (a concurrent retry may have launched); aborting - terminate it with 'agent-run kill {}' first.",
+            "Job '{}' started running after this clean began (a concurrent retry may have launched); aborting - terminate it with 'kubeadp-cli job kill {}' first.",
             args.job_id,
             args.job_id
         );
@@ -115,7 +115,7 @@ pub fn run(config: &Config, args: &CleanArgs) -> Result<CommandOutput> {
         };
         if worktree_dirty {
             bail!(
-                "Worktree at {} contains uncommitted modifications or untracked files. (Run 'agent-run clean {} --force' to discard uncommitted changes and remove the worktree)",
+                "Worktree at {} contains uncommitted modifications or untracked files. (Run 'kubeadp-cli job clean {} --force' to discard uncommitted changes and remove the worktree)",
                 meta.worktree_path.display(),
                 args.job_id
             );
@@ -146,7 +146,7 @@ pub fn run(config: &Config, args: &CleanArgs) -> Result<CommandOutput> {
                     );
                 }
                 bail!(
-                    "Branch '{}' has {} commit(s) that are neither merged into base ref '{}' nor reachable from any remote.{} To proceed, push or merge the branch, or run 'agent-run clean {} --force' to discard them.",
+                    "Branch '{}' has {} commit(s) that are neither merged into base ref '{}' nor reachable from any remote.{} To proceed, push or merge the branch, or run 'kubeadp-cli job clean {} --force' to discard them.",
                     meta.branch,
                     unpushed_count,
                     meta.base_ref,
@@ -196,7 +196,7 @@ pub fn run(config: &Config, args: &CleanArgs) -> Result<CommandOutput> {
                     return Err(crate::core::error::AgentRunError::invalid(
                         "worktree_removal_failed",
                         format!(
-                            "Failed to remove worktree: {}. (Run 'agent-run clean {} --force' to discard uncommitted changes and remove the worktree)",
+                            "Failed to remove worktree: {}. (Run 'kubeadp-cli job clean {} --force' to discard uncommitted changes and remove the worktree)",
                             e,
                             args.job_id
                         ),
@@ -218,7 +218,7 @@ pub fn run(config: &Config, args: &CleanArgs) -> Result<CommandOutput> {
                     }
                     Err(entries) => {
                         bail!(
-                            "Kept worktree at {} - it still contains files that are not git bookkeeping (up to 20 listed): {}. The directory was NOT deleted, so the job record was left in place. Once its contents are no longer needed, remove it manually, then re-run 'agent-run clean {} --force':\n  rm -rf '{}'",
+                            "Kept worktree at {} - it still contains files that are not git bookkeeping (up to 20 listed): {}. The directory was NOT deleted, so the job record was left in place. Once its contents are no longer needed, remove it manually, then re-run 'kubeadp-cli job clean {} --force':\n  rm -rf '{}'",
                             meta.worktree_path.display(),
                             entries.join(", "),
                             args.job_id,
@@ -275,7 +275,7 @@ pub fn run(config: &Config, args: &CleanArgs) -> Result<CommandOutput> {
     // nonexistent worktree) if clean reported success.
     if let Err(e) = JobMetadata::delete(&config.state_root, &meta.job_id) {
         bail!(
-            "Job '{}' worktree/branch were handled, but deleting its job record failed: {}. The stale record still exists; run 'agent-run clean {}' again to finish.",
+            "Job '{}' worktree/branch were handled, but deleting its job record failed: {}. The stale record still exists; run 'kubeadp-cli job clean {}' again to finish.",
             meta.job_id,
             e,
             args.job_id

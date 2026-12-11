@@ -1811,7 +1811,7 @@ pub fn build_jobset_env(
 // derived from the root key at launch ([`derive_jobset_secret`],
 // [`derive_member_proof`]) and handed to the agent through the sandbox secret
 // channel. The reader the sandboxed harnesses use (`mcp-a2a`, `a2a-hook`,
-// `agent-run start`) renders itself indistinguishable from the existing
+// `kubeadp-cli job start`) renders itself indistinguishable from the existing
 // single-jobset layout: the file may hold several jobsets, and the reader
 // picks the entry matching its environment. No secret or proof value is ever
 // written to the state store, argv, environment or logs.

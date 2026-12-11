@@ -1389,7 +1389,7 @@ pub fn run_internal_runner(
     }
 
     // Compute the final status from the runner's own view of the job, then
-    // persist it with a conditional update that is a no-op if `agent-run kill`
+    // persist it with a conditional update that is a no-op if `kubeadp-cli job kill`
     // already wrote `killed` to the same row. The single-row conditional
     // UPDATE closes the TOCTOU race of a re-read-then-unconditional-save
     // atomically in the database.
@@ -2389,7 +2389,7 @@ mod tests {
             );
             thread::sleep(Duration::from_millis(50));
         }
-        // The recovery is also surfaced in the job log for `agent-run tail`.
+        // The recovery is also surfaced in the job log for `kubeadp-cli job tail`.
         let log = fs::read_to_string(JobMetadata::log_path(&state_root, &job_id)).unwrap();
         assert!(
             log.contains("Recovered conversation ID"),
@@ -2565,7 +2565,7 @@ mod tests {
         // Spawns and kills a real child; take the process-child test lock.
         let _proc_lock = crate::core::reaper::lock_proc_child_tests();
         // The antigravity child is spawned with setsid in the child. Verify the
-        // mechanism the `agent-run kill` process-group signalling relies on:
+        // mechanism the `kubeadp-cli job kill` process-group signalling relies on:
         // the child must be the leader of its own new session/process group.
         let mut cmd = Command::new("sleep");
         cmd.arg("30")

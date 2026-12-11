@@ -35,7 +35,7 @@ Every REST API route is protected by a default-deny authorization table (`RouteA
 | Agent share & terminal | `kubeadp.io` `agents/share` (`get`, `update`), `agents/terminal` (`create`) | get, update, create | Share links, web terminal |
 | Agent worker proxy | `kubeadp.io` `agents/worker/info`, `capabilities`, `models`, `quota`, `projects`, `jobs`, `auth` (`get`); `auth`, `maintenance`, `jobs` (`update`) | get, update | Agent worker tabs |
 | Session logs & input | `kubeadp.io` `agentsessions/logs` (`get`), `agentsessions/input` (`update`) | get, update | AgentSession detail page |
-| Session terminal | `kubeadp.io` `agentsessions/terminal` (`get`; read-write attach additionally requires `update`) | get, update | Session terminal cockpit, `kubeoc session attach` |
+| Session terminal | `kubeadp.io` `agentsessions/terminal` (`get`; read-write attach additionally requires `update`) | get, update | Session terminal cockpit, `kubeadp-cli session attach` |
 | Provider quota | `kubeadp.io` `agents/quota` (`get`, `update`), `jobs/quota-override` (`update`) | get, update | Quota panel, quota refresh, quota override |
 | Teams | `kubeadp.io` `agents/teams` (`get`, `list`) | get, list | Teams overview and detail pages |
 | View pods & logs | `""` `pods` (`get`, `list`), `pods/log` (`get`) | get, list | Pod status, log viewer |
@@ -85,62 +85,29 @@ rules:
 
 > **Note:** The web UI server enforces RBAC by impersonating the authenticated user for all Kubernetes API calls and checking fine-grained subresources via `SubjectAccessReview`. Users will only see resources and actions they have permission for.
 
-### CLI (`kubeoc`) Permissions
+### CLI (`kubeadp-cli`) Permissions
 
-The `kubeoc` CLI communicates directly with the Kubernetes API using your kubeconfig credentials. The following table shows the minimum RBAC permissions required for each command:
+The `kubeadp-cli` talks to the operator server REST API (with a bearer token) instead of the Kubernetes API directly; the server impersonates the caller and checks each route with a `SubjectAccessReview` against the default-deny route table. The following table shows the minimum RBAC permissions required for each command:
 
 | Command | Resource | Verbs | Notes |
 |---------|----------|-------|-------|
-| `kubeoc get agents` | `kubeadp.io` agents | get, list | |
-| `kubeoc get jobs` | `kubeadp.io` jobs | get, list | |
-| `kubeoc get cronjobs` | `kubeadp.io` cronjobs | get, list | |
-| `kubeoc get agenttemplates` | `kubeadp.io` agenttemplates, agents | get, list | Lists agents to count template references |
-| `kubeoc agent attach` | `kubeadp.io` agents | get, **patch** | `patch` needed for connection heartbeat annotation |
-| `kubeoc agent attach` | `""` pods, pods/exec | get, list, create | Opens a shell in the agent's server pod via exec (needs `pods` to resolve the pod, `pods/exec` to run the shell) |
-| `kubeoc agent suspend/resume` | `kubeadp.io` agents | get, update | |
-| `kubeoc job stop` | `kubeadp.io` jobs | get, update | Adds `kubeadp.io/stop` annotation |
-| `kubeoc session attach` | `kubeadp.io` agentsessions/terminal | get (read-only), update (write) | Attaches through the server's terminal route (SAR-checked) |
-| `kubeoc job logs` | `kubeadp.io` jobs, `""` pods, pods/log | get | |
-| `kubeoc cronjob trigger` | `kubeadp.io` cronjobs | get, patch | Adds `kubeadp.io/trigger` annotation |
-| `kubeoc cronjob suspend/resume` | `kubeadp.io` cronjobs | get, update | |
+| `kubeadp-cli get agents` | `kubeadp.io` agents | get, list | |
+| `kubeadp-cli get jobs` | `kubeadp.io` jobs | get, list | |
+| `kubeadp-cli get cronjobs` | `kubeadp.io` cronjobs | get, list | |
+| `kubeadp-cli get templates` | `kubeadp.io` agenttemplates | get, list | |
+| `kubeadp-cli agent attach` | `kubeadp.io` agents/terminal | create | Opens a shell in the agent's server pod via the server's terminal route (SAR-checked) |
+| `kubeadp-cli agent suspend/resume` | `kubeadp.io` agents | get, update | |
+| `kubeadp-cli agent quota` | `kubeadp.io` agents/quota | get | |
+| `kubeadp-cli agent share/unshare` | `kubeadp.io` agents/share | get, update | |
+| `kubeadp-cli job stop` | `kubeadp.io` jobs/stop | update | |
+| `kubeadp-cli job logs` | `kubeadp.io` jobs/logs | get | |
+| `kubeadp-cli session attach` | `kubeadp.io` agentsessions/terminal | get (read-only), update (write) | Attaches through the server's terminal route (SAR-checked) |
+| `kubeadp-cli cronjob trigger` | `kubeadp.io` cronjobs/trigger | create | |
+| `kubeadp-cli cronjob suspend/resume` | `kubeadp.io` cronjobs | get, update | |
 
-**Full CLI user ClusterRole:**
+> **Note:** `kubeadp-cli agent attach` and `kubeadp-cli session attach` both attach through the server's terminal routes; the server performs the pod exec with its own ServiceAccount, so the caller only needs the corresponding `kubeadp.io` subresource permission.
 
-```yaml
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
-  name: kubeoc-user
-rules:
-# View all kubeadp resources
-- apiGroups: ["kubeadp.io"]
-  resources: ["agents", "agenttemplates", "jobs", "cronjobs"]
-  verbs: ["get", "list"]
-# Manage agents (suspend/resume, connection heartbeat during attach)
-- apiGroups: ["kubeadp.io"]
-  resources: ["agents"]
-  verbs: ["update", "patch"]
-# Manage jobs (stop)
-- apiGroups: ["kubeadp.io"]
-  resources: ["jobs"]
-  verbs: ["update"]
-# Manage cronjobs (trigger, suspend/resume)
-- apiGroups: ["kubeadp.io"]
-  resources: ["cronjobs"]
-  verbs: ["update", "patch"]
-# View pod status and logs
-- apiGroups: [""]
-  resources: ["pods", "pods/log"]
-  verbs: ["get", "list"]
-# Open a shell in the agent's server pod via exec (kubeoc agent attach)
-- apiGroups: [""]
-  resources: ["pods/exec"]
-  verbs: ["create"]
-```
-
-> **Note:** `kubeoc agent attach` resolves the agent's server pod and execs into it in the agent's own namespace, using the user's own kubeconfig credentials. The user therefore needs `pods` (get, list) and `pods/exec` (create) in the agent's namespace — the `kubeadp-web-user` ClusterRole shipped in the chart already grants these, as does the `kubeoc-user` ClusterRole above.
-
-> **Note:** The web-user ClusterRole (`<release>-web-user`) included in the Helm chart already covers all CLI permissions. If a user already has the web-user role, no additional role is needed for `kubeoc`.
+> **Note:** The web-user ClusterRole (`<release>-web-user`) included in the Helm chart already covers all CLI permissions. If a user already has the web-user role, no additional role is needed for `kubeadp-cli`.
 
 ## Credential Management
 

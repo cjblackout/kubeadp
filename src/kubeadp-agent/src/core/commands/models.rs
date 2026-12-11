@@ -1,4 +1,4 @@
-//! `agent-run models` -- list the model names `start --model` accepts, by
+//! `kubeadp-cli worker models` -- list the model names `start --model` accepts, by
 //! asking the server's own `antigravity` to print them.
 //!
 //! The child inherits the server environment (including `HOME`) with the

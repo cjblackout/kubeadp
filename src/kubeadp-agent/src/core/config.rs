@@ -82,7 +82,7 @@ pub const MIN_REMOTE_CONTROL_CHECK_SECS: u64 = 10;
 /// Serialized representation of `agent-run` configuration file (e.g. `config.toml`).
 ///
 /// Lives on the agent-run-api server (default `<state_root>/config.toml`, overridable via
-/// `AGENT_RUN_CONFIG`). Managed via `agent-run init` / env vars on the deployment.
+/// `AGENT_RUN_CONFIG`). Managed via `kubeadp-cli worker init` / env vars on the deployment.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct ConfigFile {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -326,7 +326,7 @@ pub struct Config {
     /// RUNNING process as an NDJSON line instead of killing and resuming it.
     /// When this is on, a job is live-eligible only when the worker is itself
     /// a mesh member (its host is a jobset member) or the job was explicitly
-    /// started into a jobset (`agent-run start --jobset`). `false` forces the
+    /// started into a jobset (`kubeadp-cli job start --jobset`). `false` forces the
     /// interrupt-and-resume path for every job.
     pub a2a_live_stdin: bool,
     /// How long (seconds) a live job's stdin stays open after its last
@@ -636,7 +636,7 @@ impl Config {
         // 10c. Resolve launch_timeout_secs. Unlike the fail-loud numeric
         // settings above, an invalid or non-positive value here falls back to
         // the file/default with a warning: a mistyped launch timeout must not
-        // be able to make every `agent-run start` fail during a deploy.
+        // be able to make every `kubeadp-cli job start` fail during a deploy.
         let launch_timeout_secs = if let Some(env_val) = env_vars
             .get("AGENT_RUN_LAUNCH_TIMEOUT_SECS")
             .map(|s| s.trim())
@@ -1694,7 +1694,7 @@ hindsight_profile = "file-profile"
         // Unlike the fail-loud numeric settings (GC/MAX_PARALLEL/SHUTDOWN),
         // an invalid or non-positive AGENT_RUN_LAUNCH_TIMEOUT_SECS must fall
         // back to the default with a warning: a mistyped value must not be
-        // able to break every `agent-run start`.
+        // able to break every `kubeadp-cli job start`.
         assert_eq!(DEFAULT_LAUNCH_TIMEOUT_SECS, 20);
         assert_eq!(Config::default().launch_timeout_secs, 20);
 

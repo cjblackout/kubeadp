@@ -104,7 +104,7 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
             return Err(crate::core::error::AgentRunError::invalid(
                 "job_running",
                 format!(
-                    "Cannot retry job '{}': job is currently running{}. Terminate it first using 'agent-run kill {}'.",
+                    "Cannot retry job '{}': job is currently running{}. Terminate it first using 'kubeadp-cli job kill {}'.",
                     args.job_id,
                     pid_str,
                     args.job_id
@@ -116,7 +116,7 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
             return Err(crate::core::error::AgentRunError::invalid(
                 "retry_already_completed",
                 format!(
-                    "Cannot retry job '{}': job has already completed successfully. Start a new job instead using 'agent-run start', or use --prompt to send a follow-up.",
+                    "Cannot retry job '{}': job has already completed successfully. Start a new job instead using 'kubeadp-cli job start', or use --prompt to send a follow-up.",
                     args.job_id
                 ),
             )
@@ -272,8 +272,8 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
                 "Cannot retry job '{}': no conversation ID was captured from the previous run \
                   (also searched antigravity's conversation files), and \
                   agent-run currently requires an explicit conversation ID to resume a session headlessly. \
-                  This job cannot be resumed automatically; inspect its log with 'agent-run log {}' and \
-                  start a fresh job with 'agent-run start' instead.",
+                  This job cannot be resumed automatically; inspect its log with 'kubeadp-cli job log {}' and \
+                  start a fresh job with 'kubeadp-cli job start' instead.",
                 args.job_id,
                 args.job_id
             )
@@ -281,8 +281,8 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
             format!(
                 "Cannot retry job '{}': no conversation ID was captured from the previous run, and \
                   agent-run currently requires an explicit conversation ID to resume a session headlessly. \
-                  This job cannot be resumed automatically; inspect its log with 'agent-run log {}' and \
-                  start a fresh job with 'agent-run start' instead.",
+                  This job cannot be resumed automatically; inspect its log with 'kubeadp-cli job log {}' and \
+                  start a fresh job with 'kubeadp-cli job start' instead.",
                 args.job_id,
                 args.job_id
             )
@@ -445,7 +445,7 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
     }
 
     // E4 emulation (S2) -- deliver queued mid-run messages (written via
-    // `/api/v1/jobs/{id}/message` or `agent-run message <id>`) on the resume
+    // `/api/v1/jobs/{id}/message` or `kubeadp-cli job message <id>`) on the resume
     // turn: the `.engine-message-queue` in the job worktree is drained into
     // THIS attempt's prompt so the continuation carries them, and the file is
     // removed (the queue contract: drained on the next turn). The engine
@@ -587,7 +587,7 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
         args.job_id, pid
     ));
     output.push_out(format!(
-        "Run 'agent-run status {}' or 'agent-run tail {}' to monitor.",
+        "Run 'kubeadp-cli job status {}' or 'kubeadp-cli job tail {}' to monitor.",
         args.job_id, args.job_id
     ));
 

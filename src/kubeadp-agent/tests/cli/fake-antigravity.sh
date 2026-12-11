@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Scripted fake `antigravity` for the agent-run black-box test suite.
+# Scripted fake `antigravity` for the kubeadp-cli black-box test suite.
 #
 # The engine invokes it (see agent-core/src/runner.rs build_command_and_args):
 #   fake-antigravity.sh --dangerously-skip-permissions --mode <m> --output-format <fmt> \
@@ -66,8 +66,8 @@
 #                    arrived in the resume turn's prompt
 #
 # Direct (non job-runner) invocations, matching the engine's own calls:
-#   <fake> models                         model list for `agent-run models`
-#   <fake> -p /usage --output-format json /usage quota JSON for `agent-run quota`
+#   <fake> models                         model list for `kubeadp-cli worker models`
+#   <fake> -p /usage --output-format json /usage quota JSON for `kubeadp-cli quota show`
 #
 # If FAKE_ARGV_LOG=<file> or KUBEADP_ARGV_LOG=<file> is set, every invocation
 # first appends its full argv (tab-separated, one line) to that file.
@@ -106,7 +106,7 @@ RESPONSE_DELTA=""
 
 # --- direct invocations (the engine calls these without -p) -------------------
 if [ "${1:-}" = "models" ]; then
-  # `agent-run models` runs `<antigravity> models`: progress line first, then one
+  # `kubeadp-cli worker models` runs `<antigravity> models`: progress line first, then one
   # `<id>\t<label>` line per model (label-less lines are dropped server-side).
   echo "Fetching available models..."
   printf 'gemini-3.8-flash-low\tGemini 3.8 Flash (Low)\n'
@@ -263,7 +263,7 @@ except Exception:
   tail -n +2 >/dev/null 2>&1 || true
 fi
 
-# --- `agent-run quota`: -p /usage --output-format json ------------------------
+# --- `kubeadp-cli quota show`: -p /usage --output-format json -----------------
 # Antigravity's /usage turn: tab-separated `<group>\t<limit>\t<remaining%>\t<reset>`
 # lines in the response; one bucket is low (5%) so the <=10% warning path runs.
 if [ "$PROMPT" = "/usage" ] && [ "$OUTPUT_FORMAT" = "json" ]; then

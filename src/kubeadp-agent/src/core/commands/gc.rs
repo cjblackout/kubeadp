@@ -657,7 +657,7 @@ pub fn prune_orphan_logs_to(
     Ok(removed)
 }
 
-/// A job that `start` has just inserted (or a retry that `agent-run retry`
+/// A job that `start` has just inserted (or a retry that `kubeadp-cli job retry`
 /// has just re-claimed) has no `pid` yet; `compute_status` then classifies
 /// it from the empty log / missing exit code, ending up terminal
 /// (e.g. `SelfTerminated`). Pruning such a row would destroy the state of a
@@ -1838,7 +1838,7 @@ mod tests {
         };
 
         let now = Utc::now();
-        // The shape `agent-run retry` leaves behind right after claiming the
+        // The shape `kubeadp-cli job retry` leaves behind right after claiming the
         // row: status running, pid/exit_code cleared, but created_at is the
         // ORIGINAL creation (hours old) and the log still carries attempt 1's
         // finished output, so compute_status classifies it terminal (Done).

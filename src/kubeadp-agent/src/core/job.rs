@@ -110,8 +110,8 @@ pub struct JobMetadata {
     pub retry_prompt: Option<String>,
     /// Started with `--plan`: a read-only investigation where the agent must
     /// not modify files. Jobs are never removed by `result`; they are
-    /// reclaimed only by an explicit `agent-run clean <id>` or
-    /// `agent-run gc`.
+    /// reclaimed only by an explicit `kubeadp-cli job clean <id>` or
+    /// `kubeadp-cli worker gc`.
     pub read_only: bool,
     /// The worktree was supplied externally via `--from-worktree`: cleanup
     /// must not remove the worktree or its pre-existing branch.
@@ -372,14 +372,14 @@ pub fn set_job_sandbox(
 /// but only if the row's stored status is not already `killed`.
 ///
 /// This exists for the background runner's final-status save, which races
-/// `agent-run kill` (a separate process) writing `status = 'killed'` to the
+/// `kubeadp-cli job kill` (a separate process) writing `status = 'killed'` to the
 /// same row while the runner is still handling the child's exit. An
 /// unconditional save there could land after kill's write and clobber
 /// `killed` with a status computed from the raw SIGKILL exit code. The
 /// single-row conditional UPDATE makes the check-and-write atomic: if
 /// `killed` is already in the database, the update matches no row.
 ///
-/// `expected_retry_count` guards a second race: `agent-run retry` reuses the
+/// `expected_retry_count` guards a second race: `kubeadp-cli job retry` reuses the
 /// same job row, bumps `retry_count` and sets `status = 'running'`, while the
 /// PREVIOUS attempt's monitor thread may still be finalising (reaping the
 /// killed child, reading its log). Its late write would find `status !=
@@ -1263,7 +1263,7 @@ pub fn has_quota_exhaustion_signal(log: &str) -> bool {
     false
 }
 
-/// The `agent-run retry` banner written to the job log before each new
+/// The `kubeadp-cli job retry` banner written to the job log before each new
 /// attempt (see `commands::retry`): `==================== RETRY AT <ts>
 /// ====================`.
 const RETRY_AT_MARKER: &str = "==================== RETRY AT";
@@ -1542,7 +1542,7 @@ pub(crate) fn claude_structured_text(line: &str) -> Option<(StructuredStatus, St
             //   {"type":"result","subtype":"error","is_error":true,
             //    "result":"Failed to authenticate: OAuth session expired ..."}
             // with no `error` field at all. Surface that text in preference to
-            // the empty `error` field so `agent-run result` reports the reason.
+            // the empty `error` field so `kubeadp-cli job result` reports the reason.
             let text = if is_err {
                 value
                     .get("result")
@@ -4113,7 +4113,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
 
     #[test]
     fn test_quota_exhaustion_scan_covered_by_retry_marker() {
-        // `agent-run retry` appends this banner between attempts.
+        // `kubeadp-cli job retry` appends this banner between attempts.
         let banner = "==================== RETRY AT 2026-01-01T00:00:00+00:00 ====================";
 
         // A quota error in the SUPERSEDED attempt must not mark the job
@@ -4168,7 +4168,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
 
     #[test]
     fn test_status_signals_are_scoped_to_last_attempt() {
-        // Banner written by `agent-run retry` between attempts (same exact
+        // Banner written by `kubeadp-cli job retry` between attempts (same exact
         // shape as in `last_attempt_log` tests above).
         let banner = "==================== RETRY AT 2026-01-01T00:00:00+00:00 ====================";
 
@@ -4875,7 +4875,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
         // in the `result` field with NO `error` field at all (an
         // authentication/session failure, e.g. "Failed to authenticate: OAuth
         // session expired ..."). The text surfacing must prefer `result` so
-        // `agent-run result` reports the reason instead of the empty string.
+        // `kubeadp-cli job result` reports the reason instead of the empty string.
         let authfail = r#"{"type":"result","subtype":"error","is_error":true,"result":"Failed to authenticate: OAuth session expired and could not be refreshed","session_id":"cl1"}"#;
         let (status, text) = claude_structured_text(authfail).unwrap();
         assert_eq!(status, StructuredStatus::Error);
@@ -4909,7 +4909,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
         // message (model "<synthetic>") carrying the reason text, a
         // `[claude-code:...]` log line, and a final error `result` whose
         // `result` field holds the same text. `extract_final_response` must
-        // surface that text (so `agent-run result --json` reports it), and the
+        // surface that text (so `kubeadp-cli job result --json` reports it), and the
         // job must classify `failed`.
         let authfail_log = r#"[claude-code:unrecognized_model] Failed to authenticate: OAuth session expired and could not be refreshed
 {"type":"assistant","message":{"role":"assistant","model":"<synthetic>","content":[{"type":"text","text":"Failed to authenticate: OAuth session expired and could not be refreshed"}]},"session_id":"cl1"}

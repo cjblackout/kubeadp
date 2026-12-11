@@ -12,7 +12,7 @@ The `kubeadp-agent` system operates across three distinct operational contexts:
    Runs background agent jobs inside isolated Git worktrees. Manages job lifecycle, process supervision, output streaming via Server-Sent Events (SSE), SQLite state storage, and A2A interrupt-and-resume workflows.
 2. **Orchestrator Supervisor (`KUBEADP_ROLE=orchestrator` or `kubeadp-agent orchestrator`)**:
    Supervises interactive terminal sessions inside dedicated Unix pseudo-terminals (PTYs). Manages process lifecycles, exponential backoff, crash thresholds, log ring buffers, bracketed-paste message injection, and session-level A2A communication.
-3. **Remote Client (`agent-run`)**:
+3. **Remote Client (`kubeadp-cli`)**:
    Command-line HTTP client communicating with worker and supervisor instances over `/api/v1`. Translates CLI invocations into REST requests and renders structured responses or raw byte streams.
 
 ---
@@ -76,7 +76,7 @@ Engines build their process launch parameters and dispatch lifecycle operations 
 ### 2.3 Engine Selection Precedence
 
 Engine resolution (`EngineRegistry::resolve(kind, request, configured)`) is strict and independent of pod role:
-- **Jobs**: explicit request (`--engine <name>` on `agent-run start`, the `engine` string in `POST /api/v1/jobs`) > configured `default_engine` > kind default `antigravity`.
+- **Jobs**: explicit request (`--engine <name>` on `kubeadp-cli job start`, the `engine` string in `POST /api/v1/jobs`) > configured `default_engine` > kind default `antigravity`.
 - **Sessions**: no explicit request and no kind default. Every session runs on the Agent's engine — the configured `default_session_engine`, which the operator always passes (`AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE`). The daemon uses it for every session, refuses a per-session `engine` override in the sessions API with a clear `400`, and has no silent `claude`/`antigravity`/`opencode` fallback.
 
 If an unknown or unregistered engine identifier is requested, the API returns HTTP 400 (`{"code": "unknown_engine"}`). If a known engine lacks support for the requested operation, the API returns HTTP 501 (`{"code": "unsupported", "engine": "<name>"}`).
@@ -312,7 +312,7 @@ When `[worker] a2a_mcp_enabled = true` is configured, worker jobs automatically 
 An agent's job worktree is NOT accessible to other agents: a job's sandbox grants only its own worktree, so a peer's `git -C <other worktree>` answers "No such file or directory". There is no worktree field, no path sharing and no mechanism that exposes a job's worktree. The supported ways to hand work over:
 
 - **Inline (small)**: send the relevant code or a small diff directly in an A2A message. A message text can carry at most **7536 bytes** (`MAX_INGRESS_TEXT_BYTES`: the 8192-byte session-message cap minus the framing overhead); `send_message` above that cap fails with an error that names the limit — nothing is truncated and nothing is sent. Split larger content into several messages if it still fits the exchange.
-- **Via the orchestrator (large)**: for anything larger (a full diff, a file tree), the orchestrator collects each job's result (`agent-run diff <job>`) and combines the parts itself. An agent tells the orchestrator by A2A that a part is ready ONLY when it needs it combined — that is a hand-over request, not a status update; job results are always collectable by the orchestrator while the job's run data exists.
+- **Via the orchestrator (large)**: for anything larger (a full diff, a file tree), the orchestrator collects each job's result (`kubeadp-cli job diff <job>`) and combines the parts itself. An agent tells the orchestrator by A2A that a part is ready ONLY when it needs it combined — that is a hand-over request, not a status update; job results are always collectable by the orchestrator while the job's run data exists.
 - **Idle and finished peers**: a message to a job whose turn has ended is queued (the send result reports `delivery: "queued"`) and delivered after the `a2a_ack_secs` ack window (default 45 s) through the `idle_turn` step: a finished job is RESUMED (the conversation continues with the message as the next turn, no kill), a running live-stdin job reads the message at its next turn boundary. A message to a `killed`, cleaned or unknown job is NOT delivered: the sender gets the `a2a_send_failed` tool error with the peer's reason (`delivery: "terminal"`). A queued message that runs into its TTL (`a2a_inbox_ttl_secs`, default 1 h) expires and the sender's task fails with the reason (checkable via `get_task` on the target).
 
 ### 4.6 Harness-injected A2A delivery 
@@ -368,7 +368,7 @@ queued -> injection at the next boundary of any available channel (the hook
 - **Ingress text**: control characters (escape sequences, NUL, CR; newline and tab are kept) are removed from the message text before framing.
 - **antigravity (worker)**: the `idle_turn` step writes the message into a RUNNING live-mode job's stdin pipe (the live stdin transport of SPEC.md §7.11/§7.14, used only by the idle turn); a finished job is resumed with the message as the next turn. The `interrupt` step is the existing kill-and-resume.
 - **Claude Code (orchestrator)**: the `idle_turn`/`interrupt` steps write the message as queued PTY input (bracketed paste) into the running claude session; the Stop hook re-enters the loop at the turn boundary. Nothing is killed on the session path. An antigravity session receives the same escalation as a single NDJSON user line (the engine-aware `deliver_message` picks the frame).
-- **Config keys** (`[worker]` of the agent-run config file; the same file serves the orchestrator):
+- **Config keys** (`[worker]` of the daemon config file, `~/.agent-run/config.toml`; the same file serves the orchestrator):
 
 | Key | Env | Default | Meaning |
 |---|---|---|---|
@@ -662,7 +662,7 @@ Network and authentication failures are logged without secrets and never delete 
 
 ### 7.1 Authentication Failures (HTTP 401 / 429)
 
-- **Inside an agent**: `agent-run` has no API token; it presents the agent's jobset identity from its credential file and may only start, read and control jobs of its own jobset (`403 job_not_controlled` otherwise; use full job ids).
+- **Inside an agent**: `kubeadp-cli` has no API token; it presents the agent's jobset identity from its credential file and may only start, read and control jobs of its own jobset (`403 job_not_controlled` otherwise; use full job ids).
 - **401 Unauthorized**: Ensure `Authorization: Bearer <token>` matches the contents of `KUBEADP_API_TOKEN_FILE`. Check that the token file is readable and non-empty.
 - **429 Too Many Requests**: Triggered when more than 10 failed authentication attempts occur within 60 seconds from a single IP address. Wait for the `Retry-After` duration before retrying.
 
@@ -688,11 +688,11 @@ When a launcher exits `125` for a supervised session, the supervisor records the
 
 If repository checkout updates detach worktree references, Git commands inside the worktree fail. Resolve via the CLI:
 ```bash
-agent-run --remote http://<worker-api>:8002 repair <job-id>
+kubeadp-cli worker --remote http://<worker-api>:8002 repair <job-id>
 ```
 To sweep and repair all orphaned worktrees across the host:
 ```bash
-agent-run --remote http://<worker-api>:8002 repair --all
+kubeadp-cli worker --remote http://<worker-api>:8002 repair --all
 ```
 
 ---
@@ -754,7 +754,7 @@ The suite belongs to the CI gate's `cargo test --locked --features a2a,test-hook
 
 ## 9. Test Suites and Black-Box Verification
 
-Both black-box integration test suites (the `agent-run` CLI suite and the orchestrator/`agent-orchestrate` session suite) can be executed together via a single documented command:
+Both black-box integration test suites (the `kubeadp-cli` CLI suite and the orchestrator/`agent-orchestrate` session suite) can be executed together via a single documented command:
 
 ```bash
 bash src/kubeadp-agent/tests/cli/run-all.sh
@@ -763,7 +763,7 @@ bash src/kubeadp-agent/tests/cli/run-all.sh
 For live cluster smoke testing of the `opencode` engine against a mock LLM pod, see [tests/smoke/opencode/README.md](tests/smoke/opencode/README.md) and execute `src/kubeadp-agent/tests/smoke/opencode/run.sh`.
 
 Environment knobs:
-- `BIN_DIR`: Directory containing prebuilt binaries (`agent-run`, `kubeadp-agent`). When set, local cargo rebuilds are skipped and both test suites execute directly against these binaries.
+- `BIN_DIR`: Directory containing prebuilt binaries (`kubeadp-cli`, `kubeadp-agent`). When set, local cargo rebuilds are skipped and both test suites execute directly against these binaries.
 - `PORT`: Port for the CLI private mock server (default `18002`).
 - `KEEP=1`: Retains temporary workspace, database, and log files upon exit.
 - `ONLY`: Space-separated list of test IDs to run in the CLI suite (e.g. `ONLY="T02 T07"`).

@@ -1,4 +1,4 @@
-//! antigravity OAuth flow management (`agent-run auth`).
+//! antigravity OAuth flow management (`kubeadp-cli worker auth`).
 //!
 //! The agent-run-api server owns antigravity's interactive OAuth flow on behalf of
 //! remote `agent-run` clients. The API server runs as its own pod

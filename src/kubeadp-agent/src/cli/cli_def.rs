@@ -165,7 +165,7 @@ pub enum Commands {
     Todo(JobIdArg),
 }
 
-/// Arguments for `agent-run auth`.
+/// Arguments for `kubeadp-cli worker auth`.
 ///
 /// Shim-only (no counterpart in `crate::core::args`): the server's auth
 /// route takes the raw code string, and the code is either a flag or one
@@ -177,7 +177,7 @@ pub struct AuthArgs {
     pub code: Option<String>,
 }
 
-/// Arguments for `agent-run tail`.
+/// Arguments for `kubeadp-cli job tail`.
 ///
 /// Shim-only (no counterpart in `crate::core::args`): tail is a pure
 /// client-side poll and the timeout is enforced locally.
@@ -192,7 +192,7 @@ pub struct TailOpts {
     pub timeout: Option<String>,
 }
 
-/// Arguments for `agent-run watch`.
+/// Arguments for `kubeadp-cli job watch`.
 ///
 /// Shim-only (no counterpart in `crate::core::args`): watch is a pure
 /// client-side SSE consumer and the timeout is enforced locally.
@@ -498,7 +498,7 @@ mod tests {
     }
 }
 
-/// Arguments for `agent-run fetch`.
+/// Arguments for the `fetch` verb (legacy shim; not exposed by kubeadp-cli).
 #[derive(clap::Args, Debug, Clone)]
 pub struct FetchArgs {
     /// Target peer job ID

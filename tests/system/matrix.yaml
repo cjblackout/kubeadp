@@ -540,6 +540,12 @@ rows:
     - J6-01
     note: the worker's per-engine model list is non-empty on the first request and never falls back across engines (server/mod.rs models_cmd); a job error/quota 429 is classified distinctly (J5-01/J5-02) via /result
   - kind: controller
+    surface: Get /api/v1/namespaces/{namespace}/agents/{name}/worker/logs
+    capability: Agent.podless-logs
+    cases:
+    - J14-02
+    note: Agent pods, pod logs, and worker/logs endpoints for podless agentRef jobs
+  - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/agents/{name}/worker/quota
     capability: worker.quota-ledger
     cases:
@@ -556,10 +562,28 @@ rows:
     - J6-04
     note: worker project listing of the <workspace>/projects repos (wire keys: name/source/branch/head/checked_out_at); the default project (projects/workspace) and stray repos are not listed
   - kind: controller
+    surface: Get /api/v1/namespaces/{namespace}/agents/{name}/pods
+    capability: Agent.podless-logs
+    cases:
+    - J14-02
+    note: Agent pods, pod logs, and worker/logs endpoints for podless agentRef jobs
+  - kind: controller
+    surface: Get /api/v1/namespaces/{namespace}/agents/{name}/pods/{pod}/logs
+    capability: Agent.podless-logs
+    cases:
+    - J14-02
+    note: Agent pods, pod logs, and worker/logs endpoints for podless agentRef jobs
+  - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/agents/{name}/worker/jobs
     capability: unproven.jobs
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: controller
+    surface: Post /api/v1/namespaces/{namespace}/agents/{name}/worker/jobs
+    capability: Agent.worker-jobs
+    cases:
+    - J14-01
+    note: Direct job submit via /agents/{name}/worker/jobs and persistent agent state
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/status
     capability: worker.auth
@@ -621,6 +645,103 @@ rows:
     capability: unproven.end
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: controller
+    surface: Get /api/v1/namespaces/{namespace}/projects
+    capability: unproven.projects
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: controller
+    surface: Post /api/v1/namespaces/{namespace}/projects
+    capability: Hindsight.toggle
+    cases:
+    - J15-01
+    note: Per-turn hindsight toggle (off by default, Claude Code only)
+  - kind: controller
+    surface: Get /api/v1/namespaces/{namespace}/projects/{name}
+    capability: unproven.{name}
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: controller
+    surface: Put /api/v1/namespaces/{namespace}/projects/{name}
+    capability: unproven.{name}
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: controller
+    surface: Delete /api/v1/namespaces/{namespace}/projects/{name}
+    capability: unproven.{name}
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: controller
+    surface: Get /api/v1/namespaces/{namespace}/projects/{name}/repos/{repo}/branches
+    capability: unproven.branches
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: controller
+    surface: Post /api/v1/namespaces/{namespace}/teams
+    capability: Team.lifecycle
+    cases:
+    - J13-01
+    note: Team CRUD, Agent.spec.teamRef assignment, status.members, and member move
+  - kind: controller
+    surface: Put /api/v1/namespaces/{namespace}/teams/{group}
+    capability: Team.lifecycle
+    cases:
+    - J13-01
+    note: Team CRUD, Agent.spec.teamRef assignment, status.members, and member move
+  - kind: controller
+    surface: Delete /api/v1/namespaces/{namespace}/teams/{group}
+    capability: Team.lifecycle
+    cases:
+    - J13-01
+    note: Team CRUD, Agent.spec.teamRef assignment, status.members, and member move
+  - kind: controller
+    surface: Post /api/v1/namespaces/{namespace}/teams/{group}/members/{agent}/move
+    capability: Team.lifecycle
+    cases:
+    - J13-01
+    note: Team CRUD, Agent.spec.teamRef assignment, status.members, and member move
+  - kind: controller
+    surface: Get /api/v1/features
+    capability: unproven.features
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: controller
+    surface: Get /api/v1/schemas/{kind}
+    capability: unproven.{kind}
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: controller
+    surface: Get /api/v1/a2a/jwks.json
+    capability: Team.a2a
+    cases:
+    - J13-02
+    note: A2A credentials issuance and JWKS verification for team members
+  - kind: controller
+    surface: Post /api/v1/namespaces/{namespace}/a2a/credentials
+    capability: Team.a2a
+    cases:
+    - J13-02
+    note: A2A credentials issuance and JWKS verification for team members
+  - kind: controller
+    surface: Get /api/v1/namespaces/{namespace}/serviceaccounts
+    capability: unproven.serviceaccounts
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: controller
+    surface: Post /api/v1/namespaces/{namespace}/serviceaccounts
+    capability: unproven.serviceaccounts
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: controller
+    surface: Get /api/v1/namespaces/{namespace}/serviceaccounts/{name}
+    capability: unproven.{name}
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: controller
+    surface: Delete /api/v1/namespaces/{namespace}/serviceaccounts/{name}
+    capability: unproven.{name}
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: worker
     surface: DELETE /api/v1/jobs/{job_id}/clean
     capability: unproven.clean
@@ -657,6 +778,11 @@ rows:
     cases:
     - J1-01
     note: status vs Job CRD + worker status; conversation id vs mock invocation log
+  - kind: worker
+    surface: GET /api/v1/jobs/{job_id}/archive
+    capability: unproven.archive
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: worker
     surface: GET /api/v1/jobs/{job_id}/cat
     capability: job.cat
@@ -714,6 +840,11 @@ rows:
     - J2-01
     note: the /todo endpoint returns the scripted to-do list (read from the job log) + the to-do file
   - kind: worker
+    surface: GET /api/v1/logs
+    capability: unproven.logs
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: worker
     surface: GET /api/v1/models
     capability: unproven.models
     status: deferred
@@ -721,6 +852,11 @@ rows:
   - kind: worker
     surface: GET /api/v1/projects
     capability: unproven.projects
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: worker
+    surface: GET /api/v1/projects/{name}/branches
+    capability: unproven.branches
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: worker
@@ -1041,6 +1177,11 @@ rows:
     - J6-10
     note: with persistence a worker restart re-attaches the job (Running); without it the job is marked lost (Failed/JobLost), never left Running
   - kind: crd
+    surface: Agent.spec.instructions
+    capability: unproven.instructions
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: crd
     surface: Agent.spec.plugins
     capability: unproven.plugins
     status: deferred
@@ -1097,6 +1238,11 @@ rows:
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd
+    surface: Agent.spec.webTerminal
+    capability: unproven.webTerminal
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: crd
     surface: Agent.spec.share
     capability: Agent.share
     cases:
@@ -1120,6 +1266,12 @@ rows:
     capability: unproven.suspend
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: crd
+    surface: Agent.spec.teamRef
+    capability: Team.lifecycle
+    cases:
+    - J13-01
+    note: Team CRUD, Agent.spec.teamRef assignment, status.members, and member move
   - kind: crd
     surface: Agent.spec.templateRef
     capability: unproven.templateRef
@@ -1168,6 +1320,12 @@ rows:
     capability: unproven.hangTimeoutSecs
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: crd
+    surface: AgentSession.spec.hindsight
+    capability: Hindsight.toggle
+    cases:
+    - J15-01
+    note: Per-turn hindsight toggle (off by default, Claude Code only)
   - kind: crd
     surface: AgentSession.spec.instructions
     capability: unproven.instructions
@@ -1286,6 +1444,11 @@ rows:
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd
+    surface: AgentTemplate.spec.webTerminal
+    capability: unproven.webTerminal
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: crd
     surface: AgentTemplate.spec.orchestrator
     capability: unproven.orchestrator
     status: deferred
@@ -1328,6 +1491,11 @@ rows:
   - kind: crd
     surface: AgentTemplate.spec.worker
     capability: unproven.worker
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: crd
+    surface: AgentTemplate.spec.teamRef
+    capability: unproven.teamRef
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd
@@ -1557,6 +1725,12 @@ rows:
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd
+    surface: Project.spec.hindsight
+    capability: Hindsight.toggle
+    cases:
+    - J15-01
+    note: Per-turn hindsight toggle (off by default, Claude Code only)
+  - kind: crd
     surface: Project.spec.plugins
     capability: unproven.plugins
     status: deferred
@@ -1599,6 +1773,36 @@ rows:
     capability: unproven.skills
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: crd
+    surface: Team.spec.a2a
+    capability: Team.lifecycle
+    cases:
+    - J13-01
+    note: Team CRUD, Agent.spec.teamRef assignment, status.members, and member move
+  - kind: crd
+    surface: Team.spec.defaults
+    capability: Team.lifecycle
+    cases:
+    - J13-01
+    note: Team CRUD, Agent.spec.teamRef assignment, status.members, and member move
+  - kind: crd
+    surface: Team.spec.description
+    capability: Team.lifecycle
+    cases:
+    - J13-01
+    note: Team CRUD, Agent.spec.teamRef assignment, status.members, and member move
+  - kind: crd
+    surface: Team.spec.displayName
+    capability: Team.lifecycle
+    cases:
+    - J13-01
+    note: Team CRUD, Agent.spec.teamRef assignment, status.members, and member move
+  - kind: crd
+    surface: Team.spec.suspend
+    capability: Team.lifecycle
+    cases:
+    - J13-01
+    note: Team CRUD, Agent.spec.teamRef assignment, status.members, and member move
   - kind: cli
     surface: init
     capability: unproven.init
@@ -1854,13 +2058,53 @@ rows:
     status: deferred
     note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
   - kind: dashboard
+    surface: agents/:namespace/:name/edit
+    capability: unproven.dashboard.edit
+    status: deferred
+    note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
+  - kind: dashboard
+    surface: service-accounts
+    capability: unproven.dashboard.service-accounts
+    status: deferred
+    note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
+  - kind: dashboard
     surface: teams
     capability: unproven.dashboard.teams
     status: deferred
     note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
   - kind: dashboard
+    surface: teams/create
+    capability: unproven.dashboard.create
+    status: deferred
+    note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
+  - kind: dashboard
+    surface: teams/new
+    capability: unproven.dashboard.new
+    status: deferred
+    note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
+  - kind: dashboard
     surface: teams/:namespace/:group
     capability: unproven.dashboard.:group
+    status: deferred
+    note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
+  - kind: dashboard
+    surface: projects
+    capability: unproven.dashboard.projects
+    status: deferred
+    note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
+  - kind: dashboard
+    surface: projects/create
+    capability: unproven.dashboard.create
+    status: deferred
+    note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
+  - kind: dashboard
+    surface: projects/new
+    capability: unproven.dashboard.new
+    status: deferred
+    note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
+  - kind: dashboard
+    surface: projects/:namespace/:name
+    capability: unproven.dashboard.:name
     status: deferred
     note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
   - kind: dashboard

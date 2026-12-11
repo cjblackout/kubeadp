@@ -51,7 +51,7 @@ spec:
 ### Sharing via CLI
 
 ```bash
-kubeoc agent share qa-review-agent -n qa --expires-in 168h
+kubeadp-cli agent share qa-review-agent -n qa
 # Output:
 # Share link enabled for agent qa/qa-review-agent
 # Token:  abc123...
@@ -63,7 +63,7 @@ Post in Slack: *"QA review agent for feature-xyz is ready: https://kubeadp.examp
 ### After QA is done
 
 ```bash
-kubeoc agent unshare qa-review-agent -n qa
+kubeadp-cli agent unshare qa-review-agent -n qa
 ```
 
 ## Scenario 2: External Access with IP Restriction
@@ -104,10 +104,10 @@ spec:
     # No IP restriction — internal network only (enforced by Ingress/NetworkPolicy)
 ```
 
-The share token is generated automatically and stored in a Secret. Team members retrieve it with:
+The share token is generated automatically and stored in a Secret. The ready-to-use URL is reported in the Agent's status; team members retrieve it with:
 
 ```bash
-kubeoc agent share team-agent -n platform --show
+kubeadp-cli get agent team-agent -n platform -o json | jq -r '.status.share.url'
 ```
 
 ## Tips
@@ -117,7 +117,7 @@ kubeoc agent share team-agent -n platform --show
 - The URL itself is the credential — treat it like a password
 - Use `expiresAt` to limit the window of access
 - Use `allowedIPs` when sharing with external parties
-- Rotate tokens by disabling and re-enabling: `kubeoc agent unshare && kubeoc agent share`
+- Rotate tokens by disabling and re-enabling: `kubeadp-cli agent unshare <name> && kubeadp-cli agent share <name>`
 
 ### Networking
 
