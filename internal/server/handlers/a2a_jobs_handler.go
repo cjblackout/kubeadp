@@ -88,9 +88,9 @@ func (h *A2AJobsHandler) RegisterJob(w http.ResponseWriter, r *http.Request) {
 	}
 
 	starterUser := starterReview.Status.User.Username
-	rootUID := string(starterReview.Status.User.UID)
+	rootUID := h.resolveStarterLineage(r, req.Namespace, starterUser, string(starterReview.Status.User.UID))
 
-	// Look up the starter's Job or AgentSession to inherit its lineage root.
+	// Stamp the derived lineage root on the child Job CR.
 	var jobList kubeadpv1alpha1.JobList
 	if err := h.k8sClient.List(r.Context(), &jobList, client.InNamespace(req.Namespace)); err == nil {
 		for i := range jobList.Items {
@@ -110,4 +110,60 @@ func (h *A2AJobsHandler) RegisterJob(w http.ResponseWriter, r *http.Request) {
 		Lineage: rootUID,
 		Starter: starterUser,
 	})
+}
+
+// resolveStarterLineage derives the lineage root UID from the starter's
+// TokenReview identity (system:serviceaccount:<ns>:<sa>). When the starter is
+// a Job or AgentSession, the child inherits the starter's kubeadp.io/a2a-lineage
+// label (or the starter's own UID if it is a root without the label yet).
+func (h *A2AJobsHandler) resolveStarterLineage(r *http.Request, defaultNS, starterUser, fallbackUID string) string {
+	const saPrefix = "system:serviceaccount:"
+	if !strings.HasPrefix(starterUser, saPrefix) {
+		return fallbackUID
+	}
+	rest := strings.TrimPrefix(starterUser, saPrefix)
+	parts := strings.SplitN(rest, ":", 2)
+	if len(parts) != 2 {
+		return fallbackUID
+	}
+	ns, saName := parts[0], parts[1]
+	if ns == "" {
+		ns = defaultNS
+	}
+
+	switch {
+	case strings.HasPrefix(saName, a2a.JobSAPrefix):
+		var jobs kubeadpv1alpha1.JobList
+		if err := h.k8sClient.List(r.Context(), &jobs, client.InNamespace(ns)); err == nil {
+			trimmed := strings.TrimPrefix(saName, a2a.JobSAPrefix)
+			for i := range jobs.Items {
+				j := &jobs.Items[i]
+				if j.Name == trimmed || a2a.JobSAName(j.Name) == saName {
+					if l := j.Labels[a2a.LabelLineage]; l != "" {
+						return l
+					}
+					if j.UID != "" {
+						return string(j.UID)
+					}
+				}
+			}
+		}
+	case strings.HasPrefix(saName, a2a.SessionSAPrefix):
+		var sessions kubeadpv1alpha1.AgentSessionList
+		if err := h.k8sClient.List(r.Context(), &sessions, client.InNamespace(ns)); err == nil {
+			trimmed := strings.TrimPrefix(saName, a2a.SessionSAPrefix)
+			for i := range sessions.Items {
+				s := &sessions.Items[i]
+				if s.Name == trimmed || a2a.SessionSAName(s.Name) == saName {
+					if l := s.Labels[a2a.LabelLineage]; l != "" {
+						return l
+					}
+					if s.UID != "" {
+						return string(s.UID)
+					}
+				}
+			}
+		}
+	}
+	return fallbackUID
 }

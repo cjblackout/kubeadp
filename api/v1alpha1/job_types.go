@@ -430,12 +430,6 @@ type JobSpec struct {
 	// +kubebuilder:validation:Pattern=`^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
 	MaxRuntime *metav1.Duration `json:"maxRuntime,omitempty"`
 
-	// Jobset specifies jobset grouping ID for multi-agent coordination.
-	// Maps to POST /api/v1/jobs jobset_id.
-	// +kubebuilder:validation:MaxLength=128
-	// +optional
-	Jobset string `json:"jobset,omitempty"`
-
 	// ActionRequests is an append-only list of declarative lifecycle/git actions
 	// to execute on the worker job. Each request is executed once per unique ID.
 	// +kubebuilder:validation:MaxItems=100

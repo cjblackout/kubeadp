@@ -672,64 +672,6 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
     }
 
     // 10. Launch detached in background
-    // Register the new agent in the process-wide jobset registry before the
-    // launch: the job joins the host's jobset (if the host is a member), or
-    // joins the caller's explicitly chosen jobset (`--jobset <id>`, which
-    // derives the secret from the shared root key), or gets a fresh one (an
-    // operator request). The monitor's `build_command` reads this entry to
-    // wire the sandbox `secret` channel + jobset env, and the A2A surface
-    // reads it to accept the job's credential. Dropped on every end path
-    // (see `jobset::drop_agent`).
-    let register = || -> anyhow::Result<()> {
-        match &args.jobset_id {
-            Some(jobset_id) => {
-                crate::core::jobset::register_agent_into(&meta.job_id, jobset_id)
-                    .map_err(anyhow::Error::msg)?;
-                crate::core::jobset::remember_job_jobset(
-                    &config.state_root,
-                    &meta.job_id,
-                    jobset_id,
-                );
-                // A caller-chosen jobset is a real A2A mesh: mark the job
-                // live-eligible so its antigravity runs in live mode (stdin pipe for
-                // A2A messages), `[worker] a2a_live_stdin` permitting. See
-                // [`crate::core::a2a_live`].
-                crate::core::a2a_live::set_live_member(&config.state_root, &meta.job_id, true);
-                Ok(())
-            }
-            None => {
-                let cred = crate::core::jobset::register_agent(&meta.job_id);
-                // The job is part of a real mesh exactly when it joined the
-                // HOST's jobset (the worker is itself a mesh member); a job an
-                // operator started outside any mesh gets a fresh random jobset
-                // and stays non-live. See [`crate::core::a2a_live`].
-                let meshed = crate::core::jobset::host_jobset()
-                    .map(|h| h.jobset_id == cred.jobset_id)
-                    .unwrap_or(false);
-                crate::core::a2a_live::set_live_member(&config.state_root, &meta.job_id, meshed);
-                Ok(())
-            }
-        }
-    };
-    if let Err(e) = register() {
-        // The row and worktree this start created before the registration
-        // must not survive a failed registration (external worktrees are not
-        // ours to remove).
-        if !is_external_worktree {
-            cleanup_failed_start_worktree(
-                &crate::core::repos::project_git_repo(config, &args.project),
-                &worktree_path,
-                &meta.branch,
-            );
-        }
-        discard_new_job_row(config, &job_id);
-        // The reason (e.g. "jobset has already been ended") is part of the message: the
-        // API body only carries the top-level error text, not the cause chain.
-        return Err(anyhow::anyhow!(
-            "Failed to register the job's jobset membership: {e:#}"
-        ));
-    }
-
     let worktree_for_cleanup = worktree_path.clone();
     let branch_for_cleanup = meta.branch.clone();
     let pid = match launch_background_job(config, &mut meta) {
@@ -749,10 +691,6 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
             // survive a failed launch; it is ours in every case (internal or
             // external worktree), unlike the worktree above.
             discard_new_job_row(config, &job_id);
-            // The jobset entry registered just before the launch must not
-            // survive a failed launch either: without a live process/row the
-            // ghost registry entry would linger for the host's lifetime.
-            crate::core::jobset::drop_agent(&meta.job_id);
             return Err(e);
         }
     };
@@ -1209,61 +1147,6 @@ mod tests {
             list_jobs(&config.state_root, None).unwrap().is_empty(),
             "no job record should be created for a failed start"
         );
-    }
-
-    #[test]
-    fn test_start_failed_launch_drops_jobset_registry_entry() {
-        use std::fs;
-        use std::os::unix::fs::PermissionsExt;
-        use tempfile::tempdir;
-
-        crate::core::jobset::with_isolated_registry(|| {
-            let temp_dir = tempdir().unwrap();
-            let workspace_root = temp_dir.path().join("workspace");
-            let project_dir = workspace_root.join("test-repo");
-            init_fixture_repo(&project_dir);
-
-            // A non-executable absolute antigravity path: `start` registers the job in
-            // the jobset registry just before `launch_background_job`, and the
-            // launch then fails synchronously in `validate_executable_paths`
-            // (step 0). The `Err(e)` branch must `drop_agent`, leaving no
-            // ghost registry entry (F6).
-            let antigravity = temp_dir.path().join("fake-antigravity");
-            fs::write(&antigravity, "#!/bin/sh\nexit 0\n").unwrap();
-            fs::set_permissions(&antigravity, fs::Permissions::from_mode(0o644)).unwrap();
-
-            let config = Config {
-                repos_root: workspace_root.clone().join(".agent-repos"),
-                workspace_root: workspace_root.clone(),
-                state_root: temp_dir.path().join("state"),
-                antigravity_path: antigravity,
-                claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
-                opencode_path: std::path::PathBuf::from("opencode"),
-                ..Default::default()
-            };
-
-            let args = StartArgs {
-                idempotency_key: None,
-                project: "test-repo".to_string(),
-                prompt: "do something".to_string(),
-                ..Default::default()
-            };
-
-            let err = run(&config, &args).unwrap_err();
-            assert!(
-                err.to_string().contains("not executable"),
-                "expected launch failure, got: {err}"
-            );
-
-            // The job registered by `run` before the launch must be gone
-            // again: no ghost jobset entry (F6).
-            assert_eq!(
-                crate::core::jobset::global_registry().len(),
-                0,
-                "failed start must drop its jobset registry entry"
-            );
-            assert_no_agent_run_branches(&project_dir);
-        });
     }
 
     #[test]

@@ -53,12 +53,6 @@ func TestRenderSupervisorSession_TeamGrant(t *testing.T) {
 	if !foundEnv {
 		t.Fatalf("expected KUBEADP_API_TOKEN_FILE in Env, got %v", got.Grants.Env)
 	}
-	// The jobset root key file must never be granted.
-	for _, p := range got.Grants.ROPaths {
-		if p == KubeadpSecretMountPath+"/"+KubeadpJobsetRootKeyKey {
-			t.Fatalf("jobset root key file must not be granted")
-		}
-	}
 }
 
 func TestRenderSupervisorSession_TeamGrantIgnoredOutsideTeam(t *testing.T) {

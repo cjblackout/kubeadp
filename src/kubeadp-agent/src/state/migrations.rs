@@ -25,7 +25,7 @@
 //!   with the old ad-hoc layout already in place).
 
 use anyhow::{Context, Result};
-use rusqlite::{params, Connection};
+use rusqlite::Connection;
 
 /// One additive schema migration. `apply` runs at most once per database --
 /// when the database's `user_version` is still below `version` -- and brings
@@ -294,7 +294,7 @@ CREATE INDEX IF NOT EXISTS run_meta_kind_idx ON run_meta (kind);
 fn jobset_tables_v6(conn: &Connection) -> Result<()> {
     conn.execute_batch(JOBSET_TABLES_V6_SQL)
         .context("Failed to initialize jobset tables")?;
-    jobset_import_from_files(conn)
+    Ok(())
 }
 
 const JOBSET_TABLES_V6_SQL: &str = "
@@ -315,141 +315,8 @@ CREATE TABLE IF NOT EXISTS jobset_member (
 CREATE INDEX IF NOT EXISTS jobset_member_agent_idx ON jobset_member (agent_id);
 ";
 
-/// One-time idempotent import of the legacy `jobsets.json` membership store
-/// and the `job-jobsets/` remember-files into the `jobset` /
-/// `jobset_member` tables.
-///
-/// The state root the database lives under is derived from the connection's
-/// main database file (`<state_root>/state.sqlite`), so `jobsets.json` and
-/// `job-jobsets/` are the state-root siblings of the store. The `apply`
-/// signature is `fn(&Connection)`; this helper reads the root from the
-/// connection itself, which keeps the framework signature unchanged and makes
-/// the migration testable against any database path.
-///
-/// Semantics (design §4, row "3"):
-/// - every membership in `jobsets.json` becomes one `jobset_member` row;
-/// - each distinct jobset becomes one `jobset(creator = '', epoch, ended)`;
-/// - ended markers become tombstones (`ended = 1`);
-/// - `job-jobsets/` entries re-associate a job id with the jobset it was
-///   started into (the registry's `get_or_remembered` treats a remember-file
-///   as membership), one `jobset_member` row per (jobset, job) pair.
-///
-/// The import is additive and `INSERT OR IGNORE`-based: an existing
-/// `jobset`/`jobset_member` row is never overwritten, so re-running (or
-/// running against a store that already holds rows, e.g. after the C1 mirror
-/// hooks ran) is a no-op. Imported jobsets are created with `created_at`
-/// `0`: the legacy file carries no timestamps.
-///
-/// The imported files are deliberately left in place: C1 keeps the in-memory
-/// registry as the read/verification path and it still reloads from
-/// `jobsets.json` / `job-jobsets/` at startup ([`load_memberships`]),
-/// so renaming them away in C1 would regress restart persistence. The C5
-/// flag-day removes those readers and renames the files to `*.migrated`
-/// (design §4, "additive ... file renamed `*.migrated`"). The migration
-/// itself runs exactly once per database (tracked by `user_version`), so the
-/// import is one-time regardless of the files' presence afterwards.
-fn jobset_import_from_files(conn: &Connection) -> Result<()> {
-    use std::collections::HashMap;
-    use std::fs;
-    use std::path::PathBuf;
-
-    let state_root = match conn
-        .query_row("PRAGMA database_list", [], |row| row.get::<_, String>(2))
-        .ok()
-        .filter(|p| !p.is_empty())
-    {
-        Some(path) => PathBuf::from(path)
-            .parent()
-            .map(|p| p.to_path_buf())
-            .unwrap_or_default(),
-        None => PathBuf::new(),
-    };
-    if state_root.as_os_str().is_empty() {
-        // The in-memory test connections have an empty file name; there is
-        // nothing to import for them.
-        return Ok(());
-    }
-
-    let membership_path = state_root.join("jobsets.json");
-    if !membership_path.exists() {
-        return Ok(());
-    }
-
-    // A corrupt membership file is quarantine-territory of the registry load
-    // ([`load_memberships`] renames it aside and starts empty); the import
-    // matches that: a corrupt file skips the import instead of failing the
-    // whole upgrade. The file is left for the registry's own handling.
-    let doc: crate::core::jobset::MembershipDoc =
-        match serde_json::from_slice(&fs::read(&membership_path)?) {
-            Ok(d) => d,
-            Err(_e) => return Ok(()),
-        };
-
-    let now = chrono::Utc::now().timestamp();
-    let upsert_jobset =
-        |conn: &Connection, jobset_id: &str, epoch: u64, ended: bool, now: i64| -> Result<()> {
-            conn.execute(
-                "INSERT INTO jobset (jobset_id, creator_agent_id, epoch, ended, created_at) \
-             VALUES (?1, '', ?2, ?3, ?4) \
-             ON CONFLICT(jobset_id) DO NOTHING",
-                params![jobset_id, epoch, if ended { 1 } else { 0 }, now],
-            )
-            .context("Failed to insert an imported jobset row")?;
-            Ok(())
-        };
-
-    // Members -> jobset_member rows; distinct jobsets -> jobset rows.
-    for (agent_id, member) in doc
-        .members
-        .into_iter()
-        .take(crate::core::jobset::MEMBERSHIP_MAX_ENTRIES)
-    {
-        upsert_jobset(conn, &member.jobset_id, member.epoch, false, now)?;
-        conn.execute(
-            "INSERT OR IGNORE INTO jobset_member (jobset_id, agent_id, joined_at) \
-             VALUES (?1, ?2, ?3)",
-            params![member.jobset_id, agent_id, now],
-        )
-        .context("Failed to insert an imported membership row")?;
-    }
-
-    // Ended markers -> tombstones.
-    for (jobset_id, ended_epoch) in doc
-        .ended
-        .into_iter()
-        .take(crate::core::jobset::ENDED_MAX_ENTRIES)
-    {
-        upsert_jobset(conn, &jobset_id, ended_epoch, true, now)?;
-    }
-
-    // The `job-jobsets/` directory: one `jobset_member` row per (jobset,
-    // remembered job) pair.
-    let job_jobsets_dir = state_root.join("job-jobsets");
-    let mut remembered: HashMap<String, String> = HashMap::new();
-    if let Ok(entries) = fs::read_dir(&job_jobsets_dir) {
-        for entry in entries.flatten() {
-            if let Some(name) = entry.file_name().to_str() {
-                if let Ok(content) = fs::read_to_string(entry.path()) {
-                    let id = content.trim().to_string();
-                    if !id.is_empty() {
-                        remembered.insert(name.to_string(), id);
-                    }
-                }
-            }
-        }
-    }
-    for (job_id, jobset_id) in &remembered {
-        upsert_jobset(conn, jobset_id, 0, false, now)?;
-        conn.execute(
-            "INSERT OR IGNORE INTO jobset_member (jobset_id, agent_id, joined_at) \
-             VALUES (?1, ?2, ?3)",
-            params![jobset_id, job_id, now],
-        )
-        .context("Failed to insert an imported remember-file membership")?;
-    }
-
-    Ok(())
-}
+// Historical note: migration 6 previously imported legacy `jobsets.json` and
+// `job-jobsets/` files into the `jobset` / `jobset_member` tables.
 
 /// The A2A audit table (`a2a_audit`, migration 7, stream 3 C2; SPEC
 /// §2.3/§7.15). One METADATA-ONLY row per delivered message: from/to, the
@@ -508,10 +375,10 @@ fn a2a_message_framed_nullable(conn: &Connection) -> Result<()> {
     }
     // The table rebuild must be atomic: a failure must not leave a partial
     // `a2a_message_new` behind (which would break the idempotent re-run from
-    // the guard). Migration bodies only see `&Connection`, so the transaction
-    // is opened and closed with explicit SQL inside the batch.
+    // the guard). Use a SAVEPOINT so this works both inside `migrate()`'s outer
+    // `BEGIN IMMEDIATE` transaction and when invoked standalone in tests.
     let res = conn.execute_batch(
-        "BEGIN IMMEDIATE;
+        "SAVEPOINT a2a_message_rebuild;
         CREATE TABLE a2a_message_new (
             run_id TEXT NOT NULL,
             message_id TEXT NOT NULL,
@@ -537,10 +404,12 @@ fn a2a_message_framed_nullable(conn: &Connection) -> Result<()> {
         ALTER TABLE a2a_message_new RENAME TO a2a_message;
         CREATE INDEX IF NOT EXISTS a2a_message_pending_idx
             ON a2a_message (run_id, injected_at, claimed_at, queued_at) WHERE fake = 0;
-        COMMIT;",
+        RELEASE SAVEPOINT a2a_message_rebuild;",
     );
     if let Err(e) = res {
-        let _ = conn.execute_batch("ROLLBACK");
+        let _ = conn.execute_batch(
+            "ROLLBACK TO SAVEPOINT a2a_message_rebuild; RELEASE SAVEPOINT a2a_message_rebuild;",
+        );
         return Err(anyhow::anyhow!(e))
             .context("Failed to relax a2a_message.framed to NULL (table rebuild)");
     }
@@ -695,7 +564,20 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "jobs idempotency_key column",
         apply: jobs_idempotency_key_v11,
     },
+    Migration {
+        version: 12,
+        name: "drop jobset and jobset_member tables",
+        apply: drop_jobset_tables_v12,
+    },
 ];
+
+fn drop_jobset_tables_v12(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "DROP TABLE IF EXISTS jobset_member;
+         DROP TABLE IF EXISTS jobset;",
+    )
+    .context("Failed to drop jobset tables")
+}
 
 fn jobs_idempotency_key_v11(conn: &Connection) -> Result<()> {
     let columns: Vec<String> = {
@@ -734,28 +616,59 @@ pub fn current_version() -> i64 {
 /// (migrations are additive and idempotent). Refuses a database whose
 /// `user_version` exceeds [`current_version`] (created by a newer binary).
 pub fn migrate(conn: &Connection) -> Result<i64> {
-    let mut version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     let max_known = current_version();
-    if version > max_known {
+    // Fast path: already at the latest version without taking a write lock.
+    let initial: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    if initial > max_known {
         anyhow::bail!(
-            "state database schema user_version ({version}) is newer than the highest migration known to this binary ({max_known})"
+            "state database schema user_version ({initial}) is newer than the highest migration known to this binary ({max_known})"
         );
     }
-    for migration in MIGRATIONS {
-        if migration.version <= version {
-            continue;
-        }
-        (migration.apply)(conn).with_context(|| {
-            format!(
-                "migration {} ({}) failed",
-                migration.version, migration.name
-            )
-        })?;
-        conn.pragma_update(None, "user_version", migration.version)
-            .with_context(|| format!("failed to record schema version {}", migration.version))?;
-        version = migration.version;
+    if initial == max_known {
+        return Ok(initial);
     }
-    Ok(version)
+
+    // Serialize concurrent openers (e.g. migration 6 creating tables and
+    // migration 12 dropping them) with an exclusive write transaction.
+    conn.execute_batch("BEGIN IMMEDIATE")
+        .context("failed to begin migration transaction")?;
+    let res = (|| -> Result<i64> {
+        let mut version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        if version > max_known {
+            anyhow::bail!(
+                "state database schema user_version ({version}) is newer than the highest migration known to this binary ({max_known})"
+            );
+        }
+        for migration in MIGRATIONS {
+            if migration.version <= version {
+                continue;
+            }
+            (migration.apply)(conn).with_context(|| {
+                format!(
+                    "migration {} ({}) failed",
+                    migration.version, migration.name
+                )
+            })?;
+            conn.pragma_update(None, "user_version", migration.version)
+                .with_context(|| {
+                    format!("failed to record schema version {}", migration.version)
+                })?;
+            version = migration.version;
+        }
+        Ok(version)
+    })();
+
+    match res {
+        Ok(v) => {
+            conn.execute_batch("COMMIT")
+                .context("failed to commit migration transaction")?;
+            Ok(v)
+        }
+        Err(e) => {
+            let _ = conn.execute_batch("ROLLBACK");
+            Err(e)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -784,8 +697,8 @@ mod tests {
         }
         assert_eq!(
             MIGRATIONS.last().map(|m| m.version),
-            Some(11),
-            "the highest migration must be 11 (jobs idempotency_key)"
+            Some(12),
+            "the highest migration must be 12 (drop jobset tables)"
         );
     }
 
@@ -802,8 +715,6 @@ mod tests {
             "a2a_message",
             "a2a_expiry",
             "run_meta",
-            "jobset",
-            "jobset_member",
             "a2a_audit",
         ] {
             let exists: bool = conn
@@ -921,19 +832,6 @@ mod tests {
             .unwrap();
         assert_eq!(paused, 1);
 
-        // Verify the jobset tables exist and accept rows.
-        conn.execute(
-            "INSERT INTO jobset (jobset_id, creator_agent_id, epoch, ended, created_at) \
-             VALUES ('sample-js', '', 0, 0, 1)",
-            [],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO jobset_member (jobset_id, agent_id, joined_at) \
-             VALUES ('sample-js', 'sample-agent', 1)",
-            [],
-        )
-        .unwrap();
         // The audit table accepts a metadata-only row.
         conn.execute(
             "INSERT INTO a2a_audit (run_id, message_id, from_agent_id, to_agent_id, jobset_id, message_size, channel, delivered_at, injected_at, outcome, timestamp)
@@ -948,108 +846,6 @@ mod tests {
             )
             .unwrap();
         assert_eq!(outcome, "queued");
-    }
-
-    #[test]
-    fn migration_6_imports_jobsets_json_idempotently() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("state");
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::create_dir_all(root.join("job-jobsets")).unwrap();
-        // A legacy membership file: two members of one jobset, one ended
-        // marker, and a remember-file for a job.
-        std::fs::write(
-            root.join("jobsets.json"),
-            r#"{
-                "members": {
-                    "job-a": {"jobset_id": "js-a", "epoch": 0},
-                    "job-b": {"jobset_id": "js-a", "epoch": 0},
-                    "job-c": {"jobset_id": "js-c", "epoch": 2}
-                },
-                "ended": {"js-d": 7}
-            }"#,
-        )
-        .unwrap();
-        std::fs::write(root.join("job-jobsets").join("job-b"), "js-a").unwrap();
-        std::fs::write(root.join("job-jobsets").join("job-x"), "js-remembered").unwrap();
-
-        let db_path = crate::state::StateDb::db_path(&root);
-        let conn = Connection::open(&db_path).unwrap();
-        let version = migrate(&conn).unwrap();
-        assert_eq!(version, current_version());
-
-        // Distinct jobsets created with creator '' and the right epochs.
-        let count: i64 = conn
-            .query_row("SELECT COUNT(*) FROM jobset", [], |r| r.get(0))
-            .unwrap();
-        // js-a, js-c, js-d, js-remembered
-        assert_eq!(count, 4);
-
-        let js_a: (u64, i64) = conn
-            .query_row(
-                "SELECT epoch, ended FROM jobset WHERE jobset_id = 'js-a'",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .unwrap();
-        assert_eq!(js_a, (0, 0));
-        let js_d: (u64, i64) = conn
-            .query_row(
-                "SELECT epoch, ended FROM jobset WHERE jobset_id = 'js-d'",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .unwrap();
-        assert_eq!(js_d, (7, 1), "ended marker becomes a tombstone");
-
-        // Members imported, job-b also from the remember-file (idempotent
-        // union), job-x from the remember-file only.
-        let members_of_js_a: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM jobset_member WHERE jobset_id = 'js-a'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(members_of_js_a, 2);
-        let members_of_js_remembered: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM jobset_member WHERE jobset_id = 'js-remembered'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(members_of_js_remembered, 1);
-
-        // The imported files stay in place (C1 keeps the file readers).
-        assert!(root.join("jobsets.json").exists());
-        assert!(root.join("job-jobsets").join("job-b").exists());
-        assert!(!root.join("jobsets.json.migrated").exists());
-
-        drop(conn);
-
-        // Re-opening the database must not re-import (the migration runs
-        // once), and the tables keep whatever they had.
-        let conn = Connection::open(&db_path).unwrap();
-        let again = migrate(&conn).unwrap();
-        assert_eq!(again, version);
-        let count_again: i64 = conn
-            .query_row("SELECT COUNT(*) FROM jobset", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(count_again, 4);
-    }
-
-    #[test]
-    fn migration_6_without_membership_file_is_a_noop() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("state");
-        std::fs::create_dir_all(&root).unwrap();
-        let conn = Connection::open(crate::state::StateDb::db_path(&root)).unwrap();
-        migrate(&conn).unwrap();
-        let count: i64 = conn
-            .query_row("SELECT COUNT(*) FROM jobset", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(count, 0);
     }
 
     #[test]

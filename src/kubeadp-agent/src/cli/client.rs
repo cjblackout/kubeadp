@@ -195,44 +195,6 @@ fn bearer_token_middleware(
     move |req, next| next.handle(req.set("Authorization", &format!("Bearer {token}")))
 }
 
-/// ureq middleware stamping the jobset identity headers on every request.
-#[allow(clippy::result_large_err)]
-fn jobset_identity_middleware(
-    identity: (String, String, String, String),
-) -> impl Fn(ureq::Request, ureq::MiddlewareNext) -> Result<ureq::Response, ureq::Error> {
-    use crate::core::jobset::{
-        AGENT_ID_HEADER, AGENT_PROOF_HEADER, JOBSET_ID_HEADER, JOBSET_SECRET_HEADER,
-    };
-    move |req, next| {
-        next.handle(
-            req.set(JOBSET_ID_HEADER, &identity.0)
-                .set(JOBSET_SECRET_HEADER, &identity.1)
-                .set(AGENT_ID_HEADER, &identity.2)
-                .set(AGENT_PROOF_HEADER, &identity.3),
-        )
-    }
-}
-
-/// The jobset identity of the calling agent (jobset id, secret, agent id,
-/// member proof) from its credential file, when it has one.
-fn jobset_identity() -> Option<(String, String, String, String)> {
-    let entry = crate::core::jobset::credential_entry_from_env()?;
-    let (agent, proof) = crate::core::jobset::agent_identity_from_env()?;
-    Some((entry.jobset_id, entry.secret, agent, proof))
-}
-
-/// Build a ureq agent with timeouts appropriate for the given call type.
-///
-/// `read_timeout` of `None` means "no read timeout" (unbounded); used for
-/// calls that wait on a human (auth flows) and for `wait` when the user
-/// provided no `--timeout` argument.
-///
-/// When `KUBEADP_API_TOKEN_FILE` is set (config `[common] api_token_file`)
-/// the built agent adds a middleware that presents the file's trimmed
-/// contents as `Authorization: Bearer` on every request. A configured but
-/// unreadable or empty file is a clear error (with the path, never the
-/// token); this is the CLI's failure path here because the whole CLI
-/// communicates with the API over `agents` built by this function.
 fn build_agent(read_timeout: Option<Duration>) -> ureq::Agent {
     let ct = connect_timeout();
     let mut builder = ureq::AgentBuilder::new().timeout_connect(ct);
@@ -242,13 +204,6 @@ fn build_agent(read_timeout: Option<Duration>) -> ureq::Agent {
     match resolve_api_token() {
         Ok(Some(token)) => {
             builder = builder.middleware(bearer_token_middleware(token));
-        }
-        // No usable operator token: an agent controls the jobs it started
-        // with its jobset identity (SPEC §5.6).
-        Ok(None) | Err(_) if jobset_identity().is_some() => {
-            builder = builder.middleware(jobset_identity_middleware(
-                jobset_identity().unwrap_or_default(),
-            ));
         }
         Ok(None) => {}
         Err(message) => {
@@ -618,23 +573,6 @@ pub fn dispatch(cli: &Cli, base_url: &str) -> ! {
                     &agent,
                     "POST",
                     &job_url(&base, &args.job_id, "/kill"),
-                    None,
-                    json_mode,
-                ),
-                json_mode,
-            )
-        }
-        Commands::Jobset(args) => {
-            // `jobset end <id>` -> POST /api/v1/jobsets/<id>/end (operator
-            // token gate is the same shared bearer layer as every /api/v1
-            // route; the CLI attaches the bearer credential when configured).
-            let encoded = urlencode(&args.jobset_id);
-            let agent = build_agent(Some(ordinary_read_timeout()));
-            exit_output(
-                &call(
-                    &agent,
-                    "POST",
-                    &format!("{base}{API_PREFIX}/jobsets/{encoded}/end"),
                     None,
                     json_mode,
                 ),
@@ -2097,9 +2035,6 @@ pub(crate) fn start_body(args: &StartArgs, caller_cwd: &Path) -> Result<Value> {
     if let Some(v) = &args.max_runtime {
         obj.insert("max_runtime".to_string(), json!(v));
     }
-    if let Some(v) = &args.jobset_id {
-        obj.insert("jobset_id".to_string(), json!(v));
-    }
     if let Some(v) = &args.engine {
         obj.insert("engine".to_string(), json!(v));
     }
@@ -2328,7 +2263,6 @@ mod tests {
         args.hindsight_bank = Some("bank-proj".to_string());
         args.hindsight_query = Some("short query".to_string());
         args.proxy = Some("http://proxy:8080".to_string());
-        args.jobset_id = Some("js-caller".to_string());
         args.engine = Some("antigravity".to_string());
 
         let body = start_body(&args, std::path::Path::new("/tmp")).expect("start body");
@@ -2348,7 +2282,6 @@ mod tests {
                 "hindsight_bank": "bank-proj",
                 "hindsight_query": "short query",
                 "proxy": "http://proxy:8080",
-                "jobset_id": "js-caller",
                 "from_worktree": "/wt/one",
                 "engine": "antigravity",
             })
@@ -2363,7 +2296,6 @@ mod tests {
         assert!(base_body.get("hindsight_bank").is_none());
         assert!(base_body.get("hindsight_query").is_none());
         assert!(base_body.get("proxy").is_none());
-        assert!(base_body.get("jobset_id").is_none());
         assert!(base_body.get("engine").is_none());
 
         // An explicit `off` is serialized as the string "off".

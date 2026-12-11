@@ -78,7 +78,6 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
 use super::inbox::{inbox_dir_for, run_id_from_dir, Inbox};
-use crate::core::jobset::resolve_root_key;
 
 /// The derivation label for the per-run inbox token (distinct from the
 /// jobset-secret label so the two domains never collide). V2 binds the token
@@ -111,7 +110,7 @@ impl InboxHttpState {
     /// [`crate::core::a2a::inbox::inbox_state_root`]).
     pub fn resolve(state_root: PathBuf) -> Result<Self, String> {
         Ok(Self {
-            root_key: resolve_root_key()?.map(|key| Arc::from(key.as_bytes())),
+            root_key: None,
             state_root,
         })
     }

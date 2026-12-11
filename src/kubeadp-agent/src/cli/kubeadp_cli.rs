@@ -11,10 +11,9 @@ use crate::cli::cluster::{ClusterClient, OutputFormat, ResourceKind};
 use crate::cli::config::{AuthMethod, CliConfig, ContextEntry};
 use crate::cli::{
     auth, client, config, AuthArgs, CatArgs, CleanArgs, Cli, Commands, CommitArgs, DiffArgs,
-    DiscardArgs, ExportArgs, FilesArgs, GcArgs, GlobalOpts, InfoArgs, InitArgs, JobIdArg,
-    JobsetEndArgs, ListArgs, MessageArgs, ModelsArgs, PauseArgs, ProjectsArgs, QuotaArgs,
-    RemoteControlArgs, RepairArgs, ResultArgs, RetryArgs, RevertArgs, ReviewArgs, StartArgs,
-    TailOpts, WaitArgs, WatchOpts,
+    DiscardArgs, ExportArgs, FilesArgs, GcArgs, GlobalOpts, InfoArgs, InitArgs, JobIdArg, ListArgs,
+    MessageArgs, ModelsArgs, PauseArgs, ProjectsArgs, QuotaArgs, RemoteControlArgs, RepairArgs,
+    ResultArgs, RetryArgs, RevertArgs, ReviewArgs, StartArgs, TailOpts, WaitArgs, WatchOpts,
 };
 
 /// The calendar version reported by `kubeadp-cli --version`: baked in from the
@@ -401,8 +400,6 @@ pub enum WorkerCommand {
     Auth(AuthArgs),
     /// Manage worker remote control
     RemoteControl(RemoteControlArgs),
-    /// End a jobset
-    Jobset(JobsetEndArgs),
 }
 
 impl KubeadpCli {
@@ -455,7 +452,6 @@ impl KubeadpCli {
                 WorkerCommand::Gc(a) => Commands::Gc(a),
                 WorkerCommand::Auth(a) => Commands::Auth(a),
                 WorkerCommand::RemoteControl(a) => Commands::RemoteControl(a),
-                WorkerCommand::Jobset(a) => Commands::Jobset(a),
             },
             TopCommand::Get(_)
             | TopCommand::Describe(_)
@@ -1033,9 +1029,9 @@ fn dispatch_worker_via_operator(
                 let v = client.post_json(&format!("{}/jobs/repair", base), None)?;
                 println!("{}", serde_json::to_string_pretty(&v)?);
             }
-            WorkerCommand::Auth(_) | WorkerCommand::RemoteControl(_) | WorkerCommand::Jobset(_) => {
+            WorkerCommand::Auth(_) | WorkerCommand::RemoteControl(_) => {
                 return Err(anyhow::anyhow!(
-                    "use --remote <URL> for interactive worker auth/remote-control/jobset commands"
+                    "use --remote <URL> for interactive worker auth/remote-control commands"
                 ));
             }
         },
@@ -1127,8 +1123,7 @@ fn print_completion() {
             "repair",
             "gc",
             "auth",
-            "remote-control",
-            "jobset"
+            "remote-control"
         ])
     );
     println!("    config) COMPREPLY=( $(compgen -W 'context view' -- \"$cur\") ); return 0 ;;");

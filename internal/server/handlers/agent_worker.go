@@ -761,24 +761,3 @@ func (h *AgentWorkerHandler) RepairJobs(w http.ResponseWriter, r *http.Request) 
 
 	writeJSON(w, http.StatusOK, map[string]string{"status": "repaired"})
 }
-
-// JobsetEnd handles POST .../agents/{name}/worker/jobsets/{id}/end
-func (h *AgentWorkerHandler) JobsetEnd(w http.ResponseWriter, r *http.Request) {
-	ns := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-	jobsetID := chi.URLParam(r, "id")
-
-	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
-	if err != nil {
-		writeResolveError(w, err)
-		return
-	}
-
-	res, err := client.JobsetEnd(r.Context(), jobsetID, nil)
-	if err != nil {
-		writeWorkerError(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, res)
-}

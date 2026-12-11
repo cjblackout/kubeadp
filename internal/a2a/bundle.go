@@ -134,7 +134,7 @@ func CompileBundle(
 			problems = append(problems, fmt.Sprintf("session %s/%s references unknown agent %q", s.Namespace, s.Name, s.Spec.AgentRef.Name))
 			continue
 		}
-		p := principalFor(PrincipalKindSession, s.Name, s.Namespace, agent)
+		p := principalFor(PrincipalKindSession, s.Name, s.Namespace, agent, s.Labels)
 		addPrincipal(principalBySubject, p)
 	}
 
@@ -148,7 +148,7 @@ func CompileBundle(
 			problems = append(problems, fmt.Sprintf("job %s/%s references unknown agent %q", j.Namespace, j.Name, j.Spec.AgentRef.Name))
 			continue
 		}
-		p := principalFor(PrincipalKindJob, j.Name, j.Namespace, agent)
+		p := principalFor(PrincipalKindJob, j.Name, j.Namespace, agent, j.Labels)
 		addPrincipal(principalBySubject, p)
 	}
 
@@ -163,10 +163,6 @@ func CompileBundle(
 		}
 		seenRuleNames[r.Name] = struct{}{}
 		rules = append(rules, r)
-	}
-
-	for _, d := range builtinTeamDefaults() {
-		addRule(d)
 	}
 
 	type policyRef struct {
@@ -231,7 +227,17 @@ func policiesIndex(policies []kubeadpv1alpha1.A2APolicy, ns, name string, idx in
 
 func agentKey(ns, name string) string { return ns + "/" + name }
 
-func principalFor(kind PrincipalKind, name, namespace string, agent kubeadpv1alpha1.Agent) Principal {
+func principalFor(kind PrincipalKind, name, namespace string, agent kubeadpv1alpha1.Agent, objLabels map[string]string) Principal {
+	var labels map[string]string
+	if len(agent.Labels) > 0 || len(objLabels) > 0 {
+		labels = make(map[string]string, len(agent.Labels)+len(objLabels))
+		for k, v := range agent.Labels {
+			labels[k] = v
+		}
+		for k, v := range objLabels {
+			labels[k] = v
+		}
+	}
 	p := Principal{
 		Name:           name,
 		Namespace:      namespace,
@@ -239,7 +245,7 @@ func principalFor(kind PrincipalKind, name, namespace string, agent kubeadpv1alp
 		Agent:          agent.Name,
 		Role:           string(agent.Spec.Role),
 		ServiceAccount: principalSAName(kind, name),
-		Labels:         agent.Labels,
+		Labels:         labels,
 	}
 	if agent.Spec.TeamRef != nil {
 		p.Team = agent.Spec.TeamRef.Name
@@ -293,7 +299,6 @@ func compileRule(pol *kubeadpv1alpha1.A2APolicy, r kubeadpv1alpha1.A2APolicyRule
 		Effect:  effect,
 		When:    r.When,
 		Actions: make([]PolicyAction, 0, len(r.Actions)),
-		Skills:  append([]string(nil), r.Skills...),
 	}
 	for _, a := range r.Actions {
 		cr.Actions = append(cr.Actions, PolicyAction(a))
@@ -304,18 +309,9 @@ func compileRule(pol *kubeadpv1alpha1.A2APolicy, r kubeadpv1alpha1.A2APolicyRule
 	if r.To != nil {
 		cr.To = compileSelector(r.To)
 	}
-	if r.RateLimit != nil {
-		var rl PolicyRateLimit
-		if r.RateLimit.PerSenderPerRecipient != nil {
-			rl.PerSenderPerRecipient = int64(*r.RateLimit.PerSenderPerRecipient)
-		}
-		if r.RateLimit.Burst != nil {
-			rl.Burst = int64(*r.RateLimit.Burst)
-		}
-		cr.RateLimit = &rl
-	}
 	if r.TTL != nil {
-		cr.TTLSeconds = int64(r.TTL.Duration.Seconds())
+		remaining := start.Add(r.TTL.Duration).Sub(compiledAt)
+		cr.TTLSeconds = int64(remaining.Seconds())
 	}
 	if r.When != "" {
 		if _, err := parseCEL(r.When); err != nil {
@@ -340,27 +336,6 @@ func compileSelector(s *kubeadpv1alpha1.A2APrincipalSelector) *PrincipalSelector
 		}
 	}
 	return out
-}
-
-// builtinTeamDefaults returns the built-in default rules of SPEC §7.6. They are
-// the fallback authorizations available to any principal even without an
-// A2APolicy object, mirroring today's jobset behaviour: a member may send to
-// another member of the same team/peerGroup the message-plane actions, and no
-// one has `interrupt` by default.
-func builtinTeamDefaults() []PolicyRule {
-	return []PolicyRule{
-		{
-			Name:   "builtin:same-team:send-reply-read",
-			Effect: EffectAllow,
-			Actions: []PolicyAction{
-				ActionSend, ActionReply, ActionReadTask, ActionList,
-			},
-			// From/To are intentionally empty selectors (match everything);
-			// the same-team bound is enforced by the daemon's membership
-			// check (SPEC §7.4 step 4: no_shared_jobset) and by the operator
-			// compiling the team bindings.
-		},
-	}
 }
 
 // BundleBodyHash returns the hex sha256 of the bundle's JSON body, used by the

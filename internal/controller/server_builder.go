@@ -66,9 +66,6 @@ const (
 	// KubeadpAPITokenKey is the key in the secret containing the API Bearer token.
 	KubeadpAPITokenKey = "api-token"
 
-	// KubeadpJobsetRootKeyKey is the key in the secret containing the jobset root key.
-	KubeadpJobsetRootKeyKey = "jobset-root-key"
-
 	// ServerSessionPVCSuffix is appended to Agent name for the session PVC name.
 	ServerSessionPVCSuffix = "-server-sessions"
 
@@ -240,12 +237,8 @@ func KubeadpSecretName(agentName string) string {
 // KubeadpGroupSecretPrefix prefixes the Secret shared by the Agents of a peer group.
 const KubeadpGroupSecretPrefix = "kubeadp-group-"
 
-// KubeadpSecretNameFor returns the Secret that holds the API token and jobset root key an Agent runs
-// with: the team's shared Secret when the Agent has a teamRef, else its own.
+// KubeadpSecretNameFor returns the per-Agent Secret that holds the Agent's own API token.
 func KubeadpSecretNameFor(agent *kubeadpv1alpha1.Agent) string {
-	if agent.Spec.TeamRef != nil && agent.Spec.TeamRef.Name != "" {
-		return KubeadpGroupSecretPrefix + agent.Spec.TeamRef.Name
-	}
 	return KubeadpSecretName(agent.Name)
 }
 
@@ -407,7 +400,6 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		{Name: "WORKSPACE_DIR", Value: agentCfg.workspaceDir},
 		// kubeadp-agent configuration
 		{Name: "KUBEADP_API_TOKEN_FILE", Value: KubeadpSecretMountPath + "/" + KubeadpAPITokenKey},
-		{Name: "KUBEADP_JOBSET_ROOT_KEY_FILE", Value: KubeadpSecretMountPath + "/" + KubeadpJobsetRootKeyKey},
 		{Name: "KUBEADP_ROLE", Value: daemon},
 		{Name: "AGENT_RUN_WORKSPACE_ROOT", Value: agentCfg.workspaceDir},
 		{Name: "AGENT_RUN_STATE_ROOT", Value: stateRoot},
@@ -1251,8 +1243,7 @@ func envNameDenied(name, value string) bool {
 		return true
 	}
 	if v := strings.TrimSpace(value); v != "" {
-		if v == KubeadpSecretMountPath+"/"+KubeadpAPITokenKey ||
-			v == KubeadpSecretMountPath+"/"+KubeadpJobsetRootKeyKey {
+		if v == KubeadpSecretMountPath+"/"+KubeadpAPITokenKey {
 			return true
 		}
 	}

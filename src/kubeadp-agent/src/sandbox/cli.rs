@@ -215,9 +215,7 @@ fn refusal_for_runtime(runtime: SandboxRuntime) -> Option<&'static str> {
 /// Finally, non-existent `ro` paths are skipped with a warning on stderr so that
 /// missing `ro` entries do not cause setup failure.
 fn finish_policy(policy: SandboxPolicy) -> SandboxPolicy {
-    let mut policy = policy
-        .hide_operator_token_file()
-        .hide_jobset_root_key_file();
+    let mut policy = policy.hide_operator_token_file();
     if let Ok(raw) = std::env::var("KUBEADP_SANDBOX_ENV_ALLOW") {
         if let Ok(extra) = super::policy::parse_sandbox_env_allow(&raw) {
             policy = policy.with_extra_env_allow(&extra);
@@ -362,7 +360,7 @@ mod tests {
         // two paths when present, preserve the existing hide list, and change
         // nothing else. (The deterministic "adds both" mechanic, independent of
         // the host env, is proven by the `with_hidden_path` test below.)
-        use crate::sandbox::policy::{jobset_root_key_file_path, operator_token_file_path};
+        use crate::sandbox::policy::operator_token_file_path;
 
         let base = SandboxPolicy::for_job(
             "job-cli",
@@ -372,7 +370,6 @@ mod tests {
             None,
         );
         let token = operator_token_file_path();
-        let key = jobset_root_key_file_path();
         let finished = finish_policy(base.clone());
 
         // The finished policy must contain the configured credential paths and any expanded
@@ -380,13 +377,6 @@ mod tests {
         let mut expected = base.hide.clone();
         if let Some(t) = &token {
             for p in crate::sandbox::policy::expand_hidden_path(t) {
-                if !expected.contains(&p) {
-                    expected.push(p);
-                }
-            }
-        }
-        if let Some(k) = &key {
-            for p in crate::sandbox::policy::expand_hidden_path(k) {
                 if !expected.contains(&p) {
                     expected.push(p);
                 }

@@ -2630,12 +2630,6 @@ const WORKER_ROUTE_CASES: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "POST",
-        "/api/v1/jobsets/{jobset_id}/end",
-        "/api/v1/jobsets/{jobset_id}/end",
-        "tests/conformance.rs",
-    ),
-    (
-        "POST",
         "/api/v1/quota/refresh",
         "/api/v1/quota/refresh",
         "tests/conformance.rs",
@@ -2728,7 +2722,6 @@ const ORCHESTRATOR_ROUTE_CASES: &[(&str, &str, &str, &str)] = &[
         "agent-card.json",
         "src/core/a2a/mod.rs",
     ),
-    ("GET", "/a2a/agents", "/a2a/agents", "tests/a2a_jobset.rs"),
     ("GET", "/a2a/tasks", "RestTransport", "tests/a2a_client.rs"),
     (
         "GET",
@@ -2753,12 +2746,6 @@ const ORCHESTRATOR_ROUTE_CASES: &[(&str, &str, &str, &str)] = &[
         "/a2a-inbox/peek",
         "/a2a-inbox/peek",
         "src/core/a2a/http.rs",
-    ),
-    (
-        "POST",
-        "/a2a/jobsets/{id}:end",
-        "/a2a/jobsets/{jobset_id}:end",
-        "tests/a2a_jobset.rs",
     ),
     ("POST", "/a2a/message:send", "/message:send", "tests/a2a.rs"),
     (
@@ -2851,8 +2838,6 @@ fn orchestrator_only_routes_have_cases() {
 ///   - `GET /api/v1/info` (200, `data.config.default_engine` present);
 ///   - `POST /api/v1/init` (200, state store ensured);
 ///   - `GET /api/v1/quota/decisions` (200, `decisions` array);
-///   - `POST /api/v1/jobsets/{id}/end` for an unknown jobset (404
-///     `jobset_not_found`, the documented error shape);
 ///   - `GET /api/v1/jobs/{id}/permissions` (200, empty list contract);
 ///   - `POST /api/v1/jobs/{id}/review` on a clean worktree (400
 ///     `review_no_diff`, the typed no-diff contract);
@@ -2896,20 +2881,6 @@ async fn route_guard_drives_uncovered_worker_routes() {
         v["decisions"].is_array(),
         "decisions must be a top-level array: {v}"
     );
-
-    // POST /api/v1/jobsets/{id}/end -- unknown jobset: 404 jobset_not_found.
-    // (The variable name keeps the manifest literal in the source so the
-    // case-table citation above resolves against this drive.)
-    let jobset_id = "route-guard-nope";
-    let (s, v) = body_json(
-        app.clone()
-            .oneshot(post_json(&format!("/api/v1/jobsets/{jobset_id}/end"), ""))
-            .await
-            .unwrap(),
-    )
-    .await;
-    assert_eq!(s, StatusCode::NOT_FOUND, "end unknown jobset: {v}");
-    assert_eq!(v["code"], "jobset_not_found");
 
     // Job-scoped drives need a resolved job row.
     let (s, v) = body_json(

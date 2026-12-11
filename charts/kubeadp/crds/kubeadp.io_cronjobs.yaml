@@ -577,12 +577,6 @@ spec:
                               context.
                             type: string
                         type: object
-                      jobset:
-                        description: |-
-                          Jobset specifies jobset grouping ID for multi-agent coordination.
-                          Maps to POST /api/v1/jobs jobset_id.
-                        maxLength: 128
-                        type: string
                       maxRuntime:
                         description: |-
                           MaxRuntime specifies the maximum runtime for the worker job (maps to max_runtime).

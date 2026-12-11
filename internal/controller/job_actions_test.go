@@ -155,7 +155,6 @@ func TestBuildJobSubmitCommand_AllFieldsPassed(t *testing.T) {
 			FromWorktree: "/wt/abc",
 			FromPatch:    &kubeadpv1alpha1.FromPatchSource{Text: "diff --git a/x b/x"},
 			MaxRuntime:   &metav1.Duration{Duration: 45 * time.Minute},
-			Jobset:       "js-1",
 			Hindsight: &kubeadpv1alpha1.JobHindsight{
 				Enabled: &hsEnabled,
 				Bank:    "bank-1",
@@ -181,7 +180,6 @@ func TestBuildJobSubmitCommand_AllFieldsPassed(t *testing.T) {
 		"--from-worktree /wt/abc",
 		"--from-patch-content diff --git a/x b/x",
 		"--timeout 2700s",
-		"--jobset-id js-1",
 		"--hindsight=on",
 		"--hindsight-bank bank-1",
 		"--hindsight-query find context",

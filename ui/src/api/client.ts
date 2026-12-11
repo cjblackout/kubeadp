@@ -1957,11 +1957,6 @@ export interface A2APrincipalSelector {
   spiffe?: string;
 }
 
-export interface A2APolicyRateLimit {
-  perSenderPerRecipient?: number;
-  burst?: number;
-}
-
 export interface A2APolicyRule {
   name: string;
   effect: A2APolicyEffect;
@@ -1969,7 +1964,6 @@ export interface A2APolicyRule {
   to?: A2APrincipalSelector;
   actions?: A2APolicyAction[];
   when?: string;
-  rateLimit?: A2APolicyRateLimit;
 }
 
 export interface A2APolicySpec {

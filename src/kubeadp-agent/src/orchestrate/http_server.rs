@@ -60,6 +60,7 @@ pub fn build_router_with_state(api_state: Arc<SessionsApiState>) -> Result<Route
     });
     let auth = Arc::new(crate::core::auth::AuthManager::new());
     let rc_state = RemoteControlState::default();
+    #[cfg(feature = "a2a")]
     let state_root = core_config.state_root.clone();
     // The escalation ladder (design §7.14, phase 2): the session
     // inboxes live under the shared agent-run state root, and the ladder
@@ -140,19 +141,6 @@ pub fn build_router_with_state(api_state: Arc<SessionsApiState>) -> Result<Route
     // a fallback so existing deployments keep working unchanged.
     let auth_state = resolve_startup_auth_fallback()?;
 
-    // Register this orchestrator's own jobset membership (if it is a member)
-    // so the A2A surface can accept a presented jobset credential against
-    // itself. No-op when it is not a member (an operator request).
-    crate::core::jobset::register_self();
-    // Jobset robustness startup: resolve + cache the jobset root key, point
-    // the persisted membership store at the shared agent-run state dir, and
-    // reload memberships. A configured-but-broken root key file is a startup
-    // error naming only the path (never its content).
-    crate::core::jobset::init_global_jobsets(&state_root).map_err(|e| {
-        crate::orchestrate::logging::log_event("supervisor", &format!("jobset init failed: {e}"));
-        anyhow::anyhow!("{e}")
-    })?;
-
     #[cfg(feature = "a2a")]
     // Audit + text retention (SPEC §7.15): purge the expired `a2a_audit` rows
     // and the text-less inbox rows 14 days after their timestamp. A pass runs
@@ -165,32 +153,11 @@ pub fn build_router_with_state(api_state: Arc<SessionsApiState>) -> Result<Route
     #[cfg(feature = "a2a")]
     crate::core::a2a::stream::start_audit_stream_task(state_root.clone());
 
-    // The A2A surface authenticates with jobset credentials only (SPEC §7.4):
-    // no operator bearer and no open mode. It therefore requires the jobset
-    // root key: without it the server refuses to start (fail closed).
     #[cfg(feature = "a2a")]
-    crate::core::a2a::require_root_key("agent-orchestrate")?;
-
-    // The A2A router shares the SAME SessionsApiState (and thus the same
-    // message rate limiter) as the REST /api/v1/sessions router above, so the
-    // REST and A2A message paths compete for one budget per (session, sender).
-    #[cfg(feature = "a2a")]
-    let a2a_jobset = crate::core::a2a::JobsetCred::from_host()
-        .ok_or_else(|| anyhow::anyhow!("agent-orchestrate: no jobset registry available"))?;
-    // The session inbox root is the shared agent-run state root: the ONE
-    // definition both the sink and the session launcher resolve
-    // (`core::a2a::inbox::inbox_state_root`, derived exactly like the
-    // agent-run config's `state_root` above). The session's
-    // `KUBEADP_A2A_INBOX_DIR` therefore points at this exact root, so a
-    // delivered message lands in the directory the session's hook/mcp-a2a
-    // reader and sandbox grant cover.
-    #[cfg(feature = "a2a")]
-    let a2a_routes = crate::orchestrate::a2a::a2a_router_jobset_only(
+    let a2a_routes = crate::orchestrate::a2a::a2a_router_mesh(
         state.clone(),
         controls.clone(),
         api_state,
-        a2a_jobset,
-        crate::core::a2a::peer_end_notifier_from_env(),
         crate::core::a2a::inbox::inbox_state_root(),
         a2a_ladder,
     );

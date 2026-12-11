@@ -52,6 +52,9 @@ pub fn capabilities_json_with_features(registry: &EngineRegistry, features: &[&s
     if !all.contains(&"quota.v2") {
         all.push("quota.v2");
     }
+    if !all.contains(&"a2a.mesh") {
+        all.push("a2a.mesh");
+    }
     json!({ "capabilities": tables, "features": all })
 }
 

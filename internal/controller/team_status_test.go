@@ -58,7 +58,7 @@ func TestReconcileTeamStatus_Valid(t *testing.T) {
 		if a.Status.Team == nil {
 			t.Fatalf("expected team status for %s", a.Name)
 		}
-		if a.Status.Team.Group != "team" || a.Status.Team.SecretName != "kubeadp-group-team" {
+		if a.Status.Team.Group != "team" || a.Status.Team.SecretName != KubeadpSecretNameFor(a) {
 			t.Fatalf("unexpected team %+v", a.Status.Team)
 		}
 		if len(a.Status.Team.Members) != 2 {
@@ -139,7 +139,7 @@ func TestReconcileTeamStatus_TokenEpochRotates(t *testing.T) {
 	epoch1 := worker.Status.Team.TokenEpoch
 
 	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "kubeadp-group-team", Namespace: "default"},
+		ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretNameFor(worker), Namespace: "default"},
 		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("new-token")},
 	}
 	if err := cl.Create(ctx, secret); err != nil {

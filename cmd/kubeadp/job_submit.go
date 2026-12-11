@@ -68,7 +68,6 @@ var (
 	jobSubmitPlan             bool
 	jobSubmitPrintTimeout     string
 	jobSubmitProxy            string
-	jobSubmitJobsetID         string
 	jobSubmitAddDirs          []string
 	jobSubmitHindsight        string
 	jobSubmitHindsightBank    string
@@ -92,7 +91,6 @@ func init() {
 	jobSubmitCmd.Flags().BoolVar(&jobSubmitPlan, "plan", false, "Plan-only mode")
 	jobSubmitCmd.Flags().StringVar(&jobSubmitPrintTimeout, "print-timeout", "", "Output print timeout")
 	jobSubmitCmd.Flags().StringVar(&jobSubmitProxy, "proxy", "", "Proxy URL")
-	jobSubmitCmd.Flags().StringVar(&jobSubmitJobsetID, "jobset-id", "", "Jobset ID")
 	jobSubmitCmd.Flags().StringSliceVar(&jobSubmitAddDirs, "add-dir", nil, "Additional directories")
 	jobSubmitCmd.Flags().StringVar(&jobSubmitHindsight, "hindsight", "", "Hindsight toggle")
 	jobSubmitCmd.Flags().StringVar(&jobSubmitHindsightBank, "hindsight-bank", "", "Hindsight memory bank")
@@ -474,7 +472,6 @@ func runJobSubmit(cmd *cobra.Command, args []string) error {
 		Plan:             jobSubmitPlan,
 		PrintTimeout:     jobSubmitPrintTimeout,
 		Proxy:            jobSubmitProxy,
-		JobsetID:         jobSubmitJobsetID,
 		AddDirs:          jobSubmitAddDirs,
 		Hindsight:        hindsight,
 		HindsightBank:    jobSubmitHindsightBank,

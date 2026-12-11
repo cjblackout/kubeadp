@@ -818,21 +818,19 @@ impl A2aMcpServer {
         serde_json::to_string(&out).unwrap_or_else(|_| "{}".to_string())
     }
 
-    /// [`Self::tool_result`] as a value (the structured tool errors).
-    /// Fail closed without a jobset credential: every outbound A2A call needs
-    /// the agent's credential file (jobset id, secret, member proof; SPEC §8).
+    /// Fail closed without a mesh token: every outbound A2A call needs the
+    /// agent's projected mesh ServiceAccount token (`KUBEADP_A2A_SA_TOKEN_FILE`).
     /// Without it the tool answers `a2a_no_credentials` and sends no request,
-    /// never an unauthenticated or bearer-authenticated one.
+    /// never an unauthenticated one.
     fn require_credentials(&self) -> Option<CallToolResult> {
-        let present = crate::core::jobset::JobsetCredential::from_env().is_some()
-            && crate::core::jobset::agent_identity_from_env().is_some();
+        let present = crate::core::a2a::stream::mesh_token().is_some();
         if present {
             return None;
         }
         Some(CallToolResult::structured_error(self.tool_result_value(
             serde_json::json!({
                 "code": "a2a_no_credentials",
-                "message": "no jobset credential available (KUBEADP_JOBSET_CREDENTIALS_FILE missing, unreadable or without a member proof); A2A calls are refused",
+                "message": "no mesh token available (KUBEADP_A2A_SA_TOKEN_FILE missing or unreadable); A2A calls are refused",
             }),
         )))
     }
@@ -1407,26 +1405,10 @@ impl A2aMcpServer {
     }
 
     async fn call_peer_job_get(&self, err_code: &str, url: &str) -> CallToolResult {
-        use crate::core::jobset::{
-            AGENT_ID_HEADER, AGENT_PROOF_HEADER, JOBSET_ID_HEADER, JOBSET_SECRET_HEADER,
-        };
         let client = reqwest::Client::new();
         let mut req = client.get(url);
-        if let Ok(v) = std::env::var("AGENT_RUN_JOBSET_ID") {
-            req = req.header(JOBSET_ID_HEADER, v);
-        }
-        if let Ok(v) = std::env::var("AGENT_RUN_AGENT_ID") {
-            req = req.header(AGENT_ID_HEADER, v);
-        }
-        if let Ok(v) = std::env::var("AGENT_RUN_AGENT_PROOF") {
-            req = req.header(AGENT_PROOF_HEADER, v);
-        }
-        if let Ok(path) = std::env::var("AGENT_RUN_JOBSET_SECRET_FILE") {
-            if let Ok(secret) = std::fs::read_to_string(path) {
-                req = req.header(JOBSET_SECRET_HEADER, secret.trim());
-            }
-        } else if let Ok(v) = std::env::var("AGENT_RUN_JOBSET_SECRET") {
-            req = req.header(JOBSET_SECRET_HEADER, v);
+        if let Some(tok) = crate::core::a2a::stream::mesh_token() {
+            req = req.bearer_auth(tok);
         }
         match tokio::time::timeout(CALL_TIMEOUT, req.send()).await {
             Ok(Ok(resp)) => {
@@ -1460,26 +1442,10 @@ impl A2aMcpServer {
     }
 
     async fn call_peer_fetch(&self, url: &str, dest_dir: &std::path::Path) -> CallToolResult {
-        use crate::core::jobset::{
-            AGENT_ID_HEADER, AGENT_PROOF_HEADER, JOBSET_ID_HEADER, JOBSET_SECRET_HEADER,
-        };
         let client = reqwest::Client::new();
         let mut req = client.get(url);
-        if let Ok(v) = std::env::var("AGENT_RUN_JOBSET_ID") {
-            req = req.header(JOBSET_ID_HEADER, v);
-        }
-        if let Ok(v) = std::env::var("AGENT_RUN_AGENT_ID") {
-            req = req.header(AGENT_ID_HEADER, v);
-        }
-        if let Ok(v) = std::env::var("AGENT_RUN_AGENT_PROOF") {
-            req = req.header(AGENT_PROOF_HEADER, v);
-        }
-        if let Ok(path) = std::env::var("AGENT_RUN_JOBSET_SECRET_FILE") {
-            if let Ok(secret) = std::fs::read_to_string(path) {
-                req = req.header(JOBSET_SECRET_HEADER, secret.trim());
-            }
-        } else if let Ok(v) = std::env::var("AGENT_RUN_JOBSET_SECRET") {
-            req = req.header(JOBSET_SECRET_HEADER, v);
+        if let Some(tok) = crate::core::a2a::stream::mesh_token() {
+            req = req.bearer_auth(tok);
         }
         match tokio::time::timeout(CALL_TIMEOUT, req.send()).await {
             Ok(Ok(resp)) => {

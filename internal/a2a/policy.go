@@ -177,26 +177,14 @@ func spiffeMatch(pattern, value string) bool {
 	return true
 }
 
-// PolicyRateLimit overrides the default per-(sender, recipient) message rate
-// budget (SPEC §7.6: token bucket capacity 5, refill 1 per 6 s).
-type PolicyRateLimit struct {
-	// PerSenderPerRecipient is the token bucket refill rate in requests per
-	// minute; 0 means the default refill applies.
-	PerSenderPerRecipient int64 `json:"perSenderPerRecipient,omitempty"`
-	// Burst is the token bucket capacity; 0 means the default capacity applies.
-	Burst int64 `json:"burst,omitempty"`
-}
-
 // PolicyRule is one compiled authorization rule.
 type PolicyRule struct {
-	Name      string             `json:"name"`
-	Effect    PolicyEffect       `json:"effect"`
-	From      *PrincipalSelector `json:"from,omitempty"`
-	To        *PrincipalSelector `json:"to,omitempty"`
-	Actions   []PolicyAction     `json:"actions,omitempty"`
-	Skills    []string           `json:"skills,omitempty"`
-	When      string             `json:"when,omitempty"`
-	RateLimit *PolicyRateLimit   `json:"rateLimit,omitempty"`
+	Name    string             `json:"name"`
+	Effect  PolicyEffect       `json:"effect"`
+	From    *PrincipalSelector `json:"from,omitempty"`
+	To      *PrincipalSelector `json:"to,omitempty"`
+	Actions []PolicyAction     `json:"actions,omitempty"`
+	When    string             `json:"when,omitempty"`
 	// TTLSeconds bounds how long the rule is active relative to the bundle
 	// IssuedAt; 0 means no expiration.
 	TTLSeconds int64 `json:"ttlSeconds,omitempty"`
@@ -225,10 +213,6 @@ type Decision struct {
 	AllowingRule string
 	// DenyingRule is the name of a matching Deny rule.
 	DenyingRule string
-	// RateLimit is the effective rate-limit override for the (sender, target)
-	// pair, taken from the first matching Allow rule that carries one; nil when
-	// the default budget applies.
-	RateLimit *PolicyRateLimit
 }
 
 // DefaultRateCapacity and DefaultRateRefill reflect SPEC §7.6.
@@ -247,8 +231,7 @@ func DefaultRatePerMinute() int64 {
 
 // Decide evaluates the rules for a request from sender to target performing
 // action. Deny wins over Allow; no matching Allow is a denial. Rules are
-// evaluated in order; rate-limit and skills overrides are taken from matching
-// Allow rules. Rule TTLs are enforced by the compiler (expired rules are
+// evaluated in order. Rule TTLs are enforced by the compiler (expired rules are
 // dropped at compile time), so the evaluator does not consult the clock.
 func Decide(rules []PolicyRule, sender, target Principal, action PolicyAction, request RequestContext) Decision {
 	var d Decision
@@ -277,10 +260,6 @@ func Decide(rules []PolicyRule, sender, target Principal, action PolicyAction, r
 		case EffectAllow:
 			if d.AllowingRule == "" {
 				d.AllowingRule = r.Name
-			}
-			if d.RateLimit == nil && r.RateLimit != nil {
-				rl := *r.RateLimit
-				d.RateLimit = &rl
 			}
 		}
 	}

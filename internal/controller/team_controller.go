@@ -218,6 +218,7 @@ func (r *TeamReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 func (r *TeamReconciler) reconcileTeamA2APolicy(ctx context.Context, team *kubeadpv1alpha1.Team) error {
 	rules := []kubeadpv1alpha1.A2APolicyRule{
 		{
+			Name:   "team-orchestrator-jobs-start",
 			Effect: kubeadpv1alpha1.A2APolicyEffectAllow,
 			From: &kubeadpv1alpha1.A2APrincipalSelector{
 				Team: team.Name,
@@ -235,6 +236,7 @@ func (r *TeamReconciler) reconcileTeamA2APolicy(ctx context.Context, team *kubea
 	a2aEnabled := team.Spec.A2A == nil || team.Spec.A2A.Enabled == nil || *team.Spec.A2A.Enabled
 	if a2aEnabled {
 		rules = append(rules, kubeadpv1alpha1.A2APolicyRule{
+			Name:   "team-mesh",
 			Effect: kubeadpv1alpha1.A2APolicyEffectAllow,
 			From:   &kubeadpv1alpha1.A2APrincipalSelector{Team: team.Name},
 			To:     &kubeadpv1alpha1.A2APrincipalSelector{Team: team.Name},

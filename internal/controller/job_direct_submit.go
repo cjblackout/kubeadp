@@ -48,7 +48,6 @@ func buildStartRequest(job *kubeadpv1alpha1.Job, cfg agentConfig) kubeadp.StartR
 		Effort:         job.Spec.Effort,
 		AddDirs:        job.Spec.AddDirs,
 		Proxy:          job.Spec.Proxy,
-		JobsetID:       job.Spec.Jobset,
 		FromWorktree:   job.Spec.FromWorktree,
 		Engine:         engine,
 	}

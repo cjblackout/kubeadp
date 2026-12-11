@@ -33,6 +33,7 @@ func ReconcileLineagePolicy(
 	}
 	rules := []kubeadpv1alpha1.A2APolicyRule{
 		{
+			Name:   "lineage-mesh",
 			Effect: kubeadpv1alpha1.A2APolicyEffectAllow,
 			From:   lineageSel,
 			To:     lineageSel,
@@ -44,6 +45,7 @@ func ReconcileLineagePolicy(
 			},
 		},
 		{
+			Name:   "lineage-root-control",
 			Effect: kubeadpv1alpha1.A2APolicyEffectAllow,
 			From:   lineageSel,
 			To:     lineageSel,

@@ -20,6 +20,7 @@ type ServerInfo struct {
 	Toolchains   map[string]any  `json:"toolchains,omitempty"`
 	Sandbox      map[string]any  `json:"sandbox,omitempty"`
 	Instructions map[string]any  `json:"instructions,omitempty"`
+	Features     []string        `json:"features,omitempty"`
 	Raw          json.RawMessage `json:"-"`
 }
 

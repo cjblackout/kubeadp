@@ -143,7 +143,6 @@ oversized body, or a malformed query/path parameter -- also answers the same
 | `POST` | `/api/v1/jobs/{job_id}/revert` | Revert or unrevert job worktree to checkpoint. |
 | `GET` | `/api/v1/jobs/{job_id}/todo` | Get structured todo list for a job. |
 | `GET` | `/api/v1/jobs/{job_id}/permissions` | Get permissions list for a job. |
-| `POST` | `/api/v1/jobsets/{jobset_id}/end` | End a jobset and bump its epoch. |
 | `GET` | `/api/v1/capabilities` | Return per-engine capability tables and server `features` list. |
 | `POST` | `/api/v1/runs/{run_id}/interrupt` | Interrupt a run in `RunRegistry`. |
 | `POST` | `/api/v1/runs/{run_id}/pause` | Pause or resume a run in `RunRegistry`. |

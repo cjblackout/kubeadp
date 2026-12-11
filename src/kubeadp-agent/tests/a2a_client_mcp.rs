@@ -9,12 +9,10 @@
 #![cfg(feature = "a2a")]
 
 use a2a::{Artifact, Part, TaskState};
-use kubeadp_agent::core::a2a::jobset_routes::PeerEndNotifier;
-use kubeadp_agent::core::a2a::{
-    a2a_router_with_jobset_only, A2aModel, A2aTask, JobsetCred, TaskBackend,
-};
-use kubeadp_agent::core::jobset::{derive_jobset_secret, derive_member_proof, JobsetRegistry};
+use kubeadp_agent::core::a2a::policy::{PolicyBundle, PolicyEnforcer, PolicyRule};
+use kubeadp_agent::core::a2a::{a2a_router_mesh_with_enforcer, A2aModel, A2aTask, TaskBackend};
 use kubeadp_agent::mcp_a2a::A2aMcpServer;
+use ring::signature::{Ed25519KeyPair, KeyPair};
 use rmcp::model::CallToolRequestParams;
 use rmcp::ServiceExt;
 use std::collections::HashMap;
@@ -131,20 +129,66 @@ impl kubeadp_agent::core::a2a::MessageSink for RecordingSink {
     }
 }
 
-const TEST_ROOT: &[u8] = b"mcp-test-root-key-0123456789abcdef0123456789abcdef";
-const TEST_JOBSET: &str = "js-test";
-
-#[derive(Debug)]
-struct NoopNotifier;
-
-#[async_trait::async_trait]
-impl PeerEndNotifier for NoopNotifier {
-    async fn notify(&self, _jobset_id: &str, _headers: &axum::http::HeaderMap) -> usize {
-        0
+fn b64url(data: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut out = String::with_capacity((data.len() * 4).div_ceil(3));
+    let mut i = 0;
+    while i < data.len() {
+        let b0 = data[i];
+        let b1 = if i + 1 < data.len() { data[i + 1] } else { 0 };
+        let b2 = if i + 2 < data.len() { data[i + 2] } else { 0 };
+        out.push(TABLE[(b0 >> 2) as usize] as char);
+        out.push(TABLE[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
+        if i + 1 < data.len() {
+            out.push(TABLE[(((b1 & 0x0f) << 2) | (b2 >> 6)) as usize] as char);
+        }
+        if i + 2 < data.len() {
+            out.push(TABLE[(b2 & 0x3f) as usize] as char);
+        }
+        i += 3;
     }
+    out
 }
 
-/// Start the SDK A2A server on an ephemeral port; return the base URL.
+/// Process-wide test Ed25519 JWKS and signed mesh ServiceAccount JWT.
+fn test_mesh_material() -> &'static (String, String) {
+    static MATERIAL: std::sync::OnceLock<(String, String)> = std::sync::OnceLock::new();
+    MATERIAL.get_or_init(|| {
+        let rng = ring::rand::SystemRandom::new();
+        let pkcs8 = Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
+        let kp = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap();
+        let jwks = serde_json::json!({
+            "keys": [{
+                "kty": "OKP",
+                "crv": "Ed25519",
+                "kid": "mcp-test-k1",
+                "x": b64url(kp.public_key().as_ref()),
+            }]
+        })
+        .to_string();
+        let now = kubeadp_agent::core::a2a::inbox::now_unix();
+        let header = serde_json::json!({"alg": "EdDSA", "kid": "mcp-test-k1", "typ": "JWT"});
+        let payload = serde_json::json!({
+            "iss": "https://kubernetes.default.svc",
+            "sub": "system:serviceaccount:testns:sender-test",
+            "aud": ["kubeadp-mesh"],
+            "iat": now,
+            "exp": now + 86_400,
+            "kubernetes.io": {
+                "namespace": "testns",
+                "pod": { "name": "sender-test", "uid": "uid-1" }
+            },
+        });
+        let h = b64url(header.to_string().as_bytes());
+        let p = b64url(payload.to_string().as_bytes());
+        let signing_input = format!("{h}.{p}");
+        let sig = kp.sign(signing_input.as_bytes());
+        let jwt = format!("{signing_input}.{}", b64url(sig.as_ref()));
+        (jwks, jwt)
+    })
+}
+
+/// Start the SDK A2A mesh server on an ephemeral port; return the base URL.
 async fn serve(backend: Arc<FakeBackend>, sink: Arc<RecordingSink>) -> String {
     let model = A2aModel {
         name: "peer-agent".to_string(),
@@ -153,24 +197,91 @@ async fn serve(backend: Arc<FakeBackend>, sink: Arc<RecordingSink>) -> String {
         skills: vec![],
         url: "http://127.0.0.1/unused".to_string(),
     };
-    // The peer authenticates with jobset credentials only: every task the fake
-    // backend serves is a member of the test jobset, the sender holds the
-    // matching credential file (see `install_test_credentials`).
-    let registry = Arc::new(JobsetRegistry::new());
-    registry.set_root_key(Some(Arc::from(TEST_ROOT)));
+    let (jwks, _) = test_mesh_material();
+    let now = kubeadp_agent::core::a2a::inbox::now_unix() as i64;
+    let mut principals = HashMap::new();
+    principals.insert(
+        "system:serviceaccount:testns:sender-test".to_string(),
+        kubeadp_agent::core::a2a::policy::Principal {
+            name: "sender-test".to_string(),
+            namespace: "testns".to_string(),
+            kind: "job".to_string(),
+            team: "mcp-test".to_string(),
+            service_account: "sender-test".to_string(),
+            ..Default::default()
+        },
+    );
+    principals.insert(
+        "system:serviceaccount:testns:peer-agent".to_string(),
+        kubeadp_agent::core::a2a::policy::Principal {
+            name: "peer-agent".to_string(),
+            namespace: "testns".to_string(),
+            kind: "agent".to_string(),
+            team: "mcp-test".to_string(),
+            service_account: "peer-agent".to_string(),
+            ..Default::default()
+        },
+    );
     for id in backend.tasks.lock().unwrap().keys() {
-        registry.register(
-            id,
-            TEST_JOBSET,
-            derive_jobset_secret(TEST_ROOT, TEST_JOBSET, 0),
+        principals.insert(
+            format!("system:serviceaccount:testns:kubeadp-job-{id}"),
+            kubeadp_agent::core::a2a::policy::Principal {
+                name: id.clone(),
+                namespace: "testns".to_string(),
+                kind: "job".to_string(),
+                team: "mcp-test".to_string(),
+                service_account: format!("kubeadp-job-{id}"),
+                ..Default::default()
+            },
         );
     }
-    let jobset = JobsetCred {
-        registry,
-        local_agent_id: "peer-agent".to_string(),
-    };
-    let app =
-        a2a_router_with_jobset_only(model, backend, Some(sink), jobset, Arc::new(NoopNotifier));
+    // Principal for a finished/gone job CR whose worker task is no longer in
+    // the backend, so policy allows and the backend returns its terminal refusal.
+    principals.insert(
+        "system:serviceaccount:testns:kubeadp-job-gone".to_string(),
+        kubeadp_agent::core::a2a::policy::Principal {
+            name: "gone".to_string(),
+            namespace: "testns".to_string(),
+            kind: "job".to_string(),
+            team: "mcp-test".to_string(),
+            service_account: "kubeadp-job-gone".to_string(),
+            ..Default::default()
+        },
+    );
+    let enforcer = Arc::new(PolicyEnforcer::new());
+    enforcer.install(
+        PolicyBundle {
+            revision: 1,
+            issued_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            operator: "op".to_string(),
+            principals,
+            rules: vec![PolicyRule {
+                name: "allow-mcp-test-team".to_string(),
+                effect: "Allow".to_string(),
+                from: Some(kubeadp_agent::core::a2a::policy::PrincipalSelector {
+                    team: "mcp-test".to_string(),
+                    ..Default::default()
+                }),
+                to: Some(kubeadp_agent::core::a2a::policy::PrincipalSelector {
+                    team: "mcp-test".to_string(),
+                    ..Default::default()
+                }),
+                actions: vec![
+                    "send".to_string(),
+                    "reply".to_string(),
+                    "read-task".to_string(),
+                    "list".to_string(),
+                ],
+                ..Default::default()
+            }],
+            oidc_issuer: "https://kubernetes.default.svc".to_string(),
+            oidc_audience: "kubeadp-mesh".to_string(),
+            jwks_json: jwks.clone(),
+            ..Default::default()
+        },
+        now,
+    );
+    let app = a2a_router_mesh_with_enforcer(model, backend, Some(sink), enforcer);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
@@ -224,39 +335,43 @@ async fn mcp_client(
     ().serve(client_transport).await.expect("client handshake")
 }
 
-/// The e2e tests mutate process-global env vars (`A2A_URL_OVERRIDES`,
-/// `A2A_SELF_NAME`). The crate-wide test env lock serializes them so parallel runners cannot
-/// clobber each other's overrides.
-fn env_lock() -> std::sync::MutexGuard<'static, ()> {
-    let guard = kubeadp_agent::test_env_lock();
-    install_test_credentials();
-    guard
+/// RAII guard that serializes env-mutating tests and restores the test
+/// environment on drop (including on panic).
+struct EnvGuard {
+    _lock: std::sync::MutexGuard<'static, ()>,
 }
 
-/// Every outbound MCP call needs a jobset credential (fail closed without
-/// one): write a credential file (jobset id, secret, member proof) once per
-/// process and point `KUBEADP_JOBSET_CREDENTIALS_FILE` at it.
+impl Drop for EnvGuard {
+    fn drop(&mut self) {
+        std::env::remove_var("A2A_URL_OVERRIDES");
+        std::env::remove_var("A2A_SELF_NAME");
+        std::env::remove_var("TMPDIR");
+        install_test_credentials();
+    }
+}
+
+/// The e2e tests mutate process-global env vars (`A2A_URL_OVERRIDES`,
+/// `A2A_SELF_NAME`, `KUBEADP_A2A_SA_TOKEN_FILE`). The crate-wide test env lock
+/// serializes them and `EnvGuard` restores clean credentials on drop.
+fn env_lock() -> EnvGuard {
+    let lock = kubeadp_agent::test_env_lock();
+    install_test_credentials();
+    EnvGuard { _lock: lock }
+}
+
+/// Every outbound MCP call needs a mesh token (fail closed without one):
+/// write the test Ed25519-signed mesh JWT once per process and point
+/// `KUBEADP_A2A_SA_TOKEN_FILE` at it.
 fn install_test_credentials() {
-    use kubeadp_agent::core::jobset::{
-        write_credential_file, CredentialEntry, CredentialFile, CREDENTIALS_FILE_ENV,
-    };
     static PATH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    let (_, jwt) = test_mesh_material();
     let path = PATH.get_or_init(|| {
         let path =
-            std::env::temp_dir().join(format!("mcp-test-credentials-{}.json", std::process::id()));
-        let file = CredentialFile {
-            agent_id: "sender-test".to_string(),
-            jobsets: vec![CredentialEntry {
-                jobset_id: TEST_JOBSET.to_string(),
-                epoch: 0,
-                secret: derive_jobset_secret(TEST_ROOT, TEST_JOBSET, 0),
-                member_proof: derive_member_proof(TEST_ROOT, TEST_JOBSET, 0, "sender-test"),
-            }],
-        };
-        write_credential_file(&path, &file).expect("write the test credential file");
+            std::env::temp_dir().join(format!("mcp-test-mesh-token-{}.jwt", std::process::id()));
+        std::fs::write(&path, jwt).expect("write the test mesh token file");
         path
     });
-    std::env::set_var(CREDENTIALS_FILE_ENV, path);
+    std::env::set_var("KUBEADP_A2A_SA_TOKEN_FILE", path);
 }
 
 #[tokio::test]
@@ -1201,8 +1316,8 @@ async fn mcp_a2a_delivery_field_and_terminal_refusal() {
         serde_json::from_str(&res.content[0].as_text().unwrap().text).unwrap();
     assert_eq!(val["delivery"], "queued", "durable inbox: {val}");
 
-    // A terminal/unknown target: the send fails with the peer's reason (the
-    // message was not delivered and will never be).
+    // A terminal target whose Job CR principal is known to policy: policy
+    // allows, and the backend refuses with the terminal/delivery hint.
     let res = client
         .call_tool(
             CallToolRequestParams::new("send_message").with_arguments(
@@ -1213,31 +1328,50 @@ async fn mcp_a2a_delivery_field_and_terminal_refusal() {
             ),
         )
         .await
-        .expect("send to an unknown task");
-    assert_eq!(res.is_error, Some(true), "an unknown target must error");
+        .expect("send to a terminal task");
+    assert_eq!(res.is_error, Some(true), "a terminal target must error");
     let text = res.content[0].as_text().unwrap().text.clone();
     assert!(
         text.contains("delivery") && text.contains("terminal"),
         "the terminal refusal is hinted: {text}"
     );
 
+    // A target with NO principal in the policy bundle: fails closed at the PEP.
+    let res = client
+        .call_tool(
+            CallToolRequestParams::new("send_message").with_arguments(
+                serde_json::json!({ "agent": "peer", "text": "hi", "task_id": "unknown-no-principal" })
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            ),
+        )
+        .await
+        .expect("send to an unknown principal");
+    assert_eq!(res.is_error, Some(true), "an unknown principal must error");
+    let text = res.content[0].as_text().unwrap().text.clone();
+    assert!(
+        text.contains("policy denied"),
+        "unknown principal must be denied by policy: {text}"
+    );
+
     std::env::remove_var("A2A_URL_OVERRIDES");
 }
 
-/// Without a jobset credential every outbound tool is refused with
+/// Without a mesh token every outbound tool is refused with
 /// `a2a_no_credentials` and no request reaches the peer (fail closed).
 #[tokio::test]
 #[allow(clippy::await_holding_lock)]
-async fn mcp_a2a_refuses_without_a_jobset_credential() {
+async fn mcp_a2a_refuses_without_a_mesh_credential() {
     let _guard = env_lock();
     let backend = FakeBackend::with(vec![task("t1", "c1", TaskState::Working)]);
     let sink = Arc::new(RecordingSink::default());
     let base = serve(backend, sink.clone()).await;
     std::env::set_var("A2A_URL_OVERRIDES", format!("peer={base}"));
     std::env::set_var("A2A_SELF_NAME", "sender-test");
-    // No credential file at all.
-    std::env::remove_var(kubeadp_agent::core::jobset::CREDENTIALS_FILE_ENV);
-    std::env::set_var("TMPDIR", "/nonexistent-credentials-dir");
+    // Point mesh token path to a nonexistent file.
+    std::env::set_var("KUBEADP_A2A_SA_TOKEN_FILE", "/nonexistent-mesh-token");
+    std::env::remove_var("A2A_BEARER_TOKEN");
 
     let server =
         mcp_server_with(|_base: &str, _token: Option<&str>| async move { Ok(vec![]) }).await;

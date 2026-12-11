@@ -191,18 +191,6 @@ fn spiffe_match(pattern: &str, value: &str) -> bool {
     true
 }
 
-/// A rate-limit override carried by a matching Allow rule (SPEC §7.6).
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PolicyRateLimit {
-    /// Refill rate in requests per minute; 0 means the default applies.
-    #[serde(default)]
-    pub per_sender_per_recipient: i64,
-    /// Token bucket capacity; 0 means the default applies.
-    #[serde(default)]
-    pub burst: i64,
-}
-
 /// One compiled authorization rule.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -217,11 +205,7 @@ pub struct PolicyRule {
     #[serde(default)]
     pub actions: Vec<String>,
     #[serde(default)]
-    pub skills: Vec<String>,
-    #[serde(default)]
     pub when: String,
-    #[serde(default)]
-    pub rate_limit: Option<PolicyRateLimit>,
     #[serde(default)]
     pub ttl_seconds: i64,
 }
@@ -265,10 +249,16 @@ pub struct PolicyBundle {
     /// verified Go-side).
     #[serde(default)]
     pub sha256: String,
+    #[serde(default)]
+    pub oidc_issuer: String,
+    #[serde(default)]
+    pub oidc_audience: String,
+    #[serde(default)]
+    pub jwks_json: String,
 }
 
 /// The request-derived state available to `when` expressions.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct RequestContext {
     pub hop: i64,
     pub size: i64,
@@ -284,13 +274,10 @@ pub struct Decision {
     pub matched_rule: String,
     pub allowing_rule: String,
     pub denying_rule: String,
-    pub rate_limit: Option<PolicyRateLimit>,
 }
 
 /// Evaluates the rules for a request from `sender` to `target` performing
-/// `action`. Deny wins; no matching Allow is a denial; rate-limit overrides are
-/// taken from matching Allow rules. Mirrors `internal/a2a.Decide` exactly
-/// (including the order of evaluation and the rate-limit pick).
+/// `action`. Deny wins; no matching Allow is a denial. Mirrors `internal/a2a.Decide`.
 pub fn decide(
     rules: &[PolicyRule],
     sender: &Principal,
@@ -298,8 +285,28 @@ pub fn decide(
     action: &str,
     request: &RequestContext,
 ) -> Decision {
+    decide_at(rules, sender, target, action, request, 0, 0)
+}
+
+/// Like `decide`, but also drops rules whose `ttl_seconds > 0` has elapsed
+/// relative to `issued_at_unix` at `now_unix`.
+pub fn decide_at(
+    rules: &[PolicyRule],
+    sender: &Principal,
+    target: &Principal,
+    action: &str,
+    request: &RequestContext,
+    issued_at_unix: i64,
+    now_unix: i64,
+) -> Decision {
     let mut d = Decision::default();
     for r in rules {
+        if r.ttl_seconds > 0
+            && issued_at_unix > 0
+            && now_unix >= issued_at_unix.saturating_add(r.ttl_seconds)
+        {
+            continue;
+        }
         if !r.matches_action(action) {
             continue;
         }
@@ -330,9 +337,6 @@ pub fn decide(
         } else {
             if d.allowing_rule.is_empty() {
                 d.allowing_rule = r.name.clone();
-            }
-            if d.rate_limit.is_none() && r.rate_limit.is_some() {
-                d.rate_limit = r.rate_limit.clone();
             }
         }
     }
@@ -995,14 +999,22 @@ impl PolicyEnforcer {
         action: &str,
         request: &RequestContext,
     ) -> Decision {
-        let rules = match self.state.read() {
+        let (rules, issued_at) = match self.state.read() {
             Ok(s) => s
                 .as_ref()
-                .map(|s| s.bundle.rules.clone())
+                .map(|s| (s.bundle.rules.clone(), s.issued_unix))
                 .unwrap_or_default(),
-            Err(_) => Vec::new(),
+            Err(_) => (Vec::new(), 0),
         };
-        decide(&rules, sender, target, action, request)
+        decide_at(
+            &rules,
+            sender,
+            target,
+            action,
+            request,
+            issued_at,
+            request.time,
+        )
     }
 
     /// Feesable helper used by the auth layers: is `action` permitted for
@@ -1018,34 +1030,34 @@ impl PolicyEnforcer {
         now_unix: i64,
         max_stale_secs: u64,
     ) -> bool {
-        if !self.policy_mode() {
-            // Mixed mode: no A2APolicy objects -> the data plane keeps today's
-            // behaviour (the default rules + membership check); nothing to
-            // evaluate here.
-            return true;
-        }
         if self.stale(now_unix, max_stale_secs) {
-            // Fail closed: a stale bundle with A2APolicy objects must not
-            // authorize.
+            // Fail closed: a missing or stale bundle must not authorize.
             return false;
         }
-        let Some(sender) = self.principal_by_name(sender_name, None) else {
+        let Some(sender) = self
+            .principal_by_subject(sender_name)
+            .or_else(|| self.principal_by_name(sender_name, None))
+        else {
             return false;
         };
-        let Some(target) = self.principal_by_name(target_name, None) else {
+        let ns = (!sender.namespace.is_empty()).then_some(sender.namespace.as_str());
+        let Some(target) = self
+            .principal_by_subject(target_name)
+            .or_else(|| self.principal_by_name(target_name, ns))
+        else {
             return false;
         };
-        decide(&self.current_rules(), &sender, &target, action, request).allow
-    }
-
-    fn current_rules(&self) -> Vec<PolicyRule> {
-        match self.state.read() {
+        let (rules, issued_at) = match self.state.read() {
             Ok(s) => s
                 .as_ref()
-                .map(|s| s.bundle.rules.clone())
+                .map(|s| (s.bundle.rules.clone(), s.issued_unix))
                 .unwrap_or_default(),
-            Err(_) => Vec::new(),
-        }
+            Err(_) => (Vec::new(), 0),
+        };
+        decide_at(
+            &rules, &sender, &target, action, request, issued_at, now_unix,
+        )
+        .allow
     }
 }
 
@@ -1313,9 +1325,7 @@ mod tests {
             from,
             to,
             actions: actions.into_iter().map(|s| s.to_string()).collect(),
-            skills: Vec::new(),
             when: when.to_string(),
-            rate_limit: None,
             ttl_seconds: 0,
         }
     }
@@ -1488,6 +1498,7 @@ mod tests {
             revocation_epoch: 0,
             revoked: HashMap::new(),
             sha256: String::new(),
+            ..Default::default()
         };
         // Install at fetch time 1000; evaluate at now 1500 (age 500).
         e.install(bundle, 1000);
@@ -1527,6 +1538,7 @@ mod tests {
             revocation_epoch: rev,
             revoked: HashMap::new(),
             sha256: String::new(),
+            ..Default::default()
         };
         e.install(mk(5), 1000);
         assert!(
@@ -1534,5 +1546,49 @@ mod tests {
             "an install always reports installed"
         );
         assert_eq!(e.bundle().unwrap().revision, 5, "must not roll back");
+    }
+
+    #[test]
+    fn decide_at_expires_ttl_allow_rule() {
+        let sender = principal("a", "team-a", KIND_AGENT);
+        let target = principal("b", "team-b", KIND_AGENT);
+        let mut r = alias_rule("ttl-allow", "Allow", None, None, vec![ACTION_SEND], "");
+        r.ttl_seconds = 60;
+        let rules = vec![r];
+        let req = RequestContext::default();
+
+        assert!(decide_at(&rules, &sender, &target, ACTION_SEND, &req, 1000, 1059).allow);
+        assert!(!decide_at(&rules, &sender, &target, ACTION_SEND, &req, 1000, 1060).allow);
+    }
+
+    #[test]
+    fn enforcer_expires_ttl_allow_rule() {
+        let e = PolicyEnforcer::new();
+        let mut principals = HashMap::new();
+        principals.insert(
+            "system:serviceaccount:ns:a".to_string(),
+            principal("a", "team-a", KIND_AGENT),
+        );
+        principals.insert(
+            "system:serviceaccount:ns:b".to_string(),
+            principal("b", "team-b", KIND_AGENT),
+        );
+        let mut r = alias_rule("ttl-allow", "Allow", None, None, vec![ACTION_SEND], "");
+        r.ttl_seconds = 60;
+        let bundle = PolicyBundle {
+            revision: 1,
+            issued_at: "1970-01-01T00:16:40Z".to_string(),
+            operator: "op".to_string(),
+            principals,
+            rules: vec![r],
+            revocation_epoch: 1,
+            revoked: HashMap::new(),
+            sha256: String::new(),
+            ..Default::default()
+        };
+        e.install(bundle, 1000);
+        let req = RequestContext::default();
+        assert!(e.action_permitted("a", "b", ACTION_SEND, &req, 1059, 300));
+        assert!(!e.action_permitted("a", "b", ACTION_SEND, &req, 1060, 300));
     }
 }

@@ -69,23 +69,9 @@ const (
 	// recorded on the Secret, so a reconcile that re-reads the same annotation is a no-op.
 	AnnotationRotateGroupToken = "kubeadp.io/rotate-group-token"
 
-	// AnnotationRotateGroupJobsetKey, set on an Agent of a peer group, also re-issues the
-	// shared jobset root key of the group Secret. Only the literal value JobsetKeyRotationValue
-	// is honoured, so the api-token can be rotated without ever touching the root key.
-	AnnotationRotateGroupJobsetKey = "kubeadp.io/rotate-group-jobset-key"
-
-	// JobsetKeyRotationValue is the only value of AnnotationRotateGroupJobsetKey that is
-	// honoured. Rotating the jobset root key is disruptive (every member's A2A credentials
-	// change), so it requires an explicit, fixed opt-in value once per Secret.
-	JobsetKeyRotationValue = "jobset-key"
-
-	// SecretAnnotationRotatedTokenNonce records on the group Secret the last api-token
+	// SecretAnnotationRotatedTokenNonce records on the Secret the last api-token
 	// rotation nonce that was acted on, so each nonce is handled exactly once.
 	SecretAnnotationRotatedTokenNonce = "kubeadp.io/rotated-token-nonce"
-
-	// SecretAnnotationRotatedJobsetKeyNonce records on the group Secret the last jobset root
-	// key rotation value that was acted on (JobsetKeyRotationValue), so it is handled exactly once.
-	SecretAnnotationRotatedJobsetKeyNonce = "kubeadp.io/rotated-jobset-key-nonce"
 )
 
 // CountActiveJobsFunc is the function signature for counting active jobs.
@@ -1297,10 +1283,6 @@ func (r *AgentReconciler) reconcileKubeadpSecret(ctx context.Context, agent *kub
 	if err != nil {
 		return fmt.Errorf("failed to generate api token: %w", err)
 	}
-	jobsetRootKey, err := generateShareToken()
-	if err != nil {
-		return fmt.Errorf("failed to generate jobset root key: %w", err)
-	}
 
 	secret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
@@ -1309,8 +1291,7 @@ func (r *AgentReconciler) reconcileKubeadpSecret(ctx context.Context, agent *kub
 			Labels:    getServerLabels(agent.Name),
 		},
 		Data: map[string][]byte{
-			KubeadpAPITokenKey:      []byte(apiToken),
-			KubeadpJobsetRootKeyKey: []byte(jobsetRootKey),
+			KubeadpAPITokenKey: []byte(apiToken),
 		},
 	}
 	teamName := ""
@@ -1361,8 +1342,8 @@ func (r *AgentReconciler) reconcileKubeadpSecret(ctx context.Context, agent *kub
 // has not been acted on yet. The handled nonce is recorded on the Secret, so each nonce is
 // acted on exactly once regardless of which member reconciles or how often the controller runs.
 func (r *AgentReconciler) rotateGroupSecret(ctx context.Context, agent *kubeadpv1alpha1.Agent, secret *corev1.Secret) error {
-	rotateToken, wantJobsetKey := rotationRequested(agent, secret)
-	if !rotateToken && !wantJobsetKey {
+	rotateToken := rotationRequested(agent, secret)
+	if !rotateToken {
 		return nil
 	}
 
@@ -1382,18 +1363,6 @@ func (r *AgentReconciler) rotateGroupSecret(ctx context.Context, agent *kubeadpv
 		secret.Annotations[SecretAnnotationRotatedTokenNonce] = agent.Annotations[AnnotationRotateGroupToken]
 		rotated = true
 	}
-	if wantJobsetKey {
-		jobsetRootKey, err := generateShareToken()
-		if err != nil {
-			return fmt.Errorf("failed to generate new jobset root key: %w", err)
-		}
-		secret.Data[KubeadpJobsetRootKeyKey] = []byte(jobsetRootKey)
-		if secret.Annotations == nil {
-			secret.Annotations = map[string]string{}
-		}
-		secret.Annotations[SecretAnnotationRotatedJobsetKeyNonce] = JobsetKeyRotationValue
-		rotated = true
-	}
 	if !rotated {
 		return nil
 	}
@@ -1402,21 +1371,18 @@ func (r *AgentReconciler) rotateGroupSecret(ctx context.Context, agent *kubeadpv
 	}
 	log.FromContext(ctx).Info("Rotated group Secret",
 		"secret", secret.Name, "team", agent.Spec.TeamRef.Name,
-		"token", rotateToken, "jobsetRootKey", wantJobsetKey)
+		"token", rotateToken)
 	return nil
 }
 
 // rotationRequested reports whether the Agent asks to rotate the group Secret's api-token
 // (a nonce annotation not yet recorded on the Secret) and/or the jobset root key (only the
 // literal JobsetKeyRotationValue is honoured, once per Secret).
-func rotationRequested(agent *kubeadpv1alpha1.Agent, secret *corev1.Secret) (rotateToken, rotateJobsetKey bool) {
+func rotationRequested(agent *kubeadpv1alpha1.Agent, secret *corev1.Secret) bool {
 	if nonce := agent.Annotations[AnnotationRotateGroupToken]; nonce != "" && secret.Annotations[SecretAnnotationRotatedTokenNonce] != nonce {
-		rotateToken = true
+		return true
 	}
-	if agent.Annotations[AnnotationRotateGroupJobsetKey] == JobsetKeyRotationValue && secret.Annotations[SecretAnnotationRotatedJobsetKeyNonce] != JobsetKeyRotationValue {
-		rotateJobsetKey = true
-	}
-	return rotateToken, rotateJobsetKey
+	return false
 }
 
 // kubeadpSecretHash returns a fingerprint of the Agent's kubeadp Secret content (the
@@ -1433,7 +1399,7 @@ func (r *AgentReconciler) kubeadpSecretHash(ctx context.Context, agent *kubeadpv
 		return "", fmt.Errorf("failed to get kubeadp Secret for hash: %w", err)
 	}
 	h := sha256.New()
-	for _, k := range []string{KubeadpAPITokenKey, KubeadpJobsetRootKeyKey} {
+	for _, k := range []string{KubeadpAPITokenKey} {
 		if v, ok := secret.Data[k]; ok {
 			if _, err := h.Write(append([]byte(k+":"), v...)); err != nil {
 				return "", fmt.Errorf("failed to hash kubeadp Secret: %w", err)

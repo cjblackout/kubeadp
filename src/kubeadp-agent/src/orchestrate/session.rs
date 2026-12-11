@@ -77,15 +77,6 @@ pub fn run_session_loop(
     child_start_tracker: Arc<AtomicU64>,
     mut stdout_sender: StdoutSender,
 ) {
-    // Register the session in the process-wide jobset registry under its name,
-    // the id peers address it by over A2A (idempotent; a
-    // respawned session reuses its jobset). The entry is dropped when this
-    // thread exits (the drop guard covers Stopped, Failed, and any unexpected
-    // exit), so the A2A surface stops accepting the session's credential the
-    // moment the session ends.
-    crate::core::jobset::register_agent(&session.name);
-    let _session_jobset_drop = crate::core::jobset::JobsetDropGuard::new(session.name.clone());
-
     // Fix #4: use SlideWindowBackoff for backoff computation.
     let mut swb = SlideWindowBackoff::new(
         session.base_backoff_secs,
@@ -903,7 +894,7 @@ fn run_session_iteration(
     // A jobset member session is only ever handed its derived secret through
     // the sandbox `secret` channel inside the sandboxed branch below, so a
     // trusted session never receives a jobset secret fd.
-    let mut session_secret_fd = None;
+    let session_secret_fd = None;
     // (sqlite inbox): the session's durable A2A inbox. Named to the
     // agent by the `KUBEADP_A2A_INBOX_DIR` env var (below, after the command
     // is finalized); the inbox itself lives in the shared per-pod
@@ -962,25 +953,10 @@ fn run_session_iteration(
         } else {
             base_policy
         };
-        // Jobset wiring (same as the job launcher): if this session is a jobset
-        // member (registered in the process-wide registry), its secret rides the
-        // sandbox `secret` channel and only the jobset id + the secret file PATH
-        // reach the environment (never the secret value). A session with no
-        // registered jobset is launched unchanged. The policy's agent id
-        // (`session.session_id`) only names the private tmp; the registry key is the
-        // session name.
-        let session_jobset = crate::core::jobset::agent_jobset(&session.name);
-        let policy = match &session_jobset {
-            Some(_) => crate::core::jobset::build_jobset_policy(&base_policy),
-            None => base_policy,
-        };
         // The operator token file (config `api_token_file`) is hidden so a
         // sandboxed session can never read the credential that guards the host's
         // /api/v1 and A2A surface. No-op when the host has no token file.
-        let policy = policy.hide_operator_token_file();
-        // The jobset root key file is hidden too (agents see only their derived
-        // per-jobset secret through the `secret` channel). No-op when unset.
-        let policy = policy.hide_jobset_root_key_file();
+        let policy = base_policy.hide_operator_token_file();
         // phase 3 (sqlite inbox): the session's A2A inbox lives in the
         // shared per-pod `state.sqlite`, which the sandbox NEVER gets (the
         // grant was removed: the database is host-owned). The sandboxed
@@ -1015,36 +991,6 @@ fn run_session_iteration(
         let mut sandboxed_cmd = Command::new(launcher);
         sandboxed_cmd.current_dir(&session.workdir);
         sandboxed_cmd.envs(&session.env);
-        // Jobset env (jobset id + secret file PATH, never the secret value), and
-        // the secret itself handed on fd 3 via the memfd below. The `KUBEADP_*`
-        // vars match the default allow pattern so the sandbox passes them through.
-        if let Some(cred) = &session_jobset {
-            let private_tmp = policy
-                .private_tmp_path()
-                .unwrap_or_else(|| std::path::PathBuf::from("/tmp"));
-            for (k, v) in crate::core::jobset::build_jobset_env(cred, &private_tmp) {
-                sandboxed_cmd.env(k, v);
-            }
-            let secret_json = crate::core::jobset::agent_credential_file_json(&session.name)
-                .unwrap_or_else(|| crate::core::jobset::credential_file_json(&session.name, cred));
-            match crate::orchestrate::pty::secret_memfd(&secret_json) {
-                Ok(fd) => session_secret_fd = Some(fd),
-                Err(e) => {
-                    log_event(
-                        &session.name,
-                        &format!("failed to create session secret memfd: {}", e),
-                    );
-                    handle_spawn_error(
-                        &ctx,
-                        swb,
-                        crash_tracker,
-                        restart_count,
-                        format!("secret-memfd-error: {}", e),
-                    );
-                    return true;
-                }
-            }
-        }
 
         // Pass through granted environment variables from the supervisor's process environment
         if let Some(ref g) = session.grants {

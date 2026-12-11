@@ -124,10 +124,6 @@ pub fn router_with_rc(
         .route("/projects/{name}/branches", get(project_branches_cmd))
         .route("/gc", post(gc_job))
         .route("/init", post(init_job))
-        // Jobset lifecycle: ending a jobset bumps its epoch and marks it ended
-        // (old credentials stop verifying). Same operator-token gate as every
-        // other /api/v1 route (the shared bearer layer around this sub-router).
-        .route("/jobsets/{jobset_id}/end", post(end_jobset_job))
         // auth (antigravity-owned home credentials; the manager is an extension)
         .route("/auth/status", get(auth_status))
         .route("/info", get(info_cmd))
@@ -234,9 +230,6 @@ pub fn router_with_engines_and_runs(
         .route("/projects/{name}/branches", get(project_branches_cmd))
         .route("/gc", post(gc_job))
         .route("/init", post(init_job))
-        // Jobset lifecycle (A2A): same operator-token gate as the other
-        // /api/v1 routes, carried over into the engine-aware router.
-        .route("/jobsets/{jobset_id}/end", post(end_jobset_job))
         .route("/auth/status", get(auth_status))
         .route("/info", get(info_cmd))
         .route("/models", get(models_cmd))
@@ -841,7 +834,6 @@ async fn start_job(
         from_patch: temp_patch.clone(),
         plan: req.plan,
         max_runtime: req.max_runtime,
-        jobset_id: None,
         engine: Some(resolved_engine.id()),
     };
     let config = Arc::clone(&config);
@@ -889,11 +881,7 @@ async fn info_cmd(State(config): State<AppState>, ApiQuery(_args): ApiQuery<Info
 /// `status` is a repeatable key (optionally comma-separated per value), which
 /// a struct-based extractor cannot fold into `Vec<String>`; see
 /// [`parse_list_query`].
-async fn list_jobs(
-    State(config): State<AppState>,
-    caller: Option<Extension<auth::JobsetCaller>>,
-    RawQuery(raw_query): RawQuery,
-) -> Response {
+async fn list_jobs(State(config): State<AppState>, RawQuery(raw_query): RawQuery) -> Response {
     let query = match parse_list_query(raw_query.as_deref()) {
         Ok(query) => query,
         // A malformed query is a client error: 400 with the parse message
@@ -912,20 +900,7 @@ async fn list_jobs(
         engine: query.engine,
     };
     let config = Arc::clone(&config);
-    let caller = caller.map(|Extension(c)| c);
-    match run_blocking(move || {
-        commands::list::run_filtered(&config, &args, &|job| match &caller {
-            Some(c) => crate::core::jobset::agent_controls_job(
-                &crate::core::jobset::global_registry(),
-                &c.jobset_id,
-                &c.agent_id,
-                &job.job_id,
-            ),
-            None => true,
-        })
-    })
-    .await
-    {
+    match run_blocking(move || commands::list::run_filtered(&config, &args, &|_job| true)).await {
         Ok(output) => Json(output).into_response(),
         Err(err) => error_to_response(err),
     }
@@ -2036,7 +2011,7 @@ async fn diff_job(
 /// worktree.
 async fn files_job(
     State(config): State<AppState>,
-    caller: Option<axum::Extension<auth::JobsetCaller>>,
+    caller: Option<axum::Extension<auth::MeshCaller>>,
     ApiPath(job_id): ApiPath<String>,
     ApiQuery(q): ApiQuery<FilesQuery>,
 ) -> Response {
@@ -2067,7 +2042,7 @@ async fn files_job(
 /// from the job's worktree (text only, size-capped).
 async fn cat_job(
     State(config): State<AppState>,
-    caller: Option<axum::Extension<auth::JobsetCaller>>,
+    caller: Option<axum::Extension<auth::MeshCaller>>,
     ApiPath(job_id): ApiPath<String>,
     ApiQuery(q): ApiQuery<CatQuery>,
 ) -> Response {
@@ -2124,7 +2099,7 @@ fn percent_decode_query(s: &str) -> String {
 /// job's worktree (read-only, capped, traversal/symlink-rejected, secret-masked).
 async fn archive_job(
     State(config): State<AppState>,
-    caller: Option<axum::Extension<auth::JobsetCaller>>,
+    caller: Option<axum::Extension<auth::MeshCaller>>,
     ApiPath(job_id): ApiPath<String>,
     axum::extract::RawQuery(raw_query): axum::extract::RawQuery,
 ) -> Response {
@@ -2204,27 +2179,7 @@ async fn result_job(State(config): State<AppState>, ApiPath(job_id): ApiPath<Str
 /// `POST /api/v1/jobs/wait` -- one long request: the core blocks (500ms poll
 /// loop, deadline math via `gc::parse_duration_string`) until the wait
 /// condition is met or the timeout expires. Runs off the worker threads.
-async fn wait_jobs(
-    State(config): State<AppState>,
-    caller: Option<Extension<auth::JobsetCaller>>,
-    ApiJson(args): ApiJson<WaitArgs>,
-) -> Response {
-    if let Some(Extension(c)) = &caller {
-        let registry = crate::core::jobset::global_registry();
-        let all_controlled = args.job_ids.iter().all(|id| {
-            crate::core::jobset::agent_controls_job(&registry, &c.jobset_id, &c.agent_id, id)
-        });
-        if !all_controlled {
-            return (
-                StatusCode::FORBIDDEN,
-                Json(json!({
-                    "error": "a job is not controlled by this agent",
-                    "code": "job_not_controlled",
-                })),
-            )
-                .into_response();
-        }
-    }
+async fn wait_jobs(State(config): State<AppState>, ApiJson(args): ApiJson<WaitArgs>) -> Response {
     let config = Arc::clone(&config);
     match run_blocking(move || commands::wait::run(&config, &args)).await {
         Ok(output) => Json(output).into_response(),
@@ -2248,37 +2203,6 @@ async fn init_job(State(config): State<AppState>, ApiJson(args): ApiJson<InitArg
     let config = Arc::clone(&config);
     match run_blocking(move || commands::init::run(&config, &args)).await {
         Ok(output) => Json(output).into_response(),
-        Err(err) => error_to_response(err),
-    }
-}
-
-/// `POST /api/v1/jobsets/{id}/end` — end a jobset (operator-only by the shared
-/// bearer gate).
-///
-/// Bumps the jobset's epoch, marks it ended (old credentials stop verifying)
-/// and persists the membership store; answers 200 with the new epoch. An
-/// unknown jobset (no member in this process) answers 404 with the standard
-/// JSON error shape. The body is empty; the request needs no body fields.
-async fn end_jobset_job(ApiPath(jobset_id): ApiPath<String>) -> Response {
-    let id = jobset_id.clone();
-    match run_blocking(move || crate::core::jobset::end_jobset(&id).map_err(anyhow::Error::msg))
-        .await
-    {
-        Ok(Some(epoch)) => {
-            // The CLI decodes every /api/v1 answer as a CommandOutput: data plus the
-            // lines to print.
-            let mut output = CommandOutput::new(
-                json!({ "jobset_id": jobset_id, "ended": true, "epoch": epoch }),
-            );
-            output.push_out(format!("Jobset '{jobset_id}' ended (epoch {epoch})."));
-            Json(output).into_response()
-        }
-        Ok(None) => error_to_response(anyhow::Error::new(
-            crate::core::error::AgentRunError::not_found(
-                "jobset_not_found",
-                format!("No such jobset: '{jobset_id}'"),
-            ),
-        )),
         Err(err) => error_to_response(err),
     }
 }
@@ -2522,17 +2446,6 @@ mod tests {
             .uri(uri)
             .header("Content-Type", "application/json")
             .body(axum::body::Body::from(body.to_string()))
-            .expect("request")
-    }
-
-    /// A POST request carrying the bearer credential (the count for the gated
-    /// /api/v1 group, used to prove a route is behind the token).
-    fn post_request_auth(uri: &str, token: &str) -> axum::http::Request<axum::body::Body> {
-        axum::http::Request::builder()
-            .method("POST")
-            .uri(uri)
-            .header("Authorization", format!("Bearer {token}"))
-            .body(axum::body::Body::empty())
             .expect("request")
     }
 
@@ -5116,66 +5029,6 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
         let value: Value = serde_json::from_str(&body_string(res.into_body()).await).unwrap();
         assert_eq!(value["code"], "unknown_engine");
         assert_eq!(value["engine"], "warp");
-    }
-
-    /// `POST /api/v1/jobsets/{id}/end` requires the operator bearer token (it
-    /// is one of the whole /api/v1 group) and 404s on unknown jobset ids.
-    #[tokio::test]
-    async fn test_end_jobset_route_requires_token_and_404s_unknown() {
-        // With a token configured, the route is gated like every /api/v1 route.
-        let app = test_router_authed("sekret-token");
-        let res = app
-            .clone()
-            .oneshot(post_json_request("/api/v1/jobsets/abc/end", "{}"))
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
-
-        // With the token, an unknown jobset id 404s with the JSON error shape.
-        let res = app
-            .clone()
-            .oneshot(post_request_auth(
-                "/api/v1/jobsets/ghost/end",
-                "sekret-token",
-            ))
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::NOT_FOUND);
-        let value: Value = serde_json::from_str(&body_string(res.into_body()).await).unwrap();
-        assert_eq!(value["code"], "jobset_not_found");
-    }
-
-    /// `POST /api/v1/jobsets/{id}/end` on a KNOWN jobset answers 200 with the
-    /// new (bumped) epoch and marks it ended (verify now rejects).
-    #[tokio::test]
-    async fn test_end_jobset_route_ends_known_jobset() {
-        let cred = {
-            let _guard = crate::test_env_lock();
-            std::env::remove_var(crate::core::jobset::ROOT_KEY_FILE_ENV);
-            crate::core::jobset::register_agent(&format!("job-end-{}", std::process::id()))
-        };
-        // The route runs its work on a blocking-pool thread and drives the
-        // process-wide registry (like production), so the agent is registered
-        // there under an id unique to this process. Tests that need an empty
-        // registry use `with_isolated_registry` (a per-thread registry), which
-        // this process-wide registration cannot affect.
-        let app = test_router();
-        let uri = format!("/api/v1/jobsets/{}/end", cred.jobset_id);
-        let res = app.oneshot(post_json_request(&uri, "{}")).await.unwrap();
-        assert_eq!(res.status(), StatusCode::OK, "known jobset ends with 200");
-        let value: Value = serde_json::from_str(&body_string(res.into_body()).await).unwrap();
-        assert_eq!(value["data"]["ended"], true);
-        assert!(value["data"]["epoch"].as_u64().unwrap() > cred.epoch);
-        assert!(
-            value["stdout_lines"][0]
-                .as_str()
-                .unwrap_or_default()
-                .contains("ended"),
-            "the CLI prints the first stdout line"
-        );
-        // Ended in the registry -> verification now rejects.
-        assert!(crate::core::jobset::global_registry().is_ended(&cred.jobset_id));
-        crate::core::jobset::drop_agent(&format!("job-end-{}", std::process::id()));
     }
 
     #[tokio::test]

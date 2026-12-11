@@ -644,7 +644,6 @@ func applyJobOptions(spec *kubeadpv1alpha1.JobSpec, o types.JobStartOptions) err
 	spec.AddDirs = o.AddDirs
 	spec.Plan = o.Plan
 	spec.Proxy = o.Proxy
-	spec.Jobset = o.Jobset
 	if o.PrintTimeout != "" {
 		d, err := time.ParseDuration(o.PrintTimeout)
 		if err != nil || d <= 0 {

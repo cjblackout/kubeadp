@@ -377,14 +377,8 @@ func (r *JobAdoptionReconciler) adopt(ctx context.Context, worker *kubeadpv1alph
 	if worker.Spec.TeamRef != nil && worker.Spec.TeamRef.Name != "" {
 		labels[teams.TeamLabel] = worker.Spec.TeamRef.Name
 	}
-	if origin == teams.OriginSession && j.JobsetID != "" && len(j.JobsetID) <= 63 {
-		labels[teams.OriginSessionLabel] = j.JobsetID
-	}
 	annotations := map[string]string{
 		kubeadpv1alpha1.AnnotationAdoptedPrompt: firstPromptLine(j.Prompt),
-	}
-	if j.JobsetID != "" {
-		annotations[kubeadpv1alpha1.AnnotationAdoptedFrom] = j.JobsetID
 	}
 
 	job := &kubeadpv1alpha1.Job{
@@ -429,9 +423,6 @@ func trimmedName(s string) string {
 func adoptionOrigin(j kubeadp.Job) string {
 	if j.Origin != "" {
 		return j.Origin
-	}
-	if j.JobsetID != "" {
-		return "session"
 	}
 	return "external"
 }

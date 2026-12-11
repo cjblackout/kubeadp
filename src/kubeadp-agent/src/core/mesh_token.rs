@@ -160,6 +160,36 @@ pub async fn renew_principal_token(
 
 /// Spawns a background renewal loop that refreshes a principal's mesh token every ~5 minutes.
 #[cfg(feature = "a2a")]
+async fn run_renewal_loop(
+    client: reqwest::Client,
+    operator_url: String,
+    agent_token_path: PathBuf,
+    namespace: String,
+    kind: String,
+    name: String,
+    dest: PathBuf,
+) {
+    let mut interval = tokio::time::interval(DEFAULT_RENEWAL_INTERVAL);
+    loop {
+        interval.tick().await;
+        if let Err(err) = renew_principal_token(
+            &client,
+            &operator_url,
+            &agent_token_path,
+            &namespace,
+            &kind,
+            &name,
+            &dest,
+        )
+        .await
+        {
+            eprintln!("warn: failed to renew A2A mesh token ({kind}/{name}): {err}");
+        }
+    }
+}
+
+/// Spawns a background renewal loop that refreshes a principal's mesh token every ~5 minutes.
+#[cfg(feature = "a2a")]
 pub fn spawn_renewal_loop(
     client: reqwest::Client,
     operator_url: String,
@@ -169,24 +199,88 @@ pub fn spawn_renewal_loop(
     name: String,
     dest: PathBuf,
 ) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
-        let mut interval = tokio::time::interval(DEFAULT_RENEWAL_INTERVAL);
-        loop {
-            interval.tick().await;
-            if let Err(err) = renew_principal_token(
-                &client,
-                &operator_url,
-                &agent_token_path,
-                &namespace,
-                &kind,
-                &name,
-                &dest,
-            )
-            .await
-            {
-                eprintln!("warn: failed to renew A2A mesh token ({kind}/{name}): {err}");
-            }
-        }
+    tokio::spawn(run_renewal_loop(
+        client,
+        operator_url,
+        agent_token_path,
+        namespace,
+        kind,
+        name,
+        dest,
+    ))
+}
+
+#[cfg(feature = "a2a")]
+enum RenewalTask {
+    Tokio(tokio::task::JoinHandle<()>),
+    Thread {
+        shutdown: Option<tokio::sync::oneshot::Sender<()>>,
+        thread: Option<std::thread::JoinHandle<()>>,
+    },
+}
+
+#[cfg(feature = "a2a")]
+fn start_renewal_task_if_configured(kind: &str, name: &str, dest: &Path) -> Option<RenewalTask> {
+    let operator_url = std::env::var("KUBEADP_A2A_OPERATOR_URL").ok()?;
+    let token_file = std::env::var("KUBEADP_A2A_SA_TOKEN_FILE").ok()?;
+    let namespace = std::env::var("KUBEADP_NAMESPACE").ok()?;
+    if operator_url.trim().is_empty() || token_file.trim().is_empty() || namespace.trim().is_empty()
+    {
+        return None;
+    }
+    let client = reqwest::Client::new();
+    let agent_token_path = PathBuf::from(token_file);
+    let namespace = namespace.trim().to_string();
+    let kind = kind.to_string();
+    let name = name.to_string();
+    let dest = dest.to_path_buf();
+
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        let join = handle.spawn(run_renewal_loop(
+            client,
+            operator_url,
+            agent_token_path,
+            namespace,
+            kind,
+            name,
+            dest,
+        ));
+        return Some(RenewalTask::Tokio(join));
+    }
+
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    let thread_name = format!("mesh-token-renew-{kind}-{name}");
+    let thread = std::thread::Builder::new()
+        .name(thread_name)
+        .spawn(move || {
+            let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            else {
+                eprintln!(
+                    "warn: failed to build tokio runtime for A2A mesh token renewal ({kind}/{name})"
+                );
+                return;
+            };
+            rt.block_on(async move {
+                tokio::select! {
+                    _ = rx => {}
+                    _ = run_renewal_loop(
+                        client,
+                        operator_url,
+                        agent_token_path,
+                        namespace,
+                        kind,
+                        name,
+                        dest,
+                    ) => {}
+                }
+            });
+        })
+        .ok()?;
+    Some(RenewalTask::Thread {
+        shutdown: Some(tx),
+        thread: Some(thread),
     })
 }
 
@@ -219,14 +313,14 @@ pub fn start_principal_renewal_if_configured(
     ))
 }
 
-/// RAII guard that aborts the principal's mesh-token renewal task when dropped.
+/// RAII guard that stops the principal's mesh-token renewal task when dropped.
 #[cfg(feature = "a2a")]
-pub struct MeshTokenRenewalGuard(Option<tokio::task::JoinHandle<()>>);
+pub struct MeshTokenRenewalGuard(Option<RenewalTask>);
 
 #[cfg(feature = "a2a")]
 impl MeshTokenRenewalGuard {
     pub fn start(kind: &str, name: &str, dest: &Path) -> Self {
-        Self(start_principal_renewal_if_configured(kind, name, dest))
+        Self(start_renewal_task_if_configured(kind, name, dest))
     }
 
     pub fn is_active(&self) -> bool {
@@ -237,8 +331,19 @@ impl MeshTokenRenewalGuard {
 #[cfg(feature = "a2a")]
 impl Drop for MeshTokenRenewalGuard {
     fn drop(&mut self) {
-        if let Some(handle) = self.0.take() {
-            handle.abort();
+        if let Some(task) = self.0.take() {
+            match task {
+                RenewalTask::Tokio(handle) => handle.abort(),
+                RenewalTask::Thread {
+                    mut shutdown,
+                    mut thread,
+                } => {
+                    drop(shutdown.take());
+                    if let Some(t) = thread.take() {
+                        let _ = t.join();
+                    }
+                }
+            }
         }
     }
 }
@@ -396,8 +501,12 @@ mod tests {
     use super::*;
 
     #[cfg(feature = "a2a")]
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[cfg(feature = "a2a")]
     #[tokio::test]
     async fn test_start_principal_renewal_uses_controller_env_names() {
+        let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = tempfile::tempdir().unwrap();
         let sa_token = dir.path().join("sa.token");
         std::fs::write(&sa_token, "mesh-sa-token").unwrap();
@@ -417,6 +526,83 @@ mod tests {
         std::env::remove_var("KUBEADP_A2A_OPERATOR_URL");
         std::env::remove_var("KUBEADP_A2A_SA_TOKEN_FILE");
         std::env::remove_var("KUBEADP_NAMESPACE");
+    }
+
+    #[cfg(feature = "a2a")]
+    #[test]
+    fn test_mesh_token_renewal_guard_from_std_thread() {
+        use std::io::{Read, Write};
+
+        let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let sa_token = dir.path().join("sa.token");
+        std::fs::write(&sa_token, "mesh-sa-token").unwrap();
+        let dest = dir.path().join("principal.token");
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (req_tx, req_rx) = std::sync::mpsc::channel::<String>();
+
+        let server_thread = std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                let body = r#"{"token":"renewed-mesh-token","expiresAt":"2026-12-11T18:00:00Z","audience":"kubeadp-mesh","subject":"system:serviceaccount:agents:job-1"}"#;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(resp.as_bytes());
+                let _ = req_tx.send(req);
+            }
+        });
+
+        std::env::set_var("KUBEADP_A2A_OPERATOR_URL", format!("http://{addr}"));
+        std::env::set_var("KUBEADP_A2A_SA_TOKEN_FILE", &sa_token);
+        std::env::set_var("KUBEADP_NAMESPACE", "agents");
+
+        let dest_clone = dest.clone();
+        let worker_thread = std::thread::spawn(move || {
+            let guard = MeshTokenRenewalGuard::start("job", "job-1", &dest_clone);
+            assert!(
+                guard.is_active(),
+                "renewal loop must start from a plain std thread"
+            );
+            let req = req_rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("renewal request should reach local fake endpoint");
+            assert!(
+                req.contains("POST /api/v1/namespaces/agents/a2a/tokens/renew"),
+                "unexpected request: {req}"
+            );
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            while std::fs::read_to_string(&dest_clone).ok().as_deref() != Some("renewed-mesh-token")
+            {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "timed out waiting for renewed token to be written to {}",
+                    dest_clone.display()
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            drop(guard);
+        });
+
+        worker_thread
+            .join()
+            .expect("std thread starting MeshTokenRenewalGuard must not panic");
+        server_thread.join().unwrap();
+
+        std::env::remove_var("KUBEADP_A2A_OPERATOR_URL");
+        std::env::remove_var("KUBEADP_A2A_SA_TOKEN_FILE");
+        std::env::remove_var("KUBEADP_NAMESPACE");
+
+        assert_eq!(
+            std::fs::read_to_string(&dest).unwrap(),
+            "renewed-mesh-token"
+        );
     }
 
     #[test]

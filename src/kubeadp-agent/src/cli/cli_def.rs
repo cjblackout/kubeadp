@@ -12,9 +12,9 @@ use clap::{Args, Parser, Subcommand};
 
 pub use crate::core::args::{
     CatArgs, CleanArgs, CommitArgs, DiffArgs, DiscardArgs, ExportArgs, FilesArgs, GcArgs, InfoArgs,
-    InitArgs, JobIdArg, JobsetEndArgs, ListArgs, MessageArgs, ModelsArgs, PauseArgs, ProjectsArgs,
-    QuotaArgs, RemoteControlAction, RemoteControlArgs, RepairArgs, ResultArgs, RetryArgs,
-    RevertArgs, ReviewArgs, StartArgs, WaitArgs,
+    InitArgs, JobIdArg, ListArgs, MessageArgs, ModelsArgs, PauseArgs, ProjectsArgs, QuotaArgs,
+    RemoteControlAction, RemoteControlArgs, RepairArgs, ResultArgs, RetryArgs, RevertArgs,
+    ReviewArgs, StartArgs, WaitArgs,
 };
 
 /// agent-run: remote CLI client for the agent-run API server
@@ -135,10 +135,6 @@ pub enum Commands {
 
     /// Manage the agy remote-control daemon on the API server
     RemoteControl(RemoteControlArgs),
-
-    /// End a jobset: bump its epoch and mark it ended (old credentials stop
-    /// verifying). Operator-only.
-    Jobset(JobsetEndArgs),
 
     /// Interrupt a running job (emulated: process-group SIGTERM then SIGKILL,
     /// no kill bookkeeping; the job can be resumed with `retry`).
@@ -419,17 +415,6 @@ mod tests {
         // The value passes through verbatim (server validates the duration).
         let args = parsed_start(&["--max-runtime", "30m"]);
         assert_eq!(args.max_runtime.as_deref(), Some("30m"));
-    }
-
-    #[test]
-    fn test_start_jobset_flag_parses_and_defaults_to_none() {
-        // Unset by default: the job gets a fresh jobset (or the host's).
-        let args = parsed_start(&[]);
-        assert_eq!(args.jobset_id, None);
-
-        // Explicit `--jobset <id>` joins the caller's jobset.
-        let args = parsed_start(&["--jobset", "js-caller"]);
-        assert_eq!(args.jobset_id.as_deref(), Some("js-caller"));
     }
 
     #[test]

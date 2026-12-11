@@ -34,7 +34,6 @@ func TestBuildStartRequest_IncludesIdempotencyKeyAndOptions(t *testing.T) {
 			Plan:         &plan,
 			AddDirs:      []string{"/extra"},
 			Proxy:        "http://proxy:8080",
-			Jobset:       "js-1",
 			FromWorktree: "/wt",
 			FromPatch:    &kubeadpv1alpha1.FromPatchSource{Text: "diff --git"},
 			Hindsight: &kubeadpv1alpha1.JobHindsight{

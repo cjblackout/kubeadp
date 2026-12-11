@@ -189,7 +189,6 @@ type JobStartOptions struct {
 	Plan         *bool          `json:"plan,omitempty"`
 	PrintTimeout string         `json:"printTimeout,omitempty"`
 	Proxy        string         `json:"proxy,omitempty"`
-	Jobset       string         `json:"jobset,omitempty"`
 	Hindsight    *HindsightInfo `json:"hindsight,omitempty"`
 	// FromPatch seeds the job worktree with an inline patch.
 	FromPatch string `json:"fromPatch,omitempty"`
@@ -527,7 +526,6 @@ type A2AAuditEntry struct {
 	FromAgentID string `json:"fromAgentId"`
 	ToAgentID   string `json:"toAgentId"`
 	MessageID   string `json:"messageId"`
-	JobsetID    string `json:"jobsetId,omitempty"`
 	MessageSize int64  `json:"messageSize,omitempty"`
 	Channel     string `json:"channel,omitempty"`
 	DeliveredAt int64  `json:"deliveredAt,omitempty"`

@@ -544,26 +544,22 @@ fn orchestrator_parts(
 }
 
 /// Builds the orchestrator's A2A router: every route except the public agent
-/// card sits behind jobset authorization only (SPEC §7.4, §7.5): no operator
-/// bearer and no open mode.
+/// card sits behind mesh token + policy authorization: no operator bearer and
+/// no open mode.
 ///
 /// `api_state` is the SAME [`sessions_api::SessionsApiState`] the REST
 /// `/api/v1/sessions` router uses: the A2A `SendMessage` sink and the REST
-/// `POST .../message` handler therefore share ONE rate limiter (the claimed
-/// "shared budget" is real), rather than the A2A router building a second one.
-/// `notifier` propagates a jobset end to the mesh peers (SPEC §7.16).
-pub fn a2a_router_jobset_only(
+/// `POST .../message` handler therefore share ONE rate limiter.
+pub fn a2a_router_mesh(
     state: Arc<std::sync::Mutex<SupervisorState>>,
     controls: SessionControlRegistry,
     api_state: Arc<sessions_api::SessionsApiState>,
-    jobset: crate::core::a2a::JobsetCred,
-    notifier: Arc<dyn crate::core::a2a::jobset_routes::PeerEndNotifier>,
     a2a_inbox_root: PathBuf,
     ladder: LadderConfig,
 ) -> Router {
     let (model, backend, sink) =
         orchestrator_parts(state, controls, api_state, a2a_inbox_root, ladder);
-    crate::core::a2a::a2a_router_with_jobset_only(model, backend, Some(sink), jobset, notifier)
+    crate::core::a2a::a2a_router_mesh(model, backend, Some(sink))
 }
 
 /// Test-harness builder with the operator-bearer verifier (the handler and
@@ -575,13 +571,12 @@ pub fn a2a_router(
     controls: SessionControlRegistry,
     api_state: Arc<sessions_api::SessionsApiState>,
     auth: Option<AuthVerifier>,
-    jobset: Option<crate::core::a2a::JobsetCred>,
     a2a_inbox_root: PathBuf,
     ladder: LadderConfig,
 ) -> Router {
     let (model, backend, sink) =
         orchestrator_parts(state, controls, api_state, a2a_inbox_root, ladder);
-    crate::core::a2a::a2a_router_with_jobset(model, backend, Some(sink), auth, jobset)
+    crate::core::a2a::a2a_router(model, backend, Some(sink), auth)
 }
 
 #[cfg(test)]
@@ -778,7 +773,6 @@ mod tests {
                 backend.controls.clone(),
                 api_state,
                 None,
-                None,
                 std::path::PathBuf::from("/tmp/test-a2a-inbox-root-1"),
                 Default::default(),
             )
@@ -861,7 +855,6 @@ mod tests {
             backend.controls.clone(),
             api_state,
             Some(auth_verifier),
-            None,
             std::path::PathBuf::from("/tmp/test-a2a-inbox-root-2"),
             Default::default(),
         );
@@ -938,7 +931,6 @@ mod tests {
             st.clone(),
             controls.clone(),
             api_state.clone(),
-            None,
             None,
             std::path::PathBuf::from("/tmp/test-a2a-inbox-root-3"),
             Default::default(),

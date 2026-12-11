@@ -120,30 +120,6 @@ spec:
                         messages).
                       minLength: 1
                       type: string
-                    rateLimit:
-                      description: RateLimit overrides the default per-(sender, recipient)
-                        message rate budget for the (sender, target) pair this rule
-                        matches (SPEC §7.6).
-                      properties:
-                        burst:
-                          description: Burst is the token bucket capacity. When unset,
-                            the default capacity (5) applies.
-                          format: int32
-                          type: integer
-                        perSenderPerRecipient:
-                          description: PerSenderPerRecipient is the token bucket refill
-                            rate in requests per minute. When unset, the default refill
-                            (1 per 6 s) applies.
-                          format: int32
-                          type: integer
-                      type: object
-                    skills:
-                      description: Skills restricts an Allow rule to the listed skills.
-                        A request that asks for a skill outside this list is denied;
-                        Deny rules ignore this field.
-                      items:
-                        type: string
-                      type: array
                     to:
                       description: To selects the target principals the rule applies
                         to. When unset the rule matches any target.

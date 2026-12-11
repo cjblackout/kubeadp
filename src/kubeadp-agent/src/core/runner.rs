@@ -259,14 +259,8 @@ pub fn sandboxed(
         base_policy.rw.push(repo);
     }
 
-    let jobset = crate::core::jobset::agent_jobset(&meta.job_id);
-    let policy = match &jobset {
-        Some(_) => crate::core::jobset::build_jobset_policy(&base_policy),
-        None => base_policy,
-    };
-    let policy = policy
+    let policy = base_policy
         .hide_operator_token_file()
-        .hide_jobset_root_key_file()
         .with_extra_env_allow(&config.sandbox_env_allow);
     let policy = if plan.program.file_name().is_some_and(|f| f == "claude") {
         policy.allow_claude_oauth_env()
@@ -302,14 +296,6 @@ pub fn sandboxed(
         cmd.env(k, v);
     }
 
-    if let Some(cred) = &jobset {
-        let private_tmp = policy
-            .private_tmp_path()
-            .unwrap_or_else(|| std::path::PathBuf::from("/tmp"));
-        for (k, v) in crate::core::jobset::build_jobset_env(cred, &private_tmp) {
-            cmd.env(k, v);
-        }
-    }
     apply_a2a_self_name(&mut cmd, &meta.job_id);
 
     #[cfg(feature = "a2a")]
@@ -342,13 +328,7 @@ pub fn sandboxed(
     crate::core::proxy::apply_proxy(&mut cmd, Some(config), meta.proxy.as_deref());
     // The secret channel carries the credential file (SPEC §6.5): the agent id,
     // the jobset id, epoch, secret and member proof as JSON.
-    Ok((
-        cmd,
-        policy_path,
-        crate::core::jobset::agent_credential_file_json(&meta.job_id).or_else(|| {
-            jobset.map(|c| crate::core::jobset::credential_file_json(&meta.job_id, &c))
-        }),
-    ))
+    Ok((cmd, policy_path, None))
 }
 
 pub fn build_command(
@@ -862,32 +842,6 @@ pub fn launch_background_job_with_timeout(
     // 2. Save initial metadata
     meta.save(&config.state_root)?;
 
-    // 2b. Register the agent in the process-wide jobset registry (idempotent:
-    // a retry reuses the job's jobset; a brand-new job joins the host's jobset
-    // if the host is a member, or gets a fresh random jobset if the host was
-    // started by an operator request). Done just before the monitor thread
-    // spawns so `build_command` can wire the sandbox `secret` channel + jobset
-    // env and the A2A surface can accept the job's credential. The secret
-    // exists in memory only and the entry is dropped on every end path
-    // (monitor completion / kill / clean / gc / a failed start's row delete).
-    // A job started with `--jobset` rejoins that jobset on every retry.
-    match crate::core::jobset::recall_job_jobset(&config.state_root, &meta.job_id) {
-        Some(jobset_id) => {
-            if let Err(e) = crate::core::jobset::register_agent_into(&meta.job_id, &jobset_id) {
-                eprintln!("jobset rejoin failed for job {}: {e}", meta.job_id);
-                let _ = crate::core::jobset::register_agent(&meta.job_id);
-            }
-        }
-        None => {
-            let cred = crate::core::jobset::register_agent(&meta.job_id);
-            crate::core::jobset::remember_job_jobset(
-                &config.state_root,
-                &meta.job_id,
-                &cred.jobset_id,
-            );
-        }
-    }
-
     // 3. Spawn the job monitor on an in-process thread. The handshake is
     // the atomic state machine coordinating launcher and monitor:
     // PENDING -> RUNNING (monitor wins) or PENDING -> CANCELLED (launcher wins).
@@ -1026,11 +980,6 @@ pub fn run_internal_runner(
     // reaped here instead of leaking to a non-reaping PID 1.
     mark_child_subreaper();
 
-    // Drop the job's jobset-registry entry when this monitor thread exits,
-    // whatever the reason (completion, failure, kill, cancelled launch, spawn
-    // error). A re-run (retry) re-registers a fresh entry, so the guard only
-    // clears *this* attempt's registration.
-    let _jobset_drop = crate::core::jobset::JobsetDropGuard::new(job_id);
     #[cfg(feature = "a2a")]
     let _mesh_token_guard = crate::core::mesh_token::MeshTokenRenewalGuard::start(
         "job",
@@ -1057,8 +1006,7 @@ pub fn run_internal_runner(
     // process over that pipe rather than by killing and resuming it.
     let live = engine.supports_live_stdin()
         && config.a2a_live_stdin
-        && (crate::core::jobset::host_jobset().is_some()
-            || crate::core::a2a_live::live_member(&config.state_root, job_id));
+        && crate::core::a2a_live::live_member(&config.state_root, job_id);
 
     // Construct TurnInput for the engine
     let prompt_text = if meta.retry_count > 0 {

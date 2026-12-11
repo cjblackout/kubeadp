@@ -65,7 +65,7 @@ func adoptionFixtures(t *testing.T, jobs ...*kubeadp.Job) (*fakekubeadp.Worker, 
 		Status:     kubeadpv1alpha1.AgentStatus{URL: workerSrv.URL(), Ready: true},
 	}
 	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "kubeadp-group-team", Namespace: "default"},
+		ObjectMeta: metav1.ObjectMeta{Name: "worker-kubeadp", Namespace: "default"},
 		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("team-token")},
 	}
 
@@ -87,7 +87,6 @@ func TestAdoptionCreatesJobCR(t *testing.T) {
 		Project:   "default",
 		Prompt:    "first line\nsecond line",
 		CreatedAt: created,
-		JobsetID:  "jobset-1",
 		Origin:    "session",
 	}
 	workerSrv, _ := adoptionFixtures(t, workerJob)
@@ -108,7 +107,7 @@ func TestAdoptionCreatesJobCR(t *testing.T) {
 		Status:     kubeadpv1alpha1.AgentStatus{URL: workerSrv.URL(), Ready: true},
 	}
 	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "kubeadp-group-team", Namespace: "default"},
+		ObjectMeta: metav1.ObjectMeta{Name: "worker-kubeadp", Namespace: "default"},
 		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("team-token")},
 	}
 
@@ -133,11 +132,8 @@ func TestAdoptionCreatesJobCR(t *testing.T) {
 	if got.Spec.AgentRef == nil || got.Spec.AgentRef.Name != "worker" {
 		t.Fatalf("unexpected agentRef %+v", got.Spec.AgentRef)
 	}
-	if got.Labels[teams.OriginLabel] != "session" || got.Labels[teams.TeamLabel] != "team" || got.Labels[teams.OriginSessionLabel] != "jobset-1" || got.Labels[AdoptionLabelApp] != "true" {
+	if got.Labels[teams.OriginLabel] != "session" || got.Labels[teams.TeamLabel] != "team" || got.Labels[AdoptionLabelApp] != "true" {
 		t.Fatalf("unexpected labels %+v", got.Labels)
-	}
-	if got.Annotations[kubeadpv1alpha1.AnnotationAdoptedFrom] != "jobset-1" {
-		t.Fatalf("unexpected adopted-from %q", got.Annotations[kubeadpv1alpha1.AnnotationAdoptedFrom])
 	}
 	if got.Annotations[kubeadpv1alpha1.AnnotationAdoptedPrompt] != "first line" {
 		t.Fatalf("unexpected adopted-prompt %q", got.Annotations[kubeadpv1alpha1.AnnotationAdoptedPrompt])
@@ -164,7 +160,7 @@ func TestAdoptionIdempotent(t *testing.T) {
 		Status:     kubeadpv1alpha1.AgentStatus{URL: workerSrv.URL(), Ready: true},
 	}
 	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "kubeadp-group-team", Namespace: "default"},
+		ObjectMeta: metav1.ObjectMeta{Name: "worker-kubeadp", Namespace: "default"},
 		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("team-token")},
 	}
 	r := newAdoptionReconciler(t, orch, worker, secret)
@@ -204,7 +200,7 @@ func TestAdoptionSkipsTombstoned(t *testing.T) {
 		Status:     kubeadpv1alpha1.AgentStatus{URL: workerSrv.URL(), Ready: true},
 	}
 	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "kubeadp-group-team", Namespace: "default"},
+		ObjectMeta: metav1.ObjectMeta{Name: "worker-kubeadp", Namespace: "default"},
 		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("team-token")},
 	}
 	tombstone := &corev1.ConfigMap{
@@ -248,7 +244,7 @@ func TestAdoptionCapPausesAndSetsCondition(t *testing.T) {
 		Status:     kubeadpv1alpha1.AgentStatus{URL: workerSrv.URL(), Ready: true},
 	}
 	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "kubeadp-group-team", Namespace: "default"},
+		ObjectMeta: metav1.ObjectMeta{Name: "worker-kubeadp", Namespace: "default"},
 		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("team-token")},
 	}
 	r := newAdoptionReconciler(t, orch, worker, secret)
@@ -295,7 +291,7 @@ func TestAdoptionSkipsFinishedOlderThanLookback(t *testing.T) {
 		Status:     kubeadpv1alpha1.AgentStatus{URL: workerSrv.URL(), Ready: true},
 	}
 	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "kubeadp-group-team", Namespace: "default"},
+		ObjectMeta: metav1.ObjectMeta{Name: "worker-kubeadp", Namespace: "default"},
 		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("team-token")},
 	}
 	r := newAdoptionReconciler(t, orch, worker, secret)
@@ -333,7 +329,7 @@ func TestAdoptionDisabled(t *testing.T) {
 		Status:     kubeadpv1alpha1.AgentStatus{URL: workerSrv.URL(), Ready: true},
 	}
 	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "kubeadp-group-team", Namespace: "default"},
+		ObjectMeta: metav1.ObjectMeta{Name: "worker-kubeadp", Namespace: "default"},
 		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("team-token")},
 	}
 	r := newAdoptionReconciler(t, orch, worker, secret)

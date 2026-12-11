@@ -678,7 +678,7 @@ impl InboxStore {
             run_id: self.run_id(),
             message_id: msg.message_id.clone(),
             from_agent_id: msg.sender.clone(),
-            to_agent_id: crate::core::jobset::local_agent_id(),
+            to_agent_id: self.run_id(),
             jobset_id: None,
             message_size: msg.framed.len() as i64,
             channel: None,
@@ -774,13 +774,12 @@ impl InboxStore {
         let Some(audit) = self.audit() else {
             return;
         };
-        let to = crate::core::jobset::local_agent_id();
         for m in dropped {
             let _ = audit.record(AuditRow {
                 run_id: self.run_id(),
                 message_id: m.message_id.clone(),
                 from_agent_id: m.sender.clone(),
-                to_agent_id: to.clone(),
+                to_agent_id: self.run_id(),
                 jobset_id: None,
                 message_size: m.framed.len() as i64,
                 channel: None,
@@ -1058,7 +1057,7 @@ impl InboxStore {
                     run_id: self.run_id(),
                     message_id: message_id.to_string(),
                     from_agent_id: String::new(),
-                    to_agent_id: crate::core::jobset::local_agent_id(),
+                    to_agent_id: self.run_id(),
                     jobset_id: None,
                     message_size: size,
                     channel: Some(channel.to_string()),
@@ -1253,7 +1252,7 @@ impl InboxStore {
                     run_id: self.run_id(),
                     message_id: message_id.to_string(),
                     from_agent_id: String::new(),
-                    to_agent_id: crate::core::jobset::local_agent_id(),
+                    to_agent_id: self.run_id(),
                     jobset_id: None,
                     message_size: 0,
                     channel: None,

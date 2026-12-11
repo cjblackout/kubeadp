@@ -266,7 +266,6 @@ func TestBuildJobSubmitCommandPerSpecField(t *testing.T) {
 			AddDirs:      []string{"/shared/schemas", "/shared/docs"},
 			PrintTimeout: &printDur,
 			Proxy:        "http://proxy.internal:3128",
-			Jobset:       "jobset-team-a",
 			Hindsight: &kubeadpv1alpha1.JobHindsight{
 				Enabled: ptrBool(true),
 				Bank:    "memory-bank-1",
@@ -299,7 +298,6 @@ func TestBuildJobSubmitCommandPerSpecField(t *testing.T) {
 		"--sandbox=true",
 		"--plan=false",
 		"--proxy http://proxy.internal:3128",
-		"--jobset-id jobset-team-a",
 		"--add-dir /shared/schemas",
 		"--add-dir /shared/docs",
 		"--print-timeout 15s",

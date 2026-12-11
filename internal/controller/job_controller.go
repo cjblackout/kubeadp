@@ -267,6 +267,10 @@ func (r *JobReconciler) reconcileJob(ctx context.Context, job *kubeadpv1alpha1.J
 		}
 		if err := a2a.ReconcileLineagePolicy(ctx, r.Client, r.Scheme, job, rootUID); err != nil {
 			log.Error(err, "failed to reconcile lineage A2APolicy for Job")
+			if r.Recorder != nil {
+				r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "LineagePolicyFailed", "ReconcileLineagePolicy", "Failed to reconcile lineage A2APolicy: %v", err)
+			}
+			return ctrl.Result{}, err
 		}
 	}
 	if job.Spec.Attach != nil {

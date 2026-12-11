@@ -110,7 +110,7 @@ fn drain_denials() -> Vec<DenialRow> {
 /// `KUBEADP_A2A_SA_TOKEN_FILE`, else the pod's projected ServiceAccount token
 /// (same resolution as the directory client, SPEC §8). `None` when neither is
 /// readable — the stream fails closed and retries next tick.
-fn mesh_token() -> Option<String> {
+pub(crate) fn mesh_token() -> Option<String> {
     let path = std::env::var(A2A_SA_TOKEN_FILE_ENV)
         .ok()
         .map(|p| p.trim().to_string())

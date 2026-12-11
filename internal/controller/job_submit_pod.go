@@ -161,9 +161,6 @@ func buildJobSubmitCommand(job *kubeadpv1alpha1.Job, cfg agentConfig, serverURL,
 	if job.Spec.Proxy != "" {
 		cmd = append(cmd, "--proxy", job.Spec.Proxy)
 	}
-	if job.Spec.Jobset != "" {
-		cmd = append(cmd, "--jobset-id", job.Spec.Jobset)
-	}
 	for _, dir := range job.Spec.AddDirs {
 		cmd = append(cmd, "--add-dir", dir)
 	}

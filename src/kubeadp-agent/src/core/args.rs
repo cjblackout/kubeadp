@@ -148,14 +148,6 @@ pub struct StartArgs {
     #[arg(long)]
     pub max_runtime: Option<String>,
 
-    /// Join the job to an existing jobset instead of creating a fresh one:
-    /// the job presents the jobset credential derived from the shared root
-    /// key (`jobset_root_key_file` / `KUBEADP_JOBSET_ROOT_KEY_FILE`) for this
-    /// jobset id, so the caller (e.g. an orchestrator session) and the job
-    /// become members of the same A2A jobset. Requires a configured root key;
-    /// a retried job keeps its original jobset.
-    #[arg(long = "jobset")]
-    pub jobset_id: Option<String>,
     /// Engine to run this job with (E3, selection precedence level 1).
     /// `antigravity` (the default) uses the antigravity job driver; `claude` is a claude
     /// engine this pod does not host yet (the request answers 501); any other
@@ -199,8 +191,6 @@ struct StartArgsDeserialize {
     pub plan: bool,
     #[serde(default)]
     pub max_runtime: Option<String>,
-    #[serde(default)]
-    pub jobset_id: Option<String>,
     pub engine: Option<String>,
 }
 
@@ -229,7 +219,6 @@ impl<'de> serde::Deserialize<'de> for StartArgs {
             from_patch: raw.from_patch,
             plan: raw.plan,
             max_runtime: raw.max_runtime,
-            jobset_id: raw.jobset_id,
             engine: raw.engine,
         })
     }
@@ -636,14 +625,6 @@ pub struct ProjectsArgs {}
 pub struct RemoteControlArgs {
     #[command(subcommand)]
     pub action: RemoteControlAction,
-}
-
-/// End a jobset: bump its epoch and mark it ended so its old credentials stop
-/// verifying (operator-only, like every /api/v1 route).
-#[derive(Debug, Args, Clone, serde::Deserialize)]
-pub struct JobsetEndArgs {
-    /// Jobset id (or a unique prefix is not accepted -- jobsets use exact ids).
-    pub jobset_id: String,
 }
 
 /// Pause/resume a job's E4 emulation flag (S2).

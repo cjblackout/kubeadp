@@ -201,10 +201,6 @@
   },
   {
     "method": "POST",
-    "path": "/api/v1/jobsets/{jobset_id}/end"
-  },
-  {
-    "method": "POST",
     "path": "/api/v1/quota/refresh"
   },
   {

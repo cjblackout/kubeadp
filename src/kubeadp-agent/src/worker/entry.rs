@@ -166,6 +166,7 @@ pub async fn run() -> Result<()> {
         }
     );
 
+    #[cfg(feature = "a2a")]
     let state_root = config.state_root.clone();
     let state = Arc::new(config);
     // One global auth manager (at most one in-progress OAuth flow) for
@@ -182,13 +183,11 @@ pub async fn run() -> Result<()> {
     // Register this worker's own jobset membership (if it is a member) so the
     // A2A surface can accept a presented jobset credential against itself.
     // No-op when the worker is not a jobset member (an operator request).
-    crate::core::jobset::register_self();
     // Jobset robustness startup: resolve + cache the jobset root key, point
     // the persisted membership store at the worker's state dir, and reload
     // memberships (a restart then still verifies a retried job's re-derived
     // secret). A configured-but-broken root key file is a startup error naming
     // only the path (never its content).
-    crate::core::jobset::init_global_jobsets(&state_root).map_err(|e| anyhow::anyhow!("{e}"))?;
     let ready = {
         let state = Arc::clone(&state);
         Arc::new(move || {
@@ -306,19 +305,7 @@ pub async fn run() -> Result<()> {
         // audit rows to the operator audit sink in the background. Best
         // effort; idles when no operator URL / mesh token is configured.
         crate::core::a2a::stream::start_audit_stream_task(state_root.clone());
-        // The A2A surface authenticates with jobset credentials only (SPEC
-        // §7.4): no operator bearer and no open mode. It requires the jobset
-        // root key; without it the server refuses to start (fail closed).
-        crate::core::a2a::require_root_key("agent-run-api")?;
-        let a2a_jobset = crate::core::a2a::JobsetCred::from_host()
-            .ok_or_else(|| anyhow::anyhow!("agent-run-api: no jobset registry available"))?;
-        let a2a_routes = crate::core::a2a::a2a_router_with_jobset_only(
-            a2a_model,
-            a2a_backend,
-            Some(a2a_sink),
-            a2a_jobset,
-            crate::core::a2a::peer_end_notifier_from_env(),
-        );
+        let a2a_routes = crate::core::a2a::a2a_router_mesh(a2a_model, a2a_backend, Some(a2a_sink));
         // The sandboxed run's inbox API: reachable pod-locally by the run's
         // own process under a per-run token, NEVER the operator bearer
         // (a sandboxed agent has no operator token). Mounted after the

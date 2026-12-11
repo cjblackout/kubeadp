@@ -98,11 +98,6 @@ func TestBuildKubeadpClientVolumeProjectsOnlyTheToken(t *testing.T) {
 	if len(v.Secret.Items) != 1 || v.Secret.Items[0].Key != KubeadpAPITokenKey {
 		t.Errorf("only the api token may be projected: %+v", v.Secret.Items)
 	}
-	for _, it := range v.Secret.Items {
-		if it.Key == KubeadpJobsetRootKeyKey {
-			t.Error("the jobset root key must never reach Job Pods")
-		}
-	}
 	if v.Secret.DefaultMode == nil || *v.Secret.DefaultMode != 0o444 {
 		t.Errorf("token file mode must be 0444: %v", v.Secret.DefaultMode)
 	}

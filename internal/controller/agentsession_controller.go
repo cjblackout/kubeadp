@@ -91,6 +91,10 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 		}
 		if err := a2a.ReconcileLineagePolicy(ctx, r.Client, r.Scheme, &session, rootUID); err != nil {
 			logger.Error(err, "failed to reconcile lineage A2APolicy for AgentSession")
+			if r.Recorder != nil {
+				r.Recorder.Eventf(&session, nil, corev1.EventTypeWarning, "LineagePolicyFailed", "ReconcileLineagePolicy", "Failed to reconcile lineage A2APolicy: %v", err)
+			}
+			return ctrl.Result{}, err
 		}
 	}
 

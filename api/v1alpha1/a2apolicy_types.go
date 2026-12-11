@@ -60,24 +60,9 @@ type A2APrincipalSelector struct {
 	Spiffe string `json:"spiffe,omitempty"`
 }
 
-// A2APolicyRateLimit overrides the default per-(sender, recipient) rate budget
-// of SPEC §7.6 (token bucket capacity 5, refill 1 per 6 s) for the principal
-// and target the matching rule applies to.
-type A2APolicyRateLimit struct {
-	// PerSenderPerRecipient is the token bucket refill rate in requests per
-	// minute. When unset, the default refill (1 per 6 s) applies.
-	// +optional
-	PerSenderPerRecipient *int32 `json:"perSenderPerRecipient,omitempty"`
-
-	// Burst is the token bucket capacity. When unset, the default capacity (5)
-	// applies.
-	// +optional
-	Burst *int32 `json:"burst,omitempty"`
-}
-
 // A2APolicyRule is a single authorization rule: a decision (Allow/Deny) for an
 // action from a sender selector to a target selector, optionally gated by a CEL
-// condition and carrying a rate-limit override for the (sender, target) pair.
+// condition.
 type A2APolicyRule struct {
 	// Name identifies the rule (used in audit and deny messages).
 	// +kubebuilder:validation:MinLength=1
@@ -101,11 +86,6 @@ type A2APolicyRule struct {
 	// +optional
 	Actions []A2APolicyAction `json:"actions,omitempty"`
 
-	// Skills restricts an Allow rule to the listed skills. A request that asks
-	// for a skill outside this list is denied; Deny rules ignore this field.
-	// +optional
-	Skills []string `json:"skills,omitempty"`
-
 	// When is a CEL expression evaluated against the verified claims and the
 	// request (request.hop, request.size, request.time, request.state) and the
 	// sender/target principals (sender.team, sender.role, sender.principalKind,
@@ -115,11 +95,6 @@ type A2APolicyRule struct {
 	// three must match. An absent When matches always.
 	// +optional
 	When string `json:"when,omitempty"`
-
-	// RateLimit overrides the default per-(sender, recipient) message rate
-	// budget for the (sender, target) pair this rule matches (SPEC §7.6).
-	// +optional
-	RateLimit *A2APolicyRateLimit `json:"rateLimit,omitempty"`
 
 	// TTL bounds how long the rule is active. After the TTL has elapsed the
 	// rule is ignored by the compiler.
