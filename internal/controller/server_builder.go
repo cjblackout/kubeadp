@@ -1270,9 +1270,11 @@ func withDefaultOpenCodeDisabledProviders(raw *runtime.RawExtension, engine *kub
 	if _, ok := cfg["enabled_providers"]; ok {
 		return raw
 	}
-	if providers, ok := cfg["provider"].(map[string]any); ok {
-		if _, hasOpenCode := providers["opencode"]; hasOpenCode {
-			return raw
+	for _, key := range []string{"providers", "provider"} {
+		if providers, ok := cfg[key].(map[string]any); ok {
+			if _, hasOpenCode := providers["opencode"]; hasOpenCode {
+				return raw
+			}
 		}
 	}
 	cfg["disabled_providers"] = []string{"opencode"}

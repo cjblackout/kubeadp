@@ -76,9 +76,9 @@ cat > "$HOME/.config/opencode/opencode.json" <<EOF
   "small_model": "mock/mock-1",
   "providers": {
     "mock": {
-      "npm": "@ai-sdk/openai-compatible",
+      "package": "@ai-sdk/openai-compatible",
       "name": "mock",
-      "options": {
+      "settings": {
         "baseURL": "http://127.0.0.1:${MOCK_PORT}/v1",
         "apiKey": "x"
       },
