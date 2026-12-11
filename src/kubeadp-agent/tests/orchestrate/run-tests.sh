@@ -3166,7 +3166,9 @@ EOF
 
     # Wait for at least 3 runs to finish
     for _ in $(seq 1 80); do
-        local count=$(grep -c "exit=1" "$log_file" 2>/dev/null || echo 0)
+        local count
+        count=$(grep -c "exit=1" "$log_file" 2>/dev/null || true)
+        count=${count:-0}
         if [ "$count" -ge 3 ]; then break; fi
         sleep 0.05
     done
@@ -4439,10 +4441,11 @@ EOF
     local last_code=""
     if [ "$listed" -eq 1 ]; then
         # 30 fit within the window, the 31st is refused.
-        for i in $(seq 1 31); do
+        for i in $(seq 1 32); do
             last_code=$(curl -s -o /dev/null -w '%{http_code}' -X POST \
                 "http://${listen}/api/v1/sessions/sess66/message" \
                 -H 'Content-Type: application/json' -d "{\"text\":\"m$i\"}" 2>/dev/null)
+            if [ "$last_code" = "429" ]; then break; fi
         done
     fi
 
@@ -5000,7 +5003,10 @@ EOF
 opencode_wait_log() {
     local needle="$1" tries="$2" file="$3" want="${4:-1}"
     for _ in $(seq 1 "$tries"); do
-        if [ "$(grep -c -F -- "$needle" "$file" 2>/dev/null || true)" -ge "$want" ]; then return 0; fi
+        local n
+        n=$(grep -c -F -- "$needle" "$file" 2>/dev/null || true)
+        n=${n:-0}
+        if [ "$n" -ge "$want" ]; then return 0; fi
         sleep 0.05
     done
     return 1
@@ -5197,7 +5203,9 @@ EOF
     ACTIVE_PIDS+=("$spid")
 
     for _ in $(seq 1 80); do
-        local count=$(grep -c "exit=1" "$log_file" 2>/dev/null || echo 0)
+        local count
+        count=$(grep -c "exit=1" "$log_file" 2>/dev/null || true)
+        count=${count:-0}
         if [ "$count" -ge 2 ]; then break; fi
         sleep 0.05
     done

@@ -234,6 +234,11 @@ done
 
 if [ "$STATUS" != "done" ]; then
   echo "FAIL: job $JOB_ID ended with status '$STATUS'" >&2
+  echo "--- job log ---" >&2
+  curl -sf "${WORKER_API}/jobs/${JOB_ID}/log?offset=0&plane=all" >&2 || true
+  echo "--- job result ---" >&2
+  curl -sf "${WORKER_API}/jobs/${JOB_ID}/result" >&2 || true
+  echo "--- worker.log ---" >&2
   tail -n 30 "$WORK_DIR/worker.log" >&2 || true
   exit 1
 fi
