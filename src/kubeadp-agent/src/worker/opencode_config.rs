@@ -461,11 +461,15 @@ pub fn seed_opencode_deps(home: &Path) -> Result<bool, String> {
     fs::create_dir_all(&config_dir)
         .map_err(|e| format!("failed to create {}: {e}", config_dir.display()))?;
     let _lock = SeedLock::acquire(&config_dir.join(SEED_LOCK_FILE))?;
+    seed_opencode_deps_locked(&config_dir, &src)
+}
 
-    remove_stale_seed_temps(&config_dir);
+#[cfg(unix)]
+fn seed_opencode_deps_locked(config_dir: &Path, src: &Path) -> Result<bool, String> {
+    remove_stale_seed_temps(config_dir);
 
     // Fast path: already complete (a prior seed or a healthy install).
-    if deps_are_complete(&config_dir) {
+    if deps_are_complete(config_dir) {
         return Ok(true);
     }
 
@@ -517,7 +521,7 @@ pub fn seed_opencode_deps(home: &Path) -> Result<bool, String> {
         })?;
     }
 
-    Ok(deps_are_complete(&config_dir))
+    Ok(deps_are_complete(config_dir))
 }
 
 #[cfg(not(unix))]
@@ -533,9 +537,33 @@ pub fn seed_opencode_deps(_home: &Path) -> Result<bool, String> {
 /// merge are best-effort: an error is logged and opencode's behaviour degrades
 /// to its own first-start install.
 pub fn prepare_opencode_home(home: &Path) -> Result<(), String> {
+    // Hold the seed flock across seeding, plugin write, and opencode.json
+    // read-modify-write so concurrent callers (worker startup thread vs. job
+    // materialize_instructions) never race on ~/.config/opencode/.
+    #[cfg(unix)]
+    let _lock = {
+        let config_dir = config_dir_for(home);
+        fs::create_dir_all(&config_dir)
+            .map_err(|e| format!("failed to create {}: {e}", config_dir.display()))?;
+        Some(SeedLock::acquire(&config_dir.join(SEED_LOCK_FILE))?)
+    };
+
     // Seeding is best-effort: a failure must not block the plugin write /
     // config merge (opencode then simply keeps its own first-start install).
-    match seed_opencode_deps(home) {
+    #[cfg(unix)]
+    let seed_res = {
+        let config_dir = config_dir_for(home);
+        match deps_src_dir() {
+            Some(src) if src.join("node_modules").join(OPENCODE_PLUGIN_PKG).is_dir() => {
+                seed_opencode_deps_locked(&config_dir, &src)
+            }
+            _ => Ok(false),
+        }
+    };
+    #[cfg(not(unix))]
+    let seed_res = seed_opencode_deps(home);
+
+    match seed_res {
         Ok(false) => eprintln!(
             "opencode-config: no prebaked opencode dependency tree found (checked KUBEADP_OPENCODE_DEPS_DIR, /opt/opencode-deps and /tools/opencode-deps); opencode will install @opencode/plugin at first start"
         ),

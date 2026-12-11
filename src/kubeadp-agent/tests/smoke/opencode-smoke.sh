@@ -143,7 +143,8 @@ SERVE_PASSWORD="smoke-password"
   OPENCODE_SERVER_PASSWORD="$SERVE_PASSWORD" OPENCODE_PASSWORD="$SERVE_PASSWORD" \
     "$OPENCODE_PATH" serve --hostname 127.0.0.1 --port "$SERVE_PORT" > "$WORK_DIR/opencode-serve.log" 2>&1
 ) &
-PIDS+=($!)
+SERVE_PID=$!
+PIDS+=($SERVE_PID)
 
 SERVE_URL="http://127.0.0.1:${SERVE_PORT}"
 for _ in $(seq 1 120); do
@@ -179,6 +180,11 @@ if [ "$PROMPT_STATUS" -lt 200 ] || [ "$PROMPT_STATUS" -ge 300 ]; then
 fi
 rm -f "$PROMPT_OUT"
 echo "PASS: POST /api/session/${SESSION_ID}/prompt"
+
+# Stop opencode serve before starting the worker so it does not contend on
+# $HOME/.config/opencode/ while the worker seeds deps and runs opencode run.
+kill "$SERVE_PID" 2>/dev/null || true
+wait "$SERVE_PID" 2>/dev/null || true
 
 # 3. Start kubeadp-agent worker and run an opencode job
 head -c 48 /dev/urandom | base64 -w0 > "$WORK_DIR/rootkey"
