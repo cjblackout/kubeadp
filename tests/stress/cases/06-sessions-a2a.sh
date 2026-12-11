@@ -66,6 +66,7 @@ session_with_failing_engine_program() {
   {
     orch_name="stress-orch-fail-${eng}"
     sess_name="stress-sess-fail-${eng}"
+    ensure_team "stress-team"
     kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent

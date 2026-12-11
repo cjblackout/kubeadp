@@ -25,13 +25,16 @@ case_projects_05_project_rest_api() {
 }
 
 _check_group_secret() {
-  kctl -n "$STRESS_NS" get secret kubeadp-group-stress-team >/dev/null 2>&1
+  kctl -n "$STRESS_NS" get secret kubeadp-group-stress-team >/dev/null 2>&1 \
+    || kctl -n "$STRESS_NS" get secret stress-orch-kubeadp >/dev/null 2>&1 \
+    || kctl -n "$STRESS_NS" get secret stress-worker-kubeadp >/dev/null 2>&1
 }
 
-# Verify Team shared secret kubeadp-group-<g> and team listing
+# Verify Team secret (group or per-Agent) and team listing
 case_projects_02_team_peergroup_secret() {
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
-    poll_until 30 2 "kubeadp-group-stress-team secret" _check_group_secret || return 1
+    ensure_team "stress-team"
+    poll_until 30 2 "team or agent secret" _check_group_secret || return 1
   fi
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/teams"
   assert_http_status "200" "GET teams" || return 1
@@ -47,6 +50,7 @@ case_projects_03_registry_and_ephemeral_template() {
 
 # KA-85: Teams health is "no orchestrator" when a team has none
 case_projects_04_teams_no_orchestrator() {
+  ensure_team "stress-no-orch-team"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent

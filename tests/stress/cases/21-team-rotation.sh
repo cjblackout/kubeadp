@@ -9,6 +9,7 @@ case_team_rotation_01_rotate_group_token() {
   local orch="stress-rot-orch"
   local worker="stress-rot-worker"
 
+  ensure_team "$group"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent

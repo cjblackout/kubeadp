@@ -7,6 +7,7 @@ _check_worker_features() {
 
 # Create a live worker agent backed by mock-llm and verify Ready + status.worker.features
 case_agents_01_worker_create_ready() {
+  ensure_team "default"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
@@ -14,6 +15,8 @@ metadata:
   name: stress-worker
   namespace: ${STRESS_NS}
 spec:
+  teamRef:
+    name: default
   workspaceDir: /workspace
   config: $(mock_config)
   maxConcurrentJobs: 2

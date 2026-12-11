@@ -141,6 +141,8 @@ metadata:
   name: stress-harness-agent
   namespace: ${STRESS_NS}
 spec:
+  teamRef:
+    name: default
   engine: opencode
   maxConcurrentJobs: 1
 EOF
