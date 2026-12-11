@@ -246,6 +246,8 @@ if [ "$STATUS" != "done" ]; then
   curl -sf "${WORKER_API}/jobs/${JOB_ID}/result" >&2 || true
   echo "--- worker.log ---" >&2
   tail -n 30 "$WORK_DIR/worker.log" >&2 || true
+  echo "--- env HOME/XDG ---" >&2
+  env | grep -E '^(HOME|XDG_|OPENCODE_|KUBEADP_SANDBOX_HOME)=' >&2 || true
   echo "--- opencode config ---" >&2
   cat "$HOME/.config/opencode/opencode.json" >&2 || true
   echo "--- opencode models ---" >&2

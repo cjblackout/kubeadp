@@ -291,6 +291,7 @@ pub fn sandboxed(
     let argv = launch_argv(&plan.program, &plan.args, &policy_path, passthrough);
     let mut cmd = Command::new(argv[0].clone());
     cmd.args(&argv[1..]);
+    cmd.env("HOME", &config.sandbox_home);
 
     for (k, v) in plan.env {
         cmd.env(k, v);
@@ -3462,6 +3463,35 @@ mod tests {
             !antigravity_json.contains(crate::sandbox::CLAUDE_OAUTH_TOKEN_ENV),
             "the antigravity job policy must NOT allow CLAUDE_CODE_OAUTH_TOKEN: {antigravity_json}"
         );
+    }
+
+    #[test]
+    fn test_sandboxed_sets_home_to_sandbox_home() {
+        let tmp = tempdir().unwrap();
+        let state_root = tmp.path().join("state");
+        let workspace_root = tmp.path().join("ws");
+        fs::create_dir_all(&state_root).unwrap();
+        fs::create_dir_all(&workspace_root).unwrap();
+        let sbx_home = tmp.path().join("sbx-home");
+        let config = Config {
+            workspace_root,
+            state_root,
+            opencode_path: std::path::PathBuf::from("opencode"),
+            sandbox_home: sbx_home.clone(),
+            ..Default::default()
+        };
+        let mut meta = test_meta_overrides();
+        meta.engine = Some("opencode".to_string());
+        meta.job_id = "sbxhome01".to_string();
+        let mode = InvocationMode::Start {
+            resolved_prompt: "home probe".to_string(),
+        };
+        let (cmd, _, _) = build_command(&config, &meta, &mode, false).expect("opencode job builds");
+        let home_env = cmd
+            .get_envs()
+            .find(|(k, _)| *k == "HOME")
+            .and_then(|(_, v)| v);
+        assert_eq!(home_env, Some(sbx_home.as_os_str()));
     }
 
     #[test]
